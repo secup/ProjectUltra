@@ -856,6 +856,12 @@ its true error on ITU Good at 25 dB.
       is the channel's on any pilot grid, and a mix only widens the spread.
     - The Doppler's evidence is read at the delay step chosen first, and pools only with frames
       read at the same step (`PriorEvidence::doppler`, one per delay step).
+    - The pool sets the choice, never the fit: each term's least, which prices this frame's
+      estimate and its residual (`PriorChoice::fit`), is the frame's own, a property of its
+      realisation. Pooled, five white frames held the first Poor frames' fit narrow after the
+      choice had followed the channel (Codex, 200 sessions a shape at 96a934e1: the switch's f7
+      meter 0.09 dB (500 Hz) and 0.12 dB (wideband) below each frame alone's, f8 0.05; the fit
+      carried 0.085 of 0.086 dB at 500 Hz).
     - Why pooled and not a finer ladder: the frames whose Doppler stays above an eighth are not
       at the ladder's end; their own evidence could not narrow them.
     - Measured (`test_ofdm_prior_pool.cpp`, ten-frame calls, frames 2-10, true error over the

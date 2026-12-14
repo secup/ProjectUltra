@@ -138,6 +138,10 @@ Step stepOf(const PriorTermEvidence& e) {
 // realisation (ITU Good's 0.1 Hz holds one draw over a frame) is smoother than its ensemble, which
 // the frame measures and the pool does not (pooled without this, Good's estimates erred 9-11 %
 // more at 500 Hz -2 dB and at 20 dB). Narrower: the fade began.
+// The least is the frame's own either way: it prices this frame's estimate (the fit), a property of
+// its realisation, not of the ensemble. Pooled, the frames before a change held the fit narrow
+// after the choice had followed the channel (Codex, white then Poor, 2000 sessions: the first Poor
+// frames' meter 0.09-0.12 dB below the frame alone's, the fit carrying all of it).
 Step decide(const PriorTermEvidence& pooled, const PriorTermEvidence& frame, bool& contradicted) {
     PriorTermEvidence total = pooled;
     total.add(frame);
@@ -147,7 +151,7 @@ Step decide(const PriorTermEvidence& pooled, const PriorTermEvidence& frame, boo
         contradicted = true;
         return own;
     }
-    return both;
+    return {.chosen = both.chosen, .least = own.least};
 }
 
 }  // namespace

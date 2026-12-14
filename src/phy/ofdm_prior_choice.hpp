@@ -65,7 +65,8 @@ struct PriorChoice {
 // and widens past the design's only where the wider step sums more than one standard error below
 // it. The pool decides only what the frame cannot: a frame whose own errors sum more than one
 // standard error above its own choice at the pooled one, wider or narrower, keeps its own
-// (`contradicted`). inputs.prior and inputs.fit are not read. The design channel's when the
+// (`contradicted`). The fit's least is the frame's own: the pool sets the choice, not how well
+// this frame fits it. inputs.prior and inputs.fit are not read. The design channel's when the
 // inputs do not fit.
 // Why: one prior for every frame (the design channel's, ITU Poor) averaged a still, flat channel
 // over far fewer pilots than it allows and overstated the estimate's error there, and
