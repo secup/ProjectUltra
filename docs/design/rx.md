@@ -98,9 +98,25 @@ One object per received stream. Each `push`:
 
 1. **Acquire.** The audio goes to the `sync::ChirpDetector` and through one analytic filter (100
    Hz transition, 60 dB) into a history of analytic samples.
-2. **Slice.** A detected chirp becomes a candidate frame. Its first symbol sits where the dual
-   chirp ends: two sweep spacings after the up sweep's start, plus the analytic filter's delay and
-   the detection's fraction of a sample.
+2. **Slice.** A detected chirp becomes a candidate frame. The robust receiver currently places
+   the first symbol two nominal sweep spacings after the detected start, including its fraction
+   and adding the analytic filter delay once.
+
+   **Clock model for the payload origin (M5).** In samples let D be the sweep spacing,
+   T the duration of one sweep, and `ρ = 1 + ε` the receiver samples per sender sample.
+   The [raw detector start](sync.md#clock-bias-in-chirp-cfo-and-timing) is late by
+   `(D + T) ε / 2` to first order because the matched peaks follow the sweep centres.
+   The true payload starts `2 ρ D` after the transmitted start in receiver samples.
+   With a certified ratio the first symbol's origin (the first LTS CP for OFDM) is therefore
+
+       detected start + fraction + 2 D + (1.5 D - T/2) ε + analytic filter delay
+
+   Keep the chirp meter at its original coordinate. With no ratio estimate, using ρ = 1
+   at an actual +200 ppm puts the origin 6.24 samples early wideband and 11.04 early at
+   500 Hz. Correcting just the spacing with `1.5 D ε` instead leaves the origin **late** by
+   2.40 and 4.80 samples respectively. All signs reverse at -200 ppm. These are clock terms
+   alone. At the design delay the wideband FFT with zero advance has no timing slack, so a
+   certified clock estimate must enter the origin as well as the stride.
 3. **Demodulate**, as each expected shape, shortest on the air first, once that shape's last
    symbol has arrived: `phy::RobustDemodulator` at the chirp's CFO. DPSK removes the residual CFO
    its symbols show when it stands out of its noise (`ResidualCfo::Significant`,
@@ -458,6 +474,306 @@ addition would give 3 and 4.8 dB; noncoherent detection loses part of it). On IT
 mostly wins by landing in another fade and decoding alone; joins add 1-3 frames of 10 per point
 (Good -8 dB DBPSK connect 3 / 6 / 8 with 3 joined; Good -12 dB 16-FSK control 3 / 8 / 8 with 1).
 CPU: the runs' time grows with the audio only (11.4, 21.6, 31.8 s for 1, 2, 3 copies).
+
+## OFDM frames (M4, agreed on #160, 2026-12-13; tx.md's OFDM contract is #167's)
+
+M4's gate is the PHY's frame error rate. phy.md measures it with the receiver handed the frame's
+start, stride and dial (`ofdm_fer`, a controlled decoder comparison); the gate counts only through
+rx: found by sync, sliced by the clock model, read at the chirp's CFO. The smallest air that does
+this is a lone OFDM frame after a dual chirp, a burst of one as the robust waveforms send it (the
+robust path's own acquisition, so the gate measures the PHY plus sync without the descriptor's
+own failures). Bursts, the descriptor, chirpless groups, chase combining, the CFO tracker and
+teaching the clock model from OFDM frames are M5's. M4 leaves the engine untouched: the tests run
+tx's frames through `sim` into rx. Acquisition (the chirp, below) stays apart from the frame
+reader, which takes {origin, ratio, CFO and its state, shape}, so M5's members and the sync cost's
+handed arm reuse the reader.
+
+**On the air** (tx, the Windows dev's; its contract is tx.md's, The OFDM frame on the air, #167:
+`ofdmKeyDown`, one dual chirp then phy's frame with no gap at any join, the LTS pair untouched by
+peak control, the frame's own band filter). The LTS measures the reference's per-bin SNR. The data's
+effective SNR also holds the data's gain as sent, tx's distortion and the estimate's error; rx reads
+those from the frame (the EVM, the pilots' residuals), never from a calibration sent by the far end.
+A gain that depends on the payload gives no absolute reference across jobs: rx's scale at M4 is the
+chirp's (the channel SNR), and phy.md's TX-side ratio of data to LTS power is not available to a
+remote receiver.
+
+**The shape: a tagged expectation, resolved once.** The robust case stays `RobustShape
+{modulation, code}`. The OFDM case is `{RungCode, CodeSpec}`, resolved once with the receiver's
+geometry into one validated `phy::OfdmShape` (`phy::ofdmShape(geometry, rung, air_bits)`, the
+same call link, tx and phy size and build with), so the pilot spacing comes from the rung, never
+from a reverse lookup of the modulation, the code or a length. One validation point refuses a
+rung, geometry and code that do not fit together: `phy::ofdmShape` checks the geometry, the rung
+and that the air length lies in its range (`ofdm_frame.cpp`), and rx's resolution checks both
+lengths of the `CodeSpec` against the code the expectation names, exactly. A test resolves all ten
+OFDM rungs on both geometries and pins each shape, and refuses a wrong information length with
+the right air length, and the right information length with an air length in range but wrong.
+
+**The steps** (SPEC, The receiver pipeline), each one function:
+
+1. **Acquire.** The chirp, as now: its start, its fractional part, its CFO and the clock ratio in
+   force.
+2. **Slice.** `OfdmGridRead.first` is the first LTS symbol's CP start. Let D be the sweep
+   spacing in samples, T the duration of one sweep, and `ρ = 1 + ε` the number of receiver
+   samples per sender sample. The matched peaks follow the sweep centres. Their midpoint
+   less half the nominal spacing gives a detected start late by `(D + T) ε / 2` to first order.
+   The CP starts `2 ρ D` receiver samples after the true chirp start. Its estimated origin is
+
+       detected start + fraction + 2 D + (1.5 D - T/2) ε + analytic filter delay
+
+   At +200 ppm a cold receiver using ρ = 1 is early by 6.24 samples wideband and 11.04 at
+   500 Hz. Correcting just the spacing by `1.5 D ε` leaves the origin late by 2.40 and 4.80
+   samples respectively. All signs reverse at -200 ppm. At the design delay the wideband FFT has
+   zero advance and no timing slack. The certified ratio must enter both the origin and
+   `stride`, the symbol length times ρ. The filter delay enters once.
+
+   Keep the chirp meter at the detector's coordinate. The robust receiver's `frameFirst`
+   (`robust_receiver.cpp`) currently takes no ratio and its caller recovers the meter
+   coordinate by subtracting two nominal spacings. When applying the same payload correction
+   there, pass the chirp coordinate explicitly so the meter stays fixed.
+
+   **Fixed FFT placement (SPEC, FFT window).** The caller supplies the same advance for
+   the LTS pair and data at both CFOs. In this calculation C is the CP length and D is the
+   path delay span in samples (distinct from the sweep spacing above). Let b be the first
+   path's true body start and E the predicted body start minus b, positive when late. An
+   advance a opens the FFT at w = b + E - a. In the ideal cyclic model the last path needs
+   w >= b + D - C to exclude the previous symbol. The first needs w <= b to exclude the next.
+   Thus there is no overlap exactly when `a - (C - D) <= E <= a`, before sample rounding.
+
+   For D <= C, equal margins about E = 0 give `a = (C - D) / 2`. Use the design span of
+   2 ms at 48 kHz (96 samples). This gives a = 0 wideband (C = 96) and a = 48 at 500 Hz
+   (C = 192). For a declared error interval [L, U], all errors fit if
+   `U <= a <= C - D + L`. Its midpoint `a = (C - D + L + U) / 2` balances the two worst
+   margins. If U - L exceeds C - D, no fixed advance protects the whole interval. A late
+   bias can favour an earlier window. The FER cost also depends on the two paths' powers,
+   filtering and the adjoining symbols. M4 keeps the fixed design choice in both modes.
+
+   **Lock measurements.** The strongest detection per frame through `sync::ChirpDetector`
+   (200 seeds per point, -6 to +20 dB) gave rms error below one sample on AWGN. The fading
+   and two-path cases show why a single lock percentile cannot set the advance.
+
+   - ITU Good: wideband median +0.3 to +0.7 samples, p95 +23; 500 Hz median +12, p95 +29 to
+     +35, p5 -9 to -23.
+   - ITU Poor: wideband p5 -6 to -10, p95 +46 to +52; 500 Hz p5 -70 to -98, p95 +60 to +72.
+     The chirp's timing is Doppler-coupled (fs / k samples per Hz: 20 wideband, 96 at 500 Hz),
+     and Poor's paths differ by up to 1 Hz.
+   - Two fixed paths 2 ms apart, the later 10 or 25 dB the stronger: at 500 Hz +84 and +94 at
+     every SNR (one lobe holds both paths, pulled to the stronger); wideband +96 at 25 dB, and
+     at 10 dB the first path (+1.6) from 10 dB SNR up, the stronger (+96) at -6 dB.
+
+   **Decoder tolerance.** The reported sweep at `13e4c325` used
+   `ofdm_fer --noise residual --advance A --lock-error E` at 500 Hz, 200 frames from seed
+   1001. At 17 dB on AWGN, 64QAM R3/4 with a = 4 decoded 6/200 at E = +32 and 0/200
+   at +48. With a = 48
+   it decoded from E = -96 to +64. At +64 the FFT opens 16 samples into the body and runs
+   16 samples into the next symbol even on a single path. Decoding there demonstrates FER
+   tolerance. Orthogonality has already been lost. On Poor at 30 dB, a = 4 decoded 144/200
+   at +48 and 15/200 at the next point. With a = 48 it decoded 121/200 at -96. QPSK R1/2
+   decoded throughout that sweep at 2.5 dB on AWGN and 12 dB on Poor.
+
+   At `849be4a1` on Windows Release, `ofdm_fer --geometry narrow --rung 13 --fading awgn
+   --snr-db 17 --advance 4 --lock-error 32 --frames 200 --seed 1001` decoded 3/200 with
+   the default `--noise truth` and 6/200 with `--noise residual`. The latter estimates
+   the noise from the received frame, including distortion from the window overrun.
+
+   **Withdrawn experiment, the Hann delay profile.** The proposed second placement took the
+   inverse DFT h(l) of the LTS pair's mean channel with a Hann taper. Over integer lags
+   within +-(C + 96), it minimised the sum of `P(l) dist(w, [l-C, l])` with
+   `P(l) = max(0, |h(l)|^2 - F)`. Four problems rule out the proposed guarantees.
+
+   - **Coherent paths.** Squaring the sum of two complex lobes includes
+     `2 Re(h1 conj(h2))`. This term can push the minimum outside the clean interval.
+     Take 500 Hz, N = 2048, exact lock, zero CFO and no noise. Use taps at 0 and 96 with
+     gains 1 and -1/sqrt(10) at band centre. For j = -10..10 use
+     `H_j = 1 - exp(-i 2 pi j 96 / 2048) / sqrt(10)` and the periodic Hann
+     `v_j = sin^2(pi (j+10)/21)`. Sum `v_j H_j exp(i 2 pi j l / 2048)` over j and divide
+     by the sum of v. Even with this ideal channel and F = 0, the minimum is w = -111
+     relative to the first body. The clean interval is [-96, 0]. The fixed -48 was clean.
+     The move admits 15 samples of the preceding symbol on the late path.
+   - **Hearing the LTS under H0.** With fixed rotation and known variance F, proper complex Gaussian
+     noise gives a single-lag tail `Pr(|h|^2 > t F) = exp(-t)`. The taper correlates lags.
+     For m tested lags (385 or 577), a union bound uses a per-lag tail at most 0.05/m.
+     The former `1 - 0.95^(1/m)` is the independent-trials Sidak calculation. Here the pair
+     difference estimates F, and `readLts` fits the rotation and weights from the same data.
+     The exponential tail no longer establishes a 5 % bound for that ratio's maximum.
+   - **Clipping the estimate at zero.** Even under the known-F noise law,
+     `E[max(0, |h|^2 - F)] = F/e`. That positive background across the finite search
+     pulls the expected cost towards the search centre minus half a CP.
+   - **Work.** The placement probe used two FFTs on the default windows. Moving them
+     would require fresh LTS FFTs before the CFO decision. With M symbols on each of
+     two full CFO grids that can cost 2M+2 symbol FFTs, plus profile synthesis.
+
+   **Next experiment, not adopted.** Sweep candidate starts w and measure the LTS pair's
+   difference energy after a consistent relative phase correction. Repeated symbols can
+   hide interference common to both, and fading can inflate the difference. Score the
+   selected w against a simulation-only oracle. For each w measure the rendered FFT error
+   on occupied bins against the known transmitted symbols through the same channel without
+   neighbour overlap, using a common phase reference. Include LTS2 and the first data
+   symbol as well as later data. Truth is used for scoring only. Charge the entire search
+   to the experiment, including retention, lookahead, transforms and time to decision.
+
+   Compare against fixed placement on the same received jobs. Before tuning, declare the
+   required improvement and per-case noninferiority margins. Start with rungs 4, 5, 9 and
+   13 in both geometries near 50 % and 10 % FER on AWGN, Good, Moderate, Poor and the two
+   fixed channels. Sweep relative phase, power split and timing errors separately. Use
+   real chirp detections for the decision, preserving their joint errors with CFO, fading
+   and clock drift. Use the same acceptance and retry policy in both arms. Report both
+   discordant counts, misses, wrong accepts, harmful moves and paired one-sided limits
+   covering the declared cases. Confirm on held-out whole-seed histories resampled as
+   pairs. Keep fixed placement if the evidence is inconclusive.
+
+   At M5 keep member origins, stride, clock model, event ends and ACK timing fixed. In v1,
+   re-slicing members from their own timing lost about half the bursts on fading (SPEC,
+   Sound-card drift). Test whole bursts with lost first and middle members, path changes
+   and drift. Score burst loss and final ACK timing separately from single-frame FER.
+3. **Demodulate** at the chirp's CFO: `OfdmFrontEnd::read`, then `readLts` (the LTS probe). The
+   rotation's validity is carried apart from its uncertainty (`LtsReading`, `ofdm_rx.hpp`): r is
+   valid when both LTS symbols were heard and the pair's resultant is nonzero (a cancelling sum
+   has no angle); its standard error is finite and may be 0 (a perfectly coherent pair, or
+   roundoff clamped to 0, has a well-defined angle and no scatter). Today `ofdm_front_end.cpp`
+   returns error 0 for both a cancelling sum and a coherent pair; M4's code separates them, and
+   validity never rests on the error's sign. r is unambiguous within +-1/(2 T) (21.4 Hz wideband, 10.7 Hz at 500 Hz) at the nominal stride,
+   which bounds the residual's wrap, not a false lock (a wrong chirp is counted as a wrong lock by
+   the sync cost). The chirp's CFO is a fresh, uncertified prior (M4 has no certified one:
+   certified steps are M5's tracker). SPEC's rule (CFO tracking) holds as written: r is applied
+   when it is significant (`LtsReading::significant`, 3 sigma) and |r| <= B, the phantom bound,
+   and the value applied is r. A significant r beyond B is never applied to the primary decode; it
+   is a hypothesis for the retry (6) alone. B is sync's, derived once for both geometries
+   (`sync::phantomBoundHz(geometry)`, added with M4's code): tau k / 2 at the design delay
+   (2 ms) and the chirp's sweep rate k, 4.8 Hz wideband (2400 Hz in 0.5 s) and 0.5 Hz at 500 Hz
+   (500 Hz in 1 s). SPEC's 4.9 Hz had no derivation behind it; sync's PR (v2-m4-cfo-bound) sets SPEC
+   to this bound and measures the phantom through the detector, and rx's tests pin each bound
+   with r equal to it (applied) and the next value above (not). The bound is a hypothesis with a
+   derivation: how often it lets a wrong r through on fading is the sync cost's to measure.
+   sync.md's 5.8 Hz is a different quantity, the chirp CFO's error on fading (the phantom plus
+   the paths' Doppler) that the detector's test allows, and sync's PR states both from the one
+   derivation. The 3 sigma test's 0.27 % is its nominal Gaussian tail; how often
+   the rule applies a wrong r on fading is measured (Good, Moderate, Poor, at the sync cost's
+   points), not claimed. The frame is read again at the applied CFO (the primary decode). The
+   pilots' CFO slope (the common-phase trajectory) is M5's. Every CFO decision tests a state,
+   never a value: a CFO of exactly 0 Hz is a measured one.
+4. **Measure.** `FrameEvidence` (SPEC, Data that crosses modules) on every frame, decoded or not;
+   a value that cannot exist is marked so (NaN, or -inf for an SNR with nothing heard), never 0:
+   - the channel SNR, the chirp's (one scale);
+   - the carrier SNR, the LTS meter's: the reference's per-bin SNR, the band's mean; -inf with an
+     LTS symbol unheard;
+   - the bit information, the EVM SNR (phy.md, Measured on every frame: on the decoded
+     codeword's points once the CRC passes, else on hard decisions) and the CFO the frame was
+     read at, all from one decode: the accepted one, else the primary. A retry that succeeds
+     reports its own decode's three, never the primary's bit information beside the retry's CFO;
+   - the CFO readings, new fields of `FrameEvidence` (`rx_event.hpp` holds one `cfo_hz` today):
+     the chirp's, the LTS probe's r with its standard error (NaN when unusable), and the CFO of
+     the reported decode;
+   - per-carrier SNR, timing offset and the fading measurement (SPEC's list): NaN at M4, marked
+     unavailable, not estimated (rate's per-carrier selection, the clock model and the pilots'
+     Doppler reading as evidence are M5's).
+   Which measurement may move what is decided apart from which exists: at M4 nothing in rx moves
+   on any measurement; rate and the clock model take theirs at M5 (rate counts a refused frame at
+   the named rung, as for robust bursts). The estimate's noise per carrier, in dependency order:
+   the LTS pair's floor first (it needs both LTS symbols heard), then the pilots' residuals
+   (`residualNoise`, which needs that full floor vector, `ofdm_rx.hpp`, `ofdm_estimate.cpp`)
+   where enough pilots were heard, the floor kept as it is when the residuals are empty; its
+   prior the design channel's. Without a heard LTS pair there is no floor: no LLR can be scaled,
+   the frame is refused before decoding, its event a failure with the bit information NaN. An
+   invalid rotation alone (a cancelling sum) leaves the floor usable: it costs the correction and
+   the retry, not the frame.
+5. **Decode.** `fec` at the shape's code with the frame's acceptance (the CRC).
+6. **Recover.** One hypothesis, as DPSK's: the frame is read once more at the other absolute
+   CFO, chirp + r after a primary at the chirp's, the chirp's after a primary at chirp + r, and
+   a decode there is kept only if the CRC passes. The alternate is the chirp's, one per chirp: the
+   LTS pair, and so r, is common to every OFDM candidate of the geometry. It runs only when the
+   alternate is valid and distinct: r valid (3), and |r| above its standard error (closer, the
+   two reads differ by less than the reading knows; with an error of 0 any nonzero r is
+   distinct). A missing LTS, a cancelling sum or an r of 0 never run a second, identical decode.
+   Order, deadlines and budget: the primaries are tried in increasing airtime order, each at its
+   own end, and a primary success is published by its own end plus `decisionLag()`
+   (`robust_receiver.hpp`): a short accepted shape is never held for a longer one. Only after
+   every primary has failed is the alternate read, and the candidates decoded at it in the same
+   order, stopping at the first acceptance. A retry success or a total failure is published by
+   the longest candidate's end plus `decisionLag()`: a short shape that fails its primary and
+   decodes at the alternate is reported later than its own end would allow, by the longest
+   candidate's end minus its own (for example, a gap of ten wideband symbols at nominal stride is
+   11,200 samples, about 233 ms; the rules bound no gap, so each decision is scheduled from the
+   candidates' actual ends), because the longer candidates' primaries come first; with one
+   candidate the two coincide. A
+   retry success keeps the winning shape's own end and that decode's evidence. The alternate needs
+   no stream sample beyond the longest candidate's. No candidate consumes the retry for another: a
+   short false candidate refused at both CFOs leaves a later one its alternate. With the
+   fixed windows of step 2, N candidates and M symbols including the LTS pair and the longest
+   candidate's data, the reader extends at most two grids, at the chirp's CFO and at chirp + r.
+   Each uses one phase reference and computes each symbol's FFT once. Candidates share prefixes
+   and the chirp grid reuses the probe. This fixed placement costs at most 2M symbol FFTs,
+   2N FEC attempts and one event, independent of push size. The bound assumes unchanged
+   windows throughout the read. Any placement search must account for its own work. The
+   deadlines above exclude CPU time. The retry's win rate, its wrong accepts (a CRC pass on wrong
+   bits, scored by the truth) and its measured CPU are reported with the sync cost. A failed
+   retry changes nothing: the evidence stays the primary decode's.
+7. **Settle.** The decoded frame's CFO goes with its event; nothing in rx moves on a refused frame.
+8. **Emit** one `RxEvent`, by the deadline step 6 gives it: a primary success by its own end plus
+   `decisionLag()`, a retry success or a total failure by the longest candidate's end plus
+   `decisionLag()`. On total failure the event carries the OFDM shape the expectation names (link
+   expects it there, as a burst's member shape), else the attempt with the highest carrier SNR,
+   as now.
+
+**Tests** (rx, tx's frames through `sim`):
+- Every rung on both geometries decodes at a high SNR (30 dB), through rx.
+- Coordinates, both of them (the chirp's, where its meter reads, and the payload's origin): the
+  first and last symbol bodies' error against the truth, both orders, both geometries,
+  fractional starts, taps at 0 and 96 samples, ±200 ppm. With the ratio known, the corrected
+  origin cancels the first-order clock bias and leaves the chirp meter unmoved. Cold, check
+  the origin error `-(1.5 D - T/2) (ρ - 1)` against the CP. Account for path selection,
+  interpolation error and FFT window rounding separately. Test robust frames the same way.
+- Acquisition across the dial, -100 to +100 Hz.
+- CFO: an LTS symbol unheard (no floor: refused before decoding) and a cancelling sum (invalid:
+  no correction, no retry, the floor kept); a coherent 0 (valid, error 0: a measured 0, no
+  retry); a coherent quarter turn (59 carriers, readings 1 and i: 10.714 Hz, error 0) and its
+  slightly perturbed twin, the same eligibility (beyond the wideband bound: the primary at the
+  chirp's CFO, no primary correction; a retry);
+  a coherent rotation inside the bound (applied); a 7 Hz chirp read with a significant +2 Hz
+  residual: a 9 Hz primary wideband, a 7 Hz primary and a 9 Hz retry at 500 Hz (B 0.5 Hz); a
+  6 Hz residual against the 4.8 Hz bound (the primary at the chirp's CFO, no primary correction;
+  the retry at chirp + 6 Hz decodes); r at
+  each bound and the next value above it; readings near the wrap; a CRC refusal and a failed
+  retry (exactly one event, the evidence the primary's, nothing moved).
+- Noise: a missing LTS, too few pilots (the floor alone) and a successful retry (one decode's
+  evidence), each apart.
+- Shapes: several candidates with one accepted, all refused, a spurious chirp, and two candidates
+  with only the second recoverable at the alternate (four FEC attempts, two grids, one event;
+  all refused: the same counts, one event). Deadlines, shapes S and L ending at eS < eL: pushed
+  past eS + lag but short of eL, no event (no premature failure); with only S recoverable at the
+  alternate, exactly S's primary, L's primary, S's alternate, then one event by eL + lag with S's
+  end and S's alternate decode's CFO, EVM and bit information; an L primary success preempts the
+  alternate; an S primary success is published by eS + lag. Every rung of one geometry has the
+  same airtime at the production shapes (equal cells, a common pilot spacing), so the test takes
+  two legal shapes of different lengths, or a scheduling fixture, to make eS < eL.
+- Fixed placement under staggered pushes (1 sample to a whole frame) reuses the probe and
+  runs at most 2M symbol FFTs for M symbols across both CFOs.
+- Level and pushes: receive gain -40, 0 and +10 dB; push sizes down to 1 sample.
+
+**The sync cost** (tools, mine; a tool of its own, not `ofdm_fer`). One chirp + frame job per trial
+is rendered through `sim`, and the same received samples go to both arms. Both arms run rx's frame
+reader (steps 2-6) with the same CRC acceptance, retry policy, noise estimate, window rule, prior
+and code; the handed arm is given truth's origin, stride and dial in place of acquisition's, and
+nothing else differs. `ofdm_fer` cannot be an arm: it accepts on the transmitted bits (it can never
+accept wrong ones, and iterates past where a CRC would stop) and takes the noise it is handed. Every
+transmission is scored against the truth outside decoding, and counted once: a miss, a wrong lock, a
+decode failure, or a wrong accept (a CRC pass on wrong bits: one failed transmission); false events
+(an event where nothing was sent) are reported apart. The tool's own tests plant each: a wrong block
+that passes the CRC, a miss, an extra event. 200 frames a point at least, refined near the crossing;
+no pass by extrapolation. The shift is acquired minus handed (positive: what sync costs). Each
+resample of whole seeds' histories across the sweep refits both arms' 50 % crossings; a resample
+whose crossing is not bracketed in an arm is kept as a bound, never dropped, so an unbounded upper
+limit cannot pass. The budget, an engineering target: the 50 % FER point's shift has a one-sided 95
+% upper bound of +0.5 dB per rung and geometry on Good and Moderate; AWGN, Poor and a low-FER point
+are reported. M4 must still meet v1's anchors through rx, each with its provenance and its scale:
+v1's in-band average SNR to per-carrier Es/N0 is +0.35 dB wideband and +7.85 dB at 500 Hz (phy.md);
+neither converts a peak-referenced channel SNR to the data's average Es/N0, which tx's
+peak-to-average ratio sets and the test states.
+
+The pilots' residuals as the noise reading come from a separate experiment, not this design's
+evidence: phy.md's paired table, measured on #155's branch at 93d0f16b914f1e36b6654a4969967decf3961a71
+(v2-ofdm-residual; in v2 as 203da0ba), behind a 2.4 kHz filter: 171 frames decoded only with the
+residuals and 0 only with the LTS reading of 1600 wideband, 0 and 1 of 600 at 500 Hz. Its
+commands, seeds and paired counts are phy.md's, kept with that result.
 
 ## The tone ACK receiver (M3)
 

@@ -1,0 +1,186 @@
+#include "ofdm_fer/plan.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstdlib>
+#include <set>
+
+namespace ultra::ofdmfer {
+
+std::optional<sim::FadingProfile> profileOf(const std::string& name) {
+    if (name == "good") return sim::kItuGood;
+    if (name == "moderate") return sim::kItuModerate;
+    if (name == "poor") return sim::kItuPoor;
+    return std::nullopt;
+}
+
+namespace {
+
+std::optional<double> number(const std::string& text) {
+    if (text.empty()) return std::nullopt;
+    char* end = nullptr;
+    errno = 0;
+    const double value = std::strtod(text.c_str(), &end);
+    if (errno != 0 || end != text.c_str() + text.size() || !std::isfinite(value))
+        return std::nullopt;
+    return value;
+}
+
+std::optional<std::vector<double>> numbers(const std::string& list) {
+    std::vector<double> out;
+    std::size_t at = 0;
+    while (true) {
+        const std::size_t comma = list.find(',', at);
+        const std::optional<double> value = number(list.substr(at, comma - at));
+        if (!value) return std::nullopt;
+        out.push_back(*value);
+        if (comma == std::string::npos) return out;
+        at = comma + 1;
+    }
+}
+
+std::optional<std::uint64_t> whole(const std::string& text, std::uint64_t most) {
+    const std::optional<double> value = number(text);
+    if (!value || *value < 0.0 || *value > static_cast<double>(most) ||
+        std::floor(*value) != *value)
+        return std::nullopt;
+    return static_cast<std::uint64_t>(*value);
+}
+
+bool readRungs(const std::string& text, Plan& plan) {
+    const std::optional<std::vector<double>> codes = numbers(text);
+    if (!codes) return false;
+    for (const double code : *codes) {
+        if (std::floor(code) != code || code < 0.0 || code > 255.0) return false;
+        const Rung* rung = rungOfCode({static_cast<std::uint8_t>(code)});
+        if (rung == nullptr || rung->waveform != Waveform::Ofdm) return false;
+        plan.rungs.push_back(static_cast<std::uint8_t>(code));
+    }
+    return !plan.rungs.empty();
+}
+
+// The numeric options: each whole and in range, or finite.
+bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
+    const auto count = [&value](std::uint64_t least, std::uint64_t most, std::uint64_t& out) {
+        const std::optional<std::uint64_t> parsed = whole(value, most);
+        if (!parsed || *parsed < least) return false;
+        out = *parsed;
+        return true;
+    };
+    const auto real = [&value](double& out) {
+        const std::optional<double> parsed = number(value);
+        if (!parsed) return false;
+        out = *parsed;
+        return true;
+    };
+    if (key == "pilot-spacing") {
+        // 0 is the geometry's own; 1 would make every cell a pilot.
+        std::uint64_t d = 0;
+        if (!count(0, 32, d) || d == 1) return false;
+        plan.pilot_spacing = static_cast<std::size_t>(d);
+        return true;
+    }
+    if (key == "frames") return count(1, 1000000, plan.frames);
+    if (key == "seed") return count(0, 1ULL << 40U, plan.seed);
+    if (key == "jobs") return count(1, 64, plan.jobs);
+    if (key == "dial-hz") {
+        // The tool limits the sweep to the specified acquisition range, +-100 Hz (SPEC: the
+        // chirp's CFO, and the truth tests' CFO range); the path's and the front end's phases stay
+        // exact over any run. (At -1000 Hz the wideband band's low carriers pass 0 Hz: in the
+        // tool's wideband fixture no frame decodes there.)
+        return real(plan.dial_hz) && std::abs(plan.dial_hz) <= 100.0;
+    }
+    if (key == "require-fer") return real(plan.require_fer);
+    if (key == "advance" || key == "lock-error") {
+        double value_read = 0.0;
+        if (!real(value_read)) return false;
+        (key == "advance" ? plan.advance : plan.lock_error) = value_read;
+        return true;  // the range is the geometry's CP (planOf)
+    }
+    return false;
+}
+
+bool readOption(const std::string& key, const std::string& value, Plan& plan) {
+    if (key == "rung") return readRungs(value, plan);
+    if (key == "snr-db") {
+        // Within [-60, 120] dB the noise and the signal stay far from underflow and overflow.
+        const auto list = numbers(value);
+        plan.snrs = list.value_or(std::vector<double>{});
+        return list.has_value() && std::all_of(plan.snrs.begin(), plan.snrs.end(), [](double snr) {
+                   return snr >= -60.0 && snr <= 120.0;
+               });
+    }
+    if (key == "fading") {
+        plan.fading = value;
+        return value == "awgn" || profileOf(value).has_value();
+    }
+    if (key == "geometry") {
+        plan.narrow = value == "narrow";
+        return value == "wide" || value == "narrow";
+    }
+    if (key == "noise") {
+        for (const NoiseSource source :
+             {NoiseSource::Truth, NoiseSource::Read, NoiseSource::Flat, NoiseSource::Residual}) {
+            if (value == noiseName(source)) {
+                plan.noise = source;
+                return true;
+            }
+        }
+        return false;
+    }
+    if (key == "if-filter") {
+        // Designed once, before any worker starts: a filter that cannot keep its promise is
+        // refused here.
+        const std::optional<std::vector<double>> edges = numbers(value);
+        if (!edges || edges->size() != 2) return false;
+        plan.if_filter = sim::IfFilter::design({.low_hz = (*edges)[0], .high_hz = (*edges)[1]});
+        return plan.if_filter.has_value();
+    }
+    if (key == "prior") {
+        plan.channel_prior = value == "channel";
+        return value == "design" || value == "channel";
+    }
+    if (key == "outcomes") {
+        plan.outcomes = value;
+        return !value.empty();
+    }
+    return readNumber(key, value, plan);
+}
+
+}  // namespace
+
+phy::OfdmGeometry geometryOf(const Plan& plan) {
+    return plan.narrow ? phy::kNarrowOfdm : phy::kWideOfdm;
+}
+
+std::size_t spacingOf(const Plan& plan, const Rung& rung) {
+    return plan.pilot_spacing == 0 ? phy::pilotSpacing(geometryOf(plan), rung) : plan.pilot_spacing;
+}
+
+std::optional<Plan> planOf(int argc, char** argv) {
+    Plan plan;
+    std::set<std::string> seen;
+    if (argc % 2 == 0) return std::nullopt;
+    for (int i = 1; i + 1 < argc; i += 2) {
+        const std::string flag = argv[i];
+        if (flag.rfind("--", 0) != 0 || !seen.insert(flag).second) return std::nullopt;
+        if (!readOption(flag.substr(2), argv[i + 1], plan)) return std::nullopt;
+    }
+    if (plan.rungs.empty() || plan.snrs.empty()) return std::nullopt;
+    const auto cp = static_cast<double>(geometryOf(plan).cp_samples);
+    if (plan.advance && (*plan.advance < 0.0 || *plan.advance > cp)) return std::nullopt;
+    if (plan.lock_error && std::abs(*plan.lock_error) > cp) return std::nullopt;
+    // Every frame the plan asks for can be built, before any worker starts.
+    for (const std::uint8_t code : plan.rungs) {
+        const Rung& rung = *rungOfCode({code});
+        if (!phy::isValid({.geometry = geometryOf(plan),
+                           .modulation = rung.modulation,
+                           .pilot_spacing = spacingOf(plan, rung),
+                           .air_bits = airBitsOf(rung)}))
+            return std::nullopt;
+    }
+    return plan;
+}
+
+}  // namespace ultra::ofdmfer

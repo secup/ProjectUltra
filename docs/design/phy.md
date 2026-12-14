@@ -261,6 +261,8 @@ top 500 Hz carrier, at 1757.8 Hz, outside a 1250-1750 Hz filter.)
 ### Frame
 
 [LTS][LTS][data symbols], each symbol CP + FFT, at the same per-carrier power throughout.
+The per-carrier power is the nominal one; what peak control does to the data's gain and the
+joins is tx's contract (tx.md), and the LTS measures the reference, not the data.
 
 - **LTS:** unit modulus on every carrier, phases for the lowest envelope crest: Newman's phases
   and 31 drawn starts, each refined by alternating projections (clip the envelope at its mean
@@ -361,30 +363,48 @@ clock ratio) and the CFO.
   sample, never from an absolute sample count, then read by one FFT. The window's fractional
   start and the advance are removed as a phase ramp over the passband bins, so a drifting card's
   symbols stay aligned to a fraction of a sample (100 ppm moves a 1.24 s frame by 6 samples).
+- **Read as the stream arrives** (`OfdmGridReader`). A frame's grid is read symbol by symbol as
+  each window arrives whole in the samples the caller keeps: each symbol's FFT runs once, at the
+  grid's one phase reference, by the same routine the one-shot `OfdmFrontEnd::read` uses
+  (`readSymbol`), so a stream pushed in any pieces reads the same cells bit for bit. A candidate
+  reads its own prefix; a second CFO is a second grid (rx's budget: two grids, each symbol's FFT
+  at most once per grid, docs/design/rx.md, OFDM step 6). A window that opened before the samples
+  kept is unheard, never read from samples that are gone. Tested: a sample at a time and in
+  pieces up to 6000, both geometries, at 7.3 Hz and 150 ppm, the cells the one-shot read's and
+  the FFT count the heard symbols' (`theGridReaderReadsTheStreamInAnyPiecesWithEachFftOnce`; a
+  reader recomputing from symbol 0 on each push fails it).
 - **Drift within a window** is not removed: a carrier at bin b slides by b (ratio - 1) bins over
   the window, which leaks (pi b (ratio - 1))^2 / 3 of its power to its neighbours (-39 dB on the
   top wideband carrier at 100 ppm) and turns it by a fixed pi b (ratio - 1), which the channel
   estimate takes as part of H. Resampling by the tracked ratio would remove both, if a rung ever
   needs it (measured in the front end's test at +-200 ppm).
-- **The window's place.** The window opens a samples before the symbol's body, in the part of
-  the CP the channel leaves free: a <= CP - tau_ext avoids the previous symbol's echo, and
-  a >= 0 the next symbol's start. a is placed at the free part's centre, (CP - tau_ext) / 2,
-  with tau_ext the LTS delay reading's upper bound.
-  - The first read (the LTS alone, before any reading) takes the design channel, tau_ext = CP,
-    so a = 0. The frame is read again at the derived a in the second read the residual CFO
-    costs anyway.
-  - Why the centre: the analytic signal of a real CP-OFDM stream carries the Hilbert transform's
-    1/t tails from every symbol boundary, because the low carriers' sidelobes cross DC. They are
-    physical (an SSB link's offset and phase act on the analytic signal), not a receiver
-    artifact, and they fall off with the distance to the boundary. Measured on a clean channel
+- **The window's place.** Let C be the CP length, D the path delay span and E the error
+  of the predicted first body, positive late. Opening a samples before that prediction
+  excludes both neighbouring symbols in the ideal cyclic model exactly when
+  `a - (C - D) <= E <= a`. The centre `a = (C - D) / 2` gives equal margins about zero.
+  - M4 uses the design D = 96 samples (2 ms) throughout each frame. The advance is 0
+    wideband (C = 96) and 48 at 500 Hz (C = 192). The LTS pair and data use the same
+    placement at both CFOs. For a declared [L, U] of errors that fits, the equal-margin
+    advance would be `(C - D + L + U) / 2` (rx.md, OFDM frames, step 2).
+  - At 500 Hz, 64QAM R3/4 on AWGN at 17 dB decoded from 96 early to 64 late with a = 48
+    (`13e4c325`, `ofdm_fer --noise residual --advance A --lock-error E`, 200 frames from
+    seed 1001). At +64 the window already overruns by 16 samples. Those decodes measure
+    tolerance to lost orthogonality. At a = 4 and E = +32, the same seeds at `849be4a1`
+    gave 6/200 with residual noise and 3/200 with the default truth noise (rx.md, step 2).
+  - The Hann profile proposal was withdrawn. Coherent paths can move its minimum outside
+    the clean interval. Step 2 of rx.md records the counterexample and the separate test
+    required before considering an LTS difference-energy search. Neither moves the grid.
+  - Boundary effects also matter. The analytic signal of a real CP-OFDM stream carries the
+    Hilbert transform's 1/t tails from every symbol boundary, because the low carriers'
+    sidelobes cross DC. An SSB link's offset and phase act on that analytic signal. The tails
+    fall off with distance from the boundary. On a clean channel
     with the ideal analytic signal, the wideband read's error is -33 dB mean, -25 dB on the
     lowest carrier at a = 4, and -40 / -30 dB at a = 48. At 500 Hz, far from DC, it is -50 dB
     at a = 4 and -66 dB at the centre.
-  - ITU Poor (2 ms, the whole CP) leaves a = 0 and no timing margin: a measured loss, not a
-    design flaw to hide. The first regression places taps at 0 and 96 samples and sweeps a over
-    -1, 0, 1, 4 and CP - 4. The CP grows only if that loss is measured large; a TX symbol-edge
-    window, which would shrink the transients at their source, is a candidate on the same
-    terms.
+  - On wideband, ITU Poor spends the whole CP (2 ms), leaving a = 0 and no timing margin.
+    At 500 Hz the same span leaves 48 samples on each side. The first regression places
+    taps at 0 and 96 samples and sweeps a over -1, 0, 1, 4 and CP - 4. Consider a longer CP
+    or a TX symbol-edge window only if the measured loss warrants the change.
 - **Unheard symbols** (`heardSymbol`) give erasures and enter no statistic.
 - **The image** is the analytic filter's stopband, tested at CFO +-100 Hz. v1 mixed the real
   signal with no filter and leaked a mirror image at any CFO.
@@ -467,6 +487,12 @@ clock ratio) and the CFO.
   wideband, +-10.7 Hz at 500 Hz, unwrapped against the coarse CFO; the pilots' slope refines it. They are removed by the `ResidualCfo` rule DPSK uses; the frame is then
   demodulated again at the corrected CFO, so the inter-carrier interference goes too. Measured
   per frame and reported; the tracker's certification rules are sync's.
+  - **The rotation's validity is apart from its error** (`LtsReading::rotation_valid`). The pair
+    has an angle when both symbols were heard and its weighted resultant is nonzero; a
+    cancelling sum has none, and its residual and error are NaN and nothing is significant (the
+    channel and the difference are still read, unrotated: the noise floor needs no rotation). A
+    perfectly coherent pair has an angle and an error of 0 (roundoff below 0 clamped to 0): a
+    measured value, valid, never mistaken for a missing one. Until M4 both read error 0.
   - **The pair's fit is weighted by each carrier's noise** (`readLts`). The plain sum of
     y1 conj(y0) is the maximum-ratio fit only where the noise is flat: a carrier of QRM 40 dB
     over the noise, redrawn independently in each symbol, has a product of the QRM's size and
@@ -570,7 +596,17 @@ its true error on ITU Good at 25 dB.
     so a step keeps a single split's power and a spike is cut out whole. Both tails are summed
     in logs where they are small: a tail taken as 1 - CDF rounds to 0 under 1e-16, and a deep
     step's two candidates were then told apart by rounding (a run one carrier short of a 40 dB
-    step's edge won, and read the edge on its own, 30 dB low). Plain binary
+    step's edge won, and read the edge on its own, 30 dB low).
+    For integer counts, let `p_j` be the binomial mass at j hits in `n = total - 1`
+    trials with probability x equal to the share. The Beta CDF is the mass at or above
+    `k = inside`. Divide that mass by its first term. The resulting ratio obeys
+    `R_n = 1`, `R_(j-1) = 1 + R_j (total-j)/j x/(1-x)` by adjacent binomial coefficients.
+    Counting misses gives the same ratio S for the other side, relative to `p_(k-1)`.
+    The CDF is `1 / (1 + (S/R_k) (k/(total-k)) ((1-x)/x))`. Each worker computes the
+    ratios in logs with `log(1+exp(t)) = max(t,0) + log1p(exp(-abs(t)))`. This keeps
+    deep tails finite without subtracting large log factorials or sharing the sign flag
+    that `lgamma` writes on some platforms. Both recurrences together take `total - 2`
+    steps per nondegenerate CDF, with constant storage. Plain binary
     segmentation lumped a QRM carrier's neighbour with it; fixed windows smeared a 10 dB step
     over four carriers. On synthetic readings (`tests/phy/test_ofdm_meter.cpp`, 4000 frames):
     flat noise reads as the whole band's mean (dB error within 10 % of it; false cuts 0.075 %

@@ -12,6 +12,23 @@
 
 namespace ultra::phy {
 
+namespace {
+
+double logOnePlusExp(double value) {
+    return std::max(value, 0.0) + std::log1p(std::exp(-std::abs(value)));
+}
+
+double logTailRatio(std::size_t first, std::size_t total, double log_odds) {
+    double weight = 0.0;
+    for (std::size_t hits = total - 1; hits > first; --hits) {
+        const double ratio = static_cast<double>(total - hits) / static_cast<double>(hits);
+        weight = logOnePlusExp(weight + (std::log(ratio) + log_odds));
+    }
+    return weight;
+}
+
+}  // namespace
+
 double logShareCdf(std::size_t inside, std::size_t total, double share) {
     if (std::isnan(share)) return share;
     // The degenerate laws: a run of no reading holds none of the sum, one of every reading all.
@@ -21,25 +38,12 @@ double logShareCdf(std::size_t inside, std::size_t total, double share) {
     if (!(share < 1.0)) return 0.0;
     // P(Beta(a, b) <= x) = P(Binomial(a + b - 1, x) >= a) for whole a and b, summed in logs (a
     // tail of a deep step is far under the smallest double).
-    const std::size_t trials = total - 1;
-    const double log_x = std::log(share);
-    const double log_rest = std::log1p(-share);
-    const double log_all = std::lgamma(static_cast<double>(trials) + 1.0);
-    double peak = -std::numeric_limits<double>::infinity();
-    double sum = 0.0;  // of exp(term - peak)
-    for (std::size_t j = inside; j <= trials; ++j) {
-        const auto jd = static_cast<double>(j);
-        const auto rest = static_cast<double>(trials - j);
-        const double term = log_all - std::lgamma(jd + 1.0) - std::lgamma(rest + 1.0) + jd * log_x +
-                            rest * log_rest;
-        if (term > peak) {
-            sum = sum * std::exp(peak - term) + 1.0;
-            peak = term;
-        } else {
-            sum += std::exp(term - peak);
-        }
-    }
-    return std::min(peak + std::log(sum), 0.0);
+    const double log_odds = std::log(share) - std::log1p(-share);
+    const std::size_t outside = total - inside;
+    const double upper = logTailRatio(inside, total, log_odds);
+    const double lower = logTailRatio(outside, total, -log_odds);
+    const double split = static_cast<double>(inside) / static_cast<double>(outside);
+    return -logOnePlusExp((lower - upper) + (std::log(split) - log_odds));
 }
 
 double shareCdf(std::size_t inside, std::size_t total, double share) {

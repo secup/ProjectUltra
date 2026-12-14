@@ -2,8 +2,9 @@
 
 // Each frame's outcome as one CSV line, appended to a file across runs, so that two runs' arms
 // can be paired frame by frame (tools/ofdm_fer/paired_outcomes.py): every input that makes a
-// frame (rung, geometry, channel, IF filter, dial, pilot spacing, prior, SNR, seed) is a column,
-// and each run's lines carry a run id. A file holding another header is refused, never mixed.
+// frame (rung, geometry, channel, IF filter, dial, pilot spacing, the window's advance as read
+// and the lock error, prior, SNR, seed) is a column, and each run's lines carry a run id. A file
+// holding another header is refused, never mixed.
 
 #include <cstdint>
 #include <fstream>
@@ -13,8 +14,8 @@
 namespace ultra::ofdmfer {
 
 inline constexpr const char* kOutcomesHeader =
-    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,prior,noise,snr_db,seed,decoded,"
-    "residual_read";
+    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,"
+    "snr_db,seed,decoded,residual_read";
 
 // One point's columns before its frames: every input but the seed, as the row prints them.
 struct OutcomePoint {
@@ -24,6 +25,8 @@ struct OutcomePoint {
     const std::string& if_filter;
     const std::string& dial_hz;
     std::size_t pilot_spacing;
+    const std::string& advance;     // the advance the grid read with (windowAdvance), never "none"
+    const std::string& lock_error;  // 0 when none was given
     const char* prior;
     const char* noise;
     const std::string& snr_db;

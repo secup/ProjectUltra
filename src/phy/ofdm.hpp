@@ -17,7 +17,11 @@
 
 namespace ultra::phy {
 
-// The CP is the design channel's delay (ITU Poor, 2 ms) and doubles with the FFT; the carriers
+// The design channel's delay (ITU Poor: two equal paths 2 ms apart), the longest the modem is
+// specified for: the CP is sized for it, and the chirp's phantom bound is taken at it.
+inline constexpr double kDesignDelayS = 0.002;
+
+// The CP is the design channel's delay (kDesignDelayS) and doubles with the FFT; the carriers
 // are contiguous, an odd count centred on kOfdmCentreHz.
 struct OfdmGeometry {
     std::size_t fft_size;

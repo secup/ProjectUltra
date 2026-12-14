@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -17,9 +18,9 @@ namespace ultra::phy {
 // Where a frame's symbols sit in the analytic span: symbol s (the LTS pair first) starts, CP
 // included, at first + s * stride, the stride being symbolSamples at the session's clock ratio;
 // the CFO to mix them down by; and how many samples before each symbol's body its FFT window
-// opens. The window belongs in the CP the channel leaves free, at its centre:
-// backoff = (CP - tau_ext) / 2, and 0 before any delay reading (docs/design/phy.md, the
-// window's place).
+// opens. The caller passes the centre of the free CP, backoff = (CP - D) / 2. With the
+// design delay D = 96 samples this is 0 wideband and 48 at 500 Hz (docs/design/phy.md).
+// The default below is a literal zero for a window at the body.
 struct OfdmGridRead {
     double first;
     double stride;
@@ -51,10 +52,58 @@ class OfdmFrontEnd {
     void read(const OfdmGridRead& grid, std::span<const dsp::Complex> analytic, std::size_t symbols,
               OfdmCells& cells);
 
+    // Symbol s's cells into `cells` (sized for it) from its FFT window, which opens at sample
+    // `start` of the grid's coordinates (`window` its fft_size samples): what read and
+    // OfdmGridReader both do, so a symbol reads alike whichever reads it. An all-zero window is
+    // unheard and runs no FFT.
+    void readSymbol(const OfdmGridRead& grid, std::size_t s, std::size_t start,
+                    std::span<const dsp::Complex> window, OfdmCells& cells);
+
+    // Where symbol s's FFT window opens in the grid's coordinates (it may be negative).
+    double windowStart(const OfdmGridRead& grid, std::size_t s) const;
+
+    const OfdmGeometry& geometry() const { return geometry_; }
+    // FFTs run since construction: the budget's count (docs/design/rx.md, OFDM step 6).
+    std::size_t transforms() const { return transforms_; }
+
    private:
     OfdmGeometry geometry_;
     dsp::Fft fft_;
     std::vector<dsp::Complex> work_;
+    std::size_t transforms_ = 0;
+};
+
+// One frame's grid read as its stream arrives: each symbol's FFT once, as soon as its whole
+// window has arrived, all at the grid's one phase reference, so a stream pushed in any pieces
+// reads the cells OfdmFrontEnd::read reads at once (docs/design/rx.md, OFDM step 6: two grids at
+// most, each symbol's FFT once). Symbols are decided in order; a candidate reads its own prefix.
+// The front end is borrowed: it must outlive the reader, and serve one reader at a time.
+class OfdmGridReader {
+   public:
+    OfdmGridReader(OfdmFrontEnd& front_end, const OfdmGridRead& grid, std::size_t symbols);
+
+    // `stream` holds the grid's samples [offset, offset + stream.size()), everything the caller
+    // keeps so far. Every next symbol before `through` whose window now lies wholly in it is read;
+    // one whose window opened before 0 or before `offset` (samples no longer kept) is unheard.
+    // `through` lets a probe read the LTS pair alone and the rest later, each FFT still once.
+    void extend(std::span<const dsp::Complex> stream, std::size_t offset,
+                std::size_t through = std::numeric_limits<std::size_t>::max());
+    // No more samples come: every symbol not yet decided is unheard.
+    void finish();
+
+    // Symbols decided so far (read, or unheard), in order from the first LTS symbol.
+    std::size_t decided() const { return decided_; }
+    const OfdmGridRead& grid() const { return grid_; }
+    // The first `symbols` symbols' cells (at most decided()), for a candidate of that length.
+    OfdmCells prefix(std::size_t symbols) const;
+    // The symbols the grid was made for.
+    std::size_t symbols() const { return cells_.heard.size(); }
+
+   private:
+    OfdmFrontEnd* front_end_;
+    OfdmGridRead grid_;
+    OfdmCells cells_;
+    std::size_t decided_ = 0;
 };
 
 // What the LTS pair says. Its two symbols, a stride apart, carry the same cells: their rotation
@@ -62,9 +111,17 @@ class OfdmFrontEnd {
 // plus the channel's own change over one stride.
 struct LtsReading {
     bool heard = false;  // both symbols heard; nothing else is read otherwise
-    double residual_hz = 0.0;
-    double residual_sigma_hz = 0.0;  // its standard error (delta method)
-    bool significant = false;        // Rayleigh, then kResidualSignificance standard errors
+    // The rotation has an angle: both symbols heard and the pair's resultant nonzero (a cancelling
+    // sum has none). Carried apart from its error, which may be 0 (a perfectly coherent pair has
+    // a well-defined angle and no scatter): validity never rests on the error's sign. Without it
+    // the residual and its error are NaN and nothing is significant; the channel and the
+    // difference below are still read (the noise floor needs no rotation).
+    bool rotation_valid = false;
+    double residual_hz = std::numeric_limits<double>::quiet_NaN();
+    double residual_sigma_hz = std::numeric_limits<double>::quiet_NaN();  // delta method
+    // Rayleigh, then |residual| strictly beyond kResidualSignificance standard errors: a measured
+    // 0 is never significant, a coherent pair's nonzero rotation (error 0) always.
+    bool significant = false;
     // Per carrier, with the pair de-rotated by the reading: the mean over the LTS cell (the channel
     // at the pair's centre, noise sigma^2 / 2) and |y1 - y0|^2 / 2, whose mean is
     // sigma^2 + (1 - R_t(stride)) |H|^2 (the fit's lost degree of freedom restored).
@@ -138,7 +195,7 @@ struct ChannelPrior {
 };
 
 // ITU Poor: 1 Hz, two equal paths 2 ms apart.
-inline constexpr ChannelPrior kDesignChannel{.doppler_hz = 1.0, .delay_rms_s = 0.001};
+inline constexpr ChannelPrior kDesignChannel{.doppler_hz = 1.0, .delay_rms_s = kDesignDelayS / 2.0};
 
 // The observations each cell's estimate draws on, the ones the model correlates most with it: a
 // CPU budget, a Cholesky of this size per cell (6 ms a 653 ms wideband frame on an M-series Mac).
