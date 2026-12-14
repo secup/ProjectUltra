@@ -55,6 +55,7 @@ struct Truth {
 };
 
 std::uint32_t checkKey();
+rx::OfdmOrigin originOf(const phy::OfdmGeometry& g, double start, double ratio, double cfo_hz);
 Arm score(const Truth& truth, std::span<const Lock> locks, const rx::OfdmDecision& decision);
 std::size_t extras(const Truth& truth, std::span<const Lock> locks);
 

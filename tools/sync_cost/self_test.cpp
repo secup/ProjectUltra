@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <stdexcept>
 #include <utility>
 
@@ -74,6 +75,56 @@ void plateau() {
           "one SNR cannot establish a crossing");
 }
 
+// The 200 paired step responses split equally on each threshold. A coarse grid
+// can miss both steps completely and yield a spurious zero bootstrap width.
+Estimate steps(std::initializer_list<double> levels, double acquired, double handed) {
+    std::vector<Point> sweep;
+    for (const double db : levels) {
+        Point point{db, {}};
+        for (int seed = 0; seed < 200; ++seed) {
+            const auto decoded = [&](double x) { return db > x || (db == x && seed < 100); };
+            point.seeds.push_back({decoded(acquired), decoded(handed)});
+        }
+        sweep.push_back(std::move(point));
+    }
+    return estimate(sweep);
+}
+
+void gridResolution() {
+    const auto coarse = steps({20, 30}, 26, 23);
+    check(coarse.upper95 == 0.0 && coarse.budget_bounds.low == -10.0 &&
+              coarse.budget_bounds.high == 10.0 && verdict(coarse, "good", 200) == Verdict::Refine,
+          "saturation cannot certify a zero shift");
+    const auto one = steps({20, 23, 30}, 26, 23);
+    check(one.handed_grid.low == 23 && one.handed_grid.high == 23 &&
+              verdict(one, "moderate", 200) == Verdict::Refine,
+          "one resolved arm is insufficient");
+    const auto separated = steps({22.875, 23, 23.125, 25.875, 26, 26.125}, 26, 23);
+    check(separated.budget_bounds.low == separated.lower95 &&
+              separated.budget_bounds.high == separated.upper95 && separated.lower95 > 0.5 &&
+              verdict(separated, "good", 200) == Verdict::Fail,
+          "exact hits recover both sampling bounds without doubling a three dB shift");
+    const auto same = steps({22.875, 23, 23.125}, 23, 23);
+    check(same.budget_bounds.low == same.lower95 && same.budget_bounds.high == same.upper95 &&
+              same.upper95 == 0.0 && verdict(same, "moderate", 200) == Verdict::Pass &&
+              verdict(same, "good", 199) == Verdict::ReportOnly &&
+              verdict(same, "poor", 200) == Verdict::ReportOnly,
+          "identical resolved arms pass only under the specified conditions");
+    const auto fine = steps({22.95, 23.05}, 23, 23);
+    check(std::abs(fine.budget_bounds.high - fine.upper95 - 0.1) < 1e-12 &&
+              verdict(fine, "good", 200) == Verdict::Pass,
+          "two half-step uncertainties add one grid spacing");
+}
+
+void windowPolicy() {
+    for (const double ratio : {1.0, 1.0002}) {
+        const auto wide = originOf(phy::kWideOfdm, 0.0, ratio, 7.3);
+        const auto narrow = originOf(phy::kNarrowOfdm, 0.0, ratio, 7.3);
+        check(wide.advance == 0.0 && narrow.advance == 48.0,
+              "the acquired and handed clocks share the nominal window");
+    }
+}
+
 void scoring() {
     const auto key = checkKey();
     std::vector<std::uint8_t> content(wire::kHeadBytes);
@@ -143,6 +194,8 @@ int selfTest() {
     pairedShift();
     censoredTail();
     plateau();
+    gridResolution();
+    windowPolicy();
     scoring();
     cleanCapture(phy::kWideOfdm, sync::ChirpOrder::UpDown, 200.0);
     cleanCapture(phy::kNarrowOfdm, sync::ChirpOrder::DownUp, -25.0);

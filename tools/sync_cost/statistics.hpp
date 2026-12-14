@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace ultra::synccost {
@@ -27,7 +29,11 @@ struct Estimate {
     Interval acquired;
     Interval handed;
     Interval shift;
+    double lower95;
     double upper95;
+    Interval acquired_grid;
+    Interval handed_grid;
+    Interval budget_bounds;
     std::size_t unbracketed;
     Interval low_fer_snr;                  // handed 10% FER
     std::optional<Interval> acquired_fer;  // over that SNR range if bracketed
@@ -36,5 +42,8 @@ struct Estimate {
 // One bootstrap percentile every 0.01 percentage point. The upper 5% contains 500 draws.
 inline constexpr std::size_t kResamples = 10000;
 Estimate estimate(std::span<const Point> sweep);
+
+enum class Verdict : std::uint8_t { Pass, Fail, Refine, ReportOnly };
+Verdict verdict(const Estimate& result, std::string_view channel, std::size_t frames);
 
 }  // namespace ultra::synccost

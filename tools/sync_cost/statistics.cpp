@@ -51,7 +51,10 @@ std::vector<double> fit(std::span<const Point> sweep, std::span<const std::size_
     return wins;
 }
 
-Interval crossing(std::span<const Point> sweep, std::span<const double> wins, double target = 0.5) {
+enum class Fit : std::uint8_t { Linear, Bracket };
+
+Interval crossing(std::span<const Point> sweep, std::span<const double> wins, double target = 0.5,
+                  Fit fit = Fit::Linear) {
     constexpr double kInfinity = std::numeric_limits<double>::infinity();
     const auto [begin, end] = std::equal_range(wins.begin(), wins.end(), target);
     const auto i = static_cast<std::size_t>(begin - wins.begin());
@@ -61,6 +64,7 @@ Interval crossing(std::span<const Point> sweep, std::span<const double> wins, do
     if (i != j)
         return {i == 0 ? -kInfinity : sweep[i].snr_db,
                 j == wins.size() ? kInfinity : sweep[j - 1].snr_db};
+    if (fit == Fit::Bracket) return {sweep[i - 1].snr_db, sweep[i].snr_db};
     const double share = (target - wins[i - 1]) / (wins[i] - wins[i - 1]);
     const double x = std::lerp(sweep[i - 1].snr_db, sweep[i].snr_db, share);
     return {x, x};
@@ -95,6 +99,43 @@ void validate(std::span<const Point> sweep) {
     }
 }
 
+struct Bootstrap {
+    Interval limits;
+    std::size_t unbracketed;
+};
+
+Bootstrap bootstrap(std::span<const Point> sweep, std::vector<std::size_t>& draws) {
+    // Resample seed indices once per replicate and use them for every level of both arms.
+    sim::Random random = sim::Random(1).child("sync_cost bootstrap");
+    std::vector<double> lower, upper;
+    lower.reserve(kResamples);
+    upper.reserve(kResamples);
+    std::size_t unbracketed = 0;
+    for (std::size_t b = 0; b < kResamples; ++b) {
+        for (std::size_t& i : draws)
+            i = static_cast<std::size_t>(random.uniform() * static_cast<double>(draws.size()));
+        const Interval shift = difference(crossing(sweep, fit(sweep, draws, &Pair::acquired)),
+                                          crossing(sweep, fit(sweep, draws, &Pair::handed)));
+        if (!std::isfinite(shift.low) || !std::isfinite(shift.high)) ++unbracketed;
+        lower.push_back(shift.low);
+        upper.push_back(shift.high);
+    }
+    // Nearest ranks for two one-sided limits. Include infinite endpoints.
+    constexpr std::size_t kLow = (5 * kResamples + 99) / 100;
+    constexpr std::size_t kHigh = (95 * kResamples + 99) / 100;
+    std::sort(lower.begin(), lower.end());
+    std::sort(upper.begin(), upper.end());
+    return {{lower[kLow - 1], upper[kHigh - 1]}, unbracketed};
+}
+
+// Replace the observed interpolated shift with its enclosing grid bounds, keeping
+// just the sampling margins. An exact hit adds zero to the corresponding limit.
+Interval budgetBounds(Interval shift, Interval grid, Interval limits) {
+    constexpr double kInfinity = std::numeric_limits<double>::infinity();
+    if (!std::isfinite(shift.low) || !std::isfinite(shift.high)) return {-kInfinity, kInfinity};
+    return {limits.low + (grid.low - shift.low), limits.high + (grid.high - shift.high)};
+}
+
 }  // namespace
 
 Estimate estimate(std::span<const Point> sweep) {
@@ -105,25 +146,30 @@ Estimate estimate(std::span<const Point> sweep) {
     const auto h = fit(sweep, draws, &Pair::handed);
     const Interval acquired = crossing(sweep, a);
     const Interval handed = crossing(sweep, h);
+    const Interval shift = difference(acquired, handed);
+    const Interval ag = crossing(sweep, a, 0.5, Fit::Bracket);
+    const Interval hg = crossing(sweep, h, 0.5, Fit::Bracket);
+    const Bootstrap sample = bootstrap(sweep, draws);
+    const auto bounds = budgetBounds(shift, difference(ag, hg), sample.limits);
     const Interval low = crossing(sweep, h, 0.9);
-    // Resample seed indices once per replicate and use them for every level of both arms.
-    sim::Random random = sim::Random(1).child("sync_cost bootstrap");
-    std::vector<double> upper;
-    upper.reserve(kResamples);
-    std::size_t unbracketed = 0;
-    for (std::size_t b = 0; b < kResamples; ++b) {
-        for (std::size_t& i : draws)
-            i = static_cast<std::size_t>(random.uniform() * static_cast<double>(draws.size()));
-        const Interval shift = difference(crossing(sweep, fit(sweep, draws, &Pair::acquired)),
-                                          crossing(sweep, fit(sweep, draws, &Pair::handed)));
-        if (!std::isfinite(shift.low) || !std::isfinite(shift.high)) ++unbracketed;
-        upper.push_back(shift.high);
-    }
-    // Nearest rank. A censored upper end contributes +infinity, even at the percentile.
-    constexpr std::size_t kRank = (95 * kResamples + 99) / 100;
-    std::sort(upper.begin(), upper.end());
-    return {acquired,    handed, difference(acquired, handed), upper[kRank - 1],
-            unbracketed, low,    lowFer(sweep, a, low)};
+    return {acquired,
+            handed,
+            shift,
+            sample.limits.low,
+            sample.limits.high,
+            ag,
+            hg,
+            bounds,
+            sample.unbracketed,
+            low,
+            lowFer(sweep, a, low)};
+}
+
+Verdict verdict(const Estimate& result, std::string_view channel, std::size_t frames) {
+    if ((channel != "good" && channel != "moderate") || frames < 200) return Verdict::ReportOnly;
+    if (result.budget_bounds.high <= 0.5) return Verdict::Pass;
+    if (result.budget_bounds.low > 0.5) return Verdict::Fail;
+    return Verdict::Refine;
 }
 
 }  // namespace ultra::synccost
