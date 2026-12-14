@@ -957,12 +957,57 @@ slope much faster, even at fixed delays. Near a spectral null the phase
 can wind by a full turn. Treat this as a clock measurement with a calibrated
 variance and a possible channel bias. M4 uses it only within the frame.
 At M5 it may be an input to the session tracker, which retains authority
-over certification. Apply the local estimate only if its uncertainty
-interval reduces the worst timing error compared with the nominal ratio,
-including the origin. For example, if the
-interval for ε is [a,b], a local estimate c must have
-`max(|c−a|, |c−b|) < max(|a|, |b|)` and [a,b] must exclude zero drift.
-Otherwise keep the original grid. Report how often abstention still costs a decode.
+over certification. Reject a detected cycle slip outright. Increasing the
+variance of a phase assigned to the wrong turn does not make it unbiased.
+
+**Shrinkage diagnostic.** Reuse the 3584 first-pass cases above. Estimate
+a frame's uncertainty by leaving out each pilot residue in turn. If e_j
+is the rate in ppm without residue j and e_bar their mean, the delete-one
+jackknife gives `σ_m² = (d−1)/d × sum((e_j − e_bar)²)`. This keeps repeated
+observations of a carrier together. A bias shared by several residues may
+have little effect on that scatter.
+
+For an unbiased measurement independent of a zero-mean clock prior, the
+linear least-squares estimate is
+
+    ε_hat = ε_meas × σ_p² / (σ_p² + σ_m²)
+
+Use σ_p = 50 ppm as a sensitivity assumption. No device population was
+measured. Run the reader again on the same input, adjusting both the origin
+and stride by this estimate and leaving the CFO and advance alone. For this
+diagnostic test the formula without a slip veto so failures remain visible.
+As a separate control weight each carrier's phase slope by its mean received
+pilot power, centring carrier indices by those weights within each residue.
+This approximates inverse phase variance in a static channel at high SNR.
+
+Each row pools seven offsets, both orders and 32 seeds. The two error columns
+show mean / SD in ppm. Compare RMS predicted σ_m with the raw measurement's
+RMS error. Coverage counts errors within ±1.96 σ_m. The last column shows
+correct blocks at nominal timing, then gains and losses from shrinkage
+of the unweighted reading, out of 448 trials. No wrong accepts occurred.
+
+| Channel | Raw | Weighted | Predicted / actual RMS | Coverage | Correct + gains − losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Wide AWGN | −0.41/2.93 | −0.37/2.95 | 3.19/2.96 | 95.1% | 384 + 64 − 0 |
+| Wide Good | 3.06/18.02 | 1.58/11.10 | 18.45/18.26 | 91.1% | 122 + 4 − 0 |
+| Wide Moderate | 4.25/43.01 | 2.84/31.25 | 33.93/43.18 | 67.4% | 74 + 11 − 4 |
+| Wide Poor | −1.68/39.11 | −1.01/37.06 | 44.94/39.11 | 92.9% | 38 + 11 − 0 |
+| 500 Hz AWGN | −0.41/2.42 | −0.39/2.41 | 2.39/2.45 | 86.4% | 447 + 1 − 0 |
+| 500 Hz Good | −51.04/116.03 | −48.85/113.28 | 53.90/126.64 | 22.1% | 156 + 10 − 0 |
+| 500 Hz Moderate | 22.02/317.29 | 25.00/312.05 | 101.85/317.70 | 35.3% | 82 + 5 − 8 |
+| 500 Hz Poor | −12.10/306.13 | −19.30/308.61 | 143.54/306.02 | 49.6% | 6 + 0 − 0 |
+
+At zero drift on Moderate, wide decoded the same 11/64 with both reads.
+At 500 Hz nominal decoded 13/64 and shrinkage 12/64 with one loss.
+The weighting reduces wide Good and Moderate scatter without establishing
+calibration. The small number of successes on narrow Poor leaves little
+power to detect further harm. The repeats share fades. These single-level
+paired counts cannot establish an FER crossing or a gate verdict.
+
+Keep nominal timing when cold at 500 Hz. A cold wideband estimate needs
+validated uncertainty and a paired benefit over the selected fixed window
+before adoption. Neither raw nor shrunk readings here qualify as certified
+session clock updates.
 
 **Work and acceptance.** Use no more data than the shortest candidate
 permits. Retain the input until the decision. With P analysis symbols and
