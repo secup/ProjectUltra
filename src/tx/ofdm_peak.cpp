@@ -71,7 +71,13 @@ void clipAndProject(const Symbol& symbol, float level, bool unit_gain,
                  std::complex<double>(spectrum[bin]);
         power += static_cast<double>(std::norm(symbol.wanted[bin]));
     }
-    if (unit_gain && power > 0.0 && std::abs(cross) > 0.0) {
+    if (unit_gain && power > 0.0) {
+        // A diagnostic, not a proof (Codex on 862073ab): the clip keeps each sample's phase, so the
+        // clipped signal correlates positively with the whole symbol it clipped; the projection
+        // here is on the original data cells alone, after pilots are restored and over passes,
+        // which that identity does not cover. No supported payload has failed it; it is never
+        // skipped silently.
+        assert(std::abs(cross) > 0.0);
         const auto inverse = static_cast<Complex>(power / cross);
         for (std::size_t c = 0; c < geometry.carriers; ++c) {
             if (symbol.tables.roles[symbol.index * geometry.carriers + c] < 0) continue;
@@ -103,6 +109,8 @@ std::vector<float> controlOfdmPeaks(const phy::OfdmTables& tables, std::span<con
     assert(frame.size() == phy::frameSamples(tables.shape));
     assert(isValid(control));
     std::vector<float> out(frame.begin(), frame.end());
+    // No pass is no change, bit for bit (Codex on e094c995: an FFT round trip is not a bypass).
+    if (control.iterations == 0) return out;
     const dsp::Fft fft(geometry.fft_size);
     for (std::size_t s = 0, symbols = phy::dataSymbols(tables.shape); s < symbols; ++s) {
         const std::size_t start = symbolStart(geometry, s);

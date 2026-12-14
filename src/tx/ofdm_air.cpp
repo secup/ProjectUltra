@@ -1,6 +1,7 @@
 #include "tx/ofdm_air.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 
 #include "dsp/fft.hpp"
@@ -45,7 +46,9 @@ OfdmFrameOnAir ofdmFrameOnAir(const phy::OfdmTables& tables, std::span<const std
     phy::ofdmModulate(tables, air, kModulateRms, frame);
     const std::vector<float> controlled = controlOfdmPeaks(tables, frame, settings.control);
     BandFiltered filtered = filterBand(controlled, taps);
-    const double gain = peak / envelopePeak(filtered.samples);
+    const double measured = envelopePeak(filtered.samples);
+    assert(std::isfinite(peak) && peak > 0.0 && std::isfinite(measured) && measured > 0.0);
+    const double gain = peak / measured;
     for (float& s : filtered.samples)
         s = static_cast<float>(s * gain);
     return {.samples = std::move(filtered.samples),
@@ -63,10 +66,13 @@ OfdmKeyDown ofdmKeyDown(const phy::OfdmTables& tables, std::span<const std::uint
     // The chirp's plateau at the filtered frame's peak, so one G puts both at the PEP.
     const double frame_peak = envelopePeak(filterBand(controlled, taps).samples);
     std::vector<float> job = sync::dualChirp(ofdmChirp(tables.shape.geometry), frame_peak, order);
+    assert(std::isfinite(frame_peak) && frame_peak > 0.0);
     const std::size_t chirp_samples = job.size();
     job.insert(job.end(), controlled.begin(), controlled.end());
     BandFiltered filtered = filterBand(job, taps);
-    const double gain = peak / envelopePeak(filtered.samples);
+    const double measured = envelopePeak(filtered.samples);
+    assert(std::isfinite(peak) && peak > 0.0 && std::isfinite(measured) && measured > 0.0);
+    const double gain = peak / measured;
     for (float& s : filtered.samples)
         s = static_cast<float>(s * gain);
     return {.samples = std::move(filtered.samples),

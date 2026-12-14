@@ -25,8 +25,10 @@ struct BandFilter {
 inline constexpr double kBandStopbandDb = 60.0;
 inline constexpr double kOfdmBandTransitionHz = 100.0;
 
-// An OFDM key-down's band: what it carries, its chirp's band and its frame's (the first and last
-// carriers' centres widened by half a spacing; phy's bins 3..61 wideband, 54..74 at 500 Hz).
+// An OFDM key-down's band: what it carries, its chirp's band widened by its ramps' spread (1 /
+// ramp_s: 100 Hz) and its frame's (the first and last carriers' centres widened by half a
+// spacing; phy's bins 3..61 wideband, 54..74 at 500 Hz). Wideband the carriers set it (117.2 to
+// 2882.8 Hz); at 500 Hz the chirp's ramps do (1150 to 1850 Hz).
 BandFilter ofdmBand(const phy::OfdmGeometry& geometry, const sync::ChirpGeometry& chirp,
                     double transition_hz = kOfdmBandTransitionHz);
 
