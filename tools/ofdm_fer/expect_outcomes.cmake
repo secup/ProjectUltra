@@ -64,7 +64,7 @@ list(LENGTH runs distinct)
 if(NOT distinct EQUAL 3)
   message(FATAL_ERROR "run ids not distinct: ${runs}")
 endif()
-if(NOT inputs_0 STREQUAL "5;wide;good;none;7.3;8;0;0;design;residual;phy;30" OR
+if(NOT inputs_0 STREQUAL "5;wide/cp128;good;none;7.3;8;24;0;design;residual;phy;30" OR
    NOT inputs_1 STREQUAL inputs_0)
   message(FATAL_ERROR "inputs '${inputs_0}' and '${inputs_1}'")
 endif()

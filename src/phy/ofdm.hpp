@@ -22,9 +22,11 @@ namespace ultra::phy {
 // specified for: the CP is sized for it, and the chirp's phantom bound is taken at it.
 inline constexpr double kDesignDelayS = kItuPoor.delay_s;
 static_assert(kDesignDelayS == 0.002);
+inline constexpr std::size_t kDesignDelaySamples =
+    static_cast<std::size_t>(kDesignDelayS * kSampleRateHz);
+static_assert(kDesignDelaySamples == 96);
 
-// The CP is the design channel's delay (kDesignDelayS) and doubles with the FFT; the carriers
-// are contiguous, an odd count centred on kOfdmCentreHz.
+// The carriers are contiguous, an odd count centred on kOfdmCentreHz.
 struct OfdmGeometry {
     std::size_t fft_size;
     std::size_t cp_samples;
@@ -33,7 +35,11 @@ struct OfdmGeometry {
     friend constexpr bool operator==(const OfdmGeometry&, const OfdmGeometry&) = default;
 };
 
-inline constexpr OfdmGeometry kWideOfdm{.fft_size = 1024, .cp_samples = 96, .carriers = 59};
+// Wideband allows 16 samples at each end of the design delay for timing and filter
+// transients (docs/design/phy.md, Guard interval). The 500 Hz CP covers twice the delay.
+inline constexpr std::size_t kWideGuardSamples = 16;
+inline constexpr OfdmGeometry kWideOfdm{
+    .fft_size = 1024, .cp_samples = kDesignDelaySamples + 2 * kWideGuardSamples, .carriers = 59};
 inline constexpr OfdmGeometry kNarrowOfdm{.fft_size = 2048, .cp_samples = 192, .carriers = 21};
 inline constexpr double kOfdmCentreHz = 1500.0;  // both channels' centre (SPEC)
 inline constexpr std::size_t kLtsSymbols = 2;    // the pair: channel, noise and residual CFO
@@ -42,10 +48,21 @@ constexpr std::size_t symbolSamples(const OfdmGeometry& geometry) {
     return geometry.fft_size + geometry.cp_samples;
 }
 
-// The nominal FFT window is centred in the CP left by the design delay (rx.md).
+// At delay D the FFT can start 0..CP-D samples before the body. Take the whole-sample
+// midpoint, also for experimental prefixes, unless the wideband clock study applies.
+constexpr std::size_t centredAdvance(const OfdmGeometry& geometry) {
+    return geometry.cp_samples > kDesignDelaySamples
+               ? (geometry.cp_samples - kDesignDelaySamples) / 2
+               : 0;
+}
+
+// Empirical wideband choice from the paired clock sweep (docs/design/phy.md, Guard
+// interval). Revisit once the receiver estimates delay or tracks the sample clock.
+inline constexpr std::size_t kWideNominalStrideAdvance = 24;
+static_assert(kWideNominalStrideAdvance + kDesignDelaySamples <= kWideOfdm.cp_samples);
+
 constexpr std::size_t defaultOfdmAdvance(const OfdmGeometry& geometry) {
-    constexpr auto kDelay = static_cast<std::size_t>(kDesignDelayS * kSampleRateHz);
-    return geometry.cp_samples > kDelay ? (geometry.cp_samples - kDelay) / 2 : 0;
+    return geometry == kWideOfdm ? kWideNominalStrideAdvance : centredAdvance(geometry);
 }
 
 constexpr double carrierSpacingHz(const OfdmGeometry& geometry) {
@@ -75,14 +92,14 @@ struct OfdmShape {
 // least one air bit and at most kMaxOfdmAirBits.
 bool isValid(const OfdmShape& shape);
 
-// The modulator and its tables also support a wideband prefix extended up to a full FFT
+// The modulator and its tables also support wide prefixes from the design delay to one FFT
 // for offline comparisons. isValid and ofdmShape still require a production geometry.
 bool canModulate(const OfdmShape& shape);
 
 // The pilot spacing of a rung's frame on a geometry: 8 wideband and 6 at 500 Hz, the same on
 // every rung. Measured on ITU Poor, and provisional until the finer measurement docs/design/phy.md
-// lists. At 500 Hz a symbol lasts twice as long, so a carrier's pilot comes back every 280 ms
-// at 6 against 187 ms wideband at 8; at 500 Hz 4 and 6 measure alike and 8 (373 ms) loses. The
+// lists. At 500 Hz a carrier's pilot comes back every 280 ms at 6 against 192 ms wideband
+// at 8; at 500 Hz 4 and 6 measure alike and 8 (373 ms) loses. The
 // receiver knows d from the rung and the geometry, so it is the wire's.
 constexpr std::size_t pilotSpacing(const OfdmGeometry& geometry,
                                    [[maybe_unused]] const Rung& rung) {
