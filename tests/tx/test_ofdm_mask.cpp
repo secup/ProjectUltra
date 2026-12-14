@@ -30,6 +30,18 @@ namespace ultra::tx {
 
 namespace {
 
+// How far the limiter's local peak read may sit from the transform's on the same samples
+// (theLocalPeakReadMatchesTheTransform: 1.34e-5 wideband, 3.27e-5 at 500 Hz, measured).
+constexpr double kPeakReadTolerance = 1e-3;
+
+// The limiter's reported PEP ratio against the transform's reading of the very samples it
+// returned: a limiter that reports success on audio it then mis-wrote fails here (Codex, f6d110b0).
+void reportedMatchesTheAudio(double reported, double measured) {
+    CHECK(std::isfinite(reported) && reported > 0.0);
+    CHECK(std::isfinite(measured) && measured > 0.0);
+    if (measured > 0.0) CHECK(std::abs(reported / measured - 1.0) <= kPeakReadTolerance);
+}
+
 // Every clip ratio at the grid's lowest limit (limitOnce raises it to the frame's lowest candidate,
 // the first grid limit clearing its LTS peak): the hardest the limiter works on a pair the clip
 // rule may pick.
@@ -86,6 +98,7 @@ LimitReading limitOnce(const BuiltFrame& built, std::span<const float> reference
     const double before = sdr(frame.samples);
     const std::array<SampleSpan, 1> references{{{.start = frame.lead, .length = lts}}};
     const LimitOutcome outcome = limitEnvelope(frame.samples, level, taps, references);
+    reportedMatchesTheAudio(outcome.peak_over_level, envelopePeak(frame.samples) / level);
     return {.reached = outcome.reached,
             .runs = outcome.runs,
             .peak = outcome.peak_over_level,
@@ -175,6 +188,7 @@ JoinReading joinOnce(const BuiltFrame& built, Pair pair, std::span<const float> 
     CHECK(burst.join.reached);
     CHECK(burst.frame_starts.size() == count);
     CHECK(burst.samples.size() == members.summed.size());
+    reportedMatchesTheAudio(burst.join.peak_over_level, envelopePeak(burst.samples) / peak);
     return {.before = envelopePeak(members.summed) / peak,
             .after = envelopePeak(burst.samples) / peak,
             .mask_dbc = adjacentChannelDbc(burst.samples, built.tables.shape.geometry)};
@@ -239,7 +253,7 @@ ULTRA_TEST(theLocalPeakReadMatchesTheTransform) {
             }
         }
         std::printf("fft %zu: local peak read within %.2e of the transform's\n", g.fft_size, worst);
-        CHECK(worst <= 1e-3);
+        CHECK(worst <= kPeakReadTolerance);
     }
 }
 
