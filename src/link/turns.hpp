@@ -44,8 +44,10 @@ class SenderTurns {
     // A call's first burst goes at `first` with mark 0, no earlier than `peer_free_at`: when the
     // peer hears again after its last frame (session's CallControl::peerFreeAt, its ConnectAck's
     // end plus its announced deaf-after and the guard).
+    // `floor`: the slowest rung the call's frames fit at, where unheard turns stop stepping down
+    // (rung 1 on a robust call; an OFDM call's own rung until frames can be re-cut, M5 S2).
     SenderTurns(ArqSender& arq, PeerTiming timing, RungCode first, WindowRule window_for,
-                SampleTime peer_free_at);
+                SampleTime peer_free_at, RungCode floor = RungCode{1});
 
     // The next burst to key, or nullopt while one awaits its answer, when nothing waits, or once
     // the transfer failed. It keys at `now`, or once the peer hears again if that is later.
@@ -89,6 +91,7 @@ class SenderTurns {
     ArqSender& arq_;
     PeerTiming timing_;
     RungCode rung_;
+    RungCode floor_;
     bool mark_ = false;
     int unheard_ = 0;  // windows in a row with no usable answer
     WindowRule window_for_;

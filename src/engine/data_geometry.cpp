@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <optional>
 
 #include "base/units.hpp"
 #include "link/arq.hpp"
@@ -9,6 +10,7 @@
 #include "rx/data_shape.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
+#include "tx/ofdm_burst.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
 #include "wire/reply_timing.hpp"
@@ -32,9 +34,37 @@ std::vector<RungCode> robustDataRungs() {
     return rungs;
 }
 
+namespace {
+
+std::optional<rx::OfdmDataShape> ofdmData(RungCode rung) {
+    const Rung* entry = rungOfCode(rung);
+    assert(entry != nullptr);
+    if (entry->waveform != Waveform::Ofdm) return std::nullopt;
+    const std::optional<rx::OfdmDataShape> data = rx::ofdmDataShape(kDataOfdmGeometry, rung);
+    assert(data.has_value());
+    return data;
+}
+
+}  // namespace
+
+std::size_t dataBlockBytes(RungCode rung) {
+    if (const std::optional<rx::OfdmDataShape> data = ofdmData(rung))
+        return data->code.info_bits / 8;
+    return rx::kDataInfoBits / 8;
+}
+
 SampleTime dataBurstSamples(RungCode rung, std::size_t members) {
+    if (const std::optional<rx::OfdmDataShape> data = ofdmData(rung))
+        return static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, members).total);
     const rx::RobustShape shape = rx::robustDataShape(robustRung(rung));
     return tx::robustBurstSamples(shape.modulation, shape.code.air_bits, members);
+}
+
+SampleTime chirpToEndSamples(RungCode rung) {
+    const SampleTime full = fullBurstSamples(rung);
+    if (const std::optional<rx::OfdmDataShape> data = ofdmData(rung))
+        return full - static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, 1).lead);
+    return full;
 }
 
 std::size_t dataWindow(RungCode rung) {
@@ -61,9 +91,9 @@ SampleTime turnSamples(RungCode rung, SampleTime sender_deaf_after, SampleTime a
 }
 
 double fullRateBps(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after) {
-    constexpr std::size_t kPayloadBits =
-        wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)) * 8;
-    const double bits = static_cast<double>(dataWindow(rung) * kPayloadBits);
+    const std::size_t payload_bits =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung))) * 8;
+    const double bits = static_cast<double>(dataWindow(rung) * payload_bits);
     return bits * kSampleRateHz /
            static_cast<double>(turnSamples(rung, sender_deaf_after, acker_deaf_after));
 }
