@@ -138,10 +138,13 @@ could only return the template, accepted on any waveform with any evidence.
 | --- | --- |
 | 0 | bit 1 epoch rebase, bit 2 partial, bits 6-7 move epoch |
 | 1-2 | seq |
-| 3.. | payload |
+| 3-5 | offset: the payload's first byte in the stream (M5 S2, below) |
+| 6.. | payload |
 
 Bits 0 and 3-5 of byte 0 are zero. A partial frame's payload ends with 0x80 and zeros: its last
-nonzero byte is the mark. A frame of 60 information bytes carries 53 payload bytes.
+nonzero byte is the mark. A frame of 60 information bytes carries 50 payload bytes. A frame whose
+interval (offset plus payload length) passes 2^24 is refused; `sendFile` refuses a file whose
+stream (8 header bytes and the file) would.
 
 Nothing in the header depends on the frame's slot in its burst: no index, count or turn flag (they
 were in the first layout, #118). A frame repeated in a later slot or burst is bit-identical, so

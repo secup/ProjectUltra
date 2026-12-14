@@ -129,7 +129,8 @@ class StationCore {
     bool hangUp();
     // Whether an incoming call is answered (StationSettings::take_calls, until changed).
     bool takeCalls(bool on);
-    // The file this station sends once its next call (as the caller) connects.
+    // The file this station sends once its next call (as the caller) connects; false for one
+    // longer than link::kMaxFileBytes (the stream offset's 24 bits) or a full command queue.
     bool sendFile(std::vector<std::uint8_t> file);
 
     // Frontend: the oldest file received whole and not yet taken (after FileReceived).

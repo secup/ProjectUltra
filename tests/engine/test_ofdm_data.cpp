@@ -121,7 +121,7 @@ ULTRA_TEST(anOfdmCallObeysOnlyItsBlocksRungs) {
     link::ArqReceiver receiver;
     (void)sender.nextJob(0);
     (void)sender.sent(1200000, 0, 0.0);
-    receiver.receive(0, std::vector<std::uint8_t>(16));
+    receiver.receive(0, {.offset = 0, .bytes = std::vector<std::uint8_t>(16)});
     CHECK(!sender.answered(ackEventOf(receiver.ack(RungCode{1}, wire::DriveAdvice::Hold), 1210000),
                            0));
     (void)sender.nextJob(0);

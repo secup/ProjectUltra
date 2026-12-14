@@ -11,6 +11,7 @@
 
 #include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
+#include "link/file_stream.hpp"
 #include "rx/data_shape.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
@@ -340,6 +341,7 @@ bool StationCore::takeCalls(bool on) {
 }
 
 bool StationCore::sendFile(std::vector<std::uint8_t> file) {
+    if (file.size() > link::kMaxFileBytes) return false;
     return impl_->command(Command{Command::Kind::SendFile, {}, std::move(file)});
 }
 

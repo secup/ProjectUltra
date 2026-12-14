@@ -16,7 +16,8 @@ namespace ultra::wire {
 
 namespace {
 
-constexpr DataHeader kHeader{.seq = 0xBEEF, .epoch_rebase = false, .move_epoch = 2};
+constexpr DataHeader kHeader{
+    .seq = 0xBEEF, .offset = 0x123456, .epoch_rebase = false, .move_epoch = 2};
 
 std::vector<std::uint8_t> packed(const DataHeader& header, const std::vector<std::uint8_t>& payload,
                                  std::size_t content_bytes) {
@@ -26,7 +27,8 @@ std::vector<std::uint8_t> packed(const DataHeader& header, const std::vector<std
 }
 
 bool sameHeader(const DataHeader& a, const DataHeader& b) {
-    return a.seq == b.seq && a.epoch_rebase == b.epoch_rebase && a.move_epoch == b.move_epoch;
+    return a.seq == b.seq && a.offset == b.offset && a.epoch_rebase == b.epoch_rebase &&
+           a.move_epoch == b.move_epoch;
 }
 
 bool roundTrips(const DataHeader& header, const std::vector<std::uint8_t>& payload,
@@ -41,10 +43,10 @@ bool roundTrips(const DataHeader& header, const std::vector<std::uint8_t>& paylo
 
 // A partial frame: its payload holds a zero and a 0x80 of its own, then the mark and zeros.
 ULTRA_TEST(aPackedFrameMatchesThePinnedVector) {
-    const std::vector<std::uint8_t> expected = {0x84, 0xbe, 0xef, 0x00, 0x80,
-                                                0x01, 0x80, 0x00, 0x00, 0x00};
-    CHECK(packed(kHeader, {0x00, 0x80, 0x01}, 10) == expected);
-    CHECK(roundTrips(kHeader, {0x00, 0x80, 0x01}, 10));
+    const std::vector<std::uint8_t> expected = {0x84, 0xbe, 0xef, 0x12, 0x34, 0x56, 0x00,
+                                                0x80, 0x01, 0x80, 0x00, 0x00, 0x00};
+    CHECK(packed(kHeader, {0x00, 0x80, 0x01}, 13) == expected);
+    CHECK(roundTrips(kHeader, {0x00, 0x80, 0x01}, 13));
 }
 
 ULTRA_TEST(everyHeaderFieldRoundTrips) {
@@ -54,6 +56,7 @@ ULTRA_TEST(everyHeaderFieldRoundTrips) {
         header.move_epoch = static_cast<std::uint8_t>(n % 4);
         header.epoch_rebase = n % 3 == 0;
         header.seq = static_cast<std::uint16_t>(0xFFFF - n * 1031);
+        header.offset = static_cast<std::uint32_t>(n * 262139) % (kStreamLimit - 3);
         CHECK(roundTrips(header, payload, 12));
     }
 }
@@ -65,12 +68,12 @@ ULTRA_TEST(everyPayloadLengthRoundTrips) {
         for (const std::uint8_t fill : {std::uint8_t{0x00}, std::uint8_t{0x80}, std::uint8_t{0x5A}})
             CHECK(roundTrips(kHeader, std::vector<std::uint8_t>(length, fill), kContent));
     }
-    CHECK(dataCapacityBytes(kContent) == 57);
+    CHECK(dataCapacityBytes(kContent) == 54);
     CHECK(roundTrips(kHeader, {}, kDataHeaderBytes));  // no room for a payload: full, empty
 }
 
 ULTRA_TEST(aMalformedFrameIsRefused) {
-    const std::vector<std::uint8_t> good = packed(kHeader, {0x00, 0x80, 0x01}, 10);
+    const std::vector<std::uint8_t> good = packed(kHeader, {0x00, 0x80, 0x01}, 13);
     CHECK(parseData(good).has_value());
     CHECK(!parseData(std::span(good).first(kDataHeaderBytes - 1)));  // shorter than its header
     for (const std::uint8_t bit :
@@ -80,11 +83,27 @@ ULTRA_TEST(aMalformedFrameIsRefused) {
         CHECK(!parseData(reserved));
     }
     auto no_mark = good;
-    no_mark[6] = 0x00;  // the payload's own 0x01 is then its last nonzero byte
+    no_mark[9] = 0x00;  // the payload's own 0x01 is then its last nonzero byte
     CHECK(!parseData(no_mark));
-    auto all_zero = packed(kHeader, {}, 10);
+    auto all_zero = packed(kHeader, {}, 13);
     std::fill(all_zero.begin() + kDataHeaderBytes, all_zero.end(), std::uint8_t{0});
     CHECK(!parseData(all_zero));
+}
+
+// The offset's 24 bits (S2): its two ends round trip, and a frame whose interval passes them is
+// refused (the sender never makes one; a false CRC pass may).
+ULTRA_TEST(theStreamOffsetIsBoundedAt24Bits) {
+    DataHeader header = kHeader;
+    header.offset = 0;
+    CHECK(roundTrips(header, {1, 2, 3}, 12));
+    header.offset = kStreamLimit - 3;  // the last three bytes of the stream
+    CHECK(roundTrips(header, {1, 2, 3}, 9));
+    header.offset = kStreamLimit - 1;
+    CHECK(roundTrips(header, {7}, 7));
+    header.offset = kStreamLimit - 2;
+    auto over = packed(header, {1, 2}, 8);
+    over[3] = over[4] = over[5] = 0xFF;  // the same two bytes at 2^24 - 1: one past the limit
+    CHECK(!parseData(over));
 }
 
 // A call's data frames are sealed with its dataKey: another call between the same stations, the
