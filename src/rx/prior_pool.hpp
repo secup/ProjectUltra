@@ -33,6 +33,7 @@ class PriorPool {
     explicit PriorPool(PriorPath path) : path_(path) {}
 
     const PriorPath& path() const { return path_; }
+    std::size_t size() const { return frames_.size(); }
     // The evidence of the frames kept within kPriorMemoryS before `at` (stream samples).
     phy::PriorEvidence before(double at) const;
     // A frame's evidence at `at` (stream samples).

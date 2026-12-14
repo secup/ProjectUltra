@@ -91,9 +91,6 @@ class RobustReceiver {
     // followed by its later members, each read as the burst's shape at its place and reported in
     // turn with its index; one that decodes as another shape (a control frame) has none.
     void setExpectation(Expectation expected, SampleTime from);
-    // A new call: the channel evidence learned on the last one's OFDM path is dropped
-    // (prior_pool.hpp). A call between the same stations otherwise keeps it for its memory.
-    void forgetChannel() { prior_pool_.reset(); }
     // setExpectation with nothing known.
     void setAcceptance(Acceptance accepts, SampleTime from) {
         setExpectation({.accepts = std::move(accepts), .known = {}}, from);
@@ -143,6 +140,8 @@ class RobustReceiver {
     std::size_t bufferedSamples() const { return history_.size(); }
     // Refused receptions held for later copies: every frame that decodes withdraws its own.
     std::size_t heldReceptions() const { return combiner_.size(); }
+    // The OFDM frames whose channel evidence the call's pool holds (prior_pool.hpp).
+    std::size_t channelEvidenceFrames() const { return prior_pool_ ? prior_pool_->size() : 0; }
 
    private:
     // The receiver decides at the end of every step of the stream, counted from its first sample,

@@ -1276,9 +1276,9 @@ frame's pilots at low SNR cannot resolve a slow channel's Doppler (phy.md, Chann
 receiver keeps a `PriorPool` per OFDM path: the sender's and receiver's hashes and the geometry's
 carriers. Every sender-receiver pair is its own path (its own fading, dial and clock), so an
 expectation naming another path starts a new pool, and a monitor hearing both ends of a call
-alternates between two. `RobustReceiver::forgetChannel` drops it at a new call; a call between the
-same stations otherwise keeps it for its memory. The pool spans a robust-OFDM crossing within the
-call, since the path is the same.
+alternates between two. A new call (`RobustReceiver::newSession`) drops it, as it drops the clock
+model: a redial between the same stations may come on another band, and a few frames relearn what
+it held. The pool spans a robust-OFDM crossing within the call, since the path is the same.
 
 - Memory: a frame's evidence stays 60 s of stream (`kPriorMemoryS`), every frame weighted alike,
   so the pool's effective count is its frame count. ITU-R F.1487's channels are stationary over a
