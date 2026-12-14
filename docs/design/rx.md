@@ -1390,6 +1390,13 @@ or missing evidence leaves the information entries NaN. See
 `test_ofdm_member_evidence.cpp`, `test_ofdm_descriptor.cpp` and
 `test_ofdm_burst.cpp` under `tests/rx`.
 
+The member evidence test uses a 13.3 Hz dial and a 7.3 Hz chirp estimate
+on both bands. The 6 Hz residual defeats the uncorrected read, yet the
+training pair resolves it. Moving the bound from 0 to 10 Hz makes the
+same corrected grid win on the second attempt and then on the first.
+Refusing both attempts must preserve the original primary's measurements
+in each order.
+
 On the same Windows ABI the extra 88 bytes bring the DATA summary to 568,
 `FrameEvidence` to 640, `RxEvent` to 776, `RxItem` to 896 and `StationEvent`
 to 672 bytes. Both queues together grow another 450,736 bytes per station.

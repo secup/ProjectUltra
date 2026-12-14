@@ -91,13 +91,16 @@ void checkSameReading(const OfdmDecision& a, const OfdmDecision& b) {
 // Refusing both attempts must keep the primary, whichever grid it was.
 ULTRA_TEST(memberEvidenceFollowsTheReportedAttempt) {
     for (const auto& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
-        Member frame(g, *rungOfCode({5}), g == phy::kWideOfdm ? 13.3 : 9.3);
+        // A 6 Hz residual defeats the uncorrected read on both bands while
+        // the training pair can still resolve it unambiguously.
+        Member frame(g, *rungOfCode({5}), 13.3);
         const auto retry = frame.read(0.0, false);
         const auto primary = frame.read(10.0, false);
         const auto refused = frame.read(0.0, true);
         const auto reversed = frame.read(10.0, true);
         CHECK(retry.accepted && retry.decode == OfdmDecode::Alternate);
         CHECK(primary.accepted && primary.decode == OfdmDecode::Primary);
+        CHECK(retry.fec_attempts == 2 && primary.fec_attempts == 1);
         CHECK(!refused.accepted && !reversed.accepted);
         CHECK(refused.fec_attempts == 2 && reversed.fec_attempts == 2);
         CHECK(refused.decode == OfdmDecode::Primary && reversed.decode == OfdmDecode::Primary);
