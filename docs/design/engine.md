@@ -240,6 +240,23 @@ answerer), across rung changes. To design in link before the engine relies on it
 - SPEC's M3 gate: a 1 KB file at -10 dB AWGN on a fixed seed list, goodput within 10 % of v1, on
   the production two-engine path.
 
+## The DATA readings (M5 S5a)
+
+The station owns one `rate::OfdmReducer` per geometry (`DataReducers`, wideband and 500 Hz),
+built once at construction from tx's powers at each rung's held setting (`tx::ofdmRungPowers`,
+docs/design/tx.md). Every OFDM burst the data receiver expects borrows its geometry's reducer
+(`rx::OfdmBurstExpectation::reducer`); rx reduces each DATA member's cells on its worker, so the
+member's event carries `MemberInformation` for all ten OFDM targets. A descriptor is no DATA
+member: its readings stay NaN.
+
+- **Lifetime.** The reducers are declared before the receiver in the station, so they outlive
+  every pending reader that borrowed one; they never change after construction, so the worker
+  reads them without a lock.
+- **Readings only.** No decision reads them yet: rate's calibrated predictor comes next, and
+  until it lands the rung decisions are what they were.
+- Pinned by `aFileCrossesInOfdmBursts`: every decoded DATA member carries ten values in [0, 1],
+  every descriptor none (26 and 2 at rung 5); without the reducer every member fails.
+
 ## Deafness
 
 A half-duplex station hears nothing from its key until it hears again: the receiver gets zeros for

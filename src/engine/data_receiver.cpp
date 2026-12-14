@@ -61,7 +61,8 @@ const tx::OfdmDescriptorShape& descriptorShape() {
 
 }  // namespace
 
-DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me)
+DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me,
+                           const rx::DataReducer* reducer)
     : me_(me),
       peer_(setup.peer),
       control_key_(wire::pairKey(setup.peer, me)),
@@ -71,10 +72,12 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       // The sender's burst in this station's samples: its nominal length converted once with the
       // clock ratio rx captured at its chirp, rounded to the nearest sample (engine.md; Codex on
       // f81feaf5: nominal was off 160 samples on a full rung-3 burst at 200 ppm).
-      commander_(setup.first_rung, [this](RungCode rung) {
-          return static_cast<SampleTime>(
-              std::llround(static_cast<double>(chirpToEndSamples(rung)) * burst_clock_ratio_));
-      }) {
+      commander_(setup.first_rung,
+                 [this](RungCode rung) {
+                     return static_cast<SampleTime>(std::llround(
+                         static_cast<double>(chirpToEndSamples(rung)) * burst_clock_ratio_));
+                 }),
+      reducer_(reducer) {
     assert(setup.role == session::CallRole::Answerer);
     if (robust(setup.first_rung))
         rate_.emplace(setup.first_rung,
@@ -209,7 +212,8 @@ rx::Expectation DataReceiver::expectation() const {
                 .from = peer_,
                 .to = me_,
                 .order = mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown,
-                .accepts = expected.accepts};
+                .accepts = expected.accepts,
+                .reducer = reducer_};
         return expected;
     }
     if (const std::optional<RungCode> up = commander_.rungFor(false))

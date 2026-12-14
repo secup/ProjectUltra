@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
 #include "link/turn_timing.hpp"
 #include "tx/ack_tx.hpp"
@@ -108,7 +109,8 @@ void StationCore::Impl::installSetups(SampleTime from) {
             file_to_send.reset();
             continue;
         }
-        data_rx = std::make_unique<DataReceiver>(*setup, me);
+        data_rx =
+            std::make_unique<DataReceiver>(*setup, me, reducers.reducerFor(kDataOfdmGeometry));
         ReceiverRequest next{};
         next.kind = ReceiverRequest::Kind::Expectation;
         next.expectation = data_rx->expectation();
