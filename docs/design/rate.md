@@ -324,6 +324,10 @@ runs into a held endpoint. Level truth belongs to the scorer alone.
   of a random process. State the v2 SNR scale and the exact time and level
   pairs with each run. Retain the stationary SPEC matrix separately.
 
+At M9, recheck H and the slow-fade parameters against per-burst SNR series
+from on-air calls, separating slow changes in the mean from the fast fading
+already modelled by Watterson.
+
 For each change the predicted surplus in bytes is
 
     H × (U_r − U_s) − C_sr × U_s.
