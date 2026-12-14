@@ -16,6 +16,12 @@
 
 namespace ultra::sync {
 
+// Matched outputs at the same lag as the statistic, before power and normalization.
+struct ChirpCorrelations {
+    dsp::Complex up;
+    dsp::Complex down;
+};
+
 struct ChirpStatistic {
     SampleTime position;  // the sweep start both statistics read, counted in input samples
     double up;            // S * TB for an up sweep starting there
@@ -28,7 +34,7 @@ class ChirpCorrelator {
 
     // The next input sample, of any level; the stream's first is sample 0. The statistic trails
     // the input by the sweep's length and the filters' delays.
-    ChirpStatistic step(float sample);
+    ChirpStatistic step(float sample, ChirpCorrelations* matched = nullptr);
 
     double noiseBandwidthHz() const { return noise_bandwidth_hz_; }
     // How many input samples the statistic trails the sweep start it reads.

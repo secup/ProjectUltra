@@ -270,6 +270,33 @@ is in [D−C, 0]. At the wideband design delay D = C = 96 there is no slack.
 Good leaves 72 early samples but still no late slack. Neither moving the window
 nor lengthening the CP follows from these observations alone.
 
+**Evidence capture.** The optional third argument to `ChirpDetector` is a
+span of caller-owned `ChirpEvidence` slots that outlive the detector. The
+two-argument constructor keeps no history. The correlator can supply both
+complex outputs before normalization at the same position as its statistic.
+On winning a pair, copy the up and down outputs at offsets −240 to +240
+about their respective integer peaks, in increasing lag order. Centre index
+240 is the selected local maximum before fractional interpolation. Preserve
+the reported detection alongside the samples. Within a direction a cluster's
+peak position identifies it uniquely because the tracker closes disjoint
+clusters. Opposite sweeps can have the same position.
+
+The ring is allocated once at construction. Its length is the maximum
+decision delay in statistic positions, `reportLag() − correlator.lag()`,
+plus both margins and the centre. Two complex floats per lag cost 1009152
+bytes wide or 2327936 at 500 Hz. Capture adds one ring write per sample
+and at most 962 complex copies per winning pair, including in `finish()`.
+A long push can wrap the ring after the decision without losing a snapshot.
+A full output span or missing history increments `droppedCaptures()` and
+leaves the ordinary detection intact. Read `captured()` on the same thread
+and consume or copy before `clearCapture()`, which resets both counts and
+keeps live history. No arrival decision or clock correction runs here.
+
+`test_chirp_capture.cpp` compares reported fields bit for bit and checks
+each saved complex lag against a separate unwrapped recording. It exercises
+both orders and geometries, coincident opposite sweeps, buffer exhaustion,
+clearing between sweeps and a pair reported at end of stream.
+
 **Scope.** Preserve acquisition, order, strength, raw CFO, report lag and
 the chirp meter's coordinate. The tracker already takes the earliest *qualified
 local maximum* in each sweep. A weak arrival can fail that test or share a lobe.
