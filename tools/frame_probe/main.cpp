@@ -7,6 +7,7 @@
 //   frame_probe sim  --snr-db S [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
 //                    [--clock-ppm 0] [--drive-db 0] [--seed 1] [--repeats 5] [--copies 1]
 //                    [--order up-down] [--out capture.wav|.f32]
+//   frame_probe self-test
 //
 // make writes the transmission for a player; read decodes a recording of it; sim sends it through
 // the simulated air and reads that, the prediction to compare a real path with. A capture is a WAV
@@ -15,7 +16,8 @@
 // order: a Connect's UpDown, link's DownUp mark, or the two in turn) must match on both ends. read
 // and sim report each chirp's order as read against the one sent, and a frame no shape decoded
 // with every shape's reading. read and sim with --require-all 1 exit 3 when a planned frame did
-// not decode.
+// not decode. self-test: the placing of chirps against the frames played, on events built by
+// hand.
 
 #include <cstdint>
 #include <cstdio>
@@ -32,6 +34,7 @@
 #include "frame_probe/capture.hpp"
 #include "frame_probe/plan.hpp"
 #include "frame_probe/report.hpp"
+#include "frame_probe/self_test.hpp"
 #include "frame_probe/simulate.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
@@ -95,13 +98,14 @@ std::size_t copiesOf(const Options& options) {
 }
 
 std::vector<rx::RxEvent> receive(const std::vector<float>& audio,
-                                 const std::vector<PlannedFrame>& plan) {
+                                 const std::vector<PlannedFrame>& plan,
+                                 const sync::ChirpGeometry& chirp) {
     std::vector<rx::RobustShape> shapes;
     for (const ProbeShape& shape : probeShapes())
         shapes.push_back(shape.shape);
-    rx::RobustReceiver receiver(
-        sync::kWideChirp, shapes,
-        [&plan](std::span<const std::uint8_t> info) { return plannedBlock(info, plan); });
+    rx::RobustReceiver receiver(chirp, shapes, [&plan](std::span<const std::uint8_t> info) {
+        return plannedBlock(info, plan);
+    });
     std::vector<rx::RxEvent> events;
     receiver.push(audio, events);
     receiver.finish(events);
@@ -138,13 +142,14 @@ int read(const Options& options) {
     // The played frames' places: the audio's level does not move them.
     const ProbeAudio played =
         probeAudio(plan, 0.5, number(options, "gap-s", 1.0), copiesOf(options));
+    const PlayedTimes times{.frame_starts = played.frame_starts,
+                            .copies = copiesOf(options),
+                            .clock_ratio = std::nullopt,
+                            .offset_samples = std::nullopt};
     return verdict(
-        options, printReport(std::cout, plan, receive(wav->samples, plan),
-                             {.snr_db = snr, .dial_offset_hz = optionalNumber(options, "dial-hz")},
-                             {.frame_starts = played.frame_starts,
-                              .copies = copiesOf(options),
-                              .clock_ratio = std::nullopt,
-                              .offset_samples = std::nullopt}));
+        options,
+        printReport(std::cout, plan, receive(wav->samples, plan, times.chirp),
+                    {.snr_db = snr, .dial_offset_hz = optionalNumber(options, "dial-hz")}, times));
 }
 
 std::optional<sim::FadingProfile> fadingOf(const std::string& name) {
@@ -173,13 +178,15 @@ int simulate(const Options& options) {
         std::cerr << "cannot write " << options.at("out") << "\n";
         return 1;
     }
-    return verdict(options, printReport(std::cout, plan, receive(capture.recorded, plan),
-                                        {.snr_db = capture.truth.snr_db,
-                                         .dial_offset_hz = capture.truth.dial_offset_hz},
-                                        {.frame_starts = played.frame_starts,
-                                         .copies = copiesOf(options),
-                                         .clock_ratio = capture.truth.clock_ratio,
-                                         .offset_samples = capture.truth.offset_samples}));
+    const PlayedTimes times{.frame_starts = played.frame_starts,
+                            .copies = copiesOf(options),
+                            .clock_ratio = capture.truth.clock_ratio,
+                            .offset_samples = capture.truth.offset_samples};
+    return verdict(options,
+                   printReport(std::cout, plan, receive(capture.recorded, plan, times.chirp),
+                               {.snr_db = capture.truth.snr_db,
+                                .dial_offset_hz = capture.truth.dial_offset_hz},
+                               times));
 }
 
 int usage() {
@@ -201,6 +208,7 @@ int main(int argc, char** argv) {
         if (command == "make") result = make(*options);
         if (command == "read") result = read(*options);
         if (command == "sim") result = simulate(*options);
+        if (command == "self-test") result = selfTest();
         return result == 2 ? usage() : result;
     } catch (const std::exception& error) {  // a number that does not parse, a failed allocation
         std::fprintf(stderr, "frame_probe: %s\n", error.what());

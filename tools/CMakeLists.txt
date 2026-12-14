@@ -1,11 +1,14 @@
 # Measurement harnesses on the modem's own modules (docs/design/tools.md): no private decoder.
 
-add_executable(frame_probe frame_probe/capture.cpp frame_probe/main.cpp frame_probe/plan.cpp
-                           frame_probe/report.cpp frame_probe/simulate.cpp)
+add_executable(frame_probe frame_probe/capture.cpp frame_probe/main.cpp frame_probe/match.cpp
+                           frame_probe/plan.cpp frame_probe/report.cpp frame_probe/self_test.cpp
+                           frame_probe/simulate.cpp)
 target_include_directories(frame_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(frame_probe PRIVATE ultra_audio ultra_rx ultra_sim ultra_tx)
 ultra_apply_standards(frame_probe)
 
+# Placing the chirps found against the frames played: one to one, a tie never broken by vote order.
+add_test(NAME frame_probe_self_test COMMAND frame_probe self-test)
 # The probe end to end: its frames through the simulated air at 10 dB, every one decoded, and back
 # through a WAV file, and a raw .f32, to `read`.
 add_test(NAME frame_probe_sim COMMAND frame_probe sim --snr-db 10 --repeats 1 --require-all 1

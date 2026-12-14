@@ -163,10 +163,16 @@ any other an extra. 4200 chirps sent, 3905 found, none in the wrong order, no ex
 | ITU Moderate | 72 / 70 | 77 / 84 | 86 / 87 | 91 / 92 | 95 / 94 | 98 / 98 | 99 / 100 |
 
 Each order is found as often as the other. 30 minutes of noise: no chirp of either order.
-Through the whole path (`frame_probe sim --fading good --order alternate`: tx's frames, the
-simulated radios and air, rx's receiver), where a session asks which frame a FAILED one was (a
-Connect retry is UpDown; a first burst, DownUp): -4 to -16 dB, 2589 chirps found, every one in its
-sent order, 1637 of them frames no shape decoded (no misread in 1637: under 0.2 % at 95 %). With
+Through the whole path (tx's frames, the simulated radios and air, rx's receiver), where a session
+asks which frame a FAILED one was (a Connect retry is UpDown; a first burst, DownUp): `frame_probe
+sim --fading good --order alternate --snr-db S --seed K` at the default 7.3 Hz dial, `--repeats 5`
+at S = -6 to -16 dB (step 2) with K = 21-28, and `--repeats 6` at S = -4 to -12 dB with K = 31-38
+(2880 frames played). Each chirp found is matched one to one to the frame played there: 2610
+placed, none near no frame, none second at a frame, 270 played frames with no chirp found. Every
+one of the 2610 was read in its sent order, 1729 of them frames no shape decoded. No misread in
+1729 bounds the misread rate below 0.18 % (one-sided 95 %, 1 - 0.05^(1/1729)) if the frames are
+independent; within a sweep each seed's channel and noise repeat across the levels, so they are
+not quite. With
 each shape sent in both orders, the orders decode alike (of 144 a point, UpDown / DownUp: -4 dB
 99 / 107, -8 dB 50 / 51, -12 dB 19 / 21).
 CTest: `chirpGivesTimingAndCfoAcrossTheRange`, `chirpIsFoundAtLowSnr`,
@@ -375,6 +381,23 @@ Half are found at about -19 dB: S * TB = TB rho / (1 + rho) crosses 16 at an in-
 -18.9 dB, -19.7 dB in 3 kHz. The CFO and timing errors are at the Cramer-Rao bound (0.07 Hz and
 0.7 samples at -14 dB). On ITU Good (100 seeds) 99 % are found at -8 dB (v1's 16-FSK floor), 95 %
 at -10 dB and 88 % at -12 dB: the misses are fades of both paths.
+
+### Chirp lock error (measured)
+
+The strongest detection from `sync::ChirpDetector` was compared with the true start over
+200 seeds per point in the 2026-12-13 lock-error matrix. The spread about the mean,
+`sqrt(rms² - mean²)`, was under one sample on AWGN throughout that matrix. On ITU Good
+it was 9.8 samples wideband at -6 dB and 14.4 samples at 500 Hz. On ITU Poor at -6, 0,
+10 and 20 dB, respectively, it was 25.7, 19.6, 18.4 and 17.1 samples wideband, and 42.8,
+45.1, 46.6 and 46.6 samples at 500 Hz.
+
+The fixed two-path cases had little spread (at most 1.5 samples at 500 Hz) except when
+the wideband lock switched paths on `fixed10`. At -6 dB the mean was +80.2 samples and
+the rms 84.4, giving a spread of 26.3 samples. At 0 dB the mean was +7.7 and the rms
+17.6, giving 15.8 samples. At 10 and 20 dB the mean was +1.6 and the spread about 0.1.
+A fitted intercept absorbs a constant bias. `frame_probe` uses the largest measured
+spread for each geometry, rounded up to 27 samples wideband and 47 at 500 Hz.
+Doppler can move a lock outside the path-delay interval.
 
 ## Open
 
