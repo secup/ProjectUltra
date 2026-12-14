@@ -61,12 +61,14 @@ std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
 
 OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
                                  const sync::ChirpDetection& anchor, double clock_ratio,
-                                 std::size_t filter_delay)
+                                 bool clock_significant, std::size_t filter_delay)
     : decoder_(std::move(decoder)),
       anchor_(anchor),
       start_(sync::chirpStartAtRatio(anchor, sync::ofdmChirp(decoder_->tables.shape.geometry),
                                      clock_ratio)),
       ratio_(clock_ratio),
+      advance_(clock_significant ? phy::centredAdvance(decoder_->tables.shape.geometry)
+                                 : phy::defaultOfdmAdvance(decoder_->tables.shape.geometry)),
       delay_(filter_delay) {
     startMember();
 }
@@ -82,14 +84,11 @@ double OfdmBurstReader::place(std::size_t member) const {
 
 void OfdmBurstReader::startMember() {
     const auto& g = decoder_->tables.shape.geometry;
-    const OfdmOrigin origin{
-        .first = place(member_) + static_cast<double>(delay_),
-        .stride = ratio_ * static_cast<double>(phy::symbolSamples(g)),
-        .chirp_cfo_hz = anchor_.cfo_hz,
-        .phantom_bound_hz = sync::phantomBoundHz(sync::ofdmChirp(g)),
-        // ClockTracker returns exactly one until it resolves drift.
-        .advance = static_cast<double>(ratio_ == 1.0 ? phy::defaultOfdmAdvance(g)
-                                                     : phy::centredAdvance(g))};
+    const OfdmOrigin origin{.first = place(member_) + static_cast<double>(delay_),
+                            .stride = ratio_ * static_cast<double>(phy::symbolSamples(g)),
+                            .chirp_cfo_hz = anchor_.cfo_hz,
+                            .phantom_bound_hz = sync::phantomBoundHz(sync::ofdmChirp(g)),
+                            .advance = static_cast<double>(advance_)};
     const OfdmCandidate candidate{.tables = &decoder_->tables, .codec = &decoder_->codec};
     reader_.emplace(decoder_->front, std::span(&candidate, 1), origin, decoder_->accepts);
 }

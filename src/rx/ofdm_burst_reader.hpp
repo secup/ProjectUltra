@@ -37,7 +37,7 @@ std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
 class OfdmBurstReader {
    public:
     OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder, const sync::ChirpDetection& anchor,
-                    double clock_ratio, std::size_t filter_delay);
+                    double clock_ratio, bool clock_significant, std::size_t filter_delay);
 
     // The samples are analytic, in the same absolute coordinates as OfdmFrameReader.
     // Each call returns at most one member. On finish, missing samples carry no evidence.
@@ -55,6 +55,7 @@ class OfdmBurstReader {
     sync::ChirpDetection anchor_;
     double start_;  // corrected anchor, without the analytic filter delay
     double ratio_;
+    std::size_t advance_;
     std::size_t delay_;
     std::size_t member_ = 0;
     double channel_snr_db_ = kOfdmNaN;

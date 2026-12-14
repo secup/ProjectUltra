@@ -194,8 +194,7 @@ ULTRA_TEST(anOfdmBurstFromAnEarlierCallHasOnlyFailedSlots) {
     }
 }
 
-// Inject the matched-sweep midpoint checked against resampled pairs in test_chirp_clock.cpp.
-// Expected ends come from TX boundaries on the resampled card, independently of rx placement.
+// TX boundaries give the true ends. test_chirp_clock.cpp checks the injected sweep midpoint.
 namespace {
 
 void checkClockedSlots(const Burst& sent, std::size_t delay, const std::vector<RxEvent>& events,
@@ -226,7 +225,8 @@ struct ClockCase {
     bool erased;
 };
 
-void clockedBurst(const ClockCase& setup, const Burst& sent, const test::Heard& heard, int ppm) {
+void clockedBurst(const ClockCase& setup, const Burst& sent, const test::Heard& heard, int ppm,
+                  bool significant) {
     const auto& [g, order, erased] = setup;
     const double ratio = 1.0 + static_cast<double>(ppm) * 1e-6;
     std::vector<float> card;
@@ -250,13 +250,13 @@ void clockedBurst(const ClockCase& setup, const Burst& sent, const test::Heard& 
     const auto check_window = [&](const OfdmBurstReader& reader) {
         const double cp =
             static_cast<double>(sent.boundaries[reader.member()] + heard.delay) * ratio;
-        const auto advance = ppm == 0 ? phy::defaultOfdmAdvance(g) : phy::centredAdvance(g);
+        const auto advance = significant ? phy::centredAdvance(g) : phy::defaultOfdmAdvance(g);
         const auto offset = filter.delaySamples() + g.cp_samples - advance;
         CHECK(reader.keepFrom() ==
               static_cast<SampleTime>(std::floor(cp)) + static_cast<SampleTime>(offset));
     };
     const auto read = [&](std::size_t piece) {
-        OfdmBurstReader reader(decoder, chirp, ratio, filter.delaySamples());
+        OfdmBurstReader reader(decoder, chirp, ratio, significant, filter.delaySamples());
         std::vector<RxEvent> events;
         for (std::size_t n = 0; n < analytic.size() && !reader.done();) {
             n += std::min(piece, analytic.size() - n);
@@ -269,32 +269,32 @@ void clockedBurst(const ClockCase& setup, const Burst& sent, const test::Heard& 
         CHECK(reader.done());
         return events;
     };
-    const auto whole = read(analytic.size());
-    const auto split = read(777);
-    for (const auto* events : {&whole, &split})
-        checkClockedSlots(sent, heard.delay, *events, ratio, erased);
+    for (const auto piece : {analytic.size(), std::size_t{777}})
+        checkClockedSlots(sent, heard.delay, read(piece), ratio, erased);
 }
 
-void checkClockRange(ClockCase setup, std::initializer_list<int> offsets) {
+void checkClockRange(ClockCase setup, std::initializer_list<std::pair<int, bool>> clocks,
+                     double gain_db = 0.0) {
     const auto& [g, order, erased] = setup;
     auto sent = render(g, order, erased ? 3U : 4U);
-    if (erased)
-        std::ranges::fill(std::span(sent.audio)
-                              .subspan(sent.boundaries[1], sent.boundaries[2] - sent.boundaries[1]),
-                          0.0F);
-    const auto heard =
-        test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52004});
-    for (const int ppm : offsets)
-        clockedBurst(setup, sent, heard, ppm);
+    const auto& at = sent.boundaries;
+    if (erased) std::ranges::fill(std::span(sent.audio).subspan(at[1], at[2] - at[1]), 0.0F);
+    const auto heard = test::overTheAir(
+        sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .rx_gain_db = gain_db, .seed = 52004});
+    for (const auto& [ppm, significant] : clocks)
+        clockedBurst(setup, sent, heard, ppm, significant);
 }
 
 }  // namespace
 
 ULTRA_TEST(ofdmMembersFollowOneFractionalClockAcrossTheBurst) {
-    checkClockRange({phy::kWideOfdm, sync::ChirpOrder::DownUp, false}, {-100, 100});
+    for (const double gain_db : {-40.0, 0.0, 10.0})
+        checkClockRange({phy::kWideOfdm, sync::ChirpOrder::DownUp, false},
+                        {{-100, true}, {0, false}, {0, true}, {100, true}}, gain_db);
+    const std::initializer_list<std::pair<int, bool>> clocks{{-200, true}, {0, false}, {200, true}};
     for (const auto order : {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
-        checkClockRange({phy::kWideOfdm, order, true}, {-200, 0, 200});
-        checkClockRange({phy::kNarrowOfdm, order, true}, {-200, 0, 200});
+        checkClockRange({phy::kWideOfdm, order, true}, clocks);
+        checkClockRange({phy::kNarrowOfdm, order, true}, clocks);
     }
 }
 

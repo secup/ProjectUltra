@@ -142,6 +142,7 @@ void RobustReceiver::takeChirps() {
                                .next_shape = 0,
                                .best = {},
                                .held = {},
+                               .clock_significant = clock_.significant(),
                                .clock_ratio = clock_.ratio()});
         armBurst(candidates_.back(), in_force.ofdm);
     }

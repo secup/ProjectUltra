@@ -1239,8 +1239,11 @@ The S1 layout has no descriptor. For the clock ratio in force at acquisition, `r
 `sync::chirpStartAtRatio` removes the midpoint bias derived above once, giving `s`. The first
 LTS CP of member `k` is at `s + rho * places.memberStart(k)`. The analytic delay enters only
 when indexing the filtered stream. Each member uses the same stride and anchor, even after
-an erasure. With no delay reading, a nominal stride uses `phy::defaultOfdmAdvance` and a
-clock-corrected stride uses `phy::centredAdvance`. The gap meter stays at the raw detection.
+an erasure. The receiver captures `ClockTracker::significant()` with the ratio at acquisition.
+With no delay reading, a significant clock estimate selects `phy::centredAdvance` for the
+whole burst. Otherwise the reader uses `phy::defaultOfdmAdvance`. The gap meter stays at the
+raw detection. `clockSignificanceSelectsTheWindowAtUnitRatio` distinguishes the two windows
+even when a synthetic drift estimate rounds to unity.
 
 Each event reports the integer part (floor) of `s` and the ceiling of the next place as its
 end. The last end excludes the transmitter filter tail. The engine schedules the reply from

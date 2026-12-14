@@ -49,7 +49,7 @@ void RobustReceiver::armBurst(Candidate& candidate,
     const auto& expected = candidate.expected.ofdm_burst;
     if (decoder && expected && expected->order == candidate.chirp.order) {
         candidate.ofdm.emplace(decoder, candidate.chirp, candidate.clock_ratio,
-                               analytic_.delaySamples());
+                               candidate.clock_significant, analytic_.delaySamples());
         return;
     }
     expectBurst(candidate);
