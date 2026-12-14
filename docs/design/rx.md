@@ -522,8 +522,8 @@ the right air length, and the right information length with an air length in ran
 
    At +200 ppm a cold receiver using ρ = 1 is early by 6.24 samples wideband and 11.04 at
    500 Hz. Correcting just the spacing by `1.5 D ε` leaves the origin late by 2.40 and 4.80
-   samples respectively. All signs reverse at -200 ppm. At the design delay the wideband FFT has
-   zero advance and no timing slack. The certified ratio must enter both the origin and
+   samples respectively. All signs reverse at -200 ppm. The fixed placement below leaves the wideband
+   window -8 to +24 samples at the design delay. The certified ratio must enter both the origin and
    `stride`, the symbol length times ρ. The filter delay enters once.
 
    Keep the chirp meter at the detector's coordinate. The robust receiver's `frameFirst`
@@ -554,7 +554,8 @@ the right air length, and the right information length with an air length in ran
    - ITU Good: wideband median +0.3 to +0.7 samples, p95 +23; 500 Hz median +12, p95 +29 to
      +35, p5 -9 to -23.
    - ITU Poor: wideband p5 -6 to -10, p95 +46 to +52; 500 Hz p5 -70 to -98, p95 +60 to +72.
-     The chirp's timing is Doppler-coupled (fs / k samples per Hz: 20 wideband, 96 at 500 Hz),
+     The chirp's timing is Doppler-coupled (fs / k samples per Hz of one peak: 10 wideband, 96 at 500 Hz; the pair's spacing
+     moves twice that),
      and Poor's paths differ by up to 1 Hz.
    - Two fixed paths 2 ms apart, the later 10 or 25 dB the stronger: at 500 Hz +84 and +94 at
      every SNR (one lobe holds both paths, pulled to the stronger); wideband +96 at 25 dB, and
