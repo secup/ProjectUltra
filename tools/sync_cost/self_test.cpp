@@ -145,10 +145,17 @@ void gridResolution() {
 
 void windowPolicy() {
     for (const double ratio : {1.0, 1.0002}) {
-        const auto wide = originOf(phy::kWideOfdm, 0.0, ratio, 7.3);
-        const auto narrow = originOf(phy::kNarrowOfdm, 0.0, ratio, 7.3);
-        check(wide.advance == 0.0 && narrow.advance == 48.0,
-              "the acquired and handed clocks share the nominal window");
+        for (const auto& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
+            const auto origin = originOf(g, 0.0, ratio, 7.3);
+            if (!origin.advance) throw std::logic_error("both arms must specify the FFT advance");
+            const phy::OfdmGridRead grid{.first = origin.first,
+                                         .stride = origin.stride,
+                                         .cfo_hz = origin.chirp_cfo_hz,
+                                         .backoff = *origin.advance};
+            const double expected = g == phy::kWideOfdm ? 104.0 : 144.0;
+            check(phy::OfdmFrontEnd(g).windowStart(grid, 0) == expected,
+                  "the acquired and handed clocks share the first FFT sample");
+        }
     }
 }
 

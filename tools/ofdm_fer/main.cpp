@@ -8,7 +8,7 @@
 //            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C] [--frame-cells N]
 //            [--cp N] [--clock-ppm P]
 //
-// --cp N extends the wideband prefix for a measurement only (96..1024 samples).
+// --cp N varies the wideband prefix for a measurement only (96..1024 samples).
 // --clock-ppm P sets the receiver clock relative to the transmitter (within +-200 ppm).
 // The grid keeps nominal timing from the centre of the two chirp sweeps.
 //
@@ -24,7 +24,7 @@
 // --if-filter LOW,HIGH: the receiver's IF filter, -6 dB edges in Hz (sim::IfFilter::design).
 // --dial-hz within +-100 (the chirp's acquisition).
 // --advance A: the FFT window opens A samples (0 to the CP) before each symbol's body; by default
-// the centre of the CP the design delay (2 ms, 96 samples) leaves free, 0 wideband and 48 at
+// phy::defaultOfdmAdvance, 24 samples wideband and 48 at
 // 500 Hz. --lock-error E: the receiver's grid placed E samples late (negative: early) against the
 // truth, |E| up to the CP: the timing margin the advance buys (docs/design/tools.md, ofdm_fer).
 // Either given, the geometry column says so.
@@ -222,8 +222,8 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
     // A different prefix, clock or frame size cannot pair with the production measurement.
     const std::string geometry_text =
         std::string(plan.narrow ? "narrow" : "wide") +
-        (plan.frame_cells ? "/" + std::to_string(*plan.frame_cells) : "") +
-        (plan.cp ? "/cp" + std::to_string(*plan.cp) : "") +
+        (plan.frame_cells ? "/" + std::to_string(*plan.frame_cells) : "") + "/cp" +
+        std::to_string(setup.geometry.cp_samples) +
         (plan.clock_ppm != 0.0 ? "/ppm" + exact(plan.clock_ppm) : "");
     outcomes.write({.rung = setup.rung.code.value,
                     .geometry = geometry_text.c_str(),

@@ -37,7 +37,8 @@ struct OfdmOrigin {
     double chirp_cfo_hz;  // the chirp's reading: a fresh, uncertified prior
     // sync::phantomBoundHz of the chirp that found the frame: how far its reading can stray.
     double phantom_bound_hz;
-    double advance;  // the FFT window opens this many samples before each body
+    // Samples before each body. Omit for phy::defaultOfdmAdvance, pass zero for the body.
+    std::optional<double> advance = std::nullopt;
 };
 
 // Which decode a decision reports: the accepted one, else the primary.

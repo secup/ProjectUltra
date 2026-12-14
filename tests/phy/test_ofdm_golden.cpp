@@ -81,10 +81,11 @@ ULTRA_TEST(aFramesShapeIsChecked) {
     for (const int code : {0, 1, 2, 3, 14, 31, 255})
         CHECK(!ofdmShape(kWideOfdm, RungCode{static_cast<std::uint8_t>(code)}, 5184));
     for (const OfdmGeometry& malformed :
-         {OfdmGeometry{.fft_size = 1024, .cp_samples = 96, .carriers = 41},
-          OfdmGeometry{.fft_size = 512, .cp_samples = 96, .carriers = 59},
+         {OfdmGeometry{.fft_size = 1024, .cp_samples = kWideOfdm.cp_samples, .carriers = 41},
+          OfdmGeometry{.fft_size = 512, .cp_samples = kWideOfdm.cp_samples, .carriers = 59},
+          OfdmGeometry{.fft_size = 1024, .cp_samples = 96, .carriers = 59},
           OfdmGeometry{.fft_size = 1024, .cp_samples = 0, .carriers = 59},
-          OfdmGeometry{.fft_size = 1024, .cp_samples = 96, .carriers = 0}})
+          OfdmGeometry{.fft_size = 1024, .cp_samples = kWideOfdm.cp_samples, .carriers = 0}})
         CHECK(!ofdmShape(malformed, RungCode{5}, 5184));
     CHECK(!ofdmShape(kWideOfdm, RungCode{5}, 0));
     CHECK(!ofdmShape(kNarrowOfdm, RungCode{5}, kMaxOfdmAirBits + 1));
@@ -120,13 +121,13 @@ ULTRA_TEST(aFrameAppendsTheSamplesItsShapeSays) {
     }
 }
 
-// A 2592-cell QPSK frame's length: through ofdmShape (QPSK R1/2: 59,360 samples wideband at
+// A 2592-cell QPSK frame's length: through ofdmShape (QPSK R1/2: 61,056 samples wideband at
 // d = 8, 338,240 at 500 Hz at d = 6), and at spacings 5, 6 and 8 to pin dataSymbols' count (two
 // LTS symbols and the data symbols, each FFT + CP samples).
 ULTRA_TEST(theFrameLengthsArePinned) {
     const std::optional<OfdmShape> wide = ofdmShape(kWideOfdm, RungCode{5}, 5184);
     const std::optional<OfdmShape> narrow = ofdmShape(kNarrowOfdm, RungCode{5}, 5184);
-    CHECK(wide && frameSamples(*wide) == 59360);
+    CHECK(wide && frameSamples(*wide) == 61056);
     CHECK(narrow && frameSamples(*narrow) == 338240);
     struct Length {
         OfdmGeometry geometry;
@@ -134,8 +135,8 @@ ULTRA_TEST(theFrameLengthsArePinned) {
         std::size_t data_symbols;
         std::size_t samples;
     };
-    constexpr std::array<Length, 5> kLengths{{{kWideOfdm, 5, 55, 63840},
-                                              {kWideOfdm, 8, 51, 59360},
+    constexpr std::array<Length, 5> kLengths{{{kWideOfdm, 5, 55, 65664},
+                                              {kWideOfdm, 8, 51, 61056},
                                               {kNarrowOfdm, 5, 155, 351680},
                                               {kNarrowOfdm, 6, 149, 338240},
                                               {kNarrowOfdm, 8, 142, 322560}}};
@@ -193,7 +194,8 @@ ULTRA_TEST(aPartialLabelEndsTheCursorAtItsCell) {
 
 // A QPSK R1/2 frame of 64 air bits (0x0123456789ABCDEF) at RMS 0.1 through ofdmShape (wideband
 // d = 8, 500 Hz d = 6): samples within 1e-5 (a hundred-thousandth of the RMS; rounding differs
-// across platforms' FFTs). The 500 Hz values agree with an independent sum (Codex) within 4e-9.
+// across platforms' FFTs). The wideband values are direct sums of the 59 modulated cosines
+// at the specified indices. The 500 Hz values agree with an independent sum within 4e-9.
 ULTRA_TEST(aModulatedFrameIsPinned) {
     struct Golden {
         OfdmGeometry geometry;
@@ -203,10 +205,10 @@ ULTRA_TEST(aModulatedFrameIsPinned) {
     };
     constexpr std::array<Golden, 2> kGolden{
         {{kWideOfdm,
-          3360,
-          {0, 1, 100, 1127, 1680, 2240, 3000, 3359},
-          {-0.131364226, -0.127830237, 0.103357568, -0.121763915, -0.0957139209, 0.0413562022,
-           -0.146758318, -0.0724706203}},
+          3456,
+          {0, 1, 128, 1159, 1728, 2304, 3096, 3455},
+          {-0.0649816585, -0.0716959981, 0.0459421022, -0.112470124, 0.141148348, 0.0466829631,
+           -0.146758338, -0.0724706175}},
          {kNarrowOfdm,
           8960,
           {0, 1, 100, 2247, 4480, 4672, 6912, 8959},

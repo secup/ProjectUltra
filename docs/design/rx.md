@@ -115,8 +115,10 @@ One object per received stream. Each `push`:
    at an actual +200 ppm puts the origin 6.24 samples early wideband and 11.04 early at
    500 Hz. Correcting just the spacing with `1.5 D ε` instead leaves the origin **late** by
    2.40 and 4.80 samples respectively. All signs reverse at -200 ppm. These are clock terms
-   alone. At the design delay the wideband FFT with zero advance has no timing slack, so a
-   certified clock estimate must enter the origin as well as the stride.
+   alone. At the design delay the wideband window allows 8 samples early and 24 late.
+   A +200 ppm card therefore consumes 6.24 of the 8 early samples at the origin. A
+   nominal stride loses another 0.2304 sample per 1152-sample symbol. A certified clock
+   estimate must enter the origin as well as the stride.
 3. **Demodulate**, as each expected shape, shortest on the air first, once that shape's last
    symbol has arrived: `phy::RobustDemodulator` at the chirp's CFO. DPSK removes the residual CFO
    its symbols show when it stands out of its noise (`ResidualCfo::Significant`,
@@ -531,21 +533,25 @@ the right air length, and the right information length with an air length in ran
    coordinate by subtracting two nominal spacings. When applying the same payload correction
    there, pass the chirp coordinate explicitly so the meter stays fixed.
 
-   **Fixed FFT placement (SPEC, FFT window).** The caller supplies the same advance for
-   the LTS pair and data at both CFOs. In this calculation C is the CP length and D is the
+   **Fixed FFT placement.** The reader uses the same advance for the LTS pair and data
+   at both CFOs. In this calculation C is the CP length and D is the
    path delay span in samples (distinct from the sweep spacing above). Let b be the first
    path's true body start and E the predicted body start minus b, positive when late. An
    advance a opens the FFT at w = b + E - a. In the ideal cyclic model the last path needs
    w >= b + D - C to exclude the previous symbol. The first needs w <= b to exclude the next.
    Thus there is no overlap exactly when `a - (C - D) <= E <= a`, before sample rounding.
 
-   For D <= C, equal margins about E = 0 give `a = (C - D) / 2`. Use the design span of
-   2 ms at 48 kHz (96 samples). This gives a = 0 wideband (C = 96) and a = 48 at 500 Hz
-   (C = 192). For a declared error interval [L, U], all errors fit if
+   For D <= C, equal margins about E = 0 give `a = (C - D) / 2`. At the design span of
+   96 samples (2 ms), the centres are 16 wideband (C = 128) and 48 at 500 Hz (C = 192).
+   With nominal stride and unknown delay the receiver uses `phy::defaultOfdmAdvance`,
+   24 wideband and 48 at 500 Hz. The wideband choice gives -8 to +24 samples of margin
+   at the design delay. It is empirical (phy.md, Guard interval). Re-measure with clock
+   correction or a first-arrival delay estimate. An explicit zero still opens at the body.
+   For a declared timing error interval [L, U], all errors fit if
    `U <= a <= C - D + L`. Its midpoint `a = (C - D + L + U) / 2` balances the two worst
    margins. If U - L exceeds C - D, no fixed advance protects the whole interval. A late
    bias can favour an earlier window. The FER cost also depends on the two paths' powers,
-   filtering and the adjoining symbols. M4 keeps the fixed design choice in both modes.
+   filtering and the adjoining symbols.
 
    **Lock measurements.** The strongest detection per frame through `sync::ChirpDetector`
    (200 seeds per point, -6 to +20 dB) gave rms error below one sample on AWGN. The fading
@@ -591,7 +597,7 @@ the right air length, and the right information length with an air length in ran
      The move admits 15 samples of the preceding symbol on the late path.
    - **Hearing the LTS under H0.** With fixed rotation and known variance F, proper complex Gaussian
      noise gives a single-lag tail `Pr(|h|^2 > t F) = exp(-t)`. The taper correlates lags.
-     For m tested lags (385 or 577), a union bound uses a per-lag tail at most 0.05/m.
+     For m tested lags (449 or 577), a union bound uses a per-lag tail at most 0.05/m.
      The former `1 - 0.95^(1/m)` is the independent-trials Sidak calculation. Here the pair
      difference estimates F, and `readLts` fits the rotation and weights from the same data.
      The exponential tail no longer establishes a 5 % bound for that ratio's maximum.
@@ -631,7 +637,7 @@ the right air length, and the right information length with an air length in ran
    has no angle); its standard error is finite and may be 0 (a perfectly coherent pair, or
    roundoff clamped to 0, has a well-defined angle and no scatter). Today `ofdm_front_end.cpp`
    returns error 0 for both a cancelling sum and a coherent pair; M4's code separates them, and
-   validity never rests on the error's sign. r is unambiguous within +-1/(2 T) (21.4 Hz wideband, 10.7 Hz at 500 Hz) at the nominal stride,
+   validity never rests on the error's sign. r is unambiguous within +-1/(2 T) (20.8 Hz wideband, 10.7 Hz at 500 Hz) at the nominal stride,
    which bounds the residual's wrap, not a false lock (a wrong chirp is counted as a wrong lock by
    the sync cost). The chirp's CFO is a fresh, uncertified prior (M4 has no certified one:
    certified steps are M5's tracker). SPEC's rule (CFO tracking) holds as written: r is applied
@@ -692,7 +698,7 @@ the right air length, and the right information length with an air length in ran
    the longest candidate's end plus `decisionLag()`: a short shape that fails its primary and
    decodes at the alternate is reported later than its own end would allow, by the longest
    candidate's end minus its own (for example, a gap of ten wideband symbols at nominal stride is
-   11,200 samples, about 233 ms; the rules bound no gap, so each decision is scheduled from the
+   11,520 samples, 240 ms. The rules bound no gap, so each decision is scheduled from the
    candidates' actual ends), because the longer candidates' primaries come first; with one
    candidate the two coincide. A
    retry success keeps the winning shape's own end and that decode's evidence. The alternate needs
@@ -725,7 +731,7 @@ the right air length, and the right information length with an air length in ran
 - Acquisition across the dial, -100 to +100 Hz.
 - CFO: an LTS symbol unheard (no floor: refused before decoding) and a cancelling sum (invalid:
   no correction, no retry, the floor kept); a coherent 0 (valid, error 0: a measured 0, no
-  retry); a coherent quarter turn (59 carriers, readings 1 and i: 10.714 Hz, error 0) and its
+  retry); a coherent quarter turn (59 carriers, readings 1 and i: 10.417 Hz, error 0) and its
   slightly perturbed twin, the same eligibility (beyond the wideband bound: the primary at the
   chirp's CFO, no primary correction; a retry);
   a coherent rotation inside the bound (applied); a 7 Hz chirp read with a significant +2 Hz
