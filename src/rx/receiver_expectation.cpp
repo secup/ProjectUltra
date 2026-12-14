@@ -49,7 +49,7 @@ void RobustReceiver::armBurst(Candidate& candidate,
     const auto& expected = candidate.expected.ofdm_burst;
     if (decoder && expected && expected->order == candidate.chirp.order) {
         candidate.ofdm.emplace(decoder, candidate.chirp, candidate.clock_ratio,
-                               analytic_.delaySamples());
+                               candidate.clock_significant, analytic_.delaySamples());
         return;
     }
     expectBurst(candidate);
@@ -63,8 +63,9 @@ bool RobustReceiver::advanceOfdm(Candidate& candidate, bool ended, std::vector<R
         candidate.ahead.push_back(std::move(*event));
     if (!candidate.first_decided) return false;
     for (RxEvent& event : candidate.ahead) {
-        if (event.kind == RxEventKind::FrameDecoded) {
-            // Any decoded member proves the control readings were of a DATA burst.
+        if (event.kind == RxEventKind::FrameDecoded ||
+            event.kind == RxEventKind::DescriptorDecoded) {
+            // A valid descriptor or DATA member rules out the competing control readings.
             if (!candidate.held.empty()) {
                 combiner_.forget(candidate.held);
                 candidate.held.clear();
