@@ -11,7 +11,9 @@ robust receiver; OFDM members (M4) join the same steps.
 
 - `rx/rx_event.hpp`:
   - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength,
-    chirp_order, bit_information, clock_ratio}`, one per demodulated frame, decoded or not; `end` is one past
+    chirp_order, bit_information, clock_ratio, data_evidence}`, one per demodulated frame,
+    decoded or not. See [DATA measurements](#data-measurements-and-cost-m5-s5a) for the
+    OFDM member summary. `end` is one past
     the frame's last symbol in the stream (a member's own place; a failed frame as the shape its
     event reports), as the receiver's card heard it: the frame's, not the burst's end on the air
     (Bursts, below); `carrier_snr_db` is -inf when no payload symbol was heard; `chirp_order` is
@@ -1322,7 +1324,7 @@ that control wait. Recheck this budget before changing W.
 
 ### DATA measurements and cost (M5 S5a)
 
-`RxEvent::data_evidence` owns one member's measurement. The burst reader
+`FrameEvidence::data_evidence` owns one member's measurement. The burst reader
 requests it only for DATA. The frame reader keeps the named primary on
 failure and replaces the entire result on an accepted retry. A carrier
 count of zero means unavailable. Even a completely erased measurement
@@ -1345,7 +1347,12 @@ Windows x64 Release, MSVC 19.44, measured against the S3 layout at
 `c9e4da69`. The summary occupies 480 bytes including its count. `RxEvent`
 grows from 208 to 688 bytes and the control queue's `RxItem` from 328 to
 808. Its 1,024 entries plus the spare slot add 492,000 bytes at construction.
-`StationEvent` remains 104 bytes. The frontend queue carries no extra copy.
+`FrameEvidence` grows from 72 to 552 bytes. The station's `FrameHeard` event
+copies it intact. `StationEvent` grows from 104 to 584 bytes. The preallocated
+frontend queue still holds 4,096 events, so its 4,097 slots add 1,966,560
+bytes (1.88 MiB) per station. The two queues together add 2,458,560 bytes.
+Neither queue lives on the audio callback's stack. A frontend poll into
+16 events uses 9,344 bytes of event storage.
 
 * With 2,592 usable cells, the reduction alone took about 31 µs of thread
   CPU per member on rung 5 in both geometries and 229 µs wideband or 237 µs
@@ -1364,6 +1371,9 @@ grows from 208 to 688 bytes and the control queue's `RxItem` from 328 to
 * The three inline station cases from `4ffb2f4f` linked against the new
   receiver still placed the ACK at the exact rendered end plus the peer's
   announced recovery and the guard, including after descriptor loss.
+  In each case the monitor returned no DATA summary on the descriptor and
+  the full 2,592 coded cells on each DATA slot, including the failed first
+  copy. Each decoded slot also had finite hard EVM.
   The thread and platform timing gates remain separate.
 
 ## The tone ACK receiver (M3)

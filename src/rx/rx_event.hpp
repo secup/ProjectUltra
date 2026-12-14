@@ -36,6 +36,8 @@ struct FrameEvidence {
     // chirp: the one every place of its burst was laid with, so link converts the burst's nominal
     // length with it rather than a later estimate (#141).
     double clock_ratio;
+    // Only OFDM DATA members. The same attempt as the CFO and bit information.
+    phy::OfdmDataEvidence data_evidence{};
 };
 
 // A chirp's own frame read as one of the receiver's shapes and refused: the measurements a
@@ -76,8 +78,6 @@ struct RxEvent {
     // verdicts give the exclusive end on the receiver clock, excluding the filter tail.
     std::optional<wire::Descriptor> descriptor{};
     std::optional<SampleTime> burst_end{};
-    // Only OFDM DATA members. The same attempt as the CFO and bit information.
-    phy::OfdmDataEvidence data_evidence{};
 };
 
 }  // namespace ultra::rx

@@ -51,7 +51,7 @@ void checkSlots(const Burst& sent, const test::Heard& heard, const std::vector<R
         } else {
             CHECK(e.kind == RxEventKind::FrameDecoded);
             CHECK(e.info == sent.blocks[k]);
-            CHECK(e.data_evidence.carriers == phy::kWideOfdm.carriers);
+            CHECK(e.evidence.data_evidence.carriers == phy::kWideOfdm.carriers);
             CHECK(e.outcome.stop == fec::DecodeStop::Accepted);
             CHECK(e.evidence.bit_information > 0.0);
             CHECK(std::isfinite(e.evidence.carrier_snr_db));
@@ -78,8 +78,8 @@ ULTRA_TEST(anOfdmAnchorReportsEachSlotOnItsOwnClock) {
     for (std::size_t k = 0; k < std::min(split.size(), whole.size()); ++k) {
         CHECK(split[k].evidence.end == whole[k].evidence.end);
         CHECK(split[k].evidence.bit_information == whole[k].evidence.bit_information);
-        const auto& a = split[k].data_evidence;
-        const auto& b = whole[k].data_evidence;
+        const auto& a = split[k].evidence.data_evidence;
+        const auto& b = whole[k].evidence.data_evidence;
         CHECK(a.carriers == b.carriers);
         if (k == 0) continue;  // descriptor
         CHECK(a.hard_evm_db == b.hard_evm_db);
@@ -122,14 +122,14 @@ ULTRA_TEST(anOfdmBurstFromAnEarlierCallHasOnlyFailedSlots) {
     CHECK(events.size() == 3);
     if (events.size() != 3) return;
     CHECK(events.front().kind == RxEventKind::DescriptorDecoded);  // same pair, different call
-    CHECK(events.front().data_evidence.carriers == 0);
+    CHECK(events.front().evidence.data_evidence.carriers == 0);
     for (std::size_t k = 1; k < events.size(); ++k) {
         CHECK(events[k].member == k - 1);
         CHECK(events[k].last == (k == 2));
         CHECK(events[k].info.empty());
         CHECK(events[k].kind == RxEventKind::FrameFailed);
-        CHECK(events[k].data_evidence.carriers == g.carriers);
-        CHECK(std::isfinite(events[k].data_evidence.hard_evm_db));
+        CHECK(events[k].evidence.data_evidence.carriers == g.carriers);
+        CHECK(std::isfinite(events[k].evidence.data_evidence.hard_evm_db));
     }
 }
 
@@ -269,15 +269,15 @@ ULTRA_TEST(aStartedOfdmBurstKeepsItsAcceptanceToTheLastSlot) {
     receiver.push(audio.subspan(before, after - before), events);
     CHECK(events.size() == 2);
     if (events.size() != 2) return;
-    const auto saved = events[1].data_evidence;
+    const auto saved = events[1].evidence.data_evidence;
     // A later call cannot replace the acceptance of the in-flight members.
     receiver.setExpectation(expect(g, order, sent.blocks.size(), kCall + 1), 0);
     receiver.push(audio.subspan(after), events);
     receiver.finish(events);
     checkSlots(sent, heard, events, order);
-    CHECK(events[1].data_evidence.hard_evm_db == saved.hard_evm_db);
+    CHECK(events[1].evidence.data_evidence.hard_evm_db == saved.hard_evm_db);
     for (std::size_t k = 0; k < g.carriers; ++k)
-        CHECK(events[1].data_evidence.bins[k].sinr == saved.bins[k].sinr);
+        CHECK(events[1].evidence.data_evidence.bins[k].sinr == saved.bins[k].sinr);
 }
 
 ULTRA_TEST(aControlRetryWinsUnderTheExpectedOfdmAnchor) {
@@ -299,7 +299,7 @@ ULTRA_TEST(aControlRetryWinsUnderTheExpectedOfdmAnchor) {
     CHECK(events.front().last);
     CHECK(events.front().info == sent.infos.front());
     CHECK(events.front().modulation == shape.modulation);
-    CHECK(events.front().data_evidence.carriers == 0);
+    CHECK(events.front().evidence.data_evidence.carriers == 0);
     CHECK(events.front().evidence.chirp_order == sync::ChirpOrder::UpDown);
     CHECK(receiver.heldReceptions() == 0);
 }
@@ -339,11 +339,11 @@ ULTRA_TEST(aTruncatedOfdmRecordingClosesTheRemainingPlacesOnce) {
     if (events.size() != 4) return;
     CHECK(events.front().kind == RxEventKind::DescriptorDecoded);
     CHECK(events[1].info == sent.blocks.front());
-    CHECK(events[1].data_evidence.carriers == g.carriers);
+    CHECK(events[1].evidence.data_evidence.carriers == g.carriers);
     for (const std::size_t k : {1U, 2U}) {
         CHECK(events[k + 1].kind == RxEventKind::FrameFailed);
-        CHECK(events[k + 1].data_evidence.carriers == 0);
-        CHECK(std::isnan(events[k + 1].data_evidence.hard_evm_db));
+        CHECK(events[k + 1].evidence.data_evidence.carriers == 0);
+        CHECK(std::isnan(events[k + 1].evidence.data_evidence.hard_evm_db));
         CHECK(events[k + 1].member == k);
         CHECK(events[k + 1].last == (k == 2));
         CHECK(events[k + 1].outcome.stop == fec::DecodeStop::NoEnergy);

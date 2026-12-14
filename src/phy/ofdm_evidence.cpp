@@ -5,6 +5,7 @@
 #include <complex>
 #include <limits>
 
+#include "base/units.hpp"
 #include "phy/ofdm_rx.hpp"
 
 namespace ultra::phy {
@@ -43,7 +44,7 @@ struct ErrorPower {
     double db() const {
         if (reference == 0.0) return std::numeric_limits<double>::quiet_NaN();
         if (error == 0.0) return std::numeric_limits<double>::infinity();
-        return 10.0 * std::log10(reference / error);
+        return dbFromPowerRatio(reference / error);
     }
 };
 

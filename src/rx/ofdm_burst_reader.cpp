@@ -233,15 +233,15 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                                  .chirp_strength = anchor_.strength,
                                  .chirp_order = anchor_.order,
                                  .bit_information = decision.bit_information,
-                                 .clock_ratio = ratio_};
+                                 .clock_ratio = ratio_,
+                                 .data_evidence = decision.data_evidence};
     RxEvent event{.kind = decision.accepted ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
                   .modulation = format.tables.shape.modulation,
                   .code = format.codec.spec(),
                   .info = std::move(decision.info),
                   .evidence = evidence,
                   .outcome = decision.outcome,
-                  .member = member_,
-                  .data_evidence = decision.data_evidence};
+                  .member = member_};
     if (rung_) {
         ++member_;
     } else {

@@ -27,7 +27,7 @@ void checkWindow(const Burst& sent, std::size_t delay, const std::vector<RxEvent
     if (events.size() != sent.blocks.size() + 1) return;
     const auto& first = events.front();
     CHECK(first.kind == kind);
-    CHECK(first.data_evidence.carriers == 0);
+    CHECK(first.evidence.data_evidence.carriers == 0);
     CHECK(!first.last);
     CHECK(first.descriptor.has_value() == (kind == RxEventKind::DescriptorDecoded));
     CHECK(first.info.empty() == (kind == RxEventKind::DescriptorLost));
@@ -42,8 +42,8 @@ void checkWindow(const Burst& sent, std::size_t delay, const std::vector<RxEvent
         CHECK(!slot.burst_end);
         CHECK(slot.kind == RxEventKind::FrameDecoded);
         CHECK(slot.info == sent.blocks[k]);
-        CHECK(slot.data_evidence.carriers > 0);
-        CHECK(std::isfinite(slot.data_evidence.hard_evm_db));
+        CHECK(slot.evidence.data_evidence.carriers > 0);
+        CHECK(std::isfinite(slot.evidence.data_evidence.hard_evm_db));
     }
 }
 
