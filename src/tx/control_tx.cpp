@@ -3,11 +3,14 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <variant>
 #include <vector>
 
+#include "phy/ofdm.hpp"
 #include "phy/robust.hpp"
 #include "phy/symbol_grid.hpp"
 #include "sync/chirp.hpp"
+#include "tx/ofdm_burst.hpp"
 #include "tx/peak_control.hpp"
 #include "wire/info_block.hpp"
 #include "wire/station.hpp"
@@ -37,6 +40,18 @@ TxFrame controlTxFrame(const wire::ControlFrame& frame, Modulation modulation) {
     out.air_bits = spec.air_bits;
     fec::Codec(spec).encode(block, out.air);
     return out;
+}
+
+std::vector<std::uint8_t> ofdmDescriptorAir(const wire::ControlFrame& frame) {
+    assert(std::holds_alternative<wire::Descriptor>(frame.body) && frame.seq == 0);
+    std::vector<std::uint8_t> content(wire::kShortContentBytes);
+    wire::packControl(frame, content);
+    std::vector<std::uint8_t> block(wire::kShortContentBytes + wire::kCrcBytes);
+    wire::sealInfoBlock(content, wire::pairKey(frame.from, frame.to), block);
+    const fec::CodeSpec spec = ofdmDescriptorShape(phy::kWideOfdm).code;
+    std::vector<std::uint8_t> air((spec.air_bits + 7) / 8);
+    fec::Codec(spec).encode(block, air);
+    return air;
 }
 
 SampleTime robustFrameSamples(Modulation modulation, std::size_t air_bits) {

@@ -9,6 +9,7 @@
 namespace ultra::sim {
 
 Path::Path(const PathConfig& config, const Random& random) : config_(config) {
+    updateLevel();
     if (!config_.fading) return;
     taps_.emplace_back(config_.fading->spread_hz, random.child("fading:path1"));
     taps_.emplace_back(config_.fading->spread_hz, random.child("fading:path2"));
@@ -18,7 +19,15 @@ Path::Path(const PathConfig& config, const Random& random) : config_(config) {
     delayed_.assign(delay, 0.0);
 }
 
+void Path::updateLevel() {
+    if (config_.level.constant()) return;
+    level_db_ = config_.level.dbAt(static_cast<double>(sample_) / kSampleRateHz);
+    level_gain_ = std::pow(10.0, level_db_ / 20.0);
+}
+
 float Path::step(std::complex<double> analytic) {
+    if (sample_ % kLevelStepSamples == 0) updateLevel();
+    ++sample_;
     std::complex<double> out = analytic;
     if (!taps_.empty()) {
         const std::complex<double> delayed = delayed_[delayed_head_];
@@ -26,7 +35,7 @@ float Path::step(std::complex<double> analytic) {
         delayed_head_ = (delayed_head_ + 1) % delayed_.size();
         out = (taps_[0].step() * analytic + taps_[1].step() * delayed) / std::numbers::sqrt2;
     }
-    out *= config_.gain * std::polar(1.0, offset_phase_);
+    out *= config_.gain * level_gain_ * std::polar(1.0, offset_phase_);
     offset_phase_ = std::remainder(
         offset_phase_ + 2.0 * std::numbers::pi * config_.dial_offset_hz / kSampleRateHz,
         2.0 * std::numbers::pi);
@@ -40,11 +49,11 @@ void Path::process(std::span<const std::complex<double>> analytic, std::span<flo
 }
 
 std::complex<double> Path::frequencyResponse(double frequency_hz) const {
-    if (taps_.empty()) return config_.gain;
+    if (taps_.empty()) return config_.gain * level_gain_;
     const double delay_samples = static_cast<double>(delayed_.size());
     const std::complex<double> second_path =
         std::polar(1.0, -2.0 * std::numbers::pi * frequency_hz * delay_samples / kSampleRateHz);
-    return config_.gain * (taps_[0].current() + taps_[1].current() * second_path) /
+    return config_.gain * level_gain_ * (taps_[0].current() + taps_[1].current() * second_path) /
            std::numbers::sqrt2;
 }
 

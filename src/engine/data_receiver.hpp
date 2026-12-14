@@ -79,6 +79,8 @@ class DataReceiver {
     std::optional<AckJob> close(SampleTime input_latency);
     std::pair<std::optional<RungCode>, std::optional<RungCode>> marks() const;
 
+    wire::StationHash me_;
+    wire::StationHash peer_;
     std::uint32_t control_key_;
     std::uint32_t data_key_;
     std::uint32_t ack_key_;
@@ -86,8 +88,6 @@ class DataReceiver {
     link::ArqReceiver arq_;
     link::FileAssembler file_;
     link::RungCommander commander_;
-    // The call's data block (dataBlockBytes of its first rung).
-    std::size_t block_bytes_;
     // Robust rate control, on a robust call. An OFDM call holds its first rung until M5 S5.
     std::optional<rate::RobustRate> rate_;
     bool closing_ = false;

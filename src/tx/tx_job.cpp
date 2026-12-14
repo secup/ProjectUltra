@@ -54,7 +54,10 @@ std::vector<float> ofdmBurstAudio(const TxJob& job, double peak) {
         assert(frame.air_bits == air_bits);
         airs.push_back(frame.air);
     }
-    return ofdmBurst(tables, job.rung, airs, job.order, peak).samples;
+    return ofdmBurst(tables, job.rung,
+                     OfdmBurstAirs{.descriptor = job.descriptor_air, .members = airs}, job.order,
+                     peak)
+        .samples;
 }
 
 }  // namespace

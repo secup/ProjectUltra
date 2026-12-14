@@ -67,16 +67,21 @@ class Registration {
     Case entry_;
 };
 
-// Runs one test and prints its verdict, then its wall time on a line of its own ("TIME seconds
-// name": the verdict line stays exactly "PASS name" for tests/runner). The times rank the slow
-// tests, under a sanitizer above all (tests/CMakeLists.txt: sanitizer-sized sessions).
+// Runs one test and prints its start, its verdict, then its wall time on a line of its own ("TIME
+// seconds name": the verdict line stays exactly "PASS name" for tests/runner). The times rank the
+// slow tests, under a sanitizer above all (tests/CMakeLists.txt: sanitizer-sized sessions). Each
+// line is flushed: ctest reads a pipe, which buffers fully, and a job killed at its timeout would
+// otherwise lose every line, the START of the test it was in included.
 inline void runCase(const Case& c) {
+    std::printf("START %s\n", c.name);
+    std::fflush(stdout);
     const int before = registry().failures;
     const auto start = std::chrono::steady_clock::now();
     c.run();
     const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
     std::printf("%s %s\n", registry().failures == before ? "PASS" : "FAIL", c.name);
     std::printf("TIME %.3f %s\n", took.count(), c.name);
+    std::fflush(stdout);
 }
 
 inline void fail(const char* file, int line, const std::string& what) {
