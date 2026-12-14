@@ -124,6 +124,26 @@ decodes bits. M2 builds the dual chirp.
   tau k / 2 plus the paths' Doppler (5.8 Hz on Poor); the estimators after the chirp (the LTS at
   M4, DPSK's residual CFO, `docs/design/phy.md`) cover it. The earliest path is also the timing
   the OFDM cyclic prefix needs.
+- **The phantom bound** (`phantomBoundHz`, `chirp.hpp`) is the timing term alone at the design
+  delay (`phy::kDesignDelayS`, 2 ms, the delay the CP is sized for): tau k / 2, 4.8 Hz wideband
+  (2400 Hz in 0.5 s) and 0.5 Hz at 500 Hz (500 Hz in 1 s). It is what an LTS residual may move an
+  uncertified CFO by (docs/design/rx.md, OFDM step 3). Measured through the detector at 40 dB,
+  the second sweep alone 96 samples late or early, both orders and both geometries: read within
+  two samples' worth of timing of the bound, the two shifts in opposite senses
+  (`aPathSwitchAtTheDesignDelayReadsThePhantomBound`). The 5.8 Hz above is a different quantity,
+  the chirp CFO's error on fading (this bound plus the paths' Doppler), which the detector's
+  fading test allows. SPEC's CFO acquisition said 4.9 Hz, "from the chirp's autocorrelation",
+  with no derivation behind it; it now reads this bound, derived from v2's chirp and measured
+  through v2's detector. The bound is taken at the design delay, not the CP: a path switch's
+  tau is the channel's, and the CP at 500 Hz (192 samples, 4 ms: it doubles with the FFT) is
+  longer than the design channel needs. With the narrow sweep (500 Hz in 1 s, kappa = fs / k =
+  96 samples per Hz) that is 96 / (2 x 96) = 0.5 Hz; at the 4 ms CP it would be 1.0 Hz.
+- **What the bound does not settle.** 2 ms is the specification's channel, not a physical limit:
+  a disturbed path spread further fakes more, and its residual then lies beyond the bound, where
+  it is the retry's hypothesis, judged by the CRC (rx.md, OFDM step 6), not lost. Whether a bound
+  should gate the LTS correction at all, and how often a wrong residual passes it on fading
+  (Good, Moderate, Poor), is measured with the sync cost (rx.md), not assumed: until then the
+  bound is a hypothesis with a derivation, not a result.
 
 ## The mark
 

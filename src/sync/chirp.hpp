@@ -9,6 +9,7 @@
 
 #include "base/sample_time.hpp"
 #include "dsp/fir.hpp"
+#include "phy/ofdm.hpp"
 
 namespace ultra::sync {
 
@@ -19,7 +20,7 @@ struct ChirpGeometry {
     double gap_s;    // after each sweep
     double ramp_s;   // raised-cosine ramp at each end of a sweep
 
-    double sweepRateHzPerS() const { return (high_hz - low_hz) / sweep_s; }
+    constexpr double sweepRateHzPerS() const { return (high_hz - low_hz) / sweep_s; }
 };
 
 // Inside every SSB passband the modem is specified for: 1.2 s in all.
@@ -35,6 +36,15 @@ enum class ChirpOrder : std::uint8_t { UpDown, DownUp };
 
 // The CFO range a dual chirp is searched over.
 inline constexpr double kMaxChirpCfoHz = 100.0;
+
+// The CFO a dominant-path switch between a chirp's two sweeps fakes (the phantom). A sweep timed
+// on a path tau later reads k tau more frequency (up) or k tau less (down), k the sweep rate, and
+// the pair's CFO is the mean of its sweeps' readings: k tau / 2. At the design delay, 4.8 Hz
+// wideband (2400 Hz in 0.5 s) and 0.5 Hz at 500 Hz (500 Hz in 1 s). It bounds the chirp CFO's
+// error from timing alone; on fading the paths' Doppler comes on top (docs/design/sync.md).
+constexpr double phantomBoundHz(const ChirpGeometry& geometry) {
+    return phy::kDesignDelayS * geometry.sweepRateHzPerS() / 2.0;
+}
 
 // A sweep's length, and the distance from the up sweep's start to the down sweep's.
 SampleTime sweepSamples(const ChirpGeometry& geometry);

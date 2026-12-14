@@ -19,6 +19,7 @@
 #include "dsp/analytic.hpp"
 #include "fec/codec.hpp"
 #include "phy/robust.hpp"
+#include "rx/acceptance.hpp"
 #include "rx/copy_combiner.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
@@ -26,10 +27,6 @@
 #include "sync/clock_tracker.hpp"
 
 namespace ultra::rx {
-
-// What a decoded information block must pass to be the frame (wire's check of its CRC and key). A
-// value: each frame keeps the one it was judged by, whatever is set later.
-using Acceptance = std::function<bool(std::span<const std::uint8_t> info)>;
 
 // Bits a station knows of an expected frame before decoding it, for one block size: the block as
 // fec decodes it (whitened content, then the CRC), MSB-first; a mask bit of 1 marks a known bit.

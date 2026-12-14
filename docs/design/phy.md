@@ -361,6 +361,16 @@ clock ratio) and the CFO.
   sample, never from an absolute sample count, then read by one FFT. The window's fractional
   start and the advance are removed as a phase ramp over the passband bins, so a drifting card's
   symbols stay aligned to a fraction of a sample (100 ppm moves a 1.24 s frame by 6 samples).
+- **Read as the stream arrives** (`OfdmGridReader`). A frame's grid is read symbol by symbol as
+  each window arrives whole in the samples the caller keeps: each symbol's FFT runs once, at the
+  grid's one phase reference, by the same routine the one-shot `OfdmFrontEnd::read` uses
+  (`readSymbol`), so a stream pushed in any pieces reads the same cells bit for bit. A candidate
+  reads its own prefix; a second CFO is a second grid (rx's budget: two grids, each symbol's FFT
+  at most once per grid, docs/design/rx.md, OFDM step 6). A window that opened before the samples
+  kept is unheard, never read from samples that are gone. Tested: a sample at a time and in
+  pieces up to 6000, both geometries, at 7.3 Hz and 150 ppm, the cells the one-shot read's and
+  the FFT count the heard symbols' (`theGridReaderReadsTheStreamInAnyPiecesWithEachFftOnce`; a
+  reader recomputing from symbol 0 on each push fails it).
 - **Drift within a window** is not removed: a carrier at bin b slides by b (ratio - 1) bins over
   the window, which leaks (pi b (ratio - 1))^2 / 3 of its power to its neighbours (-39 dB on the
   top wideband carrier at 100 ppm) and turns it by a fixed pi b (ratio - 1), which the channel
@@ -467,6 +477,12 @@ clock ratio) and the CFO.
   wideband, +-10.7 Hz at 500 Hz, unwrapped against the coarse CFO; the pilots' slope refines it. They are removed by the `ResidualCfo` rule DPSK uses; the frame is then
   demodulated again at the corrected CFO, so the inter-carrier interference goes too. Measured
   per frame and reported; the tracker's certification rules are sync's.
+  - **The rotation's validity is apart from its error** (`LtsReading::rotation_valid`). The pair
+    has an angle when both symbols were heard and its weighted resultant is nonzero; a
+    cancelling sum has none, and its residual and error are NaN and nothing is significant (the
+    channel and the difference are still read, unrotated: the noise floor needs no rotation). A
+    perfectly coherent pair has an angle and an error of 0 (roundoff below 0 clamped to 0): a
+    measured value, valid, never mistaken for a missing one. Until M4 both read error 0.
   - **The pair's fit is weighted by each carrier's noise** (`readLts`). The plain sum of
     y1 conj(y0) is the maximum-ratio fit only where the noise is flat: a carrier of QRM 40 dB
     over the noise, redrawn independently in each symbol, has a product of the QRM's size and

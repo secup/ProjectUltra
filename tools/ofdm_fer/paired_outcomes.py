@@ -3,9 +3,11 @@
 
 Usage: paired_outcomes.py --arms A B FILE [FILE...]
 
-A frame is its setting (rung, geometry, channel, IF filter, dial, pilot spacing, prior, SNR) and
-its seed. For each setting: the frames, and how many both arms decode, A alone, B alone, neither.
-For each pool (geometry, channel, IF filter, dial, prior: its rungs, spacings and SNRs together):
+A frame is its setting (rung, geometry, channel, IF filter, dial, pilot spacing, the window's
+advance and lock error, prior, SNR) and its seed: arms read at another advance or lock error are
+other frames, never paired. For each setting: the frames, and how many both arms decode, A alone,
+B alone, neither. For each pool (geometry, channel, IF filter, dial, advance, lock error, prior:
+its rungs, spacings and SNRs together):
 the difference in decode rate, A - B, with two 95 % intervals:
 - independent pairs, as if every frame were its own draw;
 - seed blocks: ofdm_fer runs every point of a run on the same seeds, so a seed's frames share
@@ -22,10 +24,11 @@ import math
 import random
 import sys
 
-HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,prior,noise,snr_db,seed,"
-          "decoded,residual_read").split(",")
-SETTING = ["rung", "geometry", "channel", "if_filter", "dial_hz", "pilot_spacing", "prior", "snr_db"]
-POOL = ["geometry", "channel", "if_filter", "dial_hz", "prior"]
+HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,"
+          "noise,snr_db,seed,decoded,residual_read").split(",")
+SETTING = ["rung", "geometry", "channel", "if_filter", "dial_hz", "pilot_spacing", "advance",
+           "lock_error", "prior", "snr_db"]
+POOL = ["geometry", "channel", "if_filter", "dial_hz", "advance", "lock_error", "prior"]
 RESAMPLES = 10000
 
 
