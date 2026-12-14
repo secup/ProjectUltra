@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -292,6 +293,48 @@ ULTRA_TEST(oneCarriersResolution) {
     std::vector<double> nan_reading(59, 1.0);
     nan_reading[inside] = std::numeric_limits<double>::quiet_NaN();
     CHECK(!readsAs(nan_reading, inside, 18.0, false));
+}
+
+ULTRA_TEST(concurrentShareTailsMatchTheBinomialLaw) {
+    const auto two_terms = [](double share) {
+        return 57.0 * std::log(share) + std::log1p(57.0 * (1.0 - share));
+    };
+    for (const double share : {1e-100, 0.25, 0.75}) {
+        double deep = 0.0;
+        std::thread worker([&deep, share] { deep = logShareCdf(57, 59, share); });
+        const double central = logShareCdf(29, 59, 0.5);
+        worker.join();
+        CHECK(std::abs(deep / two_terms(share) - 1.0) <= 1e-12);
+        double tie = 1.0;
+        for (int pairs = 1; pairs <= 29; ++pairs)
+            tie *= (2.0 * pairs - 1.0) / (2.0 * pairs);
+        CHECK(std::abs(central / std::log((1.0 + tie) / 2.0) - 1.0) <= 1e-12);
+    }
+}
+
+ULTRA_TEST(theShareLawHoldsAtTheReadingBudget) {
+    constexpr std::size_t kHalf = kMaxNoiseReadings / 2;
+    constexpr double kTrials = static_cast<double>(kMaxNoiseReadings - 1);
+    const double centre = logShareCdf(kHalf, kMaxNoiseReadings, 0.5);
+    CHECK(std::abs(centre / std::log(0.5) - 1.0) <= 1e-12);
+    const double share = -std::expm1(std::log1p(-kNoiseTail) / kTrials);
+    const double tail = logShareCdf(1, kMaxNoiseReadings, share);
+    CHECK(std::abs(tail / std::log(kNoiseTail) - 1.0) <= 1e-12);
+}
+
+ULTRA_TEST(aSingleCarrierCrossesItsExactTailAllowance) {
+    constexpr double kOthers = 58.0;
+    constexpr double kAllowance = kNoiseTail / (kOthers * (kOthers - 1.0));
+    const double log_tail = std::log(kAllowance);
+    const double spike = kOthers * std::expm1(-log_tail / kOthers);
+    const double notch = kOthers * std::expm1(-std::log1p(-kAllowance) / kOthers);
+    constexpr std::size_t kCentre = 29;
+    CHECK(std::abs(logShareCdf(1, 59, notch / (kOthers + notch)) / log_tail - 1.0) <= 1e-12);
+    CHECK(std::abs(logShareCdf(58, 59, kOthers / (kOthers + spike)) / log_tail - 1.0) <= 1e-12);
+    CHECK(pooled(kCentre, spike * (1.0 - 1e-12)));
+    CHECK(apart(kCentre, spike * (1.0 + 1e-12)));
+    CHECK(apart(kCentre, 1e-9));
+    CHECK(apart(kCentre, 1e6));
 }
 
 // Digital silence reads zero noise, not NaN: 59 zeros, every one read.

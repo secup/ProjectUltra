@@ -261,6 +261,8 @@ top 500 Hz carrier, at 1757.8 Hz, outside a 1250-1750 Hz filter.)
 ### Frame
 
 [LTS][LTS][data symbols], each symbol CP + FFT, at the same per-carrier power throughout.
+The per-carrier power is the nominal one; what peak control does to the data's gain and the
+joins is tx's contract (tx.md), and the LTS measures the reference, not the data.
 
 - **LTS:** unit modulus on every carrier, phases for the lowest envelope crest: Newman's phases
   and 31 drawn starts, each refined by alternating projections (clip the envelope at its mean
@@ -361,30 +363,48 @@ clock ratio) and the CFO.
   sample, never from an absolute sample count, then read by one FFT. The window's fractional
   start and the advance are removed as a phase ramp over the passband bins, so a drifting card's
   symbols stay aligned to a fraction of a sample (100 ppm moves a 1.24 s frame by 6 samples).
+- **Read as the stream arrives** (`OfdmGridReader`). A frame's grid is read symbol by symbol as
+  each window arrives whole in the samples the caller keeps: each symbol's FFT runs once, at the
+  grid's one phase reference, by the same routine the one-shot `OfdmFrontEnd::read` uses
+  (`readSymbol`), so a stream pushed in any pieces reads the same cells bit for bit. A candidate
+  reads its own prefix; a second CFO is a second grid (rx's budget: two grids, each symbol's FFT
+  at most once per grid, docs/design/rx.md, OFDM step 6). A window that opened before the samples
+  kept is unheard, never read from samples that are gone. Tested: a sample at a time and in
+  pieces up to 6000, both geometries, at 7.3 Hz and 150 ppm, the cells the one-shot read's and
+  the FFT count the heard symbols' (`theGridReaderReadsTheStreamInAnyPiecesWithEachFftOnce`; a
+  reader recomputing from symbol 0 on each push fails it).
 - **Drift within a window** is not removed: a carrier at bin b slides by b (ratio - 1) bins over
   the window, which leaks (pi b (ratio - 1))^2 / 3 of its power to its neighbours (-39 dB on the
   top wideband carrier at 100 ppm) and turns it by a fixed pi b (ratio - 1), which the channel
   estimate takes as part of H. Resampling by the tracked ratio would remove both, if a rung ever
   needs it (measured in the front end's test at +-200 ppm).
-- **The window's place.** The window opens a samples before the symbol's body, in the part of
-  the CP the channel leaves free: a <= CP - tau_ext avoids the previous symbol's echo, and
-  a >= 0 the next symbol's start. a is placed at the free part's centre, (CP - tau_ext) / 2,
-  with tau_ext the LTS delay reading's upper bound.
-  - The first read (the LTS alone, before any reading) takes the design channel, tau_ext = CP,
-    so a = 0. The frame is read again at the derived a in the second read the residual CFO
-    costs anyway.
-  - Why the centre: the analytic signal of a real CP-OFDM stream carries the Hilbert transform's
-    1/t tails from every symbol boundary, because the low carriers' sidelobes cross DC. They are
-    physical (an SSB link's offset and phase act on the analytic signal), not a receiver
-    artifact, and they fall off with the distance to the boundary. Measured on a clean channel
+- **The window's place.** Let C be the CP length, D the path delay span and E the error
+  of the predicted first body, positive late. Opening a samples before that prediction
+  excludes both neighbouring symbols in the ideal cyclic model exactly when
+  `a - (C - D) <= E <= a`. The centre `a = (C - D) / 2` gives equal margins about zero.
+  - M4 uses the design D = 96 samples (2 ms) throughout each frame. The advance is 0
+    wideband (C = 96) and 48 at 500 Hz (C = 192). The LTS pair and data use the same
+    placement at both CFOs. For a declared [L, U] of errors that fits, the equal-margin
+    advance would be `(C - D + L + U) / 2` (rx.md, OFDM frames, step 2).
+  - At 500 Hz, 64QAM R3/4 on AWGN at 17 dB decoded from 96 early to 64 late with a = 48
+    (`13e4c325`, `ofdm_fer --noise residual --advance A --lock-error E`, 200 frames from
+    seed 1001). At +64 the window already overruns by 16 samples. Those decodes measure
+    tolerance to lost orthogonality. At a = 4 and E = +32, the same seeds at `849be4a1`
+    gave 6/200 with residual noise and 3/200 with the default truth noise (rx.md, step 2).
+  - The Hann profile proposal was withdrawn. Coherent paths can move its minimum outside
+    the clean interval. Step 2 of rx.md records the counterexample and the separate test
+    required before considering an LTS difference-energy search. Neither moves the grid.
+  - Boundary effects also matter. The analytic signal of a real CP-OFDM stream carries the
+    Hilbert transform's 1/t tails from every symbol boundary, because the low carriers'
+    sidelobes cross DC. An SSB link's offset and phase act on that analytic signal. The tails
+    fall off with distance from the boundary. On a clean channel
     with the ideal analytic signal, the wideband read's error is -33 dB mean, -25 dB on the
     lowest carrier at a = 4, and -40 / -30 dB at a = 48. At 500 Hz, far from DC, it is -50 dB
     at a = 4 and -66 dB at the centre.
-  - ITU Poor (2 ms, the whole CP) leaves a = 0 and no timing margin: a measured loss, not a
-    design flaw to hide. The first regression places taps at 0 and 96 samples and sweeps a over
-    -1, 0, 1, 4 and CP - 4. The CP grows only if that loss is measured large; a TX symbol-edge
-    window, which would shrink the transients at their source, is a candidate on the same
-    terms.
+  - On wideband, ITU Poor spends the whole CP (2 ms), leaving a = 0 and no timing margin.
+    At 500 Hz the same span leaves 48 samples on each side. The first regression places
+    taps at 0 and 96 samples and sweeps a over -1, 0, 1, 4 and CP - 4. Consider a longer CP
+    or a TX symbol-edge window only if the measured loss warrants the change.
 - **Unheard symbols** (`heardSymbol`) give erasures and enter no statistic.
 - **The image** is the analytic filter's stopband, tested at CFO +-100 Hz. v1 mixed the real
   signal with no filter and leaked a mirror image at any CFO.
@@ -467,6 +487,12 @@ clock ratio) and the CFO.
   wideband, +-10.7 Hz at 500 Hz, unwrapped against the coarse CFO; the pilots' slope refines it. They are removed by the `ResidualCfo` rule DPSK uses; the frame is then
   demodulated again at the corrected CFO, so the inter-carrier interference goes too. Measured
   per frame and reported; the tracker's certification rules are sync's.
+  - **The rotation's validity is apart from its error** (`LtsReading::rotation_valid`). The pair
+    has an angle when both symbols were heard and its weighted resultant is nonzero; a
+    cancelling sum has none, and its residual and error are NaN and nothing is significant (the
+    channel and the difference are still read, unrotated: the noise floor needs no rotation). A
+    perfectly coherent pair has an angle and an error of 0 (roundoff below 0 clamped to 0): a
+    measured value, valid, never mistaken for a missing one. Until M4 both read error 0.
   - **The pair's fit is weighted by each carrier's noise** (`readLts`). The plain sum of
     y1 conj(y0) is the maximum-ratio fit only where the noise is flat: a carrier of QRM 40 dB
     over the noise, redrawn independently in each symbol, has a product of the QRM's size and
@@ -570,7 +596,17 @@ its true error on ITU Good at 25 dB.
     so a step keeps a single split's power and a spike is cut out whole. Both tails are summed
     in logs where they are small: a tail taken as 1 - CDF rounds to 0 under 1e-16, and a deep
     step's two candidates were then told apart by rounding (a run one carrier short of a 40 dB
-    step's edge won, and read the edge on its own, 30 dB low). Plain binary
+    step's edge won, and read the edge on its own, 30 dB low).
+    For integer counts, let `p_j` be the binomial mass at j hits in `n = total - 1`
+    trials with probability x equal to the share. The Beta CDF is the mass at or above
+    `k = inside`. Divide that mass by its first term. The resulting ratio obeys
+    `R_n = 1`, `R_(j-1) = 1 + R_j (total-j)/j x/(1-x)` by adjacent binomial coefficients.
+    Counting misses gives the same ratio S for the other side, relative to `p_(k-1)`.
+    The CDF is `1 / (1 + (S/R_k) (k/(total-k)) ((1-x)/x))`. Each worker computes the
+    ratios in logs with `log(1+exp(t)) = max(t,0) + log1p(exp(-abs(t)))`. This keeps
+    deep tails finite without subtracting large log factorials or sharing the sign flag
+    that `lgamma` writes on some platforms. Both recurrences together take `total - 2`
+    steps per nondegenerate CDF, with constant storage. Plain binary
     segmentation lumped a QRM carrier's neighbour with it; fixed windows smeared a 10 dB step
     over four carriers. On synthetic readings (`tests/phy/test_ofdm_meter.cpp`, 4000 frames):
     flat noise reads as the whole band's mean (dB error within 10 % of it; false cuts 0.075 %
@@ -841,6 +877,88 @@ costs nothing measurable (it over-reads the noise where the cells are strongest)
 These are controlled decoder comparisons, not link results: the tool gives the receiver the
 frame's start, the IF filter's latency, the stride, the dial offset and the design prior, judges
 a decode by the true bits, and sends no peak control. M4's acceptance runs through rx.
+
+### Measured (fading thresholds, the receiver's own noise reading)
+
+The M4 PHY arm on fading, the AWGN section's method: `ofdm_fer --noise residual`, the design prior,
+dial +7.3 Hz, d 8 wideband and 6 at 500 Hz, 400 frames a point on a 0.5 dB grid, first seed 1001,
+on the tools build e088d065, extended 6 dB down where a grid started under 50 % FER. The window's
+advance is the default: 0 wideband (before the CP/advance decision, sync.md) and 48 at 500 Hz.
+What the receiver is handed from truth: the symbol grid (timing and stride, no clock offset) and
+the dial. The channel is estimated from the pilots (phy::estimateChannel) and the noise from the
+pilots' leave-one-out residuals; no true H or N0 enters. Per-carrier Es/N0 in dB at 50 % / 10 %
+FER, linearly interpolated:
+
+| rung | wide Good | wide Moderate | 500 Hz Good | 500 Hz Moderate |
+| --- | ---: | ---: | ---: | ---: |
+| QPSK R1/4 | -1.00 / 4.20 | -1.02 / 2.69 | -0.25 / 3.94 | -0.82 / 1.64 |
+| QPSK R1/2 | 2.96 / 8.21 | 2.93 / 6.83 | 3.28 / 8.05 | 3.27 / 5.40 |
+| QPSK R2/3 | 5.81 / 11.42 | 5.88 / 9.85 | 6.02 / 11.25 | 6.31 / 8.57 |
+| QPSK R3/4 | 7.33 / 13.19 | 7.58 / 11.79 | 7.50 / 13.00 | 8.11 / 10.46 |
+| 8PSK R2/3 | 9.67 / 15.06 | 9.72 / 13.62 | 9.72 / 14.79 | 9.96 / 12.20 |
+| 16QAM R2/3 | 11.63 / 17.00 | 11.66 / 15.50 | 11.72 / 16.81 | 11.97 / 14.19 |
+| 16QAM R3/4 | 13.41 / 18.94 | 13.44 / 17.50 | 13.42 / 18.79 | 13.87 / 16.16 |
+| 32QAM R2/3 | 15.15 / 20.55 | 15.16 / 19.00 | 15.19 / 20.22 | 15.49 / 17.66 |
+| 64QAM R2/3 | 16.67 / 22.17 | 16.64 / 20.47 | 16.67 / 21.69 | 16.92 / 19.16 |
+| 64QAM R3/4 | 18.57 / 24.06 | 18.66 / 22.67 | 18.62 / 23.75 | 18.98 / 21.32 |
+
+- **No error floor observed at the sampled points:** every grid ends at 0 of 400 frames lost, on
+  every rung, both geometries, both channels (each, as independent trials, an exact one-sided 95 %
+  upper bound of 0.75 %; this neither excludes a lower floor nor bounds all rows at once). The AWGN rows of this sweep agree with the
+  AWGN section's within 0.07 dB at 50 %, on both geometries.
+- **Against v1** (wideband, v1's points + 0.35 dB, main's LATENT_ANCHOR_MEASUREMENT_2026_11_08):
+  v2's 50 % points sit 3.0-5.6 dB under v1's on AWGN, 4.7-9.0 dB on Good and 6.4-11.7 dB on
+  Moderate, where v1's dense rungs had 17-31 % floors. Three mechanisms, none of them a genie:
+  v1 counted a frame good only when all of its 8-16 LDPC codewords passed, where v2 sends one
+  turbo codeword; v1's tool ran its real sync, where this arm is handed timing (sync.md prices
+  that apart: 0.1 dB or less except wideband 64QAM R3/4 on Good, +0.76); and v1's Moderate floors
+  were its coherent tracking. On AWGN v1's QPSK R1/2 sat about 5 dB from capacity (unconstrained
+  capacity at R1/2 is 0 dB Es/N0 per carrier); v2's sits 1.2: v1's implementation loss, not
+  optimism here. QPSK R1/4 sits 1.6 dB and 64QAM R3/4 2.5 dB from unconstrained capacity (about
+  1.5 of it the square constellation's shaping loss).
+- **500 Hz against wideband**, the largest absolute difference over the rungs: AWGN 0.10 dB at
+  50 % and 0.36 at 10 % (64QAM R3/4); Good 0.75 at 50 % (QPSK R1/4, -1.00 against -0.25) and 0.48
+  at 10 % (64QAM R2/3); Moderate 0.53 at 50 % and 1.43 at 10 % (QPSK R1/2). On Moderate the 7 s
+  frame spans several fades and wins at 10 %: QPSK R1/2 5.40 against 6.83, 64QAM R3/4 21.32
+  against 22.67.
+
+### Measured (the 500 Hz frame's length)
+
+2592 cells (149 data symbols, 338,240 samples, 7.05 s) against 648 (38 symbols, 89,600, 1.87 s),
+`ofdm_fer --frame-cells 648`, rungs 4-13, Good and Moderate, 400 frames a point, 0.5 dB grids from
+each rung's 50 % point - 3 to its 10 % point + 4, first seed 3001, the method above. Scored by
+goodput, (1 - FER) x payload bits over each frame's share of its burst: the payload is the
+information bits the rate's share in whole bytes leaves (tools/ofdm_fer) less the data header (6
+bytes) and CRC (4), so 1216 of 1296 bits at QPSK R1/4 on 2592 cells and 240 of 320 on 648; the
+share is the anchor (105,600 samples), the descriptor (47,040) and W frames under the 19 s
+key-down bound, W = 2 long (8.64 s a frame) and 8 short (2.26 s); the ACK round, one per burst in
+both, left out. At zero FER, framing and byte rounding alone give 64QAM R3/4 1341 against 1251
+payload bps (+7.2 %; information bits 1351 against 1286, +5.0 %). The same 400 seeds run at every
+SNR of a rung, so uncertainty across SNRs resamples each seed's whole history (2000 draws).
+
+- **Each rung, summed over the points where either frame decodes at least half:** 2592 is higher
+  on every rung of both channels, by 558-1988 payload bps summed on Good and 555-2858 on
+  Moderate, every seed-block 95 % interval above zero (the narrowest, Good QPSK R1/4, +514 to
+  +603).
+- **Each rung, point by point:** the short frame is higher on part of every rung's rising edge,
+  Good and Moderate alike, at the points where the long frame decodes under half or just over it
+  (64QAM R3/4: 15.5-19 dB on Good, 15.5-18.5 on Moderate). Good fades slowly (0.1 Hz), so a 1.9 s
+  frame sees a still channel, clean or faded, while a 7 s frame averages across a fade and its
+  waterfall is steeper. At the top of each grid the long frame also loses fewer frames on Good
+  (64QAM R3/4 at 28 dB: 6 of 400 against 21), the rest of its lead there beyond the 7.2 %.
+- **The envelope the rate controller rides** (the best rung at each SNR, payload basis): 2592 is
+  higher from 3.5 dB up on Good (+2.0 to +17 %) and from -2 dB up on Moderate (+11 to +67 %).
+  648 is higher at the floor, on rung 4 in both arms: at -3 dB 26.5 against 22.9 payload bps on
+  Good (100 and 65 of 400 decoded, +16 %) and 14.3 against 9.9 on Moderate (54 and 28, +45 %);
+  -3.5 to -2.5 dB on Good and -4 to -2.5 on Moderate; and at 2-3 dB on Good (101.0 against 99.3 at
+  2 dB, rung 5 against rung 4; 115.4 against 107.6 and 124.2 against 122.9 on rung 5).
+- The scorer (a scratch script, not in the repo) checks the zero-FER rates above (1350.52 /
+  1286.12 information, 1341.26 / 1250.79 payload) and the rung 4 payloads before it scores.
+- **Kept: 2592** (Mac, 2026-12-13).
+- **Open: a 500 Hz rung 4 short frame** (payload goodput at -3 dB: +16 % on Good, +45 % on
+  Moderate). Revisit when the
+  500 Hz robust/OFDM crossover is measured: only if OFDM rung 4 is the best waveform there. A
+  second frame shape for one rung adds a W and a timing case to link.
 
 ### Behind an IF filter narrower than the band (open)
 

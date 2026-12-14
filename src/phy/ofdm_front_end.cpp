@@ -27,39 +27,91 @@ dsp::Complex unit(double angle) {
 OfdmFrontEnd::OfdmFrontEnd(const OfdmGeometry& geometry)
     : geometry_(geometry), fft_(geometry.fft_size), work_(geometry.fft_size) {}
 
+double OfdmFrontEnd::windowStart(const OfdmGridRead& grid, std::size_t s) const {
+    // The symbol's body starts `body` samples in; the window opens `backoff` earlier, on a whole
+    // sample, and the difference comes off as a phase ramp (readSymbol).
+    const double body = grid.first + static_cast<double>(s) * grid.stride +
+                        static_cast<double>(geometry_.cp_samples);
+    return std::floor(body - grid.backoff);
+}
+
+void OfdmFrontEnd::readSymbol(const OfdmGridRead& grid, std::size_t s, std::size_t start,
+                              std::span<const dsp::Complex> window, OfdmCells& cells) {
+    const std::size_t n = geometry_.fft_size;
+    if (!heardSymbol(window)) return;
+    cells.heard[s] = 1;
+    const double origin = std::floor(grid.first);
+    for (std::size_t m = 0; m < n; ++m) {
+        const double turns =
+            std::fmod(grid.cfo_hz * (static_cast<double>(start + m) - origin) / kSampleRateHz, 1.0);
+        work_[m] = window[m] * unit(-kTwoPi * turns);
+    }
+    fft_.forward(work_);
+    ++transforms_;
+    // Bin b of a window opened `lead` samples before the body reads X_b e^(-2 pi j b lead / N).
+    const double body = grid.first + static_cast<double>(s) * grid.stride +
+                        static_cast<double>(geometry_.cp_samples);
+    const double lead = body - static_cast<double>(start);
+    for (std::size_t c = 0; c < geometry_.carriers; ++c) {
+        const std::size_t bin = carrierBin(geometry_, c);
+        const double ramp = kTwoPi * static_cast<double>(bin) * lead / static_cast<double>(n);
+        cells.y[s * geometry_.carriers + c] = work_[bin] * unit(ramp);
+    }
+}
+
 void OfdmFrontEnd::read(const OfdmGridRead& grid, std::span<const dsp::Complex> analytic,
                         std::size_t symbols, OfdmCells& cells) {
     const std::size_t n = geometry_.fft_size;
     cells.carriers = geometry_.carriers;
     cells.y.assign(symbols * geometry_.carriers, dsp::Complex{});
     cells.heard.assign(symbols, 0);
-    const double origin = std::floor(grid.first);
     for (std::size_t s = 0; s < symbols; ++s) {
-        // The symbol's body starts `body` samples in; the window opens `backoff` earlier, on a
-        // whole sample, and the difference comes off as a phase ramp below.
-        const double body = grid.first + static_cast<double>(s) * grid.stride +
-                            static_cast<double>(geometry_.cp_samples);
-        const double start = std::floor(body - grid.backoff);
+        const double start = windowStart(grid, s);
         if (start < 0.0 || start + static_cast<double>(n) > static_cast<double>(analytic.size()))
             continue;
         const auto first = static_cast<std::size_t>(start);
-        const std::span<const dsp::Complex> window = analytic.subspan(first, n);
-        if (!heardSymbol(window)) continue;
-        cells.heard[s] = 1;
-        for (std::size_t m = 0; m < n; ++m) {
-            const double turns = std::fmod(
-                grid.cfo_hz * (static_cast<double>(first + m) - origin) / kSampleRateHz, 1.0);
-            work_[m] = window[m] * unit(-kTwoPi * turns);
-        }
-        fft_.forward(work_);
-        // Bin b of a window opened `lead` samples before the body reads X_b e^(-2 pi j b lead / N).
-        const double lead = body - start;
-        for (std::size_t c = 0; c < geometry_.carriers; ++c) {
-            const std::size_t bin = carrierBin(geometry_, c);
-            const double ramp = kTwoPi * static_cast<double>(bin) * lead / static_cast<double>(n);
-            cells.y[s * geometry_.carriers + c] = work_[bin] * unit(ramp);
-        }
+        readSymbol(grid, s, first, analytic.subspan(first, n), cells);
     }
+}
+
+OfdmGridReader::OfdmGridReader(OfdmFrontEnd& front_end, const OfdmGridRead& grid,
+                               std::size_t symbols)
+    : front_end_(&front_end), grid_(grid) {
+    cells_.carriers = front_end.geometry().carriers;
+    cells_.heard.assign(symbols, 0);
+    cells_.y.assign(symbols * cells_.carriers, dsp::Complex{});
+}
+
+void OfdmGridReader::extend(std::span<const dsp::Complex> stream, std::size_t offset,
+                            std::size_t through) {
+    const std::size_t n = front_end_->geometry().fft_size;
+    const double end = static_cast<double>(offset) + static_cast<double>(stream.size());
+    const std::size_t last = std::min(through, cells_.heard.size());
+    while (decided_ < last) {
+        const double start = front_end_->windowStart(grid_, decided_);
+        if (start >= 0.0 && start >= static_cast<double>(offset)) {
+            if (start + static_cast<double>(n) > end) return;  // not all here yet
+            const auto first = static_cast<std::size_t>(start);
+            front_end_->readSymbol(grid_, decided_, first, stream.subspan(first - offset, n),
+                                   cells_);
+        }
+        ++decided_;  // read, or unheard: its window opened before the samples kept
+    }
+}
+
+void OfdmGridReader::finish() {
+    decided_ = cells_.heard.size();
+}
+
+OfdmCells OfdmGridReader::prefix(std::size_t symbols) const {
+    const std::size_t kept = std::min(symbols, decided_);
+    const std::size_t carriers = cells_.carriers;
+    OfdmCells out;
+    out.carriers = carriers;
+    out.heard.assign(cells_.heard.begin(),
+                     cells_.heard.begin() + static_cast<std::ptrdiff_t>(kept));
+    out.y.assign(cells_.y.begin(), cells_.y.begin() + static_cast<std::ptrdiff_t>(kept * carriers));
+    return out;
 }
 
 namespace {
@@ -80,17 +132,28 @@ void fitPair(const OfdmCells& cells, std::span<const dsp::Complex> lts, double s
         weight2 += std::norm(z);
         double2 += z * z;
     }
-    const double angle = sum == 0.0 ? 0.0 : std::arg(sum);
+    // A resultant of 0 (a cancelling sum) has no angle: the rotation is invalid, its residual and
+    // error NaN, and the pair is read unrotated for the channel and the difference.
+    reading.rotation_valid = std::abs(sum) > 0.0 && std::isfinite(std::abs(sum));
+    const double angle = reading.rotation_valid ? std::arg(sum) : 0.0;
     const double hz_per_radian = kSampleRateHz / (kTwoPi * stride);
-    reading.residual_hz = angle * hz_per_radian;
-    // The angle's standard error (delta method, as DPSK's): the terms' spread across the mean
-    // direction over |sum|.
-    const double across = 0.5 * (weight2 - std::real(std::polar(1.0, -2.0 * angle) * double2));
-    reading.residual_sigma_hz =
-        sum == 0.0 ? 0.0 : std::sqrt(std::max(0.0, across)) / std::abs(sum) * hz_per_radian;
-    reading.significant =
-        std::norm(sum) > kResidualRayleigh * weight2 &&
-        std::abs(reading.residual_hz) >= kResidualSignificance * reading.residual_sigma_hz;
+    if (reading.rotation_valid) {
+        reading.residual_hz = angle * hz_per_radian;
+        // The angle's standard error (delta method, as DPSK's): the terms' spread across the mean
+        // direction over |sum|. Roundoff below 0 is clamped to 0, a coherent pair's error.
+        const double across = 0.5 * (weight2 - std::real(std::polar(1.0, -2.0 * angle) * double2));
+        reading.residual_sigma_hz =
+            std::sqrt(std::max(0.0, across)) / std::abs(sum) * hz_per_radian;
+        // Strictly beyond: significance is evidence of a residual, and a measured 0 is none, even
+        // at an error of 0 (a coherent pair's nonzero rotation is).
+        reading.significant =
+            std::norm(sum) > kResidualRayleigh * weight2 &&
+            std::abs(reading.residual_hz) > kResidualSignificance * reading.residual_sigma_hz;
+    } else {
+        reading.residual_hz = std::numeric_limits<double>::quiet_NaN();
+        reading.residual_sigma_hz = std::numeric_limits<double>::quiet_NaN();
+        reading.significant = false;
+    }
     // Fitting the rotation takes one of the pair's 2 N_c real degrees of freedom from the noise.
     const double restored =
         2.0 * static_cast<double>(carriers) / (2.0 * static_cast<double>(carriers) - 1.0);

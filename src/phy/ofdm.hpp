@@ -10,6 +10,7 @@
 #include <span>
 #include <vector>
 
+#include "base/design_channel.hpp"
 #include "base/rung.hpp"
 #include "base/units.hpp"
 #include "dsp/fft.hpp"
@@ -17,7 +18,12 @@
 
 namespace ultra::phy {
 
-// The CP is the design channel's delay (ITU Poor, 2 ms) and doubles with the FFT; the carriers
+// The design channel's delay (ITU Poor: two equal paths 2 ms apart), the longest the modem is
+// specified for: the CP is sized for it, and the chirp's phantom bound is taken at it.
+inline constexpr double kDesignDelayS = kItuPoor.delay_s;
+static_assert(kDesignDelayS == 0.002);
+
+// The CP is the design channel's delay (kDesignDelayS) and doubles with the FFT; the carriers
 // are contiguous, an odd count centred on kOfdmCentreHz.
 struct OfdmGeometry {
     std::size_t fft_size;
@@ -34,6 +40,12 @@ inline constexpr std::size_t kLtsSymbols = 2;    // the pair: channel, noise and
 
 constexpr std::size_t symbolSamples(const OfdmGeometry& geometry) {
     return geometry.fft_size + geometry.cp_samples;
+}
+
+// The nominal FFT window is centred in the CP left by the design delay (rx.md).
+constexpr std::size_t defaultOfdmAdvance(const OfdmGeometry& geometry) {
+    constexpr auto kDelay = static_cast<std::size_t>(kDesignDelayS * kSampleRateHz);
+    return geometry.cp_samples > kDelay ? (geometry.cp_samples - kDelay) / 2 : 0;
 }
 
 constexpr double carrierSpacingHz(const OfdmGeometry& geometry) {
@@ -62,6 +74,10 @@ struct OfdmShape {
 // at least 2 (0 has no pilot grid, 1 makes every cell a pilot and leaves no room for data) and at
 // least one air bit and at most kMaxOfdmAirBits.
 bool isValid(const OfdmShape& shape);
+
+// The modulator and its tables also support a wideband prefix extended up to a full FFT
+// for offline comparisons. isValid and ofdmShape still require a production geometry.
+bool canModulate(const OfdmShape& shape);
 
 // The pilot spacing of a rung's frame on a geometry: 8 wideband and 6 at 500 Hz, the same on
 // every rung. Measured on ITU Poor, and provisional until the finer measurement docs/design/phy.md

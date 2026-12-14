@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 #include "phy/soft_bits.hpp"
@@ -117,10 +118,6 @@ Quadrature gaussHermite(std::size_t order) {
     return rule;
 }
 
-// Gauss-Hermite order per axis: exact for polynomials of degree 2 x 48 - 1 in the noise, so
-// the information is resolved well past the SNRs any rung runs at (tested against Monte Carlo).
-constexpr std::size_t kQuadratureOrder = 48;
-
 // The information a received y leaves about the bits of `label`, summed over the bits: one less
 // log2 of the likelihood of every point over that of the points sharing each bit with it. `same`
 // is the caller's workspace, one per bit.
@@ -144,6 +141,78 @@ double bitInformation(const Constellation& constellation, dsp::Complex y, double
     return information;
 }
 
+// A product constellation's split: each point's coordinate on one axis a function of its label's
+// top high_bits bits alone, on the other of the remaining bits alone; high_is_real names the axis
+// the top bits set. To within kSplitTolerance of the points' largest coordinate: phy's QPSK comes
+// from angles whose cosines differ in the last float bit.
+struct ProductSplit {
+    std::size_t high_bits;
+    bool high_is_real;
+};
+
+constexpr float kSplitTolerance = 1e-6F;
+
+float coordinate(dsp::Complex point, bool real) {
+    return real ? point.real() : point.imag();
+}
+
+std::optional<ProductSplit> productSplit(const Constellation& constellation) {
+    float largest = 0.0F;
+    for (const dsp::Complex point : constellation.points)
+        largest = std::max({largest, std::abs(point.real()), std::abs(point.imag())});
+    const float tolerance = kSplitTolerance * largest;
+    for (std::size_t high = 1; high < constellation.bits; ++high) {
+        const std::size_t low_bits = constellation.bits - high;
+        const std::size_t low_mask = (std::size_t{1} << low_bits) - 1;
+        for (const bool high_is_real : {true, false}) {
+            bool product = true;
+            for (std::size_t label = 0; label < constellation.points.size() && product; ++label) {
+                const dsp::Complex point = constellation.points[label];
+                // The point with the same top bits and the rest zero, and the one the other way.
+                const dsp::Complex top = constellation.points[label & ~low_mask];
+                const dsp::Complex rest = constellation.points[label & low_mask];
+                product =
+                    std::abs(coordinate(point, high_is_real) - coordinate(top, high_is_real)) <=
+                        tolerance &&
+                    std::abs(coordinate(point, !high_is_real) - coordinate(rest, !high_is_real)) <=
+                        tolerance;
+            }
+            if (product) return ProductSplit{.high_bits = high, .high_is_real = high_is_real};
+        }
+    }
+    return std::nullopt;
+}
+
+// One axis of a product constellation as a constellation on the real line: its levels at their
+// own amplitudes, labelled by the bits that set them.
+Constellation axisOf(const Constellation& constellation, const ProductSplit& split, bool top) {
+    const std::size_t low_bits = constellation.bits - split.high_bits;
+    const std::size_t bits = top ? split.high_bits : low_bits;
+    const bool real = top == split.high_is_real;
+    Constellation axis = withLabels(bits);
+    for (std::size_t label = 0; label < axis.points.size(); ++label) {
+        const dsp::Complex point = constellation.points[top ? label << low_bits : label];
+        axis.points[label] = {coordinate(point, real), 0.0F};
+    }
+    return axis;
+}
+
+// An axis's information per level, in bits, under the real part of complex noise of power
+// 1 / snr (variance 1 / (2 snr), a node x of the e^(-x^2) rule at x / sqrt(snr)).
+double axisInformation(const Constellation& axis, double snr, const Quadrature& rule) {
+    const double scale = 1.0 / std::sqrt(snr);
+    std::vector<double> same(axis.bits);
+    double information = 0.0;
+    for (std::size_t label = 0; label < axis.points.size(); ++label) {
+        for (std::size_t a = 0; a < rule.nodes.size(); ++a) {
+            const dsp::Complex y =
+                axis.points[label] + dsp::Complex{static_cast<float>(rule.nodes[a] * scale), 0.0F};
+            information += rule.weights[a] * bitInformation(axis, y, snr, label, same);
+        }
+    }
+    return information / static_cast<double>(axis.points.size());
+}
+
 }  // namespace
 
 Constellation constellationOf(Modulation modulation) {
@@ -165,9 +234,9 @@ void cellLlrs(const Constellation& constellation, const CellStatistic& cell,
     marginalise(metric, constellation.labels, llrs);
 }
 
-double bicmInformation(const Constellation& constellation, double snr) {
-    static_assert(kQuadratureOrder > 0);
-    const Quadrature rule = gaussHermite(kQuadratureOrder);
+double bicmInformationOverPlane(const Constellation& constellation, double snr, std::size_t order) {
+    assert(order > 0);
+    const Quadrature rule = gaussHermite(order);
     // Complex noise of power 1 / snr: each part has variance 1 / (2 snr), so a node x of the
     // e^(-x^2) rule sits at x / sqrt(snr).
     const double scale = 1.0 / std::sqrt(snr);
@@ -185,6 +254,14 @@ double bicmInformation(const Constellation& constellation, double snr) {
         }
     }
     return information / static_cast<double>(constellation.points.size());
+}
+
+double bicmInformation(const Constellation& constellation, double snr) {
+    const std::optional<ProductSplit> split = productSplit(constellation);
+    if (!split) return bicmInformationOverPlane(constellation, snr, kPlaneQuadratureOrder);
+    static const Quadrature rule = gaussHermite(kQuadratureOrder);
+    return axisInformation(axisOf(constellation, *split, true), snr, rule) +
+           axisInformation(axisOf(constellation, *split, false), snr, rule);
 }
 
 }  // namespace ultra::phy

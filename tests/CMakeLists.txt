@@ -20,6 +20,9 @@ function(ultra_module_tests module)
     target_link_libraries(test_${module} PRIVATE ultra_${source})
   endforeach()
   ultra_apply_standards(test_${module})
+  if(ULTRA_SANITIZE OR ULTRA_TSAN OR ULTRA_SANITIZER_SIZED)
+    target_compile_definitions(test_${module} PRIVATE ULTRA_SANITIZER_SIZED=1)
+  endif()
   # The regular tests: as shards, or as one job (--shard 0/1); the bare executable runs every test,
   # the isolated ones too, so no ctest job runs it.
   if(DEFINED ULTRA_TEST_SHARDS_${module})
@@ -53,10 +56,20 @@ set(ULTRA_ISOLATED_TESTS_phy aMalformedDifferenceGivesNoReading)
 
 # rx's tests receive frames as tx builds them (peak control included).
 set(ULTRA_TEST_SOURCES_rx tx)
+# sync's chirp-gap test reads tx's key-down (its band filter's tails in the gaps) through rx's
+# analytic filter.
+set(ULTRA_TEST_SOURCES_sync tx rx)
 
 foreach(module IN LISTS ULTRA_MODULE_ORDER)
   if(TARGET ultra_${module})
     ultra_module_tests(${module})
+  endif()
+endforeach()
+
+find_package(Threads REQUIRED)
+foreach(threaded IN ITEMS phy tx)
+  if(TARGET test_${threaded})
+    target_link_libraries(test_${threaded} PRIVATE Threads::Threads)
   endif()
 endforeach()
 

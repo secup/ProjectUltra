@@ -48,14 +48,17 @@ ULTRA_TEST(aFileCrossesANoisyChannel) {
     // Delivery under noise (Codex on 0ae149fa: elapsed time is no proxy for the rung, so none is
     // claimed here): at this level the rate stays on 16-FSK and an occasional frame is lost, the
     // file goes over many turns, arrives whole, and both calls end cleanly. Seeds 1-6 passed at
-    // this level when it was chosen; at 1.5x it the handshake itself fails.
-    for (std::uint64_t seed = 1; seed <= 3; ++seed) {
+    // this level when it was chosen; at 1.5x it the handshake itself fails. Sanitizer-sized: one
+    // seed, the same states (several turns, each asserted below).
+    const std::uint64_t seeds = test::kSanitizerSized ? 1 : 3;
+    for (std::uint64_t seed = 1; seed <= seeds; ++seed) {
         Station a(settingsFor("VE2ABC", seed));
         Station b(settingsFor("W1AW", seed + 10));
         const std::vector<std::uint8_t> file = fileOf(400, seed);  // 8 frames
         CHECK(a.core.sendFile(file));
         CHECK(a.core.call(callsignOf("W1AW")));
         CHECK(run(a, b, 900.0, kNoisy, seed) > 0.0);  // both ended and settled
+        CHECK(a.answered >= 2);                       // the file went over several turns
         CHECK(a.count(StationEventKind::FileSent) == 1 && !a.saw(StationEventKind::TransferFailed));
         CHECK(a.saw(StationEventKind::Disconnected));
         CHECK(b.count(StationEventKind::FileReceived) == 1);

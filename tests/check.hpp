@@ -3,6 +3,7 @@
 // The test harness: a test is a function registered with ULTRA_TEST; CHECK and CHECK_NEAR record
 // failures and the run continues. One small header instead of a framework dependency.
 
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -11,6 +12,16 @@
 #include <string_view>
 
 namespace ultra::test {
+
+// A sanitizer build (ULTRA_SANITIZE, ULTRA_TSAN or ULTRA_SANITIZER_SIZED): the long air-session
+// tests run shorter, through the same states, and assert each state they claim to walk, so a later
+// shrink fails rather than passes thinner. Memory and thread checks need the paths, not the length;
+// the full lengths run in the Release gate.
+#if defined(ULTRA_SANITIZER_SIZED)
+inline constexpr bool kSanitizerSized = true;
+#else
+inline constexpr bool kSanitizerSized = false;
+#endif
 
 // One registered test. Registrations are static objects, so the list links them in place and
 // registering allocates nothing (and cannot throw before main).
@@ -47,6 +58,18 @@ class Registration {
     Case entry_;
 };
 
+// Runs one test and prints its verdict, then its wall time on a line of its own ("TIME seconds
+// name": the verdict line stays exactly "PASS name" for tests/runner). The times rank the slow
+// tests, under a sanitizer above all (tests/CMakeLists.txt: sanitizer-sized sessions).
+inline void runCase(const Case& c) {
+    const int before = registry().failures;
+    const auto start = std::chrono::steady_clock::now();
+    c.run();
+    const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+    std::printf("%s %s\n", registry().failures == before ? "PASS" : "FAIL", c.name);
+    std::printf("TIME %.3f %s\n", took.count(), c.name);
+}
+
 inline void fail(const char* file, int line, const std::string& what) {
     ++registry().failures;
     std::fprintf(stderr, "%s:%d: FAILED: %s\n", file, line, what.c_str());
@@ -70,9 +93,7 @@ inline int run(Select which, int shard = 0, int shards = 1) {
             continue;
         if (index++ % shards != shard) continue;
         ++count;
-        const int before = all.failures;
-        c->run();
-        std::printf("%s %s\n", all.failures == before ? "PASS" : "FAIL", c->name);
+        runCase(*c);
     }
     std::printf("%d tests, %d failures\n", count, all.failures);
     return all.failures == 0 ? 0 : 1;
@@ -122,9 +143,7 @@ inline int runNamed(std::string_view name) {
     for (const Case* c = all.first; c != nullptr; c = c->next) {
         if (name != c->name) continue;
         ++count;
-        const int before = all.failures;
-        c->run();
-        std::printf("%s %s\n", all.failures == before ? "PASS" : "FAIL", c->name);
+        runCase(*c);
     }
     std::printf("%d tests, %d failures\n", count, all.failures);
     return count > 0 && all.failures == 0 ? 0 : 1;

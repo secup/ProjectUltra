@@ -44,6 +44,24 @@ void cellLlrs(const Constellation& constellation, const CellStatistic& cell,
 // The bit-interleaved coded-modulation mutual information per point, in bits, on AWGN at `snr`
 // (mean point power over complex noise power, linear): what a binary code on these labels can
 // carry at that SNR. Gauss-Hermite quadrature over the noise, so it is deterministic.
+//   A product constellation (each point's real part a function of its label's top bits alone, its
+//   imaginary part of the rest alone, or the swap: phy's QAM and QPSK) is evaluated one axis at a
+//   time. Under complex AWGN every bit's likelihoods are then its own axis's, each axis seeing the
+//   real noise N0/2 at its own levels, so the information is the axes' sum exactly (to the
+//   quadrature's precision): microseconds where the plane costs up to 0.35 s (64QAM).
+//   Any other constellation (8PSK) is integrated over the plane at kPlaneQuadratureOrder per axis.
 double bicmInformation(const Constellation& constellation, double snr);
+
+// Gauss-Hermite order per axis: for the axes of a product constellation, and as the plane
+// integral's reference.
+inline constexpr std::size_t kQuadratureOrder = 48;
+// Over the plane, for a constellation that is no product: the smallest order within 1e-4 bits of
+// kQuadratureOrder on phy's 8PSK from -10 to 40 dB (tested; 5.2e-5 at worst, where 24 reaches
+// 1.1e-4 and 16 3e-4), at 1.3 ms a call against 3.6.
+inline constexpr std::size_t kPlaneQuadratureOrder = 28;
+
+// The information integrated over the plane at `order` points per axis, whatever the
+// constellation: the definition bicmInformation's two paths are tested against.
+double bicmInformationOverPlane(const Constellation& constellation, double snr, std::size_t order);
 
 }  // namespace ultra::phy

@@ -3,7 +3,9 @@
 // Finds dual chirps in received audio of any level, and reads the sender's CFO and the chirp's
 // timing from the pair (docs/design/sync.md).
 
-#include <cstdint>
+#include <array>
+#include <cstddef>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -22,11 +24,34 @@ struct ChirpDetection {
     ChirpOrder order;       // which sweep came first
 };
 
+// A winning pair's complex outputs on the two integer peak grids. Use the
+// original peak positions, including for a half-sample tie in the interpolation.
+inline constexpr SampleTime kChirpMargin = 240;  // 5 ms at 48 kHz
+using ChirpLags = std::array<dsp::Complex, 2 * kChirpMargin + 1>;
+
+struct ChirpEvidence {
+    ChirpDetection detection;
+    SampleTime up_position;
+    SampleTime down_position;
+    ChirpLags up;
+    ChirpLags down;
+};
+
 class ChirpDetector {
    public:
-    // false_alarms_per_hour: how often noise alone may pass for one sweep, the threshold's only
-    // input.
+    // false_alarms_per_hour sets the nominal sweep threshold. See docs/design/sync.md
+    // for the measured cluster and pair rates.
     ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour);
+
+    // Optional OFDM evidence. The caller's slots must outlive the detector.
+    // Consume the filled prefix before clearing it on the same thread.
+    // No slots means no history. A full buffer or incomplete lags drop the
+    // evidence only. The next clear releases the slots and resets the count.
+    ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour,
+                  std::span<ChirpEvidence> slots);
+    std::span<const ChirpEvidence> captured() const { return slots_.first(filled_); }
+    std::size_t droppedCaptures() const { return dropped_; }
+    void clearCapture() { filled_ = dropped_ = 0; }
 
     // The next received audio; positions count the stream's samples from the first pushed.
     // Appends every dual chirp completed in it to `found`.
@@ -48,23 +73,28 @@ class ChirpDetector {
     struct Sweep {
         SweepPeak peak;
         ChirpOrder begins;
-        std::uint64_t id;
     };
     // Two sweeps that could be one chirp, and when no sweep that competes for either can still
     // come: the second's own partner would have closed by then.
     struct Pairing {
         ChirpDetection detection;
-        std::uint64_t first;
-        std::uint64_t second;
         SampleTime due;
+        SampleTime up_position;
+        SampleTime down_position;
     };
+
+    ChirpStatistic record(float sample);
+    void capture(const Pairing& pair);
+    bool copyLags(SampleTime peak, dsp::Complex ChirpCorrelations::* direction,
+                  ChirpLags& lags) const;
 
     void sweep(const SweepPeak& peak, ChirpOrder begins);
     void decide(SampleTime now, std::vector<ChirpDetection>& found);
     bool takenAmongKnown(const Pairing& pairing) const;
     static bool shares(const Pairing& a, const Pairing& b) {
-        return a.first == b.first || a.first == b.second || a.second == b.first ||
-               a.second == b.second;
+        // One tracker emits disjoint clusters. Its peak position uniquely identifies
+        // that sweep, even if the opposite tracker peaks at the same position.
+        return a.up_position == b.up_position || a.down_position == b.down_position;
     }
     ChirpDetection detection(const SweepPeak& first, const SweepPeak& second,
                              ChirpOrder order) const;
@@ -78,7 +108,13 @@ class ChirpDetector {
     SweepTracker down_tracker_;
     std::vector<Sweep> sweeps_;     // recent sweeps not in a chirp, each a possible first
     std::vector<Pairing> pending_;  // pairs not decided yet
-    std::uint64_t next_id_ = 0;
+    std::span<ChirpEvidence> slots_;
+    std::size_t filled_ = 0;
+    std::size_t dropped_ = 0;
+    std::unique_ptr<ChirpCorrelations[]> history_;
+    std::size_t capacity_ = 0;
+    std::size_t head_ = 0;     // next write
+    SampleTime recorded_ = 0;  // number of matched outputs since construction
 };
 
 }  // namespace ultra::sync
