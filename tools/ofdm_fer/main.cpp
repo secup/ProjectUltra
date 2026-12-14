@@ -5,7 +5,12 @@
 //            [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
 //            [--noise truth|read|flat|residual] [--if-filter LOW,HIGH]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
-//            [--outcomes FILE] [--advance A] [--lock-error E]
+//            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C] [--frame-cells N]
+//            [--cp N] [--clock-ppm P]
+//
+// --cp N extends the wideband prefix for a measurement only (96..1024 samples).
+// --clock-ppm P sets the receiver clock relative to the transmitter (within +-200 ppm).
+// The grid keeps nominal timing from the centre of the two chirp sweeps.
 //
 // One markdown row per rung and SNR: frames decoded, the FER and its 95 % Wilson interval, the
 // mean turbo iterations, and v1's 50 %-FER point where v1 measured one (wideband, ITU Good, its
@@ -24,18 +29,22 @@
 // truth, |E| up to the CP: the timing margin the advance buys (docs/design/tools.md, ofdm_fer).
 // Either given, the geometry column says so.
 // --require-fer F exits 3 when a row's FER is F or more. A malformed command line exits 2.
+// --tx-clip C (tx::kMinClipRatio..kMaxClipRatio, 0.5..10): every point runs twice on the same
+// seeds, bits and noise, the frame as the transmitter renders it (tx::ofdmFrameOnAir: through the
+// OFDM band's in-band filter, its envelope's peak the PEP): "plain" without peak control, "clipC"
+// clipped at C x the envelope RMS (kTxPasses passes, the data scaled by 1/a). The SNR is then the
+// channel SNR, PEP over the noise in 3 kHz (docs/design/sim.md), so the arms compare at equal PEP;
+// each row gives the per-carrier Es/N0 its data cells delivered coherently and their coherent power
+// over their distortion (data SDR: the clip's noise, which rx's LTS and pilot readings do not see).
+// The two SNR scales never pair (paired_outcomes.py refuses phy against a rendered TX).
 
 #include <algorithm>
 #include <array>
-#include <cerrno>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <exception>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -108,15 +117,38 @@ std::string residualColumn(const Plan& plan, const Point& point) {
     return text.data();
 }
 
-void printHeader() {
+void printHeader(const Plan& plan) {
     std::printf(
-        "| rung | geometry | channel | IF filter | noise | prior | d | Es/N0 dB | decoded | FER | "
-        "FER 95 %% | iterations | v1 50 %% point | dial Hz | first seed | residuals |\n| --- | --- "
-        "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | "
-        "--- |\n");
+        "| rung | geometry | channel | IF filter | noise | prior | d | %s | decoded | FER | "
+        "FER 95 %% | iterations | v1 50 %% point | dial Hz | first seed | residuals | TX | "
+        "delivered coherent Es/N0 dB | data SDR dB |\n| --- | --- | --- | --- | --- | --- | ---: | "
+        "---: | ---: | ---: | "
+        "--- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: |\n",
+        plan.tx_clip ? "channel SNR dB" : "Es/N0 dB");
 }
 
-FrameSetup setupOf(const Plan& plan, const Rung& rung, double snr) {
+// The clip's passes over each data symbol (tools/ofdm_peak_probe's).
+constexpr int kTxPasses = 4;
+
+// A point's arm: phy's frame as modulated ("phy"), or with --tx-clip the transmitter's frame
+// without ("plain") and with ("clipC") the clip.
+struct Arm {
+    std::string name;
+    std::optional<TxRender> tx;
+};
+
+std::vector<Arm> armsOf(const Plan& plan) {
+    if (!plan.tx_clip) return {{.name = "phy", .tx = std::nullopt}};
+    const auto render = [&plan](int passes) {
+        return TxRender{
+            .control = {.clip_ratio = *plan.tx_clip, .iterations = passes, .unit_data_gain = true},
+            .taps = plan.tx_taps};
+    };
+    return {{.name = "plain", .tx = render(0)},
+            {.name = "clip" + exact(*plan.tx_clip), .tx = render(kTxPasses)}};
+}
+
+FrameSetup setupOf(const Plan& plan, const Rung& rung, double snr, const Arm& arm) {
     return {.geometry = geometryOf(plan),
             .rung = rung,
             .pilot_spacing = spacingOf(plan, rung),
@@ -127,36 +159,43 @@ FrameSetup setupOf(const Plan& plan, const Rung& rung, double snr) {
             .if_filter = plan.if_filter,
             .noise = plan.noise,
             .advance = plan.advance,
-            .lock_error = plan.lock_error.value_or(0.0)};
+            .lock_error = plan.lock_error.value_or(0.0),
+            .tx = arm.tx,
+            .data_cells = plan.frame_cells.value_or(kProductionCells),
+            .clock_ppm = plan.clock_ppm};
 }
 
 // Every input as given, so a row can be run again.
 struct Labels {
     std::string filter;
     std::string dial;
-    std::string geometry;  // with the advance and lock error when either is given
+    std::string geometry;  // non-default frame and receiver settings
 };
 
 Labels labelsOf(const Plan& plan) {
-    return {.filter = plan.if_filter ? exact(plan.if_filter->config().low_hz) + "-" +
-                                           exact(plan.if_filter->config().high_hz) + " Hz"
-                                     : "none",
-            .dial = exact(plan.dial_hz),
-            .geometry = std::string(plan.narrow ? "500 Hz" : "wide") +
-                        (plan.advance ? ", advance " + exact(*plan.advance) : "") +
-                        (plan.lock_error ? ", lock " + exact(*plan.lock_error) : "")};
+    return {
+        .filter = plan.if_filter ? exact(plan.if_filter->config().low_hz) + "-" +
+                                       exact(plan.if_filter->config().high_hz) + " Hz"
+                                 : "none",
+        .dial = exact(plan.dial_hz),
+        .geometry = std::string(plan.narrow ? "500 Hz" : "wide") +
+                    (plan.cp ? ", CP " + std::to_string(*plan.cp) : "") +
+                    (plan.clock_ppm != 0.0 ? ", clock " + exact(plan.clock_ppm) + " ppm" : "") +
+                    (plan.advance ? ", advance " + exact(*plan.advance) : "") +
+                    (plan.lock_error ? ", lock " + exact(*plan.lock_error) : "") +
+                    (plan.frame_cells ? ", " + std::to_string(*plan.frame_cells) + " cells" : "")};
 }
 
 // One point's row; its FER.
-double printRow(const Plan& plan, const FrameSetup& setup, const Point& point,
-                const Labels& labels) {
+double printRow(const Plan& plan, const FrameSetup& setup, const Point& point, const Labels& labels,
+                const Arm& arm) {
     const Rung& rung = setup.rung;
     const std::uint64_t failures = plan.frames - point.decoded;
     const double fer = static_cast<double>(failures) / static_cast<double>(plan.frames);
     const auto [low, high] = wilson(failures, plan.frames);
     std::printf(
         "| %u %s R%u/%u | %s | %s | %s | %s | %s | %zu | %s | %llu/%llu | %.3f | "
-        "%.3f-%.3f | %.1f | %s | %s | %llu | %s |\n",
+        "%.3f-%.3f | %.1f | %s | %s | %llu | %s | %s | %s | %s |\n",
         rung.code.value, modulationName(rung.modulation), rung.rate.numerator,
         rung.rate.denominator, labels.geometry.c_str(), plan.fading.c_str(), labels.filter.c_str(),
         noiseName(plan.noise), plan.channel_prior ? "channel" : "design", setup.pilot_spacing,
@@ -164,9 +203,62 @@ double printRow(const Plan& plan, const FrameSetup& setup, const Point& point,
         static_cast<unsigned long long>(plan.frames), fer, low, high,
         static_cast<double>(point.iterations) / static_cast<double>(plan.frames),
         v1Column(rung.code.value, plan.narrow).c_str(), labels.dial.c_str(),
-        static_cast<unsigned long long>(plan.seed), residualColumn(plan, point).c_str());
+        static_cast<unsigned long long>(plan.seed), residualColumn(plan, point).c_str(),
+        arm.name.c_str(), arm.tx ? exact(std::round(point.es_n0_db * 100.0) / 100.0).c_str() : "-",
+        arm.tx ? exact(std::round(-point.evm_db * 10.0) / 10.0).c_str() : "-");
     std::fflush(stdout);
     return fer;
+}
+
+// One arm of one point: measured, its row printed, its frames appended. Its FER; nothing when the
+// outcomes could not be written.
+std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& outcomes,
+                             const FrameSetup& setup, const Arm& arm) {
+    const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
+    const double fer = printRow(plan, setup, point, labels, arm);
+    const std::string snr_text = exact(setup.snr_db);
+    const std::string advance_text = exact(windowAdvance(setup));
+    const std::string lock_text = exact(setup.lock_error);
+    // A different prefix, clock or frame size cannot pair with the production measurement.
+    const std::string geometry_text =
+        std::string(plan.narrow ? "narrow" : "wide") +
+        (plan.frame_cells ? "/" + std::to_string(*plan.frame_cells) : "") +
+        (plan.cp ? "/cp" + std::to_string(*plan.cp) : "") +
+        (plan.clock_ppm != 0.0 ? "/ppm" + exact(plan.clock_ppm) : "");
+    outcomes.write({.rung = setup.rung.code.value,
+                    .geometry = geometry_text.c_str(),
+                    .channel = plan.fading,
+                    .if_filter = labels.filter,
+                    .dial_hz = labels.dial,
+                    .pilot_spacing = setup.pilot_spacing,
+                    .advance = advance_text,
+                    .lock_error = lock_text,
+                    .prior = plan.channel_prior ? "channel" : "design",
+                    .noise = noiseName(plan.noise),
+                    .tx = arm.name,
+                    .snr_db = snr_text},
+                   point.frames, plan.seed);
+    if (!outcomes.ok()) return std::nullopt;
+    return fer;
+}
+
+// Every rung, SNR and arm the plan asks for: whether any point's FER reached --require-fer, or
+// none when an outcome could not be written.
+std::optional<bool> runPoints(const Plan& plan, const Labels& labels, Outcomes& outcomes) {
+    bool failed = false;
+    const std::vector<Arm> arms = armsOf(plan);
+    for (const std::uint8_t code : plan.rungs) {
+        const Rung& rung = *rungOfCode({code});
+        for (const double snr : plan.snrs) {
+            for (const Arm& arm : arms) {
+                const std::optional<double> fer =
+                    runArm(plan, labels, outcomes, setupOf(plan, rung, snr, arm), arm);
+                if (!fer) return std::nullopt;
+                failed = *fer >= plan.require_fer || failed;
+            }
+        }
+    }
+    return failed;
 }
 
 int run(const Plan& plan) {
@@ -177,41 +269,18 @@ int run(const Plan& plan) {
                      plan.outcomes.c_str());
         return 4;
     }
-    printHeader();
-    bool failed = false;
-    for (const std::uint8_t code : plan.rungs) {
-        const Rung& rung = *rungOfCode({code});
-        for (const double snr : plan.snrs) {
-            const FrameSetup setup = setupOf(plan, rung, snr);
-            const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
-            failed = printRow(plan, setup, point, labels) >= plan.require_fer || failed;
-            const std::string snr_text = exact(snr);
-            const std::string advance_text = exact(windowAdvance(setup));
-            const std::string lock_text = exact(setup.lock_error);
-            outcomes.write({.rung = code,
-                            .geometry = plan.narrow ? "narrow" : "wide",
-                            .channel = plan.fading,
-                            .if_filter = labels.filter,
-                            .dial_hz = labels.dial,
-                            .pilot_spacing = setup.pilot_spacing,
-                            .advance = advance_text,
-                            .lock_error = lock_text,
-                            .prior = plan.channel_prior ? "channel" : "design",
-                            .noise = noiseName(plan.noise),
-                            .snr_db = snr_text},
-                           point.frames, plan.seed);
-            if (!outcomes.ok()) {
-                std::fprintf(stderr, "ofdm_fer: writing to %s failed\n", plan.outcomes.c_str());
-                return 4;
-            }
-        }
+    printHeader(plan);
+    const std::optional<bool> failed = runPoints(plan, labels, outcomes);
+    if (!failed) {
+        std::fprintf(stderr, "ofdm_fer: writing to %s failed\n", plan.outcomes.c_str());
+        return 4;
     }
     outcomes.close();
     if (!outcomes.ok()) {
         std::fprintf(stderr, "ofdm_fer: closing %s failed\n", plan.outcomes.c_str());
         return 4;
     }
-    return failed ? 3 : 0;
+    return *failed ? 3 : 0;
 }
 
 }  // namespace

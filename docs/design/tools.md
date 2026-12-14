@@ -218,9 +218,24 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
          [--noise truth|read|flat|residual] [--if-filter LOW,HIGH]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
-         [--outcomes FILE] [--advance A] [--lock-error E]
+         [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C]
+         [--frame-cells N] [--cp N] [--clock-ppm P]
 ```
 
+- `--cp N` extends the wideband cyclic prefix for measurement, from 96 samples to at most
+  one FFT (1024). The LTS, carrier plan and information per frame stay fixed. Compare at
+  equal PEP with `--tx-clip` and charge every symbol, including both LTS symbols, for its
+  prefix. Goodput is the fraction decoded times information bits times 48000 divided by
+  frame samples. This excludes acquisition and turnaround. The production shape stays fixed.
+- `--clock-ppm P` sets the recording card offset within ±200 ppm. A negative value means a
+  slow receiver. The simulated card resamples the radio output before the analytic filter.
+  The receiver removes the known dial offset in its own Hz and keeps a nominal symbol stride.
+  Assume a perfect lock at the midpoint of the sweep centres. For spacing S and sweep length T,
+  the first LTS lies (3S − T)/2 nominal samples later (31200 wideband). The grid error there
+  is −P × 10⁻⁶ × (3S − T)/2 samples, plus any supplied lock error. The tool isolates this
+  clock walk and the resulting carrier offsets. It does not simulate a chirp detection.
+  Nonstandard prefixes and nonzero clocks disambiguate the outcomes' geometry, for example
+  `wide/cp128/ppm-100`. Explicit wideband 96 and zero ppm keep the default pairing key.
 - `--advance A`: the FFT window opens A samples (0 to the CP) before each symbol's body; by
   default the centre of the CP the design delay (2 ms, 96 samples) leaves free, (CP - 96) / 2
   floored: 0 wideband, 48 at 500 Hz. `--lock-error E`: the receiver's grid is placed E samples
@@ -239,7 +254,7 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   the LTS reading in dB ("-" for another noise). Every input is printed as given (SNR, filter
   edges and dial unrounded), so a row can be run again.
 - `--outcomes FILE`: every frame's outcome appended to FILE as a CSV line (`run,rung,geometry,
-  channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,snr_db,seed,decoded,
+  channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,snr_db,seed,decoded,
   residual_read`: run is the invocation's own id, every input as given, the advance as the grid
   read it; a header starts a new file), so arms run on the
   same seeds can be compared frame by frame, not only as totals. A file that cannot be opened,
@@ -247,10 +262,36 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   was; a write, flush or close that fails exits 4. The header is read through one stream and
   closed before another appends (a stream that reads then writes needs a reposition between, C11
   7.21.5.3; MSVC's runtime dropped the rows without one), in binary, so every platform writes LF.
-  `residual_read` is 1 when the residuals covered at least one carrier.
-- `tools/ofdm_fer/paired_outcomes.py --arms A B FILE...`: two noise arms of those files paired
-  frame by frame (a frame is its setting, the advance and lock error included, and its seed).
-  Per setting: both, A only, B only, neither. Per pool (geometry, channel, IF filter, dial,
+  `residual_read` is 1 when the residuals covered at least one carrier. `tx` is `phy` without
+  `--tx-clip`, else the arm (`plain`, `clipC`). A file of an older header (before `tx`, or before the advance and lock error) is refused.
+- `--tx-clip C` (0.5..10, tx's supported clip range): the transmitter's frame instead of phy's
+  (`tx::ofdmFrameOnAir`: through the OFDM band's in-band filter, its envelope peak the PEP), every
+  point run twice on the same seeds, bits and noise: `plain` without peak control, `clipC`
+  clipped at C x the envelope RMS (4 passes, data scaled by 1/a). The SNR is then the channel
+  SNR, PEP over the noise in 3 kHz (sim.md), not per-carrier Es/N0: the two scales never pair.
+  Two more columns: the data cells' coherent Es/N0 as delivered (per carrier, the filter's
+  response inside it) and that coherent power over their distortion (data SDR, dB), which decodes
+  nothing: the clip's noise, on the data cells alone, where rx's LTS and pilot noise readings do
+  not see it. `--noise
+  truth` prices the Doppler's ICI on the rendered frame's own cell power.
+- `tools/ofdm_fer/paired_outcomes.py --arms A B [--by noise|tx] [--shift] [--max-penalty L] FILE...`: two arms of those files
+  paired frame by frame, the arms values of the noise column (the default) or of tx (a frame is
+  its setting, the other of the two columns, the advance and the lock error included, and its
+  seed; a pool holds them fixed too: arms read at another window are other frames, never paired).
+  `phy` against a rendered TX is a usage error (exit 2): their SNRs are on different scales.
+  `--shift` adds each curve's (a setting without its SNR) 50 % point per arm and B - A, the SNR
+  B needs beyond A, with a 95 % interval resampling whole seeds (one draw for both arms): the
+  first crossing from the low-SNR side, interpolated in logit(FER) between the grid points that
+  straddle it (FER held half a frame inside 0 and 1). A curve past the grid's edge is a range
+  there ([-inf, lowest] or [highest, +inf]: "below X", "above X"), and B - A the range its ends
+  allow; the interval takes the 2.5 % point of the draws' lower ends and the 97.5 % of their
+  upper ends, the draws past the grid counted (the last column), never dropped. It also prints
+  the one-sided 95 % upper bound on B - A, the bound tx.md's clip rule reads (A the best clip, B
+  a gentler one): the smallest of the draws' upper ends that 95 % of them lie at or below, +inf
+  when more than 5 % are open above. `--max-penalty L` (with `--shift`) adds whether that bound
+  is within L dB, compared unrounded. `--self-test` checks the bound's convention. An SNR has one
+  spelling (0 and -0, 10 and 10.0 are one point: a frame given twice). Per setting: both, A only, B only,
+  neither. Per pool (geometry, channel, IF filter, dial,
   advance, lock error, prior): the difference in decode rate
   with a 95 % interval as independent pairs and one resampling whole seeds (a seed's frames share
   bits, channel and noise across a run's SNRs and rungs; 10000 resamples, a fixed generator).
@@ -259,6 +300,15 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   line where there is one.
 - The frame is v1's production size: 2592 data cells at every modulation (QPSK 8 x 648 air bits,
   8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24), the information the rate's share in whole bytes.
+  `--frame-cells N` (8..2592, a multiple of 8: whole bytes at every modulation) measures a shorter
+  frame instead, a tool-only comparison (phy's 2592 stays production; Mac, 2026-12-13: the 500 Hz
+  frame against a quarter frame on Good and Moderate, by goodput). The row's geometry says
+  `N cells` and the outcomes' geometry `wide/N` or `narrow/N`, so a shorter frame never pairs
+  with a production one; 2592 given is the production frame and named as the default names it.
+  The codeword must also be the codec's (fec::isValid: some information and its 12 tail bits,
+  n <= 6k + 12), a constraint that depends on the rung: 8 cells leave rung 4 no information and
+  rungs 5-8 and 10 short of the tail, 16 cells rung 7. A plan naming such a pair is refused
+  whole, before any row (648 cells is valid on every rung).
 - `--prior design`: the estimate's prior is the design channel's (ITU Poor, as before a reading
   resolves); `channel`: the profile's own. `--pilot-spacing 0` is the
   geometry's own (`phy::pilotSpacing(geometry, rung)`: 8 wideband, 6 at 500 Hz); 1 is refused.
@@ -502,3 +552,106 @@ station_live --self-test
 - **Limits** are checked in samples as the station will use them: a VOX hang and recovery that
   sum to 2550 ms can round to one sample over.
 - **In CI** (no sound card): `--self-test`, the command line's checks.
+
+## sync_cost
+
+The paired trial measures the cost of finding one OFDM frame after a dual chirp.
+Each seed fixes the 2592-cell frame, path and noise draws. Both arms run
+`rx::OfdmFrameReader` on a single analytic recording, with the same code, LTS probe,
+retry policy, fixed FFT placement and pilot residuals. Only acquisition differs.
+
+- The transmitter renders `tx::ofdmKeyDown` at unit peak, including the band filter.
+  The simulator applies Watterson fading or a constant path, the dial, receiver
+  noise and recording clock. The model omits PA compression.
+- The independent variable is PEP over noise in 3 kHz. Data Es/N0 uses the filtered
+  job's coherent data power before fading. For FFT length N, K carriers and real
+  noise deviation σ, a unit-RMS reference has analytic power 2N²/K per bin and the
+  noise has power 4Nσ². Multiply their ratio by the coherent power relative to that
+  reference from `tx::dataCellPowers`. The conversion depends on the payload.
+- The acquired arm takes the strongest dual chirp without looking at the truth and
+  assumes a cold clock. For sweep spacing D, duration T and card ratio ρ, the
+  first-order timing error at the first LTS is `-(1.5 D - T/2) (ρ - 1)` plus lock
+  error. The handed arm gets the first path's origin, stride scaled by ρ and dial
+  divided by ρ. Delays before the recording card scale with ρ. The receiver analytic
+  filter's delay is in receiver samples.
+- Both arms check CRC-32C with `wire::dataKey` for a fixed synthetic call. Only the
+  scorer compares accepted bytes with truth. A correct block succeeds even with the
+  wrong order. A different accepted block costs one failure. Otherwise no detection
+  is a miss, a wrong order or a timing error beyond one receive-clock CP is a wrong
+  lock, and the remaining refusals are decode failures. At most one event within
+  that CP belongs to the transmission. Count the other events separately.
+
+Run one rung at a list of distinct PEP levels. For example
+
+```
+sync_cost --rung 13 --geometry wide --order down-up --fading good --snr-db 22,27,32 --seed 2001 --frames 200 --tx-clip 2.1,4 --outcomes good.csv
+```
+
+- Select `--geometry wide|narrow`, `--order down-up|up-down` and
+  `--fading good|moderate|poor|awgn`. The first choice in each list is the default.
+  The default dial is +7.3 Hz (range ±100), clock offset 0 ppm (±200), first seed 1
+  and count 200. Use `--dial-hz`, `--clock-ppm`, `--seed` and `--frames` to vary them.
+- Give the clip ratio and integer passes with `--tx-clip ratio,passes` for unit data
+  gain or use `--tx-clip off` for zero passes. Both paths apply the same band filter.
+- Levels run in ascending order with the same consecutive seeds at every level.
+  Average data Es/N0 in linear units. The two rows give each arm's correct blocks
+  over transmissions and its extra events. `--outcomes FILE` appends one line per
+  transmission with the resolved CP and FFT advance, both dispositions, order errors, attempts
+  and retries. An incompatible header or missing final newline is refused.
+- Exit 0 for a completed sweep or `--self-test`, 2 for invalid arguments and 1
+  for an execution or output failure.
+
+### Interpreting the paired sweep
+
+For each arm fit increasing success probability by pooling adjacent violations. With
+equal trial counts per level, the binomial maximum likelihood estimate on a pooled
+block is its mean. Interpolate linearly in dB. A flat half-success block gives an
+interval. An endpoint with no bracket leaves a bound open to infinity. The shift
+interval is acquired minus handed, subtracting opposite endpoints.
+
+Resample whole seed histories 10,000 times with the same indices at every SNR and
+in both arms. Use the 500th smallest lower endpoint and 9,500th smallest upper
+endpoint, including infinities, as separate one-sided 95% bounds L and U. Dropping
+out-of-range crossings would condition the result on the measurement grid. At the
+handed 10% FER crossing, report acquired FER over the same fitted SNR interval.
+
+Resampling cannot resolve a transition inside an unmeasured SNR gap. Retain the
+adjacent levels around each observed 50% crossing. An exact hit uses that level
+twice and a plateau uses both ends. Subtract the handed bracket from the acquired
+one to obtain [a, b]. For interpolated shift [s, t], the limits used for the
+budget are `L + (a - s)` and `U + (b - t)`. Each adds only the unresolved grid
+distance to the corresponding sampling bound. Exact hits restore L and U.
+
+On Good and Moderate with at least 200 frames per point and both crossings
+bracketed, pass if the upper limit is at most +0.5 dB and fail if the lower
+limit exceeds it. Otherwise refine between the reported levels, or extend the
+sweep for an open end. A 0.1 dB grid at each crossing adds at most 0.2 dB per
+side. More seeds can narrow sampling uncertainty. Other rows remain unjudged.
+
+Each arm counts a retry as another FEC attempt on the same transmission. Report
+wrong CRC accepts separately, including the subset on retries. CPU ms per frame
+averages process CPU over all transmissions, including misses. The acquired arm
+includes the chirp search. Both include their frame-reader calls. The shared
+simulation, truth scoring, bootstrap and file I/O are excluded. This is an offline
+CPU measurement. Use many frames to average timer quantization.
+
+### Extra detections and noise exposure
+
+For counting extra detections, associate at most one payload origin within one CP
+of truth on the receive clock, preferring the correct order. The reader always
+takes the strongest candidate. Count all wrong-order detections in the CP, even
+an associated winner. A companion is an extra chirp start within one receive-clock
+sweep spacing plus one CP of the sent start. Undo the two nominal spacings used by
+acquisition before comparing starts. Tag reversed order, starts one spacing early
+or late within a CP, and absolute CFO errors in the observed 33 to 43 Hz band.
+Tags may overlap. These diagnostics never select or reject a candidate.
+
+Use `--noise-seconds N` for a separate continuous Gaussian exposure after the
+sweep (0 skips it, 108000 covers the 30 hours in [sync.md](sync.md)). Each run
+uses the noise-only substream of the first seed. Reusing that seed repeats the
+audio. Count chirp starts only inside the exposure, with a full detector report
+lag of fresh noise on both sides. The nominal setting of one sweep per hour
+controls the threshold. The operational budget is one false pair per hour per
+geometry. Report up and down clusters separately. For zero pairs in t hours the
+one-sided 95% Poisson upper rate is −ln(0.05)/t. This stationary noise model
+excludes interference and impulsive noise.
