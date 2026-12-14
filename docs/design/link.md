@@ -419,7 +419,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   contiguous interval of the stream (wire.md): two holes are never packed into one payload, each
   starts a frame of its own, the last of its frames short (`partial`). Acknowledged ranges stay
   delivered when their seqs are abandoned. Cutting again from the base
-  instead would resend up to `W` - 1 = 13 held frames (16 s wideband) at each change; v1 changed
+  instead would resend up to `W` - 1 = 12 held frames (15 s wideband) at each change; v1 changed
   rungs every few groups on fading.
 - **Abandoned seqs, and what an ACK may retire** (Codex, on the merged design: without these
   rules a re-cut moved the sender's base on its own, the receiver's 6-bit group and the 2-bit
@@ -432,15 +432,15 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   - **The span stays under 64, and at most four generations are open.** A re-cut that would take
     the span (newest seq sent minus base, plus one) past 63, or open a fifth unconfirmed epoch
     (the 2-bit field names four), is not made: the sender keeps its rung and resends until an
-    ACK confirms. With `W` = 14 that allows three unconfirmed re-cuts (14 + 3 x 14 = 56 seqs, a
-    fourth would make 70); reaching the cap by step-downs takes six unheard windows, about two
+    ACK confirms. With `W` = 13 that allows three unconfirmed re-cuts (13 + 3 x 13 = 52 seqs, a
+    fourth would make 65); reaching the cap by step-downs takes six unheard windows, about two
     minutes of wideband bursts, inside the link-lost timer's 180 s.
   - **An ACK is read in its own epoch.** The sender keeps, for each open epoch, the seqs that
     epoch's frames carry; an ACK's lead and mask are applied to the epoch it names, and an ACK
     naming no open epoch is unusable (counted unheard). Only an ACK whose epoch field names a later
     epoch confirms it and closes the earlier ones, and its group must be a legal next value in
     that epoch (its first seq up to one past its last sent). A group alone never confirms: with
-    epoch 0 sent as 0-13 and epoch 1 starting at 14, group 14 under epoch 0 says epoch 0 is
+    epoch 0 sent as 0-12 and epoch 1 starting at 13, group 13 under epoch 0 says epoch 0 is
     complete, not that the receiver adopted epoch 1 (Codex); it frees no epoch slot.
   - **The receiver adopts a re-cut from the descriptor, once per epoch.** The descriptor's window
     base is the first seq of the sender's newest epoch (not its ARQ base, which waits for an ACK),
@@ -460,11 +460,11 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     header names its epoch; until that epoch is adopted (its descriptor, or `epoch_rebase`), the
     frame is kept apart from the adopted epoch's window: it does not move next, set a mask bit
     or deliver a byte, and the ACK still speaks for the adopted epoch. Delivering it would move
-    next past the adopted epoch's last legal value: epoch 0 sent as 0-13, its ACK lost, epoch 1
-    re-cut from 14 with its descriptor lost and member 14 decoded; delivered, next becomes 15,
-    the epoch 0 ACK says group 15 (past 14, its last legal next), and the retry's descriptor
-    (base 14) has no expansion in [15, 78], so the new epoch could never be adopted. Staged, the
-    ACK stays at 14 under epoch 0 and the descriptor is adopted at 14. One unadopted epoch is
+    next past the adopted epoch's last legal value: epoch 0 sent as 0-12, its ACK lost, epoch 1
+    re-cut from 13 with its descriptor lost and member 13 decoded; delivered, next becomes 14,
+    the epoch 0 ACK says group 14 (past 13, its last legal next), and the retry's descriptor
+    (base 13) has no expansion in [14, 77], so the new epoch could never be adopted. Staged, the
+    ACK stays at 13 under epoch 0 and the descriptor is adopted at 13. One unadopted epoch is
     staged at a time, at most `W` frames (a member of another unadopted epoch replaces them: the
     sender keeps only its newest). On adoption the staged frames whose seqs fall in the new
     window are placed as if just received, a byte already delivered (by offset) is not delivered
@@ -473,14 +473,14 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   - **Regression, at the ARQ boundary** (Codex's table): four changes 13 -> 9 with descriptors,
     members and answers lost, then the receiver's real empty ACK: zero bytes retired until the
     new base is established; exact delivery after recovery; again across seq wrap; and a bounded
-    failure (link lost) if no ACK ever confirms. Then (Codex, on ee799250): 585 windows of one
-    epoch to next 8190, a repeated descriptor (base field 0) with its members lost, and the empty
+    failure (link lost) if no ACK ever confirms. Then (Codex, on ee799250): 630 windows of one
+    epoch (`W` = 13) to next 8190, a repeated descriptor (base field 0) with its members lost, and the empty
     ACK it draws: group 62, nothing retired; against it, a real change to epoch 1 at 8192 with
     the same 13 bits, adopted; a new epoch starting at next with the ACK before it lost; both
-    across the 16-bit wrap; and the two empty ACKs with group 14 under epochs 0 and 1, only the
-    second confirming epoch 1. Then (Codex, on e8a0113b): epoch 0 as 0-13 with its ACK lost,
-    epoch 1 from 14 with its descriptor lost and one, then several, members decoded: the ACK
-    stays at 14 under epoch 0, the retry's descriptor is adopted at 14, and the stream is
+    across the 16-bit wrap; and the two empty ACKs with group 13 under epochs 0 and 1, only the
+    second confirming epoch 1. Then (Codex, on e8a0113b): epoch 0 as 0-12 with its ACK lost,
+    epoch 1 from 13 with its descriptor lost and one, then several, members decoded: the ACK
+    stays at 13 under epoch 0, the retry's descriptor is adopted at 13, and the stream is
     delivered exactly once; again with the boundary across the 16-bit wrap.
 - **The crossing** is a rung change between the robust rungs (1-3) and the OFDM rungs (4-13): the
   receiver commands it in the same field (v1's rung words 13-15 and 1-12, one catalog here), the
