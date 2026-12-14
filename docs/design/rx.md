@@ -660,8 +660,9 @@ the right air length, and the right information length with an air length in ran
 4. **Measure.** `FrameEvidence` (SPEC, Data that crosses modules) on every frame, decoded or not;
    a value that cannot exist is marked so (NaN, or -inf for an SNR with nothing heard), never 0:
    - the channel SNR, the chirp's (one scale);
-   - the carrier SNR, the LTS meter's: the reference's per-bin SNR, the band's mean; -inf with an
-     LTS symbol unheard;
+   - the carrier SNR from the [LTS meter](#what-the-lts-meter-reads), the reference signal
+     power summed over the band divided by the summed noise power. It reads −∞ dB if either
+     LTS symbol is unheard or the signal estimate is nonpositive.
    - the bit information, the EVM SNR (phy.md, Measured on every frame: on the decoded
      codeword's points once the CRC passes, else on hard decisions) and the CFO the frame was
      read at, all from one decode: the accepted one, else the primary. A retry that succeeds
@@ -968,3 +969,104 @@ whose capacity is its own (an epoch keeps the capacity it was given), and forget
 the earlier epochs; a decoded codeword releases its held copies and no other; a provisional hold
 joins at once, pushes no confirmed copy out, joins no more once forgotten, and confirmed pushes the
 oldest out (confirm without the capacity rule fails it).
+
+### What the LTS meter reads
+
+The reference is the training pair at the reader's FFT opening. Thermal
+noise, filter transients and changes in the channel can all contribute to
+its difference. A distortion common to both symbols disappears. The data
+cells need their own distortion measurement.
+
+**Calibration.** Let a and b be the two vectors of occupied bins, K their
+length and φ the rotation fitted between them. Define
+
+    P = Σ (|a|² + |b|²)
+    Q = Σ |a − b|²
+    D = Σ |a − b exp(−iφ)|² / 2
+    d = 2K / (2K − 1).
+
+Use P/Q for the effective per-symbol signal to mismatch ratio before fitting
+phase. Independent noise in the two symbols contributes twice one symbol's
+noise to Q. Dividing P by 2Q would lower this diagnostic by 3.0103 dB.
+The meter uses the fitted difference with its degree of freedom restored,
+dD. The pair mean has energy (P−D)/2 by the parallelogram identity. Subtract
+half the noise, divide by the noise and call the resulting linear ratio r.
+The frame reader can be checked by inverting that relation.
+
+    D/P = 1 / [1 + d (2r+1)].
+
+At nonpositive signal the reader gives −∞ dB and the right side at r = 0
+is a lower bound. The tests compare square roots to keep near-cancellation
+well conditioned. They fix the grid at the true dial by allowing zero
+phantom shift, use the reported rotation, and stop the recording after the
+training pair. This isolates the primary meter on a refused frame. The
+ordinary frame tests exercise accepted blocks, retuning and retries.
+
+For the thermal check repeat the known symbols with independent CN(0,1)
+noise on the carriers. Before fitting, Q/2 has mean K and variance K.
+At signal power s per bin, each real cross product has mean s and variance
+s + 1/2. Check both moments within five standard errors and the inverted
+identity on each frame. Rungs 4–13, both geometries, −10 to 40 dB per bin
+by 10, eight pairs per rung and level, seed 2001 per geometry.
+
+**Noise alone.** For independent proper complex Gaussian vectors with
+equal variance, the unweighted phase fit gives D/P = (1−x)/2 where
+x = 2 |bᴴa| / P. The energy fraction u = ‖a‖²/P is Beta(K,K). Hence
+4u(1−u) is Beta(K,½). Independently, the squared inner product of the two
+unit directions is Beta(1,K−1). Multiplying the two gives x² distributed
+as Beta(1,K−½). The p quantile of x is √[1−(1−p)^(1/(K−½))]. Thus
+
+    r = [(1+x)/(d(1−x)) − 1] / 2.
+
+The apparent noise-only floor is a median, −9.338 dB wide (K = 59) and
+−6.866 dB at 500 Hz (K = 21). Individual readings can fall below it. At x ≤ 1/(4K−1)
+the signal estimate is nonpositive. Count those readings below every
+positive cut. A finite reading alone cannot establish that a frame exists.
+
+The analytic law assumes white noise and equal weights. Check counts below its three quartiles within five binomial standard
+errors on that reference. Apply the same resolution separately to the
+weighted reader on those samples and to real noise through the analytic FIR. Seed 2002,
+1024 pairs per geometry and source. With the filtered input 539 wide and
+504 narrow readings fell below the ideal median. A separate two-region
+case checks the fitted phase when a single interferer turning by π/2 has
+more power than all other carriers combined.
+
+**Measured ceiling on the keyed waveform.** One 2592-cell packet on each
+rung, seed 2001 reused across conditions, UpDown, +7.3 Hz, 0 ppm. The
+entire job sets the gain and filter transients. Compare each received pair
+with a direct double-precision DFT. Run with zero thermal noise, then at
+−10 to 40 dB PEP in 3 kHz by 10, with the linear transmitter and the
+default simulated radio at 0 dB drive, each at its own output PEP.
+
+These are clean means in dB across the ten rungs. TX uses the real waveform
+at zero advance. RX uses the analytic waveform with 24 samples of advance
+wide and 48 at 500 Hz. Each P/Q is a ratio of sums within one recording.
+The last two columns are the fitted reader indications.
+
+| Band | Peak control | TX P/Q | RX P/Q linear | RX P/Q radio | Meter linear | Meter radio |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Wide | off | 39.97 | 35.75 | 35.73 | 35.71 | 35.70 |
+| Wide | 2.1 × 4 | 39.88 | 35.77 | 35.74 | 35.74 | 35.71 |
+| 500 Hz | off | 29.93 | 35.90 | 35.90 | 35.80 | 35.80 |
+| 500 Hz | 2.1 × 4 | 29.88 | 35.85 | 35.86 | 35.75 | 35.76 |
+
+For 2.1 × 4 the individual-bin P/Q measurements below pool 590 or 210
+observations across rungs. Bin numbers refer to the passband FFT.
+
+| Band | Window | Worst dB (bin) | p10 / p50 / p90 dB |
+| --- | --- | ---: | ---: |
+| Wide | TX | 24.56 (61) | 32.84 / 40.43 / 51.96 |
+| Wide | RX linear | 22.97 (3) | 31.52 / 40.96 / 45.73 |
+| Wide | RX radio | 22.94 (3) | 31.50 / 40.86 / 45.95 |
+| 500 Hz | TX | 23.89 (54) | 27.67 / 30.40 / 32.23 |
+| 500 Hz | RX linear | 28.95 (54) | 33.08 / 36.90 / 39.53 |
+| 500 Hz | RX radio | 28.97 (54) | 33.08 / 36.91 / 39.55 |
+
+Windows Release at `0d60ef5235e8f96e9e84df28a718978e21c54337` with
+CP 128/192 and 1773/1795 TX taps. Build the `test_rx` target in Release
+and run `ctest --test-dir build -C Release -R "^rx_" -V`.
+`tests/rx/test_ofdm_meter_noise.cpp` covers calibration and weak readings.
+`tests/rx/test_ofdm_meter_air.cpp` covers the keyed waveform.
+The output includes the per-bin summaries with peak control off too.
+These sample ceilings depend on the neighbouring data and filtering.
+They set no per-frame threshold, FER bound or on-air performance claim.
