@@ -90,8 +90,11 @@ void clipAndProject(const Symbol& symbol, float level, bool unit_gain,
 }  // namespace
 
 std::vector<dsp::Complex> symbolCells(const phy::OfdmGeometry& geometry,
-                                      std::span<const float> frame, std::size_t symbol) {
-    const std::size_t body = symbol * phy::symbolSamples(geometry) + geometry.cp_samples;
+                                      std::span<const float> frame, std::size_t symbol,
+                                      CellAperture aperture) {
+    const std::size_t advance =
+        aperture == CellAperture::Receiver ? phy::defaultOfdmAdvance(geometry) : 0;
+    const std::size_t body = symbol * phy::symbolSamples(geometry) + geometry.cp_samples - advance;
     assert(body + geometry.fft_size <= frame.size());
     std::vector<Complex> z(frame.begin() + static_cast<std::ptrdiff_t>(body),
                            frame.begin() + static_cast<std::ptrdiff_t>(body + geometry.fft_size));
@@ -133,19 +136,32 @@ std::vector<float> controlOfdmPeaks(const phy::OfdmTables& tables, std::span<con
     return out;
 }
 
-DataCellPowers dataCellPowers(const phy::OfdmTables& tables, std::span<const float> rendered,
-                              std::span<const float> reference) {
+namespace {
+
+// Per carrier: the cross term, the reference's and the rendering's powers, and the data cells;
+// and the pilots' mean power, the unit.
+struct CarrierSums {
+    std::vector<std::complex<double>> cross;
+    std::vector<double> px;
+    std::vector<double> py;
+    std::vector<std::size_t> cells;
+    double unit = 0.0;
+};
+
+CarrierSums carrierSums(const phy::OfdmTables& tables, std::span<const float> rendered,
+                        std::span<const float> reference, CellAperture aperture) {
     using Wide = std::complex<double>;
     const phy::OfdmGeometry& g = tables.shape.geometry;
-    std::vector<Wide> cross(g.carriers);
-    std::vector<double> px(g.carriers, 0.0);
-    std::vector<double> py(g.carriers, 0.0);
+    CarrierSums sums{.cross = std::vector<Wide>(g.carriers),
+                     .px = std::vector<double>(g.carriers, 0.0),
+                     .py = std::vector<double>(g.carriers, 0.0),
+                     .cells = std::vector<std::size_t>(g.carriers, 0),
+                     .unit = 0.0};
     double pilot_power = 0.0;
     std::size_t pilots = 0;
-    std::size_t data_cells = 0;
     for (std::size_t d = 0, symbols = phy::dataSymbols(tables.shape); d < symbols; ++d) {
-        const auto y = symbolCells(g, rendered, phy::kLtsSymbols + d);
-        const auto x = symbolCells(g, reference, phy::kLtsSymbols + d);
+        const auto y = symbolCells(g, rendered, phy::kLtsSymbols + d, aperture);
+        const auto x = symbolCells(g, reference, phy::kLtsSymbols + d, aperture);
         for (std::size_t c = 0; c < g.carriers; ++c) {
             const std::int32_t role = tables.roles[d * g.carriers + c];
             const Wide xc(x[c].real(), x[c].imag());
@@ -155,23 +171,49 @@ DataCellPowers dataCellPowers(const phy::OfdmTables& tables, std::span<const flo
             }
             if (role < 0) continue;
             const Wide yc(y[c].real(), y[c].imag());
-            cross[c] += yc * std::conj(xc);
-            px[c] += std::norm(xc);
-            py[c] += std::norm(yc);
-            ++data_cells;
+            sums.cross[c] += yc * std::conj(xc);
+            sums.px[c] += std::norm(xc);
+            sums.py[c] += std::norm(yc);
+            ++sums.cells[c];
         }
     }
+    sums.unit = pilots == 0 ? 0.0 : pilot_power / static_cast<double>(pilots);
+    return sums;
+}
+
+}  // namespace
+
+DataCellPowers dataCellPowers(const phy::OfdmTables& tables, std::span<const float> rendered,
+                              std::span<const float> reference, CellAperture aperture) {
+    const CarrierSums sums = carrierSums(tables, rendered, reference, aperture);
     double coherent = 0.0;
     double total = 0.0;
-    for (std::size_t c = 0; c < g.carriers; ++c) {
-        if (px[c] <= 0.0) continue;
-        coherent += std::norm(cross[c]) / px[c];
-        total += py[c];
+    std::size_t data_cells = 0;
+    for (std::size_t c = 0; c < sums.px.size(); ++c) {
+        data_cells += sums.cells[c];
+        if (sums.px[c] <= 0.0) continue;
+        coherent += std::norm(sums.cross[c]) / sums.px[c];
+        total += sums.py[c];
     }
-    if (pilots == 0 || data_cells == 0 || pilot_power <= 0.0) return {0.0, 0.0};
-    const double unit = pilot_power / static_cast<double>(pilots);
+    if (data_cells == 0 || sums.unit <= 0.0) return {0.0, 0.0};
     const double cells = static_cast<double>(data_cells);
-    return {coherent / cells / unit, total / cells / unit};
+    return {coherent / cells / sums.unit, total / cells / sums.unit};
+}
+
+std::vector<DataCellPowers> dataCellPowersPerCarrier(const phy::OfdmTables& tables,
+                                                     std::span<const float> rendered,
+                                                     std::span<const float> reference,
+                                                     CellAperture aperture) {
+    const CarrierSums sums = carrierSums(tables, rendered, reference, aperture);
+    std::vector<DataCellPowers> out(sums.px.size(), DataCellPowers{0.0, 0.0});
+    if (sums.unit <= 0.0) return out;
+    for (std::size_t c = 0; c < out.size(); ++c) {
+        if (sums.cells[c] == 0 || sums.px[c] <= 0.0) continue;
+        const double cells = static_cast<double>(sums.cells[c]);
+        out[c] = {std::norm(sums.cross[c]) / sums.px[c] / cells / sums.unit,
+                  sums.py[c] / cells / sums.unit};
+    }
+    return out;
 }
 
 }  // namespace ultra::tx

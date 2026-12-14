@@ -2,6 +2,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <limits>
 #include <numbers>
@@ -294,6 +295,39 @@ ULTRA_TEST(bicmInformationHasItsLimitsAndMatchesMonteCarlo) {
         const double standard_error = std::sqrt((squares / kSamples - mean * mean) / kSamples);
         CHECK(std::abs(bicmInformation(c, snr) - mean) < 4.0 * standard_error + 1e-4);
     }
+}
+
+// Each path of bicmInformation against the plane's integral at kQuadratureOrder: a product
+// constellation's axes (QPSK, 16QAM, 32QAM's 8 x 4 with its unequal axes, 64QAM) to 1e-6 bits,
+// 8PSK's plane at kPlaneQuadratureOrder to 1e-4 bits, every 2.5 dB from -10 to 40 (the products'
+// reference costs up to 0.35 s a point, so they are read every 12.5 dB).
+ULTRA_TEST(bicmInformationMatchesThePlaneOnEachPath) {
+    for (const Modulation modulation : kCoherent) {
+        const Constellation c = constellationOf(modulation);
+        const bool product = modulation != Modulation::Psk8;
+        const double step = product ? 12.5 : 2.5;
+        const auto points = static_cast<int>(std::lround(50.0 / step));
+        for (int i = 0; i <= points; ++i) {
+            const double db = -10.0 + step * i;
+            const double reference = bicmInformationOverPlane(c, fromDb(db), kQuadratureOrder);
+            CHECK_NEAR(bicmInformation(c, fromDb(db)), reference, product ? 1e-6 : 1e-4);
+        }
+    }
+}
+
+// The path follows the constellation's structure, not its modulation: 16QAM turned by 10 degrees
+// is no product, so it is integrated over the plane; the same points unturned take the axes.
+ULTRA_TEST(bicmInformationDispatchesOnStructure) {
+    Constellation turned = constellationOf(Modulation::Qam16);
+    const dsp::Complex turn = std::polar(1.0F, 10.0F * std::numbers::pi_v<float> / 180.0F);
+    for (dsp::Complex& point : turned.points)
+        point *= turn;
+    const double snr = fromDb(12.0);
+    CHECK(bicmInformation(turned, snr) ==
+          bicmInformationOverPlane(turned, snr, kPlaneQuadratureOrder));
+    const Constellation square = constellationOf(Modulation::Qam16);
+    CHECK(bicmInformation(square, snr) !=
+          bicmInformationOverPlane(square, snr, kPlaneQuadratureOrder));
 }
 
 }  // namespace ultra::phy

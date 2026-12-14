@@ -8,6 +8,8 @@
 #include <span>
 #include <vector>
 
+#include "base/rung.hpp"
+#include "base/splitmix64.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
 #include "dsp/analytic.hpp"
@@ -16,6 +18,7 @@
 #include "sync/chirp.hpp"
 #include "sync/chirp_level.hpp"
 #include "tx/band_filter.hpp"
+#include "tx/clip_rule.hpp"
 #include "tx/ofdm_air.hpp"
 #include "tx/ofdm_peak.hpp"
 
@@ -151,8 +154,10 @@ Heard heard(const std::vector<float>& audio) {
 
 // The chirp as sync measures it, at its true place through rx's analytic filter, against the
 // plateau tx reports and against the PEP itself.
+// `under_db`: how far under its constant a final limit may leave it (the limit's PEP tolerance: the
+// limited job's PEP may sit up to kLimitTolerance over the level, and G then lowers the chirp).
 void checkChirpLevel(const phy::OfdmGeometry& g, sync::ChirpOrder order,
-                     const OfdmKeyDown& key_down, const Heard& rx) {
+                     const OfdmKeyDown& key_down, const Heard& rx, double under_db = 0.0) {
     constexpr double kPep = 0.5;
     // Its power at
     // the plateau the metadata reports, within the two filters' ripple (0.1 % each in
@@ -172,13 +177,14 @@ void checkChirpLevel(const phy::OfdmGeometry& g, sync::ChirpOrder order,
     // (sync's meter) apart.
     const double tx_db = 20.0 * std::log10(key_down.chirp_amplitude);
     const double heard_db = 10.0 * std::log10(power / (kPep * kPep));
-    // Deterministic, no noise: -0.0075 dB wideband, -0.107 dB at 500 Hz, where the band stops at
-    // the sweep's ends and the filtered sweep overshoots 1.2 % at its ramps. The channel SNR
-    // reads that much low there, uncorrected (SPEC, One SNR scale; tx.md, sync.md): widening the
-    // band for the ramps broke the adjacent-channel mask (test_ofdm_mask.cpp).
-    const double expected_db = g == phy::kNarrowOfdm ? -0.107 : -0.0075;
-    CHECK_NEAR(tx_db, expected_db, 0.005);
-    CHECK_NEAR(heard_db, expected_db, 0.005);
+    // Deterministic, no noise: -0.0075 dB wideband, -0.227 dB at 500 Hz, where the band stops at
+    // the sweep's ends and the filtered sweep overshoots 2.6 % at its ramps (-0.107 dB, 1.2 %, at
+    // the 100 Hz transition before the band rule took 50 Hz). The channel SNR reads that much low
+    // there, uncorrected (SPEC, One SNR scale; tx.md, sync.md): widening the band for the ramps
+    // broke the adjacent-channel mask (test_ofdm_mask.cpp).
+    const double expected_db = g == phy::kNarrowOfdm ? -0.227 : -0.0075;
+    CHECK_NEAR(tx_db, expected_db - under_db / 2.0, 0.005 + under_db / 2.0);
+    CHECK_NEAR(heard_db, expected_db - under_db / 2.0, 0.005 + under_db / 2.0);
 }
 
 void checkLayout(const phy::OfdmGeometry& g, sync::ChirpOrder order,
@@ -218,6 +224,39 @@ void checkLayout(const phy::OfdmGeometry& g, sync::ChirpOrder order,
 }
 
 }  // namespace
+
+// Codex on 1c5d18a3: the chirp under the final limit, every OFDM rung at its held (C, L) (its own
+// payload, single- and multi-run limits among them), both geometries and orders, keeps the level
+// the filter alone gives it: the limit never cuts it, and tx places it by its filtered crest.
+ULTRA_TEST(theFinalLimitLeavesTheChirpsLevel) {
+    for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
+        const std::optional<std::vector<float>> taps = bandFilterTaps(ofdmBand(g, ofdmChirp(g)));
+        CHECK(taps.has_value());
+        if (!taps) continue;
+        for (const Rung& rung : kRungs) {
+            const std::optional<OfdmClip> held = ofdmClip(g, rung.code);
+            const std::optional<BuiltFrame> frame = designFrame(g, rung.code);
+            if (!held || !frame) continue;
+            std::vector<std::uint8_t> air(frame->air.size());
+            std::uint64_t state = 0x6368697270ULL + rung.code.value;  // "chirp"
+            for (std::uint8_t& byte : air)
+                byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56U);
+            for (const sync::ChirpOrder order :
+                 {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
+                const OfdmKeyDown key_down =
+                    ofdmKeyDown(frame->tables, air, order,
+                                {.peak = 0.5,
+                                 .control = {.clip_ratio = held->clip_ratio,
+                                             .iterations = kClipPasses,
+                                             .unit_data_gain = true},
+                                 .taps = *taps,
+                                 .final_limit = held->limit});
+                checkChirpLevel(g, order, key_down, heard(key_down.samples),
+                                20.0 * std::log10(1.0 + kLimitTolerance));
+            }
+        }
+    }
+}
 
 // Codex on e094c995: where the chirp and the frame lie, checked exactly in the metadata and on the
 // waveform, and the chirp's level as sync reads it; both geometries, both orders.

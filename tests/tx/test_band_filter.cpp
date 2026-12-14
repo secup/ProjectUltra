@@ -66,7 +66,7 @@ ULTRA_TEST(theOfdmBandsAreTheCarriersAndTheSweep) {
     CHECK(wide.flat_low_hz == 117.1875 && wide.flat_high_hz == 2882.8125);
     const BandFilter narrow = ofdmBand(phy::kNarrowOfdm, ofdmChirp(phy::kNarrowOfdm));
     CHECK(narrow.flat_low_hz == 1250.0 && narrow.flat_high_hz == 1750.0);
-    CHECK(narrow.transition_hz == 100.0 && wide.transition_hz == 100.0);
+    CHECK(narrow.transition_hz == 50.0 && wide.transition_hz == 50.0);
 }
 
 // Codex on e094c995: the wideband design read 60.2 dB on its FFT grid but 59.5 dB at the exact
