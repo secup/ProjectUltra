@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <variant>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -16,7 +17,9 @@
 #include "link/arq.hpp"
 #include "rx/data_shape.hpp"
 #include "tx/ofdm_burst.hpp"
+#include "tx/tx_job.hpp"
 #include "wire/ack_word.hpp"
+#include "wire/control_frame.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
 
@@ -75,16 +78,17 @@ rx::AckEvent ackEventOf(const wire::AckWord& word, SampleTime sync_start) {
 
 }  // namespace
 
-// Every OFDM rung's window is link.md's 13 wideband: the anchor, 13 members of 53 symbols and the
-// band filter's support (57,600 + 13 x 61,056 + 1,772 = 853,100, no descriptor in S1) stay within
-// 19 s, 14 would not. The ACK is keyed from the chirp: the filter's precursor (886) comes before.
+// Every OFDM rung's window is link.md's 13 wideband: the anchor, the descriptor, 13 members of 53
+// symbols and the band filter's support (57,600 + 10,368 + 13 x 61,056 + 1,772 = 863,468) stay
+// within 19 s, 14 would not. The ACK is keyed from the chirp: the filter's precursor (886) comes
+// before.
 ULTRA_TEST(anOfdmRungsBurstIsTxsLayout) {
     for (const Rung& rung : kRungs) {
         if (rung.waveform != Waveform::Ofdm) continue;
         CHECK(engine::dataWindow(rung.code) == 13);
-        CHECK(engine::fullBurstSamples(rung.code) == 853100);
+        CHECK(engine::fullBurstSamples(rung.code) == 863468);
         CHECK(engine::dataBurstSamples(rung.code, 14) > engine::kMaxBurstSamples);
-        CHECK(engine::chirpToEndSamples(rung.code) == 853100 - 886);
+        CHECK(engine::chirpToEndSamples(rung.code) == 863468 - 886);
         CHECK(engine::dataBlockBytes(rung.code) == rx::ofdmDataCode(rung).info_bits / 8);
     }
     CHECK(engine::dataBlockBytes(RungCode{1}) == rx::kDataInfoBits / 8);
@@ -112,6 +116,23 @@ ULTRA_TEST(anOfdmCallSendsOneOfdmBurst) {
         const std::optional<wire::DataFrame> frame = wire::parseData(*content);
         CHECK(frame.has_value() && frame->header.seq == k && frame->payload.size() == payload);
     }
+    // M5 S3: the burst's descriptor, under the pair key, names W, the rung, its codewords (5184 air
+    // bits / 648) and a full anchor, from A to B.
+    const tx::TxFrame head{.modulation = Modulation::Qpsk,
+                           .air = job->descriptor_air,
+                           .air_bits = tx::kDescriptorAirBits};
+    const fec::CodeSpec descriptor_code = tx::ofdmDescriptorShape(engine::kDataOfdmGeometry).code;
+    const std::optional<std::vector<std::uint8_t>> content =
+        decodeFrame(head, descriptor_code, wire::pairKey(kA, kB));
+    CHECK(content.has_value());
+    if (!content) return;
+    const std::optional<wire::ControlFrame> parsed = wire::parseControl(*content);
+    CHECK(parsed.has_value() && std::holds_alternative<wire::Descriptor>(parsed->body));
+    if (!parsed || !std::holds_alternative<wire::Descriptor>(parsed->body)) return;
+    const auto& d = std::get<wire::Descriptor>(parsed->body);
+    CHECK(parsed->seq == 0 && parsed->from == kA && parsed->to == kB);
+    CHECK(d.frames == 13 && d.codewords == 8 && d.rung == kRung5 && d.full_anchor &&
+          d.window_base == 0 && d.move_epoch == 0);
 }
 
 // An ACK naming a rung whose block differs (a robust rung, another OFDM rate) cannot be obeyed: a

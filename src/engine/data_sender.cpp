@@ -9,6 +9,8 @@
 #include "link/stream_piece.hpp"
 #include "rx/data_shape.hpp"
 #include "tx/ack_tx.hpp"
+#include "tx/control_tx.hpp"
+#include "tx/ofdm_burst.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
@@ -38,7 +40,9 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
     : arq_(1),
       data_key_(wire::dataKey(wire::pairKey(me, setup.peer), setup.seq)),
       ack_key_(wire::ackKey(wire::pairKey(setup.peer, me), setup.seq)),
-      block_bytes_(dataBlockBytes(setup.first_rung)) {
+      block_bytes_(dataBlockBytes(setup.first_rung)),
+      me_(me),
+      peer_(setup.peer) {
     assert(setup.role == session::CallRole::Caller);
     for (link::StreamPiece& piece :
          link::cutFile(file, wire::dataCapacityBytes(wire::contentBytes(block_bytes_))))
@@ -49,6 +53,25 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
         arq_, timing,
         link::SenderRungs{.first = setup.first_rung, .floor = floorRung(block_bytes_)}, &dataWindow,
         setup.peer_free_at);
+}
+
+// The burst's descriptor (wire.md, The descriptor): frames is W, the burst's slot count (every
+// burst fills its slots with repeats); codewords counts a member's air in 648-bit codewords; the
+// anchor is full until chirpless bursts exist (S7).
+wire::ControlFrame DataSender::descriptorOf(RungCode rung, std::size_t slots,
+                                            const fec::CodeSpec& code) const {
+    constexpr std::uint16_t kWindowBaseMask = (1U << 13) - 1;
+    constexpr std::size_t kCodewordAirBits = 648;
+    return {.seq = 0,
+            .from = me_,
+            .to = peer_,
+            .body = wire::Descriptor{
+                .frames = static_cast<std::uint8_t>(slots),
+                .codewords = static_cast<std::uint8_t>(code.air_bits / kCodewordAirBits),
+                .rung = rung,
+                .full_anchor = true,
+                .window_base = static_cast<std::uint16_t>(epoch_origin_ & kWindowBaseMask),
+                .move_epoch = arq_.epoch()}};
 }
 
 std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
@@ -65,6 +88,8 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     if (ofdm) {
         job.geometry = &kDataOfdmGeometry;
         job.rung = rung.code;
+        job.descriptor_air =
+            tx::ofdmDescriptorAir(descriptorOf(rung.code, plan->seqs.size(), code));
     }
     job.order = plan->mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown;
     std::vector<std::uint8_t> content(wire::contentBytes(block_bytes_));

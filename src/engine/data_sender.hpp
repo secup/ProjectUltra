@@ -5,17 +5,21 @@
 // coded at its rung's shape, and each ACK window and outcome converted between rx's stream and
 // the air. No audio and no threads: the engine's control step drives it.
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
 
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "fec/codec.hpp"
 #include "link/arq.hpp"
 #include "link/turns.hpp"
 #include "rx/ack_receiver.hpp"
 #include "session/call_control.hpp"
 #include "tx/tx_job.hpp"
+#include "wire/control_frame.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::engine {
@@ -69,10 +73,18 @@ class DataSender {
     std::uint16_t base() const { return arq_.base(); }
 
    private:
+    wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots,
+                                    const fec::CodeSpec& code) const;
+
     link::ArqSender arq_;
     std::unique_ptr<link::SenderTurns> turns_;  // holds arq_
     std::uint32_t data_key_;
     std::uint32_t ack_key_;
+    wire::StationHash me_;
+    wire::StationHash peer_;
+    // The first seq of the sender's newest epoch: the descriptor's window base (wire.md, The
+    // descriptor). No re-cut moves it yet (they land with S3's link part), so it stays 0.
+    std::uint16_t epoch_origin_ = 0;
     // The call's data block (dataBlockBytes of its first rung): the file is cut for it, and a
     // rung whose block differs cannot carry its frames.
     std::size_t block_bytes_;

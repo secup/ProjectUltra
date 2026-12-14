@@ -1,5 +1,6 @@
 #include "engine/data_receiver.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <optional>
@@ -10,6 +11,8 @@
 #include "link/stream_piece.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
+#include "rx/rx_event.hpp"
+#include "tx/ofdm_burst.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
 
@@ -33,15 +36,28 @@ std::optional<RungCode> rungOfShape(const rx::RxEvent& event) {
     return std::nullopt;
 }
 
+bool isDescriptor(const rx::RxEvent& event) {
+    return event.kind == rx::RxEventKind::DescriptorDecoded ||
+           event.kind == rx::RxEventKind::DescriptorLost;
+}
+
 bool robust(RungCode rung) {
     const Rung* entry = rungOfCode(rung);
     return entry != nullptr && entry->waveform != Waveform::Ofdm;
 }
 
+// The descriptor's shape and code on the call's geometry: tx's one definition (M5 S3).
+const tx::OfdmDescriptorShape& descriptorShape() {
+    static const tx::OfdmDescriptorShape shape = tx::ofdmDescriptorShape(kDataOfdmGeometry);
+    return shape;
+}
+
 }  // namespace
 
 DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me)
-    : control_key_(wire::pairKey(setup.peer, me)),
+    : me_(me),
+      peer_(setup.peer),
+      control_key_(wire::pairKey(setup.peer, me)),
       data_key_(wire::dataKey(wire::pairKey(setup.peer, me), setup.seq)),
       ack_key_(wire::ackKey(wire::pairKey(me, setup.peer), setup.seq)),
       timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},
@@ -64,6 +80,7 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
 }
 
 bool DataReceiver::isData(const rx::RxEvent& event) {
+    if (isDescriptor(event)) return true;  // an OFDM burst's head: its verdict, then the members
     for (const Rung& rung : kRungs)
         if (event.code.info_bits == dataBlockBytes(rung.code) * 8) return true;
     return false;
@@ -108,7 +125,11 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
 std::optional<AckJob> DataReceiver::close(SampleTime input_latency) {
     const std::vector<rx::RxEvent> events = std::exchange(burst_, {});
     const std::vector<bool> refused = std::exchange(refused_, {});
-    const std::optional<RungCode> read_at = rungOfShape(events.front());
+    // An OFDM burst opens with its descriptor's verdict; the rung is its members' (M5 S3).
+    const auto first_member = std::find_if(events.begin(), events.end(),
+                                           [](const rx::RxEvent& e) { return !isDescriptor(e); });
+    if (first_member == events.end()) return std::nullopt;
+    const std::optional<RungCode> read_at = rungOfShape(*first_member);
     if (!read_at) return std::nullopt;
     bool decoded = false;
     for (std::size_t i = 0; i < events.size(); ++i)
@@ -160,8 +181,12 @@ rx::Expectation DataReceiver::expectation() const {
         if (const std::optional<RungCode> rung = commander_.rungFor(mark))
             expected.ofdm_burst = rx::OfdmBurstExpectation{
                 .geometry = &kDataOfdmGeometry,
-                .rung = *rung,
-                .members = dataWindow(*rung),
+                .descriptor_shape = descriptorShape().shape,
+                .descriptor_code = descriptorShape().code,
+                .settled_rung = *rung,
+                .window = dataWindow(*rung),
+                .from = peer_,
+                .to = me_,
                 .order = mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown,
                 .accepts = expected.accepts};
         return expected;
