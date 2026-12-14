@@ -158,6 +158,56 @@ ULTRA_TEST(twoCachedMembersAddToTheContinuousTrainBitForBit) {
 
 namespace {
 
+// Cached pieces are private padded buffers. Align their nominal CP starts on the
+// transmitter clock, then add both sides of each join before filtering.
+void addPiece(std::span<float> job, std::size_t at, std::span<const float> piece) {
+    auto dst = job.subspan(at, piece.size());
+    for (std::size_t i = 0; i < piece.size(); ++i)
+        dst[i] += piece[i];
+}
+
+void verifyDescriptorJoin(bool anchored) {
+    constexpr OfdmTaper kTaper{48, 48};
+    constexpr std::size_t kWidth = kTaper.before + kTaper.after;
+    const auto& g = kNarrowOfdm;
+    const auto descriptor = 21 * symbolSamples(g);
+    const auto member = 151 * symbolSamples(g);
+    CHECK(descriptor == 47'040);
+    CHECK(member == 338'240);
+    const auto raw = train(g, 21 + 2 * 151);
+    const auto all = std::span<const float>(raw);
+    const auto continuous = render(g, kTaper, all);
+    const auto head = render(g, kTaper, all.first(descriptor));
+    const auto first = render(g, kTaper, all.subspan(descriptor, member));
+    const auto second = render(g, kTaper, all.last(member));
+
+    // link.md, The burst: a 105600-sample anchor ending in a 4800-sample gap.
+    // With no anchor reserve the descriptor's entire lead in the job.
+    const std::size_t start = anchored ? 105'600 : kTaper.before;
+    const std::size_t offset = start - kTaper.before;
+    std::vector<float> job(offset + continuous.size());
+    if (anchored) job[start - 4'800 - 1] = 1.0F;
+    auto expected = job;
+    std::ranges::copy(continuous, std::span<float>(expected).subspan(offset).begin());
+    addPiece(job, offset, head);
+    addPiece(job, offset + descriptor, first);
+    addPiece(job, offset + descriptor + member, second);
+    CHECK(sameBits(job, expected));
+
+    const auto join = std::span<const float>(job).subspan(start + 47'040 - kTaper.before, kWidth);
+    CHECK(!sameBits(join, std::span<const float>(head).last(kWidth)));
+    CHECK(!sameBits(join, std::span<const float>(first).first(kWidth)));
+}
+
+}  // namespace
+
+ULTRA_TEST(theDescriptorAndFirstMemberShareAnInternalOverlap) {
+    verifyDescriptorJoin(true);
+    verifyDescriptorJoin(false);
+}
+
+namespace {
+
 void verifyGuard(const OfdmGeometry& g, OfdmTaper taper, std::size_t advance) {
     const auto raw = train(g, 3);
     const auto full = render(g, taper, raw);

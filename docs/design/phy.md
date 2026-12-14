@@ -1174,11 +1174,17 @@ extension sources [N − L, N) and [C, C + R) both lie between them. The prefix 
 long as N in offline comparisons. The symbol stride and nominal frame length stay fixed.
 
 The default `OfdmEnds::Padded` writes L extra samples ahead of the first CP and R after
-the last body. Provide those margins in the same buffer. Their initial values are ignored.
-Align sample L to the member's nominal start and add overlapping contributions. At the
-first member the lead falls in the silent gap after the chirp. `OfdmEnds::Trimmed` takes
-only the nominal train and discards both exterior contributions. Use the padded form
-whenever a neighbour may follow or precede a member.
+the last body. The margins are scratch space whose initial values are ignored. Taper each
+cached piece in a separate padded buffer with the same L and R. Align its sample L to
+its nominal CP start and sum the overlapping contributions before the common filter
+and peak scaling. `OfdmEnds::Trimmed` takes only the nominal train and discards both
+exterior contributions. Use the padded form for every piece with a neighbour.
+
+In a burst the descriptor begins the OFDM train (tx.md, The OFDM burst). Its join to
+member 1 is internal, with no gap. At 500 Hz member 1 starts 47,040 samples after the
+descriptor starts, with or without an anchor. Only the descriptor's lead can occupy
+the anchor's closing gap. Reserve that lead explicitly for a chirpless burst. Count
+any retained trailing samples once in the rendered key-down duration.
 
 Each side's product rounds to a float before the two are summed. Overlap-adding cached
 members therefore gives the same sample bits as a continuous render before filtering.
