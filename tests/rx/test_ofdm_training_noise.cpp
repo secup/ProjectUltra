@@ -45,7 +45,9 @@ constexpr std::uint16_t kSeed = 1308;
 constexpr double kSnrDb = -5.281818181818181;  // 500 Hz development grid, 3 kHz reference
 constexpr double kPeak = 0.025;                // leave room for noise at negative SNR
 constexpr double kDialHz = 7.3;                // off the carrier grid
-const auto call_key = wire::dataKey(wire::pairKey({1}, {2}), 11);
+std::uint32_t callKey() {
+    return wire::dataKey(wire::pairKey({1}, {2}), 11);
+}
 
 std::vector<std::uint8_t> block(const fec::Codec& codec) {
     sim::Random random(kSeed);
@@ -56,7 +58,7 @@ std::vector<std::uint8_t> block(const fec::Codec& codec) {
         byte = static_cast<std::uint8_t>(random.uniform() * 256.);
     wire::packData({.seq = kSeed, .offset = 0, .epoch_rebase = false, .move_epoch = 0}, payload,
                    content);
-    wire::sealInfoBlock(content, call_key, info);
+    wire::sealInfoBlock(content, callKey(), info);
     return info;
 }
 
@@ -139,8 +141,9 @@ OfdmDecision decode(const phy::OfdmTables& tables, fec::Codec& codec, const Rece
                             .phantom_bound_hz = sync::phantomBoundHz(sync::ofdmChirp(kBand))};
     phy::OfdmFrontEnd front(kBand);
     const OfdmCandidate candidate{.tables = &tables, .codec = &codec};
-    const auto accepts = [](std::span<const std::uint8_t> block) {
-        return wire::infoBlockAccepts(block, &call_key);
+    const std::uint32_t key = callKey();
+    const auto accepts = [&key](std::span<const std::uint8_t> block) {
+        return wire::infoBlockAccepts(block, &key);
     };
     OfdmFrameReader reader(front, std::span(&candidate, 1), origin, accepts);
     return reader.finish(pair.heard, 0);

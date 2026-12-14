@@ -250,15 +250,15 @@ Prepared prepare(const OfdmTables& tables, const OfdmCells& cells, const Channel
     // The power from observation pairs, which no noise reading biases (prior::crossPower). The
     // pairs across carriers need the delay out first: a first delay at the stated noise's power
     // (0 when a reading too high makes that power 0), then the delay again at the pairs' power.
-    const auto delayAt = [&](double power) {
+    const auto delay_at = [&](double power) {
         return inputs.lts->heard ? prior::meanDelay(*inputs.lts, inputs.noise, power, spacing_hz)
                                  : 0.0;
     };
     const double first = prior::meanPower(prepared.observations);
-    const double first_delay = delayAt(first);
+    const double first_delay = delay_at(first);
     centre(prepared.observations, spacing_hz, first_delay);
     prepared.power = prior::crossPower(prepared.observations, prepared.r, first);
-    prepared.mean_delay_s = delayAt(prepared.power);
+    prepared.mean_delay_s = delay_at(prepared.power);
     centre(prepared.observations, spacing_hz, prepared.mean_delay_s - first_delay);
     return prepared;
 }
