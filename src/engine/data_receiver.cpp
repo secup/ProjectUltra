@@ -148,9 +148,20 @@ rx::Expectation DataReceiver::expectation() const {
         return info.size() == block ? wire::infoBlockAccepts(info, &data)
                                     : wire::infoBlockAccepts(info, &control);
     };
-    // An OFDM call: its one rung's burst (rx's OfdmBurstExpectation, codex-cli's S1 rx; wired when
-    // it lands). The sender never steps below it, so no robust shape is expected.
-    if (!rate_) return expected;
+    // An OFDM call: its one rung's burst, headed by the anchor in the order the commander's mark
+    // names, every member under the same acceptance. The sender never steps below the rung, so no
+    // robust shape is expected (M5 S1).
+    if (!rate_) {
+        const bool mark = commander_.mark();
+        if (const std::optional<RungCode> rung = commander_.rungFor(mark))
+            expected.ofdm_burst = rx::OfdmBurstExpectation{
+                .geometry = &kDataOfdmGeometry,
+                .rung = *rung,
+                .members = dataWindow(*rung),
+                .order = mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown,
+                .accepts = expected.accepts};
+        return expected;
+    }
     if (const std::optional<RungCode> up = commander_.rungFor(false))
         expected.burst = burstExpectation(*up);
     if (const std::optional<RungCode> down = commander_.rungFor(true))

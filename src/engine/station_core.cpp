@@ -114,6 +114,7 @@ void StationCore::Impl::startSession(SampleTime period) {
     call.deaf_after = audio::deafAfterBound(settings.keying, period);
     // The caller cannot know its peer's timing: both keep to the protocol's envelope.
     call.reply_slack = session::kMaxAnswerLateness;
+    call.data_rung = settings.data_rung;
     assert(answerLateness(settings, period) <= session::kMaxAnswerLateness);
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.take_calls);
