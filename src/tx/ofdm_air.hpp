@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -28,10 +29,20 @@ struct OfdmKeyDown {
 // The chirp of a frame's geometry: the wideband one, or the 500 Hz one.
 const sync::ChirpGeometry& ofdmChirp(const phy::OfdmGeometry& geometry);
 
+// The analytic envelope of real audio, read kEnvelopeOversample times oversampled: sample i of the
+// audio at index kEnvelopeOversample * i.
+inline constexpr std::size_t kEnvelopeOversample = 4;
+std::vector<double> envelope(std::span<const float> audio);
+
 // The analytic envelope's largest value of real audio, read 4 times oversampled. Of filtered audio
 // (bandFilterTaps): unfiltered, a hard-edged frame's first and last samples are steps whose
 // analytic signal overshoots, and the edges may set the peak.
 double envelopePeak(std::span<const float> audio);
+
+// The same read, refined only near the samples within a few per cent of the largest sample: the
+// analytic signal at the sample rate (one transform pair), its intersample values by a windowed
+// sinc (limitEnvelope's runs; envelopePeak's value within its test's bound, for less).
+double localEnvelopePeak(std::span<const float> audio);
 
 // phy's frame alone as the key-down carries it: peak-controlled, through the in-band filter, its
 // analytic envelope's largest value at `peak`. In a key-down the chirp's plateau sits at this
@@ -41,6 +52,7 @@ struct OfdmFrameOnAir {
     std::vector<float> samples;  // the filter's precursor, the frame, the filter's tail
     std::size_t frame_start;     // the first LTS symbol's first sample: the precursor's length
     std::size_t frame_samples;   // phy's frame length
+    std::size_t lts_samples;     // the LTS pair's length, from frame_start
 };
 
 // How a frame goes on the air: the PEP its analytic envelope's largest value is scaled to, its data
@@ -50,10 +62,83 @@ struct OfdmAirSettings {
     double peak;
     OfdmPeakControl control;
     std::span<const float> taps;
+    // The final limit (docs/design/tx.md, The clip ratio): after the in-band filter, the whole
+    // key-down's analytic envelope is limited at final_limit times the filtered frame's data
+    // envelope RMS, so its PEP is that level (within kLimitTolerance) whatever its data, and the
+    // chirp's plateau sits at it. 0: none, the PEP is the filtered frame's own largest value.
+    double final_limit = 0.0;
 };
+
+// The RMS of a filtered frame's data envelope, its `data_samples` from `data_start`.
+double dataEnvelopeRms(std::span<const float> filtered, std::size_t data_start,
+                       std::size_t data_samples);
+
+// How far above its level a limited key-down's envelope may peak.
+inline constexpr double kLimitTolerance = 0.005;
+
+// Limits band-filtered audio's analytic envelope at `level` (positive) and keeps it in its band.
+// Each run scales every sample's analytic value that exceeds the run's level onto it, and puts the
+// result through `taps` again (a limiter alone put a hard-clipped wideband frame's neighbours at
+// -37.7 dBc). The input is in band, so that is exactly the input plus the sparse correction through
+// the filter's analytic taps: only the correction is filtered, directly where it is sparse, by FFT
+// where it is not, and the run's analytic signal comes out of the same convolution (refiltering
+// the whole input would filter it twice, a hidden h^2). The runs start over from the input at a
+// level lowered by level / peak until the envelope peaks within kLimitTolerance of `level`; the
+// peak is read locally (localEnvelopePeak: 1.3e-5 wideband, 3.3e-5 at 500 Hz of the 4 times
+// oversampled transform's). Where the audio never reaches the level its peak stays below it. At
+// most kLimitRuns runs: one that never gets within kLimitTolerance keeps its lowest-PEP run and
+// says so (`reached` false), and the caller's G still puts that PEP at the transmitter's peak, so
+// only P is off, by peak_over_level.
+//
+// The references, the chirp and each LTS pair, are never corrected under the level itself, at any
+// run's: the runs' lowered levels exist to pull down the data's filtered regrowth and are the
+// data's alone. rx measures the channel, the noise and the chirp's SNR on the references, so a cut
+// there is miscalibration, not noise the code absorbs, and on their own they need none (the chirp
+// sits at the level, the LTS alone under it by the clip rule's candidate screen). Where the filter
+// mixes the data into a reference (the LTS's last samples, at the junction with the first data
+// symbol) the sum can pass the level: the PEP is the radio's hard limit, whose ALC would cut the
+// sample anyway, so the limiter cuts it (every reference sample found over the level, its own
+// envelope or a run's output), and reports how much it cut. That cut covers a few samples inside
+// the filter's main lobe, so its own level falls by the secant through its last two runs, the
+// ratio step its floor (tx.md). The runs stop once the data and the references both reach the
+// level; the outcome's PEP is the whole signal's.
+inline constexpr int kLimitRuns = 16;
+struct LimitOutcome {
+    int runs;
+    bool reached;
+    double peak_over_level;  // the kept run's PEP over `level`, the references' included
+    std::size_t reference_samples_cut = 0;  // reference samples over the level, cut to it
+    double reference_cut_db = -std::numeric_limits<double>::infinity();  // their cut's energy
+                                                                         // over the references'
+};
+// With no taps (no band filter) it leaves the audio and reports its PEP.
+//
+// A span of `audio` the limiter never corrects where it is under the level.
+struct SampleSpan {
+    std::size_t start;
+    std::size_t length;
+};
+LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<const float> taps,
+                           std::span<const SampleSpan> references = {});
 
 OfdmFrameOnAir ofdmFrameOnAir(const phy::OfdmTables& tables, std::span<const std::uint8_t> air,
                               const OfdmAirSettings& settings);
+
+// A burst's members, each on the air alone (ofdmFrameOnAir, all at one PEP `peak` and one band's
+// `taps`), back to back: member k's frame starts where member k-1's ends, its precursor and the
+// previous one's tail overlap-added. Then one join pass: limitEnvelope at `peak`, every member's
+// LTS a reference. At a join the
+// previous member's last symbol and the next one's LTS precursor add, and their sum can pass the
+// PEP (x 1.175 measured wideband, 64QAM at C 1.2, L 1.3); the pass moves only those samples.
+// Rendering and limiting each member on its own lets a resend reuse its audio (M5: members are
+// rendered when queued; after the ACK only this assembly runs, docs/design/tx.md).
+struct OfdmMembers {
+    std::vector<float> samples;             // the first member's precursor, the members, the tail
+    std::vector<std::size_t> frame_starts;  // each member's first LTS sample
+    LimitOutcome join;
+};
+OfdmMembers assembleMembers(std::span<const OfdmFrameOnAir> members, double peak,
+                            std::span<const float> taps);
 
 OfdmKeyDown ofdmKeyDown(const phy::OfdmTables& tables, std::span<const std::uint8_t> air,
                         sync::ChirpOrder order, const OfdmAirSettings& settings);

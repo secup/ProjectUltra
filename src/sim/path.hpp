@@ -10,21 +10,20 @@
 #include <span>
 #include <vector>
 
+#include "base/design_channel.hpp"
 #include "sim/fading_tap.hpp"
 #include "sim/random.hpp"
 
 namespace ultra::sim {
 
-// ITU-R F.1487: two paths of equal mean power, the second delay_s later, each with a Doppler
-// frequency spread of spread_hz.
-struct FadingProfile {
-    double delay_s;
-    double spread_hz;
-};
+// A fading path's profile: one of base's design channels (base/design_channel.hpp, ITU-R F.1487:
+// two paths of equal mean power, the second delay_s later, each with a Doppler frequency spread of
+// spread_hz), or any other two-path profile a test states.
+using FadingProfile = ItuChannel;
 
-inline constexpr FadingProfile kItuGood{.delay_s = 0.0005, .spread_hz = 0.1};
-inline constexpr FadingProfile kItuModerate{.delay_s = 0.001, .spread_hz = 0.5};
-inline constexpr FadingProfile kItuPoor{.delay_s = 0.002, .spread_hz = 1.0};
+using ultra::kItuGood;
+using ultra::kItuModerate;
+using ultra::kItuPoor;
 
 struct PathConfig {
     double gain = 1.0;                    // amplitude

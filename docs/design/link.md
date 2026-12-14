@@ -385,7 +385,9 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   500 Hz (105,600 + 47,040 + 2 x 338,240 = 829,120; 3 would be 1,167,360: the 500 Hz anchor's
   sweeps last 1 s, `sync::kNarrowChirp`, 2 x 1.1 s; Codex). The lead-in and the tail count too:
   `tx::ofdmBurstSamples` is the rendered key-down, and the burst's end that link keys the ACK
-  from is the rendered end, the tail counted once. v1 capped wideband
+  from is the rendered end, the tail counted once. tx's band filter at its 50 Hz transition
+  (tx.md, The clip ratio) adds its taps less one, 3,606 samples wideband and 3,536 at 500 Hz:
+  902,326 and 832,656, so `W` stays 14 and 2 (15 wideband would be 961,686). v1 capped wideband
   OFDM bursts at 8.6 s, raised to 11.5 s on clean groups (an env-clamped tuning, 5-12 s, never a
   duty measurement); v2 starts from the duty bound and measures `W` against goodput on the M5
   gate (a lost descriptor or ACK costs the whole burst's round, so the optimum on fading may be

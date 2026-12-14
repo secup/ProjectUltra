@@ -8,6 +8,7 @@
 // carriers, and its CP is copied from the processed body. Nothing reaches across a symbol, and the
 // LTS pair is untouched.
 
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -57,13 +58,30 @@ struct DataCellPowers {
     double total;
 };
 
-DataCellPowers dataCellPowers(const phy::OfdmTables& tables, std::span<const float> rendered,
-                              std::span<const float> reference);
+// Where a symbol's cells are read: the receiver's FFT window (the body opened
+// phy::defaultOfdmAdvance samples early, inside the CP: what a decoder pays for), or the body
+// itself (a0, a labelled diagnostic: it scores samples no receiver reads, and would select against
+// a taper or a filter tail that changes only those; Codex on WOLA's split taper).
+enum class CellAperture : std::uint8_t { Receiver, Body };
 
-// A symbol's cells as the receiver's FFT sees them, before any channel: the body (after the CP)
+DataCellPowers dataCellPowers(const phy::OfdmTables& tables, std::span<const float> rendered,
+                              std::span<const float> reference,
+                              CellAperture aperture = CellAperture::Receiver);
+
+// The same per carrier, in carrier order: each carrier's coherent and total powers per data cell
+// on it, over the same unit (a carrier with no data cell gives zeros). The decoder pays each
+// carrier's own SINR (the clip rule's model), so a distortion that is not flat across the band
+// counts where it lands.
+std::vector<DataCellPowers> dataCellPowersPerCarrier(
+    const phy::OfdmTables& tables, std::span<const float> rendered,
+    std::span<const float> reference, CellAperture aperture = CellAperture::Receiver);
+
+// A symbol's cells as the receiver's FFT sees them, before any channel: the window at `aperture`
 // of symbol `symbol` of `frame` (0 and 1 the LTS pair, then the data symbols), at each carrier's
-// bin, in carrier order.
+// bin, in carrier order. The receiver's window is the body shifted cyclically within the CP, so on
+// an exactly cyclic symbol each cell turns by the same phase in a rendering and its reference.
 std::vector<dsp::Complex> symbolCells(const phy::OfdmGeometry& geometry,
-                                      std::span<const float> frame, std::size_t symbol);
+                                      std::span<const float> frame, std::size_t symbol,
+                                      CellAperture aperture = CellAperture::Receiver);
 
 }  // namespace ultra::tx
