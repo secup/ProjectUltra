@@ -38,19 +38,47 @@ std::vector<Complex> paddedSpectrum(std::span<const float> audio) {
     return z;
 }
 
-bool inBand(std::size_t bin, std::size_t length, const tx::BandFilter& band) {
-    const double hz = static_cast<double>(bin) * kSampleRateHz / static_cast<double>(length);
-    return hz >= band.flat_low_hz && hz <= band.flat_high_hz;
+double hzOf(std::size_t bin, std::size_t length) {
+    return static_cast<double>(bin) * kSampleRateHz / static_cast<double>(length);
+}
+
+bool inBand(std::size_t bin, std::size_t length, Channel channel) {
+    const double hz = hzOf(bin, length);
+    return hz >= channel.low_hz && hz <= channel.high_hz;
 }
 
 }  // namespace
 
-double paprDb(std::span<const float> audio, Interval frame, const tx::BandFilter* band) {
+Channel channelOf(const phy::OfdmGeometry& geometry) {
+    constexpr double kCentreHz = 1500.0;
+    const double width = geometry == phy::kNarrowOfdm ? 500.0 : 2800.0;
+    return {.low_hz = kCentreHz - width / 2.0, .high_hz = kCentreHz + width / 2.0};
+}
+
+double adjacentShare(std::span<const float> audio, Channel channel) {
+    const std::vector<Complex> z = paddedSpectrum(audio);
+    const double width = channel.high_hz - channel.low_hz;
+    const double below_high = channel.low_hz - kAdjacentGuardHz;
+    const double above_low = channel.high_hz + kAdjacentGuardHz;
+    double below = 0.0;
+    double above = 0.0;
+    double all = 0.0;
+    for (std::size_t k = 1; k < z.size() / 2; ++k) {
+        const double hz = hzOf(k, z.size());
+        const auto power = static_cast<double>(std::norm(z[k]));
+        all += power;
+        if (hz >= below_high - width && hz <= below_high) below += power;
+        if (hz >= above_low && hz <= above_low + width) above += power;
+    }
+    return std::max(below, above) / all;
+}
+
+double paprDb(std::span<const float> audio, Interval frame, const Channel* channel) {
     const std::vector<Complex> z = paddedSpectrum(audio);
     const dsp::Fft fine(z.size() * kOversample);
     std::vector<Complex> spectrum(fine.length());
     for (std::size_t k = 1; k < z.size() / 2; ++k)
-        if (band == nullptr || inBand(k, z.size(), *band))
+        if (channel == nullptr || inBand(k, z.size(), *channel))
             spectrum[k] = 2.0F * static_cast<float>(kOversample) * z[k];
     fine.inverse(spectrum);
     double largest = 0.0;
@@ -67,36 +95,16 @@ double paprDb(std::span<const float> audio, Interval frame, const tx::BandFilter
 
 namespace {
 
-double outOfBandShare(std::span<const float> audio, const tx::BandFilter& band) {
+double outOfBandShare(std::span<const float> audio, Channel channel) {
     const std::vector<Complex> z = paddedSpectrum(audio);
     double outside = 0.0;
     double all = 0.0;
     for (std::size_t k = 1; k < z.size() / 2; ++k) {
         const auto power = static_cast<double>(std::norm(z[k]));
         all += power;
-        if (!inBand(k, z.size(), band)) outside += power;
+        if (!inBand(k, z.size(), channel)) outside += power;
     }
     return outside / all;
-}
-
-constexpr double kAdjacentGuardHz = 50.0;  // a neighbour's IF filter skirt half-width
-
-double adjacentShare(std::span<const float> audio, const tx::BandFilter& band) {
-    const std::vector<Complex> z = paddedSpectrum(audio);
-    const double width = band.flat_high_hz - band.flat_low_hz;
-    const double below_high = band.flat_low_hz - kAdjacentGuardHz;
-    const double above_low = band.flat_high_hz + kAdjacentGuardHz;
-    double below = 0.0;
-    double above = 0.0;
-    double all = 0.0;
-    for (std::size_t k = 1; k < z.size() / 2; ++k) {
-        const double hz = static_cast<double>(k) * kSampleRateHz / static_cast<double>(z.size());
-        const auto power = static_cast<double>(std::norm(z[k]));
-        all += power;
-        if (hz >= below_high - width && hz <= below_high) below += power;
-        if (hz >= above_low && hz <= above_low + width) above += power;
-    }
-    return std::max(below, above) / all;
 }
 
 // The taps' response at each carrier.
@@ -263,13 +271,12 @@ void readTrial(const TrialInputs& in, std::span<const std::uint8_t> air, Sums& s
     for (const float s : data)
         power += static_cast<double>(s) * s;
     run.below_sum += db10(2.0 * power / static_cast<double>(data.size()) / (kPeak * kPeak));
-    const tx::BandFilter band =
-        tx::ofdmBand(geometry, tx::ofdmChirp(geometry), setup.transition_hz);
+    const Channel channel = channelOf(geometry);
     const Interval frame{.from = key.frame_start, .length = key.frame_samples};
     r.papr_db = std::max(r.papr_db, paprDb(key.samples, frame, nullptr));
-    r.papr_band_db = std::max(r.papr_band_db, paprDb(key.samples, frame, &band));
-    r.out_of_band_db = std::max(r.out_of_band_db, db10(outOfBandShare(key.samples, band)));
-    r.adjacent_db = std::max(r.adjacent_db, db10(adjacentShare(key.samples, band)));
+    r.papr_band_db = std::max(r.papr_band_db, paprDb(key.samples, frame, &channel));
+    r.out_of_band_db = std::max(r.out_of_band_db, db10(outOfBandShare(key.samples, channel)));
+    r.adjacent_db = std::max(r.adjacent_db, db10(adjacentShare(key.samples, channel)));
     // The worst trial's chirp level against the PEP (its plateau after G; 0 dB is at the PEP).
     const double chirp_db = 20.0 * std::log10(key.chirp_amplitude);
     if (std::abs(chirp_db) > std::abs(r.chirp_below_pep_db)) r.chirp_below_pep_db = chirp_db;
@@ -304,9 +311,11 @@ Result measure(const Setup& setup) {
     return run.result;
 }
 
-int selfTest() {
-    // 1500 Hz, 0.5 s, 20 ms raised-cosine ramps; its crests every 32 samples from sample 0.
-    constexpr double kToneHz = 1500.0;
+namespace {
+
+// 0.5 s of a tone at `hz` and amplitude `amplitude`, 20 ms raised-cosine ramps: its crests every
+// 32 samples from sample 0 at 1500 Hz.
+std::vector<float> rampedTone(double hz, double amplitude) {
     constexpr std::size_t kLength = 24000;
     constexpr std::size_t kRamp = 960;
     std::vector<float> tone(kLength);
@@ -316,19 +325,56 @@ int selfTest() {
             edge >= kRamp ? 1.0
                           : 0.5 - 0.5 * std::cos(std::numbers::pi * static_cast<double>(edge) /
                                                  static_cast<double>(kRamp));
-        tone[n] = static_cast<float>(ramp * std::cos(2.0 * std::numbers::pi * kToneHz *
-                                                     static_cast<double>(n) / kSampleRateHz));
+        tone[n] = static_cast<float>(
+            amplitude * ramp *
+            std::cos(2.0 * std::numbers::pi * hz * static_cast<double>(n) / kSampleRateHz));
     }
+    return tone;
+}
+
+int checkPapr() {
+    const std::vector<float> tone = rampedTone(1500.0, 1.0);
     int failures = 0;
     // A crest (n = 9600) and a zero crossing (n = 9608) as the interval's first sample.
     for (const std::size_t from : {std::size_t{9600}, std::size_t{9608}}) {
         const double papr = paprDb(tone, {.from = from, .length = 4800}, nullptr);
-        if (std::abs(papr) > 0.05) {
+        if (!(std::abs(papr) <= 0.05)) {
             std::printf("self-test: a steady tone from sample %zu reads %.3f dB, expected 0\n",
                         from, papr);
             ++failures;
         }
     }
+    return failures;
+}
+
+// The second tone inside a 500 Hz neighbour reads its share; outside both, nothing.
+int checkAdjacent() {
+    const Channel channel = channelOf(phy::kNarrowOfdm);
+    const double inside = 10.0 * std::log10(0.01 / 1.01);
+    int failures = 0;
+    for (const double hz : {1175.0, 1825.0, 500.0, 2500.0}) {
+        std::vector<float> audio = rampedTone(1500.0, 1.0);
+        const std::vector<float> second = rampedTone(hz, 0.1);
+        for (std::size_t n = 0; n < audio.size(); ++n)
+            audio[n] += second[n];
+        const double dbc = db10(adjacentShare(audio, channel));
+        const bool counted = hz > 1000.0 && hz < 2000.0;
+        const bool holds = counted ? std::abs(dbc - inside) <= 0.05 : dbc <= -60.0;
+        if (!holds) {
+            std::printf(
+                "self-test: a tone at %.0f Hz reads %.2f dBc next to the 500 Hz channel, "
+                "expected %s\n",
+                hz, dbc, counted ? "-20.04" : "under -60");
+            ++failures;
+        }
+    }
+    return failures;
+}
+
+}  // namespace
+
+int selfTest() {
+    const int failures = checkPapr() + checkAdjacent();
     if (failures == 0) std::printf("self-test passed\n");
     return failures == 0 ? 0 : 1;
 }
