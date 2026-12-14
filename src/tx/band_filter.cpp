@@ -38,13 +38,11 @@ BandFilter ofdmBand(const phy::OfdmGeometry& geometry, const sync::ChirpGeometry
     const auto centre = [&](std::size_t carrier) {
         return static_cast<double>(phy::carrierBin(geometry, carrier)) * spacing;
     };
-    // The sweep's ramps spread its spectrum about 1 / ramp_s beyond its end frequencies; cut there,
-    // the filtered sweep overshoots near each end and its plateau sits that much under the PEP
-    // (1.2 % at 500 Hz with the flat band at the sweep's ends, Codex on 862073ab).
-    const double ramp_spread = 1.0 / chirp.ramp_s;
-    return {.flat_low_hz = std::min(chirp.low_hz - ramp_spread, centre(0) - spacing / 2.0),
-            .flat_high_hz = std::max(chirp.high_hz + ramp_spread,
-                                     centre(geometry.carriers - 1) + spacing / 2.0),
+    // The sweep's own ends, not its ramps' spread beyond them (1 / ramp_s): widened by that,
+    // the 500 Hz band passed the frame's sidelobes into both neighbours, -30 dBc against the
+    // -40 dBc mask (tx.md, the in-band filter).
+    return {.flat_low_hz = std::min(chirp.low_hz, centre(0) - spacing / 2.0),
+            .flat_high_hz = std::max(chirp.high_hz, centre(geometry.carriers - 1) + spacing / 2.0),
             .transition_hz = transition_hz};
 }
 

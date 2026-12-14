@@ -55,7 +55,7 @@ The OFDM frame on the air is proposed below (M4); the burst and the TX job follo
 milestones.
 
 The in-band filter's support (about ±890 samples at the 100 Hz transition: 1773 taps wideband,
-1803 at 500 Hz) adds to sync's chirp-gap guard budget (1,024 samples at each gap edge,
+1795 at 500 Hz, measured from the key-down's tail) adds to sync's chirp-gap guard budget (1,024 samples at each gap edge,
 `chirp_level.cpp`), together with the receiver's analytic filter and the channel's delay spread.
 By support alone that budget is exceeded (Codex on e094c995): the TX filter's ~890, rx's analytic
 filter's 435 and a 96-sample late path reach ~1,420 samples past a sweep's end, against the 1,024
@@ -129,14 +129,26 @@ which comes in its own tools PR; not yet on the air.
     transmitter and never signalled: a payload-dependent a that rx had to know would be a
     calibration a remote peer cannot have.
 - **One in-band filter** over the whole key-down, LTS and chirp included, as a radio's own filter
-  treats it (`tx/band_filter.hpp`): linear phase; flat within 10^(-60/20) over the chirp's band
-  widened by its ramps' spread (1 / ramp_s, 100 Hz) joined to the frame's (the outer carriers'
-  centres widened by half a spacing: bins 3..61 wideband, 54..74 at 500 Hz): 117.2-2882.8 Hz
-  wideband, where the carriers set it, and 1150-1850 Hz at 500 Hz, where the chirp's ramps do.
-  Cut at the sweep's own ends (1250-1750), the filtered chirp overshot 1.2 % where each sweep
-  ramps and, setting the key-down's peak, put its plateau 0.107 dB under the PEP, beyond the
-  0.085 dB sync's meter allows itself (Codex on 862073ab); with the ramps inside, -0.026 dB
-  (wideband -0.0075 dB), pinned in `test_ofdm_air.cpp`. 60 dB down beyond a 100 Hz transition, everywhere, not only on a
+  treats it (`tx/band_filter.hpp`): linear phase; flat within 10^(-60/20) over the chirp's sweep
+  joined to the frame's band (the outer carriers' centres widened by half a spacing: bins 3..61
+  wideband, 54..74 at 500 Hz): 117.2-2882.8 Hz wideband and 1250-1769.5 Hz at 500 Hz.
+  - **The chirp's level.** Cut at the sweep's ends, the filtered chirp overshoots 1.2 % where each
+    sweep ramps and, setting the key-down's peak, puts its plateau 0.107 dB under the PEP at
+    500 Hz (wideband 0.0075 dB), deterministic and pinned in `test_ofdm_air.cpp` (Codex on
+    862073ab). The channel SNR reads that much low at 500 Hz, uncorrected (SPEC, One SNR scale:
+    no consumer adds an offset, and a receiver does not know the sender's taps; sync.md, the
+    chirp's level). It is well inside one reading's 0.3 dB and costs nothing at decode.
+  - **The mask outranks it** (SPEC, Channels; Codex on 571427c3). Each neighbour channel stays
+    40 dB down, measured against SPEC's fixed channels ([700, 1200] and [1800, 2300] Hz at
+    500 Hz), never against this filter's band (`test_ofdm_mask.cpp`, `tools/ofdm_peak_probe`).
+    Worst over modulations, clipped or not, 500 Hz: this band -43.2 dBc (wideband -57.8). Two
+    alternatives were measured and lost:
+    - The band widened by the ramps' spread (1 / ramp_s, 1150-1850 Hz): chirp -0.026 dB, but the
+      frame's sidelobes pass into both neighbours, -30.1 dBc.
+    - The chirp and the frame each through its own band (the chirp's ends +-1 / ramp_s, the
+      frame's carriers), summed at the join: chirp -0.03 dB, -40.8 dBc. The chirp's own ramp tails
+      then set the neighbours; 2.4 dB of mask margin, before any PA's intermodulation, for
+      0.08 dB of chirp level. 60 dB down beyond a 100 Hz transition, everywhere, not only on a
   grid (dsp bounds the response between its points; Codex on e094c995). Its support (about ±890
   samples, against CPs of 96 and 192) is the key-down's precursor before the chirp and its tail
   after the last symbol, and counts against sync's chirp-gap guard budget (above). It reaches
