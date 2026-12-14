@@ -14,6 +14,21 @@ std::uint16_t offset(std::uint16_t seq, std::uint16_t from) {
     return static_cast<std::uint16_t>(seq - from);
 }
 
+// The unacknowledged bytes as contiguous intervals, in seq order: adjacent pieces of one interval
+// joined, two holes never (a frame carries one interval, docs/design/wire.md).
+std::vector<StreamPiece> intervalsOf(const std::vector<const StreamPiece*>& pieces) {
+    std::vector<StreamPiece> runs;
+    for (const StreamPiece* piece : pieces) {
+        if (!runs.empty() && runs.back().offset + runs.back().bytes.size() == piece->offset) {
+            runs.back().bytes.insert(runs.back().bytes.end(), piece->bytes.begin(),
+                                     piece->bytes.end());
+            continue;
+        }
+        runs.push_back(*piece);
+    }
+    return runs;
+}
+
 }  // namespace
 
 ArqSender::ArqSender(std::size_t window) : window_(window) {
@@ -37,11 +52,48 @@ void ArqSender::freshSends() {
         frames_[i].sends = 0;
 }
 
+bool ArqSender::recut(std::size_t capacity, std::size_t window) {
+    assert(capacity > 0 && window >= 1 && window <= kMaxWindow);
+    if (awaiting_) return false;
+    std::vector<const StreamPiece*> unacknowledged;
+    for (const Frame& frame : frames_)
+        if (!frame.acked && !frame.abandoned) unacknowledged.push_back(&frame.piece);
+    if (unacknowledged.empty()) {
+        window_ = window;
+        return true;
+    }
+    if (open_.size() >= kMaxOpenEpochs || sent_ + window > kMaxSpan) return false;
+    std::vector<StreamPiece> runs = intervalsOf(unacknowledged);
+    // Unsent frames go (their seqs never reached the air); sent ones stay, abandoned unless
+    // acknowledged, until an ACK passes them.
+    frames_.resize(sent_);
+    for (Frame& frame : frames_)
+        frame.abandoned = !frame.acked;
+    open_.push_back(Epoch{.id = static_cast<std::uint8_t>((open_.back().id + 1) & 3U),
+                          .first = static_cast<std::uint16_t>(base_ + sent_)});
+    for (StreamPiece& run : runs) {
+        for (std::size_t at = 0; at < run.bytes.size(); at += capacity) {
+            const std::size_t end = std::min(at + capacity, run.bytes.size());
+            const auto first = run.bytes.begin() + static_cast<std::ptrdiff_t>(at);
+            frames_.push_back(
+                Frame{.piece = {.offset = static_cast<std::uint32_t>(run.offset + at),
+                                .bytes = std::vector<std::uint8_t>(
+                                    first, run.bytes.begin() + static_cast<std::ptrdiff_t>(end))}});
+        }
+    }
+    window_ = window;
+    return true;
+}
+
 std::vector<std::uint16_t> ArqSender::nextBurst() {
     std::vector<std::uint16_t> burst;
     if (failed_ || awaiting_) return burst;  // one burst at a time: no send charged while it waits
-    const std::size_t reach = std::min(window_, frames_.size());
-    for (std::size_t i = 0; i < reach; ++i) {
+    // The window reaches from the oldest frame still due: abandoned ones are never sent again.
+    std::size_t first = 0;
+    while (first < frames_.size() && (frames_[first].acked || frames_[first].abandoned))
+        ++first;
+    const std::size_t reach = std::min(first + window_, frames_.size());
+    for (std::size_t i = first; i < reach; ++i) {
         if (frames_[i].acked) continue;
         if (frames_[i].sends >= kMaxSends) {
             failed_ = true;
@@ -54,6 +106,7 @@ std::vector<std::uint16_t> ArqSender::nextBurst() {
         ++frames_[at].sends;
         sent_ = std::max(sent_, at + 1);
     }
+    assert(sent_ <= kMaxSpan);
     for (std::size_t i = 0; !burst.empty() && burst.size() < window_; ++i)
         burst.push_back(burst[i]);  // the leftover slots repeat the frames due, oldest first
     awaiting_ = !burst.empty();
@@ -61,24 +114,36 @@ std::vector<std::uint16_t> ArqSender::nextBurst() {
 }
 
 bool ArqSender::onAck(const wire::AckWord& word) {
-    if (!awaiting_ || word.type != wire::AckType::Ack || word.move_epoch != epoch_) return false;
-    // The receiver's next lies in base_ .. base_ + sent_, a span of at most kMaxWindow: one
-    // candidate for the group (sent_ keeps its reach when the window shrinks).
-    const auto lead = static_cast<std::size_t>((word.group - base_) & kGroupMask);
-    if (lead > sent_) return false;
-    // Bit 0 is the expected seq, never held; bits past the sent span name frames never sent.
-    const std::size_t room = sent_ - lead;
+    if (!awaiting_ || word.type != wire::AckType::Ack) return false;
+    // The ACK speaks for the epoch it names (link.md, An ACK is read in its own epoch): its next
+    // is a legal next there, from the epoch's first seq (or the base, if later) up to one past
+    // its last sent. The sender's span is under 64, so one candidate matches the group.
+    std::size_t k = 0;
+    while (k < open_.size() && open_[k].id != word.move_epoch)
+        ++k;
+    if (k == open_.size()) return false;
+    // The oldest open epoch's first seq may lie below the base (retired); a later one's never
+    // does (the base reaches it only by an ACK that closes the epochs before it).
+    const std::size_t lo = k == 0 ? 0 : offset(open_[k].first, base_);
+    const std::size_t hi = k + 1 < open_.size() ? offset(open_[k + 1].first, base_) : sent_;
+    const std::size_t lead = lo + ((word.group - base_ - lo) & kGroupMask);
+    if (lead > hi) return false;
+    // Bit 0 is the expected seq, never held; bits past the epoch's last sent name frames it never
+    // sent (or a later epoch's, which this one never holds).
+    const std::size_t room = hi - lead;
     const std::uint32_t allowed = room >= kMaxWindow ? 0xFFFFU : (1U << room) - 1U;
     if ((word.frame_mask & 1U) != 0 || (word.frame_mask & ~allowed & 0xFFFEU) != 0) return false;
     bool progress = false;
     const auto acknowledge = [&](Frame& frame) {
-        progress = progress || !frame.acked;
+        progress = progress || (!frame.acked && !frame.abandoned);
         frame.acked = true;
     };
     for (std::size_t i = 0; i < lead; ++i)
         acknowledge(frames_[i]);
     for (std::size_t bit = 1; bit < kMaxWindow; ++bit)
         if ((word.frame_mask >> bit) & 1U) acknowledge(frames_[lead + bit]);
+    // Only a later epoch named confirms it: the earlier ones close.
+    open_.erase(open_.begin(), open_.begin() + static_cast<std::ptrdiff_t>(k));
     retireFront();
     awaiting_ = false;
     missed_acks_ = 0;
@@ -114,6 +179,44 @@ void ArqSender::retireFront() {
         ++base_;
         if (sent_ > 0) --sent_;
     }
+}
+
+bool ArqReceiver::receiveIn(std::uint8_t epoch, std::uint16_t seq, const StreamPiece& piece) {
+    if (epoch == epoch_) return receive(seq, piece);
+    if (epoch != staged_epoch_ || staged_.empty()) {
+        staged_.clear();
+        staged_epoch_ = epoch;
+    }
+    for (const Staged& kept : staged_)
+        if (kept.seq == seq) return false;
+    if (staged_.size() >= kMaxWindow) return false;
+    staged_.push_back(Staged{.seq = seq, .piece = piece});
+    return true;
+}
+
+bool ArqReceiver::adopt(std::uint8_t epoch, std::uint16_t base_field, unsigned bits) {
+    assert(bits >= 1 && bits <= 16);
+    if (epoch == epoch_) return false;  // a repeat: its base is not read
+    const std::uint32_t modulus = 1U << bits;
+    const std::uint32_t ahead = (base_field - next_) & (modulus - 1U);
+    if (ahead > kMaxSpan) return false;
+    const auto base = static_cast<std::uint16_t>(next_ + ahead);
+    // Every seq below the base is abandoned: held frames among them give up their bytes (the
+    // assembler places them by offset); none at or past the base can be held (the old epoch
+    // never sent one there).
+    for (std::size_t slot = 0; slot < kMaxWindow; ++slot) {
+        if (!present_[slot]) continue;
+        delivered_.push_back(std::move(held_[slot]));
+        held_[slot] = {};
+        present_[slot] = false;
+    }
+    next_ = base;
+    epoch_ = epoch;
+    if (staged_epoch_ == epoch)
+        for (const Staged& kept : staged_)
+            (void)receive(kept.seq, kept.piece);
+    staged_.clear();
+    return true;
 }
 
 bool ArqReceiver::receive(std::uint16_t seq, const StreamPiece& piece) {

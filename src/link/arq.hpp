@@ -24,6 +24,14 @@ namespace ultra::link {
 
 // The ACK's mask names 16 seqs from the receiver's next, so no window is wider.
 inline constexpr std::size_t kMaxWindow = 16;
+// The sender's span (its newest seq sent, minus its base, plus one) stays under 64, so the ACK's
+// 6-bit group names the receiver's next uniquely in it (docs/design/link.md, Abandoned seqs).
+inline constexpr std::size_t kMaxSpan = 63;
+// Epochs open at once: the receiver's adopted one and the re-cuts it has not confirmed; the 2-bit
+// move epoch names four.
+inline constexpr std::size_t kMaxOpenEpochs = 4;
+// The descriptor's window base: the low 13 bits of the newest epoch's first seq.
+inline constexpr unsigned kWindowBaseBits = 13;
 // Sends of one frame before the transfer fails: base's, which rx bounds its held copies by.
 using ultra::kMaxSends;
 // The robust waveform's data rungs (the catalog's 16-FSK and DPSK entries).
@@ -55,6 +63,16 @@ class ArqSender {
     // Queues a frame's stream piece; returns its seq (from 0, mod 2^16).
     std::uint16_t push(StreamPiece piece);
 
+    // A rung change (docs/design/link.md, Rung changes and crossings): the unacknowledged bytes
+    // are cut again into pieces of `capacity` bytes, one contiguous interval each, under new seqs
+    // after the newest sent, in a new epoch whose first seq is origin(); the old seqs are
+    // abandoned (never sent again) and stay in the span until an ACK passes them; acknowledged
+    // frames are never resent; `window` applies from the next burst. Refused (false, nothing
+    // changes) between a burst and its answer, when it would open a fifth epoch, or when the next
+    // burst would take the span past kMaxSpan: the sender keeps its rung until an ACK confirms.
+    // With nothing unacknowledged only the window changes.
+    bool recut(std::size_t capacity, std::size_t window);
+
     // The next burst's `window` slots: every unretired frame within `window` of the oldest,
     // oldest first, then repeats of them in the same order; a frame counts one send per burst.
     // Empty while the last burst awaits its answer (nothing is charged), when nothing waits, or
@@ -67,9 +85,11 @@ class ArqSender {
     // to this sender once (docs/design/link.md).
     //
     // Applies the burst's ACK; false (and nothing changes) for one that cannot answer it: no
-    // burst awaiting an answer, a Close, another epoch, a group outside the sent span, a mask
-    // claiming an unsent or the expected seq. Every seq below the receiver's next, and every
-    // masked one, is retired.
+    // burst awaiting an answer, a Close, an epoch not open, a group that is no legal next in its
+    // epoch (from the epoch's first seq, or the base, up to one past its last sent), a mask
+    // claiming the expected seq or one its epoch never sent. Every seq below the receiver's next,
+    // and every masked one, is retired. An ACK naming a later epoch confirms it and closes the
+    // earlier ones; a group alone never does.
     bool onAck(const wire::AckWord& word);
     // The burst's ACK did not come: counted, so two in a row can drop a rung.
     void onNoAck();
@@ -80,7 +100,10 @@ class ArqSender {
 
     const StreamPiece& piece(std::uint16_t seq) const;
     std::uint16_t base() const { return base_; }
-    std::uint8_t epoch() const { return epoch_; }
+    // The newest epoch, and its first seq (the descriptor's window base).
+    std::uint8_t epoch() const { return open_.back().id; }
+    std::uint16_t origin() const { return open_.back().first; }
+    std::size_t openEpochs() const { return open_.size(); }
     int missedAcks() const { return missed_acks_; }
     bool failed() const { return failed_; }
     bool done() const { return frames_.empty(); }
@@ -90,6 +113,11 @@ class ArqSender {
         StreamPiece piece;
         int sends = 0;
         bool acked = false;
+        bool abandoned = false;  // re-cut: its bytes went out again under a newer seq
+    };
+    struct Epoch {
+        std::uint8_t id;
+        std::uint16_t first;  // its first seq; the next epoch's first is one past its last sent
     };
     const Frame& frame(std::uint16_t seq) const;
     void retireFront();
@@ -99,7 +127,7 @@ class ArqSender {
     std::size_t window_;
     std::deque<Frame> frames_;  // seq base_ + i at i, unretired, sent or not
     std::uint16_t base_ = 0;
-    std::uint8_t epoch_ = 0;
+    std::vector<Epoch> open_ = {Epoch{.id = 0, .first = 0}};  // oldest (the receiver's) first
     std::size_t sent_ =
         0;  // the sent span: base_ .. base_ + sent_ have each gone out at least once
     bool awaiting_ = false;  // a burst went out and has had no answer yet
@@ -110,9 +138,22 @@ class ArqSender {
 
 class ArqReceiver {
    public:
-    // A decoded frame and its stream piece; false for a duplicate or a seq outside the window (it
-    // is not stored).
+    // A decoded frame of the adopted epoch and its stream piece; false for a duplicate or a seq
+    // outside the window (it is not stored).
     bool receive(std::uint16_t seq, const StreamPiece& piece);
+    // A decoded frame whose header names `epoch`: received if that is the adopted epoch, else
+    // staged (docs/design/link.md, a member of an epoch not yet adopted): kept apart, it moves
+    // nothing and delivers nothing until its epoch is adopted. One unadopted epoch is staged at a
+    // time, at most kMaxWindow frames; a frame of another replaces them. False if not kept.
+    bool receiveIn(std::uint8_t epoch, std::uint16_t seq, const StreamPiece& piece);
+
+    // A new epoch from its first seq: `base_field` is that seq's low `bits` bits (the descriptor's
+    // 13, a robust epoch_rebase frame's whole 16), expanded to the seq nearest next in
+    // next .. next + kMaxSpan. Only an epoch other than the adopted one is adopted (a repeat is
+    // idempotent, its base not read); false if not adopted. On adoption the seqs below the base
+    // are abandoned: frames held among them give their bytes up (placed by offset), next moves to
+    // the base, and the staged frames of this epoch are received.
+    bool adopt(std::uint8_t epoch, std::uint16_t base_field, unsigned bits);
 
     // The ACK of everything received so far, with rate's command and drive verdict.
     wire::AckWord ack(RungCode rung, wire::DriveAdvice drive) const;
@@ -125,8 +166,14 @@ class ArqReceiver {
     std::uint8_t epoch() const { return epoch_; }
 
    private:
+    struct Staged {
+        std::uint16_t seq;
+        StreamPiece piece;
+    };
     std::uint16_t next_ = 0;
     std::uint8_t epoch_ = 0;
+    std::uint8_t staged_epoch_ = 0;
+    std::vector<Staged> staged_;  // frames of staged_epoch_, never the adopted epoch's
     std::vector<StreamPiece> held_ = std::vector<StreamPiece>(kMaxWindow);
     std::vector<bool> present_ = std::vector<bool>(kMaxWindow, false);  // held_[seq % kMaxWindow]
     std::vector<StreamPiece> delivered_;

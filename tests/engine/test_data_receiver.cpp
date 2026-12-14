@@ -120,14 +120,16 @@ ULTRA_TEST(aBurstNothingDecodedIsStillAnswered) {
     if (outcome.ack) CHECK(outcome.ack->word.group == 0 && outcome.ack->word.frame_mask == 0);
 }
 
-ULTRA_TEST(aFrameOfAnotherEpochIsNoEvidence) {
+// A frame of an epoch not adopted yet is the peer's (its data key) but is staged, not delivered:
+// it moves nothing the ACK reports (link.md, Rung changes and crossings).
+ULTRA_TEST(aFrameOfAnUnadoptedEpochIsStagedNotDelivered) {
     engine::DataReceiver receiver(answererSetup(), kB);
     const std::vector<std::uint8_t> payload(
         wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)), 0x42);
     const engine::DataOutcome outcome =
         receiver.event(rung1Event(1000000, dataBlock(0, payload, 1)), kLatency);
-    CHECK(!outcome.evidence && outcome.ack.has_value());
-    if (outcome.ack) CHECK(outcome.ack->word.group == 0);
+    CHECK(outcome.evidence && outcome.ack.has_value());
+    if (outcome.ack) CHECK(outcome.ack->word.group == 0 && outcome.ack->word.frame_mask == 0);
 }
 
 ULTRA_TEST(theExpectationAcceptsEachFrameUnderItsKey) {

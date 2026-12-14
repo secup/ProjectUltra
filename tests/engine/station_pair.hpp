@@ -180,6 +180,21 @@ inline void step(Station& a, Station& b, Air& air, double level) {
     CHECK(air.at == a.core.now() && air.at == b.core.now());
 }
 
+// After A connects: its first burst's first audible sample, the layout's sample 0 (its precursor).
+inline SampleTime firstBurstStart(Station& a, Station& b, Air& air) {
+    constexpr SampleTime kSecond = 48000;
+    while (!a.saw(StationEventKind::Connected) && air.at < 60 * kSecond)
+        step(a, b, air, air.level);
+    const SampleTime connected = air.at;
+    SampleTime start = -1;
+    while (start < 0 && air.at < connected + 10 * kSecond) {
+        step(a, b, air, air.level);
+        for (SampleTime t = connected; t < static_cast<SampleTime>(a.air.size()) && start < 0; ++t)
+            if (a.airAt(t) != 0.0F) start = t;
+    }
+    return start;
+}
+
 // Runs both from where `air` left them, at `air.level`, until `done` holds with both settled, or
 // `seconds` pass; returns the seconds this run took, or -1 if it never completed.
 template <typename Done>
