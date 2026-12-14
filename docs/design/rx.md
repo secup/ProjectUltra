@@ -540,13 +540,19 @@ the right air length, and the right information length with an air length in ran
      at 10 dB the first path (+1.6) from 10 dB SNR up, the stronger (+96) at -6 dB.
 
    **Decoder tolerance.** The reported sweep at `13e4c325` used
-   `ofdm_fer --advance A --lock-error E` at 500 Hz, 200 frames from seed 1001. At 17 dB
-   on AWGN, 64QAM R3/4 with a = 4 decoded 6/200 at E = +32 and 0/200 at +48. With a = 48
+   `ofdm_fer --noise residual --advance A --lock-error E` at 500 Hz, 200 frames from seed
+   1001. At 17 dB on AWGN, 64QAM R3/4 with a = 4 decoded 6/200 at E = +32 and 0/200
+   at +48. With a = 48
    it decoded from E = -96 to +64. At +64 the FFT opens 16 samples into the body and runs
    16 samples into the next symbol even on a single path. Decoding there demonstrates FER
    tolerance. Orthogonality has already been lost. On Poor at 30 dB, a = 4 decoded 144/200
    at +48 and 15/200 at the next point. With a = 48 it decoded 121/200 at -96. QPSK R1/2
    decoded throughout that sweep at 2.5 dB on AWGN and 12 dB on Poor.
+
+   At `849be4a1` on Windows Release, `ofdm_fer --geometry narrow --rung 13 --fading awgn
+   --snr-db 17 --advance 4 --lock-error 32 --frames 200 --seed 1001` decoded 3/200 with
+   the default `--noise truth` and 6/200 with `--noise residual`. The latter estimates
+   the noise from the received frame, including distortion from the window overrun.
 
    **Withdrawn experiment, the Hann delay profile.** The proposed second placement took the
    inverse DFT h(l) of the LTS pair's mean channel with a Hann taper. Over integer lags

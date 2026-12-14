@@ -377,8 +377,10 @@ clock ratio) and the CFO.
     placement at both CFOs. For a declared [L, U] of errors that fits, the equal-margin
     advance would be `(C - D + L + U) / 2` (rx.md, OFDM frames, step 2).
   - At 500 Hz, 64QAM R3/4 on AWGN at 17 dB decoded from 96 early to 64 late with a = 48
-    (`13e4c325`, `ofdm_fer --advance --lock-error`, 200 frames). At +64 the window already
-    overruns by 16 samples. Those decodes measure tolerance to lost orthogonality.
+    (`13e4c325`, `ofdm_fer --noise residual --advance A --lock-error E`, 200 frames from
+    seed 1001). At +64 the window already overruns by 16 samples. Those decodes measure
+    tolerance to lost orthogonality. At a = 4 and E = +32, the same seeds at `849be4a1`
+    gave 6/200 with residual noise and 3/200 with the default truth noise (rx.md, step 2).
   - The Hann profile proposal was withdrawn. Coherent paths can move its minimum outside
     the clean interval. Step 2 of rx.md records the counterexample and the separate test
     required before considering an LTS difference-energy search. Neither moves the grid.
