@@ -232,10 +232,12 @@ only if the one before fails:
    whether rx found a chirp before it. The move epoch is left free: the descriptor is how a
    receiver learns a new one, and a pinned epoch would exclude exactly the descriptor that
    carries the change (Codex, on ee799250). 113 of the 128 content bits, leaving the 13-bit
-   window base, the 2-bit epoch and the CRC: at most 3 decodes. Tested: every masked bit against
-   sealed descriptors across the allowed epoch changes (a lost command, two lost descriptors,
-   the 3 -> 0 wrap); recovery under the right rung after layer 1 fails measured apart from wrong
-   accepts.
+   window base, the 2-bit epoch and the CRC: at most 3 decodes. Acceptance, before the layer is
+   adopted (not yet built or measured): every masked bit agrees with sealed descriptors at every
+   legal move epoch, both epoch bits left free, across the allowed epoch changes (a lost
+   command, two lost descriptors, the 3 -> 0 wrap); recovery under the right rung after layer 1
+   fails, measured apart from wrong accepts. Today's tests cover the 72-bit head alone
+   (tests/wire/test_known_block.cpp, tests/fec/test_codec_fer.cpp).
 v1 pinned 82 (its head and two pad bits) on a single retry. fec.md measured the 72-bit head at
 0.5 dB: 26 failures in 400 against 159. Before either layer is built, measure (fec.md's method):
 the descriptor's FER against SNR with the head alone, layer 1 and layer 2, and the wrong-accept
