@@ -164,5 +164,5 @@ ULTRA_TEST(aPiecePastTheStreamLimitIsCorrupt) {
     FileAssembler assembler;
     assembler.add(wire::kStreamLimit - 1, std::vector<std::uint8_t>{1, 2});
     CHECK(assembler.status() == FileAssembler::Status::Corrupt);
-    CHECK(link::kMaxFileBytes + link::kFileHeaderBytes == wire::kStreamLimit);
+    static_assert(link::kMaxFileBytes + link::kFileHeaderBytes == wire::kStreamLimit);
 }
