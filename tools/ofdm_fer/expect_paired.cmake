@@ -96,6 +96,12 @@ expect(0 by_tx --arms clip1.3 plain --by tx ${DIR}/tx.csv)
 expect_rows(by_tx "| 5 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 10 | 2 | 1 | 1 | 0 | 0 |"
             "| 5 | wide | awgn | none | 7.3 | 8 | 0 | 0 | design | truth | 10 | 2 | 2 | 0 | 0 | 0 |"
             "| wide | awgn | none | 7.3 | 0 | 0 | design | residual | 2 | 2 | 1 | 0 | +50.00 pp | -19.30 to +119.30 | +0.00 to +100.00 |")
+# Equal seeds from recordings with different origins or tails are separate settings.
+foreach(other wide/pre9/post8 wide/pre8/post9 wide)
+  lines(interval "r1,5,wide/pre8/post8,awgn,none,7.3,8,0,0,design,residual,plain,10,1,1,0"
+                 "r2,5,${other},awgn,none,7.3,8,0,0,design,residual,clip1.3,10,1,1,0")
+  expect(1 "different recording ${other}" --arms plain clip1.3 --by tx ${DIR}/interval.csv)
+endforeach()
 expect(2 by_another_column --arms clip1.3 plain --by snr_db ${DIR}/tx.csv)
 expect(2 by_nothing --arms clip1.3 plain --by)
 # phy's SNR (per-carrier Es/N0) and a rendered TX's (PEP over the noise in 3 kHz) never pair, in

@@ -274,6 +274,15 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   nothing: the clip's noise, on the data cells alone, where rx's LTS and pilot noise readings do
   not see it. `--noise
   truth` prices the Doppler's ICI on the rendered frame's own cell power.
+  For each rung the tool renders every TX arm once before the sweep. It takes the longest
+  precursor and the longest tail separately, measured around the nominal PHY frame. Each
+  recording keeps the full render and fills the remaining space on either side with zeros.
+  The first LTS prefix then lands on the same absolute sample in every arm, and the path,
+  receiver noise and card resampler cover the same interval for each seed. Equal supports
+  keep their original timing. A render outside that interval fails the run.
+  Only the recording is padded. Key-down duration for goodput stays the transmitter's.
+  TX outcome geometry ends in `/preN/postM` with those two margins in samples, so a run
+  with different margins or an older untagged run cannot pair with it.
 - `tools/ofdm_fer/paired_outcomes.py --arms A B [--by noise|tx] [--shift] [--max-penalty L] FILE...`: two arms of those files
   paired frame by frame, the arms values of the noise column (the default) or of tx (a frame is
   its setting, the other of the two columns, the advance and the lock error included, and its
