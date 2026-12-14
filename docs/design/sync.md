@@ -157,10 +157,11 @@ measured 0.141, 0.075 and 0.070.
 ## Sound-card drift (M3)
 
 Two sound cards never share a clock: 20-50 ppm apart is common, cheap USB cards reach 100-200.
-One dual chirp cannot tell the clocks apart from the CFO (its two sweeps cancel the timing's
-share of the offset, 0.01 Hz at 100 ppm), so a burst is synchronized by its chirp and its members
-read at the stride times the session's ratio, never re-timed on their own (SPEC: per-member
-re-slicing lost about 50 % of bursts on fading). Uncorrected, it costs: three 16-FSK members at
+One dual chirp cannot tell the clocks apart from the CFO. Its raw reading includes a
+deterministic term that depends on the sweep order and the relative clock error (below).
+A burst is synchronized by its chirp. The receiver reads its members at the stride times
+the session's ratio. Re-slicing members individually lost about 50 % of bursts on fading
+(SPEC). Uncorrected, it costs: three 16-FSK members at
 -10 dB through a card 200 ppm off decoded 47 of 60 (the third 9 of 20) where told the ratio
 they decoded 60 of 60; DQPSK at -2 dB, 46 of 60 against 55.
 
@@ -192,6 +193,61 @@ they decoded 60 of 60; DQPSK at -2 dB, 46 of 60 against 55.
   per-burst wander of 40 ppm. 100 ppm is applied from the third burst on AWGN (0.3 samples), and
   by the eighth in 98.7 % of sessions under 8-sample misreadings (10 samples, ITU Good's: 87.9 %;
   200 ppm: 91.6 % by the fifth).
+
+### Clock bias in chirp CFO and timing
+
+Let the receiver take `1 + ε` samples per sender sample. Let `fc` be the sweep's centre
+frequency, `k` its positive rate in Hz/s, and `P` the start-to-start spacing in seconds
+(sweep plus gap). At zero dial offset on a single path a fast receiver sees the centre at
+`fc / (1 + ε)`, a shift of `-fc ε` to first order. Both sweep centres move with the clock,
+so the separation grows by `P ε`. The detector converts excess spacing to Hz by multiplying
+by `k/2` for UpDown or `-k/2` for DownUp. The two terms give
+
+    raw clock bias (Hz) = (-fc + sign * k P / 2) ε + O(ε²)
+    sign = +1 for UpDown, -1 for DownUp
+
+| Geometry | fc (Hz) | k (Hz/s) | P (s) | UpDown (Hz per unit ε) | DownUp (Hz per unit ε) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Wideband | 1500 | 4800 | 0.6 | -60 | -2940 |
+| 500 Hz | 1500 | 500 | 1.1 | -1225 | -1775 |
+
+At +100 ppm the wideband UpDown bias is only -0.006 Hz. Reversing the sweeps makes it
+-0.294 Hz. At 500 Hz and +200 ppm the DownUp bias reaches -0.355 Hz against the 0.5 Hz
+multipath phantom bound for a 2 ms path switch. These are distinct effects. The raw
+`ChirpDetection::cfo_hz` precedes payload processing. A robust frame's
+`FrameEvidence::cfo_hz` also includes any residual the demodulator removed.
+
+**M5 design.** Once the session has certified its clock estimate, subtract the predicted
+term for that geometry and order from the raw CFO used as a prior. Use the clock model's
+estimate at acquisition. Without a certified ratio keep the raw prior. A fixed subtraction
+would bias a matched pair of clocks and give the wrong sign when the receiver runs slow.
+Keep the existing CFO bounds and CRC rules.
+
+**Timing.** Write `T` for the duration of one sweep in seconds. The matched filter aligns
+the centres of the stretched and nominal sweeps. The centre of the first sweep moves by
+`T ε / 2` relative to the true start. The second moves by another `P ε` relative to its
+nominal position. Averaging the peaks cancels their opposite frequency shifts. After
+subtracting half the nominal spacing the detector's start, fraction included, reads late by
+
+    raw start bias (samples) = fs (P + T) ε / 2  to first order
+
+This term has the same sign for both orders. At 48 kHz the sensitivities are 26,400 samples
+per unit ε wideband and 50,400 at 500 Hz. At +200 ppm these predict +5.28 and +10.08
+samples. For a payload beginning at two spacings the correction to the nominal origin is
+`fs (1.5 P - T/2) ε`. The chirp meter keeps its own coordinate.
+
+**Calibration.** A noiseless `dualChirp` at half scale, including its gap, passed through
+`dsp::Resampler` with `sim::kCardResampler` and step `1/(1 + ε)`, then `ChirpDetector`
+at one false sweep per hour. Both orders and geometries, -200 to +200 ppm every 10 ppm
+and leads of 0.25, 0.5 and 1 s gave 492 cases. The largest absolute departure from the
+first-order law was 0.0004623 Hz, including peak interpolation and numerical error.
+The largest absolute start errors against the centre prediction were 0.0040014 samples
+wideband and 0.024627 samples at 500 Hz (rounded up). Independent simulated audio at
+40 dB AWGN, seed 42, dial offsets -100, -50, 0, 50 and 100 Hz and clock offsets -200, 0
+and +200 ppm gave start errors below 0.0036 and 0.0203 samples respectively.
+Rounding the noiseless maxima up to one significant digit gives 0.0005 Hz, 0.005 samples
+wideband and 0.03 samples at 500 Hz for the regression (`test_chirp_clock.cpp`, 0.75 s
+lead, -200, -100, 0, +100 and +200 ppm). These tolerances apply to that fixture only.
 
 ## Measured (AWGN; 40 seeds each, CFO 12 Hz)
 

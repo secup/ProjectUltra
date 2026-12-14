@@ -260,8 +260,10 @@ exits 2.
   decode bound is 100 ms until C_max is measured.
 - **The truth** (SPEC's "SNR and CFO truth tests inside their bounds"). Every frame either end
   heard, decoded or not, has its `FrameEvidence` read against its path's truth (`sim::Air::truth`):
-  the channel SNR against the pair's SNR, the CFO against the dials' difference (the cards' clock
-  offset is the timing's, which the dual chirp's two sweeps cancel: 0.01 Hz at 100 ppm). On AWGN
+  the channel SNR against the pair's SNR, the CFO against the dials' difference. At +100 ppm
+  the wideband UpDown chirp used for connect has a raw clock bias of -0.006 Hz. The
+  [bias depends on geometry and order](sync.md#clock-bias-in-chirp-cfo-and-timing), and
+  `FrameEvidence` includes any residual removed during demodulation. On AWGN
   each frame's SNR reading lies within 4 standard deviations of its law at the true SNR
   (`sync::chirpSnrReadingSigma`, 0.14 relative at -12 dB) and its CFO within 0.3 Hz. On fading a
   frame reads its own fade, so the row's mean power ratio lies within 4 standard errors of the
