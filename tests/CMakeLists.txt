@@ -71,7 +71,10 @@ set(ULTRA_ISOLATED_TESTS_tx theWideTablesAreTheRulesPick theNarrowTablesAreTheRu
                             theWidePicksKeepTheMaskOnALargeEnsemble
                             theNarrowPicksKeepTheMaskOnALargeEnsemble)
 set(ULTRA_TEST_WORKERS_tx 8)
-set(ULTRA_ISOLATED_TIMEOUT_tx 1800)
+# Three times the longest measured: the optimized gate's job alone on 8 workers took 1,129 s on the
+# Linux builder (gcc Release; the narrow tables 680 s of it). Debug and sanitizer builds skip the
+# table re-derivations and read a sixteenth of one rung's ensemble, so they finish far inside it.
+set(ULTRA_ISOLATED_TIMEOUT_tx 3400)
 
 # rx's tests receive frames as tx builds them (peak control included).
 set(ULTRA_TEST_SOURCES_rx tx)
