@@ -38,7 +38,7 @@ jobs:
       - name: Build
         run: cmake --build build --config ${{ matrix.build }} --parallel 4
       - name: Test
-        run: ctest --test-dir build -C ${{ matrix.build }} --output-on-failure
+        run: ctest --test-dir build -C ${{ matrix.build }} --output-on-failure --parallel 3
 
   sanitize:
     name: sanitize (${{ matrix.kind }})
@@ -56,12 +56,17 @@ jobs:
       CXX: clang++
     steps:
       - uses: actions/checkout@v4
+      # At -O1 with asserts kept, and the tests in parallel on the runner's cores, as the local gate
+      # (ASan's guidance; TSan runs 2-4x faster than at -O0). Serial TSan at -O0 took 4.6 h on #189
+      # and reached GitHub's 6 h job limit on two runs before it.
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug ${{ matrix.flag }}
+        run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug ${{ matrix.flag }}
+          "-DCMAKE_CXX_FLAGS_DEBUG=-g -O1" "-DCMAKE_C_FLAGS_DEBUG=-g -O1"
       - name: Build
         run: cmake --build build --parallel 4
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure --parallel 4
 
   lint:
     runs-on: ubuntu-24.04
