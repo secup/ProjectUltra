@@ -36,10 +36,21 @@ struct Arm {
     double seconds = 0.0;  // CPU in this arm, excluding rendering and truth scoring
 };
 
+struct Events {
+    std::size_t companions = 0, other = 0;
+    std::size_t wrong_order_in_cp = 0;  // all such detections, including the winner
+    // Descriptive tags can overlap within the companions.
+    std::size_t reversed = 0, early = 0, late = 0, offset = 0;
+
+    std::size_t total() const { return companions + other; }
+    void add(const Events& events);
+    friend bool operator==(const Events&, const Events&) = default;
+};
+
 struct Trial {
     Arm acquired;
     Arm handed;
-    std::size_t false_events;
+    Events events;
     double es_n0_db;
 };
 
@@ -52,12 +63,14 @@ struct Truth {
     Lock sent;
     std::span<const std::uint8_t> block;
     double cp;
+    double spacing;        // receive-clock samples
+    double spacing_error;  // receive spacing less nominal spacing
 };
 
 std::uint32_t checkKey();
 rx::OfdmOrigin originOf(const phy::OfdmGeometry& g, double start, double ratio, double cfo_hz);
 Arm score(const Truth& truth, std::span<const Lock> locks, const rx::OfdmDecision& decision);
-std::size_t extras(const Truth& truth, std::span<const Lock> locks);
+Events extras(const Truth& truth, std::span<const Lock> locks);
 
 // The strongest detection is first, chosen without the truth. The paired reader sees
 // precisely the same analytic samples on both calls.

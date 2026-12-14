@@ -259,7 +259,7 @@ connect_sweep_exits(connect_sweep_good_unjudged 3 --snr-db -8 --fading good --se
 # The cost of finding an OFDM frame, measured against the same samples with known timing.
 add_executable(sync_cost sync_cost/main.cpp sync_cost/report.cpp sync_cost/self_test.cpp
                          sync_cost/trial.cpp sync_cost/statistics.cpp sync_cost/cpu.cpp
-                         sweep_common/options.cpp)
+                         sync_cost/noise.cpp sweep_common/options.cpp)
 target_include_directories(sync_cost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sync_cost PRIVATE ultra_rx ultra_sim ultra_tx)
 ultra_apply_standards(sync_cost)
@@ -279,6 +279,10 @@ sync_cost_expect(duplicate_level 2 "usage: sync_cost" --rung 5 --snr-db 1,1.0
 sync_cost_expect(seed_overflow 2 "usage: sync_cost" --rung 5 --snr-db 1 --tx-clip off
                  --seed 18446744073709551615 --frames 2)
 sync_cost_expect(fractional_passes 2 "usage: sync_cost" --rung 13 --snr-db 1 --tx-clip 2.1,1.5)
+sync_cost_expect(noise_duration 2 "usage: sync_cost" --rung 5 --snr-db 40 --tx-clip off
+                 --noise-seconds 108001)
+sync_cost_expect(noise_exposure 0 "Noise only: 1 s, pairs 0 .*Zero pairs, Poisson one-sided 95% upper 10784.63618/h"
+                 --rung 5 --snr-db 40 --tx-clip off --fading awgn --frames 1 --noise-seconds 1)
 sync_cost_expect(output_error 1 "sync_cost:" --rung 5 --snr-db 1 --tx-clip off
                  --frames 1 --outcomes ${CMAKE_CURRENT_BINARY_DIR})
 

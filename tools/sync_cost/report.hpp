@@ -14,6 +14,7 @@ struct Plan {
     std::vector<double> snrs;
     std::uint64_t frames;
     std::uint64_t seed;
+    std::uint64_t noise_seconds;
     std::string outcomes;
 };
 
