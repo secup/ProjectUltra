@@ -2,6 +2,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -156,7 +157,10 @@ ULTRA_TEST(oppositeErrorsOnOneCarrierRaiseOnlyTheTotal) {
     CHECK_NEAR(powers.total - clean.total, rise, 1e-3 * rise);
 }
 
-// Spare cells (a partial last symbol's) are no data: changing one leaves both readings.
+// Spare cells (a partial last symbol's) are no data: changing one leaves both readings, to the
+// float audio's rounding. Re-rounding the touched symbol moves them ~1e-9 whatever the tone's size
+// (measured 0.1x to 100x, and the same for a tone added and taken off again); a leak of this tone
+// into the readings would move them ~|5 - 3j|^2 / cells, about 1e-2.
 ULTRA_TEST(aSpareCellIsNoData) {
     const OneLabelFrame frame = oneLabelFrame(0x5A);
     const phy::OfdmGeometry& g = frame.tables.shape.geometry;
@@ -170,8 +174,9 @@ ULTRA_TEST(aSpareCellIsNoData) {
     std::vector<float> rendered(frame.reference);
     addToCell(g, rendered, symbols - 1, spare, {5.0, -3.0});
     const DataCellPowers powers = dataCellPowers(frame.tables, rendered, frame.reference);
-    CHECK_NEAR(powers.coherent, clean.coherent, 1e-9 * clean.coherent);
-    CHECK_NEAR(powers.total, clean.total, 1e-9 * clean.total);
+    constexpr double kRounding = std::numeric_limits<float>::epsilon();
+    CHECK_NEAR(powers.coherent, clean.coherent, kRounding * clean.coherent);
+    CHECK_NEAR(powers.total, clean.total, kRounding * clean.total);
 }
 
 }  // namespace ultra::tx
