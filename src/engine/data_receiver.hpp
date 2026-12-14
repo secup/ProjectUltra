@@ -79,6 +79,8 @@ class DataReceiver {
     std::optional<AckJob> close(SampleTime input_latency);
     std::pair<std::optional<RungCode>, std::optional<RungCode>> marks() const;
 
+    wire::StationHash me_;
+    wire::StationHash peer_;
     std::uint32_t control_key_;
     std::uint32_t data_key_;
     std::uint32_t ack_key_;

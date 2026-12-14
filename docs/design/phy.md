@@ -238,6 +238,46 @@ the full PEP.
   collide in a narrow check as random words do. A CRC-16 would give about 1.2e-4, against link's
   target of 1e-5.
 
+## Tabulated BICM information
+
+`phy::InformationCurve` tabulates `bicmInformation` divided by the bits
+per point of one OFDM constellation. Construct it once per modulation.
+Both lookups use the same cubic and need no allocation.
+
+* `at` takes linear Es/N0. The transmit clip model uses knots from −20
+  through 45 dB at 1 dB intervals. A monotone cubic joins adjacent knots
+  with the harmonic mean of neighbouring slopes, zero at a flat join.
+  Below the first knot, information falls linearly to zero in linear
+  Es/N0. Beyond the last knot it stays at the final value.
+* `inverse` returns equivalent Es/N0 in dB. It searches the rising knots
+  and bisects one cubic, at most one step per double significand bit.
+  Only a result marked `None` is an interior estimate. At or below the
+  first information knot it reports `Low` and −20 dB. At full information
+  or the first plateau it reports `High` and the end of the rising
+  interval. The quadrature can round to either side of one. An extra
+  fraction of a bit from rounding cannot imply a higher SNR. A nonfinite
+  input returns `Invalid` and NaN.
+
+The tests check information round trips within each rising interval
+and the limits separately. The transmitter also checks every constellation
+against the clip calculation bit for bit across and beyond the grid.
+
+## OFDM DATA evidence
+
+`OfdmDataEvidence` describes one attempt at one DATA member before combining
+copies. Each carrier bin gives coded and erased cell counts and the mean
+linear SINR of heard cells. The hard EVM uses the nearest constellation
+point, so it is available even on decode failure. Zero carriers means no
+measurement. A complete fade retains the carrier count and all erasures.
+
+The optional [receiver reduction](rx.md#data-measurements-and-cost-m5-s5a)
+adds `MemberInformation`. Its ten entries hold information per coded bit
+in `kOfdmDataRungs` order, one for each target in this geometry. NaN means
+unavailable and zero means a measured zero. One count records heard cells
+at or above the source pilot ceiling, independent of the target. The
+[translation](rate.md#ofdm-member-estimates) uses individual cells while
+the reader still owns them. No cell storage crosses the queue.
+
 ## OFDM (M4, proposed: to agree before it is built)
 
 The fast waveform: coherent OFDM, QPSK to 64QAM, one turbo codeword per frame. One code runs

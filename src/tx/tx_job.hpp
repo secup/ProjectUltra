@@ -31,8 +31,9 @@ enum class TxShape : std::uint8_t {
     // One robust burst: one chirp, then every frame as a member at its place (robustBurst), so
     // every frame shares one modulation and one air_bits. Link's data.
     RobustBurst,
-    // One OFDM burst (ofdmBurst): the job's geometry's anchor, then every frame as a member, each
-    // one frame of the job's rung on that geometry (one air_bits). M5 slice 1: no descriptor.
+    // One OFDM burst (ofdmBurst): the job's geometry's anchor, the job's descriptor if it has one,
+    // then every frame as a member, each one frame of the job's rung on that geometry (one
+    // air_bits).
     OfdmBurst,
 };
 
@@ -51,6 +52,9 @@ struct TxJob {
     // robust shapes.
     const phy::OfdmGeometry* geometry = nullptr;
     RungCode rung{};
+    // An OfdmBurst's descriptor, encoded (ofdmDescriptorShape's code: kDescriptorAirBits); empty
+    // for a burst without one (M5 slice 1).
+    std::vector<std::uint8_t> descriptor_air;
 };
 
 // What keys a VOX radio before the frames: a 1500 Hz tone at `peak`, `samples` long, with 5 ms

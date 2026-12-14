@@ -9,6 +9,7 @@
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
+#include "ofdm_burst_air.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/robust.hpp"
 #include "rx/frame_span.hpp"
@@ -119,15 +120,13 @@ void checkControlRetry(const test::Transmission& sent, const test::Heard& heard,
     RobustReceiver receiver(sync::kWideChirp, kEveryShape, accepts);
     Expectation expected{.accepts = accepts, .known = {}};
     if (members != 0)
-        expected.ofdm_burst = OfdmBurstExpectation{.geometry = &phy::kWideOfdm,
-                                                   .rung = {5},
-                                                   .members = members,
-                                                   .order = sync::ChirpOrder::UpDown,
-                                                   .accepts = accepts};
+        expected.ofdm_burst = burst_test::burstExpectation(phy::kWideOfdm, sync::ChirpOrder::UpDown,
+                                                           members, accepts);
     receiver.setExpectation(expected, 0);
     std::vector<RxEvent> events;
     receiver.push(audio.first(split), events);
-    CHECK(!events.empty() && events.front().kind == RxEventKind::FrameFailed);
+    const auto first = members == 0 ? RxEventKind::FrameFailed : RxEventKind::DescriptorLost;
+    CHECK(!events.empty() && events.front().kind == first);
     // Three slots end before the retry. A full window is still open.
     CHECK(!events.empty() && events.back().last == (members != 13));
     CHECK(receiver.heldReceptions() > 0);

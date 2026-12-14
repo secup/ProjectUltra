@@ -224,7 +224,12 @@ included) stay within their limits.
 ## The clip ratio (M4, agreed with Mac 2026-12-14)
 
 `tx/clip_rule.hpp`; its need model (SINR per carrier, BICM information, the fades) is
-`tx/clip_need.hpp`. The transmitter is one mechanism at two levels:
+`tx/clip_need.hpp`. Its `InformationCurve` is an alias for the
+[shared per-bit BICM table](phy.md#tabulated-bicm-information). The
+clip search still takes linear SINR on each carrier and averages the
+forward lookup over those carriers. It never uses the inverse.
+
+The transmitter is one mechanism at two levels:
 
 - **Per symbol:** each data symbol is clipped at C times its envelope RMS and projected back on its
   carriers, kClipPasses (4) times, before the band filter. That sets the distortion and the PAPR.

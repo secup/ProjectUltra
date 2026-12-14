@@ -1,0 +1,201 @@
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <span>
+#include <variant>
+#include <vector>
+
+#include "air.hpp"
+#include "check.hpp"
+#include "ofdm_burst_air.hpp"
+#include "rx/data_reducer.hpp"
+#include "rx/data_shape.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/info_block.hpp"
+
+namespace ultra::rx::burst_test {
+
+namespace {
+
+constexpr auto kOrder = sync::ChirpOrder::DownUp;
+constexpr RungCode kChanged{8};  // 8PSK: a different constellation and codeword count
+
+void checkWindow(const Burst& sent, std::size_t delay, const std::vector<RxEvent>& events,
+                 RxEventKind kind) {
+    CHECK(events.size() == sent.blocks.size() + 1);
+    if (events.size() != sent.blocks.size() + 1) return;
+    const auto& first = events.front();
+    CHECK(first.kind == kind);
+    CHECK(first.evidence.data_evidence.carriers == 0);
+    CHECK(!first.last);
+    CHECK(first.descriptor.has_value() == (kind == RxEventKind::DescriptorDecoded));
+    CHECK(first.info.empty() == (kind == RxEventKind::DescriptorLost));
+    CHECK(first.burst_end == events.back().evidence.end);
+    const auto end = static_cast<SampleTime>(delay + sent.boundaries.back());
+    CHECK(std::abs(events.back().evidence.end - end) <= 3);
+    for (std::size_t k = 0; k < sent.blocks.size(); ++k) {
+        const auto& slot = events[k + 1];
+        CHECK(slot.member == k);
+        CHECK(slot.last == (k + 1 == sent.blocks.size()));
+        CHECK(!slot.descriptor);
+        CHECK(!slot.burst_end);
+        CHECK(slot.kind == RxEventKind::FrameDecoded);
+        CHECK(slot.info == sent.blocks[k]);
+        CHECK(slot.evidence.data_evidence.carriers > 0);
+        CHECK(std::isfinite(slot.evidence.data_evidence.hard_evm_db));
+    }
+}
+
+struct ChangedMember final : DataReducer {
+    phy::MemberInformation reduce(const phy::OfdmGeometry& geometry, RungCode rung,
+                                  const phy::OfdmTables& tables,
+                                  const phy::OfdmSoftCells&) const override {
+        CHECK(rung == kChanged);
+        CHECK(geometry == tables.shape.geometry);
+        phy::MemberInformation result;
+        result.per_bit.fill(0.5);
+        return result;
+    }
+};
+
+void checkChange(const phy::OfdmGeometry& geometry, std::size_t window) {
+    const auto sent = render(geometry, kOrder, window, {.rung = kChanged});
+    const ChangedMember reducer;
+    auto expected = expect(geometry, kOrder, window);
+    CHECK(expected.ofdm_burst);
+    if (!expected.ofdm_burst) return;
+    expected.ofdm_burst->reducer = &reducer;
+    for (const double gain : {-40.0, 0.0, 10.0}) {
+        const auto heard = test::overTheAir(
+            sent.audio, {.snr_db = 26.0, .dial_offset_hz = 7.3, .rx_gain_db = gain, .seed = 52009});
+        const auto events = receive(heard.audio, expected, 480);
+        checkWindow(sent, heard.delay, events, RxEventKind::DescriptorDecoded);
+        if (events.empty()) continue;
+        CHECK(std::isnan(events.front().evidence.data_evidence.information.per_bit.front()));
+        for (std::size_t i = 1; i < events.size(); ++i)
+            CHECK(events[i].evidence.data_evidence.information.per_bit.back() == 0.5);
+        const auto& descriptor = events.front().descriptor;
+        if (!descriptor) continue;
+        const auto& body = *descriptor;
+        CHECK(body.frames == window);
+        CHECK(body.full_anchor);
+        CHECK(body.rung == kChanged);
+        CHECK(body.codewords == 12);  // 2592 cells * 3 bits / 648 bits per codeword
+        CHECK(body.window_base == 8191);
+        CHECK(body.move_epoch == 3);
+    }
+}
+
+void eraseDescriptor(Burst& sent) {
+    const auto length = sent.boundaries.front() - sent.descriptor;
+    std::ranges::fill(std::span(sent.audio).subspan(sent.descriptor, length), 0.0F);
+}
+
+void checkLost(const phy::OfdmGeometry& geometry, const Burst& sent) {
+    const auto heard =
+        test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = -7.3, .seed = 52010});
+    const auto events = receive(heard.audio, expect(geometry, kOrder, sent.blocks.size()), 777);
+    checkWindow(sent, heard.delay, events, RxEventKind::DescriptorLost);
+}
+
+}  // namespace
+
+ULTRA_TEST(theDescriptorMustFitTheGeometryAndTheShortBlock) {
+    const auto& g = phy::kWideOfdm;
+    const auto expected =
+        burstExpectation(g, kOrder, 13, [](std::span<const std::uint8_t>) { return false; });
+    const auto& chirp = sync::ofdmChirp(g);
+    auto bad = expected;
+    bad.descriptor_shape = descriptorShape(phy::kNarrowOfdm);
+    CHECK(!prepareOfdmBurst(bad, chirp));
+    bad = expected;
+    bad.descriptor_code.info_bits += 8;
+    CHECK(!prepareOfdmBurst(bad, chirp));
+    bad = expected;
+    bad.descriptor_shape.air_bits += 8;
+    CHECK(!prepareOfdmBurst(bad, chirp));
+}
+
+ULTRA_TEST(theDescriptorSelectsTheDataRungAcrossReceiverGains) {
+    checkChange(phy::kWideOfdm, 13);
+    checkChange(phy::kNarrowOfdm, 2);
+}
+
+ULTRA_TEST(aLostDescriptorStillLocatesTheSettledMembers) {
+    auto wide = render(phy::kWideOfdm, kOrder, 13);
+    auto narrow = render(phy::kNarrowOfdm, kOrder, 2);
+    eraseDescriptor(wide);
+    eraseDescriptor(narrow);
+    checkLost(phy::kWideOfdm, wide);
+    checkLost(phy::kNarrowOfdm, narrow);
+}
+
+ULTRA_TEST(aLostDescriptorCannotMoveTheRung) {
+    const auto& g = phy::kWideOfdm;
+    auto sent = render(g, kOrder, 3, {.rung = kChanged});
+    eraseDescriptor(sent);
+    const auto heard = test::overTheAir(sent.audio, {.snr_db = 26.0, .seed = 52011});
+    const auto events = receive(heard.audio, expect(g, kOrder, 3), 480);
+    CHECK(events.size() == 4);
+    if (events.size() != 4) return;
+    CHECK(events.front().kind == RxEventKind::DescriptorLost);
+    CHECK(events.front().burst_end == events.back().evidence.end);
+    const auto settled = ofdmDataShape(g, kRung);
+    CHECK(settled.has_value());
+    if (!settled) return;
+    for (const auto& member : std::span(events).subspan(1)) {
+        CHECK(member.kind == RxEventKind::FrameFailed);
+        CHECK(member.code.info_bits == settled->code.info_bits);
+        CHECK(member.info.empty());
+    }
+}
+
+ULTRA_TEST(aSealedDescriptorMustMatchThePairAndLayout) {
+    const auto& g = phy::kNarrowOfdm;
+    const auto refuse = [&](const wire::ControlFrame& frame) {
+        checkLost(g, render(g, kOrder, 2, {.descriptor = frame}));
+    };
+    auto frame = announce(2, kRung);
+    auto& body = std::get<wire::Descriptor>(frame.body);
+    const auto valid = body;
+    body.frames = 1;
+    refuse(frame);
+    body = valid;
+    ++body.codewords;
+    refuse(frame);
+    body = valid;
+    body.full_anchor = false;
+    refuse(frame);
+    body = valid;
+    body.rung = {1};  // robust
+    refuse(frame);
+    body = valid;
+    frame.from = {3};
+    refuse(frame);
+}
+
+ULTRA_TEST(aShortTransferRepeatsSequencesToTheFullWindowEnd) {
+    const auto& g = phy::kWideOfdm;
+    const auto sent = render(g, kOrder, 13, {.distinct = 2});
+    const auto heard = test::overTheAir(sent.audio, {.snr_db = 20.0, .seed = 52012});
+    const auto events = receive(heard.audio, expect(g, kOrder, 13), 480);
+    checkWindow(sent, heard.delay, events, RxEventKind::DescriptorDecoded);
+    if (events.size() != 14) return;
+    const auto& descriptor = events.front().descriptor;
+    if (!descriptor) return;
+    CHECK(descriptor->frames == 13);
+    for (std::size_t k = 0; k < 13; ++k) {
+        const auto& info = events[k + 1].info;
+        CHECK(info == events[1 + k % 2].info);
+        if (info.empty()) continue;
+        std::vector<std::uint8_t> content(wire::contentBytes(info.size()));
+        wire::openInfoBlock(info, content);
+        const auto data = wire::parseData(content);
+        CHECK(data.has_value());
+        if (data) CHECK(data->header.seq == 8191 + k % 2);
+    }
+}
+
+}  // namespace ultra::rx::burst_test

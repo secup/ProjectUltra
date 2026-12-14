@@ -174,7 +174,9 @@ void checkOnlyMemberZeroLost(const Station& b, SampleTime start, SampleTime end,
     std::vector<StationEvent> burst;
     for (const StationEvent& frame : b.frames_heard) {
         const SampleTime chirp = frame.evidence.start - b.keying.input_latency;
-        if (chirp >= start - 1 && chirp < end) burst.push_back(frame);
+        const bool member = frame.frame_kind == rx::RxEventKind::FrameDecoded ||
+                            frame.frame_kind == rx::RxEventKind::FrameFailed;
+        if (member && chirp >= start - 1 && chirp < end) burst.push_back(frame);
     }
     std::sort(burst.begin(), burst.end(), [](const StationEvent& x, const StationEvent& y) {
         return x.evidence.end < y.evidence.end;
@@ -199,7 +201,7 @@ ULTRA_TEST(anOfdmBurstWithItsFirstMemberErasedIsAnsweredOnTime) {
     const std::optional<rx::OfdmDataShape> data = rx::ofdmDataShape(kDataOfdmGeometry, rung);
     CHECK(data.has_value());
     if (!data) return;
-    const tx::OfdmBurstLayout layout = tx::ofdmBurstLayout(data->shape, dataWindow(rung));
+    const tx::OfdmBurstLayout layout = tx::ofdmBurstLayout(data->shape, dataWindow(rung), true);
     const std::vector<std::uint8_t> file = fileOf(6000, 9);
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(callsignOf("W1AW")));
