@@ -916,8 +916,8 @@ SNR of a rung, so uncertainty across SNRs resamples each seed's whole history (2
   Good (100 and 65 of 400 decoded, +16 %) and 14.3 against 9.9 on Moderate (54 and 28, +45 %);
   -3.5 to -2.5 dB on Good and -4 to -2.5 on Moderate; and at 2-3 dB on Good (101.0 against 99.3 at
   2 dB, rung 5 against rung 4; 115.4 against 107.6 and 124.2 against 122.9 on rung 5).
-- The scorer (a scratch script, not in the repo) checks the zero-FER rates above (1350.52 / 1286.12
-  information, 1341.26 / 1250.79 payload) and the rung 4 payloads before it scores.
+- The scorer (a scratch script, not in the repo) checks the zero-FER rates above (1350.52 /
+  1286.12 information, 1341.26 / 1250.79 payload) and the rung 4 payloads before it scores.
 - **Kept: 2592** (Mac, 2026-12-13).
 - **Open: a 500 Hz rung 4 short frame** (payload goodput at -3 dB: +16 % on Good, +45 % on
   Moderate). Revisit when the
