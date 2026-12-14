@@ -365,7 +365,10 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 - **Window** `W`: the largest N <= 16 with `tx::ofdmBurstSamples` at most 19 s (912,000 samples,
   the same PA duty bound as the robust burst), counted with the anchor so that `W` is one number
   per geometry: 14 wideband (57,600 + 10,080 + 14 x 59,360 = 898,720; 15 would be 958,080), 2 at
-  500 Hz (57,600 + 47,040 + 2 x 338,240 = 781,120; 3 would be 1,119,360). v1 capped wideband
+  500 Hz (105,600 + 47,040 + 2 x 338,240 = 829,120; 3 would be 1,167,360: the 500 Hz anchor's
+  sweeps last 1 s, `sync::kNarrowChirp`, 2 x 1.1 s; Codex). The lead-in and the tail count too:
+  `tx::ofdmBurstSamples` is the rendered key-down, and the burst's end that link keys the ACK
+  from is the rendered end, the tail counted once. v1 capped wideband
   OFDM bursts at 8.6 s, raised to 11.5 s on clean groups (an env-clamped tuning, 5-12 s, never a
   duty measurement); v2 starts from the duty bound and measures `W` against goodput on the M5
   gate (a lost descriptor or ACK costs the whole burst's round, so the optimum on fading may be
@@ -408,14 +411,41 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   naming it; a burst whose descriptor is lost settles nothing and its end is still known.
 - **A change re-cuts only what is unacknowledged.** The sender keeps every frame the ACKs have
   acknowledged (cumulative base and mask) and cuts the bytes of the holes and of the unsent stream
-  into frames of the new rung, with new seqs from the window base on; the receiver places every
-  frame by its offset, so a frame held above a hole is never resent. Cutting again from the base
+  into frames of the new rung, with new seqs after the newest seq it has sent; the receiver places
+  every frame by its offset, so a frame held above a hole is never resent. A frame carries one
+  contiguous interval of the stream (wire.md): two holes are never packed into one payload, each
+  starts a frame of its own, the last of its frames short (`partial`). Acknowledged ranges stay
+  delivered when their seqs are abandoned. Cutting again from the base
   instead would resend up to `W` - 1 = 13 held frames (16 s wideband) at each change; v1 changed
   rungs every few groups on fading.
-- **Abandoned seqs.** A hole's old seq is never sent again: the descriptor's window base tells the
-  receiver where the sender's window now starts, and the receiver's next expected seq moves to it
-  (the bytes it stood for arrive under new seqs). On the robust rungs the frame marked
-  `epoch_rebase` does the same.
+- **Abandoned seqs, and what an ACK may retire** (Codex, on the merged design: without these
+  rules a re-cut moved the sender's base on its own, the receiver's 6-bit group and the 2-bit
+  epoch aliased after four unconfirmed changes, and a current-turn empty ACK retired 8 frames
+  that never arrived):
+  - **The base moves only on an ACK.** A re-cut abandons the holes' old seqs, but the sender's
+    base stays the receiver's last acknowledged next expected seq; the abandoned seqs stay in
+    its span until an ACK passes them. The receiver's next then lies in the sender's span
+    (base .. newest sent), and the group names it uniquely while the span is under 64.
+  - **The span stays under 64, and at most four generations are open.** A re-cut that would take
+    the span (newest seq sent minus base, plus one) past 63, or open a fifth unconfirmed epoch
+    (the 2-bit field names four), is not made: the sender keeps its rung and resends until an
+    ACK confirms. With `W` = 14 that allows three unconfirmed re-cuts (14 + 3 x 14 = 56 seqs, a
+    fourth would make 70); reaching the cap by step-downs takes six unheard windows, about two
+    minutes of wideband bursts, inside the link-lost timer's 180 s.
+  - **An ACK is read in its own epoch.** The sender keeps, for each open epoch, the seqs that
+    epoch's frames carry; an ACK's lead and mask are applied to the epoch it names, and an ACK
+    naming no open epoch is unusable (counted unheard). An ACK whose group is in a later epoch's
+    seqs confirms that epoch and closes every earlier one.
+  - **The receiver adopts a re-cut from the descriptor.** The descriptor's window base is the
+    first seq of the sender's newest epoch (not its ARQ base, which waits for an ACK). One above
+    the receiver's next abandons every seq below it, its held frames' bytes kept by offset: next moves there, nothing below is
+    delivered, the bytes they stood for arrive under new seqs, placed by offset. Without the
+    descriptor the receiver holds only seqs within 16 of its next; a frame beyond is lost, never
+    misplaced. On the robust rungs the frame marked `epoch_rebase` does the same.
+  - **Regression, at the ARQ boundary** (Codex's table): four changes 13 -> 9 with descriptors,
+    members and answers lost, then the receiver's real empty ACK: zero bytes retired until the
+    new base is established; exact delivery after recovery; again across seq wrap; and a bounded
+    failure (link lost) if no ACK ever confirms.
 - **The crossing** is a rung change between the robust rungs (1-3) and the OFDM rungs (4-13): the
   receiver commands it in the same field (v1's rung words 13-15 and 1-12, one catalog here), the
   sender's next burst is of the other waveform (an OFDM burst after a crossing up carries the

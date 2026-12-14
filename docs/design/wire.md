@@ -197,7 +197,7 @@ pass rate).
 | 0 | as the robust frame (epoch rebase, partial, move epoch) |
 | 1-2 | seq (the ACK's) |
 | 3-5 | offset: the payload's first byte in the stream |
-| 6.. | payload |
+| 6.. | payload: one contiguous interval from the offset |
 
 24 bits bound a transfer at 16 MiB (7.5 hours at 5 kbps). Cost: 3 bytes of 162 at QPSK R1/4
 (1.9 %), of 1458 at 64QAM R3/4 (0.2 %). The robust frames carry it too (Mac, 2026-12-13): one
@@ -206,6 +206,12 @@ offset (the epoch's start plus seq times 53, the start in the `epoch_rebase` fra
 a lost `epoch_rebase` frame would misplace every byte after it. If the floor's cost measures
 large, the field shrinks (an offset relative to the window base) rather than going implicit.
 
+A frame is one interval, offset to offset plus its payload's length: a re-cut never packs two
+holes into one payload (Codex: holes [0, 152) and [304, 456) packed at offset 0 would overwrite
+the held [152, 304)). Any frame whose interval is shorter than its capacity is `partial`, with
+the pad marker as now, interior frames too; the end of the file stays the declared length and
+its CRC.
+
 **The descriptor** keeps its fields and its place (Layouts: an ordinary short frame under the
 pair key), with two changes:
 - **Codewords are derived.** With one cell count per geometry (phy.md), a frame's air bits follow
@@ -213,6 +219,8 @@ pair key), with two changes:
   (in Connect, ConnectAck and ModeChange too). It stays on the wire until a version change frees
   it.
 - **Frames is `W`**: every burst fills its slots (link.md), so the field is checked, not read.
+- **The window base is the first seq of the sender's newest epoch** (link.md, Abandoned seqs),
+  not its ARQ base: the receiver abandons every seq below it.
 
 **Known bits, in layers.** Each layer is one more decode of the same 648 soft bits, each tried
 only if the one before fails:
@@ -232,9 +240,16 @@ rate under wrong rung hypotheses.
 returns a block that differs from the sender's; it passes only if that block's CRC-32C, seeded
 with the pair key, happens to hold: 2^-32 per check, as on noise. A candidate gets at most 4
 decodes (layer 1, then 3 hypotheses), each up to 16 iteration checks (fec's early stop, as the
-ACK's count): 64 x 2^-32 = 1.5e-8 per candidate. Candidates come one per found anchor while the
-anchor heads every burst, a few a minute; link's target is 1e-5 per turn, so the CRC still bounds
-it with three orders to spare.
+ACK's count): 64 x 2^-32 = 1.5e-8 per candidate, a factor of 671 under link's 1e-5 per turn for
+one candidate a turn (one found anchor a burst while the anchor heads every burst). This is
+conditional: it holds if a wrong decode's CRC residual is uniform, which a wrong template alone
+does not prove (the same pair key and head, and neighbouring descriptors share most air bits:
+window base 5000 and 5001 share 508 of 648). Measured before layer 2 is built: valid
+transmissions decoded under wrong rung, epoch, anchor and neighbouring-base templates, every
+early-stop iteration counted, turns counted and a confidence limit reported (zero in 400 turns
+bounds the rate only at 0.75 %, far above 1e-5, so the count must be large or the bound argued).
+With chirpless bursts the candidate rate becomes the structure detector's false-candidate rate
+on noise and QRM (Mac), and the margin is derived again from it.
 The window base is not pinned: it lags the receiver's base by up to a window when ACKs are lost,
 and jumps forward after a re-cut.
 
