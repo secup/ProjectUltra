@@ -11,11 +11,11 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "ofdm_fer/recording.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_rx.hpp"
 #include "sim/if_filter.hpp"
 #include "sim/path.hpp"
-#include "tx/ofdm_peak.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -31,15 +31,6 @@ enum class NoiseSource : std::uint8_t {
 
 // The source's name on the command line and in the table.
 const char* noiseName(NoiseSource source);
-
-// --tx-clip: the frame as the transmitter renders it (tx::ofdmFrameOnAir): peak-controlled by
-// `control` (iterations 0: none), through the in-band filter `taps`. Its noise is then referenced
-// to the rendered envelope's peak, the channel SNR scale (sim/noise.hpp: PEP over the noise in
-// 3 kHz), and the receiver's grid takes the filter's delay, (taps - 1) / 2, exactly.
-struct TxRender {
-    tx::OfdmPeakControl control;
-    std::vector<float> taps;
-};
 
 // phy's production frame: 2592 data cells (airBitsOf).
 inline constexpr std::size_t kProductionCells = 2592;
@@ -62,6 +53,8 @@ struct FrameSetup {
     std::optional<TxRender> tx = std::nullopt;  // none: phy's frame as modulated
     std::size_t data_cells = kProductionCells;  // the codeword's data cells
     double clock_ppm = 0.0;  // rate error of the recording card, nominal grid at the receiver
+
+    phy::OfdmShape shape() const;
 };
 
 // The FFT window's advance a setup reads with: its own, else the centre of the CP the design delay

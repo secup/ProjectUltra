@@ -92,12 +92,16 @@ std::size_t infoBitsOf(const Rung& rung, std::size_t cells) {
     return bytes * 8;
 }
 
+phy::OfdmShape FrameSetup::shape() const {
+    return {.geometry = geometry,
+            .modulation = rung.modulation,
+            .pilot_spacing = pilot_spacing,
+            .air_bits = airBitsOf(rung, data_cells)};
+}
+
 struct FrameRunner::State {
     explicit State(const FrameSetup& setup)
-        : tables(phy::ofdmTables({.geometry = setup.geometry,
-                                  .modulation = setup.rung.modulation,
-                                  .pilot_spacing = setup.pilot_spacing,
-                                  .air_bits = airBitsOf(setup.rung, setup.data_cells)})),
+        : tables(phy::ofdmTables(setup.shape())),
           codec({.info_bits = infoBitsOf(setup.rung, setup.data_cells),
                  .air_bits = airBitsOf(setup.rung, setup.data_cells)}),
           front_end(setup.geometry),
@@ -127,12 +131,8 @@ struct Received {
     double evm_db = 0.0;    // with tx: their distortion over their coherent power
 };
 
-// The rendered frame's envelope peak: any level, the noise follows it.
-constexpr double kTxPeak = 0.2;
-
-// The audio a frame puts on the air from `lead` silent samples on, and where its first LTS symbol
-// starts; with tx, the receiver's noise is set from the rendered peak and the delivered Es/N0
-// read against phy's own frame.
+// The measurement recording and its first LTS symbol's position. With tx the noise is set
+// from the rendered peak and the delivered Es/N0 read against phy's own frame.
 struct OnAir {
     std::vector<float> audio;
     std::size_t frame_at;
@@ -154,10 +154,8 @@ OnAir onAir(const FrameSetup& setup, const phy::OfdmTables& tables,
         out.sigma = std::sqrt(noise_per_bin / (4.0 * static_cast<double>(g.fft_size)));
         return out;
     }
-    const tx::OfdmFrameOnAir frame = tx::ofdmFrameOnAir(
-        tables, air, {.peak = kTxPeak, .control = setup.tx->control, .taps = setup.tx->taps});
-    out.audio.insert(out.audio.end(), frame.samples.begin(), frame.samples.end());
-    out.frame_at = kLead + frame.frame_start;
+    const tx::OfdmFrameOnAir frame = setup.tx->render(tables, air);
+    out.frame_at = setup.tx->interval.append(frame, out.audio);
     out.sigma = sim::noiseSigmaForSnr(setup.snr_db, kTxPeak);
     std::vector<float> reference;
     phy::ofdmModulate(tables, air, kRms, reference);

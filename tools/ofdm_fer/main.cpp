@@ -46,6 +46,7 @@
 #include <exception>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -53,6 +54,7 @@
 #include "ofdm_fer/measure.hpp"
 #include "ofdm_fer/outcomes.hpp"
 #include "ofdm_fer/plan.hpp"
+#include "ofdm_fer/recording.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -130,13 +132,6 @@ void printHeader(const Plan& plan) {
 // The clip's passes over each data symbol (tools/ofdm_peak_probe's).
 constexpr int kTxPasses = 4;
 
-// A point's arm: phy's frame as modulated ("phy"), or with --tx-clip the transmitter's frame
-// without ("plain") and with ("clipC") the clip.
-struct Arm {
-    std::string name;
-    std::optional<TxRender> tx;
-};
-
 std::vector<Arm> armsOf(const Plan& plan) {
     if (!plan.tx_clip) return {{.name = "phy", .tx = std::nullopt}};
     const auto render = [&plan](int passes) {
@@ -148,19 +143,18 @@ std::vector<Arm> armsOf(const Plan& plan) {
             {.name = "clip" + exact(*plan.tx_clip), .tx = render(kTxPasses)}};
 }
 
-FrameSetup setupOf(const Plan& plan, const Rung& rung, double snr, const Arm& arm) {
+FrameSetup setupOf(const Plan& plan, const Rung& rung) {
     return {.geometry = geometryOf(plan),
             .rung = rung,
             .pilot_spacing = spacingOf(plan, rung),
             .fading = profileOf(plan.fading),
-            .snr_db = snr,
+            .snr_db = plan.snrs.front(),
             .prior = priorOf(plan),
             .dial_hz = plan.dial_hz,
             .if_filter = plan.if_filter,
             .noise = plan.noise,
             .advance = plan.advance,
             .lock_error = plan.lock_error.value_or(0.0),
-            .tx = arm.tx,
             .data_cells = plan.frame_cells.value_or(kProductionCells),
             .clock_ppm = plan.clock_ppm};
 }
@@ -225,8 +219,12 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
         (plan.frame_cells ? "/" + std::to_string(*plan.frame_cells) : "") +
         (plan.cp ? "/cp" + std::to_string(*plan.cp) : "") +
         (plan.clock_ppm != 0.0 ? "/ppm" + exact(plan.clock_ppm) : "");
+    const std::string key = setup.tx ? geometry_text + "/pre" +
+                                           std::to_string(setup.tx->interval.before) + "/post" +
+                                           std::to_string(setup.tx->interval.after)
+                                     : geometry_text;
     outcomes.write({.rung = setup.rung.code.value,
-                    .geometry = geometry_text.c_str(),
+                    .geometry = key.c_str(),
                     .channel = plan.fading,
                     .if_filter = labels.filter,
                     .dial_hz = labels.dial,
@@ -246,13 +244,15 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
 // none when an outcome could not be written.
 std::optional<bool> runPoints(const Plan& plan, const Labels& labels, Outcomes& outcomes) {
     bool failed = false;
-    const std::vector<Arm> arms = armsOf(plan);
     for (const std::uint8_t code : plan.rungs) {
-        const Rung& rung = *rungOfCode({code});
+        FrameSetup setup = setupOf(plan, *rungOfCode({code}));
+        std::vector<Arm> arms = armsOf(plan);
+        alignRecordings(arms, setup.shape());
         for (const double snr : plan.snrs) {
+            setup.snr_db = snr;
             for (const Arm& arm : arms) {
-                const std::optional<double> fer =
-                    runArm(plan, labels, outcomes, setupOf(plan, rung, snr, arm), arm);
+                setup.tx = arm.tx;
+                const std::optional<double> fer = runArm(plan, labels, outcomes, setup, arm);
                 if (!fer) return std::nullopt;
                 failed = *fer >= plan.require_fer || failed;
             }
@@ -288,6 +288,8 @@ int run(const Plan& plan) {
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--self-test")
+            return ultra::ofdmfer::recordingSelfTest();
         const std::optional<ultra::ofdmfer::Plan> plan = ultra::ofdmfer::planOf(argc, argv);
         if (!plan) {
             std::fprintf(stderr,
