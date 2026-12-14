@@ -3,8 +3,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "air.hpp"
@@ -20,7 +22,9 @@
 #include "rx/robust_receiver.hpp"
 #include "sim/card.hpp"
 #include "sync/burst_places.hpp"
+#include "tx/control_tx.hpp"
 #include "tx/ofdm_burst.hpp"
+#include "wire/control_frame.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
 #include "wire/station.hpp"
@@ -84,12 +88,12 @@ Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::size_t mem
 }
 
 std::vector<RxEvent> receive(std::span<const float> audio, const Expectation& expected,
-                             std::size_t piece, SampleTime from = 0) {
+                             std::size_t piece, std::span<const RobustShape> shapes = kShapes) {
     CHECK(expected.ofdm_burst.has_value());
     if (!expected.ofdm_burst) return {};
-    RobustReceiver receiver(sync::ofdmChirp(*expected.ofdm_burst->geometry), kShapes,
+    RobustReceiver receiver(sync::ofdmChirp(*expected.ofdm_burst->geometry), shapes,
                             expected.accepts);
-    receiver.setExpectation(expected, from);
+    receiver.setExpectation(expected, 0);
     std::vector<RxEvent> events;
     while (!audio.empty()) {
         const auto take = std::min(piece, audio.size());
@@ -153,15 +157,22 @@ ULTRA_TEST(anOfdmAnchorReportsEachSlotOnItsOwnClock) {
 
 ULTRA_TEST(aMissingOfdmMemberCannotMoveTheFollowingOne) {
     const auto& g = phy::kWideOfdm;
-    const auto order = sync::ChirpOrder::DownUp;
     for (const std::size_t lost : {0U, 1U}) {
-        auto sent = render(g, order, 3);
+        const auto order = lost == 0 ? sync::ChirpOrder::UpDown : sync::ChirpOrder::DownUp;
+        auto sent = render(g, order, lost == 0 ? 13U : 3U);
         const auto offset = sent.boundaries[lost];
         std::ranges::fill(std::span(sent.audio).subspan(offset, sent.boundaries[lost + 1] - offset),
                           0.0F);
         const auto heard =
             test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = -7.3, .seed = 52002});
-        const auto events = receive(heard.audio, expect(g, order, sent.blocks.size()), 480);
+        // FSK control can outlast several members. A lost first place must survive
+        // arbitration with every control shape, along with the following twelve.
+        std::vector<RobustShape> controls;
+        for (const auto m : {Modulation::Fsk16, Modulation::Dbpsk})
+            for (const auto bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
+                controls.push_back({m, tx::controlCode(m, bytes)});
+        const auto events =
+            receive(heard.audio, expect(g, order, sent.blocks.size()), 480, controls);
         checkSlots(sent, heard, events, order, lost);
     }
 }
@@ -182,44 +193,108 @@ ULTRA_TEST(anOfdmBurstFromAnEarlierCallHasOnlyFailedSlots) {
     }
 }
 
-// Inject a known session ratio so this tests placement independently of clock acquisition.
-// The card resamples the entire simulated burst, including the anchor and filter transients.
-ULTRA_TEST(ofdmMembersFollowOneFractionalClockAcrossTheBurst) {
-    const auto& g = phy::kWideOfdm;
-    const auto order = sync::ChirpOrder::DownUp;
-    const auto sent = render(g, order, 4);
-    const auto heard =
-        test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52004});
-    const auto expected = expect(g, order, sent.blocks.size());
-    const auto decoder = prepareOfdmBurst(expected.ofdm_burst, sync::ofdmChirp(g));
+// Inject the matched-sweep midpoint for a known card ratio. test_chirp_clock.cpp
+// checks that model separately against actual resampled pairs. The expected ends
+// here come from TX boundaries on the resampled card, without using rx placement.
+namespace {
+
+void checkClockedSlots(const Burst& sent, std::size_t delay, const std::vector<RxEvent>& events,
+                       double ratio, bool erased) {
+    CHECK(events.size() == sent.blocks.size());
+    if (events.size() != sent.blocks.size()) return;
+    const double truth = static_cast<double>(sent.anchor + delay) * ratio;
+    for (std::size_t k = 0; k < sent.blocks.size(); ++k) {
+        const auto& event = events[k];
+        const double end = static_cast<double>(sent.boundaries[k + 1] + delay) * ratio;
+        CHECK(event.member == k);
+        CHECK(event.evidence.clock_ratio == ratio);
+        CHECK(event.evidence.start == static_cast<SampleTime>(std::floor(truth)));
+        CHECK(event.evidence.end == static_cast<SampleTime>(std::ceil(end)));
+        if (erased && k == 1) {
+            CHECK(event.kind == RxEventKind::FrameFailed);
+            CHECK(event.info.empty());
+        } else {
+            CHECK(event.kind == RxEventKind::FrameDecoded);
+            CHECK(event.info == sent.blocks[k]);
+        }
+    }
+}
+
+struct ClockCase {
+    const phy::OfdmGeometry& geometry;
+    sync::ChirpOrder order;
+    bool erased;
+};
+
+void clockedBurst(const ClockCase& setup, const Burst& sent, const test::Heard& heard, int ppm) {
+    const auto& [g, order, erased] = setup;
+    const double ratio = 1.0 + static_cast<double>(ppm) * 1e-6;
+    std::vector<float> card;
+    dsp::Resampler(sim::kCardResampler, kSampleRateHz, 1.0 / ratio).process(heard.audio, card);
+    std::vector<dsp::Complex> analytic(card.size());
+    dsp::AnalyticFilter filter(kReceiverAnalytic, kSampleRateHz);
+    filter.process(card, analytic);
+    const auto& pair = sync::ofdmChirp(g);
+    const double truth = static_cast<double>(sent.anchor + heard.delay) * ratio;
+    const double midpoint = (2.0 * pair.sweep_s + pair.gap_s) * kSampleRateHz / 2.0;
+    const double raw = truth + midpoint * (ratio - 1.0);
+    const sync::ChirpDetection chirp{.start = static_cast<SampleTime>(std::floor(raw)),
+                                     .start_fraction = raw - std::floor(raw),
+                                     .cfo_hz = 7.3 / ratio,
+                                     .strength = 1.0,
+                                     .order = order};
+    const auto decoder = prepareOfdmBurst(expect(g, order, sent.blocks.size()).ofdm_burst, pair);
     CHECK(decoder != nullptr);
     if (!decoder) return;
-    for (const double ratio : {1.0 - 100e-6, 1.0 + 100e-6}) {
-        std::vector<float> card;
-        dsp::Resampler(sim::kCardResampler, kSampleRateHz, 1.0 / ratio).process(heard.audio, card);
-        std::vector<dsp::Complex> analytic(card.size());
-        dsp::AnalyticFilter filter(kReceiverAnalytic, kSampleRateHz);
-        filter.process(card, analytic);
-        const double start = static_cast<double>(sent.anchor + heard.delay) * ratio;
-        const sync::ChirpDetection chirp{.start = static_cast<SampleTime>(std::floor(start)),
-                                         .start_fraction = start - std::floor(start),
-                                         .cfo_hz = 7.3 / ratio,
-                                         .strength = 1.0,
-                                         .order = order};
+    // Before the next probe, both CFO hypotheses may need the first LTS.
+    const auto check_window = [&](const OfdmBurstReader& reader) {
+        const double cp =
+            static_cast<double>(sent.boundaries[reader.member()] + heard.delay) * ratio;
+        const auto advance = ppm == 0 ? phy::defaultOfdmAdvance(g) : phy::centredAdvance(g);
+        const auto offset = filter.delaySamples() + g.cp_samples - advance;
+        CHECK(reader.keepFrom() ==
+              static_cast<SampleTime>(std::floor(cp)) + static_cast<SampleTime>(offset));
+    };
+    const auto read = [&](std::size_t piece) {
         OfdmBurstReader reader(decoder, chirp, ratio, filter.delaySamples());
-        for (std::size_t k = 0; k < sent.blocks.size(); ++k) {
-            const auto end = static_cast<std::size_t>(
-                std::ceil(static_cast<double>(sent.boundaries[k + 1] + heard.delay) * ratio));
-            const auto stream = std::span(analytic).first(end + filter.delaySamples());
-            const auto event = reader.next(stream, 0, false);
-            CHECK(event.has_value());
-            if (!event) return;
-            CHECK(event->info == sent.blocks[k]);
-            CHECK(event->member == k);
-            CHECK(event->evidence.clock_ratio == ratio);
-            CHECK(event->evidence.end == static_cast<SampleTime>(end));
+        std::vector<RxEvent> events;
+        for (std::size_t n = 0; n < analytic.size() && !reader.done();) {
+            n += std::min(piece, analytic.size() - n);
+            while (auto event = reader.next(std::span(analytic).first(n), 0, false)) {
+                events.push_back(std::move(*event));
+                if (reader.done()) break;
+                check_window(reader);
+            }
         }
         CHECK(reader.done());
+        return events;
+    };
+    const auto whole = read(analytic.size());
+    const auto split = read(777);
+    for (const auto* events : {&whole, &split})
+        checkClockedSlots(sent, heard.delay, *events, ratio, erased);
+}
+
+void checkClockRange(ClockCase setup, std::initializer_list<int> offsets) {
+    const auto& [g, order, erased] = setup;
+    auto sent = render(g, order, erased ? 3U : 4U);
+    if (erased)
+        std::ranges::fill(std::span(sent.audio)
+                              .subspan(sent.boundaries[1], sent.boundaries[2] - sent.boundaries[1]),
+                          0.0F);
+    const auto heard =
+        test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52004});
+    for (const int ppm : offsets)
+        clockedBurst(setup, sent, heard, ppm);
+}
+
+}  // namespace
+
+ULTRA_TEST(ofdmMembersFollowOneFractionalClockAcrossTheBurst) {
+    checkClockRange({phy::kWideOfdm, sync::ChirpOrder::DownUp, false}, {-100, 100});
+    for (const auto order : {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
+        checkClockRange({phy::kWideOfdm, order, true}, {-200, 0, 200});
+        checkClockRange({phy::kNarrowOfdm, order, true}, {-200, 0, 200});
     }
 }
 

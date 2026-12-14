@@ -53,6 +53,7 @@ class OfdmBurstReader {
 
     std::shared_ptr<OfdmBurstDecoder> decoder_;
     sync::ChirpDetection anchor_;
+    double start_;  // corrected anchor, without the analytic filter delay
     double ratio_;
     std::size_t delay_;
     std::size_t member_ = 0;
