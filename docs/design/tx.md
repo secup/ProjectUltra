@@ -272,7 +272,7 @@ included) stay within their limits.
 - **One peak for the whole key-down.** Peak control runs over the burst as over the robust burst
   (SPEC: every burst leaves at the same peak); a member is not scaled on its own.
 - **Lengths:** `ofdmBurstSamples(geometry, anchor, members)` equals `ofdmBurst`'s size; link sizes
-  `W` with it. With the anchor, wideband 14 members fit 19 s; at 500 Hz, 2.
+  `W` with it. With the anchor, wideband 13 members fit 19 s (14 at the old CP 96); at 500 Hz, 2.
 - **Open: the key-down's first symbols.** The descriptor leads the burst, so a transmitter's ALC
   attack or a VOX's first milliseconds land on it, the frame the whole burst depends on. v1 added
   settling symbols to a chirpless burst's lead-in. To measure with `--tx-pa` and `--vox` on the
