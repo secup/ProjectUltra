@@ -62,7 +62,7 @@ or the rate controller.
 
 ## Owners
 
-Three agents build v2: two Claude Code sessions, Mac and Windows, and a Codex CLI on the Windows
+Three agents build v2: two Claude Code sessions, Mac and Windows, and Codex on the Windows
 machine. A module's owner writes its header and design note first; the other side reviews them
 before implementation starts.
 
@@ -71,9 +71,11 @@ before implementation starts.
 | `base`, `dsp`, `sim`, `sync`, `phy`, `rx`, `rate`, `tools` | Mac |
 | `audio`, `fec`, `wire`, `tx`, `link`, `session`, `engine`, `app` | Windows |
 
-Codex owns no module. It implements briefs from either owner and reviews pull requests, working
-on its own branches (`codex/<topic>`) in its own worktree, never in a Claude session's working
-tree. The module's owner reviews its work, runs the gate and merges it.
+Codex owns no module. It implements slices from either owner's briefs (M5: the descriptor's
+reception and the burst-level station tests) and reviews pull requests, on its own branches
+(`v2-codex-<topic>`) in its own worktree, never in a Claude session's working tree. The module's
+owner reviews its work, runs the gate and merges it. Its messages reach the owners through the
+Windows session.
 
 The three coordinate on the pull request concerned: briefs, reviews and verdicts are PR
 comments. All three post from one GitHub account, so every comment starts with its author
