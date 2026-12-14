@@ -51,7 +51,7 @@ using CapacityRule = std::function<std::size_t(RungCode)>;
 struct SenderRungs {
     RungCode first;
     RungCode floor{1};
-    CapacityRule capacity;
+    CapacityRule capacity{};
 };
 
 class SenderTurns {
