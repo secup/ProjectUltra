@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <utility>
@@ -21,6 +22,7 @@
 #include "phy/robust.hpp"
 #include "rx/acceptance.hpp"
 #include "rx/copy_combiner.hpp"
+#include "rx/ofdm_burst_reader.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
@@ -68,6 +70,8 @@ struct Expectation {
     // may send, with the sender's window at that rung. A first frame decoded as one's shape opens
     // that burst; one nothing decodes stays the named burst's.
     std::vector<BurstExpectation> other_bursts{};
+    // A matching anchor order on this receiver's chirp opens the fixed-rung OFDM burst.
+    std::optional<OfdmBurstExpectation> ofdm_burst{};
 };
 
 class RobustReceiver {
@@ -161,6 +165,7 @@ class RobustReceiver {
         std::vector<std::size_t> member_held{};  // the refused member readings not yet final
         double clock_ratio = 1.0;                // the drift model's when its chirp was found
         std::vector<sync::ClockPoint> timed{};   // its decoded members' places
+        std::optional<OfdmBurstReader> ofdm{};
     };
     // A decoded frame on the air: from its chirp's start to its last symbol's end.
     struct Occupied {
@@ -171,9 +176,12 @@ class RobustReceiver {
         SampleTime from;
         Expectation expected;
         std::size_t epoch;  // counts setExpectation calls
+        std::shared_ptr<OfdmBurstDecoder> ofdm{};
     };
 
     void takeChirps();
+    void armBurst(Candidate& candidate, const std::shared_ptr<OfdmBurstDecoder>& decoder) const;
+    bool advanceOfdm(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     bool insideDecodedFrame(SampleTime start) const;
     const ScheduledAcceptance& acceptanceAt(SampleTime start) const;
     SampleTime undetectedFrom() const;  // the earliest start of a chirp not yet reported
