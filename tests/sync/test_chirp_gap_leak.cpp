@@ -27,7 +27,6 @@ namespace ultra::sync {
 namespace {
 
 // The design delay's second path (base's design delay, phy's CP rule).
-constexpr auto kDesignDelaySamples = static_cast<std::size_t>(phy::kDesignDelayS * kSampleRateHz);
 
 // The channel SNR (the PEP over the noise in 3 kHz) at which a rung's frames sit at a per-carrier
 // Es/N0 of `es_n0_db`, at final limit L. A data cell's power is the data's mean power spread over
@@ -98,10 +97,10 @@ tx::OfdmKeyDown densestKeyDown(const phy::OfdmGeometry& g, ChirpOrder order) {
 // with `second` a second path at the design delay too.
 double worstBlockCeilingDb(const tx::OfdmKeyDown& key_down, const ChirpGeometry& chirp,
                            ChirpOrder order, bool second) {
-    std::vector<float> audio(key_down.samples.size() + kDesignDelaySamples, 0.0F);
+    std::vector<float> audio(key_down.samples.size() + phy::kDesignDelaySamples, 0.0F);
     for (std::size_t n = 0; n < key_down.samples.size(); ++n) {
         audio[n] += key_down.samples[n];
-        if (second) audio[n + kDesignDelaySamples] += key_down.samples[n];
+        if (second) audio[n + phy::kDesignDelaySamples] += key_down.samples[n];
     }
     const std::vector<dsp::Complex> z = heard(audio);
     const ChirpPlace place{

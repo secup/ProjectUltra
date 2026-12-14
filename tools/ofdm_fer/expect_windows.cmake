@@ -13,7 +13,8 @@ if(NOT e STREQUAL "1;1" OR NOT f STREQUAL "0;0")
   message(FATAL_ERROR "48 samples late at 500 Hz: decoded ${e} at the default, ${f} at advance 4")
 endif()
 # A slow card leaves the FFT late on a nominal grid. The opposite sign opens into the CP.
-set(clock --rung 13 --fading awgn --snr-db 17 --seed 1001 --noise residual)
+# Open at the body with the design delay as CP so the slow card has no late margin.
+set(clock --rung 13 --fading awgn --snr-db 17 --seed 1001 --noise residual --cp 96 --advance 0)
 timing_run(slow ${clock} --clock-ppm -200)
 timing_run(fast ${clock} --clock-ppm 200)
 fields(lost slow 13)

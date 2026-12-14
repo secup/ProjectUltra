@@ -327,10 +327,7 @@ void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& 
 }  // namespace
 
 double windowAdvance(const FrameSetup& setup) {
-    const double design_delay = phy::kDesignDelayS * kSampleRateHz;
-    const double centre = std::max(
-        0.0, std::floor((static_cast<double>(setup.geometry.cp_samples) - design_delay) / 2.0));
-    return setup.advance.value_or(centre);
+    return setup.advance.value_or(static_cast<double>(phy::defaultOfdmAdvance(setup.geometry)));
 }
 
 FrameResult FrameRunner::run(std::uint64_t seed) {

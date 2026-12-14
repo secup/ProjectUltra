@@ -35,6 +35,24 @@ inline constexpr double kMaskDbc = -40.0;
 // TX filter's band (Codex on 571427c3).
 double adjacentChannelDbc(std::span<const float> audio, const phy::OfdmGeometry& geometry);
 
+// The powers adjacentChannelDbc reads (FFT bin powers, one-sided): each neighbour's and the whole
+// span's. Spans of one length add, so an ensemble's power-averaged ACPR is the sums' ratio
+// (adjacentChannelDbc of the sums), as an analyzer averaging over the transmission reads it.
+struct AdjacentPowers {
+    double below = 0.0;
+    double above = 0.0;
+    double all = 0.0;
+    AdjacentPowers& operator+=(const AdjacentPowers& other) {
+        below += other.below;
+        above += other.above;
+        all += other.all;
+        return *this;
+    }
+};
+AdjacentPowers adjacentChannelPowers(std::span<const float> audio,
+                                     const phy::OfdmGeometry& geometry);
+double adjacentChannelDbc(const AdjacentPowers& powers);
+
 // An OFDM band's transition, per geometry (it sets the filter's support: a key-down's lead and
 // tail, so burst timing and the ACK window, which must not depend on the rung): one of
 // kOfdmBandTransitionsHz, chosen with the clip rule (clip_rule.hpp, ofdmBandChoice). A (T, C, L)

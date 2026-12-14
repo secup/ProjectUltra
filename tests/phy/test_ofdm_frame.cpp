@@ -35,7 +35,9 @@ std::vector<std::uint8_t> randomAir(std::size_t bits, std::uint64_t seed) {
 }  // namespace
 
 ULTRA_TEST(theGeometriesAreCentredOnTheirBins) {
-    CHECK(symbolSamples(kWideOfdm) == 1120 && symbolSamples(kNarrowOfdm) == 2240);
+    CHECK(symbolSamples(kWideOfdm) == 1152 && symbolSamples(kNarrowOfdm) == 2240);
+    CHECK(centredAdvance(kWideOfdm) == 16 && defaultOfdmAdvance(kWideOfdm) == 24);
+    CHECK(centredAdvance(kNarrowOfdm) == 48 && defaultOfdmAdvance(kNarrowOfdm) == 48);
     CHECK(carrierBin(kWideOfdm, 0) == 3 && carrierBin(kWideOfdm, 58) == 61);
     CHECK(carrierBin(kNarrowOfdm, 0) == 54 && carrierBin(kNarrowOfdm, 20) == 74);
     for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
@@ -100,12 +102,12 @@ ULTRA_TEST(aShapeNeedsACoherentModulationAPilotSpacingOfTwoAndABit) {
     }
 }
 
-ULTRA_TEST(anExtendedPrefixIsForMeasurementsOnly) {
+ULTRA_TEST(aNonstandardPrefixIsForMeasurementsOnly) {
     const auto production = ofdmShape(kWideOfdm, {5}, 2592);
     CHECK(production.has_value());
     if (!production) return;
     OfdmShape trial = *production;
-    for (const std::size_t cp : {120U, 128U, 1024U}) {
+    for (const std::size_t cp : {96U, 120U, 1024U}) {
         trial.geometry.cp_samples = cp;
         CHECK(canModulate(trial));
         CHECK(!isValid(trial));
@@ -115,7 +117,7 @@ ULTRA_TEST(anExtendedPrefixIsForMeasurementsOnly) {
     }
     trial.geometry.cp_samples = kWideOfdm.fft_size + 1;
     CHECK(!canModulate(trial));
-    trial.geometry.cp_samples = kWideOfdm.cp_samples - 1;
+    trial.geometry.cp_samples = kDesignDelaySamples - 1;
     CHECK(!canModulate(trial));
     trial.geometry = kNarrowOfdm;
     ++trial.geometry.cp_samples;
@@ -253,9 +255,9 @@ float worstCellError(const OfdmTables& tables, std::span<const std::uint8_t> air
 // cell the point its air bits label, each pilot and spare cell its known value, each CP the
 // symbol's own tail, at a mean power of rms^2.
 ULTRA_TEST(aModulatedFrameReadsBackItsCells) {
-    OfdmGeometry extended = kWideOfdm;
-    extended.cp_samples = 128;
-    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm, extended}) {
+    OfdmGeometry trial = kWideOfdm;
+    trial.cp_samples = kDesignDelaySamples;
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm, trial}) {
         const OfdmTables tables = ofdmTables({.geometry = g,
                                               .modulation = Modulation::Qam16,
                                               .pilot_spacing = 8,

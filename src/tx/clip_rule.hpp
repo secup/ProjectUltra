@@ -38,6 +38,7 @@
 
 #include "base/rung.hpp"
 #include "phy/ofdm.hpp"
+#include "tx/band_filter.hpp"
 
 namespace ultra::tx {
 
@@ -57,7 +58,11 @@ struct ClipEffect {
     double limit;
     std::vector<double> coherent;
     std::vector<double> distortion;
-    double mask_dbc;  // the limited frame alone's worse neighbour (adjacentChannelDbc), worst frame
+    // The limited frames' worse neighbour, power-averaged over the measuring frames (the sums of
+    // adjacentChannelPowers): the mask as an analyzer averaging over the transmission reads it.
+    // Not the worst frame: that extreme grows with the frames' count (docs/design/tx.md).
+    AdjacentPowers mask_powers;
+    double mask_dbc;
     double peak_over_level;  // the limited frame's PEP over L x its data RMS, worst frame
 };
 

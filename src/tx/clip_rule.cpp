@@ -45,7 +45,7 @@ constexpr std::uint8_t kFirstOfdmRung = firstOfdmRung();
 constexpr std::array<OfdmClip, 10> kWideClips = {{
     {1.2, 1.6},
     {1.4, 1.6},
-    {1.6, 1.8},
+    {1.4, 1.6},
     {1.6, 1.8},
     {1.6, 1.8},
     {1.8, 2.0},
@@ -94,6 +94,7 @@ ClipEffect emptyEffect(double clip, double limit, const phy::OfdmGeometry& geome
             .limit = limit,
             .coherent = std::vector<double>(geometry.carriers, 0.0),
             .distortion = std::vector<double>(geometry.carriers, 0.0),
+            .mask_powers = {},
             .mask_dbc = -std::numeric_limits<double>::infinity(),
             .peak_over_level = 0.0};
 }
@@ -135,7 +136,7 @@ void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool fi
             const std::vector<DataCellPowers> cells = dataCellPowersPerCarrier(
                 m.tables, std::span<const float>(limited).subspan(frame.lead), reference);
             ClipEffect& effect = effects[pair++];
-            effect.mask_dbc = std::max(effect.mask_dbc, adjacentChannelDbc(limited, m.geometry));
+            effect.mask_powers += onAirAdjacentPowers(limited, m.geometry);
             effect.peak_over_level = std::max(effect.peak_over_level, outcome.peak_over_level);
             for (std::size_t c = 0; c < cells.size(); ++c) {
                 effect.coherent[c] += cells[c].coherent / (pep * pep);
@@ -170,6 +171,7 @@ std::vector<ClipEffect> measureEffects(const phy::OfdmGeometry& geometry, RungCo
         addFrame(m, reference, frame_index == 0, effects);
     }
     for (ClipEffect& effect : effects) {
+        effect.mask_dbc = adjacentChannelDbc(effect.mask_powers);
         for (std::size_t c = 0; c < geometry.carriers; ++c) {
             effect.coherent[c] /= static_cast<double>(frames);
             effect.distortion[c] = std::max(

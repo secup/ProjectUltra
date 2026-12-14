@@ -172,10 +172,10 @@ ofdm_fer_expect(decodes_at_a_dial_of_100_hz 0 "\\| 1/1 \\|.*\\| 100 \\| 1 \\|" -
 ofdm_fer_expect(gives_a_fractional_dial_back 0 "\\| 7[.]3 \\| 1 \\|" --rung 5 --snr-db 30
                 --frames 1 --dial-hz 7.3)
 # The advance and lock error reach the CP of the geometry given, no further.
-ofdm_fer_expect(refuses_an_advance_past_the_cp 2 ${usage} --rung 5 --snr-db 30 --advance 96.5)
+ofdm_fer_expect(refuses_an_advance_past_the_cp 2 ${usage} --rung 5 --snr-db 30 --advance 128.5)
 ofdm_fer_expect(refuses_a_negative_advance 2 ${usage} --rung 5 --snr-db 30 --advance -1)
 ofdm_fer_expect(refuses_a_lock_error_past_the_cp 2 ${usage} --rung 5 --snr-db 30
-                --lock-error -96.5)
+                --lock-error -128.5)
 ofdm_fer_expect(labels_the_advance_and_lock 0 "\\| 500 Hz, advance 192, lock -192 \\| awgn \\|.*\\| 1/1 \\|"
                 --rung 5 --snr-db 30 --frames 1 --fading awgn --geometry narrow --advance 192
                 --lock-error -192)

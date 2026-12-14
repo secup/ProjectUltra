@@ -102,7 +102,8 @@ OfdmFrameReader::Grid OfdmFrameReader::makeGrid(double cfo_hz) {
                                           {.first = origin_.first,
                                            .stride = origin_.stride,
                                            .cfo_hz = cfo_hz,
-                                           .backoff = origin_.advance},
+                                           .backoff = origin_.advance.value_or(static_cast<double>(
+                                               phy::defaultOfdmAdvance(front_end_->geometry())))},
                                           longest)};
 }
 

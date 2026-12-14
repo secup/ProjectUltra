@@ -2,6 +2,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -71,17 +72,20 @@ ULTRA_TEST(aCleanCopyLeavesNoResidual) {
 
 namespace {
 
-// Adds `delta` to cell (data symbol d, carrier c) of `audio`: a cosine over that symbol's body at
-// the carrier's bin (its mirror gets the conjugate). The CP is left alone; symbolCells reads the
-// body.
+// Adds `delta` to cell (data symbol d, carrier c) of `audio`: a cosine over that whole symbol at
+// the carrier's bin (its mirror gets the conjugate).
 void addToCell(const phy::OfdmGeometry& g, std::vector<float>& audio, std::size_t d, std::size_t c,
                std::complex<double> delta) {
-    const std::size_t body = (phy::kLtsSymbols + d) * phy::symbolSamples(g) + g.cp_samples;
+    // The whole symbol, its CP included (the tone is cyclic in it, as a modulated cell is), so any
+    // FFT window inside the CP reads delta: the receiver's sits defaultOfdmAdvance into it.
+    const std::size_t start = (phy::kLtsSymbols + d) * phy::symbolSamples(g);
     const auto n_fft = static_cast<double>(g.fft_size);
     const auto bin = static_cast<double>(phy::carrierBin(g, c));
-    for (std::size_t n = 0; n < g.fft_size; ++n) {
-        const double angle = 2.0 * std::numbers::pi * bin * static_cast<double>(n) / n_fft;
-        audio[body + n] +=
+    for (std::size_t n = 0; n < phy::symbolSamples(g); ++n) {
+        // Sample n of the symbol is body sample n - cp (mod the FFT size).
+        const double body_n = static_cast<double>(n) - static_cast<double>(g.cp_samples);
+        const double angle = 2.0 * std::numbers::pi * bin * body_n / n_fft;
+        audio[start + n] +=
             static_cast<float>(2.0 / n_fft * (delta * std::polar(1.0, angle)).real());
     }
 }
@@ -129,10 +133,21 @@ ULTRA_TEST(oppositeErrorsOnOneCarrierRaiseOnlyTheTotal) {
     std::vector<float> rendered(frame.reference);
     addToCell(g, rendered, cells.first, cells.carrier, e);
     addToCell(g, rendered, cells.second, cells.carrier, -e);
-    const auto moved =
-        symbolCells(g, rendered, phy::kLtsSymbols + cells.first)[cells.carrier] -
-        symbolCells(g, frame.reference, phy::kLtsSymbols + cells.first)[cells.carrier];
-    CHECK(std::abs(std::complex<double>(moved.real(), moved.imag()) - e) < 1e-3 * std::abs(e));
+    // The cell moves by e read at the body; the receiver's window, defaultOfdmAdvance earlier,
+    // reads it turned by the carrier's phase over the advance (Codex on 2309949d: 24 samples of
+    // bin 3 at CP 128 turn it 0.44 of |e| away).
+    const auto moved_at = [&](CellAperture aperture) {
+        const std::size_t symbol = phy::kLtsSymbols + cells.first;
+        const auto d = symbolCells(g, rendered, symbol, aperture)[cells.carrier] -
+                       symbolCells(g, frame.reference, symbol, aperture)[cells.carrier];
+        return std::complex<double>(d.real(), d.imag());
+    };
+    CHECK(std::abs(moved_at(CellAperture::Body) - e) < 1e-3 * std::abs(e));
+    const double turn =
+        -2.0 * std::numbers::pi * static_cast<double>(phy::carrierBin(g, cells.carrier)) *
+        static_cast<double>(phy::defaultOfdmAdvance(g)) / static_cast<double>(g.fft_size);
+    CHECK(std::abs(moved_at(CellAperture::Receiver) - e * std::polar(1.0, turn)) <
+          1e-3 * std::abs(e));
     std::size_t data_cells = 0;
     for (std::size_t i = 0; i < phy::dataSymbols(frame.tables.shape) * g.carriers; ++i)
         data_cells += frame.tables.roles[i] >= 0 ? 1 : 0;
@@ -142,7 +157,10 @@ ULTRA_TEST(oppositeErrorsOnOneCarrierRaiseOnlyTheTotal) {
     CHECK_NEAR(powers.total - clean.total, rise, 1e-3 * rise);
 }
 
-// Spare cells (a partial last symbol's) are no data: changing one leaves both readings.
+// Spare cells (a partial last symbol's) are no data: changing one leaves both readings, to the
+// float audio's rounding. Re-rounding the touched symbol moves them ~1e-9 whatever the tone's size
+// (measured 0.1x to 100x, and the same for a tone added and taken off again); a leak of this tone
+// into the readings would move them ~|5 - 3j|^2 / cells, about 1e-2.
 ULTRA_TEST(aSpareCellIsNoData) {
     const OneLabelFrame frame = oneLabelFrame(0x5A);
     const phy::OfdmGeometry& g = frame.tables.shape.geometry;
@@ -156,8 +174,9 @@ ULTRA_TEST(aSpareCellIsNoData) {
     std::vector<float> rendered(frame.reference);
     addToCell(g, rendered, symbols - 1, spare, {5.0, -3.0});
     const DataCellPowers powers = dataCellPowers(frame.tables, rendered, frame.reference);
-    CHECK_NEAR(powers.coherent, clean.coherent, 1e-9 * clean.coherent);
-    CHECK_NEAR(powers.total, clean.total, 1e-9 * clean.total);
+    constexpr double kRounding = std::numeric_limits<float>::epsilon();
+    CHECK_NEAR(powers.coherent, clean.coherent, kRounding * clean.coherent);
+    CHECK_NEAR(powers.total, clean.total, kRounding * clean.total);
 }
 
 }  // namespace ultra::tx

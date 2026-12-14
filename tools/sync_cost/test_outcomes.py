@@ -30,8 +30,8 @@ def check_records(path):
     assert [(int(row["snr_db"]), int(row["seed"])) for row in rows] == [
         (40, seed), (40, seed + 1), (42, seed), (42, seed + 1), (44, (1 << 64) - 1)]
     for row in rows:
-        assert row["geometry"] == "wide/cp96" and row["order"] == "down-up"
-        assert row["advance"] == "0"
+        assert row["geometry"] == "wide/cp128" and row["order"] == "down-up"
+        assert row["advance"] == "24"
         assert row["clip_ratio"] == "2.1" and row["passes"] == "4"
         assert row["acquired"] == row["handed"] == "success"
         assert row["acquired_wrong_order"] == row["handed_wrong_order"] == "0"

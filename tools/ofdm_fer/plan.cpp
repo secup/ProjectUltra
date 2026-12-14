@@ -138,7 +138,7 @@ bool readyTx(Plan& plan) {
 
 bool readPrefix(const std::string& value, Plan& plan) {
     const auto samples = whole(value, phy::kWideOfdm.fft_size);
-    if (!samples || *samples < phy::kWideOfdm.cp_samples) return false;
+    if (!samples || *samples < phy::kDesignDelaySamples) return false;
     plan.cp = static_cast<std::size_t>(*samples);
     return true;
 }

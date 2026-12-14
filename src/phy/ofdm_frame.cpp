@@ -64,7 +64,7 @@ std::optional<OfdmShape> ofdmShape(const OfdmGeometry& geometry, RungCode code,
 
 bool canModulate(const OfdmShape& shape) {
     OfdmShape standard = shape;
-    if (shape.geometry.cp_samples >= kWideOfdm.cp_samples &&
+    if (shape.geometry.cp_samples >= kDesignDelaySamples &&
         shape.geometry.cp_samples <= kWideOfdm.fft_size) {
         standard.geometry.cp_samples = kWideOfdm.cp_samples;
         if (standard.geometry == kWideOfdm) return isValid(standard);
