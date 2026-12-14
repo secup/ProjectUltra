@@ -238,13 +238,17 @@ ULTRA_TEST(aHighTrainingNoiseDrawKeepsTheNarrowDataChannel) {
     const auto noise = phy::noisePerCarrier(lts);
     CHECK(noise.size() == kBand.carriers);
     if (noise.size() != kBand.carriers) return;
-    const phy::ChannelInputs first{
+    const phy::ChannelInputs design{
         .lts = &lts, .noise = noise, .prior = phy::kDesignChannel, .stride = grid.stride};
     // A mean of K independent exponential bin powers has relative SD 1/sqrt(K).
     // Verify that the fixture still exercises the high tail.
     CHECK(mean(noise) > n0 * (1. + 3. / std::sqrt(static_cast<double>(kBand.carriers))));
-    checkFirstWeights(tables, cells, first, reference, n0);
-    checkResiduals(tables, cells, first, decision);
+    checkFirstWeights(tables, cells, design, reference, n0);
+
+    // The reader chooses once on the training noise, before the residual passes.
+    auto replay = design;
+    replay.prior = phy::choosePrior(tables, cells, design);
+    checkResiduals(tables, cells, replay, decision);
 }
 
 }  // namespace
