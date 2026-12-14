@@ -1537,3 +1537,22 @@ and run `ctest --test-dir build -C Release -R "^rx_" -V`.
 The output includes the per-bin summaries with peak control off too.
 These sample ceilings depend on the neighbouring data and filtering.
 They set no per-frame threshold, FER bound or on-air performance claim.
+
+### A high training-pair noise reading
+
+`tests/rx/test_ofdm_training_noise.cpp` replays a 500 Hz rung 4 DATA member
+at −5.281818 dB in 3 kHz with seed 1308. The payload goes through the
+transmitter's clip rule, band filter and limiter. Timing and the initial
+7.3 Hz offset are supplied so this test isolates the reader after acquisition.
+
+The training pair reads nearly twice the injected bin noise. A noiseless
+copy of the same waveform gives the channel power reference from the pilots.
+Using the training noise to weight the first estimate must leave its fitted
+power within the frame's mean interpolation error power of that reference.
+The first Wiener weights must explain more power than they leave unexplained.
+Repeat with the injected noise to separate the fit from the choice of weights.
+
+The residual test retains the training reading on all carriers for this
+particular draw. Check both the first pass and the final noise. Recompute
+the bit information on that grid and require the primary to deliver the
+original bytes in one attempt, within the reference decode's five iterations.
