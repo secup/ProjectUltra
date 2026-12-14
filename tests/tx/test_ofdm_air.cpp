@@ -172,13 +172,11 @@ void checkChirpLevel(const phy::OfdmGeometry& g, sync::ChirpOrder order,
     // (sync's meter) apart.
     const double tx_db = 20.0 * std::log10(key_down.chirp_amplitude);
     const double heard_db = 10.0 * std::log10(power / (kPep * kPep));
-    // The budget: sync's meter may itself bias its mean by 4 sigma / sqrt(200), 0.085 dB at 0 dB
-    // and above (test_chirp_level.cpp), and the chirp's level lands one for one on every channel
-    // SNR reading; tx stays inside it. Measured (deterministic, no noise): -0.0075 dB wideband,
-    // -0.026 dB at 500 Hz since the band covers the ramps' spread (it was -0.107).
-    constexpr double kBudgetDb = 0.085;
-    const double expected_db = g == phy::kNarrowOfdm ? -0.026 : -0.0075;
-    CHECK(std::abs(tx_db) <= kBudgetDb && std::abs(heard_db) <= kBudgetDb);
+    // Deterministic, no noise: -0.0075 dB wideband, -0.107 dB at 500 Hz, where the band stops at
+    // the sweep's ends and the filtered sweep overshoots 1.2 % at its ramps. The channel SNR
+    // reads that much low there, uncorrected (SPEC, One SNR scale; tx.md, sync.md): widening the
+    // band for the ramps broke the adjacent-channel mask (test_ofdm_mask.cpp).
+    const double expected_db = g == phy::kNarrowOfdm ? -0.107 : -0.0075;
     CHECK_NEAR(tx_db, expected_db, 0.005);
     CHECK_NEAR(heard_db, expected_db, 0.005);
 }
