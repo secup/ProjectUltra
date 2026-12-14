@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -280,6 +281,7 @@ struct Heard {
     std::vector<double> noise;
     double stride;
     phy::ChannelPrior prior;
+    std::optional<phy::ChannelPrior> fit;  // the best-fitting prior, the estimate regressed on it
 };
 
 // The residuals' noise where the data is, in place of the LTS's; a frame they cover nowhere is
@@ -300,8 +302,11 @@ void readResiduals(const phy::OfdmTables& tables, Heard& heard, FrameResult& res
 // The channel estimate, the soft cells and the turbo decode, judged against the sent information.
 void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& heard,
                  const Received& received, FrameResult& result) {
-    const phy::ChannelInputs inputs{
-        .lts = heard.lts, .noise = heard.noise, .prior = heard.prior, .stride = heard.stride};
+    const phy::ChannelInputs inputs{.lts = heard.lts,
+                                    .noise = heard.noise,
+                                    .prior = heard.prior,
+                                    .stride = heard.stride,
+                                    .fit = heard.fit};
     phy::ChannelEstimate estimate;
     if (!phy::estimateChannel(tables, *heard.cells, inputs, estimate)) return;
     phy::OfdmSoftCells soft;
@@ -350,10 +355,14 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
                 .stride = grid.stride,
                 .prior = setup_.prior};
     if (heard.noise.size() != g.carriers) return result;
-    if (setup_.choose_prior)
+    if (setup_.choose_prior) {
+        phy::ChannelPrior fit;
         heard.prior = phy::choosePrior(
             tables, cells,
-            {.lts = &lts, .noise = heard.noise, .prior = setup_.prior, .stride = grid.stride});
+            {.lts = &lts, .noise = heard.noise, .prior = setup_.prior, .stride = grid.stride},
+            &fit);
+        heard.fit = fit;
+    }
     if (setup_.noise == NoiseSource::Residual) readResiduals(tables, heard, result);
     decodeHeard(tables, state_->codec, heard, received, result);
     return result;

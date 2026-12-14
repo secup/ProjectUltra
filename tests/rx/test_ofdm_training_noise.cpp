@@ -245,9 +245,12 @@ ULTRA_TEST(aHighTrainingNoiseDrawKeepsTheNarrowDataChannel) {
     CHECK(mean(noise) > n0 * (1. + 3. / std::sqrt(static_cast<double>(kBand.carriers))));
     checkFirstWeights(tables, cells, design, reference, n0);
 
-    // The reader chooses once on the training noise, before the residual passes.
+    // The reader chooses once on the training noise, before the residual passes, and regresses
+    // its estimate on the prior that fits best.
     auto replay = design;
-    replay.prior = phy::choosePrior(tables, cells, design);
+    phy::ChannelPrior fit;
+    replay.prior = phy::choosePrior(tables, cells, design, &fit);
+    replay.fit = fit;
     checkResiduals(tables, cells, replay, decision);
 }
 

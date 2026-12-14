@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -221,6 +222,10 @@ struct ChannelInputs {
     ChannelPrior prior;
     double stride;
     std::size_t observations = kEstimateObservations;
+    // The prior the frame's own prediction error fits best (choosePrior's `fit`), where narrower
+    // than `prior`: estimateChannel regresses its estimate on the channel as this prior describes
+    // it. None: the estimate as `prior` gives it.
+    std::optional<ChannelPrior> fit = std::nullopt;
 };
 
 // The physical domain a frame's prior and stride are read in (channelInputsFit). ITU-R F.1487's
@@ -257,13 +262,15 @@ struct ChannelEstimate {
 // narrows to the widest step whose residuals' power over the noise sums within one standard
 // error (of the paired, cell-by-cell difference) of the least, and widens past the design's
 // only where the wider step sums more than one standard error below it. inputs.prior is not
-// read. The design channel's when the inputs do not fit.
+// read. The design channel's when the inputs do not fit. `fit`, if given, receives the prior
+// whose errors summed least, each term no wider than the chosen one's (the chosen prior where the
+// rule kept the least, or widened).
 // Why: one prior for every frame (the design channel's, ITU Poor) averaged a still, flat channel
 // over far fewer pilots than it allows and overstated the estimate's error there, and
 // understated it on Poor's own fades (Codex, 24,000 development frames: on AWGN the matched prior
 // decoded 9 % more frames at 500 Hz QPSK R1/4, 9 % wideband, 19 % at wideband r11, same level).
 ChannelPrior choosePrior(const OfdmTables& tables, const OfdmCells& cells,
-                         const ChannelInputs& inputs);
+                         const ChannelInputs& inputs, ChannelPrior* fit = nullptr);
 
 // Two-sided Wiener interpolation over the frame, time and frequency together, from the LTS pair's
 // mean and every heard pilot and spare cell. Joint, not one axis after the other: a separable
