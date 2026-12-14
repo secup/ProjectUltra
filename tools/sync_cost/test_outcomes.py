@@ -34,6 +34,11 @@ def check_records(path):
         assert row["acquired"] == row["handed"] == "success"
         assert row["acquired_wrong_order"] == row["handed_wrong_order"] == "0"
         assert row["acquired_attempts"] == row["handed_attempts"] == "1"
+        companions = int(row["companions"])
+        assert int(row["false_events"]) == companions + int(row["other_events"])
+        assert int(row["wrong_order_in_cp"]) == 0
+        for tag in ("reversed", "one_early", "one_late", "offset_33_43_hz"):
+            assert 0 <= int(row[tag]) <= companions
     # A new noise level on the same sent data must move its Es/N0 by exactly that offset.
     for lo, hi in zip(rows[:2], rows[2:4]):
         change = float(hi["data_es_n0_db"]) - float(lo["data_es_n0_db"])

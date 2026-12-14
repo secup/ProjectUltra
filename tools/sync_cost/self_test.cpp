@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "sync_cost/noise.hpp"
 #include "sync_cost/report.hpp"
 #include "sync_cost/statistics.hpp"
 #include "sync_cost/trial.hpp"
@@ -74,6 +75,32 @@ void plateau() {
           "one SNR cannot establish a crossing");
 }
 
+void eventClasses() {
+    const Lock placed{{}, sync::ChirpOrder::UpDown};
+    const Truth truth{placed, {}, 96.0, 28804.0, 4.0};
+    std::vector<Lock> locks(5, placed);
+    locks[0].order = sync::ChirpOrder::DownUp;
+    locks[1].origin.first = -truth.spacing - truth.cp - 8.0;
+    locks[1].origin.chirp_cfo_hz = -33.0;
+    locks[2].origin.first = truth.spacing + truth.cp - 8.0;
+    locks[2].origin.chirp_cfo_hz = 43.0;
+    locks[3].origin.first = locks[2].origin.first + 1.0;
+    locks[3].origin.chirp_cfo_hz = 38.0;
+    Events counts;
+    counts.add(extras(truth, locks));
+    check(counts.total() == 4 && counts.companions == 3 && counts.other == 1 &&
+              counts.wrong_order_in_cp == 1 && counts.reversed == 1 && counts.early == 1 &&
+              counts.late == 1 && counts.offset == 2,
+          "count both spacing boundaries on the receive clock, tag only companions");
+    const Events only = extras(truth, std::span(locks).first(1));
+    check(only.wrong_order_in_cp == 1 && only.total() == 0,
+          "a lone reversed detection inside the CP is associated");
+    counts.add(extras(truth, std::span(locks).subspan(1, 3)));
+    check(counts.total() == 7 && counts.companions == 5 && counts.other == 2 &&
+              counts.reversed == 1 && counts.early == 2 && counts.late == 2 && counts.offset == 4,
+          "without an associated event every detection is extra");
+}
+
 void scoring() {
     const auto key = checkKey();
     std::vector<std::uint8_t> content(wire::kHeadBytes);
@@ -81,14 +108,14 @@ void scoring() {
     wire::sealInfoBlock(content, key, sent);
     const auto& g = phy::kWideOfdm;
     const Lock correct{{}, sync::ChirpOrder::UpDown};
-    const Truth truth{correct, sent, static_cast<double>(g.cp_samples)};
+    const Truth truth{correct, sent, static_cast<double>(g.cp_samples), 28800.0, 0.0};
     std::vector<Lock> locks{correct};
     check(score(truth, {}, {}).result == Result::Miss, "no lock");
     locks[0].origin.first += truth.cp;
     check(score(truth, locks, {}).result == Result::DecodeFailure, "at CP");
     locks[0].origin.first += 1.0;
     locks.push_back(correct);
-    check(score(truth, locks, {}).result == Result::WrongLock && extras(truth, locks) == 1,
+    check(score(truth, locks, {}).result == Result::WrongLock && extras(truth, locks).total() == 1,
           "the strongest lock wins even outside the CP, with an extra event");
     locks[0] = correct;
     locks[0].order = sync::ChirpOrder::DownUp;
@@ -130,8 +157,7 @@ void cleanCapture(const phy::OfdmGeometry& g, sync::ChirpOrder order, double ppm
         check(std::isfinite(trial.es_n0_db) && trial.es_n0_db == first.es_n0_db,
               "repeatable data energy");
         check(trial.acquired.attempts == first.acquired.attempts &&
-                  trial.handed.attempts == first.handed.attempts &&
-                  trial.false_events == first.false_events,
+                  trial.handed.attempts == first.handed.attempts && trial.events == first.events,
               "repeatable attempts and extra events");
     }
 }
@@ -144,6 +170,8 @@ int selfTest() {
     censoredTail();
     plateau();
     scoring();
+    eventClasses();
+    checkExposure();
     cleanCapture(phy::kWideOfdm, sync::ChirpOrder::UpDown, 200.0);
     cleanCapture(phy::kNarrowOfdm, sync::ChirpOrder::DownUp, -25.0);
     std::puts("self-test passed");

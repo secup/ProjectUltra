@@ -10,7 +10,9 @@
 #include <string_view>
 
 #include "base/units.hpp"
+#include "sync_cost/noise.hpp"
 #include "sync_cost/statistics.hpp"
+#include "tx/ofdm_air.hpp"
 
 namespace ultra::synccost {
 
@@ -19,7 +21,8 @@ namespace {
 constexpr std::string_view kHeader =
     "rung,geometry,channel,order,dial_hz,clock_ppm,clip_ratio,passes,snr_db,seed,data_es_n0_db,"
     "false_events,acquired,acquired_wrong_order,acquired_attempts,acquired_alternate,"
-    "handed,handed_wrong_order,handed_attempts,handed_alternate";
+    "handed,handed_wrong_order,handed_attempts,handed_alternate,companions,other_events,"
+    "reversed,one_early,one_late,offset_33_43_hz,wrong_order_in_cp";
 
 std::ofstream openCsv(const std::string& path) {
     if (path.empty()) return {};
@@ -44,6 +47,11 @@ std::string row(const Arm& arm) {
     return std::format("{},{},{},{}", kNames.at(static_cast<std::size_t>(arm.result)),
                        static_cast<int>(arm.wrong_order), arm.attempts,
                        static_cast<int>(arm.alternate));
+}
+
+std::string row(const Events& e) {
+    return std::format("{},{},{},{},{},{},{}", e.companions, e.other, e.reversed, e.early, e.late,
+                       e.offset, e.wrong_order_in_cp);
 }
 
 struct Counts {
@@ -79,16 +87,18 @@ struct Counts {
         seconds += arm.seconds;
     }
 
-    void print(std::string_view arm, double db, double data_db, std::size_t events) const {
+    void print(std::string_view arm, double db, double data_db, const Events& events) const {
         const auto n = trials();
         const double frames = static_cast<double>(n);
         std::cout << std::format(
-            "| {} | {:.3f} | {} | {}/{} | {:.5f} | {} | {} | {} | {} | {} | "
+            "| {} | {:.3f} | {} | {}/{} | {:.5f} | {} | {} | {} | {} | {} ({}/{}) | {}/{}/{}/{} | "
+            "{} | "
             "{} | {} | {}/{} | {} | "
             "{:.3f} |\n",
             db, data_db, arm, success, n, static_cast<double>(n - success) / frames, missed,
-            wrong_lock, failed, wrong_accept, events, wrong_order, attempts, wins, retries,
-            retry_wrong, 1000.0 * seconds / frames);
+            wrong_lock, failed, wrong_accept, events.total(), events.companions, events.other,
+            events.reversed, events.early, events.late, events.offset, events.wrong_order_in_cp,
+            wrong_order, attempts, wins, retries, retry_wrong, 1000.0 * seconds / frames);
     }
 };
 
@@ -127,26 +137,26 @@ Point measure(Runner& runner, const Plan& plan, double db, std::ofstream& file) 
     Point point{db, {}};
     Counts acquired, handed;
     double power = 0.0;
-    std::size_t events = 0;
+    Events events;
     for (std::uint64_t f = 0; f < plan.frames; ++f) {
         const auto seed = plan.seed + f;
         const Trial t = runner.run(seed, db);
         acquired.add(t.acquired);
         handed.add(t.handed);
-        events += t.false_events;
+        events.add(t.events);
         power += powerRatioFromDb(t.es_n0_db);
         point.seeds.push_back(
             {t.acquired.result == Result::Success, t.handed.result == Result::Success});
         if (file.is_open())
-            file << std::format("{},{},{},{},{},{},{}\n", setupText(plan), db, seed, t.es_n0_db,
-                                t.false_events, row(t.acquired), row(t.handed));
+            file << std::format("{},{},{},{},{},{},{},{}\n", setupText(plan), db, seed, t.es_n0_db,
+                                t.events.total(), row(t.acquired), row(t.handed), row(t.events));
     }
     if (acquired.trials() != plan.frames || handed.trials() != plan.frames)
         throw std::logic_error("each arm must score every transmission exactly once");
     if (file.is_open()) file.flush();
     const double mean = dbFromPowerRatio(power / static_cast<double>(plan.frames));
     acquired.print("acquired", db, mean, events);
-    handed.print("handed", db, mean, 0);
+    handed.print("handed", db, mean, {});
     std::cout.flush();
     return point;
 }
@@ -177,16 +187,18 @@ void report(const Plan& plan) {
         setupText(plan), plan.seed);
     std::cout
         << "| PEP dB | data Es/N0 dB | arm | correct | FER | miss | wrong lock | decode failure "
-           "| wrong accept | false events "
-           "| correct, wrong order | FEC attempts | retry wins/tries "
+           "| wrong accept | false events (companions/other) | reversed/early/late/33-43 Hz "
+           "| wrong order within CP | correct, wrong order | FEC attempts | retry wins/tries "
            "| retry wrong accepts | CPU ms/frame |\n"
-           "|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+           "|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+           "\n";
     std::vector<Point> points;
     points.reserve(plan.snrs.size());
     for (const double db : plan.snrs)
         points.push_back(measure(runner, plan, db, file));
     if (file.is_open()) file.close();
     summary(plan, estimate(points));
+    reportNoise(tx::ofdmChirp(plan.setup.geometry), plan.seed, plan.noise_seconds);
 }
 
 }  // namespace ultra::synccost

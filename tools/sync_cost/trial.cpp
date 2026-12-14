@@ -14,6 +14,7 @@
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
 #include "sync_cost/cpu.hpp"
+#include "sync_cost/noise.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/ofdm_air.hpp"
 #include "wire/data_frame.hpp"
@@ -49,11 +50,48 @@ Arm score(const Truth& truth, std::span<const Lock> locks, const rx::OfdmDecisio
             decision.decode == rx::OfdmDecode::Alternate};
 }
 
-std::size_t extras(const Truth& truth, std::span<const Lock> locks) {
-    // At most one event can be assigned to this transmission.
-    const bool placed =
-        std::ranges::any_of(locks, [&](const Lock& lock) { return associated(truth, lock); });
-    return locks.size() - (placed ? 1U : 0U);
+void Events::add(const Events& events) {
+    wrong_order_in_cp += events.wrong_order_in_cp;
+    companions += events.companions;
+    other += events.other;
+    reversed += events.reversed;
+    early += events.early;
+    late += events.late;
+    offset += events.offset;
+}
+
+Events extras(const Truth& truth, std::span<const Lock> locks) {
+    // Attribute at most one event in the CP. Prefer the transmitted order here
+    // without changing the strongest candidate already used by the reader.
+    auto placed = locks.end();
+    for (auto it = locks.begin(); it != locks.end(); ++it) {
+        if (!associated(truth, *it)) continue;
+        if (placed == locks.end()) placed = it;
+        if (it->order == truth.sent.order) {
+            placed = it;
+            break;
+        }
+    }
+    Events counts;
+    for (auto it = locks.begin(); it != locks.end(); ++it) {
+        if (associated(truth, *it) && it->order != truth.sent.order) ++counts.wrong_order_in_cp;
+        if (it == placed) continue;
+        // Undo the two nominal spacings used to convert a detected chirp to a
+        // payload origin. Truth used two receive-clock spacings.
+        const double dt = it->origin.first - truth.sent.origin.first + 2 * truth.spacing_error;
+        if (std::abs(dt) > truth.spacing + truth.cp) {
+            ++counts.other;
+            continue;
+        }
+        ++counts.companions;
+        if (it->order != truth.sent.order) ++counts.reversed;
+        if (std::abs(dt + truth.spacing) <= truth.cp) ++counts.early;
+        if (std::abs(dt - truth.spacing) <= truth.cp) ++counts.late;
+        const double df = std::abs(it->origin.chirp_cfo_hz - truth.sent.origin.chirp_cfo_hz);
+        // Diagnostic band around the observed 38 Hz offset. Never used for selection.
+        if (df >= 33.0 && df <= 43.0) ++counts.offset;
+    }
+    return counts;
 }
 
 namespace {
@@ -141,8 +179,7 @@ rx::OfdmOrigin originOf(const phy::OfdmGeometry& g, double start, double ratio, 
 
 std::vector<Lock> acquire(const Recording& recording, const phy::OfdmGeometry& g) {
     const auto& chirp = tx::ofdmChirp(g);
-    constexpr double kFalseSweepsPerHour = 1.0;  // same false alarm rate as RobustReceiver
-    sync::ChirpDetector detector(chirp, kFalseSweepsPerHour);
+    sync::ChirpDetector detector(chirp, kNominalSweepsPerHour);
     std::vector<sync::ChirpDetection> found;
     detector.push(recording.real, found);
     detector.finish(found);
@@ -209,8 +246,13 @@ Trial Runner::run(std::uint64_t seed, double snr_db) {
     const Recording recording = render(setup_, job, sigma, random);
     const double rho = 1.0 + setup_.clock_ppm * 1e-6;
     const auto known = originOf(setup_.geometry, recording.frame, rho, setup_.dial_hz / rho);
-    const Truth truth{
-        {known, setup_.order}, block, static_cast<double>(setup_.geometry.cp_samples) * rho};
+    const auto spacing =
+        static_cast<double>(sync::sweepSpacingSamples(tx::ofdmChirp(setup_.geometry)));
+    const Truth truth{{known, setup_.order},
+                      block,
+                      static_cast<double>(setup_.geometry.cp_samples) * rho,
+                      spacing * rho,
+                      spacing * (rho - 1.0)};
     const double start = cpuSeconds();
     const auto locks = acquire(recording, setup_.geometry);
     const double search = cpuSeconds() - start;

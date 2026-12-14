@@ -42,9 +42,9 @@ bool channel(Plan& plan) {
 }
 
 std::optional<Plan> parse(std::span<const std::string> args) {
-    const auto options =
-        sweep::parseOptions(args, {"rung", "snr-db", "frames", "seed", "fading", "geometry",
-                                   "dial-hz", "clock-ppm", "order", "tx-clip", "outcomes"});
+    const auto options = sweep::parseOptions(
+        args, {"rung", "snr-db", "frames", "seed", "fading", "geometry", "dial-hz", "clock-ppm",
+               "order", "tx-clip", "outcomes", "noise-seconds"});
     if (!options) return std::nullopt;
     const auto get = [&](const std::string& key, const std::string& fallback = "") {
         return options->contains(key) ? options->at(key) : fallback;
@@ -59,13 +59,14 @@ std::optional<Plan> parse(std::span<const std::string> args) {
         return std::nullopt;
     const auto frames = sweep::parseCount(get("frames", "200"));
     const auto seed = sweep::parseCount(get("seed", "1"));
+    const auto noise = sweep::parseCount(get("noise-seconds", "0"));
     const auto dial = sweep::parseNumber(get("dial-hz", "7.3"));
     const auto clock = sweep::parseNumber(get("clock-ppm", "0"));
     const auto control = clip(get("tx-clip"));
     if (!frames || !*frames || *frames > 1000000 || !seed ||
         *seed > std::numeric_limits<std::uint64_t>::max() - (*frames - 1) || !dial ||
         std::abs(*dial) > sync::kMaxChirpCfoHz || !clock || std::abs(*clock) > 200.0 || !control ||
-        get("outcomes", "-").empty())
+        !noise || *noise > 108000 || get("outcomes", "-").empty())
         return std::nullopt;
     auto snrs = sweep::parseNumbers(get("snr-db"));
     if (!snrs) return std::nullopt;
@@ -81,6 +82,7 @@ std::optional<Plan> parse(std::span<const std::string> args) {
         *snrs,
         *frames,
         *seed,
+        *noise,
         get("outcomes")};
     if (!channel(plan)) return std::nullopt;
     return plan;
@@ -99,7 +101,8 @@ int main(int argc, char** argv) {
             std::cerr << "usage: sync_cost --rung R --snr-db S[,S...] --tx-clip off|ratio,passes "
                          "[--geometry wide|narrow] [--order up-down|down-up] "
                          "[--fading awgn|good|moderate|poor] [--frames 200] [--seed 1] "
-                         "[--dial-hz 7.3] [--clock-ppm 0] [--outcomes FILE] or --self-test\n";
+                         "[--dial-hz 7.3] [--clock-ppm 0] [--outcomes FILE] "
+                         "[--noise-seconds 0..108000] or --self-test\n";
             return 2;
         }
         ultra::synccost::report(*plan);
