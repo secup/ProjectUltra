@@ -240,6 +240,69 @@ answerer), across rung changes. To design in link before the engine relies on it
 - SPEC's M3 gate: a 1 KB file at -10 dB AWGN on a fixed seed list, goodput within 10 % of v1, on
   the production two-engine path.
 
+## Turn timing (M5 S4, to agree before it is built)
+
+**The problem.** The control step renders a job in the period before it keys (`submitJobs`,
+`submitData`: `tx::renderJob` once `keysNow`), so a hang-up still revokes it. A robust job or an
+ACK renders in milliseconds. An OFDM burst does not. Measured on the Windows desktop (one core,
+MSVC Release, `ofdmBurst` from member airs; Mac's Pi 5 is ~3-4x slower):
+
+| Burst | Members alone | Whole burst | Air |
+| --- | --- | --- | --- |
+| wideband rung 4, 13 members | 408 ms | 1,189 ms | 17.8 s |
+| wideband rung 9, 13 members | 436 ms | 547 ms | 17.8 s |
+| wideband rung 13, 13 members | 328 ms | 589 ms | 17.8 s |
+| 500 Hz rung 9, 2 members | 372 ms | 490 ms | 16.4 s |
+| 500 Hz rung 9, 4 members | 751 ms | 933 ms | 30.5 s |
+
+"Whole burst" adds the anchor, the descriptor and the join pass (`assembleMembers`); at wideband
+rung 4 the join pass alone is ~0.75 s (to explain: rung 9's is ~0.08 s).
+
+What that costs:
+- **The envelope.** `answerLateness` has no render term, and it must stay within
+  `kMaxAnswerLateness` (1.5 s; the slowest supported station's keying already takes ~1.2 s). A
+  Pi rendering a wideband burst after the ACK starts its chirp 2-4 s late. The receiver hears it
+  anyway (its burst expectation has no time window), so the cost is dead air: ~5-20 % of a turn.
+- **The simulator hides it.** Inline renders inside the period it keys, in zero modem time, so
+  every simulated goodput is optimistic by the render time, and the gate cannot see it.
+- **Control is blocked** for the render: frontend commands and receiver events wait behind it.
+
+**The design.**
+1. **Members are rendered when their frame is planned, not when the burst keys.** A member's
+   audio is a pure function of (geometry, rung, air bytes, clip settings): rendered alone and
+   limited alone (tx.md, Member joins), kept with its frame. A resend reuses it (tx.md already
+   says so; not built). New frames are planned and rendered at the sender's current rung while its
+   own burst and the peer's ACK are on the air, when its receiver is deaf or idle. An ACK that
+   changes the rung voids the new members' audio (rendered again at the new rung: one burst in a
+   rung change pays the render, as today).
+2. **After the ACK, only what the ACK decides:** the descriptor (one member) and the join pass.
+   The join pass becomes local: each member already meets the PEP alone, so only the samples
+   around each join (the previous member's last symbol and the next one's LTS precursor, plus the
+   filter's support) can pass it. Limiting those windows, not the whole burst, makes the after-ACK
+   work proportional to the joins, not the burst. The output must equal today's join pass within
+   `kLimitTolerance` (a pin against `assembleMembers` on the ensemble), or the reason it may not.
+3. **Rendering leaves the control thread.** Threaded, a render worker takes member jobs from
+   control over an `SpscQueue` and returns audio; control only plans, assembles and submits.
+   Inline renders in the step, as now.
+4. **Inline models the render latency, as it does decode.** A settings bound `render_bound`
+   (beside `decode_bound`): Inline submits a key-down no earlier than its decision plus
+   `render_bound`; threaded, the real-time gate checks every after-ACK render stays within it.
+   `answerLateness` gains `render_bound`, so the envelope assert covers it.
+
+**Budget.** After the ACK: the descriptor (~30 ms desktop, ~120 ms Pi wideband; ~190 / ~750 ms
+at 500 Hz) plus the local join pass. At 500 Hz the descriptor alone may be too slow on a Pi: it
+can be rendered before the ACK for both outcomes the window allows (it carries the window base
+and the count), or its fields that the ACK decides kept to a part rendered last. To measure
+before choosing.
+
+**Tests.**
+- Member audio from the cache equals `renderJob`'s, bit for bit; a resend reuses it; a rung change
+  voids it.
+- The local join pass against `assembleMembers` on the ensemble (PEP, references, mask).
+- Inline: a station with `render_bound` R keys its burst R after the ACK's decision, not before;
+  the goodput tests' expectations move by it, and that move is reported.
+- Threaded: the render worker's measured after-ACK time on the gate, against `render_bound`.
+
 ## Deafness
 
 A half-duplex station hears nothing from its key until it hears again: the receiver gets zeros for
