@@ -496,19 +496,24 @@ the right air length, and the right information length with an air length in ran
 
 1. **Acquire.** The chirp, as now: its start, its fractional part, its CFO and the clock ratio in
    force.
-2. **Slice.** `OfdmGridRead.first` is the first LTS symbol's CP start. The detector's start is the
-   pair's midpoint less half the nominal spacing D (`chirp_detector.cpp`), so with the sender's
-   sweeps rho D apart (rho, the clock ratio) the CP origin is the midpoint plus 1.5 rho D: the
-   detection's start plus 2 D + 1.5 D (rho - 1), plus the analytic filter's delay once and the
-   detection's fraction. The start plus 2 D alone misses it by -1.5 D (rho - 1): -8.64 samples
-   wideband and -15.84 at 500 Hz at +200 ppm, which no stride scaling removes. With the ratio
-   known the origin is exact; cold (rho taken as 1) that bias remains, and its test states it
-   against the CP. Two coordinates stay apart: the chirp's (its start, where the chirp's meter
-   reads) and the payload's origin. The robust frames' `frameFirst` (`robust_receiver.cpp`) takes
-   no ratio today, and its caller finds the chirp's meter by subtracting two nominal spacings from
-   it; it will take the same payload term, with the chirp's coordinate passed explicitly, so the
-   meter does not move (adding the term to the payload's origin alone would move it 8.64 samples
-   wideband at +200 ppm). `stride` is the symbol times the clock ratio.
+2. **Slice.** `OfdmGridRead.first` is the first LTS symbol's CP start. Let D be the sweep
+   spacing in samples, T the duration of one sweep, and `ρ = 1 + ε` the number of receiver
+   samples per sender sample. The matched peaks follow the sweep centres. Their midpoint
+   less half the nominal spacing gives a detected start late by `(D + T) ε / 2` to first order.
+   The CP starts `2 ρ D` receiver samples after the true chirp start. Its estimated origin is
+
+       detected start + fraction + 2 D + (1.5 D - T/2) ε + analytic filter delay
+
+   At +200 ppm a cold receiver using ρ = 1 is early by 6.24 samples wideband and 11.04 at
+   500 Hz. Correcting just the spacing by `1.5 D ε` leaves the origin late by 2.40 and 4.80
+   samples respectively. All signs reverse at -200 ppm. At the design delay the wideband FFT has
+   zero advance and no timing slack. The certified ratio must enter both the origin and
+   `stride`, the symbol length times ρ. The filter delay enters once.
+
+   Keep the chirp meter at the detector's coordinate. The robust receiver's `frameFirst`
+   (`robust_receiver.cpp`) currently takes no ratio and its caller recovers the meter
+   coordinate by subtracting two nominal spacings. When applying the same payload correction
+   there, pass the chirp coordinate explicitly so the meter stays fixed.
 
    **Fixed FFT placement (SPEC, FFT window).** The caller supplies the same advance for
    the LTS pair and data at both CFOs. In this calculation C is the CP length and D is the
@@ -697,10 +702,10 @@ the right air length, and the right information length with an air length in ran
 - Every rung on both geometries decodes at a high SNR (30 dB), through rx.
 - Coordinates, both of them (the chirp's, where its meter reads, and the payload's origin): the
   first and last symbol bodies' error against the truth, both orders, both geometries,
-  fractional starts, taps at 0 and 96 samples; at +200 and -200 ppm with the ratio known (the
-  origin exact, the chirp's meter unmoved), and cold (ratio 1, the -1.5 D (rho - 1) bias measured
-  and stated against the CP), each apart from the correlation's own bias and the window's
-  rounding; robust frames the same.
+  fractional starts, taps at 0 and 96 samples, ±200 ppm. With the ratio known, the corrected
+  origin cancels the first-order clock bias and leaves the chirp meter unmoved. Cold, check
+  the origin error `-(1.5 D - T/2) (ρ - 1)` against the CP. Account for path selection,
+  interpolation error and FFT window rounding separately. Test robust frames the same way.
 - Acquisition across the dial, -100 to +100 Hz.
 - CFO: an LTS symbol unheard (no floor: refused before decoding) and a cancelling sum (invalid:
   no correction, no retry, the floor kept); a coherent 0 (valid, error 0: a measured 0, no
