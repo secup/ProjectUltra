@@ -27,13 +27,38 @@ TSan builds, and lints: `tools/check_standards.py`, clang-format and clang-tidy.
 | `docs/design/<module>.md` | One design note per module |
 | `docs/decisions.md` | One line per decision, with its measurement |
 
-## Milestone
+## Status
 
-- **M0 Foundations**: done (layout, CMake, CI on three platforms, the standards linter).
-- **M1 Measurement first**: done (`dsp`; `sim`: channel models, channel server, virtual sound
-  device, TX/PA model, truth harness; the F.1487 gate in `docs/design/sim.md`).
-- **M2 Robust connect**: next (chirp sync and CFO, 16-FSK and DPSK, turbo control frames, `wire`,
-  CONNECT between two engines).
+Updated 2026-12-14. Every PR that finishes an M5 slice or passes a milestone gate updates this
+section in the same PR. The gates are SPEC's (Build order); each result is in the design note named.
+
+| Milestone | State | Gate result |
+| --- | --- | --- |
+| M0 Foundations | done | builds green on Linux, macOS and Windows; the linter fails a planted breach |
+| M1 Measurement first | done | channel models reproduce ITU-R F.1487 (`docs/design/sim.md`) |
+| M2 Robust connect | done | connect on 20 of 20 seeds at -12 dB AWGN and -8 dB Good (`docs/design/tools.md`, the M2 sign-off) |
+| M3 Robust data | done | 1 KB at -10 dB AWGN on 20 of 20 seeds, about 2.6x v1's goodput (#165) |
+| M4 OFDM PHY | done | every rung decodes at or below v1's measured anchors (`docs/design/phy.md`, the M4 gate) |
+| M5 OFDM link | **in progress** | the wideband matrix at or above v1 in every cell: not yet run |
+| M6 Narrowband (500 Hz) | to do | |
+| M7 Session features | to do | |
+| M8 Frontends (GUI, TNC, CLI) | to do | |
+| M9 Parity and cut-over | to do | |
+
+M5 is built in slices, each a working link that the next one extends:
+
+| Slice | What it adds | State |
+| --- | --- | --- |
+| S1 | One OFDM burst end to end: a fixed rung, the dual-chirp anchor, the members, the ACK | done: a 6 KB file end to end in sim (20 frames, 2 bursts, 2 ACKs, 63.5 s at 18.6 dB); control frames heard under the anchor; a burst with its first member erased answered on time (CP 128 #204, the burst on the air #205, its reception #206 and #207, the engine wiring) |
+| S2 | Each data frame carries its byte offset in the file | in progress |
+| S3 | The burst descriptor: rung and frame count on the air, re-cutting on a rung change | in progress |
+| S4 | Session and turn timing: render while the peer talks, key up on time | to do |
+| S5 | The rate controller across the OFDM rungs | to do |
+| S6 | Crossing between robust and OFDM; the 500 Hz geometry | to do |
+| S7 | Chirpless bursts, the burst-length sweep, the M5 gate matrix against v1 | to do |
+
+Speed is reported only from the M5 gate: S1's figures are a fixed rung's, without the descriptor
+or the rate controller.
 
 ## Owners
 
