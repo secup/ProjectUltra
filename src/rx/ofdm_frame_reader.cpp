@@ -138,7 +138,8 @@ void OfdmFrameReader::probe() {
     phase_ = Phase::Primary;
 }
 
-bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which) {
+bool OfdmFrameReader::readSoftCells(Grid& grid, std::size_t candidate, OfdmDecode which,
+                                    phy::OfdmSoftCells& soft) {
     const phy::OfdmTables& tables = *candidates_[candidate].tables;
     const phy::OfdmCells cells = grid.reader.prefix(symbolsOf(candidate));
     const phy::LtsReading lts = phy::readLts(cells, tables.lts, origin_.stride);
@@ -159,8 +160,14 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
         noise = std::move(residual.noise);
     phy::ChannelEstimate estimate;
     if (!phy::estimateChannel(tables, cells, inputs(), estimate)) return false;
-    phy::OfdmSoftCells soft;
     phy::ofdmSoftCells(tables, cells, estimate, {.per_carrier = noise}, soft);
+    return true;
+}
+
+bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which) {
+    phy::OfdmSoftCells soft;
+    if (!readSoftCells(grid, candidate, which, soft)) return false;
+    const phy::OfdmTables& tables = *candidates_[candidate].tables;
     std::vector<float> llrs(tables.shape.air_bits);
     phy::ofdmLlrs(tables, soft, llrs);
     fec::Codec& codec = *candidates_[candidate].codec;
@@ -170,9 +177,16 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
         llrs, {.accepts = acceptsBlock, .context = &accepts_}, info, candidates_[candidate].known);
     const double bits = phy::bitInformation(llrs);
     if (which == OfdmDecode::Primary) primary_bits_[candidate] = bits;
-    if (which == OfdmDecode::Primary && candidate == named_) decision_.outcome = outcome;
+    // Retain the named primary on total failure. Only an accepted attempt
+    // may replace it, including a different candidate with no DATA reading.
+    if ((which == OfdmDecode::Primary && candidate == named_) ||
+        outcome.stop == fec::DecodeStop::Accepted) {
+        decision_.outcome = outcome;
+        decision_.data_evidence = candidates_[candidate].data_member
+                                      ? phy::ofdmDataEvidence(tables, soft)
+                                      : phy::OfdmDataEvidence{};
+    }
     if (outcome.stop != fec::DecodeStop::Accepted) return false;
-    decision_.outcome = outcome;
     decision_.accepted = index_[candidate];
     decision_.reported = index_[candidate];
     decision_.info = std::move(info);

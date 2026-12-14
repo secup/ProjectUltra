@@ -17,6 +17,7 @@
 #include "dsp/fft.hpp"
 #include "fec/codec.hpp"
 #include "phy/ofdm.hpp"
+#include "phy/ofdm_evidence.hpp"
 #include "phy/ofdm_rx.hpp"
 #include "rx/acceptance.hpp"
 
@@ -28,7 +29,8 @@ namespace ultra::rx {
 struct OfdmCandidate {
     const phy::OfdmTables* tables;
     fec::Codec* codec;
-    fec::KnownBits known{};  // the caller keeps these bits alive with the tables
+    fec::KnownBits known{};    // the caller keeps these bits alive with the tables
+    bool data_member = false;  // request DATA evidence for this candidate
 };
 
 // Where the frame lies and what it was acquired at.
@@ -68,6 +70,7 @@ struct OfdmDecision {
     std::size_t fec_attempts = 0;
     std::size_t ffts = 0;                                            // the reader's symbol FFTs
     fec::DecodeOutcome outcome{fec::DecodeStop::NoEnergy, 0, 0.0F};  // the reported attempt
+    phy::OfdmDataEvidence data_evidence{};
 };
 
 class OfdmFrameReader {
@@ -110,6 +113,8 @@ class OfdmFrameReader {
     bool readThrough(Grid& grid, std::span<const dsp::Complex> stream, std::size_t offset,
                      std::size_t symbols);
     void probe();
+    bool readSoftCells(Grid& grid, std::size_t candidate, OfdmDecode which,
+                       phy::OfdmSoftCells& soft);
     bool decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which);
     OfdmDecision conclude(bool accepted);
     std::optional<OfdmDecision> step(std::span<const dsp::Complex> stream, std::size_t offset);

@@ -1320,6 +1320,40 @@ gave 2,507. A short transfer still occupies W slots on the wire. Repeats preserv
 the known end on descriptor loss and avoid exposing the short wideband window to
 that control wait. Recheck this budget before changing W.
 
+### DATA measurements and cost (M5 S5a)
+
+`RxEvent::data_evidence` owns one member's measurement. The burst reader
+requests it only for DATA. The frame reader keeps the named primary on
+failure and replaces the entire result on an accepted retry. A carrier
+count of zero means unavailable. Even a completely erased measurement
+has the geometry's full count. `phy::ofdmReferenceEvmDb` takes a re-encoded
+block for offline comparison only.
+
+Windows x64 Release, MSVC 19.44, measured against the S3 layout at
+`c9e4da69`. The summary occupies 480 bytes including its count. `RxEvent`
+grows from 208 to 688 bytes and the control queue's `RxItem` from 328 to
+808. Its 1,024 entries plus the spare slot add 492,000 bytes at construction.
+`StationEvent` remains 104 bytes. The frontend queue carries no extra copy.
+
+* With 2,592 usable cells, the reduction alone took about 31 µs of thread
+  CPU per member on rung 5 in both geometries and 229 µs wideband or 237 µs
+  at 500 Hz on rung 13. Medians of seven batches of 2,048 calls, cycling
+  constellation points with gain 1–27 and a 1/16 relative error. A successful
+  retry after a measured primary incurs two reductions. A refused retry
+  keeps the primary without a second reduction.
+* With `tests/rx/ofdm_air.hpp` at 30 dB and seed 3, alternate the request
+  off and on for 20 pairs after two warm-ups. At a 7.3 Hz chirp reading
+  use a 7.3 Hz dial for primary success and 13.3 Hz wideband or 9.3 Hz at
+  500 Hz for retry success. Both rungs gave identical allocation counts
+  and bytes in each pair (instrumented C++ new). The reduction itself made
+  zero such allocations. The existing decoder still allocates. Median
+  paired wall-time differences ranged from −0.10 to +0.48 ms across the
+  eight cases. These host timings cannot bound a real-time deadline.
+* The three inline station cases from `4ffb2f4f` linked against the new
+  receiver still placed the ACK at the exact rendered end plus the peer's
+  announced recovery and the guard, including after descriptor loss.
+  The thread and platform timing gates remain separate.
+
 ## The tone ACK receiver (M3)
 
 `rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives

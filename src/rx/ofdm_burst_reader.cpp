@@ -173,7 +173,8 @@ void OfdmBurstReader::startFrame() {
                             .phantom_bound_hz = sync::phantomBoundHz(sync::ofdmChirp(g)),
                             .advance = static_cast<double>(advance_)};
     auto& format = decoder_->format(rung_);
-    OfdmCandidate candidate{.tables = &format.tables, .codec = &format.codec};
+    OfdmCandidate candidate{
+        .tables = &format.tables, .codec = &format.codec, .data_member = rung_.has_value()};
     if (rung_) {
         reader_.emplace(decoder_->front, std::span(&candidate, 1), origin,
                         decoder_->expected.accepts);
@@ -239,7 +240,8 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                   .info = std::move(decision.info),
                   .evidence = evidence,
                   .outcome = decision.outcome,
-                  .member = member_};
+                  .member = member_,
+                  .data_evidence = decision.data_evidence};
     if (rung_) {
         ++member_;
     } else {

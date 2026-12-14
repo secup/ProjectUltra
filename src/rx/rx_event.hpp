@@ -11,6 +11,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
+#include "phy/ofdm_evidence.hpp"
 #include "sync/chirp.hpp"
 #include "wire/control_frame.hpp"
 
@@ -75,6 +76,8 @@ struct RxEvent {
     // verdicts give the exclusive end on the receiver clock, excluding the filter tail.
     std::optional<wire::Descriptor> descriptor{};
     std::optional<SampleTime> burst_end{};
+    // Only OFDM DATA members. The same attempt as the CFO and bit information.
+    phy::OfdmDataEvidence data_evidence{};
 };
 
 }  // namespace ultra::rx
