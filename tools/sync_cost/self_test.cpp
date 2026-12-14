@@ -1,6 +1,7 @@
 #include <cmath>
 #include <cstdio>
 #include <initializer_list>
+#include <span>
 #include <stdexcept>
 #include <utility>
 
@@ -249,10 +250,92 @@ void cleanCapture(const phy::OfdmGeometry& g, sync::ChirpOrder order, double ppm
     }
 }
 
+Floor floorSample(std::size_t count, std::size_t losses) {
+    Point point{48.0, std::vector<Pair>(count, {true, true})};
+    for (std::size_t i = 0; i < losses; ++i)
+        point.seeds.at(i).acquired = false;
+    const auto result = acquisitionFloor(std::span(&point, 1));
+    if (!result) throw std::runtime_error("missing measured floor");
+    return *result;
+}
+
+void floorLimits() {
+    // Independent Beta(k+1, n-k) quantiles at 0.95. Include the reflected tail.
+    const auto pass = floorSample(400, 3);
+    const auto fail = floorSample(400, 4);
+    check(std::abs(pass.upper95 - 0.019269229283088208) < 1e-13 &&
+              std::abs(fail.upper95 - 0.022736693591129883) < 1e-13,
+          "three losses certify two percent, four exceed the bound");
+    for (const auto channel : {"good", "moderate", "poor"}) {
+        check(floorVerdict(pass, channel, 9, true) == Verdict::Pass &&
+                  floorVerdict(fail, channel, 13, true) == Verdict::Fail,
+              "each wide fading order uses the same floor budget");
+    }
+    check(std::abs(floorSample(400, 0).upper95 - 0.007461355528799602) < 1e-13 &&
+              std::abs(floorSample(400, 200).upper95 - 0.5422695412781748) < 1e-13 &&
+              std::abs(floorSample(400, 399).upper95 - 0.9998717749855611) < 1e-13 &&
+              floorSample(400, 400).upper95 == 1.0,
+          "the exact limit is finite at both ends and across one half");
+    check(floorVerdict(pass, "awgn", 9, true) == Verdict::ReportOnly &&
+              floorVerdict(pass, "good", 5, true) == Verdict::ReportOnly &&
+              floorVerdict(fail, "poor", 13, false) == Verdict::ReportOnly &&
+              floorVerdict(floorSample(399, 0), "good", 13, true) == Verdict::ReportOnly,
+          "out-of-scope or short sweeps do not certify the floor");
+}
+
+void pairedFloor() {
+    std::vector<Point> sweep{{47.9, {{true, true}}}, {48.1, {{true, true}}}};
+    check(!acquisitionFloor(sweep), "no selection of a neighbouring SNR");
+    sweep.insert(sweep.begin() + 1, Point{48.0, std::vector<Pair>(401, {true, true})});
+    auto& pairs = sweep[1].seeds;
+    pairs[0] = {false, true};
+    pairs[1] = {true, false};
+    pairs[2] = {false, false};
+    pairs[399] = {false, true};
+    pairs[400] = {false, true};
+    const auto result = acquisitionFloor(sweep);
+    check(result && result->frames == 400 && result->handed_errors == 2 &&
+              result->handed_only == 2 &&
+              floorVerdict(*result, "poor", 13, true) == Verdict::ReportOnly,
+          "count only handed-only wins in the prefix and withhold judgment on handed errors");
+    pairs[1] = {false, true};
+    pairs[2] = {true, true};
+    const auto prefix = acquisitionFloor(sweep);
+    check(prefix && prefix->handed_only == 3 &&
+              floorVerdict(*prefix, "poor", 13, true) == Verdict::Pass,
+          "a fourth loss at seed index 400 must not change the registered verdict");
+}
+
+// CP128 wideband development records, 48 dB, 200 histories per order.
+// Keep the orders separate even when their seed numbers coincide.
+void developmentFloors() {
+    const auto read = [](std::initializer_list<std::size_t> failures) {
+        Point point{48.0, std::vector<Pair>(200, {true, true})};
+        for (const auto index : failures)
+            point.seeds.at(index).acquired = false;
+        const auto floor = acquisitionFloor(std::span(&point, 1));
+        if (!floor) throw std::logic_error("missing development floor");
+        return *floor;
+    };
+    // Zero-based offsets from seed 51301. The handed arm decoded every block.
+    const auto down = read({9, 14, 18, 20, 36, 60, 71, 90, 130, 182, 183});
+    const auto up = read({9, 14, 18, 36, 60, 62, 71, 90, 107, 113, 125, 130, 150, 181, 183});
+    const auto projected = read({9, 36});
+    check(down.handed_only == 11 && up.handed_only == 15 && projected.handed_only == 2 &&
+              std::abs(down.upper95 - 0.08939613810734556) < 1e-13 &&
+              std::abs(up.upper95 - 0.11313838826640052) < 1e-13 &&
+              std::abs(projected.upper95 - 0.03114259941408376) < 1e-13 &&
+              floorVerdict(projected, "poor", 13, true) == Verdict::ReportOnly,
+          "Poor rung 13 before and after timing projection");
+}
+
 }  // namespace
 
 int selfTest() {
     checkCounts();
+    floorLimits();
+    pairedFloor();
+    developmentFloors();
     pairedShift();
     censoredTail();
     plateau();

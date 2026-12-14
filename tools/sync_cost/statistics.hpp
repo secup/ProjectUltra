@@ -46,4 +46,21 @@ Estimate estimate(std::span<const Point> sweep);
 enum class Verdict : std::uint8_t { Pass, Fail, Refine, ReportOnly };
 Verdict verdict(const Estimate& result, std::string_view channel, std::size_t frames);
 
+// Predeclared PEP level and sample size per chirp order. The 2% limit bounds
+// goodput lost solely to acquisition when every handed frame decodes.
+inline constexpr double kFloorSnrDb = 48.0;
+inline constexpr std::size_t kFloorFrames = 400;
+inline constexpr double kFloorBudget = 0.02;
+
+struct Floor {
+    std::size_t frames;
+    std::size_t handed_errors;
+    std::size_t handed_only;
+    double upper95;
+};
+
+// Use the raw pairs in seed order, independent of the fitted crossing.
+std::optional<Floor> acquisitionFloor(std::span<const Point> sweep);
+Verdict floorVerdict(const Floor& result, std::string_view channel, std::uint8_t rung, bool wide);
+
 }  // namespace ultra::synccost
