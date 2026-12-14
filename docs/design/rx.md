@@ -1325,7 +1325,8 @@ that control wait. Recheck this budget before changing W.
 ### DATA measurements and cost (M5 S5a)
 
 `FrameEvidence::data_evidence` owns one member's measurement. The burst reader
-requests it only for DATA. The frame reader keeps the named primary on
+requests it only for DATA. Before decoding, the frame reader checks and
+copies the selected grid's LTS meter reading. It keeps the named primary on
 failure and replaces the entire result on an accepted retry. A carrier
 count of zero means unavailable. Even a completely erased measurement
 has the geometry's full count. `phy::ofdmReferenceEvmDb` takes a re-encoded

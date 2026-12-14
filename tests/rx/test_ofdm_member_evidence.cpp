@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 
 #include "base/rung.hpp"
@@ -70,6 +71,8 @@ void checkSameReading(const OfdmDecision& a, const OfdmDecision& b) {
     const auto& x = a.data_evidence;
     const auto& y = b.data_evidence;
     CHECK(a.read_cfo_hz == b.read_cfo_hz);
+    CHECK(std::isfinite(a.carrier_snr_db));
+    CHECK(a.carrier_snr_db == b.carrier_snr_db);
     CHECK(a.bit_information == b.bit_information);
     CHECK(x.carriers > 0 && x.carriers == y.carriers);
     CHECK(x.hard_evm_db == y.hard_evm_db);
@@ -110,6 +113,7 @@ ULTRA_TEST(memberEvidenceFollowsTheReportedAttempt) {
         }
         const auto missing = frame.read(0.0, false, true);
         CHECK(missing.decode == OfdmDecode::None && missing.fec_attempts == 0);
+        CHECK(missing.carrier_snr_db == -std::numeric_limits<double>::infinity());
         CHECK(missing.data_evidence.carriers == 0);
         CHECK(std::isnan(missing.data_evidence.hard_evm_db));
         CHECK(std::isnan(missing.data_evidence.information.per_bit.front()));
