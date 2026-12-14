@@ -21,7 +21,7 @@ namespace ultra::ofdmfer {
 
 // What every frame of a measurement point shares.
 // The noise per carrier the receiver's estimate and soft bits use.
-enum class NoiseSource {
+enum class NoiseSource : std::uint8_t {
     Truth,     // what the channel put on each carrier: the noise and the Doppler's ICI, through the
                // IF filter's power response
     Read,      // phy::noisePerCarrier, from the frame's LTS
@@ -61,6 +61,7 @@ struct FrameSetup {
     double lock_error = 0.0;
     std::optional<TxRender> tx = std::nullopt;  // none: phy's frame as modulated
     std::size_t data_cells = kProductionCells;  // the codeword's data cells
+    double clock_ppm = 0.0;  // rate error of the recording card, nominal grid at the receiver
 };
 
 // The FFT window's advance a setup reads with: its own, else the centre of the CP the design delay

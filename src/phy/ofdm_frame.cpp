@@ -62,6 +62,16 @@ std::optional<OfdmShape> ofdmShape(const OfdmGeometry& geometry, RungCode code,
     return shape;
 }
 
+bool canModulate(const OfdmShape& shape) {
+    OfdmShape standard = shape;
+    if (shape.geometry.cp_samples >= kWideOfdm.cp_samples &&
+        shape.geometry.cp_samples <= kWideOfdm.fft_size) {
+        standard.geometry.cp_samples = kWideOfdm.cp_samples;
+        if (standard.geometry == kWideOfdm) return isValid(standard);
+    }
+    return isValid(shape);
+}
+
 bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier) {
     // Carrier and symbol congruent mod d: no sum to wrap, whatever d.
     const std::size_t d = shape.pilot_spacing;
@@ -69,7 +79,7 @@ bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrie
 }
 
 std::size_t dataSymbols(const OfdmShape& shape) {
-    assert(isValid(shape));
+    assert(canModulate(shape));
     const auto bits = static_cast<std::size_t>(bitsPerSymbol(shape.modulation));
     const std::size_t cells = shape.air_bits / bits + (shape.air_bits % bits != 0 ? 1 : 0);
     std::size_t symbols = 0;
@@ -128,7 +138,7 @@ std::vector<std::int32_t> cellRoles(const OfdmShape& shape) {
 }
 
 OfdmTables ofdmTables(const OfdmShape& shape) {
-    assert(isValid(shape));
+    assert(canModulate(shape));
     return {.shape = shape,
             .constellation = constellationOf(shape.modulation),
             .lts = ltsCells(shape.geometry),

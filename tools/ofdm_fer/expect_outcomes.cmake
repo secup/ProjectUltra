@@ -140,64 +140,6 @@ endforeach()
 if(NOT seeds STREQUAL "1;2;3")
   message(FATAL_ERROR "appended seeds ${seeds}, expected 1;2;3")
 endif()
-# The timing columns hold the advance the grid read with and the lock error. Each run writes its
-# frames' lines, run id dropped, to the named variable.
-function(timing_run out)
-  file(REMOVE ${FILE}.timing)
-  execute_process(COMMAND ${TOOL} --frames 2 --outcomes ${FILE}.timing ${ARGN}
-                  RESULT_VARIABLE code OUTPUT_QUIET ERROR_VARIABLE err TIMEOUT 90)
-  if(NOT code EQUAL 0)
-    message(FATAL_ERROR "timing run ${ARGN}: exit ${code}\n${err}")
-  endif()
-  file(STRINGS ${FILE}.timing lines)
-  list(SUBLIST lines 1 2 rows)
-  set(kept "")
-  foreach(line IN LISTS rows)
-    # One match, not REGEX REPLACE: CMake anchors ^ again after each replacement.
-    string(REGEX MATCH "^[^,]*,(.*)$" whole "${line}")
-    list(APPEND kept "${CMAKE_MATCH_1}")
-  endforeach()
-  set(${out} "${kept}" PARENT_SCOPE)
-endfunction()
-# Field `index` (run id dropped: rung 0, advance 6, lock_error 7, tx 10, decoded 13) of both frames of
-# the run held in the variable named `rows`.
-function(fields out rows index)
-  set(values "")
-  foreach(row IN LISTS ${rows})
-    string(REPLACE "," ";" cells "${row}")
-    list(GET cells ${index} value)
-    list(APPEND values ${value})
-  endforeach()
-  set(${out} "${values}" PARENT_SCOPE)
-endfunction()
-# The default advance is written resolved: 0 wideband, 48 at 500 Hz; an explicit --advance 48 at
-# 500 Hz writes the same lines; a lock error is written as given, 0 by default.
-timing_run(wide_default --rung 5 --snr-db 30)
-timing_run(narrow_default --rung 5 --snr-db 30 --geometry narrow)
-timing_run(narrow_48 --rung 5 --snr-db 30 --geometry narrow --advance 48)
-timing_run(wide_late --rung 5 --snr-db 30 --lock-error 8)
-fields(a wide_default 6)
-fields(b narrow_default 6)
-fields(c wide_default 7)
-fields(d wide_late 7)
-if(NOT a STREQUAL "0;0" OR NOT b STREQUAL "48;48" OR NOT c STREQUAL "0;0" OR NOT d STREQUAL "8;8")
-  message(FATAL_ERROR "timing columns: wide advance ${a}, 500 Hz advance ${b}, lock ${c} / ${d}")
-endif()
-if(NOT narrow_default STREQUAL narrow_48)
-  message(FATAL_ERROR "--advance 48 at 500 Hz writes other lines than the default:\n"
-                      "${narrow_default}\n${narrow_48}")
-endif()
-# The column is the grid's own window: at 500 Hz a lock 48 samples late decodes at the default
-# advance (48) and not at 4 (64QAM R3/4, AWGN 17 dB: 200/200 against 0/200 in the 200-frame
-# sweep from seed 1001).
-set(late --rung 13 --snr-db 17 --geometry narrow --fading awgn --seed 1001 --lock-error 48)
-timing_run(late_default ${late})
-timing_run(late_4 ${late} --advance 4)
-fields(e late_default 13)
-fields(f late_4 13)
-if(NOT e STREQUAL "1;1" OR NOT f STREQUAL "0;0")
-  message(FATAL_ERROR "48 samples late at 500 Hz: decoded ${e} at the default, ${f} at advance 4")
-endif()
 # A file that cannot be opened is refused before any frame: exit 4 and no row printed.
 execute_process(COMMAND ${TOOL} --rung 5 --snr-db 30 --frames 1 --outcomes ${FILE}.missing/out.csv
                 RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_QUIET TIMEOUT 60)

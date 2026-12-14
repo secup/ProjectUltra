@@ -40,6 +40,8 @@ struct Plan {
     std::optional<double> tx_clip;
     // --frame-cells N: the codeword's data cells, a tool-only comparison; none: phy's 2592.
     std::optional<std::size_t> frame_cells;
+    std::optional<std::size_t> cp;  // extended wideband prefix, measurement only
+    double clock_ppm = 0.0;         // receiver clock relative to the transmitter
     std::vector<float> tx_taps;
 };
 

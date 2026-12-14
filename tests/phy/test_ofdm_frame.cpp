@@ -100,6 +100,28 @@ ULTRA_TEST(aShapeNeedsACoherentModulationAPilotSpacingOfTwoAndABit) {
     }
 }
 
+ULTRA_TEST(anExtendedPrefixIsForMeasurementsOnly) {
+    const auto production = ofdmShape(kWideOfdm, {5}, 2592);
+    CHECK(production.has_value());
+    if (!production) return;
+    OfdmShape trial = *production;
+    for (const std::size_t cp : {120U, 128U, 1024U}) {
+        trial.geometry.cp_samples = cp;
+        CHECK(canModulate(trial));
+        CHECK(!isValid(trial));
+        CHECK(!ofdmShape(trial.geometry, {5}, trial.air_bits));
+        CHECK(frameSamples(trial) ==
+              (kLtsSymbols + dataSymbols(*production)) * (kWideOfdm.fft_size + cp));
+    }
+    trial.geometry.cp_samples = kWideOfdm.fft_size + 1;
+    CHECK(!canModulate(trial));
+    trial.geometry.cp_samples = kWideOfdm.cp_samples - 1;
+    CHECK(!canModulate(trial));
+    trial.geometry = kNarrowOfdm;
+    ++trial.geometry.cp_samples;
+    CHECK(!canModulate(trial));
+}
+
 // The largest spacing a shape accepts: data symbol 0's one pilot is carrier 0, carrier 1 is data
 // (a rule summing carrier + d wrapped there and made carrier 1 a second pilot), so a wideband
 // QPSK frame of 116 bits - 58 cells - fills one data symbol: 3 symbols with the LTS pair, not 4.
@@ -231,7 +253,9 @@ float worstCellError(const OfdmTables& tables, std::span<const std::uint8_t> air
 // cell the point its air bits label, each pilot and spare cell its known value, each CP the
 // symbol's own tail, at a mean power of rms^2.
 ULTRA_TEST(aModulatedFrameReadsBackItsCells) {
-    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
+    OfdmGeometry extended = kWideOfdm;
+    extended.cp_samples = 128;
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm, extended}) {
         const OfdmTables tables = ofdmTables({.geometry = g,
                                               .modulation = Modulation::Qam16,
                                               .pilot_spacing = 8,

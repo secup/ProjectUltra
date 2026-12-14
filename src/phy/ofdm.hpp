@@ -67,6 +67,10 @@ struct OfdmShape {
 // least one air bit and at most kMaxOfdmAirBits.
 bool isValid(const OfdmShape& shape);
 
+// The modulator and its tables also support a wideband prefix extended up to a full FFT
+// for offline comparisons. isValid and ofdmShape still require a production geometry.
+bool canModulate(const OfdmShape& shape);
+
 // The pilot spacing of a rung's frame on a geometry: 8 wideband and 6 at 500 Hz, the same on
 // every rung. Measured on ITU Poor, and provisional until the finer measurement docs/design/phy.md
 // lists. At 500 Hz a symbol lasts twice as long, so a carrier's pilot comes back every 280 ms

@@ -219,8 +219,23 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--noise truth|read|flat|residual] [--if-filter LOW,HIGH]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
          [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C]
+         [--frame-cells N] [--cp N] [--clock-ppm P]
 ```
 
+- `--cp N` extends the wideband cyclic prefix for measurement, from 96 samples to at most
+  one FFT (1024). The LTS, carrier plan and information per frame stay fixed. Compare at
+  equal PEP with `--tx-clip` and charge every symbol, including both LTS symbols, for its
+  prefix. Goodput is the fraction decoded times information bits times 48000 divided by
+  frame samples. This excludes acquisition and turnaround. The production shape stays fixed.
+- `--clock-ppm P` sets the recording card offset within ±200 ppm. A negative value means a
+  slow receiver. The simulated card resamples the radio output before the analytic filter.
+  The receiver removes the known dial offset in its own Hz and keeps a nominal symbol stride.
+  Assume a perfect lock at the midpoint of the sweep centres. For spacing S and sweep length T,
+  the first LTS lies (3S − T)/2 nominal samples later (31200 wideband). The grid error there
+  is −P × 10⁻⁶ × (3S − T)/2 samples, plus any supplied lock error. The tool isolates this
+  clock walk and the resulting carrier offsets. It does not simulate a chirp detection.
+  Nonstandard prefixes and nonzero clocks disambiguate the outcomes' geometry, for example
+  `wide/cp128/ppm-100`. Explicit wideband 96 and zero ppm keep the default pairing key.
 - `--advance A`: the FFT window opens A samples (0 to the CP) before each symbol's body; by
   default the centre of the CP the design delay (2 ms, 96 samples) leaves free, (CP - 96) / 2
   floored: 0 wideband, 48 at 500 Hz. `--lock-error E`: the receiver's grid is placed E samples
