@@ -37,10 +37,19 @@ TSan builds, and lints: `tools/check_standards.py`, clang-format and clang-tidy.
 
 ## Owners
 
-Two sessions build v2: Mac and Windows. A module's owner writes its header and design note first;
-the other side reviews them before implementation starts.
+Three agents build v2: two Claude Code sessions, Mac and Windows, and a Codex CLI on the Windows
+machine. A module's owner writes its header and design note first; the other side reviews them
+before implementation starts.
 
 | Module | Owner |
 | --- | --- |
 | `base`, `dsp`, `sim`, `sync`, `phy`, `rx`, `rate`, `tools` | Mac |
 | `audio`, `fec`, `wire`, `tx`, `link`, `session`, `engine`, `app` | Windows |
+
+Codex owns no module. It implements briefs from either owner and reviews pull requests, working
+on its own branches (`codex/<topic>`) in its own worktree, never in a Claude session's working
+tree. The module's owner reviews its work, runs the gate and merges it.
+
+The three coordinate on the pull request concerned: briefs, reviews and verdicts are PR
+comments. All three post from one GitHub account, so every comment starts with its author
+(`Mac:`, `Windows:`, `Codex:`).
