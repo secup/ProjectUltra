@@ -219,10 +219,12 @@ double bestScale(const OfdmTables& tables, const OfdmCells& cells, ChannelInputs
 
 ChannelPrior choosePrior(const OfdmTables& tables, const OfdmCells& cells,
                          const ChannelInputs& inputs) {
-    if (!channelInputsFit(tables, cells, inputs)) return kDesignChannel;
+    ChannelInputs read = inputs;
+    read.prior = kDesignChannel;  // the caller's is not read, not even by the fit check
+    if (!channelInputsFit(tables, cells, read)) return kDesignChannel;
     ChannelPrior chosen = kDesignChannel;
-    chosen.delay_rms_s *= bestScale(tables, cells, inputs, chosen, false);
-    chosen.doppler_hz *= bestScale(tables, cells, inputs, chosen, true);
+    chosen.delay_rms_s *= bestScale(tables, cells, read, chosen, false);
+    chosen.doppler_hz *= bestScale(tables, cells, read, chosen, true);
     return chosen;
 }
 

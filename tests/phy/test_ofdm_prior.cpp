@@ -63,6 +63,14 @@ Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
                 .count() /
             kFrames;
+        if (frame == 1) {
+            // The caller's prior is not read: one outside its domain chooses the same.
+            ChannelInputs odd = inputs;
+            odd.prior.doppler_hz = std::nan("");
+            odd.prior.delay_rms_s = -1.0;
+            const ChannelPrior same = choosePrior(tables, cells, odd);
+            CHECK(same.doppler_hz == chosen.doppler_hz && same.delay_rms_s == chosen.delay_rms_s);
+        }
         out.narrower +=
             chosen.doppler_hz < c.prior.doppler_hz || chosen.delay_rms_s < c.prior.delay_rms_s ? 1
                                                                                                : 0;
