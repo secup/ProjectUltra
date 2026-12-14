@@ -163,10 +163,16 @@ any other an extra. 4200 chirps sent, 3905 found, none in the wrong order, no ex
 | ITU Moderate | 72 / 70 | 77 / 84 | 86 / 87 | 91 / 92 | 95 / 94 | 98 / 98 | 99 / 100 |
 
 Each order is found as often as the other. 30 minutes of noise: no chirp of either order.
-Through the whole path (`frame_probe sim --fading good --order alternate`: tx's frames, the
-simulated radios and air, rx's receiver), where a session asks which frame a FAILED one was (a
-Connect retry is UpDown; a first burst, DownUp): -4 to -16 dB, 2589 chirps found, every one in its
-sent order, 1637 of them frames no shape decoded (no misread in 1637: under 0.2 % at 95 %). With
+Through the whole path (tx's frames, the simulated radios and air, rx's receiver), where a session
+asks which frame a FAILED one was (a Connect retry is UpDown; a first burst, DownUp): `frame_probe
+sim --fading good --order alternate --snr-db S --seed K` at the default 7.3 Hz dial, `--repeats 5`
+at S = -6 to -16 dB (step 2) with K = 21-28, and `--repeats 6` at S = -4 to -12 dB with K = 31-38
+(2880 frames played). Each chirp found is matched one to one to the frame played there: 2610
+placed, none near no frame, none second at a frame, 270 played frames with no chirp found. Every
+one of the 2610 was read in its sent order, 1729 of them frames no shape decoded. No misread in
+1729 bounds the misread rate below 0.18 % (one-sided 95 %, 1 - 0.05^(1/1729)) if the frames are
+independent; within a sweep each seed's channel and noise repeat across the levels, so they are
+not quite. With
 each shape sent in both orders, the orders decode alike (of 144 a point, UpDown / DownUp: -4 dB
 99 / 107, -8 dB 50 / 51, -12 dB 19 / 21).
 CTest: `chirpGivesTimingAndCfoAcrossTheRange`, `chirpIsFoundAtLowSnr`,
@@ -270,10 +276,11 @@ measured 0.141, 0.075 and 0.070.
 ## Sound-card drift (M3)
 
 Two sound cards never share a clock: 20-50 ppm apart is common, cheap USB cards reach 100-200.
-One dual chirp cannot tell the clocks apart from the CFO (its two sweeps cancel the timing's
-share of the offset, 0.01 Hz at 100 ppm), so a burst is synchronized by its chirp and its members
-read at the stride times the session's ratio, never re-timed on their own (SPEC: per-member
-re-slicing lost about 50 % of bursts on fading). Uncorrected, it costs: three 16-FSK members at
+One dual chirp cannot tell the clocks apart from the CFO. Its raw reading includes a
+deterministic term that depends on the sweep order and the relative clock error (below).
+A burst is synchronized by its chirp. The receiver reads its members at the stride times
+the session's ratio. Re-slicing members individually lost about 50 % of bursts on fading
+(SPEC). Uncorrected, it costs: three 16-FSK members at
 -10 dB through a card 200 ppm off decoded 47 of 60 (the third 9 of 20) where told the ratio
 they decoded 60 of 60; DQPSK at -2 dB, 46 of 60 against 55.
 
@@ -306,6 +313,61 @@ they decoded 60 of 60; DQPSK at -2 dB, 46 of 60 against 55.
   by the eighth in 98.7 % of sessions under 8-sample misreadings (10 samples, ITU Good's: 87.9 %;
   200 ppm: 91.6 % by the fifth).
 
+### Clock bias in chirp CFO and timing
+
+Let the receiver take `1 + ε` samples per sender sample. Let `fc` be the sweep's centre
+frequency, `k` its positive rate in Hz/s, and `P` the start-to-start spacing in seconds
+(sweep plus gap). At zero dial offset on a single path a fast receiver sees the centre at
+`fc / (1 + ε)`, a shift of `-fc ε` to first order. Both sweep centres move with the clock,
+so the separation grows by `P ε`. The detector converts excess spacing to Hz by multiplying
+by `k/2` for UpDown or `-k/2` for DownUp. The two terms give
+
+    raw clock bias (Hz) = (-fc + sign * k P / 2) ε + O(ε²)
+    sign = +1 for UpDown, -1 for DownUp
+
+| Geometry | fc (Hz) | k (Hz/s) | P (s) | UpDown (Hz per unit ε) | DownUp (Hz per unit ε) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Wideband | 1500 | 4800 | 0.6 | -60 | -2940 |
+| 500 Hz | 1500 | 500 | 1.1 | -1225 | -1775 |
+
+At +100 ppm the wideband UpDown bias is only -0.006 Hz. Reversing the sweeps makes it
+-0.294 Hz. At 500 Hz and +200 ppm the DownUp bias reaches -0.355 Hz against the 0.5 Hz
+multipath phantom bound for a 2 ms path switch. These are distinct effects. The raw
+`ChirpDetection::cfo_hz` precedes payload processing. A robust frame's
+`FrameEvidence::cfo_hz` also includes any residual the demodulator removed.
+
+**M5 design.** Once the session has certified its clock estimate, subtract the predicted
+term for that geometry and order from the raw CFO used as a prior. Use the clock model's
+estimate at acquisition. Without a certified ratio keep the raw prior. A fixed subtraction
+would bias a matched pair of clocks and give the wrong sign when the receiver runs slow.
+Keep the existing CFO bounds and CRC rules.
+
+**Timing.** Write `T` for the duration of one sweep in seconds. The matched filter aligns
+the centres of the stretched and nominal sweeps. The centre of the first sweep moves by
+`T ε / 2` relative to the true start. The second moves by another `P ε` relative to its
+nominal position. Averaging the peaks cancels their opposite frequency shifts. After
+subtracting half the nominal spacing the detector's start, fraction included, reads late by
+
+    raw start bias (samples) = fs (P + T) ε / 2  to first order
+
+This term has the same sign for both orders. At 48 kHz the sensitivities are 26,400 samples
+per unit ε wideband and 50,400 at 500 Hz. At +200 ppm these predict +5.28 and +10.08
+samples. For a payload beginning at two spacings the correction to the nominal origin is
+`fs (1.5 P - T/2) ε`. The chirp meter keeps its own coordinate.
+
+**Calibration.** A noiseless `dualChirp` at half scale, including its gap, passed through
+`dsp::Resampler` with `sim::kCardResampler` and step `1/(1 + ε)`, then `ChirpDetector`
+at one false sweep per hour. Both orders and geometries, -200 to +200 ppm every 10 ppm
+and leads of 0.25, 0.5 and 1 s gave 492 cases. The largest absolute departure from the
+first-order law was 0.0004623 Hz, including peak interpolation and numerical error.
+The largest absolute start errors against the centre prediction were 0.0040014 samples
+wideband and 0.024627 samples at 500 Hz (rounded up). Independent simulated audio at
+40 dB AWGN, seed 42, dial offsets -100, -50, 0, 50 and 100 Hz and clock offsets -200, 0
+and +200 ppm gave start errors below 0.0036 and 0.0203 samples respectively.
+Rounding the noiseless maxima up to one significant digit gives 0.0005 Hz, 0.005 samples
+wideband and 0.03 samples at 500 Hz for the regression (`test_chirp_clock.cpp`, 0.75 s
+lead, -200, -100, 0, +100 and +200 ppm). These tolerances apply to that fixture only.
+
 ## Measured (AWGN; 40 seeds each, CFO 12 Hz)
 
 | SNR (3 kHz) | Found | CFO rms | Start rms |
@@ -319,6 +381,23 @@ Half are found at about -19 dB: S * TB = TB rho / (1 + rho) crosses 16 at an in-
 -18.9 dB, -19.7 dB in 3 kHz. The CFO and timing errors are at the Cramer-Rao bound (0.07 Hz and
 0.7 samples at -14 dB). On ITU Good (100 seeds) 99 % are found at -8 dB (v1's 16-FSK floor), 95 %
 at -10 dB and 88 % at -12 dB: the misses are fades of both paths.
+
+### Chirp lock error (measured)
+
+The strongest detection from `sync::ChirpDetector` was compared with the true start over
+200 seeds per point in the 2026-12-13 lock-error matrix. The spread about the mean,
+`sqrt(rms² - mean²)`, was under one sample on AWGN throughout that matrix. On ITU Good
+it was 9.8 samples wideband at -6 dB and 14.4 samples at 500 Hz. On ITU Poor at -6, 0,
+10 and 20 dB, respectively, it was 25.7, 19.6, 18.4 and 17.1 samples wideband, and 42.8,
+45.1, 46.6 and 46.6 samples at 500 Hz.
+
+The fixed two-path cases had little spread (at most 1.5 samples at 500 Hz) except when
+the wideband lock switched paths on `fixed10`. At -6 dB the mean was +80.2 samples and
+the rms 84.4, giving a spread of 26.3 samples. At 0 dB the mean was +7.7 and the rms
+17.6, giving 15.8 samples. At 10 and 20 dB the mean was +1.6 and the spread about 0.1.
+A fitted intercept absorbs a constant bias. `frame_probe` uses the largest measured
+spread for each geometry, rounded up to 27 samples wideband and 47 at 500 Hz.
+Doppler can move a lock outside the path-delay interval.
 
 ## Open
 
@@ -382,6 +461,33 @@ For a CP of C samples and delay span D the clean start error at zero advance
 is in [D−C, 0]. At the wideband design delay D = C = 96 there is no slack.
 Good leaves 72 early samples but still no late slack. Neither moving the window
 nor lengthening the CP follows from these observations alone.
+
+**Evidence capture.** The optional third argument to `ChirpDetector` is a
+span of caller-owned `ChirpEvidence` slots that outlive the detector. The
+two-argument constructor keeps no history. The correlator can supply both
+complex outputs before normalization at the same position as its statistic.
+On winning a pair, copy the up and down outputs at offsets −240 to +240
+about their respective integer peaks, in increasing lag order. Centre index
+240 is the selected local maximum before fractional interpolation. Preserve
+the reported detection alongside the samples. Within a direction a cluster's
+peak position identifies it uniquely because the tracker closes disjoint
+clusters. Opposite sweeps can have the same position.
+
+The ring is allocated once at construction. Its length is the maximum
+decision delay in statistic positions, `reportLag() − correlator.lag()`,
+plus both margins and the centre. Two complex floats per lag cost 1009152
+bytes wide or 2327936 at 500 Hz. Capture adds one ring write per sample
+and at most 962 complex copies per winning pair, including in `finish()`.
+A long push can wrap the ring after the decision without losing a snapshot.
+A full output span or missing history increments `droppedCaptures()` and
+leaves the ordinary detection intact. Read `captured()` on the same thread
+and consume or copy before `clearCapture()`, which resets both counts and
+keeps live history. No arrival decision or clock correction runs here.
+
+`test_chirp_capture.cpp` compares reported fields bit for bit and checks
+each saved complex lag against a separate unwrapped recording. It exercises
+both orders and geometries, coincident opposite sweeps, buffer exhaustion,
+clearing between sweeps and a pair reported at end of stream.
 
 **Scope.** Preserve acquisition, order, strength, raw CFO, report lag and
 the chirp meter's coordinate. The tracker already takes the earliest *qualified

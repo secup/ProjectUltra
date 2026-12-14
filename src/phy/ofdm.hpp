@@ -40,6 +40,12 @@ constexpr std::size_t symbolSamples(const OfdmGeometry& geometry) {
     return geometry.fft_size + geometry.cp_samples;
 }
 
+// The nominal FFT window is centred in the CP left by the design delay (rx.md).
+constexpr std::size_t defaultOfdmAdvance(const OfdmGeometry& geometry) {
+    constexpr auto kDelay = static_cast<std::size_t>(kDesignDelayS * kSampleRateHz);
+    return geometry.cp_samples > kDelay ? (geometry.cp_samples - kDelay) / 2 : 0;
+}
+
 constexpr double carrierSpacingHz(const OfdmGeometry& geometry) {
     return kSampleRateHz / static_cast<double>(geometry.fft_size);
 }
@@ -66,6 +72,10 @@ struct OfdmShape {
 // at least 2 (0 has no pilot grid, 1 makes every cell a pilot and leaves no room for data) and at
 // least one air bit and at most kMaxOfdmAirBits.
 bool isValid(const OfdmShape& shape);
+
+// The modulator and its tables also support a wideband prefix extended up to a full FFT
+// for offline comparisons. isValid and ofdmShape still require a production geometry.
+bool canModulate(const OfdmShape& shape);
 
 // The pilot spacing of a rung's frame on a geometry: 8 wideband and 6 at 500 Hz, the same on
 // every rung. Measured on ITU Poor, and provisional until the finer measurement docs/design/phy.md

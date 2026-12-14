@@ -3,6 +3,9 @@
 
 option(ULTRA_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(ULTRA_TSAN "Build with ThreadSanitizer" OFF)
+# The long air-session tests at a sanitizer's length (tests/check.hpp, kSanitizerSized): on with
+# either sanitizer; on its own, it runs those lengths without one, to measure or debug them.
+option(ULTRA_SANITIZER_SIZED "Run the long tests at their sanitizer length" OFF)
 
 function(ultra_apply_standards target)
   get_target_property(kind ${target} TYPE)

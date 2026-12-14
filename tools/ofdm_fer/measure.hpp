@@ -15,9 +15,11 @@ namespace ultra::ofdmfer {
 struct Point {
     std::uint64_t decoded = 0;
     std::uint64_t iterations = 0;
-    std::uint64_t residual_read = 0;   // --noise residual: frames the residuals read
-    std::uint64_t partial = 0;         // of those, frames with a carrier they did not cover
-    double rise_db = 0.0;              // the residual reading's rise over the LTS's, summed
+    std::uint64_t residual_read = 0;  // --noise residual: frames the residuals read
+    std::uint64_t partial = 0;        // of those, frames with a carrier they did not cover
+    double rise_db = 0.0;             // the residual reading's rise over the LTS's, summed
+    double es_n0_db = 0.0;  // with tx: the delivered coherent Es/N0's mean over the frames
+    double evm_db = 0.0;    // with tx: the data cells' distortion, its mean
     std::vector<std::uint8_t> frames;  // frame f (seed + f): kFrameDecoded | kFrameResidualRead
 };
 

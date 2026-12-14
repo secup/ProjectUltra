@@ -1,11 +1,14 @@
 # Measurement harnesses on the modem's own modules (docs/design/tools.md): no private decoder.
 
-add_executable(frame_probe frame_probe/capture.cpp frame_probe/main.cpp frame_probe/plan.cpp
-                           frame_probe/report.cpp frame_probe/simulate.cpp)
+add_executable(frame_probe frame_probe/capture.cpp frame_probe/main.cpp frame_probe/match.cpp
+                           frame_probe/plan.cpp frame_probe/report.cpp frame_probe/self_test.cpp
+                           frame_probe/simulate.cpp)
 target_include_directories(frame_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(frame_probe PRIVATE ultra_audio ultra_rx ultra_sim ultra_tx)
 ultra_apply_standards(frame_probe)
 
+# Placing the chirps found against the frames played: one to one, a tie never broken by vote order.
+add_test(NAME frame_probe_self_test COMMAND frame_probe self-test)
 # The probe end to end: its frames through the simulated air at 10 dB, every one decoded, and back
 # through a WAV file, and a raw .f32, to `read`.
 add_test(NAME frame_probe_sim COMMAND frame_probe sim --snr-db 10 --repeats 1 --require-all 1
@@ -38,7 +41,7 @@ set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_pro
 add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/measure.cpp ofdm_fer/outcomes.cpp
                         ofdm_fer/plan.cpp ofdm_fer/main.cpp)
 target_include_directories(ofdm_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ofdm_fer PRIVATE ultra_fec ultra_phy ultra_sim)
+target_link_libraries(ofdm_fer PRIVATE ultra_fec ultra_phy ultra_sim ultra_tx)
 ultra_apply_standards(ofdm_fer)
 # Smoke: QPSK R1/2 at 12 dB Es/N0 on ITU Good decodes every one of 8 frames over two jobs.
 add_test(NAME ofdm_fer_smoke COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good --frames 8
@@ -60,11 +63,18 @@ ofdm_fer_expect(reads_the_residuals 0 "read 4/4, partial 0, [+][0-9.]+ dB \\|" -
                 --fading good --frames 4 --noise residual --if-filter 300,2700)
 ofdm_fer_expect(prints_no_residuals_for_another_noise 0 "\\| 1 \\| - \\|" --rung 5 --snr-db 30
                 --frames 1 --noise read)
-add_test(NAME ofdm_fer_appends_its_outcomes
-         COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:ofdm_fer>
-                 -DFILE=${CMAKE_CURRENT_BINARY_DIR}/ofdm_fer_outcomes.csv
-                 -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_outcomes.cmake)
-set_tests_properties(ofdm_fer_appends_its_outcomes PROPERTIES TIMEOUT 120)
+# The independent CSV, timing and decode checks each get their own file and deadline.
+# Together the instrumented runs can exhaust one CTest timeout on a busy TSan builder.
+function(ofdm_fer_outcome_check name fixture)
+  add_test(NAME ofdm_fer_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:ofdm_fer>
+                   -DFILE=${CMAKE_CURRENT_BINARY_DIR}/ofdm_fer_${fixture}.csv
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_${fixture}.cmake)
+  set_tests_properties(ofdm_fer_${name} PROPERTIES TIMEOUT 120)
+endfunction()
+ofdm_fer_outcome_check(appends_its_outcomes outcomes)
+ofdm_fer_outcome_check(records_timing timing)
+ofdm_fer_outcome_check(decodes_at_the_selected_window windows)
 # The paired analysis of those outcomes (tools/ofdm_fer/paired_outcomes.py) on crafted files.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME ofdm_fer_pairs_its_outcomes
@@ -73,12 +83,50 @@ add_test(NAME ofdm_fer_pairs_its_outcomes
                  -DDIR=${CMAKE_CURRENT_BINARY_DIR}/paired_outcomes
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_paired.cmake)
 set_tests_properties(ofdm_fer_pairs_its_outcomes PROPERTIES TIMEOUT 60)
+# Its one-sided upper bound's convention on constructed draws (Codex on 5e1aca5b).
+add_test(NAME ofdm_fer_pairs_one_sided_bound
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
+                 --self-test)
 set(usage "usage: ofdm_fer")
 ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
 # A pilot spacing of 1 is refused (every cell a pilot); 0 (the geometry's own), 2 and 32 run.
 ofdm_fer_expect(refuses_pilot_spacing_1 2 ${usage} --rung 5 --snr-db 30 --frames 1
                 --pilot-spacing 1)
 ofdm_fer_expect(refuses_an_unknown_noise 2 ${usage} --rung 5 --snr-db 12 --noise measured)
+ofdm_fer_expect(refuses_short_cp 2 ${usage} --rung 5 --snr-db 30 --cp 95)
+ofdm_fer_expect(refuses_cp_longer_than_fft 2 ${usage} --rung 5 --snr-db 30 --cp 1025)
+ofdm_fer_expect(refuses_fractional_cp 2 ${usage} --rung 5 --snr-db 30 --cp 120.5)
+ofdm_fer_expect(refuses_cp_on_narrow 2 ${usage} --rung 5 --snr-db 30 --cp 128 --geometry narrow)
+ofdm_fer_expect(refuses_advance_past_cp 2 ${usage} --rung 5 --snr-db 30 --cp 120 --advance 121)
+ofdm_fer_expect(refuses_clock_out_of_range 2 ${usage} --rung 5 --snr-db 30 --clock-ppm -201)
+ofdm_fer_expect(runs_extended_cp_with_tx 0 "wide, CP 120, clock -50 ppm, advance 12"
+                --rung 5 --snr-db 30 --cp 120 --advance 12 --clock-ppm -50 --noise residual
+                --tx-clip 2.1 --frames 1)
+# --frame-cells: a whole number of bytes at every modulation (8 cells) up to phy's 2592; the row
+# names a shorter frame, and its frame decodes.
+ofdm_fer_expect(refuses_frame_cells_not_a_multiple_of_8 2 ${usage} --rung 5 --snr-db 30
+                --frame-cells 650)
+ofdm_fer_expect(refuses_frame_cells_past_production 2 ${usage} --rung 5 --snr-db 30
+                --frame-cells 2600)
+ofdm_fer_expect(refuses_frame_cells_under_8 2 ${usage} --rung 5 --snr-db 30 --frame-cells 0)
+# A frame too short for the rung's code (fec::isValid: the information and its 12 tail bits) is
+# refused before any row: 8 cells leave rung 4 no information, 16 leave rung 7 8 bits for the
+# tail; a list naming a valid rung first is refused whole. 8 cells carry rung 13, 24 rung 7.
+ofdm_fer_expect(refuses_frame_cells_with_no_information 2 ${usage} --rung 4 --snr-db 30
+                --frame-cells 8)
+ofdm_fer_expect(refuses_frame_cells_short_of_the_tail 2 ${usage} --rung 7 --snr-db 30
+                --frame-cells 16)
+ofdm_fer_expect(refuses_a_list_with_one_frame_too_short 2 "^${usage}" --rung 13,7 --snr-db 30
+                --frames 1 --frame-cells 16)
+ofdm_fer_expect(runs_8_cells_of_rung_13 0 "wide, 8 cells \\|[^\n]*\\| 1/1 \\|" --rung 13
+                --snr-db 40 --frames 1 --frame-cells 8)
+ofdm_fer_expect(runs_24_cells_of_rung_7 0 "wide, 24 cells \\|[^\n]*\\| 1/1 \\|" --rung 7
+                --snr-db 40 --frames 1 --frame-cells 24)
+# 2592 given is the production frame and named as the default names it.
+ofdm_fer_expect(names_2592_cells_as_production 0 "\\| 13 64QAM R3/4 \\| wide \\|" --rung 13
+                --snr-db 40 --frames 1 --frame-cells 2592)
+ofdm_fer_expect(runs_a_shorter_frame 0 "\\| 500 Hz, 648 cells \\|[^\n]*\\| 1/1 \\|" --rung 13
+                --snr-db 40 --frames 1 --geometry narrow --frame-cells 648)
 # The IF filter: -6 dB edges with a 100 Hz transition, its skirts inside 0 Hz .. Nyquist.
 ofdm_fer_expect(refuses_a_reversed_filter 2 ${usage} --rung 5 --snr-db 12 --if-filter 2700,300)
 ofdm_fer_expect(refuses_a_filter_to_0_hz 2 ${usage} --rung 5 --snr-db 12 --if-filter 0,2700)
@@ -102,6 +150,16 @@ ofdm_fer_expect(refuses_an_snr_just_below_minus_60 2 ${usage} --rung 5 --snr-db 
 ofdm_fer_expect(accepts_an_snr_of_120 0 "\\| 120 \\| 1/1 \\|" --rung 5 --snr-db 120 --frames 1)
 ofdm_fer_expect(accepts_an_snr_of_minus_60 0 "\\| -60 \\| 0/1 \\|" --rung 5 --snr-db -60
                 --frames 1)
+# --tx-clip: both arms, each its own row, at equal PEP; the clip's arm delivers more Es/N0.
+ofdm_fer_expect(runs_the_plain_tx_arm 0 "\\| 1/1 \\|[^\n]*\\| plain \\| -?[0-9.]+ \\| -?[0-9.]+ \\|" --rung 5 --snr-db 30
+                --frames 1 --fading awgn --tx-clip 1.3)
+ofdm_fer_expect(runs_the_clipped_tx_arm 0 "\\| 1/1 \\|[^\n]*\\| clip1[.]3 \\| -?[0-9.]+ \\| -?[0-9.]+ \\|" --rung 5
+                --snr-db 30 --frames 1 --fading awgn --tx-clip 1.3)
+ofdm_fer_expect(refuses_a_clip_of_0 2 ${usage} --rung 5 --snr-db 12 --tx-clip 0)
+# A clip whose float level would be zero, or under half the RMS, is refused in both tools.
+ofdm_fer_expect(refuses_a_clip_of_1e-60 2 ${usage} --rung 5 --snr-db 12 --tx-clip 1e-60)
+ofdm_fer_expect(refuses_a_clip_under_half 2 ${usage} --rung 5 --snr-db 12 --tx-clip 0.49)
+ofdm_fer_expect(refuses_a_clip_past_10 2 ${usage} --rung 5 --snr-db 12 --tx-clip 10.5)
 ofdm_fer_expect(refuses_a_dial_past_100_hz 2 ${usage} --rung 5 --snr-db 12 --dial-hz 100.001)
 ofdm_fer_expect(refuses_a_dial_of_1e308 2 ${usage} --rung 5 --snr-db 12 --dial-hz 1e308)
 ofdm_fer_expect(decodes_at_a_dial_of_minus_100_hz 0 "\\| 1/1 \\|.*\\| -100 \\| 1 \\|" --rung 5
@@ -198,12 +256,84 @@ connect_sweep_exits(connect_sweep_timeout_counts 3 --snr-db -12 --seeds 1 --time
 connect_sweep_exits(connect_sweep_good_unjudged 3 --snr-db -8 --fading good --seeds 1 --require 1
                     --require-judged 1)
 
+# The cost of finding an OFDM frame, measured against the same samples with known timing.
+add_executable(sync_cost sync_cost/main.cpp sync_cost/report.cpp sync_cost/self_test.cpp
+                         sync_cost/trial.cpp sync_cost/statistics.cpp sync_cost/cpu.cpp
+                         sync_cost/noise.cpp sweep_common/options.cpp)
+target_include_directories(sync_cost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(sync_cost PRIVATE ultra_rx ultra_sim ultra_tx)
+ultra_apply_standards(sync_cost)
+add_test(NAME sync_cost_self_test COMMAND sync_cost --self-test)
+function(sync_cost_expect name code pattern)
+  string(JOIN "|" args ${ARGN})
+  add_test(NAME sync_cost_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:sync_cost> "-DARGS=${args}"
+                   -DEXIT=${code} "-DPATTERN=${pattern}"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+endfunction()
+sync_cost_expect(clean 0 "acquired [|] 1/1 .*handed [|] 1/1"
+                 --rung 5 --snr-db 40 --tx-clip off --fading awgn --frames 1
+                 --order up-down --clock-ppm 200)
+sync_cost_expect(duplicate_level 2 "usage: sync_cost" --rung 5 --snr-db 1,1.0
+                 --tx-clip 1.6,4 --frames 1)
+sync_cost_expect(seed_overflow 2 "usage: sync_cost" --rung 5 --snr-db 1 --tx-clip off
+                 --seed 18446744073709551615 --frames 2)
+sync_cost_expect(fractional_passes 2 "usage: sync_cost" --rung 13 --snr-db 1 --tx-clip 2.1,1.5)
+sync_cost_expect(noise_duration 2 "usage: sync_cost" --rung 5 --snr-db 40 --tx-clip off
+                 --noise-seconds 108001)
+sync_cost_expect(noise_exposure 0 "Noise only: 1 s, pairs 0 .*Zero pairs, Poisson one-sided 95% upper 10784.63618/h"
+                 --rung 5 --snr-db 40 --tx-clip off --fading awgn --frames 1 --noise-seconds 1)
+sync_cost_expect(output_error 1 "sync_cost:" --rung 5 --snr-db 1 --tx-clip off
+                 --frames 1 --outcomes ${CMAKE_CURRENT_BINARY_DIR})
+
+add_test(NAME sync_cost_csv
+         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/sync_cost/test_outcomes.py
+                 $<TARGET_FILE:sync_cost>)
+
 # station_live: one station on a real sound card. CI has no card: it checks the command line.
 add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
 target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(station_live PRIVATE ultra_audio ultra_engine)
 ultra_apply_standards(station_live)
 add_test(NAME station_live_self_test COMMAND station_live --self-test)
+
+# ofdm_peak_probe: tx's OFDM peak control measured on phy's frames, before any channel.
+add_executable(ofdm_peak_probe ofdm_peak_probe/main.cpp ofdm_peak_probe/measure.cpp)
+target_include_directories(ofdm_peak_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ofdm_peak_probe PRIVATE ultra_tx ultra_sim)
+ultra_apply_standards(ofdm_peak_probe)
+add_test(NAME ofdm_peak_probe_smoke COMMAND ofdm_peak_probe --trials 2)
+add_test(NAME ofdm_peak_probe_self_test COMMAND ofdm_peak_probe --self-test)
+add_test(NAME ofdm_peak_probe_refuses_a_fractional_count COMMAND ofdm_peak_probe --trials 2.5)
+set_tests_properties(ofdm_peak_probe_refuses_a_fractional_count PROPERTIES WILL_FAIL TRUE)
+# One command line, its exit code and its output together (expect_exit.cmake).
+# A 500 Hz key-down is 445,634 samples, its filter designed with the response bound: about 50 s
+# alone in a Debug build, so a 60 s limit failed it under a loaded parallel ctest.
+function(peak_probe_expect name code pattern)
+  string(REPLACE ";" "|" args "${ARGN}")
+  add_test(NAME ofdm_peak_probe_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:ofdm_peak_probe> "-DARGS=${args}"
+                   -DEXIT=${code} "-DPATTERN=${pattern}" -DSECONDS=300
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+  set_tests_properties(ofdm_peak_probe_${name} PROPERTIES TIMEOUT 330)
+endfunction()
+# A transition the designer refuses for a geometry asked for exits 2 before any row: wideband's
+# flat edge is 117.1875 Hz, so a skirt that wide reaches 0 Hz.
+foreach(t 117.1875 120 400)
+  peak_probe_expect(refuses_a_${t}_hz_transition 2 "no band filter for wide" --trials 1
+                    --transition-hz ${t})
+endforeach()
+peak_probe_expect(runs_500_hz_alone_at_120_hz 0 "[|] 500 Hz [|] 6 [|] QPSK" --trials 1
+                  --transition-hz 120 --geometry narrow)
+# phy's spacing by default (6 at 500 Hz: 2592 QPSK cells in 149 symbols, a 445,634-sample key-down);
+# an override is labelled and shortens the frame (142 symbols at 8, 15,680 samples fewer).
+peak_probe_expect(spaces_500_hz_pilots_as_phy 0 "[|] 500 Hz [|] 6 [|] QPSK [|] none [|][^\n]*445634 / "
+                  --trials 1 --geometry narrow)
+peak_probe_expect(labels_an_overridden_spacing 0 "spacing overridden[^\n]*\n[^|]*[|][^\n]*\n[^\n]*\n[|] 500 Hz [|] 8 [|] QPSK [|] none [|][^\n]*429954 / "
+                  --trials 1 --geometry narrow --pilot-spacing 8)
+peak_probe_expect(refuses_another_geometry 2 "usage" --trials 1 --geometry poor)
+peak_probe_expect(refuses_a_clip_of_1e-60 2 "usage" --trials 1 --clip 1e-60)
+peak_probe_expect(refuses_a_clip_under_half 2 "usage" --trials 1 --clip 0.49)
 
 # The M3 gate: a file between two whole stations over the simulated air (docs/design/tools.md).
 find_package(Threads REQUIRED)

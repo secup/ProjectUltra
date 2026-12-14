@@ -213,7 +213,7 @@ ULTRA_TEST(aHoldAgesOutAfterMaxSendsBurstsOfItsShape) {
 // No held reception outlives half the data seq space of decoded frames, so none survives the
 // seq's wrap to meet a later frame of its seq (Codex on #135).
 ULTRA_TEST(noHoldOutlivesTheSeqsWrap) {
-    CHECK(CopyCombiner::kHoldDecodes == 32768);
+    static_assert(CopyCombiner::kHoldDecodes == 32768);
     sim::Random random(37);
     CopyCombiner combiner;
     const std::size_t id = keep(combiner, 0, 0, reception(randomBits(41), 0.5, random));

@@ -20,6 +20,9 @@ function(ultra_module_tests module)
     target_link_libraries(test_${module} PRIVATE ultra_${source})
   endforeach()
   ultra_apply_standards(test_${module})
+  if(ULTRA_SANITIZE OR ULTRA_TSAN OR ULTRA_SANITIZER_SIZED)
+    target_compile_definitions(test_${module} PRIVATE ULTRA_SANITIZER_SIZED=1)
+  endif()
   # The regular tests: as shards, or as one job (--shard 0/1); the bare executable runs every test,
   # the isolated ones too, so no ctest job runs it.
   if(DEFINED ULTRA_TEST_SHARDS_${module})
@@ -59,6 +62,11 @@ foreach(module IN LISTS ULTRA_MODULE_ORDER)
     ultra_module_tests(${module})
   endif()
 endforeach()
+
+if(TARGET test_phy)
+  find_package(Threads REQUIRED)
+  target_link_libraries(test_phy PRIVATE Threads::Threads)
+endif()
 
 # The runner's selection on its own fixture (tests/runner): which tests each mode runs, how often,
 # and that a misspelt --only name, a malformed shard or a wrong isolated list fails.
