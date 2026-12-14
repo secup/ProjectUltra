@@ -27,7 +27,8 @@ inline constexpr double kOfdmBandTransitionHz = 100.0;
 
 // An OFDM key-down's band: what it carries, its chirp's sweep and its frame's (the first and last
 // carriers' centres widened by half a spacing; phy's bins 3..61 wideband, 54..74 at 500 Hz):
-// 117.2 to 2882.8 Hz wideband, 1250 to 1769.5 Hz at 500 Hz. Not the chirp's ramps' spread beyond
+// 117.1875 to 2882.8125 Hz wideband (the carriers), 1250 to 1750 Hz at 500 Hz (the sweep; the
+// carriers span 1253.9 to 1746.1). Not the chirp's ramps' spread beyond
 // its ends: that passes the 500 Hz frame's sidelobes into its neighbours (tx.md).
 BandFilter ofdmBand(const phy::OfdmGeometry& geometry, const sync::ChirpGeometry& chirp,
                     double transition_hz = kOfdmBandTransitionHz);

@@ -131,7 +131,8 @@ which comes in its own tools PR; not yet on the air.
 - **One in-band filter** over the whole key-down, LTS and chirp included, as a radio's own filter
   treats it (`tx/band_filter.hpp`): linear phase; flat within 10^(-60/20) over the chirp's sweep
   joined to the frame's band (the outer carriers' centres widened by half a spacing: bins 3..61
-  wideband, 54..74 at 500 Hz): 117.2-2882.8 Hz wideband and 1250-1769.5 Hz at 500 Hz.
+  wideband, 54..74 at 500 Hz): 117.1875-2882.8125 Hz wideband, set by the carriers, and 1250-1750 Hz at 500 Hz, set by the
+  sweep (the carriers span 1253.9-1746.1; Codex on 5c37692c).
   - **The chirp's level.** Cut at the sweep's ends, the filtered chirp overshoots 1.2 % where each
     sweep ramps and, setting the key-down's peak, puts its plateau 0.107 dB under the PEP at
     500 Hz (wideband 0.0075 dB), deterministic and pinned in `test_ofdm_air.cpp` (Codex on
