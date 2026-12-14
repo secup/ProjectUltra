@@ -91,6 +91,9 @@ class RobustReceiver {
     // followed by its later members, each read as the burst's shape at its place and reported in
     // turn with its index; one that decodes as another shape (a control frame) has none.
     void setExpectation(Expectation expected, SampleTime from);
+    // A new call: the channel evidence learned on the last one's OFDM path is dropped
+    // (prior_pool.hpp). A call between the same stations otherwise keeps it for its memory.
+    void forgetChannel() { prior_pool_.reset(); }
     // setExpectation with nothing known.
     void setAcceptance(Acceptance accepts, SampleTime from) {
         setExpectation({.accepts = std::move(accepts), .known = {}}, from);
@@ -183,6 +186,7 @@ class RobustReceiver {
         std::shared_ptr<OfdmBurstDecoder> ofdm{};
     };
 
+    std::shared_ptr<PriorPool> priorPool(const Expectation& expected);
     void takeChirps();
     void armBurst(Candidate& candidate, const std::shared_ptr<OfdmBurstDecoder>& decoder) const;
     bool advanceOfdm(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
@@ -226,6 +230,7 @@ class RobustReceiver {
     void trimHistory();
 
     sync::ChirpGeometry geometry_;
+    std::shared_ptr<PriorPool> prior_pool_;         // the call's prior evidence on its OFDM path
     std::vector<RobustShape> shapes_;               // shortest on the air first
     std::vector<fec::Codec> codecs_;                // one per shape
     fec::InfoCheck check_;                          // the candidate being tried's acceptance

@@ -18,6 +18,7 @@
 #include "fec/codec.hpp"
 #include "ofdm_air.hpp"
 #include "phy/ofdm.hpp"
+#include "phy/ofdm_prior_choice.hpp"
 #include "phy/ofdm_rx.hpp"
 #include "phy/soft_bits.hpp"
 #include "rx/data_shape.hpp"
@@ -248,9 +249,9 @@ ULTRA_TEST(aHighTrainingNoiseDrawKeepsTheNarrowDataChannel) {
     // The reader chooses once on the training noise, before the residual passes, and regresses
     // its estimate on the prior that fits best.
     auto replay = design;
-    phy::ChannelPrior fit;
-    replay.prior = phy::choosePrior(tables, cells, design, &fit);
-    replay.fit = fit;
+    const phy::PriorChoice choice = phy::choosePrior(tables, cells, design);
+    replay.prior = choice.chosen;
+    replay.fit = choice.fit;
     checkResiduals(tables, cells, replay, decision);
 }
 

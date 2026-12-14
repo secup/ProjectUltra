@@ -14,6 +14,7 @@
 #include "ofdm_estimate_fixture.hpp"
 #include "ofdm_trial.hpp"
 #include "phy/ofdm.hpp"
+#include "phy/ofdm_prior_choice.hpp"
 #include "phy/ofdm_rx.hpp"
 
 namespace ultra::phy {
@@ -61,8 +62,9 @@ Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
         ChannelInputs inputs{
             .lts = &lts, .noise = noise, .prior = kDesignChannel, .stride = trial.grid.stride};
         const auto t0 = std::chrono::steady_clock::now();
-        ChannelPrior fit;
-        const ChannelPrior chosen = choosePrior(tables, cells, inputs, &fit);
+        const PriorChoice choice = choosePrior(tables, cells, inputs);
+        const ChannelPrior chosen = choice.chosen;
+        const ChannelPrior fit = choice.fit;
         out.choose_ms +=
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
                 .count() /
@@ -72,7 +74,7 @@ Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
             ChannelInputs odd = inputs;
             odd.prior.doppler_hz = std::nan("");
             odd.prior.delay_rms_s = -1.0;
-            const ChannelPrior same = choosePrior(tables, cells, odd);
+            const ChannelPrior same = choosePrior(tables, cells, odd).chosen;
             CHECK(same.doppler_hz == chosen.doppler_hz && same.delay_rms_s == chosen.delay_rms_s);
         }
         out.narrower +=

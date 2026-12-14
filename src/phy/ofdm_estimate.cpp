@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -56,6 +57,34 @@ double combined(double residual, std::size_t k_r, double lts, std::size_t k_l) {
     return total / static_cast<double>(n);
 }
 
+// The fit prior's correlations on the frame's grid, where inputs.fit is narrower than the prior
+// in a term (the estimate is regressed on it, and the residuals' predicted error priced under it).
+std::optional<prior::Correlations> fitCorrelations(const OfdmTables& tables, const OfdmCells& cells,
+                                                   const ChannelInputs& inputs) {
+    if (!inputs.fit || !(inputs.fit->doppler_hz >= 0.0) || !(inputs.fit->delay_rms_s >= 0.0) ||
+        (inputs.fit->doppler_hz >= inputs.prior.doppler_hz &&
+         inputs.fit->delay_rms_s >= inputs.prior.delay_rms_s))
+        return std::nullopt;
+    const OfdmGeometry& g = tables.shape.geometry;
+    return prior::correlationsFor(*inputs.fit, 2 * cells.symbols(), g.carriers,
+                                  0.5 * inputs.stride / kSampleRateHz, carrierSpacingHz(g));
+}
+
+// A left-out observation's predicted error under the fit prior, with the estimate's own (the
+// prior's) weights: E|H - h|^2 = P - 2 cross + w^T (P R + N) w. The prior's claim would price
+// the roughness of a channel as wide as the prior, which a channel nearer the fit has not: the
+// residual less that claim read the noise low (Codex, white wideband QPSK R1/4: the first
+// residual 0.981 of the noise). Equal to the claim where the fit is the prior.
+double fitError(CellEstimator& cell, const prior::Correlations& fit, const Observation& o,
+                double power, std::complex<double>& value, std::size_t left_out) {
+    const double claim = cell.estimate(o.half_symbol, o.carrier, value, left_out);
+    double cross = 0.0;
+    double estimate_power = 0.0;
+    cell.regression(fit, o.half_symbol, o.carrier, cross, estimate_power);
+    const double error = power - 2.0 * cross + estimate_power;
+    return std::isfinite(error) ? std::clamp(error, 0.0, claim) : claim;
+}
+
 // One pass of the residual reading: the residuals with inputs.noise weighting the estimate's
 // observations, segmented, then combined with the LTS pair's reading `floor` of `floor_readings`
 // readings a carrier (combined()). A carrier with no residual (a frame shorter than its pilot
@@ -67,6 +96,7 @@ ResidualNoise residualPass(const OfdmTables& tables, const OfdmCells& cells,
     const std::size_t carriers = tables.shape.geometry.carriers;
     const Prepared prepared = prepare(tables, cells, inputs);
     CellEstimator cell(prepared.observations, prepared.r, prepared.power, inputs.observations);
+    const std::optional<prior::Correlations> fit = fitCorrelations(tables, cells, inputs);
     std::vector<double> sums(carriers, 0.0);
     std::vector<double> predicted(carriers, 0.0);
     std::vector<std::size_t> counts(carriers, 0);
@@ -74,7 +104,8 @@ ResidualNoise residualPass(const OfdmTables& tables, const OfdmCells& cells,
         const Observation& o = prepared.observations[i];
         if (o.half_symbol < 2 * kLtsSymbols) continue;  // the LTS pair's mean: not a data symbol
         std::complex<double> value;
-        const double error = cell.estimate(o.half_symbol, o.carrier, value, i);
+        const double error = fit ? fitError(cell, *fit, o, prepared.power, value, i)
+                                 : cell.estimate(o.half_symbol, o.carrier, value, i);
         sums[o.carrier] += std::norm(o.value - value) * o.known_power;
         predicted[o.carrier] += error * o.known_power;
         ++counts[o.carrier];
@@ -139,89 +170,6 @@ std::vector<std::vector<double>> residualTrace(const OfdmTables& tables, const O
 
 namespace {
 
-// A prior's leave-one-out prediction errors over the frame: each pilot and spare cell of the data
-// symbols predicted from every other observation, its residual's power over its noise, in the
-// observations' order (the same cells under every prior).
-std::vector<double> predictionErrors(const OfdmTables& tables, const OfdmCells& cells,
-                                     const ChannelInputs& inputs) {
-    const Prepared prepared = prepare(tables, cells, inputs);
-    CellEstimator cell(prepared.observations, prepared.r, prepared.power, inputs.observations);
-    std::vector<double> errors;
-    for (std::size_t i = 0; i < prepared.observations.size(); ++i) {
-        const Observation& o = prepared.observations[i];
-        if (o.half_symbol < 2 * kLtsSymbols) continue;  // the LTS pair's mean: not a data symbol
-        std::complex<double> value;
-        cell.estimate(o.half_symbol, o.carrier, value, i);
-        errors.push_back(o.noise > 0.0 ? std::norm(o.value - value) / o.noise : 0.0);
-    }
-    return errors;
-}
-
-// The ladder's steps, wide to narrow: the design channel's term doubled, then halved three times.
-constexpr std::array<double, 5> kPriorScales{2.0, 1.0, 0.5, 0.25, 0.125};
-constexpr std::size_t kDesignStep = 1;  // the design channel's own term
-
-// How far `a`'s errors sum above `b`'s, in standard errors of the paired difference (cell by
-// cell, so the noise both priors see cancels); 0 where they do not differ at all.
-double excessInErrors(std::span<const double> a, std::span<const double> b) {
-    const auto n = static_cast<double>(a.size());
-    double sum = 0.0;
-    double squares = 0.0;
-    for (std::size_t i = 0; i < a.size(); ++i) {
-        const double d = a[i] - b[i];
-        sum += d;
-        squares += d * d;
-    }
-    if (n < 2.0) return 0.0;
-    const double variance = (squares - sum * sum / n) / (n - 1.0);
-    const double error = std::sqrt(std::max(0.0, variance) * n);
-    return error > 0.0 ? sum / error : (sum > 0.0 ? std::numeric_limits<double>::infinity() : 0.0);
-}
-
-// The scale of one of the prior's two terms, the other held at `base`. Narrower than the design
-// channel's: the widest step whose prediction errors sum at most one standard error above the
-// least (Breiman's one-standard-error rule); the least alone favours whichever narrow step drew
-// lucky residuals, and a prior narrower than the channel underprices the estimate's error and
-// loses the fade. Wider: only where its errors sum more than one standard error below the design
-// channel's (ITU Poor took the doubled Doppler on a tie and estimated 5 % worse).
-struct Scales {
-    double chosen;
-    double least;  // the step whose errors summed least
-};
-
-Scales bestScale(const OfdmTables& tables, const OfdmCells& cells, ChannelInputs inputs,
-                 ChannelPrior base, bool doppler) {
-    std::vector<std::vector<double>> errors;
-    std::vector<double> sums;
-    for (const double scale : kPriorScales) {
-        inputs.prior = base;
-        (doppler ? inputs.prior.doppler_hz : inputs.prior.delay_rms_s) *= scale;
-        errors.push_back(channelInputsFit(tables, cells, inputs)
-                             ? predictionErrors(tables, cells, inputs)
-                             : std::vector<double>{});
-        sums.push_back(errors.back().empty()
-                           ? std::numeric_limits<double>::infinity()
-                           : std::accumulate(errors.back().begin(), errors.back().end(), 0.0));
-    }
-    const auto least =
-        static_cast<std::size_t>(std::min_element(sums.begin(), sums.end()) - sums.begin());
-    const auto comparable = [&](std::size_t i, std::size_t j) {
-        return !errors[i].empty() && errors[i].size() == errors[j].size();
-    };
-    if (!std::isfinite(sums[least]) || !comparable(kDesignStep, kDesignStep)) return {1.0, 1.0};
-    const double fit = kPriorScales[least];
-    if (least < kDesignStep)
-        return {comparable(least, kDesignStep) &&
-                        excessInErrors(errors[kDesignStep], errors[least]) > 1.0
-                    ? fit
-                    : 1.0,
-                fit};
-    for (std::size_t i = kDesignStep; i < least; ++i)
-        if (comparable(i, least) && excessInErrors(errors[i], errors[least]) <= 1.0)
-            return {kPriorScales[i], fit};
-    return {fit, fit};
-}
-
 // The estimate regressed on the channel as the frame's best-fitting prior describes it, where
 // that prior is narrower than the estimate's. The one-standard-error rule keeps a prior wider
 // than the best fit, which averages fewer pilots than the channel allows; its estimate carries
@@ -244,24 +192,6 @@ void regressCell(const CellEstimator& cell, const prior::Correlations& fit, std:
 
 }  // namespace
 
-ChannelPrior choosePrior(const OfdmTables& tables, const OfdmCells& cells,
-                         const ChannelInputs& inputs, ChannelPrior* fit) {
-    ChannelInputs read = inputs;
-    read.prior = kDesignChannel;  // the caller's is not read, not even by the fit check
-    read.fit = std::nullopt;
-    if (fit != nullptr) *fit = kDesignChannel;
-    if (!channelInputsFit(tables, cells, read)) return kDesignChannel;
-    ChannelPrior chosen = kDesignChannel;
-    const Scales delay = bestScale(tables, cells, read, chosen, false);
-    chosen.delay_rms_s *= delay.chosen;
-    const Scales doppler = bestScale(tables, cells, read, chosen, true);
-    chosen.doppler_hz *= doppler.chosen;
-    if (fit != nullptr)
-        *fit = {.doppler_hz = kDesignChannel.doppler_hz * std::min(doppler.chosen, doppler.least),
-                .delay_rms_s = kDesignChannel.delay_rms_s * std::min(delay.chosen, delay.least)};
-    return chosen;
-}
-
 bool estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs,
                      ChannelEstimate& estimate) {
     if (!channelInputsFit(tables, cells, inputs)) {
@@ -277,21 +207,14 @@ bool estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const Cha
     CellEstimator cell(prepared.observations, prepared.r, estimate.power, inputs.observations);
     estimate.h.assign(symbols * carriers, {});
     estimate.error.assign(symbols * carriers, estimate.power);
-    const bool regressing = inputs.fit.has_value() &&
-                            (inputs.fit->doppler_hz < inputs.prior.doppler_hz ||
-                             inputs.fit->delay_rms_s < inputs.prior.delay_rms_s) &&
-                            inputs.fit->doppler_hz >= 0.0 && inputs.fit->delay_rms_s >= 0.0;
-    const prior::Correlations fit_r =
-        regressing ? prior::correlationsFor(*inputs.fit, 2 * cells.symbols(), carriers,
-                                            0.5 * inputs.stride / kSampleRateHz, spacing_hz)
-                   : prior::Correlations{};
+    const std::optional<prior::Correlations> fit_r = fitCorrelations(tables, cells, inputs);
     for (std::size_t s = 0; s < symbols; ++s) {
         for (std::size_t c = 0; c < carriers; ++c) {
             std::complex<double> value;
             double& error = estimate.error[s * carriers + c];
             error = cell.estimate(2 * (kLtsSymbols + s), c, value);
-            if (regressing)
-                regressCell(cell, fit_r, 2 * (kLtsSymbols + s), c, estimate.power, value, error);
+            if (fit_r)
+                regressCell(cell, *fit_r, 2 * (kLtsSymbols + s), c, estimate.power, value, error);
             estimate.h[s * carriers + c] =
                 dsp::Complex(value * std::conj(centring(c, spacing_hz, estimate.mean_delay_s)));
         }

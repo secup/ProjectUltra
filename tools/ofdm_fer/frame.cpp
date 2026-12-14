@@ -16,6 +16,7 @@
 #include "dsp/resampler.hpp"
 #include "fec/codec.hpp"
 #include "phy/constellation.hpp"
+#include "phy/ofdm_prior_choice.hpp"
 #include "rx/data_shape.hpp"
 #include "sim/card.hpp"
 #include "sim/noise.hpp"
@@ -356,12 +357,12 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
                 .prior = setup_.prior};
     if (heard.noise.size() != g.carriers) return result;
     if (setup_.choose_prior) {
-        phy::ChannelPrior fit;
-        heard.prior = phy::choosePrior(
+        // Each frame alone: the tool's frames are independent draws, not one call's path.
+        const phy::PriorChoice choice = phy::choosePrior(
             tables, cells,
-            {.lts = &lts, .noise = heard.noise, .prior = setup_.prior, .stride = grid.stride},
-            &fit);
-        heard.fit = fit;
+            {.lts = &lts, .noise = heard.noise, .prior = setup_.prior, .stride = grid.stride});
+        heard.prior = choice.chosen;
+        heard.fit = choice.fit;
     }
     if (setup_.noise == NoiseSource::Residual) readResiduals(tables, heard, result);
     decodeHeard(tables, state_->codec, heard, received, result);
