@@ -91,6 +91,28 @@ Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
     return out;
 }
 
+void checkPrior(const OfdmGeometry& g, const Case& c, double snr_db) {
+    const Arms a = arms(g, c, snr_db);
+    std::printf(
+        "prior %zu carriers %-8s %2.0f dB: true error design %.4f chosen %.4f "
+        "matched %.4f; reported/true design %.2f chosen %.2f matched %.2f; chosen "
+        "%.3f Hz %.3f ms, narrower %d/%d, %.1f ms\n",
+        g.carriers, c.name, snr_db, a.design.true_error, a.chosen.true_error, a.matched.true_error,
+        a.design.predicted_error / a.design.true_error,
+        a.chosen.predicted_error / a.chosen.true_error,
+        a.matched.predicted_error / a.matched.true_error, a.doppler_hz, a.delay_rms_s * 1e3,
+        a.narrower, kFrames, a.choose_ms);
+    CHECK(std::isfinite(a.chosen.true_error));
+    // Never meaningfully worse than the design channel's (Poor is the design channel: measured
+    // within 1 % there); on a still or slow channel well under it (measured 0.25-0.53 of it on
+    // AWGN and Good); on a fading channel narrower than its true terms in at most the
+    // one-standard-error rule's share (measured 0).
+    CHECK(a.chosen.true_error < 1.05 * a.design.true_error);
+    if (!c.fading || c.prior.doppler_hz < 0.5)
+        CHECK(a.chosen.true_error < 0.75 * a.design.true_error);
+    if (c.fading) CHECK(a.narrower <= 2);
+}
+
 }  // namespace
 
 // The prior a frame reads from its own prediction error, against the design channel's (one prior
@@ -102,31 +124,10 @@ Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
 // design is Poor's own); 500 Hz alike. A choice costs 11 ms a wideband frame and 7 ms at 500 Hz
 // on an M-series Mac (nine leave-one-out passes).
 ULTRA_TEST(aFramesOwnPriorEstimatesAsWellAsItsChannels) {
-    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
-        for (const Case& c : kOfdmCases) {
-            for (const double snr_db : {5.0, 20.0}) {
-                const Arms a = arms(g, c, snr_db);
-                std::printf(
-                    "prior %zu carriers %-8s %2.0f dB: true error design %.4f chosen %.4f "
-                    "matched %.4f; reported/true design %.2f chosen %.2f matched %.2f; chosen "
-                    "%.3f Hz %.3f ms, narrower %d/%d, %.1f ms\n",
-                    g.carriers, c.name, snr_db, a.design.true_error, a.chosen.true_error,
-                    a.matched.true_error, a.design.predicted_error / a.design.true_error,
-                    a.chosen.predicted_error / a.chosen.true_error,
-                    a.matched.predicted_error / a.matched.true_error, a.doppler_hz,
-                    a.delay_rms_s * 1e3, a.narrower, kFrames, a.choose_ms);
-                CHECK(std::isfinite(a.chosen.true_error));
-                // Never meaningfully worse than the design channel's (Poor is the design
-                // channel: measured within 1 % there); on a still or slow channel well under it
-                // (measured 0.25-0.53 of it on AWGN and Good); on a fading channel narrower than
-                // its true terms in at most the one-standard-error rule's share (measured 0).
-                CHECK(a.chosen.true_error < 1.05 * a.design.true_error);
-                if (!c.fading || c.prior.doppler_hz < 0.5)
-                    CHECK(a.chosen.true_error < 0.75 * a.design.true_error);
-                if (c.fading) CHECK(a.narrower <= 2);
-            }
-        }
-    }
+    for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm})
+        for (const Case& c : kOfdmCases)
+            for (const double snr_db : {5.0, 20.0})
+                checkPrior(g, c, snr_db);
 }
 
 }  // namespace ultra::phy
