@@ -332,6 +332,23 @@ Pure, on seqs, words and sample times: no audio, no waveform.
   together through a fade deeper than one step, the transmitted rung and mark fed back, delivery
   required before the send limit; again with a lost command and a spurious flipped mark. rate
   only gets the evidence `decoded` means here: DATA members of the call at the mark's shape.
+- **An adaptive OFDM carrier mask** (agreed with Mac 2026-12-13; M6-scale, designed and measured
+  before it is built). Behind a radio IF narrower than the wideband carriers (140-2859 Hz) the edge
+  carriers are erased: 8 of 59 behind 300-2700 Hz, which costs 64QAM R3/4 4-9 dB and floors it on
+  ITU Good (Mac's IF sweep, phy.md). The first candidate: the receiver reads each carrier's SNR from
+  the OFDM frames it already demodulates (the LTS and the pilots, per carrier), and its ACK names
+  the edge carriers it cannot use; the sender drops them from the next burst. It costs no air,
+  and it follows a filter changed mid-call. Not from the connect chirp: kWideChirp sweeps 300-2700
+  Hz (sync/chirp.hpp), so it never excites the carriers the mask has to judge. Link's part: a mask
+  field in the ACK word or a control frame, the descriptor naming the mask a burst was sent with,
+  and the epoch rule for a mask change (a changed mask changes the member shape, as a rung change
+  does). phy's part (phy.md): with carriers dropped, either a frame gains symbols to keep its 2592
+  data cells and the code, or the codeword shrinks; measured then. Until it exists the wide mode
+  requires an IF of at least 2.8 kHz (SPEC), and behind 2.4 kHz it runs degraded, the rate
+  controller choosing lower rungs.
+- **The operator's setup note** (app, after the M4-M7 gates, SPEC's milestone order): "set the
+  radio's filter to 2.8-3.0 kHz for the wide mode; with a narrower filter use 500 Hz or accept
+  lower speed".
 
 ## OFDM bursts (M5, agreed with Mac 2026-12-13; measurements pending)
 
