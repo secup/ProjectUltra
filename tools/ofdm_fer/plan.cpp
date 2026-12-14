@@ -87,6 +87,7 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
         return true;
     }
     if (key == "frames") return count(1, 1000000, plan.frames);
+    if (key == "clock-ppm") return real(plan.clock_ppm) && std::abs(plan.clock_ppm) <= 200.0;
     if (key == "frame-cells") {
         // Whole bytes of air bits at every modulation (8 cells), up to the production frame's
         // count: the comparison is a shorter frame, never a longer one than phy builds. 2592
@@ -135,7 +136,15 @@ bool readyTx(Plan& plan) {
     return true;
 }
 
+bool readPrefix(const std::string& value, Plan& plan) {
+    const auto samples = whole(value, phy::kWideOfdm.fft_size);
+    if (!samples || *samples < phy::kWideOfdm.cp_samples) return false;
+    plan.cp = static_cast<std::size_t>(*samples);
+    return true;
+}
+
 bool readOption(const std::string& key, const std::string& value, Plan& plan) {
+    if (key == "cp") return readPrefix(value, plan);
     if (key == "tx-clip") return readClip(value, plan);
     if (key == "rung") return readRungs(value, plan);
     if (key == "snr-db") {
@@ -186,7 +195,9 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
 }  // namespace
 
 phy::OfdmGeometry geometryOf(const Plan& plan) {
-    return plan.narrow ? phy::kNarrowOfdm : phy::kWideOfdm;
+    phy::OfdmGeometry geometry = plan.narrow ? phy::kNarrowOfdm : phy::kWideOfdm;
+    if (plan.cp) geometry.cp_samples = *plan.cp;
+    return geometry;
 }
 
 std::size_t spacingOf(const Plan& plan, const Rung& rung) {
@@ -203,6 +214,8 @@ std::optional<Plan> planOf(int argc, char** argv) {
         if (!readOption(flag.substr(2), argv[i + 1], plan)) return std::nullopt;
     }
     if (plan.rungs.empty() || plan.snrs.empty()) return std::nullopt;
+    if (plan.cp && plan.narrow) return std::nullopt;
+    if (plan.cp == phy::kWideOfdm.cp_samples) plan.cp.reset();
     const auto cp = static_cast<double>(geometryOf(plan).cp_samples);
     if (plan.advance && (*plan.advance < 0.0 || *plan.advance > cp)) return std::nullopt;
     if (plan.lock_error && std::abs(*plan.lock_error) > cp) return std::nullopt;
@@ -213,10 +226,10 @@ std::optional<Plan> planOf(int argc, char** argv) {
     const std::size_t cells = plan.frame_cells.value_or(kProductionCells);
     for (const std::uint8_t code : plan.rungs) {
         const Rung& rung = *rungOfCode({code});
-        if (!phy::isValid({.geometry = geometryOf(plan),
-                           .modulation = rung.modulation,
-                           .pilot_spacing = spacingOf(plan, rung),
-                           .air_bits = airBitsOf(rung, cells)}) ||
+        if (!phy::canModulate({.geometry = geometryOf(plan),
+                               .modulation = rung.modulation,
+                               .pilot_spacing = spacingOf(plan, rung),
+                               .air_bits = airBitsOf(rung, cells)}) ||
             !fec::isValid(
                 {.info_bits = infoBitsOf(rung, cells), .air_bits = airBitsOf(rung, cells)}))
             return std::nullopt;

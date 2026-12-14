@@ -63,11 +63,18 @@ ofdm_fer_expect(reads_the_residuals 0 "read 4/4, partial 0, [+][0-9.]+ dB \\|" -
                 --fading good --frames 4 --noise residual --if-filter 300,2700)
 ofdm_fer_expect(prints_no_residuals_for_another_noise 0 "\\| 1 \\| - \\|" --rung 5 --snr-db 30
                 --frames 1 --noise read)
-add_test(NAME ofdm_fer_appends_its_outcomes
-         COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:ofdm_fer>
-                 -DFILE=${CMAKE_CURRENT_BINARY_DIR}/ofdm_fer_outcomes.csv
-                 -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_outcomes.cmake)
-set_tests_properties(ofdm_fer_appends_its_outcomes PROPERTIES TIMEOUT 120)
+# The independent CSV, timing and decode checks each get their own file and deadline.
+# Together the instrumented runs can exhaust one CTest timeout on a busy TSan builder.
+function(ofdm_fer_outcome_check name fixture)
+  add_test(NAME ofdm_fer_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:ofdm_fer>
+                   -DFILE=${CMAKE_CURRENT_BINARY_DIR}/ofdm_fer_${fixture}.csv
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_${fixture}.cmake)
+  set_tests_properties(ofdm_fer_${name} PROPERTIES TIMEOUT 120)
+endfunction()
+ofdm_fer_outcome_check(appends_its_outcomes outcomes)
+ofdm_fer_outcome_check(records_timing timing)
+ofdm_fer_outcome_check(decodes_at_the_selected_window windows)
 # The paired analysis of those outcomes (tools/ofdm_fer/paired_outcomes.py) on crafted files.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME ofdm_fer_pairs_its_outcomes
@@ -86,6 +93,15 @@ ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
 ofdm_fer_expect(refuses_pilot_spacing_1 2 ${usage} --rung 5 --snr-db 30 --frames 1
                 --pilot-spacing 1)
 ofdm_fer_expect(refuses_an_unknown_noise 2 ${usage} --rung 5 --snr-db 12 --noise measured)
+ofdm_fer_expect(refuses_short_cp 2 ${usage} --rung 5 --snr-db 30 --cp 95)
+ofdm_fer_expect(refuses_cp_longer_than_fft 2 ${usage} --rung 5 --snr-db 30 --cp 1025)
+ofdm_fer_expect(refuses_fractional_cp 2 ${usage} --rung 5 --snr-db 30 --cp 120.5)
+ofdm_fer_expect(refuses_cp_on_narrow 2 ${usage} --rung 5 --snr-db 30 --cp 128 --geometry narrow)
+ofdm_fer_expect(refuses_advance_past_cp 2 ${usage} --rung 5 --snr-db 30 --cp 120 --advance 121)
+ofdm_fer_expect(refuses_clock_out_of_range 2 ${usage} --rung 5 --snr-db 30 --clock-ppm -201)
+ofdm_fer_expect(runs_extended_cp_with_tx 0 "wide, CP 120, clock -50 ppm, advance 12"
+                --rung 5 --snr-db 30 --cp 120 --advance 12 --clock-ppm -50 --noise residual
+                --tx-clip 2.1 --frames 1)
 # --frame-cells: a whole number of bytes at every modulation (8 cells) up to phy's 2592; the row
 # names a shorter frame, and its frame decodes.
 ofdm_fer_expect(refuses_frame_cells_not_a_multiple_of_8 2 ${usage} --rung 5 --snr-db 30
