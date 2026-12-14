@@ -58,6 +58,9 @@ void checkClockBias(const ChirpGeometry& geometry, ChirpOrder order, int ppm,
         truth + kSampleRateHz * (spacing_s + geometry.sweep_s) * epsilon / 2.0;
     const double start = static_cast<double>(found.front().start) + found.front().start_fraction;
     CHECK_NEAR(start, predicted_start, timing_tolerance_samples);
+    CHECK_NEAR(chirpStartAtRatio(found.front(), geometry, 1.0 + epsilon), truth,
+               timing_tolerance_samples);
+    CHECK(chirpStartAtRatio(found.front(), geometry, 1.0) == start);
 }
 
 }  // namespace

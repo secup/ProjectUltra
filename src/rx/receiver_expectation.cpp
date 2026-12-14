@@ -44,6 +44,7 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
 
 void RobustReceiver::armBurst(Candidate& candidate,
                               const std::shared_ptr<OfdmBurstDecoder>& decoder) const {
+    if (candidate.ofdm) candidate.ahead.clear();
     candidate.ofdm.reset();
     const auto& expected = candidate.expected.ofdm_burst;
     if (decoder && expected && expected->order == candidate.chirp.order) {
@@ -55,17 +56,26 @@ void RobustReceiver::armBurst(Candidate& candidate,
 }
 
 bool RobustReceiver::advanceOfdm(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
-    if (!candidate.first_decided && insideDecodedFrame(candidate.chirp.start)) return true;
+    // Keep pace with the stream even while a longer control frame is possible. Until
+    // its CRC is known, neither an event nor a channel reservation may escape.
     auto& burst = *candidate.ofdm;
-    while (!burst.done()) {
-        auto event = burst.next(history_, static_cast<std::size_t>(history_start_), ended);
-        if (!event) return false;
-        candidate.first_decided = true;
-        if (event->kind == RxEventKind::FrameDecoded) {
-            occupied_.push_back({.start = candidate.chirp.start, .end = event->evidence.end});
+    while (auto event = burst.next(history_, static_cast<std::size_t>(history_start_), ended))
+        candidate.ahead.push_back(std::move(*event));
+    if (!candidate.first_decided) return false;
+    for (RxEvent& event : candidate.ahead) {
+        if (event.kind == RxEventKind::FrameDecoded) {
+            // Any decoded member proves the control readings were of a DATA burst.
+            if (!candidate.held.empty()) {
+                combiner_.forget(candidate.held);
+                candidate.held.clear();
+            }
+            occupied_.push_back({.start = candidate.chirp.start, .end = event.evidence.end});
         }
-        events.push_back(std::move(*event));
+        events.push_back(std::move(event));
     }
+    candidate.ahead.clear();
+    if (!burst.done()) return false;
+    combiner_.confirm(candidate.held);  // only a wholly unproven burst has holds left
     return true;
 }
 

@@ -70,7 +70,8 @@ struct Expectation {
     // may send, with the sender's window at that rung. A first frame decoded as one's shape opens
     // that burst; one nothing decodes stays the named burst's.
     std::vector<BurstExpectation> other_bursts{};
-    // A matching anchor order on this receiver's chirp opens the fixed-rung OFDM burst.
+    // A matching chirp may head a control frame or a fixed-rung OFDM burst.
+    // An accepted control frame cancels every provisional OFDM member.
     std::optional<OfdmBurstExpectation> ofdm_burst{};
 };
 
@@ -98,11 +99,12 @@ class RobustReceiver {
     // Every frame whose chirp starts before this stream sample has had its event: a frame expected
     // to start by then with no event is missing, not late. Never decreases.
     SampleTime decidedThrough() const;
-    // A frame accepted as a shape whose last symbol ends at stream sample e has had its event by
+    // A robust frame accepted as a shape whose last symbol ends at stream sample e has its event by
     // the push that takes the stream to e + decisionLag(): the analytic filter's delay, one
     // decision step, and the sample the frame's fractional start may need. A refused frame's
     // FrameFailed comes only once its longest shape has been tried, and whether a frame is missing
     // is decidedThrough()'s to say. Stream samples only; the decode's CPU time is the caller's.
+    // OFDM decisions also wait for the chirp report and the last possible control shape.
     SampleTime decisionLag() const;
     // Every chirp found ends in exactly one event marked `last`, a burst nothing decoded included;
     // a chirp inside a decoded frame (its own payload) ends in none. A burst of `burst`'s geometry
@@ -188,6 +190,7 @@ class RobustReceiver {
     bool advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     bool advanceClosing(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     bool advanceFirst(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
+    void tryFirstShape(Candidate& candidate, double length, std::vector<RxEvent>& events);
     bool advanceMembers(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     bool readAhead(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
     std::optional<RxEvent> readMember(Candidate& candidate, bool ended);

@@ -62,7 +62,12 @@ std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
 OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
                                  const sync::ChirpDetection& anchor, double clock_ratio,
                                  std::size_t filter_delay)
-    : decoder_(std::move(decoder)), anchor_(anchor), ratio_(clock_ratio), delay_(filter_delay) {
+    : decoder_(std::move(decoder)),
+      anchor_(anchor),
+      start_(sync::chirpStartAtRatio(anchor, sync::ofdmChirp(decoder_->tables.shape.geometry),
+                                     clock_ratio)),
+      ratio_(clock_ratio),
+      delay_(filter_delay) {
     startMember();
 }
 
@@ -72,16 +77,19 @@ bool OfdmBurstReader::done() const {
 
 double OfdmBurstReader::place(std::size_t member) const {
     // No accumulation of rounded spans. The end is the next slot's start, even after loss.
-    return static_cast<double>(anchor_.start) + anchor_.start_fraction +
-           ratio_ * static_cast<double>(decoder_->places.memberStart(member));
+    return start_ + ratio_ * static_cast<double>(decoder_->places.memberStart(member));
 }
 
 void OfdmBurstReader::startMember() {
     const auto& g = decoder_->tables.shape.geometry;
-    const OfdmOrigin origin{.first = place(member_) + static_cast<double>(delay_),
-                            .stride = ratio_ * static_cast<double>(phy::symbolSamples(g)),
-                            .chirp_cfo_hz = anchor_.cfo_hz,
-                            .phantom_bound_hz = sync::phantomBoundHz(sync::ofdmChirp(g))};
+    const OfdmOrigin origin{
+        .first = place(member_) + static_cast<double>(delay_),
+        .stride = ratio_ * static_cast<double>(phy::symbolSamples(g)),
+        .chirp_cfo_hz = anchor_.cfo_hz,
+        .phantom_bound_hz = sync::phantomBoundHz(sync::ofdmChirp(g)),
+        // ClockTracker returns exactly one until it resolves drift.
+        .advance = static_cast<double>(ratio_ == 1.0 ? phy::defaultOfdmAdvance(g)
+                                                     : phy::centredAdvance(g))};
     const OfdmCandidate candidate{.tables = &decoder_->tables, .codec = &decoder_->codec};
     reader_.emplace(decoder_->front, std::span(&candidate, 1), origin, decoder_->accepts);
 }
@@ -119,7 +127,7 @@ std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> strea
                                       .order = anchor_.order};
         channel_snr_db_ = anchorSnr(stream, sync::ofdmChirp(shape.geometry), anchor);
     }
-    const FrameEvidence evidence{.start = anchor_.start,
+    const FrameEvidence evidence{.start = static_cast<SampleTime>(std::floor(start_)),
                                  .end = end,
                                  .cfo_hz = decision_->read_cfo_hz,
                                  .channel_snr_db = channel_snr_db_,
