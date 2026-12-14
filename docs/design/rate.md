@@ -136,3 +136,177 @@ logistic fit, P = 1 / (1 + e^(-(x - x50) / width)).
   calibrated LLR would let the curves be derived rather than fitted.
 - **M5:** the crossing to OFDM, with per-carrier information (each carrier's SNR through its
   constellation's capacity) on the same principle.
+
+## OFDM rate control (M5 S5, proposal for review)
+
+At the end of each anchored OFDM window, the receiver asks which rung would move
+the most **new file bytes per second** on the next turns. A change costs airtime
+even if its ACK gets through. The higher rung must pay for that cost before the
+channel changes again. This decision covers rungs 4–13 within one geometry.
+The robust controller above, connect selection and waveform crossing are separate.
+
+### What the receiver can know
+
+Use one record per physical DATA slot, including failures. Associate it with the
+rung actually read, the descriptor verdict and the slot's accepted, staged, duplicate
+or refused status. Preserve the distinction between a good radio decode and bytes
+newly delivered. A repeated frame gives another channel observation but can deliver
+its byte interval only once. Keep the W slots together as one turn when estimating
+confidence. Descriptor and control frames have different codes and carry no DATA vote.
+
+There is an interface gap to close before implementation. `FrameEvidence` at
+`dd7b56df` supplies bit information and an aggregate LTS carrier SNR. The latter
+measures the training symbols. [PHY measurements](phy.md#measurements) and the
+[receiver design](rx.md) call for two further readings from the same decode
+(accepted attempt, otherwise primary).
+
+* Per occupied carrier, effective DATA signal to interference plus noise ratio
+  (SINR, linear), number of coded cells and which were erased. Exclude pilots,
+  training and filler. Include the erased coded cells in the denominator.
+* Data-cell error vector magnitude (EVM) after gain correction. Retain the
+  hard-decision reading on successes as well as failures so the predictor sees
+  the same statistic in both cases. The re-encoded CRC-passing reference gives
+  an independent check of decision bias. Use its difference from the hard reading
+  to validate the meter offline. The CRC result cannot enter a feature used to
+  predict that same result. Report EVM SNR as 10 log10 of summed reference
+  energy divided by summed squared error over those same cells.
+
+The engine supplies measured transmit powers and turn costs as values. `rate`
+uses `base`, `phy` and `rx` only. Prepare tables and fixed-size storage at
+configuration time. No allocation, table fitting or logging on the sample path.
+A missing measurement carries a validity flag. No energy is zero information.
+A missing carrier vector prevents a climb. Neither channel SNR nor the LTS
+average substitutes for the missing DATA measurement.
+
+### From a received frame to a candidate rung
+
+1. **Change the transmit model per carrier.** For carrier k on source rung s,
+   use the [TX clip model](tx.md) with coherent power P and distortion power D
+   at equal peak envelope power. For a usable measured SINR γ, infer the remaining
+   noise in input units as `q = P_s / γ − D_s`. Predict `γ_r = P_r / (q + D_r)`
+   on candidate r. This assumes the propagation gain and remaining impairment
+   stay fixed for the comparison. Check it on identical channel traces transmitted
+   separately at both rungs. Preserve the source reading on identity, keep an
+   erased carrier at zero, and mark an unresolved noise floor (q ≤ 0) as censored.
+   In an unresolved bin, give a different rung no credit for a gain. Never shift
+   the pooled result.
+2. **Price the target constellation.** Let `I_r(x)` be
+   `phy::bicmInformation(constellation_r, x)` in bits per point at linear x,
+   divided by the target bits per point. Average it over the target's coded
+   cells, using the corresponding carrier readings and zero for erasures.
+   Invert that same monotone curve and convert to dB to get the AWGN-equivalent
+   per-carrier Es/N0, x_r. Bound the inverse by the calibrated table and keep
+   saturation explicit. A flat channel must round-trip. A faded-out carrier
+   cannot regain information just because the trial constellation changed.
+3. **Anchor the error curve.** Use the held basis in [phy.md](phy.md) and
+   `tests/ofdm_awgn_thresholds.hpp`. For wideband CP 128, FFT advance 24,
+   pilot spacing 8, the 50% frame-error points in dB for codes 4 through 13 are
+   −2.2765, 1.0971, 3.2055, 4.2848, 7.0009, 9.1424, 10.4698, 12.6562,
+   14.1856 and 15.8087. Call these a_r. Call the corresponding 10% points b_r.
+   For a measured pair, the initial probability of a successful decode is
+
+       p_r = 1 / (1 + exp(−ln(9) (x_r − a_r − m_r) / (b_r − a_r))).
+
+   With zero margin it gives 0.5 at a_r and 0.9 at b_r. Only rung 13's b_r
+   (16.0003 dB wideband) is held in the tree. Measure 4–12 before fitting
+   slopes. Use the same `ofdm_fer` residual-noise configuration, +7.3 Hz dial
+   offset, seeds 1001–1400 and 0.1 dB spacing. Expand a bracket until it crosses
+   10%, interpolate the straddling points and bootstrap whole seeds. Require
+   b_r > a_r and validate the interpolation on new seeds. The earlier CP 96
+   table and a slope borrowed from another rung cannot fill a missing point.
+   Keep the CP 192, advance 48, spacing 6 measurements separate for 500 Hz.
+4. **Measure the residual margin.** Calibrate the source's hard-decision EVM
+   against its constellation on AWGN. Compare the observed EVM with the EVM
+   predicted from that frame's carrier readings. Let e be predicted minus
+   measured EVM SNR in dB, and v the cell-weighted standard deviation of I_r
+   across carriers, erasures included. Trial a shift `m_r = c0 + c1 e + c2 v`
+   in dB for each target and geometry. Fit on training bursts by minimizing
+   decode log loss. Split whole calls by seed for training, selection and final
+   testing. Start with zero shift. Keep extra terms only if they improve
+   calibration on unseen fades and filters.
+   Use identical time-aligned simulator traces for the source observations and
+   target labels. Test prediction of the **next** turn separately from explaining
+   the current one. No channel-class label is available in service. A fade the
+   measurements predict already lowers p_r and must not add a second penalty.
+
+The v1 measurements (`main`, `docs/EVM_RATE_SELECTION_2026_11_08.md`) put the
+Good and Moderate 50% EVM points close together for warm QPSK R2/3 and 8PSK R2/3.
+Cold acquisition and the availability of readings on failures changed the sample.
+Recheck that result on v2 by reporting both unconditional failures and the curves
+conditional on a usable reading. Compare Good and Moderate by rung with whole-seed
+intervals. Include the erased-edge-carrier and cross-constellation checks from
+v1's `INV-RATE-EVM-003` and `004`. None of v1's numeric thresholds sets a v2 command.
+
+### What a change must earn
+
+For settled rung s consider holding, the next higher rung and every lower OFDM rung.
+For a backlogged sender let B_r be W times the engine's frame payload capacity after
+header and CRC. T_r is the engine's rendered turn in seconds, including the descriptor,
+filter support, reply windows, ACK and both stations' turnaround. The first estimate
+is `G_r = B_r × mean(p_r) / T_r`. Average slots within a burst, then weight complete
+bursts equally. This estimates steady service with distinct full frames. Validate
+it against new bytes acknowledged per elapsed second, including retries. Never infer
+an unseen file length, a second delivery from a repeat, or a gain from staging bytes.
+
+Use a measured persistence horizon H in turns and a switching cost C_sr in **turns
+at the incumbent's rate**. In matched simulations start at the same window, compare
+changing now with already running r, and divide the extra time to acknowledge the
+same fresh byte range by T_s. Include partial frames left by re-cutting holes, lost
+commands, a failed trial and the turn to return. Charge only the excess over steady
+service. Estimate C separately by direction and trial outcome frequency. Measure H
+from how many future turns the present ranking predicts on held-out traces, including
+SNR steps. Select the observation window and H by next-turn prediction and delivered
+bytes on training and validation calls. Freeze them before the gate.
+
+For each change the predicted surplus in bytes is
+
+    H × T_s × (G_r − G_s) − C_sr × T_s × G_s.
+
+For example, a 25% gain takes four turns just to repay a one-turn cost. Use the
+largest surplus among eligible choices. Hold wins ties. Require a positive 95%
+lower bound on surplus for a climb, a valid descriptor and at least one accepted
+DATA member in the latest settled window. Use whole-call resampling offline to
+tabulate uncertainty by available evidence. After a failed climb require fresh
+settled evidence, and price the next attempt using costs conditional
+on that failure. Count recovery once. A drop needs positive estimated surplus,
+without requiring a success at s. A complete outage with no usable evidence supplies
+no ranking. Leave recovery to link. Measure asymmetric steps, repeated failed
+probes and alternation near equal service in turns lost and
+unique bytes gained. These are proposed rules for the A/B, not measured constants.
+
+### When a command takes effect
+
+The receiver puts the requested rung in the ACK. The sender applies a legal command
+at its next build boundary and re-cuts only unacknowledged ranges. Keep the current
+settled rung and one outstanding target separate. A valid descriptor naming a rung
+settles what the sender actually used, including an unchanged rung after a lost
+command or a sender step-down. Attribute the new observations to that rung. Suppress
+a further climb while settlement is unknown. A lost descriptor leaves the settled
+rung intact. An attempted read at that rung can be the wrong shape, so exclude the
+window from calibration and record its cost in elapsed turns. Keep the ACK on time
+even on descriptor loss. Only link adopts the epoch, expands its base once and releases staged
+members under the [re-cut rules](link.md#rung-changes-and-crossings). A member alone
+can do none of these. Test lost ACKs, lost descriptors, repeats, caps on re-cuts and
+sequence wrap before changing rate in a station.
+
+### Evidence required for S5
+
+* At frame level check flat-channel identity, the 50% and 10% anchors, erased bins,
+  clipping saturation, wrong-shape reads and missing evidence. Report reliability
+  by probability bin, log loss, rejected readings and sample counts by source,
+  target, filter and channel. Compare the carrier model with and without the EVM
+  correction. A better fit alone does not establish better goodput.
+* In two production engines compare A, the same link holding its initial OFDM rung,
+  with B, the proposed receiver commands. Use separate builds. Hold the connect
+  pick, peak, geometry, file, station delays and channel settings fixed. Include
+  a one-window job, a sustained transfer, a step down and recovery. Record every
+  request, descriptor settlement, re-cut, lost turn and newly acknowledged byte
+  range off the real-time path. Show where the decision changed the outcome.
+* Run the SPEC matrix on AWGN, Good, Moderate and Poor, −12 through +25 dB,
+  both bandwidths and at least five independent seeds per cell. Keep tuning seeds
+  out. Compare whole-call results once decision times diverge. Report Shannon
+  and raw-rung ceilings first, then unique delivered file bits per elapsed second,
+  connect time, failures, uncertainty and the worst cell. Count failed calls and
+  their airtime. Extend inconclusive cells. Require no regression beyond measured
+  noise in any cell. The separate M5 gate is the complete wideband link at or above
+  v1 in **every** cell, including crossings. A fixed-rung win cannot certify it.
