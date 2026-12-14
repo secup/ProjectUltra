@@ -580,3 +580,23 @@ retry policy, fixed FFT placement and pilot residuals. Only acquisition differs.
   is a miss, a wrong order or a timing error beyond one receive-clock CP is a wrong
   lock, and the remaining refusals are decode failures. At most one event within
   that CP belongs to the transmission. Count the other events separately.
+
+Run one rung at a list of distinct PEP levels. For example
+
+```
+sync_cost --rung 13 --geometry wide --order down-up --fading good --snr-db 22,27,32 --seed 2001 --frames 200 --tx-clip 2.1,4 --outcomes good.csv
+```
+
+- Select `--geometry wide|narrow`, `--order down-up|up-down` and
+  `--fading good|moderate|poor|awgn`. The first choice in each list is the default.
+  The default dial is +7.3 Hz (range ±100), clock offset 0 ppm (±200), first seed 1
+  and count 200. Use `--dial-hz`, `--clock-ppm`, `--seed` and `--frames` to vary them.
+- Give the clip ratio and integer passes with `--tx-clip ratio,passes` for unit data
+  gain or use `--tx-clip off` for zero passes. Both paths apply the same band filter.
+- Levels run in ascending order with the same consecutive seeds at every level.
+  Average data Es/N0 in linear units. The two rows give each arm's correct blocks
+  over transmissions and its extra events. `--outcomes FILE` appends one line per
+  transmission with the resolved CP, both dispositions, order errors, attempts
+  and retries. An incompatible header or missing final newline is refused.
+- Exit 0 for a completed sweep or `--self-test`, 2 for invalid arguments and 1
+  for an execution or output failure.
