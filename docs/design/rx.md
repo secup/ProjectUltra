@@ -1268,6 +1268,58 @@ also waits for the chirp detector's report, the competing controls and the recei
 decision step. A member's end names a sample on the air even when several events arrive
 together.
 
+### Timing of the last OFDM event
+
+The station can answer once it has the **last** DATA verdict. Measure delivery lag as
+the input sample count at the first return from `push` carrying that verdict, minus
+its `evidence.end`. The latter excludes the transmit filter tail. On a full window,
+only the analytic filter, decision step and push cadence were still in the path at
+that point. A slow first verdict did not hold up the last one.
+
+| Geometry | W | First DATA lag, samples | Last DATA lag, samples | Last DATA lag, ms | Last lag with 480-sample pushes, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Wideband, CP 128 | 13 | 262,845 | 2,237 | 46.60 | 45.25–59.92 |
+| 500 Hz | 2 | 2,507 | 2,187 | 45.56 | 35.54–60.21 |
+
+**Method.** Release build at `dd7b56df`, 48 kHz, unit clock ratio. Use
+`tests/rx/ofdm_burst_air.hpp` to render an UpDown anchor with a descriptor and one
+distinct rung 5 frame repeated through W. Pass it through `test::overTheAir` at
+20 dB, +7.3 Hz dial offset, 0 dB gain, seed 52013. Use both lengths of 16-FSK and
+DBPSK control, the robust DATA shapes, the pair CRC for control and the call CRC for
+OFDM DATA. Push 1,024 samples at a time from stream start to align to the receiver's
+decision step. Never call `finish`. Check every DATA block, the single closing event
+and the descriptor's predicted end against that event and the rendered last boundary
+plus simulated path delay. The end error was zero samples. Erasing just the descriptor
+gave the same full-window lags at the settled rung. The final column repeats the
+intact runs with 480-sample pushes and 0, 257, 513 or 769 leading zeros on the
+received stream. The ranges are observations at those four phases.
+
+**Control arbitration.** The chirp report bounds are 131,353 and 279,313 samples
+from the anchor, respectively. The longest competing control takes another 331,776
+samples from the end of the anchor. Restricting the measurement to short controls
+moves that limit earlier by 165,888 samples. The first wideband DATA verdict moved
+earlier by exactly that amount, from 5.476 s to 2.020 s of lag. Neither full-window
+last verdict moved. At 500 Hz even the first member extends past the competing
+controls. Keep the control check so a retry can still win.
+
+**Reply budget.** At zero announced deaf-after the earliest ACK is the last symbol
+end plus the rendered tail (886 or 1,768 samples) and the 480-sample guard. With
+480-sample pushes, delivery relative to this earliest start ranged from 16.79 to
+31.46 ms late wideband and from 11.29 ms early to 13.38 ms late at 500 Hz. Thus the
+largest measured wait past the earliest start used 31.46 ms of the 1.5 s answer
+allowance. The remaining 1,468.54 ms still has to cover capture latency, CPU work,
+scheduling, keying and output latency. Station tests must measure the actual reply.
+
+**Short-window diagnostic.** For this experiment only, set the expectation and
+descriptor to the same smaller slot count. Append enough quiet input before channel
+simulation to cover the longest competing control. With 1,024-sample pushes the
+wideband last verdict missed the zero-deaf-after answer deadline by 189,479, 128,423,
+67,367 and 6,311 samples at one through four slots. Five left 54,745 samples.
+Six through thirteen gave 1,597–2,493 samples of lag. The one-slot 500 Hz case
+gave 2,507. A short transfer still occupies W slots on the wire. Repeats preserve
+the known end on descriptor loss and avoid exposing the short wideband window to
+that control wait. Recheck this budget before changing W.
+
 ## The tone ACK receiver (M3)
 
 `rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives
