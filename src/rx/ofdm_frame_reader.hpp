@@ -28,6 +28,7 @@ namespace ultra::rx {
 struct OfdmCandidate {
     const phy::OfdmTables* tables;
     fec::Codec* codec;
+    fec::KnownBits known{};  // the caller keeps these bits alive with the tables
 };
 
 // Where the frame lies and what it was acquired at.

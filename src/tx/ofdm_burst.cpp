@@ -16,6 +16,8 @@
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
 #include "tx/ofdm_air.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/info_block.hpp"
 
 namespace ultra::tx {
 
@@ -50,9 +52,21 @@ OfdmFrameOnAir headOf(OfdmKeyDown key_down, std::size_t lts_samples) {
 
 }  // namespace
 
-OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members) {
+OfdmDescriptorShape ofdmDescriptorShape(const phy::OfdmGeometry& geometry) {
+    const std::optional<phy::OfdmShape> shape =
+        phy::ofdmShape(geometry, kDescriptorRung, kDescriptorAirBits);
+    if (!shape) throw std::invalid_argument("tx::ofdmDescriptorShape: not an OFDM geometry");
+    return {.shape = *shape,
+            .code = {.info_bits = (wire::kShortContentBytes + wire::kCrcBytes) * 8,
+                     .air_bits = kDescriptorAirBits}};
+}
+
+OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members,
+                                bool descriptor) {
     const std::size_t half = (heldTaps(member.geometry).size() - 1) / 2;
-    const sync::OfdmBurstPlaces places = sync::ofdmBurstPlaces(member, members, 0);
+    const std::size_t descriptor_samples =
+        descriptor ? phy::frameSamples(ofdmDescriptorShape(member.geometry).shape) : 0;
+    const sync::OfdmBurstPlaces places = sync::ofdmBurstPlaces(member, members, descriptor_samples);
     return {.places = places, .lead = half, .total = half + places.end() + half};
 }
 
@@ -66,29 +80,45 @@ double holdPeak(std::vector<float>& audio, double peak) {
     return gain;
 }
 
-OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung,
-                    std::span<const std::vector<std::uint8_t>> airs, sync::ChirpOrder order,
-                    double peak) {
-    assert(!airs.empty());
-    const phy::OfdmGeometry& geometry = tables.shape.geometry;
+namespace {
+
+// A frame's settings at `rung`'s held clip and limit on the geometry.
+OfdmAirSettings settingsAt(const phy::OfdmGeometry& geometry, RungCode rung, double peak) {
     const std::optional<OfdmClip> clip = ofdmClip(geometry, rung);
     if (!clip) throw std::invalid_argument("tx::ofdmBurst: not an OFDM rung of the geometry");
-    const OfdmAirSettings settings{.peak = peak,
-                                   .control = {.clip_ratio = clip->clip_ratio,
-                                               .iterations = kClipPasses,
-                                               .unit_data_gain = true},
-                                   .taps = heldTaps(geometry),
-                                   .final_limit = clip->limit};
+    return {.peak = peak,
+            .control = {.clip_ratio = clip->clip_ratio,
+                        .iterations = kClipPasses,
+                        .unit_data_gain = true},
+            .taps = heldTaps(geometry),
+            .final_limit = clip->limit};
+}
+
+}  // namespace
+
+OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung, const OfdmBurstAirs& airs,
+                    sync::ChirpOrder order, double peak) {
+    assert(!airs.members.empty());
+    const phy::OfdmGeometry& geometry = tables.shape.geometry;
+    const OfdmAirSettings settings = settingsAt(geometry, rung, peak);
     const std::size_t lts = phy::kLtsSymbols * phy::symbolSamples(geometry);
-    std::vector<OfdmFrameOnAir> members;
-    members.reserve(airs.size());
-    members.push_back(headOf(ofdmKeyDown(tables, airs[0], order, settings), lts));
-    for (std::size_t k = 1; k < airs.size(); ++k)
-        members.push_back(ofdmFrameOnAir(tables, airs[k], settings));
-    OfdmMembers joined = assembleMembers(members, peak, settings.taps);
+    const bool descriptor = !airs.descriptor.empty();
+    std::vector<OfdmFrameOnAir> frames;
+    frames.reserve(airs.members.size() + 1);
+    if (descriptor) {
+        const phy::OfdmTables head = phy::ofdmTables(ofdmDescriptorShape(geometry).shape);
+        frames.push_back(headOf(
+            ofdmKeyDown(head, airs.descriptor, order, settingsAt(geometry, kDescriptorRung, peak)),
+            lts));
+    } else {
+        frames.push_back(headOf(ofdmKeyDown(tables, airs.members[0], order, settings), lts));
+    }
+    for (std::size_t k = descriptor ? 0 : 1; k < airs.members.size(); ++k)
+        frames.push_back(ofdmFrameOnAir(tables, airs.members[k], settings));
+    OfdmMembers joined = assembleMembers(frames, peak, settings.taps);
     if (!joined.join.reached) (void)holdPeak(joined.samples, peak);
     return {.samples = std::move(joined.samples),
-            .layout = ofdmBurstLayout(tables.shape, airs.size())};
+            .layout = ofdmBurstLayout(tables.shape, airs.members.size(), descriptor)};
 }
 
 }  // namespace ultra::tx

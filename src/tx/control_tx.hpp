@@ -4,6 +4,8 @@
 // frame and how long a robust frame lasts, so session and rx never recompute either.
 
 #include <cstddef>
+#include <cstdint>
+#include <vector>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
@@ -25,6 +27,11 @@ fec::CodeSpec controlCode(Modulation modulation, std::size_t content_bytes);
 
 // A control frame ready to key: packed, sealed with pairKey(from, to), encoded.
 TxFrame controlTxFrame(const wire::ControlFrame& frame, Modulation modulation);
+
+// An OFDM burst's descriptor ready for TxJob::descriptor_air: `frame` (a Descriptor body, seq 0)
+// packed, sealed with pairKey(from, to) and encoded with ofdmDescriptorShape's code, the same on
+// both geometries.
+std::vector<std::uint8_t> ofdmDescriptorAir(const wire::ControlFrame& frame);
 
 // Samples a robust frame of `air_bits` puts on the air: the dual chirp, its symbols, peak control's
 // tail. Equal to robustFrame(...).size().

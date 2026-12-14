@@ -70,8 +70,8 @@ struct Expectation {
     // may send, with the sender's window at that rung. A first frame decoded as one's shape opens
     // that burst; one nothing decodes stays the named burst's.
     std::vector<BurstExpectation> other_bursts{};
-    // A matching chirp may head a control frame or a fixed-rung OFDM burst.
-    // An accepted control frame cancels every provisional OFDM member.
+    // A matching chirp may head a control frame or an OFDM burst.
+    // An accepted control frame cancels the provisional descriptor and all members.
     std::optional<OfdmBurstExpectation> ofdm_burst{};
 };
 
@@ -159,6 +159,8 @@ class RobustReceiver {
         bool first_decided = false;         // the chirp's own frame has had its event
         // A frame decoded at the named burst's member shape: the burst was that shape on the air.
         bool burst_proven = false;
+        // Capture significance with the ratio even if a later expectation arms the burst.
+        bool clock_significant = false;
         std::size_t next_member = 1;    // later members before it have been read
         std::size_t members = 1;        // its frames: more once its first reads as a burst's
         std::size_t burst_members = 1;  // the most its expectation allows (1: no burst)

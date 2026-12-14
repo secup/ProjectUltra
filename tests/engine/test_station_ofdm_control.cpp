@@ -134,20 +134,6 @@ ULTRA_TEST(anOfdmAnswererHearsTheConnectRetryAfterItsLostConnectAck) {
 
 namespace {
 
-// After A connects: its first burst's first audible sample, the layout's sample 0 (its precursor).
-SampleTime firstBurstStart(Station& a, Station& b, Air& air) {
-    while (!a.saw(StationEventKind::Connected) && air.at < 60 * kSecond)
-        step(a, b, air, kLevel);
-    const SampleTime connected = air.at;
-    SampleTime start = -1;
-    while (start < 0 && air.at < connected + 10 * kSecond) {
-        step(a, b, air, kLevel);
-        for (SampleTime t = connected; t < static_cast<SampleTime>(a.air.size()) && start < 0; ++t)
-            if (a.airAt(t) != 0.0F) start = t;
-    }
-    return start;
-}
-
 // Steps until A hears the burst at `start` answered, B deaf for member 0's span (a period inside
 // each edge).
 void answerWithMemberZeroErased(Station& a, Station& b, Air& air, SampleTime start,
@@ -174,7 +160,9 @@ void checkOnlyMemberZeroLost(const Station& b, SampleTime start, SampleTime end,
     std::vector<StationEvent> burst;
     for (const StationEvent& frame : b.frames_heard) {
         const SampleTime chirp = frame.evidence.start - b.keying.input_latency;
-        if (chirp >= start - 1 && chirp < end) burst.push_back(frame);
+        const bool member = frame.frame_kind == rx::RxEventKind::FrameDecoded ||
+                            frame.frame_kind == rx::RxEventKind::FrameFailed;
+        if (member && chirp >= start - 1 && chirp < end) burst.push_back(frame);
     }
     std::sort(burst.begin(), burst.end(), [](const StationEvent& x, const StationEvent& y) {
         return x.evidence.end < y.evidence.end;
@@ -199,7 +187,7 @@ ULTRA_TEST(anOfdmBurstWithItsFirstMemberErasedIsAnsweredOnTime) {
     const std::optional<rx::OfdmDataShape> data = rx::ofdmDataShape(kDataOfdmGeometry, rung);
     CHECK(data.has_value());
     if (!data) return;
-    const tx::OfdmBurstLayout layout = tx::ofdmBurstLayout(data->shape, dataWindow(rung));
+    const tx::OfdmBurstLayout layout = tx::ofdmBurstLayout(data->shape, dataWindow(rung), true);
     const std::vector<std::uint8_t> file = fileOf(6000, 9);
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(callsignOf("W1AW")));
