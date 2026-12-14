@@ -37,7 +37,7 @@ ULTRA_TEST(twoUnheardWindowsStepTheSenderDown) {
     ArqSender arq(1);
     for (int n = 0; n < 8; ++n)
         arq.push(payloadOf(n));
-    link::SenderTurns turns(arq, kA, kRung3, windowOf, 0);
+    link::SenderTurns turns(arq, kA, {kRung3}, windowOf, 0);
     std::optional<link::BurstPlan> plan = unheardTurn(turns);
     CHECK(plan && plan->rung == kRung3 && !plan->mark && plan->seqs.size() == 6);
     plan = unheardTurn(turns);  // the second in a row
@@ -59,7 +59,7 @@ ULTRA_TEST(aHeardWordBetweenMissesKeepsTheRung) {
     ArqSender arq(1);
     ArqReceiver rx;
     arq.push(payloadOf(0));
-    link::SenderTurns turns(arq, kA, kRung2, windowOf, 0);
+    link::SenderTurns turns(arq, kA, {kRung2}, windowOf, 0);
     for (int n = 0; n < 3; ++n) {
         unheardTurn(turns);
         const std::optional<link::BurstPlan> plan = turns.next(0);
@@ -86,7 +86,7 @@ ULTRA_TEST(aStepDownRestartsTheSends) {
     ArqSender arq(1);
     ArqReceiver rx;
     arq.push(payloadOf(0));
-    link::SenderTurns turns(arq, kA, kRung2, windowOf, 0);
+    link::SenderTurns turns(arq, kA, {kRung2}, windowOf, 0);
     for (int send = 0; send < 8; ++send) {
         CHECK(turns.next(0).has_value());
         turns.sent(lengthOf(kRung2));
@@ -118,7 +118,7 @@ struct Call {
     bool heard = false;  // the last turn's ACK reached A inside its window
 
     Call(RungCode first, int frames)
-        : turns(arq, kA, first, windowOf, 0), commander(first, lengthOf) {
+        : turns(arq, kA, {first}, windowOf, 0), commander(first, lengthOf) {
         for (int n = 0; n < frames; ++n)
             arq.push(payloadOf(n));
     }

@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "phy/ofdm.hpp"
@@ -19,12 +21,14 @@ namespace ultra::tx {
 
 namespace {
 
-// The geometry's held band's taps, designed once per geometry.
 // A held band's taps. Its design cannot fail on the two held bands (test theHeldBandsDesign); if it
-// ever did, .value() throws in every build rather than leave empty taps, whose (size - 1) / 2
-// would wrap and give link a garbage burst end to key the ACK from (Mac on 3df290a3).
+// ever did, this throws in every build rather than leave empty taps, whose (size - 1) / 2 would
+// wrap and give link a garbage burst end to key the ACK from (Mac on 3df290a3).
 std::vector<float> designedTaps(const phy::OfdmGeometry& geometry) {
-    return bandFilterTaps(ofdmBand(geometry, sync::ofdmChirp(geometry))).value();
+    std::optional<std::vector<float>> taps =
+        bandFilterTaps(ofdmBand(geometry, sync::ofdmChirp(geometry)));
+    if (!taps) throw std::logic_error("tx: a held OFDM band failed to design");
+    return std::move(*taps);
 }
 
 const std::vector<float>& heldTaps(const phy::OfdmGeometry& geometry) {
@@ -68,7 +72,7 @@ OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung,
     assert(!airs.empty());
     const phy::OfdmGeometry& geometry = tables.shape.geometry;
     const std::optional<OfdmClip> clip = ofdmClip(geometry, rung);
-    assert(clip);
+    if (!clip) throw std::invalid_argument("tx::ofdmBurst: not an OFDM rung of the geometry");
     const OfdmAirSettings settings{.peak = peak,
                                    .control = {.clip_ratio = clip->clip_ratio,
                                                .iterations = kClipPasses,

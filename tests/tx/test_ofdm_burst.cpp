@@ -52,6 +52,7 @@ std::optional<BurstCase> burstCase(const phy::OfdmGeometry& g, RungCode rung) {
     if (!frame || !clip) return std::nullopt;
     std::uint64_t state = 0x6275727374;  // "burst"
     std::vector<std::vector<std::uint8_t>> airs;
+    airs.reserve(kMembers);
     for (std::size_t k = 0; k < kMembers; ++k)
         airs.push_back(seededAir(frame->air.size(), state));
     std::vector<float> taps =

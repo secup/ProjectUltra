@@ -96,10 +96,10 @@ ULTRA_TEST(everyOfdmRungHasOneDataMember) {
         }
     }
     CHECK(members == 20);
-    const fec::CodeSpec r4 = ofdmDataShape(phy::kWideOfdm, {4}).value().code;
-    const fec::CodeSpec r13 = ofdmDataShape(phy::kWideOfdm, {13}).value().code;
-    CHECK(r4.info_bits == 1296 && r4.air_bits == 5184);
-    CHECK(r13.info_bits == 11664 && r13.air_bits == 15552);
+    const std::optional<OfdmDataShape> r4 = ofdmDataShape(phy::kWideOfdm, {4});
+    const std::optional<OfdmDataShape> r13 = ofdmDataShape(phy::kWideOfdm, {13});
+    CHECK(r4 && r4->code.info_bits == 1296 && r4->code.air_bits == 5184);
+    CHECK(r13 && r13->code.info_bits == 11664 && r13->code.air_bits == 15552);
     CHECK(!ofdmDataShape(phy::kWideOfdm, {3}).has_value());
 }
 

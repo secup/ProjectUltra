@@ -44,8 +44,10 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
         arq_.push(std::move(payload));
     const link::PeerTiming timing{.my_deaf_after = setup.deaf_after,
                                   .peer_deaf_after = setup.peer_deaf_after};
-    turns_ = std::make_unique<link::SenderTurns>(arq_, timing, setup.first_rung, &dataWindow,
-                                                 setup.peer_free_at, floorRung(block_bytes_));
+    turns_ = std::make_unique<link::SenderTurns>(
+        arq_, timing,
+        link::SenderRungs{.first = setup.first_rung, .floor = floorRung(block_bytes_)}, &dataWindow,
+        setup.peer_free_at);
 }
 
 std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
