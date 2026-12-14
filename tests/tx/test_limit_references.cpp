@@ -109,6 +109,45 @@ ULTRA_TEST(theLimiterNeverCorrectsAReferenceBelowTheLevel) {
     CHECK(std::isfinite(cut.reference_cut_db));
 }
 
+// Codex on cb5a98ca: a reference sample marked over the level by a run's spill is cut only where
+// its own input exceeds the target. A quiet reference (a tone at 0.05 of the level) runs into data
+// at 4 times it; the limit must reach the PEP, leave every sample finite, and raise no reference
+// sample's envelope over the larger of its input and the level. (The public outcome barely sees
+// the fix: over a 40-case scan of reference and data levels it moved 2, cuts 348 -> 340 and PEP
+// x1.0038 -> x1.0030; the guard is the correction's sign, which this pins as a property.)
+ULTRA_TEST(aSpillMarkedReferenceIsNeverPushedOut) {
+    const std::optional<std::vector<float>> taps =
+        bandFilterTaps(ofdmBand(phy::kWideOfdm, ofdmChirp(phy::kWideOfdm)));
+    CHECK(taps.has_value());
+    if (!taps) return;
+    constexpr std::size_t kLength = 24000;
+    constexpr std::size_t kBoundary = 12000;
+    std::vector<float> raw(kLength, 0.0F);
+    for (std::size_t n = 0; n < kLength; ++n)
+        raw[n] = static_cast<float>(
+            (n < kBoundary ? 0.05 : 4.0) *
+            std::sin(2.0 * std::numbers::pi * 1500.0 * static_cast<double>(n) / kSampleRateHz));
+    BandFiltered audio = filterBand(raw, *taps);
+    const SampleSpan span{.start = audio.lead + 4000, .length = kBoundary - 4000};
+    const std::vector<float> before = audio.samples;
+    const std::array<SampleSpan, 1> references{span};
+    const LimitOutcome outcome = limitEnvelope(audio.samples, 1.0, *taps, references);
+    const std::vector<double> in = envelope(before);
+    const std::vector<double> out = envelope(audio.samples);
+    double worst = 0.0;  // the largest rise over max(input, level), oversampled envelope
+    for (std::size_t i = span.start * kEnvelopeOversample;
+         i < (span.start + span.length) * kEnvelopeOversample; ++i)
+        worst = std::max(worst, out[i] - std::max(in[i], 1.0));
+    std::printf(
+        "a spill-marked quiet reference: %d runs, PEP %.4f, %zu reference samples cut, "
+        "largest rise over max(input, level) %.4f\n",
+        outcome.runs, outcome.peak_over_level, outcome.reference_samples_cut, worst);
+    CHECK(std::all_of(audio.samples.begin(), audio.samples.end(),
+                      [](float x) { return std::isfinite(x); }));
+    CHECK(outcome.reached);
+    CHECK(worst <= kLimitTolerance);
+}
+
 // Codex on 1c5d18a3: a final limit with no taps (no band filter) leaves the audio and reports its
 // PEP, on a frame, a key-down and a one-member burst, at a level the audio passes and one it never
 // reaches; never the taps' analytic form, which has no centre without taps.

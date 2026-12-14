@@ -152,6 +152,12 @@ std::size_t tableRows() {
 // on every OFDM rung, both geometries.
 // The AWGN thresholds the clip tables are derived from were measured on the geometry phy builds:
 // a CP or advance change moves them, and with them the tables.
+// kLeakMarginDb is a literal (log10 is not constexpr): the margin m at which a floor read as noise
+// costs the reader 0.4 dB, -10 log10(1 - 10^(-0.4/10)).
+ULTRA_TEST(theLeakMarginIsTheFormulas) {
+    CHECK_NEAR(test::kLeakMarginDb, -10.0 * std::log10(1.0 - std::pow(10.0, -0.4 / 10.0)), 1e-12);
+}
+
 ULTRA_TEST(theBasisIsTheGeometry) {
     CHECK(phy::kWideOfdm.cp_samples == test::kThresholdWideCp);
     CHECK(phy::defaultOfdmAdvance(phy::kWideOfdm) == test::kThresholdWideAdvance);

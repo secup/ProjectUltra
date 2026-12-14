@@ -81,13 +81,15 @@ tx::OfdmKeyDown densestKeyDown(const phy::OfdmGeometry& g, ChirpOrder order) {
     std::uint64_t state = 0x67617073;  // "gaps"
     for (std::uint8_t& byte : air)
         byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56U);
-    const auto taps = *tx::bandFilterTaps(tx::ofdmBand(g, tx::ofdmChirp(g)));
+    const std::optional<std::vector<float>> taps =
+        tx::bandFilterTaps(tx::ofdmBand(g, tx::ofdmChirp(g)));
+    if (!taps) return {};
     return tx::ofdmKeyDown(tables, air, order,
                            {.peak = 0.5,
                             .control = {.clip_ratio = clip->clip_ratio,
                                         .iterations = tx::kClipPasses,
                                         .unit_data_gain = true},
-                            .taps = taps,
+                            .taps = *taps,
                             .final_limit = clip->limit});
 }
 

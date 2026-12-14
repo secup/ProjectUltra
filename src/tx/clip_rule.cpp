@@ -79,11 +79,32 @@ struct MeasuringFrame {
     std::span<const float> taps;
 };
 
+// The LTS alone through the filter (the data of the peak-controlled frame zeroed): its envelope
+// peak. The payload's spill at the junction is the limit's to cut (limitEnvelope), not the
+// screen's to read.
+double isolatedLtsPeak(std::vector<float> controlled, std::size_t lts_samples,
+                       std::span<const float> taps) {
+    std::fill(controlled.begin() + static_cast<std::ptrdiff_t>(lts_samples), controlled.end(),
+              0.0F);
+    return envelopePeak(filterBand(controlled, taps).samples);
+}
+
+ClipEffect emptyEffect(double clip, double limit, const phy::OfdmGeometry& geometry) {
+    return {.clip_ratio = clip,
+            .limit = limit,
+            .coherent = std::vector<double>(geometry.carriers, 0.0),
+            .distortion = std::vector<double>(geometry.carriers, 0.0),
+            .mask_dbc = -std::numeric_limits<double>::infinity(),
+            .peak_over_level = 0.0};
+}
+
 // One seeded frame's contribution to every candidate pair's sums: per clip ratio, the frame as
 // ofdmFrameOnAir renders it, before G (only ratios are read), then limited at each L as a
 // key-down is (its cells at its PEP, the level within kLimitTolerance; where the frame never
-// reaches it, under, and P a lower bound). The candidates are the first frame's (the LTS is the
-// same in every frame), so later frames add to the pairs the first one made.
+// reaches it, under, and P a lower bound). The candidates are the first frame's; a later frame
+// adds to them, and drops a pair whose L its own data RMS puts under the LTS's own peak (the
+// screen holds on every measuring frame, so the set does not depend on the payloads' order: Codex
+// on cb5a98ca).
 void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool first,
               std::vector<ClipEffect>& effects) {
     const std::size_t symbol = phy::symbolSamples(m.geometry);
@@ -96,23 +117,16 @@ void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool fi
             {.clip_ratio = clip, .iterations = kClipPasses, .unit_data_gain = true});
         const BandFiltered frame = filterBand(controlled, m.taps);
         const double rms = dataEnvelopeRms(frame.samples, frame.lead + lts_samples, data_samples);
-        // The LTS alone through the filter (the data zeroed): the payload's spill at the junction
-        // is the limit's to cut (limitEnvelope), not the screen's to read.
-        std::fill(controlled.begin() + static_cast<std::ptrdiff_t>(lts_samples), controlled.end(),
-                  0.0F);
-        const double lts_peak =
-            first ? envelopePeak(filterBand(controlled, m.taps).samples) / rms : 0.0;
+        const double lts_peak = isolatedLtsPeak(std::move(controlled), lts_samples, m.taps) / rms;
         for (const double limit : kLimitRatios) {
-            if (first && limit >= lts_peak)
-                effects.push_back({.clip_ratio = clip,
-                                   .limit = limit,
-                                   .coherent = std::vector<double>(m.geometry.carriers, 0.0),
-                                   .distortion = std::vector<double>(m.geometry.carriers, 0.0),
-                                   .mask_dbc = -std::numeric_limits<double>::infinity(),
-                                   .peak_over_level = 0.0});
+            if (first && limit >= lts_peak) effects.push_back(emptyEffect(clip, limit, m.geometry));
             if (pair >= effects.size() || effects[pair].clip_ratio != clip ||
                 effects[pair].limit != limit)
                 continue;
+            if (limit < lts_peak) {
+                effects.erase(effects.begin() + static_cast<std::ptrdiff_t>(pair));
+                continue;
+            }
             std::vector<float> limited = frame.samples;
             const double pep = limit * rms;
             const std::array<SampleSpan, 1> references{

@@ -306,7 +306,9 @@ ULTRA_TEST(bicmInformationMatchesThePlaneOnEachPath) {
         const Constellation c = constellationOf(modulation);
         const bool product = modulation != Modulation::Psk8;
         const double step = product ? 12.5 : 2.5;
-        for (double db = -10.0; db <= 40.0; db += step) {
+        const auto points = static_cast<int>(std::lround(50.0 / step));
+        for (int i = 0; i <= points; ++i) {
+            const double db = -10.0 + step * i;
             const double reference = bicmInformationOverPlane(c, fromDb(db), kQuadratureOrder);
             CHECK_NEAR(bicmInformation(c, fromDb(db)), reference, product ? 1e-6 : 1e-4);
         }

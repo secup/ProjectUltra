@@ -277,8 +277,9 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
     If a change pushes that control past 0.4 dB, D must be priced through each path's own taps.
 - **The search, per rung:** argmax over C in {1.2 ... 3.0} (8) and L in {1.0 ... 3.0} (11).
   - A pair is a candidate only if L clears the LTS's own envelope peak (the LTS alone through the
-    filter, the data zeroed: payload-independent; the LTS stays as phy built it), and its limited
-    frame alone keeps both SPEC neighbours 10 dB under the -40 dBc mask.
+    filter, the data zeroed; the LTS stays as phy built it) on every measuring frame: L times
+    each frame's own data RMS, so the candidate set does not depend on the frames' order (Codex
+    on cb5a98ca). Its limited frame alone keeps both SPEC neighbours 10 dB under the -40 dBc mask.
   - Between equal needs, the gentler (larger C, then L).
 - **The band transition T is the geometry's**, chosen with the rule. The filter's support sets a
   key-down's lead and tail, so burst timing and the ACK window, which must not depend on the rung.
@@ -351,8 +352,12 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
   runs lowered one level for every sample, under the LTS's peak, and 6 of 40 wideband and 14 of
   40 500 Hz short frames had their LTS cut (Codex's counterexample on #201: 500 Hz QPSK R1/4,
   C = L = 1.2, run level 0.786 of the level against an LTS peak at 0.935, 2820 samples cut).
-  - The candidate screen reads the LTS alone through the filter (the data zeroed), a
-    payload-independent property; the junction is the limit's to cut, not the screen's to read.
+  - The candidate screen reads the LTS alone through the filter (the data zeroed), whose peak is
+    the same in every frame, against each measuring frame's own data RMS; the junction is the
+    limit's to cut, not the screen's to read.
+  - A reference sample is cut only where its own input exceeds its target: a sample marked over
+    by a run's spill but under the target in the input is left alone (an outward correction
+    otherwise, and 0/0 at a silent sample; Codex on cb5a98ca).
   - The junction's cut covers a few samples inside the filter's main lobe (~17 samples
     wideband), which a ratio step lowers only by a fraction of each step (1.016 -> 1.011 over
     all 16 runs). The references' level takes the secant through its last two runs (the PEP
@@ -360,9 +365,12 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
     (`theFinalLimitHoldsThePepInsideTheBand`, which fails without the secant).
   - Every candidate of the clip tables reaches the PEP (`test_clip_rule.cpp`: 0 of 1687 wideband
     and 0 of 2160 at 500 Hz over, worst x1.0050); at the held pairs no LTS sample is cut.
-  - The chirp is placed, not cut: its plateau is set so that its filtered envelope peaks at the
-    frame's level (the band filter's ramp overshoot, The chirp's level). Under the limit it sits
-    within the limit's tolerance (0.043 dB) of that level.
+  - The chirp is placed by its isolated filtered crest: its plateau is set so that its filtered
+    envelope peaks at the frame's level (the band filter's ramp overshoot, The chirp's level).
+    Under the limit it sits within the limit's tolerance (0.043 dB) of that level. Measured at the
+    held pairs (codex-cli, 4 payloads x 10 rungs x 2 bands, cb5a98ca): no LTS sample cut; one chirp
+    sample marked over in 35/40 wideband and 6/40 500 Hz key-downs, its cut at most -171 dB of
+    the references' energy (roundoff).
 - **The LTS pair's reading.** The filter still spills the data's correction into the LTS: the
   corrections on the first data symbols reach back into LTS2's window through the 50 Hz filter,
   whose support is longer than a symbol.

@@ -8,6 +8,7 @@
 // carriers, and its CP is copied from the processed body. Nothing reaches across a symbol, and the
 // LTS pair is untouched.
 
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -61,7 +62,7 @@ struct DataCellPowers {
 // phy::defaultOfdmAdvance samples early, inside the CP: what a decoder pays for), or the body
 // itself (a0, a labelled diagnostic: it scores samples no receiver reads, and would select against
 // a taper or a filter tail that changes only those; Codex on WOLA's split taper).
-enum class CellAperture { Receiver, Body };
+enum class CellAperture : std::uint8_t { Receiver, Body };
 
 DataCellPowers dataCellPowers(const phy::OfdmTables& tables, std::span<const float> rendered,
                               std::span<const float> reference,

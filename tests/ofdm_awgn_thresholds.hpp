@@ -62,7 +62,8 @@ inline std::optional<double> awgnThresholdDb(const phy::OfdmGeometry& geometry, 
 // The margin a floor needs under the noise so that a reader taking floor plus noise for the noise
 // misses by no more than 0.4 dB: -10 log10(1 - 10^(-m/10)) = 0.4 dB at m = 10.556 dB (Mac and
 // Codex; the strict threshold-cost form, since deterministic distortion need not act Gaussian).
-inline const double kLeakMarginDb = -10.0 * std::log10(1.0 - std::pow(10.0, -0.4 / 10.0));
+// A literal (log10 is not constexpr); test_clip_rule.cpp pins it to the formula.
+inline constexpr double kLeakMarginDb = 10.555708251498663;
 
 // The densest OFDM rung: the highest SNR any receiver meter has to serve.
 inline constexpr std::uint8_t kDensestOfdmRung = kOfdmAwgnThresholds.back().rung;

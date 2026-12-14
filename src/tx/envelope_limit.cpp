@@ -297,7 +297,11 @@ std::vector<Sample> sampleKinds(const std::vector<bool>& reference,
 // has no centre without taps).
 LimitOutcome bandless(std::span<const float> audio, double level) {
     const double ratio = localPeak(audio) / level;
-    return {.runs = 0, .reached = ratio <= 1.0 + kLimitTolerance, .peak_over_level = ratio};
+    return {.runs = 0,
+            .reached = ratio <= 1.0 + kLimitTolerance,
+            .peak_over_level = ratio,
+            .reference_samples_cut = 0,
+            .reference_cut_db = -std::numeric_limits<double>::infinity()};
 }
 
 // The run's sparse correction: every data sample over the data's run level, and every reference
@@ -307,10 +311,13 @@ void runCorrection(std::span<const dsp::Complex> analytic, const std::vector<Sam
     std::fill(correction.begin(), correction.end(), 0.0F);
     at.clear();
     for (std::size_t n = 0; n < analytic.size(); ++n) {
+        if (kind[n] == Sample::Reference) continue;
+        // A sample already at or under its target needs no cut (Codex on cb5a98ca: a reference
+        // marked over by a run's spill can sit under it in the input, where the cut would push it
+        // out, and at 0 divide by zero); the spill itself falls as the data's cuts do.
         const double magnitude = std::abs(analytic[n]);
-        if (kind[n] == Sample::Reference || (kind[n] == Sample::Data && magnitude <= levels.data))
-            continue;
         const double target = kind[n] == Sample::Data ? levels.data : levels.reference;
+        if (magnitude <= target) continue;
         correction[n] = static_cast<float>(static_cast<double>(analytic[n].real()) *
                                            (target / magnitude - 1.0));
         at.push_back(n);
@@ -356,7 +363,11 @@ LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<co
     std::vector<dsp::Complex> run_analytic(audio.size());
     RunLevels levels{.level = level, .data = level, .reference = level};
     std::vector<Sample> kind = sampleKinds(reference, analytic, level);
-    LimitOutcome outcome{.runs = 0, .reached = false, .peak_over_level = 0.0};
+    LimitOutcome outcome{.runs = 0,
+                         .reached = false,
+                         .peak_over_level = 0.0,
+                         .reference_samples_cut = 0,
+                         .reference_cut_db = -std::numeric_limits<double>::infinity()};
     double kept = std::numeric_limits<double>::infinity();
     for (int run = 1; run <= kLimitRuns; ++run) {
         runCorrection(analytic, kind, levels, correction, at);
