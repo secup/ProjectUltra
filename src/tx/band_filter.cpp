@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <complex>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "base/units.hpp"
 #include "dsp/band_filter.hpp"
@@ -31,6 +33,41 @@ dsp::BandFilterSpec specOf(const BandFilter& filter) {
 }
 
 }  // namespace
+
+double ofdmBandTransitionHz(const phy::OfdmGeometry& geometry) {
+    // The rule's pick (ofdmBandChoice), held; test_clip_rule re-derives it on each geometry.
+    (void)geometry;
+    return 50.0;
+}
+
+double adjacentChannelDbc(std::span<const float> audio, const phy::OfdmGeometry& geometry) {
+    std::size_t length = 1;
+    while (length < audio.size())
+        length *= 2;
+    std::vector<dsp::Complex> z(length);
+    std::copy(audio.begin(), audio.end(), z.begin());
+    dsp::Fft(length).forward(z);
+    const double width = geometry == phy::kNarrowOfdm ? 500.0 : 2800.0;
+    constexpr double kCentreHz = 1500.0;
+    constexpr double kSkirtHz = 50.0;
+    const double low = kCentreHz - width / 2.0 - kSkirtHz;
+    const double high = kCentreHz + width / 2.0 + kSkirtHz;
+    double below = 0.0;
+    double above = 0.0;
+    double all = 0.0;
+    for (std::size_t k = 1; k < length / 2; ++k) {
+        const double hz = static_cast<double>(k) * kSampleRateHz / static_cast<double>(length);
+        const auto power = static_cast<double>(std::norm(z[k]));
+        all += power;
+        if (hz >= low - width && hz <= low) below += power;
+        if (hz >= high && hz <= high + width) above += power;
+    }
+    return 10.0 * std::log10(std::max(below, above) / all);
+}
+
+BandFilter ofdmBand(const phy::OfdmGeometry& geometry, const sync::ChirpGeometry& chirp) {
+    return ofdmBand(geometry, chirp, ofdmBandTransitionHz(geometry));
+}
 
 BandFilter ofdmBand(const phy::OfdmGeometry& geometry, const sync::ChirpGeometry& chirp,
                     double transition_hz) {

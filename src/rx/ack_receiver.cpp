@@ -12,12 +12,12 @@
 #include "base/units.hpp"
 #include "phy/ack_tone.hpp"
 #include "phy/symbol_grid.hpp"
+#include "rx/analytic_design.hpp"
 
 namespace ultra::rx {
 
 namespace {
 
-constexpr dsp::AnalyticDesign kAnalytic{.transition_hz = 100.0, .stopband_db = 60.0};
 constexpr auto kSymbol = static_cast<SampleTime>(phy::kRobustSymbolSamples);
 constexpr auto kTones = static_cast<std::size_t>(phy::kFsk16Tones);
 // The search steps an eighth of a symbol: the sync's energy is down at most ~0.5 dB half a step
@@ -46,7 +46,7 @@ double carrierSnrDb(const phy::FrameQuality& quality) {
 AckReceiver::AckReceiver(fec::CodeSpec code)
     : code_(code),
       codec_(code),
-      analytic_(kAnalytic, kSampleRateHz),
+      analytic_(kReceiverAnalytic, kSampleRateHz),
       fft_(phy::kRobustSymbolSamples),
       mixer_(phy::kRobustSymbolSamples),
       work_(phy::kRobustSymbolSamples),
