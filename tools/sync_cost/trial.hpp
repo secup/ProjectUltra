@@ -33,6 +33,7 @@ struct Arm {
     bool wrong_order = false;
     std::size_t attempts = 0;
     bool alternate = false;
+    double seconds = 0.0;  // CPU in this arm, excluding rendering and truth scoring
 };
 
 struct Trial {
@@ -54,6 +55,7 @@ struct Truth {
 };
 
 std::uint32_t checkKey();
+rx::OfdmOrigin originOf(const phy::OfdmGeometry& g, double start, double ratio, double cfo_hz);
 Arm score(const Truth& truth, std::span<const Lock> locks, const rx::OfdmDecision& decision);
 std::size_t extras(const Truth& truth, std::span<const Lock> locks);
 

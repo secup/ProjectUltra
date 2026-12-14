@@ -258,7 +258,8 @@ connect_sweep_exits(connect_sweep_good_unjudged 3 --snr-db -8 --fading good --se
 
 # The cost of finding an OFDM frame, measured against the same samples with known timing.
 add_executable(sync_cost sync_cost/main.cpp sync_cost/report.cpp sync_cost/self_test.cpp
-                         sync_cost/trial.cpp sweep_common/options.cpp)
+                         sync_cost/trial.cpp sync_cost/statistics.cpp sync_cost/cpu.cpp
+                         sweep_common/options.cpp)
 target_include_directories(sync_cost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sync_cost PRIVATE ultra_rx ultra_sim ultra_tx)
 ultra_apply_standards(sync_cost)

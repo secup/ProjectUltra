@@ -18,5 +18,6 @@ struct Plan {
 };
 
 void report(const Plan& plan);
+void checkCounts();
 
 }  // namespace ultra::synccost
