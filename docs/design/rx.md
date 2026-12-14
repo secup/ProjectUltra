@@ -510,11 +510,26 @@ the right air length, and the right information length with an air length in ran
    meter does not move (adding the term to the payload's origin alone would move it 8.64 samples
    wideband at +200 ppm). `stride` is the symbol times the clock ratio.
 
-   **The window is placed from the frame's own LTS (proposed SPEC change, FFT window; this
-   revision of #160).** SPEC's rule (a few samples, 4, into the CP) assumes the chirp places the
-   body within a sample or two. Measured through `sync::ChirpDetector` (the strongest detection
-   of each frame; 200 seeds a point, -6 to +20 dB), it does on AWGN (rms under 1 sample) and
-   nowhere else:
+   **Fixed FFT placement (SPEC, FFT window).** The caller supplies the same advance for
+   the LTS pair and data at both CFOs. In this calculation C is the CP length and D is the
+   path delay span in samples (distinct from the sweep spacing above). Let b be the first
+   path's true body start and E the predicted body start minus b, positive when late. An
+   advance a opens the FFT at w = b + E - a. In the ideal cyclic model the last path needs
+   w >= b + D - C to exclude the previous symbol. The first needs w <= b to exclude the next.
+   Thus there is no overlap exactly when `a - (C - D) <= E <= a`, before sample rounding.
+
+   For D <= C, equal margins about E = 0 give `a = (C - D) / 2`. Use the design span of
+   2 ms at 48 kHz (96 samples). This gives a = 0 wideband (C = 96) and a = 48 at 500 Hz
+   (C = 192). For a declared error interval [L, U], all errors fit if
+   `U <= a <= C - D + L`. Its midpoint `a = (C - D + L + U) / 2` balances the two worst
+   margins. If U - L exceeds C - D, no fixed advance protects the whole interval. A late
+   bias can favour an earlier window. The FER cost also depends on the two paths' powers,
+   filtering and the adjoining symbols. M4 keeps the fixed design choice in both modes.
+
+   **Lock measurements.** The strongest detection per frame through `sync::ChirpDetector`
+   (200 seeds per point, -6 to +20 dB) gave rms error below one sample on AWGN. The fading
+   and two-path cases show why a single lock percentile cannot set the advance.
+
    - ITU Good: wideband median +0.3 to +0.7 samples, p95 +23; 500 Hz median +12, p95 +29 to
      +35, p5 -9 to -23.
    - ITU Poor: wideband p5 -6 to -10, p95 +46 to +52; 500 Hz p5 -70 to -98, p95 +60 to +72.
@@ -523,71 +538,66 @@ the right air length, and the right information length with an air length in ran
    - Two fixed paths 2 ms apart, the later 10 or 25 dB the stronger: at 500 Hz +84 and +94 at
      every SNR (one lobe holds both paths, pulled to the stronger); wideband +96 at 25 dB, and
      at 10 dB the first path (+1.6) from 10 dB SNR up, the stronger (+96) at -6 dB.
-   No fixed advance covers that. At 500 Hz (`ofdm_fer --advance A --lock-error E`, 200 frames
-   from seed 1001), 64QAM R3/4 on AWGN at 17 dB fails from 32 samples late at advance 4 (6/200,
-   then 0/200), and decodes from 96 early to 64 late at advance 48. On Poor at 30 dB, advance 4
-   fails from 48 late (144/200, then 15/200) and advance 48 at 96 early (121/200). QPSK R1/2
-   (AWGN 2.5 dB, Poor 12 dB) decodes everywhere in that range.
 
-   phy.md (the window's place) already sets a = (CP - tau_ext) / 2 on an LTS delay reading that
-   no code computes, and assumes the body is placed. The measurements say the placement is the
-   larger error, so the reading below measures both ends of the channel, absolute, and
-   places the body with them. So the window takes two reads:
-   - **The power-delay profile, from the LTS.** The LTS pair is read on the chirp's grid at the
-     default advance (the front end and `readLts`, two FFTs). The pair's mean channel per
-     carrier holds each path as a phase slope across the band, whatever the lock error within
-     half an FFT. Its inverse DFT over the carriers, with a Hann taper, is the profile
-     h(l) at each lag l from the chirp's body place. A path is a lobe symmetric about its delay,
-     69 samples wide null to null wideband and 390 at 500 Hz, its sidelobes under -31 dB and
-     falling as 1/x^3. Untapered, the contiguous band's profile is a Dirichlet kernel with
-     -13 dB sidelobes: a threshold on it reads a strong path's sidelobes as paths at any SNR
-     worth decoding. No threshold places the window below.
-   - **The noise in it.** The profile's noise is known, not searched for: with taper w_k and
-     `readLts`'s per-carrier difference d_k (the pair's noise, an upper bound on fading), each
-     lag's noise power is F = sum w_k^2 d_k / 2, complex Gaussian. The profile is
-     P(l) = max(0, |h(l)|^2 - F), over the lags within +-(CP + 96) of the chirp's place (the
-     lock's error and the design delay). The frame was heard if its strongest lag passes
-     t F, with e^-t = 1 - 0.95^(1/M) for the M lags searched (t = 8.92 wideband, 9.33 at
-     500 Hz; a union bound, as neighbouring lags are correlated, so noise alone passes at most
-     5 % of frames). Otherwise the chirp's place stands, and the evidence says so.
-   - **The window.** A path whose body starts at b leaves a window starting at w clean when
-     b - CP <= w <= b. Late, the window takes w - b samples of the next symbol; early,
-     b - CP - w of the previous one, each costing about the path's power times the overlap
-     over N. The window starts at the w minimising the interference the profile predicts,
-     J(w) = sum over l of P(l) dist(w, [l - CP, l]). J is convex; where it is flat, the window
-     takes the flat part's centre. For resolved paths inside the CP that is phy.md's
-     a = (CP - tau_ext) / 2, the body at the first path.
-     - Each path's lobe adds a term symmetric about that path's own centre, b - CP / 2, so the
-       minimum lies between the paths' centres, however their lobes merge.
-     - At 500 Hz the design channel's paths lie within CP / 2 (96 of 192 samples). Their
-       centres, and so the window, lie inside the free part, even where one lobe holds both.
-     - Wideband, the lobes (69 samples) are narrower than the CP (96), and the minimum lands
-       within about a lobe's half-width of the free part.
-     - Beyond the CP no window is clean, and J spends the overflow where it costs the least
-       power.
-   It moves the frame's grid once, from the frame's own LTS, before the CFO probe (3) reads the
-   LTS on it. The stride and the clock model are untouched. Burst members (M5) keep SPEC's
-   slicing at stride plus the session's drift model; whether a member takes its window from its
-   own LTS is M5's question, decided by the same A/B.
+   **Decoder tolerance.** The reported sweep at `13e4c325` used
+   `ofdm_fer --advance A --lock-error E` at 500 Hz, 200 frames from seed 1001. At 17 dB
+   on AWGN, 64QAM R3/4 with a = 4 decoded 6/200 at E = +32 and 0/200 at +48. With a = 48
+   it decoded from E = -96 to +64. At +64 the FFT opens 16 samples into the body and runs
+   16 samples into the next symbol even on a single path. Decoding there demonstrates FER
+   tolerance. Orthogonality has already been lost. On Poor at 30 dB, a = 4 decoded 144/200
+   at +48 and 15/200 at the next point. With a = 48 it decoded 121/200 at -96. QPSK R1/2
+   decoded throughout that sweep at 2.5 dB on AWGN and 12 dB on Poor.
 
-   v1 lost about 50 % of bursts on fading by re-slicing members from their own timing estimate
-   (SPEC, Sound-card drift). That is not evidence here: a different estimate, applied
-   differently, at a different place. It is the named failure mode this design is tested
-   against. The proposal is adopted only if it wins on every case, with no loss on any:
-   - The A/B: chirp placement at the CP centre the design delay leaves (0 wideband, 48 at
-     500 Hz) against the LTS placement, on the same received samples. Rungs 4, 5, 9 and 13,
-     both geometries, AWGN, Good, Moderate, Poor and the two fixed two-path channels, at each
-     rung's 50 % and 10 % FER points, 200 frames each, paired by seed. A lock error is drawn
-     from the measured distributions, or swept over +-CP.
-   - On every case: the placement against the truth's free part, how often noise alone passes
-     the heard test (5 % at most), and how often the moved window is worse than the chirp's.
-   - Built as `ofdm_fer --timing chirp|lts` (the lock error injected as now), then in rx's frame
-     reader.
-   Until then the reader takes the advance its caller gives, and its caller (rx) passes the CP
-   centre the design delay leaves. This revision sets SPEC's rule (FFT window) to that centre
-   whatever the A/B decides: SPEC's 4 fails 32 samples late at 500 Hz, where the chirp's p95 on
-   Good is 29 to 35.
-   Never re-sliced after this read (SPEC, Sound-card drift).
+   **Withdrawn experiment, the Hann delay profile.** The proposed second placement took the
+   inverse DFT h(l) of the LTS pair's mean channel with a Hann taper. Over integer lags
+   within +-(C + 96), it minimised the sum of `P(l) dist(w, [l-C, l])` with
+   `P(l) = max(0, |h(l)|^2 - F)`. Four problems rule out the proposed guarantees.
+
+   - **Coherent paths.** Squaring the sum of two complex lobes includes
+     `2 Re(h1 conj(h2))`. This term can push the minimum outside the clean interval.
+     Take 500 Hz, N = 2048, exact lock, zero CFO and no noise. Use taps at 0 and 96 with
+     gains 1 and -1/sqrt(10) at band centre. For j = -10..10 use
+     `H_j = 1 - exp(-i 2 pi j 96 / 2048) / sqrt(10)` and the periodic Hann
+     `v_j = sin^2(pi (j+10)/21)`. Sum `v_j H_j exp(i 2 pi j l / 2048)` over j and divide
+     by the sum of v. Even with this ideal channel and F = 0, the minimum is w = -111
+     relative to the first body. The clean interval is [-96, 0]. The fixed -48 was clean.
+     The move admits 15 samples of the preceding symbol on the late path.
+   - **Hearing the LTS under H0.** With fixed rotation and known variance F, proper complex Gaussian
+     noise gives a single-lag tail `Pr(|h|^2 > t F) = exp(-t)`. The taper correlates lags.
+     For m tested lags (385 or 577), a union bound uses a per-lag tail at most 0.05/m.
+     The former `1 - 0.95^(1/m)` is the independent-trials Sidak calculation. Here the pair
+     difference estimates F, and `readLts` fits the rotation and weights from the same data.
+     The exponential tail no longer establishes a 5 % bound for that ratio's maximum.
+   - **Clipping the estimate at zero.** Even under the known-F noise law,
+     `E[max(0, |h|^2 - F)] = F/e`. That positive background across the finite search
+     pulls the expected cost towards the search centre minus half a CP.
+   - **Work.** The placement probe used two FFTs on the default windows. Moving them
+     would require fresh LTS FFTs before the CFO decision. With M symbols on each of
+     two full CFO grids that can cost 2M+2 symbol FFTs, plus profile synthesis.
+
+   **Next experiment, not adopted.** Sweep candidate starts w and measure the LTS pair's
+   difference energy after a consistent relative phase correction. Repeated symbols can
+   hide interference common to both, and fading can inflate the difference. Score the
+   selected w against a simulation-only oracle. For each w measure the rendered FFT error
+   on occupied bins against the known transmitted symbols through the same channel without
+   neighbour overlap, using a common phase reference. Include LTS2 and the first data
+   symbol as well as later data. Truth is used for scoring only. Charge the entire search
+   to the experiment, including retention, lookahead, transforms and time to decision.
+
+   Compare against fixed placement on the same received jobs. Before tuning, declare the
+   required improvement and per-case noninferiority margins. Start with rungs 4, 5, 9 and
+   13 in both geometries near 50 % and 10 % FER on AWGN, Good, Moderate, Poor and the two
+   fixed channels. Sweep relative phase, power split and timing errors separately. Use
+   real chirp detections for the decision, preserving their joint errors with CFO, fading
+   and clock drift. Use the same acceptance and retry policy in both arms. Report both
+   discordant counts, misses, wrong accepts, harmful moves and paired one-sided limits
+   covering the declared cases. Confirm on held-out whole-seed histories resampled as
+   pairs. Keep fixed placement if the evidence is inconclusive.
+
+   At M5 keep member origins, stride, clock model, event ends and ACK timing fixed. In v1,
+   re-slicing members from their own timing lost about half the bursts on fading (SPEC,
+   Sound-card drift). Test whole bursts with lost first and middle members, path changes
+   and drift. Score burst loss and final ACK timing separately from single-frame FER.
 3. **Demodulate** at the chirp's CFO: `OfdmFrontEnd::read`, then `readLts` (the LTS probe). The
    rotation's validity is carried apart from its uncertainty (`LtsReading`, `ofdm_rx.hpp`): r is
    valid when both LTS symbols were heard and the pair's resultant is nonzero (a cancelling sum
@@ -660,14 +670,13 @@ the right air length, and the right information length with an air length in ran
    candidate the two coincide. A
    retry success keeps the winning shape's own end and that decode's evidence. The alternate needs
    no stream sample beyond the longest candidate's. No candidate consumes the retry for another: a
-   short false candidate refused at both CFOs leaves a later one its alternate. Budget, for N
-   candidates and M symbols (the LTS pair and the longest candidate's data): two grids at most,
-   at the chirp's CFO and at chirp + r; each is extended as samples arrive with one phase
-   reference and computes each symbol's FFT at most once; the LTS probe's two FFTs are the chirp
-   grid's and are reused; a candidate reads its own prefix of a grid. So at most 2 M symbol FFTs,
-   however the samples are pushed (`ofdm_front_end.cpp` today resets the cells and starts again
-   at symbol 0 on every read, which would recompute the probe and each prefix: M4's code makes
-   the grid incremental), and 2 N FEC attempts, and one event. These bounds are CPU's; the
+   short false candidate refused at both CFOs leaves a later one its alternate. With the
+   fixed windows of step 2, N candidates and M symbols including the LTS pair and the longest
+   candidate's data, the reader extends at most two grids, at the chirp's CFO and at chirp + r.
+   Each uses one phase reference and computes each symbol's FFT once. Candidates share prefixes
+   and the chirp grid reuses the probe. This fixed placement costs at most 2M symbol FFTs,
+   2N FEC attempts and one event, independent of push size. The bound assumes unchanged
+   windows throughout the read. Any placement search must account for its own work. The
    deadlines above exclude CPU time. The retry's win rate, its wrong accepts (a CRC pass on wrong
    bits, scored by the truth) and its measured CPU are reported with the sync cost. A failed
    retry changes nothing: the evidence stays the primary decode's.
@@ -709,8 +718,8 @@ the right air length, and the right information length with an air length in ran
   alternate; an S primary success is published by eS + lag. Every rung of one geometry has the
   same airtime at the production shapes (equal cells, a common pilot spacing), so the test takes
   two legal shapes of different lengths, or a scheduling fixture, to make eS < eL.
-- FFTs: under staggered pushes (1 sample to a whole frame), the probe included, at most 2 M
-  symbol FFTs for M symbols.
+- Fixed placement under staggered pushes (1 sample to a whole frame) reuses the probe and
+  runs at most 2M symbol FFTs for M symbols across both CFOs.
 - Level and pushes: receive gain -40, 0 and +10 dB; push sizes down to 1 sample.
 
 **The sync cost** (tools, mine; a tool of its own, not `ofdm_fer`). One chirp + frame job per trial
