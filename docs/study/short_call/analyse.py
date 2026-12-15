@@ -15,6 +15,12 @@ GRID_AWGN = [-20 + 0.5 * i for i in range(15)]  # -20..-13: 15 points (PLAN.md's
 GRID_FADE = [-14.0 + i for i in range(11)]
 GRID_NEAR = [-12.0 + 2 * i for i in range(12)] + [25.0]
 CHANNELS = ("awgn", "good", "moderate", "poor")
+# The thresholds every table's second header line must state exactly, per noise branch (PLAN.md).
+THRESHOLDS = {
+    "lead": "# thresholds exact: Z 44.68151389912353 Z_c 55.422364074437212",
+    "known": "# thresholds exact: Z 43.205057529222358 Z_c 53.023372332038491 (Gamma(13): an "
+             "approximation, the known mean is itself measured)",
+}
 
 
 class Malformed(Exception):
@@ -29,6 +35,8 @@ def require(condition, what):
 def header(path, test, channel, sync, noise, extra):
     with open(path) as f:
         first = f.readline()
+        second = f.readline().strip()
+    require(second == THRESHOLDS[noise], "%s: thresholds line differs" % path)
     m = re.match(r"# call_study (\w+) (\w+) (\w+) sync, (\w+) noise \(\d+ lead bins\): Z [\d.]+, "
                  r"Z_c [\d.]+, seeds (\d+)\+(\d+)(.*)$", first.strip())
     require(m is not None, "%s: header unreadable" % path)
@@ -39,7 +47,7 @@ def header(path, test, channel, sync, noise, extra):
     require(got[6] == extra, "%s: pairing '%s', expected '%s'" % (path, got[6], extra))
 
 
-def table(name, grid):
+def table(name, grid, near=False):
     path = os.path.join(O, name + ".txt")
     rows = {}
     with open(path) as f:
@@ -51,8 +59,23 @@ def table(name, grid):
             key = (float(v[0]), v[1])
             require(key not in rows, "%s: duplicate row %s" % (path, key))
             require(int(v[2]) == TRIALS, "%s: %s trials %s" % (path, key, v[2]))
-            rows[key] = dict(snr=key[0], rule=key[1], detect=int(v[4]), accept=int(v[5]),
-                             success=int(v[6]), deaf_low=int(v[7]), deaf_high=int(v[8]))
+            x = dict(snr=key[0], rule=key[1], miss=int(v[3]), detect=int(v[4]), accept=int(v[5]),
+                     success=int(v[6]), deaf_low=int(v[7]), deaf_high=int(v[8]),
+                     inconclusive=int(v[9]), search_loss=int(v[10]), audit_beat=int(v[11]),
+                     audit_changed=int(v[12]), p_success=float(v[13]))
+            counts = [x[c] for c in ("miss", "detect", "accept", "success", "deaf_low", "deaf_high",
+                                     "inconclusive", "search_loss", "audit_beat", "audit_changed")]
+            require(all(0 <= c <= TRIALS for c in counts), "%s: %s count out of 0..n" % (path, key))
+            require(x["accept"] <= x["detect"] <= TRIALS - x["miss"],
+                    "%s: %s accept <= detect <= n - misses fails" % (path, key))
+            classes = x["success"] + x["deaf_low"] + x["deaf_high"]
+            if near:  # a near call is never the callee's: every acceptance is false
+                require(classes == 0, "%s: %s near row with success or class counts" % (path, key))
+            else:  # an accepted call is the callee's address, its class right, low or high
+                require(classes == x["accept"], "%s: %s success + low + high != accept" % (path, key))
+            require(abs(x["p_success"] - x["success"] / TRIALS) <= 5e-5,
+                    "%s: %s p_success disagrees with success" % (path, key))
+            rows[key] = x
     expected = {(snr, rule) for snr in grid for rule in RULES}
     require(set(rows) == expected, "%s: rows %s missing, %s extra" %
             (path, sorted(expected - set(rows)), sorted(set(rows) - expected)))
@@ -86,6 +109,10 @@ def null_seeds(noise):
             require(len(v) == 13, "%s: row of %d fields" % (path, len(v)))
             require(v[0] not in seeds, "%s: seed %d twice" % (path, v[0]))
             require(v[1] == WINDOWS, "%s: seed %d has %d windows" % (path, v[0], v[1]))
+            require(all(0 <= c <= WINDOWS for c in v[2:]), "%s: seed %d count out of 0..72" % (path, v[0]))
+            for first in (2, 6):  # exceedances can only fall as the level tightens
+                require(v[first] >= v[first + 1] >= v[first + 2] >= v[first + 3],
+                        "%s: seed %d exceedances rise with the level" % (path, v[0]))
             seeds[v[0]] = v
     require(sorted(seeds) == list(range(SEED0, SEED0 + TRIALS)), "%s: seed set" % path)
     return [seeds[s] for s in sorted(seeds)]  # seed order, so the bootstrap replays exactly
@@ -100,7 +127,7 @@ for ch in CHANNELS:
                         ("worstpair", ", worst pair")):
         name = "near_%s_%s" % (ch, pair)
         header(os.path.join(O, name + ".txt"), "near", ch, "genie", "lead", extra)
-        rows = table(name, GRID_NEAR)
+        rows = table(name, GRID_NEAR, near=True)
         line = []
         for r in RULES:
             bad = [snr for snr in GRID_NEAR if rows[(snr, r)]["accept"] > 0]
