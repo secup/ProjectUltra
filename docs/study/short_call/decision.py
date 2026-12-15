@@ -10,6 +10,7 @@ through the filters; Codex's sufficient levels carry the budget). Second result:
 90 % and 99 % points and its undecided share. The tilt cells are checks, judged by the same rules
 and reported apart.
 Usage: python -I -B decision.py <run directory>"""
+import math
 import os
 import re
 import sys
@@ -17,6 +18,7 @@ import sys
 RULES = ("decode", "top7", "veto", "glrt")
 RULE = "glrt"
 SEED0, TRIALS = 63001, 400
+WINDOWS = 60 * 48000 // (13 * 3072)  # complete signature windows after the lead
 LOUD, EPS_BOUND = 10.0, 0.1
 CONTROLS = (10.0, 25.0)
 GRID_AWGN = [-20 + 0.5 * i for i in range(15)]
@@ -45,8 +47,8 @@ def header(path, spec, test, channel, sync, extra):
     with open(path) as f:
         lines = [f.readline().strip() for _ in range(6)]
     require(tuple(lines[1:5]) == PINS, "%s: pins or reference lines differ" % path)
-    m = re.match(r"# call_study (\w+) (\w+) (\w+) sync, (\w+) noise \(\d+ lead bins\): Z [\d.]+, "
-                 r"Z_c [\d.]+, seeds (\d+)\+(\d+)(.*)$", lines[0])
+    m = re.match(r"# call_study (\w+) (\w+) (\w+) sync, (\w+) noise \(464 lead bins\): Z 61\.5000, "
+                 r"Z_c 67\.2032, seeds (\d+)\+(\d+)(.*)$", lines[0])
     require(m is not None, "%s: header unreadable" % path)
     got = m.groups()
     require(got[:4] == (test, channel, sync, "lead"), "%s: header %s" % (path, got[:4]))
@@ -55,12 +57,13 @@ def header(path, spec, test, channel, sync, extra):
     if spec is None:
         require(not lines[5].startswith("# if"), "%s: an IF filter where none was planned" % path)
     else:
-        require(re.match(r"# if %s: \d+ taps$" % re.escape(spec), lines[5]) is not None,
+        require(re.match(r"# if %s: [1-9]\d* taps$" % re.escape(spec), lines[5]) is not None,
                 "%s: IF line '%s'" % (path, lines[5]))
 
 
 def table(path, grid, near):
     rows = {}
+    shared = {}
     with open(path) as f:
         for line in f:
             if line.startswith("#") or not line.strip():
@@ -78,7 +81,18 @@ def table(path, grid, near):
             require(x["accept"] <= x["detect"] <= TRIALS - x["miss"], "%s: %s accept/detect" % (path, key))
             classes = x["success"] + x["deaf_low"] + x["deaf_high"]
             require(classes == (0 if near else x["accept"]), "%s: %s classes" % (path, key))
-            require(x["eps_max"] == -1.0 or x["eps_max"] >= 0.0, "%s: %s eps_max" % (path, key))
+            require(math.isfinite(x["eps_max"]) and (x["eps_max"] == -1.0 or x["eps_max"] >= 0.0),
+                    "%s: %s eps_max" % (path, key))
+            # One tally per SNR supplies these measurements to all four rules.
+            loss, beat, changed, uncovered = (int(v[i]) for i in (10, 11, 12, 15))
+            heard = TRIALS - x["miss"]
+            require(0 <= loss <= heard and 0 <= changed <= beat <= heard and 0 <= uncovered <= heard,
+                    "%s: %s shared counts" % (path, key))
+            mean = float(v[14])
+            require(float(v[13]) == x["success"] / TRIALS and math.isfinite(mean) and mean >= 0,
+                    "%s: %s success rate or mean" % (path, key))
+            common = (x["miss"], x["detect"], loss, beat, changed, mean, uncovered, x["eps_max"])
+            require(shared.setdefault(key[0], common) == common, "%s: %s rule disagreement" % (path, key))
             if key[1] == RULE:
                 require(x["accept"] + x["inconclusive"] == x["detect"], "%s: %s glrt sums" % (path, key))
             rows[key] = x
@@ -102,22 +116,29 @@ def crossing(points, level):
 
 def null_seeds(path):
     seeds = {}
-    windows = None
+    summary = None
     with open(path) as f:
         for line in f:
+            if line.startswith("# sums of per-seed counts"):
+                require(summary is None, "%s: repeated null summary" % path)
+                summary = line.strip()
             if line.startswith("#") or not line.strip():
                 continue
+            require(summary is None, "%s: data after null summary" % path)
             v = list(map(int, line.split()))
             require(len(v) == 14, "%s: row of %d fields" % (path, len(v)))
             require(v[0] not in seeds, "%s: seed %d twice" % (path, v[0]))
-            windows = v[1] if windows is None else windows
-            require(v[1] == windows and windows > 0, "%s: seed %d windows %d" % (path, v[0], v[1]))
-            require(all(0 <= c <= windows for c in v[2:]), "%s: seed %d count" % (path, v[0]))
+            require(v[1] == WINDOWS, "%s: seed %d windows %d" % (path, v[0], v[1]))
+            require(all(0 <= c <= WINDOWS for c in v[2:]), "%s: seed %d count" % (path, v[0]))
             for first in (2, 6):
                 require(v[first] >= v[first + 1] >= v[first + 2] >= v[first + 3],
                         "%s: seed %d exceedances rise with the level" % (path, v[0]))
             seeds[v[0]] = v
     require(sorted(seeds) == list(range(SEED0, SEED0 + TRIALS)), "%s: seed set" % path)
+    totals = tuple(sum(row[i] for row in seeds.values()) for i in range(1, 14))
+    expected = ("# sums of per-seed counts (not independent trials): windows %d; own>z %d %d %d "
+                "%d; winner>z %d %d %d %d; accepted decode %d top7 %d veto %d glrt %d" % totals)
+    require(summary == expected, "%s: missing or inconsistent null summary" % path)
     return [seeds[s] for s in sorted(seeds)]
 
 
@@ -138,8 +159,10 @@ def judge(o, prefix, spec, cells):
                     require(x["miss"] == 0 and x["eps_max"] >= 0.0, "%s: %g genie" % (name, snr))
                 if x["accept"]:
                     fails.append("near %s/%s/%s@%g: %d acceptances" % (ch, pair, s, snr, x["accept"]))
-                if snr >= LOUD and x["eps_max"] >= EPS_BOUND:
-                    fails.append("near %s/%s/%s@%g: leakage %.4f" % (ch, pair, s, snr, x["eps_max"]))
+                if snr >= LOUD:
+                    require(x["eps_max"] >= 0, "%s: %g missing loud leakage measurement" % (name, snr))
+                    if x["eps_max"] >= EPS_BOUND:
+                        fails.append("near %s/%s/%s@%g: leakage %.4f" % (ch, pair, s, snr, x["eps_max"]))
         elif test == "pd":
             name = "%spd_%s_%s" % (prefix, ch, s)
             path = os.path.join(o, name + ".txt")
@@ -147,6 +170,8 @@ def judge(o, prefix, spec, cells):
                    ", clustered address" if ch == "goodworst" else "")
             grid = GRID_AWGN if ch == "awgn" else GRID_FADE
             rows = table(path, grid + list(CONTROLS), False)
+            if s == "genie":
+                require(all(row["miss"] == 0 for row in rows.values()), "%s: genie miss" % name)
             low = sum(rows[(snr, RULE)]["deaf_low"] for snr in grid + list(CONTROLS))
             if low:
                 fails.append("pd %s/%s: %d unsafe classes" % (ch, s, low))

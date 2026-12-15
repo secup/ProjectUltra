@@ -350,3 +350,28 @@ The modelled shift at the 90 % point is about 1.0 dB, over the 0.5 dB rule: **n 
   - Second result: each pd cell's 90 % and 99 % points and the undecided share per SNR.
   - A tilt check that fails any of the above goes back to Mac before any claim.
   - Pass -> one frozen confirmation on a fresh range from Mac, 2,995 trials in each near cell.
+
+### Before any screen table is read: decision.py's input checks; Mac's tilt rulings
+
+- **decision.py tightened (Codex 140557, its patch applied as sent, test_decision.py beside it:
+  113 synthetic tables unchanged, 18 mutations refused).** Validity only; the thresholds and
+  interpolation are unchanged:
+  - a null seed must hold 72 windows (60 s), and its summary line must equal the seeds' sums;
+  - the four rule rows of an SNR must share their tallies (miss, detect, search and audit
+    counts, mean, uncovered, eps_max), and p_success must be success / 400;
+  - a loud near cell must carry a measured eps_max (the -1 sentinel there is malformed);
+  - a genie pd cell must miss no chirp.
+- **The two tilt null checks run at caf0d09e are invalid:** with the IF tilted the chain remembers
+  2418-2420 samples, past that tool's 2112 between the lead and the null's first candidate, so
+  the first candidate shared antenna noise with the reference (Codex 133507). They are rerun on
+  e09836b9 (the 3000 guard) on the same seeds, and only the reruns are read.
+- **Tilt scope, extended by Mac before the decision is read:** production holds over tilts 0, +-3
+  and +-6 dB, so **the production pins are 61.8 / 30.7 / 42.3** (n = 87, Codex 134023; +-12 is
+  headroom, not claimed).
+  - The screen runs at 61.5 / 30.5 / 42.1. Its safety result carries over: higher margins can
+    only remove acceptances.
+  - Its pd is re-scored exactly from the journals at the production pins (the same reference and
+    scores: a replay, not a proxy).
+  - The confirmation runs at 61.8 / 30.7 / 42.3 directly.
+  - The claim says "at" the discrete tilts 0, +-3, +-6 until Codex shows the levels monotone or
+    smooth in tilt between them ("up to +-6 dB" then).
