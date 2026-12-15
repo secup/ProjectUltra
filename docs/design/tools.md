@@ -459,10 +459,9 @@ better. The same two whole stations as connect_sweep (`tools/sweep_common`: one 
 for both sweeps, so their radios, cards and keying cannot drift apart): A has a file queued
 (`StationCore::sendFile`, random bytes from the seed) and calls B. A run counts **only when it is
 delivered**: B took a file equal to A's (`takeFile`), A had it acknowledged (`FileSent`), and
-neither end reported `TransferFailed` (nor A `CallFailed`), by the timeout. A run ends once both
-ends have their verdict (A's FileSent or failure, B's FileReceived or failure; A's call failing
-ends it, nothing having reached B; a transfer A gave up on runs on to B's own verdict, its
-link-lost timer), or at the timeout. Only StationCore's public API is used:
+neither end reported `TransferFailed` (nor A `CallFailed`), by the timeout. A handshake failure
+ends the run. After connection, wait for A's FileSent or failure and B's FileReceived, failure
+or disconnect, bounded by the timeout. Use StationCore's public API,
 `sendFile`, `takeFile`, `call`, `period` (through `sim::Air`) and `poll`.
 
 ```
@@ -529,6 +528,46 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
   unanswered when B missed the burst's chirp (no ACK sent), lost its members, searched late, or
   sent an ACK that A lost. Which of these dominates needs a matched comparison (the same seeds
   with a clean reverse path, then a clean forward one); none is claimed here.
+
+### Whole OFDM calls
+
+For the S5 comparison add `--arm hold|commands --rung N --out DIRECTORY` to
+`transfer_sweep`. Use a fresh directory for each arm, built separately.
+Both labels currently mean **no receiver commands**. The sender still steps
+down after two unheard turns. Rung 4 is the OFDM floor, so the A/A check
+starts there. Only `--geometry wide` is supported by the station. Use 5 or
+more seeds in 1001–1400, default 1001–1005. Jobs default to half the logical
+cores, at least one and at most 64. Each worker owns a pair of stations.
+
+* `CELL-SEED.csv` contains the station events in poll order, on each card's
+  own sample clock. The sweep records them between calls to the simulator
+  and writes the file after the call. The current `station_only` rows leave
+  unreported fields empty. A missed descriptor never supplies a rung.
+  A public ACK verdict alone cannot establish a command or a byte range.
+* `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
+  connect time when known, confirmed file bytes and the transmitted rung
+  counts when available. Each file counts once on whole delivery. Count
+  through both verdicts on the air clock or charge the timeout. A handshake
+  failure ends the call at the caller's failure. A peer that never accepted
+  DATA can disconnect without a transfer verdict. Count that disconnect as
+  the peer's end and still wait for the sender. The trace tests subtract
+  the eight stream header bytes and check disjoint file intervals across
+  retransmissions and re-cuts.
+* `summary.csv` gives the ceilings first. For bandwidth B equal to carrier
+  count times bin spacing, the optimistic Shannon bound in bits/s is
+  B log2(1 + PEP/noise × 3000/B), using the specified 3 kHz noise reference.
+  The initial rung's raw rate assumes all carriers carry data on every
+  symbol, with prefix time included. The mean gives each call equal weight.
+  The pooled rate divides all delivered bits by all elapsed seconds.
+  Failures contribute zero bits and their full duration. The first lowest
+  pooled rate marks the worst cell in this run. Intervals are the central
+  95% of 10,000 whole-seed bootstrap draws, using the same indices in each
+  arm. A cell with identical outcomes has no observed spread.
+
+Run `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
+on the two outputs with zero clock offset. It compares the event logs byte
+for byte, recomputes completed call durations from the verdicts, and checks
+the pooled rate and failed airtime against the individual calls.
 
 ## station_live
 

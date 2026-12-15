@@ -1,10 +1,13 @@
-// transfer_sweep: the M3 gate (docs/SPEC.md). Two whole stations over the simulated air, A sending
+// transfer_sweep: the robust gate and whole OFDM calls. Two stations over simulated air, A sending
 // B a file, for every SNR given and every seed; a run counts only when B took the file whole and
 // A had it acknowledged, with no TransferFailed at either end, by the timeout.
 //
 //   transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
 //                  [--clock-ppm 100] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
 //                  [--timeout-s 1800] [--jobs 1] [--require N]
+//   For OFDM add --arm hold|commands --rung N --out DIRECTORY [--geometry wide].
+//   Both arms run without receiver commands. The OFDM seed block is 1001-1400,
+//   default 1001-1005. Default jobs for OFDM are half the logical cores.
 //
 // One markdown table row per SNR. A row short of --require N delivered seeds exits 3; a malformed
 // command line exits 2.
@@ -26,22 +29,13 @@
 
 #include "sweep_common/options.hpp"
 #include "sweep_common/stations.hpp"
+#include "transfer_sweep/calls.hpp"
 #include "transfer_sweep/jobs.hpp"
 #include "transfer_sweep/run.hpp"
 
 namespace ultra::sweep {
 
 namespace {
-
-struct Plan {
-    TransferCell cell;
-    std::vector<double> snrs;
-    std::string fading_name = "awgn";
-    std::uint64_t seeds = 5;
-    std::uint64_t first_seed = 1;
-    std::uint64_t jobs = 1;
-    std::uint64_t required = 0;
-};
 
 std::optional<Plan> planOf(const Options& options) {
     Plan plan;
@@ -91,6 +85,7 @@ std::optional<Plan> planOf(const Options& options) {
         plan.seeds == 0 || plan.jobs == 0 || plan.jobs > kMaxJobs || plan.cell.timeout_s <= 0.0 ||
         !clockFits(plan.cell.radios.clock_ppm))
         return std::nullopt;
+    if (!configureCalls(plan, options)) return std::nullopt;
     return plan;
 }
 
@@ -250,16 +245,16 @@ int sweep(const Plan& plan) {
 }
 
 int run(const std::vector<std::string>& args) {
-    static const std::set<std::string> known{"snr-db", "fading",     "dial-hz", "clock-ppm",
-                                             "vox",    "file-bytes", "seeds",   "seed",
-                                             "jobs",   "timeout-s",  "require"};
+    static const std::set<std::string> known{
+        "snr-db", "fading",    "dial-hz", "clock-ppm", "vox",  "file-bytes", "seeds", "seed",
+        "jobs",   "timeout-s", "require", "arm",       "rung", "geometry",   "out"};
     const std::optional<Options> options = parseOptions(args, known);
     const std::optional<Plan> plan = options ? planOf(*options) : std::nullopt;
     if (!plan) {
         std::cerr << "usage: transfer_sweep --snr-db S[,S...] [options] (see the source)\n";
         return 2;
     }
-    return sweep(*plan);
+    return plan->arm.empty() ? sweep(*plan) : measureCalls(*plan);
 }
 
 }  // namespace

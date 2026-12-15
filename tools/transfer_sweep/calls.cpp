@@ -1,0 +1,145 @@
+#include "transfer_sweep/calls.hpp"
+
+#include <algorithm>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <optional>
+#include <set>
+#include <stdexcept>
+
+#include "base/units.hpp"
+#include "engine/data_geometry.hpp"
+#include "link/file_stream.hpp"
+#include "transfer_sweep/accounting.hpp"
+#include "transfer_sweep/jobs.hpp"
+#include "transfer_sweep/trace.hpp"
+
+namespace ultra::sweep {
+
+bool configureCalls(Plan& plan, const Options& options) {
+    if (!options.contains("arm"))
+        return !options.contains("rung") && !options.contains("geometry") &&
+               !options.contains("out");
+    if (!options.contains("rung") || !options.contains("out") || options.at("out").empty() ||
+        (options.contains("geometry") && options.at("geometry") != "wide"))
+        return false;
+    plan.arm = options.at("arm");
+    plan.output = options.at("out");
+    if (plan.arm != "hold" && plan.arm != "commands") return false;
+    // The independent comparison block. Keep all draws inside it, even on
+    // overflow. Each cell needs at least five whole calls (SPEC matrix).
+    if (!options.contains("jobs")) plan.jobs = defaultJobs();
+    if (!options.contains("seed")) plan.first_seed = 1001;
+    if (plan.first_seed < 1001 || plan.first_seed > 1400 || plan.seeds < 5 ||
+        plan.seeds > 1401 - plan.first_seed || plan.cell.file_bytes > link::kMaxFileBytes)
+        return false;
+    if (plan.cell.timeout_s < 1.0 / kSampleRateHz ||
+        plan.cell.timeout_s >=
+            static_cast<double>(std::numeric_limits<long>::max()) / kSampleRateHz)
+        return false;
+    const auto code = parseCount(options.at("rung"));
+    if (!code || *code > kMaxRungCode) return false;
+    plan.cell.first_rung = RungCode{static_cast<std::uint8_t>(*code)};
+    std::set<double> levels;
+    for (const double snr : plan.snrs)
+        if (snr < -12 || snr > 25 || !levels.insert(snr).second ||
+            !ceilings(engine::kDataOfdmGeometry, plan.cell.first_rung, snr))
+            return false;
+    return true;
+}
+
+namespace {
+
+struct CellResult {
+    Ceilings limits;
+    CallSummary summary;
+};
+
+std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::ostream& detail) {
+    TransferCell cell = plan.cell;
+    cell.snr_db = plan.snrs[row];
+    const auto limits = ceilings(engine::kDataOfdmGeometry, cell.first_rung, cell.snr_db);
+    if (!limits) return std::nullopt;
+    std::vector<CallSample> samples(plan.seeds);
+    std::vector<std::string> histograms(plan.seeds);
+    runSeeds(samples.size(), plan.jobs, [&](std::size_t i) {
+        const auto seed = plan.first_seed + i;
+        std::vector<Record> events;
+        const auto run = runTransfer(cell, seed, &events);
+        histograms[i] = rungHistogram(events);
+        auto& sample = samples[i];
+        sample.elapsed_s = run.elapsed_s;
+        if (run.connected_s > 0.0) sample.connect_s = run.connected_s;
+        if (run.delivered) sample.delivered_bytes = cell.file_bytes;
+        const auto name = std::to_string(row) + "-" + std::to_string(seed) + ".csv";
+        std::ofstream log(plan.output / name);
+        if (!writeRecords(log, events, cell.file_bytes))
+            throw std::runtime_error("invalid call log");
+        log.close();
+        if (!log) throw std::runtime_error("incomplete call log");
+    });
+    const auto summary = summarize(samples);
+    if (!summary) return std::nullopt;
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        const auto& sample = samples[i];
+        detail << row << ',' << cell.snr_db << ',' << plan.first_seed + i << ',' << sample.elapsed_s
+               << ',';
+        if (sample.connect_s) detail << *sample.connect_s;
+        detail << ',' << sample.delivered_bytes << ',' << histograms[i] << '\n';
+    }
+    return CellResult{*limits, *summary};
+}
+
+void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream& out) {
+    const auto worst = std::ranges::min_element(
+        rows, {}, [](const CellResult& row) { return row.summary.per_airtime.bps; });
+    out << "shannon_bps,raw_bps,occupied_hz,arm,policy,trace,channel,snr_db,initial_rung,"
+           "file_bytes,first_seed,seeds,mean_bps,mean_low95,mean_high95,pooled_bps,pooled_low95,"
+           "pooled_high95,connect_s,failures,failed_s,worst\n"
+        << std::setprecision(17);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto& [limit, s] = rows[i];
+        out << limit.shannon_bps << ',' << limit.raw_bps << ',' << limit.occupied_hz << ','
+            << plan.arm << ",no_receiver_commands,station_only," << plan.fading_name << ','
+            << plan.snrs[i] << ',' << static_cast<unsigned>(plan.cell.first_rung.value) << ','
+            << plan.cell.file_bytes << ',' << plan.first_seed << ',' << plan.seeds << ',';
+        for (const auto& rate : {s.per_seed, s.per_airtime})
+            out << rate.bps << ',' << rate.lower_bps << ',' << rate.upper_bps << ',';
+        if (s.mean_connect_s) out << *s.mean_connect_s;
+        out << ',' << s.failures << ',' << s.failed_s << ',' << (&rows[i] == &*worst) << '\n';
+    }
+}
+
+}  // namespace
+
+int measureCalls(const Plan& plan) {
+    // One fresh directory per arm. Write the summary last so a failed
+    // trial cannot masquerade as a complete sweep.
+    if (!std::filesystem::create_directory(plan.output)) {
+        std::cerr << "transfer_sweep: --out directory already exists\n";
+        return 2;
+    }
+    std::vector<CellResult> rows;
+    std::ofstream detail(plan.output / "calls.csv");
+    if (!detail) return 2;
+    detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs\n"
+           << std::setprecision(17);
+    bool short_row = false;
+    for (std::size_t i = 0; i < plan.snrs.size(); ++i) {
+        const auto row = measureCell(plan, i, detail);
+        if (!row || !detail) return 2;
+        rows.push_back(*row);
+        short_row = short_row || plan.seeds - row->summary.failures < plan.required;
+    }
+    detail.close();
+    if (!detail) return 2;
+    std::ofstream summary(plan.output / "summary.csv");
+    report(plan, rows, summary);
+    summary.close();
+    if (!summary) return 2;
+    return short_row ? 3 : 0;
+}
+
+}  // namespace ultra::sweep
