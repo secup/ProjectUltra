@@ -491,8 +491,10 @@ sequence wrap before changing rate in a station.
      rung on identical continuous channel and noise streams, read by rx with the re-read (#230: a
      rescued member is accepted while its information is the failed primary's). Per source s,
      burst b and candidate r it saves the prediction from s alone, the validity, read and
-     descriptor flags, and r's accepted over scheduled slots (a missing slot is a failure; an
-     invalid predictor is not an outage). p is calibrated against acceptance; the window ending
+     descriptor flags, and r's service over scheduled slots (a missing slot is a failure; an
+     invalid predictor is not an outage). A valid source p is scored against the target's service
+     in that slot: a lost target anchor or descriptor gives zero service even where the fallback
+     read accepted a member, and that raw acceptance is kept apart. The window ending
      at b is scored against the service AFTER its ACK, never b itself. Split by seed across all
      profiles and arms, resample whole seed blocks, and test one-sided coverage on the climbs the
      rule would select, small n and near-zero U_s included; +inf is handled before any product.
