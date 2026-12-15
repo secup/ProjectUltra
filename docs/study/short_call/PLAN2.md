@@ -318,8 +318,11 @@ both references on the same draws, each at its filtered full-dial pins. 4000 tri
 
 | seed | pd 50 %: n = 29 / n = 87 / shift | pd 90 %: n = 29 / n = 87 / shift |
 | --- | --- | --- |
-| 1 | -12.307 / -13.316 / 1.009 dB | -11.512 / -12.504 / 0.992 dB |
-| 2 | -12.323 / -13.313 / 0.991 dB | -11.538 / -12.493 / 0.955 dB |
+| 1 | -12.323 / -13.313 / 0.991 dB | -11.538 / -12.493 / 0.955 dB |
+| 2 | -12.307 / -13.316 / 1.009 dB | -11.512 / -12.504 / 0.992 dB |
+
+(The two seeds first ran concurrently and printed in completion order, which swapped their labels
+here; seed 1's rerun at e09836b9 reproduces its row exactly, so the rows above are relabelled.)
 
 The modelled shift at the 90 % point is about 1.0 dB, over the 0.5 dB rule: **n = 87 by the rule**
 (Mac rules). A model: the filters' correlation enters only through the pins; the screen measures.
