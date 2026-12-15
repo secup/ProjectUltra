@@ -168,8 +168,9 @@ struct StationCore::Impl {
     wire::StationHash me;
     audio::Playout playout;
     std::vector<rx::RobustShape> shapes;
-    // Before `receiver`: its pending readers borrow a reducer, so it outlives them.
-    DataReducers reducers;
+    // The process's shared set (built here by the first station), which outlives every reader
+    // that borrows one.
+    const DataReducers& reducers = DataReducers::shared();
     rx::RobustReceiver receiver;
     std::unique_ptr<session::CallControl> calls;  // built once the period size is known
     rx::AckReceiver acks;                         // the receiver side's, beside `receiver`

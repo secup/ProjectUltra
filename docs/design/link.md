@@ -238,6 +238,9 @@ whenever the chirp is found, at no air cost):
   same mark, and for the flipped mark the command or, with none outstanding, the rung last left
   (`RungCommander::rungFor`). Every ACK repeats the outstanding command until a member of this
   call decodes at the commanded rung; only then is it settled and may the receiver command again.
+  A decode at any other rung than the one held retires it too: the sender moved on its own. Between
+  robust rungs that move also flips the mark; between OFDM rungs the mark stays, and without this
+  a command the sender missed before stepping down would be repeated two rungs above it.
 - **A decoded member is the sender's rung** (Codex on #137): the shape a DATA member of the call
   decoded at names the sender's rung beyond doubt, whatever the mark said, and the receiver
   follows it (DATA-proven). So rx tries every robust data shape on every chirp of the call, for

@@ -19,8 +19,18 @@ struct SisoInput {
     std::span<const BitConstraint> constraint;  // K
 };
 
-// Writes the a-posteriori LLR of each of the K information bits into `app`. `alpha` is the
-// forward-metric workspace, at least (K + 4) * 8 entries, sized by the caller.
-void siso(const SisoInput& in, std::span<float> alpha, std::span<float> app);
+// The a-posteriori LLRs of the pass's coded bits, each K + 3 (empty: not computed): `systematic`
+// is written on the 3 terminating steps only (an information bit's is `app`), `parity` on every
+// step. Each is the best path through the bit's 0 against through its 1, as `app` is.
+struct SisoCoded {
+    std::span<float> systematic;
+    std::span<float> parity;
+};
+
+// Writes the a-posteriori LLR of each of the K information bits into `app`, and the coded bits'
+// into `coded` when it is given. `alpha` is the forward-metric workspace, at least (K + 4) * 8
+// entries, sized by the caller.
+void siso(const SisoInput& in, std::span<float> alpha, std::span<float> app,
+          const SisoCoded& coded = {});
 
 }  // namespace ultra::fec

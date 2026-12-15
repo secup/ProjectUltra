@@ -73,8 +73,39 @@ double positiveMean(const Fit& fit) {
     return fit.power + s * phi / cdf;
 }
 
-// The frame's observations: the LTS pair's mean (noise sigma^2 / 2) and every heard pilot and
-// spare cell divided by its known value (noise sigma^2 / |p|^2). Not yet centred (centre()).
+// A data symbol whose mean has less power than this, of the constellation's unit mean, says almost
+// nothing of the channel and would only add a near-singular row: left out.
+constexpr double kMinDataMeanPower = 1e-3;
+
+// Each heard data cell a decode knows, divided by its symbol's mean as a pilot is by its value:
+// y / m = h + (h e + n) / m, its noise (N + P var) / |m|^2 with P the channel's mean power read
+// from the observations before it (the pilots, spares and LTS pair).
+void addDataObservations(const OfdmTables& tables, const OfdmCells& cells,
+                         const ChannelInputs& inputs, std::vector<Observation>& observations) {
+    const double power = meanPower(observations);
+    const std::size_t carriers = tables.shape.geometry.carriers;
+    const std::size_t read = (cells.symbols() - kLtsSymbols) * carriers;
+    for (std::size_t i = 0; i < read && i < tables.roles.size(); ++i) {
+        const std::int32_t role = tables.roles[i];
+        const std::size_t s = i / carriers;
+        if (role < 0 || cells.heard[kLtsSymbols + s] == 0) continue;
+        const DataSymbol& d = inputs.data[static_cast<std::size_t>(role)];
+        const std::complex<double> mean(d.mean);
+        const double mean_power = std::norm(mean);
+        if (!(mean_power > kMinDataMeanPower)) continue;
+        const std::size_t c = i % carriers;
+        observations.push_back(
+            {.half_symbol = 2 * (kLtsSymbols + s),
+             .carrier = c,
+             .value = std::complex<double>(cells.at(kLtsSymbols + s, c)) / mean,
+             .noise = (inputs.noise[c] + power * static_cast<double>(d.variance)) / mean_power,
+             .known_power = mean_power});
+    }
+}
+
+// The frame's observations: the LTS pair's mean (noise sigma^2 / 2), every heard pilot and spare
+// cell divided by its known value (noise sigma^2 / |p|^2) and the data cells a decode knows
+// (addDataObservations). Not yet centred (centre()).
 std::vector<Observation> observationsOf(const OfdmTables& tables, const OfdmCells& cells,
                                         const ChannelInputs& inputs) {
     const std::size_t carriers = tables.shape.geometry.carriers;
@@ -100,6 +131,7 @@ std::vector<Observation> observationsOf(const OfdmTables& tables, const OfdmCell
                  .known_power = std::norm(known)});
         }
     }
+    if (!inputs.data.empty()) addDataObservations(tables, cells, inputs, observations);
     return observations;
 }
 

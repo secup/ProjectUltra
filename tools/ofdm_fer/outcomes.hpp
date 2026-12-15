@@ -8,14 +8,25 @@
 
 #include <cstdint>
 #include <fstream>
+#include <optional>
 #include <span>
 #include <string>
+
+#include "ofdm_fer/frame.hpp"
 
 namespace ultra::ofdmfer {
 
 inline constexpr const char* kOutcomesHeader =
     "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,"
     "snr_db,seed,decoded,residual_read";
+
+// --reliability: resoft's source attempt per frame (FrameReliability), its first 14 columns the
+// frame's outcome line's; one line per nonempty |L| bin (bin_lo, kReliabilityEdges), or one with
+// bin_lo empty and zero sums for a frame with no bin (a first read that decoded, was not
+// re-read, or never reached the decoder: stop NoRead).
+inline constexpr const char* kReliabilityHeader =
+    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,"
+    "snr_db,seed,first_decoded,stop,attempted,bin_lo,count,wrong,expected_errors,logloss_sum";
 
 // One point's columns before its frames: every input but the seed, as the row prints them.
 struct OutcomePoint {
@@ -35,8 +46,9 @@ struct OutcomePoint {
 
 class Outcomes {
    public:
-    // Opens `path` to append (nothing if empty), writing the header to an empty file.
-    explicit Outcomes(const std::string& path);
+    // Opens `path` to append (nothing if empty), writing the header to an empty file; the same
+    // for `reliability_path` with kReliabilityHeader.
+    explicit Outcomes(const std::string& path, const std::string& reliability_path = {});
     ~Outcomes();
     Outcomes(const Outcomes&) = delete;
     Outcomes& operator=(const Outcomes&) = delete;
@@ -49,11 +61,18 @@ class Outcomes {
     void write(const OutcomePoint& point, std::span<const std::uint8_t> frames,
                std::uint64_t first_seed);
 
-    // Flushes and closes; ok() afterwards says whether everything reached the file.
+    // resoft: `frames` frames' reliability lines (FrameReliability; a frame past the span's end
+    // or without a value never reached the decoder), frame f seed first_seed + f.
+    void writeReliability(const OutcomePoint& point,
+                          std::span<const std::optional<FrameReliability>> reliability,
+                          std::size_t frames, std::uint64_t first_seed);
+
+    // Flushes and closes; ok() afterwards says whether everything reached the files.
     void close();
 
    private:
     std::ofstream file_;
+    std::ofstream reliability_;
     bool failed_ = false;  // a file was asked for and could not be opened, or a write failed
     std::string run_;
 };
