@@ -97,6 +97,7 @@ class ReplayPanel(unittest.TestCase):
         loss = [-x * math.log(.25) for x in hits]
         loss[-1] = -4 * math.log(.75)
         self.assertAlmostEqual(float(poor["log_loss"]), sum(loss) / 10)
+        self.assertAlmostEqual(float(poor["observed_se"]), expected_se(hits, sizes))
         self.assertAlmostEqual(float(poor["loss_se"]), expected_se(loss, sizes))
         bins = self.rows("reliability", channel="poor", source=4, target=5)
         self.assertEqual([int(row["scored"]) for row in bins], [0, 10, 0, 0, 0])

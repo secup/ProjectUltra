@@ -6,9 +6,11 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from replay_coverage import Policy
+import replay_horizon
 from replay_horizon import Trial, classes, curve, report, trials
 from test_score_replay import RUNGS, erase, fixture, save
 
@@ -57,6 +59,43 @@ class Lag(unittest.TestCase):
         rows.append(Trial(2002, 1, (3,)))
         first = self.results(rows)[0]
         self.assertEqual((first["undefined_draws"], first["low95"], first["high95"]), (24, "", ""))
+
+    def test_forecast_sign_and_empty_quintiles(self):
+        ahead, behind, tied, missing = [Trial(2001, x, (0,)) for x in (3, -2, 0, None)]
+        groups = dict(classes([ahead, behind, tied, missing]))
+        self.assertEqual((groups.get("ahead"), groups.get("behind"), groups.get("tie")),
+                         ([ahead], [behind], [tied]))
+        for inputs, first in (([ahead] * 5, 5), ([missing], 0)):
+            repeated = dict(classes(inputs))
+            self.assertTrue(all(f"q{i}" in repeated for i in range(1, 6)))
+            self.assertEqual([len(repeated[f"q{i}"]) for i in range(1, 6)], [first, 0, 0, 0, 0])
+
+    def test_screen_includes_deep_drops_and_excludes_zero_advantage(self):
+        rates = dict.fromkeys(RUNGS, 10)
+        rates[4] = 11
+        turns = [(6, 0, 1, True, True, rates, {})]
+        screen = [r for s, r, scope, t in trials(2001, turns, None) if scope == "positive_screen"]
+        self.assertEqual(screen, [4])
+
+    def test_later_lags_can_only_lose_contributing_seeds(self):
+        rows = [Trial(s, 1, (1,) * i) for i, s in enumerate(self.seeds)]
+        rows += [Trial(s, 0, (5,) * 4) for s in self.seeds]
+        self.assertEqual([p["contributing"] for p in self.results(rows)], [4, 3, 2, 1])
+
+    def test_a_weak_earlier_lag_suppresses_the_cumulative_limits(self):
+        # Actual lag support can only decrease. Simulate a later recovery
+        # to test that cumulative limits remember the unsupported prefix.
+        rows = [Trial(s, 1, (1, 2)) for s in self.seeds]
+        fit = replay_horizon.fit
+
+        def one_seed_first(paired, seeds, draws):
+            return fit(paired[:1] if paired[0][2] == 1 else paired, seeds, draws)
+
+        with patch.object(replay_horizon, "fit", one_seed_first):
+            a, b = self.results(rows)
+        self.assertEqual((a["contributing"], b["contributing"]), (1, 5))
+        self.assertEqual((b["low95"], b["high95"]), (2, 2))
+        self.assertEqual((b["cumulative_low95_s"], b["cumulative_high95_s"]), ("", ""))
 
     def test_whole_seed_slope_interval_weights_each_cross_product(self):
         self.draws = [[i] * 5 for i in range(5)] * 8
@@ -128,7 +167,8 @@ class Lag(unittest.TestCase):
             self.assertEqual((a["missing"], a["censored"], a["scored"]), ("5", "5", "5"))
             self.assertEqual(float(a["beta"]), 1)
             self.assertAlmostEqual(float(b["beta"]), -.8)
-            self.assertAlmostEqual(float(b["cumulative_s"]), .2)
+            self.assertEqual([float(r["lag_s"]) for r in (a, b)], [1.5, 3])
+            self.assertAlmostEqual(float(b["cumulative_s"]), .3)
             picked = [r for r in data if r["scope"] == "selected" and r["group"] == "all"]
             self.assertEqual([r["scored"] for r in picked], ["5", "5"])
             with self.assertRaisesRegex(ValueError, "output exists"):
@@ -139,7 +179,7 @@ def sample(seed):
     for r in RUNGS:
         for b in range(3):
             for i in range(2):
-                row = dict(fixture(r, b, i), seed=seed)
+                row = dict(fixture(r, b, i), seed=seed, turn_samples=72000, air_start=b * 72000)
                 if r == 4:
                     row.update(p4=0, p5=1)
                     if b == 1:

@@ -492,7 +492,7 @@ In `horizon.csv`, x is forecast target minus source payload bytes/s at
 the decision. y is the same difference in service k turns later. Report
 all forecasts, each sign and quintiles of |x|. Set cuts by inclusive
 nearest ranks before looking at future service. Ties stay together, so
-some bins can be empty. Count absent forecasts separately. Exclude and
+empty quintiles are written with zero counts. Count absent forecasts separately. Exclude and
 count right-censored futures. A known future without service contributes
 zero bytes for that arm. Keep wins, ties, losses and both paired means.
 

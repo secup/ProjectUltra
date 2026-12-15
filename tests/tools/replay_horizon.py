@@ -55,10 +55,9 @@ def classes(rows):
     # lag. Inclusive nearest ranks keep equal magnitudes in the same bin.
     yield "all", rows
     magnitudes = sorted(abs(t.forecast) for t in rows if t.forecast is not None)
-    if not magnitudes:
-        return
-    cuts = [magnitudes[math.ceil(i * len(magnitudes) / 5) - 1] for i in range(1, 5)]
-    groups = defaultdict(list)
+    cuts = [magnitudes[math.ceil(i * len(magnitudes) / 5) - 1]
+            for i in range(1, 5)] if magnitudes else []
+    groups = defaultdict(list, {f"q{i}": [] for i in range(1, 6)})
     for row in rows:
         x = row.forecast
         if x is not None:
