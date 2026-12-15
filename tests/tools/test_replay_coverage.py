@@ -19,17 +19,28 @@ RULE = Policy(3, 1, 2, (0, 0, 0, math.inf))
 class Rule(unittest.TestCase):
     def test_drop_competition_and_strict_ties(self):
         rates = dict.fromkeys(RUNGS, 0)
-        rates.update({4: 25, 5: 3, 6: 7})
+        rates.update({4: 25, 5: 4, 6: 8})
         self.assertEqual(choose(RULE, 5, rates, True, 1), 4)
-        rates[4] = 8  # Both surpluses are 9 bytes. The earlier drop wins.
+        rates[4] = 16  # Both surpluses are 4 bytes. The earlier drop wins.
         self.assertEqual(choose(RULE, 5, rates, True, 1), 4)
         rates[4] = 3
         self.assertEqual(choose(RULE, 5, rates, True, 1), 6)
         self.assertEqual(choose(RULE, 5, rates, False, 1), 0)
         self.assertEqual(choose(RULE, 5, rates, True, 4), 0)
         self.assertEqual(choose(RULE, 5, {}, True, 0), 0)
-        rates[6] = 4  # A zero surplus holds.
+        rates[6] = 6  # A zero surplus holds.
         self.assertEqual(choose(RULE, 5, rates, True, 1), 0)
+
+    def test_switch_consumes_time_at_the_destination_rate(self):
+        rates = dict.fromkeys(RUNGS, 0)
+        rates.update({4: 12, 5: 4, 6: 6})
+        # Over three seconds, both moves break even with holding at 4 B/s:
+        # the drop leaves one second at 12 B/s, the climb two at 6 B/s.
+        self.assertEqual(RULE.surplus(5, 4, rates), 0)
+        self.assertEqual(RULE.surplus(5, 6, rates), 0)
+        self.assertEqual(choose(RULE, 5, rates, True, 1), 0)
+        rates[6] = 7
+        self.assertEqual(choose(RULE, 5, rates, True, 1), 6)
 
     def test_drop_must_strictly_improve_on_hold_or_an_earlier_drop(self):
         free = Policy(3, 1, 0, RULE.bounds)
@@ -52,15 +63,15 @@ class Rule(unittest.TestCase):
         self.assertEqual(choose(policy, 4, rates, True, 3), 5)
 
     def test_predicted_minus_realized_costs_and_censoring(self):
-        # Forecast 3*(20-10) - 10 = 20. Realized 3*(14-8) - 8 = 10.
-        rule = Policy(3, 1, 2, (.5, .4, 0, 0))
+        # Forecast 3*(20-10) - 20 = 10. Realized 3*(14-8) - 14 = 4.
+        rule = Policy(3, 1, 2, (.3, .25, 0, 0))
         rates = dict.fromkeys(RUNGS, 0)
         rates.update({4: 10, 5: 20})
         after = {4: 8, 5: 14}
-        self.assertEqual(evaluate(rule, 4, rates, after, 1), (20, 10, 10, 20, True))
+        self.assertEqual(evaluate(rule, 4, rates, after, 1), (10, 4, 6, 20, True))
         self.assertEqual(evaluate(rule, 4, rates, after, 2)[-1], False)
-        self.assertEqual(evaluate(rule, 4, rates, {}, 1), (20, "", "", 20, ""))
-        self.assertEqual(evaluate(rule, 4, {}, after, 0), ("", 10, "", "", ""))
+        self.assertEqual(evaluate(rule, 4, rates, {}, 1), (10, "", "", 20, ""))
+        self.assertEqual(evaluate(rule, 4, {}, after, 0), ("", 4, "", "", ""))
 
     def test_no_vote_and_empty_draws_are_visible(self):
         draws = [[0, 0], [0, 1], [1, 0], [1, 1]]

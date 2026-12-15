@@ -30,7 +30,8 @@ class Policy:
 
     def surplus(self, s, r, rates):
         cost = self.up if r > s else self.down
-        value = self.horizon * (rates[r] - rates[s]) - cost * rates[s]
+        # The reference is already at r during the time lost to switching.
+        value = self.horizon * (rates[r] - rates[s]) - cost * rates[r]
         require(math.isfinite(value), "surplus overflow")
         return value
 

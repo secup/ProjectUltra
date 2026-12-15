@@ -151,8 +151,17 @@ class Lag(unittest.TestCase):
         self.assertEqual(point["beta"], 0)
         self.assertEqual((point["low95"], point["high95"]), (-2, 4))
 
+    def test_positive_climb_breaks_even_after_one_second_at_target(self):
+        policy = Policy(3, 1, 0, (0, 0, 0, 0))
+        rates = dict.fromkeys(RUNGS, 0)
+        rates.update({4: 10, 5: 15})
+        turns = [(4, 0, 1, True, True, rates, {})]
+        scopes = {scope for s, r, scope, t in trials(2001, turns, policy) if r == 5}
+        self.assertIn("positive_screen", scopes)
+        self.assertNotIn("selected", scopes)
+
     def test_selection_and_lag_use_the_source_history_only(self):
-        policy = Policy(3, 1, 0, (0, 0, 0, math.inf))
+        policy = Policy(3, 1, 1, (0, 0, 0, math.inf))
         rates = dict.fromkeys(RUNGS, 0)
         rates.update({4: 20, 5: 10, 6: 30, 7: 100})
         after = dict.fromkeys(RUNGS, 0)
