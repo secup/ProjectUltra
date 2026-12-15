@@ -6,9 +6,12 @@
 // reads settings, never a clock, so a replay decides alike.
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "phy/robust_family.hpp"
 
 namespace ultra::rx {
 
@@ -26,10 +29,23 @@ struct RobustReadCosts {
     SampleTime pass = 0;
 };
 
+// Each robust modem's read costs, one row per entry of phy's robust-modem table, in
+// phy::kRobustModulations' order: a frame is charged its own modem's row (rx.md, Read budget). An
+// OFDM modulation has no row.
+using RobustCostTable = std::array<RobustReadCosts, phy::kRobustModulations.size()>;
+
+// `modulation`'s row; none for a modulation with no robust modem (never a silent {0, 0}).
+constexpr std::optional<RobustReadCosts> robustCosts(const RobustCostTable& table,
+                                                     Modulation modulation) {
+    const std::optional<std::size_t> row = phy::robustModemRow(modulation);
+    if (!row) return std::nullopt;
+    return table[*row];
+}
+
 struct ReadBudget {
     SampleTime decode_bound = 0;
     OfdmReadCosts ofdm{};
-    RobustReadCosts robust{};
+    RobustCostTable robust{};
 };
 
 // What a frame may spend after its own last sample when `after` samples of its burst follow it on

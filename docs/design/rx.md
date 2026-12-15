@@ -457,6 +457,23 @@ first reading always runs; the other CFO's reading (a read), a join's decode and
 (a pass each) run only while what the frame spent and their own cost fit B(m), from settings, never
 a clock, so Inline replays exactly. The one pass loop checks it (`RobustReceiver::decodeAgain`).
 
+**Decode costs per modem [M: Raspberry Pi 5].** A station's robust costs are one row per robust
+modem (`rx::RobustCostTable`, `rx/read_budget.hpp`, in `phy::kRobustModulations`' order: 16-FSK,
+DBPSK, DQPSK, spread), and a frame is charged its own modem's row. The rows of the slowest
+station (engine.md, Decode costs), each figure x 1.6 (the throttled clock) at 48 samples a ms,
+rounded up:
+
+| Modem | read | pass | Measured |
+| --- | --- | --- | --- |
+| 16-FSK | 3,541 | 339 | The table above (ef5d4757): the loaded worsts over its six points, both at 16-FSK R1/4 AWGN -13.5 dB (46.1 ms, 4.41 ms). |
+| DBPSK | 3,541 | 339 | Inherited from 16-FSK, unmeasured (to be timed on the Pi). |
+| DQPSK | 3,541 | 339 | Inherited from 16-FSK, unmeasured (to be timed on the Pi as rung 3 itself). |
+| spread | 13,838 | 785 | robust_fer --rung 1 --modem spread at 3eb99138 (the spread shape in rung 1's DATA slot), 40 frames a point (seeds 57001-57040): AWGN -16.5 and -16 dB, -16 dB at 250 ppm, ITU Good -13 and -11 dB; four processes at once (loaded), never throttled (get_throttled 0, at most 75 C). The read, the deciding push without passes: 180 ms loaded worst (108 mean; cold 90 / 104). A pass, a reread and its decode: 10.2 ms loaded worst (2.5 mean, 4.0 p99; cold 3.3). phy.md, Pi 5, measured. |
+
+decode_bound stays 18,144 (`kSlowestStationDecodeCosts`' read). A spread frame's worst, its read
+and seven passes, is 13,838 + 7 x 785 = 19,333 samples, over the bound: the pass cap by work lets
+it run five (17,763); a 16-FSK frame runs all seven (3,541 + 7 x 339 = 5,914).
+
 **Memory.** The workspace (the free and pinned chains' posteriors, a pass's soft bits and the
 next's, and the joined receptions' reread) is reserved when the receiver is built, for the longest
 shape whose passes run, and each shape's reader reserves its own reread for its frame, so no
@@ -1773,7 +1790,8 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   reads must fit its own airtime (2 read + reread <= member samples, asserted in
   prepareOfdmBurst), so no read waits on the one before.
 - **The robust frame's budget** (`rx/read_budget.hpp`: one `ReadBudget` per station, on the
-  `Expectation`, with both modems' costs; `FrameAllowance`, the one affordability rule, which the
+  `Expectation`, with the OFDM costs and a row of robust costs per robust modem (`RobustCostTable`,
+  the frame's own modem's row charged); `FrameAllowance`, the one affordability rule, which the
   OFDM reader uses too). A robust burst fills its W places as an OFDM one does (link.md), so frame
   m as a shape may spend decode_bound plus the air of the W - 1 - m frames of that shape after it;
   a frame that heads no burst of the shape it is tried as (a control frame) has decode_bound alone
