@@ -4,10 +4,12 @@
 // LTS, channel estimate, soft bits) into the turbo decoder: decoded or not (docs/design/tools.md,
 // ofdm_fer).
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -32,6 +34,15 @@ enum class NoiseSource : std::uint8_t {
 // The source's name on the command line and in the table.
 const char* noiseName(NoiseSource source);
 
+// The channel estimate the decoder is handed (--estimate): the receiver's own (read); the channel
+// itself from a noiseless copy of the receiver on the same path, the ceiling of every estimate
+// (truth, genie.hpp); the receiver's with every data cell known, the bound of any data-aided
+// estimate (oracle); the receiver's, and on a failure again with the failed decode's own hard
+// decisions as known data cells (redecode) or its bits' extrinsic information as soft symbols
+// (resoft).
+enum class EstimateSource { Read, Truth, Oracle, Redecode, Resoft };
+const char* estimateName(EstimateSource source);
+
 // phy's production frame: phy::kOfdmMemberCells data cells (rx::ofdmDataCode).
 inline constexpr std::size_t kProductionCells = phy::kOfdmMemberCells;
 
@@ -53,6 +64,9 @@ struct FrameSetup {
     std::optional<TxRender> tx = std::nullopt;  // none: phy's frame as modulated
     std::size_t data_cells = kProductionCells;  // the codeword's data cells
     double clock_ppm = 0.0;  // rate error of the recording card, nominal grid at the receiver
+    EstimateSource estimate = EstimateSource::Read;
+    std::size_t observations = phy::kEstimateObservations;  // each cell's estimate's budget
+    double extrinsic_scale = 1.0;  // resoft: the extrinsic LLRs' scale before the soft symbols
 
     phy::OfdmShape shape() const;
 };
@@ -64,6 +78,24 @@ double windowAdvance(const FrameSetup& setup);
 // (QPSK 8 x 648 air bits, 8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24); --frame-cells another count
 // (a tool-only comparison: phy's 2592 stays production). The information is the rate's share in
 // whole bytes.
+// The |L| bins' lower edges of FrameReliability::bins; the last bin is open above.
+inline constexpr std::array<double, 9> kReliabilityEdges = {0.0, 0.5, 1.0, 2.0, 3.0,
+                                                            4.0, 6.0, 8.0, 12.0};
+inline constexpr std::size_t kReliabilitySums = 4;  // count, wrong, expected errors, log loss
+
+// resoft, a frame's first read (the source attempt): whether it decoded, its decoder's stop
+// (fec::DecodeStop's name), whether the re-read ran (a failure the decoder reached with energy),
+// and on a re-read the scaled extrinsic LLRs L = A (posterior - input) against the bits sent, by
+// |L| bin (kReliabilityEdges): per bin its finite bits, the wrong signs (a tie half), the errors
+// their |L| predicts (sum of 1/(1+e^|L|)) and the log loss, sum of ln(1+e^(-t L)) with t = +1 for
+// a 0 sent, kReliabilitySums numbers a bin.
+struct FrameReliability {
+    bool first_decoded = false;
+    const char* stop = "NoRead";
+    bool attempted = false;
+    std::vector<double> bins{};
+};
+
 struct FrameResult {
     bool decoded;
     int iterations;
@@ -79,6 +111,12 @@ struct FrameResult {
     // rest of their power) over that coherent power, in dB: what decodes, and what is noise.
     double es_n0_db = 0.0;
     double evm_db = 0.0;
+    // --estimate truth: each data symbol's error of the receiver's own estimate against the true
+    // channel, sum |h^ - h|^2 / sum |h|^2 over its carriers (empty when the estimate was refused).
+    std::vector<double> symbol_error{};
+    // resoft: the first read and its re-read (FrameReliability); none: the decoder was never
+    // reached (NoRead).
+    std::optional<FrameReliability> reliability;
 };
 
 // Builds the setup's tables and codec once; run() is then a function of the seed alone.
@@ -92,6 +130,11 @@ class FrameRunner {
     FrameResult run(std::uint64_t seed);
 
    private:
+    // --estimate truth's estimate: the noiseless copy's cells read on the receiver's grid, over the
+    // cells `info`'s codeword was sent in (genie.hpp). False when it cannot be read.
+    bool readTruth(const phy::OfdmGridRead& grid, std::span<const dsp::Complex> clean,
+                   std::span<const std::uint8_t> info, phy::ChannelEstimate& estimate);
+
     struct State;
     FrameSetup setup_;
     std::unique_ptr<State> state_;

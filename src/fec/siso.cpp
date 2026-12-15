@@ -73,8 +73,8 @@ void forward(const SisoInput& in, std::span<float> alpha) {
     }
 }
 
-// The a-posteriori LLR of an information bit from the best path through each input; a known bit
-// has one input only and is certain.
+// A bit's a-posteriori LLR from the best path through each of its values; a bit only one value
+// of which any path takes (a known bit) is certain.
 float posterior(float best_zero, float best_one) {
     constexpr float kCertain = std::numeric_limits<float>::infinity();
     if (best_zero <= kReachable) return -kCertain;
@@ -82,9 +82,15 @@ float posterior(float best_zero, float best_one) {
     return best_zero - best_one;
 }
 
-// One backward step: the new beta from `next_beta`, and the best path through each input.
+// The best path through each value of the step's input and of its parity bit.
+struct StepBest {
+    std::array<float, 2> input = {kUnreachable, kUnreachable};
+    std::array<float, 2> parity = {kUnreachable, kUnreachable};
+};
+
+// One backward step: the new beta from `next_beta`, and the best paths through the step.
 Metrics backwardStep(const SisoInput& in, const Step& step, std::span<const float> alpha,
-                     const Metrics& next_beta, std::array<float, 2>& best) {
+                     const Metrics& next_beta, StepBest& best) {
     Metrics beta;
     for (std::size_t s = 0; s < kStates; ++s) {
         beta[s] = kUnreachable;
@@ -94,7 +100,11 @@ Metrics backwardStep(const SisoInput& in, const Step& step, std::span<const floa
             if (!allowed(in, step, s, u) || b <= kReachable) continue;
             const float g = branch(step, s, u);
             beta[s] = std::max(beta[s], g + b);
-            if (a > kReachable) best[u] = std::max(best[u], a + g + b);
+            if (a <= kReachable) continue;
+            const float path = a + g + b;
+            best.input[u] = std::max(best.input[u], path);
+            float& by_parity = best.parity[kTrellis.parity[s][u]];
+            by_parity = std::max(by_parity, path);
         }
     }
     normalise(beta);
@@ -103,15 +113,20 @@ Metrics backwardStep(const SisoInput& in, const Step& step, std::span<const floa
 
 }  // namespace
 
-void siso(const SisoInput& in, std::span<float> alpha, std::span<float> app) {
+void siso(const SisoInput& in, std::span<float> alpha, std::span<float> app,
+          const SisoCoded& coded) {
     forward(in, alpha);
     Metrics beta;
     beta.fill(kUnreachable);
     beta[0] = 0.0F;
+    const std::size_t k = in.constraint.size();
     for (std::size_t t = in.systematic.size(); t-- > 0;) {
-        std::array<float, 2> best = {kUnreachable, kUnreachable};
+        StepBest best;
         beta = backwardStep(in, stepAt(in, t), alpha, beta, best);
-        if (t < in.constraint.size()) app[t] = posterior(best[0], best[1]);
+        const float input = posterior(best.input[0], best.input[1]);
+        if (t < k) app[t] = input;
+        if (t >= k && !coded.systematic.empty()) coded.systematic[t] = input;
+        if (!coded.parity.empty()) coded.parity[t] = posterior(best.parity[0], best.parity[1]);
     }
 }
 

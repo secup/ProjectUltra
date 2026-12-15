@@ -214,6 +214,13 @@ inline constexpr ChannelPrior kDesignChannel{.doppler_hz = 1.0, .delay_rms_s = k
 // on every channel at 10 dB.
 inline constexpr std::size_t kEstimateObservations = 32;
 
+// A data cell's symbol as a decode of the frame knows it: its mean and its variance about the
+// mean (0: known exactly, as an accepted block's re-encoded cells are).
+struct DataSymbol {
+    dsp::Complex mean;
+    float variance = 0.0F;
+};
+
 // What the estimate needs besides the frame's cells: the LTS reading, each carrier's noise per
 // bin, the prior and the stride in samples.
 struct ChannelInputs {
@@ -227,6 +234,10 @@ struct ChannelInputs {
     // estimate on the channel as this prior describes it, and residualNoise prices its residuals'
     // predicted error under it. None: the estimate and the residuals as `prior` gives them.
     std::optional<ChannelPrior> fit = std::nullopt;
+    // Each data cell's symbol where a decode knows it (the tables' data cell order), observed as
+    // a pilot is (docs/design/phy.md, Data-aided estimate); each data cell's own estimate leaves
+    // its own observation out. Empty: the pilots, spares and LTS pair alone.
+    std::span<const DataSymbol> data = {};
 };
 
 // The physical domain a frame's prior and stride are read in (channelInputsFit). ITU-R F.1487's

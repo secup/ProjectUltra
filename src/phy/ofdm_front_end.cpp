@@ -2,6 +2,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <numbers>
 #include <span>
@@ -259,6 +260,21 @@ bool finite(const dsp::Complex& z) {
 
 }  // namespace
 
+namespace {
+
+// No data, or one finite symbol of variance >= 0 for each of the tables' data cells.
+bool dataFits(const OfdmTables& tables, std::span<const DataSymbol> data) {
+    if (data.empty()) return true;
+    const auto cells = static_cast<std::size_t>(std::count_if(
+        tables.roles.begin(), tables.roles.end(), [](std::int32_t r) { return r >= 0; }));
+    if (data.size() != cells) return false;
+    return std::ranges::all_of(data, [](const DataSymbol& d) {
+        return finite(d.mean) && std::isfinite(d.variance) && d.variance >= 0.0F;
+    });
+}
+
+}  // namespace
+
 bool channelInputsFit(const OfdmTables& tables, const OfdmCells& cells,
                       const ChannelInputs& inputs) {
     const std::size_t carriers = tables.shape.geometry.carriers;
@@ -276,6 +292,7 @@ bool channelInputsFit(const OfdmTables& tables, const OfdmCells& cells,
     if (inputs.noise.size() != carriers) return false;
     for (const double n : inputs.noise)
         if (!std::isfinite(n) || n < 0.0) return false;
+    if (!dataFits(tables, inputs.data)) return false;
     // The prior and the stride in their physical domain (ofdm_rx.hpp), NaN failing each test.
     const ChannelPrior& p = inputs.prior;
     const double symbol = static_cast<double>(symbolSamples(tables.shape.geometry));
