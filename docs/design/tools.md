@@ -387,6 +387,39 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   narrower than its skirts, one past the Nyquist frequency, an SNR of 500 dB; spacings 0, 2 and
   32 run; a row reports the geometry's own d (8, 6) and an explicit one.
 
+## burst_replay
+
+Calibrate the OFDM predictions in [rate.md](rate.md) before comparing
+controllers. A `transfer_sweep` hold call can step down or wait longer
+after a missed ACK. Matching its turn numbers would compare different
+parts of a fade. Here each wide DATA rung gets its own replay of the
+same fixed schedule. Use full bursts of fresh payload and leave the
+reply and turnaround time silent. Derive the cadence from the engine's
+full turns and verify equal slot boundaries. Advance the same seeded fading,
+noise and slow level streams through every sample, including silence.
+Keep payload randomness separate and receiver history private to each
+rung and seed.
+
+Render with tx and read the descriptor and members with rx's burst
+reader. Record each scheduled slot by profile, seed, air start, rung
+and slot, including failures. Keep the descriptor verdict, read rung,
+member information for all targets, re-read flags and DATA acceptance
+after wire checks. Distinguish missing evidence from measured erasures.
+A lost descriptor supplies no source prediction. Stop on an accepted
+block that differs from what was sent. Neither the channel truth nor
+another arm's outcomes enter the prediction.
+
+Check slot probabilities against the corresponding target arm. For a
+decision, freeze the source window at the scheduled ACK time and measure
+target minus incumbent bytes per second from the **next** burst. Count
+missing target slots as failures. Report unavailable predictions and
+incomplete future windows separately. Check one-sided coverage on
+selected climbs by evidence count, resampling complete seed trajectories
+across all rungs and profiles together. Separate training, selection and
+confirmation seeds. Refuse any overlap with 54201–55400. This measures
+accepted payload capacity. Only whole calls test new acknowledged file
+bytes, retransmissions and the cost of a change.
+
 ## connect_sweep
 
 The M2 gate (SPEC, M2). Two whole stations, each a `StationCore` behind its own `sim::VirtualCard`
