@@ -33,7 +33,8 @@ ULTRA_TEST(informationInvertsAcrossEveryRisingInterval) {
         CHECK(high.limit == CurveLimit::High && high.db > low.db && high.db <= 45.0);
         CHECK(curve.at(powerRatioFromDb(high.db)) >= 1.0 - 1e-12);
         double prior = curve.at(powerRatioFromDb(low.db));
-        for (double db = low.db + 1.0; db <= high.db; db += 1.0) {
+        for (int step = 1; low.db + step <= high.db; ++step) {
+            const double db = low.db + step;
             const double next = curve.at(powerRatioFromDb(db));
             CHECK(next >= prior);
             for (int part = 1; part < 8; ++part) {
