@@ -188,9 +188,11 @@ candidate on the same seeds):
 - **Decision (declared now):** a candidate is admissible if, in every chain:
   - every near cell has 0 glrt acceptances;
   - the null shows no joint 0.05/8 excess over its union bound.
-  Among admissible candidates, the higher pd at the 90 % point decides (genie lead, summed over
-  the channels; a tie goes to fitted, the lower-variance estimate). If neither is admissible, the
-  rule goes back to Mac.
+  Among admissible candidates, the lower mean 90 % point decides: the mean over every genie pd
+  cell (5 channels) in every chain, linear between grid points as analyse2's crossing. A
+  difference below 0.25 dB is a tie and goes to fitted, the lower-variance estimate (Mac). An
+  unresolved 90 % point, or no admissible candidate, goes back to Mac. The null's joint limit is
+  0.05/8 per chain, as plan 2's. `reference.py` applies this, committed before any table is read.
 - The fitted reference must also cost nothing measurable on the unfiltered chain (descriptive: its
   90 % point against flat's).
 - Then one frozen confirmation of the amended rule on a fresh range from Mac.
