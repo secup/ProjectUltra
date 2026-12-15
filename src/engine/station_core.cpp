@@ -96,12 +96,6 @@ bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
     return a.kind != session::Acceptance::FromPeer || a.call_seq == b.call_seq;
 }
 
-void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
-                     wire::StationHash me) {
-    receiver.setAcceptance(acceptanceFor(request.kind, me, request.peer), request.from);
-    if (request.kind == session::Acceptance::FromPeer) receiver.newSession(request.from);
-}
-
 SampleTime answerLateness(const StationSettings& settings, SampleTime period) {
     const audio::KeyingTiming& k = settings.keying;
     const bool vox = k.method == audio::KeyingMethod::Vox;

@@ -77,8 +77,8 @@ ULTRA_TEST(aRateChangeKeepsChannelEvidenceButARedialDropsIt) {
     rx::AckReceiver acks(tx::kAckCode);
     ReceiverRequest call{};
     call.acceptance = {session::Acceptance::FromPeer, kCaller, 0, kSeq};
-    CHECK(applyRequest(receiver, acks, call, kAnswerer, 0));
-    CHECK(applyRequest(receiver, acks, listen(kFirst, kSeq, 0), kAnswerer, 0));
+    CHECK(applyRequest(receiver, acks, call, {.me = kAnswerer}, 0));
+    CHECK(applyRequest(receiver, acks, listen(kFirst, kSeq, 0), {.me = kAnswerer}, 0));
     const auto audio = trainingBurst();
     std::vector<rx::RxEvent> events;
     receiver.push(audio, events);
@@ -89,14 +89,14 @@ ULTRA_TEST(aRateChangeKeepsChannelEvidenceButARedialDropsIt) {
 
     // Only the rung changes. The next Connect changes only the call sequence.
     constexpr RungCode kNext{8};
-    CHECK(applyRequest(receiver, acks, listen(kNext, kSeq, end), kAnswerer, end));
+    CHECK(applyRequest(receiver, acks, listen(kNext, kSeq, end), {.me = kAnswerer}, end));
     CHECK(receiver.channelEvidenceFrames() == 1 + dataWindow(kFirst));
     ReceiverRequest redial{};
     redial.acceptance = {session::Acceptance::FromPeer, kCaller, end, kSeq + 1};
     CHECK(!sameAcceptance(call.acceptance, redial.acceptance));
-    CHECK(applyRequest(receiver, acks, redial, kAnswerer, end));
+    CHECK(applyRequest(receiver, acks, redial, {.me = kAnswerer}, end));
     CHECK(receiver.channelEvidenceFrames() == 0);
-    CHECK(applyRequest(receiver, acks, listen(kNext, kSeq + 1, end), kAnswerer, end));
+    CHECK(applyRequest(receiver, acks, listen(kNext, kSeq + 1, end), {.me = kAnswerer}, end));
     CHECK(receiver.channelEvidenceFrames() == 0);
 }
 

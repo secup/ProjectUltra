@@ -100,10 +100,14 @@ exactly. Every member before the last has its successor's air behind it; only a 
 last member skips (and is resent the next round).
 - **The default costs nothing**: the simulator's station reads everything, as before the rule. A
   real station sets its platform's costs; the app's come from a measurement like the one below.
-- **Where it applies.** Every data frame a call expects carries the station's budget
-  (`readBudget(settings)`: its decode bound and both modems' costs), given to its `DataReceiver`,
-  which puts it on each `rx::Expectation`, robust call or OFDM. The default's zero costs fit any budget (rx refuses a read only
-  when what it has spent plus its cost exceeds what is left), so one path serves every station.
+- **Where it applies.** Every frame the station expects carries its budget (`readBudget(settings)`:
+  its decode bound and both modems' costs). A call's data: given to its `DataReceiver`, which puts
+  it on each `rx::Expectation`, robust call or OFDM. Every other frame (a Connect, an answer, the
+  call's control frames): on the expectation each acceptance sets (`callExpectation`), with
+  decode_bound alone, since a control frame heads no burst; a Connect's other CFO reading and a
+  retried one's join are reads like any frame's, and decode_bound promises every answer. The
+  default's zero costs fit any budget (rx refuses a read only when what it has spent plus its cost
+  exceeds what is left), so one path serves every station.
 - **The slowest supported station** (`kSlowestStationDecodeCosts`, a Pi 5): measured with
   `ofdm_fer` in Release on one thread, ITU Poor, rung 13, every first read failing, 400 frames per
   geometry, four such processes loading the four cores (65 C, not throttled). Worst cases: front

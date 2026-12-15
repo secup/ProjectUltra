@@ -261,16 +261,29 @@ std::vector<rx::RobustShape> controlShapes();
 std::vector<rx::RobustShape> stationShapes();
 rx::Acceptance acceptanceFor(session::Acceptance kind, wire::StationHash me,
                              wire::StationHash peer);
-// Sets the request's acceptance on the receiver from its `from`. A FromPeer request opens a session
-// (control sends one only on a change: a call begun, a call answered, another peer), so the
-// receiver's drift model starts again there: the peer's sound card is another, and no burst whose
-// chirp starts before `from` (the previous acceptance's) teaches it (rx::newSession).
+// The station whose receiver applies a request: who it is, and its time to read (readBudget; rx.md,
+// Read budget).
+struct ReadingStation {
+    wire::StationHash me;
+    rx::ReadBudget budget{};
+};
+// What the receiver expects under an acceptance request outside a call's data: its frames judged
+// by the acceptance, nothing known, each read within the station's budget, as a call's data
+// expectation is. decode_bound promises every answer: a Connect's other CFO reading and a retried
+// one's join are reads like any frame's.
+rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station);
+// Sets the request's expectation (callExpectation) on the receiver from its `from`. A FromPeer
+// request opens a session (control sends one only on a change: a call begun, a call answered,
+// another peer), so the receiver's drift model starts again there: the peer's sound card is
+// another, and no burst whose chirp starts before `from` (the previous acceptance's) teaches it
+// (rx::newSession).
 void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
-                     wire::StationHash me);
+                     const ReadingStation& station);
 // Applies `request` on the receiver side, whose stream has reached `consumed`. Returns false for an
-// ACK window the stream already passed by more than AckReceiver::kIdleHistory, which is not set:
-// it could not be searched whole, and its burst's answer is a miss (Codex on 90b2681a).
+// ACK window the stream already passed by more than AckReceiver::kIdleHistory, which is not set: it
+// could not be searched whole, and its burst's answer is a miss (Codex on 90b2681a).
 bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
-                  const ReceiverRequest& request, wire::StationHash me, SampleTime consumed);
+                  const ReceiverRequest& request, const ReadingStation& station,
+                  SampleTime consumed);
 
 }  // namespace ultra::engine
