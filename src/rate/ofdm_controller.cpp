@@ -23,9 +23,10 @@ bool nonNegative(double value) {
 
 bool usable(const OfdmControllerConfig& config) {
     const auto finite = [](double v) { return nonNegative(v) && std::isfinite(v); };
-    return std::ranges::all_of(config.full_rate, finite) && finite(config.horizon_s) &&
-           finite(config.cost.up_s) && finite(config.cost.down_s) &&
-           finite(config.cost.retry_up_s) && std::ranges::all_of(config.bound, nonNegative);
+    return std::ranges::all_of(config.full_rate, finite) && finite(config.policy.horizon_s) &&
+           finite(config.policy.cost.up_s) && finite(config.policy.cost.down_s) &&
+           finite(config.policy.cost.retry_up_s) &&
+           std::ranges::all_of(config.policy.bound, nonNegative);
 }
 
 }  // namespace
@@ -113,7 +114,7 @@ double OfdmController::meanRate(std::size_t index) const {
 // reference), so it is priced at the rate the link would have delivered in it: r's.
 double OfdmController::meanSurplus(std::size_t s, std::size_t r, double cost_s) const {
     const double candidate = meanRate(r);
-    return config_.horizon_s * (candidate - meanRate(s)) - cost_s * candidate;
+    return config_.policy.horizon_s * (candidate - meanRate(s)) - cost_s * candidate;
 }
 
 RungCode OfdmController::choose(bool may_climb) {
@@ -121,18 +122,18 @@ RungCode OfdmController::choose(bool may_climb) {
     std::size_t best = s;
     double best_surplus = 0.0;  // hold wins ties
     for (std::size_t r = 0; r < s; ++r) {
-        const double surplus = meanSurplus(s, r, config_.cost.down_s);
+        const double surplus = meanSurplus(s, r, config_.policy.cost.down_s);
         if (surplus > best_surplus) {
             best = r;
             best_surplus = surplus;
         }
     }
     const std::size_t up = s + 1;
-    const double bound = config_.bound[bursts_ - 1];
+    const double bound = config_.policy.bound[bursts_ - 1];
     if (may_climb && up < kOfdmRungs && std::isfinite(bound)) {
         const bool retry = phy::kOfdmDataRungs[up] == failed_;
         const double surplus =
-            meanSurplus(s, up, retry ? config_.cost.retry_up_s : config_.cost.up_s);
+            meanSurplus(s, up, retry ? config_.policy.cost.retry_up_s : config_.policy.cost.up_s);
         const double scale = std::max(meanRate(s), meanRate(up));
         if (surplus - bound * scale > 0.0 && surplus > best_surplus) best = up;
     }

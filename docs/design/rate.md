@@ -432,8 +432,9 @@ sequence wrap before changing rate in a station.
   = decoded and not refused by wire, the engine's settled count, a wire-refused member's reading
   kept) and, with a decoded descriptor, how many members it announced. The config: the connect
   pick, R_r per rung (the engine's `fullRateBps` / 8 with the call's deaf-afters: file bytes per
-  second of channel time when every member decodes), H and C_sr up and down in seconds, and the
-  surplus bound table. Pure: no allocation after construction, no clock.
+  second of channel time when every member decodes), and the policy (`OfdmRatePolicy`: H and C_sr
+  up and down in seconds, and the surplus bound table). The engine's switch is an optional policy
+  in its settings: absent, the call holds its first rung; there are no defaults in src. Pure: no allocation after construction, no clock.
 - **Per second.** U_r = R_r x mean p_r in bytes per second, H and C_sr in seconds, the bound in
   seconds of the larger of the two rates compared (a near-zero incumbent does not shrink it).
   On wideband OFDM today every rung's member is 53 symbols and
