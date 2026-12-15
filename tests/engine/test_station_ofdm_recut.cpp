@@ -3,6 +3,7 @@
 // descriptor announces the epoch; the receiver adopts it from the descriptor, and the file is
 // delivered exactly once although B already holds the first burst's bytes under the old seqs.
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -29,6 +30,28 @@ constexpr RungCode kStepped{7};
 
 std::size_t capacityOf(RungCode rung) {
     return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung)));
+}
+
+// B enters the third burst expecting 8PSK. The descriptor changes it to QPSK.
+// A reducer still given the old rung loses every reading even when the file arrives.
+void checkFirstSteppedWindow(const Station& b) {
+    int burst = 0;
+    std::size_t members = 0;
+    for (const StationEvent& event : b.frames_heard) {
+        if (event.frame_kind == rx::RxEventKind::DescriptorDecoded ||
+            event.frame_kind == rx::RxEventKind::DescriptorLost) {
+            ++burst;
+            if (burst == 3) CHECK(event.frame_kind == rx::RxEventKind::DescriptorDecoded);
+        }
+        if (burst != 3 || event.frame_kind != rx::RxEventKind::FrameDecoded) continue;
+        ++members;
+        CHECK(event.modulation == rungOfCode(kStepped)->modulation);
+        const auto& data = event.evidence.data_evidence;
+        CHECK(data.carriers == kDataOfdmGeometry.carriers);
+        for (const double value : data.information.per_bit)
+            CHECK(std::isfinite(value) && value >= 0.0 && value <= 1.0);
+    }
+    CHECK(members == dataWindow(kStepped));
 }
 
 }  // namespace
@@ -64,12 +87,7 @@ ULTRA_TEST(anOfdmSenderUnheardTwiceStepsDownAndTheReceiverAdopts) {
     CHECK(b.saw(StationEventKind::FileReceived));
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
-    // B decoded members of the stepped rung: the re-cut's frames reached it.
-    bool stepped = false;
-    for (const StationEvent& event : b.frames_heard)
-        stepped = stepped || (event.frame_kind == rx::RxEventKind::FrameDecoded &&
-                              event.modulation == rungOfCode(kStepped)->modulation);
-    CHECK(stepped);
+    checkFirstSteppedWindow(b);
 }
 
 }  // namespace ultra::engine
