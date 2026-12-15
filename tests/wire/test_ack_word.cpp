@@ -79,7 +79,7 @@ ULTRA_TEST(onlyItsOwnPairAndDirectionAcceptsAnAck) {
     const auto block = sealAck(kWord, key);
     CHECK(accepts(block, key));
     CHECK(!accepts(block, ackKey(keyOf("VE2ABC", "W1AW"), 7)));
-    CHECK(!accepts(block, ackKey(keyOf("VE2ABC", "W1AW"), 7)));
+    CHECK(!accepts(block, ackKey(keyOf("W1AW", "K1ABC"), 7)));
     CHECK(!accepts(block, ackKey(keyOf("K1ABC", "VE2ABC"), 7)));
 }
 
@@ -170,16 +170,26 @@ void syndromesOfWeight(const std::array<std::uint32_t, 8 * kAckBlockBytes>& colu
         syndromesOfWeight(columns, weight - 1, bit + 1, partial ^ columns[bit], out);
 }
 
-// Errors of exactly 8 bits whose syndrome is `offset`, when none lighter has it: each splits into
-// two disjoint 4-bit halves in C(8, 4) = 70 ordered ways, and two overlapping halves would make a
-// lighter error with that syndrome.
-std::size_t weightEightErrors(const std::vector<std::uint32_t>& sorted_four, std::uint32_t offset) {
+// Ordered pairs of 4-bit errors whose syndromes XOR to `offset`. When no lighter error has that
+// syndrome every such pair is disjoint (an overlap would be a lighter one), and each 8-bit error
+// splits into C(8, 4) = 70 of them, so the pairs are 70 times the 8-bit errors.
+std::size_t orderedWeightFourPairs(const std::vector<std::uint32_t>& sorted_four,
+                                   std::uint32_t offset) {
     std::size_t pairs = 0;
     for (const std::uint32_t half : sorted_four) {
         const auto [lo, hi] = std::ranges::equal_range(sorted_four, half ^ offset);
         pairs += static_cast<std::size_t>(hi - lo);
     }
-    return pairs / 70;
+    return pairs;
+}
+
+// Whether no error of 7 bits or fewer has syndrome `offset`: such an error is a light half of
+// weight <= 3 and a heavy one of weight <= 4.
+bool noLighterError(const std::vector<std::uint32_t>& light,
+                    const std::vector<std::uint32_t>& sorted_heavy, std::uint32_t offset) {
+    return std::ranges::none_of(light, [&](std::uint32_t s) {
+        return std::ranges::binary_search(sorted_heavy, s ^ offset);
+    });
 }
 
 }  // namespace
@@ -200,11 +210,11 @@ ULTRA_TEST(theShortOffsetNeedsAnEightBitError) {
     heavy.insert(heavy.end(), four.begin(), four.end());
     std::ranges::sort(heavy);
     std::ranges::sort(four);
-    const std::uint32_t offset = ackShapeKey(0, AckShape::Short);
-    CHECK(std::ranges::none_of(
-        light, [&](std::uint32_t s) { return std::ranges::binary_search(heavy, s ^ offset); }));
-    CHECK(weightEightErrors(four, offset) == 128);
-    CHECK(weightEightErrors(four, 0x580F67U) == 128);
+    // The chosen offset and the one tied with it: each needs 8 bits, and has 128 such errors.
+    for (const std::uint32_t offset : {ackShapeKey(0, AckShape::Short), 0x580F67U}) {
+        CHECK(noLighterError(light, heavy, offset));
+        CHECK(orderedWeightFourPairs(four, offset) == std::size_t{128} * 70);
+    }
 }
 
 }  // namespace ultra::wire
