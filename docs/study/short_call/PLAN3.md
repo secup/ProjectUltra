@@ -1,0 +1,102 @@
+# Short call: the answer's neighbour test (plan 3, for review before any seed)
+
+Mac, after the address-distance decision: the caller accepts only answers from the address it
+called, but the answer is a (14, 8) code with d = 7. So an answer at distance 7 from one of the
+called address's answers is the call's neighbour problem on the caller's side. This plan gives the
+answer plan 2's rule, built the same way, and a screen of the same structure. It runs after plan
+2's confirmation, on fresh seeds from Mac.
+
+## The answer (session.md, The exchange)
+
+- The answer is the callee's own chirp, then a (14, 8) Reed-Solomon code over GF(16): six hash
+  nibbles, the callee's deaf-after (4 bits) and the rung it names for frame 3 (4 bits). That is
+  14 segments of 64 ms on the answer bank, 62.5 Hz above the call's tones.
+- The caller knows the hash it called. Its candidates are the 256 answers of that address (16
+  deaf-after values x 16 rungs), at 3 CFO bins: 768 hypotheses, against the call's 48.
+- **What the test can and cannot separate:**
+  - It can separate answers from another address, by the code's distance.
+  - It cannot separate a station with the same 24-bit hash: its answers ARE the called address's
+    codebook. Frame 3 (both hashes under the pair key) and the `Ident` catch that case, and
+    nothing irreversible happens before the `Ident` (session.md).
+  - The per-call probability is about M / 2^24, 3e-6 at M = 50 (MEMO_DISTANCE.md).
+
+## The rule (`glrt`, as plan 2)
+
+w0 is the strongest of the address's 256 answers over the 3 bins. Z(w) is the sum over the 14
+segments of the normalised energy on w's tones.
+
+1. **Present:** Z(w0) >= Z_a, with the noise law's quantile at 1e-6 per candidate over the 768
+   templates.
+2. **Margins**, D = Z(w0) - Z(w), each rival at its own best bin, with w0 at that bin (plan 2's
+   amendment, and its corrected far pool). Both must clear:
+   - **near:** the strongest of the 51,480 words at distance 7 from w0, C(14, 7) x 15, all
+     enumerated: D > delta_7;
+   - **far:** the strongest of every candidate the decoder generates at any bin, at distance 8 or
+     more, with the address's other 255 answers (by enumeration, 210 at distance 13 and 45 at
+     14): D > delta_14.
+3. **Undecided otherwise:** no session. The caller falls back to the full CONNECT, as for a
+   missing answer.
+4. **Role:** both banks are fitted at every candidate, as session.md requires. The answer bank
+   must win, and an ambiguous candidate is rejected before the rule.
+
+**Margins** (margin.py's law, alpha = 1e-4 over 768 hypotheses; a 14-segment answer):
+
+| Noise reference | delta_7 | delta_14 | Z_a (presence, 1e-6 / 768) |
+| --- | ---: | ---: | ---: |
+| 224 bins (the call bank's 16 tones x 14 segments, during the answer) | 25.827735 | 33.244487 | 52.7716 (F(28, 448) x 14) |
+| known floor | 24.723338 | 31.696101 | 48.7298 (Gamma(14)) |
+
+- They are larger than the call's (21.57 / 27.25 lead) because of the 16x larger hypothesis set:
+  that is the price of the answer's 8 payload bits.
+- The source pins them rounded up and checks them against the law at startup, as plan 2.
+
+**The caller's noise reference, an open choice for review.**
+- The caller has just keyed its call. It hears again only after its deaf-after, and then waits
+  at most the 1.5 s envelope, so a 2 s idle lead like the callee's is not available.
+- Proposed: the call bank's bins during the answer's own segments. These are orthogonal to the
+  answer's tones on aligned segments, but leak at the CFO bins' offsets (session.md: a 4.8 Hz
+  error leaves -23 dB in the other bank).
+- A loud answer therefore inflates its own noise estimate. That is conservative: a raised
+  estimate lowers every normalised energy, so less is accepted.
+- Its law under noise is checked in the null run.
+- The alternative is the gap between the caller's deaf-after and the answer's chirp: up to 1.5 s
+  minus the chirp, often far shorter.
+
+**Leakage:** plan 2's analysis carries over, with Codex's certificate (k = 7 to 13). The answer's
+far class reaches k = 14, so the certificate's range must be extended to 14, or checked there,
+before the screen. The geometry is the same: tones 140.625 Hz apart within a bank, genie or chirp
+timing. The journal records the same ratios.
+
+## Runs (seeds from Mac; 400 per cell, as plan 2's screen)
+
+- **pd:** the called station answers, with a random deaf-after and rung. Cells: AWGN, Good,
+  Moderate, Poor; genie and real sync; both noise references. The same grids as plan 2's pd.
+- **near:** a station of another address answers someone, and its answer lies at distance 7 from
+  one of the called address's answers.
+  - Pairs: random, the stress pair (the largest shared/unique phasor gap at the channel's delay,
+    as plan 2) and the clustered address.
+  - Grid -12 to +10 and +25 dB.
+- **far:** a random other address's answer, as a third party's answer heard in the envelope.
+  Same grid.
+- **null:** noise only, on the answer bank, with per-seed counts as plan 2.
+- **role:** a call (the call bank) in the answer window, at the near grid's loud cells: it must
+  never be accepted as an answer.
+
+**Decision rules (declared now):**
+- 0 acceptances in every near, far and role cell;
+- 0 acceptances in null;
+- no joint 0.05/8 excess of the presence maximum over its union bound;
+- the loud cells' leakage ratio below 0.1.
+
+Then a confirmation at 2,995 per near cell on fresh seeds. The fallback rate (undecided) is the
+second result, per cell.
+
+## Code, before any seed
+
+- call_study generalised to (n, k) and a bank offset: the signature, encode, neighbour
+  enumeration, the decoder and the margins, by parameters.
+- The answer mode measures noise as proposed above.
+- Smoke on 900001+ only.
+- The call's results must reproduce bit for bit at (13, 7) on the call bank. That is checked
+  against plan 2's screen journals at a few seeds before the answer runs, so the generalisation
+  cannot move plan 2's rule.
