@@ -123,6 +123,69 @@ logistic fit, P = 1 / (1 + e^(-(x - x50) / width)).
   - An overrated rung is tried less and less often: under 1 in 7 of 400 bursts, with the gaps
     between tries never shrinking until the wait is 16.
 
+## OFDM member estimates
+
+`OfdmRungModel` estimates the information available on one candidate rung from
+the [DATA evidence](phy.md#ofdm-data-evidence) of a member read on a known source
+rung. This is a same-channel comparison at fixed peak envelope power. It makes
+no prediction about how long the channel holds.
+
+The receiver measures noise on pilots. The [transmitter](tx.md) restores the
+pilots during peak control, so their distortion differs from that of DATA.
+Configure each model with both coherent and distortion powers in each domain,
+linear at unit peak envelope power, in carrier order. The model copies them
+and builds the target constellation's [information curve](phy.md) once.
+
+For a reading at linear SINR g, estimate the effective noise referred
+to the transmitter as `q = P_pilot,source / g − D_pilot,source`.
+Use `P_target / (q + D_target)` with the following powers.
+
+- `meterFrom` uses target pilot powers to compare with another pilot reading.
+  It preserves the original reading on the same rung.
+- `decodeFrom` uses target DATA powers to estimate the decoder input,
+  even on the same rung.
+
+When q is nonpositive, count the carrier as censored. For a translated reading
+use the lower of g and the target's distortion ceiling P/D, with no ceiling
+when D is zero. This denies credit for a gain the measurement cannot resolve.
+
+For carrier comparisons in calibration, weight the target curve by the
+number of heard coded cells on each carrier.
+Divide by **all** coded cells, including erasures. Invert that same curve for
+the equivalent SNR and retain its limit flag. A wholly erased member yields
+zero information. Absent or inconsistent evidence yields no estimate. The
+caller must check the signalled rung and member identity before supplying the
+source. Cell counts alone cannot identify the modulation.
+
+`tests/rate/test_ofdm_rung_model.cpp` covers both geometries and every OFDM
+rung, distinct pilot and DATA powers, erased and partially heard carriers,
+censoring, saturation, invalid tables and inconsistent evidence.
+
+### Reduction before enqueue
+
+On a fading channel the carrier mean can hide deep fades. In a held-power
+comparison on rung 11, translating the mean inflated equivalent SNR by
+0.84 dB on wideband Moderate and 1.98 dB on 500 Hz Poor. These are averages
+over the two crossing levels and seeds 52401–52416, using the same cells
+in both calculations. The carrier model remains useful for meter checks.
+
+`OfdmReducer::make` copies the four power arrays per rung in
+`phy::kOfdmDataRungs` order. It verifies that all targets share a cell map.
+For each heard cell, `reduce` computes q once from the signalled source
+and applies the DATA translation and target information curve separately
+for each target. Count a nonpositive q once, using the ceiling rule above.
+Skip pilots and spares. Erasures contribute zero to the sum. Divide each
+sum by all 2,592 coded cells. A wrong geometry, inconsistent shape or map,
+missing cells or invalid gain leaves the entire reduction unavailable.
+
+`equivalent` inverts the same target curve and retains the limit flag.
+Calibration must pair each frame's own equivalent SNR with that frame's
+CRC outcome. Injected noise omits the estimator's contribution to q.
+The reduction itself makes no rate decision.
+
+`tests/rate/test_ofdm_reducer.cpp` checks source and target selection,
+within-carrier fades, erasures, censoring and invalid inputs.
+
 ## Open
 
 - **The offsets from tx.** `carrierOverChannelDb` should come from tx's own levels (PEP, peak
@@ -134,8 +197,7 @@ logistic fit, P = 1 / (1 + e^(-(x - x50) / width)).
 - **Calibration on fading.** DPSK's soft bits are overconfident on fading (phy.md, Open), so
   their bit information over-reads there. The per-channel x50s still agree within 0.03, but a
   calibrated LLR would let the curves be derived rather than fitted.
-- **M5:** the crossing to OFDM, with per-carrier information (each carrier's SNR through its
-  constellation's capacity) on the same principle.
+- **M5:** the crossing to OFDM using the measured per-cell information.
 
 ## OFDM rate control (M5 S5, proposal for review)
 

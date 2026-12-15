@@ -58,6 +58,12 @@ struct ClipEffect {
     double limit;
     std::vector<double> coherent;
     std::vector<double> distortion;
+    // The same on each carrier's pilot cells, pooled over the measuring frames (each scaled to
+    // its PEP first): the cells a channel estimator reads. The clip projection restores the
+    // pilots each pass, so their distortion is the limiter's and the filter's alone, far below
+    // the data's (rate's meter reads these; its decoder the data's).
+    std::vector<double> pilot_coherent;
+    std::vector<double> pilot_distortion;
     // The limited frames' worse neighbour, power-averaged over the measuring frames (the sums of
     // adjacentChannelPowers): the mask as an analyzer averaging over the transmission reads it.
     // Not the worst frame: that extreme grows with the frames' count (docs/design/tx.md).

@@ -177,7 +177,10 @@ void OfdmBurstReader::startFrame() {
                             .phantom_bound_hz = sync::phantomBoundHz(sync::ofdmChirp(g)),
                             .advance = static_cast<double>(advance_)};
     auto& format = decoder_->format(rung_);
-    OfdmCandidate candidate{.tables = &format.tables, .codec = &format.codec};
+    OfdmCandidate candidate{.tables = &format.tables,
+                            .codec = &format.codec,
+                            .data_rung = format.rung,
+                            .reducer = decoder_->expected.reducer};
     frame_start_ = origin.first;
     const std::optional<phy::PriorEvidence> pooled =
         decoder_->pool ? std::optional(decoder_->pool->before(origin.first)) : std::nullopt;
@@ -250,7 +253,8 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                                  .chirp_strength = anchor_.strength,
                                  .chirp_order = anchor_.order,
                                  .bit_information = decision.bit_information,
-                                 .clock_ratio = ratio_};
+                                 .clock_ratio = ratio_,
+                                 .data_evidence = decision.data_evidence};
     RxEvent event{.kind = decision.accepted ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
                   .modulation = format.tables.shape.modulation,
                   .code = format.codec.spec(),

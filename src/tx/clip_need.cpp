@@ -12,7 +12,6 @@
 #include "base/design_channel.hpp"
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
-#include "phy/constellation.hpp"
 
 namespace ultra::tx {
 
@@ -26,13 +25,6 @@ namespace {
 // time-varying paired FER is what checks them (tx.md, The clip ratio).
 constexpr std::size_t kFadeDraws = 256;
 constexpr std::uint64_t kFadeSeed = 0x66616465;  // "fade"
-
-// The information table: per coded bit, every kTableStepDb from kTableLowDb to kTableHighDb,
-// interpolated monotonically between its points (Fritsch-Carlson). Below it the information is
-// proportional to the SNR (its slope at 0); above it, the table's last value.
-constexpr double kTableLowDb = -20.0;
-constexpr double kTableHighDb = 45.0;
-constexpr double kTableStepDb = 1.0;
 
 // The need's search: a bracket wide enough for any rung, halved to 1e-3 dB.
 constexpr double kSearchLowDb = -40.0;
@@ -119,43 +111,6 @@ double channelRequiredDb(const InformationCurve& curve, std::span<const double> 
 }
 
 }  // namespace
-
-InformationCurve::InformationCurve(Modulation modulation) {
-    const phy::Constellation constellation = phy::constellationOf(modulation);
-    const auto bits = static_cast<double>(constellation.bits);
-    const auto points =
-        static_cast<std::size_t>(std::lround((kTableHighDb - kTableLowDb) / kTableStepDb)) + 1;
-    values_.resize(points);
-    for (std::size_t i = 0; i < points; ++i)
-        values_[i] =
-            phy::bicmInformation(constellation,
-                                 fromDb(kTableLowDb + static_cast<double>(i) * kTableStepDb)) /
-            bits;
-    slopes_.assign(points, 0.0);
-    std::vector<double> secant(points - 1);
-    for (std::size_t i = 0; i + 1 < points; ++i)
-        secant[i] = (values_[i + 1] - values_[i]) / kTableStepDb;
-    slopes_.front() = secant.front();
-    slopes_.back() = secant.back();
-    for (std::size_t i = 1; i + 1 < points; ++i)
-        slopes_[i] =
-            secant[i - 1] * secant[i] <= 0.0 ? 0.0 : 2.0 / (1.0 / secant[i - 1] + 1.0 / secant[i]);
-}
-
-double InformationCurve::at(double snr) const {
-    const double low = fromDb(kTableLowDb);
-    if (snr <= low) return values_.front() * std::max(snr, 0.0) / low;
-    const double db = 10.0 * std::log10(snr);
-    if (db >= kTableHighDb) return values_.back();
-    const double position = (db - kTableLowDb) / kTableStepDb;
-    const auto i = std::min(static_cast<std::size_t>(position), values_.size() - 2);
-    const double t = position - static_cast<double>(i);
-    const double t2 = t * t;
-    const double t3 = t2 * t;
-    return (2.0 * t3 - 3.0 * t2 + 1.0) * values_[i] +
-           (t3 - 2.0 * t2 + t) * kTableStepDb * slopes_[i] +
-           (-2.0 * t3 + 3.0 * t2) * values_[i + 1] + (t3 - t2) * kTableStepDb * slopes_[i + 1];
-}
 
 NeedModel::NeedModel(const phy::OfdmGeometry& geometry, Modulation modulation)
     : curve_(modulation), channels_{std::vector<double>(geometry.carriers, 1.0)} {
