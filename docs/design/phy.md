@@ -3,8 +3,8 @@
 ## Purpose
 
 The waveforms: geometry, modulator, demodulator, channel estimate, equaliser, soft bits and
-frame measurements. `fsk16` and `dpsk` (the robust waveform, M2), `ofdm` (M4). It holds no
-session state and never decides what to send.
+frame measurements. `fsk16` and `dpsk` (the robust waveform, M2), `ofdm` (M4), and `spread` (a
+candidate robust modem, not wired). It holds no session state and never decides what to send.
 
 ## Robust waveform (M2)
 
@@ -183,6 +183,493 @@ frame cut halfway by digital silence gives the whole frame's soft bits and carri
 heard half (within 10 %) and none after. The tone ACK (`tests/phy/test_ack_tone.cpp`): its sync is a
 Costas array (distinct tones, every displacement between two of its symbols distinct); an ACK is
 its sync's tones, then its bits exactly as `fsk16Modulate` sends them, `ackSamples` long.
+
+## Spread robust modem (candidate: not wired, pending its confirmation test)
+
+`phy/spread.hpp`. MSK-DSSS: a coherent, constant-envelope robust modem. Each coded bit is BPSK
+spread over 8 MSK chips, and one slot in 8 is a known pilot. The receiver finds the paths, the
+residual CFO and the cards' drift on the pilots. It combines up to three paths on a smoothed
+channel estimate, then reads the frame again with the decoder's soft output as evidence.
+
+**Status.** Nothing in rx or tx uses it yet. It is the modem core (modulator, demodulator, channel
+estimate, drift search) with its unit tests. It plugs in after the robust-modem interface below
+exists, as one table entry. The confirmation test on production frames (wire CRC, production chirp
+sync, turbo) decides whether it stays, and the owner decides after that.
+
+**SPEC conflict.** SPEC, What v2 leaves behind, retires "single-carrier PSK". MSK-DSSS is a
+single-carrier offset-QPSK chip train. If it wins its confirmation, that SPEC line needs the
+owner's change: keep the retirement for v1's single-carrier PSK modem, and allow a spread
+constant-envelope modem. This section does not edit SPEC.
+
+It is also not the retired decision-directed tracker. Its later passes take the turbo decoder's
+soft posterior (after the code, with CRC-checked acceptance only), the same evidence as the OFDM
+data-aided estimate (Channel estimate, Data-aided estimate), not hard symbol decisions.
+
+### Geometry
+
+| Quantity | Value | Why |
+|---|---|---|
+| Centre | 1500 Hz | the chirp's band, 300-2700 Hz |
+| Chip | 24 samples (2000 chips/s) | MSK's 99 % band is 1.18 x the chip rate. 24 is the fewest whole samples per chip whose 99 % band fits 2400 Hz (its density gives 99.1 % inside 1500 +- 1200 Hz). |
+| Pulse | half-sine over 2 chips; chip n on axis j^n | MSK as offset-QPSK. The I and Q halves overlap as sin and cos, so the complex envelope is constant. |
+| Slot | 8 chips = 192 samples = 4 ms (one coded bit) | 2560 slots in 10.24 s. The rate-1/3 turbo mother code sends each bit once and repeats 788, so longer slots would trade repeats for nothing on AWGN. Shorter ones would pass the code's 6x limit. 4 ms is 1/80 of ITU Poor's coherence time, so the gain is constant within a slot. |
+| Pilots | slot k with k mod 8 = 0, sent +1 | 0.58 dB of the energy. At the AWGN floor the acquisition statistic stands ~10 standard deviations over noise; 1 in 16 halves its per-block SNR. After the first pass the data slots join as evidence, so pilots only need to start the estimate. |
+| Block | 16 slots = 3072 samples = 3 robust symbols, 14 air bits | A frame is always whole robust symbols, so rx's frame spans stay in its unit. |
+| Data frame | 2240 air bits, 2560 slots, 491 520 samples = 10.24 s = 480 robust symbols | the airtime of 16-FSK's 480-symbol frame (1920 air bits). 480 info bits gives rate 3/14 here, against 1/4 there. |
+| Spreading code | m-sequence x^15 + x + 1, from all ones | period 32 767 chips, longer than a frame's 20 480, so no two slots share a pattern. |
+| Wrap | cyclic chip train | The last chip's falling half lies under the first chip's rising half, so the envelope holds from the first sample to the last. It also makes the frame exactly periodic (a whole number of carrier cycles), which lets a test read its exact spectrum from one transform. |
+
+### Energy, peak and spectrum
+
+Measured from tx's own peak control, which is what tx would apply under the clip rule for a
+constant envelope (clip 1.0, band 300-2700 Hz, 4 iterations, peak at the PEP). The figures are
+per frame, against the analytic envelope's PEP.
+
+| | 16-FSK (480 symbols) | spread (2240 air bits) |
+|---|---|---|
+| raw analytic PAPR | 2.60 dB | 1.25 dB |
+| after peak control (PAPR) | 0.82 dB | 0.81 dB |
+| body mean power / PEP | -0.80 dB | -0.79 dB |
+| full keyed mean power / PEP (with the 1024-sample control tails) | -0.82 dB | -0.81 dB |
+| 99 % band | 469-2578 Hz tones | 320-2680 Hz |
+
+The complex envelope is exactly constant (`spreadEnvelopeIsConstant`). The radio sends the audio's
+analytic envelope, and part of MSK's spectrum lies more than 1500 Hz below the carrier: 0.25 % of
+its power, from the density [cos(2 pi f T) / (1 - 16 f^2 T^2)]^2. That part folds back past 0 Hz
+as a ripple of sqrt(2 x 0.0025) = 7 % RMS. Its largest value over a frame is ~20 %, so the
+envelope peaks 1.25 dB over the mean (bound in the test: 1.6 dB). A plain BPSK chip train on one
+axis would read 3 dB. Peak control at clip 1.0 removes the ripple at a distortion well under the
+noise at the floor. At equal PEP the two modems put the same mean power on the air (-0.8 dB),
+so their difference is the receiver's.
+
+### Demodulator
+
+Input: the frame's analytic signal and a `SpreadRead`. Its fields:
+
+- `first`, `cfo_hz`, `stride`: as `RobustRead`.
+- `timing_span_samples`: the chirp's lock error (3 x 27 samples on fading, sync.md).
+- `cfo_span_hz`: the phantom bound, `sync::phantomBoundHz(kWideChirp)` = 4.8 Hz.
+- `drift_span_ppm`: +-250 while the session's drift model is not yet significant, its own
+  uncertainty after.
+
+The frame is mixed by -(1500 + CFO), and each slot is flagged heard or not (digital silence is no
+evidence). A slot is read by correlating its reference against the frame. The reference is its 8
+chips' pulses, 216 samples (the slot's 192 plus the last chip's falling half). The correlation is
+taken at the slot's position origin + delay + k x 192 x (1 + drift), rounded to the sample, which
+costs at most 0.0003 of the power.
+
+### Acquisition (`spread_search.cpp`)
+
+All of it reads the pilots only, on two delay grids at step 4 samples. Half a step off costs
+0.073 dB (the pulse correlation at 2 samples).
+
+- **Spans.** The path span is the timing span plus the design delay (ITU Poor's 2 ms, 96
+  samples). The wide grid adds the drift's reach over the frame (span x frame samples) plus one
+  step. The pilot outputs are read once at drift 0 on the wide grid. Each drift hypothesis then
+  reads every narrow delay from the wide grid, so the drift search drops no terms at any drift
+  inside its span (study flaw d).
+- **Blocks.** Blocks of 4 pilots (128 ms), at most half of Poor's coherence time
+  1/(2 pi x 0.5 Hz) = 0.32 s. The sum is coherent within a block and in energy across blocks.
+- **Coarse CFO x drift.** The CFO step is 1 / (4 T_block) = 1.95 Hz, at most 0.22 dB at half a
+  step. The drift step is 4 samples over the frame (8.1 ppm). Both sets of steps end exactly on
+  their span's edges. Each hypothesis is scored by the best delay's energy summed over the
+  blocks, and the drift is refined on a parabola at the best CFO.
+- **Paths** (`spread_paths.cpp`). The delays are chosen by the pilots' likelihood with each
+  block's gains unknown. Its criterion is the energy of the received pilots' projection on the
+  delays' references, J(S) = sum over blocks of y^H R^-1 y. Here y holds the block's coherent sums
+  at the delays, R their pulse correlations, and the noise is sigma_y^2 kBlockPilots R.
+  - **Join.** Paths join strongest first while J's increment passes the noise law. A delay that
+    holds no path adds a Gamma(B) of known scale, one block's innovation |.|^2 over its share.
+    The threshold is that law's quantile (`dsp::gammaTailQuantile`) at p = 0.0027 (3 sigma),
+    spread over the grid's points.
+  - **Limit.** A set may not raise any path's noise more than twice, (R^-1)_ii <= 2. For two
+    paths that is 14 samples apart, where the pulse correlation squared is 1/2; for three, the
+    middle one counts too. At most 3 paths (1 + 96 / 48: one per pulse length across the design
+    delay). Measured: a bound of 4 decodes the same frames at Good -11 and -10 dB (200 frames
+    each, paired seeds).
+  - **Climb.** Each path is then moved, the others held, to the grid delay that most raises J
+    (at most one sweep per path, the work's bound), and then to the sample (+-2). Any path whose
+    own increment no longer passes the law leaves.
+  - **Why.** A matching pursuit on block energies, with each path's lobe subtracted in energy,
+    is wrong when two paths overlap: on ITU Good (paths 24 samples apart, a pulse is 48) their
+    cross term does not average out over a 10 s frame of 0.1 Hz fading. The energy peak then
+    falls between them, spurious paths join, and their joint solution can be so ill-conditioned
+    that every path's power reads 0. At Good -8 dB, seeds 57001-57060, the energy pursuit lost
+    4 frames, three of them so; the joint likelihood loses 1, a frame 6 dB into a fade.
+  - **No path.** With no significant path, the strongest delay is read, and
+    `acquisition().significant` says so.
+- **Drift and CFO.** The drift is read again on the paths: J at +-half a drift step, on a
+  parabola. A last coherent periodogram over the whole frame's pilots, at step
+  1 / (8 T_frame) = 0.012 Hz across one coarse step, plus a parabola, gives the fine CFO.
+- **Noise reading.** M, the mean |correlation|^2 at 4 delays a pulse apart past the wide grid,
+  where no path lies (4 x 320 pilots read it to 2.8 % on a full frame). It holds the receiver's
+  noise and every path's other chips: at lag D from a path, a slot's reference reads
+  s(D) = (1/8) sum over k != 0 of rho(D + 24 k)^2 of the path's slot energy E^2 P, rho the
+  half-sine's correlation (the chips' signs random; k = 0, the same chip, is the coherent part,
+  R's). s is 0.143-0.150 a pulse or more away, by D's place within a chip. M is the null for the
+  path search, which must count those chips. The tracker separates them (below).
+
+### Channel estimate (`spread_track.cpp`)
+
+- **Raw gains.** Per slot, the paths' outputs y (one per path). The joint least-squares gains are
+  z = R^-1 y / E, where R holds the pulse correlations between the path delays and E = 192 is
+  the reference energy.
+- **Noise model.** With m_j the mean |z_j|^2 over the heard pilots and s_j path j's share of M
+  (averaged over the 4 noise delays), the receiver's noise sigma_y^2 solves
+  M = sigma_y^2 + E^2 sum_j s_j P_j with P_j = m_j - sigma_y^2 (R^-1)_jj / E^2:
+  sigma_y^2 = (M - E^2 sum s_j m_j) / (1 - sum s_j (R^-1)_jj), floored at its own standard error
+  (M's and the m_j's, each an average of exponential readings). Path i's output adds the other
+  paths' chips, D_i = E^2 sum_{j != i} s(d_i - d_j) P_j. At one chip apart (ITU Good's rays) s
+  reads 0.138, against 0.136 from the exact pairwise sum, which pairs a slot's chips both ways;
+  the chips' effect on the powers is second order (s^2 ~ 2 %) and left out. A raw gain's noise
+  is s2_i = [R^-1 (sigma_y^2 R + D) R^-1]_ii / E^2, and a path's power
+  P_i = m_i - s2_i, floored at 0. Under a drift, D's place within a chip moves along the frame,
+  and s with it by at most 2.5 % of the chips' part.
+  - **Measured.** With M taken as the noise, the soft bits were under-confident by the chips'
+    share: the errors they predicted over the errors made were 1.08 at -14 dB, 1.25 at -10 and
+    1.77 at -6 (AWGN, 30 half frames each; their measured scale 0.93 / 0.84 / 0.67 against
+    1 / (1 + 0.147 Es/N0) = 0.93 / 0.85 / 0.69). The frame's carrier SNR stopped near -3 dB
+    in-band. With the model: 1.02 / 1.04 / 1.01, and the carrier SNR follows the channel to
+    about +5 dB in-band, where its standard-error floor takes over (reading low, never high).
+- **Smoother.** A leave-one-out Gaussian kernel over the slots. Observation k is weighted by
+  m_k^2, where m_k is 1 on a pilot, and tanh(L_k / 2) of the decoder's LLR on a data slot after
+  the first pass. The estimate is
+  g_k = sum_{j != k} w(k - j) m_j z_j / sum_{j != k} w(k - j) m_j^2, by FFT convolution: O(N log N)
+  per path and width.
+- **Width from physics.** A Gaussian Doppler spectrum of spread sigma_f, smoothed by a Gaussian
+  kernel of width w, leaves a bias of P (1 - 2 / sqrt(1 + a) + 1 / sqrt(1 + 2a)), with
+  a = 4 pi^2 w^2 sigma_f^2. Its noise is s2 / (rate x 2 sqrt(pi) w), where rate is the observations'
+  sum m^2 a second. The width used is the one minimising bias plus noise.
+  sigma_f is fitted once per frame: the leave-one-out width on the pilots (widths from the pilot
+  spacing to the frame, by 2^(1/4)), inverted through the optimal-width relation at the pilots'
+  rate for the strongest path. Each pass then takes the optimal width at its own observation rate,
+  so more evidence gives a narrower kernel.
+- **Error.** The estimate's error variance is s2 sum w^2 m^2 / (sum w m^2)^2 plus the bias. A slot
+  that no observation reaches has error P.
+
+### Soft bits
+
+These are estimate-aware MRC. Each path's gain is shrunk to its posterior mean beta g
+(beta = P / (P + e)), and the remaining variance v = beta e joins the noise:
+y ~ CN(E R mu x, C) with C = sigma_y^2 R + D + E^2 R V R. The bit's log odds are then
+L = 4 E Re{(C^-1 R mu)^H y}, exact for a Gaussian gain given its estimate. D is taken diagonal:
+the other paths' chips in two paths' outputs are treated as uncorrelated (an approximation for
+rays within a pulse of each other). An unheard slot gives 0. `symbols()` gives a group of 2 per
+bit (+-L/2) for joining receptions. The test `spreadSoftBitsMeetCoherentTheory` checks
+calibration over 16 half frames at -14 and -10 dB: the bit error rate is coherent BPSK's within
+0.1 dB, and the errors the soft bits predict meet the count within three standard errors (a
+frame's ratio spreads 0.14 / 0.17: the pilots-only gain's amplitude and the count's binomial).
+
+### Passes and the interface to rx
+
+rx owns the loop (phy does not see fec):
+
+1. read (`demodulate`)
+2. decode against wire's InfoCheck
+3. if refused, `reread(air_posterior)`, then decode again
+
+Acceptance is wire's CRC under the call's key and nothing else
+(`spreadAcceptsOnTheWireCrcAlone`: strong frames delivered as sent, frames in noise and a frame
+under another call's key never).
+
+A reread weighs each data slot as channel evidence by m = tanh(L_e / 2), L_e the decoder's
+extrinsic LLR: its a-posteriori LLR less the slot's own reading, so a slot's own observation
+never counts twice. The width stays the pilots' fit, at each pass's observation rate. There is
+one path and no switch. The alternatives are the caller's parameters, measured with paired
+seeds (200 frames a point; `ablation` in Measured below):
+
+- one pass only: rx stops after the first decode;
+- the posterior instead of the extrinsic: the caller adds the channel LLRs back before `reread`;
+- a width cross-validated again each pass on the soft observations (removed: equal FER, +9 ms a
+  reread at AWGN -16).
+
+### Decode cost and its budget
+
+A frame's decode is one primary read plus passes:
+
+- **Read.** Mix, acquisition, the pilots' estimate and soft bits, then the first decode. Its cost
+  grows with the drift span: the coarse search's (2 c + 1)(2 d + 1) hypotheses and the wide
+  grid's extra points.
+- **Pass.** A reread plus a decode.
+
+The cost fits the read-budget rule of the OFDM re-read (#230): the primary read always runs, and
+each pass runs only while the costs already spent plus `reread_bound` fit the frame's budget. The
+drift search has its own cap, the span rx gives it. Once the session's drift model is
+significant, rx passes the model's uncertainty, and the search shrinks to a few drifts. Its worst
+case, +-250 ppm, is what `read_bound` must cover.
+
+Measured on this Mac (MacBook Pro M4, Release, one thread, three such processes at once, so the
+figures carry that load; 200 frames per point, seeds 57001-57200), per frame, in ms as mean /
+p99 / worst. "Rereads" and "decodes" are all of a frame's passes together.
+
+| Point | passes (mean) | read | rereads | decodes | frame |
+|---|---|---|---|---|---|
+| AWGN -16.5 dB | 3.19 | 26 / 42 / 47 | 1 / 6 / 14 | 3 / 10 / 14 | 30 / 46 / 52 |
+| AWGN -16 dB | 1.67 | 25 / 43 / 45 | 0 / 2 / 4 | 1 / 7 / 8 | 27 / 43 / 46 |
+| AWGN -16 dB, +250 ppm | 1.79 | 47 / 99 / 105 | 0 / 3 / 13 | 2 / 28 / 33 | 49 / 101 / 108 |
+| AWGN -16 dB, -250 ppm | 1.75 | 45 / 84 / 85 | 0 / 3 / 25 | 1 / 24 / 26 | 47 / 85 / 86 |
+| Good -13 dB | 1.88 | 27 / 46 / 53 | 0 / 3 / 5 | 1 / 11 / 12 | 29 / 46 / 53 |
+| Good -11 dB | 1.24 | 29 / 43 / 46 | 0 / 1 / 2 | 0 / 8 / 10 | 30 / 45 / 46 |
+| Good -11 dB, +250 ppm | 1.27 | 51 / 98 / 106 | 0 / 2 / 18 | 1 / 21 / 31 | 52 / 98 / 106 |
+
+The read dominates. A reread is under a millisecond on average (the smoother's FFTs and the soft
+bits); a pass's cost is mostly its turbo decode. The +-250 ppm drift search roughly doubles the
+read (its (2 c + 1)(2 d + 1) hypotheses: d = 31 drift steps a side against 0). The 16-FSK
+control reads and decodes a frame in 5-10 ms.
+
+**Pi 5: assumed, not measured.** A 4x slower core, times the 1.6 of the Pi's throttled clock
+(#230's decode costs), gives a read of about 170 ms mean at no drift span and 300 ms at
++-250 ppm, about 680 ms at worst; a pass (reread and decode) about 10 ms mean, 300 ms at worst
+(one 46 ms frame on the Mac). A Pi measurement waits for the owner's OK. Against #230's
+`kSlowestStationDecodeCosts` (read 18144, reread 19152 samples: 378 / 399 ms), the mean read fits
+inside one OFDM read bound, the worst +-250 ppm read does not. A robust frame is 10.24 s of air,
+so even the worst read and four passes finish inside the next frame; the budget, not the
+airtime, is what caps the passes.
+
+### Robust-modem descriptor (draft for agreement: the refactor builds it)
+
+The refactor is its own change, with no behaviour change, after the iterative-demapping work
+lands. The spread modem then plugs in as one more entry.
+
+There is one robust-modem table in phy. rx and tx pick a modem from it by the frame's modulation
+and never branch on which one. Each modem describes itself:
+
+- what tx's clip rule needs (win dev's (a)-(d));
+- one soft-output contract that the decoder-aided passes (16-FSK's iterative demapping, the
+  spread estimate's evidence) share;
+- the shape of its decode cost.
+
+The DPSK clip ratios (1.1, 1.3) stay bit-identical through the refactor. The refactor moves
+them, with a golden-output test over 16-FSK, DBPSK and DQPSK frames written before it.
+
+```cpp
+// phy/robust_modem.hpp (draft)
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "dsp/fft.hpp"
+#include "phy/soft_bits.hpp"
+#include "phy/symbol_grid.hpp"
+
+namespace ultra::phy {
+
+// Where a frame lies, and how far each reading may be off: the chirp's lock error, its phantom CFO
+// bound and the cards' ratio uncertainty. A modem that does not search reads at the values given.
+struct RobustFrameRead {
+    double first = 0.0;
+    double cfo_hz = 0.0;
+    ResidualCfo residual = ResidualCfo::Significant;
+    double stride = static_cast<double>(kRobustSymbolSamples);
+    double timing_span_samples = 0.0;
+    double cfo_span_hz = 0.0;
+    double drift_span_ppm = 0.0;
+};
+
+// One frame size's receiver, built once and reused. One soft-output contract for every modem:
+// LLRs positive for 0 on fec's scale in, and the decoder's air_posterior back on the same scale.
+class RobustReader {
+   public:
+    virtual ~RobustReader() = default;
+    virtual FrameQuality read(const RobustFrameRead& read, std::span<const dsp::Complex> analytic,
+                              std::span<float> llrs) = 0;
+    // Another pass on the decoder's a-posteriori LLRs (iterative demapping, decoder-aided channel
+    // evidence). False, llrs untouched, when the modem has no use for them: the loop stops.
+    virtual bool reread(std::span<const float> air_posterior, std::span<float> llrs) = 0;
+    // The last pass's hypothesis metrics (copy combining, the monitor).
+    virtual const SoftSymbols& symbols() const = 0;
+};
+
+// (a), (d): what the transmitter sends.
+struct RobustEnvelope {
+    bool constant;   // a constant complex envelope: tx's clip rule gives a clip ratio of 1
+    double low_hz;   // the occupied band (99 % of the power): tx's peak control keeps the
+    double high_hz;  // signal inside it
+};
+
+// What the decode's cost depends on. The costs themselves are each platform's measurement (the
+// station's DecodeCosts entry for this modem: read_bound, the primary read with its first decode
+// at the widest drift span; reread_bound, one further pass), never declared here. How many
+// passes run is the budget's: rx runs another while spent + reread_bound fits.
+struct RobustDecodeShape {
+    bool rereads;                 // reread can take the decoder's evidence (else always false)
+    bool read_scales_with_drift;  // the read searches drift_span_ppm (its bound: the widest span)
+};
+
+struct RobustModem {
+    Modulation modulation;
+    std::size_t (*air_bits)(std::size_t min_air_bits);     // whole frames' air bits
+    std::size_t (*frame_samples)(std::size_t air_bits);    // always whole robust symbols
+    // (a) The frame's audio; `amplitude` is the complex envelope's level (a carrier's, for DPSK).
+    void (*modulate)(std::span<const std::uint8_t> air, std::size_t air_bits, double amplitude,
+                     std::vector<float>& audio);
+    RobustEnvelope envelope;
+    // (b) The matched read: the linear statistics the demodulator decides on, at the frame's
+    // nominal timing and no CFO, matched_cells(air_bits) of them. 16-FSK: each symbol's 16 tone
+    // bins; DPSK: each symbol's carrier bins; spread: each slot's despread correlation. tx reads the
+    // clean frame and its controlled copy through it: P from the clean cells, D from the controlled
+    // cells less their least-squares projection on the clean ones.
+    std::size_t (*matched_cells)(std::size_t air_bits);
+    void (*matched_read)(std::span<const float> audio, std::size_t air_bits,
+                         std::span<dsp::Complex> cells);
+    // (c) Information per coded bit of this modem's demapper against one matched cell's SINR
+    // (linear), tabulated like InformationCurve.
+    double (*bit_information)(double cell_sinr);
+    RobustDecodeShape decode;
+    std::unique_ptr<RobustReader> (*make_reader)(std::size_t air_bits);
+};
+
+// The family, one entry per robust modulation. The ACK's peak control reads its modem's entry the
+// same way.
+std::span<const RobustModem> robustModems();
+const RobustModem& robustModem(Modulation modulation);
+
+}  // namespace ultra::phy
+```
+
+**Entries.**
+
+| | 16-FSK | DBPSK / DQPSK | spread |
+|---|---|---|---|
+| envelope | constant, 469-2578 Hz | not constant, 516-2484 Hz | constant, 320-2680 Hz |
+| matched cells | 16 a symbol | 8 a symbol | 1 a slot |
+| information | noncoherent 16-ary, bitwise | differential, per carrier | BPSK with the estimate's loss |
+| rereads | no (today; iterative demapping makes it yes) | no | yes |
+| read_scales_with_drift | no | no | yes |
+
+**What tx and engine change (win dev).**
+
+- tx's `robustPeakControl(modulation)` reads `envelope` and the clip rule, and stops branching on
+  the modulation.
+- tx composes a spread burst exactly as a 16-FSK one: the dual chirp, then the frame. The frame is
+  whole robust symbols, so the chirp-to-frame distance and the burst's timing rules do not change.
+- engine's `DecodeCosts` gains a robust entry per modem: {read_bound, reread_bound}, measured on
+  each platform as OFDM's are. rx runs a frame's later passes only while they fit its budget.
+- wire carries the spread rung as a rung or shape word. Its data frame is 2240 air bits for the
+  480-bit block (rate 3/14). That word is win dev's to assign.
+
+### Measured (phy level: truth-timed read, chirp-sized spans)
+
+This is a sanity check of the core, not the confirmation test, which goes through rx's production
+chirp sync and association.
+
+Setup:
+
+- Both modems: tx's peak control at equal PEP, the same seeds (57001...), the same 480-bit wire
+  block, turbo code, and CRC acceptance only.
+- 16-FSK: today's v2 demodulator on the true grid, one pass.
+- Spread: read at the true first sample and CFO, but searching the chirp's spans (+-81 samples,
+  +-4.8 Hz) and drift 0 (or +-250 ppm where marked), up to 4 passes on the extrinsic evidence.
+
+Results. FER with its 95 % Wilson interval; false deliveries were 0 at every point (5900 spread
+frames, 3500 16-FSK). Missed chirps are not measured here: the read is truth-timed, and the
+confirmation test measures them through rx's chirp sync. The 10 % and 50 % points are
+interpolated on log FER.
+
+AWGN, 200 frames a point:
+
+| SNR (dB) | spread | spread +250 ppm | spread -250 ppm | 16-FSK |
+|---|---|---|---|---|
+| -17 | 97.5 % [94.3, 98.9] | | | |
+| -16.5 | 66.5 % [59.7, 72.7] | 70.5 % [63.8, 76.4] | 71.0 % [64.4, 76.8] | |
+| -16 | 19.0 % [14.2, 25.0] | 23.5 % [18.2, 29.8] | 22.5 % [17.3, 28.8] | |
+| -15.5 | 3.5 % [1.7, 7.0] | 4.5 % [2.4, 8.3] | 3.5 % [1.7, 7.0] | |
+| -15 | 0 [0, 1.9] | | | |
+| -13.5 | | | | 100 % [98.1, 100] |
+| -13 | | | | 97.5 % [94.3, 98.9] |
+| -12.5 | | | | 49.5 % [42.6, 56.4] |
+| -12 | | | | 3.5 % [1.7, 7.0] |
+| -11.5 | | | | 0 [0, 1.9] |
+| **10 % / 50 % point** | **-15.81 / -16.39** | -15.74 / -16.34 | -15.78 / -16.35 | **-12.20 / -12.51** |
+
+ITU Good, 200 frames a point:
+
+| SNR (dB) | spread | spread +250 ppm | 16-FSK |
+|---|---|---|---|
+| -15 | 54.5 % [47.6, 61.3] | | |
+| -14 | 42.5 % [35.9, 49.4] | | |
+| -13 | 28.5 % [22.7, 35.1] | | |
+| -12 | 14.5 % [10.3, 20.0] | 17.0 % [12.4, 22.8] | 59.0 % [52.1, 65.6] |
+| -11 | 7.0 % [4.2, 11.4] | 8.5 % [5.4, 13.2] | 41.0 % [34.4, 47.9] |
+| -10 | 4.0 % [2.0, 7.7] | 4.0 % [2.0, 7.7] | 27.5 % [21.8, 34.1] |
+| -9 | 3.0 % [1.4, 6.4] | | 15.5 % [11.1, 21.2] |
+| -8 | 0.5 % [0.1, 2.8] | | 9.5 % [6.2, 14.4] |
+| -7 | 0 [0, 1.9] | | 3.0 % [1.4, 6.4] |
+| -6 | | | 2.0 % [0.8, 5.0] |
+| -5 | | | 0.5 % [0.1, 2.8] |
+| -4 | | | 0 [0, 1.9] |
+| **10 % / 50 % point** | **-11.49 / -14.65** | -11.23 / - | **-8.10 / -11.55** |
+
+Smoke, 50 frames a point (2 dB steps: the points are coarse):
+
+| SNR (dB) | Moderate spread | Moderate 16-FSK | Poor spread -250 ppm | Poor 16-FSK (0 ppm) |
+|---|---|---|---|---|
+| -16 | 96 % [86.5, 98.9] | | 98 % [89.5, 99.6] | 100 % [92.9, 100] |
+| -14 | 50 % [36.6, 63.4] | 100 % [92.9, 100] | 36 % [24.1, 49.9] | |
+| -12 | 0 [0, 7.1] | | 4 % [1.1, 13.5] | 72 % [58.3, 82.5] |
+| -10 | 0 [0, 7.1] | 12 % [5.6, 23.8] | 0 [0, 7.1] | |
+| -8 | 0 [0, 7.1] | | 0 [0, 7.1] | 0 [0, 7.1] |
+| -6 | | 0 [0, 7.1] | | |
+
+Against 16-FSK at equal PEP: **AWGN +3.6 dB at 10 % FER (+3.9 at 50 %), Good +3.4 (+3.1)**;
+Moderate and Poor about +3 to +4 dB on the smoke points. +-250 ppm costs the spread modem
+0.03-0.3 dB.
+
+Ablation, paired seeds (the same 200 frames):
+
+| | one pass (pilots only) | posterior evidence | extrinsic evidence (kept) |
+|---|---|---|---|
+| AWGN -16 dB | 28.0 % | 20.0 % | 19.0 % |
+| Good -11 dB | 9.0 % | 7.0 % | 7.0 % |
+
+The passes earn ~0.3 dB on AWGN; the extrinsic evidence equals the posterior and stays as the
+principled one. A width cross-validated again each pass (measured on 522fcdd4, before the noise
+model) decoded the same frames as the fixed fit at AWGN -16 (22 %) and Good -11 (12.5 %), for
+9 ms more a reread, and is gone.
+
+The noise model (Channel estimate) moved the curves from 522fcdd4's: AWGN unchanged
+(-15.85 / -16.37 then), Good's 10 % point from -10.66 to -11.49 dB, Poor -14 dB from 46 % to 36 %.
+
+### Differences from the study (origin/v2-study-bottom-rung, 0b5cedf9)
+
+The waveform is the study's (2000 chips/s, SF 8, pilots 1/8, up to 3 paths, the Gaussian
+smoother and its MSE-optimal width). The receiver is not.
+
+| | Study | Here | Why |
+|---|---|---|---|
+| Acceptance | a genie check: the decoder stopped when its decisions equalled the block sent (`sameInfo`) | wire's `infoBlockAccepts` under the call's key, only; false deliveries counted (zero allowed) | reviewer (a) |
+| Sync | genie, or the chirp detector plus a +-8 Hz CFO search at 0.25 Hz, then 5 mHz | `SpreadRead` from the chirp: its lock error as the timing span, its phantom bound (4.8 Hz) as the CFO span. The CFO step is derived from a pilot block's coherence (1.95 Hz), then a whole-frame periodogram (0.012 Hz) and a parabola. | reviewer (b); every step derived |
+| Drift | +-250 ppm at 2 ppm on one delay grid; a block whose shifted delay fell off the grid was dropped (`continue`); then the whole frame resampled | a wide grid that holds every narrow delay at every drift searched, so no term is dropped; drift steps of 4 samples over the frame, then two parabolas; the drift applied in the slot positions, never by resampling | reviewer (d); cost |
+| Paths | matching pursuit on block energies, each lobe subtracted in energy | the pilots' joint likelihood (projection energy) with gains unknown per block: join, climb, sample, prune; no set more than doubling a path's noise | the energy pursuit failed on Good's overlapping rays (measured above) |
+| Soft bits | MRC on the estimate as if it were exact, clamped at +-60 | estimate-aware MRC: posterior-mean gains, their error and the paths' coupling in the noise, no clamp | calibrated soft bits (the test) |
+| Smoother | direct convolution truncated at 4 widths | FFT convolution over the frame, leave-one-out by subtraction | O(N log N), exact |
+| Evidence | the decoder's posterior, 3 passes | the decoder's extrinsic part, one path; one pass and the posterior measured as the caller's parameters, a refitted width before its removal (Passes) | reviewer (c): the ablation, without a switch in src |
+| Noise | the reading past the paths as the noise | that reading less the code's own chips (derived share), the other paths' chips added per path | the soft bits' calibration (Noise model) |
+| Energy | PAPR after control only | body, keyed, peak and band separately (above) | reviewer (e) |
+| Frame | linear chip train, zero-padded ends | cyclic chip train: constant envelope to the last sample, exactly periodic | envelope, exact spectrum test |
+| Silence | none | unheard slots give no evidence; a silent frame reads nothing | the receiver reads no absolute level, and silence is not evidence |
+
+### Tests (`tests/phy/test_spread.cpp`, `test_spread_decode.cpp`)
+
+Each feature's test was proven once: the feature disabled in the source, the test run and seen to
+fail, the file restored from the commit (`git show`) and touched, and the test seen to pass.
+
+| Test | Checks | Disabled to prove it |
+|---|---|---|
+| `spreadFrameIsWholeRobustSymbols` | 2240 air bits = 480 robust symbols | - |
+| `spreadEnvelopeIsConstant` | the audio's analytic envelope within 1.6 dB of its mean power (exact, by one transform of the periodic frame) | every chip on one axis: peak / mean over 1.6 dB, fails |
+| `spreadSpectrumLiesInTheBand` | >= 99 % of the power in 300-2700 Hz | rectangular chips (no half-sine): under 99 %, fails |
+| `spreadRoundTripsThroughTwoPathsAndAnOffsetChirp` | two equal paths 2 ms apart, the chirp 30 samples and 4 Hz off: no bit wrong, both paths found, the CFO read | one path at delay 0 only: bits wrong, one path, the CFO 0.13 Hz off, fails |
+| `spreadSoftBitsMeetCoherentTheory` | BER = coherent BPSK within 0.1 dB at -14 and -10 dB; the errors the soft bits predict meet the count within 3 standard errors over 16 frames | the whole noise reading as the receiver's noise: ratio 1.25 at -10 dB, fails |
+| `spreadReadsNoAbsoluteLevel` | a -80 dB copy reads the same soft bits | - |
+| `spreadGivesNoEvidenceFromSilence` | a half-silenced frame reads its heard half, a silent one gives 0 | - |
+| `spreadAcceptsOnTheWireCrcAlone` | delivered = sent, no false delivery, another key never accepted | every decode accepted, the CRC not asked: frames in noise delivered, fails |
+| `spreadDriftSearchHoldsAtBothExtremes` | +-250 ppm with Poor's 2 ms late ray decodes, and the drift reads within a search step | no drift hypotheses: the drift reads 0, fails |
 
 ## Tone ACK (M3)
 
