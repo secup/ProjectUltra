@@ -469,6 +469,32 @@ Keep each seed's profiles and rungs together. Use 2001–2600 for training,
 2601–3200 for selection and 3201–3800 only for final confirmation.
 Other permitted seeds are smoke tests and stay out of these sets.
 
+For a **specified** policy, run
+`python -I -B tests/tools/replay_coverage.py PLAN.csv NEW_DIRECTORY
+--split training --horizon-s H --up-s U --down-s D --bounds-s B1 B2 B3 B4`.
+The plan has columns `trajectory,file`. Give every file from one run
+the same trajectory name, with paths relative to the plan. Supply at least
+five whole seeds with the same set of channel, SNR and dial settings.
+Use `selection` or `confirmation` for the corresponding held-out set.
+Keep the plan and policy with each result. A bound can be `inf`.
+
+`climbs.csv` gives each possible one-rung climb and the actual choice
+against hold and all drops on that fixed source. No arm has a previous
+failed climb. H and the costs come from the caller. For expected and
+next-turn rates separately, surplus is H times target minus incumbent
+rate, less U times incumbent rate. The error is forecast minus realized
+surplus in bytes. The scale is the larger forecast rate in bytes/s. A
+selected climb is covered when its error is at most Bn times that scale.
+Keep both missing forecasts and missing futures visible on each row.
+
+`coverage.csv` groups by contributing burst count. Pool covered over
+scored **selected** climbs. The lower one-sided 95% percentile uses
+10,000 draws of whole seeds, with all profiles and rungs together.
+Report draws without scored selections. Count them below the measured
+draws for the lower rank and leave it blank if that rank is undefined.
+Report the number of seeds with selections alongside the interval.
+These fixed-source checks cannot establish retry costs or call goodput.
+
 ## connect_sweep
 
 The M2 gate (SPEC, M2). Two whole stations, each a `StationCore` behind its own `sim::VirtualCard`
