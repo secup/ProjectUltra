@@ -57,11 +57,17 @@ inline std::optional<OfdmAnchors> ofdmAnchors(const phy::OfdmGeometry& geometry)
     return std::nullopt;
 }
 
-// The decode probability at AWGN-equivalent x dB through a rung's two anchors with margin m dB:
-// 0.5 at a + m and 0.9 at b + m (rate.md, From a received frame to a candidate rung, step 3).
-inline double decodeProbability(const OfdmAnchor& anchor, double x_db, double margin_db = 0.0) {
+// The decode log odds at AWGN-equivalent x dB through a rung's two anchors with margin m dB:
+// 0 at a + m and ln 9 at b + m (rate.md, From a received frame to a candidate rung, step 3).
+// Finite for every finite x, where the probability itself rounds to exactly 1 a few dB above b.
+inline double decodeLogit(const OfdmAnchor& anchor, double x_db, double margin_db = 0.0) {
     const double slope = std::log(9.0) / (anchor.ten_db - anchor.fifty_db);
-    return 1.0 / (1.0 + std::exp(-slope * (x_db - anchor.fifty_db - margin_db)));
+    return slope * (x_db - anchor.fifty_db - margin_db);
+}
+
+// The decode probability: the logistic of decodeLogit.
+inline double decodeProbability(const OfdmAnchor& anchor, double x_db, double margin_db = 0.0) {
+    return 1.0 / (1.0 + std::exp(-decodeLogit(anchor, x_db, margin_db)));
 }
 
 }  // namespace ultra::rate
