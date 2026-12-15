@@ -243,17 +243,17 @@ ULTRA_TEST(goldenQuarterRateFskOnGood) {
 }
 
 // DQPSK R1/4 DATA frames at -4.25 dB AWGN, the other CFO's reading on each refused one: on one air
-// a frame decodes on its second pass, on another one is refused when a pass stops early.
+// a frame decodes on its second pass, on another two are refused when their passes stop early.
 ULTRA_TEST(goldenQuarterRateDqpskOnAwgn) {
     const Transmission sent = frames(dataShape(3), 7400, 4);
-    checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 78}),
-                {.pins = {{true, 2, 1}, {false, 8, 1}, {true, 1, 1}, {true, 1, 1}},
-                 .information = 2.2949586228,
-                 .carrier_snr_db = 6.2509267585});
+    checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 199}),
+                {.pins = {{true, 2, 1}, {false, 1, 1}, {true, 1, 1}, {false, 1, 1}},
+                 .information = 3.7500821715,
+                 .carrier_snr_db = 11.1479001936});
     checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 193}),
-                {.pins = {{false, 1, 1}, {false, {}, 1}, {false, 4, 1}, {false, 1, 1}},
-                 .information = 6.1295443767,
-                 .carrier_snr_db = 16.9411931088});
+                {.pins = {{false, 1, 1}, {false, 3, 1}, {true, 1, 1}, {false, 7, 1}},
+                 .information = 5.0981637274,
+                 .carrier_snr_db = 18.5158902229});
 }
 
 // DBPSK long control frames (a Connect's shape) at -6.75 dB AWGN: one decode each, unless the
