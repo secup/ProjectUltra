@@ -233,3 +233,20 @@ candidate on the same seeds):
   the n = 87 widening (Mac's refinement, still to be priced).
 - **Next:** rescore.py prices these levels on part A's journals, descriptively. Then the tool takes
   the pins, and the decision screen runs on fresh seeds.
+
+### The production pins and n = 87 (Mac, after Codex 125921)
+
+- **Tight code-pattern pins at n = 29** (Codex, proof.py): Z 73.664520, delta_7 31.596042,
+  delta_8..13 44.362398.
+  - They cover the RS code's attainable patterns, cross-side shared tones included. At k = 7 the
+    worst is a constant w0 against a rival of tone multiplicities (4, 2, 1), attained in 4 of the
+    1716 root sets.
+  - **They become the production pins once leakage is certified for them.** Until then, part A's
+    rescore keeps the declared conservative 31.691005.
+- **n = 87** (each tone's bin +-1 in the lead), ideal matched noise: Z 51.659561, delta_7 24.183158,
+  delta_8..13 31.796486.
+  - Open: the skirt bias (3 discrete bins under a 0.2 dB/Hz slope read 0.72 dB high at the centre)
+    and the correlation after the analytic filter and the IF skirt, bounded together, with leakage.
+- **Decision (Mac, declared now):** if n = 87's leakage- and skirt-inclusive margins beat n = 29's on
+  the rescored pd by at least 0.5 dB at the 90 % point (reference.py's mean over the genie pd cells),
+  n = 87 goes into the tool; otherwise n = 29.
