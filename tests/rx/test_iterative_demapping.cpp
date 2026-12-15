@@ -126,6 +126,47 @@ ULTRA_TEST(aControlFrameIsDecodedOnce) {
     }
 }
 
+// A push reports all the decoding it ran, though a frame's event reports one chain's iterations:
+// a frame of a DATA block the station knows a byte of, refused as the R1/2 and the R1/4 DATA
+// shapes in one push, runs on each shape a pinned and a free chain, each a read and a reread a
+// later pass. The finish after it runs none.
+ULTRA_TEST(aPushReportsTheWorkOfEveryShapeAndChain) {
+    const Transmission sent = oneFrame(kFskData, 67);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = kHopelessSnrDb});
+    const std::array shapes{kFskHalfData, kFskData};
+    KnownBlock known{.info_bits = kDataInfoBits,
+                     .values = sent.infos[0],
+                     .mask = std::vector<std::uint8_t>(sent.infos[0].size(), 0)};
+    known.mask[0] = 0xFF;
+    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    receiver.setExpectation({.accepts = test::sentBlocks(sent.infos), .known = {known}}, 0);
+    std::vector<RxEvent> events;
+    receiver.push(heard.audio, events);
+    CHECK(events.size() == 1);
+    for (const RxEvent& event : events)
+        CHECK(event.kind == RxEventKind::FrameFailed);
+    constexpr std::size_t kChains = 4;  // two shapes, two chains each
+    constexpr auto kRereads = static_cast<std::size_t>(kPasses - 1);
+    CHECK(receiver.work() == (DecodeWork{.reads = kChains, .rereads = kChains * kRereads}));
+    receiver.finish(events);
+    CHECK(events.size() == 1);
+    CHECK(receiver.work() == DecodeWork{});
+}
+
+// A frame decoded as read costs its push one read.
+ULTRA_TEST(aFrameDecodedAsReadCostsOneRead) {
+    const Transmission sent = oneFrame(kFskData, 68);
+    const Heard heard = test::overTheAir(sent.audio, Air{});
+    RobustReceiver receiver(sync::kWideChirp, std::span(&kFskData, 1),
+                            test::sentBlocks(sent.infos));
+    std::vector<RxEvent> events;
+    receiver.push(heard.audio, events);
+    CHECK(events.size() == 1);
+    for (const RxEvent& event : events)
+        CHECK(event.kind == RxEventKind::FrameDecoded);
+    CHECK(receiver.work() == (DecodeWork{.reads = 1, .rereads = 0}));
+}
+
 // No decode allocates: the demapping workspace holds the longest DATA frame's soft bits from the
 // receiver's construction. The first refused frame (the shorter shape's), the first frame of the
 // longer shape and one after it, each pushed and decided on its own, leave every buffer's capacity

@@ -125,9 +125,9 @@ One object per received stream. Each `push`:
    nominal stride loses another 0.2304 sample per 1152-sample symbol. A certified clock
    estimate must enter the origin as well as the stride.
 3. **Demodulate**, as each expected shape, shortest on the air first, once that shape's last
-   symbol has arrived: `phy::RobustDemodulator` at the chirp's CFO. DPSK removes the residual CFO
-   its symbols show when it stands out of its noise (`ResidualCfo::Significant`,
-   docs/design/phy.md).
+   symbol has arrived: the shape's reader (`phy::RobustReader`, from its modem's entry in the
+   robust-modem table, phy.md) at the chirp's CFO. DPSK removes the residual CFO its symbols show
+   when it stands out of its noise (`ResidualCfo::Significant`, docs/design/phy.md).
 4. **Measure.** The carrier SNR is the frame's own (signal per used bin over its noise bins): its
    quality, the transmitter's distortion included. The channel SNR is the chirp's power
    (`sync::chirpPower`) over the channel's noise in 3 kHz, read in the chirp's silent gaps
@@ -298,10 +298,15 @@ trimmed in amortised blocks, so it holds at most twice that: about 12 s with 3.5
 ## Decode: iterative demapping (DATA frames, M3)
 
 A robust DATA frame that both first decodes refuse (pinned, then free: Interface) is read again by
-iterative demapping (`decodeBlock`, `demapAgain`, `rx/robust_decode.cpp`): the demapper and the
+iterative demapping (`decodeBlock`, `decodeAgain`, `rx/robust_decode.cpp`): the demapper and the
 turbo decoder trade extrinsic information over the frame's soft symbols. Receiver only: the
 transmitter, the code, the labelling and the wire are unchanged.
 
+- **One loop.** `decodeAgain` is the pass loop of every robust modem: each later pass is the
+  reader's `reread` on the chain's a-posteriori LLRs (phy.md, The robust-modem table), then a
+  decode. A modem's entry says whether a pass can move its soft bits (`decode.rereads`); the
+  joined receptions' chain rereads their summed metrics through the same interface. No modem has
+  a loop of its own.
 - **Why it gains [C].** A 16-FSK symbol's four bits share one tone. The bitwise demapper
   (`phy::softBits`) marginalises each bit over the 16 tones alone and loses what they share: the
   constellation-constrained limit read bitwise (BICM) is -13.10 dB at R1/4 and -10.96 dB at R1/2,
@@ -360,10 +365,19 @@ transmitter, the code, the labelling and the wire are unchanged.
   on fading for half the worst decode work again (CPU, below).
 - **Stopping.** The check (wire's CRC) is asked on every turbo iteration of every pass and the
   first acceptance ends the frame. Otherwise a chain ends after kDemapPasses = 8 passes (the first
-  included), on NoEnergy, or when the feedback moves no soft bit (the next decode would repeat the
-  last: a frame of one-bit groups is decoded once). A refused frame costs at most 8 x 16 turbo
-  iterations per hypothesis; the event's `outcome.iterations` sums its reported chain's passes.
-  Acceptance is the wire CRC only, as for any frame: no wrong acceptance in any run below.
+  included), on NoEnergy, when the reader has no use for the evidence, or when a reread moves no
+  soft bit (the next decode would repeat the last). A modem whose groups hold one bit (DBPSK's
+  entry: `decode.rereads` false) takes its first decode only. A refused frame costs at most 8 x 16
+  turbo iterations per hypothesis; the event's `outcome.iterations` sums its reported chain's
+  passes. Acceptance is the wire CRC only, as for any frame: no wrong acceptance in any run below.
+- **Work.** `RobustReceiver::work()` is all the robust decoding the last push (or finish) ran, in
+  the two units a station's decode costs price (read_bound and reread_bound, the descriptor of
+  #241): reads, each chain's first decode with the read it decodes, and rereads, each later pass,
+  over every shape tried, CFO reading, chain and join, whether or not the push ended a frame. Per
+  push, not per event: a push can decode a shorter shape while its frame waits for the longer
+  ones, and an event can follow decodes from earlier pushes. A frame refused as two DATA shapes
+  with known bits runs 4 reads and 28 rereads; its event reports one chain's iterations (test
+  below).
 - **Scope.** DATA shapes only (`kDataInfoBits`), the frame it was measured on; control frames
   (Connect, ConnectAck, the descriptor) and the tone ACK keep their single decode until their own
   gain is measured. Every DATA shape a candidate is tried as iterates, so a first frame refused as
@@ -427,8 +441,9 @@ costs (engine), and the passes are then capped by work as the OFDM re-read is: a
 only while the read, the passes already run and one more fit end(last) + decode_bound - end(m), from
 settings, never a clock, so Inline replays exactly; the robust-modem table's one pass loop takes it.
 
-**Memory.** The workspace (the free and pinned chains' posteriors, the prior, a pass's soft bits
-and the next's) is reserved when the receiver is built, for the longest shape that iterates, so no
+**Memory.** The workspace (the free and pinned chains' posteriors, a pass's soft bits and the
+next's, and the joined receptions' reread) is reserved when the receiver is built, for the longest
+shape whose passes run, and each shape's reader reserves its own reread for its frame, so no
 decode allocates (`reserveDemapping`; test below).
 
 **Measured [M].** robust_fer (tools.md) as #238 left it: legal DATA frames (`wire::packData`,
@@ -1963,7 +1978,22 @@ after an accepted decode fails it); a refused DATA frame takes more than one dec
 and at most the passes' (one pass fails it); a DBPSK DATA frame (one-bit groups) and a 16-FSK
 Connect are decoded once; a receiver of 16-FSK R1/2 and R1/4 DATA keeps every workspace buffer's
 capacity as built through a refused R1/2 frame, the first refused R1/4 frame and a second (without
-`reserveDemapping` it fails).
+`reserveDemapping` it fails); a frame of a block the station knows a byte of, refused as the R1/2
+and R1/4 DATA shapes in one push, reports 4 reads and 28 rereads in that push and none in the
+finish after it, and a frame decoded as read one read.
+`tests/rx/test_receiver_golden.cpp` (written before the robust-modem table, phy.md): a station's
+receiver, all seven shapes, on fixed noisy frames of every robust modem (16-FSK R1/4 and R1/2 on
+AWGN, R1/4 on ITU Good, DQPSK R1/4 on two airs, DBPSK control, and a DATA block sent twice to a
+receiver that knows part of it: pinned and free chains and a join) gives its decoded blocks and
+copies exactly, its passes where they are stable, and its readings' soft-bit information and
+carrier SNR within 1e-4. A frame near its code's threshold decodes on another pass, or not at all,
+a rounding apart: a Debug and a Release build read the soft bits equal to 1e-8 and decoded 16-FSK
+frames a pass apart, and MSVC, on bit-identical 16-FSK audio, decoded a frame and a join a pass
+earlier each and decoded at pass 7 a frame the Mac refuses. So each scenario is also heard with
+every sample moved by 1e-5 relative (ten times a float FFT's rounding) and every hearing must give
+its pins: its seed is one whose decodes none of 64 such hearings moves, and a frame's passes are
+pinned only where none of the 64 moves them (picked on the Mac; the test re-checks four hearings
+on every platform, so a grossly fragile pin fails everywhere). Passes, not iterations.
 `tests/rx/test_receiver_expectation.cpp`: 20 frames sharing all but a ConnectAck's unknown bytes
 decode at -13 dB 18 or more with the known block, 6 or fewer free (without the pinned decode it
 fails); two frames of the known size whose known bits are neither's both decode (without the free

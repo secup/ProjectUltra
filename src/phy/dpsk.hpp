@@ -12,6 +12,7 @@
 
 #include "base/rung.hpp"
 #include "dsp/fft.hpp"
+#include "phy/robust.hpp"
 #include "phy/soft_bits.hpp"
 #include "phy/symbol_grid.hpp"
 
@@ -32,6 +33,12 @@ std::size_t dpskBitsPerSymbol(Modulation modulation);
 // Dqpsk; amplitude: each carrier's.
 void dpskModulate(Modulation modulation, std::span<const std::uint8_t> bits, double amplitude,
                   std::vector<float>& audio);
+
+// The matched read of `symbols` symbols of a real frame (its reference first): each carrier's bin
+// of each symbol's FFT, symbol by symbol, carriers in frequency order (cells.size() symbols x
+// kDpskCarriers). Linear in the audio: a carrier of amplitude A reads A N / 2 (N = 1024).
+void dpskMatchedRead(std::span<const float> audio, std::size_t symbols,
+                     std::span<dsp::Complex> cells);
 
 class DpskDemodulator {
    public:
@@ -63,5 +70,8 @@ class DpskDemodulator {
     double noise_ = 0.0;
     SoftSymbols symbols_;
 };
+
+// DBPSK's or DQPSK's entry in the robust-modem table (dpsk_modem.cpp).
+RobustModem dpskModem(Modulation modulation);
 
 }  // namespace ultra::phy

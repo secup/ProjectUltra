@@ -64,7 +64,7 @@ void RobustReceiver::releaseCopies(std::size_t epoch, std::size_t shape,
 RxEvent RobustReceiver::tryShape(Candidate& candidate, std::size_t shape, std::size_t member) {
     RxEvent event = decodeAt(candidate, shape, phy::ResidualCfo::Significant, member);
     if (event.kind == RxEventKind::FrameDecoded) return event;
-    phy::SoftSymbols symbols = demodulator_.symbols();
+    phy::SoftSymbols symbols = readers_[shape]->symbols();
     std::vector<float> llrs = llrs_;
     if (const std::optional<phy::ResidualCfo> other = otherReading(quality_)) {
         RxEvent again = decodeAt(candidate, shape, *other, member);
@@ -84,8 +84,9 @@ std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::siz
         combiner_.join(shape, candidate.epoch, symbols, llrs);
     if (!joined) return std::nullopt;
     phy::softBits(joined->symbols, llrs_);
+    joined_reread_.bind(joined->symbols);
     std::vector<std::uint8_t> info(shapes_[shape].code.info_bits / 8);
-    const fec::DecodeOutcome outcome = decodeBlock(shape, joined->symbols, info);
+    const fec::DecodeOutcome outcome = decodeBlock(shape, joined_reread_, info);
     if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
     RxEvent event = refused;
     event.kind = RxEventKind::FrameDecoded;
