@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -67,6 +68,21 @@ class SymbolReread final : public Rereader {
     std::vector<float> prior_;
 };
 
+// Every input of tx's clip rule, SINR_k = 1 / (1 / (g_k P x) + D / P), for a modem whose envelope
+// is not constant; the clip grid is tx's (docs/design/phy.md, The robust-modem table).
+struct ShapedEnvelope {
+    // The matched read, linear: the statistics the one-pass demodulator decides on, at the frame's
+    // nominal timing and no CFO, matched_cells(air_bits) of them, read from the frame's real audio
+    // (its first sample first). tx reads a clean frame and its controlled copy through it.
+    std::size_t (*matched_cells)(std::size_t air_bits);
+    void (*matched_read)(std::span<const float> audio, std::size_t air_bits,
+                         std::span<dsp::Complex> cells);
+    // Each cell's frequency, where tx takes the channel's gain.
+    void (*cell_hz)(std::size_t air_bits, std::span<double> hz);
+    // Information per coded bit of the one-pass demapper against a cell's SINR (linear).
+    double (*bit_information)(double cell_sinr);
+};
+
 // What a frame's decode costs depend on. The costs themselves are each platform's measurement.
 struct RobustDecodeShape {
     bool rereads;  // a pass can move its soft bits (else reread is always false)
@@ -84,6 +100,8 @@ struct RobustModem {
     // The span of its tones' or carriers' centres.
     double low_hz;
     double high_hz;
+    // tx's clip rule's inputs; none for a constant envelope (clip ratio 1).
+    std::optional<ShapedEnvelope> shaped;
     RobustDecodeShape decode;
     std::unique_ptr<RobustReader> (*make_reader)(std::size_t air_bits);
 };

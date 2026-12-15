@@ -34,6 +34,12 @@ std::size_t dpskBitsPerSymbol(Modulation modulation);
 void dpskModulate(Modulation modulation, std::span<const std::uint8_t> bits, double amplitude,
                   std::vector<float>& audio);
 
+// The matched read of `symbols` symbols of a real frame (its reference first): each carrier's bin
+// of each symbol's FFT, symbol by symbol, carriers in frequency order (cells.size() symbols x
+// kDpskCarriers). Linear in the audio: a carrier of amplitude A reads A N / 2 (N = 1024).
+void dpskMatchedRead(std::span<const float> audio, std::size_t symbols,
+                     std::span<dsp::Complex> cells);
+
 class DpskDemodulator {
    public:
     explicit DpskDemodulator(Modulation modulation);

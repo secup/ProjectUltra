@@ -72,6 +72,7 @@ RobustModem fsk16Modem() {
             .modulate = modulate,
             .low_hz = fsk16ToneHz(0),
             .high_hz = fsk16ToneHz(kFsk16Tones - 1),
+            .shaped = std::nullopt,
             .decode = {.rereads = kBitsPerSymbol > 1},
             .make_reader = makeReader};
 }
