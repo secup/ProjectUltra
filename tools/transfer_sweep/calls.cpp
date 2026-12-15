@@ -28,12 +28,9 @@ bool configureCalls(Plan& plan, const Options& options) {
     plan.arm = options.at("arm");
     plan.output = options.at("out");
     if (plan.arm != "hold" && plan.arm != "commands") return false;
-    // The independent comparison block. Keep all draws inside it, even on
-    // overflow. Each cell needs at least five whole calls (SPEC matrix).
     if (!options.contains("jobs")) plan.jobs = defaultJobs();
     if (!options.contains("seed")) plan.first_seed = 1001;
-    if (plan.first_seed < 1001 || plan.first_seed > 1400 || plan.seeds < 5 ||
-        plan.seeds > 1401 - plan.first_seed || plan.cell.file_bytes > link::kMaxFileBytes)
+    if (!validCallSeeds(plan.first_seed, plan.seeds) || plan.cell.file_bytes > link::kMaxFileBytes)
         return false;
     if (plan.cell.timeout_s < 1.0 / kSampleRateHz ||
         plan.cell.timeout_s >=

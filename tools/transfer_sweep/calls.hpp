@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -9,6 +10,13 @@
 #include "transfer_sweep/run.hpp"
 
 namespace ultra::sweep {
+
+// Five calls minimum per SPEC cell. Keep the reserved block in rate.md
+// untouched even if a requested range would span it or wrap around.
+constexpr bool validCallSeeds(std::uint64_t first, std::uint64_t count) {
+    if (count < 5 || count - 1 > std::numeric_limits<std::uint64_t>::max() - first) return false;
+    return first > 55400 || first + (count - 1) < 54201;
+}
 
 struct Plan {
     TransferCell cell;

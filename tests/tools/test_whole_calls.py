@@ -32,11 +32,18 @@ class WholeCalls(unittest.TestCase):
 
     def test_rejects_an_unsupported_or_ambiguous_plan(self):
         for case in ({"geometry": "narrow"}, {"rung": "3"}, {"rung": None},
-                     {"rung": "260"}, {"seeds": "4"}, {"seed": "1000"},
-                     {"seed": "1397"}, {"seeds": str(2**64 - 1)}, {"arm": "auto"},
+                     {"rung": "260"}, {"seeds": "4"}, {"seed": "54197"},
+                     {"seed": "55400"}, {"seeds": str(2**64 - 1)}, {"arm": "auto"},
                      {"arm": None}, {"snr-db": "3,3"}, {"out": None}):
             with self.subTest(case=case):
                 self.assertFalse(self.run_arm("bad", 2, **case).exists())
+
+    def test_seed_allocation_is_recorded_outside_the_default_block(self):
+        folder = self.run_arm("seeds", seed="1397", **{"snr-db": "3"})
+        with (folder / "summary.csv").open(newline="") as stream:
+            row, = csv.DictReader(stream)
+        self.assertEqual((row["first_seed"], row["seeds"]), ("1397", "5"))
+        self.assertTrue((folder / "0-1401.csv").is_file())
 
     def test_failed_calls_cost_airtime_and_leave_identical_logs(self):
         # Timeout before the first handshake. Exercise both arms and job counts

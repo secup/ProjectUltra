@@ -1,12 +1,31 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
 
 #include "check.hpp"
+#include "transfer_sweep/calls.hpp"
 #include "transfer_sweep/jobs.hpp"
 
 namespace ultra::sweep {
+
+ULTRA_TEST(wholeCallSeedsKeepTheReservedBlockUntouched) {
+    constexpr auto kLast = std::numeric_limits<std::uint64_t>::max();
+    CHECK(validCallSeeds(53401, 400));
+    CHECK(validCallSeeds(0, 5));
+    CHECK(!validCallSeeds(0, 0));
+    CHECK(!validCallSeeds(1001, 4));
+    CHECK(validCallSeeds(54196, 5));
+    CHECK(!validCallSeeds(54197, 5));
+    CHECK(!validCallSeeds(54201, 5));
+    CHECK(!validCallSeeds(54000, 2000));
+    CHECK(!validCallSeeds(55400, 5));
+    CHECK(validCallSeeds(55401, 5));
+    CHECK(validCallSeeds(kLast - 4, 5));
+    CHECK(!validCallSeeds(kLast - 3, 5));
+}
 
 ULTRA_TEST(theCallSweepLeavesHalfTheHostAvailable) {
     CHECK(defaultJobs(0) == 1);

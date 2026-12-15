@@ -535,9 +535,12 @@ For the S5 comparison add `--arm hold|commands --rung N --out DIRECTORY` to
 `transfer_sweep`. Use a fresh directory for each arm, built separately.
 Both labels currently mean **no receiver commands**. The sender still steps
 down after two unheard turns. Rung 4 is the OFDM floor, so the A/A check
-starts there. Only `--geometry wide` is supported by the station. Use 5 or
-more seeds in 1001–1400, default 1001–1005. Jobs default to half the logical
-cores, at least one and at most 64. Each worker owns a pair of stations.
+starts there. Only `--geometry wide` is supported by the station. Use at
+least five seeds, default 1001–1005. Keep tuning and acceptance runs
+disjoint. The tool records the first seed and count and refuses any
+overlap with the reserved 54201–55400 or wrap past the last 64-bit seed.
+Jobs default to half the logical cores, at least one and at most 64.
+Each worker owns a pair of stations.
 
 * `CELL-SEED.csv` contains the station events in poll order, on each card's
   own sample clock. The sweep records them between calls to the simulator
@@ -556,8 +559,9 @@ cores, at least one and at most 64. Each worker owns a pair of stations.
 * `summary.csv` gives the ceilings first. For bandwidth B equal to carrier
   count times bin spacing, the optimistic Shannon bound in bits/s is
   B log2(1 + PEP/noise × 3000/B), using the specified 3 kHz noise reference.
-  The initial rung's raw rate assumes all carriers carry data on every
-  symbol, with prefix time included. The mean gives each call equal weight.
+  The initial rung's `raw_bps` is an upper bound. It includes prefix time
+  but counts every carrier on every symbol as data, even slots used for
+  pilots, training or the descriptor. The mean gives each call equal weight.
   The pooled rate divides all delivered bits by all elapsed seconds.
   Failures contribute zero bits and their full duration. The first lowest
   pooled rate marks the worst cell in this run. Intervals are the central

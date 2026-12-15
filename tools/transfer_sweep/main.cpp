@@ -6,8 +6,8 @@
 //                  [--clock-ppm 100] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
 //                  [--timeout-s 1800] [--jobs 1] [--require N]
 //   For OFDM add --arm hold|commands --rung N --out DIRECTORY [--geometry wide].
-//   Both arms run without receiver commands. The OFDM seed block is 1001-1400,
-//   default 1001-1005. Default jobs for OFDM are half the logical cores.
+//   Both arms run without receiver commands. OFDM seeds default to 1001-1005.
+//   Reserve 54201-55400 (rate.md). Default jobs are half the logical cores for OFDM.
 //
 // One markdown table row per SNR. A row short of --require N delivered seeds exits 3; a malformed
 // command line exits 2.
