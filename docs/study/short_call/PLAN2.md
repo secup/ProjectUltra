@@ -250,3 +250,27 @@ candidate on the same seeds):
 - **Decision (Mac, declared now):** if n = 87's leakage- and skirt-inclusive margins beat n = 29's on
   the rescored pd by at least 0.5 dB at the 90 % point (reference.py's mean over the genie pd cells),
   n = 87 goes into the tool; otherwise n = 29.
+
+### Mac's rulings after Codex's filter round (130351-131909)
+
+1. **Production pins (local, n = 29):** Z 73.664520, delta_7 31.596042, delta_8..13 44.362398.
+   Codex's tight proof passes leakage at eps <= 0.1, nominal and 0.8x / 1.2x (tight.py; worst
+   stress ratio to the envelope 0.9996). **Open:** filtered noise. The proofs assume ideal fixed-bin
+   iid noise. Through the real filters, bins are correlated and their means unequal; Codex's joint
+   envelope will cover that.
+2. **The reference is measured at each trial CFO bin.** This is part of the rule: the lead's
+   reference sits on the same frequency grid as each hypothesis it normalises.
+   - The tool measured it once at the chirp's CFO and reused it across the +-4.8 Hz bins.
+   - Through the real filter chains over a +-100 Hz dial, that reuse biases a 3-bin reference
+     0.92-1.10. Matched at each bin, the bias is 0.991-1.006 (Codex 130500).
+   - Fixed in call_study (one lead measurement per trial bin).
+3. **Part A was stopped and sealed as descriptive:** fitted 77 of 105 runs, local and flat never
+   started (MANIFEST, SHA256SUMS 808f8b49...). Its reference was the reused centre one, and its
+   journals hold no +-1 bins, so it can price neither the shipped rule nor n = 87.
+4. **Order:**
+   - (a) the tool: a matched lead per bin, with local87 as a reference option (done);
+   - (b) Codex's joint correlated envelope for n = 87;
+   - (c) the >= 0.5 dB rule applied to a modelled pd shift from the pins, as MEMO_DISTANCE did for
+     codes. If marginal, n = 29;
+   - (d) the decision screen with the chosen reference on fresh seeds 63001-63400;
+   - (e) the confirmation range from Mac after it passes.

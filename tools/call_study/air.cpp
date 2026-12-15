@@ -113,7 +113,7 @@ Heard transmit(std::span<const float> signature, double snr_db, ChannelKind chan
     }
     out.first = static_cast<std::size_t>(std::lround(first));
     out.timing_error = static_cast<double>(out.first) - true_first;
-    out.noise = noiseSums(out.analytic, kSettle, chirp_at, out.cfo_hz);
+    out.noise = noiseSumsPerBin(out.analytic, kSettle, chirp_at, out.cfo_hz);
     return out;
 }
 
@@ -132,13 +132,13 @@ NoiseRecord noiseOnly(double seconds, std::uint64_t seed, const IfChoice& if_fil
     out.analytic.resize(total);
     rx_analytic.process(heard, out.analytic);
     out.first = kLead;
-    out.noise = noiseSums(out.analytic, kSettle, kLead, kDialHz);
+    out.noise = noiseSumsPerBin(out.analytic, kSettle, kLead, kDialHz);
     return out;
 }
 
-NoiseSums knownNoise(const IfChoice& if_filter) {
+BinNoiseSums knownNoise(const IfChoice& if_filter) {
     const NoiseRecord rec = noiseOnly(300.0, 0x6e6f697365ULL, if_filter);
-    return noiseSums(rec.analytic, kSettle, rec.analytic.size(), kDialHz);
+    return noiseSumsPerBin(rec.analytic, kSettle, rec.analytic.size(), kDialHz);
 }
 
 }  // namespace cs

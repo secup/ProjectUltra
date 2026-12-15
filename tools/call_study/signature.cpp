@@ -150,12 +150,16 @@ Energies measure(std::span<const std::complex<float>> x, std::size_t first, doub
 
 NoiseSums noiseSums(std::span<const std::complex<float>> x, std::size_t from, std::size_t to,
                     double cfo_hz) {
+    constexpr double kBinHz = kFs / static_cast<double>(kSegment);
     NoiseSums sums;
     for (std::size_t s = from; s + kSegment <= to; s += kSegment) {
         for (int t = 0; t < kTones; ++t) {
-            const double e = binEnergy(x, s, toneHz(t, 0.0) + cfo_hz);
+            const double hz = toneHz(t, 0.0) + cfo_hz;
+            const double e = binEnergy(x, s, hz);
             sums.total += e;
             sums.per_tone[static_cast<std::size_t>(t)] += e;
+            sums.per_tone_wide[static_cast<std::size_t>(t)] +=
+                e + binEnergy(x, s, hz - kBinHz) + binEnergy(x, s, hz + kBinHz);
         }
         ++sums.bins_per_tone;
     }
@@ -163,32 +167,25 @@ NoiseSums noiseSums(std::span<const std::complex<float>> x, std::size_t from, st
     return sums;
 }
 
-ToneNoise reference(const NoiseSums& sums, Reference kind) {
-    ToneNoise out{};
-    const double per = sums.bins_per_tone;
-    if (kind == Reference::Flat) {
-        out.fill(sums.total / static_cast<double>(sums.bins()));
-        return out;
+BinNoiseSums noiseSumsPerBin(std::span<const std::complex<float>> x, std::size_t from,
+                             std::size_t to, double cfo_hz) {
+    BinNoiseSums out;
+    for (std::size_t b = 0; b < kCfoBins.size(); ++b)
+        out[b] = noiseSums(x, from, to, cfo_hz + kCfoBins[b]);
+    return out;
+}
+
+BinNoise reference(const BinNoiseSums& sums, Reference kind) {
+    BinNoise out{};
+    for (std::size_t b = 0; b < out.size(); ++b) {
+        const NoiseSums& n = sums[b];
+        const double per = n.bins_per_tone;
+        for (std::size_t t = 0; t < kTones; ++t) {
+            if (kind == Reference::Flat) out[b][t] = n.total / static_cast<double>(n.bins());
+            if (kind == Reference::Local) out[b][t] = n.per_tone[t] / per;
+            if (kind == Reference::Local87) out[b][t] = n.per_tone_wide[t] / (3.0 * per);
+        }
     }
-    if (kind == Reference::Local) {
-        for (std::size_t t = 0; t < out.size(); ++t)
-            out[t] = sums.per_tone[t] / per;
-        return out;
-    }
-    // Least squares of ln(mean) on the tone index (the tones are equally spaced in Hz).
-    double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
-    for (int t = 0; t < kTones; ++t) {
-        const double y = std::log(sums.per_tone[static_cast<std::size_t>(t)] / per);
-        sx += t;
-        sy += y;
-        sxx += static_cast<double>(t) * t;
-        sxy += t * y;
-    }
-    const double n = kTones;
-    const double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
-    const double intercept = (sy - slope * sx) / n;
-    for (int t = 0; t < kTones; ++t)
-        out[static_cast<std::size_t>(t)] = std::exp(intercept + slope * t);
     return out;
 }
 

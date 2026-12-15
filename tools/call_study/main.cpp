@@ -4,7 +4,8 @@
 //              [--worst] [--pair random|worst] [--null-s 60] [--journal FILE]
 //              [--if LOW:HIGH:TRANSITION] (the receiving radio's IF filter, sim::IfFilter's -6 dB
 //              edges and transition, Hz; none by default)
-//              [--reference flat|fitted|local] (the noise reference, signature.hpp's Reference)
+//              [--reference flat|local|local87] (the noise reference, signature.hpp's Reference;
+//              measured at each trial CFO bin)
 // Every trial is judged once, globally over the three CFO bins (0, +-4.8 Hz), and every rule
 // decides on that one verdict, so the rules are paired trial for trial:
 // - decode: the bounded decoder's best word over all bins is one of the callee's 16 and clears Z.
@@ -22,10 +23,10 @@
 //   words), each rival at its own best bin with w0 at that bin. Otherwise undecided.
 // --noise lead: the noise mean from the 2 s idle lead (464 bins), so Z / 13 ~ F(26, 928) under
 //   noise (Codex); --noise known: from a 300 s record of the receiver's own, Gamma(13, 1).
-// --reference: flat (one mean over the 16 tones: the law above), fitted (a line in dB over the 16
-//   tone means: the 464-bin law, approximately, 2 of its degrees of freedom spent), local (each
-//   tone's own mean, 29 bins: F(26, 58) per tone, Codex's law at n = 29, the tones' estimates
-//   independent). With --noise known, every reference takes the 300 s record's.
+// --reference: flat (one mean over the 16 tones: the law above), local (each tone's own mean, 29
+//   bins), local87 (each tone's bin and its +-1 neighbours, 87 bins); every reference is measured
+//   at each trial CFO bin, on the hypotheses' own frequency grid. Local margins are Codex's exact
+//   proofs (PLAN2.md, the amendment); presence is 13 F(26, 2n) at the reference's n.
 // pd: success is the callee's address AND the caller's deaf-after class; a class too low (it
 //     would answer into a deaf receiver) and too high are counted apart.
 // null: noise only, non-overlapping candidates; counts per seed (a seed's windows share one
@@ -62,7 +63,6 @@ namespace {
 constexpr double kAlpha = 1e-6;
 constexpr int kTemplates = 48;
 constexpr double kNoiseWords = 268435456.0 * 3.0;  // 2^28 words x 3 bins
-constexpr std::array<double, 3> kCfoBins{0.0, -4.8, 4.8};
 constexpr std::array<const char*, 4> kRules{"decode", "top7", "veto", "glrt"};
 constexpr int kGlrt = 3;
 // glrt's margins {delta_7, delta_13} at alpha 1e-4 over 48 hypotheses (PLAN2.md, margin.py),
@@ -70,7 +70,11 @@ constexpr int kGlrt = 3;
 constexpr double kGlrtAlpha = 1e-4;
 constexpr std::array<int, 2> kMarginDistances{7, 13};
 constexpr std::array<double, 2> kMarginsLead{21.565239, 27.253776};
-constexpr std::array<double, 2> kMarginsLocal{28.086488, 36.108331};  // the lead's 29 bins a tone
+// The local references' margins (Codex's exact proofs over every tone pattern of the RS code,
+// cross-shared tones included, leakage to 0.1 at 0.8x-1.2x; ideal fixed-bin iid noise):
+// production at 29 bins a tone; at 87, the ideal values before the filters' correlation (open).
+constexpr std::array<double, 2> kMarginsLocal{31.596042, 44.362398};
+constexpr std::array<double, 2> kMarginsLocal87{24.183158, 31.796486};
 constexpr std::array<double, 2> kMarginsKnown{21.193541, 26.746727};
 constexpr double kMarginRounding = 1e-6;
 
@@ -256,18 +260,19 @@ std::array<double, 2> differingEnergies(const Energies& e, const Word& a, const 
 }
 
 Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double cfo_hz,
-              const ToneNoise& noise, std::uint32_t hash, const Word* sent = nullptr) {
+              const BinNoise& noise, std::uint32_t hash, const Word* sent = nullptr) {
     std::array<Word, 16> mine{};
     for (int d = 0; d < 16; ++d)
         mine[static_cast<std::size_t>(d)] = encode(messageOf(hash, d));
     const Agreements& t = agreements();
-    for (const double level : noise)
-        if (!(level > 0.0) || !std::isfinite(level)) std::abort();
+    for (const ToneNoise& bin : noise)
+        for (const double level : bin)
+            if (!(level > 0.0) || !std::isfinite(level)) std::abort();
     Verdict v;
     v.own = -1.0;  // so the first template, even at zero energy, selects w0 and its bin
     std::array<Energies, 3> energies{};
     for (std::size_t b = 0; b < kCfoBins.size(); ++b)
-        energies[b] = measure(x, first, cfo_hz + kCfoBins[b], 0.0, noise);
+        energies[b] = measure(x, first, cfo_hz + kCfoBins[b], 0.0, noise[b]);
     for (std::size_t b = 0; b < kCfoBins.size(); ++b) {
         const Energies& e = energies[b];
         for (int d = 0; d < 16; ++d) {
@@ -471,18 +476,21 @@ int main(int argc, char** argv) {
         }
     }
     const std::array<std::pair<const char*, Reference>, 3> kReferences{
-        {{"flat", Reference::Flat}, {"fitted", Reference::Fitted}, {"local", Reference::Local}}};
+        {{"flat", Reference::Flat}, {"local", Reference::Local}, {"local87", Reference::Local87}}};
     const auto named = std::find_if(kReferences.begin(), kReferences.end(),
                                     [&](const auto& r) { return reference_name == r.first; });
     if (named == kReferences.end()) {
-        std::fprintf(stderr, "--reference takes flat, fitted or local\n");
+        std::fprintf(stderr, "--reference takes flat, local or local87\n");
         return 2;
     }
     const Reference reference_kind = named->second;
-    const NoiseSums lead_shape = noiseOnly(0.0, 1, if_filter).noise;
+    const NoiseSums lead_shape = noiseOnly(0.0, 1, if_filter).noise[0];
     const int lead_bins = lead_shape.bins();
     // The bins one tone's noise level averages: the law's n.
-    const int law_bins = reference_kind == Reference::Local ? lead_shape.bins_per_tone : lead_bins;
+    const int law_bins = reference_kind == Reference::Flat    ? lead_bins
+                         : reference_kind == Reference::Local ? lead_shape.bins_per_tone
+                                                              : 3 * lead_shape.bins_per_tone;
+    const bool local = reference_kind != Reference::Flat;
     auto thresholdAt = [&](double alpha) {
         return known ? gammaThreshold(kSegments, alpha)
                      : ratioThreshold(kSegments, law_bins, alpha);
@@ -490,12 +498,14 @@ int main(int argc, char** argv) {
     const double z = thresholdAt(kAlpha / kTemplates);
     const double z_c = thresholdAt(0.01 / kNoiseWords);
     Levels levels{z, z_c,
-                  known                                ? kMarginsKnown
-                  : reference_kind == Reference::Local ? kMarginsLocal
-                                                       : kMarginsLead};
-    // The pinned margins hold the law at alpha / 48, and rounding moved them by less than its unit.
+                  known                                  ? kMarginsKnown
+                  : reference_kind == Reference::Local   ? kMarginsLocal
+                  : reference_kind == Reference::Local87 ? kMarginsLocal87
+                                                         : kMarginsLead};
+    // The pinned scalar margins hold the law at alpha / 48, and rounding moved them by less than
+    // its unit. The local pins are Codex's exact proofs (no scalar law to check them against).
     const int margin_bins = known ? 0 : law_bins;
-    for (std::size_t i = 0; i < 2; ++i) {
+    for (std::size_t i = 0; i < 2 && (known || !local); ++i) {
         const double target = kGlrtAlpha / kTemplates;
         const double m = levels.margins[i];
         if (marginTail(kMarginDistances[i], margin_bins, m) > target ||
@@ -504,9 +514,9 @@ int main(int argc, char** argv) {
             return 4;
         }
     }
-    const NoiseSums known_sums = known ? knownNoise(if_filter) : NoiseSums{};
-    const double known_bin = known ? known_sums.total / known_sums.bins() : 0.0;
-    const ToneNoise known_noise = known ? reference(known_sums, reference_kind) : ToneNoise{};
+    const BinNoiseSums known_sums = known ? knownNoise(if_filter) : BinNoiseSums{};
+    const double known_bin = known ? known_sums[0].total / known_sums[0].bins() : 0.0;
+    const BinNoise known_noise = known ? reference(known_sums, reference_kind) : BinNoise{};
     const Address fixed = clustered ? clusteredAddress(0.0005) : Address{};
     std::FILE* journal = journal_path.empty() ? nullptr : std::fopen(journal_path.c_str(), "w");
     if (!journal_path.empty() && journal == nullptr) {
@@ -612,8 +622,8 @@ int main(int argc, char** argv) {
                 ultra::sim::Random random = ultra::sim::Random(seed).child("address");
                 const auto hash = static_cast<std::uint32_t>(random.next() & 0xFFFFFF);
                 const NoiseRecord rec = noiseOnly(null_s, seed, if_filter);
-                if (rec.noise.bins() != lead_bins) std::abort();
-                const ToneNoise bin = known ? known_noise : reference(rec.noise, reference_kind);
+                if (rec.noise[0].bins() != lead_bins) std::abort();
+                const BinNoise bin = known ? known_noise : reference(rec.noise, reference_kind);
                 long windows = 0;
                 std::array<long, 4> own{}, winner{};
                 std::array<long, kRules.size()> accept{};
@@ -709,7 +719,7 @@ int main(int argc, char** argv) {
                 if (!heard.chirp_found) {
                     o.chirp_miss = 1;
                 } else {
-                    if (heard.noise.bins() != lead_bins) std::abort();
+                    if (heard.noise[0].bins() != lead_bins) std::abort();
                     const Word sent_word = encode(sent);
                     v = judge(heard.analytic, heard.first, heard.cfo_hz,
                               known ? known_noise : reference(heard.noise, reference_kind), me.hash,

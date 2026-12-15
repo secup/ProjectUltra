@@ -29,7 +29,7 @@ struct Heard {
     double timing_error = 0.0;  // first minus the true first, samples (genie: rounding only)
     double cfo_hz = 0.0;        // genie or chirp
     bool chirp_found = true;
-    NoiseSums noise;  // measured over the idle lead
+    BinNoiseSums noise;  // measured over the idle lead, at each trial bin
 };
 
 // The receiving radio's IF filter (sim::Receiver's), or none: the audio as it arrives.
@@ -41,11 +41,11 @@ Heard transmit(std::span<const float> signature, double snr_db, ChannelKind chan
 struct NoiseRecord {
     std::vector<std::complex<float>> analytic;
     std::size_t first = 0;  // the first candidate, after the noise-floor lead
-    NoiseSums noise;
+    BinNoiseSums noise;
 };
 NoiseRecord noiseOnly(double seconds, std::uint64_t seed, const IfChoice& if_filter);
 // The receiver's noise from a long record of its own (300 s, a seed of its own): the known-mean
 // branch, its flat mean's estimation error about 0.4 % (per tone, 2 %).
-NoiseSums knownNoise(const IfChoice& if_filter);
+BinNoiseSums knownNoise(const IfChoice& if_filter);
 
 }  // namespace cs

@@ -49,6 +49,9 @@ double meanPhasor(const Word& w, double tau_s);
 // Continuous-phase unit-amplitude audio of the word's tones, offset_hz above the call bank.
 std::vector<float> modulate(const Word& w, double offset_hz);
 
+// The receiver's trial CFO bins around the chirp's estimate, Hz.
+inline constexpr std::array<double, 3> kCfoBins{0.0, -4.8, 4.8};
+
 // The noise's mean bin energy at each tone: what one tone's energy is normalised by.
 using ToneNoise = std::array<double, kTones>;
 
@@ -56,10 +59,12 @@ using ToneNoise = std::array<double, kTones>;
 Energies measure(std::span<const std::complex<float>> x, std::size_t first, double cfo_hz,
                  double offset_hz, const ToneNoise& noise);
 
-// The noise's bin energies over whole segments of x in [from, to): per tone, and in total (summed
-// in segment order, then tone order).
+// The noise's bin energies over whole segments of x in [from, to) at one CFO: per tone, per tone
+// with its two neighbouring bins (+-1 / 64 ms, 15.625 Hz), and in total (summed in segment order,
+// then tone order).
 struct NoiseSums {
     ToneNoise per_tone{};
+    ToneNoise per_tone_wide{};
     double total = 0.0;
     int bins_per_tone = 0;
     int bins() const { return bins_per_tone * kTones; }
@@ -67,12 +72,19 @@ struct NoiseSums {
 NoiseSums noiseSums(std::span<const std::complex<float>> x, std::size_t from, std::size_t to,
                     double cfo_hz);
 
-// The noise reference a receiver normalises by:
+// The same at each trial bin (cfo_hz + kCfoBins[b]): a reference on the frequency grid of the
+// hypotheses it normalises.
+using BinNoiseSums = std::array<NoiseSums, kCfoBins.size()>;
+BinNoiseSums noiseSumsPerBin(std::span<const std::complex<float>> x, std::size_t from,
+                             std::size_t to, double cfo_hz);
+
+// The noise reference a receiver normalises by, at each trial bin:
 // - flat: one mean over every tone (a receive passband's tilt or skirt biases it per tone);
-// - fitted: the per-tone means fitted as a straight line in dB against frequency (2 parameters);
-// - local: each tone's own mean (follows any shape; each from bins_per_tone bins).
-enum class Reference { Flat, Fitted, Local };
-ToneNoise reference(const NoiseSums& sums, Reference kind);
+// - local: each tone's own mean (bins_per_tone bins, 29 from the 2 s lead);
+// - local87: each tone's bin and its two neighbours (3 x bins_per_tone, 87).
+enum class Reference { Flat, Local, Local87 };
+using BinNoise = std::array<ToneNoise, kCfoBins.size()>;
+BinNoise reference(const BinNoiseSums& sums, Reference kind);
 
 double score(const Energies& e, const Word& w);  // the fixed-template statistic Z
 // Bounded ordered-statistics decode: the 7 most reliable segments as the information set, their
