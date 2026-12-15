@@ -12,7 +12,7 @@ import sys
 
 RULES = ("decode", "top7", "veto", "glrt")
 RULE = "glrt"  # the one rule screened
-SEED0, TRIALS, WINDOWS = 58001, 400, 72
+SEED0, TRIALS, WINDOWS = 58401, 400, 72
 EPS_BOUND = 0.1  # leak.py: the margins' law holds for leakage up to this fraction
 LOUD = 10.0  # cells where the leakage ratio is signal-dominated
 CONTROLS = (10.0, 25.0)

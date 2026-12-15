@@ -96,7 +96,17 @@ factor of ten for `uncovered`, leakage and the CFO bins' correlation.
 have D = 45.02 - 55.13 and 47.41 - 54.39 against the rival found, both negative: undecided. Seed
 56091 has D = 86.18 - 85.52 = 0.66 against the strongest rival: undecided.
 
-## Runs (screen seeds 58001-58400 from Mac; one seed per trial, 8 threads)
+## Runs (screen seeds 58401-58800 from Mac; one seed per trial, 8 threads)
+
+**A deviation, corrected before any outcome was seen.** The first screen (seeds 58001-58400,
+binary from b2fea420) implemented the far class as each bin's decoder winner, rescored at the
+three bins: a candidate generated at one bin but strongest at another never competed, against
+this plan's text (every generated candidate, each at its own best bin), and Codex built energies
+where that accepts what the plan's rule leaves undecided. Fixed at 073ba2be. That run was stopped
+unfinished, its outputs sealed unopened and never analysed (their SHA256SUMS hash
+9c8875ea15d518c8e7335a3121afef0da2b2982540a808e381e26d9c5cdd6a2d), and seeds 58001-58400 are
+retired for this study. The screen runs on a fresh range from Mac, 58401-58800. The decision rules
+and the margins are unchanged.
 
 As PLAN.md (the `pd`, `null` and `near` sweeps, cells, pairings, stress pair and both noise branches),
 with the one rule `glrt` and plan 1's three kept only as journal columns for comparison. One rule
