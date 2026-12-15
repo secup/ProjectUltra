@@ -67,8 +67,8 @@ def main():
         fail(f"clock keys {keys}")
     pair = subprocess.run([sys.executable, "-I", "-B", paired, "--arms", "a", "b", "--by", "tx",
                            drift], capture_output=True, text=True)
-    if pair.returncode != 1:
-        fail(f"paired_outcomes paired arms at two clocks (exit {pair.returncode})")
+    if pair.returncode != 1 or "frames have no" not in pair.stderr:
+        fail(f"paired_outcomes paired arms at two clocks (exit {pair.returncode}): {pair.stderr}")
     print("robust_fer outcomes: the rows' counts, seed + f, paired by tx")
 
 
