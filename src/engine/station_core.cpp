@@ -85,7 +85,9 @@ StationCore::Impl::Impl(const StationSettings& s)
       shapes(stationShapes()),
       receiver(sync::kWideChirp, shapes, acceptanceFor(session::Acceptance::None, me, me)),
       acks(tx::kAckCode),
-      render_cache(s.peak) {}
+      render_cache(s.peak) {
+    assert(validStationSettings(s));
+}
 
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
     if (a.kind != b.kind || a.peer != b.peer) return false;

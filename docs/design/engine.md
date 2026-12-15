@@ -108,9 +108,11 @@ last member skips (and is resent the next round).
   samples) and reread_bound = 1.6 x 249 ms = 399 ms (19 152).
 - **Checks.** A member's worst chain, 2 x read_bound + reread_bound (1.155 s at the slowest), fits
   within one member's air (1.272 s), so reads never queue (asserted by rx on its expectation).
-  The slowest station reads its last member at least once inside the answer envelope
-  (`test_answer_envelope`: decode headroom >= read_bound); its alternate and re-read do not fit
-  there and are skipped. A station with ordinary buffers and CAT has about 1 s.
+  A station's decode bound covers one read, so its last member's primary never answers late,
+  and its costs are not negative (`validStationSettings`, asserted at construction: rx always
+  runs the primary). The slowest station, declaring decode_bound = read_bound, answers inside
+  the envelope (`test_answer_envelope`); its alternate and re-read do not fit there and are
+  skipped. A station with ordinary buffers and CAT has about 1 s.
 
 ## What is built (M2)
 

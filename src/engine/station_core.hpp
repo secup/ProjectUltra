@@ -126,6 +126,11 @@ SampleTime answerLateness(const StationSettings& settings, SampleTime period);
 // a frontend checks it before it builds the station.
 bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
 
+// Whether `settings` can build a station: decode costs not negative, and a decode bound that
+// covers one read (rx always runs a member's primary read, so a shorter bound answers late). A
+// tool checks before constructing; StationCore asserts it.
+bool validStationSettings(const StationSettings& settings);
+
 class StationCore {
    public:
     explicit StationCore(const StationSettings& settings);
