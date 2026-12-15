@@ -1,5 +1,6 @@
 #include "robust_fer/measure.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -22,6 +23,13 @@ Point total(const std::vector<FrameResult>& results) {
         point.found += result.found ? 1 : 0;
         point.iterations += static_cast<std::uint64_t>(result.iterations);
         read_sum += result.found ? std::pow(10.0, result.snr_read_db / 10.0) : 0.0;
+        point.rx_ms += 1e3 * result.rx_s;
+        point.push_ms += 1e3 * result.longest_push_s;
+        point.push_max_ms = std::max(point.push_max_ms, 1e3 * result.longest_push_s);
+    }
+    if (point.frames > 0) {
+        point.rx_ms /= static_cast<double>(point.frames);
+        point.push_ms /= static_cast<double>(point.frames);
     }
     point.snr_read_db =
         point.found == 0 ? 0.0 : 10.0 * std::log10(read_sum / static_cast<double>(point.found));

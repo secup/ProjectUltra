@@ -51,8 +51,9 @@ std::string rungName(RungCode code) {
 void printHeader() {
     std::printf(
         "| rung | channel | SNR dB | decoded | FER | FER 95 %% | iterations | chirps found | SNR "
-        "read dB | dial Hz | clock ppm | first seed |\n"
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+        "read dB | dial Hz | clock ppm | first seed | rx ms | push ms | push max ms |\n"
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: "
+        "| ---: | ---: |\n");
 }
 
 // One point's row; its FER.
@@ -64,14 +65,15 @@ double printRow(const Plan& plan, RungCode rung, double snr_db, const Point& poi
     std::snprintf(read.data(), read.size(), "%.2f", point.snr_read_db);
     std::printf(
         "| %s | %s | %s | %llu/%llu | %.3f | %.3f-%.3f | %.1f | %llu/%llu | %s | %s | %s | "
-        "%llu |\n",
+        "%llu | %.1f | %.2f | %.2f |\n",
         rungName(rung).c_str(), plan.fading.c_str(), sweep::exact(snr_db).c_str(),
         static_cast<unsigned long long>(point.decoded),
         static_cast<unsigned long long>(point.frames), fer, low, high,
         static_cast<double>(point.iterations) / static_cast<double>(point.frames),
         static_cast<unsigned long long>(point.found), static_cast<unsigned long long>(point.frames),
         point.found == 0 ? "-" : read.data(), sweep::exact(plan.dial_hz).c_str(),
-        sweep::exact(plan.clock_ppm).c_str(), static_cast<unsigned long long>(plan.seed));
+        sweep::exact(plan.clock_ppm).c_str(), static_cast<unsigned long long>(plan.seed),
+        point.rx_ms, point.push_ms, point.push_max_ms);
     std::fflush(stdout);
     return fer;
 }

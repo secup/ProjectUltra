@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -94,18 +95,33 @@ class Player : public sim::CardClient {
     SampleTime next_ = 0;
 };
 
-// The receiving station's card: every period's audio pushed into rx as it arrives.
+// The receiving station's card: every period's audio pushed into rx as it arrives, each push
+// timed (a tool's wall clock, never the modem's).
 class Listener : public sim::CardClient {
    public:
     explicit Listener(rx::RobustReceiver& receiver) : receiver_(receiver) {}
     bool period(std::span<const float> heard, std::span<float> played) override {
-        receiver_.push(heard, events);
+        timed([&] { receiver_.push(heard, events); });
         std::ranges::fill(played, 0.0F);
         return false;
     }
+    void finish() {
+        timed([&] { receiver_.finish(events); });
+    }
     std::vector<rx::RxEvent> events;
+    double rx_s = 0.0;
+    double longest_push_s = 0.0;
 
    private:
+    template <typename Call>
+    void timed(const Call& call) {
+        const auto begin = std::chrono::steady_clock::now();
+        call();
+        const std::chrono::duration<double> took = std::chrono::steady_clock::now() - begin;
+        rx_s += took.count();
+        longest_push_s = std::max(longest_push_s, took.count());
+    }
+
     rx::RobustReceiver& receiver_;
 };
 
@@ -170,12 +186,15 @@ FrameResult FrameRunner::run(std::uint64_t seed) const {
     const std::array<sim::CardClient*, 2> clients{&player, &listener};
     sim::Air air(configs, pairs, clients, seed);
     air.run(kLeadSamples + static_cast<SampleTime>(audio.size()) + kTrailSamples);
-    receiver.finish(listener.events);
+    listener.finish();
     // The sender's software sample k is heard at clock_ratio k + offset_samples.
     const sim::LinkTruth truth = air.truth(0, 1);
     const double chirp_start =
         truth.clock_ratio * static_cast<double>(kLeadSamples) + truth.offset_samples;
-    return judge(listener.events, block, chirp_start);
+    FrameResult result = judge(listener.events, block, chirp_start);
+    result.rx_s = listener.rx_s;
+    result.longest_push_s = listener.longest_push_s;
+    return result;
 }
 
 }  // namespace ultra::robustfer

@@ -33,6 +33,10 @@ struct FrameResult {
     bool found = false;        // an event at the frame's chirp, decoded or not
     int iterations = 0;        // the turbo iterations of the frame's event (0: none)
     double snr_read_db = 0.0;  // its chirp's channel SNR reading, when found
+    // The receiver's wall time on the frame: all its pushes and finish, and the longest one (the
+    // frame's decision: a push that ends a shape's span demodulates and decodes it).
+    double rx_s = 0.0;
+    double longest_push_s = 0.0;
 };
 
 // An event belongs to the frame when its chirp starts within this of the frame's on the
