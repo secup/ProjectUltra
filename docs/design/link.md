@@ -734,8 +734,14 @@ says which shapes to try. It does not make the short shape's timing safe.
    - a non-inferiority margin for each protected channel.
 5. Adoption: the pooled gain's lower 95 % limit above zero, AND each protected channel's lower
    limit above its allowed loss, under simultaneous coverage or one all-must-pass test.
+   - **The margins are predeclared here, before the sizing pilot** (approved by the user on
+     2026-12-15). The statistic is the paired relative change in call-weighted goodput, short
+     table against full only.
+   - Each design channel (AWGN, ITU Good, Moderate, Poor): lower 95 % limit above -1 %.
+   - Pooled over the four: lower 95 % limit above 0.
+   - Coverage is simultaneous over the five limits.
    - "No channel's upper limit below zero" only fails to detect harm; it is not used.
-   - If no allowed loss is agreed, the result is reported unresolved, never "no harm".
+   - A limit that fails is reported as such; the result is never stated as "no harm".
    - Zero discordant pairs gets a proper rare-event bound.
 6. False acceptance on noise for the two-shape search, and the wrong-length counts, on the fixed
    receiver.
