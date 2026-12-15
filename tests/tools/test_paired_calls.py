@@ -43,25 +43,25 @@ def fixture(root, arm):
     write(root / "calls.csv", calls if arm == "hold" else calls[::-1])
 
 
-def traced_turn(turn, rung=4, burst=None, shift=0, request=0, missed=False):
+def traced_turn(turn, rung=4, burst=None, shift=0, request=0, missed=False, epoch=0):
     anchor = 1000 * turn + shift
     fields = dict(sample=anchor + 150, station="A", event="data_sent", turn=turn,
                   call=2, ack_type="", ack_group="", ack_epoch="", ack_drive="",
                   rx_burst=burst or turn, chirp_at="", rung="", epoch="", read_rung="",
                   ack_rung="", ack_mask="", disposition="", requested="", accepted="",
-                  slots="", slot="", seq="", file_begin="", file_end="")
-    ack = dict(fields, ack_type="ack", ack_group=1, ack_epoch=0, ack_drive="hold",
+                  slots="", slot="", seq="", file_begin="", file_end="", decoded="", failed="")
+    ack = dict(fields, ack_type="ack", ack_group=1, ack_epoch=epoch, ack_drive="hold",
                ack_mask=1, ack_rung=request)
-    rows = [dict(fields, chirp_at=anchor, slots=1, rung=rung, epoch=0),
+    rows = [dict(fields, chirp_at=anchor, slots=1, rung=rung, epoch=epoch),
             dict(fields, event="member", slot=0, seq=turn),
-            dict(fields, event="settled", station="B", chirp_at=anchor + 40,
-                 read_rung=rung, rung=rung, epoch=0, sample=anchor + 200),
-            dict(ack, event="ack_sent", station="B", sample=anchor + 300),
+            dict(fields, event="settled", station="B", call=1, chirp_at=anchor + 40,
+                 read_rung=rung, rung=rung, epoch=epoch, sample=anchor + 200, decoded=1, failed=0),
+            dict(ack, event="ack_sent", station="B", call=1, sample=anchor + 300),
             dict(fields if missed else ack, event="ack_disposition",
                  disposition="missed" if missed else "applied", sample=anchor + 400)]
     if request and not missed:
         rows.append(dict(fields, event="recut", requested=request, accepted=1, rung=request,
-                         epoch=1, sample=anchor + 400))
+                         epoch=(epoch + 1) % 4, sample=anchor + 400))
     return rows
 
 
@@ -70,7 +70,7 @@ def with_traces(root):
     for i, row in enumerate(summary):
         row["trace"] = "call_trace"
         for seed in range(1001, 1010):
-            write(root / f"{i}-{seed}.csv", traced_turn(1))
+            write(root / f"{i}-{seed}.csv", traced_turn(1, rung=int(row["initial_rung"])))
     write(root / "summary.csv", summary)
 
 
@@ -107,13 +107,19 @@ class PairedCalls(unittest.TestCase):
         failure = "no applied command"
         self.compare(failure, require_command=True)
         first = traced_turn(1, request=5)
-        second = traced_turn(2, rung=5)
-        second[0]["epoch"] = 1
+        second = traced_turn(2, rung=5, epoch=1)
         command = first + second
         hold = traced_turn(1) + traced_turn(2)
         write(self.a / "0-1001.csv", hold)
         path = self.b / "1-1001.csv"
         for event, field, value in (("ack_sent", "ack_rung", 0),
+                                    ("ack_sent", "sample", 1100),
+                                    ("ack_sent", "call", 9),
+                                    ("settled", "station", "A"),
+                                    ("settled", "decoded", 0),
+                                    ("settled", "rung", ""),
+                                    ("settled", "epoch", 2),
+                                    ("recut", "sample", 1401),
                                     ("ack_disposition", "ack_mask", 3),
                                     ("ack_disposition", "disposition", "missed"),
                                     ("recut", "accepted", 0), ("recut", "epoch", 2),
@@ -123,12 +129,41 @@ class PairedCalls(unittest.TestCase):
                 next(row for row in broken if row["event"] == event)[field] = value
                 write(path, broken)
                 self.compare(failure, require_command=True)
+        # All fields of B's word and A's move agree, but the ACK was
+        # applied after the next chirp had already started on A's clock.
+        late = traced_turn(1, request=5)
+        for row in late:
+            if row["event"] in ("ack_disposition", "recut"):
+                row["sample"] = 2001
+        for bad in (late + second,
+                    traced_turn(1, request=6) + traced_turn(2, rung=6, epoch=1),
+                    [dict(row, epoch=0) if row["event"] == "recut" else row
+                     for row in first] + traced_turn(2, rung=5)):
+            write(path, bad)
+            self.compare(failure, require_command=True)
         write(path, command[:len(first)])
         self.compare(failure, require_command=True)
         write(path, command)
         write(self.a / "0-1001.csv", traced_turn(1, request=5) + traced_turn(2))
         self.compare("command in hold arm", require_command=True)
         write(self.a / "0-1001.csv", hold)
+        self.compare(require_command=True)
+
+    def test_multi_rung_drop_can_wrap_the_epoch_without_a_decoded_member(self):
+        for root in (self.a, self.b):
+            summary = read(root / "summary.csv")
+            for row in summary:
+                row["initial_rung"] = 7
+                if root == self.b:
+                    row["policy"] = "ofdm_rate_commands"
+            write(root / "summary.csv", summary)
+            with_traces(root)
+        hold = traced_turn(12, rung=7, epoch=3) + traced_turn(13, rung=7, epoch=3)
+        commands = traced_turn(12, rung=7, epoch=3, request=4)
+        closed = next(row for row in commands if row["event"] == "settled")
+        closed.update(decoded=0, failed=1)
+        write(self.a / "0-1001.csv", hold)
+        write(self.b / "1-1001.csv", commands + traced_turn(13, rung=4, epoch=0))
         self.compare(require_command=True)
 
     def test_unheard_command_then_move_and_first_different_data(self):

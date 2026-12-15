@@ -653,7 +653,10 @@ on the two builds. The test keeps both sets of logs for inspection. It sends
 8 KiB from rung 4 on a strong AWGN path. In at least one paired call the
 first different DATA transmission must use the rung requested by B on the
 previous turn. A must hear that same ACK, apply it and accept the move.
-The new rung and epoch must reach the air. B must send no rung command in
+Check the order on each station's own clock. B must settle the burst before
+its ACK ends. A must apply the move before the next chirp, and the new
+rung and epoch must reach the air. A climb needs the matching descriptor
+and at least one accepted member. B must send no rung command in
 the hold arm. To check existing matched reports use `--require-command`
 in place of `--decisions` below. A short file or a weak link can legitimately
 have no move, so run this check on the strong multi-turn case.

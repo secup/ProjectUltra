@@ -160,6 +160,18 @@ def details(turn):
             intervals("covered"), intervals("acknowledged"))
 
 
+def supported_move(before, closed, target):
+    # S5 can drop several rungs. A climb needs the current descriptor
+    # and an accepted member at that rung, and may go up just one.
+    source = int(before["rung"])
+    if not (4 <= source <= 13 and 4 <= target <= 13):
+        return False
+    if target < source:
+        return True
+    return (target == source + 1 and closed["rung"] == closed["read_rung"] == before["rung"]
+            and closed["epoch"] == before["epoch"] and int(closed["decoded"]) > 0)
+
+
 def applied_command(turn, following):
     # A sender can step down on its own. Require B's actual ACK, its application
     # at A and the next DATA key-down, all for the same requested rung.
@@ -169,18 +181,27 @@ def applied_command(turn, following):
     heard = turn["ack_disposition"][0]
     move = turn["recut"][0]
     before = turn["data_sent"][0]
+    closed = turn["settled"][0]
     target = sent["ack_rung"]
     word = ("ack_type", "ack_group", "ack_mask", "ack_rung", "ack_drive", "ack_epoch")
-    return (sent["station"] == "B" and sent["ack_type"] == "ack" and
+    # Compare only times and call IDs from the same station. A's recut
+    # happens at the disposition, before the new burst starts on the air.
+    return (closed["station"] == sent["station"] == "B" and
+            closed["call"] == sent["call"] and bool(sent["call"]) and
+            int(closed["sample"]) < int(sent["sample"]) and sent["ack_type"] == "ack" and
             all(sent[k] and sent[k] == heard[k] for k in word) and
             all(e["station"] == "A" for e in (before, heard, move, following)) and
             heard["disposition"] == "applied" and move["accepted"] == "1" and
             bool(before["call"]) and
             all(e["call"] == before["call"] for e in (heard, move, following)) and
+            int(before["sample"]) < int(heard["sample"]) == int(move["sample"])
+            <= int(following["chirp_at"]) < int(following["sample"]) and
             int(following["turn"]) == int(before["turn"]) + 1 and
-            4 <= int(target) <= 13 and target != before["rung"] and
+            supported_move(before, closed, int(target)) and
             target == move["requested"] == move["rung"] == following["rung"] and
-            bool(move["epoch"]) and move["epoch"] == following["epoch"])
+            # M5 OFDM rungs have distinct capacities. With more DATA to
+            # send, ARQ re-cuts at the next two-bit epoch.
+            move["epoch"] == following["epoch"] == str((int(before["epoch"]) + 1) % 4))
 
 
 def commanded_split(hold, commands):
