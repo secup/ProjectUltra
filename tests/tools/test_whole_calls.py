@@ -62,18 +62,19 @@ class SweepPlan(unittest.TestCase):
         self.assertEqual(float(row["dial_hz"]), 7.3)
         self.assertEqual(float(row["clock_ppm"]), 100)
         self.assertEqual(row["keying"], "vox")
+        self.assertEqual(row["policy"], "no_receiver_commands")
 
 
 class WholeCalls(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Run both real arms once. Each checker test mutates its own copies,
+        # Run hold with both worker counts. Each checker test mutates its own copies,
         # so it need not build a pair of stations for every seed again.
         directory = TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         cls.root = Path(directory.name)
         run_arm(cls.root / "a", 3, require="1", jobs="1")
-        run_arm(cls.root / "b", arm="commands")
+        run_arm(cls.root / "b")
 
     def copy_pair(self):
         directory = TemporaryDirectory()
@@ -166,10 +167,12 @@ class WholeCalls(unittest.TestCase):
             update_rows(folder / "summary.csv", corrupt_files=0)
         self.check_pair(*pair, "wrong corrupt file count")
 
-    def test_identical_hold_builds_can_be_checked_before_comparing_receivers(self):
+    def test_legacy_commands_label_only_counts_as_a_repeat_with_commands_off(self):
         pair = self.copy_pair()
-        update_rows(pair[1] / "summary.csv", arm="hold")
+        update_rows(pair[1] / "summary.csv", arm="commands")
         self.check_pair(*pair)
+        update_rows(pair[1] / "summary.csv", policy="ofdm_rate_commands")
+        self.check_pair(*pair, "different summaries")
 
     def test_only_settled_retries_accepted_by_wire_count_as_rescues(self):
         left, right = self.copy_pair()

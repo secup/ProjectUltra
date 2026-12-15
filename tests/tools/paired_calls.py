@@ -1,6 +1,7 @@
 """Compare whole calls on matched channel realisations, commands minus hold.
 
-Run paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY [--decisions].
+Run paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY
+[--decisions | --require-command].
 The two builds need the same settings, SNRs and seeds. Their events may diverge.
 """
 
@@ -103,12 +104,14 @@ DETAIL = ("snr_db", "seed", "change", "arm", "log", "turn", "rx_burst", "chirp_a
           "delivered_bytes", "elapsed_s")
 
 
-def read_turns(path, delivered):
+def read_turns(path, delivered, check_hold=False):
     # Only the harness's within-call pairing relates B's report to a DATA turn.
     # A detection without such a turn must never shift the rest of the call.
     turns = {}
     for row in rows(path):
         turn, kind = row["turn"], row["event"]
+        if check_hold and kind == "ack_sent":
+            require(row["ack_rung"] == "0", "command in hold arm")
         if not turn:
             require(kind not in DATA + ("ack_disposition", "recut", "acknowledged"),
                     f"missing sender turn in {path}")
@@ -157,8 +160,42 @@ def details(turn):
             intervals("covered"), intervals("acknowledged"))
 
 
-def decisions(snr, seed, arms):
-    streams = [read_turns(path, size) for _, path, size, _ in arms]
+def applied_command(turn, following):
+    # A sender can step down on its own. Require B's actual ACK, its application
+    # at A and the next DATA key-down, all for the same requested rung.
+    if not all(k in turn for k in ("ack_sent", "recut", "settled")):
+        return False
+    sent = turn["ack_sent"][0]
+    heard = turn["ack_disposition"][0]
+    move = turn["recut"][0]
+    before = turn["data_sent"][0]
+    target = sent["ack_rung"]
+    word = ("ack_type", "ack_group", "ack_mask", "ack_rung", "ack_drive", "ack_epoch")
+    return (sent["station"] == "B" and sent["ack_type"] == "ack" and
+            all(sent[k] and sent[k] == heard[k] for k in word) and
+            all(e["station"] == "A" for e in (before, heard, move, following)) and
+            heard["disposition"] == "applied" and move["accepted"] == "1" and
+            bool(before["call"]) and
+            all(e["call"] == before["call"] for e in (heard, move, following)) and
+            int(following["turn"]) == int(before["turn"]) + 1 and
+            4 <= int(target) <= 13 and target != before["rung"] and
+            target == move["requested"] == move["rung"] == following["rung"] and
+            bool(move["epoch"]) and move["epoch"] == following["epoch"])
+
+
+def commanded_split(hold, commands):
+    # Once DATA differs, the two receivers need not observe the same fade.
+    previous = None
+    for a, b in zip(hold, commands):
+        if any(evidence(a, kind) != evidence(b, kind) for kind in DATA):
+            following = b["data_sent"][0]
+            return (previous is not None and following["rung"] != a["data_sent"][0]["rung"]
+                    and applied_command(previous, following))
+        previous = b
+    return False
+
+
+def decisions(snr, seed, arms, streams):
     changed = False
     for left, right in zip_longest(*streams, fillvalue={}):
         # Stop at the first different transmission, including timing, slot
@@ -178,13 +215,17 @@ def decisions(snr, seed, arms):
             yield (snr, seed, "outcome_only", arm, path.name, *details({}), size, duration)
 
 
-def compare(hold, commands, diagnostic):
+def compare(hold, commands, diagnostic, require_command):
     left = load(hold, "hold")
     right = load(commands, "commands")
     require(left.keys() == right.keys(), "different SNRs")
     pairs, summaries, changes = [], [], []
+    moved = False
     for snr, (i, a, calls_a) in left.items():
         j, b, calls_b = right[snr]
+        if require_command:
+            require(a["policy"] == "no_receiver_commands" and
+                    b["policy"] == "ofdm_rate_commands", "wrong controller policies")
         for key in SETTINGS:
             require(a[key] == b[key], f"different {key} at {snr} dB")
         require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
@@ -196,12 +237,17 @@ def compare(hold, commands, diagnostic):
                 require(a["trace"] == "call_trace", "decisions require call traces")
                 arms = (("hold", hold / f"{i}-{seed}.csv", size_a, time_a),
                         ("commands", commands / f"{j}-{seed}.csv", size_b, time_b))
-                changes.extend(decisions(snr, seed, arms))
+                streams = [read_turns(path, size, require_command and arm == "hold")
+                           for arm, path, size, _ in arms]
+                if require_command:
+                    moved = moved or commanded_split(*streams)
+                changes.extend(decisions(snr, seed, arms, streams))
             rates.append(rate_b - rate_a)
             elapsed.append(time_b - time_a)
             pairs.append((snr, seed, rates[-1], elapsed[-1]))
         summaries.append((snr, *(a[k] for k in SETTINGS), a["policy"], b["policy"],
                           *estimate(rates), *estimate(elapsed)))
+    require(not require_command or moved, "no applied command changed a DATA transmission")
     return pairs, summaries, changes
 
 
@@ -212,8 +258,8 @@ def write(path, fields, data):
         writer.writerows(data)
 
 
-def report(hold, commands, out, diagnostic):
-    pairs, summaries, changes = compare(hold, commands, diagnostic)
+def report(hold, commands, out, diagnostic, require_command):
+    pairs, summaries, changes = compare(hold, commands, diagnostic, require_command)
     out.mkdir()
     write(out / "pairs.csv", ("snr_db", "seed", "delta_bps", "delta_elapsed_s"), pairs)
     if diagnostic:
@@ -225,9 +271,11 @@ def report(hold, commands, out, diagnostic):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 4 or sys.argv[4:] not in ([], ["--decisions"]):
-        sys.exit("usage: paired_calls.py HOLD_DIR COMMANDS_DIR NEW_DIR [--decisions]")
+    if len(sys.argv) < 4 or sys.argv[4:] not in ([], ["--decisions"], ["--require-command"]):
+        sys.exit("usage: paired_calls.py HOLD_DIR COMMANDS_DIR NEW_DIR "
+                 "[--decisions | --require-command]")
     try:
-        report(*(Path(arg) for arg in sys.argv[1:4]), diagnostic=len(sys.argv) == 5)
+        report(*(Path(arg) for arg in sys.argv[1:4]), diagnostic=len(sys.argv) == 5,
+               require_command=sys.argv[4:] == ["--require-command"])
     except (OSError, KeyError, TypeError, ValueError, OverflowError, csv.Error) as error:
         sys.exit(f"paired_calls: {error}")

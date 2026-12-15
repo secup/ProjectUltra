@@ -559,9 +559,11 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
 
 For the S5 comparison add `--arm hold|commands --rung N --out DIRECTORY` to
 `transfer_sweep`. Use a fresh directory for each arm, built separately.
-Both labels currently mean **no receiver commands**. The sender still steps
-down after two unheard turns. Rung 4 is the OFDM floor, so the A/A check
-starts there. Only `--geometry wide` is supported by the station. Use at
+Both labels currently record `no_receiver_commands`. The live command
+test below requires a controller build that reports `ofdm_rate_commands`
+for the commands arm. In both arms the sender steps down after two
+unheard turns. Rung 4 is the OFDM floor. The station supports only
+`--geometry wide`. Use at
 least five seeds, default 1001–1005. Keep tuning and acceptance runs
 disjoint. The tool records the first seed and count and refuses any
 overlap with the reserved 54201–55400 or wrap past the last 64-bit seed.
@@ -618,7 +620,8 @@ Each worker owns a pair of stations.
 * `summary.csv` gives the ceilings first. For bandwidth B equal to carrier
   count times bin spacing, the optimistic Shannon bound in bits/s is
   B log2(1 + PEP/noise × 3000/B), using the specified 3 kHz noise reference.
-  The initial rung's `raw_bps` is an upper bound. It includes prefix time
+  The initial rung's `raw_bps` bounds that rung alone. A commanded move can
+  take the file to a faster rung. The initial rate includes prefix time
   but counts every carrier on every symbol as data, even slots used for
   pilots, training or the descriptor. The mean gives each call equal weight.
   The pooled rate divides all delivered bits by all elapsed seconds.
@@ -630,8 +633,10 @@ Each worker owns a pair of stations.
   radio keying and the timeout rounded to air samples. Different radio
   settings can give identical logs when a call ends before the handshake.
 
-Run `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
-on the two outputs. It checks that the settings match and compares event
+For an A/A check run `hold` twice, then
+`python tests/tools/check_call_pair.py HOLD_DIRECTORY REPEAT_DIRECTORY`.
+Runs labelled `commands` with the controller off also qualify as repeats.
+The checker requires matching settings and compares event
 logs byte for byte. It checks the turns, slot counts, receiver decision
 times and paired IDs, then recomputes transmitted rung counts and distinct
 file bytes from the logs. For each OFDM settlement it checks the descriptor
@@ -641,6 +646,17 @@ Each card takes half the relative clock error, A slow
 and B fast for a positive offset. Convert each verdict to the air clock
 before taking the later of the two. Check unfinished calls against the
 timeout, then the pooled rate and failed airtime against individual calls.
+
+Before measuring the S5b controller, run
+`python tests/tools/test_rate_commands.py HOLD_EXE COMMANDS_EXE NEW_DIRECTORY`
+on the two builds. The test keeps both sets of logs for inspection. It sends
+8 KiB from rung 4 on a strong AWGN path. In at least one paired call the
+first different DATA transmission must use the rung requested by B on the
+previous turn. A must hear that same ACK, apply it and accept the move.
+The new rung and epoch must reach the air. B must send no rung command in
+the hold arm. To check existing matched reports use `--require-command`
+in place of `--decisions` below. A short file or a weak link can legitimately
+have no move, so run this check on the strong multi-turn case.
 
 For a paired comparison run
 `python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.

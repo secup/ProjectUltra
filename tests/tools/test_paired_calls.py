@@ -46,17 +46,19 @@ def fixture(root, arm):
 def traced_turn(turn, rung=4, burst=None, shift=0, request=0, missed=False):
     anchor = 1000 * turn + shift
     fields = dict(sample=anchor + 150, station="A", event="data_sent", turn=turn,
+                  call=2, ack_type="", ack_group="", ack_epoch="", ack_drive="",
                   rx_burst=burst or turn, chirp_at="", rung="", epoch="", read_rung="",
                   ack_rung="", ack_mask="", disposition="", requested="", accepted="",
                   slots="", slot="", seq="", file_begin="", file_end="")
+    ack = dict(fields, ack_type="ack", ack_group=1, ack_epoch=0, ack_drive="hold",
+               ack_mask=1, ack_rung=request)
     rows = [dict(fields, chirp_at=anchor, slots=1, rung=rung, epoch=0),
             dict(fields, event="member", slot=0, seq=turn),
             dict(fields, event="settled", station="B", chirp_at=anchor + 40,
                  read_rung=rung, rung=rung, epoch=0, sample=anchor + 200),
-            dict(fields, event="ack_sent", station="B", ack_rung=request,
-                 ack_mask=1, sample=anchor + 300),
-            dict(fields, event="ack_disposition", disposition="missed" if missed else "applied",
-                 ack_rung="" if missed else request, sample=anchor + 400)]
+            dict(ack, event="ack_sent", station="B", sample=anchor + 300),
+            dict(fields if missed else ack, event="ack_disposition",
+                 disposition="missed" if missed else "applied", sample=anchor + 400)]
     if request and not missed:
         rows.append(dict(fields, event="recut", requested=request, accepted=1, rung=request,
                          epoch=1, sample=anchor + 400))
@@ -80,8 +82,10 @@ class PairedCalls(unittest.TestCase):
         fixture(self.a, "hold")
         fixture(self.b, "commands")
 
-    def compare(self, error=None, diagnostic=False):
+    def compare(self, error=None, diagnostic=False, require_command=False):
         command = [sys.executable, "-I", "-B", PROGRAM, self.a, self.b, self.out]
+        if require_command:
+            command.append("--require-command")
         if diagnostic:
             command.append("--decisions")
         result = subprocess.run(command, capture_output=True, text=True, timeout=15)
@@ -91,6 +95,41 @@ class PairedCalls(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(error, result.stderr)
             self.assertFalse(self.out.exists())
+
+    def test_require_a_command_to_reach_the_next_transmission(self):
+        for root in (self.a, self.b):
+            with_traces(root)
+        self.compare("wrong controller policies", require_command=True)
+        summary = read(self.b / "summary.csv")
+        for row in summary:
+            row["policy"] = "ofdm_rate_commands"
+        write(self.b / "summary.csv", summary)
+        failure = "no applied command"
+        self.compare(failure, require_command=True)
+        first = traced_turn(1, request=5)
+        second = traced_turn(2, rung=5)
+        second[0]["epoch"] = 1
+        command = first + second
+        hold = traced_turn(1) + traced_turn(2)
+        write(self.a / "0-1001.csv", hold)
+        path = self.b / "1-1001.csv"
+        for event, field, value in (("ack_sent", "ack_rung", 0),
+                                    ("ack_disposition", "ack_mask", 3),
+                                    ("ack_disposition", "disposition", "missed"),
+                                    ("recut", "accepted", 0), ("recut", "epoch", 2),
+                                    ("recut", "requested", 6)):
+            with self.subTest(event=event, field=field):
+                broken = [row.copy() for row in command]
+                next(row for row in broken if row["event"] == event)[field] = value
+                write(path, broken)
+                self.compare(failure, require_command=True)
+        write(path, command[:len(first)])
+        self.compare(failure, require_command=True)
+        write(path, command)
+        write(self.a / "0-1001.csv", traced_turn(1, request=5) + traced_turn(2))
+        self.compare("command in hold arm", require_command=True)
+        write(self.a / "0-1001.csv", hold)
+        self.compare(require_command=True)
 
     def test_unheard_command_then_move_and_first_different_data(self):
         for root in (self.a, self.b):
