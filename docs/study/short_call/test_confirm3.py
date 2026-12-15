@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import confirm3 as c
 
 TAPS = {"300:2700:150": 1181, "300:2700:300": 619, "300:2700:150:3": 1389,
-        "300:2700:150:-3": 1391, "300:2700:150:6": 1549, "300:2700:150:-6": 1551}
+        "300:2700:150:-3": 1405, "300:2700:150:6": 1549, "300:2700:150:-6": 1551}
 PINS = "".join(line + "\n" for line in c.PINS)
 
 
@@ -20,7 +20,11 @@ def head(test, ch, sync, extra, spec):
     seed0, n = (c.NEAR_SEED0, c.NEAR_TRIALS) if test == "near" else (c.PD_SEED0, c.PD_TRIALS)
     s = ("# call_study %s %s %s sync, lead noise (464 lead bins): Z 61.8000, Z_c 67.2032, "
          "seeds %d+%d%s\n" % (test, ch, sync, seed0, n, extra)) + PINS
-    s += ("# if %s: %d taps\n" % (spec, TAPS[spec])) if spec else "# snr rule trials\n"
+    if spec:
+        s += "# if %s: %d taps\n" % (spec, TAPS[spec])
+    if extra.endswith(", clustered address"):
+        s += c.CLUSTER + "\n"
+    s += (c.NULL_COLUMNS if test == "null" else "\n".join(c.COLUMNS)) + "\n"
     return s
 
 
@@ -32,8 +36,8 @@ def rows(grid, near):
         eps = 0.025 if near else -1
         for rule in c.RULES:
             und = 0
-            out.append("%.2f %s %d 0 %d %d %d 0 0 %d 0 0 0 %r 0.5 0 %r" % (
-                snr, rule, n, k, k, 0 if near else k, und, (0 if near else k) / n, eps))
+            out.append("%.2f %s %d 0 %d %d %d 0 0 %d 0 0 0 %r %r 0 %r" % (
+                snr, rule, n, k, k, 0 if near else k, und, (0 if near else k) / n, 0.5 if near else 100.0 * k / n, eps))
     return "\n".join(out) + "\n"
 
 
@@ -73,7 +77,7 @@ def run(o):
     sys.argv = ["confirm3.py", str(o)]
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
-            c.main()
+            code = 0 if c.main() else 1
         except (c.Malformed, OSError, ValueError) as error:  # what confirm3 exits 2 on
             code = 2
             print(error)
@@ -88,13 +92,72 @@ def edit(o, name, old, new):
     p.write_text(t.replace(old, new, 1))
 
 
+def change(text, snr, fields, only=None):
+    result = []
+    for line in text.splitlines():
+        cols = line.split()
+        if cols and cols[0] == snr and (only is None or only == cols[1]):
+            for i, value in fields.items():
+                cols[i] = str(value)
+            line = " ".join(cols)
+        result.append(line)
+    return "\n".join(result) + "\n"
+
+
+def invalid_inputs(o):
+    near = "local87-none_near_good_random_real.txt"
+    tilted = "tiltm3-300_2700_150_pd_poor_real.txt"
+    pd = "local87-none_pd_poor_real.txt"
+    cases = [
+        ("wrong tap count", tilted, lambda s: s.replace("1405 taps", "1391 taps")),
+        ("late IF", near, lambda s: s + "# if 300:2700:150:6: 1549 taps\n"),
+        ("late pins", tilted, lambda s: s + "# pins Z 61.500000\n"),
+        ("cluster header", "local87-none_pd_goodworst_genie.txt",
+         lambda s: s.replace("181090 deaf", "181091 deaf")),
+        ("all miss with eps", near, lambda s: change(s, "25.00", {3: c.NEAR_TRIALS, 14: 0})),
+        ("all miss with mean", near, lambda s: change(s, "-12.00", {3: c.NEAR_TRIALS, 16: -1})),
+        ("missing eps", near, lambda s: change(s, "-12.00", {16: -1})),
+        ("top7 ties", pd, lambda s: change(s, "-4.00", {9: 1}, "top7")),
+        ("decode ties", pd, lambda s: change(s, "-3.00", {9: 1}, "decode")),
+        ("veto overlap", pd, lambda s: change(s, "-3.00", {9: 1}, "veto")),
+        ("mean", pd, lambda s: change(s, "6.00", {14: 0})),
+        ("trial count", near, lambda s: s.replace("2995 0", "2_995 0", 1)),
+        ("null seed", "local87-none_null.txt", lambda s: s.replace("67201 72", "67_201 72", 1)),
+        ("unfinished last table", "tiltm6-300_2700_150_null.txt", lambda s: s.rstrip()),
+    ]
+    for what, name, mutate in cases:
+        path = o / name
+        saved = path.read_text()
+        try:
+            modified = mutate(saved)
+            if modified == saved:
+                raise SystemExit("missing fixture: " + what)
+            path.write_text(modified)
+            code, out = run(o)
+            if code != 2 or "PASS" in out:
+                raise SystemExit("expected rejection before verdict: %s\n%s" % (what, out))
+        finally:
+            path.write_text(saved)
+    return len(cases)
+
+
+def endpoints():
+    for counts, expected in [((361, 375, 380), "< -4"), ((360, 370, 380), "unresolved"),
+                             ((361, 352, 378), "unresolved"), ((330, 335, 340), "unresolved"),
+                             ((350, 370, 380), "-3.50")]:
+        if c.point(list(zip((-4, -3, -2), counts)), 0.9) != expected:
+            raise SystemExit("crossing: %s" % (counts,))
+
+
 def main():
+    endpoints()
     base = Path(tempfile.mkdtemp())
     try:
         build(base)
         code, out = run(base)
         if code != 0 or "confirmation: PASS" not in out or "FAIL" in out:
             raise SystemExit("planned directory did not pass:\n" + out)
+        extra = invalid_inputs(base)
         near = "tilt%s-300_2700_150_near_poor_worstpair_real.txt" % c.TILTS[-1][0]
         n = c.NEAR_TRIALS
         nearline = "%.2f {rule} " + str(n) + " 0 0 0 0 0 0 0 0 0 0 0.0 0.5 0 0.025"
@@ -133,7 +196,7 @@ def main():
                     edit(o, name, old, new)
                 code, out = run(o)
                 got = "malformed" if code == 2 else ("fail" if "confirmation: FAIL" in out else "pass")
-                if got != want:
+                if got != want or (got == "fail" and code != 1) or (code == 2 and "PASS" in out):
                     raise SystemExit("%s: %s, expected %s\n%s" % (what, got, want, out))
             finally:
                 shutil.rmtree(o)
@@ -146,7 +209,7 @@ def main():
         finally:
             shutil.rmtree(o)
         print("PASS a planned %d-table directory and %d mutations" % (
-            len(list(base.iterdir())), len(cases) + 1))
+            len(list(base.iterdir())), len(cases) + 1 + extra))
     finally:
         shutil.rmtree(base)
 

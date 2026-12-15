@@ -401,3 +401,18 @@ The modelled shift at the 90 % point is about 1.0 dB, over the 0.5 dB rule: **n 
   - the reader is confirm3.py, frozen before any table exists (test_confirm3.py: a planned
     245-table directory passes, and 11 mutations each fail or are refused);
   - run order: the untilted chains, then +-6, then +-3, at below-normal priority (gates first).
+- **Amendment to the frozen reader, before the first read** (Codex 151427 and 151855, Mac agreed):
+  confirm3.py frozen at b17e430f still printed PASS on some corrupted synthetic tables: a near row
+  with every chirp missed but a measured leakage or mean, a present near row with no leakage, any
+  tap count, header lines appended after the header, per-rule inconsistencies (top7 or decode
+  undecided, veto ties over detect), detections with a zero mean, "2_995" as a count; and a true
+  FAIL exited 0, a malformed late table after partial PASS lines. Codex's validation-only patch
+  pins every header line exactly (the designated binary's taps, the clustered address's line,
+  the column lines), reads counts as strict decimals, checks rule and heard / leakage consistency
+  and the mean against the detections, prints nothing before the verdict and exits 0 / 1 / 2 for
+  PASS / FAIL / malformed. A fading 90 % point already above target at -4 dB is reported
+  left-censored ("< -4"), never interpolated or filled from the controls. No threshold, grid or
+  decision changed. Checked before commit: the patched reader with only the screen's constants
+  swapped in accepts all 113 real screen tables (so it refuses nothing the tool really writes);
+  test_confirm3.py passes 245 tables and 25 mutations under -I -B and -O. No confirmation table
+  was read before it.
