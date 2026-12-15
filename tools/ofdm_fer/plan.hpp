@@ -22,7 +22,9 @@ struct Plan {
     std::vector<double> snrs;
     std::string fading = "good";
     bool narrow = false;
-    bool channel_prior = false;
+    // The estimate's prior: chosen from the frame (phy::choosePrior, the receiver's), the design
+    // channel's, or the fading profile's own (a simulation's reference).
+    const char* prior = "chosen";
     NoiseSource noise = NoiseSource::Truth;
     std::optional<sim::IfFilter> if_filter;
     std::size_t pilot_spacing = 0;

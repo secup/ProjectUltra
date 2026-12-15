@@ -744,15 +744,29 @@ its true error on ITU Good at 25 dB.
     of 4.1 and 1.3 derived to first order (high SNR), their mean consistent with no bias;
   - a 40 dB edge stated: 6.9 and 12.6 us RMS against a linearised 7.4 and 15.7 (the higher
     SNR's edge weighs more), held to a 29 us regression budget (half a step, 0.5 / 58 rad);
-  - the same edge not stated: 233 and 73 us, the power 2.7 and 1.17 times.
-- **The prior's power P:** the frame's mean channel power per cell, from every observation's
-  power less its noise. Each is an unbiased reading of P with spread P + noise (exponential), so
-  they are weighted by 1 / (P + noise)^2 (the exponential likelihood's scoring step, iterated
-  from the plain mean): equal weights where every observation's noise is the same. Flat bin
-  noise is not that: an LTS mean carries half of it, so the LTS observations weigh a little
-  more than the pilots. In the plain mean one carrier of QRM made P 0 in some frames, and an
-  estimate of no channel. With no channel the reading stays under the noise per bin (clamped
-  at 0, so a little above it on average); a frame of exact zeros reads 0.
+  - the same edge not stated: 233 and 73 us; the power from pairs 1.30 and 1.03 (unbiased,
+    within 3 of its standard errors, spread by the edge weighted as clean; as each
+    observation's power less its noise it was biased 2.7 and 1.17 times).
+- **The prior's power P:** the frame's mean channel power per cell, from pairs of observations
+  (`prior::crossPower`). Noise is independent from cell to cell, so a pair's product
+  Re(o_i o_j*) has mean R_ij P whatever the noise reading says. Each observation is paired once
+  with the one the model correlates most with it (its nearest neighbour; under any channel up
+  to the design's the pair's true correlation is within a few percent of R_ij), and the products
+  are fitted by weighted least squares (variance ((P + n_i)(P + n_j) + R_ij^2 P^2) / 2, iterated).
+  The prior's P is the fit's mean given P >= 0 (a normal truncated at 0: m + s phi(z) / Phi(z)),
+  never 0 where the pairs have spread: an estimate whose P is too low shrinks every cell toward
+  0, one whose P is too high only averages less.
+  - Why not each observation's power less its noise (the first form, kept as the pairs' start
+    and the first delay's power, `prior::meanPower`): it reads P low by as much as the noise
+    reading is high. An LTS pair reads the noise with 2 N_c degrees of freedom (42 at 500 Hz);
+    Codex's 500 Hz QPSK R1/4 frame at -5.3 dB (seed 1308) read 1.94 times the noise, P - 0.94 N
+    at P = N / 2, clamped to 0: the estimate was 0 and every cell's g 20 dB low on a frame
+    whose bits still decoded. 7 of 2000 development frames at 500 Hz read P = 0 (seeds 1086,
+    1119, 1308), every one failed. Test (`test_ofdm_power_delay.cpp`,
+    aNoiseReadTwiceTooHighLeavesThePowerRead): that frame's mechanism at -3 dB a cell, 40 frames,
+    the power never 0 and its mean P's.
+  - The pairs across carriers need the mean delay out first: a first delay at the first form's
+    power, then the delay again at the pairs' power.
   - Test (`tests/phy/test_ofdm_estimate.cpp`, aCarrierOfQrmLeavesTheOthersEstimated): a carrier
     of QRM 40 dB over the noise, its known power given to the estimate (the estimate's part
     alone; the frame's own reading, above, is the residuals'), on ITU Good at 15 dB, 20 frames,
@@ -777,9 +791,42 @@ its true error on ITU Good at 25 dB.
     RMS match is what keeps its error figure honest.
   - Each carrier's reading is weighted by its SNR, so a filtered-out band edge weighs nothing.
     An SSB filter's group delay near its edges would otherwise read as delay spread.
-- **Priors narrow only on evidence:** each prior is its reading's upper 3-sigma bound, and is the
-  design channel's (1 Hz, 2 ms) until a reading resolves (v1: a prior narrower than the channel
-  cost ITU Poor half its frames).
+- **Each frame chooses its prior by its own prediction error** (`phy::choosePrior`): every pilot
+  and spare cell of the data symbols is predicted from every other observation (leave one out)
+  under a ladder of priors, the design channel's terms (1 Hz, 1 ms RMS: ITU Poor) doubled and
+  halved three times, the delay spread's at the design Doppler, then the Doppler's at the chosen
+  spread. A term narrows to the widest step whose residuals' power over the noise sums within
+  one standard error of the least (Breiman's rule, on the paired cell-by-cell difference so the
+  noise both priors see cancels), and widens past the design's only where it sums a standard error
+  below it. Narrow only on evidence: a prior narrower than the channel underprices the estimate's
+  error and loses the fade (v1: it cost ITU Poor half its frames).
+  - Why: until 2026-12-14 every frame took the design channel's prior. On a still, flat channel
+    it averaged far fewer pilots than the channel allows and overstated the estimate's error
+    (Codex, 2000 development frames a row, the channel's own prior given: AWGN decodes +9 % at
+    wideband and 500 Hz QPSK R1/4, +19 % at wideband 32QAM R2/3, same level); the residual noise
+    subtracts that overstated error and read 3 % low, and the power from pairs read 1 / R high.
+  - Why not a moment bound on the readings (each term its reading's upper 3-sigma bound, the
+    first design): the LTS's 59 or 21 carriers rarely resolve a bound below the design channel at
+    the low rungs, exactly where the averaging is worth most. The prediction error measures what
+    the choice is for at every SNR.
+  - Measured (`test_ofdm_prior.cpp`, 10 frames a point, true error over the noise, design /
+    chosen / the channel's own): wideband AWGN 5 dB 0.122 / 0.040 / 0.030 and 20 dB 0.227 /
+    0.078 / 0.056; Good 0.116 / 0.061 / 0.035 and 0.225 / 0.086 / 0.059; Moderate 0.113 / 0.078 /
+    0.067 and 0.227 / 0.150 / 0.140; Poor (the design channel) 0.138 / 0.137 and 0.282 / 0.284;
+    500 Hz alike. No fading frame chose a term narrower than its channel's. Nine leave-one-out
+    passes, 11 ms a wideband frame and 7 ms at 500 Hz on an M-series Mac.
+  - Decodes (Codex, 2000 paired development frames a row, 400 seeds x 5 levels, design / chosen /
+    the channel's own): white wideband QPSK R1/4 1509 / 1674 / 1716, 32QAM R2/3 1381 / 1755 /
+    1763, 500 Hz QPSK R1/4 1365 / 1549 / 1554; ITU Poor 607 / 619, 274 / 274, 283 / 306 (the
+    design is Poor's own). On Poor a term came out narrower than the channel's in 1-3 % of frames.
+  - Open: the meter. On white at QPSK R1/4 the equivalent SNR reads +0.26 dB (wideband) and
+    +0.23 dB (500 Hz) above the cells' (design prior +0.82 and +0.66, the channel's own -0.17 and
+    -0.14). A prior wider than the channel averages too few pilots, and the estimate carries noise
+    the soft cells take as signal: the regression of the channel on it, beta, is 0.948 there. Two
+    corrections failed on fading frames, both through the power P's frame-to-frame sampling: from
+    the frame's moments (a P read 1 % low at 20 dB claimed a 13-25-fold error) and from the noise
+    each cell's weights pass (P read low on ITU Poor shrank its estimates, 20 dB error 0.28 -> 0.49).
+    Rate's calibration waits for it.
 - **Estimate error** eps per cell is the Wiener formula's P - w^T r. The LLRs use it, and a
   test checks it against the path's own response (`tests/phy/test_ofdm_estimate.cpp`): AWGN,
   Good, Moderate and Poor at 10 and 25 dB, both geometries, the noise reading standing in for
@@ -888,7 +935,8 @@ resolves):
   at 12 dB on QPSK R1/4 decodes at 16 dB: a fade, not a floor). Moderate's 1 ms paths give the
   band two fades' worth of diversity, and its tails end sooner.
 - **The design prior's cost** against the channel's own (`--prior channel`): 0.1-0.6 dB on Good,
-  0.0-0.4 dB on Moderate. The Doppler and delay readings are worth that much: they wait.
+  0.0-0.4 dB on Moderate. Each frame now chooses its own (`--prior chosen`, the default since
+  2026-12-14); these tables were read with `--prior design`.
 
 ### Measured (AWGN: each rung's decode threshold)
 
@@ -1154,9 +1202,17 @@ noise decodes the same frames), the model noise -0.05 to 0.7 dB.
   soft bits do not add the estimate's error twice; each carrier's residuals (6-8 a frame
   wideband) are pooled by the meter's segmentation over their counts (`segmentedNoise`: a 5 dB
   step a quarter of the band wide is followed from three carriers off it); and the result is
-  floored at the LTS pair's own reading. A frame is then estimated again with it.
-  - The floor bounds the noise reading only (N >= the pair's reading on every carrier), not the
-    soft bits: the second estimate refits the frame's power, delay and weights, so its
+  combined with the LTS pair's own reading, each weighed by the readings behind it: pooled where
+  they agree (the residuals' share of the two sums is Beta(k_r, k_l) under one noise, kNoiseTail
+  a side), the LTS pair's where the residuals read significantly lower (a cut carrier, whose
+  prediction error is priced at the band's power) and the residuals' where they read
+  significantly higher (what moves with the data). A frame is then estimated again with it.
+  - Not the larger of the two (the first form): over 2000 development frames a rung (Codex,
+    151633/151759/152003) the LTS reading's mean was 0.998-1.018 of the noise (no scale error) at
+    SD 0.14 wideband and 0.22 at 500 Hz, the larger bound on 50-59 % of the carriers and read the
+    noise 5-8 % high on average, its spread the pair's, not the noise's.
+  - The LTS reading bounds the noise reading only where the residuals read significantly low,
+    not the soft bits: the second estimate refits the frame's power, delay and weights, so its
     |H^|^2 / (N + error) may still be higher than the first's. A caller that adds a distortion
     term of its own counts the distortion twice: the residuals already hold it.
   - Passes (`kResidualPasses`, 3): the predictions weigh each carrier by the noise read before,
@@ -1265,11 +1321,9 @@ noise decodes the same frames), the model noise -0.05 to 0.7 dB.
 The frame's `FrameQuality` extends to OFDM:
 
 - the noise and signal per bin (LTS);
-- per carrier, the effective SNR |H^|^2 / (sigma^2 + delta |H^|^2 + eps) over the frame, for
-  rate's per-carrier selection;
-- the decision-directed EVM SNR over the code-carrying cells, on the decoded codeword's points
-  once its CRC passes and otherwise on hard decisions. It is an independent check of the
-  effective SNR, which comes from the model;
+- the per-carrier effective DATA SINR and counts for rate, defined below,
+- hard-decision EVM SNR on every readable member, with a separate CRC-referenced reading
+  offline to measure decision bias,
 - the residual CFO readings, the mean delay, and the Doppler and delay readings with their
   standard errors.
 
@@ -1283,6 +1337,38 @@ which tx returns with the rendered job (M5).
 - Rate decisions do not read the channel SNR; they read the effective SNR and the EVM, which do
   see the compression. A receiver estimate of the on-air ratio (the data's received peak over the
   LTS) is noisy at low SNR and changed by fading: a candidate for M5, measured before it is used.
+
+### OFDM DATA evidence
+
+For [S5](rate.md#what-the-receiver-can-know) reduce one member's existing
+`OfdmSoftCells` before combining copies. Walk the nonnegative roles in
+`OfdmTables` in symbol order. Each role indexes one code-carrying cell.
+Training, pilots and known spares contribute nothing. The 2,592 cells need
+not divide evenly over the carriers.
+
+* For each carrier in increasing bin order return the total coded count,
+  erased count and mean **linear** SINR of the usable cells. Each cell's
+  SINR is its matched filter statistic g = |Ĥ|² / v, including the same
+  noise, distortion, channel error and rounding floor as `ofdmSoftCells`.
+  A zero g counts as erased. An entirely erased bin reads zero. Weight
+  information by usable count and divide by total coded count, so each
+  erasure contributes zero once. Invalid shapes or nonfinite statistics
+  invalidate the reading. Check the loss from averaging within each carrier
+  against per-cell information offline on time-varying paths.
+* At each usable cell take u = z / g and the nearest constellation point d
+  (first in table order on a tie). Use the same decision rule on failures
+  and successes. Report hard EVM SNR in dB as
+  `10 log10(sum |d|² / sum |u − d|²)`. Accumulate both sums in double.
+  Zero error with positive reference energy gives +∞. No usable reference
+  gives an unavailable reading. Handle these cases before taking a logarithm.
+  For the offline bias check use the same u and mask with d from the accepted
+  block re-encoded and mapped in air order. Keep that reading out of rate.
+
+One pass per attempt, 2,592 accumulations and at most 2,592 × 64 point
+comparisons if the demapper's maximum metric is unavailable. Reusing that
+metric must preserve tie order. No additional FFT, channel solve, FEC decode
+or heap allocation. Check the counts, flat gain, selective erasures and
+EVM against a direct calculation, including a CRC failure and zero energy.
 
 ### Receiver cost
 

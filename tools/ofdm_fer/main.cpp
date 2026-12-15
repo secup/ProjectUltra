@@ -2,7 +2,7 @@
 // (docs/design/tools.md), the M4 gate's measurement (SPEC, M4).
 //
 //   ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
-//            [--geometry wide|narrow] [--prior design|channel] [--pilot-spacing 0]
+//            [--geometry wide|narrow] [--prior chosen|design|channel] [--pilot-spacing 0]
 //            [--noise truth|read|flat|residual] [--if-filter LOW,HIGH]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
 //            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C] [--frame-cells N]
@@ -15,8 +15,9 @@
 // One markdown row per rung and SNR: frames decoded, the FER and its 95 % Wilson interval, the
 // mean turbo iterations, and v1's 50 %-FER point where v1 measured one (wideband, ITU Good, its
 // in-band SNR + 0.35 dB). SNR is per-carrier Es/N0. Frame f of a point is seed + f, so a row is
-// the same for any --jobs. --prior design: the estimate's prior is the design channel's (ITU Poor,
-// as before a reading resolves); channel: the profile's own. --pilot-spacing 0 is the
+// the same for any --jobs. --prior chosen (the default, the receiver's): each frame's own,
+// phy::choosePrior; design: the design channel's (ITU Poor; every measurement before 2026-12-14);
+// channel: the profile's own. --pilot-spacing 0 is the
 // geometry's own (phy::pilotSpacing), 1 is refused. --noise: what the receiver's estimate and soft
 // bits take as each carrier's noise: truth (the noise and the Doppler's ICI through the IF filter),
 // read (the frame's LTS, phy::noisePerCarrier), flat (the LTS difference's mean over the band) or
@@ -97,7 +98,7 @@ std::string v1Column(std::uint8_t code, bool narrow) {
 }
 
 phy::ChannelPrior priorOf(const Plan& plan) {
-    if (!plan.channel_prior) return phy::kDesignChannel;
+    if (std::string_view(plan.prior) != "channel") return phy::kDesignChannel;
     const std::optional<sim::FadingProfile> profile = profileOf(plan.fading);
     if (!profile) return {.doppler_hz = 0.1, .delay_rms_s = 0.00025};
     return {.doppler_hz = profile->spread_hz, .delay_rms_s = profile->delay_s / 2.0};
@@ -150,6 +151,7 @@ FrameSetup setupOf(const Plan& plan, const Rung& rung) {
             .fading = profileOf(plan.fading),
             .snr_db = plan.snrs.front(),
             .prior = priorOf(plan),
+            .choose_prior = std::string_view(plan.prior) == "chosen",
             .dial_hz = plan.dial_hz,
             .if_filter = plan.if_filter,
             .noise = plan.noise,
@@ -192,8 +194,8 @@ double printRow(const Plan& plan, const FrameSetup& setup, const Point& point, c
         "%.3f-%.3f | %.1f | %s | %s | %llu | %s | %s | %s | %s |\n",
         rung.code.value, modulationName(rung.modulation), rung.rate.numerator,
         rung.rate.denominator, labels.geometry.c_str(), plan.fading.c_str(), labels.filter.c_str(),
-        noiseName(plan.noise), plan.channel_prior ? "channel" : "design", setup.pilot_spacing,
-        exact(setup.snr_db).c_str(), static_cast<unsigned long long>(point.decoded),
+        noiseName(plan.noise), plan.prior, setup.pilot_spacing, exact(setup.snr_db).c_str(),
+        static_cast<unsigned long long>(point.decoded),
         static_cast<unsigned long long>(plan.frames), fer, low, high,
         static_cast<double>(point.iterations) / static_cast<double>(plan.frames),
         v1Column(rung.code.value, plan.narrow).c_str(), labels.dial.c_str(),
@@ -231,7 +233,7 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
                     .pilot_spacing = setup.pilot_spacing,
                     .advance = advance_text,
                     .lock_error = lock_text,
-                    .prior = plan.channel_prior ? "channel" : "design",
+                    .prior = plan.prior,
                     .noise = noiseName(plan.noise),
                     .tx = arm.name,
                     .snr_db = snr_text},

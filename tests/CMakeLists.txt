@@ -39,7 +39,16 @@ function(ultra_module_tests module)
   # holding a shard. The job is given the module's list below, and fails unless the module
   # registers exactly those as isolated (none: the module has none).
   add_test(NAME ${module}_isolated COMMAND test_${module} --isolated ${ULTRA_ISOLATED_TESTS_${module}})
-  set_tests_properties(${module}_isolated PROPERTIES TIMEOUT 60)
+  # A module whose isolated tests run threads (tests/workers.hpp) reserves that many processors and
+  # gives them its own timeout; every other isolated job is one thread, a minute.
+  if(DEFINED ULTRA_TEST_WORKERS_${module})
+    target_compile_definitions(test_${module} PRIVATE
+                               ULTRA_TEST_WORKERS=${ULTRA_TEST_WORKERS_${module}})
+    set_tests_properties(${module}_isolated PROPERTIES PROCESSORS ${ULTRA_TEST_WORKERS_${module}}
+                                                       TIMEOUT ${ULTRA_ISOLATED_TIMEOUT_${module}})
+  else()
+    set_tests_properties(${module}_isolated PROPERTIES TIMEOUT 60)
+  endif()
 endfunction()
 
 # The slowest modules run as shards, test i in shard i mod N, so ctest runs them in parallel: their
@@ -56,6 +65,16 @@ set(ULTRA_TEST_SHARDS_tx 8)
 # through another macro, counts one in a comment or a disabled #if, and goes stale until cmake
 # re-runs. An edit here re-runs cmake.
 set(ULTRA_ISOLATED_TESTS_phy aMalformedDifferenceGivesNoReading)
+# tx's threaded measurements (the clip and band tables, the mask ensembles): on 8 reserved workers,
+# never beside a shard's thread count.
+set(ULTRA_ISOLATED_TESTS_tx theWideTablesAreTheRulesPick theNarrowTablesAreTheRulesPick
+                            theWidePicksKeepTheMaskOnALargeEnsemble
+                            theNarrowPicksKeepTheMaskOnALargeEnsemble)
+set(ULTRA_TEST_WORKERS_tx 8)
+# Three times the longest measured: the optimized gate's job alone on 8 workers took 1,129 s on the
+# Linux builder (gcc Release; the narrow tables 680 s of it). Debug and sanitizer builds skip the
+# table re-derivations and read a sixteenth of one rung's ensemble, so they finish far inside it.
+set(ULTRA_ISOLATED_TIMEOUT_tx 3400)
 
 # rx's tests receive frames as tx builds them (peak control included).
 set(ULTRA_TEST_SOURCES_rx tx)

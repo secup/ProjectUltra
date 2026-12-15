@@ -164,6 +164,17 @@ std::vector<double> segmentedNoise(std::span<const double> sums,
                                    std::span<const std::size_t> counts,
                                    std::span<const double> known = {});
 
+// The same reading with, per carrier, how many readings its value is the mean of (its piece's
+// count): what a test of one reading against another weighs it by. Both empty where
+// segmentedNoise is; ltsNoiseReading is noisePerCarrier's, one reading a carrier.
+struct NoiseReading {
+    std::vector<double> noise;
+    std::vector<std::size_t> readings;
+};
+NoiseReading segmentedReading(std::span<const double> sums, std::span<const std::size_t> counts,
+                              std::span<const double> known = {});
+NoiseReading ltsNoiseReading(const LtsReading& lts);
+
 // The most readings segmentedNoise takes over a band: 2^20, more than any frame's pilot and spare
 // cells (a frame carries at most kMaxOfdmAirBits, at least 2 a cell); the share's law costs up to
 // that many terms per tail, two tails a piece, at most 2N - 1 pieces.
@@ -239,6 +250,21 @@ struct ChannelEstimate {
     double mean_delay_s = 0.0;  // removed before the interpolation and restored after
 };
 
+// The frame's channel prior, chosen by its own prediction error: each pilot and spare cell of
+// the data symbols predicted from every other observation (leave one out) under a ladder of
+// priors, the design channel's terms doubled and halved three times (2, 1, 0.5, 0.25, 0.125),
+// the delay spread's at the design Doppler, then the Doppler's at the chosen spread. Each term
+// narrows to the widest step whose residuals' power over the noise sums within one standard
+// error (of the paired, cell-by-cell difference) of the least, and widens past the design's
+// only where the wider step sums more than one standard error below it. inputs.prior is not
+// read. The design channel's when the inputs do not fit.
+// Why: one prior for every frame (the design channel's, ITU Poor) averaged a still, flat channel
+// over far fewer pilots than it allows and overstated the estimate's error there, and
+// understated it on Poor's own fades (Codex, 24,000 development frames: on AWGN the matched prior
+// decoded 9 % more frames at 500 Hz QPSK R1/4, 9 % wideband, 19 % at wideband r11, same level).
+ChannelPrior choosePrior(const OfdmTables& tables, const OfdmCells& cells,
+                         const ChannelInputs& inputs);
+
 // Two-sided Wiener interpolation over the frame, time and frequency together, from the LTS pair's
 // mean and every heard pilot and spare cell. Joint, not one axis after the other: a separable
 // estimate's second stage takes the first stage's errors as independent across carriers, which
@@ -251,16 +277,19 @@ struct ChannelEstimate {
 // predicted by the estimate from every other observation (leave one out); its residual's power
 // less the prediction's own error variance reads the cell's noise and whatever else moves with the
 // data (an IF filter's skirt distortion) that the LTS pair cannot see, pooled across carriers
-// by segmentedNoise, and never below inputs.noise (the LTS reading). The predictions weigh each
+// by segmentedNoise, then pooled with inputs.noise (the LTS reading) where the two agree, the LTS
+// reading where the residuals' is significantly lower (a cut carrier, whose prediction error is
+// priced at the band's power) and the residuals' where it is significantly higher, each weighed
+// by the readings behind it (Beta(k_r, k_l), kNoiseTail a side). The predictions weigh each
 // carrier by the noise read before: the LTS reading first, then the residuals' own reading, at
 // most kResidualPasses passes, ending early when it repeats; the last pass is the reading. The
 // passes are bounded, not convergent: they can alternate between two readings (residualTrace),
 // and the reading is then whichever side the last pass falls on. A carrier the LTS pair read
 // clean but whose data symbols are not (QRM keyed after the pair) is weighted as clean in the first
 // pass, and its neighbours' predictions lean on it; the next pass, told its noise, no longer do.
-// The floor bounds the noise reading only: the frame's next estimate refits its power, delay and
-// weights, so its soft bits may still be more confident than the first's. The residuals hold any
-// distortion that moves with the data; a caller adding a distortion term of its own counts it
+// The LTS reading bounds the noise reading only: the frame's next estimate refits its power, delay
+// and weights, so its soft bits may still be more confident than the first's. The residuals hold
+// any distortion that moves with the data; a caller adding a distortion term of its own counts it
 // twice.
 // Measured (QRM 40 dB over the noise after the LTS pair, ITU Good 15 dB, the other carriers'
 // estimate error over 20 frames): one pass x1.31 wideband and x7.6 at 500 Hz (7 frames of 20
@@ -285,10 +314,10 @@ inline ResidualCoverage coverageOf(const ResidualNoise& residual, std::size_t ca
 ResidualNoise residualNoise(const OfdmTables& tables, const OfdmCells& cells,
                             const ChannelInputs& inputs);
 
-// Every pass's reading, as residualNoise makes them (each weighted by the one before, floored at
-// inputs.noise), `passes` of them with no early end: for tests and measurements of the iteration,
-// which is bounded, not convergent (a constructed frame alternates between two readings).
-// Empty when the inputs do not fit or a pass gives no reading.
+// Every pass's reading, as residualNoise makes them (each weighted by the one before, combined
+// with inputs.noise), `passes` of them with no early end: for tests and measurements of the
+// iteration, which is bounded, not convergent (a constructed frame alternates between two
+// readings). Empty when the inputs do not fit or a pass gives no reading.
 std::vector<std::vector<double>> residualTrace(const OfdmTables& tables, const OfdmCells& cells,
                                                const ChannelInputs& inputs, int passes);
 
