@@ -9,6 +9,10 @@
 // --rule decode (default): accept when the bounded decode returns the callee's word and it clears
 //   the threshold. --rule top7: accept when the callee's best template clears the threshold and its
 //   tone is the strongest of 16 in at least 7 of the 13 segments (a neighbour shares at most 6).
+// --rule veto: accept when the callee's best template clears the threshold and no other word
+//   (the bounded search's strongest competitor) scores above both it and Z_c, the Gamma(13, 1)
+//   quantile at 0.01 expected noise words over 2^28 words x 3 bins (53.0): only a credible
+//   competitor vetoes (Mac).
 
 #include <algorithm>
 #include <array>
@@ -76,6 +80,8 @@ struct Verdict {
     bool search_loss = false;  // a bin where its own word outscored the decoder's winner
     bool top7 = false;         // a bin where its best template clears and tops 7 segments
     int top7_deaf = -1;
+    bool veto_ok = false;  // a bin where its best template clears and no credible word beats it
+    int veto_deaf = -1;
     int deaf = -1;
     double z_max = 0.0;     // the best of its own templates
     double z_winner = 0.0;  // the decoder's winner, whoever it names
@@ -92,6 +98,11 @@ int topSegments(const Energies& e, const Word& w) {
         n += top ? 1 : 0;
     }
     return n;
+}
+
+double competitorThreshold() {
+    static const double z = gammaThreshold(kSegments, 0.01 / (268435456.0 * 3.0));
+    return z;
 }
 
 Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double cfo_hz,
@@ -114,6 +125,14 @@ Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double 
         if (z_mine >= threshold && topSegments(e, mine[static_cast<std::size_t>(best_deaf)]) >= 7) {
             v.top7 = true;
             v.top7_deaf = best_deaf;
+        }
+        if (z_mine >= threshold) {
+            const Word rival = decode(e, mine);
+            const double z_rival = score(e, rival);
+            if (!(z_rival > z_mine && z_rival > competitorThreshold())) {
+                v.veto_ok = true;
+                v.veto_deaf = best_deaf;
+            }
         }
         v.z_max = std::max(v.z_max, z_mine);
         const Word won = decode(e);
@@ -176,7 +195,7 @@ int main(int argc, char** argv) {
     const ChannelKind kind = parseChannel(channel);
     const double threshold = gammaThreshold(kSegments, kAlpha / kTemplates);
     const Address fixed = worst ? worstAddress(0.0005) : Address{};
-    std::printf("# rule %s\n", rule.c_str());
+    std::printf("# rule %s, competitor Z_c %.3f\n", rule.c_str(), competitorThreshold());
     std::printf(
         "# call_study %s %s %s sync, threshold Z %.3f (48 templates at %.0e), seeds %llu+%d\n",
         test.c_str(), channel.c_str(), sync.c_str(), threshold, kAlpha,
@@ -207,7 +226,7 @@ int main(int argc, char** argv) {
                      s += kSegment * kSegments) {
                     const Verdict v = judge(rec.analytic, s, 7.3, rec.noise_bin, hash, threshold);
                     ++candidates;
-                    if (rule == "top7" ? v.top7 : v.accept) ++accepts;
+                    if (rule == "top7" ? v.top7 : rule == "veto" ? v.veto_ok : v.accept) ++accepts;
                     for (std::size_t q = 0; q < alphas.size(); ++q) {
                         if (v.z_max >= z_at[q]) ++own[q];
                         if (v.z_winner >= z_at[q]) ++winner[q];
@@ -266,10 +285,12 @@ int main(int argc, char** argv) {
                     const Verdict v = judge(heard.analytic, heard.first, heard.cfo_hz,
                                             heard.noise_bin, me.hash, threshold);
                     o.detect = v.detect;
-                    o.accept = rule == "top7" ? v.top7 : v.accept;
+                    o.accept = rule == "top7" ? v.top7 : rule == "veto" ? v.veto_ok : v.accept;
                     o.other = v.other;
-                    o.deaf_ok = rule == "top7" ? (v.top7 && v.top7_deaf == me.deaf)
-                                               : (v.accept && v.deaf == me.deaf);
+                    o.deaf_ok = rule == "top7"   ? (v.top7 && v.top7_deaf == me.deaf)
+                                : rule == "veto" ? (v.veto_ok && v.veto_deaf == me.deaf)
+                                                 : (v.accept && v.deaf == me.deaf);
+
                     o.search_loss = v.detect && !v.accept && v.search_loss;
                     o.z_sum = v.z_max;
                 }

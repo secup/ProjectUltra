@@ -151,7 +151,7 @@ double score(const Energies& e, const Word& w) {
     return z;
 }
 
-Word decode(const Energies& e) {
+Word decode(const Energies& e, std::span<const Word> exclude) {
     // Per segment, the tones in decreasing energy, and the reliability top - second.
     std::array<std::array<std::uint8_t, kTones>, kSegments> order{};
     std::array<double, kSegments> reliability{};
@@ -202,16 +202,21 @@ Word decode(const Energies& e) {
     for (int j = 0; j < kMessage; ++j)
         y0[static_cast<std::size_t>(j)] =
             order[static_cast<std::size_t>(info[static_cast<std::size_t>(j)])][0];
-    Word best = build(y0);
-    double best_z = score(e, best);
+    auto excluded = [&](const Word& w) {
+        return std::find(exclude.begin(), exclude.end(), w) != exclude.end();
+    };
+    Word best{};
+    double best_z = -1.0;
     auto consider = [&](const std::array<std::uint8_t, kMessage>& y) {
         const Word w = build(y);
+        if (excluded(w)) return;
         const double z = score(e, w);
         if (z > best_z) {
             best_z = z;
             best = w;
         }
     };
+    consider(y0);
     for (int j = 0; j < kMessage; ++j)
         for (int r = 1; r < kTones; ++r) {
             auto y = y0;

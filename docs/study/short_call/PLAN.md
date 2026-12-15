@@ -25,6 +25,12 @@ measurement plan: does the callee find its own call, and only its own? Code: `to
     16 words, which clears the threshold.
   - `top7`: the callee's best template clears the threshold and its tone is the strongest of 16
     in at least 7 of the 13 segments (a neighbour shares at most 6).
+  - `veto` (Mac): the callee's best template clears the threshold and no other word scores above
+    both it and Z_c = 53.0, the Gamma(13, 1) quantile at 0.01 expected noise-only words over
+    2^28 words x 3 bins (16.8 are expected above 43.2, which is what the full decode pays for).
+    The competitor is the bounded search's best word that is none of the callee's 16. Only a
+    credible competitor vetoes: a likelihood-ratio test with a stated threshold, where `top7`
+    counts tones with no fading model.
 
 ## Smoke (throwaway seeds 900001+, 20-40 trials; not results)
 
@@ -33,20 +39,25 @@ loud calls to a neighbour (Codex's objection, confirmed). `decode` lost about 1.
 the template alone at AWGN (40 trials: 97.5 % at -15 dB, 57.5 % at -17), almost all of it
 fundamental (another word outscored the callee's), not the bounded search. `top7` kept the
 template's sensitivity (92.5 % at -17) but accepted 1 of 40 loud neighbour calls on Good at
-+10 dB. Neither arm is tuned on these.
++10 dB. `veto`, added after Mac's derivation and before any reserved seed: 85 % at -17 dB
+(40 trials), 0 of 160 loud neighbour calls accepted on Good at -4 to +10 dB. No arm is tuned on
+these, and no more smoke runs.
 
 ## Runs (seeds 56001-56400, one seed per trial, paired across arms; 8 threads)
 
-1. `--test pd`, both rules, genie and real sync:
+1. `--test pd`, all three rules, genie and real sync:
    AWGN -20 to -13 dB in 0.5 dB steps; Good, Moderate and Poor -14 to -4 dB in 1 dB steps;
    Good again on the clustered address (`--worst`: the largest mean phasor at 0.5 ms of 200,000
    addresses). 400 trials a point.
-2. `--test null`, both rules: 400 seeds x 60 s of noise, every non-overlapping candidate
+2. `--test null`, all three rules: 400 seeds x 60 s of noise, every non-overlapping candidate
    (about 28,800): exceedance rates of the callee's 48-template maximum at per-candidate 1e-1 to
    1e-4 against the union bound, and of the decoder's winner (a selected statistic, no chi-square
    law); acceptances (expected 0).
-3. `--test near`, both rules, genie: a call to a neighbour sharing six random tones at +10 and
-   +25 dB, AWGN, Good, Moderate, Poor, 400 trials a cell.
+3. `--test near`, all three rules, genie: a call to a neighbour sharing six random tones, AWGN,
+   Good, Moderate, Poor, at -12 to +10 dB in 2 dB steps and +25 dB (the danger window is a
+   competitor loud enough to lift the callee's template through the shared tones but not itself
+   credible, so the cells span the floor up), with the callee's address random and clustered
+   (`--worst`), 400 trials a cell.
 
 ## Predictions (computed, session.md)
 

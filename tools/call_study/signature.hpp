@@ -55,7 +55,8 @@ double noiseBin(std::span<const std::complex<float>> x, std::size_t from, std::s
 double score(const Energies& e, const Word& w);  // the fixed-template statistic Z
 // Bounded ordered-statistics decode: the 7 most reliable segments as the information set, their
 // best tones, every single substitution and the pairs among the next three tones (295 words).
-Word decode(const Energies& e);
+// With `exclude`, the best of those words that is none of `exclude` (the strongest competitor).
+Word decode(const Energies& e, std::span<const Word> exclude = {});
 
 double gammaTail(int k, double z);           // P(Gamma(k, 1) > z): Z's law under noise
 double gammaThreshold(int k, double alpha);  // z with gammaTail(k, z) = alpha
