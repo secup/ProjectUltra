@@ -1,12 +1,16 @@
 #include "engine/data_sender.hpp"
 
+#include <algorithm>
 #include <cassert>
+#include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "engine/data_geometry.hpp"
 #include "fec/codec.hpp"
 #include "link/file_stream.hpp"
 #include "link/stream_piece.hpp"
+#include "phy/ofdm.hpp"
 #include "rx/data_shape.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
@@ -110,7 +114,33 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     job.order = orderOf(plan->mark);
     for (const std::uint16_t seq : plan->seqs)
         job.frames.push_back(frameOf(seq, rung, codec));
+    noteBurst(*plan,
+              ofdm ? phy::ofdmShape(kDataOfdmGeometry, rung.code, code.air_bits) : std::nullopt);
     return job;
+}
+
+// The burst as the trace reports it: each slot's unwrapped seq and stream interval, a repeat
+// marked; an OFDM burst's chirp follows the band filter's precursor (tx's layout), a robust
+// burst's starts its audio.
+void DataSender::noteBurst(const link::BurstPlan& plan,
+                           const std::optional<phy::OfdmShape>& shape) {
+    last_burst_.rung = plan.rung;
+    last_burst_.epoch = arq_.epoch();
+    last_burst_.descriptor = shape.has_value();
+    last_burst_.chirp_lead =
+        shape ? static_cast<SampleTime>(tx::ofdmBurstLayout(*shape, plan.seqs.size(), true).lead)
+              : 0;
+    last_burst_.slots.clear();
+    for (std::size_t i = 0; i < plan.seqs.size(); ++i) {
+        const link::StreamPiece& piece = arq_.piece(plan.seqs[i]);
+        const bool repeat =
+            std::find(plan.seqs.begin(), plan.seqs.begin() + static_cast<std::ptrdiff_t>(i),
+                      plan.seqs[i]) != plan.seqs.begin() + static_cast<std::ptrdiff_t>(i);
+        last_burst_.slots.push_back({.seq = arq_.unwrapped(plan.seqs[i]),
+                                     .offset = piece.offset,
+                                     .length = static_cast<std::uint32_t>(piece.bytes.size()),
+                                     .repeat = repeat});
+    }
 }
 
 std::optional<DataSender::Ahead> DataSender::ahead() const {
@@ -175,9 +205,28 @@ bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
             event.info.data(), wire::kAckBlockBytes));
     if (!word || !obeyable(word->rung, ofdm_call_)) {
         turns_->missed(tx::renderedAckSamples());
+        disposition_ = !event.decoded ? TraceDisposition::Missed
+                       : word         ? TraceDisposition::Unobeyable
+                                      : TraceDisposition::Unusable;
         return false;
     }
-    return turns_->acked(*word, tx::ackEndOfSync(event.start - input_latency));
+    const bool answered = turns_->acked(*word, tx::ackEndOfSync(event.start - input_latency));
+    switch (turns_->lastFate()) {
+        case link::AckFate::Applied:
+            disposition_ = TraceDisposition::Applied;
+            break;
+        case link::AckFate::OwnRung:
+            disposition_ = TraceDisposition::OwnRung;
+            break;
+        case link::AckFate::Missed:
+            disposition_ = TraceDisposition::Missed;
+            break;
+        case link::AckFate::Unusable:
+        case link::AckFate::NoWindow:
+            disposition_ = TraceDisposition::Unusable;
+            break;
+    }
+    return answered;
 }
 
 SampleTime DataSender::peerFreeBound() const {

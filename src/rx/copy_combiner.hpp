@@ -47,6 +47,9 @@ bool sameCodeword(std::span<const float> a, std::span<const float> b, double rel
 // |t| 0.05 did). A reception too weak to prove itself stays held until its epoch's capacity or its
 // age pushes it out.
 bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related);
+// The M a proof needs at least, (kMatchZ / (1 - related))^2: a reception whose M is under it is
+// never proven, whatever the codeword.
+double proofFloor(double related);
 
 // What a codeword shares on average with another of its code whose information block differs in
 // a few bits, the seq first: every air bit carrying an information bit, and half the parity.

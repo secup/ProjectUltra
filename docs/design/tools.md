@@ -174,16 +174,23 @@ command line.
 
 ```
 ack_probe fer --snr-db -13[,-12,...] [--fading awgn|good|moderate|poor] [--dial-hz 37]
-              [--cfo-error-hz 0] [--window-s 1.5] [--trials 400] [--seed 1] [--jobs 1]
-              [--require-all 0|1]
-ack_probe noise [--trials 20000] [same channel options] [--seed 1] [--jobs 1]
+              [--cfo-error-hz 0] [--window-s 1.5] [--place-s S] [--trials 400] [--seed 1]
+              [--jobs 1] [--require-all 0|1] [--misses 0|1]
+ack_probe noise [--trials 20000] [--mismatched-ack-db S] [same channel options] [--seed 1]
+                [--jobs 1]
 ack_probe self-test
 ```
 
 - **`fer`**: per SNR, ACKs at uniform starts over the window (after half a second of the channel's
   noise), decoded under the genie acceptance (the sent block): one markdown row with the FER and
-  its 95 % Wilson interval, and the decoded ACKs' worst start error. The window is told the dial
-  plus `--cfo-error-hz` (link's tracking error). `--require-all 1` exits 3 when any trial failed.
+  its 95 % Wilson interval, the decoded ACKs' worst start error, the share of them decided early,
+  their latency (the end of the push the event came in, less the ACK's last sample, as heard:
+  median / max, ms) and the decodes per window. The receiver is fed in 10 ms periods, as a sound
+  card delivers. The window is told the dial plus `--cfo-error-hz` (link's tracking error).
+  `--place-s S` puts every ACK S seconds into the window instead (0: the most search room after
+  it; the window's length: none). `--require-all 1` exits 3 when any trial failed. `--misses 1`
+  prints a line per failed trial: its seed, its start in the window and the room after it
+  (samples), the event's timing error (samples and symbols), its sync statistic, decodes and path.
 - **`noise`**: the channel's noise alone over the window. The acceptance refuses every block, so
   the decoder offers each iteration's decisions, as it would against a check that never matches.
   wire's check (`wire::ackAccepts`) accepts a block under key k exactly when `wire::crc24` of its
@@ -192,8 +199,11 @@ ack_probe self-test
   check, so its false acceptance averaged over the keys is D / 2^b, with no independence assumed.
   The table gives the windows' mean and standard error for b = 6, 8, 10 and 24, the last being
   the false ACK per turn. Also the windows that offered a block, the candidates per window (mean,
-  distinct, most) and the window's best sync statistic on noise (median, p99, p99.9, max). A
-  window must give exactly one event, else the run stops.
+  distinct, most), the decodes per window (mean, most) and the window's best sync statistic
+  (median, p99, p99.9, max). A window must give exactly one event, else the run stops.
+  `--mismatched-ack-db S` puts another call's ACK in the window at S dB (a random block, placed as
+  `fer` places one, refused like every other): the same accounting with an ACK on the air that is
+  not this call's.
 - **`self-test`**: the trial runner (a thread that fails to start leaves the others joined and is
   reported; a trial's exception is reported; one job and two agree in order; workers that cannot
   be stored are reported before any starts: room for them is taken first, since a joinable thread
@@ -202,8 +212,9 @@ ack_probe self-test
   `wire::ackAccepts` takes it under that seed alone), distinct seeds among repeated blocks, and D
   seeds accepting under exactly D of the 2^8 keys, by brute force over 200 windows.
 - A malformed command line exits 2.
-- **In CI**: four ACKs at 0 dB on Good all decode over two jobs; the noise mode over four windows;
-  the self-test; a misspelled option and noise given an SNR, refused.
+- **In CI**: four ACKs at 0 dB on Good all decode over two jobs, and two at the window's first
+  start; the noise mode over four windows, and over two with another call's ACK at 10 dB; the
+  self-test; a misspelled option, noise given an SNR and an ACK placed past the window, refused.
 
 ## ofdm_fer
 
@@ -217,7 +228,7 @@ fec's decode, judged against the sent information. Frame f of a point runs on se
 ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--geometry wide|narrow] [--prior chosen|design|channel] [--pilot-spacing 0]
          [--noise truth|read|flat|residual] [--estimate read|truth|oracle|redecode|resoft]
-         [--if-filter LOW,HIGH]
+         [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
          [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C]
          [--frame-cells N] [--cp N] [--clock-ppm P] [--observations N]
@@ -363,8 +374,13 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   `truth` takes no value from the LTS difference, but its frame still needs a heard
   pair (the estimate's residual CFO and channel reading): a frame whose LTS pair was not heard
   is lost in every mode, and in `read` and `flat` one whose difference gives no reading too.
-- `--if-filter LOW,HIGH`: the receiving radio's IF filter, its -6 dB edges in Hz
-  (`sim::IfFilter`, 100 Hz skirts); the frame is read past its delay. Designed once before any
+- `--if-filter LOW,HIGH[,SKIRT[,TILT]]`: the receiving radio's IF filter, its -6 dB edges in Hz,
+  then its skirt in Hz (`transition_hz`, 100 when not given) and its passband tilt in dB
+  (`tilt_db`, the gain at the upper edge over the lower, 0 when not given, within
+  `sim::kMaxIfTiltDb`), parsed by the tools' one parser (`sweep::parseIfFilter`,
+  `tools/sweep_common/if_filter.hpp`, robust_fer's too). The row and the outcomes name it
+  `LOW-HIGH Hz`, then ` skirt S Hz` and ` tilt T dB` when given otherwise than the default
+  (`sweep::ifFilterText`); the frame is read past its delay. Designed once before any
   worker starts, at the receiver's 48 kHz, and refused unless `sim::IfFilter::design` builds it
   (`sim::isValid`: finite edges, the lower skirt above 0 Hz, the passband wider than one skirt,
   the upper skirt below the Nyquist frequency, a length within `kMaxIfFilterTaps`; and taps that
@@ -483,7 +499,8 @@ Moderate and Poor at 0 and 10 dB at the first.
 The M3 gate (SPEC, M3): a 1 KB file at -10 dB AWGN on every seed, goodput within 10 % of v1 or
 better. The same two whole stations as connect_sweep (`tools/sweep_common`: one station builder
 for both sweeps, so their radios, cards and keying cannot drift apart): A has a file queued
-(`StationCore::sendFile`, random bytes from the seed) and calls B. A run counts **only when it is
+(`StationCore::sendFile`, random bytes from the seed) and calls B (whole calls may swap them:
+Paths, below). A run counts **only when it is
 delivered**: B took a file equal to A's (`takeFile`), A had it acknowledged (`FileSent`), and
 neither end reported `TransferFailed` (nor A `CallFailed`), by the timeout. A handshake failure
 ends the run. After connection, wait for A's FileSent or failure and B's FileReceived, failure
@@ -497,7 +514,8 @@ transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-
 ```
 
 The command line is read as connect_sweep's: an unknown or repeated option, an empty SNR list, a
-value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exits 2.
+value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exits 2, with a line
+naming what it refuses above the usage.
 
 - **Goodput** is the file's bits over A's Connected to its FileSent, on the air: the sender's
   whole transfer, every burst, resend, ACK and turnaround in it. v1's gate reported the same span
@@ -518,6 +536,7 @@ value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exit
   air; a run is a function of its seed alone (Inline stations), so the table is the same for any
   N.
 - **In CI.** 150 bytes at 10 dB AWGN, one seed, delivered; and a misspelled option refused.
+  The whole calls' path options (below) have their own.
 
 Measured (2026-12-13, v2 at 9ac48ebf, macOS, Release; seeds 1-20 per row, 1024 bytes). The rows,
 in order, are these invocations:
@@ -575,7 +594,8 @@ Each worker owns a pair of stations.
   A public ACK verdict alone cannot establish a command or a byte range.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
   connect time when known, confirmed file bytes and the transmitted rung
-  counts when available. Each file counts once on whole delivery. Count
+  counts when available, then the cell's direction, B-to-A SNR, level
+  scripts and geometry (Paths, below). Each file counts once on whole delivery. Count
   through both verdicts on the air clock or charge the timeout. A handshake
   failure ends the call at the caller's failure. A peer that never accepted
   DATA can disconnect without a transfer verdict. Count that disconnect as
@@ -594,7 +614,8 @@ Each worker owns a pair of stations.
   95% of 10,000 whole-seed bootstrap draws, using the same indices in each
   arm. A cell with identical outcomes has no observed spread. The last
   columns record geometry, peak, dial offset, relative card clock error,
-  radio keying and the timeout rounded to air samples. Different radio
+  radio keying and the timeout rounded to air samples, then the cell's
+  direction, B-to-A SNR and level scripts. Different radio
   settings can give identical logs when a call ends before the handshake.
 
 Run `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
@@ -606,7 +627,8 @@ timeout, then the pooled rate and failed airtime against individual calls.
 
 For a paired comparison run
 `python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.
-Match each SNR and seed once, regardless of row order. Require the same
+Match each cell (SNR, direction, B-to-A SNR, level scripts) and seed once,
+regardless of row order; `pairs.csv` and `summary.csv` end with the cell's columns. Require the same
 radio, channel, file size, initial rung, deadline and seed block. Event
 times can diverge. `pairs.csv` gives commands minus hold in delivered
 bits per elapsed second and in elapsed seconds for every seed. A failure
@@ -616,6 +638,51 @@ elapsed time, so read both measures together with the per-arm failures.
 central 95% intervals. Resample the paired differences in seed order with
 the same SplitMix64 draws and ranks as the individual arms. Comparing
 the two separate intervals would discard the pairing.
+
+#### Paths
+
+A whole call's two directions are set apart, for A/Bs whose effect depends on which way a frame
+goes (an ACK that follows the burst's rung) or on a channel that moves during the call:
+
+```
+transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
+               [--direction ab[,ba]] [--level 0:0,60:0,120:-15] [--level-ba T:DB[,...]]
+```
+
+- **Per-direction SNR.** `--snr-db` is the A-to-B SNR (each sender's PEP over the other's noise
+  in 3 kHz), `--snr-ba-db` the B-to-A one; without it each cell runs its `--snr-db` both ways.
+- **Role swap.** `--direction ab` (the default) has A call and send the file to B, `ba` has B
+  call and send it to A: the engine's caller is its file's sender. The stations keep their
+  identities (A is station 0, its dial and card half the offsets below B's; the records' letters
+  are the stations', not the roles), so `ba` carries the file over the B-to-A path. The sender's
+  verdict reads on its own card's clock. A run's result names its two ends by role (`sender_`,
+  `receiver_`), never by letter; the M3 table's A and B are stations, its calls A to B.
+- **Level scripts.** `--level T:DB,...` adds DB dB at T seconds of air time to both directions,
+  linear between points and held past its ends (`sim::LevelProfile`); `--level-ba` gives B to A
+  its own. A falling channel is its points (`0:0,60:-20`). The clock is the air's: t = 0 at the
+  air's first sample, before which the tool places the call (sim's Slow level changes); the
+  caller's first transmitted sample follows by its engine's and radio's latency. The script is
+  keyed to neither that key-down, which an arm could move, nor a call phase or wall time, so two
+  arms on one seed and script meet the same fade at the same air time whatever either sends.
+- **The grid.** Every `--snr-db` with every `--snr-ba-db` and every `--direction`, in that order
+  of nesting; with none of the new options, cell i is the i-th SNR as before. Two cells alike, or
+  an SNR either way outside SPEC's -12 to 25 dB, are refused. A cell's ceilings are at the
+  highest SNR its data direction reaches (its script's highest point).
+- **Geometry.** Wideband only: the engine runs no 500 Hz call yet (`engine::kDataOfdmGeometry`,
+  M5 S6), so `--geometry` takes `wide` alone and every record says so; a static assert names the
+  geometry again when the engine's changes.
+- **Records.** `calls.csv` appends `direction,snr_ba_db,level_ab,level_ba,geometry` (a script's id
+  is its points, `T:DB` joined by spaces, or `none`) and `summary.csv` the first four; the
+  earlier columns keep their places. `check_call_pair.py` reads each cell's sender from its
+  direction and matches each call's cell to its row.
+- **Tests.** `test_transfer_sweep` builds each cell's air as the tool does (`airOf`): both
+  scripts at their air times on both paths, in the level and in the gain; each direction's SNR
+  in its truth and in the gains' ratio; two arms on one seed and script, one quiet and one keying
+  tones at other times, meeting the same response on both paths at every quarter second (a
+  third seed differs); and, isolated, a whole call with `ba` at 15 dB, 100 ppm, delivered B to A
+  with B's verdict on B's clock and B's key-downs and ACK windows as the result's sender's. Each
+  new option's malformed value, and each
+  without `--arm`, exits 2 naming it (`transfer_sweep_refuses_*`).
 
 ## robust_fer
 
@@ -634,7 +701,8 @@ accepts. Frame f of a point runs on seed + f (its content, the noise and the fad
 ```
 robust_fer --rung 1[,2,3] [--modem fsk16|dbpsk|dqpsk|spread] --snr-db S[,S...]
            [--fading awgn|good|moderate|poor] [--dial-hz 7.3] [--clock-ppm 0] [--frames 200]
-           [--seed 1] [--jobs 1] [--require-fer F]
+           [--seed 1] [--jobs 1] [--require-fer F] [--outcomes FILE [--tx-label NAME]]
+           [--read-budget BOUND:READ:PASS] [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
 robust_fer --self-test
 ```
 
@@ -647,8 +715,8 @@ robust_fer --self-test
   shapes (`receiverShapes`), as a station keying it would hold it, every control shape and other
   DATA shape the same: beside the rung's own shape, of the same length, rx would first read each
   frame as that shape (its order between equal lengths is the station's), a failed read no station
-  pays, biasing the CPU, the deadlines and false acceptance. Rung 1 on the spread modem is 2240 air bits for the 480-bit block (rate 3/14, the row
-  `1 spread R3/14`), rung 2 1120 (R3/7), rung 3 560 (R6/7). A modem not in the table, or a frame
+  pays, biasing the CPU, the deadlines and false acceptance. Rung 1 on the spread modem is 2240
+  air bits for the 480-bit block (rate 3/14, the row `1 spread R3/14`), rung 2 1120 (R3/7), rung 3 560 (R6/7). A modem not in the table, or a frame
   fec cannot code (rung 3 on 16-FSK: 484 air bits, not whole bytes), is refused. The row names
   the frame: its rung, its modem and its own code rate.
 - **The SNR is connect_sweep's and transfer_sweep's `--snr-db`.** The radios are theirs
@@ -667,6 +735,37 @@ robust_fer --self-test
   control frame (`wire::parseControl`). A frame is decoded when its first acceptance is the block
   sent; every acceptance of another block is a wrong acceptance (a later copy of the block sent is
   none), so a late exact match never hides an earlier wrong one.
+- **Paired arms (`--outcomes`).** Every frame's outcome is appended to FILE in the tools' one
+  outcome format (`sweep_common/outcomes.hpp`, ofdm_fer's too): geometry `robust` (`robust/ppmP`
+  at `--clock-ppm P`, so arms at two clocks never pair), the IF filter as the rows name it (`none`
+  without one, so arms behind two filters never pair), no pilots, advance, lock error or prior, noise `sim`, tx NAME (default `station`). The lines are
+  the frames the rows count, frame f at seed + f. Two arms built from two TX variants and run on
+  the same seeds pair frame by frame in `ofdm_fer/paired_outcomes.py --by tx` (its whole-seed
+  bootstrap and its one-sided bound on the 50 % point's shift); `robust_fer_writes_its_outcomes`
+  checks the lines against the rows.
+- **Read budget (`--read-budget BOUND:READ:PASS`).** Unbudgeted by default: the receiver's
+  expectation carries no `rx::ReadBudget`, and every read and pass runs. With the option it carries
+  one, decode_bound BOUND and robust costs READ and PASS (whole samples at 48 kHz), on every shape
+  rx tries on the frame's chirp: a station has one robust cost pair (rx.md, Read budget). A frame
+  is its burst's last, so its budget is BOUND: its first read is charged and always runs, the other
+  reading and each later pass run while what was spent and their cost fit (16-FSK's pair
+  3541:339 under 18144 affords all seven later passes, the spread modem's 13838:785 five). Every
+  row (its last column) and every crossing line names the budget, or "no budget". A capped run
+  and an uncapped one on the same seeds and SNR pair frame by frame through `--outcomes` under two
+  `--tx-label` names (`paired_outcomes.py --by tx`); the budget is not in the outcomes' key, so the
+  two arms are one setting. The self-test runs a 16-FSK rung-1 frame refused at -16 dB under its
+  station's pair: its read alone runs no later pass, R + 7 P runs all seven (the unbudgeted frame
+  exactly), R + 7 P - 1 six.
+- **IF filter (`--if-filter LOW,HIGH[,SKIRT[,TILT]]`).** ofdm_fer's option and parser
+  (`sweep::parseIfFilter`): the receiving radio's IF filter (`sim::ReceiverConfig::if_filter` of
+  station B, `stationConfigs`), the sender's radio unfiltered, the same filter whichever modem the
+  frame rides, so `--modem` arms behind it meet one receiver. None when absent: the audio passes as
+  it arrives. #248's 2.4 kHz filter is `300,2700,150`, tilted `300,2700,150,-6` or `...,6`. The
+  filter shapes the noise with the signal (sim.md, Receiver), so in-band SNR is unchanged and what a
+  row measures is the modem's band against the skirts and the tilt: 16-FSK's tones span
+  468.75-2578.125 Hz (bins 10-55 of 1024 at 48 kHz, every third), the spread modem's MSK chips
+  320-2680 Hz (99 % of their power, phy.md). Every row (its last column) and every crossing line names the
+  filter, or "none".
 - **The output.** One markdown row per rung and SNR: frames decoded, the FER and its 95 % Wilson
   interval, the wrong acceptances (they must stay 0), the mean turbo iterations (over every frame, 0
   for a frame no event reported; a frame that failed reports its attempt at the burst's shape), the
@@ -679,15 +778,19 @@ robust_fer --self-test
   percentile by nearest rank, `push max ms` the worst: the CPU a decode adds to the answer deadline,
   on the machine that ran it). Every input is printed as given. After the table, each rung's 50 %
   and 10 % FER points (`sweep::crossingDb`, `tools/sweep_common/statistics.hpp`): the first crossing
-  from the low-SNR side, logit(FER) interpolated linearly in SNR between the two grid points that
-  straddle it, each FER held half a frame inside 0 and 1 (paired_outcomes.py's convention, so a
-  point with no failure is not a zero FER: with n frames a 10 % point needs n > 5); "below" or
-  "above" the grid when it crosses outside it.
+  from the low-SNR side: the first grid point at or under the rate, itself when its FER is exactly
+  the rate (an exact hit, on the last point too: 100 failures in 1,000 frames is 10 %), else
+  logit(FER) interpolated linearly in SNR between it and the point before, each FER held half a
+  frame inside 0 and 1 (paired_outcomes.py's convention, so a point with no failure is not a zero
+  FER: with n frames a 10 % point needs n > 5); "below" or "above" the grid when it crosses outside
+  it. A curve that falls under the rate and comes back to it crosses at the first fall.
 - A row with a wrong acceptance exits 3, as does, with `--require-fer F`, a row whose FER is F or
   more. A malformed command line exits 2 with the usage line: an unknown or repeated option, a value
   that does not parse whole, an OFDM rung, a rung or an SNR given twice (0 and -0, 10 and 10.0 are
   one point), an SNR outside -60..120 dB, a dial past the chirp's +-100 Hz, a clock the cards cannot
-  run (`sweep::clockFits`), no frames, seed + frames past 64 bits, or 0 or over 64 jobs.
+  run (`sweep::clockFits`), no frames, seed + frames past 64 bits, 0 or over 64 jobs, a read
+  budget that is not three whole sample counts of at most an hour at 48 kHz, or an IF filter
+  ofdm_fer refuses (above).
 - **What it leaves out against a station**, so a row is a frame sent once at the call's first
   burst:
   - One frame per burst: rung 1's whole burst (its window is 1), the first of rung 2's three and
@@ -697,12 +800,16 @@ robust_fer --self-test
     of which a spread read searches: its row is the worst read), no refused reception held to
     join a resent copy (rx.md, Recovery: joined receptions), so a retried frame decodes below
     these rows.
-  - PTT radios, no VOX, no level profile, no IF filter, unity receive gain; the burst's mark
+  - PTT radios, no VOX, no level profile, no IF filter without `--if-filter`, unity receive gain;
+    the burst's mark
     UpDown and the expectation naming only the burst sent.
   - What it keeps: the chirp's detection, CFO and timing, the demodulator's own noise and law,
     every shape a station tries before the frame's (their decodes are its CPU) and the CRC's
     acceptance.
-- **In CI**: `--self-test` (the Wilson interval and the crossing on a hand-made curve; the judge on
+- **In CI**: `--self-test` (the Wilson interval and the crossing on hand-made curves, an exact hit
+  on the last and on a lone grid point among them; the IF filter's parse, name and refusal of a
+  fifth field, the receiving station's filter alone, and a 16-FSK frame decoded through #248's
+  2.4 kHz filter tilted -6 dB at -10 dB; the judge on
   events built by hand from blocks packed and sealed by wire: blocks under another key or with a
   reserved bit set are no acceptance, another block accepted first fails the frame even when the
   block sent follows, one accepted after the block sent is a wrong acceptance of a decoded frame;

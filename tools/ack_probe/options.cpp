@@ -47,9 +47,12 @@ std::optional<std::vector<double>> numbers(const std::string& list) {
 }
 
 std::optional<Options> pairs(std::span<const std::string> args, bool noise) {
-    std::set<std::string> known{"fading", "dial-hz", "cfo-error-hz", "window-s",
-                                "trials", "seed",    "jobs"};
-    if (!noise) known.insert({"snr-db", "require-all"});
+    std::set<std::string> known{"fading",  "dial-hz", "cfo-error-hz", "window-s",
+                                "place-s", "trials",  "seed",         "jobs"};
+    if (noise)
+        known.insert("mismatched-ack-db");
+    else
+        known.insert({"snr-db", "require-all", "misses"});
     if (args.size() % 2 != 0) return std::nullopt;
     Options options;
     for (std::size_t i = 0; i < args.size(); i += 2) {
@@ -86,15 +89,23 @@ bool read(const Options& options, Plan& plan) {
         }
     };
     std::uint64_t require_all = 0;
+    std::uint64_t misses = 0;
     real("dial-hz", plan.channel.dial_hz);
     real("cfo-error-hz", plan.channel.cfo_error_hz);
     real("window-s", plan.channel.window_s);
+    const auto given = [&](const char* key, std::optional<double>& out) {
+        if (options.contains(key)) real(key, out.emplace(0.0));
+    };
+    given("place-s", plan.channel.place_s);
+    given("mismatched-ack-db", plan.mismatched_db);
     whole("trials", plan.trials);
     whole("seed", plan.seed);
     whole("jobs", plan.jobs);
     whole("require-all", require_all);
+    whole("misses", misses);
     plan.require_all = require_all == 1;
-    return ok && require_all <= 1;
+    plan.misses = misses == 1;
+    return ok && require_all <= 1 && misses <= 1;
 }
 
 }  // namespace
@@ -118,7 +129,9 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
     if (!fading || !read(*options, plan)) return std::nullopt;
     plan.channel.fading = *fading;
     if (plan.trials == 0 || plan.jobs == 0 || plan.jobs > 64 || plan.channel.window_s <= 0.0 ||
-        plan.channel.window_s > 10.0)
+        plan.channel.window_s > 10.0 ||
+        (plan.channel.place_s &&
+         (*plan.channel.place_s < 0.0 || *plan.channel.place_s > plan.channel.window_s)))
         return std::nullopt;
     return plan;
 }

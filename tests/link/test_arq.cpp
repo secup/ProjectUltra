@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <set>
@@ -362,4 +363,36 @@ ULTRA_TEST(aMaskBitBeyondAShrunkWindowIsProgress) {
     CHECK(tx.onAck(ackOf(rx)) && tx.done());
     const std::vector<link::StreamPiece> delivered = rx.takeDelivered();
     CHECK(delivered.size() == 3 && delivered[0] == payloadOf(0) && delivered[2] == payloadOf(2));
+}
+
+// The call trace's two readings of the sender, across the seq wrap with holes and repeats: each
+// slot's unwrapped seq is its frame's index in the stream, and the ACKs' newly acknowledged
+// intervals name every byte exactly once (a lost ACK names none).
+ULTRA_TEST(unwrappedSeqsAndNewlyAckedBytesFollowTheStream) {
+    constexpr int kFrames = 70'000;
+    ArqSender tx(3);
+    ArqReceiver rx;
+    for (int n = 0; n < kFrames; ++n)
+        tx.push(payloadOf(n));
+    std::vector<int> acked(kFrames, 0);
+    int burst_count = 0;
+    while (!tx.done()) {
+        const std::vector<std::uint16_t> burst = tx.nextBurst();
+        for (const std::uint16_t seq : burst)
+            CHECK(tx.unwrapped(seq) == tx.piece(seq).offset / 2);
+        carry(tx, rx, burst,
+              ++burst_count % 5 == 0 ? std::set<std::uint16_t>{burst.front()}
+                                     : std::set<std::uint16_t>{});
+        if (burst_count % 7 == 0) {
+            tx.onNoAck();
+            CHECK(tx.newlyAcked().empty());
+            continue;
+        }
+        CHECK(tx.onAck(ackOf(rx)));
+        for (const ArqSender::Interval& interval : tx.newlyAcked()) {
+            CHECK(interval.length == 2 && interval.offset % 2 == 0);
+            ++acked[interval.offset / 2];
+        }
+    }
+    CHECK(std::all_of(acked.begin(), acked.end(), [](int n) { return n == 1; }));
 }

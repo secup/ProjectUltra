@@ -87,6 +87,50 @@ set by the protocol (when the peer hears again, from its announced deaf-after), 
 a thread ran; `not_before` carries it. The real-time gate checks that real decodes stay inside
 `C_max` (SPEC, Real-time gate).
 
+**Decode costs.** `StationSettings::decode_costs` declares, in samples of real time, the most this
+station takes for one OFDM read after a member's last sample (a front end and a refused decode,
+per CFO hypothesis: `read_bound`) and for the re-read of a failed one (`reread_bound`). A failed
+member can take three reads: the primary, the alternate CFO grid when the first read's CFO was
+off its prior, and the re-read. rx gives member m the budget end(last) + decode_bound - end(m),
+end(last) being the burst's last place, rounded up (rx.md, Read budget), whether the descriptor
+decoded or not: a burst fills every place, so its last member is the last place either way;
+the primary always runs, and the alternate and the re-read each run only while the costs already
+spent plus their own bound fit it. A rule from settings, never from a clock, so Inline replays
+exactly. Every member before the last has its successor's air behind it; only a slow station's
+last member skips (and is resent the next round).
+- **The default costs nothing**: the simulator's station reads everything, as before the rule. A
+  real station sets its platform's costs; the app's come from a measurement like the one below.
+- **Where it applies.** Every frame the station expects carries its budget (`readBudget(settings)`:
+  its decode bound and both modems' costs). A call's data: given to its `DataReceiver`, which puts
+  it on each `rx::Expectation`, robust call or OFDM. Every other frame (a Connect, an answer, the
+  call's control frames): on the expectation each acceptance sets (`callExpectation`), with
+  decode_bound alone, since a control frame heads no burst; a Connect's other CFO reading and a
+  retried one's join are reads like any frame's, and decode_bound promises every answer. The
+  default's zero costs fit any budget (rx refuses a read only when what it has spent plus its cost
+  exceeds what is left), so one path serves every station.
+- **The slowest supported station** (`kSlowestStationDecodeCosts`, a Pi 5): measured with
+  `ofdm_fer` in Release on one thread, ITU Poor, rung 13, every first read failing, 400 frames per
+  geometry, four such processes loading the four cores (65 C, not throttled). Worst cases: front
+  end plus refused decode 235.7 ms (500 Hz; wideband 210.2), re-read 249.3 ms (wideband; 500 Hz
+  222.2); load moved them by a factor of about 1.09. The margin is the throttled clock: the Pi 5
+  falls from 2.4 to 1.5 GHz hot, a factor of 1.6. So read_bound = 1.6 x 236 ms = 378 ms (18 144
+  samples) and reread_bound = 1.6 x 249 ms = 399 ms (19 152).
+- **The robust DATA frame** (rx's iterative demapping): `robust_read_bound` is every shape's first
+  decode and `robust_pass_bound` each further demapping pass, which rx's pass loop runs only while
+  the costs already spent plus one more pass fit the same budget (a rule from settings, as the
+  OFDM re-read). The slowest station's, measured on the Pi 5 (GCC 14.2.0 Release, four loaded
+  processes at 2.4 GHz, not throttled; rx.md, Decode costs) and scaled by the same 1.6: the read
+  46.1 ms worst loaded push, 1.6 x 46.1 ms = 73.8 ms (3 541 samples); one more pass 4.41 ms, 1.6 x
+  4.41 ms = 7.06 ms (339). Its worst frame, the read and seven passes, is 5 914 samples; with a join
+  chain 8 626; both well inside read_bound.
+- **Checks.** A member's worst chain, 2 x read_bound + reread_bound (1.155 s at the slowest), fits
+  within one member's air (1.272 s), so reads never queue (asserted by rx on its expectation).
+  A station's decode bound covers one read of either kind, so its last member's primary and its
+  robust frame's first decode never answer late, and its costs are not negative (`validStationSettings`, asserted at construction: rx always
+  runs the primary). The slowest station, declaring decode_bound = read_bound, answers inside
+  the envelope (`test_answer_envelope`); its alternate and re-read do not fit there and are
+  skipped. A station with ordinary buffers and CAT has about 1 s.
+
 ## What is built (M2)
 
 `StationCore` runs Inline; `Threading::Threads` comes with the real-card engine (asserted until
@@ -399,10 +443,107 @@ member: its readings stay NaN.
 - **Lifetime.** The static is destroyed after every station built after it, so it outlives every
   pending reader that borrowed one; it never changes after construction, and `reduce` is const, so
   every station's worker reads it without a lock.
-- **Readings only.** No decision reads them yet: rate's calibrated predictor comes next, and
-  until it lands the rung decisions are what they were.
+- **Read by the OFDM rung command** (below), when the station has a policy; without one they
+  are readings only.
 - Pinned by `aFileCrossesInOfdmBursts`: every decoded DATA member carries ten values in [0, 1],
   every descriptor none (26 and 2 at rung 5); without the reducer every member fails.
+
+## The OFDM rung command (M5 S5b)
+
+On an OFDM call the data receiver closes each burst in this order (`OfdmWishes`):
+
+1. link's commander takes the burst (`RungCommander::burst`) with the rung it proved: its decoded
+   descriptor's, else an accepted member's read rung.
+2. A decoded descriptor retires the outstanding command (`RungCommander::retire`, link.md, One
+   command outstanding): between OFDM rungs a missed command and one still on its way look the
+   same, so only this burst's evidence may say it again.
+3. rate's controller weighs the burst (`rate::OfdmBurstView`: the descriptor's rung and frame
+   count, the read rung, each member's `MemberInformation` and whether wire accepted its block)
+   and wishes; `want` passes the wish to link, which ignores it while a command is out.
+4. The ACK is planned with the commander's `ackRung`.
+
+- **Only the sent members are weighed** (defensive). rate's `weigh` takes at most the decoded
+  descriptor's frame count of slots. rx accepts only a descriptor whose count is the expected
+  burst's (`OfdmBurstReader`'s parse), so today every slot is sent; `ofdmSlots` keeps a slot past
+  the count, whose noise would read as a fade, out of the controller should that change.
+- **A descriptor alone** (defensive: rx closes a burst only once every slot of its shape has its
+  event, `OfdmBurstReader::done`, the stream's end failing the rest). A burst closed on its decoded
+  descriptor before any member would be settled and counted, the commander following its rung as
+  from a decoded member (the next burst is expected there; nothing is answered), and retire the
+  command (step 2), but never be weighed: its members' absence is rx's, not the channel's, and rate's `weigh` would read
+  the announced members as a total fade. The controller is not told: its settled rung follows at its
+  next weighed burst, which carries its own descriptor or read rung and its own accepted flag, and
+  it makes no wish in between, so nothing decides on the stale settlement. A scripted wish it
+  triggers goes out on the next ACK.
+
+The render-ahead cache cannot outrun the retirement: it is keyed by rung and air, and the next
+burst is cut by `nextJob` only after the ACK is decided.
+
+- **The policy.** `StationSettings::ofdm_rate`, a `std::optional<rate::OfdmRatePolicy>` (H, C_sr,
+  the bound): absent, an OFDM call holds its first rung. src holds no value; the app's comes from
+  the campaigns, with its provenance in rate.md. `full_rate` per rung is `fullRateBps` / 8 from
+  the call's announced deaf-afters, the peer sending.
+- **Scripted wishes (harness only).** `StationSettings::scripted_ofdm_wishes`, for campaign C_sr:
+  at the call's n-th settled burst (one that proved a rung, counted from 1), the scripted rung
+  goes to `want` in place of the controller's wish, which the controller still computes so its
+  window stays the call's. They work with or without a policy. OFDM rungs only, n strictly
+  increasing (`validScriptedWishes`); `validStationSettings` checks them and the policy, and
+  StationCore asserts it.
+- **Never silent.** Every scripted wish is traced (`TraceKind::Scripted`, after its burst's
+  Settled): Taken (the outstanding command), Ignored (link refused it), then for a taken one
+  Carried (a burst settled at its rung) or Retired (a descriptor settled another rung first). A
+  campaign classes a script with no trace record as no trigger, and a taken one with neither
+  ending as unresolved.
+- Pinned by `test_ofdm_wishes`: the order, retirement, each outcome, and the controller's wish
+  replaced by a script.
+
+## The call trace (M5)
+
+A tool that scores whole calls (the call harness) needs to know what each call did, turn by turn,
+on both ends. With `StationSettings::trace_capacity` above 0, control records it as value records
+(`engine/call_trace.hpp`, `CallTrace`) in a preallocated single-producer queue that the frontend
+drains with `takeTraces`. Nothing in the station reads the trace back. With it off, nothing is
+recorded, and a call puts the same samples on the air with it on or off (the test
+`theTraceChangesNothingOnTheAir`). A record that finds the queue full is lost and latches
+`traceOverflowed`, which makes the run's trace incomplete; a tool treats that as fatal.
+
+Every record carries the call's generation and a time on the recording station's clock: a
+key-down's records the frames' end of its report, every other record the control step that decided
+it (the time FrameHeard, AckHeard and FileReceived carry). Only `chirp_at` names the anchor on the
+air, and the two ends pair on it. Byte
+ranges are stream-relative: the 8-byte stream header at offsets 0 to 7, file byte i at 8 + i.
+
+The sender (A) records:
+- **DataKeyDown**, at each DATA burst's key-down report: its turn (one per key-down), the chirp's
+  first sample on the air (the report's frame start plus the burst layout's lead), its frames' end,
+  the rung and move epoch it was sent at, its slot count and whether it carried a descriptor.
+- **Member**, one per slot: the slot, its seq (counted from the transfer's first frame through every
+  16-bit wrap), its stream interval, and whether it pads the burst by repeating an earlier slot.
+- **AckDisposition**, exactly one per turn: Applied, OwnRung (a usable word commanding the
+  sender's own rung), Unusable (decoded but refused, by wire or by ARQ), Unobeyable (a rung the call
+  cannot take), Missed (nothing decoded), Closed (the receiver's Close), Expired (decoded past the
+  link-lost deadline), or Pending (still open when the trace was finished), with the word when one
+  decoded.
+- **Acknowledged**: each stream interval that verdict newly acknowledged.
+- **Recut**: the rung move it caused (a command obeyed, or the sender's own step down): the rung
+  asked for, whether the move was accepted (a re-cut can be refused by the epoch cap), and the rung
+  and epoch after it.
+- **LateAck**: a decoded word for a turn no longer open. This is a diagnostic, outside the one
+  verdict per turn.
+
+The receiver (B) records:
+- **Covered**: each stream interval ARQ delivered, with the burst it was read in.
+- **Settled**: each burst it closed (one per closing event, answered or not): its local burst number,
+  the chirp's sync less the input latency (on B's air clock), the rung its members were read at, the
+  descriptor's rung and epoch (unset when the descriptor was lost), and how many members decoded and
+  failed.
+- **AckSent**: each ACK's key-down report, with the burst it answers and the word as keyed.
+
+Turns and bursts are local counters; a tool pairs A's turn with B's burst by their chirp times
+(the clean-call test holds them within 48 samples). `finishTrace`, called by a tool after it has
+stopped the station at a forced end, gives a still-open turn its Pending verdict; `takeTraces` then
+drains what is left, and nothing is recorded after it. An ordinary `takeTraces` never decides
+anything.
 
 ## Deafness
 

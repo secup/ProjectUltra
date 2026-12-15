@@ -27,8 +27,8 @@ Built in this order, each with its tests:
 3. `fading_tap`, `path`: Watterson fading (ITU-R F.1487) and the dial offset on the analytic
    signal.
 4. `transmitter`: the analytic signal once per sender, the radio's ALC and PA.
-5. `receiver`, `if_filter`: the noise floor, the IF filter, the RX gain and the card's full
-   scale, zeros while keyed.
+5. `receiver`, `if_filter`, `if_tilt`: the noise floor, the IF filter and the chain's tilt, the
+   RX gain and the card's full scale, zeros while keyed.
 6. `keying`: PTT and VOX, with the radio's T/R timing.
 7. `card`: the virtual sound card on its own clock (`dsp::Resampler` both ways).
 8. `air`: the channel server, every station and every pair on the master clock.
@@ -108,6 +108,44 @@ pair may carry a `LevelProfile`, added to its `snr_db` over air time:
   another rate would put its edges elsewhere on the receiver's samples.
   The IF has linear phase. The model omits the frequency-dependent group delay of
   real crystal and mechanical filters, which can consume part of the OFDM guard.
+- The receive chain tilts the passband (`tilt_db`, `if_tilt`). Crystal-filter slope, audio
+  coupling and EQ move the gain a few dB across it, for the signal and the antenna noise alike,
+  so per-tone noise levels differ across the band as on a radio. tilt_db is the gain at the upper
+  -6 dB edge over the lower one, linear in dB, 0 dB midway between them: T(f) = 10^(tilt_db (f -
+  m) / (high - low) / 20). A linear-phase FIR carries it. `IfFilter::design` convolves it with the
+  band taps into one odd symmetric set, so `Receiver` and its latency (taps / 2 + block) are
+  unchanged.
+  - The FIR is a least-squares fit on a uniform grid over the whole band. The cosines are
+    orthogonal there, so the fit is the target's DFT, truncated, and a longer FIR only adds
+    terms. The target is T over the fitted range, low - tr / 2 .. high + tr / 2 (wherever the
+    band filter is above its stopband). Outside it the band filter's stopband hides the target,
+    so only its height matters: the slope eases to flat over one transition width (sooner at
+    0 Hz or fs / 2). The slope stays continuous, so the terms fall as 1 / j^3. In a prototype at
+    a 0.05 dB budget, a held, kinked completion needed 1.8-4.8 times the taps, and a fit over the
+    fitted range alone reached gains of 1e7-1e9 outside it on the 2.6 kHz filters.
+  - The length is the shortest, from one tap, whose error |FIR / T - 1| over the fitted range is
+    within e = 10^(-kIfStopbandDb / 20) (0.0087 dB). The error is bounded over the continuum, not
+    a grid (`dsp/response_bound.hpp`: the grid's worst plus the response's and the target's
+    curvature between points). e is the band filter's own flatness, so the model keeps one error
+    budget. A tilt that needs more than the band filter's Kaiser estimate is refused. With no
+    tilt the FIR is the unit impulse, so the taps are the band filter's bit for bit.
+  - The promise composes. In the flat band |H / T - 1| <= e_B (1 + eps) + eps <= e (2 + e) (0.017
+    dB), where e_B is the band filter's error and eps the FIR's. In the stopbands |H| <= e_B S, where S
+    is the FIR's bounded peak outside the fitted range. So the band filter rejects by
+    kIfStopbandDb plus S over T's flat-band peak (never less), and |H| stays e max T down.
+  - |tilt_db| <= `kMaxIfTiltDb`, 12 dB; past it, or not finite, the config is refused. Measured
+    (Release, 2026-12-15):
+
+    | filter (-6 dB, skirt) | +-3 dB | +-6 dB | +-12 dB | band taps |
+    | --- | --- | --- | --- | --- |
+    | 300-2900 Hz, 150 Hz | 189 / 187 taps | 319 / 331 | 391 / 383 | 1181 |
+    | 300-2700 Hz, 150 Hz | 203 / 199 | 337 / 339 | 389 / 383 | 1181 |
+    | 1250-1750 Hz, 100 Hz | 567 / 567 | 671 / 669 | 803 / 797 | 1771 |
+
+    The FIR's bounded error was 0.93-1.00e-3. On a 2^20-point grid the cascade's flat-band error
+    was at most 1.59e-3 (0.014 dB), and its stopbands were at least 60.3 dB under its flat-band
+    peak (tilts 0-12 dB, filters 200 Hz to 3.2 kHz wide). At +-12 dB a 500 Hz filter's group
+    delay grows from 18 to 28 ms. A design takes at most 0.3 s, 1.2 s for a 200 Hz filter.
 - While keyed, the antenna is disconnected (the filter sees zeros) and the audio is muted
   (the card hears exact zeros). The noise is drawn on every sample anyway, so its realisation
   depends on the sample index alone, never on when the station transmits.
@@ -219,7 +257,13 @@ autocorrelation exp(-2 pi^2 sigma_f^2 tau^2) within standard-error bounds; a pat
 response against `frequencyResponse` (exact on analytic input); chunk invariance; the
 transmitter's quiet pass-through, overdrive held at the output PEP, and its ALC attack and release
 time constants; the IF filter's promise (and that two taps fewer miss it), its -6 dB edges
-and its stopbands through the receiver (750 Hz too, where a design at twice the rate would pass); the noise floor at the RX gain; the gain and the card's
+and its stopbands through the receiver (750 Hz too, where a design at twice the rate would pass);
+the tilt (`test_if_tilt.cpp`): at +-3, +-6 and +-12 dB on 300-2900 and 300-2700 Hz, the FIR's
+bound within e, the cascade's measured flat-band error within e (2 + e), its -6 dB edges at half
+the stated gain and its stopbands 60 dB under its flat-band peak; noise through a +12 dB
+receiver 8.31 dB stronger at 2500 Hz than at 700 Hz, within four standard errors of 11 bins over
+400 blocks plus the promise; no tilt giving the band filter's taps bit for bit; a tilt past 12
+dB or not finite refused; the noise floor at the RX gain; the gain and the card's
 clip; zeros while keyed; the noise realisation independent of keying; PTT keying after the
 command latency and the relay, VOX's lost attack and its hang, a gap inside the hang kept as one
 transmission; through the channel server, a tone at its SNR and its dial offset, a keyed

@@ -55,6 +55,12 @@ class RungCommander {
     std::optional<SampleTime> burst(SampleTime chirp_start, bool mark,
                                     std::optional<RungCode> decoded_at);
 
+    // Between OFDM rungs the mark stays, so nothing tells a missed command from one still on its
+    // way: each decoded descriptor settles its burst, and the command it did not carry is retired.
+    // rate commands again only on that burst's own evidence, so every climb on the air has its own
+    // eligible burst behind it (link.md, One command outstanding). Robust rungs never call it.
+    void retire() { outstanding_.reset(); }
+
     // The ACK's rung word: the outstanding command, or kNoRung. Never the rung the commander holds
     // as the sender's: a sender hearing its own rung commanded knows the two ends disagree.
     RungCode ackRung() const { return outstanding_.value_or(kNoRung); }

@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "rx/read_budget.hpp"
+#include "sim/if_filter.hpp"
 #include "sim/path.hpp"
 
 namespace ultra::robustfer {
@@ -39,6 +41,17 @@ struct Plan {
     std::uint64_t seed = 1;  // frame f of a point runs on seed + f
     std::uint64_t jobs = 1;
     double require_fer = 2.0;  // exit 3 when a row's FER reaches it; above 1, never
+    // --outcomes: every frame's outcome appended to this file in ofdm_fer's outcome format, the
+    // arm named tx_label, so two runs on the same seeds pair frame by frame
+    // (tools/ofdm_fer/paired_outcomes.py --by tx).
+    std::string outcomes;
+    std::string tx_label = "station";
+    // --read-budget BOUND:READ:PASS, samples at 48 kHz: the station's read budget on every frame
+    // (rx::ReadBudget's decode_bound and robust costs); none: unbudgeted, every read and pass runs.
+    std::optional<rx::ReadBudget> read_budget;
+    // --if-filter LOW,HIGH[,SKIRT[,TILT]]: the receiving radio's IF filter (sweep::parseIfFilter);
+    // none: the audio passes as it arrives.
+    std::optional<sim::IfFilter> if_filter;
 };
 
 // The plan of `args` (argv after the program name); none when an option is unknown or repeated, a

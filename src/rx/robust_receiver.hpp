@@ -24,6 +24,7 @@
 #include "rx/acceptance.hpp"
 #include "rx/copy_combiner.hpp"
 #include "rx/ofdm_burst_reader.hpp"
+#include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
@@ -74,6 +75,9 @@ struct Expectation {
     // A matching chirp may head a control frame or an OFDM burst.
     // An accepted control frame cancels the provisional descriptor and all members.
     std::optional<OfdmBurstExpectation> ofdm_burst{};
+    // The station's time to read (rx.md, Read budget), robust frames and OFDM members alike;
+    // none: every read runs.
+    std::optional<ReadBudget> read_budget{};
 };
 
 // The robust decoding a push ran, what a station's time guard prices with its modem's decode
@@ -153,7 +157,9 @@ class RobustReceiver {
 
     // The analytic samples held: at most two of the longest chirp-and-frame (or burst) spans.
     std::size_t bufferedSamples() const { return history_.size(); }
-    // Refused receptions held for later copies: every frame that decodes withdraws its own.
+    // Refused receptions held for later copies. A frame that decodes withdraws those its codeword
+    // proves its copies (provenSameCodeword); the rest wait for their epoch's capacity or their
+    // age.
     std::size_t heldReceptions() const { return combiner_.size(); }
     // The OFDM frames whose channel evidence the call's pool holds (prior_pool.hpp).
     // The latest path's.
@@ -250,6 +256,8 @@ class RobustReceiver {
     };
     void reserveDemapping();
     std::size_t passesOf(std::size_t shape) const;
+    void startAllowance(const Candidate& candidate, std::size_t shape, std::size_t member);
+    SampleTime worstWork(std::size_t shape) const;
     fec::DecodeOutcome decodeBlock(std::size_t shape, phy::Rereader& rereader,
                                    std::span<std::uint8_t> info);
     fec::DecodeOutcome decodeAgain(std::size_t shape, phy::Rereader& rereader,
@@ -304,6 +312,9 @@ class RobustReceiver {
     phy::SymbolReread joined_reread_{0};
     phy::FrameQuality quality_{};  // the last frame demodulated (decodeAt)
     DecodeWork work_{};            // the current push's or finish's (work())
+    // The frame being tried's decodes against its read budget (startAllowance), at these costs.
+    FrameAllowance allowance_;
+    RobustReadCosts costs_{};
 };
 
 }  // namespace ultra::rx

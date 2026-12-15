@@ -94,7 +94,7 @@ ULTRA_TEST(anEarlierCallsAckIsRefusedInALaterCall) {
 }
 
 // A CRC-24 detects every single-bit error, in the content and in the CRC itself.
-ULTRA_TEST(everySingleBitErrorIsRefused) {
+ULTRA_TEST(everySingleBitErrorInAnAckIsRefused) {
     const std::uint32_t key = keyOf("W1AW", "VE2ABC");
     const auto block = sealAck(kWord, key);
     for (std::size_t bit = 0; bit < kAckBlockBytes * 8; ++bit) {

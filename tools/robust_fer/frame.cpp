@@ -40,15 +40,18 @@ constexpr const char* kReceiver = "W1AW";
 constexpr std::uint16_t kCallSeq = 1;
 
 // The receiver's expectation in a data session sending `shape`, as engine's DataReceiver sets it:
-// DATA blocks under the call's key, anything else under the pair's, and the burst of that shape
-// (engine::burstExpectation's at a rung), its window the one frame sent.
-rx::Expectation expectationOf(const rx::RobustShape& shape, const CallKeys& keys) {
+// DATA blocks under the call's key, anything else under the pair's, the burst of that shape
+// (engine::burstExpectation's at a rung), its window the one frame sent, and the station's read
+// budget if it has one.
+rx::Expectation expectationOf(const rx::RobustShape& shape, const CallKeys& keys,
+                              const std::optional<rx::ReadBudget>& read_budget) {
     rx::Expectation expected;
     expected.accepts = [keys](std::span<const std::uint8_t> info) {
         const std::uint32_t key = info.size() * 8 == rx::kDataInfoBits ? keys.data : keys.control;
         return wire::infoBlockAccepts(info, &key);
     };
     expected.burst = rx::BurstExpectation{.member = shape, .members = 1};
+    expected.read_budget = read_budget;
     return expected;
 }
 
@@ -209,17 +212,22 @@ std::vector<float> FrameRunner::burstAudio(std::span<const std::uint8_t> block) 
     return tx::renderJob(job, sweep::kPeak, 0);
 }
 
+std::array<sim::StationConfig, 2> stationConfigs(const FrameSetup& setup) {
+    const sweep::Radios radios{.dial_hz = setup.dial_hz, .clock_ppm = setup.clock_ppm};
+    std::array<sim::StationConfig, 2> configs{sweep::stationConfig(radios, -1.0),
+                                              sweep::stationConfig(radios, 1.0)};
+    configs[1].receiver.if_filter = setup.if_filter;
+    return configs;
+}
+
 FrameResult FrameRunner::run(std::uint64_t seed) const {
     const CallKeys keys = callKeys();
     const std::vector<std::uint8_t> block = drawBlock(seed, keys.data);
     const std::vector<float> audio = burstAudio(block);
-    // The sweeps' radios: A sends (its dial and card off by half one way), B receives.
-    const sweep::Radios radios{.dial_hz = setup_.dial_hz, .clock_ppm = setup_.clock_ppm};
-    const std::array<sim::StationConfig, 2> configs{sweep::stationConfig(radios, -1.0),
-                                                    sweep::stationConfig(radios, 1.0)};
+    const std::array<sim::StationConfig, 2> configs = stationConfigs(setup_);
     const std::array<sim::PairConfig, 1> pairs{
         {{.from = 0, .to = 1, .snr_db = setup_.snr_db, .fading = setup_.fading}}};
-    const rx::Expectation expected = expectationOf(shape_, keys);
+    const rx::Expectation expected = expectationOf(shape_, keys, setup_.read_budget);
     rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts);
     receiver.setExpectation(expected, 0);
     Player player(audio);

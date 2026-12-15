@@ -6,12 +6,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
 #include "audio/playout.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "engine/call_trace.hpp"
+#include "engine/ofdm_wishes.hpp"
+#include "rate/ofdm_controller.hpp"
+#include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
 #include "wire/station.hpp"
 
@@ -27,6 +32,23 @@ enum class Threading : std::uint8_t {
     Threads,
 };
 
+// The most a station takes, in samples of real time, at worst: one OFDM read after a member's last
+// sample (a front end and a refused decode, per CFO hypothesis), and the re-read of a failed one;
+// the robust DATA frame's read (every shape's first decode) and each further demapping pass.
+struct DecodeCosts {
+    SampleTime read_bound = 0;
+    SampleTime reread_bound = 0;
+    SampleTime robust_read_bound = 0;
+    SampleTime robust_pass_bound = 0;
+};
+
+// The slowest supported station's (a Pi 5), measured loaded and scaled to its throttled clock
+// (engine.md, Decode costs).
+inline constexpr DecodeCosts kSlowestStationDecodeCosts{.read_bound = 18'144,
+                                                        .reread_bound = 19'152,
+                                                        .robust_read_bound = 3'541,
+                                                        .robust_pass_bound = 339};
+
 struct StationSettings {
     wire::Callsign callsign;
     double peak = 0.5;  // the transmit analytic envelope's largest value, in full scale
@@ -41,6 +63,14 @@ struct StationSettings {
     // (data_geometry.hpp, framesRenderedAhead). The default is the slowest supported station's
     // (a Pi 5, ~3-4x the Windows desktop's 30-90 ms per frame), with margin.
     SampleTime frame_render_bound = 12'000;
+    // The call trace's room (call_trace.hpp): 0, off, records nothing. A tool sizes it for what it
+    // drains between takeTraces calls; a record that finds it full is lost and latches
+    // traceOverflowed.
+    std::size_t trace_capacity = 0;
+    // This platform's decode costs (docs/design/engine.md, Decode costs): rx runs a member's
+    // alternate CFO read and its re-read only while they fit its budget. The default costs
+    // nothing (the simulator's station, which reads everything); a real station sets its own.
+    DecodeCosts decode_costs{};
     bool take_calls = true;  // answer a Connect addressed to this station
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
@@ -48,6 +78,12 @@ struct StationSettings {
     // The calls' data rung until a connect-time pick exists (session::CallSettings::data_rung, M5
     // S1-S3): both stations must be given the same one.
     RungCode data_rung{1};
+    // The OFDM rung command at the receiver (docs/design/engine.md, The OFDM rung command): the
+    // controller's measured H, C_sr and bound. Absent (the default), an OFDM call holds its first
+    // rung. No value exists in src: the app's is set from the campaigns (rate.md).
+    std::optional<rate::OfdmRatePolicy> ofdm_rate;
+    // A harness's scripted wishes (campaign C_sr, never the app's): see ScriptedWish.
+    std::vector<ScriptedWish> scripted_ofdm_wishes;
 };
 
 enum class StationEventKind : std::uint8_t {
@@ -110,6 +146,17 @@ SampleTime answerLateness(const StationSettings& settings, SampleTime period);
 // a frontend checks it before it builds the station.
 bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
 
+// Whether `settings` can build a station: decode costs not negative, a decode bound that covers
+// one read of either kind (rx always runs an OFDM member's primary read and a robust frame's first
+// decode, so a shorter bound answers late), scripted wishes as validScriptedWishes accepts, and a
+// policy the controller accepts. A tool checks before constructing; StationCore asserts it.
+bool validStationSettings(const StationSettings& settings);
+
+// The read budget every data frame this station expects carries (rx.md, Read budget): its decode
+// bound and both modems' decode costs. The default station's costs nothing, so it reads
+// everything.
+rx::ReadBudget readBudget(const StationSettings& settings);
+
 class StationCore {
    public:
     explicit StationCore(const StationSettings& settings);
@@ -151,6 +198,16 @@ class StationCore {
 
     // Frontend, one thread: moves the events since the last poll into `events`; returns how many.
     std::size_t poll(std::span<StationEvent> events);
+
+    // The call trace (StationSettings::trace_capacity), frontend thread: moves the records since
+    // the last take into `records`; returns how many. Taking never decides anything.
+    std::size_t takeTraces(std::span<CallTrace> records);
+    // A record was lost to a full trace: the run's trace is incomplete.
+    bool traceOverflowed() const;
+    // Ends the trace: an ACK window still open gets its Pending verdict, then takeTraces drains
+    // what is left. For a tool's forced end, with the station no longer running (Threads: after
+    // stop()); the station records nothing after it.
+    void finishTrace();
 
     // Samples the card has delivered: the station's clock.
     SampleTime now() const;

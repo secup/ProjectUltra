@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -137,49 +138,65 @@ bool finished(const End& sender, const End& peer) {
     return sender.done() && (sender.call_failed || peer.done() || peer.disconnected_at >= 0);
 }
 
-// The run's result from each end's events, each on its own card's clock (`ppm`: A's, B's).
-TransferResult resultOf(const End& end_a, const End& end_b, const std::array<double, 2>& ppm,
+// The run's result from each end's events, each on its own card's clock (`ppm`: the sender's, the
+// receiver's).
+TransferResult resultOf(const End& sender, const End& receiver, const std::array<double, 2>& ppm,
                         bool file_matches) {
     TransferResult result;
     result.file_matches = file_matches;
-    result.a_sent = end_a.sent_at >= 0;
-    result.b_received = end_b.received_at >= 0;
-    result.a_failed = end_a.failed;
-    result.a_call_failed = end_a.call_failed;
-    result.b_failed = end_b.failed;
-    result.a_end = end_a.why;
-    result.b_end = end_b.why;
-    result.delivered = result.a_sent && result.b_received && result.file_matches &&
-                       !result.a_failed && !result.b_failed;
-    const double a_ppm = ppm[0];
-    const double b_ppm = ppm[1];
-    result.connected_s = end_a.connected_at < 0 ? 0.0 : airSeconds(end_a.connected_at, a_ppm);
-    result.received_s = end_b.received_at < 0 ? 0.0 : airSeconds(end_b.received_at, b_ppm);
-    result.sent_s = end_a.sent_at < 0 ? 0.0 : airSeconds(end_a.sent_at, a_ppm);
+    result.sender_sent = sender.sent_at >= 0;
+    result.receiver_received = receiver.received_at >= 0;
+    result.sender_failed = sender.failed;
+    result.sender_call_failed = sender.call_failed;
+    result.receiver_failed = receiver.failed;
+    result.sender_end = sender.why;
+    result.receiver_end = receiver.why;
+    result.delivered = result.sender_sent && result.receiver_received && result.file_matches &&
+                       !result.sender_failed && !result.receiver_failed;
+    const double sender_ppm = ppm[0];
+    const double receiver_ppm = ppm[1];
+    result.connected_s =
+        sender.connected_at < 0 ? 0.0 : airSeconds(sender.connected_at, sender_ppm);
+    result.received_s =
+        receiver.received_at < 0 ? 0.0 : airSeconds(receiver.received_at, receiver_ppm);
+    result.sent_s = sender.sent_at < 0 ? 0.0 : airSeconds(sender.sent_at, sender_ppm);
     const auto seconds = [](SampleTime at, double card_ppm) {
         return at < 0 ? -1.0 : airSeconds(at, card_ppm);
     };
-    result.a_failed_s = seconds(end_a.failed_at, a_ppm);
-    result.b_failed_s = seconds(end_b.failed_at, b_ppm);
-    result.a_last_decoded_s = seconds(end_a.last_decoded_at, a_ppm);
-    result.b_last_decoded_s = seconds(end_b.last_decoded_at, b_ppm);
-    result.a_last_answered_s = seconds(end_a.last_answered_at, a_ppm);
-    result.a_ack_windows = end_a.ack_windows;
-    result.a_ack_decoded = end_a.ack_decoded;
-    result.a_ack_answered = end_a.ack_answered;
-    result.a_ack_late = end_a.ack_late;
-    result.a_keydowns_since_answered = end_a.keydowns_since_answered;
-    for (const SampleTime start : end_a.unanswered)
-        result.a_unanswered_s.push_back(airSeconds(start, a_ppm));
-    result.a_keydowns = end_a.keydowns;
-    result.b_keydowns = end_b.keydowns;
-    result.b_fsk_found = end_b.found[0];
-    result.b_fsk_decoded = end_b.decoded[0];
-    result.b_dqpsk_found = end_b.found[1];
-    result.b_dqpsk_decoded = end_b.decoded[1];
-    result.b_dbpsk_found = end_b.found[2];
-    result.b_dbpsk_decoded = end_b.decoded[2];
+    result.sender_failed_s = seconds(sender.failed_at, sender_ppm);
+    result.receiver_failed_s = seconds(receiver.failed_at, receiver_ppm);
+    result.sender_last_decoded_s = seconds(sender.last_decoded_at, sender_ppm);
+    result.receiver_last_decoded_s = seconds(receiver.last_decoded_at, receiver_ppm);
+    result.sender_last_answered_s = seconds(sender.last_answered_at, sender_ppm);
+    result.sender_ack_windows = sender.ack_windows;
+    result.sender_ack_decoded = sender.ack_decoded;
+    result.sender_ack_answered = sender.ack_answered;
+    result.sender_ack_late = sender.ack_late;
+    result.sender_keydowns_since_answered = sender.keydowns_since_answered;
+    for (const SampleTime start : sender.unanswered)
+        result.sender_unanswered_s.push_back(airSeconds(start, sender_ppm));
+    result.sender_keydowns = sender.keydowns;
+    result.receiver_keydowns = receiver.keydowns;
+    result.receiver_fsk_found = receiver.found[0];
+    result.receiver_fsk_decoded = receiver.decoded[0];
+    result.receiver_dqpsk_found = receiver.found[1];
+    result.receiver_dqpsk_decoded = receiver.decoded[1];
+    result.receiver_dbpsk_found = receiver.found[2];
+    result.receiver_dbpsk_decoded = receiver.decoded[2];
     return result;
+}
+
+// The call's span on the air: the later verdict, or the full timeout for an absent one (never the
+// padding to the next look at the events). A receiver that never accepted DATA ends at its
+// disconnect, on its own card's clock (`receiver_ppm`).
+double elapsedS(const TransferResult& result, const End& sender, const End& receiver,
+                double receiver_ppm, SampleTime limit) {
+    if (!finished(sender, receiver)) return airSeconds(limit, 0.0);
+    const double disconnected = !sender.call_failed && !receiver.done()
+                                    ? airSeconds(receiver.disconnected_at, receiver_ppm)
+                                    : 0.0;
+    return std::max({result.sent_s, result.received_s, result.sender_failed_s,
+                     result.receiver_failed_s, disconnected});
 }
 
 }  // namespace
@@ -190,47 +207,54 @@ double goodputBps(const TransferResult& result, std::size_t file_bytes) {
     return 8.0 * static_cast<double>(file_bytes) / span;
 }
 
+std::array<sim::StationConfig, 2> configsOf(const TransferCell& cell) {
+    return {stationConfig(cell.radios, -1.0), stationConfig(cell.radios, 1.0)};
+}
+
+sim::Air airOf(const TransferCell& cell, std::span<sim::CardClient* const> clients,
+               std::uint64_t seed) {
+    std::array<sim::PairConfig, 2> pairs;
+    for (std::size_t from = 0; from < pairs.size(); ++from)
+        pairs.at(from) = sim::PairConfig{.from = from,
+                                         .to = 1 - from,
+                                         .snr_db = cell.paths.at(from).snr_db,
+                                         .fading = cell.fading,
+                                         .level = cell.paths.at(from).level};
+    return {configsOf(cell), pairs, clients, seed};
+}
+
 TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::vector<Record>* log) {
-    const std::array<sim::StationConfig, 2> configs{stationConfig(cell.radios, -1.0),
-                                                    stationConfig(cell.radios, 1.0)};
-    auto caller = stationSettings("VE2ABC", configs[0], seed);
-    auto peer = stationSettings("W1AW", configs[1], seed + 0x5EED);
-    caller.data_rung = cell.first_rung;
-    peer.data_rung = cell.first_rung;
-    Station a(caller);
-    Station b(peer);
-    const std::array<sim::PairConfig, 2> pairs{
-        {{.from = 0, .to = 1, .snr_db = cell.snr_db, .fading = cell.fading},
-         {.from = 1, .to = 0, .snr_db = cell.snr_db, .fading = cell.fading}}};
+    assert(cell.sender < kStationNames.size());
+    const std::array<sim::StationConfig, 2> configs = configsOf(cell);
+    std::array<engine::StationSettings, 2> settings{
+        stationSettings("VE2ABC", configs[0], seed),
+        stationSettings("W1AW", configs[1], seed + 0x5EED)};
+    for (engine::StationSettings& station : settings)
+        station.data_rung = cell.first_rung;
+    Station a(settings[0]);
+    Station b(settings[1]);
+    const std::array<Station*, 2> stations{&a, &b};
     const std::array<sim::CardClient*, 2> clients{&a, &b};
-    sim::Air air(configs, pairs, clients, seed);
+    sim::Air air = airOf(cell, clients, seed);
+    const std::size_t sender = cell.sender;
+    const std::size_t receiver = 1 - sender;
     const std::vector<std::uint8_t> file = fileOf(cell.file_bytes, seed);
-    if (!a.core.sendFile(file) || !a.core.call(peer.callsign))
+    if (!stations[sender]->core.sendFile(file) ||
+        !stations[sender]->core.call(settings[receiver].callsign))
         throw std::runtime_error("station refused file or call");
-    End end_a;
-    End end_b;
+    std::array<End, 2> ends;
     const SampleTime limit = samplesOf(cell.timeout_s);
-    while (air.now() < limit && !finished(end_a, end_b)) {
+    while (air.now() < limit && !finished(ends[sender], ends[receiver])) {
         air.run(std::min(kChunk, limit - air.now()));  // never past the timeout
-        end_a.take(a.core, 'A', log);
-        end_b.take(b.core, 'B', log);
+        for (std::size_t i = 0; i < ends.size(); ++i)
+            ends[i].take(stations[i]->core, kStationNames[i], log);
     }
     std::vector<std::uint8_t> taken;
-    const bool matches = b.core.takeFile(taken) && taken == file;
-    auto result =
-        resultOf(end_a, end_b, {configs[0].card.clock_ppm, configs[1].card.clock_ppm}, matches);
-    // Charge the full timeout for an absent verdict. Otherwise use the events
-    // on the air clock, excluding padding to the next polling boundary.
-    if (finished(end_a, end_b)) {
-        const double disconnected =
-            !end_a.call_failed && !end_b.done()
-                ? airSeconds(end_b.disconnected_at, configs[1].card.clock_ppm)
-                : 0.0;
-        result.elapsed_s = std::max(
-            {result.sent_s, result.received_s, result.a_failed_s, result.b_failed_s, disconnected});
-    } else {
-        result.elapsed_s = airSeconds(limit, 0.0);
-    }
+    const bool matches = stations[receiver]->core.takeFile(taken) && taken == file;
+    const std::array<double, 2> ppm{configs[sender].card.clock_ppm,
+                                    configs[receiver].card.clock_ppm};
+    auto result = resultOf(ends[sender], ends[receiver], ppm, matches);
+    result.elapsed_s = elapsedS(result, ends[sender], ends[receiver], ppm[1], limit);
     return result;
 }
 

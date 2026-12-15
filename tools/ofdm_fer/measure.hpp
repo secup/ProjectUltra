@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ofdm_fer/frame.hpp"
+#include "sweep_common/outcomes.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -31,8 +32,8 @@ struct Point {
     std::vector<std::optional<FrameReliability>> reliability;
 };
 
-inline constexpr std::uint8_t kFrameDecoded = 1;
-inline constexpr std::uint8_t kFrameResidualRead = 2;
+using sweep::kFrameDecoded;  // a frame's outcome bits (sweep_common/outcomes.hpp)
+using sweep::kFrameResidualRead;
 
 // The point's totals over `frames` frames on `jobs` threads; a frame that throws stops the others
 // and is rethrown once every thread has joined.

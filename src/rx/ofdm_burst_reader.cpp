@@ -70,17 +70,19 @@ struct OfdmBurstDecoder {
     phy::OfdmFrontEnd front;
     sync::OfdmBurstPlaces places;
     OfdmBurstExpectation expected;
+    std::optional<ReadBudget> budget;  // the station's (rx.md, Read budget); none: every read runs
     Format descriptor;
     wire::KnownBits head;
     std::vector<Format> data;
     std::shared_ptr<PriorPool> pool;
 
     OfdmBurstDecoder(const phy::OfdmShape& settled, const OfdmBurstExpectation& burst,
-                     std::shared_ptr<PriorPool> path_pool)
+                     std::optional<ReadBudget> read_budget, std::shared_ptr<PriorPool> path_pool)
         : front(settled.geometry),
           places(sync::ofdmBurstPlaces(settled, burst.window,
                                        phy::frameSamples(burst.descriptor_shape))),
           expected(burst),
+          budget(read_budget),
           descriptor(kNoRung, burst.descriptor_shape, burst.descriptor_code),
           head(descriptorHead(burst)),
           pool(std::move(path_pool)) {
@@ -123,7 +125,7 @@ struct OfdmBurstDecoder {
 
 std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
     const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
-    std::shared_ptr<PriorPool> pool) {
+    std::shared_ptr<PriorPool> pool, std::optional<ReadBudget> budget) {
     if (!expected || !expected->geometry || !expected->accepts || expected->window == 0 ||
         expected->window > kMaxMembers)
         return {};
@@ -136,7 +138,12 @@ std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
         code.info_bits != 8 * (wire::kShortContentBytes + wire::kCrcBytes) ||
         code.air_bits != shape.air_bits || !fec::isValid(code))
         return {};
-    return std::make_shared<OfdmBurstDecoder>(data->shape, *expected, std::move(pool));
+    auto decoder =
+        std::make_shared<OfdmBurstDecoder>(data->shape, *expected, budget, std::move(pool));
+    // rx.md, Read budget: a member's three reads fit its own airtime, so none waits on another.
+    assert(!budget || 2 * budget->ofdm.read + budget->ofdm.reread <=
+                          static_cast<SampleTime>(decoder->places.member_samples));
+    return decoder;
 }
 
 OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
@@ -167,6 +174,17 @@ SampleTime OfdmBurstReader::frameEnd() const {
         std::ceil(place(decoder_->places.memberStart(rung_ ? member_ + 1 : 0))));
 }
 
+// rx.md, Read budget: what this frame's reads may spend after its last sample, when the answer
+// needs the burst's last member read by its end + decode_bound. A burst fills every place (parse
+// accepts a descriptor only for frames == places.members; a short transfer repeats to W), so its
+// last member is the last place, the descriptor decoded or not.
+std::optional<SampleTime> OfdmBurstReader::readBudget() const {
+    const std::optional<ReadBudget>& budget = decoder_->budget;
+    if (!budget) return std::nullopt;
+    const auto last_end = static_cast<SampleTime>(std::ceil(place(decoder_->places.end())));
+    return frameBudget(*budget, last_end - frameEnd());
+}
+
 void OfdmBurstReader::startFrame() {
     const auto& g = decoder_->front.geometry();
     const auto& layout = decoder_->places;
@@ -182,18 +200,21 @@ void OfdmBurstReader::startFrame() {
                             .data_rung = format.rung,
                             .reducer = decoder_->expected.reducer};
     frame_start_ = origin.first;
+    const OfdmReadCosts costs = decoder_->budget ? decoder_->budget->ofdm : OfdmReadCosts{};
     const std::optional<phy::PriorEvidence> pooled =
         decoder_->pool ? std::optional(decoder_->pool->before(origin.first)) : std::nullopt;
     if (rung_) {
-        reader_.emplace(decoder_->front, std::span(&candidate, 1), origin,
-                        decoder_->expected.accepts, OfdmReaderOptions{.pooled = pooled});
+        reader_.emplace(
+            decoder_->front, std::span(&candidate, 1), origin, decoder_->expected.accepts,
+            OfdmReaderOptions{.pooled = pooled, .budget = readBudget(), .costs = costs});
     } else {
         candidate.known = {.values = decoder_->head.values, .mask = decoder_->head.mask};
         const auto accepts = [burst = decoder_.get()](std::span<const std::uint8_t> info) {
             return burst->parse(info).has_value();
         };
-        reader_.emplace(decoder_->front, std::span(&candidate, 1), origin, accepts,
-                        OfdmReaderOptions{.pooled = pooled});
+        reader_.emplace(
+            decoder_->front, std::span(&candidate, 1), origin, accepts,
+            OfdmReaderOptions{.pooled = pooled, .budget = readBudget(), .costs = costs});
     }
 }
 
@@ -254,7 +275,9 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                                  .chirp_order = anchor_.order,
                                  .bit_information = decision.bit_information,
                                  .clock_ratio = ratio_,
-                                 .data_evidence = decision.data_evidence};
+                                 .data_evidence = decision.data_evidence,
+                                 .reread_attempted = rung_ && decision.reread_attempted,
+                                 .reread_accepted = rung_ && decision.reread_accepted};
     RxEvent event{.kind = decision.accepted ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
                   .modulation = format.tables.shape.modulation,
                   .code = format.codec.spec(),

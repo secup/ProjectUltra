@@ -3,16 +3,27 @@
 // frame is read as every one of them (shortest first) until one decodes: the pins hold which
 // frames decode, after how many passes, the receptions a decode joined, and every reading's soft
 // bits through their mean information and the frame's carrier SNR.
-//   Rounding moves a frame near its code's threshold: a Debug and a Release build (one fuses
-// multiplies and adds, the other does not) read the same soft bits to 1e-8 and then decode
-// 16-FSK frames that need passes in iterations up to two apart, now and then a pass apart. So the
-// pins hold each frame's passes, not its iterations, the soft bits' sums match within
-// kSoftTolerance, and each scenario's seed is one whose passes both builds agree on.
+//   Another platform reads the same soft bits only to its rounding: its float FFTs (about 1e-6
+// relative a bin), fused multiply-adds, and its exp, log and cos in their last bits. A frame near
+// its code's threshold may then decode on another pass, or not at all (a Debug and a Release build
+// on one Mac read the soft bits equal to 1e-8 and decoded 16-FSK frames a pass apart; MSVC failed
+// three 16-FSK scenarios on bit-identical audio). So every scenario is heard again with each
+// sample moved by a relative kPerturbation, ten times the FFT's rounding, and every hearing must
+// give its pins (checked on every platform, so a fragile pin fails everywhere and not only where
+// the rounding happens to fall): which frames decode and the copies joined always, a frame's
+// passes only where no hearing moves them (`{}` where one does). The test hears each scenario
+// kPerturbations times. Its seeds and pass pins were picked on the Mac over 64 hearings: a pin
+// none of 64 moves moves in under 3/64 of hearings (95 %), while a pass count near the threshold
+// moves in 1 to 70 % of them, and four hearings passed pins that 64 then moved. Each seed is one
+// whose decodes none of the 64 moves. Passes, not iterations (a pass's iterations move first);
+// the soft bits' sums match within kSoftTolerance.
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -22,6 +33,7 @@
 #include "rx/data_shape.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sim/path.hpp"
+#include "sim/random.hpp"
 #include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "wire/control_frame.hpp"
@@ -56,13 +68,24 @@ std::vector<RobustShape> stationShapes() {
 // tell its passes.
 constexpr int kDecodeIterations = 16;
 
-// One event as pinned: whether it decoded, the reported chain's passes, the receptions joined.
+// One event as pinned: whether it decoded, the reported chain's passes (`{}`: not pinned), the
+// receptions joined.
 struct Pin {
     bool decoded;
-    int passes;
+    std::optional<int> passes;
     std::size_t copies;
-    bool operator==(const Pin&) const = default;
 };
+
+// Whether heard events `heard` give the pins `pinned`.
+bool fits(const std::vector<Pin>& heard, const std::vector<Pin>& pinned) {
+    if (heard.size() != pinned.size()) return false;
+    for (std::size_t e = 0; e < heard.size(); ++e) {
+        const Pin& pin = pinned[e];
+        if (heard[e].decoded != pin.decoded || heard[e].copies != pin.copies) return false;
+        if (pin.passes && heard[e].passes != pin.passes) return false;
+    }
+    return true;
+}
 
 // A scenario's events, and sums over every reading of a frame (the event's own and each refused
 // shape's): its soft bits' mean information, and its carrier SNR where it heard any carrier.
@@ -82,16 +105,30 @@ void addReading(Golden& golden, double information, double carrier_snr_db) {
     if (std::isfinite(carrier_snr_db)) golden.carrier_snr_db += carrier_snr_db;
 }
 
-// The events of `sent` heard over `air` by a receiver expecting a station's shapes and knowing
-// `known` of the blocks of its size; every decoded block is one that was sent.
-Golden receive(const Transmission& sent, const Air& air, std::vector<KnownBlock> known = {}) {
-    const Heard heard = test::overTheAir(sent.audio, air);
+// A sample's relative move in a perturbed hearing (the soft bits move by about as much: a bin's
+// energy follows its samples'), ten times the float FFT's rounding; and the hearings a run checks,
+// a guard against grossly fragile pins (the pins were picked over 64, above).
+constexpr double kPerturbation = 1e-5;
+constexpr std::uint64_t kPerturbations = 4;
+
+// The heard audio with each sample moved by a relative kPerturbation times a Gaussian draw.
+std::vector<float> perturbed(std::span<const float> audio, std::uint64_t seed) {
+    sim::Random random(seed);
+    std::vector<float> moved(audio.begin(), audio.end());
+    for (float& sample : moved)
+        sample = static_cast<float>(sample * (1.0 + kPerturbation * random.gaussian()));
+    return moved;
+}
+
+// The events of `audio` (`sent` over the air) by a receiver expecting a station's shapes and
+// knowing `known` of the blocks of its size; every decoded block is one that was sent.
+Golden eventsOf(const Transmission& sent, std::span<const float> audio,
+                const std::vector<KnownBlock>& known) {
     const std::vector<RobustShape> shapes = stationShapes();
     RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
-    receiver.setExpectation({.accepts = test::sentBlocks(sent.infos), .known = std::move(known)},
-                            0);
+    receiver.setExpectation({.accepts = test::sentBlocks(sent.infos), .known = known}, 0);
     std::vector<RxEvent> events;
-    receiver.push(heard.audio, events);
+    receiver.push(audio, events);
     receiver.finish(events);
     Golden golden{.pins = {}, .information = 0.0, .carrier_snr_db = 0.0};
     for (const RxEvent& event : events) {
@@ -111,18 +148,61 @@ Golden receive(const Transmission& sent, const Air& air, std::vector<KnownBlock>
     return golden;
 }
 
-// The scenario's events against their pins; on a mismatch, the events as a literal.
-void checkGolden(const Golden& actual, const Golden& expected) {
-    const bool same = actual.pins == expected.pins &&
-                      std::abs(actual.information - expected.information) <= kSoftTolerance &&
-                      std::abs(actual.carrier_snr_db - expected.carrier_snr_db) <= kSoftTolerance;
-    CHECK(same);
-    if (same) return;
+// A scenario's events as heard, and its events' pins in each perturbed hearing.
+struct Hearings {
+    Golden heard;
+    std::vector<std::vector<Pin>> perturbed;
+};
+
+// The events of `sent` heard over `air`, as is and perturbed.
+Hearings receive(const Transmission& sent, const Air& air,
+                 const std::vector<KnownBlock>& known = {}) {
+    const Heard heard = test::overTheAir(sent.audio, air);
+    Hearings hearings{.heard = eventsOf(sent, heard.audio, known), .perturbed = {}};
+    for (std::uint64_t p = 1; p <= kPerturbations; ++p)
+        hearings.perturbed.push_back(eventsOf(sent, perturbed(heard.audio, p), known).pins);
+    return hearings;
+}
+
+// The events as heard, each one's passes kept only where every perturbed hearing gives them.
+std::vector<Pin> stablePins(const Hearings& hearings) {
+    std::vector<Pin> pins = hearings.heard.pins;
+    for (const std::vector<Pin>& other : hearings.perturbed)
+        for (std::size_t e = 0; e < std::min(pins.size(), other.size()); ++e)
+            if (other[e].passes != pins[e].passes) pins[e].passes.reset();
+    return pins;
+}
+
+// The pins every hearing could hold, as a literal; whether a perturbed hearing moved a decode.
+void printPins(const Hearings& hearings) {
+    const std::vector<Pin> pins = stablePins(hearings);
     std::printf("  {.pins = {");
-    for (const Pin& pin : actual.pins)
-        std::printf("{%s, %d, %zu}, ", pin.decoded ? "true" : "false", pin.passes, pin.copies);
-    std::printf("},\n   .information = %.10f,\n   .carrier_snr_db = %.10f}\n", actual.information,
-                actual.carrier_snr_db);
+    for (const Pin& pin : pins) {
+        std::printf("{%s, ", pin.decoded ? "true" : "false");
+        if (pin.passes)
+            std::printf("%d, %zu}, ", *pin.passes, pin.copies);
+        else
+            std::printf("{}, %zu}, ", pin.copies);
+    }
+    std::printf("},\n   .information = %.10f,\n   .carrier_snr_db = %.10f}\n",
+                hearings.heard.information, hearings.heard.carrier_snr_db);
+    bool settled = true;
+    for (const std::vector<Pin>& other : hearings.perturbed)
+        settled = fits(other, pins) && settled;
+    if (!settled) std::printf("  a perturbed hearing moves a decode: pick another seed\n");
+}
+
+// The scenario's hearings against their pins, and its soft bits' sums as heard; on a mismatch,
+// the pins every hearing could hold.
+void checkGolden(const Hearings& actual, const Golden& expected) {
+    const Golden& heard = actual.heard;
+    bool same = fits(heard.pins, expected.pins) &&
+                std::abs(heard.information - expected.information) <= kSoftTolerance &&
+                std::abs(heard.carrier_snr_db - expected.carrier_snr_db) <= kSoftTolerance;
+    for (const std::vector<Pin>& other : actual.perturbed)
+        same = fits(other, expected.pins) && same;
+    CHECK(same);
+    if (!same) printPins(actual);
 }
 
 Transmission frames(const RobustShape& shape, std::uint64_t first_seed, std::size_t count) {
@@ -134,44 +214,46 @@ Transmission frames(const RobustShape& shape, std::uint64_t first_seed, std::siz
 
 }  // namespace
 
-// 16-FSK R1/4 DATA frames at -13.25 dB AWGN, under the single decode's floor: three decode after
-// two or three passes, one is refused after every pass.
+// 16-FSK R1/4 DATA frames at -13.25 dB AWGN, under the single decode's floor: each decodes after
+// two or more passes (the middle two's passes move under perturbation).
 ULTRA_TEST(goldenQuarterRateFskOnAwgn) {
-    const Golden actual = receive(frames(dataShape(1), 7100, 4), Air{.snr_db = -13.25, .seed = 6});
-    checkGolden(actual, {.pins = {{true, 2, 1}, {true, 3, 1}, {false, 8, 1}, {true, 2, 1}},
-                         .information = 1.6380670379,
-                         .carrier_snr_db = -20.9976306017});
+    const Hearings actual =
+        receive(frames(dataShape(1), 7100, 4), Air{.snr_db = -13.25, .seed = 1});
+    checkGolden(actual, {.pins = {{true, 2, 1}, {true, {}, 1}, {true, {}, 1}, {true, 2, 1}},
+                         .information = 0.9918787308,
+                         .carrier_snr_db = 17.3451389750});
 }
 
 // 16-FSK R1/2 DATA frames at -10.75 dB AWGN.
 ULTRA_TEST(goldenHalfRateFskOnAwgn) {
-    const Golden actual = receive(frames(dataShape(2), 7200, 4), Air{.snr_db = -10.75, .seed = 2});
-    checkGolden(actual, {.pins = {{true, 3, 1}, {true, 2, 1}, {true, 1, 1}, {true, 1, 1}},
-                         .information = 2.0578341556,
-                         .carrier_snr_db = 25.1759690994});
+    const Hearings actual =
+        receive(frames(dataShape(2), 7200, 4), Air{.snr_db = -10.75, .seed = 7});
+    checkGolden(actual, {.pins = {{true, 1, 1}, {true, 1, 1}, {true, 2, 1}, {true, 2, 1}},
+                         .information = 2.1761152989,
+                         .carrier_snr_db = 25.8120078758});
 }
 
 // 16-FSK R1/4 DATA frames on ITU Good at -12.5 dB.
 ULTRA_TEST(goldenQuarterRateFskOnGood) {
-    const Golden actual = receive(frames(dataShape(1), 7300, 4),
-                                  Air{.snr_db = -12.5, .fading = sim::kItuGood, .seed = 4});
+    const Hearings actual = receive(frames(dataShape(1), 7300, 4),
+                                    Air{.snr_db = -12.5, .fading = sim::kItuGood, .seed = 4});
     checkGolden(actual, {.pins = {{true, 2, 1}, {true, 1, 1}, {false, 8, 1}, {true, 1, 1}},
                          .information = 1.4671538586,
                          .carrier_snr_db = -43.4228865316});
 }
 
 // DQPSK R1/4 DATA frames at -4.25 dB AWGN, the other CFO's reading on each refused one: on one air
-// a frame decodes on its second pass, on another one is refused when a pass stops early.
+// a frame decodes on its second pass, on another two are refused when their passes stop early.
 ULTRA_TEST(goldenQuarterRateDqpskOnAwgn) {
     const Transmission sent = frames(dataShape(3), 7400, 4);
-    checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 7}),
-                {.pins = {{false, 1, 1}, {false, 1, 1}, {true, 2, 1}, {false, 1, 1}},
-                 .information = 5.1017314479,
-                 .carrier_snr_db = 14.3389528728});
-    checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 8}),
-                {.pins = {{false, 8, 1}, {false, 6, 1}, {false, 8, 1}, {false, 1, 1}},
-                 .information = 6.0732413880,
-                 .carrier_snr_db = 16.7761753730});
+    checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 199}),
+                {.pins = {{true, 2, 1}, {false, 1, 1}, {true, 1, 1}, {false, 1, 1}},
+                 .information = 3.7500821715,
+                 .carrier_snr_db = 11.1479001936});
+    checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 193}),
+                {.pins = {{false, 1, 1}, {false, 3, 1}, {true, 1, 1}, {false, 7, 1}},
+                 .information = 5.0981637274,
+                 .carrier_snr_db = 18.5158902229});
 }
 
 // DBPSK long control frames (a Connect's shape) at -6.75 dB AWGN: one decode each, unless the
@@ -179,7 +261,7 @@ ULTRA_TEST(goldenQuarterRateDqpskOnAwgn) {
 ULTRA_TEST(goldenDbpskControlOnAwgn) {
     const RobustShape control{.modulation = Modulation::Dbpsk,
                               .code = tx::controlCode(Modulation::Dbpsk, wire::kLongContentBytes)};
-    const Golden actual = receive(frames(control, 7500, 4), Air{.snr_db = -6.75, .seed = 5});
+    const Hearings actual = receive(frames(control, 7500, 4), Air{.snr_db = -6.75, .seed = 5});
     checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 1}, {false, 1, 1}, {false, 1, 1}},
                          .information = 4.0552341375,
                          .carrier_snr_db = -4.4307191460});
@@ -187,7 +269,7 @@ ULTRA_TEST(goldenDbpskControlOnAwgn) {
 
 // One 16-FSK R1/4 DATA block sent twice at -15 dB AWGN to a receiver that knows its first eight
 // bytes: each DATA shape runs its pinned chain and its free chain, and the second copy, joined
-// with the first, decodes on its fourth pass.
+// with the first, decodes on its second pass.
 ULTRA_TEST(goldenPinnedAndJoinedFsk) {
     const RobustShape shape = dataShape(1);
     Transmission sent;
@@ -199,10 +281,10 @@ ULTRA_TEST(goldenPinnedAndJoinedFsk) {
                      .mask = std::vector<std::uint8_t>(block.size(), 0)};
     for (std::size_t b = 0; b < 8; ++b)
         known.mask[b] = 0xFF;
-    const Golden actual = receive(sent, Air{.snr_db = -15.0, .seed = 7}, {known});
-    checkGolden(actual, {.pins = {{false, 8, 1}, {true, 4, 2}},
-                         .information = 0.5156516700,
-                         .carrier_snr_db = -42.9716114814});
+    const Hearings actual = receive(sent, Air{.snr_db = -15.0, .seed = 6}, {known});
+    checkGolden(actual, {.pins = {{false, 8, 1}, {true, 2, 2}},
+                         .information = 0.6469142361,
+                         .carrier_snr_db = -56.0523974621});
 }
 
 }  // namespace ultra::rx

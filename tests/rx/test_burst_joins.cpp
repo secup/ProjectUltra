@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <optional>
 #include <vector>
 
@@ -11,7 +12,9 @@
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
+#include "fec/codec.hpp"
 #include "phy/robust.hpp"
+#include "rx/copy_combiner.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
@@ -91,21 +94,44 @@ bool decodedAs(const RxEvent& event, const Transmission& sent, std::size_t copie
 }
 
 // Each member the first burst lost joins its copy in the second and decodes as itself, with two
-// copies; only the copies of members decoded alone stay held.
+// copies. Held at the end: every copy the second burst refused (of a member decoded alone in the
+// first, with nothing to join), and at most each joined member's first copy besides. A decode
+// releases a held copy only when its codeword proves it, and a refused DQPSK R1/4 reception
+// proves itself by no stated margin: refusal caps its M near 780 (the members refused here read
+// 630-780), where the proof clears its need by at most (1 - f) sqrt(M) - kMatchZ, 3.3 of its
+// spreads on calibrated soft bits (1.4-3.0 measured: DQPSK's are overconfident, phy.md). The
+// proof is the combiner's test (aDecodedCodewordReleasesItsHeldCopies).
 void checkEveryLostMemberJoins(const Received& received, const Transmission& sent) {
     CHECK(received.events.size() == 2 * kWindow);
     if (received.events.size() != 2 * kWindow) return;
     std::size_t alone = 0;
+    std::size_t refused_copies = 0;
     for (std::size_t k = 0; k < kWindow; ++k) {
+        const RxEvent& copy = received.events[kWindow + k];
         if (decodedAs(received.events[k], sent, 1)) {
             ++alone;
+            refused_copies += copy.kind == RxEventKind::FrameFailed ? 1 : 0;
             continue;
         }
-        CHECK(decodedAs(received.events[kWindow + k], sent, 2));
+        CHECK(decodedAs(copy, sent, 2));
     }
     CHECK(alone < kWindow);
-    // Only the copies of frames decoded alone stay held, with nothing to join.
-    CHECK(received.held == alone);
+    CHECK(received.held >= refused_copies && received.held <= refused_copies + kWindow - alone);
+}
+
+// The least M a held copy of the DQPSK DATA frame needs to be proven (proofFloor).
+double dqpskProofFloor() {
+    const RobustShape shape = dqpskData();
+    const fec::Codec codec(shape.code);
+    return proofFloor(relatedAgreement(codec.systematicAirBits(), shape.code.air_bits));
+}
+
+// The most M a refused reception's soft bits can give against any codeword: each bit's
+// information 1 - h((1 + |t|) / 2) is at least t^2 / (2 ln 2), so M = sum t^2 is at most
+// 2 ln 2 N I, I the mean information of the soft bits held (the refused event's).
+double mostM(const RxEvent& refused) {
+    return 2.0 * std::numbers::ln2 * static_cast<double>(refused.code.air_bits) *
+           refused.evidence.bit_information;
 }
 
 }  // namespace
@@ -131,19 +157,27 @@ ULTRA_TEST(aBurstSentAgainJoinsEveryMember) {
     }
 }
 
-// The first burst 14 dB under the second (-6 dB against 8 dB): its members are refused and held;
-// the second's decode alone and release them, so nothing stays to push a live frame's copies out.
-ULTRA_TEST(framesDecodedAloneReleaseTheirHeldCopies) {
-    const Transmission sent = sentTwice(0.2, 300);
+// The first burst 21 dB under the second (-13 dB against 8 dB): its members are refused and held,
+// and the second's decode alone, each asking its held copy for a proof. Every member of the first
+// reads too little information for one (mostM under the proof floor: at -13 dB about 0.05 bits a
+// coded bit, 0.13-0.17 at -8 dB and in proportion to the SNR this far down, under the floor's
+// 0.081), so every copy stays held: what a release drops is gone.
+ULTRA_TEST(decodedFramesKeepTheCopiesTheyCannotProve) {
+    const Transmission sent = sentTwice(amplitudeRatioFromDb(-21.0), 300);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 8.0, .seed = 3});
     const Received received = receive(heard, sent);
     CHECK(received.events.size() == 2 * kWindow);
     if (received.events.size() != 2 * kWindow) return;
+    const double floor = dqpskProofFloor();
+    std::size_t unprovable = 0;
     for (std::size_t k = 0; k < kWindow; ++k) {
-        CHECK(received.events[k].kind == RxEventKind::FrameFailed);
+        const RxEvent& first = received.events[k];
+        CHECK(first.kind == RxEventKind::FrameFailed);
+        CHECK(mostM(first) < floor);
+        unprovable += mostM(first) < floor ? 1 : 0;
         CHECK(decodedAs(received.events[kWindow + k], sent, 1));
     }
-    CHECK(received.held == 0);
+    CHECK(received.held == unprovable);
 }
 
 // The same two bursts with a new session between them, the acceptance unchanged (a call renewed by

@@ -17,6 +17,7 @@
 #include "rx/data_reducer.hpp"
 #include "rx/ofdm_frame_reader.hpp"
 #include "rx/prior_pool.hpp"
+#include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
@@ -41,10 +42,11 @@ struct OfdmBurstExpectation {
 // including when two pending detections overlap.
 struct OfdmBurstDecoder;
 // pool: the call's prior evidence on this path (prior_pool.hpp), shared by every burst of the
-// call; none reads each frame alone.
+// call; none reads each frame alone. budget: the station's time to read (rx.md, Read budget);
+// none: every read runs.
 std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
     const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
-    std::shared_ptr<PriorPool> pool = nullptr);
+    std::shared_ptr<PriorPool> pool = nullptr, std::optional<ReadBudget> budget = std::nullopt);
 
 class OfdmBurstReader {
    public:
@@ -64,6 +66,7 @@ class OfdmBurstReader {
     void startFrame();
     double place(std::size_t samples) const;
     SampleTime frameEnd() const;
+    std::optional<SampleTime> readBudget() const;
     RxEvent takeDecision(OfdmDecision decision);
     void commitPrior(const OfdmDecision& decision, bool accepted) const;
 

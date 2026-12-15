@@ -1,12 +1,18 @@
 #include "robust_fer/plan.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <set>
+#include <string>
 
+#include "base/sample_time.hpp"
 #include "fec/codec.hpp"
 #include "robust_fer/frame.hpp"
+#include "sweep_common/if_filter.hpp"
 #include "sweep_common/options.hpp"
 #include "sweep_common/stations.hpp"
 
@@ -20,6 +26,9 @@ constexpr double kMaxSnrDb = 120.0;
 // The chirp's acquisition range (SPEC, Sync: +-100 Hz).
 constexpr double kMaxDialHz = 100.0;
 constexpr std::uint64_t kMaxJobs = 64;
+// A read budget's samples: at most an hour at 48 kHz, past any frame's air, so a frame's sums of
+// them stay far inside 64 bits.
+constexpr std::uint64_t kMaxBudgetSamples = 48000ULL * 3600ULL;
 
 // Robust data rungs, each given once.
 std::optional<std::vector<RungCode>> rungsOf(const std::string& list) {
@@ -101,12 +110,33 @@ bool readModem(const sweep::Options& options, Plan& plan) {
     });
 }
 
+// --read-budget BOUND:READ:PASS, if given: three whole sample counts, none past kMaxBudgetSamples.
+bool readBudget(const sweep::Options& options, Plan& plan) {
+    const auto found = options.find("read-budget");
+    if (found == options.end()) return true;
+    const std::string& text = found->second;
+    std::array<SampleTime, 3> values{};
+    std::size_t begin = 0;
+    for (std::size_t field = 0; field < values.size(); ++field) {
+        const std::size_t end = field + 1 < values.size() ? text.find(':', begin) : text.size();
+        if (end == std::string::npos) return false;
+        const std::optional<std::uint64_t> value =
+            sweep::parseCount(text.substr(begin, end - begin));
+        if (!value || *value > kMaxBudgetSamples) return false;
+        values[field] = static_cast<SampleTime>(*value);
+        begin = end + 1;
+    }
+    plan.read_budget =
+        rx::ReadBudget{.decode_bound = values[0], .robust = {.read = values[1], .pass = values[2]}};
+    return true;
+}
+
 }  // namespace
 
 std::optional<Plan> planOf(std::span<const std::string> args) {
-    const std::optional<sweep::Options> options =
-        sweep::parseOptions(args, {"rung", "modem", "snr-db", "fading", "dial-hz", "clock-ppm",
-                                   "frames", "seed", "jobs", "require-fer"});
+    const std::optional<sweep::Options> options = sweep::parseOptions(
+        args, {"rung", "modem", "snr-db", "fading", "dial-hz", "clock-ppm", "frames", "seed",
+               "jobs", "require-fer", "outcomes", "tx-label", "read-budget", "if-filter"});
     if (!options || !options->contains("rung") || !options->contains("snr-db")) return std::nullopt;
     Plan plan;
     const std::optional<std::vector<RungCode>> rungs = rungsOf(options->at("rung"));
@@ -114,8 +144,23 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
     if (!rungs || !snrs) return std::nullopt;
     plan.rungs = *rungs;
     plan.snrs = *snrs;
-    if (!readCounts(*options, plan) || !readChannel(*options, plan) || !readModem(*options, plan))
+    if (!readCounts(*options, plan) || !readChannel(*options, plan) || !readModem(*options, plan) ||
+        !readBudget(*options, plan))
         return std::nullopt;
+    if (const auto found = options->find("if-filter"); found != options->end()) {
+        plan.if_filter = sweep::parseIfFilter(found->second);
+        if (!plan.if_filter) return std::nullopt;
+    }
+    if (const auto found = options->find("outcomes"); found != options->end())
+        plan.outcomes = found->second;
+    if (const auto found = options->find("tx-label"); found != options->end()) {
+        // A CSV field and a paired_outcomes arm: letters, digits and dots, never empty.
+        const bool plain = !found->second.empty() && std::ranges::all_of(found->second, [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '.';
+        });
+        if (!plain || plan.outcomes.empty()) return std::nullopt;
+        plan.tx_label = found->second;
+    }
     return plan;
 }
 

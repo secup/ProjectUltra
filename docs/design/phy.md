@@ -145,6 +145,36 @@ noise and law estimated from the frame, as rx reads it), 40 frames a point (stan
 dB between points, proportional to the SINR below them, the last point above: information is full
 by 11 dB (DBPSK) and 15 dB (DQPSK), measured on to 25 dB. At 0 dB, 0.42 and 0.22 bit.
 
+DPSK's decode thresholds are on the same scale (`tests/robust_awgn_thresholds.hpp`, beside OFDM's):
+the cell SINR where one pass's frame error rate crosses 50 %, for each frame tx keys on DPSK.
+DBPSK's are the control frames (`tx::controlCode`: 160 information bits in 648 air bits, 320 in
+1296); no session keys DBPSK yet (a caller opens on 16-FSK, an answer takes the call's modulation).
+DQPSK's is the rung-3 DATA frame (480 in 1920). Unclipped frames (no peak control, the clip rule's
+reference), read by `DpskDemodulator` at the exact CFO and timing as the curve's frames are
+(`tests/phy/dpsk_trial.hpp`, one helper for both), decoded once against the block sent. Seeds
+62601-63000 at every level, 0.05 dB steps over +-0.5 dB around a locator's point (100 seeds, 0.5 dB
+grid), linear interpolation between the two levels that straddle 50 % (logit agrees within 0.0001
+dB), 95 % intervals the central 95 % of 20,000 whole-seed bootstrap draws, build a36c1cfb:
+
+| frame | 50 % (dB) | 95 % interval | 10 % (dB) | information at 50 % | rate | gap |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| DBPSK control, 648 air bits | -1.1800 | -1.2412 to -1.1208 | above -0.75 | 0.312 | 0.247 | 0.81 dB |
+| DBPSK control, 1296 air bits | -1.2063 | -1.2475 to -1.1667 | -0.76 | 0.310 | 0.247 | 0.79 dB |
+| DQPSK DATA, 1920 air bits | 1.1244 | 1.0980 to 1.1488 | 1.52 | 0.307 | 0.250 | 0.77 dB |
+
+- The information is the curve's at the 50 % point, the gap the distance from the SINR where the
+  curve gives the code's rate: no frame decodes where the information is under the rate
+  (`eachDpskThresholdClearsItsRatesInformation`), and the same code family keeps the same gap on
+  both modulations.
+- The waterfalls are shallower than OFDM's: 50 % to 10 % in about 0.45 dB (DBPSK 1296, DQPSK), more
+  for the short frame.
+- The measuring build re-measures them (`theDpskThresholdsHoldOnTheirSeeds`, 24 s): on the same
+  seeds at least half the frames fail at an interval's low end (216-218 of 400) and at most half at
+  its high end (180-186), so a point that leaves its interval fails it (DQPSK's moved up 0.06 dB:
+  181 at its low end).
+- The raw outcomes (per level, one digit per seed) are kept off the repository with their SHA-256
+  (648: f10609a5..., 1296: aafcf02a..., DQPSK: 6fc4a82f...).
+
 The entry is the descriptor agreed for the spread modem (#241). `RobustFrameRead`'s spans,
 `tailSamples` and `residual_rule` came with the spread entry; `read_scales_with_drift` did not: no
 consumer reads it (the read's cost at each span is measured, Spread robust modem: Decode cost).
@@ -184,6 +214,17 @@ The frame's own SNR reading equals the Es/N0 within 0.05 dB. A CFO 5.5 Hz off is
 within 0.03 Hz at Es/N0 11 dB, and DQPSK still meets its error rate. DBPSK at Es/N0 10 dB: bit
 errors 0.040 on ITU Good, 0.048 Moderate, 0.068 Poor (Rayleigh's 1 / (2 (1 + Es/N0)) is 0.045;
 Poor adds its 9 % of inter-symbol interference), soft bits predicting 10-14 % fewer.
+
+Open, measured, not yet explained or fixed: DQPSK's soft bits are overconfident through the whole
+chain (tx's peak control at the 1.2 clip, then rx's reading). Over a burst of four DQPSK R1/4
+members at -8 to -4 dB AWGN (37 Hz dial), S / M against each decoded codeword (S = sum t,
+M = sum t^2, t = tanh(L / 2) signed by the codeword's bit) reads 0.89-0.98 across the members,
+one member 0.89-0.91 at every level, where calibrated soft bits give 1. Their information
+(`bitInformation`) over-reads with them: that member reads 0.389 bits a coded bit at -4 dB and is
+refused where another decodes at 0.361. It costs rx's copy proof its margin (S must clear
+f M + kMatchZ sqrt(M), docs/design/rx.md) and rate's decode odds, which read the information.
+The table above (no peak control) predicts within 10 %; the clip's distortion, which follows the
+symbol, is one candidate.
 
 ### Frame measurements
 
@@ -255,10 +296,16 @@ entry says, in its band; a reread that moves the soft bits exactly when the entr
 `tests/phy/test_dpsk_shaped.cpp`: only DPSK declares `shaped`; a clean DBPSK frame's matched read
 gives every cell A N / 2 at its carrier's frequency and each carrier's step the bit it carries;
 the information curve is 0 without signal, rising, at most one bit; measured again on other
-frames at every fifth point it agrees within four standard errors and 0.008. Golden
-frames (`tests/phy/test_robust_golden.cpp`, written before the table): each modem's audio bit for
-bit (16-FSK R1/4 and R1/2 sizes, DBPSK control, DQPSK R1/4) and its soft bits on a fixed noisy
-frame by sums within 1e-5 of their magnitudes (float FFTs and the platform's exp and log).
+frames at every fifth point it agrees within four standard errors and 0.008.
+`tests/phy/test_dpsk_thresholds.cpp`: each held threshold is one shaped frame, inside its interval,
+its information over its rate, and re-measured in the measuring build (above). Golden
+frames (`tests/phy/test_robust_golden.cpp`, written before the table): each modem's audio (16-FSK
+R1/4 and R1/2 sizes, DBPSK control, DQPSK R1/4) by its length and three sums (total, energy, and a
+fixed pseudorandom-signed total that a changed tone, phase or time shift moves) within 2^-23 of
+their magnitudes, and its soft bits on a fixed noisy frame by sums within 1e-5 of their
+magnitudes (float FFTs and the platform's exp and log). Not bit for bit: where DPSK's carriers
+cancel exactly (Newman's phases, every 64th sample) a float sample keeps the double sum's
+rounding residue, 1e-16 to 1e-15, the last bits of the platform's cos, which MSVC's differ in.
 Soft bits given a prior (`tests/phy/test_soft_bits_prior.cpp`, 16-FSK's labels, random metrics
 and priors): extrinsic plus own prior equals the brute-force posterior; a bit's own prior never
 moves its LLR while the others' do; no prior (zeros) reads as `marginalise` and a one-bit group
@@ -517,23 +564,31 @@ clock (1.5 GHz against 2.4, #230's factor), in samples at 48 kHz:
 | read, the frame's deciding push without passes: mean / worst | 90 / 104 (7,960) | 108 / 180 (13,838) |
 | a pass, a reread and its decode (every shape's): mean / p99 / worst | 2.5 / 3.3 / 3.3 (256) | 2.5 / 4.0 / 10.2 (785) |
 | frame, the deciding push with its passes: worst | 115 (8,797) | 223 (17,124) |
-| bound: the worst read and 7 passes at the worst | 127 (9,751) | 252 (19,332) |
+| bound: the worst read and 7 passes at the worst, in whole samples | 9,752 | 19,333 |
+
+The integers (each figure x 1.6 rounded to whole samples at 48 kHz, then summed) are the ones the
+campaign's budgeted cross-check runs (`robust_fer --read-budget BOUND:READ:PASS`, tools.md):
+decode_bound 18,144 (`kSlowestStationDecodeCosts`' read); 16-FSK read 3,541, pass 339 (the
+station's robust costs, rx.md, Read budget); spread read 13,838, pass 785 (the loaded worsts
+above). The spread bound is 13,838 + 7 x 785 = 19,333 against 18,144; under the cap a spread frame
+runs five later passes (13,838 + 5 x 785 = 17,763), a 16-FSK frame all seven (3,541 + 7 x 339 =
+5,914).
 
 The deciding push holds the spread read, about 90 ms at every SNR (a fresh receiver searches the
 whole 500 ppm drift span), and its passes; the shorter DATA shapes (DQPSK R1/4, 16-FSK R1/2) are
 tried and refused in earlier pushes, as their frames end: 13-17 later passes a frame in all, at
 2.5 ms. A frame's decoding, all its pushes, takes 0.4-0.5 s against its 11.4 s of air.
 
-Against `kSlowestStationDecodeCosts`' read (18,144 samples, 378 ms): the worst read fits, with
-4,306 samples to spare, and so did every frame measured (17,124, 5 % inside). The bound does not
-fit: the worst read with seven passes at the worst is 19,332 samples, and a join chain in the same
-push (one decode and seven passes more) makes it about 25,600. **The spread rung needs the pass
-cap by work** (rx.md, Decode costs: a further pass runs only while the read, the passes already
-run and one more fit the station's decode bound). With it the read always runs and leaves room
-for five passes at their worst; the passes the cap would stop are the frame's last, worth about
-0.1 dB in all (Passes, Measured through rx). The first Pi run, with the spread shape added beside
-16-FSK's rung 1 shape, read the same (90.7 ms cold, 195.7 ms the loaded worst): the refused
-16-FSK read cost about three passes a frame and little time.
+Against `kSlowestStationDecodeCosts`' read (18,144 samples, 378 ms): the worst read fits, with 4,306
+samples to spare, and so did every frame measured (17,124, 5 % inside). The bound does not fit: the
+worst read with seven passes at the worst is 19,333 samples, and a join chain in the same push (one
+decode and seven passes more, at the pass's cost) makes it 25,613. **The spread rung needs the pass
+cap by work** (rx.md, Decode costs: a further pass runs only while the read, the passes already run
+and one more fit the station's decode bound). With it the read always runs and leaves room for five
+passes at their worst; the passes the cap would stop are the frame's last, worth about 0.1 dB in all
+(Passes, Measured through rx). The first Pi run, with the spread shape added beside 16-FSK's rung 1
+shape, read the same (90.7 ms cold, 195.7 ms the loaded worst): the refused 16-FSK read cost about
+three passes a frame and little time.
 
 ### Robust-modem descriptor (the agreed draft; built as the robust-modem table)
 
@@ -885,9 +940,13 @@ the full PEP.
   end, the receiver's announced deaf-after and the guard) and the session's CFO, so the ACK needs
   timing only. The sync is 12 tones on a Costas array: Welch's for the prime 17 and root 3 (tone
   k = 3^(k+1) mod 17, less one), cut to 12 columns. Shifted by any number of symbols and tones, it
-  meets its own tones on at most one symbol, so neither a mistimed search nor the ACK's own data
-  can pass for it. The data symbols are `fsk16Modulate`'s; `fsk16AppendTone` writes one tone, so
-  the sync and the data share one modulator.
+  meets its own tones on at most one symbol, so a search mistimed against the sync itself reads
+  noise. That bounds the sync against itself only: the ACK's data are not a shifted Costas array,
+  and a start whole symbols into them meets the sync's tones on Binomial(12, 1/16) symbols, each at
+  the data's energy. On a fading channel that leaves the sync weaker than the data, those chance
+  matches outweigh the sync, so the receiver times the ACK on its whole word wherever the word
+  holds more than noise alone makes (docs/design/rx.md, The tone ACK receiver). The data symbols are `fsk16Modulate`'s;
+  `fsk16AppendTone` writes one tone, so the sync and the data share one modulator.
 - **Measured** with `tools/ack_probe` (docs/design/tools.md): phy's tones through sim's
   peak-limited transmitter, path and receiver into `rx::AckReceiver`, each ACK at a uniform start
   in its 1.5 s window, a 3 Hz dial, the window told the CFO 0.15 Hz off on AWGN and 0.8 Hz on ITU
@@ -905,8 +964,9 @@ the full PEP.
   `ack_probe fer --snr-db -14,-13,-12,-11,-10 --dial-hz 3 --cfo-error-hz 0.15 --trials 400
   --seed 1 --jobs 8`, and `--snr-db -10,-8,-6,-4,-2,2 --fading good --cfo-error-hz 0.8`. The
   waterfall is steep: seeds 1001-1400 read 3.0 % (1.7-5.2) at -12 dB, and the CFO error does not
-  matter (none: 4.8 % at -12). On Good the remainder is fading outage: a Doppler of 0.1 Hz holds
-  the whole ACK inside one fade, sync and data alike, and only ARQ covers that.
+  matter (none: 4.8 % at -12). These tables predate the whole-word timing (rx.md): the Good curve's
+  tail (+2 dB) included ACKs timed whole symbols late on their own data, not only fading outage;
+  rx.md measures before and after, paired by seed, on AWGN, Good, Moderate and Poor.
 - **Why this size.** A scratch design study (not kept) compared shorter words: 12 + 56/192
   (1.28 s) and 8 + 48/176 (1.11 s) lost about 10 % at -12 dB AWGN where 56/240 lost 2 %, and
   four Hamming (15,11) copies of 60 bits, with the timing given, lost 15 % at -12 dB AWGN and kept
@@ -1644,7 +1704,7 @@ its true error on ITU Good at 25 dB.
   noise (0.27 %, sync's convention), and the interpolation then runs once more with it. v1
   thermal-only noise made its LLRs overconfident at high SNR, so its FER rose with SNR.
 
-#### Data-aided estimate (approved 2026-12-14; measured, not yet in rx)
+#### Data-aided estimate (approved 2026-12-14; in rx as the soft re-read)
 
 The owner approved bringing data-aided estimation back (SPEC, What v2 leaves behind: the
 decision-directed channel tracker) to build whichever data-aided candidate the measurements

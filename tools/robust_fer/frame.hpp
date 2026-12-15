@@ -15,8 +15,11 @@
 #include "base/rung.hpp"
 #include "fec/codec.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/read_budget.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
+#include "sim/air.hpp"
+#include "sim/if_filter.hpp"
 #include "sim/path.hpp"
 
 namespace ultra::robustfer {
@@ -52,7 +55,16 @@ struct FrameSetup {
     double snr_db = 0.0;     // the sender's PEP over the receiver's noise in 3 kHz
     double dial_hz = 0.0;    // the dials' difference
     double clock_ppm = 0.0;  // the cards' difference
+    // The station's read budget (rx.md, Read budget) on every shape rx tries on the frame's
+    // chirp; none: every read and pass runs.
+    std::optional<rx::ReadBudget> read_budget{};
+    // The receiving radio's IF filter; none: the audio passes as it arrives.
+    std::optional<sim::IfFilter> if_filter{};
 };
+
+// The two stations: the sweeps' radios (sweep::stationConfig), A sending with its dial and card
+// off by half the differences one way, B receiving the other way through setup's IF filter.
+std::array<sim::StationConfig, 2> stationConfigs(const FrameSetup& setup);
 
 // What the receiver made of one frame.
 struct FrameResult {

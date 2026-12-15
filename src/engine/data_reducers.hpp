@@ -27,7 +27,7 @@ class DataReducers {
     ~DataReducers() = default;
 
     // The geometry's reducer; null for any other geometry (rx then leaves the readings NaN).
-    const rx::DataReducer* reducerFor(const phy::OfdmGeometry& geometry) const;
+    const rate::OfdmReducer* reducerFor(const phy::OfdmGeometry& geometry) const;
 
    private:
     DataReducers();

@@ -1,14 +1,16 @@
 // Golden robust frames: every robust modem's audio and its soft bits on a fixed noisy frame,
-// pinned to literal values. The audio is exact: each sample is a double sum of cosines rounded
-// once to float, which another platform's cosines move only where their last-place error crosses
-// a float's rounding boundary (odds about 2^-29 a sample). The soft bits run through float FFTs
-// and the platform's exp and log: they are pinned by sums that match within kSoftTolerance.
+// pinned to literal values by sums that hold within each one's rounding on any platform. The audio
+// is a double sum of cosines rounded once to float a sample, and the platform's cos is not
+// correctly rounded: where DPSK's carriers cancel exactly (Newman's phases at every 64th sample:
+// 298 samples of the DBPSK frame, 216 of the DQPSK) the float keeps the sum's rounding residue,
+// 1e-16 to 1e-15, made of the cosines' last bits (MSVC's differ from the Mac's there), so no
+// sample's bits are pinned. The soft bits run through float FFTs and the platform's exp and log:
+// they are pinned by sums that match within kSoftTolerance.
 
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <span>
 #include <vector>
 
@@ -33,17 +35,43 @@ std::vector<std::uint8_t> airBytes(std::size_t air_bits, std::uint64_t seed) {
     return air;
 }
 
-std::uint64_t fnv1a(std::span<const float> samples) {
-    std::uint64_t hash = 0xcbf29ce484222325ULL;
-    for (const float sample : samples) {
-        std::uint32_t bits = 0;
-        std::memcpy(&bits, &sample, sizeof bits);
-        for (int byte = 0; byte < 4; ++byte) {
-            hash ^= (bits >> (8U * static_cast<unsigned>(byte))) & 0xFFU;
-            hash *= 0x100000001b3ULL;
-        }
+// A frame's audio by sums: its total, its energy, and its samples each signed by a fixed
+// pseudorandom sign (a tone, phase or place changed anywhere moves it by about the root of that
+// symbol's energy; 16-FSK's whole tones hold their total and energy whatever they are).
+struct AudioSums {
+    double total;
+    double energy;
+    double signed_total;
+};
+
+// Each sample is a double rounded once to float, which another platform's cos moves by at most one
+// float step (at most 2^-23 of the sample) where it moves it at all, or where the carriers cancel
+// by the residue (1e-15): the total and the signed total then move by at most 2^-23 of the
+// magnitudes' sum, the energy by 2^-22 of itself. One wrong tone moves the signed total by about
+// 20, some thousand times the bound on a frame.
+constexpr double kAudioTolerance = 0x1p-23;
+
+// Whether the audio's sums are the pinned ones within kAudioTolerance; on a mismatch, the sums as a
+// literal.
+bool audioMatches(std::span<const float> audio, const AudioSums& expected) {
+    AudioSums sums{.total = 0.0, .energy = 0.0, .signed_total = 0.0};
+    double magnitude = 0.0;
+    std::uint64_t signs = 0x5EED;
+    for (const float sample : audio) {
+        const double x = sample;
+        sums.total += x;
+        sums.energy += x * x;
+        sums.signed_total += (splitmix64Next(signs) >> 63U) != 0 ? x : -x;
+        magnitude += std::abs(x);
     }
-    return hash;
+    const double bound = kAudioTolerance * magnitude;
+    const bool same =
+        std::abs(sums.total - expected.total) <= bound &&
+        std::abs(sums.energy - expected.energy) <= 2.0 * kAudioTolerance * sums.energy &&
+        std::abs(sums.signed_total - expected.signed_total) <= bound;
+    if (!same)
+        std::printf("  {%.17g, %.17g, %.17g},\n", sums.total, sums.energy, sums.signed_total);
+    return same;
 }
 
 struct Frame {
@@ -141,16 +169,19 @@ bool matches(const SoftPins& pins, const SoftPins& expected) {
 
 }  // namespace
 
-// Each frame's audio at a unit amplitude: its length and a hash of every sample's bits.
+// Each frame's audio at a unit amplitude: its length, and its sums within the platforms' rounding.
 ULTRA_TEST(theRobustAudioIsPinned) {
-    constexpr std::uint64_t kHashes[] = {0x338379797a8c56d0ULL, 0x7baee6ae84048e0dULL,
-                                         0x27201831fc2afd81ULL, 0x2a8a5b4eb755a9e4ULL};
     constexpr std::size_t kSamples[] = {491520, 245760, 83968, 123904};
+    constexpr AudioSums kSums[] = {{0.0, 245759.99921703016, -228.15187519788742},
+                                   {0.0, 122879.99961563318, 368.89754166454077},
+                                   {0.0, 335871.99999376776, -696.38639949438402},
+                                   {0.0, 495615.99982171954, 53.070167651845622}};
     for (std::size_t f = 0; f < std::size(kFrames); ++f) {
         std::vector<float> audio;
         robustModulate(kFrames[f].modulation, airBytes(kFrames[f].air_bits, 8000 + f),
                        kFrames[f].air_bits, 1.0, audio);
-        CHECK(audio.size() == kSamples[f] && fnv1a(audio) == kHashes[f]);
+        CHECK(audio.size() == kSamples[f]);
+        CHECK(audioMatches(audio, kSums[f]));
     }
 }
 

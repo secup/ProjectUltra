@@ -1,7 +1,7 @@
 // The data path's control side (docs/design/engine.md, The data path): the call's DataSetup
-// installed and dropped by generation, rx's data and ACK events through DataReceiver and
-// DataSender, their key-downs to Playout in order, and the link-lost timer. M3 sends one way: the
-// caller sends the file queued by sendFile(), the answerer receives.
+// installed and dropped by generation, the receiver's requests, the key-downs of both sides to
+// Playout in order, and the link-lost timer (station_send.cpp and station_receive.cpp hold each
+// side's events). M3 sends one way: the caller sends the file queued by sendFile().
 
 #include <algorithm>
 #include <cassert>
@@ -26,11 +26,24 @@ constexpr std::size_t kControlCfoKept = 8;
 
 }  // namespace
 
+rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station) {
+    return {.accepts = acceptanceFor(request.kind, station.me, request.peer),
+            .known = {},
+            .read_budget = station.budget};
+}
+
+void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
+                     const ReadingStation& station) {
+    receiver.setExpectation(callExpectation(request, station), request.from);
+    if (request.kind == session::Acceptance::FromPeer) receiver.newSession(request.from);
+}
+
 bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
-                  const ReceiverRequest& request, wire::StationHash me, SampleTime consumed) {
+                  const ReceiverRequest& request, const ReadingStation& station,
+                  SampleTime consumed) {
     switch (request.kind) {
         case ReceiverRequest::Kind::Acceptance:
-            applyAcceptance(receiver, request.acceptance, me);
+            applyAcceptance(receiver, request.acceptance, station);
             break;
         case ReceiverRequest::Kind::Expectation:
             receiver.setExpectation(request.expectation, request.from);
@@ -46,7 +59,8 @@ bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
 // The receiver side's half (the receiver thread's, or control's Inline): a window set tags the ACK
 // events after it; one set too late answers its turn with a miss.
 std::optional<RxItem> StationCore::Impl::receiverApply(const ReceiverRequest& request) {
-    const bool set = applyRequest(receiver, acks, request, me, rx_consumed);
+    const bool set = applyRequest(receiver, acks, request,
+                                  {.me = me, .budget = readBudget(settings)}, rx_consumed);
     if (request.kind != ReceiverRequest::Kind::AckWindow) return std::nullopt;
     if (set) {
         rx_ack_turn = request.turn;
@@ -109,8 +123,10 @@ void StationCore::Impl::installSetups(SampleTime from) {
             file_to_send.reset();
             continue;
         }
-        data_rx =
-            std::make_unique<DataReceiver>(*setup, me, reducers.reducerFor(kDataOfdmGeometry));
+        data_rx = std::make_unique<DataReceiver>(
+            *setup, me, reducers.reducerFor(kDataOfdmGeometry),
+            OfdmRateSetup{.policy = settings.ofdm_rate, .scripted = settings.scripted_ofdm_wishes},
+            readBudget(settings));
         ReceiverRequest next{};
         next.kind = ReceiverRequest::Kind::Expectation;
         next.expectation = data_rx->expectation();
@@ -199,6 +215,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
         else {
             releaseTeardown(job, report);
             reportData(job, report, from);
+            if (job.kind == KeyedJob::Kind::Ack) traceKeyDown(job, report);
         }
         StationEvent sent_event{};
         sent_event.kind = StationEventKind::FrameSent;
@@ -230,112 +247,6 @@ void StationCore::Impl::noteEvidence(SampleTime air) {
     if (!pastLinkLost(air)) last_evidence = std::max(last_evidence, air);
 }
 
-void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
-    // Past the deadline it is no evidence and has no effect: an earlier burst rx has not yet
-    // decided may still refresh the timer, so only decided progress ends the call (Codex on
-    // f6541dd6: a failed late chirp tore it down while that burst was open).
-    // A closing call has no live transfer to revive: a DATA event within its lifetime is answered
-    // with Close (Codex on 0794985f), past the live call's 180 s bound too; none extends it.
-    const SampleTime air = airOf(event.evidence.start);
-    if (closing ? air > closing_until : pastLinkLost(air)) return;
-    const link::FileAssembler::Status before = data_rx->status();
-    const DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
-    if (outcome.evidence) {
-        noteEvidence(air);
-        data_heard = true;
-    }
-    if (outcome.ack) {
-        acks_due.push_back(*outcome.ack);
-        peer_ready = std::max(peer_ready, outcome.ack->not_before);
-    }
-    if (outcome.expectation_changed) {
-        ReceiverRequest next{};
-        next.kind = ReceiverRequest::Kind::Expectation;
-        next.expectation = data_rx->expectation();
-        next.from = step_from;
-        request(std::move(next));
-    }
-    const link::FileAssembler::Status status = data_rx->status();
-    if (status == before || closing) return;  // a closed call delivers and fails nothing
-    if (status == link::FileAssembler::Status::Complete) {
-        // Kept until the frontend's queue has room: FileReceived means takeFile() has it.
-        const std::span<const std::uint8_t> file = data_rx->file();
-        files_waiting.emplace_back(data_peer, std::vector<std::uint8_t>(file.begin(), file.end()));
-        file_received = true;
-        flushFiles(at);
-    } else if (status == link::FileAssembler::Status::Corrupt) {
-        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::FileCorrupt);
-    }
-}
-
-void StationCore::Impl::flushFiles(SampleTime at) {
-    while (!files_waiting.empty()) {
-        if (!files_out.tryPush(std::move(files_waiting.front().second))) return;
-        StationEvent event{};
-        event.kind = StationEventKind::FileReceived;
-        event.at = at;
-        event.peer = files_waiting.front().first;
-        emit(event);
-        files_waiting.pop_front();
-    }
-}
-
-// The window's one event: only the open window's turn closes it (an event of a dropped call, or of
-// a window set too late and already answered, is no answer).
-void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at) {
-    if (!data_tx || open_turn != turn) return;
-    open_turn.reset();
-    StationEvent heard{};
-    heard.kind = StationEventKind::AckHeard;
-    heard.at = at;
-    heard.peer = data_peer;
-    heard.frame_kind = event.decoded ? rx::RxEventKind::FrameDecoded : rx::RxEventKind::FrameFailed;
-    heard.evidence.start = event.start;
-    heard.evidence.carrier_snr_db = event.carrier_snr_db;
-    heard.evidence.chirp_strength = event.sync;
-    if (event.decoded && pastLinkLost(airOf(event.start))) {
-        emit(heard);
-        linkLost(at);
-        return;
-    }
-    if (DataSender::closedBy(event)) {
-        emit(heard);
-        noteEvidence(airOf(event.start));
-        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::PeerClosed);
-        return;
-    }
-    heard.ack_answered = data_tx->answered(event, settings.keying.input_latency);
-    emit(heard);
-    if (heard.ack_answered) noteEvidence(airOf(event.start));
-    peer_ready = std::max(peer_ready, data_tx->peerFreeAt());
-    (void)senderEnded(at);
-}
-
-// The sender's transfer is over: acknowledged whole, or failed (on an answer, or when planning the
-// next burst finds a frame's sends spent).
-bool StationCore::Impl::senderEnded(SampleTime at) {
-    if (data_tx->done()) {
-        endTransfer(StationEventKind::FileSent, at);
-        return true;
-    }
-    if (!data_tx->failed()) return false;
-    endTransfer(StationEventKind::TransferFailed, at,
-                data_tx->withoutProgress() ? TransferEnd::NoProgress : TransferEnd::SendsSpent);
-    return true;
-}
-
-// A data burst's report opens its ACK window, under the next turn.
-void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownReport& report,
-                                   SampleTime /*from*/) {
-    if (job.kind != KeyedJob::Kind::Data || !data_tx || job.generation != data_generation) return;
-    ReceiverRequest next{};
-    next.kind = ReceiverRequest::Kind::AckWindow;
-    next.window = data_tx->sent(report.frame_end, settings.keying.input_latency, data_cfo_hz);
-    open_turn = ++ack_turn;
-    next.turn = *open_turn;
-    request(std::move(next));
-}
-
 // After session's jobs: the answerer's ACKs, then the sender's next burst, each when Playout would
 // key it (nextJob charges sends, so it is planned only then).
 void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::size_t lead_in) {
@@ -349,6 +260,8 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::
         KeyedJob keyed_job{KeyedJob::Kind::Ack, generation};
         if (!acks_due.empty()) {
             const AckJob& ack = acks_due.front();
+            keyed_job.word = ack.word;
+            keyed_job.rx_burst = ack.rx_burst;
             if (!keysNow(ack.not_before, take_until)) return;
             key_down.not_before = ack.not_before;
             key_down.audio = tx::voxLeadIn(lead_in, settings.peak);

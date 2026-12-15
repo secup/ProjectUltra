@@ -78,11 +78,12 @@ ULTRA_TEST(aNewPeersAcceptanceStartsTheDriftModelAgain) {
     CHECK(std::abs(receiver.clockRatio() - (1.0 + 200e-6)) < 3e-6);
     const auto end = static_cast<SampleTime>(heard.size());
     // Listening for first contact, or for nothing, keeps the model: no session opened.
-    applyAcceptance(receiver, {session::Acceptance::FirstContact, wire::kNoStation, end}, kMe);
-    applyAcceptance(receiver, {session::Acceptance::None, wire::kNoStation, end}, kMe);
+    applyAcceptance(receiver, {session::Acceptance::FirstContact, wire::kNoStation, end},
+                    {.me = kMe});
+    applyAcceptance(receiver, {session::Acceptance::None, wire::kNoStation, end}, {.me = kMe});
     CHECK(receiver.clockRatio() != 1.0);
     // A call to (or from) a peer opens one: its sound card is another.
-    applyAcceptance(receiver, {session::Acceptance::FromPeer, kPeer, end}, kMe);
+    applyAcceptance(receiver, {session::Acceptance::FromPeer, kPeer, end}, {.me = kMe});
     CHECK(receiver.clockRatio() == 1.0);
 }
 
@@ -121,12 +122,34 @@ ULTRA_TEST(anAckWindowIsSetUntilTheStreamPassesItsHistory) {
             return false;
         }};
     const SampleTime last = 1000 + rx::AckReceiver::kIdleHistory;
-    CHECK(applyRequest(receiver, acks, window, kMe, last));
-    CHECK(!applyRequest(receiver, acks, window, kMe, last + 1));
+    CHECK(applyRequest(receiver, acks, window, {.me = kMe}, last));
+    CHECK(!applyRequest(receiver, acks, window, {.me = kMe}, last + 1));
     // Every other request holds whenever it comes.
     ReceiverRequest acceptance{};
     acceptance.acceptance = {session::Acceptance::FirstContact, wire::kNoStation, last + 1};
-    CHECK(applyRequest(receiver, acks, acceptance, kMe, last + 1));
+    CHECK(applyRequest(receiver, acks, acceptance, {.me = kMe}, last + 1));
+}
+
+ULTRA_TEST(theCallsFramesAreReadWithinTheStationsBudget) {
+    // A Connect or an answer is read like any frame (rx.md, Read budget): its other CFO reading and
+    // a retried one's join are reads within decode_bound, the same budget a call's data carries.
+    StationSettings slow{};
+    slow.decode_bound = 18'144;
+    slow.decode_costs = kSlowestStationDecodeCosts;
+    const rx::ReadBudget budget = readBudget(slow);
+    for (const session::Acceptance kind :
+         {session::Acceptance::None, session::Acceptance::FirstContact,
+          session::Acceptance::FromPeer}) {
+        const rx::Expectation expected = callExpectation({.kind = kind, .peer = kPeer, .from = 0},
+                                                         {.me = kMe, .budget = budget});
+        CHECK(expected.read_budget.has_value());
+        if (!expected.read_budget) continue;
+        CHECK(expected.read_budget->decode_bound == slow.decode_bound);
+        CHECK(expected.read_budget->robust.read == slow.decode_costs.robust_read_bound);
+        CHECK(expected.read_budget->robust.pass == slow.decode_costs.robust_pass_bound);
+        CHECK(expected.read_budget->ofdm.read == slow.decode_costs.read_bound);
+        CHECK(expected.known.empty() && !expected.burst && !expected.ofdm_burst);
+    }
 }
 
 }  // namespace ultra::engine

@@ -47,6 +47,7 @@ struct OfdmAirSettings {
     double snr_db = 30.0;  // per-carrier Es/N0
     double dial_hz = 7.3;
     std::uint64_t seed = 1;
+    std::optional<sim::FadingProfile> fading = std::nullopt;  // none: a constant path
 };
 
 inline OfdmAir ofdmAir(const phy::OfdmTables& tables, const fec::Codec& codec,
@@ -73,7 +74,7 @@ inline OfdmAir ofdmAir(const phy::OfdmTables& tables, const fec::Codec& codec,
     audio.resize(audio.size() + kOfdmLead + 2 * delay + receiver.latencySamples(), 0.0F);
     std::vector<dsp::Complex> sent(audio.size());
     tx_analytic.process(audio, sent);
-    sim::Path path({.gain = 1.0, .fading = std::nullopt, .dial_offset_hz = settings.dial_hz},
+    sim::Path path({.gain = 1.0, .fading = settings.fading, .dial_offset_hz = settings.dial_hz},
                    random.child("path"));
     std::vector<float> heard(audio.size());
     for (std::size_t n = 0; n < audio.size(); ++n)

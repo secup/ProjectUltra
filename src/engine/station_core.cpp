@@ -85,17 +85,15 @@ StationCore::Impl::Impl(const StationSettings& s)
       shapes(stationShapes()),
       receiver(sync::kWideChirp, shapes, acceptanceFor(session::Acceptance::None, me, me)),
       acks(tx::kAckCode),
-      render_cache(s.peak) {}
+      render_cache(s.peak) {
+    assert(validStationSettings(s));
+    if (s.trace_capacity > 0)
+        traces = std::make_unique<audio::SpscQueue<CallTrace>>(s.trace_capacity);
+}
 
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
     if (a.kind != b.kind || a.peer != b.peer) return false;
     return a.kind != session::Acceptance::FromPeer || a.call_seq == b.call_seq;
-}
-
-void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
-                     wire::StationHash me) {
-    receiver.setAcceptance(acceptanceFor(request.kind, me, request.peer), request.from);
-    if (request.kind == session::Acceptance::FromPeer) receiver.newSession(request.from);
 }
 
 SampleTime answerLateness(const StationSettings& settings, SampleTime period) {

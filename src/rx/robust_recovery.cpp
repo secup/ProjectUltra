@@ -65,13 +65,18 @@ void RobustReceiver::releaseCopies(std::size_t epoch, std::size_t shape,
 //    (a retried Connect, a resent burst), and held for the next ones at once: a copy may follow
 //    before the longest shape has arrived (a short frame's retry). The hold is provisional until
 //    every shape has refused the frame. The reading held is the first, the significant CFO's.
+// rx.md, Read budget: the first reading always runs; the other reading, a join and every later pass
+// each only while the frame's budget affords it.
 RxEvent RobustReceiver::tryShape(Candidate& candidate, std::size_t shape, std::size_t member) {
+    startAllowance(candidate, shape, member);
+    allowance_.charge(costs_.read);
     RxEvent event = decodeAt(candidate, shape, phy::ResidualCfo::Significant, member);
     if (event.kind == RxEventKind::FrameDecoded) return event;
     phy::SoftSymbols symbols = readers_[shape]->symbols();
     std::vector<float> llrs = llrs_;
     const phy::RobustDecodeShape& decode = phy::robustModem(shapes_[shape].modulation).decode;
-    if (const std::optional<phy::ResidualCfo> other = otherReading(decode, quality_)) {
+    const std::optional<phy::ResidualCfo> other = otherReading(decode, quality_);
+    if (other && allowance_.trySpend(costs_.read)) {
         RxEvent again = decodeAt(candidate, shape, *other, member);
         if (again.kind == RxEventKind::FrameDecoded) return again;
     }
@@ -87,7 +92,7 @@ std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::siz
                                             std::span<const float> llrs, const RxEvent& refused) {
     const std::optional<JoinedCopies> joined =
         combiner_.join(shape, candidate.epoch, symbols, llrs);
-    if (!joined) return std::nullopt;
+    if (!joined || !allowance_.trySpend(costs_.pass)) return std::nullopt;
     phy::softBits(joined->symbols, llrs_);
     joined_reread_.bind(joined->symbols);
     std::vector<std::uint8_t> info(shapes_[shape].code.info_bits / 8);

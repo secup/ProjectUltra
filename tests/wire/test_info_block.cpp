@@ -132,7 +132,7 @@ ULTRA_TEST(aBlockIsRefusedUnderAnyOtherKey) {
     CHECK(!infoBlockAccepts(block, &other));
 }
 
-ULTRA_TEST(everySingleBitErrorIsRefused) {
+ULTRA_TEST(everySingleBitErrorInAnInfoBlockIsRefused) {
     const std::uint32_t key = keyOf("VE2ABC", "W1AW");
     const std::vector<std::uint8_t> block = sealed(counting(36), key);
     bool all_refused = true;

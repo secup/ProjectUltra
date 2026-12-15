@@ -11,7 +11,8 @@ robust receiver; OFDM members (M4) join the same steps.
 
 - `rx/rx_event.hpp`:
   - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength,
-    chirp_order, bit_information, clock_ratio, data_evidence}`, one per demodulated frame,
+    chirp_order, bit_information, clock_ratio, data_evidence, reread_attempted,
+    reread_accepted}`, one per demodulated frame,
     decoded or not. See [DATA measurements](#data-measurements-and-cost-m5-s5a) for the
     OFDM member summary. `end` is one past
     the frame's last symbol in the stream (a member's own place; a failed frame as the shape its
@@ -22,7 +23,9 @@ robust receiver; OFDM members (M4) join the same steps.
     (`phy::bitInformation`; rate reads its codes' thresholds in it, docs/design/rate.md);
     `clock_ratio` is the drift model's ratio when rx found the frame's chirp, the one every place of
     its burst was laid with: link converts the burst's nominal length with it, never with a later
-    `clockRatio()` the burst's own members may have moved (#141);
+    `clockRatio()` the burst's own members may have moved (#141); `reread_attempted` and
+    `reread_accepted`, only on OFDM DATA members, say whether the member's soft re-read ran and
+    whether it was accepted (Soft re-read, below);
   - `RxEvent {kind, modulation, code, info, evidence, outcome, copies, member, last, tried}`, kind
     `FrameDecoded` or `FrameFailed`; `last` marks the chirp's final event (a lone frame's, or its
     burst's last place), the one link answers a burst on; `tried`, a chirp's own failed frame's
@@ -396,7 +399,7 @@ transmitter, the code, the labelling and the wire are unchanged.
   every shape runs the passes on each of the station's three robust DATA shapes, and a DQPSK
   shape's other-CFO read and a join (Recovery, below) each run their own chain.
 
-**CPU [M on this Mac; the Pi 5 factor A].** One refused 480/1920 decode (16 iterations, posterior
+**CPU [M on this Mac; the Pi 5: Decode costs, below].** One refused 480/1920 decode (16 iterations, posterior
 asked) takes 0.78 ms and one prior-aware demap of the R1/4 frame's 480 16-FSK symbols 0.63 ms
 (median of 400 on one thread, Apple M4, Release): a pass costs 1.41 ms. Per frame, the longest
 single push, which holds a shape's decodes once that shape's span is in (the station's seven shapes,
@@ -421,22 +424,38 @@ chain); the one-pass worst 20.8 ms: 1.7 times. At -12 dB, where every frame deco
 pass or two, the mean still rises 3.5 ms: the shorter DATA shapes (DQPSK R1/4, 16-FSK R1/2) are
 tried first and refused after all their passes.
 
-**Decode costs [A: an estimate; no platform bound is claimed].** A robust frame's decode would
-need its own entry beside the OFDM read's (`kSlowestStationDecodeCosts`, engine.md, measured on a
-Pi 5), two costs: its single read (every shape's first decode, as before this change) and one more
-pass. Estimated from this Mac's numbers at an assumed 3x per core for a Pi 5 and that entry's 1.6
-hot-clock factor: the read 20.8 ms -> 100 ms (4,800 samples at 48 kHz), a pass 1.41 ms -> 6.8 ms
-(330 samples), the measured worst push 35.7 ms -> 171 ms (8,230 samples). A join chain in the same
-push (Recovery: joined receptions) adds at most one first decode and seven passes, about 2,460
-samples; a pinned chain the same if a DATA frame ever has known bits (none does): about 10,700
-samples (223 ms) in all. Whether that fits a station's decode bound (the slowest's read_bound is
-18,144 samples) is not claimed: the 3x is an assumption, and the Pi's own timing (cold and loaded,
-measured separately) replaces this estimate. A robust candidate never carries an OFDM read: under
-an OFDM burst's chirp the receiver skips the robust DATA shapes (`candidate.ofdm`). Were a
-station's bound short of the worst, the passes would be capped by work as the OFDM re-read is: a
-further pass runs only while the read, the passes already run and one more fit end(last) +
-decode_bound - end(m), from settings, never a clock, so Inline replays exactly. Not built until the
-Pi's measurement says a station needs it.
+**Decode costs [M: Raspberry Pi 5].** robust_fer at ef5d4757 on a Pi 5 (GCC 14.2.0, Release), seeds
+56401, 50 frames a point, one thread per process; cold (one process, the Pi idle) and loaded (four
+identical processes at once, every core busy: 2.4 GHz, throttled 0x0, at most 75 C). Three builds:
+one pass (kDemapPasses = 1: the read alone), shipped, and shipped with each extra pass timed. The
+loaded worsts, in ms:
+
+| Point | Read: worst push | Shipped: worst push | A pass: worst |
+| --- | --- | --- | --- |
+| R1/4 AWGN -13.5 dB | 46.1 | 77.0 | 4.41 |
+| R1/4 AWGN -13.25 dB | 38.4 | 69.4 | 3.99 |
+| R1/4 AWGN -12 dB | 33.5 | 68.5 | 3.88 |
+| R1/4 ITU Good -11 dB | 37.8 | 71.4 | 4.27 |
+| R1/2 AWGN -11 dB | 41.1 | 70.6 | 4.16 |
+| DQPSK R1/4 AWGN -4.5 dB | 35.9 | 70.1 | 3.59 |
+
+Cold, the read's worst was 33.3 ms, the shipped build's 64.1 and a pass's 3.42: the loaded worsts are
+the costs. Each is taken at 1.6 times, the slowest station's clock factor (2.4 GHz measured, 1.5 GHz
+throttled; `kSlowestStationDecodeCosts`, engine.md), at 48 samples a ms, rounded up: the read 46.1 ms
+-> 3,541 samples, a pass 4.41 ms -> 339 samples. A frame's worst under the pass cap is the read and
+seven passes, 5,914 samples (123 ms; the shipped build's own worst, 77.0 ms, is the same 5,914); with
+a join chain in the same push (Recovery: joined receptions; at most a first decode and seven passes,
+each within a pass), 8,626 samples (180 ms). A pinned chain would add the same, but no DATA frame has
+known bits. Against the slowest station's decode bound, 18,144 samples, the worst fits 2.1 times
+over. The timed build's loaded Good -11 dB point read one push of 1.07-1.24 s in all four processes
+at once, which neither the shipped build at the same seeds (71.4 ms) nor any timed pass (4.27 ms)
+did: it is that build's own output, a line per pass from four processes at once, not decoding, and
+is left out. A robust candidate never carries an OFDM read: under an OFDM burst's chirp the receiver
+skips the robust DATA shapes (`candidate.ofdm`). The two costs join the slowest station's decode
+costs (engine), and the passes are capped by work as the OFDM re-read is (Read budget, below): the
+first reading always runs; the other CFO's reading (a read), a join's decode and every later pass
+(a pass each) run only while what the frame spent and their own cost fit B(m), from settings, never
+a clock, so Inline replays exactly. The one pass loop checks it (`RobustReceiver::decodeAgain`).
 
 **Memory.** The workspace (the free and pinned chains' posteriors, a pass's soft bits and the
 next's, and the joined receptions' reread) is reserved when the receiver is built, for the longest
@@ -487,7 +506,6 @@ and 98 of 100 chirps found).
   this receiver.
 - A known DATA block (none today) would run a pinned chain too, doubling the worst decode work.
 - The control frames' and the tone ACK's gain are not measured.
-- The Pi 5's decode time: the [A] estimate above until the Pi is measured (cold and loaded).
 
 ## Recovery: the chirp's CFO
 
@@ -1661,27 +1679,184 @@ five passes, wall time was 0.73 ms median in both geometries, 1.78 and
 allocations. A successful retry can incur two calls. These measurements
 exclude decoding and cannot guarantee a scheduling deadline.
 
+### Soft re-read (M5, agreed 2026-12-15)
+
+The channel estimator's ceiling (phy.md, Data-aided estimate) left one buildable candidate: a
+member every ordinary attempt refused, read once more with its own decode's extrinsic
+information as soft data symbols. It gains +0.37-0.45 dB at 50 % FER on ITU Poor QPSK R1/4,
++0.2 at R2/3, +0.1-0.2 on Moderate QPSK and about 0 on AWGN and Good, the measured winner the
+owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
+
+- **When.** Only an OFDM DATA member, only after the primary and the alternate (if any) are
+  refused, only once, and never after a NoEnergy stop. The descriptor and control frames are
+  never re-read.
+- **Its source.** The named candidate's primary decode, kept together: its input LLRs, its
+  posterior (fec's soft output), its grid and CFO, its tables and its known bits. Never a later
+  alternate's scratch with the primary's cells.
+- **Its data.** Each data cell's symbol from its bits' extrinsic information, A (posterior -
+  input), the constellation's mean and variance under the bits' probabilities (phy's
+  `ChannelInputs::data`, each cell's own observation left out). A is one global scale picked on
+  held-out seeds (ofdm_fer --extrinsic-scale; Codex measured the unscaled extrinsic about 10x
+  overconfident at |L| >= 6 on failed frames).
+- **Its verdict.** The block passes the same acceptance as any other: nothing reaches link that
+  the frame's CRC refused. `FrameEvidence` keeps the ordinary attempt's measurements and says
+  only `reread_attempted` and `reread_accepted`; nothing read from unverified data becomes state
+  for the next member (the prior pool takes the primary's evidence, as on any refusal).
+- **Proof before it ships.** The scale's selection and confirmation in ofdm_fer, the Pi 5's
+  worst case of consecutive re-reads against the ACK deadline, then a paired whole-call A/B of
+  two receiver builds (the flags without the re-read, and with it) on Poor, Moderate, AWGN and
+  Good, scored on every call (tests/tools/compare_receivers.py --require-reread).
+- **Where.** `OfdmFrameReader::reread`, the last step before a refusal: the named candidate's
+  primary decode keeps its posterior (asked of fec only for a DATA member), its soft bits and its
+  noise per carrier; the re-read reuses that grid's cells, the primary's chosen prior and fit and
+  that noise, adds the data symbols (`phy::extrinsicSymbols`, scale `kRereadExtrinsicScale` = 1,
+  calibrated below) and decodes once more. An accepted block is reported as
+  `OfdmDecode::Reread` with the primary's CFO, carrier SNR, bit information, DATA evidence and
+  prior; `fec_attempts` counts it.
+- **Calibrated (2026-12-15, predeclared).** ofdm_fer, 200 frames per point, `--noise residual`,
+  deployed reading against A = 1, 0.75, 0.5, 0.25 on five cells (wide Poor R1/4 and R2/3, wide
+  Moderate R1/4, 500 Hz Poor and Moderate R1/4) plus AWGN R1/4 and Good 64QAM. The statistic: the
+  mean over the cells of rescued frames over all frames at the points whose deployed FER lies in
+  [10 %, 90 %]; A = 1 stays unless another's 95 % seed-block interval lies wholly above its own.
+  Selection (seeds 53401-53600): A = 1 4.88 % [4.21, 5.53], 0.75 4.98 % [4.28, 5.67], 0.5
+  4.69 %, 0.25 3.33 %; the intervals overlap, A = 1 (Codex's independent scorer agreed on every
+  row). Confirmation (untouched seeds 53601-53800, the windows frozen): A = 1 rescues 4.41 %
+  (wide Poor R1/4 4.8 %, 500 Hz Poor 10.0 %, wide Moderate 1.7 %), moving the 50 % FER point
+  +0.378, +0.215, +0.122, +0.267 and +0.116 dB in the five cells' order, every paired 95 %
+  interval above zero (Codex's scorer). No arm lost a frame the deployed reading decoded, in any
+  cell, point or seed (none of the confirmation's 4,582 ordinary successes). Generated by ofdm_fer at 5aafd881 (built from
+  f687c0c3 plus the diff committed unchanged as 5aafd881); the outcome archives were orphan
+  commits fdcc377d (selection) and e21749c2 (confirmation), deleted after Codex's copy.
+- **Whole calls (2026-12-15, predeclared on #230 before either arm ran).** Two builds differing
+  only by the re-read (the flags-only commit and the re-read, integrated identically with the call
+  trace), wide rung 4 fixed, 8 KiB, PTT, 7.3 Hz, 100 ppm, seeds 1301-1320 per cell, each cell's SNR
+  frozen from a baseline-only pilot (seeds 1321-1325, hashed before the main runs). Pooled
+  delivered bits/s, candidate over baseline, exact paired 95 % interval: Poor +4.5 dB 1.070
+  [1.035, 1.114], Poor +6.5 1.063 [1.016, 1.119], Moderate +3.5 1.027 [0.995, 1.060], Moderate +6
+  1.011 [0.989, 1.039], Good +3.5 1.032 [0.995, 1.088], Good +6.5 1, AWGN +2.5 1.099 [1.041,
+  1.166]; AWGN +25 byte-identical, no re-read attempted. 400/400 files exact, the baseline never
+  re-read; the rule's pooled Poor and Moderate 50 % ratio 1.048. Of the 160 paired calls 47 were
+  faster, 104 unchanged, 9 slower (the worst by 24.1 s). Run and scored by Codex, audited by the
+  Windows owner.
+- **Receive level (INV-RX-LEVEL-001).** The receive chain is exactly scale-equivariant: 160 ITU
+  Poor -1 dB frames per band read at x2 and x2^-7 (exact in float) give every primary reading and
+  every re-read bit for bit as at x1 (a scratch probe in test_rx, not kept); Codex's whole calls at
+  x2 and x2^-7 reproduced the 0 dB event files byte for byte, re-reads included. A scale that
+  rounds (x0.01, x sqrt(10)) changes every primary reading in its last bits and with it the
+  outcome of a few re-reads, both ways (wide 1 and 1 of 95, 500 Hz 2 and 3 of 104), since a
+  failed decode's posterior amplifies its input's rounding; the rescue count does not move (wide
+  12 to 13, 500 Hz 19 to 18 or 19), nor the whole calls' goodput at -40 and +10 dB (1.070 both).
+- **Pi 5 (2026-12-15).** One member per burst is decided after its last sample (Codex, from the
+  A/B's 1,820 bursts). ofdm_fer at 31d435cd with scratch timers, Release, one thread, ITU Poor
+  rung 13, every first read refused, 400 frames per band on four loaded cores (65 degC, not
+  throttled): wide front end 70.5 ms, refused first read 139.7, re-read 249.3 (worst); 500 Hz
+  100.9, 134.8 and 222.2; loaded over idle about 1.09; the Mac about 2.7x faster. A refused
+  member's three reads (primary, alternate, re-read) take about 0.66 s, inside its 1.27 s airtime,
+  but the slowest supported station has 0.42 s of decode time after a burst (test_answer_envelope):
+  the last member's alternate and re-read do not fit there. Hence the read budget.
+- **Read budget.** The engine gives the expectation the station's decode_bound and its declared
+  read costs (`OfdmReadBudget`; engine.md, Decode costs: `read` a front end and one refused decode
+  on one grid, `reread` the soft re-read; the Pi 5 profile 1.6 x the loaded worst, the throttled
+  clock's ratio). Frame m may spend B(m) = end(last) + decode_bound - end(m) after its own last
+  sample, where the last is the burst's last place: a burst fills every place (a descriptor is
+  accepted only for frames == places.members; a short transfer repeats to W), so the last member
+  is known whether or not the descriptor decoded. The primary always
+  runs; the alternate and then the re-read each run only if what was spent plus its own cost is
+  within B(m) (`FrameAllowance::trySpend`); the re-read is charged after any alternate already
+  spent. Every member before the last has a member's airtime more, so on a slow station only the
+  last member skips, and only after a refused primary: it is resent next round. Exposure (Codex,
+  campaign (i) training cells, 16 profiles, 499,200 slots, the fixed window): 43 re-read rescues
+  fell on a burst's last place (3 of them its sole acceptance) and all 20 after a lost descriptor
+  on earlier places. This is descriptive exposure, not a measured loss: on a slow station earlier
+  decisions and alternate reads may change too. The rule reads settings, never a clock, so inline replays stay bit for bit;
+  without a budget, or at zero costs, every read runs (the simulator's stations). A member's three
+  reads must fit its own airtime (2 read + reread <= member samples, asserted in
+  prepareOfdmBurst), so no read waits on the one before.
+- **The robust frame's budget** (`rx/read_budget.hpp`: one `ReadBudget` per station, on the
+  `Expectation`, with both modems' costs; `FrameAllowance`, the one affordability rule, which the
+  OFDM reader uses too). A robust burst fills its W places as an OFDM one does (link.md), so frame
+  m as a shape may spend decode_bound plus the air of the W - 1 - m frames of that shape after it;
+  a frame that heads no burst of the shape it is tried as (a control frame) has decode_bound alone
+  (`startAllowance`). Charged: the chirp's reading, always (`read`); the other CFO's reading
+  (`read`), a join's first decode and each later pass (`pass`), each only if it fits. A member's
+  worst decodes, two readings and 3 x passes - 2 passes, must fit its own air, so no member waits
+  on the one before (asserted). Tests (`test_robust_read_budget`): a lone refused frame runs the
+  passes its budget affords (3, 2, 0, all 7); a station with no time for passes loses the frames
+  they decode at -13.25 dB (at most 2 of 10, against 7 or more); in a burst of three under a decode
+  bound of one read only the last member runs no pass.
+- **Open.** The scale's calibration on common raw |L| bins ([0, 4), [4, 8), [8, inf) of |posterior -
+  input|, shared by every arm); a map of |L| only if no single scale fits.
+
 ## The tone ACK receiver (M3)
 
 `rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives
 the window (`AckWindow`: the first and last sample the ACK may start at, 1.5 s apart; the
 session's CFO; the block's acceptance). `AckReceiver` keeps the analytic stream for the window,
-searches it as the stream arrives, and decides at an ACK's own end plus `decisionLag()` when its
-sync clears what noise alone reaches in the window and its block checks; otherwise once the latest
-ACK the window allows has ended, plus `decisionLag()`.
+searches it as the stream arrives, times the ACK on its whole word, and decides at the end of a
+word whose sync clears what noise alone reaches in the window, plus `decisionLag()`, when its
+block checks; otherwise once the latest ACK the window allows has ended, plus `decisionLag()`.
 
-- **The sync search.** Every eighth of a symbol (128 samples) across the window, one FFT mixed by
-  -CFO reads the 16 tones. The best start is the one with the most Costas tones' energy summed
+- **The search.** Every eighth of a symbol (128 samples), one FFT mixed by -CFO reads the 16
+  tones, from the window's first start to a quarter symbol past its last (the word timing's reach,
+  below), and on to the last start's word end.
+- **The sync: the early decision's evidence.** At each start, the Costas tones' energy summed
   over the 12 sync symbols. Its statistic is that energy over the noise per bin, the median of the
-  bins between the tones read over the window, over ln 2 (the median of an exponential law), so a
-  strong ACK in the window doesn't raise it. The start does not depend on the noise (one scale for
-  the window), so a noise estimate that is unavailable never hides an ACK. Positions in digital
+  bins between the tones read over the sync's positions, over ln 2 (the median of an exponential
+  law), so a strong ACK in the window doesn't raise it. Positions in digital
   silence (every sample exactly zero: a muted input, the peer keyed late) are not noise samples
   and leave the median, which over a mostly silent window was 0 and called a clean late ACK
   silence (Codex, #109). A noiseless ACK's statistic is infinite. On noise alone the statistic is
   Gamma(12, 1), and a 1.5 s window's maximum behaves as that of about 212 independent hypotheses
   a second (`ack_probe noise --trials 20000 --seed 1`: median
-  24.5, p99 31.5, p99.9 35.1, max 42.1; the model's p99.9, about 35).
+  24.5, p99 31.5, p99.9 35.1, max 42.1; the model's p99.9, about 35). The sync decides when an
+  early decode may come; it times the ACK only where no word is evidenced (below).
+- **Timing: the whole word.** The word's energy at a start is each sync symbol's on its own tone
+  plus each data symbol's on its strongest tone (its bits are unknown until decoded: the
+  likelihood's maximum over the 16 tones it may be), over the 72 symbols, weighed at each start
+  once its word has arrived (`wordEnergy`). The ACK is decoded at the start whose word holds the
+  most, when that word is evidenced (below).
+  - The mechanism [C]. The Costas property bounds the sync against itself only (phy.md, Tone
+    ACK): a start whole symbols off the ACK's own reads the sync's symbols off their tones. The
+    ACK's data are not a shifted Costas array: a start whole symbols into them meets the sync's
+    tones on Binomial(12, 1/16) symbols (P(>= 2) = 17 %, P(>= 3) = 3.5 % at one alignment, about
+    60 alignments an ACK), each at the data's energy. When a fade leaves the 12 sync symbols weaker
+    than the data after them, two or three chance matches outweigh the sync.
+  - What it cost [M]. The search took the start with the largest sync sum and decoded there: on
+    ITU Good, Moderate and Poor every miss at +5 and +15 dB was timed 13 to 60 whole symbols late,
+    the same seeds at both SNRs: a floor that did not shrink with SNR (table below). With the window
+    cut to 5 ms around the ACK (`ack_probe --window-s 0.005`: the timing given, a diagnosis only, as
+    it also changes the starts and the early bound) every one of those points decoded 200 of 200.
+  - Why the word is not outweighed by its own data [C]. Read from the ACK's own start, the word
+    holds each of the ACK's 72 symbols at its energy. From a start d whole symbols off, each ACK
+    symbol it reads, it reads no better (a sync symbol off its tone reads noise; a data symbol at a
+    sync position counts only on a chance match; at a data position, the same strongest tone), and
+    it loses the |d| symbols it no longer covers. Without noise the difference is the energy of the
+    symbols the shift loses or reads off their tone, never negative, whatever gain the channel
+    gives each symbol.
+  - The starts run a quarter symbol past the window's last [M]. The channel delays the heard word
+    (ITU Moderate's second path by 1 ms, Poor's by 2 ms), so an ACK at the window's last start is
+    best aligned past it. A search that stopped at the last start compared a word a fraction of a
+    symbol off with the word a whole symbol early, aligned on the delayed path, and lost the ACK to
+    it: with the ACK at the window's last start, 70 of 200 on Moderate and 122-124 on Poor, at
+    +5 and +15 dB. The word timing's reach (256 samples) covers the design channel's 2 ms (96
+    samples) and half a search step; the starts it adds count in the early bound's n.
+  - Evidenced [C, M]. On noise alone the word's energy over the noise per bin is a sum of 12
+    Exp(1) and 60 maxima of 16 Exp(1) (`rx/tone_word_law.hpp`; a maximum of 16 Exp(1) is the sum
+    of Exp(1) / j, j = 1..16: mean 214.8, standard deviation 10.3). Its level that noise alone
+    clears at one start with probability 0.05 / n (n the window's starts: Bonferroni, so anywhere in
+    the window with probability at most 0.05) is the saddlepoint's (Lugannani-Rice), 257.2 for a
+    1.5 s window [C]; 40,000 drawn words put the levels for 1 % and 0.1 % within their binomial
+    error (`test_tone_word_law.cpp`) [M]. The ACK is decoded at the best word when that word clears
+    it, and at the best sync's start otherwise. On noise alone the best word is where the data look
+    most like symbols, and the decoder offers the check more blocks there: timed on the best word in
+    every window, 200 windows of noise offered 13.0 blocks a window (10.5 distinct 24-bit seeds)
+    against 9.8 (8.0) at the sync's best, false accepts 6.3e-7 a window against 4.7e-7 [M]. The
+    level decides where the window decodes, never whether: each window still decodes its timing.
+  - The early decision decodes at the timing among the starts up to its sync and the word timing's
+    reach past it (every start of an ACK whose data could have raised that sync), and the last
+    decision at the window's timing. The word timing then refines it within two search steps
+    (below). Two timings within that reach of each other are one: a decode refused at one is not
+    run again at the other.
 - **No threshold.** The receiver always decodes its best timing and lets the block's check
   decide (docs/design/phy.md, Tone ACK). A threshold would only add misses: a strong interferer
   passes any threshold, and noise alone is refused by the CRC.
@@ -1689,26 +1864,37 @@ ACK the window allows has ended, plus `decisionLag()`.
   decision landed at the answer's deadline by construction (G + lag - the peer's deaf_after past
   it), and every sample of the station's own path after it was lateness (Codex, 2026-12-14: a
   default station 68 samples over, a slow one 0.8 s, with nothing rendered). Each start's sync is
-  summed as soon as its 12 symbols have arrived, and the best start so far pends when its
+  summed as soon as its 12 symbols have arrived, and the best sync so far pends when its
   statistic, on the noise read through its sync, clears the Gamma(12, 1) tail at 0.05 / n (n the
   window's starts: Bonferroni, so noise alone clears it anywhere in the window with probability at
-  most 0.05). A pending start is decoded once its word has ended, plus the lag, before any start
-  the stream completes later, so the decisions are the same whatever the pushes' sizes. A block
-  that checks decides the window; one refused is kept, and only a later, higher maximum above the
-  bound is decoded early again. At the latest end the window's best start is decoded as before,
-  unless it is the one refused early (the same decode, not run twice).
-  - The check's false accepts: a window decodes once plus once per maximum above the bound, so
-    noise alone decodes a second time in at most 5 % of windows, and false accepts rise by at most
-    that share. `AckEvent::attempts` counts a window's decodes, `early` its path.
+  most 0.05). A pending sync is decoded once the word of the last start it weighs has been read
+  (its own word end plus the lag; for a sync in the reach past the window's last start, by the
+  window's latest decision), at the timing among the starts up to it, before any start the stream
+  completes later, so the decisions are the same whatever the pushes' sizes. `timing` asserts
+  that every start it weighs has its word in. A block that checks decides the window; one refused is kept,
+  and only a later, higher sync above the bound decodes early again, and only at another timing.
+  At the latest end the window's timing is decoded, unless an early decode was refused at it (the
+  same decode, not run twice).
+  - When the sync of a data alignment pends rather than the ACK's own (the faded sync above), the
+    decode comes at that alignment's word end, up to 60 symbols (1.28 s) after the ACK's own end,
+    still before the window's latest: the latency's maximum below [M].
+  - The check's false accepts [C]. A window decodes once, plus once per sync that clears the bound
+    as a new maximum at a timing not yet decoded. Noise alone clears the bound at a start with
+    probability 0.05 / n, so the expected number of starts above it, and of extra decodes, is at
+    most 0.05 a window (linearity: no independence between neighbouring starts is needed). Each
+    decode offers the check at most 16 blocks (the decoder's iteration limit), and wire's 24-bit
+    check accepts a block under one key once in 2^24: a false ACK at most 1.05 x 16 x 2^-24 =
+    1.0e-6 a turn, as before; measured below. `AckEvent::attempts` counts a window's decodes,
+    `early` its path.
   - A working ACK clears the bound by far (the statistic's mean is 12 (1 + SNR per bin), and a
     bin's SNR is the in-band SNR plus 18 dB: about 200 at -6 dB, the bound about 30), so it decides
     about one ACK after it starts. A sync that is not an ACK's costs one refused decode; the ACK
-    after it decodes if its sync is higher, as before. A weaker ACK after a stronger refused sync is
-    missed, as before: the search decodes its best timing only.
-- **Word timing.** The sync is 12 symbols of 72, and alone it timed the ACK poorly near the floor
-  (at -12 dB, 20 of 31 failures were mistimed by more than 16 samples). From the sync's best, the
-  timing that holds the most of the whole word's energy wins (each sync symbol's own tone, each
-  data symbol's strongest), searched ±256 samples in 16-sample steps.
+    after it decodes early if its sync is higher, and at the window's latest otherwise when its
+    word is the window's best. A weaker word after a stronger refused one is missed: the search
+    decodes its best timing only.
+- **Word timing.** From the timing on the search grid, the timing that holds the most of the
+  word's energy, searched ±256 samples in 16-sample steps, and not past the latest start whose
+  word has arrived.
 - **Decode.** `Fsk16Demodulator` reads the 60 data symbols at that timing, and fec decodes under
   the window's acceptance. The event carries the block, the timing, the sync statistic and the
   word's carrier SNR. A window whose every position is digital silence is empty: sync 0 and no
@@ -1718,9 +1904,60 @@ ACK the window allows has ended, plus `decisionLag()`.
   Kept to exactly 2 s, the start's first two search steps fell out of a window opened at the
   limit (Codex, #109).
 
-Cost: a 1.5 s window is about 650 FFTs for the search and 2,400 for the word timing. Measured in
-Release on an Apple M-series, 13 ms per window (median of 32; 6 s of audio's analytic filter
-included).
+Measured before and after [M], with `tools/ack_probe` (docs/design/tools.md), paired by seed
+(seeds 57401-57600, 200 ACKs a point; before is the receiver timed on its sync alone, through the
+same tool): a 3 Hz dial, the window told the CFO 0.15 Hz off on AWGN and 0.8 Hz on fading, the ACK
+at a uniform place in its 1.5 s window, at its first start (`--place-s 0`, the most room for late
+alignments) or at its last (`--place-s 1.5`). Decoded of 200, before -> after:
+
+| Channel, SNR | uniform | first start | last start |
+| --- | ---: | ---: | ---: |
+| Good, +5 dB | 199 -> 200 | 197 -> 200 | 200 -> 200 |
+| Good, +15 dB | 199 -> 200 | 197 -> 200 | 200 -> 200 |
+| Moderate, +5 dB | 193 -> 200 | 184 -> 200 | 200 -> 200 |
+| Moderate, +15 dB | 193 -> 200 | 185 -> 200 | 200 -> 200 |
+| Poor, +5 dB | 184 -> 200 | 166 -> 200 | 200 -> 200 |
+| Poor, +15 dB | 185 -> 200 | 165 -> 200 | 200 -> 200 |
+
+Every miss before was 13 to 60 whole symbols late. Down the fading curves (uniform):
+
+| SNR dB | Good | Moderate | Poor |
+| ---: | ---: | ---: | ---: |
+| -12 | 100 -> 103 | 88 -> 104 | 90 -> 111 |
+| -10 | 146 -> 149 | 137 -> 157 | 142 -> 166 |
+| -8 | 169 -> 171 | 175 -> 187 | 170 -> 192 |
+| -6 | 187 -> 190 | 189 -> 197 | 177 -> 198 |
+| -4 | 194 -> 195 | 191 -> 199 | 180 -> 200 |
+| -2 | 197 -> 198 | 191 -> 200 | 182 -> 200 |
+| 0 | 198 -> 199 | 191 -> 200 | 183 -> 200 |
+| +2 | 199 -> 200 | 193 -> 200 | 184 -> 200 |
+
+AWGN, the floor (uniform; and at the first and the last start from -13 to -11 dB):
+
+| SNR dB | uniform | first start | last start |
+| ---: | ---: | ---: | ---: |
+| -15 | 4 -> 6 | | |
+| -14 | 33 -> 37 | | |
+| -13 | 129 -> 131 | 126 -> 131 | 126 -> 126 |
+| -12 | 187 -> 187 | 193 -> 193 | 188 -> 188 |
+| -11 | 200 -> 200 | 200 -> 200 | 200 -> 200 |
+| -10 | 200 -> 200 | | |
+
+- One ACK of 10,800 decoded before and not after: on Poor at -12 dB (seed 57511) the best word,
+  barely evidenced, lay 5.9 symbols early, where the sync's start had decoded. 430 were rescued.
+- Latency past the ACK's end: the median is unchanged (40 to 51 ms); the maximum rises to 1.0 to
+  1.45 s where an ACK is rescued whose sync a data alignment outscored (it decides at that
+  alignment's word end). Decodes a window: 1.000 to 1.010, before and after alike.
+- Noise alone (200 windows, 10 ms pushes): false accepts 4.83e-7 a window (8.11 distinct 24-bit
+  seeds, 9.88 blocks offered, 1.005 decodes) against 4.75e-7 (7.96, 9.76, 1.000), standard error
+  2.8e-8: equal within 0.3 of it; the bound [C] is 1.0e-6 for both. With another call's ACK in
+  the window (its key refuses it, 200 a point): Good 6.0e-8 against 6.1-6.3e-8, Moderate 6.0e-8
+  against 7.8-8.1e-8, Poor 6.0e-8 against 1.02-1.06e-7 (+5 and +15 dB), AWGN -12 dB 8.9e-8 both:
+  decoded at its own timing, the other call's codeword converges, where a late timing wandered.
+- Cost [M]. The search reads each start's whole word: 1,133 FFTs a 1.5 s window where the sync
+  read 651, plus a maximum of 16 tones per data symbol at each start; the word timing reads its
+  2,376 as before. Release on an Apple M4 laptop under other jobs' load, 6 s of audio in 480-sample
+  pieces around one window: 17.0 ms against 15.2 ms (median of 32 windows), 0.3 % of real time.
 
 ## Measured (sim, Release, Apple M-series)
 
@@ -1780,11 +2017,16 @@ closureLag; a fresh receiver decodes rung 1's block on the spread modem (10.24 s
 `tests/rx/test_receiver_golden.cpp` (written before the robust-modem table, phy.md): a station's
 receiver, all seven shapes, on fixed noisy frames of every robust modem (16-FSK R1/4 and R1/2 on
 AWGN, R1/4 on ITU Good, DQPSK R1/4 on two airs, DBPSK control, and a DATA block sent twice to a
-receiver that knows part of it: pinned and free chains and a join) gives its decoded blocks, passes
-and copies exactly and its readings' soft-bit information and carrier SNR within 1e-4. Passes, not
-iterations: a Debug and a Release build read the same soft bits to 1e-8 and then decode 16-FSK
-frames that need passes up to two iterations apart; each scenario's seed is one whose passes both
-builds agree on.
+receiver that knows part of it: pinned and free chains and a join) gives its decoded blocks and
+copies exactly, its passes where they are stable, and its readings' soft-bit information and
+carrier SNR within 1e-4. A frame near its code's threshold decodes on another pass, or not at all,
+a rounding apart: a Debug and a Release build read the soft bits equal to 1e-8 and decoded 16-FSK
+frames a pass apart, and MSVC, on bit-identical 16-FSK audio, decoded a frame and a join a pass
+earlier each and decoded at pass 7 a frame the Mac refuses. So each scenario is also heard with
+every sample moved by 1e-5 relative (ten times a float FFT's rounding) and every hearing must give
+its pins: its seed is one whose decodes none of 64 such hearings moves, and a frame's passes are
+pinned only where none of the 64 moves them (picked on the Mac; the test re-checks four hearings
+on every platform, so a grossly fragile pin fails everywhere). Passes, not iterations.
 `tests/rx/test_receiver_expectation.cpp`: 20 frames sharing all but a ConnectAck's unknown bytes
 decode at -13 dB 18 or more with the known block, 6 or fewer free (without the pinned decode it
 fails); two frames of the known size whose known bits are neither's both decode (without the free
@@ -1817,6 +2059,26 @@ pushes of 1, 480 and 4801 samples, and comes in the push that reaches the latest
 decisionLag(), not one sample before. wire to air and back: an ACK word sealed under the call's
 ACK key (`wire::ackKey`), coded, modulated and heard at 0 dB decodes under that key to the same
 word, and is refused under the bare pair key and under the next call's seq.
+`tests/rx/test_ack_timing.cpp` (helpers shared with test_ack_receiver.cpp in `ack_air.hpp`): an
+ACK whose sync is 20 dB under its data (10 dB, AWGN) at three places in the first half of its
+window decodes at its own start, the same event in 480-sample pieces; ten ACKs at the window's
+last start through ITU Moderate at 15 dB decode, timed within a search step; 40 ACKs over ITU Poor
+at 15 dB all decode; under wire's check a mismatched call's ACK, its sync faded, is refused at its
+own start in one decode, and 100 windows of noise accept nothing in at most 105 decodes; an ACK
+whose faded sync leaves the timing to its word gives the same event in pushes of 1, 480 and 4096
+samples and all at once, a quarter into its window (AWGN), at its last start through ITU
+Moderate, and heard 256 samples past it (on the previous deadline, a sync in that reach decided
+early in some push sizes and at the window's latest in others; with the deadline one search step
+short, a Debug build stops on the assert); 200
+windows of noise offer the check no more blocks searched whole than at one start, paired by noise,
+within two standard errors (8.85 against 10.70 a window); at -14 dB AWGN 40 ACKs are each timed
+within half a symbol, and at -12 dB 36 or more of them decode. Run once against the receiver timed
+on its sync alone, the faded-sync, Poor, mismatched-call and floor tests fail (6 checks, 38 of 40,
+the mismatched call's timing, 38 of 40); against the whole-word timing without the evidence level
+the blocks test fails (12.54 against 10.54, standard error 0.59); with the starts stopped at the
+window's last the delayed-channel test fails (3 of 10). `tests/rx/test_tone_word_law.cpp`: the
+word's levels for 1 % and 0.1 % and the sync's for 0.1 % against drawn words, within their
+binomial error.
 `tests/rx/test_member_timing.cpp`: a frame read 40 samples early is found within a sample (mean
 under 0.5, rms under 1) at the floors, 16-FSK -10 dB and DQPSK -2 dB, 8 seeds each; a span that
 holds no block over the search gives none.
@@ -1850,11 +2112,18 @@ turn or, with a 6.9 s 16-FSK shape also held, ahead of the first's verdict (the 
 opening failed the read-ahead case); a DQPSK burst of four
 sent twice at -5 dB, under an UpDown or a
 DownUp chirp, alone or beside the other order's lone frame: every member the first burst lost
-joins its first copy and decodes, and only a frame decoded alone leaves its copy held (the
-members failed under 3 copies per shape);
-a first burst 14 dB under the second is refused and held, and the second's members, decoded
-alone, release it; with a new session between the two bursts (the acceptance unchanged), no member
-of the second joins the first's.
+joins its first copy and decodes (the members failed under 3 copies per shape), and what stays
+held is every copy the second burst refused and at most each joined member's first copy besides.
+Not exactly those: a refused DQPSK R1/4 reception proves itself by no stated margin. Refusal caps
+its M near 780 (the members refused there read 630-780), where the proof clears its need by at
+most (1 - f) sqrt(M) - kMatchZ, 3.3 of its spreads on calibrated soft bits and 1.4-3.0 on DQPSK's
+(phy.md); before the 1.2 clip one member passed by 0.1 of S, after it one missed by 5. The proof
+is the combiner's test. A first burst 21 dB under the second (-13 dB) is refused and held, and
+its copies stay held when the second's members decode alone: each bit's information
+1 - h((1 + |t|) / 2) is at least t^2 / (2 ln 2), so M is at most 2 ln 2 N I for the soft bits
+held (I the refused event's information), under the proof floor for every member there (checked
+per member). With a new session between the two bursts (the acceptance unchanged), no member of
+the second joins the first's.
 `tests/rx/test_receiver_bursts.cpp`: three DQPSK members decode in turn with their indices,
 the same for pushes of 777 samples; a lost middle member, and a lost first one, leave the others
 decoding at their places; with the long 16-FSK control shape in the list, a burst of two whose

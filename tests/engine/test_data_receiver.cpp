@@ -14,7 +14,10 @@
 #include "engine/data_receiver.hpp"
 #include "link/file_stream.hpp"
 #include "link/stream_piece.hpp"
+#include "phy/ofdm_evidence.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/ofdm_burst_reader.hpp"
+#include "rx/read_budget.hpp"
 #include "tx/control_tx.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/control_frame.hpp"
@@ -130,6 +133,30 @@ ULTRA_TEST(aFrameOfAnUnadoptedEpochIsStagedNotDelivered) {
         receiver.event(rung1Event(1000000, dataBlock(0, payload, 1)), kLatency);
     CHECK(outcome.evidence && outcome.ack.has_value());
     if (outcome.ack) CHECK(outcome.ack->word.group == 0 && outcome.ack->word.frame_mask == 0);
+}
+
+// Every expectation a call gives rx carries the station's read budget, on a robust call and an OFDM
+// one alike; given none, every read runs.
+ULTRA_TEST(everyExpectationCarriesTheStationsReadBudget) {
+    const rx::ReadBudget budget{.decode_bound = 18'144,
+                                .ofdm = {.read = 18'000, .reread = 19'000},
+                                .robust = {.read = 3'541, .pass = 339}};
+    session::DataSetup ofdm = answererSetup();
+    ofdm.first_rung = phy::kOfdmDataRungs.front();
+    for (const session::DataSetup& setup : {answererSetup(), ofdm}) {
+        const engine::DataReceiver budgeted(setup, kB, nullptr, {}, budget);
+        const std::optional<rx::ReadBudget> carried = budgeted.expectation().read_budget;
+        CHECK(carried.has_value());
+        if (carried) {
+            CHECK(carried->decode_bound == budget.decode_bound);
+            CHECK(carried->ofdm.read == budget.ofdm.read);
+            CHECK(carried->ofdm.reread == budget.ofdm.reread);
+            CHECK(carried->robust.read == budget.robust.read);
+            CHECK(carried->robust.pass == budget.robust.pass);
+        }
+        const engine::DataReceiver free(setup, kB);
+        CHECK(!free.expectation().read_budget);
+    }
 }
 
 ULTRA_TEST(theExpectationAcceptsEachFrameUnderItsKey) {

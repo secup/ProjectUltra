@@ -86,12 +86,34 @@ transition is not narrowed below 100 Hz.
   peak-controlled its own way (The OFDM frame on the air, below): its carriers reach past
   300-2700 Hz, and no 1024-sample lead or tail can sit between its LTS pair and its data.
   - DPSK (eight carriers) gains the average power its crest factor wasted: PAPR 10.8 -> 3.1 dB
-    (DBPSK), 9.3 -> 3.8 dB (DQPSK).
+    (DBPSK), 9.8 -> 3.5 dB (DQPSK, 64 frames' mean, each 3.3-3.6; 3.8 dB at its former 1.3). The
+    distortion under the signal through the matched read: 10.3 dB (DBPSK), 11.9 dB (DQPSK; 13.5 dB
+    at 1.3).
   - 16-FSK needs it too. Its tone jumps are not narrowband, so its analytic envelope overshoots
     its level by up to 29 % at symbol boundaries; a radio's ALC and PA would act on those spikes
     (and splatter). Controlled: PAPR 0.85 dB.
-  - The clip ratio is per modulation: as hard as keeps the in-band distortion about 9 dB or more
-    under the carrier SNR the rung works at near its floor (16-FSK 1.0, DBPSK 1.1, DQPSK 1.3).
+  - **The clip ratio is the OFDM rung's rule on the modem's own descriptor** (`tx/robust_clip.hpp`,
+    phy.md's `ShapedEnvelope`), one ratio per modulation over every frame shape it keys:
+    - the need model is the OFDM rule's (`clip_need.hpp`), over the modem's eight carriers and its
+      demapper's information curve: per carrier SINR_k = 1 / (1 / (g_k P_k x) + D_k / P_k), the
+      need the median over 256 two-path fades, the worst of AWGN, Good, Moderate and Poor;
+    - P_k and D_k are the Bussgang split of the controlled cells against the clean ones through the
+      modem's matched read (an unwindowed 1024-point DFT, so both over its noise gain N = 1024),
+      pooled over 64 seeded frames of each shape, at C in {1.0, 1.1, 1.2, 1.3}, each frame
+      peak-controlled as `robustPeakControl` does;
+    - each shape's threshold is its measured AWGN 50 % cell SINR (`tests/robust_awgn_thresholds.hpp`,
+      phy's), through the demapper's curve; the pick is the least need on the worse shape among the
+      C whose frames keep their neighbours kMaskMarginDb under the mask (every C does: -114 to
+      -119 dBc); a constant envelope (16-FSK) clips at 1.
+    - Picks: DBPSK 1.1 (needs -11.263 / -11.340 / -11.233 / -11.077 dB at 1.0-1.3), DQPSK 1.2
+      (-8.222 / -8.449 / -8.529 / -8.468). DQPSK's 1.3 sat 0.055-0.061 dB over 1.2 on five seed
+      checks (64 and 256 frames), past kPickToleranceDb. robust_fer's paired A/B, 1.2 against
+      1.3 (400 frames a point, both arms on the same seeds): AWGN 50 % point -0.115 dB, one-sided
+      95 % upper -0.074; Good -0.10 dB, upper -0.04 (paired_outcomes.py). Non-inferior, and
+      better at 95 %, on both.
+    - Production reads the held table (`robustClip`); `theRobustClipIsTheRulesPick` re-derives it
+      and prints the needs on a miss, and the engine's `everyShapedFrameAStationKeysHasAThreshold`
+      ties the thresholds' rows to the frames a station keys.
   - The band-limited payload spreads past its ends: `controlPeak` keeps 1024 samples each side,
     faded to zero. The lead-in lies on the last 1024 samples of the chirp's closing silence,
     so the symbols keep their timing; the tail follows the last symbol. The rest of both chirp

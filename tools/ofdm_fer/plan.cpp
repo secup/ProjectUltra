@@ -8,6 +8,7 @@
 
 #include "fec/codec.hpp"
 #include "rx/data_shape.hpp"
+#include "sweep_common/if_filter.hpp"
 #include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/ofdm_air.hpp"
@@ -231,9 +232,7 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "if-filter") {
         // Designed once, before any worker starts: a filter that cannot keep its promise is
         // refused here.
-        const std::optional<std::vector<double>> edges = numbers(value);
-        if (!edges || edges->size() != 2) return false;
-        plan.if_filter = sim::IfFilter::design({.low_hz = (*edges)[0], .high_hz = (*edges)[1]});
+        plan.if_filter = sweep::parseIfFilter(value);
         return plan.if_filter.has_value();
     }
     if (key == "prior") {

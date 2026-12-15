@@ -4,7 +4,7 @@
 //   ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 //            [--geometry wide|narrow] [--prior chosen|design|channel] [--pilot-spacing 0]
 //            [--noise truth|read|flat|residual] [--estimate read|truth|oracle|redecode|resoft]
-//            [--if-filter LOW,HIGH]
+//            [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
 //            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C] [--frame-cells N]
 //            [--cp N] [--clock-ppm P] [--observations N] [--extrinsic-scale A]
@@ -36,7 +36,8 @@
 // extrinsic's reliability on the failed first reads by |L| bin, each bin's bits, the error rate
 // their |L| predicts and the rate measured against the bits sent (printed for every resoft row).
 // --reliability FILE (resoft only): the same per frame, appended as CSV (kReliabilityHeader).
-// --if-filter LOW,HIGH: the receiver's IF filter, -6 dB edges in Hz (sim::IfFilter::design).
+// --if-filter LOW,HIGH[,SKIRT[,TILT]]: the receiver's IF filter, -6 dB edges in Hz, its skirt in Hz
+// (default 100) and its tilt in dB (default 0) (sweep::parseIfFilter, sim::IfFilter::design).
 // --dial-hz within +-100 (the chirp's acquisition).
 // --advance A: the FFT window opens A samples (0 to the CP) before each symbol's body; by default
 // phy::defaultOfdmAdvance, 24 samples wideband and 48 at
@@ -70,6 +71,7 @@
 #include "ofdm_fer/outcomes.hpp"
 #include "ofdm_fer/plan.hpp"
 #include "ofdm_fer/recording.hpp"
+#include "sweep_common/if_filter.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -187,9 +189,7 @@ struct Labels {
 
 Labels labelsOf(const Plan& plan) {
     return {
-        .filter = plan.if_filter ? exact(plan.if_filter->config().low_hz) + "-" +
-                                       exact(plan.if_filter->config().high_hz) + " Hz"
-                                 : "none",
+        .filter = sweep::ifFilterText(plan.if_filter),
         .dial = exact(plan.dial_hz),
         .geometry =
             std::string(plan.narrow ? "500 Hz" : "wide") +
