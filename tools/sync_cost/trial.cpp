@@ -176,7 +176,7 @@ namespace {
 
 std::vector<Lock> acquire(const Recording& recording, const phy::OfdmGeometry& g) {
     const auto& chirp = sync::ofdmChirp(g);
-    sync::ChirpDetector detector(chirp, kNominalSweepsPerHour);
+    sync::ChirpDetector detector(chirp, sync::kFalseChirpsPerHour);
     std::vector<sync::ChirpDetection> found;
     detector.push(recording.real, found);
     detector.finish(found);

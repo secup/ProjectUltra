@@ -20,7 +20,7 @@ namespace {
 class Exposure {
    public:
     Exposure(const sync::ChirpGeometry& geometry, SampleTime duration)
-        : detector_(geometry, kNominalSweepsPerHour),
+        : detector_(geometry, sync::kFalseChirpsPerHour),
           correlator_(geometry),
           up_(detector_.threshold(), samplesFromSeconds(0.005)),
           down_(detector_.threshold(), samplesFromSeconds(0.005)),
@@ -42,6 +42,8 @@ class Exposure {
     // Observe starts only in the interior. The trailing guard lets all of them
     // close in the live detector, with no silence or artificial end of stream.
     SampleTime length() const { return end_ + begin_; }
+    double threshold() const { return detector_.threshold(); }
+    double pairThreshold() const { return detector_.pairThreshold(); }
     SampleTime guard() const { return begin_; }
     std::uint64_t pairs = 0, up = 0, down = 0;
 
@@ -77,9 +79,10 @@ void reportNoise(const sync::ChirpGeometry& geometry, std::uint64_t seed, std::u
         return std::format("{} ({:.5f}/h)", n, static_cast<double>(n) / hours);
     };
     std::cout << std::format(
-        "Noise only: {} s, pairs {}, up clusters {}, down clusters {}, nominal sweep setting {}/h. "
-        "False pair budget 1/h.\n",
-        seconds, rate(counts.pairs), rate(counts.up), rate(counts.down), kNominalSweepsPerHour);
+        "Noise only: {} s, pairs {}, up clusters {}, down clusters {} (each sweep's threshold "
+        "{:.3f}, the pair's {:.3f}). False chirp budget {}/h.\n",
+        seconds, rate(counts.pairs), rate(counts.up), rate(counts.down), counts.threshold(),
+        counts.pairThreshold(), sync::kFalseChirpsPerHour);
     if (counts.pairs == 0)
         std::cout << std::format("Zero pairs, Poisson one-sided 95% upper {:.5f}/h.\n",
                                  -std::log(0.05) / hours);

@@ -12,9 +12,14 @@
 #include "base/sample_time.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_correlator.hpp"
+#include "sync/chirp_noise.hpp"
 #include "sync/sweep_tracker.hpp"
 
 namespace ultra::sync {
+
+// The false chirps stationary noise may make per hour, per geometry: a tenth of the measured
+// bound (none in 30 hours: 0.1 an hour, sync.md), so that a 30-hour run can confirm it.
+inline constexpr double kFalseChirpsPerHour = 0.01;
 
 struct ChirpDetection {
     SampleTime start;       // the first sweep's first sample, the CFO's shift removed
@@ -42,18 +47,26 @@ struct ChirpEvidence {
     ChirpLags down;
 };
 
+// How far a pair's second sweep may lie from one spacing after its first, both ways together, in
+// seconds: the window the noise law prices (chirp_noise.hpp).
+double pairWindowSeconds(const ChirpGeometry& geometry);
+
 class ChirpDetector {
    public:
-    // false_alarms_per_hour sets the nominal sweep threshold. See docs/design/sync.md
-    // for the measured cluster and pair rates.
-    ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour);
+    // false_chirps_per_hour: the false chirps noise alone may make (kFalseChirpsPerHour in a
+    // station); it sets the pair's threshold (docs/design/sync.md, Fading: the two sweeps'
+    // evidence).
+    ChirpDetector(const ChirpGeometry& geometry, double false_chirps_per_hour);
 
     // Optional OFDM evidence. The caller's slots must outlive the detector.
     // Consume the filled prefix before clearing it on the same thread.
     // No slots means no history. A full buffer or incomplete lags drop the
     // evidence only. The next clear releases the slots and resets the count.
-    ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour,
+    ChirpDetector(const ChirpGeometry& geometry, double false_chirps_per_hour,
                   std::span<ChirpEvidence> slots);
+    // Thresholds given outright: a noise-law test at levels where false chirps are countable.
+    ChirpDetector(const ChirpGeometry& geometry, const ChirpThresholds& thresholds,
+                  std::span<ChirpEvidence> slots = {});
     std::span<const ChirpEvidence> captured() const { return slots_.first(filled_); }
     std::size_t droppedCaptures() const { return dropped_; }
     void clearCapture() { filled_ = dropped_ = 0; }
@@ -65,8 +78,11 @@ class ChirpDetector {
     // The stream has ended: no sweep can compete any more, so every pair waiting is decided.
     void finish(std::vector<ChirpDetection>& found);
 
-    // The per-sweep threshold on S * TB: -ln(the per-trial false-alarm probability).
-    double threshold() const { return threshold_; }
+    // The S * TB each sweep must reach: noise anywhere in the pair window reaches it with
+    // kPartnerNoiseProbability.
+    double threshold() const { return thresholds_.sweep; }
+    // The S * TB the two sweeps must reach together: noise makes false_chirps_per_hour.
+    double pairThreshold() const { return thresholds_.pair; }
 
     // The most input samples between a chirp's start and the push that reports it: its second
     // sweep one spacing on, that sweep's own partner window after it (pairs are decided once
@@ -83,6 +99,7 @@ class ChirpDetector {
     // come: the second's own partner would have closed by then.
     struct Pairing {
         ChirpDetection detection;
+        double evidence;  // both sweeps' S * TB: what noise would have to reach
         SampleTime due;
         SampleTime up_position;
         SampleTime down_position;
@@ -106,9 +123,9 @@ class ChirpDetector {
 
     ChirpGeometry geometry_;
     ChirpCorrelator correlator_;
-    double threshold_;
     SampleTime max_spread_;  // one arrival's longest delay spread
     SampleTime window_;      // how far the pair's spacing may move: CFO range, a path, the clocks
+    ChirpThresholds thresholds_;
     SweepTracker up_tracker_;
     SweepTracker down_tracker_;
     std::vector<Sweep> sweeps_;     // recent sweeps not in a chirp, each a possible first

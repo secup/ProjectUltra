@@ -17,10 +17,6 @@ namespace ultra::rx {
 
 namespace {
 
-// Noise may pass for one chirp sweep an hour; a false chirp costs one decode attempt per shape,
-// never a false frame (the InfoCheck refuses it).
-constexpr double kFalseSweepsPerHour = 1.0;
-
 bool acceptsBlock(std::span<const std::uint8_t> info, const void* accepts) {
     return (*static_cast<const Acceptance*>(accepts))(info);
 }
@@ -39,7 +35,7 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
       acceptances_{{.from = std::numeric_limits<SampleTime>::min(),
                     .expected = {.accepts = std::move(accepts), .known = {}},
                     .epoch = 0}},
-      detector_(geometry, kFalseSweepsPerHour),
+      detector_(geometry, sync::kFalseChirpsPerHour),  // a false chirp costs one decode per shape
       analytic_(kReceiverAnalytic, kSampleRateHz),
       keep_(0),
       detection_span_(0) {

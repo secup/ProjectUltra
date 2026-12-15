@@ -47,7 +47,7 @@ std::vector<ChirpDetection> switched(const ChirpGeometry& geometry, ChirpOrder o
     sim::Receiver receiver(receiver_config, random);
     for (float& sample : audio)
         sample = receiver.step(sample, false);
-    ChirpDetector detector(geometry, 1.0);
+    ChirpDetector detector(geometry, kFalseChirpsPerHour);
     std::vector<ChirpDetection> found;
     detector.push(audio, found);
     return found;

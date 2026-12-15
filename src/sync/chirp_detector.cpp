@@ -1,7 +1,6 @@
 #include "sync/chirp_detector.hpp"
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <limits>
 
@@ -15,19 +14,10 @@ namespace {
 // The longest delay spread of one arrival: beyond ITU Poor's 2 ms.
 constexpr double kMaxDelaySpreadS = 0.005;
 
-// Nominal threshold on S * TB. Neighbouring lags are correlated. Sweep
-// clusters and false pairs need separate measurements (docs/design/sync.md).
-double sweepThreshold(double false_alarms_per_hour, double noise_bandwidth_hz) {
-    assert(false_alarms_per_hour > 0.0);
-    return -std::log(false_alarms_per_hour / 3600.0 / noise_bandwidth_hz);
-}
-
-}  // namespace
-
 // A pair's spacing moves by 2 df fs / k for a CFO of df (each sweep's peak by df fs / k, the
 // two the opposite ways), by up to one delay spread when the strongest path changes between
 // the sweeps, and by the two sound cards' clock offset over one spacing.
-SampleTime pairWindow(const ChirpGeometry& geometry, SampleTime max_spread) {
+SampleTime pairWindowOf(const ChirpGeometry& geometry, SampleTime max_spread) {
     const auto spacing = static_cast<double>(sweepSpacingSamples(geometry));
     return static_cast<SampleTime>(
                std::ceil(2.0 * kMaxChirpCfoHz * kSampleRateHz / geometry.sweepRateHzPerS())) +
@@ -35,18 +25,31 @@ SampleTime pairWindow(const ChirpGeometry& geometry, SampleTime max_spread) {
            static_cast<SampleTime>(std::ceil(ClockTracker::kMaxPlausibleSlope * spacing));
 }
 
-ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour)
-    : ChirpDetector(geometry, false_alarms_per_hour, {}) {}
+}  // namespace
 
-ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour,
+// The second sweep may lie the pair window either side of one spacing after the first.
+double pairWindowSeconds(const ChirpGeometry& geometry) {
+    return 2.0 * secondsFromSamples(pairWindowOf(geometry, samplesFromSeconds(kMaxDelaySpreadS)));
+}
+
+ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_chirps_per_hour)
+    : ChirpDetector(geometry, false_chirps_per_hour, {}) {}
+
+ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_chirps_per_hour,
+                             std::span<ChirpEvidence> slots)
+    : ChirpDetector(geometry,
+                    chirpThresholds(geometry, pairWindowSeconds(geometry), false_chirps_per_hour),
+                    slots) {}
+
+ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, const ChirpThresholds& thresholds,
                              std::span<ChirpEvidence> slots)
     : geometry_(geometry),
       correlator_(geometry),
-      threshold_(sweepThreshold(false_alarms_per_hour, correlator_.noiseBandwidthHz())),
       max_spread_(samplesFromSeconds(kMaxDelaySpreadS)),
-      window_(pairWindow(geometry, max_spread_)),
-      up_tracker_(threshold_, max_spread_),
-      down_tracker_(threshold_, max_spread_),
+      window_(pairWindowOf(geometry, max_spread_)),
+      thresholds_(thresholds),
+      up_tracker_(thresholds_.sweep, max_spread_),
+      down_tracker_(thresholds_.sweep, max_spread_),
       slots_(slots) {
     if (!slots.empty()) {
         capacity_ =
@@ -61,8 +64,9 @@ SampleTime ChirpDetector::reportLag() const {
 
 // Every sweep may end a pair and begin another, and a stray sweep one spacing before a chirp
 // could take its first sweep (Codex on #130). So a pair is decided only once every pair that
-// competes for one of its sweeps is known, and the stronger pair takes the sweeps: each sweep is
-// in at most one chirp, and the likelier pairing of them wins.
+// competes for one of its sweeps is known, and the pair with the most evidence (its two sweeps'
+// S * TB summed: the likelihood ratio for two independent unknown gains) takes the sweeps: each
+// sweep is in at most one chirp, and the likelier pairing of them wins.
 void ChirpDetector::push(std::span<const float> audio, std::vector<ChirpDetection>& found) {
     for (const float sample : audio) {
         const ChirpStatistic statistic = slots_.empty() ? correlator_.step(sample) : record(sample);
@@ -120,8 +124,9 @@ void ChirpDetector::finish(std::vector<ChirpDetection>& found) {
     decide(std::numeric_limits<SampleTime>::max(), found);
 }
 
-// The pairs this sweep ends, with every recent sweep of the other kind its spacing allows; then
-// it waits to begin its own. A sweep whose partner would have closed by now begins none.
+// The pairs this sweep ends, with every recent sweep of the other kind its spacing allows whose
+// evidence with it noise would not reach (the pair threshold); then it waits to begin its own. A
+// sweep whose partner would have closed by now begins none.
 void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
     const auto spacing = static_cast<double>(sweepSpacingSamples(geometry_));
     const double at = static_cast<double>(peak.position) + peak.fraction;
@@ -131,8 +136,10 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
         if (first.begins == begins) continue;
         const double moved =
             at - static_cast<double>(first.peak.position) - first.peak.fraction - spacing;
-        if (std::abs(moved) > static_cast<double>(window_)) continue;
+        const double evidence = first.peak.strength + peak.strength;
+        if (std::abs(moved) > static_cast<double>(window_) || evidence < thresholds_.pair) continue;
         pending_.push_back({.detection = detection(first.peak, peak, first.begins),
+                            .evidence = evidence,
                             .due = due,
                             .up_position = first.begins == ChirpOrder::UpDown ? first.peak.position
                                                                               : peak.position,
@@ -146,16 +153,15 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
     sweeps_.push_back({.peak = peak, .begins = begins});
 }
 
-// Whether `pairing` is taken when the pairs known now are taken strongest first, each unless it
-// shares a sweep with one taken before it; equal strengths: the earlier pair.
+// Whether `pairing` is taken when the pairs known now are taken most evidence first, each unless
+// it shares a sweep with one taken before it; equal evidence: the earlier pair.
 bool ChirpDetector::takenAmongKnown(const Pairing& pairing) const {
     std::vector<const Pairing*> order;
     order.reserve(pending_.size());
     for (const Pairing& known : pending_)
         order.push_back(&known);
-    std::ranges::stable_sort(order, [](const Pairing* a, const Pairing* b) {
-        return a->detection.strength > b->detection.strength;
-    });
+    std::ranges::stable_sort(
+        order, [](const Pairing* a, const Pairing* b) { return a->evidence > b->evidence; });
     std::vector<const Pairing*> taken;
     for (const Pairing* candidate : order) {
         if (std::ranges::any_of(taken,

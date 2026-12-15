@@ -263,8 +263,10 @@ ULTRA_TEST(aStartedOfdmBurstKeepsItsAcceptanceToTheLastSlot) {
     receiver.setExpectation(expected, static_cast<SampleTime>(sent.anchor));
     // The first member cannot be released before both chirp acquisition and
     // the competing control shape have been decided.
-    const auto report = sent.anchor + static_cast<std::size_t>(
-                                          sync::ChirpDetector(sync::ofdmChirp(g), 1.0).reportLag());
+    const auto report =
+        sent.anchor +
+        static_cast<std::size_t>(
+            sync::ChirpDetector(sync::ofdmChirp(g), sync::kFalseChirpsPerHour).reportLag());
     const auto control = sent.descriptor + static_cast<std::size_t>(frameSamples(kShapes.front()));
     const auto after = std::max({report, control, sent.boundaries[1]}) + heard.delay +
                        static_cast<std::size_t>(receiver.decisionLag());

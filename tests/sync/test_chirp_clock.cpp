@@ -27,7 +27,7 @@ std::vector<ChirpDetection> hearPair(const ChirpGeometry& geometry, ChirpOrder o
     dsp::Resampler card(sim::kCardResampler, kSampleRateHz, 1.0 / ratio);
     std::vector<float> heard;
     card.process(played, heard);
-    ChirpDetector detector(geometry, 1.0);
+    ChirpDetector detector(geometry, kFalseChirpsPerHour);
     const auto start = static_cast<SampleTime>(std::ceil(static_cast<double>(lead) * ratio));
     heard.resize(static_cast<std::size_t>(start + detector.reportLag() + 1), 0.0F);
     std::vector<ChirpDetection> found;

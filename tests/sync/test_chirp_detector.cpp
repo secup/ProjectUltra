@@ -31,6 +31,7 @@ struct Air {
     std::optional<sim::FadingProfile> fading = std::nullopt;
     std::uint64_t seed = 1;
     ChirpOrder order = ChirpOrder::UpDown;
+    double second_gain = 1.0;  // the second sweep's amplitude over the first's: a fade on it alone
 };
 
 constexpr std::array<ChirpOrder, 2> kOrders{ChirpOrder::UpDown, ChirpOrder::DownUp};
@@ -41,8 +42,9 @@ std::vector<float> received(const Air& air) {
     std::vector<std::complex<double>> analytic(static_cast<std::size_t>(kLead));
     const bool up_first = air.order == ChirpOrder::UpDown;
     for (const bool up : {up_first, !up_first}) {
+        const double amplitude = kAmplitude * (up == up_first ? 1.0 : air.second_gain);
         for (const dsp::Complex& sample : chirpSweep(kWideChirp, up))
-            analytic.push_back(kAmplitude * std::complex<double>(sample));
+            analytic.push_back(amplitude * std::complex<double>(sample));
         analytic.resize(analytic.size() +
                         static_cast<std::size_t>(samplesFromSeconds(kWideChirp.gap_s)));
     }
@@ -64,7 +66,7 @@ std::vector<float> received(const Air& air) {
 }
 
 std::vector<ChirpDetection> detect(const std::vector<float>& audio) {
-    ChirpDetector detector(kWideChirp, 1.0);
+    ChirpDetector detector(kWideChirp, kFalseChirpsPerHour);
     std::vector<ChirpDetection> found;
     detector.push(audio, found);
     return found;
@@ -111,7 +113,7 @@ std::vector<float> slotsReceived(const std::vector<Slot>& slots, const Air& air)
 
 // The detector fed in pieces of 1 to 6000 samples, then finished.
 std::vector<ChirpDetection> detectInPieces(const std::vector<float>& audio, std::uint64_t seed) {
-    ChirpDetector detector(kWideChirp, 1.0);
+    ChirpDetector detector(kWideChirp, kFalseChirpsPerHour);
     sim::Random random(seed);
     std::vector<ChirpDetection> found;
     for (std::size_t at = 0; at < audio.size();) {
@@ -139,12 +141,6 @@ int foundWithin(const sim::FadingProfile& profile, ChirpOrder order, double boun
 }
 
 }  // namespace
-
-ULTRA_TEST(chirpThresholdFollowsTheFalseAlarmBudget) {
-    // One false sweep an hour over a 2500 Hz band: -ln(1 / (3600 * 2500)) = 16.0.
-    CHECK_NEAR(ChirpDetector(kWideChirp, 1.0).threshold(), 16.0, 0.05);
-    CHECK_NEAR(ChirpDetector(kWideChirp, 10.0).threshold(), 16.0 - std::log(10.0), 0.05);
-}
 
 // Either sweep order: its first sweep's start, the CFO with its sign, and the order.
 ULTRA_TEST(chirpGivesTimingAndCfoAcrossTheRange) {
@@ -206,6 +202,31 @@ ULTRA_TEST(chirpIsFoundAtLowSnr) {
         }
     }
     CHECK(missed == 0);
+}
+
+// A chirp whose second sweep a fade took most of (S * TB about 16, the level each sweep once had
+// to reach alone, over this detector's 11.3) beside a first sweep at -8 dB (S * TB about 200): the
+// pair's sum is far past what noise reaches and the weaker sweep stands above the noise in its
+// window, so the chirp is found in its order, at its start and CFO. Measured on these 40: 36,
+// each within 2 samples and 0.21 Hz; both sweeps held to 16 alone found 21.
+ULTRA_TEST(aStrongSweepCarriesAWeakPartner) {
+    const double second_gain = std::pow(10.0, -11.7 / 20.0);
+    int found_in_place = 0;
+    for (const ChirpOrder order : kOrders) {
+        for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+            const std::vector<ChirpDetection> found =
+                detect(received({.snr_db = -8.0,
+                                 .cfo_hz = 23.0,
+                                 .seed = seed,
+                                 .order = order,
+                                 .second_gain = second_gain}));
+            const bool in_place = found.size() == 1 && found[0].order == order &&
+                                  std::abs(startOf(found[0]) - static_cast<double>(kLead)) <= 4.0 &&
+                                  std::abs(found[0].cfo_hz - 23.0) <= 0.4;
+            found_in_place += in_place ? 1 : 0;
+        }
+    }
+    CHECK(found_in_place >= 32);
 }
 
 // At -8 dB the first sidelobe (0.05 of the peak, 29 samples early) with the noise passed the
@@ -310,7 +331,7 @@ namespace {
 // The detector fed a sample at a time and never finished; every chirp must come out within
 // reportLag() of its start.
 std::vector<ChirpDetection> detectOnTime(const std::vector<float>& audio) {
-    ChirpDetector detector(kWideChirp, 1.0);
+    ChirpDetector detector(kWideChirp, kFalseChirpsPerHour);
     std::vector<ChirpDetection> found;
     for (std::size_t at = 0; at < audio.size(); ++at) {
         const std::size_t before = found.size();

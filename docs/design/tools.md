@@ -856,8 +856,10 @@ Use `--noise-seconds N` for a separate continuous Gaussian exposure after the
 sweep (0 skips it, 108000 covers the 30 hours in [sync.md](sync.md)). Each run
 uses the noise-only substream of the first seed. Reusing that seed repeats the
 audio. Count chirp starts only inside the exposure, with a full detector report
-lag of fresh noise on both sides. The nominal setting of one sweep per hour
-controls the threshold. The operational budget is one false pair per hour per
-geometry. Report up and down clusters separately. For zero pairs in t hours the
+lag of fresh noise on both sides. The detector runs as a station's does
+(`sync::kFalseChirpsPerHour`, 0.01 false chirps an hour, sets the pair's
+threshold; each sweep's threshold is the level noise reaches in the pair window
+with probability 0.01, [sync.md](sync.md), Fading). Report up and down clusters
+separately, counted at each sweep's threshold. For zero pairs in t hours the
 one-sided 95% Poisson upper rate is −ln(0.05)/t. This stationary noise model
 excludes interference and impulsive noise.

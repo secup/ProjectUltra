@@ -35,9 +35,9 @@ void addChirp(std::vector<float>& audio, const ChirpGeometry& g, SampleTime star
 // wrapping, including negative positions before the filter's latency elapses.
 void verifyWindow(const ChirpGeometry& g, ChirpOrder order) {
     ChirpCorrelator reference(g);
-    ChirpDetector plain(g, 1.0);
+    ChirpDetector plain(g, kFalseChirpsPerHour);
     std::array<ChirpEvidence, 1> slots{};
-    ChirpDetector recorder(g, 1.0, slots);
+    ChirpDetector recorder(g, kFalseChirpsPerHour, slots);
     CHECK(plain.reportLag() == recorder.reportLag());
     const SampleTime length = plain.reportLag() - reference.lag() + 2 * kChirpMargin + 1;
     const SampleTime lead = 2 * length - reference.lag();
@@ -82,8 +82,8 @@ ULTRA_TEST(winningPairRetainsBothComplexWindowsAcrossWrapAndLongPush) {
 ULTRA_TEST(fullCaptureDropsOnlyEvidenceAndClearingKeepsTheLiveHistory) {
     const auto& g = kWideChirp;
     std::array<ChirpEvidence, 1> slots{};
-    ChirpDetector recorder(g, 1.0, slots);
-    ChirpDetector plain(g, 1.0);
+    ChirpDetector recorder(g, kFalseChirpsPerHour, slots);
+    ChirpDetector plain(g, kFalseChirpsPerHour);
     const SampleTime apart = plain.reportLag() + sweepSpacingSamples(g);
     std::vector<float> audio(static_cast<std::size_t>(4 * apart));
     addChirp(audio, g, 2000, ChirpOrder::DownUp);
@@ -111,7 +111,7 @@ ULTRA_TEST(oppositeSweepsPeakingTogetherAreDistinct) {
     for (std::size_t n = 0; n < audio.size(); ++n)
         audio[n] += reverse[n];
     std::array<ChirpEvidence, 2> slots{};
-    ChirpDetector recorder(g, 1.0, slots);
+    ChirpDetector recorder(g, kFalseChirpsPerHour, slots);
     audio.resize(audio.size() + static_cast<std::size_t>(recorder.reportLag()));
     std::vector<ChirpDetection> found;
     recorder.push(audio, found);
@@ -127,8 +127,8 @@ ULTRA_TEST(oppositeSweepsPeakingTogetherAreDistinct) {
 ULTRA_TEST(finishCapturesAPendingPairAtItsRealLagsOnlyOnce) {
     const auto& g = kWideChirp;
     std::array<ChirpEvidence, 1> slots{};
-    ChirpDetector recorder(g, 1.0, slots);
-    ChirpDetector plain(g, 1.0);
+    ChirpDetector recorder(g, kFalseChirpsPerHour, slots);
+    ChirpDetector plain(g, kFalseChirpsPerHour);
     constexpr SampleTime kStart = 1000;
     const SampleTime end =
         kStart + sweepSpacingSamples(g) + ChirpCorrelator(g).lag() + 4 * kChirpMargin;
