@@ -127,7 +127,8 @@ bool readBudget(const sweep::Options& options, Plan& plan) {
         begin = end + 1;
     }
     plan.read_budget =
-        rx::ReadBudget{.decode_bound = values[0], .robust = {.read = values[1], .pass = values[2]}};
+        rx::ReadBudget{.decode_bound = values[0],
+                       .robust = rx::sameForEveryModem({.read = values[1], .pass = values[2]})};
     return true;
 }
 

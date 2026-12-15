@@ -34,6 +34,14 @@ struct RobustReadCosts {
 // OFDM modulation has no row.
 using RobustCostTable = std::array<RobustReadCosts, phy::kRobustModulations.size()>;
 
+// Every row at `costs`: a budget that prices every robust modem alike (robust_fer's --read-budget,
+// tests).
+constexpr RobustCostTable sameForEveryModem(RobustReadCosts costs) {
+    RobustCostTable table{};
+    table.fill(costs);
+    return table;
+}
+
 // `modulation`'s row; none for a modulation with no robust modem (never a silent {0, 0}).
 constexpr std::optional<RobustReadCosts> robustCosts(const RobustCostTable& table,
                                                      Modulation modulation) {

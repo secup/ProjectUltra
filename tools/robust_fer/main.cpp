@@ -29,8 +29,8 @@
 // on the same seeds pair frame by frame in tools/ofdm_fer/paired_outcomes.py --by tx. The lines are
 // the same frames the rows count.
 // --read-budget BOUND:READ:PASS (whole samples at 48 kHz): the receiver's expectation carries one
-// rx::ReadBudget, decode_bound BOUND and robust costs READ and PASS, on every shape it tries on a
-// frame's chirp (a station's one cost pair); without it the receiver is unbudgeted, every read and
+// rx::ReadBudget, decode_bound BOUND and every robust modem's row at READ and PASS, on every shape
+// it tries on a frame's chirp; without it the receiver is unbudgeted, every read and
 // pass runs. Every row and crossing line names the budget, or "no budget". Two runs on the same
 // seeds, capped and not, pair frame by frame through --outcomes under two --tx-label names. Exits 3
 // when a row has a wrong acceptance, or (--require-fer F) a FER of F or more. A malformed command

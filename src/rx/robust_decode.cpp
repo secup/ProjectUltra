@@ -51,11 +51,16 @@ std::size_t RobustReceiver::passesOf(std::size_t shape) const {
 void RobustReceiver::startAllowance(const Candidate& candidate, std::size_t shape,
                                     std::size_t member) {
     const std::optional<ReadBudget>& budget = candidate.expected.read_budget;
-    costs_ = budget ? budget->robust : RobustReadCosts{};
     if (!budget) {
+        costs_ = RobustReadCosts{};
         allowance_ = FrameAllowance{};
         return;
     }
+    // Every shape the receiver holds is a robust modem's, so its row exists.
+    const std::optional<RobustReadCosts> costs =
+        robustCosts(budget->robust, shapes_[shape].modulation);
+    assert(costs.has_value());
+    costs_ = costs.value_or(RobustReadCosts{});
     std::size_t members = candidate.members;
     if (member == 0) {
         const std::optional<BurstExpectation> burst = burstShaped(candidate, shapes_[shape]);
@@ -69,9 +74,9 @@ void RobustReceiver::startAllowance(const Candidate& candidate, std::size_t shap
     allowance_ = FrameAllowance(frameBudget(*budget, after));
 }
 
-// The most a frame of `shape` decodes at costs_, under any budget, with no known bits (no DATA
-// frame has any): the chirp's reading and the other one, each a first decode and its later passes,
-// and a join's decode and its later passes.
+// The most a frame of `shape` decodes at costs_ (its own modem's row), under any budget, with no
+// known bits (no DATA frame has any): the chirp's reading and the other one, each a first decode
+// and its later passes, and a join's decode and its later passes.
 SampleTime RobustReceiver::worstWork(std::size_t shape) const {
     const auto passes = static_cast<SampleTime>(passesOf(shape));
     return 2 * costs_.read + (3 * passes - 2) * costs_.pass;
