@@ -14,7 +14,9 @@ block into one frame's air bits and decodes soft air bits back.
 - `fec/codec.hpp`:
   - `CodeSpec {info_bits, air_bits}` and `isValid`.
   - `Codec`: built once per session configuration from a valid spec. `encode(info, air)` and
-    `decode(air_llrs, check, info, known = {}) -> DecodeOutcome`.
+    `decode(air_llrs, check, info, known = {}, air_posterior = {}) -> DecodeOutcome`.
+  - `air_posterior`: the decoder's final a-posteriori LLR of every air bit, for data-aided
+    channel re-estimation (rx/phy). See Soft output on the coded bits.
   - `InfoCheck`: the caller's test of a candidate information block (a function pointer and a
     context; nothing allocates).
   - `KnownBits {values, mask}`: information bits the receiver knows before decoding, anywhere in
@@ -78,8 +80,81 @@ block into one frame's air bits and decodes soft air bits back.
 
 - **LDPC entirely:** control frames, data frames, the carrier interleaver that served them, and every
   matrix. One code family serves every frame.
-- **Multi-seed CRC checks, "air posterior" output and seed solving inside the codec.** A key is
-  `wire`'s: the hard decisions suffice.
+- **Multi-seed CRC checks and seed solving inside the codec.** A key is `wire`'s: the hard
+  decisions suffice. (v1's "air posterior" output was dropped too; it came back for a new
+  consumer, data-aided channel re-estimation: Soft output on the coded bits.)
+
+## Soft output on the coded bits
+
+The candidate it serves: soft data-aided re-estimation of the channel on near-threshold frames
+that failed (rx/phy). It needs, for every air bit, the decoder's belief after its last
+iteration. The user approved data-aided estimation for the estimator work; this output merges
+only if the soft candidate wins the measurements.
+
+- **What exists.** Each iteration's second constituent pass gives the information bits'
+  posteriors (`app2`), and the hard decisions come from them. No pass computes a parity bit's
+  posterior: the backward pass keeps the best path through each input value only.
+- **API.** One optional output on `decode`: `std::span<Llr> air_posterior` (air_bits entries,
+  in air order; empty: not computed, no cost).
+  - Written whatever the stop: Accepted, Converged, Exhausted. NoEnergy leaves it zero.
+  - Each entry is the posterior of the air bit's decoder slot: systematic, parity 1, parity 2 or
+    tail. A repeated slot gives every copy the same value; a punctured slot is on no air bit.
+  - Extrinsic on air bit a = `air_posterior[a] - air_llrs[a]`, the caller's subtraction. The
+    estimator decides which it wants. Re-estimating on the posterior lets a wrong decision confirm
+    the estimate that produced it; the subtraction removes the bit's own channel reading from its
+    posterior's direct term (the turbo principle), but not from what it fed the other bits over
+    the iterations, which comes back through them. Measured (Codex on 5e241f86, failed frames,
+    BPSK/AWGN): the sign of posterior - input disagreed with the posterior of a decode with that
+    one input erased on 8-26 % of sampled bits (R1/4 at 0.5 dB about 10 %, R1/2 at 0.5 dB about
+    25 %). So the extrinsic is not a leave-one-out reading; an estimator that needs one judges on
+    held-out observations or the next frame. On a repeated slot, the subtraction removes this
+    copy's reading only: the slot's channel value is the copies' sum.
+  - Known bits come back infinite, as the decoder holds them.
+- **How.** `siso` takes an optional `SisoCoded` (two K + 3 spans). When it is given, the
+  backward pass also keeps the best path through each parity value (same metrics, one more max
+  per branch) and writes the 3 terminating steps' systematic posteriors too. With
+  `air_posterior` asked for, decoder 2's every pass writes them (its last pass is the
+  decisions'), and after the loop one more constituent-1 pass runs with the final prior, so
+  parity 1 is as fresh as parity 2. Then the slots' posteriors go out in air order through
+  `air_slot`. The workspace grows by four K + 3 float arrays and the inverse interleaver at
+  construction; nothing allocates in `decode`.
+- **Calibration.** Max-log-MAP overstates its LLRs: the extrinsic is scaled by 0.75 for that
+  reason (`kExtrinsicScale`). A soft symbol built as tanh(L/2) from raw posteriors is
+  overconfident by the same mechanism. The study calibrates |L| bins against error rates on AWGN
+  and fading before trusting the posteriors; that is rx/phy's, not a constant in fec.
+- **Where it matters.** An accepted frame needs none of this: its CRC passed, so `encode` of its
+  information bits gives the sent air bits exactly (to the CRC's 2^-32), and re-estimation can
+  treat them as certain. Only failed frames need soft output, and there the decoder is least
+  sure. `half_agreement` already says how far a failed decode got.
+- **Cost, measured** (scratch build of this decoder, MSVC Release, one core of a shared machine,
+  best of repeated trials; a failed decode runs all 16 iterations):
+
+  | Code (air, rate, K) | One iteration | One constituent pass | With parity kept |
+  |---|---|---|---|
+  | 5184, R1/4, 1296 | 171 us | 77 us | 78 us (+2 %) |
+  | 5184, R1/2, 2592 | 319 us | 153 us | 155 us (+2 %) |
+  | 5184, R3/4, 3888 | 476 us | 232 us | 233 us (+1 %) |
+  | 15552, R1/4, 3888 | 709 us | 227 us | 233 us (+3 %) |
+  | 15552, R1/2, 7776 | 964 us | 461 us | 466 us (+1 %) |
+  | 15552, R3/4, 11664 | 1451 us | 685 us | 698 us (+2 %) |
+
+  - The soft output costs the extra constituent-1 pass (about half an iteration) plus 1-3 % of
+    decoder 2's passes: about 3 % of a failed 16-iteration decode. Measured on the built decoder
+    (whole decodes with and without it, best of 10): -17 % to +6.5 % over the six codes, within
+    the shared machine's run-to-run noise.
+  - What the candidate really costs is the second decode after re-estimating: up to 16 more
+    iterations, 23 ms at 64QAM R3/4. Against a wideband member's ~1 s of air, one core keeps up
+    with a re-decode of every failed member many times over.
+- **Tests** (`tests/fec/test_codec_posterior.cpp`): every air bit's posterior is the bit sent,
+  checked on erased bits of every slot kind (all tails erased; one in 5 of the rest at the lower
+  rates) at punctured and repeated codes; a repeated slot's copies share one value; the stop,
+  iterations, agreement and decisions are the same with and without the output, over Eb/N0 from
+  hopeless to clean; an accepted noisy frame's posteriors correct every wrong channel bit; known
+  bits are infinite; NoEnergy leaves zeros. Mutations caught: the systematic not deinterleaved,
+  parity 1 read from decoder 2, the two tails swapped, a tail's x and z swapped, no final
+  constituent-1 pass.
+- **Owed to the consumer:** calibration curves of |L| against error rate on AWGN and fading
+  (rx/phy's).
 
 ## Tests
 
