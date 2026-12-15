@@ -488,7 +488,16 @@ advantage on drops and eligible one-rung climbs, before any costs or bounds.
 Supply all four policy options from coverage to add `selected` for actual
 policy choices on the fixed arms. `settings.csv` records these inputs.
 
-In `horizon.csv`, x is forecast target minus source payload bytes/s at
+The primary `horizon_fixed.csv` follows the same forecasts at all six
+lags, about 127 seconds in total at the wide cadence. For B turns, use
+valid forecasts at zero-based turns 3 through B−1−6 inclusive. A short
+window can follow a fade, so keep it. Show all such forecasts together
+(`window=any`), then separately for four contributing bursts (`full`)
+and fewer (`partial`). Form quintiles within each population. Use
+`horizon.csv` as a secondary check with every origin and the available
+observations at each lag. Longer lags in that table lose later origins.
+
+In both tables, x is forecast target minus source payload bytes/s at
 the decision. y is the same difference in service k turns later. Report
 all forecasts, each sign and quintiles of |x|. Set cuts by inclusive
 nearest ranks before looking at future service. Ties stay together, so

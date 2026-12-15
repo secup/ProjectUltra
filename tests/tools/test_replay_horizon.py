@@ -23,6 +23,52 @@ class Lag(unittest.TestCase):
     def results(self, rows, seconds=2):
         return list(curve(rows, self.seeds, seconds, self.draws))
 
+    def test_fixed_forecasts_include_short_windows_after_loss(self):
+        rates = {r: 2 * r for r in RUNGS}
+        # Four observations by b=3 on one seed. A missed early burst on
+        # the other delays the first full window by one turn.
+        rows = []
+        for seed, missed in ((2001, 0), (2002, 1)):
+            turns = [(4, b, min(4, b + 1 - missed), True, True, {} if missed and b == 4 else rates,
+                      rates if b < 11 else {}) for b in range(12)]
+            rows.extend(t for s, r, scope, t in trials(seed, turns, None)
+                        if r == 5 and scope == "all")
+        fixed = replay_horizon.fixed_origins(rows)
+        self.assertEqual([(r.seed, len(r.future)) for r in fixed],
+                         [(2001, 8), (2001, 7), (2001, 6), (2002, 8), (2002, 6)])
+        self.assertEqual([r.n for r in fixed], [4, 4, 4, 3, 4])
+        points = list(curve(fixed, self.seeds, 1.5, self.draws, 6))
+        self.assertEqual([(r["scored"], r["censored"]) for r in points], [(5, 0)] * 6)
+        self.assertEqual(points[-1]["cumulative_s"], 9)
+
+    def test_primary_curve_does_not_change_origins_when_lags_shorten(self):
+        # A late negative outcome can affect the secondary estimate only.
+        rows = [Trial(s, 1, (1,) * 6, 5, 3) for s in self.seeds]
+        rows += [Trial(s, 1, (-1,), 10, 4) for s in self.seeds]
+        profile = ("poor", 6, 7.3, 12, 72000)
+        groups = {profile: {("up", "all"): rows}}
+        with TemporaryDirectory() as temp:
+            def read(primary):
+                path = Path(temp) / f"{primary}.csv"
+                replay_horizon.write_curves(path, self.seeds, groups, self.draws, primary)
+                with path.open(encoding="utf-8", newline="") as stream:
+                    return list(csv.DictReader(stream))
+            full = read(True)
+            a = [r for r in full if r["group"] == "all" and r["window"] == "any"]
+            full_windows = [r for r in full if r["group"] == "all" and r["window"] == "full"]
+            short = [r for r in full if r["group"] == "all" and r["window"] == "partial"]
+            self.assertEqual([r["scored"] for r in full_windows], ["0"] * 6)
+            self.assertEqual([r["scored"] for r in short], ["5"] * 6)
+            b = [r for r in read(False) if r["group"] == "all"]
+            self.assertEqual((len(a), len(b)), (6, 11))
+            self.assertEqual(float(a[0]["beta"]), 1)
+            self.assertEqual(float(b[0]["beta"]), 0)
+            self.assertEqual(float(a[5]["cumulative_s"]), 9)
+            self.assertEqual(float(b[5]["cumulative_s"]), 7.5)
+            empty = [r for r in full if r["group"] == "q2" and r["window"] == "any"]
+            self.assertEqual(len(empty), 6)
+            self.assertTrue(all(r["scored"] == "0" and not r["beta"] for r in empty))
+
     def test_known_slopes_cumulative_seconds_and_censoring(self):
         # x = 2 per seed. The second observation has only one future.
         rows = [Trial(s, 2, (3, -1)) for s in self.seeds]
@@ -116,17 +162,17 @@ class Lag(unittest.TestCase):
                  (5, 1, 1, False, False, {}, {})]
         rows = list(trials(2001, turns, policy))
         selected = [(s, r, t) for s, r, scope, t in rows if scope == "selected"]
-        self.assertEqual(selected, [(5, 6, Trial(2001, 20, (-4,)))])
-        self.assertIn((5, 4, "all", Trial(2001, 10, (-2,))), rows)
-        self.assertIn((5, 7, "all", Trial(2001, 90, (-5,))), rows)
-        self.assertIn((5, 6, "all", Trial(2001, None, ())), rows)
-        self.assertIn((5, 6, "ineligible", Trial(2001, None, ())), rows)
-        self.assertIn((5, 6, "eligible", Trial(2001, 20, (-4,))), rows)
-        self.assertIn((5, 6, "positive_screen", Trial(2001, 20, (-4,))), rows)
+        self.assertEqual(selected, [(5, 6, Trial(2001, 20, (-4,), 0, 1))])
+        self.assertIn((5, 4, "all", Trial(2001, 10, (-2,), 0, 1)), rows)
+        self.assertIn((5, 7, "all", Trial(2001, 90, (-5,), 0, 1)), rows)
+        self.assertIn((5, 6, "all", Trial(2001, None, (), 1, 1)), rows)
+        self.assertIn((5, 6, "ineligible", Trial(2001, None, (), 1, 1)), rows)
+        self.assertIn((5, 6, "eligible", Trial(2001, 20, (-4,), 0, 1)), rows)
+        self.assertIn((5, 6, "positive_screen", Trial(2001, 20, (-4,), 0, 1)), rows)
         self.assertFalse(any(r == 7 and scope == "positive_screen" for _, r, scope, _ in rows))
         turns[0] = (5, 0, 1, True, False, rates, after)
         no_climb = list(trials(2001, turns, policy))
-        self.assertIn((5, 4, "selected", Trial(2001, 10, (-2,))), no_climb)
+        self.assertIn((5, 4, "selected", Trial(2001, 10, (-2,), 0, 1)), no_climb)
         self.assertFalse(any(r > s and scope == "selected" for s, r, scope, _ in no_climb))
         self.assertFalse(any(r > s and scope == "positive_screen" for s, r, scope, _ in no_climb))
 
@@ -159,6 +205,11 @@ class Lag(unittest.TestCase):
                     save(root / name, sample(seed))
                     writer.writerow((seed, name))
             out = root / "out"
+            # The reverse pair never beats the incumbent. Keep even an
+            # empty direction/scope in the table for both reductions.
+            _, reverse = replay_horizon.collect(plan, None, (5, 4))
+            series, = reverse.values()
+            self.assertEqual(series.get(("down", "positive_screen")), [])
             report(plan, out, Policy(3, 0, 0, (0, 0, 0, 0)), (4, 5))
             with (out / "horizon.csv").open(encoding="utf-8", newline="") as stream:
                 data = list(csv.DictReader(stream))

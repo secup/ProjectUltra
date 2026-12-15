@@ -17,11 +17,17 @@ from replay_coverage import Policy, choose, trajectories
 from score_replay import HZ, RUNGS, WINDOW, require
 
 
+# Six turns span about 127 s at the wide cadence (tools.md, burst_replay).
+FOLLOW_UP = 6
+
+
 @dataclass(frozen=True)
 class Trial:
     seed: int
     forecast: Optional[float]
     future: tuple
+    origin: int = 0
+    n: int = 0
 
 
 def trials(seed, turns, policy):
@@ -39,7 +45,7 @@ def trials(seed, turns, policy):
                     continue
                 delta = rates[r] - rates[s] if rates else None
                 future = tuple(actual[r] - actual[s] for actual in service[b:])
-                row = Trial(seed, delta, future)
+                row = Trial(seed, delta, future, b, n)
                 yield s, r, "all", row
                 yield s, r, "eligible" if eligible else "ineligible", row
                 if delta is None:
@@ -147,23 +153,52 @@ def collect(plan, policy, pair):
                 continue
             direction = "up" if r > s else "down"
             groups[profile][direction, scope].append(row)
+    scopes = ("all", "eligible", "ineligible", "positive_screen")
+    if policy:
+        scopes += ("selected",)
+    for series in groups.values():
+        for direction in {d for d, _ in series}:
+            for scope in scopes:
+                series.setdefault((direction, scope), [])
     return sorted(seeds), groups
 
 
-def write_curves(path, seeds, groups, draws):
+def fixed_origins(rows):
+    # Keep valid post-fade forecasts even if a loss left the history short.
+    return [r for r in rows if r.origin >= WINDOW - 1 and len(r.future) >= FOLLOW_UP
+            and r.forecast is not None]
+
+
+def strata(rows, primary):
+    if primary:
+        rows = fixed_origins(rows)
+    yield "any", rows
+    if primary:
+        yield "full", [r for r in rows if r.n == WINDOW]
+        yield "partial", [r for r in rows if r.n < WINDOW]
+
+
+def table(groups, primary):
+    for profile, series in sorted(groups.items()):
+        for (direction, scope), rows in sorted(series.items()):
+            for window, subset in strata(rows, primary):
+                for label, group in classes(subset):
+                    yield profile, (direction, scope, window, label), group
+
+
+def write_curves(path, seeds, groups, draws, primary):
     with path.open("x", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
         first = True
-        for profile, series in sorted(groups.items()):
+        for profile, labels, group in table(groups, primary):
             _, _, _, count, turn = profile
-            for (direction, scope), rows in sorted(series.items()):
-                for label, group in classes(rows):
-                    for point in curve(group, seeds, turn / HZ, draws, count - 1):
-                        if first:
-                            writer.writerow(("channel", "snr_db", "dial_hz", "bursts",
-                                             "turn_samples", "direction", "scope", "group", *point))
-                            first = False
-                        writer.writerow((*profile, direction, scope, label, *point.values()))
+            lags = FOLLOW_UP if primary else count - 1
+            for point in curve(group, seeds, turn / HZ, draws, lags):
+                if first:
+                    writer.writerow(("channel", "snr_db", "dial_hz", "bursts", "turn_samples",
+                                     "direction", "scope", "window", "group", *point))
+                    first = False
+                writer.writerow((*profile, *labels, *point.values()))
 
 
 def report(plan, out, policy=None, pair=None):
@@ -174,7 +209,8 @@ def report(plan, out, policy=None, pair=None):
     with TemporaryDirectory(dir=out.parent) as tmp:
         folder = Path(tmp) / "report"
         folder.mkdir()
-        write_curves(folder / "horizon.csv", seeds, groups, draws)
+        write_curves(folder / "horizon_fixed.csv", seeds, groups, draws, True)
+        write_curves(folder / "horizon.csv", seeds, groups, draws, False)
         with (folder / "settings.csv").open("x", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream)
             writer.writerow(("split", "geometry", "source", "target", "horizon_s", "up_s",
