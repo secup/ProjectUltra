@@ -1,15 +1,16 @@
 #include "dsp/band_filter.hpp"
 
-#include <algorithm>
 #include <cassert>
 #include <cmath>
-#include <complex>
 #include <cstddef>
 #include <numbers>
+#include <optional>
+#include <span>
+#include <vector>
 
 #include "base/units.hpp"
-#include "dsp/fft.hpp"
 #include "dsp/kaiser.hpp"
+#include "dsp/response_bound.hpp"
 
 namespace ultra::dsp {
 
@@ -34,86 +35,28 @@ std::vector<float> windowedBandTaps(std::size_t length, double f1, double f2, do
 
 }  // namespace
 
-namespace {
-
-// The real, zero-phase response of odd symmetric taps at f Hz, summed in double: H(f) = h[c] +
-// 2 sum_j h[c + j] cos(2 pi j f / fs).
-double zeroPhase(std::span<const float> taps, double f) {
-    const std::size_t c = taps.size() / 2;
-    double sum = taps[c];
-    for (std::size_t j = 1; j <= c; ++j)
-        sum += 2.0 * static_cast<double>(taps[c + j]) *
-               std::cos(2.0 * std::numbers::pi * static_cast<double>(j) * f / kSampleRateHz);
-    return sum;
-}
-
-// A bound on |H''(f)| (per Hz^2) over every f: sum_j 2 |h[c + j]| (2 pi j / fs)^2.
-double curvatureBound(std::span<const float> taps) {
-    const std::size_t c = taps.size() / 2;
-    double sum = 0.0;
-    for (std::size_t j = 1; j <= c; ++j) {
-        const double w = 2.0 * std::numbers::pi * static_cast<double>(j) / kSampleRateHz;
-        sum += 2.0 * std::abs(static_cast<double>(taps[c + j])) * w * w;
-    }
-    return sum;
-}
-
-// The largest grid the check reads: 2^22 points (32 MB of float pairs). Past it the margin is what
-// it is, and a filter that needs a finer grid to keep its promise is refused, never passed.
-constexpr std::size_t kMaxResponseGrid = std::size_t{1} << 22U;
-
-}  // namespace
-
-// Codex on e094c995: the grid alone missed a 59.5 dB lobe between its points (and at the exact
-// stopband edge) on a design that read 60.2 dB there. H is real and its second derivative bounded
-// (curvatureBound), so between two grid points at spacing d it lies within M2 d^2 / 8 of the
-// straight line through them: each region's worst over the continuum is at most the worst of its
-// grid points and its exact edges (zeroPhase) plus that margin. The grid is refined (a power of
-// two, at least 8 times the taps) until the margin is a tenth of the promise, up to
-// kMaxResponseGrid.
+// The promise as bands for the shared bound (dsp/response_bound.hpp): 0 in the stopbands, 1 in the
+// flat band, each read as it is. The grid is refined until its margin is a tenth of the promise.
 double bandFilterWorstError(std::span<const float> taps, const BandFilterSpec& spec) {
     assert(taps.size() % 2 == 1 && taps.size() <= kMaxBandFilterTaps);
     const double limit = std::pow(10.0, -spec.stopband_db / 20.0);
-    const double curvature = curvatureBound(taps);
-    const auto margin = [&](std::size_t points) {
-        const double d = kSampleRateHz / static_cast<double>(points);
-        return curvature * d * d / 8.0;
-    };
-    std::size_t length = 1;
-    while (length < 8 * taps.size() || (margin(length) > limit / 10.0 && length < kMaxResponseGrid))
-        length *= 2;
-    std::vector<Complex> spectrum(length);
-    std::copy(taps.begin(), taps.end(), spectrum.begin());
-    Fft(length).forward(spectrum);
-    const std::size_t centre = taps.size() / 2;
-    const auto c = static_cast<double>(centre);
     const double half = spec.transition_hz / 2.0;
-    const struct Region {
-        double from;
-        double to;
-        bool flat;
-    } regions[] = {{0.0, spec.low_hz - half, false},
-                   {spec.low_hz + half, spec.high_hz - half, true},
-                   {spec.high_hz + half, kSampleRateHz / 2.0, false}};
-    const auto deviation = [](double h, bool flat) {
-        return flat ? std::abs(h - 1.0) : std::abs(h);
-    };
-    double worst = 0.0;
-    for (const Region& region : regions) {
-        worst = std::max({worst, deviation(zeroPhase(taps, region.from), region.flat),
-                          deviation(zeroPhase(taps, region.to), region.flat)});
-        for (std::size_t k = 0; k <= length / 2; ++k) {
-            const double f = kSampleRateHz * static_cast<double>(k) / static_cast<double>(length);
-            if (f < region.from || f > region.to) continue;
-            // The zero-phase value: undo the taps' delay of c samples.
-            const double phase =
-                2.0 * std::numbers::pi * static_cast<double>(k) * c / static_cast<double>(length);
-            const std::complex<double> bin(spectrum[k].real(), spectrum[k].imag());
-            const double h = (bin * std::polar(1.0, phase)).real();
-            worst = std::max(worst, deviation(h, region.flat));
-        }
-    }
-    return worst + margin(length);
+    const ResponseBand bands[] = {{.from_hz = 0.0,
+                                   .to_hz = spec.low_hz - half,
+                                   .gain = 0.0,
+                                   .log_slope_per_hz = 0.0,
+                                   .relative = false},
+                                  {.from_hz = spec.low_hz + half,
+                                   .to_hz = spec.high_hz - half,
+                                   .gain = 1.0,
+                                   .log_slope_per_hz = 0.0,
+                                   .relative = false},
+                                  {.from_hz = spec.high_hz + half,
+                                   .to_hz = kSampleRateHz / 2.0,
+                                   .gain = 0.0,
+                                   .log_slope_per_hz = 0.0,
+                                   .relative = false}};
+    return worstDeviationBound(taps, bands, limit / 10.0);
 }
 
 bool isValid(const BandFilterSpec& spec) {

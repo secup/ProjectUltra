@@ -3,8 +3,8 @@
 ## Purpose
 
 The signal-processing primitives more than one module needs, written once: the FFT, a streaming
-FIR filter, the analytic signal, the Kaiser window, a sample-clock converter and a symmetric
-positive-definite solve. `phy`, `sync`, `tx`, `rx` and `sim` build on these; none
+FIR filter, the analytic signal, the Kaiser window, a band filter and the bound its promise rests
+on, a sample-clock converter and a symmetric positive-definite solve. `phy`, `sync`, `tx`, `rx` and `sim` build on these; none
 keeps a private copy (SPEC standard 1).
 
 ## Interface
@@ -19,6 +19,13 @@ keeps a private copy (SPEC standard 1).
 - `dsp/resampler.hpp`: `ResamplerDesign{passband_hz, error_db}` and the streaming `Resampler`
   (`step` input samples per output; output m is the input at position m * step). It converts
   between two sample clocks that agree within `kMaxStepOffset` (1 %), such as two sound cards.
+- `dsp/band_filter.hpp`: `BandFilterSpec{low_hz, high_hz, transition_hz, stopband_db}` (-6 dB
+  edges) and `designBandFilter(spec)`, linear-phase Kaiser-windowed taps that keep the spec over
+  the continuum (`bandFilterWorstError`): tx's band filter and sim's IF filter.
+- `dsp/response_bound.hpp`: `ResponseBand{from_hz, to_hz, gain, log_slope_per_hz, relative}` and
+  `worstDeviationBound(taps, bands, tolerance)`, an upper bound on an odd symmetric filter's
+  deviation from a target over every frequency of each band: flat, stop or linear in dB, read
+  as it is or relative to the target. The band filter's promise and sim's IF tilt both use it.
 - `dsp/cholesky.hpp`: `solveSpd(a, b)`, a x = b solved in place by Cholesky (phy's Wiener
   weights, one solve per cell). A pivot rounding takes to 0 or below is taken as 1e-300, never a
   NaN; an `a` that is not `b.size()`^2 leaves both as they were.
@@ -43,6 +50,14 @@ keeps a private copy (SPEC standard 1).
 - A resampler at step 1 reproduces its input; output m waits for input
   floor(m * step) + `halfWidth()`.
 
+- A response bound holds between grid points. The zero-phase response H(f) = h[c] + 2 sum_j
+  h[c + j] cos(2 pi j f / fs) has |H''| <= sum_j 2 |h[c + j]| (2 pi j / fs)^2, and an exponential
+  target g e^(s (f - f0)) has |T''| <= s^2 max T. So between two read points d apart (grid points
+  and the bands' exact edges) the deviation lies within (M_H + M_T) d^2 / 8 of its larger end.
+  Read relative to the target, the larger end is divided by a target at most e^(|s| d) smaller,
+  and the margin by the band's smallest target. The grid, a power of two of at least 8 points per
+  tap, doubles until the margin is within the caller's tolerance (at most 2^22 points).
+
 ## Physics relied on
 
 - H(f) = 1 + sgn(f) makes the analytic signal: 2 above 0 Hz, 0 below. The discrete Hilbert
@@ -63,6 +78,10 @@ forward, the FIR against direct convolution, and chunk invariance at chunks of 1
 `tests/dsp/test_analytic.cpp`: the real part equals the delayed input; tones from 100 Hz to
 23.9 kHz keep unit amplitude within the ripple and their image below the promise; a tone inside
 the transition (10 Hz) breaks the promise, so the test can fail.
+`tests/dsp/test_band_filter.cpp`: a rejection too low for three taps is refused; 60 dB designs
+finite taps that keep the promise. `tests/dsp/test_response_bound.cpp`: a ripple peak between
+two grid points is covered only by the margin; a band read relative to its exponential target
+is bounded within the drift and the margin of the dense reading.
 `tests/dsp/test_resampler.cpp`: Kaiser window values; the design is the shortest that keeps its
 promise; step 1 reproduces the input; tones up to the passband edge read at +-100 ppm and
 +3000 ppm stay within the promise, and a 21 kHz tone does not; a 50 ppm offset sets the output

@@ -2,8 +2,9 @@
 //   call_study --test pd|null|near --channel awgn|good|moderate|poor --sync genie|real
 //              --snr -18,-17 --trials 400 --seed0 56001 --jobs 4 --noise lead|known
 //              [--worst] [--pair random|worst] [--null-s 60] [--journal FILE]
-//              [--if LOW:HIGH:TRANSITION] (the receiving radio's IF filter, sim::IfFilter's -6 dB
-//              edges and transition, Hz; none by default)
+//              [--if LOW:HIGH:TRANSITION[:TILT]] (the receiving radio's IF filter, sim::IfFilter's
+//              -6 dB edges and transition, Hz, and its tilt, the upper edge's gain over the lower,
+//              dB; none by default)
 //              [--reference flat|local|local87] (the noise reference, signature.hpp's Reference;
 //              measured at each trial CFO bin)
 // Every trial is judged once, globally over the three CFO bins (0, +-4.8 Hz), and every rule
@@ -467,10 +468,14 @@ int main(int argc, char** argv) {
         std::string list = if_spec;
         std::replace(list.begin(), list.end(), ':', ',');
         const std::vector<double> edges = parseList(list);
-        if (edges.size() == 3)
-            if_filter = ultra::sim::IfFilter::design({edges[0], edges[1], edges[2]});
+        if (edges.size() == 3 || edges.size() == 4)
+            if_filter =
+                ultra::sim::IfFilter::design({.low_hz = edges[0],
+                                              .high_hz = edges[1],
+                                              .transition_hz = edges[2],
+                                              .tilt_db = edges.size() == 4 ? edges[3] : 0.0});
         if (!if_filter) {
-            std::fprintf(stderr, "--if %s: not LOW:HIGH:TRANSITION of a valid filter\n",
+            std::fprintf(stderr, "--if %s: not LOW:HIGH:TRANSITION[:TILT] of a valid filter\n",
                          if_spec.c_str());
             return 2;
         }

@@ -102,6 +102,16 @@ class ArqSender {
     bool awaitingAck() const { return awaiting_; }
 
     const StreamPiece& piece(std::uint16_t seq) const;
+    // Seq `seq` of the window counted from the transfer's first frame, through every wrap of the
+    // 16-bit seq (an observer's key: the call trace).
+    std::uint32_t unwrapped(std::uint16_t seq) const;
+    // The stream intervals the last onAck newly acknowledged (each frame's piece, abandoned ones
+    // included: the receiver holds their bytes), in seq order; empty after any other call.
+    struct Interval {
+        std::uint32_t offset;
+        std::uint32_t length;
+    };
+    const std::vector<Interval>& newlyAcked() const { return newly_acked_; }
     std::uint16_t base() const { return base_; }
     // The newest epoch, and its first seq (the descriptor's window base).
     std::uint8_t epoch() const { return open_.back().id; }
@@ -130,6 +140,8 @@ class ArqSender {
     std::size_t window_;
     std::deque<Frame> frames_;  // seq base_ + i at i, unretired, sent or not
     std::uint16_t base_ = 0;
+    std::uint32_t retired_ = 0;  // frames retired: base_'s unwrapped value
+    std::vector<Interval> newly_acked_;
     std::vector<Epoch> open_ = {Epoch{.id = 0, .first = 0}};  // oldest (the receiver's) first
     std::size_t sent_ =
         0;  // the sent span: base_ .. base_ + sent_ have each gone out at least once
