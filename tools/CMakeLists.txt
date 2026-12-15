@@ -198,7 +198,7 @@ foreach(case IN ITEMS wide:13:0:8 narrow:5:0:6 wide:5:5:5)
            COMMAND ofdm_fer --rung ${rung} --snr-db 30 --frames 1 --geometry ${geometry}
                     --pilot-spacing ${asked})
   set_tests_properties(ofdm_fer_reports_d_${geometry}_${rung}_${asked} PROPERTIES
-                       PASS_REGULAR_EXPRESSION "\\| design \\| ${d} \\|")
+                       PASS_REGULAR_EXPRESSION "\\| chosen \\| ${d} \\|")
 endforeach()
 
 # The tone ACK through the modem's own receiver: FER over the window, and noise's false acceptances.
