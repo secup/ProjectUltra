@@ -6,6 +6,36 @@ called address's answers is the call's neighbour problem on the caller's side. T
 answer plan 2's rule, built the same way, and a screen of the same structure. It runs after plan
 2's confirmation, on fresh seeds from Mac.
 
+## Re-based on plan 2's ruling (n = 87, the matched per-bin reference)
+
+Plan 2 settled the call's reference: **local87**, each tone's own bin and its two neighbours over the
+29-segment lead (n = 87), measured at each trial CFO bin; fitted is deleted, flat is not used. This
+plan follows the same model; what follows supersedes the fitted / flat / 224-bin text below wherever
+they differ.
+- **The answer's reference has no lead and no own bin.** The caller hears again only after its
+  deaf-after, and the answer tone's own bin carries the answer. The reference is the call bank's
+  bins during the answer's 14 segments, which are interleaved: with 15.625 Hz bins (3072 samples)
+  each answer tone sits 4 bins (62.5 Hz) above one call tone and 5 bins (78.125 Hz) below the
+  next. The top answer tone (2640.625 Hz) has a call tone only below it (2578.125 Hz).
+- **So its n and its bias differ from the call's, and are derived, not copied:** the local analogue
+  (each answer tone's neighbouring call tones and their +-1 bins, two-sided except the top tone)
+  gives n = 84 per tone (42 at the top), but the neighbours are 4-5 bins away, not adjacent: an IF
+  tilt or edge between them, the answer's own skirt in them, and the top tone's one-sided estimate
+  are each a bias the call's own-bin reference did not have. **Codex derives the reference (which
+  bins, n per tone, the skirt and tilt bias) and its pins (Z_a, delta_7, delta_14 over the 768
+  hypotheses) the same way it derived plan 2's, before any answer seed.** The margins table below
+  is the old 224-bin and known-floor scalar law, kept only as a lower bound on what that derivation
+  gives.
+- **Chains and tilts as plan 2's confirmation:** none, the 150 and 300 Hz IF (300-2700 Hz), and the
+  150 Hz IF tilted +-3 and +-6 dB (sim's IF tilt, #248, `--if LOW:HIGH:TRANSITION:TILT`); the
+  receive chain's memory is guarded from the reference as plan 2's tool does (kNullGuard). The
+  claim is stated at the tilts run.
+- **Run lists, re-based:** the cells of "Runs" below, each with the single derived reference (no
+  "both noise references"), on every chain and tilt above, glrt with the derived pins; the decision
+  screen at 400 per cell on seeds 61801-62200; its reader frozen before any table, as plan 2's
+  decision.py / confirm3.py; then a confirmation at 2,995 per near, far and role cell on fresh seeds
+  from Mac.
+
 ## The answer (session.md, The exchange)
 
 - The answer is the callee's own chirp, then a (14, 8) Reed-Solomon code over GF(16): six hash
