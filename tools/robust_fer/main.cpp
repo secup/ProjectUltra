@@ -4,21 +4,23 @@
 // sim::Air, and the station's rx::RobustReceiver (its chirp sync and CFO), judged on the first
 // block the wire accepts.
 //
-//   robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3] [--clock-ppm 0] [--frames 200]
+//   robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
+//              [--dial-hz 7.3] [--clock-ppm 0] [--frames 200]
 //              [--seed 1] [--jobs 1] [--require-fer F] [--outcomes FILE [--tx-label NAME]]
 //              [--read-budget BOUND:READ:PASS] [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
 //   robust_fer --self-test
 //
-// Rungs: 1 spread R3/14, 2 16-FSK R1/2, 3 DQPSK R1/4 (base/rung.hpp), each its own DATA frame to
-// a receiver holding the station's shapes. The SNR is the channel SNR, the sender's PEP over the receiver's noise in 3 kHz, on connect_sweep's and transfer_sweep's
-// scale: the same stations' radios (tools/sweep_common), so a row lines up with the M2 and M3
-// gates' --snr-db. --dial-hz and --clock-ppm are the two radios' dial and card differences, each
-// station off by half (sweep::Radios). One markdown row per rung and SNR: frames decoded (the
-// first block the wire accepted was the one sent), the FER and its 95 % Wilson interval, the wrong
-// acceptances (blocks accepted other than the one sent), the mean turbo iterations, the frames
-// whose chirp rx reported, and their channel SNR readings' mean power ratio in dB. After the table,
-// each rung's interpolated 50 % and 10 % FER points. Frame f of a point runs on seed + f, so a row
-// is the same whatever --jobs is.
+// Rungs: 1 spread R3/14, 2 16-FSK R1/2, 3 DQPSK R1/4 (base/rung.hpp), each its own DATA frame to a
+// receiver holding the station's shapes. The SNR is the channel SNR, the sender's PEP over the
+// receiver's noise in 3 kHz, on connect_sweep's and transfer_sweep's scale: the same stations'
+// radios (tools/sweep_common), so a row lines up with the M2 and M3 gates' --snr-db. --dial-hz and
+// --clock-ppm are the two radios' dial and card differences, each station off by half
+// (sweep::Radios). One markdown row per rung and SNR: frames decoded (the first block the wire
+// accepted was the one sent), the FER and its 95 % Wilson interval, the wrong acceptances (blocks
+// accepted other than the one sent), the mean turbo iterations, the frames whose chirp rx reported,
+// and their channel SNR readings' mean power ratio in dB. After the table, each rung's interpolated
+// 50 % and 10 % FER points. Frame f of a point runs on seed + f, so a row is the same whatever
+// --jobs is.
 // --outcomes FILE: every frame's outcome appended to FILE in ofdm_fer's outcome format
 // (sweep_common/outcomes.hpp; geometry "robust", "robust/ppmP" at --clock-ppm P, no IF filter,
 // pilots, advance, lock error or prior, noise "sim", tx NAME, default "station"), so two arms run
@@ -48,6 +50,7 @@
 
 #include "base/rung.hpp"
 #include "fec/codec.hpp"
+#include "phy/robust_family.hpp"
 #include "robust_fer/frame.hpp"
 #include "robust_fer/measure.hpp"
 #include "robust_fer/plan.hpp"
@@ -72,14 +75,22 @@ std::string frameName(RungCode rung) {
            std::to_string(code.info_bits / common) + "/" + std::to_string(code.air_bits / common);
 }
 
-// The read budget the frames ran under (--read-budget): BOUND:READ:PASS in samples (every row is
-// READ:PASS), or none.
+// The read budget the frames ran under (--read-budget), in samples: the decode bound, then each
+// robust modem's row as READ:PASS ("18144; 16-FSK 3541:339, DBPSK ..."), or none.
 std::string budgetText(const Plan& plan) {
     if (!plan.read_budget) return "no budget";
     const rx::ReadBudget& budget = *plan.read_budget;
-    const rx::RobustReadCosts& row = budget.robust.front();
-    return std::to_string(budget.decode_bound) + ":" + std::to_string(row.read) + ":" +
-           std::to_string(row.pass);
+    std::string text = std::to_string(budget.decode_bound);
+    const char* separator = "; ";
+    for (std::size_t row = 0; row < budget.robust.size(); ++row) {
+        const auto named =
+            std::ranges::find(kModemNames, phy::kRobustModulations.at(row), &ModemName::modulation);
+        text += separator + std::string(named->shown) + " " +
+                std::to_string(budget.robust.at(row).read) + ":" +
+                std::to_string(budget.robust.at(row).pass);
+        separator = ", ";
+    }
+    return text;
 }
 
 void printHeader() {
