@@ -121,8 +121,7 @@ std::vector<double> ofdmCarrierHz(const phy::OfdmGeometry& geometry) {
 }  // namespace
 
 NeedModel::NeedModel(std::span<const double> carrier_hz, Information information)
-    : information_(std::move(information)),
-      channels_{std::vector<double>(carrier_hz.size(), 1.0)} {
+    : information_(std::move(information)), channels_{std::vector<double>(carrier_hz.size(), 1.0)} {
     std::uint64_t seed = kFadeSeed;
     for (const ItuChannel& channel : {kItuGood, kItuModerate, kItuPoor})
         channels_.push_back(fadeGains(carrier_hz, channel, splitmix64Next(seed)));
@@ -136,10 +135,9 @@ double NeedModel::requiredDb(std::span<const double> coherent, std::span<const d
                              double threshold) const {
     double worst = -std::numeric_limits<double>::infinity();
     for (const std::vector<double>& gains : channels_)
-        worst = std::max(
-            worst,
-            channelRequiredDb(information_, gains, {.coherent = coherent, .floor = floor},
-                              threshold));
+        worst =
+            std::max(worst, channelRequiredDb(information_, gains,
+                                              {.coherent = coherent, .floor = floor}, threshold));
     return worst;
 }
 
