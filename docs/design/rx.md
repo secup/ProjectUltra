@@ -1467,8 +1467,10 @@ exclude decoding and cannot guarantee a scheduling deadline.
 
 `rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives
 the window (`AckWindow`: the first and last sample the ACK may start at, 1.5 s apart; the
-session's CFO; the block's acceptance). `AckReceiver` keeps the analytic stream for the window
-and decides once the latest ACK the window allows has ended, plus `decisionLag()`.
+session's CFO; the block's acceptance). `AckReceiver` keeps the analytic stream for the window,
+searches it as the stream arrives, and decides at an ACK's own end plus `decisionLag()` when its
+sync clears what noise alone reaches in the window and its block checks; otherwise once the latest
+ACK the window allows has ended, plus `decisionLag()`.
 
 - **The sync search.** Every eighth of a symbol (128 samples) across the window, one FFT mixed by
   -CFO reads the 16 tones. The best start is the one with the most Costas tones' energy summed
@@ -1485,6 +1487,26 @@ and decides once the latest ACK the window allows has ended, plus `decisionLag()
 - **No threshold.** The receiver always decodes its best timing and lets the block's check
   decide (docs/design/phy.md, Tone ACK). A threshold would only add misses: a strong interferer
   passes any threshold, and noise alone is refused by the CRC.
+- **Early decision.** Waiting for the window's latest end cost a prompt ACK the whole window: the
+  decision landed at the answer's deadline by construction (G + lag - the peer's deaf_after past
+  it), and every sample of the station's own path after it was lateness (Codex, 2026-12-14: a
+  default station 68 samples over, a slow one 0.8 s, with nothing rendered). Each start's sync is
+  summed as soon as its 12 symbols have arrived, and the best start so far pends when its
+  statistic, on the noise read through its sync, clears the Gamma(12, 1) tail at 0.05 / n (n the
+  window's starts: Bonferroni, so noise alone clears it anywhere in the window with probability at
+  most 0.05). A pending start is decoded once its word has ended, plus the lag, before any start
+  the stream completes later, so the decisions are the same whatever the pushes' sizes. A block
+  that checks decides the window; one refused is kept, and only a later, higher maximum above the
+  bound is decoded early again. At the latest end the window's best start is decoded as before,
+  unless it is the one refused early (the same decode, not run twice).
+  - The check's false accepts: a window decodes once plus once per maximum above the bound, so
+    noise alone decodes a second time in at most 5 % of windows, and false accepts rise by at most
+    that share. `AckEvent::attempts` counts a window's decodes, `early` its path.
+  - A working ACK clears the bound by far (the statistic's mean is 12 (1 + SNR per bin), and a
+    bin's SNR is the in-band SNR plus 18 dB: about 200 at -6 dB, the bound about 30), so it decides
+    about one ACK after it starts. A sync that is not an ACK's costs one refused decode; the ACK
+    after it decodes if its sync is higher, as before. A weaker ACK after a stronger refused sync is
+    missed, as before: the search decodes its best timing only.
 - **Word timing.** The sync is 12 symbols of 72, and alone it timed the ACK poorly near the floor
   (at -12 dB, 20 of 31 failures were mistimed by more than 16 samples). From the sync's best, the
   timing that holds the most of the whole word's energy wins (each sync symbol's own tone, each

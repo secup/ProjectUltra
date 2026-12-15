@@ -352,11 +352,29 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
   | 12 64QAM R2/3 | 2.0, 2.2 | 2.5, 2.0 |
   | 13 64QAM R3/4 | 2.0, 2.2 | 2.5, 2.2 |
 - **Member joins.** Each member is rendered and limited on its own when queued (M5: a resend reuses
-  its audio). After the ACK, `assembleMembers` overlap-adds them at their frame stride and runs one
-  join pass, `limitEnvelope` at the PEP.
+  its audio). After the ACK, `assembleMembers` overlap-adds them at their frame stride and runs the
+  join pass, `limitJoins` at the PEP: the final limit's runs on each join alone, with its own run
+  levels.
   - At a join, the previous member's last symbol and the next one's LTS precursor add; their sum
-    passed the PEP by up to x1.010 wideband and x1.044 at 500 Hz (4-member bursts).
-  - After the pass: x1.0048 and x1.0043, with the mask at -99.2 and -91.5 dBc.
+    passed the PEP by up to x1.111 wideband and x1.044 at 500 Hz (4-member bursts,
+    `aBurstsJoinsStayAtThePep`).
+  - Local: a join corrects within the band filter's analytic reach of its overlap (a cut regrows
+    the envelope that far) and reads that far again; every other sample is the members' own (each
+    was limited alone), so the pass costs a few joins' worth of samples, not the burst's. The
+    references keep the final limit's rule: an LTS sample is corrected only where it is over.
+  - Measured, 13 wideband members at rungs 4/5, seeds 7/11/23 (Windows, one core), against the
+    whole-burst pass it replaced: 0.04-0.05 s against 0.31-0.55 s; the change to the audio -46 to
+    -59 dB against -25 to -39; the next member's first data symbol against its LTS (the receiver
+    estimates on both and meters on the LTS, Mac) within 0.041 dB against 0.59, its second symbol
+    untouched against 0.64 dB; the same 5-16 LTS samples cut. The PEP is missed on 4 of 6 (whole:
+    3), at most x1.0175 against x1.0118: `holdPeak` takes that burst 0.15 dB down, not 0.10.
+  - Cutting the LTS's excess at its source, the previous member's data, was measured and dropped:
+    the excess sits inside the LTS, where that member reaches only through the filter's tail, so
+    clipped it took its last symbol down 1.4 dB and stepped the next data symbol 0.35 dB, and
+    the least-energy data change that cancels it put 20 dB into that symbol. The few LTS samples
+    the limit cuts instead are -37 to -43 dB of the LTS's energy.
+  - After the pass, 4-member bursts: x1.0050 and x1.0043, the mask at -49.1 and -91.5 dBc, as
+    before it (the members' own tail; the -99.2 recorded here earlier was not this build's).
   - The descriptor is member 0: descriptor to member 1 is an internal join, as phy's taper treats
     it.
 - **A reference is never cut below the PEP** (Mac). The order: the PEP (physical: a radio's ALC
