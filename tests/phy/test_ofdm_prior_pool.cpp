@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -36,6 +37,31 @@ PriorTermEvidence evidenceOf(const std::vector<std::vector<double>>& errors) {
     return e;
 }
 
+// History helps choose the width. The fit uses this frame's least error, capped at that width.
+double frameFit(const PriorTermEvidence& term, double design, double chosen) {
+    CHECK(term.frames == 1.0);
+    CHECK(term.cells > 1.0);
+    const auto least = std::ranges::min_element(term.sums);
+    const auto index = static_cast<std::size_t>(least - term.sums.begin());
+    return std::min(chosen, design * kPriorScales[index]);
+}
+
+void checkFrameFit(const PriorChoice& choice) {
+    const ChannelPrior& model = choice.chosen;
+    const PriorEvidence& frame = choice.evidence;
+    CHECK(choice.fit.delay_rms_s ==
+          frameFit(frame.delay, kDesignChannel.delay_rms_s, model.delay_rms_s));
+
+    // Doppler evidence belongs to the selected delay step, even when the pool changed it.
+    const auto delay =
+        std::ranges::find(kPriorScales, model.delay_rms_s / kDesignChannel.delay_rms_s);
+    CHECK(delay != kPriorScales.end());
+    if (delay == kPriorScales.end()) return;
+    const auto index = static_cast<std::size_t>(delay - kPriorScales.begin());
+    CHECK(choice.fit.doppler_hz ==
+          frameFit(frame.doppler[index], kDesignChannel.doppler_hz, model.doppler_hz));
+}
+
 // A session's frames 2..K read twice: each frame's prior from its own evidence, and from its own
 // with the session's earlier frames'. `faded` gives each frame's channel.
 struct Session {
@@ -65,6 +91,7 @@ Session session(const OfdmGeometry& g, const Case* (&cases)[kSession], double sn
             .lts = &lts, .noise = noise, .prior = kDesignChannel, .stride = trial.grid.stride};
         const PriorChoice alone = choosePrior(tables, cells, inputs);
         const PriorChoice both = choosePrior(tables, cells, inputs, pool);
+        checkFrameFit(both);
         pool.add(both.evidence);
         if (frame == 0) continue;  // nothing pooled yet: the same choice
         out.contradicted += both.contradicted ? 1 : 0;
