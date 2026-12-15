@@ -16,6 +16,7 @@
 
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
+#include "burst_replay/slot.hpp"
 #include "dsp/analytic.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_reducers.hpp"
@@ -23,7 +24,6 @@
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "rate/ofdm_anchors.hpp"
-#include "rate/ofdm_controller.hpp"
 #include "rate/ofdm_reducer.hpp"
 #include "rx/analytic_design.hpp"
 #include "rx/data_shape.hpp"
@@ -224,14 +224,6 @@ class Channel {
     sync::ChirpDetector detector_{sync::kWideChirp, 1.0};  // rx's one false sweep/hour
 };
 
-struct Slot {
-    phy::MemberInformation info{};
-    bool reported = false;
-    bool accepted = false;
-    bool reread = false;
-    bool rescued = false;
-};
-
 struct Observation {
     bool anchor = false;
     bool descriptor = false;
@@ -265,21 +257,9 @@ void read(Observation& result, rx::OfdmBurstReader& reader, const Sent& sent,
     if (head->descriptor) verify(*head->descriptor, sent.descriptor);
     while (!reader.done()) {
         const auto event = reader.next(samples, start, false);
-        if (!event || event->member >= result.slots.size() || result.slots[event->member].reported)
+        if (!event || event->member >= result.slots.size() || result.slots[event->member].read_rung)
             throw std::logic_error("invalid or incomplete burst read");
-        const auto& evidence = event->evidence;
-        result.slots[event->member] = {.info = evidence.data_evidence.information,
-                                       .reported = true,
-                                       .accepted = accepted(*event, sent.blocks[event->member]),
-                                       .reread = evidence.reread_attempted,
-                                       .rescued = evidence.reread_accepted};
-    }
-}
-
-void columns(const std::optional<rate::PerOfdmRung>& values) {
-    for (std::size_t j = 0; j < rate::kOfdmRungs; ++j) {
-        std::cout << ',';
-        if (values) std::cout << (*values)[j];
+        result.slots[event->member] = observe(*event, accepted(*event, sent.blocks[event->member]));
     }
 }
 
@@ -287,30 +267,13 @@ void write(const Schedule& schedule, const Arm& arm, std::size_t index, const Ob
            std::uint64_t digest) {
     const auto& plan = schedule.plan;
     for (std::size_t i = 0; i < result.slots.size(); ++i) {
-        const auto& slot = result.slots[i];
-        const auto odds = result.descriptor ? rate::memberOdds(arm.reducer, arm.anchors, slot.info)
-                                            : std::nullopt;
-        const auto logits = result.descriptor
-                                ? rate::memberLogits(arm.reducer, arm.anchors, slot.info)
-                                : std::nullopt;
-        if (odds.has_value() != logits.has_value()) throw std::logic_error("inconsistent odds");
         std::cout << plan.first_seed << ',' << plan.fading_name << ',' << plan.cell.snr_db << ','
                   << plan.cell.radios.dial_hz << ',' << schedule.bursts << ','
                   << schedule.turn_samples << ',' << index << ',' << index * schedule.turn_samples
                   << ',' << digest << ',' << +arm.rung.value << ',' << arm.slots << ','
                   << payloadBytes(arm.rung) << ',' << result.anchor << ',' << result.descriptor
                   << ',';
-        // The only fallback on a lost descriptor is this arm's settled rung.
-        if (slot.reported) std::cout << +arm.rung.value;
-        std::cout << ',' << i << ',' << slot.reported << ',' << slot.accepted << ','
-                  << (result.descriptor && slot.accepted) << ',' << slot.reread << ','
-                  << slot.rescued << ',' << odds.has_value() << ',' << slot.info.censored_cells;
-        for (const double value : slot.info.per_bit) {
-            std::cout << ',';
-            if (std::isfinite(value)) std::cout << value;
-        }
-        columns(odds);
-        columns(logits);
+        result.slots[i].write(std::cout, result.descriptor, i, arm.reducer, arm.anchors);
         std::cout << '\n';
     }
 }

@@ -362,10 +362,17 @@ peak_probe_expect(refuses_a_clip_of_1e-60 2 "usage" --trials 1 --clip 1e-60)
 peak_probe_expect(refuses_a_clip_under_half 2 "usage" --trials 1 --clip 0.49)
 
 # Full OFDM bursts on one clock across rungs (docs/design/tools.md).
-add_executable(burst_replay burst_replay/main.cpp burst_replay/replay.cpp
+add_executable(burst_replay burst_replay/main.cpp burst_replay/replay.cpp burst_replay/slot.cpp
                             transfer_sweep/levels.cpp)
 target_link_libraries(burst_replay PRIVATE sweep_common ultra_rate ultra_rx ultra_tx ultra_phy)
 ultra_apply_standards(burst_replay)
+add_executable(test_replay_slot ../tests/test_main.cpp ../tests/tools/test_replay_slot.cpp
+                                burst_replay/slot.cpp)
+target_include_directories(test_replay_slot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+                                                    ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(test_replay_slot PRIVATE ultra_engine ultra_rate ultra_rx ultra_phy)
+ultra_apply_standards(test_replay_slot)
+add_test(NAME burst_replay_slot COMMAND test_replay_slot)
 add_test(NAME burst_replay_schedule
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_burst_replay.py
                  $<TARGET_FILE:burst_replay>)

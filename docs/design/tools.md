@@ -441,7 +441,11 @@ between any rows in a turn, including rows from separate workers.
 CSV on stdout, one row per scheduled member. `air_start` is the zero-based
 burst start in samples at 48 kHz. Associate a detected chirp with a burst
 within one cyclic prefix of its expected arrival, including radio delays.
-Use only the detected timing and offset for decoding. `accepted` preserves
+Use only the detected timing and offset for decoding. `read_rung` comes
+from the reader event's modulation and code via `rx::rungOfShape`, even
+on failure. Leave it blank for an unreported slot. Stop on an unknown
+shape. Scoring rejects any disagreement with the scheduled arm.
+`accepted` preserves
 the actual DATA verdict, even on a fallback read. `service` requires the
 descriptor as well. Count lost anchors and lost descriptors by burst on
 each rung. An empty `iR` means unavailable information per coded bit, zero
