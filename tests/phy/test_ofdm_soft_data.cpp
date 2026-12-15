@@ -53,8 +53,8 @@ std::size_t dataCells(const OfdmTables& tables) {
 // Certain extrinsic information gives the symbols sent, exactly; none gives the constellation's
 // mean (0) and its whole power as the variance, whatever the cell's own reading said.
 ULTRA_TEST(extrinsicSymbolsAreCertainOnlyWhereTheDecoderIs) {
-    for (const Modulation m : {Modulation::Qpsk, Modulation::Psk8, Modulation::Qam16,
-                               Modulation::Qam64}) {
+    for (const Modulation m :
+         {Modulation::Qpsk, Modulation::Psk8, Modulation::Qam16, Modulation::Qam64}) {
         const OfdmTables tables = tablesOf(m);
         const std::size_t air = tables.shape.air_bits;
         std::vector<float> input(air);
@@ -71,8 +71,9 @@ ULTRA_TEST(extrinsicSymbolsAreCertainOnlyWhereTheDecoderIs) {
         double mean = 0.0;
         double variance = 0.0;
         for (std::size_t d = 0; d < known.size(); ++d) {
-            error = std::max(error, static_cast<double>(std::abs(known[d].mean - sentPoint(tables, d))) +
-                                        known[d].variance);
+            error = std::max(error,
+                             static_cast<double>(std::abs(known[d].mean - sentPoint(tables, d))) +
+                                 known[d].variance);
             mean = std::max(mean, static_cast<double>(std::abs(blank[d].mean)));
             variance += blank[d].variance / static_cast<double>(blank.size());
         }
@@ -100,8 +101,8 @@ ULTRA_TEST(theExtrinsicScaleAndItsLimits) {
     posterior[0] = std::numeric_limits<float>::infinity();
     posterior[1] = std::numeric_limits<float>::quiet_NaN();
     const std::vector<DataSymbol> edge = extrinsicSymbols(tables, input, posterior, 0.5);
-    CHECK(std::abs(std::abs(std::complex<double>(edge[0].mean)) - std::abs(point) / std::sqrt(2.0)) <
-          1e-6);
+    CHECK(std::abs(std::abs(std::complex<double>(edge[0].mean)) -
+                   std::abs(point) / std::sqrt(2.0)) < 1e-6);
     CHECK(std::abs(edge[0].variance - 0.5) < 1e-6);
     CHECK(extrinsicSymbols(tables, std::vector<float>(air - 1), posterior, 1.0).empty());
 }

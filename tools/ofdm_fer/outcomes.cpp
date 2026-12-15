@@ -62,8 +62,7 @@ int reliabilityLine(std::vector<char>& line, const std::string& head,
 
 }  // namespace
 
-Outcomes::Outcomes(const std::string& path, const std::string& reliability_path)
-    : run_(runId()) {
+Outcomes::Outcomes(const std::string& path, const std::string& reliability_path) : run_(runId()) {
     if (!path.empty()) failed_ = openAppend(path, kOutcomesHeader, file_);
     if (!failed_ && !reliability_path.empty())
         failed_ = openAppend(reliability_path, kReliabilityHeader, reliability_);
@@ -100,16 +99,18 @@ void Outcomes::writeReliability(const OutcomePoint& point,
     if (!reliability_.is_open() || failed_) return;
     std::vector<char> line(640, '\0');
     for (std::size_t f = 0; f < frames; ++f) {
-        const std::string head =
-            run_ + "," + std::to_string(point.rung) + "," + point.geometry + "," + point.channel +
-            "," + point.if_filter + "," + point.dial_hz + "," +
-            std::to_string(point.pilot_spacing) + "," + point.advance + "," + point.lock_error +
-            "," + point.prior + "," + point.noise + "," + point.tx + "," + point.snr_db + "," +
-            std::to_string(first_seed + f);
+        const std::string head = run_ + "," + std::to_string(point.rung) + "," + point.geometry +
+                                 "," + point.channel + "," + point.if_filter + "," + point.dial_hz +
+                                 "," + std::to_string(point.pilot_spacing) + "," + point.advance +
+                                 "," + point.lock_error + "," + point.prior + "," + point.noise +
+                                 "," + point.tx + "," + point.snr_db + "," +
+                                 std::to_string(first_seed + f);
         const std::optional<FrameReliability> none;
-        const std::optional<FrameReliability>& frame = f < reliability.size() ? reliability[f] : none;
+        const std::optional<FrameReliability>& frame =
+            f < reliability.size() ? reliability[f] : none;
         bool wrote = false;
-        for (std::size_t b = 0; frame && !frame->bins.empty() && b < kReliabilityEdges.size(); ++b) {
+        for (std::size_t b = 0; frame && !frame->bins.empty() && b < kReliabilityEdges.size();
+             ++b) {
             if (frame->bins[kReliabilitySums * b] == 0.0) continue;
             const int length = reliabilityLine(line, head, frame, b);
             if (length < 0 || static_cast<std::size_t>(length) >= line.size()) {

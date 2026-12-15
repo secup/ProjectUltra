@@ -93,7 +93,7 @@ struct FrameReliability {
     bool first_decoded = false;
     const char* stop = "NoRead";
     bool attempted = false;
-    std::vector<double> bins;
+    std::vector<double> bins{};
 };
 
 struct FrameResult {
@@ -113,7 +113,7 @@ struct FrameResult {
     double evm_db = 0.0;
     // --estimate truth: each data symbol's error of the receiver's own estimate against the true
     // channel, sum |h^ - h|^2 / sum |h|^2 over its carriers (empty when the estimate was refused).
-    std::vector<double> symbol_error;
+    std::vector<double> symbol_error{};
     // resoft: the first read and its re-read (FrameReliability); none: the decoder was never
     // reached (NoRead).
     std::optional<FrameReliability> reliability;

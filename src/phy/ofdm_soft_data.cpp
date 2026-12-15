@@ -40,8 +40,8 @@ std::vector<DataSymbol> extrinsicSymbols(const OfdmTables& tables, std::span<con
     const Constellation& k = tables.constellation;
     const std::size_t air_bits = tables.shape.air_bits;
     if (input.size() < air_bits || posterior.size() < air_bits) return {};
-    const auto cells = static_cast<std::size_t>(
-        std::count_if(tables.roles.begin(), tables.roles.end(), [](std::int32_t r) { return r >= 0; }));
+    const auto cells = static_cast<std::size_t>(std::count_if(
+        tables.roles.begin(), tables.roles.end(), [](std::int32_t r) { return r >= 0; }));
     std::vector<DataSymbol> data(cells);
     std::vector<double> p0(k.bits);
     for (std::size_t d = 0; d < cells; ++d) {

@@ -28,7 +28,7 @@ struct Heard {
     const phy::ChannelEstimate* given = nullptr;  // --estimate truth's, in place of the estimate
     std::span<const phy::DataSymbol> data = {};   // data cells the estimate observes (oracle)
     std::size_t observations = phy::kEstimateObservations;  // each cell's budget
-    double extrinsic_scale = 1.0;  // resoft: the extrinsic LLRs' scale
+    double extrinsic_scale = 1.0;                           // resoft: the extrinsic LLRs' scale
 };
 
 // The residuals' noise where the data is, in place of the LTS's; a frame they cover nowhere is

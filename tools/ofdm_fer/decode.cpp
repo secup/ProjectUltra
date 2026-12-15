@@ -101,7 +101,8 @@ std::vector<double> reliabilityOf(const phy::OfdmTables& tables, const fec::Code
         const double truth = ((air[a / 8] >> (7 - a % 8)) & 1U) != 0 ? -1.0 : 1.0;
         const double magnitude = std::abs(l);
         std::size_t bin = kReliabilityEdges.size() - 1;
-        while (bin > 0 && magnitude < kReliabilityEdges[bin]) --bin;
+        while (bin > 0 && magnitude < kReliabilityEdges[bin])
+            --bin;
         double* sums = &bins[kReliabilitySums * bin];
         sums[0] += 1.0;
         sums[1] += l == 0.0 ? 0.5 : (l * truth < 0.0 ? 1.0 : 0.0);
@@ -182,18 +183,19 @@ void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& 
     if (!first) return;
     result.decoded = first->stop == fec::DecodeStop::Accepted;
     result.iterations = first->iterations;
-    if (redecode == Redecode::Soft)
-        result.reliability =
-            FrameReliability{.first_decoded = result.decoded, .stop = stopName(first->stop)};
     // A soft bit with no information re-reads nothing (rx skips NoEnergy).
-    if (result.decoded || redecode == Redecode::None || first->stop == fec::DecodeStop::NoEnergy)
-        return;
+    const bool reread =
+        !result.decoded && redecode != Redecode::None && first->stop != fec::DecodeStop::NoEnergy;
+    if (redecode == Redecode::Soft)
+        result.reliability = FrameReliability{
+            .first_decoded = result.decoded,
+            .stop = stopName(first->stop),
+            .attempted = reread,
+            .bins = reread ? reliabilityOf(tables, codec, read, sent, heard.extrinsic_scale)
+                           : std::vector<double>{}};
+    if (!reread) return;
     // The failed read's own decode as the data cells (its hard decisions re-encoded, or its
     // bits' extrinsic information as soft symbols), then the frame read again.
-    if (redecode == Redecode::Soft) {
-        result.reliability->attempted = true;
-        result.reliability->bins = reliabilityOf(tables, codec, read, sent, heard.extrinsic_scale);
-    }
     const std::vector<phy::DataSymbol> guessed =
         redecode == Redecode::Soft
             ? phy::extrinsicSymbols(tables, read.llrs, read.posterior, heard.extrinsic_scale)

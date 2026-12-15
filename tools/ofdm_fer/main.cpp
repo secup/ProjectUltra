@@ -220,9 +220,12 @@ void printProfile(const FrameSetup& setup, const Point& point) {
 void printReliability(const FrameSetup& setup, const Point& point) {
     if (point.reliability.empty()) return;
     std::vector<double> sums(kReliabilitySums * kReliabilityEdges.size(), 0.0);
-    for (const std::optional<FrameReliability>& frame : point.reliability)
-        for (std::size_t i = 0; frame && i < frame->bins.size(); ++i)
-            sums[i] += frame->bins[i];
+    for (const std::optional<FrameReliability>& frame : point.reliability) {
+        if (!frame.has_value()) continue;
+        const std::vector<double>& bins = frame.value().bins;
+        for (std::size_t i = 0; i < bins.size(); ++i)
+            sums[i] += bins[i];
+    }
     std::printf("reliability rung %u %s dB:", setup.rung.code.value, exact(setup.snr_db).c_str());
     for (std::size_t b = 0; b < kReliabilityEdges.size(); ++b) {
         const double n = sums[kReliabilitySums * b];
