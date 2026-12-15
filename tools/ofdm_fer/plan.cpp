@@ -15,6 +15,20 @@
 
 namespace ultra::ofdmfer {
 
+const char* estimateName(EstimateSource source) {
+    switch (source) {
+        case EstimateSource::Read:
+            return "read";
+        case EstimateSource::Truth:
+            return "truth";
+        case EstimateSource::Oracle:
+            return "oracle";
+        case EstimateSource::Redecode:
+            return "redecode";
+    }
+    return "?";
+}
+
 const char* noiseName(NoiseSource source) {
     switch (source) {
         case NoiseSource::Truth:
@@ -190,8 +204,13 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
         return false;
     }
     if (key == "estimate") {
-        plan.true_estimate = value == "truth";
-        return value == "truth" || value == "read";
+        for (const EstimateSource source : {EstimateSource::Read, EstimateSource::Truth,
+                                            EstimateSource::Oracle, EstimateSource::Redecode})
+            if (value == estimateName(source)) {
+                plan.estimate = source;
+                return true;
+            }
+        return false;
     }
     if (key == "if-filter") {
         // Designed once, before any worker starts: a filter that cannot keep its promise is

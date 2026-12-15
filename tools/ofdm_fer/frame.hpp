@@ -33,6 +33,14 @@ enum class NoiseSource : std::uint8_t {
 // The source's name on the command line and in the table.
 const char* noiseName(NoiseSource source);
 
+// The channel estimate the decoder is handed (--estimate): the receiver's own (read); the channel
+// itself from a noiseless copy of the receiver on the same path, the ceiling of every estimate
+// (truth, genie.hpp); the receiver's with every data cell known, the bound of any data-aided
+// estimate (oracle); the receiver's, and on a failure again with the failed decode's own hard
+// decisions as known data cells (redecode).
+enum class EstimateSource { Read, Truth, Oracle, Redecode };
+const char* estimateName(EstimateSource source);
+
 // phy's production frame: phy::kOfdmMemberCells data cells (rx::ofdmDataCode).
 inline constexpr std::size_t kProductionCells = phy::kOfdmMemberCells;
 
@@ -54,9 +62,7 @@ struct FrameSetup {
     std::optional<TxRender> tx = std::nullopt;  // none: phy's frame as modulated
     std::size_t data_cells = kProductionCells;  // the codeword's data cells
     double clock_ppm = 0.0;  // rate error of the recording card, nominal grid at the receiver
-    // --estimate truth: the decoder is handed the channel itself, from a noiseless copy of the
-    // receiver on the same path (genie.hpp); the ceiling of every estimate.
-    bool true_estimate = false;
+    EstimateSource estimate = EstimateSource::Read;
 
     phy::OfdmShape shape() const;
 };

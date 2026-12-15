@@ -1,0 +1,47 @@
+#pragma once
+
+// ofdm_fer's receiver after the front end: the noise the residuals read, the channel estimate
+// (the receiver's own, the true channel's, or aided by the frame's data cells), the soft cells and
+// the turbo decode, judged against the information sent.
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "fec/codec.hpp"
+#include "ofdm_fer/frame.hpp"
+#include "phy/ofdm.hpp"
+#include "phy/ofdm_rx.hpp"
+
+namespace ultra::ofdmfer {
+
+// What the front end heard of a frame: its cells, its LTS reading, the noise per carrier the
+// decoder will use and the grid's stride.
+struct Heard {
+    const phy::OfdmCells* cells;
+    const phy::LtsReading* lts;
+    std::vector<double> noise;
+    double stride;
+    phy::ChannelPrior prior;
+    std::optional<phy::ChannelPrior> fit;  // the best-fitting prior, the estimate regressed on it
+    const phy::ChannelEstimate* given = nullptr;  // --estimate truth's, in place of the estimate
+    std::span<const phy::DataSymbol> data = {};   // data cells the estimate observes (oracle)
+};
+
+// The residuals' noise where the data is, in place of the LTS's; a frame they cover nowhere is
+// read as with the LTS alone.
+void readResiduals(const phy::OfdmTables& tables, Heard& heard, FrameResult& result);
+
+// The data cells' symbols of `info`'s codeword, known exactly (variance 0), in the tables' data
+// cell order.
+std::vector<phy::DataSymbol> knownData(const phy::OfdmTables& tables, const fec::Codec& codec,
+                                       std::span<const std::uint8_t> info);
+
+// The estimate, the soft cells and the decode, judged against `sent`. With `redecode`, a frame
+// that fails is read once more with its own decode's hard decisions re-encoded as known data
+// cells (--estimate redecode), and counts as decoded when either read passes.
+void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& heard,
+                 std::span<const std::uint8_t> sent, bool redecode, FrameResult& result);
+
+}  // namespace ultra::ofdmfer

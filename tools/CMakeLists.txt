@@ -38,7 +38,7 @@ set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_c
 set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_probe_capture_f32)
 
 # The OFDM data frame's FER through the modem's own OFDM receiver (the M4 gate's measurement).
-add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/genie.cpp ofdm_fer/measure.cpp ofdm_fer/outcomes.cpp
+add_executable(ofdm_fer ofdm_fer/decode.cpp ofdm_fer/frame.cpp ofdm_fer/genie.cpp ofdm_fer/measure.cpp ofdm_fer/outcomes.cpp
                         ofdm_fer/plan.cpp ofdm_fer/recording.cpp ofdm_fer/self_test.cpp
                         ofdm_fer/main.cpp)
 target_include_directories(ofdm_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

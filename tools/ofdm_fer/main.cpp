@@ -3,7 +3,8 @@
 //
 //   ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 //            [--geometry wide|narrow] [--prior chosen|design|channel] [--pilot-spacing 0]
-//            [--noise truth|read|flat|residual] [--estimate read|truth] [--if-filter LOW,HIGH]
+//            [--noise truth|read|flat|residual] [--estimate read|truth|oracle|redecode]
+//            [--if-filter LOW,HIGH]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
 //            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C] [--frame-cells N]
 //            [--cp N] [--clock-ppm P]
@@ -24,7 +25,9 @@
 // residual (the pilots' leave-one-out residuals, phy::residualNoise).
 // --estimate truth: the decoder is handed the channel itself (genie.hpp), read from a noiseless
 // copy of the receiver on the same path: the ceiling of every channel estimate. read (the
-// default): the receiver's own estimate. Run the ceiling without --tx-clip.
+// default): the receiver's own estimate. oracle: the receiver's with every data cell known (the
+// bound of any data-aided estimate); redecode: a failed frame read again with its own decode's
+// hard decisions as known data cells (EstimateSource). Run the ceiling without --tx-clip.
 // --if-filter LOW,HIGH: the receiver's IF filter, -6 dB edges in Hz (sim::IfFilter::design).
 // --dial-hz within +-100 (the chirp's acquisition).
 // --advance A: the FFT window opens A samples (0 to the CP) before each symbol's body; by default
@@ -162,7 +165,7 @@ FrameSetup setupOf(const Plan& plan, const Rung& rung) {
             .lock_error = plan.lock_error.value_or(0.0),
             .data_cells = plan.frame_cells.value_or(kProductionCells),
             .clock_ppm = plan.clock_ppm,
-            .true_estimate = plan.true_estimate};
+            .estimate = plan.estimate};
 }
 
 // Every input as given, so a row can be run again.
@@ -184,7 +187,9 @@ Labels labelsOf(const Plan& plan) {
                     (plan.advance ? ", advance " + exact(*plan.advance) : "") +
                     (plan.lock_error ? ", lock " + exact(*plan.lock_error) : "") +
                     (plan.frame_cells ? ", " + std::to_string(*plan.frame_cells) + " cells" : "") +
-                    (plan.true_estimate ? ", true estimate" : "")};
+                    (plan.estimate != EstimateSource::Read
+                         ? std::string(", estimate ") + estimateName(plan.estimate)
+                         : "")};
 }
 
 // One point's row; its FER.
@@ -220,12 +225,15 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
     const std::string snr_text = exact(setup.snr_db);
     const std::string advance_text = exact(windowAdvance(setup));
     const std::string lock_text = exact(setup.lock_error);
-    // A different prefix, clock or frame size cannot pair with the production measurement.
+    // A different prefix, clock, frame size or channel estimate cannot pair with the production
+    // measurement.
     const std::string geometry_text =
         std::string(plan.narrow ? "narrow" : "wide") +
         (plan.frame_cells ? "/" + std::to_string(*plan.frame_cells) : "") + "/cp" +
         std::to_string(setup.geometry.cp_samples) +
-        (plan.clock_ppm != 0.0 ? "/ppm" + exact(plan.clock_ppm) : "");
+        (plan.clock_ppm != 0.0 ? "/ppm" + exact(plan.clock_ppm) : "") +
+        (plan.estimate != EstimateSource::Read ? std::string("/est-") + estimateName(plan.estimate)
+                                               : "");
     const std::string key = setup.tx ? geometry_text + "/pre" +
                                            std::to_string(setup.tx->interval.before) + "/post" +
                                            std::to_string(setup.tx->interval.after)

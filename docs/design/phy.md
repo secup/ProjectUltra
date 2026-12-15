@@ -918,6 +918,32 @@ its true error on ITU Good at 25 dB.
   noise (0.27 %, sync's convention), and the interpolation then runs once more with it. v1
   thermal-only noise made its LLRs overconfident at high SNR, so its FER rose with SNR.
 
+#### Data-aided estimate (approved 2026-12-14; measured, not yet in rx)
+
+The owner approved bringing data-aided estimation back (SPEC, What v2 leaves behind: the
+decision-directed channel tracker) to build whichever data-aided candidate the measurements
+favour. v1's tracker failed because hard decisions fed back as truth confirmed themselves and
+were tuned to one constellation (BUG-8PSK-001). Its v2 form is general by construction:
+
+- **The inputs.** `ChannelInputs::data`: each data cell's symbol as a decode knows it, its mean m
+  and its variance about the mean (0: known, as an accepted block's re-encoded cells are; a soft
+  decode's E[x] and E|x|^2 - |E[x]|^2 otherwise). Each is observed as a pilot is: y / m = h +
+  (h e + n) / m, its noise (N + P var) / |m|^2, with P the channel's mean power from the pilots,
+  spares and LTS pair. A mean under 10^-3 of the constellation's unit power is left out. The
+  formula holds for every constellation; no rung, modulation or channel enters it.
+- **No self-confirmation.** Each data cell's estimate leaves its own observation out (the
+  estimator's leave-one-out), so a decode's symbol never reaches the channel that cell is then
+  equalised with. Test: one data cell in ten given a wrong QPSK point and stated as known, at
+  25 dB on ITU Good; 99 % of them still equalise nearer the symbol sent.
+- **Honest error.** Known cells drop the estimate's error well below the pilots' alone on ITU
+  Good and Moderate at 10 dB, and its predicted error stays within 1 dB of the true one; a
+  symbol stated with a variance of 100 changes the error by under 20 %
+  (tests/phy/test_ofdm_data_aided.cpp).
+- **Measured, then built.** `ofdm_fer --estimate truth|oracle|redecode` (tools.md) gives the
+  ceiling (the true channel), the bound of any data aid (every data cell known) and the first
+  candidate (a failed frame read again with its own hard decisions). rx reads no data cells
+  until a candidate is measured and agreed; the numbers and the choice are recorded here.
+
 ### Soft bits
 
 Per data cell: y, H^ and v = sigma^2 + delta |H^|^2 + eps, at unit mean cell power.

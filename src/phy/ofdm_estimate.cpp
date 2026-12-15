@@ -199,6 +199,24 @@ void regressCell(const CellEstimator& cell, const prior::Correlations& fit, Cell
     out.error = std::max(out.error, power - cross * cross / estimate_power);
 }
 
+// Each data cell's own observation among the prepared ones (CellEstimator::kNone where it has
+// none): its estimate leaves it out, so a decode's symbol never confirms itself through the
+// channel it is then equalised with. Empty without data.
+std::vector<std::size_t> ownObservations(const OfdmTables& tables, const ChannelInputs& inputs,
+                                         std::span<const Observation> observations,
+                                         std::size_t symbols) {
+    if (inputs.data.empty()) return {};
+    const std::size_t carriers = tables.shape.geometry.carriers;
+    std::vector<std::size_t> own(symbols * carriers, CellEstimator::kNone);
+    for (std::size_t i = 0; i < observations.size(); ++i) {
+        const Observation& o = observations[i];
+        if (o.half_symbol < 2 * kLtsSymbols || o.half_symbol % 2 != 0) continue;
+        const std::size_t cell = (o.half_symbol / 2 - kLtsSymbols) * carriers + o.carrier;
+        if (cell < own.size() && tables.roles[cell] >= 0) own[cell] = i;
+    }
+    return own;
+}
+
 }  // namespace
 
 bool estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs,
@@ -217,11 +235,14 @@ bool estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const Cha
     estimate.h.assign(symbols * carriers, {});
     estimate.error.assign(symbols * carriers, estimate.power);
     const std::optional<prior::Correlations> fit_r = fitCorrelations(tables, cells, inputs);
+    const std::vector<std::size_t> own =
+        ownObservations(tables, inputs, prepared.observations, symbols);
     for (std::size_t s = 0; s < symbols; ++s) {
         for (std::size_t c = 0; c < carriers; ++c) {
             const CellAt at{.half_symbol = 2 * (kLtsSymbols + s), .carrier = c};
             CellValue cell_value{};
-            cell_value.error = cell.estimate(at.half_symbol, c, cell_value.value);
+            const std::size_t left_out = own.empty() ? CellEstimator::kNone : own[s * carriers + c];
+            cell_value.error = cell.estimate(at.half_symbol, c, cell_value.value, left_out);
             if (fit_r) regressCell(cell, *fit_r, at, estimate.power, cell_value);
             estimate.error[s * carriers + c] = cell_value.error;
             estimate.h[s * carriers + c] = dsp::Complex(
