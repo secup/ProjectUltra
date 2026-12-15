@@ -18,6 +18,8 @@
 #include "fec/codec.hpp"
 #include "link/file_stream.hpp"
 #include "link/turn_timing.hpp"
+#include "phy/ofdm.hpp"
+#include "phy/ofdm_evidence.hpp"
 #include "rx/data_shape.hpp"
 #include "session/call_control.hpp"
 #include "tx/ack_tx.hpp"
@@ -37,7 +39,7 @@ namespace {
 // the descriptor's QPSK even when all a station reports is the modulation.
 constexpr SampleTime kSecond = 48000;
 constexpr RungCode kSettled{8};
-enum class FirstBurst : std::uint8_t { LoseFirstCopy, LoseDescriptor, OtherEpoch };
+enum class FirstBurst : std::uint8_t { LoseFirstCopy, FadeSecondCopy, LoseDescriptor, OtherEpoch };
 
 // A's first job with only the DATA epoch changed. Use the same call sequence
 // and seal again, so B really decodes the members. A bad CRC proves nothing.
@@ -86,17 +88,34 @@ struct FirstWindow {
     std::size_t before;  // B's frame count before the descriptor
 };
 
-// Change only samples B has yet to hear, after A rendered them. Erase exactly
-// the descriptor or the first copy. In the other-epoch case replace every
-// member, through the rendered tail, leaving A's own sender at epoch zero.
-void impairFirstBurst(Station& a, SampleTime heard, const FirstWindow& window,
-                      const std::vector<float>& replacement) {
+struct Erasure {
+    SampleTime from;
+    SampleTime to;
+};
+
+Erasure erasureOf(const FirstWindow& window) {
     const auto& places = window.layout.places;
     const SampleTime chirp = window.start + static_cast<SampleTime>(window.layout.lead);
-    const SampleTime member = chirp + static_cast<SampleTime>(places.memberStart(0));
-    const bool first = window.loss == FirstBurst::LoseFirstCopy;
-    const SampleTime from = first ? member : chirp + static_cast<SampleTime>(places.anchor_samples);
-    const SampleTime to = first ? member + static_cast<SampleTime>(places.member_samples) : member;
+    const auto member = [&](std::size_t i) {
+        return chirp + static_cast<SampleTime>(places.memberStart(i));
+    };
+    if (window.loss == FirstBurst::LoseFirstCopy) return {member(0), member(1)};
+    if (window.loss == FirstBurst::FadeSecondCopy) {
+        // Keep the training pair and half the whole DATA symbols. Rung 8 codes at
+        // rate 2/3, so the copy can be measured but has too few cells to decode.
+        const auto stride = phy::symbolSamples(kDataOfdmGeometry);
+        const auto symbols = places.member_samples / stride - phy::kLtsSymbols;
+        const auto kept = (phy::kLtsSymbols + symbols / 2) * stride;
+        return {member(1) + static_cast<SampleTime>(kept), member(2)};
+    }
+    return {chirp + static_cast<SampleTime>(places.anchor_samples), member(0)};
+}
+
+// Change only samples B has yet to hear, after A rendered them. In the other-epoch
+// case replace every member after the erased descriptor, leaving A at epoch zero.
+void impairFirstBurst(Station& a, SampleTime heard, const FirstWindow& window,
+                      const std::vector<float>& replacement) {
+    const auto [from, to] = erasureOf(window);
     const SampleTime end = std::min(heard + static_cast<SampleTime>(kPeriod),
                                     window.start + static_cast<SampleTime>(window.layout.total));
     if (end <= from || heard >= end) return;
@@ -108,6 +127,23 @@ void impairFirstBurst(Station& a, SampleTime heard, const FirstWindow& window,
             a.air[static_cast<std::size_t>(t)] = 0.0F;
         else if (i < replacement.size())
             a.air[static_cast<std::size_t>(t)] = replacement[i];
+    }
+}
+
+void checkFadedCopy(const StationEvent& previous, const StationEvent& faded,
+                    const StationEvent& following) {
+    const auto& data = faded.evidence.data_evidence;
+    CHECK(data.carriers == kDataOfdmGeometry.carriers);
+    std::size_t cells = 0;
+    for (const auto& bin : data.bins)
+        cells += bin.coded;
+    CHECK(cells == phy::kOfdmMemberCells);
+    const auto& left = previous.evidence.data_evidence.information.per_bit;
+    const auto& right = following.evidence.data_evidence.information.per_bit;
+    for (std::size_t i = 0; i < data.information.per_bit.size(); ++i) {
+        const double value = data.information.per_bit[i];
+        CHECK(std::isfinite(value) && value >= 0.0 && value <= 1.0 && value < left[i] &&
+              value < right[i]);
     }
 }
 
@@ -123,15 +159,27 @@ void checkFirstAnswer(const Station& a, const Station& b, const FirstWindow& win
     CHECK(a.sent_at.back() == window.start + static_cast<SampleTime>(layout.total));
     const StationEvent& head = b.frames_heard[before];
     const bool first = window.loss == FirstBurst::LoseFirstCopy;
+    const bool faded = window.loss == FirstBurst::FadeSecondCopy;
     CHECK(head.frame_kind ==
-          (first ? rx::RxEventKind::DescriptorDecoded : rx::RxEventKind::DescriptorLost));
+          (first || faded ? rx::RxEventKind::DescriptorDecoded : rx::RxEventKind::DescriptorLost));
+    CHECK(head.evidence.data_evidence.carriers == 0);
+    CHECK(std::isnan(head.evidence.data_evidence.hard_evm_db));
+    for (const double value : head.evidence.data_evidence.information.per_bit)
+        CHECK(std::isnan(value));
     for (std::size_t k = 0; k < w; ++k) {
         const StationEvent& frame = b.frames_heard[before + 1 + k];
         CHECK(frame.modulation == Modulation::Psk8);
         CHECK(frame.evidence.start == head.evidence.start);
         CHECK(frame.evidence.end > b.frames_heard[before + k].evidence.end);
+        const bool lost = (first && k == 0) || (faded && k == 1);
         CHECK(frame.frame_kind ==
-              (first && k == 0 ? rx::RxEventKind::FrameFailed : rx::RxEventKind::FrameDecoded));
+              (lost ? rx::RxEventKind::FrameFailed : rx::RxEventKind::FrameDecoded));
+    }
+    if (faded) {
+        CHECK(w >= 3);
+        if (w >= 3)
+            checkFadedCopy(b.frames_heard[before + 1], b.frames_heard[before + 2],
+                           b.frames_heard[before + 3]);
     }
     // A's long recovery leaves B ready before key-up. Its ACK can start
     // exactly at the announced bound. Count the filter tail once, no precursor.
@@ -144,15 +192,19 @@ void checkFirstAnswer(const Station& a, const Station& b, const FirstWindow& win
     CHECK(b.sent_at.back() - tx::renderedAckSamples() == link::replyNotBefore(end, announced));
 }
 
-void checkShortBurst(FirstBurst loss) {
-    StationSettings caller = slowToHear("VE2ABC", 21);
+struct Seeds {
+    std::uint64_t caller, answerer, noise_a, noise_b, file;
+};
+
+void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23}) {
+    StationSettings caller = slowToHear("VE2ABC", seeds.caller);
     caller.data_rung = kSettled;
-    StationSettings answerer = ofdmSettingsFor("W1AW", 22, kSettled);
+    StationSettings answerer = ofdmSettingsFor("W1AW", seeds.answerer, kSettled);
     answerer.keying.output_latency = 960;
     Station a(caller);
     Station b(answerer);
-    Air air{0, 111, 112, 0.014};  // about 20 dB in 3 kHz (test_station_ofdm)
-    const auto file = fileOf(67, 23);
+    Air air{0, seeds.noise_a, seeds.noise_b, 0.014};  // about 20 dB in 3 kHz (test_station_ofdm)
+    const auto file = fileOf(67, seeds.file);
     const auto shape = rx::ofdmDataShape(kDataOfdmGeometry, kSettled);
     CHECK(shape.has_value());
     if (!shape) return;
@@ -195,6 +247,10 @@ void checkShortBurst(FirstBurst loss) {
 
 ULTRA_TEST(aShortOfdmJobRepeatsThroughTheFullWindow) {
     checkShortBurst(FirstBurst::LoseFirstCopy);
+}
+
+ULTRA_TEST(aFailedOfdmMemberStillReportsItsOwnDataReadings) {
+    checkShortBurst(FirstBurst::FadeSecondCopy, {1011, 1012, 1013, 1014, 1015});
 }
 
 ULTRA_TEST(aLostDescriptorLeavesMembersAtTheSettledRung) {

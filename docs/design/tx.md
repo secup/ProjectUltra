@@ -233,7 +233,12 @@ included) stay within their limits.
 ## The clip ratio (M4, agreed with Mac 2026-12-14)
 
 `tx/clip_rule.hpp`; its need model (SINR per carrier, BICM information, the fades) is
-`tx/clip_need.hpp`. The transmitter is one mechanism at two levels:
+`tx/clip_need.hpp`. Its `InformationCurve` is an alias for the
+[shared per-bit BICM table](phy.md#tabulated-bicm-information). The
+clip search still takes linear SINR on each carrier and averages the
+forward lookup over those carriers. It never uses the inverse.
+
+The transmitter is one mechanism at two levels:
 
 - **Per symbol:** each data symbol is clipped at C times its envelope RMS and projected back on its
   carriers, kClipPasses (4) times, before the band filter. That sets the distortion and the PAPR.
@@ -456,6 +461,33 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
 - **The chirp's level at 500 Hz** is 0.227 dB under the PEP at T 50 Hz (0.107 at 100 Hz): the
   filtered sweep overshoots 2.6 % at its ramps. Pinned in `test_ofdm_air.cpp`; it is well inside
   one reading's 0.3 dB.
+
+## The powers rate reads (M5 S5, agreed with Mac 2026-12-14)
+
+`ofdmRungPowers(geometry, rung)`: each OFDM rung's per-carrier powers at its held (C, L) and the
+geometry's held T, at unit PEP, in carrier order. rate's reducer (`rate::OfdmReducer`) is built
+from them once per station: the meter is read in the pilots' domain, the decoder's information in
+the data's.
+
+- **Four arrays.** Coherent and distortion power per cell, on the data cells (`clipEffects`'
+  `coherent`, `distortion`) and on the pilots (`pilot_coherent`, `pilot_distortion`).
+- **Two domains.** The clip projection restores the pilots each pass, so their distortion is the
+  final limiter's and the filter's residue only. Wideband it sits 8.0-16.6 dB under the data's
+  (rung 4: -26.3 against -9.7 dB D/P). At 500 Hz the gap is 0.3-10.4 dB, under 1.2 dB from rung 8
+  up: there the limiter's residue is most of the data's distortion too, and the pilots carry it.
+  So neither domain stands in for the other; rate reads the meter in the pilots' and prices the
+  decode in the data's.
+- **Per carrier.** The data distortion spreads 1.06-2.09 dB across the carriers, every rung and
+  both geometries (Codex measured the same independently), more than a flat value can carry.
+- **Pilots pooled.** A wideband carrier holds 6-7 pilots a frame; |a|^2 read from so few cells is
+  biased up by the distortion, so each pair's pilot sums pool over the measuring frames (each
+  scaled to its PEP first) before the ratio (`pilotCellSumsPerCarrier`). The data arrays are the
+  rule's as they were, so the held tables do not move.
+- **A table, re-derived.** A measurement takes minutes, so the values are a generated table
+  (`src/tx/ofdm_powers_table.inc`); `tests/tx/test_ofdm_powers.cpp` re-measures them in the
+  optimized gate (tx_isolated, 150 s on 8 workers), holds each value to 1e-6 of its domain's
+  coherent power (compilers differ in the float rendering's last bits), and prints the table on a
+  miss. A 1 % change in one value fails it.
 
 ## Physics relied on
 

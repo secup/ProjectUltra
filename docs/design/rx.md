@@ -11,7 +11,9 @@ robust receiver; OFDM members (M4) join the same steps.
 
 - `rx/rx_event.hpp`:
   - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength,
-    chirp_order, bit_information, clock_ratio}`, one per demodulated frame, decoded or not; `end` is one past
+    chirp_order, bit_information, clock_ratio, data_evidence}`, one per demodulated frame,
+    decoded or not. See [DATA measurements](#data-measurements-and-cost-m5-s5a) for the
+    OFDM member summary. `end` is one past
     the frame's last symbol in the stream (a member's own place; a failed frame as the shape its
     event reports), as the receiver's card heard it: the frame's, not the burst's end on the air
     (Bursts, below); `carrier_snr_db` is -inf when no payload symbol was heard; `chirp_order` is
@@ -1291,6 +1293,35 @@ also waits for the chirp detector's report, the competing controls and the recei
 decision step. A member's end names a sample on the air even when several events arrive
 together.
 
+### The call's channel evidence
+
+A channel's second-order statistics (its Doppler and delay spreads) hold for minutes, and one
+frame's pilots at low SNR cannot resolve a slow channel's Doppler (phy.md, Channel estimate). The
+receiver keeps a `PriorPool` per OFDM path: the sender's and receiver's hashes and the geometry's
+carriers. Every sender-receiver pair is its own path (its own fading, dial and clock), so an
+expectation naming another path starts a new pool. The two latest paths keep theirs: a monitor
+hearing both ends of a call resumes each direction's pool when that direction sends again. A new call (`RobustReceiver::newSession`) drops it, as it drops the clock
+model: a redial between the same stations may come on another band, and a few frames relearn what
+it held. The pool spans a robust-OFDM crossing within the call, since the path is the same.
+
+- Memory: a frame's evidence stays 60 s of stream (`kPriorMemoryS`), every frame weighted alike,
+  so the pool's effective count is its frame count. ITU-R F.1487's channels are stationary over a
+  measurement's minutes; a change the memory has not yet forgotten is the frame's own evidence's
+  to catch, since the pool decides only what a frame cannot (phy.md).
+- Snapshot, then one commit: each burst frame's reader takes the pool before the frame's first
+  sample and probes every read against that copy (the primary CFO, the other CFO, a retry). The
+  prior and DATA evidence come from the accepted read or, if all attempts fail, the named
+  candidate's primary read. A wrong CFO can look like Doppler. The burst reader commits it if
+  the frame was on the air: decoded (a descriptor that parses, a member that decodes), or a member
+  slot below the decoded descriptor's frame count. A failed member counts, since leaving it out
+  would keep exactly the frames a too-narrow prior lost from refuting it. A read nothing shows was
+  sent never counts: the descriptor read of a chirp that headed a control frame, a slot past the
+  burst's last frame, the members of a burst whose descriptor was lost.
+- Test (`test_ofdm_prior_pool.cpp`): ten-frame calls on one channel's statistics (independent
+  realisations, as the pool assumes), frames 2-10 scored against each frame's choice alone, every
+  ITU case at -2, 5 and 20 dB, both geometries; and a fade that starts mid-call, frames 1-5 AWGN
+  and 6-10 ITU Poor at the same level.
+
 ### Timing of the last OFDM event
 
 The station can answer once it has the **last** DATA verdict. Measure delivery lag as
@@ -1342,6 +1373,95 @@ Six through thirteen gave 1,597–2,493 samples of lag. The one-slot 500 Hz case
 gave 2,507. A short transfer still occupies W slots on the wire. Repeats preserve
 the known end on descriptor loss and avoid exposing the short wideband window to
 that control wait. Recheck this budget before changing W.
+
+### DATA measurements and cost (M5 S5a)
+
+`FrameEvidence::data_evidence` owns one member's measurement. The burst reader
+requests it only for DATA. Before decoding, the frame reader checks and
+copies the selected grid's LTS meter reading. It keeps the named primary on
+failure and replaces the entire result on an accepted retry. A carrier
+count of zero means unavailable. Even a completely erased measurement
+has the geometry's full count. `phy::ofdmReferenceEvmDb` takes a re-encoded
+block for offline comparison only.
+
+Each bin's linear SINR is the estimator's model, the mean of the estimated
+channel power divided by the estimated noise over the cells heard. The
+pilot residual includes the clipping distortion and intercarrier interference
+visible at the pilots. Hard EVM measures the equalised DATA cells separately.
+Rate can compare it with the EVM predicted from the carrier model to check
+the remaining error. The two readings share a channel estimate.
+
+The nearest-point search tests every point per usable cell. At 64QAM this
+costs at most 2,592 × 64 = 165,888 squared distances per member, included
+in the timings below. A square-QAM slicer could replace that search for
+square constellations if profiling warrants it, preserving ties in label order.
+
+The following baseline predates the optional information calculation.
+Windows x64 Release, MSVC 19.44, measured against the S3 layout at
+`c9e4da69`. The summary occupies 480 bytes including its count. `RxEvent`
+grows from 208 to 688 bytes and the control queue's `RxItem` from 328 to
+808. Its 1,024 entries plus the spare slot add 492,000 bytes at construction.
+`FrameEvidence` grows from 72 to 552 bytes. The station's `FrameHeard` event
+copies it intact. `StationEvent` grows from 104 to 584 bytes. The preallocated
+frontend queue still holds 4,096 events, so its 4,097 slots add 1,966,560
+bytes (1.88 MiB) per station. The two queues together add 2,458,560 bytes.
+Neither queue lives on the audio callback's stack. A frontend poll into
+16 events uses 9,344 bytes of event storage.
+
+* With 2,592 usable cells, the reduction alone took about 31 µs of thread
+  CPU per member on rung 5 in both geometries and 229 µs wideband or 237 µs
+  at 500 Hz on rung 13. Medians of seven batches of 2,048 calls, cycling
+  constellation points with gain 1–27 and a 1/16 relative error. A successful
+  retry after a measured primary incurs two reductions. A refused retry
+  keeps the primary without a second reduction.
+* With `tests/rx/ofdm_air.hpp` at 30 dB and seed 3, alternate the request
+  off and on for 20 pairs after two warm-ups. At a 7.3 Hz chirp reading
+  use a 7.3 Hz dial for primary success and 13.3 Hz wideband or 9.3 Hz at
+  500 Hz for retry success. Both rungs gave identical allocation counts
+  and bytes in each pair (instrumented C++ new). The reduction itself made
+  zero such allocations. The existing decoder still allocates. Median
+  paired wall-time differences ranged from −0.10 to +0.48 ms across the
+  eight cases. These host timings cannot bound a real-time deadline.
+* The three inline station cases from `4ffb2f4f` linked against the new
+  receiver still placed the ACK at the exact rendered end plus the peer's
+  announced recovery and the guard, including after descriptor loss.
+  In each case the monitor returned no DATA summary on the descriptor and
+  the full 2,592 coded cells on each DATA slot, including the failed first
+  copy. Each decoded slot also had finite hard EVM.
+  The thread and platform timing gates remain separate.
+
+#### Optional information per target
+
+`OfdmBurstExpectation` borrows a const `DataReducer`. The engine must keep
+it alive for every pending reader, even after a call ends. One immutable
+instance per geometry can serve the station's lifetime. The DATA candidate
+names the actual rung for the selected format. The receiver worker calls
+the reducer on the same soft cells as the bins, including on primary failure.
+An accepted retry replaces both together. A null pointer, a control frame
+or missing evidence leaves the information entries NaN. See
+`test_ofdm_member_evidence.cpp`, `test_ofdm_descriptor.cpp` and
+`test_ofdm_burst.cpp` under `tests/rx`.
+
+The member evidence test uses a 13.3 Hz dial and a 7.3 Hz chirp estimate
+on both bands. The 6 Hz residual defeats the uncorrected read, yet the
+training pair resolves it. Moving the bound from 0 to 10 Hz makes the
+same corrected grid win on the second attempt and then on the first.
+Refusing both attempts must preserve the original primary's measurements
+in each order.
+
+On the same Windows ABI the extra 88 bytes bring the DATA summary to 568,
+`FrameEvidence` to 640, `RxEvent` to 776, `RxItem` to 896 and `StationEvent`
+to 672 bytes. Both queues together grow another 450,736 bytes per station.
+A poll of 16 events now uses 10,752 bytes of event storage.
+
+The [rate reducer](rate.md#reduction-before-enqueue) alone used a median
+of 0.57 ms of thread CPU wideband and 0.69 ms at 500 Hz per invocation.
+Seven batches each replayed 384 held-power recordings per geometry, targets
+9 and 11, holds and climbs on Good, Moderate and Poor. Across a separate
+five passes, wall time was 0.73 ms median in both geometries, 1.78 and
+1.80 ms maximum observed respectively. Instrumented C++ new recorded no
+allocations. A successful retry can incur two calls. These measurements
+exclude decoding and cannot guarantee a scheduling deadline.
 
 ## The tone ACK receiver (M3)
 

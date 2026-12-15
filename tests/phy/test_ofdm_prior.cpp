@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -12,6 +14,7 @@
 #include "ofdm_estimate_fixture.hpp"
 #include "ofdm_trial.hpp"
 #include "phy/ofdm.hpp"
+#include "phy/ofdm_prior_choice.hpp"
 #include "phy/ofdm_rx.hpp"
 
 namespace ultra::phy {
@@ -29,7 +32,8 @@ constexpr int kFrames = 10;
 // (kOfdmCases, the reference only a simulation has). Their mean chosen terms alongside.
 struct Arms {
     Score design;
-    Score chosen;
+    Score chosen;  // regressed on the best-fitting prior, as the receiver estimates
+    Score unregressed;
     Score matched;
     double doppler_hz = 0.0;
     double delay_rms_s = 0.0;
@@ -40,6 +44,16 @@ struct Arms {
 void finish(Score& s) {
     s.true_error /= s.cells;
     s.predicted_error /= s.cells;
+}
+
+// The caller's prior is not read: one outside its domain chooses the same.
+void checkCallerPriorUnread(const OfdmTables& tables, const OfdmCells& cells,
+                            const ChannelInputs& inputs, const ChannelPrior& chosen) {
+    ChannelInputs odd = inputs;
+    odd.prior.doppler_hz = std::nan("");
+    odd.prior.delay_rms_s = -1.0;
+    const ChannelPrior same = choosePrior(tables, cells, odd).chosen;
+    CHECK(same.doppler_hz == chosen.doppler_hz && same.delay_rms_s == chosen.delay_rms_s);
 }
 
 Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
@@ -58,28 +72,25 @@ Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
         ChannelInputs inputs{
             .lts = &lts, .noise = noise, .prior = kDesignChannel, .stride = trial.grid.stride};
         const auto t0 = std::chrono::steady_clock::now();
-        const ChannelPrior chosen = choosePrior(tables, cells, inputs);
+        const PriorChoice choice = choosePrior(tables, cells, inputs);
+        const ChannelPrior chosen = choice.chosen;
+        const ChannelPrior fit = choice.fit;
         out.choose_ms +=
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
                 .count() /
             kFrames;
-        if (frame == 1) {
-            // The caller's prior is not read: one outside its domain chooses the same.
-            ChannelInputs odd = inputs;
-            odd.prior.doppler_hz = std::nan("");
-            odd.prior.delay_rms_s = -1.0;
-            const ChannelPrior same = choosePrior(tables, cells, odd);
-            CHECK(same.doppler_hz == chosen.doppler_hz && same.delay_rms_s == chosen.delay_rms_s);
-        }
+        if (frame == 1) checkCallerPriorUnread(tables, cells, inputs, chosen);
         out.narrower +=
             chosen.doppler_hz < c.prior.doppler_hz || chosen.delay_rms_s < c.prior.delay_rms_s ? 1
                                                                                                : 0;
         out.doppler_hz += chosen.doppler_hz / kFrames;
         out.delay_rms_s += chosen.delay_rms_s / kFrames;
-        for (const auto& [prior, score] :
-             {std::pair{kDesignChannel, &out.design}, std::pair{chosen, &out.chosen},
-              std::pair{c.prior, &out.matched}}) {
+        for (const auto& [prior, score, regressed] :
+             {std::tuple{kDesignChannel, &out.design, false}, std::tuple{chosen, &out.chosen, true},
+              std::tuple{chosen, &out.unregressed, false},
+              std::tuple{c.prior, &out.matched, false}}) {
             inputs.prior = prior;
+            inputs.fit = regressed ? std::optional(fit) : std::nullopt;
             ChannelEstimate estimate;
             CHECK(estimateChannel(tables, cells, inputs, estimate));
             test::addFrame(estimate, trial, factor, *score);
@@ -87,6 +98,7 @@ Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
     }
     finish(out.design);
     finish(out.chosen);
+    finish(out.unregressed);
     finish(out.matched);
     return out;
 }
@@ -94,14 +106,17 @@ Arms arms(const OfdmGeometry& g, const Case& c, double snr_db) {
 void checkPrior(const OfdmGeometry& g, const Case& c, double snr_db) {
     const Arms a = arms(g, c, snr_db);
     std::printf(
-        "prior %zu carriers %-8s %2.0f dB: true error design %.4f chosen %.4f "
-        "matched %.4f; reported/true design %.2f chosen %.2f matched %.2f; chosen "
-        "%.3f Hz %.3f ms, narrower %d/%d, %.1f ms\n",
+        "prior %zu carriers %-8s %2.0f dB: true error design %.4f chosen %.4f matched %.4f; "
+        "reported/true design %.2f chosen %.2f matched %.2f; chosen %.3f Hz %.3f ms, narrower "
+        "%d/%d, %.1f ms; beta design %.3f chosen %.3f (unregressed %.3f, error %.4f) matched "
+        "%.3f\n",
         g.carriers, c.name, snr_db, a.design.true_error, a.chosen.true_error, a.matched.true_error,
         a.design.predicted_error / a.design.true_error,
         a.chosen.predicted_error / a.chosen.true_error,
         a.matched.predicted_error / a.matched.true_error, a.doppler_hz, a.delay_rms_s * 1e3,
-        a.narrower, kFrames, a.choose_ms);
+        a.narrower, kFrames, a.choose_ms, a.design.cross / a.design.power,
+        a.chosen.cross / a.chosen.power, a.unregressed.cross / a.unregressed.power,
+        a.unregressed.true_error, a.matched.cross / a.matched.power);
     CHECK(std::isfinite(a.chosen.true_error));
     // Never meaningfully worse than the design channel's (Poor is the design channel: measured
     // within 1 % there); on a still or slow channel well under it (measured 0.25-0.53 of it on
@@ -111,6 +126,13 @@ void checkPrior(const OfdmGeometry& g, const Case& c, double snr_db) {
     if (!c.fading || c.prior.doppler_hz < 0.5)
         CHECK(a.chosen.true_error < 0.75 * a.design.true_error);
     if (c.fading) CHECK(a.narrower <= 2);
+    // Regressed on the best-fitting prior: the channel's regression on the estimate nearer 1 on
+    // a white channel (measured 0.940 -> 0.981 wideband, 0.948 -> 0.977 at 500 Hz, at -2 dB),
+    // and the estimate's true error never meaningfully above the unregressed one's (measured at
+    // most +1.9 %, 500 Hz Good at -2 dB).
+    const auto off = [](const Score& s) { return std::abs(s.cross / s.power - 1.0); };
+    if (!c.fading) CHECK(off(a.chosen) <= off(a.unregressed) + 0.002);
+    CHECK(a.chosen.true_error < 1.05 * a.unregressed.true_error);
 }
 
 }  // namespace
@@ -126,7 +148,7 @@ void checkPrior(const OfdmGeometry& g, const Case& c, double snr_db) {
 ULTRA_TEST(aFramesOwnPriorEstimatesAsWellAsItsChannels) {
     for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm})
         for (const Case& c : kOfdmCases)
-            for (const double snr_db : {5.0, 20.0})
+            for (const double snr_db : {-2.0, 5.0, 20.0})
                 checkPrior(g, c, snr_db);
 }
 

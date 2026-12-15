@@ -238,6 +238,46 @@ the full PEP.
   collide in a narrow check as random words do. A CRC-16 would give about 1.2e-4, against link's
   target of 1e-5.
 
+## Tabulated BICM information
+
+`phy::InformationCurve` tabulates `bicmInformation` divided by the bits
+per point of one OFDM constellation. Construct it once per modulation.
+Both lookups use the same cubic and need no allocation.
+
+* `at` takes linear Es/N0. The transmit clip model uses knots from −20
+  through 45 dB at 1 dB intervals. A monotone cubic joins adjacent knots
+  with the harmonic mean of neighbouring slopes, zero at a flat join.
+  Below the first knot, information falls linearly to zero in linear
+  Es/N0. Beyond the last knot it stays at the final value.
+* `inverse` returns equivalent Es/N0 in dB. It searches the rising knots
+  and bisects one cubic, at most one step per double significand bit.
+  Only a result marked `None` is an interior estimate. At or below the
+  first information knot it reports `Low` and −20 dB. At full information
+  or the first plateau it reports `High` and the end of the rising
+  interval. The quadrature can round to either side of one. An extra
+  fraction of a bit from rounding cannot imply a higher SNR. A nonfinite
+  input returns `Invalid` and NaN.
+
+The tests check information round trips within each rising interval
+and the limits separately. The transmitter also checks every constellation
+against the clip calculation bit for bit across and beyond the grid.
+
+## OFDM DATA evidence
+
+`OfdmDataEvidence` describes one attempt at one DATA member before combining
+copies. Each carrier bin gives coded and erased cell counts and the mean
+linear SINR of heard cells. The hard EVM uses the nearest constellation
+point, so it is available even on decode failure. Zero carriers means no
+measurement. A complete fade retains the carrier count and all erasures.
+
+The optional [receiver reduction](rx.md#data-measurements-and-cost-m5-s5a)
+adds `MemberInformation`. Its ten entries hold information per coded bit
+in `kOfdmDataRungs` order, one for each target in this geometry. NaN means
+unavailable and zero means a measured zero. One count records heard cells
+at or above the source pilot ceiling, independent of the target. The
+[translation](rate.md#ofdm-member-estimates) uses individual cells while
+the reader still owns them. No cell storage crosses the queue.
+
 ## OFDM (M4, proposed: to agree before it is built)
 
 The fast waveform: coherent OFDM, QPSK to 64QAM, one turbo codeword per frame. One code runs
@@ -819,14 +859,63 @@ its true error on ITU Good at 25 dB.
     the channel's own): white wideband QPSK R1/4 1509 / 1674 / 1716, 32QAM R2/3 1381 / 1755 /
     1763, 500 Hz QPSK R1/4 1365 / 1549 / 1554; ITU Poor 607 / 619, 274 / 274, 283 / 306 (the
     design is Poor's own). On Poor a term came out narrower than the channel's in 1-3 % of frames.
-  - Open: the meter. On white at QPSK R1/4 the equivalent SNR reads +0.26 dB (wideband) and
-    +0.23 dB (500 Hz) above the cells' (design prior +0.82 and +0.66, the channel's own -0.17 and
-    -0.14). A prior wider than the channel averages too few pilots, and the estimate carries noise
-    the soft cells take as signal: the regression of the channel on it, beta, is 0.948 there. Two
-    corrections failed on fading frames, both through the power P's frame-to-frame sampling: from
-    the frame's moments (a P read 1 % low at 20 dB claimed a 13-25-fold error) and from the noise
-    each cell's weights pass (P read low on ITU Poor shrank its estimates, 20 dB error 0.28 -> 0.49).
-    Rate's calibration waits for it.
+  - The estimate is regressed on the best-fitting prior (`ChannelInputs::fit`, the step whose
+    errors summed least, each term no wider than the chosen one's). A prior wider than the channel
+    averages too few pilots, and its estimate carries noise the soft cells take as signal: the
+    regression of the channel on it, beta, was 0.948 on white wideband QPSK R1/4 and the meter
+    read +0.26 dB (500 Hz +0.23). Each cell is scaled by beta = P w^T r / w^T (P R + N) w under
+    the fit's correlations with the chosen prior's weights, shrink only, and its error never
+    below the claim. The residual noise prices each left-out cell's predicted error the same way,
+    P - 2 w^T r + w^T (P R + N) w under the fit: the chosen prior's claim prices a channel as rough
+    as the prior, which a channel nearer the fit is not, and the residual less it read the noise
+    1.9 % low (the first pass 0.981 of the noise). Both are the plain estimate where the fit is
+    the chosen prior.
+    - Why not beta from the frame's moments, or from the noise each cell's weights pass: both rest
+      on the power P's frame-to-frame sampling. A P read 1 % low at 20 dB claimed a 13-25-fold
+      error, and a P read low on ITU Poor shrank its estimates (20 dB error 0.28 -> 0.49).
+    - Measured (Codex, 800 seeds x 5 levels at 500 Hz QPSK R1/4 white, regression against none):
+      decodes 3101 -> 3093 (-0.20 pp, [-0.45, +0.03]); the meter +0.26 -> +0.10 dB [0.07, 0.13],
+      of which the projection is +0.12. The 1683 of 4000 frames whose fitted Doppler stayed
+      above an eighth of the design's carry +0.09 of it (+0.21 dB each), the 2317 at an eighth
+      +0.02: a frame alone cannot resolve a slow channel's Doppler at that SNR.
+  - The call's frames pool their evidence (`phy::PriorEvidence`, `rx::PriorPool`): each term's
+    error sums, their cell-by-cell products and the same per frame, all additive. A frame
+    chooses on its own evidence summed with the call's earlier frames on the same path, so a slow
+    channel's Doppler resolves over a few frames where one cannot. The pool decides only what the
+    frame cannot: a frame whose own errors sum more than one standard error above its own choice
+    at the pooled one keeps its own, wider or narrower. Narrower: a fade that starts mid-call
+    widens on its first frame. Wider: a slow fade's single realisation (ITU Good's 0.1 Hz holds
+    one draw over a frame) can be smoother than its ensemble, which the frame measures and the
+    pool does not (pooled without this override, Good's estimates erred 9-11 % more than each
+    frame's own at 500 Hz -2 dB and at 20 dB). The pool keeps a refuted frame's evidence; cleared
+    instead, AWGN lost a third of its gain to chance refutations.
+    - The paired difference's standard error is the larger of the cells' and, over two frames or
+      more, the frames' (cluster-robust): a frame's leave-one-out predictors overlap, so its
+      cells' errors correlate, and the cells' variance alone can understate the spread. Frames
+      at different rungs pool as one: the test asks only the sign of the mean difference, which
+      is the channel's on any pilot grid, and a mix only widens the spread.
+    - The Doppler's evidence is read at the delay step chosen first, and pools only with frames
+      read at the same step (`PriorEvidence::doppler`, one per delay step).
+    - The pool sets the choice, never the fit: each term's least, which prices this frame's
+      estimate and its residual (`PriorChoice::fit`), is the frame's own. A pooled fit is stale
+      after a change, and the two directions differ: one learned on a still channel prices a
+      fading frame's estimate too smooth and reads its noise high (the meter low: Codex, 200
+      sessions a shape at 96a934e1, white then Poor, f7 0.09 dB (500 Hz) and 0.12 dB (wideband)
+      below each frame alone's, f8 0.05, the fit carrying 0.085 of 0.086 dB); one learned on a
+      fading channel would price a still frame's too rough and read its noise low, the meter's
+      dangerous direction. The frame's own cannot do either. Its cost is the fit's share of a
+      still channel's gain (wideband AWGN -2 dB 0.88 -> 0.94 of each frame alone).
+    - Why pooled and not a finer ladder: the frames whose Doppler stays above an eighth are not
+      at the ladder's end; their own evidence could not narrow them.
+    - Measured (`test_ofdm_prior_pool.cpp`, ten-frame calls, frames 2-10, true error over the
+      noise, each frame alone / pooled): wideband AWGN -2, 5, 20 dB 0.048 / 0.042, 0.050 / 0.039,
+      0.065 / 0.057; Good 0.049 / 0.047, 0.048 / 0.042, 0.086 / 0.082; Moderate 0.062 / 0.062,
+      0.080 / 0.074, 0.161 / 0.134; Poor within 2 %. 500 Hz AWGN 0.055 / 0.044, 0.046 / 0.037,
+      0.066 / 0.058; Good 0.054 / 0.053, 0.062 / 0.054, 0.089 / 0.082; Moderate 0.136 / 0.130,
+      0.120 / 0.111, 0.205 / 0.200; Poor within 3 %. Five AWGN frames then five ITU Poor:
+      frames 2-10 within 1 % wideband and 5 % better at 500 Hz -2 dB.
+    - Rate's calibration waits for the meter (its 95 % upper bound of optimism at most 0.1 dB, a
+      tenth of the smallest rung step).
 - **Estimate error** eps per cell is the Wiener formula's P - w^T r. The LLRs use it, and a
   test checks it against the path's own response (`tests/phy/test_ofdm_estimate.cpp`): AWGN,
   Good, Moderate and Poor at 10 and 25 dB, both geometries, the noise reading standing in for

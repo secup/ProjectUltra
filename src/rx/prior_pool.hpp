@@ -1,0 +1,52 @@
+#pragma once
+
+// The call's channel evidence on one path (docs/design/rx.md, OFDM frames, the prior's pool): each
+// OFDM frame's leave-one-out evidence on the prior ladder (phy::choosePrior), kept while the
+// channel's second-order statistics may be taken as the same, so a frame's choice rests on the
+// call's earlier frames as well as its own. One pool per call and geometry: every sender-receiver
+// pair is its own path, and a pool never passes to another call or to a monitored one.
+
+#include <cstddef>
+#include <deque>
+
+#include "phy/ofdm_prior_choice.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::rx {
+
+// How long a frame's evidence stays in the pool, in seconds of stream: the ionosphere's Doppler
+// and delay spreads hold for minutes (ITU-R F.1487's channel is a stationary one, over a
+// measurement's minutes). A change sooner is the frame's own evidence's to catch: the pool
+// decides only what a frame cannot (phy::choosePrior).
+inline constexpr double kPriorMemoryS = 60.0;
+
+struct PriorPath {
+    wire::StationHash from;
+    wire::StationHash to;
+    std::size_t carriers;
+
+    bool operator==(const PriorPath&) const = default;
+};
+
+class PriorPool {
+   public:
+    explicit PriorPool(PriorPath path) : path_(path) {}
+
+    const PriorPath& path() const { return path_; }
+    std::size_t size() const { return frames_.size(); }
+    // The evidence of the frames kept within kPriorMemoryS before `at` (stream samples).
+    phy::PriorEvidence before(double at) const;
+    // A frame's evidence at `at` (stream samples).
+    void add(double at, const phy::PriorEvidence& frame);
+
+   private:
+    struct Frame {
+        double at;
+        phy::PriorEvidence evidence;
+    };
+
+    PriorPath path_;
+    std::deque<Frame> frames_;
+};
+
+}  // namespace ultra::rx

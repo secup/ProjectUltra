@@ -57,7 +57,7 @@ double carrierSnrDb(const phy::LtsReading& lts, std::span<const double> noise) {
 OfdmFrameReader::OfdmFrameReader(phy::OfdmFrontEnd& front_end,
                                  std::span<const OfdmCandidate> candidates,
                                  const OfdmOrigin& origin, Acceptance accepts,
-                                 std::optional<std::size_t> named)
+                                 OfdmReaderOptions options)
     : front_end_(&front_end),
       index_(airtimeOrder(candidates)),
       candidates_(inOrder(candidates, index_)),
@@ -66,7 +66,9 @@ OfdmFrameReader::OfdmFrameReader(phy::OfdmFrontEnd& front_end,
       named_(candidates.empty() ? 0 : candidates.size() - 1),
       transforms_at_start_(front_end.transforms()),
       chirp_(makeGrid(origin.chirp_cfo_hz)),
-      primary_bits_(candidates.size(), kOfdmNaN) {
+      primary_bits_(candidates.size(), kOfdmNaN),
+      pooled_(std::move(options.pooled).value_or(phy::PriorEvidence{})) {
+    const std::optional<std::size_t> named = options.named;
     if (named && *named < candidates.size())
         named_ = static_cast<std::size_t>(std::find(index_.begin(), index_.end(), *named) -
                                           index_.begin());
@@ -138,7 +140,8 @@ void OfdmFrameReader::probe() {
     phase_ = Phase::Primary;
 }
 
-bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which) {
+bool OfdmFrameReader::readSoftCells(Grid& grid, std::size_t candidate, OfdmDecode which,
+                                    phy::OfdmSoftCells& soft) {
     const phy::OfdmTables& tables = *candidates_[candidate].tables;
     const phy::OfdmCells cells = grid.reader.prefix(symbolsOf(candidate));
     const phy::LtsReading lts = phy::readLts(cells, tables.lts, origin_.stride);
@@ -150,20 +153,34 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     if (!grid.carrier_snr_db) grid.carrier_snr_db = carrierSnrDb(lts, noise);
     if (which == OfdmDecode::Primary && candidate == named_)
         decision_.carrier_snr_db = *grid.carrier_snr_db;
-    // The frame's prior from its own prediction error (phy::choosePrior), read on the LTS noise.
+    // Each read uses the same snapshot. Keep the named primary for a refusal and
+    // the latest choice for an accepted attempt. Only the caller commits the evidence.
     phy::ChannelPrior prior = phy::kDesignChannel;
+    phy::ChannelPrior fit = phy::kDesignChannel;
     const auto inputs = [&] {
         return phy::ChannelInputs{
-            .lts = &lts, .noise = noise, .prior = prior, .stride = origin_.stride};
+            .lts = &lts, .noise = noise, .prior = prior, .stride = origin_.stride, .fit = fit};
     };
-    prior = phy::choosePrior(tables, cells, inputs());
+    const phy::PriorChoice choice = phy::choosePrior(tables, cells, inputs(), pooled_);
+    last_prior_ = choice;
+    if (which == OfdmDecode::Primary && candidate == named_) primary_prior_ = choice;
+    prior = choice.chosen;
+    fit = choice.fit;
     phy::ResidualNoise residual = phy::residualNoise(tables, cells, inputs());
     if (phy::coverageOf(residual, carriers) != phy::ResidualCoverage::None)
         noise = std::move(residual.noise);
     phy::ChannelEstimate estimate;
     if (!phy::estimateChannel(tables, cells, inputs(), estimate)) return false;
-    phy::OfdmSoftCells soft;
     phy::ofdmSoftCells(tables, cells, estimate, {.per_carrier = noise}, soft);
+    return true;
+}
+
+bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which) {
+    phy::OfdmSoftCells soft;
+    if (!readSoftCells(grid, candidate, which, soft)) return false;
+    if (!grid.carrier_snr_db) return false;
+    const double carrier_snr_db = *grid.carrier_snr_db;
+    const phy::OfdmTables& tables = *candidates_[candidate].tables;
     std::vector<float> llrs(tables.shape.air_bits);
     phy::ofdmLlrs(tables, soft, llrs);
     fec::Codec& codec = *candidates_[candidate].codec;
@@ -173,16 +190,27 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
         llrs, {.accepts = acceptsBlock, .context = &accepts_}, info, candidates_[candidate].known);
     const double bits = phy::bitInformation(llrs);
     if (which == OfdmDecode::Primary) primary_bits_[candidate] = bits;
-    if (which == OfdmDecode::Primary && candidate == named_) decision_.outcome = outcome;
+    // Retain the named primary on total failure. Only an accepted attempt
+    // may replace it, including a different candidate with no DATA reading.
+    if ((which == OfdmDecode::Primary && candidate == named_) ||
+        outcome.stop == fec::DecodeStop::Accepted) {
+        decision_.outcome = outcome;
+        const auto& frame = candidates_[candidate];
+        auto& evidence = decision_.data_evidence;
+        evidence = frame.data_rung == kNoRung ? phy::OfdmDataEvidence{}
+                                              : phy::ofdmDataEvidence(tables, soft);
+        if (frame.reducer != nullptr && evidence.carriers != 0)
+            evidence.information =
+                frame.reducer->reduce(tables.shape.geometry, frame.data_rung, tables, soft);
+    }
     if (outcome.stop != fec::DecodeStop::Accepted) return false;
-    decision_.outcome = outcome;
     decision_.accepted = index_[candidate];
     decision_.reported = index_[candidate];
     decision_.info = std::move(info);
     decision_.decode = which;
     decision_.end = endOf(candidate);
     decision_.read_cfo_hz = grid.cfo_hz;
-    decision_.carrier_snr_db = *grid.carrier_snr_db;
+    decision_.carrier_snr_db = carrier_snr_db;
     decision_.bit_information = bits;
     return true;
 }
@@ -190,6 +218,7 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
 OfdmDecision OfdmFrameReader::conclude(bool accepted) {
     phase_ = Phase::Done;
     decision_.ffts = front_end_->transforms() - transforms_at_start_;
+    decision_.prior = accepted ? last_prior_ : primary_prior_;
     if (!accepted && !candidates_.empty()) {
         // The named candidate's primary decode, if it had one.
         decision_.reported = index_[named_];

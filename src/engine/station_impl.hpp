@@ -18,6 +18,7 @@
 #include "audio/playout.hpp"
 #include "audio/spsc_queue.hpp"
 #include "engine/data_receiver.hpp"
+#include "engine/data_reducers.hpp"
 #include "engine/data_sender.hpp"
 #include "engine/station_core.hpp"
 #include "rx/ack_receiver.hpp"
@@ -157,6 +158,8 @@ struct StationCore::Impl {
     wire::StationHash me;
     audio::Playout playout;
     std::vector<rx::RobustShape> shapes;
+    // Before `receiver`: its pending readers borrow a reducer, so it outlives them.
+    DataReducers reducers;
     rx::RobustReceiver receiver;
     std::unique_ptr<session::CallControl> calls;  // built once the period size is known
     rx::AckReceiver acks;                         // the receiver side's, beside `receiver`
