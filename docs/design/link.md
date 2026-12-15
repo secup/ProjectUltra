@@ -88,6 +88,17 @@ what the receiver and the sender know on the air (review on #120):
   `[e + d_me, e + d_me + 2 kReplyGuard + kMaxAnswerLateness]` on its own clock (`rx::AckWindow`):
   the receiver's reading of `e` is off by up to the guard either way. rx decides the window at its
   latest end plus `decisionLag()`; an event with `decoded == false` is "no ACK".
+- **The next burst's envelope:** the sender's burst answering an ACK is due at
+  `replyNotBefore(ACK end, d_receiver)` and late past `kMaxAnswerLateness` after the later of
+  that and the ACK's decision. A window decided at its latest end decides `G + decisionLag() - d`
+  from the prompt ACK's own limit, so every sample of the station's path after it (control's
+  period, the card, keying, rendering) would otherwise count as lateness: Codex measured a
+  default station 68 samples past it and a slow one ~0.8 s, with nothing rendered. rx decides a
+  strong ACK at its own end (its sync above what noise reaches anywhere in the window), so the
+  decision-relative bound binds only on weak ACKs. It costs the peer nothing: its burst reader
+  has no time window, and its only timer is link loss, which spans about six worst turns (a
+  19 s burst, both deaf-afters at their 2.55 s cap, the window, the ACK and the answer's
+  envelope: ~28.5 s).
 - **Once per burst:** the 6-bit group cannot tell a current word from one 64 seqs old, so a word
   counts only as the answer to the burst in flight: the engine gives each burst's ACK window to
   the sender once, and `link::ArqSender` takes one answer per burst (an ACK, or `onNoAck` when the

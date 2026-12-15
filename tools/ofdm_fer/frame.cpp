@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "dsp/resampler.hpp"
 #include "fec/codec.hpp"
 #include "phy/constellation.hpp"
+#include "phy/ofdm_prior_choice.hpp"
 #include "rx/data_shape.hpp"
 #include "sim/card.hpp"
 #include "sim/noise.hpp"
@@ -280,6 +282,7 @@ struct Heard {
     std::vector<double> noise;
     double stride;
     phy::ChannelPrior prior;
+    std::optional<phy::ChannelPrior> fit;  // the best-fitting prior, the estimate regressed on it
 };
 
 // The residuals' noise where the data is, in place of the LTS's; a frame they cover nowhere is
@@ -300,8 +303,11 @@ void readResiduals(const phy::OfdmTables& tables, Heard& heard, FrameResult& res
 // The channel estimate, the soft cells and the turbo decode, judged against the sent information.
 void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& heard,
                  const Received& received, FrameResult& result) {
-    const phy::ChannelInputs inputs{
-        .lts = heard.lts, .noise = heard.noise, .prior = heard.prior, .stride = heard.stride};
+    const phy::ChannelInputs inputs{.lts = heard.lts,
+                                    .noise = heard.noise,
+                                    .prior = heard.prior,
+                                    .stride = heard.stride,
+                                    .fit = heard.fit};
     phy::ChannelEstimate estimate;
     if (!phy::estimateChannel(tables, *heard.cells, inputs, estimate)) return;
     phy::OfdmSoftCells soft;
@@ -348,12 +354,17 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
                 .lts = &lts,
                 .noise = noiseOf(setup_, state_->filter_power, lts, received),
                 .stride = grid.stride,
-                .prior = setup_.prior};
+                .prior = setup_.prior,
+                .fit = std::nullopt};
     if (heard.noise.size() != g.carriers) return result;
-    if (setup_.choose_prior)
-        heard.prior = phy::choosePrior(
+    if (setup_.choose_prior) {
+        // Each frame alone: the tool's frames are independent draws, not one call's path.
+        const phy::PriorChoice choice = phy::choosePrior(
             tables, cells,
             {.lts = &lts, .noise = heard.noise, .prior = setup_.prior, .stride = grid.stride});
+        heard.prior = choice.chosen;
+        heard.fit = choice.fit;
+    }
     if (setup_.noise == NoiseSource::Residual) readResiduals(tables, heard, result);
     decodeHeard(tables, state_->codec, heard, received, result);
     return result;

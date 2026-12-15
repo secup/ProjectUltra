@@ -138,11 +138,12 @@ struct Contents {
     RungCode rung = kRung;
     std::optional<wire::ControlFrame> descriptor{};
     std::optional<std::size_t> distinct{};
+    std::uint32_t data_key = keyFor(kCall);
 };
 
 inline Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::size_t members,
                     const Contents& contents = {}) {
-    const auto& [rung, descriptor, distinct] = contents;
+    const auto& [rung, descriptor, distinct, data_key] = contents;
     const auto data = required(ofdmDataShape(g, rung));
     const fec::Codec codec(data.code);
     const auto tables = phy::ofdmTables(data.shape);
@@ -162,7 +163,7 @@ inline Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::siz
         fields.epoch_rebase = true;
         fields.move_epoch = 3;
         wire::packData(fields, payload, content);
-        wire::sealInfoBlock(content, keyFor(kCall), block);
+        wire::sealInfoBlock(content, data_key, block);
         std::vector<std::uint8_t> air(data.code.air_bits / 8);
         codec.encode(block, air);
         frames.push_back(tx::ofdmFrameOnAir(tables, air, tx_settings));

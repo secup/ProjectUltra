@@ -108,6 +108,27 @@ class CellEstimator {
         return std::max(0.0, power_ - explained);
     }
 
+    // The last estimate regressed on the channel as `fit` describes it: the cross-power of the
+    // channel with the estimate, P w^T r, and the estimate's power, w^T (P R + N) w (the
+    // observations' noise independent, as the solve takes it).
+    void regression(const Correlations& fit, std::size_t half_symbol, std::size_t carrier,
+                    double& cross, double& power) const {
+        cross = 0.0;
+        power = 0.0;
+        for (std::size_t i = 0; i < weights_.size() && i < chosen_.size(); ++i) {
+            const Observation& a = observations_[chosen_[i]];
+            cross +=
+                weights_[i] * power_ * fit.between(a.half_symbol, a.carrier, half_symbol, carrier);
+            double row = 0.0;
+            for (std::size_t j = 0; j < weights_.size() && j < chosen_.size(); ++j) {
+                const Observation& b = observations_[chosen_[j]];
+                row += weights_[j] * power_ *
+                       fit.between(a.half_symbol, a.carrier, b.half_symbol, b.carrier);
+            }
+            power += weights_[i] * (row + weights_[i] * a.noise);
+        }
+    }
+
     static constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
 
    private:

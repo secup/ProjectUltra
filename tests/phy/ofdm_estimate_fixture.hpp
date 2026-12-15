@@ -28,6 +28,8 @@ struct Score {
     double predicted_error = 0.0;  // the mean of the estimate's own error, over the noise per bin
     double cells = 0.0;
     double reading = 1.0;  // the noise the soft bits use (noise and ICI), over the noise per bin
+    double cross = 0.0;    // sum Re(K H conj(H^)): with `power`, the regression of K H on H^
+    double power = 0.0;    // sum |H^|^2
 };
 
 // One frame's errors added to `score`: against the absolute target K H, and against the target
@@ -52,6 +54,8 @@ inline void addFrame(const ChannelEstimate& estimate, const Trial& trial,
             std::norm(h - factor[i % carriers] * trial.truth[i]) / trial.noise_per_bin;
         score.fitted_error += std::norm(h - common * trial.truth[i]) / trial.noise_per_bin;
         score.predicted_error += estimate.error[i] / trial.noise_per_bin;
+        score.cross += std::real(factor[i % carriers] * trial.truth[i] * std::conj(h));
+        score.power += std::norm(h);
         score.cells += 1.0;
     }
 }
