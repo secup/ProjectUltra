@@ -11,7 +11,8 @@ robust receiver; OFDM members (M4) join the same steps.
 
 - `rx/rx_event.hpp`:
   - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength,
-    chirp_order, bit_information, clock_ratio, data_evidence}`, one per demodulated frame,
+    chirp_order, bit_information, clock_ratio, data_evidence, reread_attempted,
+    reread_accepted}`, one per demodulated frame,
     decoded or not. See [DATA measurements](#data-measurements-and-cost-m5-s5a) for the
     OFDM member summary. `end` is one past
     the frame's last symbol in the stream (a member's own place; a failed frame as the shape its
@@ -22,7 +23,9 @@ robust receiver; OFDM members (M4) join the same steps.
     (`phy::bitInformation`; rate reads its codes' thresholds in it, docs/design/rate.md);
     `clock_ratio` is the drift model's ratio when rx found the frame's chirp, the one every place of
     its burst was laid with: link converts the burst's nominal length with it, never with a later
-    `clockRatio()` the burst's own members may have moved (#141);
+    `clockRatio()` the burst's own members may have moved (#141); `reread_attempted` and
+    `reread_accepted`, only on OFDM DATA members, say whether the member's soft re-read ran and
+    whether it was accepted (Soft re-read, below);
   - `RxEvent {kind, modulation, code, info, evidence, outcome, copies, member, last, tried}`, kind
     `FrameDecoded` or `FrameFailed`; `last` marks the chirp's final event (a lone frame's, or its
     burst's last place), the one link answers a burst on; `tried`, a chirp's own failed frame's
@@ -1462,6 +1465,102 @@ five passes, wall time was 0.73 ms median in both geometries, 1.78 and
 1.80 ms maximum observed respectively. Instrumented C++ new recorded no
 allocations. A successful retry can incur two calls. These measurements
 exclude decoding and cannot guarantee a scheduling deadline.
+
+### Soft re-read (M5, agreed 2026-12-15)
+
+The channel estimator's ceiling (phy.md, Data-aided estimate) left one buildable candidate: a
+member every ordinary attempt refused, read once more with its own decode's extrinsic
+information as soft data symbols. It gains +0.37-0.45 dB at 50 % FER on ITU Poor QPSK R1/4,
++0.2 at R2/3, +0.1-0.2 on Moderate QPSK and about 0 on AWGN and Good, the measured winner the
+owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
+
+- **When.** Only an OFDM DATA member, only after the primary and the alternate (if any) are
+  refused, only once, and never after a NoEnergy stop. The descriptor and control frames are
+  never re-read.
+- **Its source.** The named candidate's primary decode, kept together: its input LLRs, its
+  posterior (fec's soft output), its grid and CFO, its tables and its known bits. Never a later
+  alternate's scratch with the primary's cells.
+- **Its data.** Each data cell's symbol from its bits' extrinsic information, A (posterior -
+  input), the constellation's mean and variance under the bits' probabilities (phy's
+  `ChannelInputs::data`, each cell's own observation left out). A is one global scale picked on
+  held-out seeds (ofdm_fer --extrinsic-scale; Codex measured the unscaled extrinsic about 10x
+  overconfident at |L| >= 6 on failed frames).
+- **Its verdict.** The block passes the same acceptance as any other: nothing reaches link that
+  the frame's CRC refused. `FrameEvidence` keeps the ordinary attempt's measurements and says
+  only `reread_attempted` and `reread_accepted`; nothing read from unverified data becomes state
+  for the next member (the prior pool takes the primary's evidence, as on any refusal).
+- **Proof before it ships.** The scale's selection and confirmation in ofdm_fer, the Pi 5's
+  worst case of consecutive re-reads against the ACK deadline, then a paired whole-call A/B of
+  two receiver builds (the flags without the re-read, and with it) on Poor, Moderate, AWGN and
+  Good, scored on every call (tests/tools/compare_receivers.py --require-reread).
+- **Where.** `OfdmFrameReader::reread`, the last step before a refusal: the named candidate's
+  primary decode keeps its posterior (asked of fec only for a DATA member), its soft bits and its
+  noise per carrier; the re-read reuses that grid's cells, the primary's chosen prior and fit and
+  that noise, adds the data symbols (`phy::extrinsicSymbols`, scale `kRereadExtrinsicScale` = 1,
+  calibrated below) and decodes once more. An accepted block is reported as
+  `OfdmDecode::Reread` with the primary's CFO, carrier SNR, bit information, DATA evidence and
+  prior; `fec_attempts` counts it.
+- **Calibrated (2026-12-15, predeclared).** ofdm_fer, 200 frames per point, `--noise residual`,
+  deployed reading against A = 1, 0.75, 0.5, 0.25 on five cells (wide Poor R1/4 and R2/3, wide
+  Moderate R1/4, 500 Hz Poor and Moderate R1/4) plus AWGN R1/4 and Good 64QAM. The statistic: the
+  mean over the cells of rescued frames over all frames at the points whose deployed FER lies in
+  [10 %, 90 %]; A = 1 stays unless another's 95 % seed-block interval lies wholly above its own.
+  Selection (seeds 53401-53600): A = 1 4.88 % [4.21, 5.53], 0.75 4.98 % [4.28, 5.67], 0.5
+  4.69 %, 0.25 3.33 %; the intervals overlap, A = 1 (Codex's independent scorer agreed on every
+  row). Confirmation (untouched seeds 53601-53800, the windows frozen): A = 1 rescues 4.41 %
+  (wide Poor R1/4 4.8 %, 500 Hz Poor 10.0 %, wide Moderate 1.7 %), moving the 50 % FER point
+  +0.378, +0.215, +0.122, +0.267 and +0.116 dB in the five cells' order, every paired 95 %
+  interval above zero (Codex's scorer). No arm lost a frame the deployed reading decoded, in any
+  cell, point or seed (none of the confirmation's 4,582 ordinary successes). Generated by ofdm_fer at 5aafd881 (built from
+  f687c0c3 plus the diff committed unchanged as 5aafd881); the outcome archives were orphan
+  commits fdcc377d (selection) and e21749c2 (confirmation), deleted after Codex's copy.
+- **Whole calls (2026-12-15, predeclared on #230 before either arm ran).** Two builds differing
+  only by the re-read (the flags-only commit and the re-read, integrated identically with the call
+  trace), wide rung 4 fixed, 8 KiB, PTT, 7.3 Hz, 100 ppm, seeds 1301-1320 per cell, each cell's SNR
+  frozen from a baseline-only pilot (seeds 1321-1325, hashed before the main runs). Pooled
+  delivered bits/s, candidate over baseline, exact paired 95 % interval: Poor +4.5 dB 1.070
+  [1.035, 1.114], Poor +6.5 1.063 [1.016, 1.119], Moderate +3.5 1.027 [0.995, 1.060], Moderate +6
+  1.011 [0.989, 1.039], Good +3.5 1.032 [0.995, 1.088], Good +6.5 1, AWGN +2.5 1.099 [1.041,
+  1.166]; AWGN +25 byte-identical, no re-read attempted. 400/400 files exact, the baseline never
+  re-read; the rule's pooled Poor and Moderate 50 % ratio 1.048. Of the 160 paired calls 47 were
+  faster, 104 unchanged, 9 slower (the worst by 24.1 s). Run and scored by Codex, audited by the
+  Windows owner.
+- **Receive level (INV-RX-LEVEL-001).** The receive chain is exactly scale-equivariant: 160 ITU
+  Poor -1 dB frames per band read at x2 and x2^-7 (exact in float) give every primary reading and
+  every re-read bit for bit as at x1 (a scratch probe in test_rx, not kept); Codex's whole calls at
+  x2 and x2^-7 reproduced the 0 dB event files byte for byte, re-reads included. A scale that
+  rounds (x0.01, x sqrt(10)) changes every primary reading in its last bits and with it the
+  outcome of a few re-reads, both ways (wide 1 and 1 of 95, 500 Hz 2 and 3 of 104), since a
+  failed decode's posterior amplifies its input's rounding; the rescue count does not move (wide
+  12 to 13, 500 Hz 19 to 18 or 19), nor the whole calls' goodput at -40 and +10 dB (1.070 both).
+- **Pi 5 (2026-12-15).** One member per burst is decided after its last sample (Codex, from the
+  A/B's 1,820 bursts). ofdm_fer at 31d435cd with scratch timers, Release, one thread, ITU Poor
+  rung 13, every first read refused, 400 frames per band on four loaded cores (65 degC, not
+  throttled): wide front end 70.5 ms, refused first read 139.7, re-read 249.3 (worst); 500 Hz
+  100.9, 134.8 and 222.2; loaded over idle about 1.09; the Mac about 2.7x faster. A refused
+  member's three reads (primary, alternate, re-read) take about 0.66 s, inside its 1.27 s airtime,
+  but the slowest supported station has 0.42 s of decode time after a burst (test_answer_envelope):
+  the last member's alternate and re-read do not fit there. Hence the read budget.
+- **Read budget.** The engine gives the expectation the station's decode_bound and its declared
+  read costs (`OfdmReadBudget`; engine.md, Decode costs: `read` a front end and one refused decode
+  on one grid, `reread` the soft re-read; the Pi 5 profile 1.6 x the loaded worst, the throttled
+  clock's ratio). Frame m may spend B(m) = end(last) + decode_bound - end(m) after its own last
+  sample, where the last is the burst's last place: a burst fills every place (a descriptor is
+  accepted only for frames == places.members; a short transfer repeats to W), so the last member
+  is known whether or not the descriptor decoded. The primary always
+  runs; the alternate and then the re-read each run only if what was spent plus its own cost is
+  within B(m) (`OfdmFrameReader::affords`); the re-read is charged after any alternate already
+  spent. Every member before the last has a member's airtime more, so on a slow station only the
+  last member skips, and only after a refused primary: it is resent next round. Exposure (Codex,
+  campaign (i) training cells, 16 profiles, 499,200 slots, the fixed window): 43 re-read rescues
+  fell on a burst's last place (3 of them its sole acceptance) and all 20 after a lost descriptor
+  on earlier places. This is descriptive exposure, not a measured loss: on a slow station earlier
+  decisions and alternate reads may change too. The rule reads settings, never a clock, so inline replays stay bit for bit;
+  without a budget, or at zero costs, every read runs (the simulator's stations). A member's three
+  reads must fit its own airtime (2 read + reread <= member samples, asserted in
+  prepareOfdmBurst), so no read waits on the one before.
+- **Open.** The scale's calibration on common raw |L| bins ([0, 4), [4, 8), [8, inf) of |posterior -
+  input|, shared by every arm); a map of |L| only if no single scale fits.
 
 ## The tone ACK receiver (M3)
 
