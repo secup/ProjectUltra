@@ -20,11 +20,11 @@
 // each rung's interpolated 50 % and 10 % FER points. Frame f of a point runs on seed + f, so a row
 // is the same whatever --jobs is.
 // --outcomes FILE: every frame's outcome appended to FILE in ofdm_fer's outcome format
-// (sweep_common/outcomes.hpp; geometry "robust", no IF filter, pilots, advance, lock error or
-// prior, noise "sim", tx NAME, default "station"), so two arms run on the same seeds pair frame by
-// frame in tools/ofdm_fer/paired_outcomes.py --by tx. The lines are the same frames the rows count.
-// Exits 3 when a row has a wrong acceptance, or (--require-fer F) a FER of F or more. A malformed
-// command line exits 2.
+// (sweep_common/outcomes.hpp; geometry "robust", "robust/ppmP" at --clock-ppm P, no IF filter,
+// pilots, advance, lock error or prior, noise "sim", tx NAME, default "station"), so two arms run
+// on the same seeds pair frame by frame in tools/ofdm_fer/paired_outcomes.py --by tx. The lines are
+// the same frames the rows count. Exits 3 when a row has a wrong acceptance, or (--require-fer F) a
+// FER of F or more. A malformed command line exits 2.
 
 #include <algorithm>
 #include <array>
@@ -124,6 +124,9 @@ bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
     const std::string none = "none";
     const std::string zero = "0";
     const std::string dial = sweep::exact(plan.dial_hz);
+    // The cards' difference is in the key, as ofdm_fer's: arms at two clocks never pair.
+    const std::string geometry =
+        "robust" + (plan.clock_ppm != 0.0 ? "/ppm" + sweep::exact(plan.clock_ppm) : "");
     std::vector<Curve> curves;
     printHeader();
     for (const RungCode rung : plan.rungs) {
@@ -141,7 +144,7 @@ bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
             for (const bool decoded : point.decoded_frames)
                 bits.push_back(decoded ? sweep::kFrameDecoded : 0);
             outcomes.write({.rung = rung.value,
-                            .geometry = "robust",
+                            .geometry = geometry.c_str(),
                             .channel = channel,
                             .if_filter = none,
                             .dial_hz = dial,

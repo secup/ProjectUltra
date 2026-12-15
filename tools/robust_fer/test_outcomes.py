@@ -2,7 +2,7 @@
 """robust_fer --outcomes against its own rows: two arms on the same seeds (DQPSK R1/4 on AWGN at a
 point between none and all decoded, and a point that decodes all), each point's lines in the file
 counting what its row prints, frame f at seed + f, and tools/ofdm_fer/paired_outcomes.py pairing
-the two arms frame by frame.
+the two arms frame by frame; two arms at different card clocks are two settings, never paired.
 
 Usage: test_outcomes.py ROBUST_FER PAIRED_OUTCOMES WORK_DIR"""
 import csv
@@ -51,6 +51,24 @@ def main():
                            "--shift", path], capture_output=True, text=True)
     if pair.returncode != 0:
         fail(f"paired_outcomes: exit {pair.returncode}: {pair.stderr}")
+    # An arm at another clock is another frame: the pairing refuses it, never pairs it.
+    drift = os.path.join(work, "drift.csv")
+    if os.path.exists(drift):
+        os.remove(drift)
+    for arm, ppm in (("a", "0"), ("b", "200")):
+        run = subprocess.run([tool, "--rung", "3", "--snr-db", SNRS[1], "--frames", "2", "--seed",
+                              str(SEED), "--clock-ppm", ppm, "--outcomes", drift, "--tx-label", arm],
+                             capture_output=True, text=True)
+        if run.returncode != 0:
+            fail(f"clock arm {arm}: exit {run.returncode}: {run.stderr}")
+    with open(drift, newline="") as handle:
+        keys = {r["tx"]: r["geometry"] for r in csv.DictReader(handle)}
+    if keys != {"a": "robust", "b": "robust/ppm200"}:
+        fail(f"clock keys {keys}")
+    pair = subprocess.run([sys.executable, "-I", "-B", paired, "--arms", "a", "b", "--by", "tx",
+                           drift], capture_output=True, text=True)
+    if pair.returncode != 1:
+        fail(f"paired_outcomes paired arms at two clocks (exit {pair.returncode})")
     print("robust_fer outcomes: the rows' counts, seed + f, paired by tx")
 
 
