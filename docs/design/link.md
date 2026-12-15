@@ -739,7 +739,10 @@ offset. This is a protocol change, with its own compatibility decision:
   - no runtime strategy switch;
   - no per-modulation branch;
   - no duplicated timing or statistics helper;
-  - full-only rungs, and every trace, byte-identical to today's.
+  - at the same wire version and the same inputs, the full-only path (its air and every trace)
+    byte-identical. Mixed-version refusal is tested separately, and the experiment's control is
+    full-only at the new version, so the A/B never measures the change of `pairKey` together
+    with the change of ACK timing.
 - Tests:
   - every shape's round trip;
   - rung unproven, full ACK keyed;
@@ -787,6 +790,28 @@ offset. This is a protocol change, with its own compatibility decision:
      - Profiles: static, a slow falling ramp, and a drop through the step-down region. Static
        and falling weigh 1:1, so static 1/2 and each falling profile 1/4.
      - Channels: the four, equal.
+   - The preflight manifest pins, before any short-arm result is seen (Codex):
+     - Each channel c's N_c starting levels, with the production reference cited for its entry
+       floor, and the exact list and endpoint convention where the floor is off the 3 dB
+       lattice.
+     - Each cell's pooled weight (1/4)(1/N_c)(1/3)(1/2) x profile mass (1/2, 1/4, 1/4), checked
+       to sum to 1/4 per channel. Whole-seed calls are averaged within a cell first. Guardrail
+       points (r, r - 1, asymmetric) carry no product weight. Geometry is pinned separately.
+     - Files of 4096, 16384 and 65536 payload bytes. Each cell's timeout in samples and initial
+       rung. A failure counts as zero.
+     - The elapsed time is calls.csv's elapsed_s: the call's start through both verdicts, or the
+       timeout. It is not run.cpp's Connected-to-FileSent goodput, nor a delivered-only rate.
+       At the default 1800 s, the 64 KiB file needs at least 291.27 bit/s over the whole call.
+     - Both directions' SNR traces on one air clock: start, breakpoints, end behaviour, the
+       reference instant, and the sign of any asymmetry. The endpoint roles are mirrored, with
+       each physical path named.
+     - Both arms see the same fade at the same air time, whatever their ACK speed. A call that
+       finishes before the drop stays in the sample, and the counts reaching the drop and the
+       step-down are reported.
+   - Tooling still needed before the pilot (Mac's tools, at this commit): transfer_sweep sends
+     A to B only, with the same SNR both ways (run.cpp:193-211); calls.cpp is wideband only;
+     and `--level` is pending. An asymmetric role-swap and profile fixture is required. Where
+     both geometries are needed, the 500 Hz ACK guardrail stays a separate, explicit gate.
 5. Adoption: all five lower limits must pass, under simultaneous 95 % coverage.
    - **The margins are predeclared here, before the sizing pilot** (approved by the user on
      2026-12-15).
