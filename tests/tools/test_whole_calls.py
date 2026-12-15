@@ -143,6 +143,27 @@ class WholeCalls(unittest.TestCase):
                     (folder / "0-1001.csv").write_text(header + rows, encoding="utf-8")
                 self.check_pair(left, right, reason)
 
+    def test_match_descriptor_verdicts_by_anchor_even_when_times_tie(self):
+        left, right = self.copy_pair()
+        header = "sample,station,event,turn,rx_burst,chirp_at,rung,epoch,decoded,failed\n"
+        # An earlier detection never closes. Both decisions share a control step.
+        heard = ("200,B,descriptor_lost,,,0,,,,\n200,B,descriptor,,,99,,,,\n"
+                 "250,B,failed,,,99,,,,\n")
+        settled = "250,B,settled,,1,99,4,0,0,1\n"
+        for rows, error in (
+                (heard + settled, None),
+                (heard.replace("descriptor,,,99", "descriptor_lost,,,99") +
+                 settled.replace(",4,0,", ",,,"), None),
+                (heard + settled + settled, "unmatched descriptor anchor"),
+                (heard + settled.replace(",4,0,", ",,,"), "descriptor verdict mismatch"),
+                (heard + settled.replace(",99,", ",67,"), "unmatched descriptor anchor"),
+                (heard.replace("failed,,,99", "failed,,,0") + settled, "last member"),
+                (heard + settled.replace(",0,1\n", ",0,2\n"), "wrong member count")):
+            with self.subTest(error=error):
+                for folder in (left, right):
+                    (folder / "0-1001.csv").write_text(header + rows, encoding="utf-8")
+                self.check_pair(left, right, error)
+
     def check_pair(self, left, right, error=None):
         result = subprocess.run([sys.executable, "-I", "-B", CHECKER, left, right],
                                 capture_output=True, text=True, timeout=10)

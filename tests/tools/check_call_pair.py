@@ -68,6 +68,33 @@ def interval_total(events, kind, size):
     return total
 
 
+def check_settlements(events):
+    # B's two independent reports of the same burst are on the same clock.
+    # Some FrameHeard events have no settlement after a disconnect or timeout.
+    closed = [e for e in events if e["event"] == "settled"]
+    if not closed:
+        return
+    verdicts = {}
+    members = {}
+    for e in events:
+        if e["station"] != "B":
+            continue
+        anchor = e["chirp_at"]
+        if e["event"] in ("descriptor", "descriptor_lost"):
+            require(anchor and anchor not in verdicts, "missing or duplicate descriptor anchor")
+            verdicts[anchor] = e["event"]
+        elif e["event"] in ("decoded", "failed"):
+            members.setdefault(anchor, []).append(e["sample"])
+    for e in closed:
+        anchor = e["chirp_at"]
+        require(anchor in verdicts, "unmatched descriptor anchor")
+        known = verdicts.pop(anchor) == "descriptor"
+        require(bool(e["rung"]) == bool(e["epoch"]) == known, "descriptor verdict mismatch")
+        times = members.get(anchor, [])
+        require(times and times[-1] == e["sample"], "settlement without its last member")
+        require(len(times) == int(e["decoded"]) + int(e["failed"]), "wrong member count")
+
+
 def check_trace(events, call, size):
     keyed = [e for e in events if e["event"] == "data_sent"]
     verdicts = [e for e in events if e["event"] == "ack_disposition"]
@@ -79,6 +106,7 @@ def check_trace(events, call, size):
     a = {(e["turn"], e["rx_burst"]) for e in keyed if e["rx_burst"]}
     b = {(e["turn"], e["rx_burst"]) for e in events if e["event"] == "settled" and e["turn"]}
     require(a == b, "inconsistent burst pairing")
+    check_settlements(events)
     heard = {e["sample"] for e in events if e["station"] == "B" and
              e["event"] in ("decoded", "failed", "descriptor", "descriptor_lost")}
     for event in events:

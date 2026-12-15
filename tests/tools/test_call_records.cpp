@@ -184,16 +184,38 @@ ULTRA_TEST(theStationVerdictDoesNotInventAMissingRung) {
     engine::StationEvent event{};
     event.kind = engine::StationEventKind::AckHeard;
     event.frame_kind = rx::RxEventKind::FrameFailed;
-    CHECK(observe(event, 'A').event == "ack_late");
+    CHECK(observe(event, 'A', 0).event == "ack_late");
     event.evidence.start = 90;
-    CHECK(observe(event, 'A').event == "ack_missed");
+    CHECK(observe(event, 'A', 0).event == "ack_missed");
     event.frame_kind = rx::RxEventKind::FrameDecoded;
-    CHECK(observe(event, 'A').event == "ack_rejected");
+    CHECK(observe(event, 'A', 0).event == "ack_rejected");
     event.ack_answered = true;
-    CHECK(observe(event, 'A').event == "ack_answered");
+    CHECK(observe(event, 'A', 0).event == "ack_answered");
     event.kind = engine::StationEventKind::FrameHeard;
     event.frame_kind = rx::RxEventKind::DescriptorLost;
-    CHECK(observe(event, 'B').event == "descriptor_lost");
+    CHECK(observe(event, 'B', 0).event == "descriptor_lost");
+}
+
+ULTRA_TEST(aDescriptorAndItsMembersKeepTheirAnchorAndDecisionSamples) {
+    engine::StationEvent event{};
+    event.kind = engine::StationEventKind::FrameHeard;
+    event.frame_kind = rx::RxEventKind::DescriptorLost;
+    event.at = 240;
+    event.evidence.start = 121 + 80;
+    auto log = oneTurn(Verdict::Missed);
+    receive(log);
+    log.events.push_back(observe(event, 'B', 80));
+    event.frame_kind = rx::RxEventKind::FrameFailed;
+    event.at = 310;
+    log.events.push_back(observe(event, 'B', 80));
+    event.kind = engine::StationEventKind::Connected;
+    CHECK(!observe(event, 'B', 80).chirp_at);
+    std::ostringstream out;
+    CHECK(writeRecords(out, log, 5));
+    const auto text = out.str();
+    CHECK(text.find("240,B,descriptor_lost,,,,,,,,121,") != std::string::npos);
+    CHECK(text.find("310,B,failed,,,,,,,,121,") != std::string::npos);
+    CHECK(text.find("310,B,settled,,,,,1,6,3,121,") != std::string::npos);
 }
 
 }  // namespace ultra::sweep

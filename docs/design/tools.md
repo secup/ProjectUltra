@@ -573,6 +573,9 @@ Each worker owns a pair of stations.
   has its own sample clock. For `data_sent`, `member` and `ack_sent`,
   `sample` is the end of the frames. For receiver decisions it is the
   control step that heard the frame. `chirp_at` is the anchor on the air.
+  For each heard frame the tool subtracts that station's input latency
+  from the capture start. This puts B's descriptor and member events
+  on the same clock as its independently reported settlement.
   A file can arrive before the last repeat in a burst. The sweep drains
   the two queues between simulator steps, stops both stations at the end
   and finishes any open ACK window as `pending`. Overflow fails the run.
@@ -622,7 +625,10 @@ Run `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
 on the two outputs. It checks that the settings match and compares event
 logs byte for byte. It checks the turns, slot counts, receiver decision
 times and paired IDs, then recomputes transmitted rung counts and distinct
-file bytes from the logs. Each card takes half the relative clock error, A slow
+file bytes from the logs. For each OFDM settlement it checks the descriptor
+verdict, member count and last member time at B's exact chirp sample. A
+descriptor heard at disconnect or timeout can have no settlement.
+Each card takes half the relative clock error, A slow
 and B fast for a positive offset. Convert each verdict to the air clock
 before taking the later of the two. Check unfinished calls against the
 timeout, then the pooled rate and failed airtime against individual calls.

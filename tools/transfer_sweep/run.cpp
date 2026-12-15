@@ -74,11 +74,11 @@ struct End {
     int keydowns_since_answered = 0;
     std::vector<SampleTime> unanswered;  // decoded words that answered nothing: their starts
 
-    void take(engine::StationCore& core, char station, CallLog* log) {
+    void take(engine::StationCore& core, char station, SampleTime input_latency, CallLog* log) {
         std::array<engine::StationEvent, 16> events{};
         while (const std::size_t n = core.poll(events)) {
             for (const engine::StationEvent& event : std::span(events).first(n)) {
-                if (log != nullptr) log->events.push_back(observe(event, station));
+                if (log) log->events.push_back(observe(event, station, input_latency));
                 file(event);
             }
         }
@@ -249,8 +249,8 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, CallLog
     const SampleTime limit = samplesOf(cell.timeout_s);
     while (air.now() < limit && !finished(end_a, end_b)) {
         air.run(std::min(kChunk, limit - air.now()));  // never past the timeout
-        end_a.take(a.core, 'A', log);
-        end_b.take(b.core, 'B', log);
+        end_a.take(a.core, 'A', caller.keying.input_latency, log);
+        end_b.take(b.core, 'B', peer.keying.input_latency, log);
     }
     if (log) {
         finish(a.core, log->sender);

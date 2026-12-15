@@ -161,8 +161,13 @@ bool writeSide(std::ostream& out, const std::vector<Event>& records, char statio
 
 }  // namespace
 
-Record observe(const engine::StationEvent& event, char station) {
-    return {event.at, station, kindOf(event)};
+Record observe(const engine::StationEvent& event, char station, SampleTime input_latency) {
+    Record record{event.at, station, kindOf(event), std::nullopt};
+    // A frame's sync was measured in the capture stream. Settled uses
+    // the receiver's air clock, one input buffer earlier.
+    if (event.kind == engine::StationEventKind::FrameHeard)
+        record.chirp_at = event.evidence.start - input_latency;
+    return record;
 }
 
 std::optional<TraceSummary> writeRecords(std::ostream& out, const CallLog& log,
@@ -171,9 +176,11 @@ std::optional<TraceSummary> writeRecords(std::ostream& out, const CallLog& log,
     if (!index) return std::nullopt;
     write(out, {}, true);
     for (const auto& e : log.events) {
-        write(out, {{"sample", std::to_string(e.at)},
-                    {"station", std::string(1, e.station)},
-                    {"event", std::string(e.event)}});
+        Row row{{"sample", std::to_string(e.at)},
+                {"station", std::string(1, e.station)},
+                {"event", std::string(e.event)}};
+        if (e.chirp_at) row["chirp_at"] = std::to_string(*e.chirp_at);
+        write(out, row);
     }
     FileCoverage a(file_bytes);
     FileCoverage b(file_bytes);

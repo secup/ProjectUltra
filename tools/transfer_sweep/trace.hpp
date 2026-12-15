@@ -21,6 +21,7 @@ struct Record {
     SampleTime at;
     char station;
     std::string_view event;
+    std::optional<SampleTime> chirp_at;
 };
 
 struct CallLog {
@@ -36,7 +37,7 @@ struct TraceSummary {
     std::size_t covered;
 };
 
-Record observe(const engine::StationEvent& event, char station);
+Record observe(const engine::StationEvent& event, char station, SampleTime input_latency);
 
 // A missing result means the trace was inconsistent or could not be written.
 // A file interval is half-open, after removing the stream header.
