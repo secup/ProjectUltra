@@ -76,7 +76,8 @@ enum class TransferEnd : std::uint8_t {
     NoProgress,  // the sender: kMaxBurstsWithoutProgress answered bursts, no frame newly acked
     LinkLost,    // either end: nothing from the peer for kLinkLostSamples (signal starts, strict >)
     FileCorrupt,  // the receiver: the assembled file failed its check
-    PeerClosed,   // the sender: the receiver answered with Close (its operator hung up)
+    PeerClosed,   // the peer ended the call: a Close answer (its operator hung up), or its
+                  // Disconnect or new Connect heard mid-transfer (either end)
 };
 
 struct StationEvent {
