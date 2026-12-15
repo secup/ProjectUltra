@@ -36,6 +36,12 @@ constexpr fec::CodeSpec ofdmDataCode(const Rung& rung, std::size_t cells = phy::
             .air_bits = air};
 }
 
+// The data rung whose shape a frame was read at: the robust rung whose robustDataShape it is, or
+// the OFDM rung of its modulation and ofdmDataCode. nullopt for any other shape. The one copy of
+// shape -> rung: the engine and the tools read it here (every rung's shape is its own,
+// test_data_shape.cpp).
+std::optional<RungCode> rungOfShape(Modulation modulation, const fec::CodeSpec& code);
+
 // An OFDM data member on a geometry: phy's frame shape for ofdmDataCode's air bits, and the code.
 struct OfdmDataShape {
     phy::OfdmShape shape;

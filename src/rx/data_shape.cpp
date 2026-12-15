@@ -5,8 +5,23 @@
 #include "base/rung.hpp"
 #include "fec/codec.hpp"
 #include "phy/ofdm.hpp"
+#include "rx/frame_span.hpp"
 
 namespace ultra::rx {
+
+std::optional<RungCode> rungOfShape(Modulation modulation, const fec::CodeSpec& code) {
+    const RobustShape read{.modulation = modulation, .code = code};
+    for (const Rung& rung : kRungs) {
+        if (rung.waveform == Waveform::Ofdm) continue;
+        if (sameShape(read, robustDataShape(rung))) return rung.code;
+    }
+    for (const Rung& rung : kRungs) {
+        if (rung.waveform != Waveform::Ofdm || rung.modulation != modulation) continue;
+        const fec::CodeSpec ofdm = ofdmDataCode(rung);
+        if (ofdm.info_bits == code.info_bits && ofdm.air_bits == code.air_bits) return rung.code;
+    }
+    return std::nullopt;
+}
 
 std::optional<OfdmDataShape> ofdmDataShape(const phy::OfdmGeometry& geometry, RungCode rung) {
     const Rung* entry = rungOfCode(rung);
