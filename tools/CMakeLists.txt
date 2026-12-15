@@ -384,3 +384,11 @@ add_executable(code_floor bottom_study/code_floor.cpp bottom_study/common.cpp bo
                             bottom_study/energy.cpp)
 target_include_directories(code_floor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(code_floor PRIVATE ultra_fec ultra_phy ultra_sim ultra_tx ultra_sync ultra_dsp)
+
+# Scratch study (never merged): candidate ACKs through sim::Air with the receiver's honest
+# uncertainty (docs/study/bottom_rung/ACK.md).
+add_executable(ack_study ack_study/main.cpp ack_study/channel.cpp ack_study/tone_ack.cpp
+                         ack_study/dsss_ack.cpp bottom_study/energy.cpp)
+target_include_directories(ack_study PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ack_study PRIVATE ultra_rx ultra_wire ultra_fec ultra_phy ultra_sim ultra_tx ultra_sync
+                                        ultra_dsp)
