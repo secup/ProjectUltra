@@ -796,7 +796,8 @@ offset. This is a protocol change, with its own compatibility decision:
        lattice.
      - Each cell's pooled weight (1/4)(1/N_c)(1/3)(1/2) x profile mass (1/2, 1/4, 1/4), checked
        to sum to 1/4 per channel. Whole-seed calls are averaged within a cell first. Guardrail
-       points (r, r - 1, asymmetric) carry no product weight. Geometry is pinned separately.
+       points (r, r - 1, asymmetric) beyond the product grid carry zero weight; a product level
+       that coincides with a guardrail point keeps its product weight, counted once. Geometry is pinned separately.
      - Files of 4096, 16384 and 65536 payload bytes. Each cell's timeout in samples and initial
        rung. A failure counts as zero.
      - The elapsed time is calls.csv's elapsed_s: the call's start through both verdicts, or the
