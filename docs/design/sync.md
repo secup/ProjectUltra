@@ -59,7 +59,8 @@ decodes bits. M2 builds the dual chirp.
   `u = ln(3600 B / F)` on S × TB. F = 1 sets 16.004 wide and 14.547 at
   500 Hz. It is a nominal sweep setting. The operational noise budget is
   at most one false **pair** per hour per geometry. A lone sweep can compete
-  for a partner but emits no chirp. Count clusters in each direction too.
+  for a partner but emits no chirp (a loud one at 500 Hz paired with its own
+  cross-response until the rule below). Count clusters in each direction too.
 - **Why peaks occur more often.** Correlations at neighbouring starts use
   nearly the same audio. For a differentiable unit-power circular Gaussian
   process Y with central spectral second moment m₂ in Hz², X = |Y|² has
@@ -125,6 +126,63 @@ decodes bits. M2 builds the dual chirp.
   it is reported (the correlator's block plus that decision delay: 2.7 s wide, 5.8 s narrow):
   rx waits that long before it trusts that no chirp is still to come, and `finish()` decides what
   is pending when a recording ends.
+- **A cross-response is no sweep.** An up sweep read with the down template (or the reverse)
+  correlates where their frequencies cross: the product of the two turns at pi (s / L_c)^2, L_c =
+  fs / sqrt(2k) the coherent length (490 samples wide, 1518 at 500 Hz). Content of amplitude a in
+  a window correlates with the opposite template to at most a^2 K L_c^2, however long it is: K =
+  1.8014 (`kCornuChord`), the Cornu spiral's longest chord squared. In a sweep's middle that is a
+  few units of S * TB against its window's energy; at an edge facing an otherwise empty window (a
+  band end, or a cut: a fade, a hard cut, a VOX radio's attack) the window holds that content
+  alone and S * TB reaches TB K L_c / E_t: 47 wide, 33 at 500 Hz, over thresholds of 16.0 and
+  14.5. Measured, noiseless: a lone full sweep's band ends give 17.9 wide and 18.9 at 500 Hz,
+  N - 1169 and N - 2690 samples from it (the ramps lower the band end, not under the threshold);
+  a fragment 1.6-2 L_c long gives up to 26.6 and 21.6. Before, a wide sweep cut to 5-25 % gave
+  a pair of two such responses about 22,800 samples off, in the other order; at 500 Hz the pair
+  window (19,467) holds a lone sweep's own response (-39 Hz apparent CFO), so a lone sweep was a
+  chirp, and a cut one gave up to three. A fragment under about L_c (1 % kept) tells no direction:
+  its own statistic and its cross-response are alike, and both under the threshold.
+
+  The rule (`SweepLeakage`, `sweep_leakage.hpp`): a sweep Y within one sweep plus the CFO's shift
+  (100 fs / k) and a spread of a stronger sweep X of the other direction is X's cross-response
+  when no more than X's content in Y's window can give with the noise,
+  S_Y <= (sqrt(R eta) + sqrt(z^2 (1 - rho)))^2. R = TB K L_c / E_t; eta is the most energy two
+  neighbouring blocks of X's content hold, over Y's window energy (blocks of N / floor(N / L_c)
+  samples, at least L_c: two of them hold L_c of any content at least that long and all of a
+  shorter one, so the bound assumes nothing of the content's length); rho is all of X's content's
+  share; z^2 = -ln 1e-4, the power past which the noise adds with `kFalsePathProbability`, as in
+  `pathLevel`. X's content is found by energy: blocks of Y's window, and of X's window moved by up
+  to its shift, above the window's median by what band noise reaches with that probability
+  (Chernoff on a chi-square of 2 B L / fs degrees of freedom: 2.3 times at 500 Hz, 2.1 wide), in
+  runs that touch X's own window. A genuine partner's sweep is a run of its own across the chirp's
+  gap, so a cut first sweep (a VOX attack) still pairs at 500 Hz, where its partner lies within
+  reach. At low SNR no block is above the noise, the bound is z^2, under the threshold, and the
+  rule refuses no sweep. Equal sweeps never explain each other. A sweep explained is dropped with
+  any pair it is in. The later of X and Y closes before a pair with Y is due (N + shift + 3
+  spreads < spacing + window + 2 spreads: the gap is longer than a spread), so `reportLag()` is
+  unchanged. Digital silence holds the arithmetic's error of the loudest block near it (the
+  correlator's rounding share), never 0.
+
+  Measured (`test_chirp_cross_response.cpp`'s grid: both orders, a sweep keeping its first or last
+  0-100 %, or the start lost through the second sweep, 100 cuts a geometry; noise seeds
+  67601-67800):
+
+  | Geometry, noise | Cuts read in the other order, before -> after | Chirp as it should be (from 5 % kept, else none), before -> after |
+  | --- | ---: | ---: |
+  | Wide, silence | 12 (12 reports) -> 0 | 100 -> 100 |
+  | Wide, 26 dB | 12 (12) -> 0 | 100 -> 100 |
+  | Wide, 14 dB | 8 (9) -> 0 | 100 -> 100 |
+  | 500 Hz, silence | 28 (52) -> 0 | 88 -> 100 |
+  | 500 Hz, 26 dB | 30 (54) -> 0 | 90 -> 100 |
+  | 500 Hz, 14 dB | 31 (54) -> 0 | 91 -> 100 |
+
+  Misses near the threshold are unchanged trial for trial: 200 chirps a point, CFO -100..+100 Hz
+  across the seeds, both orders: wide -18 dB 154 found and -19 dB 88, 500 Hz -21 dB 136 and
+  -22 dB 75, before and after, none in the wrong order or off in CFO. Noise alone, an hour a
+  geometry: no chirp, before or after. Through rx (robust DBPSK frames, the chirp cut on the air
+  after the transmitter, 20-40 dB, 90 frames): before, 9 frames gave a DownUp event besides their
+  own, each a mark link would take for the other rung, and 265 reads; after, none and 220 reads,
+  the same 70 frames decoded (`test_robust_chirp_cut.cpp`). At a 37 Hz dial offset the crossing
+  leaves the band end and the old detector gave none either.
 - **Multipath: time the earliest path.** Each sweep is timed on its earliest path within 10 dB of
   its strongest and above what the strongest's own sidelobe (-13 dB) plus the noise can reach:
   (sqrt(0.05 S) + z)^2 with exp(-z^2) = 1e-4 (`pathLevel`), which binds below about 5 dB. With the
@@ -883,7 +941,7 @@ the chirp alone in its order and at its start (whole or pushed in pieces), and a
 chirp; a chirp at +-100 Hz whose second sweep comes 48 samples early or late is found in its
 order; chains of 4 and 6 sweeps one spacing apart, rising or falling, pushed a sample at a time
 and never finished, report every chirp within `reportLag()` of its start (the old wait on rivals'
-rivals failed 11 of these checks), rising chains keeping their last pair and a falling one both; the earliest-path level on synthetic clusters, an arrival whose skirt runs ahead of its
+rivals failed 11 of these checks), rising chains keeping their last pair and a falling one both; a dual chirp with a sweep cut to any share (its head or tail, or the transmission's start lost through the second sweep), both orders and geometries, pushed a sample at a time in silence and at once under noise at 26 and 14 dB: never a chirp of the other order, and the chirp itself from 5 % kept (`test_chirp_cross_response.cpp`, with `kCornuChord` checked on the spiral); the earliest-path level on synthetic clusters, an arrival whose skirt runs ahead of its
 earliest path kept whole (two sweeps when its span counted from the first sample above the
 threshold), every chirp at -8 dB within 3 samples and
 0.3 Hz, and both sweeps' highest sidelobe at most 0.05; the SNR reading's spread its law at -12,
