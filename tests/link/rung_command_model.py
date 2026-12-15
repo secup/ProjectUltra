@@ -49,7 +49,7 @@ class Commander:
         flipped = mark != self.mark
         if flipped and self.prov and self.other == rung:
             self.out = self.restore
-        elif flipped or self.out == rung:
+        elif flipped or rung != self.cur or self.out == rung:
             self.out = None
         if flipped:
             self.other = self.cur
