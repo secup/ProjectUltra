@@ -152,7 +152,9 @@ class RobustReceiver {
 
     // The analytic samples held: at most two of the longest chirp-and-frame (or burst) spans.
     std::size_t bufferedSamples() const { return history_.size(); }
-    // Refused receptions held for later copies: every frame that decodes withdraws its own.
+    // Refused receptions held for later copies. A frame that decodes withdraws those its codeword
+    // proves its copies (provenSameCodeword); the rest wait for their epoch's capacity or their
+    // age.
     std::size_t heldReceptions() const { return combiner_.size(); }
     // The OFDM frames whose channel evidence the call's pool holds (prior_pool.hpp).
     // The latest path's.

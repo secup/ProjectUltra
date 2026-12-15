@@ -204,6 +204,17 @@ within 0.03 Hz at Es/N0 11 dB, and DQPSK still meets its error rate. DBPSK at Es
 errors 0.040 on ITU Good, 0.048 Moderate, 0.068 Poor (Rayleigh's 1 / (2 (1 + Es/N0)) is 0.045;
 Poor adds its 9 % of inter-symbol interference), soft bits predicting 10-14 % fewer.
 
+Open, measured, not yet explained or fixed: DQPSK's soft bits are overconfident through the whole
+chain (tx's peak control at the 1.2 clip, then rx's reading). Over a burst of four DQPSK R1/4
+members at -8 to -4 dB AWGN (37 Hz dial), S / M against each decoded codeword (S = sum t,
+M = sum t^2, t = tanh(L / 2) signed by the codeword's bit) reads 0.89-0.98 across the members,
+one member 0.89-0.91 at every level, where calibrated soft bits give 1. Their information
+(`bitInformation`) over-reads with them: that member reads 0.389 bits a coded bit at -4 dB and is
+refused where another decodes at 0.361. It costs rx's copy proof its margin (S must clear
+f M + kMatchZ sqrt(M), docs/design/rx.md) and rate's decode odds, which read the information.
+The table above (no peak control) predicts within 10 %; the clip's distortion, which follows the
+symbol, is one candidate.
+
 ### Frame measurements
 
 A demodulator reports its frame's noise per FFT bin, its signal per used bin (the carrier SNR)

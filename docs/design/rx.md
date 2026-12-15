@@ -2079,11 +2079,18 @@ turn or, with a 6.9 s 16-FSK shape also held, ahead of the first's verdict (the 
 opening failed the read-ahead case); a DQPSK burst of four
 sent twice at -5 dB, under an UpDown or a
 DownUp chirp, alone or beside the other order's lone frame: every member the first burst lost
-joins its first copy and decodes, and only a frame decoded alone leaves its copy held (the
-members failed under 3 copies per shape);
-a first burst 14 dB under the second is refused and held, and the second's members, decoded
-alone, release it; with a new session between the two bursts (the acceptance unchanged), no member
-of the second joins the first's.
+joins its first copy and decodes (the members failed under 3 copies per shape), and what stays
+held is every copy the second burst refused and at most each joined member's first copy besides.
+Not exactly those: a refused DQPSK R1/4 reception proves itself by no stated margin. Refusal caps
+its M near 780 (the members refused there read 630-780), where the proof clears its need by at
+most (1 - f) sqrt(M) - kMatchZ, 3.3 of its spreads on calibrated soft bits and 1.4-3.0 on DQPSK's
+(phy.md); before the 1.2 clip one member passed by 0.1 of S, after it one missed by 5. The proof
+is the combiner's test. A first burst 21 dB under the second (-13 dB) is refused and held, and
+its copies stay held when the second's members decode alone: each bit's information
+1 - h((1 + |t|) / 2) is at least t^2 / (2 ln 2), so M is at most 2 ln 2 N I for the soft bits
+held (I the refused event's information), under the proof floor for every member there (checked
+per member). With a new session between the two bursts (the acceptance unchanged), no member of
+the second joins the first's.
 `tests/rx/test_receiver_bursts.cpp`: three DQPSK members decode in turn with their indices,
 the same for pushes of 777 samples; a lost middle member, and a lost first one, leave the others
 decoding at their places; with the long 16-FSK control shape in the list, a burst of two whose
