@@ -679,7 +679,14 @@ with explicit zero changes must keep the same events and outcomes.
   to the stream. Remove the eight header bytes and any bytes already
   counted on that side to get new half-open file intervals
   `[file_begin, file_end)`. Split a range across holes. Keep a header-only
-  or duplicate record with both file fields blank.
+  or duplicate record with both file fields blank. The checker replays
+  each station's stream ranges in log order. Each new interval must appear
+  on the row for the observation that first earned it. When one observation
+  fills several holes, report the intervals on consecutive rows in increasing
+  file order. Swapping intervals across turns can preserve the total while
+  changing the apparent value of a rate decision. At A, match the turn
+  and sample to an applied or own-rung ACK. A's selective ACK and B's
+  delivery of contiguous bytes can legitimately credit different turns.
 * `summary.csv` gives the ceilings first. For bandwidth B equal to carrier
   count times bin spacing, the optimistic Shannon bound in bits/s is
   B log2(1 + PEP/noise × 3000/B), using the specified 3 kHz noise reference.

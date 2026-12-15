@@ -7,6 +7,9 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_call_pair import interval_total
+
 
 PROGRAM = Path(__file__).with_name("paired_calls.py")
 SECONDS = [1, 2, 4, 8, 10, 16, 32, 64, 128]
@@ -43,11 +46,11 @@ def fixture(root, arm):
     write(root / "calls.csv", calls if arm == "hold" else calls[::-1])
 
 
-def traced_turn(turn, rung=4, burst=None, shift=0, request=0, missed=False, epoch=0):
-    anchor = 1000 * turn + shift
+def traced_turn(turn, rung=4, request=0, missed=False, epoch=0):
+    anchor = 1000 * turn
     fields = dict(sample=anchor + 150, station="A", event="data_sent", turn=turn,
                   call=2, ack_type="", ack_group="", ack_epoch="", ack_drive="",
-                  rx_burst=burst or turn, chirp_at="", rung="", epoch="", read_rung="",
+                  rx_burst=turn, chirp_at="", rung="", epoch="", read_rung="",
                   ack_rung="", ack_mask="", disposition="", requested="", accepted="",
                   slots="", slot="", seq="", file_begin="", file_end="", decoded="", failed="")
     ack = dict(fields, ack_type="ack", ack_group=1, ack_epoch=epoch, ack_drive="hold",
@@ -111,22 +114,7 @@ class PairedCalls(unittest.TestCase):
         write(path, [dict(r, rx_gain_db=0) for r in summary])
         self.compare()
 
-    def test_require_a_command_to_reach_the_next_transmission(self):
-        for root in (self.a, self.b):
-            with_traces(root)
-        self.compare("wrong controller policies", require_command=True)
-        summary = read(self.b / "summary.csv")
-        for row in summary:
-            row["policy"] = "ofdm_rate_commands"
-        write(self.b / "summary.csv", summary)
-        failure = "no applied command"
-        self.compare(failure, require_command=True)
-        first = traced_turn(1, request=5)
-        second = traced_turn(2, rung=5, epoch=1)
-        command = first + second
-        hold = traced_turn(1) + traced_turn(2)
-        write(self.a / "0-1001.csv", hold)
-        path = self.b / "1-1001.csv"
+    def check_broken_command_fields(self, path, command):
         for event, field, value in (("ack_sent", "ack_rung", 0),
                                     ("ack_sent", "sample", 1100),
                                     ("ack_sent", "call", 9),
@@ -143,7 +131,25 @@ class PairedCalls(unittest.TestCase):
                 broken = [row.copy() for row in command]
                 next(row for row in broken if row["event"] == event)[field] = value
                 write(path, broken)
-                self.compare(failure, require_command=True)
+                self.compare("no applied command", require_command=True)
+
+    def test_require_a_command_to_reach_the_next_transmission(self):
+        for root in (self.a, self.b):
+            with_traces(root)
+        self.compare("wrong controller policies", require_command=True)
+        summary = read(self.b / "summary.csv")
+        for row in summary:
+            row["policy"] = "ofdm_rate_commands"
+        write(self.b / "summary.csv", summary)
+        failure = "no applied command"
+        self.compare(failure, require_command=True)
+        first = traced_turn(1, request=5)
+        second = traced_turn(2, rung=5, epoch=1)
+        command = first + second
+        hold = traced_turn(1) + traced_turn(2)
+        write(self.a / "0-1001.csv", hold)
+        path = self.b / "1-1001.csv"
+        self.check_broken_command_fields(path, command)
         # All fields of B's word and A's move agree, but the ACK was
         # applied after the next chirp had already started on A's clock.
         late = traced_turn(1, request=5)
@@ -191,7 +197,7 @@ class PairedCalls(unittest.TestCase):
                  traced_turn(3, rung=5) + traced_turn(4, rung=5, request=6))
         write(self.a / "0-1001.csv", hold)
         write(self.b / "1-1001.csv", other)
-        write(self.b / "0-1002.csv", traced_turn(1, burst=9))
+        write(self.b / "0-1002.csv", [dict(row, rx_burst=9) for row in traced_turn(1)])
         self.compare(diagnostic=True)
         diff = read(self.out / "decisions.csv")
         rows = [row for row in diff if row["change"] != "outcome_only"]
@@ -215,7 +221,12 @@ class PairedCalls(unittest.TestCase):
     def test_split_on_timing_member_or_end_without_inventing_a_peer(self):
         for root in (self.a, self.b):
             with_traces(root)
-        write(self.b / "0-1001.csv", traced_turn(1, shift=1))
+        shifted = traced_turn(1)
+        for row in shifted:
+            row["sample"] += 1
+            if row["chirp_at"] != "":
+                row["chirp_at"] += 1
+        write(self.b / "0-1001.csv", shifted)
         member = traced_turn(1)
         member[1]["seq"] = 99
         write(self.b / "0-1002.csv", member)
@@ -316,6 +327,63 @@ class PairedCalls(unittest.TestCase):
         data[0]["clock_ppm"] = "100"
         write(path, data)
         self.compare("different clock_ppm")
+
+
+class FileCredit(unittest.TestCase):
+    @staticmethod
+    def ack(turn, offset, length, begin="", end=""):
+        return dict(station="A", event="acknowledged", turn=str(turn), sample=str(turn * 100),
+                    offset=str(offset), length=str(length),
+                    file_begin=str(begin), file_end=str(end))
+
+    def test_seed_1071_late_hole_and_same_total_swap(self):
+        # First two turns at rung 5. B holds back blocks 2 and 3 until
+        # block 1 arrives, even though A already has their selective ACK.
+        def blocks(turn, indices):
+            return [self.ack(turn, i * 314, 314, max(0, i * 314 - 8), (i + 1) * 314 - 8)
+                    for i in indices]
+
+        def credit(rows):
+            return sum(int(e["file_end"]) - int(e["file_begin"]) for e in rows)
+
+        first = blocks(1, [0, 2, 3, 6, 7, 8, 9, 10, 11, 12])
+        second = blocks(2, [1, 4, 13])
+        receiver = [dict(e, station="B", event="covered")
+                    for e in blocks(1, [0]) + blocks(2, [1, 2, 3, 4])]
+        self.assertEqual((credit(first), credit(second)), (3132, 942))
+        self.assertEqual((credit(receiver[:1]), credit(receiver[1:])), (306, 1256))
+        events = first + second + receiver
+        self.assertEqual(interval_total(events, "acknowledged", 65536), 4074)
+        self.assertEqual(interval_total(events, "covered", 65536), 1562)
+        for key in ("file_begin", "file_end"):
+            first[0][key], second[0][key] = second[0][key], first[0][key]
+        self.assertEqual((credit(first), credit(second)), (3140, 934))
+        with self.assertRaisesRegex(ValueError, "wrong acknowledged file interval"):
+            interval_total(events, "acknowledged", 65536)
+
+    def test_split_across_holes_then_repeat_and_cover_independently(self):
+        prior = [self.ack(1, 0, 8), self.ack(1, 14, 1, 6, 7), self.ack(1, 10, 2, 2, 4)]
+        parts = [self.ack(2, 4, 12, lo, hi) for lo, hi in ((0, 2), (4, 6), (7, 8))]
+        repeat = self.ack(2, 4, 12)
+        covered = dict(self.ack(3, 4, 9, 0, 5), station="B", event="covered")
+        events = prior + parts + [repeat, covered]
+        self.assertEqual(interval_total(events, "acknowledged", 8), 8)
+        self.assertEqual(interval_total(events, "covered", 8), 5)
+        for bad in (parts[:-1], parts[::-1], [repeat], parts + [parts[0]],
+                    parts[:2] + [dict(parts[2], turn="3")],
+                    parts[:2] + [dict(parts[2], offset="15", length="1")]):
+            with self.subTest(parts=bad), self.assertRaises(ValueError):
+                interval_total(prior + bad, "acknowledged", 8)
+
+    def test_reject_missing_or_impossible_stream_evidence(self):
+        valid = self.ack(1, 8, 1, 0, 1)
+        missing = valid.copy()
+        del missing["offset"], missing["length"]
+        for bad in (missing, dict(valid, length=""), dict(valid, station="B"),
+                    self.ack(1, -1, 10, 0, 1), self.ack(1, 0, 0), self.ack(1, 8, 2, 0, 1),
+                    self.ack(1, 0, 8, 0, 1), self.ack(1, 8, 1), self.ack(1, 8, 1, 0)):
+            with self.subTest(row=bad), self.assertRaises(ValueError):
+                interval_total([bad], "acknowledged", 1)
 
 
 if __name__ == "__main__":

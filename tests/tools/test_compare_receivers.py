@@ -35,16 +35,18 @@ def fixture(root, candidate=False):
         calls.append(dict(cell=0, seed=seed, snr_db=8, elapsed_s=seconds, sent_rungs="4=1",
                           delivered_bytes=delivered, covered_bytes=16, acknowledged_bytes=delivered,
                           file_verdict="exact" if delivered else "corrupt"))
-        trace = ("sample,station,event,turn,rx_burst,slots,rung,file_begin,file_end,ack_rung\n"
-                 "100,A,data_sent,1,,1,4,,,\n100,A,member,1,,,,,,\n"
-                 "200,B,decoded,,,,,,,\n200,B,covered,,,,,0,16,\n")
+        trace = ("sample,station,event,turn,rx_burst,slots,rung,file_begin,file_end,ack_rung,"
+                 "offset,length,disposition\n100,A,data_sent,1,,1,4,,,,,,\n"
+                 "100,A,member,1,,,,,,,0,24,\n200,B,decoded,,,,,,,,,,\n"
+                 "200,B,covered,,,,,0,16,,0,24,\n")
         if delivered:
-            trace += ("200,B,file_received,,,,,,,\n300,B,ack_sent,1,,,,,,0\n"
-                      "400,A,ack_disposition,1,,,,,,\n400,A,acknowledged,1,,,,0,16,\n"
-                      f"{seconds * 48000},A,file_sent,,,,,,,\n")
+            trace += ("200,B,file_received,,,,,,,,,,\n300,B,ack_sent,1,,,,,,0,,,\n"
+                      "400,A,ack_disposition,1,,,,,,,,,applied\n"
+                      "400,A,acknowledged,1,,,,0,16,,0,24,\n"
+                      f"{seconds * 48000},A,file_sent,,,,,,,,,,\n")
         else:
-            trace += ("200,B,file_corrupt,,,,,,,\n400,A,ack_disposition,1,,,,,,\n"
-                      f"{seconds * 48000},A,transfer_failed,,,,,,,\n")
+            trace += ("200,B,file_corrupt,,,,,,,,,,\n400,A,ack_disposition,1,,,,,,,,,missed\n"
+                      f"{seconds * 48000},A,transfer_failed,,,,,,,,,,\n")
         (root / f"0-{seed}.csv").write_text(trace, encoding="utf-8")
     write(root / "calls.csv", calls[::-1] if candidate else calls)
     write(root / "summary.csv", [dict(
@@ -300,6 +302,27 @@ class Receivers(unittest.TestCase):
         log = self.b / "0-1005.csv"
         log.write_text(log.read_text().replace("file_sent", "transfer_failed"))
         self.compare("delivery disagrees with station verdicts")
+
+    def test_file_total_must_follow_the_receiver_stream(self):
+        path = self.b / "0-1001.csv"
+        events = read(path)
+        next(e for e in events if e["event"] == "covered")["length"] = "16"
+        write(path, events)
+        self.compare("wrong covered file interval")
+
+    def test_sender_credit_belongs_to_the_accepting_window(self):
+        path = self.b / "0-1001.csv"
+        original = read(path)
+        for field, value in (("sample", "401"), ("turn", "2"), ("disposition", "missed")):
+            with self.subTest(field=field):
+                events = [row.copy() for row in original]
+                kind = "ack_disposition" if field == "disposition" else "acknowledged"
+                next(e for e in events if e["event"] == kind)[field] = value
+                write(path, events)
+                self.compare("acknowledged outside its ACK window")
+        next(e for e in original if e["event"] == "ack_disposition")["disposition"] = "own_rung"
+        write(path, original)
+        self.compare()
 
     def test_short_cell_cannot_support_a_receiver_comparison(self):
         path = self.b / "summary.csv"

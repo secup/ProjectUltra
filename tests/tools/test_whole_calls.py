@@ -198,16 +198,17 @@ class WholeCalls(unittest.TestCase):
         # Small complete traces. The sender can give up even if B got the file.
         corrupt = receiver == "file_corrupt"
         trace = ("sample,station,event,turn,rx_burst,slots,rung,file_begin,file_end,"
-                 "reread_attempted,reread_accepted\n"
-                 "48,A,connected,,,,,,,,\n"
-                 "100,A,data_sent,1,,1,4,,\n100,A,member,1,,,,,\n"
-                 "800,B,decoded,,,,,,,0,0\n800,B,covered,,,,,0,1024\n"
-                 f"800,B,{receiver},,,,,,\n960,A,ack_disposition,1,,,,,\n")
+                 "reread_attempted,reread_accepted,offset,length,disposition\n"
+                 "48,A,connected,,,,,,,,,,,\n"
+                 "100,A,data_sent,1,,1,4,,,,,,,\n100,A,member,1,,,,,,,,0,1032,\n"
+                 "800,B,decoded,,,,,,,0,0,,,\n800,B,covered,,,,,0,1024,,,0,1032,\n"
+                 f"800,B,{receiver},,,,,,,,,,,\n960,A,ack_disposition,1,,,,,,,,,,"
+                 + ("applied\n" if delivered else "missed\n"))
         if delivered:
-            trace += "960,A,acknowledged,1,,,,0,1024\n"
+            trace += "960,A,acknowledged,1,,,,0,1024,,,0,1032,\n"
         for folder in pair:
             for path in folder.glob("*-*.csv"):
-                path.write_text(trace + f"960,A,{sender},,,,,,\n", encoding="utf-8")
+                path.write_text(trace + f"960,A,{sender},,,,,,,,,,,\n", encoding="utf-8")
             update_rows(folder / "calls.csv", sent_rungs="4=1", covered_bytes=1024,
                         file_verdict="corrupt" if corrupt else "exact", connect_s=0.001,
                         acknowledged_bytes=delivered, delivered_bytes=delivered)
@@ -318,14 +319,14 @@ class WholeCalls(unittest.TestCase):
 
     def test_matching_logs_must_account_for_each_turn_and_interval(self):
         left, right = self.copy_pair()
-        header = "sample,station,event,turn,rx_burst,slots,rung,file_begin,file_end\n"
-        data = "100,A,data_sent,1,,1,4,,\n"
-        complete = data + "100,A,member,1,,,,,\n200,A,ack_disposition,1,,,,,\n"
-        covered = "300,B,covered,,1,,,0,1\n"
+        header = "sample,station,event,turn,rx_burst,slots,rung,file_begin,file_end,offset,length\n"
+        data = "100,A,data_sent,1,,1,4,,,,\n"
+        complete = data + "100,A,member,1,,,,,,0,9\n200,A,ack_disposition,1,,,,,,,\n"
+        covered = "300,B,covered,,1,,,0,1,0,9\n"
         for rows, reason in ((data, "incomplete ACK windows"),
                              (complete, "wrong transmitted rungs"),
                              (covered, "receiver decision without a frame event"),
-                             ("300,B,decoded,,,,,,\n" + covered, "wrong covered bytes")):
+                             ("300,B,decoded,,,,,,,,\n" + covered, "wrong covered bytes")):
             with self.subTest(reason=reason):
                 for folder in (left, right):
                     (folder / "0-1001.csv").write_text(header + rows, encoding="utf-8")

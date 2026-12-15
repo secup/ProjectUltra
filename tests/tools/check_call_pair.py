@@ -9,7 +9,12 @@ from collections import Counter
 import csv
 import math
 from pathlib import Path
+import re
 import sys
+
+
+FILE_HEADER_BYTES = 8
+UNSEEN = re.compile(b"\x00+")
 
 
 def require(condition, reason):
@@ -82,21 +87,42 @@ def check_times(events, call, clock_ppm, timeout, name):
     return connected
 
 
+def file_range(event, size):
+    require(event.get("offset") and event.get("length"), "missing stream range")
+    offset, length = int(event["offset"]), int(event["length"])
+    require(0 <= offset < offset + length <= size + FILE_HEADER_BYTES, "invalid stream range")
+    return max(0, offset - FILE_HEADER_BYTES), max(0, offset + length - FILE_HEADER_BYTES)
+
+
 def interval_total(events, kind, size):
-    intervals = []
-    for event in events:
+    # Each side sees its own stream in log order. A later retransmission
+    # can fill several holes, producing consecutive rows for one event.
+    require(0 < size <= (1 << 24) - FILE_HEADER_BYTES, "invalid file size")
+    station = {"acknowledged": "A", "covered": "B"}[kind]
+    identity = ("station", "event", "sample", "call", "turn", "rx_burst", "offset", "length")
+    seen = bytearray(size)
+    records = iter(events)
+    for event in records:
         if event["event"] != kind:
             continue
-        start, end = event["file_begin"], event["file_end"]
-        require(bool(start) == bool(end), "incomplete file interval")
-        if start:
-            intervals.append((int(start), int(end)))
-    total = previous = 0
-    for start, end in sorted(intervals):
-        require(previous <= start < end <= size, "overlapping or invalid file intervals")
-        total += end - start
-        previous = end
-    return total
+        require(event["station"] == station, "wrong station for " + kind)
+        begin, end = file_range(event, size)
+        part = None
+        for gap in UNSEEN.finditer(seen, begin, end):
+            if part is None:
+                part = event
+            else:
+                part = next(records, None)
+                require(part and all(part.get(k) == event.get(k) for k in identity),
+                        "missing or mismatched split file interval")
+            require(part.get("file_begin") == str(gap.start()) and
+                    part.get("file_end") == str(gap.end()), "wrong " + kind + " file interval")
+        if part is None:
+            require(event.get("file_begin") == event.get("file_end") == "",
+                    "unexpected file interval for header or duplicate")
+        else:
+            seen[begin:end] = b"\x01" * (end - begin)
+    return seen.count(1)
 
 
 def check_retry_counts(closed, heard):
@@ -162,7 +188,12 @@ def check_trace(events, call, size):
     require(a == b, "inconsistent burst pairing")
     heard = {e["sample"] for e in events if e["station"] == "B" and
              e["event"] in ("decoded", "failed", "descriptor", "descriptor_lost")}
+    accepted = {(e["turn"], e["sample"]) for e in verdicts if e["station"] == "A"
+                and e.get("disposition") in ("applied", "own_rung")}
     for event in events:
+        if event["event"] == "acknowledged":
+            require((event["turn"], event["sample"]) in accepted,
+                    "acknowledged outside its ACK window")
         if event["event"] in ("covered", "settled"):
             require(event["sample"] in heard, "receiver decision without a frame event")
     sent = Counter(int(e["rung"]) for e in keyed)
