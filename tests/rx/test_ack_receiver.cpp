@@ -1,7 +1,9 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <optional>
 #include <span>
@@ -14,6 +16,7 @@
 #include "check.hpp"
 #include "fec/codec.hpp"
 #include "phy/ack_tone.hpp"
+#include "phy/symbol_grid.hpp"
 #include "rx/ack_receiver.hpp"
 #include "sim/random.hpp"
 #include "wire/ack_word.hpp"
@@ -237,8 +240,9 @@ ULTRA_TEST(aWindowOpenedAtTheLookbackIsSearchedWhole) {
     }
 }
 
-// The event is the same whatever the push sizes, and comes in the push that reaches the latest
-// ACK's end plus decisionLag(), not before.
+// The event is the same whatever the push sizes. An ACK the check refuses comes in the push that
+// reaches the latest ACK's end plus decisionLag(), not before; one that decodes, in the push that
+// reaches its own end plus decisionLag() (within the search step it was found on).
 ULTRA_TEST(theEventComesByItsLagWhateverThePushes) {
     const Sent sent = ackAt(kWindow / 3, 21);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -6.0, .seed = 21});
@@ -248,19 +252,76 @@ ULTRA_TEST(theEventComesByItsLagWhateverThePushes) {
         CHECK(pieces.size() == 1 && whole.size() == 1);
         if (pieces.size() != 1 || whole.size() != 1) continue;
         CHECK(pieces[0].decoded == whole[0].decoded && pieces[0].start == whole[0].start);
+        CHECK(pieces[0].early == whole[0].early && pieces[0].attempts == whole[0].attempts);
     }
-    AckReceiver receiver(kAckCode);
     const SampleTime open = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(heard.delay);
     const SampleTime to = open + static_cast<SampleTime>(kWindow);
-    receiver.expect(
-        {.from = open, .to = to, .cfo_hz = 37.0, .accepts = test::sentBlocks(sent.infos)});
-    const auto due = static_cast<std::size_t>(
-        to + static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits)) + receiver.decisionLag());
-    std::vector<AckEvent> events;
-    receiver.push(std::span(heard.audio).first(due - 1), events);
-    CHECK(events.empty());
-    receiver.push(std::span(heard.audio).subspan(due - 1, 1), events);
-    CHECK(events.size() == 1);
+    const auto ack = static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits));
+    const auto refuse = [](std::span<const std::uint8_t>) { return false; };
+    for (const bool decodes : {false, true}) {
+        AckReceiver receiver(kAckCode);
+        receiver.expect({.from = open,
+                         .to = to,
+                         .cfo_hz = Air{}.dial_offset_hz,
+                         .accepts = decodes ? test::sentBlocks(sent.infos) : Acceptance(refuse)});
+        const SampleTime own =
+            static_cast<SampleTime>(sent.start + heard.delay) + ack + receiver.decisionLag();
+        const auto due =
+            static_cast<std::size_t>(decodes ? own - 200 : to + ack + receiver.decisionLag());
+        std::vector<AckEvent> events;
+        receiver.push(std::span(heard.audio).first(due - 1), events);
+        CHECK(events.empty());
+        receiver.push(std::span(heard.audio).subspan(due - 1, decodes ? 401 : 1), events);
+        CHECK(events.size() == 1 && events[0].decoded == decodes && events[0].early == decodes);
+        if (events.size() == 1) CHECK(events[0].attempts == 1);
+    }
+}
+
+// win dev's review: a sync that is not an ACK's (another station's carrier, a chirp: anything
+// that clears the bound) is decoded early and refused once its word would have ended; the ACK
+// after it, a higher maximum, decodes early: two decodes in all, the same in sound-card pieces.
+ULTRA_TEST(aSyncAloneBeforeTheAckCostsOneDecode) {
+    const Sent sent = ackAt(kWindow, 61);
+    Sent decoy = ackAt(0, 62);
+    const auto sync_end = static_cast<std::ptrdiff_t>(
+        decoy.start + phy::kAckSyncSymbols * static_cast<std::size_t>(phy::kRobustSymbolSamples));
+    std::fill(decoy.audio.begin() + sync_end, decoy.audio.end(), 0.0F);
+    std::vector<float> audio = sent.audio;
+    for (std::size_t i = 0; i < audio.size(); ++i)
+        audio[i] += 0.5F * decoy.audio[i];
+    const Heard heard = test::overTheAir(audio, Air{.snr_db = 0.0, .seed = 61});
+    for (const std::size_t chunk : {std::size_t{0}, std::size_t{480}}) {
+        const std::vector<AckEvent> events = receive(sent, heard, chunk);
+        CHECK(events.size() == 1);
+        if (events.size() != 1) continue;
+        CHECK(events[0].decoded && events[0].info == sent.infos[0]);
+        CHECK(events[0].early && events[0].attempts == 2);
+    }
+}
+
+// Noise alone: no window decodes, and the early decodes it adds stay within the bound's share
+// (rx.md: at most 5 % of the windows decode a second time; measured none of 200). Each window in
+// sound-card pieces, as a station reads it.
+ULTRA_TEST(noiseAloneRarelyDecodesEarly) {
+    constexpr int kWindows = 200;
+    Sent quiet = ackAt(0, 3);
+    std::fill(quiet.audio.begin(), quiet.audio.end(), 0.0F);
+    int extra = 0;
+    int decoded = 0;
+    for (int w = 0; w < kWindows; ++w) {
+        const Heard heard = test::overTheAir(
+            quiet.audio, Air{.snr_db = 10.0, .seed = 700 + static_cast<std::uint64_t>(w)});
+        const std::vector<AckEvent> events = receive(quiet, heard, 4800);
+        CHECK(events.size() == 1);
+        if (events.size() != 1) continue;
+        decoded += events[0].decoded ? 1 : 0;
+        extra += static_cast<int>(events[0].attempts) - 1;
+        CHECK(events[0].attempts >= 1 && events[0].attempts <= 3);
+    }
+    std::printf("noise windows %d: decoded %d, early decodes beyond one %d\n", kWindows, decoded,
+                extra);
+    CHECK(decoded == 0);
+    CHECK(extra <= kWindows / 10);
 }
 
 }  // namespace ultra::rx

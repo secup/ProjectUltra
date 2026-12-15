@@ -83,6 +83,10 @@ A ConnectAck carries its Connect's seq: A accepts only the answer to its current
   slot 0 pays it; slot 1 already waits a whole exchange.
   - With listen-before-talk (M7), a station that hears a Connect addressed to it during its
     back-off answers it instead (the call-collision rule).
+  - Listen-before-talk on every key-up (M7), DATA bursts and ACKs included, protects a station's
+    own reception of its peer too, not only third parties (Mac): a sender keyed its next burst
+    while its peer's Disconnect still had ~1 s on the air, deafening itself for 28 % of the frame,
+    and decoded the rest on margin.
   - With no collision, the back-off is pure loss, so N stays small (2).
 - **The limit:** after n failed exchanges the call fails, with probability (1 - p)^n where p is
   one exchange's success. The operator's patience sets n, not the modem.

@@ -244,6 +244,124 @@ answerer), across rung changes. To design in link before the engine relies on it
 - SPEC's M3 gate: a 1 KB file at -10 dB AWGN on a fixed seed list, goodput within 10 % of v1, on
   the production two-engine path.
 
+## Turn timing (M5 S4, to agree before it is built)
+
+**The problem.** The control step renders a job in the period before it keys (`submitJobs`,
+`submitData`: `tx::renderJob` once `keysNow`), so a hang-up still revokes it. A robust job or an
+ACK renders in milliseconds. An OFDM burst does not. Measured on the Windows desktop (one core,
+MSVC Release, `ofdmBurst` from member airs; Mac's Pi 5 is ~3-4x slower):
+
+| Burst | Members alone | Whole burst | Air |
+| --- | --- | --- | --- |
+| wideband rung 4, 13 members | 408 ms | 1,189 ms | 17.8 s |
+| wideband rung 9, 13 members | 436 ms | 547 ms | 17.8 s |
+| wideband rung 13, 13 members | 328 ms | 589 ms | 17.8 s |
+| 500 Hz rung 9, 2 members | 372 ms | 490 ms | 16.4 s |
+| 500 Hz rung 9, 4 members | 751 ms | 933 ms | 30.5 s |
+
+"Whole burst" adds the anchor, the descriptor and the join pass (`assembleMembers`). The join pass
+alone, 13 wideband members:
+
+| Rung | Join pass | Runs | Reached | PEP / level | Reference samples cut |
+| --- | --- | --- | --- | --- | --- |
+| 4 | 563 ms | 16 | no | 1.0071 | 5 |
+| 5 | 571 ms | 16 | no | 1.0110 | 5 |
+| 7 | 77 ms | 8 | yes | 1.0047 | 0 |
+| 9 | 32 ms | 1 | yes | 1.0042 | 0 |
+| 11 | 34 ms | 1 | yes | 1.0000 | 0 |
+| 13 | 137 ms | 11 | yes | 1.0045 | 0 |
+
+At rungs 4 and 5 it never reaches the PEP: all 16 runs over the whole burst, then `ofdmBurst`'s
+`holdPeak` scales the whole burst down (0.06-0.1 dB) and 5 reference samples are cut. tx.md's
+join figures (x1.010 before, x1.0048 after) were 4-member bursts. Why it stalls (rung 4, one seed):
+- The joins' input peaks spread 0.96 to 1.11 over the 12 joins (1.0098, 1.0084, ..., 1.1099 at the
+  7th). Four members saw at most 1.01 by chance: the x1.010 figure is a small sample, not a bound.
+- The 1.11 peak sits in the next member's LTS (a reference span), where the previous member's
+  filtered tail adds to it. The limiter may cut only the reference samples found over the level
+  (5 here), so the secant drives their run level to its floor, 0, within 3 runs, and the peak still
+  holds 1.0071: a few samples cut through the band filter's ~35-sample main lobe cannot remove it.
+- From run 8 nothing changes (data within tolerance, the references' level at 0): runs 9 to 16
+  repeat run 8 exactly, ~0.3 s for nothing.
+So the join pass needs two fixes, S4's either way: stop at a run that changes nothing; and correct a
+join's excess where it comes from, the previous member's last data symbol and tail, which the
+limiter may cut, rather than the reference it spills onto.
+
+What that costs:
+- **The envelope.** `answerLateness` has no render term, and it must stay within
+  `kMaxAnswerLateness` (1.5 s; the slowest supported station's keying already takes ~1.2 s). A
+  Pi rendering a wideband burst after the ACK starts its chirp 2-4 s late. The receiver hears it
+  anyway (its burst expectation has no time window), so the cost is dead air: ~5-20 % of a turn.
+- **The simulator hides it.** Inline renders inside the period it keys, in zero modem time, so
+  every simulated goodput is optimistic by the render time, and the gate cannot see it.
+- **Control is blocked** for the render: frontend commands and receiver events wait behind it.
+
+**The design** (Mac reviewed it; his four points are in it, and Codex's on the descriptor).
+1. **Members are rendered when their frame is planned, not when the burst keys.** A member's
+   audio is a pure function of (geometry, rung, air bytes, clip settings): rendered alone and
+   limited alone (tx.md, Member joins), and cached as rendered alone. A resend reuses it (tx.md
+   already says so; not built). The joins' cuts depend on the neighbour, so they go on a copy in
+   the assembled burst, never into the cache: a resend lands next to another neighbour.
+   - **When** (Mac): during our own key-down, ~17 s of air with our receiver deaf. Never during
+     the peer's ACK, which is when the receiver must hear and decode it: on a 4-core Pi the render
+     worker runs below the rx worker, and yields while an ACK window is open.
+   - **What:** the next W frames past the window's end, the most the next burst could carry, at the
+     current rung, speculatively; the holes the ACK leaves are already cached. An ACK that changes
+     the rung voids the new members' audio (that burst pays the render, as today).
+2. **The descriptor head is rendered ahead too** (Codex). `DataSender::descriptorOf` takes the
+   window base from `arq_.origin()`, the epoch's first seq, not the sliding base, and every burst
+   carries W frames (`ArqSender::nextBurst` pads with repeats). So at one rung and epoch the
+   descriptor's air is fixed, and the head (anchor and descriptor) is a function of (descriptor
+   air, geometry, chirp order, peak, clip settings): cached by exactly those, rendered again on a
+   rung or epoch change, never taken from join-modified samples.
+3. **After the ACK, only the join pass, and it is local** (built: `limitJoins`, tx.md Member
+   joins). Each member meets the PEP alone, so only the samples around each join (the previous
+   member's last symbol and tail, the next one's LTS precursor, the filter's support) can pass it;
+   a run that would change nothing stops the pass (built first). 13 wideband members at rungs 4/5:
+   0.04-0.05 s against 0.31-0.55 s, the LTS-to-data scale within 0.041 dB against 0.59, a tenth of
+   the distortion, the same LTS samples cut. The plan was to cut the excess at its source, never
+   the reference; measured, that costs the previous member's last symbol 1.4 dB (or 20 dB solved
+   for least energy), against -37 to -43 dB of the LTS cut where it is over, so the references keep
+   the final limit's rule. The PEP is still missed on most bursts at rungs 4/5 (to x1.0175,
+   `holdPeak` then 0.15 dB), so the pin is properties, not equality (Mac).
+4. **Rendering leaves the control thread.** Threaded, a render worker takes member jobs from
+   control over an `SpscQueue` and returns audio; control only plans, assembles and submits.
+   Inline renders in the step, as now.
+5. **Inline models the render latency, as it does decode.** A settings bound `render_bound`
+   (beside `decode_bound`), sized from the slowest rung's measured worst case after the ACK, not a
+   mean. Inline gates a key-down's submission at its decision plus `render_bound`, a timestamp of
+   its own (Codex): `not_before` stays the protocol's, so `keysNow`'s key lead is not counted
+   twice. Threaded, the real-time gate checks every after-ACK render stays within it.
+   `answerLateness` gains `render_bound`, so the envelope assert covers it, and the peer's turn
+   timer (link) must exceed decision + `render_bound` + keying.
+
+**The budget** (Codex). On the slowest supported station's settings, `answerLateness`'s common
+terms are 31,168 samples (buffers 19,200, receiver step 1,024, analytic bound 2,048, decode bound
+4,800, periods 4,096); PTT's key-up adds 25,440, VOX's 24,480. Against `kMaxAnswerLateness`
+(72,000), `render_bound` can be at most 15,392 samples (~321 ms) with PTT and 16,352 (~341 ms) with
+VOX. So the after-ACK work must fit in ~320 ms on that station, under ~100 ms on the Windows
+desktop at a 3-4x slower core: the local join pass is required, not a refinement (the whole-burst
+pass takes ~0.3 s here at rung 4, even with the stop), and so is the descriptor head rendered
+ahead.
+
+**Why it matters on the air** (Mac): beyond the dead air, a 2-4 s silence after the ACK on a shared
+frequency invites another station's carrier sense to take the channel, and the peer then hears a
+collision, not our burst.
+
+**Tests.**
+- Member audio from the cache equals `renderJob`'s, bit for bit; a resent member's audio equals its
+  first render, uncut by any join; a rung change voids it.
+- The descriptor head's audio is the same across a sliding base, a partial ACK, a padded last burst
+  and a resend at one rung and epoch, and differs after a re-cut or an epoch move (Codex's
+  DataSender regression asserts the descriptor's air and frame count).
+- The local join pass: every sample beyond two of the filter's reach from a join is the members'
+  own; the LTS-to-data scale within the meter's spread (0.05 dB) and the second data symbol
+  untouched, 13 members at rungs 4/5 (built); the mask held (`aBurstsJoinsStayAtThePep`).
+  Decodes, paired against the whole-burst pass on identical members near threshold: a tests/rx
+  probe (Mac: decode, carrier SNR and bit information per member).
+- Inline: a station with `render_bound` R keys its burst R after the ACK's decision, not before;
+  the goodput tests' expectations move by it, and that move is reported.
+- Threaded: the render worker's measured after-ACK time on the gate, against `render_bound`.
+
 ## Deafness
 
 A half-duplex station hears nothing from its key until it hears again: the receiver gets zeros for

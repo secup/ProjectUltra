@@ -1291,6 +1291,35 @@ also waits for the chirp detector's report, the competing controls and the recei
 decision step. A member's end names a sample on the air even when several events arrive
 together.
 
+### The call's channel evidence
+
+A channel's second-order statistics (its Doppler and delay spreads) hold for minutes, and one
+frame's pilots at low SNR cannot resolve a slow channel's Doppler (phy.md, Channel estimate). The
+receiver keeps a `PriorPool` per OFDM path: the sender's and receiver's hashes and the geometry's
+carriers. Every sender-receiver pair is its own path (its own fading, dial and clock), so an
+expectation naming another path starts a new pool. The two latest paths keep theirs: a monitor
+hearing both ends of a call resumes each direction's pool when that direction sends again. A new call (`RobustReceiver::newSession`) drops it, as it drops the clock
+model: a redial between the same stations may come on another band, and a few frames relearn what
+it held. The pool spans a robust-OFDM crossing within the call, since the path is the same.
+
+- Memory: a frame's evidence stays 60 s of stream (`kPriorMemoryS`), every frame weighted alike,
+  so the pool's effective count is its frame count. ITU-R F.1487's channels are stationary over a
+  measurement's minutes; a change the memory has not yet forgotten is the frame's own evidence's
+  to catch, since the pool decides only what a frame cannot (phy.md).
+- Snapshot, then one commit: each burst frame's reader takes the pool before the frame's first
+  sample and probes every read against that copy (the primary CFO, the other CFO, a retry). The
+  decision returns one read's evidence: the accepted read's, or, refused, the first primary
+  read's (a read at the wrong CFO sees its rotation as Doppler). The burst reader commits it if
+  the frame was on the air: decoded (a descriptor that parses, a member that decodes), or a member
+  slot below the decoded descriptor's frame count. A failed member counts, since leaving it out
+  would keep exactly the frames a too-narrow prior lost from refuting it. A read nothing shows was
+  sent never counts: the descriptor read of a chirp that headed a control frame, a slot past the
+  burst's last frame, the members of a burst whose descriptor was lost.
+- Test (`test_ofdm_prior_pool.cpp`): ten-frame calls on one channel's statistics (independent
+  realisations, as the pool assumes), frames 2-10 scored against each frame's choice alone, every
+  ITU case at -2, 5 and 20 dB, both geometries; and a fade that starts mid-call, frames 1-5 AWGN
+  and 6-10 ITU Poor at the same level.
+
 ### Timing of the last OFDM event
 
 The station can answer once it has the **last** DATA verdict. Measure delivery lag as
@@ -1347,8 +1376,10 @@ that control wait. Recheck this budget before changing W.
 
 `rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives
 the window (`AckWindow`: the first and last sample the ACK may start at, 1.5 s apart; the
-session's CFO; the block's acceptance). `AckReceiver` keeps the analytic stream for the window
-and decides once the latest ACK the window allows has ended, plus `decisionLag()`.
+session's CFO; the block's acceptance). `AckReceiver` keeps the analytic stream for the window,
+searches it as the stream arrives, and decides at an ACK's own end plus `decisionLag()` when its
+sync clears what noise alone reaches in the window and its block checks; otherwise once the latest
+ACK the window allows has ended, plus `decisionLag()`.
 
 - **The sync search.** Every eighth of a symbol (128 samples) across the window, one FFT mixed by
   -CFO reads the 16 tones. The best start is the one with the most Costas tones' energy summed
@@ -1365,6 +1396,26 @@ and decides once the latest ACK the window allows has ended, plus `decisionLag()
 - **No threshold.** The receiver always decodes its best timing and lets the block's check
   decide (docs/design/phy.md, Tone ACK). A threshold would only add misses: a strong interferer
   passes any threshold, and noise alone is refused by the CRC.
+- **Early decision.** Waiting for the window's latest end cost a prompt ACK the whole window: the
+  decision landed at the answer's deadline by construction (G + lag - the peer's deaf_after past
+  it), and every sample of the station's own path after it was lateness (Codex, 2026-12-14: a
+  default station 68 samples over, a slow one 0.8 s, with nothing rendered). Each start's sync is
+  summed as soon as its 12 symbols have arrived, and the best start so far pends when its
+  statistic, on the noise read through its sync, clears the Gamma(12, 1) tail at 0.05 / n (n the
+  window's starts: Bonferroni, so noise alone clears it anywhere in the window with probability at
+  most 0.05). A pending start is decoded once its word has ended, plus the lag, before any start
+  the stream completes later, so the decisions are the same whatever the pushes' sizes. A block
+  that checks decides the window; one refused is kept, and only a later, higher maximum above the
+  bound is decoded early again. At the latest end the window's best start is decoded as before,
+  unless it is the one refused early (the same decode, not run twice).
+  - The check's false accepts: a window decodes once plus once per maximum above the bound, so
+    noise alone decodes a second time in at most 5 % of windows, and false accepts rise by at most
+    that share. `AckEvent::attempts` counts a window's decodes, `early` its path.
+  - A working ACK clears the bound by far (the statistic's mean is 12 (1 + SNR per bin), and a
+    bin's SNR is the in-band SNR plus 18 dB: about 200 at -6 dB, the bound about 30), so it decides
+    about one ACK after it starts. A sync that is not an ACK's costs one refused decode; the ACK
+    after it decodes if its sync is higher, as before. A weaker ACK after a stronger refused sync is
+    missed, as before: the search decodes its best timing only.
 - **Word timing.** The sync is 12 symbols of 72, and alone it timed the ACK poorly near the floor
   (at -12 dB, 20 of 31 failures were mistimed by more than 16 samples). From the sync's best, the
   timing that holds the most of the whole word's energy wins (each sync symbol's own tone, each
