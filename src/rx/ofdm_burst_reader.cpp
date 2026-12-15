@@ -173,14 +173,13 @@ SampleTime OfdmBurstReader::frameEnd() const {
 }
 
 // rx.md, Read budget: what this frame's reads may spend after its last sample, when the answer
-// needs the burst's last member read by its end + decode_bound. The last is the announced one;
-// without a decoded descriptor any member may be; the descriptor always has a member after it.
+// needs the burst's last member read by its end + decode_bound. A burst fills every place (parse
+// accepts a descriptor only for frames == places.members; a short transfer repeats to W), so its
+// last member is the last place, the descriptor decoded or not.
 std::optional<SampleTime> OfdmBurstReader::readBudget() const {
     const auto& budget = decoder_->expected.read_budget;
     if (!budget) return std::nullopt;
-    const auto& layout = decoder_->places;
-    const std::size_t last = !rung_ ? 1 : sent_ > 0 ? std::min(sent_, layout.members) : member_ + 1;
-    const auto last_end = static_cast<SampleTime>(std::ceil(place(layout.memberStart(last))));
+    const auto last_end = static_cast<SampleTime>(std::ceil(place(decoder_->places.end())));
     return std::max<SampleTime>(0, last_end + budget->decode_bound - frameEnd());
 }
 

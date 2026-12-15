@@ -152,13 +152,33 @@ ULTRA_TEST(aReadBeyondTheFramesBudgetIsNotMade) {
     }
 }
 
-// At the burst: with decode_bound one read, the last member is read once while the member before
-// it, a frame's airtime earlier, is re-read; without a budget both are.
-ULTRA_TEST(onlyAMemberOutOfTimeSkipsItsReRead) {
+// The re-read is charged after the alternate: at a budget of two reads it runs only on a frame
+// whose probe asked for no alternate, at three on every frame. Seeds 1-8 hold both kinds; the first
+// of each is enough.
+ULTRA_TEST(theReReadIsChargedAfterTheAlternate) {
+    std::array<std::size_t, 2> kinds{};  // frames without and with an alternate
+    for (std::uint64_t seed = 1; seed <= 8 && (kinds[0] == 0 || kinds[1] == 0); ++seed) {
+        Sent sent(phy::kWideOfdm, -1.0, seed, sim::kItuPoor);
+        const OfdmDecision free = sent.read(true, true);
+        if (!free.reread_attempted) continue;
+        const bool alternate = free.fec_attempts == 3;
+        ++kinds[alternate ? 1 : 0];
+        const auto read = [&](SampleTime budget) {
+            return sent.read(true, true, {.budget = budget, .costs = {.read = 1, .reread = 1}});
+        };
+        CHECK(read(2).reread_attempted == !alternate);
+        const OfdmDecision three = read(3);
+        CHECK(three.reread_attempted && three.fec_attempts == free.fec_attempts);
+    }
+    CHECK(kinds[0] > 0 && kinds[1] > 0);
+}
+
+namespace {
+
+void checkLastMemberBudget(const burst_test::Burst& sent, bool erased) {
     using namespace burst_test;
     const auto& g = phy::kNarrowOfdm;
     const auto order = sync::ChirpOrder::UpDown;
-    const auto sent = render(g, order, 2);
     const auto heard =
         test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52003});
     for (const bool budgeted : {false, true}) {
@@ -169,9 +189,28 @@ ULTRA_TEST(onlyAMemberOutOfTimeSkipsItsReRead) {
         const auto events = receive(heard.audio, expected, 1024);
         CHECK(events.size() == 3);
         if (events.size() != 3) continue;
+        CHECK((events[0].kind == RxEventKind::DescriptorDecoded) == !erased);
         CHECK(events[1].kind == RxEventKind::FrameFailed && events[1].evidence.reread_attempted);
         CHECK(events[2].kind == RxEventKind::FrameFailed);
         CHECK(events[2].evidence.reread_attempted == !budgeted);
+    }
+}
+
+}  // namespace
+
+// At the burst: with decode_bound one read, the last member is read once while the member before
+// it, a frame's airtime earlier, is re-read; without a budget both are. The same with the
+// descriptor erased: the last place is the last member either way.
+ULTRA_TEST(onlyAMemberOutOfTimeSkipsItsReRead) {
+    using namespace burst_test;
+    const auto& g = phy::kNarrowOfdm;
+    const auto order = sync::ChirpOrder::UpDown;
+    for (const bool erased : {false, true}) {
+        auto sent = render(g, order, 2);
+        if (erased)
+            std::fill(sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.descriptor),
+                      sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.boundaries[0]), 0.0F);
+        checkLastMemberBudget(sent, erased);
     }
 }
 

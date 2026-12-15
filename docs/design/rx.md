@@ -1545,12 +1545,15 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   read costs (`OfdmReadBudget`; engine.md, Decode costs: `read` a front end and one refused decode
   on one grid, `reread` the soft re-read; the Pi 5 profile 1.6 x the loaded worst, the throttled
   clock's ratio). Frame m may spend B(m) = end(last) + decode_bound - end(m) after its own last
-  sample, where the last is the announced member when the descriptor decoded and m itself without
-  one (any member may be the last; the descriptor always has one after it). The primary always
+  sample, where the last is the burst's last place: a burst fills every place (a descriptor is
+  accepted only for frames == places.members; a short transfer repeats to W), so the last member
+  is known whether or not the descriptor decoded. The primary always
   runs; the alternate and then the re-read each run only if what was spent plus its own cost is
-  within B(m) (`OfdmFrameReader::affords`). Every member before the last has a member's airtime
-  more, so on a slow station only the last member skips, and only after a refused primary: it is
-  resent next round. The rule reads settings, never a clock, so inline replays stay bit for bit;
+  within B(m) (`OfdmFrameReader::affords`); the re-read is charged after any alternate already
+  spent. Every member before the last has a member's airtime more, so on a slow station only the
+  last member skips, and only after a refused primary: it is resent next round. Exposure (Codex,
+  descriptive, campaign (i) training cells, 436,800 slots): of 521 re-read rescues 34 were on a
+  final announced member (3 the sole acceptance), what a Pi-class station gives up. The rule reads settings, never a clock, so inline replays stay bit for bit;
   without a budget, or at zero costs, every read runs (the simulator's stations). A member's three
   reads must fit its own airtime (2 read + reread <= member samples, asserted in
   prepareOfdmBurst), so no read waits on the one before.
