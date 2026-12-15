@@ -47,14 +47,16 @@ class SweepPlan(unittest.TestCase):
         for case in ({"geometry": "narrow"}, {"rung": "3"}, {"rung": None},
                      {"rung": "260"}, {"seeds": "4"}, {"seed": "54197"},
                      {"seed": "55400"}, {"seeds": str(2**64 - 1)}, {"arm": "auto"},
-                     {"arm": None}, {"snr-db": "3,3"}, {"out": None}):
+                     {"arm": None}, {"snr-db": "3,3"}, {"out": None},
+                     {"snr-ba-db": "26"}, {"direction": "ab,ab"}, {"level": "1:0,0:-3"}):
             with self.subTest(case=case):
                 run_arm(self.folder, 2, **case)
                 self.assertFalse(self.folder.exists())
 
     def test_records_custom_seed_block_and_radio_settings(self):
-        run_arm(self.folder, arm="commands", seed="1397", vox="1",
-                **{"snr-db": "3", "dial-hz": "7.3", "clock-ppm": "100"})
+        run_arm(self.folder, arm="commands", seed="1397", vox="1", direction="ba",
+                level="0:0,1:-6", **{"snr-db": "3", "snr-ba-db": "-2", "dial-hz": "7.3",
+                                     "clock-ppm": "100"})
         with (self.folder / "summary.csv").open(newline="") as stream:
             row, = csv.DictReader(stream)
         self.assertEqual((row["first_seed"], row["seeds"]), ("1397", "5"))
@@ -62,6 +64,15 @@ class SweepPlan(unittest.TestCase):
         self.assertEqual(float(row["dial_hz"]), 7.3)
         self.assertEqual(float(row["clock_ppm"]), 100)
         self.assertEqual(row["keying"], "vox")
+        # The cell: B sends at -2 dB, A answers at 3 dB, the script both ways.
+        cell = {"direction": "ba", "level_ab": "0:0 1:-6", "level_ba": "0:0 1:-6"}
+        with (self.folder / "calls.csv").open(newline="") as stream:
+            calls = list(csv.DictReader(stream))
+        self.assertEqual(len(calls), 5)
+        for record in (row, *calls):
+            self.assertEqual({key: record[key] for key in cell}, cell)
+            self.assertEqual((float(record["snr_db"]), float(record["snr_ba_db"])), (3, -2))
+        self.assertEqual({call["geometry"] for call in calls}, {"wide"})
 
 
 class WholeCalls(unittest.TestCase):
@@ -98,6 +109,10 @@ class WholeCalls(unittest.TestCase):
             self.assertEqual(call["connect_s"], "")
             self.assertEqual(float(call["elapsed_s"]), 0.02)
             self.assertEqual(int(call["delivered_bytes"]), 0)
+            # Without the path options: A sends, one SNR both ways, no script.
+            self.assertEqual((call["direction"], call["level_ab"], call["level_ba"],
+                              call["geometry"]), ("ab", "none", "none", "wide"))
+            self.assertEqual(call["snr_ba_db"], call["snr_db"])
         with (left / "summary.csv").open(newline="") as stream:
             cells = list(csv.DictReader(stream))
         self.assertEqual(len(cells), 2)
@@ -161,6 +176,22 @@ class WholeCalls(unittest.TestCase):
         for folder in (left, right):
             update_rows(folder / "summary.csv", clock_ppm=0)
         self.check_pair(left, right, "idle time")
+
+    def test_a_swapped_call_ends_at_its_sender_s_verdict(self):
+        # B's call failure at sample 100 ends every call only when B sends.
+        left, right = self.copy_pair()
+        seconds = 100 / 48000
+        for folder in (left, right):
+            update_rows(folder / "summary.csv", failed_s=5 * seconds)
+            update_rows(folder / "calls.csv", elapsed_s=seconds)
+            for log in folder.glob("*-*.csv"):
+                log.write_text("sample,station,event,rung,epoch,file_begin,file_end\n"
+                               "100,B,call_failed,,,,\n", encoding="utf-8")
+        self.check_pair(left, right, "timeout")
+        for folder in (left, right):
+            update_rows(folder / "summary.csv", direction="ba")
+            update_rows(folder / "calls.csv", direction="ba")
+        self.check_pair(left, right)
 
     def test_incomplete_call_must_charge_the_actual_timeout(self):
         left, right = self.copy_pair()
