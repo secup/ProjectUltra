@@ -708,7 +708,9 @@ says which shapes to try. It does not make the short shape's timing safe.
 offset. This is a protocol change, with its own compatibility decision:
 - If `kWireVersion` changes, `pairKey` itself changes. So byte identity is claimed only at an
   unchanged version and unchanged inputs.
-- How a mixed-version peer behaves is settled explicitly before the build.
+- Mixed-version peers (Mac's call, delegated by the user): no shims. v2 is unreleased, so this is
+  a clean wire break. `kWireVersion` is bumped, and a peer at another version is refused at
+  connect, as today. Nothing negotiates old ACKs.
 - There is one live table, and no runtime mode or compatibility knob.
 - Layering (`cmake/modules.txt`: wire on base; phy on base and dsp): the shape discriminator is
   a stable protocol value in base, or routed by its owner as a value. Never wire on phy, or phy
@@ -776,7 +778,15 @@ offset. This is a protocol change, with its own compatibility decision:
    - Not used for the decision: a mean of per-call ratios, a mean of the four percentages, and
      total bits over total elapsed (paired_calls.py's estimator). The last may be reported
      descriptively, under its own name.
-   - The weights are frozen before the pilot.
+   - The weights (Mac's call): uniform over a predeclared grid, the neutral choice with no usage
+     data. Codex may refine the grid before the pilot; then it freezes.
+     - SNR: each channel's fast-mode operating band, in 3 dB steps from its OFDM entry floor to
+       24 dB.
+     - Files: 4, 16 and 64 KB.
+     - Both directions.
+     - Profiles: static, a slow falling ramp, and a drop through the step-down region. Static
+       and falling weigh 1:1, so static 1/2 and each falling profile 1/4.
+     - Channels: the four, equal.
 5. Adoption: all five lower limits must pass, under simultaneous 95 % coverage.
    - **The margins are predeclared here, before the sizing pilot** (approved by the user on
      2026-12-15).
