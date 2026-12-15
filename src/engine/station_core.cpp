@@ -86,6 +86,7 @@ StationCore::Impl::Impl(const StationSettings& s)
       receiver(sync::kWideChirp, shapes, acceptanceFor(session::Acceptance::None, me, me)),
       acks(tx::kAckCode),
       render_cache(s.peak) {
+    assert(validStationSettings(s));
     if (s.trace_capacity > 0)
         traces = std::make_unique<audio::SpscQueue<CallTrace>>(s.trace_capacity);
 }

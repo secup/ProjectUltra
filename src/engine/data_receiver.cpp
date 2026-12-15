@@ -20,22 +20,6 @@ namespace ultra::engine {
 
 namespace {
 
-// The data rung whose shape the event was read at: a robust rung's, or an OFDM rung's on the
-// call's geometry (its modulation and code).
-std::optional<RungCode> rungOfShape(const rx::RxEvent& event) {
-    for (const RungCode rung : robustDataRungs())
-        if (rx::sameShape({.modulation = event.modulation, .code = event.code},
-                          rx::robustDataShape(*rungOfCode(rung))))
-            return rung;
-    for (const Rung& rung : kRungs) {
-        if (rung.waveform != Waveform::Ofdm || rung.modulation != event.modulation) continue;
-        const fec::CodeSpec code = rx::ofdmDataCode(rung);
-        if (code.info_bits == event.code.info_bits && code.air_bits == event.code.air_bits)
-            return rung.code;
-    }
-    return std::nullopt;
-}
-
 // A DATA block's size at some rung.
 bool isDataBlock(std::size_t bytes) {
     for (const Rung& rung : kRungs)
@@ -80,17 +64,35 @@ BurstSettled settlementOf(const std::vector<rx::RxEvent>& events, const std::vec
             }
             continue;
         }
-        if (!settled.read_rung) settled.read_rung = rungOfShape(event);
+        if (!settled.read_rung) settled.read_rung = rx::rungOfShape(event.modulation, event.code);
         const bool decoded = event.kind == rx::RxEventKind::FrameDecoded && !refused[i];
         ++(decoded ? settled.decoded : settled.failed);
     }
     return settled;
 }
 
+// The controller for an OFDM call with a policy: R_r per OFDM rung from the call's deaf-afters
+// (the peer sends, this station acks). nullopt without a policy or a reducer; a policy make()
+// refuses is a configuration the station's check refused first.
+std::optional<rate::OfdmController> ofdmController(
+    const rate::OfdmReducer* reducer, const std::optional<rate::OfdmRatePolicy>& policy,
+    RungCode first, const link::PeerTiming& timing) {
+    if (!reducer || !policy) return std::nullopt;
+    rate::PerOfdmRung full_rate{};
+    for (std::size_t i = 0; i < full_rate.size(); ++i)
+        full_rate[i] =
+            fullRateBps(phy::kOfdmDataRungs[i], timing.peer_deaf_after, timing.my_deaf_after) / 8.0;
+    std::optional<rate::OfdmController> controller = rate::OfdmController::make(
+        *reducer,
+        {.geometry = kDataOfdmGeometry, .first = first, .full_rate = full_rate, .policy = *policy});
+    assert(controller.has_value());
+    return controller;
+}
+
 }  // namespace
 
 DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me,
-                           const rx::DataReducer* reducer)
+                           const rate::OfdmReducer* reducer, OfdmRateSetup ofdm)
     : me_(me),
       peer_(setup.peer),
       control_key_(wire::pairKey(setup.peer, me)),
@@ -105,9 +107,13 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
                      return static_cast<SampleTime>(std::llround(
                          static_cast<double>(chirpToEndSamples(rung)) * burst_clock_ratio_));
                  }),
+      ofdm_(!robust(setup.first_rung)),
       reducer_(reducer) {
     assert(setup.role == session::CallRole::Answerer);
-    if (robust(setup.first_rung))
+    if (ofdm_)
+        wishes_.emplace(ofdmController(reducer, ofdm.policy, setup.first_rung, timing_),
+                        std::move(ofdm.scripted));
+    else
         rate_.emplace(setup.first_rung,
                       // rate runs here, at the ACK sender: the peer sends the data.
                       [timing = timing_](RungCode rung) {
@@ -138,7 +144,7 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     if (event.kind == rx::RxEventKind::DescriptorDecoded && event.descriptor)
         (void)arq_.adopt(event.descriptor->move_epoch, event.descriptor->window_base,
                          link::kWindowBaseBits);
-    const std::optional<RungCode> shape = rungOfShape(event);
+    const std::optional<RungCode> shape = rx::rungOfShape(event.modulation, event.code);
     const std::size_t block_bytes = shape ? dataBlockBytes(*shape) : 0;
     if (event.kind == rx::RxEventKind::FrameDecoded && block_bytes != 0 &&
         event.info.size() == block_bytes) {
@@ -180,8 +186,15 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     // An OFDM burst opens with its descriptor's verdict; the rung is its members' (M5 S3).
     const auto first_member = std::find_if(events.begin(), events.end(),
                                            [](const rx::RxEvent& e) { return !isDescriptor(e); });
-    if (first_member == events.end()) return std::nullopt;
-    const std::optional<RungCode> read_at = rungOfShape(*first_member);
+    if (first_member == events.end()) {
+        // A decoded descriptor alone still settles its rung (rule (b), engine.md).
+        if (wishes_ && events.front().kind == rx::RxEventKind::DescriptorDecoded &&
+            events.front().descriptor)
+            outcome.scripted = wishes_->descriptorOnly(commander_, events.front().descriptor->rung);
+        return std::nullopt;
+    }
+    const std::optional<RungCode> read_at =
+        rx::rungOfShape(first_member->modulation, first_member->code);
     if (!read_at) return std::nullopt;
     bool decoded = false;
     for (std::size_t i = 0; i < events.size(); ++i)
@@ -199,17 +212,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     // a shape, which says nothing of the sender's rung; weighed, it could queue a command that a
     // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
     if (!end) return std::nullopt;
-    // rate weighs the burst at the rung its events were read at, not the commander's (Mac on #141).
-    if (rate_) {
-        std::vector<rate::FrameReading> readings;
-        for (std::size_t i = 0; i < events.size(); ++i) {
-            std::optional<rate::FrameReading> reading = rate::readingOf(events[i], *read_at);
-            if (!reading) continue;
-            reading->decoded = reading->decoded && !refused[i];
-            readings.push_back(*reading);
-        }
-        commander_.want(rate_->burst(*read_at, readings));
-    }
+    wish(events, refused, *read_at, proven, outcome);
     link::AckPlan plan =
         link::planAck(arq_, *end, timing_, commander_.ackRung(), wire::DriveAdvice::Hold);
     if (closing_) plan.word.type = wire::AckType::Close;
@@ -217,6 +220,34 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
                   .key = ack_key_,
                   .not_before = plan.not_before,
                   .rx_burst = bursts_closed_};
+}
+
+// rate weighs the burst at the rung its events were read at, not the commander's (Mac on #141).
+void DataReceiver::wish(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
+                        RungCode read_at, std::optional<RungCode> proven, DataOutcome& outcome) {
+    if (rate_) {
+        std::vector<rate::FrameReading> readings;
+        for (std::size_t i = 0; i < events.size(); ++i) {
+            std::optional<rate::FrameReading> reading = rate::readingOf(events[i], read_at);
+            if (!reading) continue;
+            reading->decoded = reading->decoded && !refused[i];
+            readings.push_back(*reading);
+        }
+        commander_.want(rate_->burst(read_at, readings));
+    }
+    if (!wishes_) return;
+    const std::optional<wire::Descriptor> descriptor =
+        events.front().kind == rx::RxEventKind::DescriptorDecoded ? events.front().descriptor
+                                                                  : std::nullopt;
+    const std::vector<rate::OfdmSlot> slots =
+        ofdmSlots(events, refused,
+                  descriptor ? std::optional<std::size_t>(descriptor->frames) : std::nullopt);
+    const rate::OfdmBurstView view{
+        .descriptor = descriptor ? std::optional<RungCode>(descriptor->rung) : std::nullopt,
+        .read_rung = read_at,
+        .slots = slots,
+        .announced = descriptor ? descriptor->frames : std::size_t{0}};
+    outcome.scripted = wishes_->burst(commander_, view, proven);
 }
 
 std::pair<std::optional<RungCode>, std::optional<RungCode>> DataReceiver::marks() const {
@@ -236,7 +267,7 @@ rx::Expectation DataReceiver::expectation() const {
     // An OFDM call: a burst headed by the anchor in the order the commander's mark names, its
     // descriptor naming the rung, the commander's rung read on its loss. The sender keeps to the
     // OFDM rungs, so no robust shape is expected (the crossing is M5 S6).
-    if (!rate_) {
+    if (ofdm_) {
         const bool mark = commander_.mark();
         if (const std::optional<RungCode> rung = commander_.rungFor(mark))
             expected.ofdm_burst = rx::OfdmBurstExpectation{

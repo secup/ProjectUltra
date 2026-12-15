@@ -12,6 +12,24 @@
 
 namespace ultra::engine {
 
+namespace {
+
+TraceScripted traceScripted(ScriptedOutcome outcome) {
+    switch (outcome) {
+        case ScriptedOutcome::Taken:
+            return TraceScripted::Taken;
+        case ScriptedOutcome::Ignored:
+            return TraceScripted::Ignored;
+        case ScriptedOutcome::Carried:
+            return TraceScripted::Carried;
+        case ScriptedOutcome::Retired:
+            return TraceScripted::Retired;
+    }
+    return TraceScripted::None;
+}
+
+}  // namespace
+
 void StationCore::Impl::trace(CallTrace record) {
     if (!traces || trace_finished) return;
     record.call = data_generation.value_or(0);
@@ -128,6 +146,16 @@ void StationCore::Impl::traceReceived(const DataOutcome& outcome, SampleTime at)
     record.count = burst.decoded;
     record.failed = burst.failed;
     trace(record);
+    for (const ScriptedEvent& scripted : outcome.scripted) {
+        CallTrace wish{};
+        wish.kind = TraceKind::Scripted;
+        wish.at = at;
+        wish.rx_burst = burst.rx_burst;
+        wish.seq = scripted.settled_burst;
+        wish.requested = scripted.rung;
+        wish.scripted = traceScripted(scripted.outcome);
+        trace(wish);
+    }
 }
 
 // A decoded word for a window no longer open (a duplicate, another window's): a diagnostic,

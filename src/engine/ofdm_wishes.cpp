@@ -1,0 +1,97 @@
+#include "engine/ofdm_wishes.hpp"
+
+#include <utility>
+
+#include "phy/ofdm_evidence.hpp"
+
+namespace ultra::engine {
+
+namespace {
+
+bool isOfdmDataRung(RungCode rung) {
+    for (const RungCode ofdm : phy::kOfdmDataRungs)
+        if (ofdm == rung) return true;
+    return false;
+}
+
+}  // namespace
+
+bool validScriptedWishes(std::span<const ScriptedWish> wishes) {
+    std::uint32_t last = 0;
+    for (const ScriptedWish& wish : wishes) {
+        if (!isOfdmDataRung(wish.rung) || wish.settled_burst <= last) return false;
+        last = wish.settled_burst;
+    }
+    return true;
+}
+
+std::vector<rate::OfdmSlot> ofdmSlots(std::span<const rx::RxEvent> events,
+                                      const std::vector<bool>& refused,
+                                      std::optional<std::size_t> announced) {
+    std::vector<rate::OfdmSlot> slots;
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        const rx::RxEvent& event = events[i];
+        if (event.kind == rx::RxEventKind::DescriptorDecoded ||
+            event.kind == rx::RxEventKind::DescriptorLost)
+            continue;
+        if (announced && event.member >= *announced) continue;
+        slots.push_back({.information = event.evidence.data_evidence.information,
+                         .accepted = event.kind == rx::RxEventKind::FrameDecoded && !refused[i]});
+    }
+    return slots;
+}
+
+OfdmWishes::OfdmWishes(std::optional<rate::OfdmController> controller,
+                       std::vector<ScriptedWish> scripted)
+    : controller_(controller), scripted_(std::move(scripted)) {}
+
+std::vector<ScriptedEvent> OfdmWishes::burst(link::RungCommander& commander,
+                                             const rate::OfdmBurstView& burst,
+                                             std::optional<RungCode> settled) {
+    return close(commander, &burst, burst.descriptor.has_value(), settled);
+}
+
+std::vector<ScriptedEvent> OfdmWishes::descriptorOnly(link::RungCommander& commander,
+                                                      RungCode rung) {
+    return close(commander, nullptr, true, rung);
+}
+
+std::vector<ScriptedEvent> OfdmWishes::close(link::RungCommander& commander,
+                                             const rate::OfdmBurstView* burst, bool descriptor,
+                                             std::optional<RungCode> settled) {
+    std::vector<ScriptedEvent> events;
+    // Between OFDM rungs a decoded descriptor settles the burst outright: a command it did not
+    // carry is retired, and only this burst's evidence may say it again (link.md).
+    if (descriptor) commander.retire();
+    // A taken scripted wish ends when a burst settles at its rung (the commander followed it, so
+    // the command is carried) or when nothing outstanding names it any more.
+    if (pending_) {
+        if (settled == pending_->rung) {
+            events.push_back({pending_->settled_burst, pending_->rung, ScriptedOutcome::Carried});
+            pending_.reset();
+        } else if (commander.ackRung() != pending_->rung) {
+            events.push_back({pending_->settled_burst, pending_->rung, ScriptedOutcome::Retired});
+            pending_.reset();
+        }
+    }
+    // The controller weighs every burst, a scripted one too: its window stays the call's.
+    const RungCode wish = controller_ && burst ? controller_->burst(*burst) : kNoRung;
+    if (settled) {
+        ++settled_bursts_;
+        if (next_scripted_ < scripted_.size() &&
+            scripted_[next_scripted_].settled_burst == settled_bursts_) {
+            const ScriptedWish scripted = scripted_[next_scripted_++];
+            const bool free = commander.ackRung() == kNoRung;
+            commander.want(scripted.rung);
+            const bool taken = free && commander.ackRung() == scripted.rung;
+            events.push_back({scripted.settled_burst, scripted.rung,
+                              taken ? ScriptedOutcome::Taken : ScriptedOutcome::Ignored});
+            if (taken) pending_ = scripted;
+            return events;  // the scripted wish replaces the controller's
+        }
+    }
+    commander.want(wish);
+    return events;
+}
+
+}  // namespace ultra::engine

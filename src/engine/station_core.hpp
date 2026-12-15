@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -13,6 +14,8 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/call_trace.hpp"
+#include "engine/ofdm_wishes.hpp"
+#include "rate/ofdm_controller.hpp"
 #include "rx/rx_event.hpp"
 #include "wire/station.hpp"
 
@@ -53,7 +56,17 @@ struct StationSettings {
     // The calls' data rung until a connect-time pick exists (session::CallSettings::data_rung, M5
     // S1-S3): both stations must be given the same one.
     RungCode data_rung{1};
+    // The OFDM rung command at the receiver (docs/design/engine.md, The OFDM rung command): the
+    // controller's measured H, C_sr and bound. Absent (the default), an OFDM call holds its first
+    // rung. No value exists in src: the app's is set from the campaigns (rate.md).
+    std::optional<rate::OfdmRatePolicy> ofdm_rate;
+    // A harness's scripted wishes (campaign C_sr, never the app's): see ScriptedWish.
+    std::vector<ScriptedWish> scripted_ofdm_wishes;
 };
+
+// Whether `settings` can build a station: a policy the controller accepts, and scripted wishes as
+// validScriptedWishes accepts. A tool checks before constructing; StationCore asserts it.
+bool validStationSettings(const StationSettings& settings);
 
 enum class StationEventKind : std::uint8_t {
     Calling,       // a CONNECT went out to `peer`

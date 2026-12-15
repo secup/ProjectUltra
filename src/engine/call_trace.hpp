@@ -28,6 +28,17 @@ enum class TraceKind : std::uint8_t {
               // rung and epoch (the descriptor's, else unset), decoded, failed
     AckSent,  // an ACK left the air: rx_burst, at (its end), word
     Covered,  // a stream interval ARQ delivered: rx_burst, offset, length
+    // A harness's scripted wish, after the Settled of the burst that decided it: rx_burst, seq
+    // (its settled_burst), requested (its rung), scripted (what became of it).
+    Scripted,
+};
+
+enum class TraceScripted : std::uint8_t {
+    None,
+    Taken,    // it became the outstanding command, on this burst's ACK
+    Ignored,  // link ignored it (a command out, a provisional rung, or the rung held)
+    Carried,  // this burst settled at its rung: the sender moved
+    Retired,  // dropped uncarried: this burst's decoded descriptor settled another rung
 };
 
 enum class TraceDisposition : std::uint8_t {
@@ -69,6 +80,7 @@ struct CallTrace {
     std::uint32_t offset = 0;  // stream-relative (the 8-byte header at 0..7)
     std::uint32_t length = 0;
     TraceDisposition disposition = TraceDisposition::None;
+    TraceScripted scripted = TraceScripted::None;
     bool word_set = false;
     wire::AckWord word{};
 };
