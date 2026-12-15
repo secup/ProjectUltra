@@ -278,6 +278,31 @@ class Receivers(unittest.TestCase):
         self.assertAlmostEqual(float(summary["pooled_low95"]), 1024 / 26 - 896 / 9)
         self.assertAlmostEqual(float(summary["pooled_high95"]), 1024 / 38 - 128 / 15)
 
+    def test_controller_and_receiver_reports_use_the_same_paired_airtime(self):
+        # Keep the total 32 seconds but move time from easy to hard calls.
+        # Mean call rate rises while delivered bits per second of airtime fall.
+        calls = read(self.b / "calls.csv")
+        for call in calls:
+            seconds = 1 if int(call["seed"]) < 1005 else 7
+            call["elapsed_s"] = seconds
+            path = self.b / f"0-{call['seed']}.csv"
+            events = read(path)
+            events[-1]["sample"] = seconds * 48000
+            write(path, events)
+        write(self.b / "calls.csv", calls)
+        self.compare()
+        reference, = read(self.out / "summary.csv")
+        plan, = read(self.b / "summary.csv")
+        write(self.b / "summary.csv", [dict(plan, arm="commands", policy="ofdm_rate_commands")])
+        out = self.out.parent / "controller"
+        subprocess.run([sys.executable, "-I", "-B", PROGRAM.with_name("paired_calls.py"),
+                        self.a, self.b, out], check=True, timeout=15)
+        result, = read(out / "summary.csv")
+        self.assertAlmostEqual(float(result["mean_delta_bps"]), 64 / 7)
+        self.assertAlmostEqual(float(result["pooled_delta_bps"]), 32 - 512 / 12)
+        for key in ("pooled_delta_bps", "pooled_low95", "pooled_high95"):
+            self.assertEqual(result[key], reference[key])
+
     def test_only_hold_on_matched_settings_with_integrity_evidence(self):
         path = self.b / "summary.csv"
         original, = read(path)

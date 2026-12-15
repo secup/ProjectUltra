@@ -294,6 +294,14 @@ class PairedCalls(unittest.TestCase):
         for key, value in expected.items():
             self.assertAlmostEqual(float(first[key]), value)
             self.assertEqual(float(second[key]), 0)
+        self.assertEqual((int(first["hold_failures"]), int(first["commands_failures"])), (9, 1))
+        self.assertEqual(float(first["hold_failed_s"]), 90)
+        self.assertEqual(float(first["commands_failed_s"]), 10)
+        self.assertEqual(float(first["hold_pooled_bps"]), 0)
+        self.assertAlmostEqual(float(first["commands_pooled_bps"]), 1024 / 265)
+        self.assertAlmostEqual(float(first["pooled_delta_bps"]), 1024 / 265)
+        for key in ("pooled_delta_bps", "pooled_low95", "pooled_high95"):
+            self.assertEqual(float(second[key]), 0)
 
     def test_negative_deltas_when_b_loses_the_transfer(self):
         for src, arm in ((self.a, "commands"), (self.b, "hold")):
@@ -305,6 +313,7 @@ class PairedCalls(unittest.TestCase):
         self.compare()
         _, row = read(self.out / "summary.csv")
         self.assertAlmostEqual(float(row["mean_delta_bps"]), -255 / 9)
+        self.assertAlmostEqual(float(row["pooled_delta_bps"]), -1024 / 265)
         self.assertLess(float(row["bps_high95"]), 0)
         self.assertAlmostEqual(float(row["mean_delta_elapsed_s"]), -175 / 9)
 

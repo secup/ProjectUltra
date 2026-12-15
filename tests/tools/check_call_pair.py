@@ -223,20 +223,24 @@ def check_file(events, call, size):
         require(call["file_verdict"] == verdict, "wrong file verdict")
 
 
+def airtime(calls):
+    elapsed = sum(float(call["elapsed_s"]) for call in calls)
+    require(0 < elapsed < math.inf, "invalid total airtime")
+    bits = 8 * sum(int(call["delivered_bytes"]) for call in calls)
+    failed = [call for call in calls if int(call["delivered_bytes"]) == 0]
+    return bits / elapsed, len(failed), sum(float(call["elapsed_s"]) for call in failed)
+
+
 def check_totals(row, calls):
     for key in ("reread", "rescued"):
         require(all((key in item) == ("reread" in row) for item in [row, *calls]),
                 "incomplete reread report")
         if key in row:
             require(sum(int(call[key]) for call in calls) == int(row[key]), "wrong cell " + key)
-    elapsed = sum(float(call["elapsed_s"]) for call in calls)
-    bits = 8 * sum(int(call["delivered_bytes"]) for call in calls)
-    require(elapsed > 0 and math.isclose(bits / elapsed, float(row["pooled_bps"])),
-            "wrong pooled rate")
-    failed = [call for call in calls if int(call["delivered_bytes"]) == 0]
-    require(len(failed) == int(row["failures"]) and
-            math.isclose(sum(float(call["elapsed_s"]) for call in failed),
-                         float(row["failed_s"])), "wrong failure time")
+    pooled, failures, lost = airtime(calls)
+    require(math.isclose(pooled, float(row["pooled_bps"])), "wrong pooled rate")
+    require(failures == int(row["failures"]) and math.isclose(lost, float(row["failed_s"])),
+            "wrong failure time")
     # Archived A/A reports predate both columns. Never infer zero from their absence.
     require(all(("file_verdict" in call) == ("corrupt_files" in row) for call in calls),
             "incomplete integrity report")

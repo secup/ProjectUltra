@@ -15,7 +15,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_call_pair import check_cell, check_levels
-from paired_calls import estimate, indices, interval, load, outcome, require, settings_for, write
+from paired_calls import estimate, load, outcome, pooled_delta, require, settings_for, write
 
 
 def verified(root, forbid_reread=False):
@@ -27,24 +27,6 @@ def verified(root, forbid_reread=False):
         attempted = check_cell(root, index, row, [calls[k] for k in sorted(calls)])
         require(not (forbid_reread and attempted), "reread in baseline")
     return cells
-
-
-def pooled_delta(left, right):
-    # Resample the two sums in each ratio with the very same seed indices.
-    # A slow failed call changes the denominator even when its rate is zero.
-    def totals(calls):
-        return ([8 * int(c["delivered_bytes"]) for c in calls],
-                [float(c["elapsed_s"]) for c in calls])
-
-    def rate(arm, draw):
-        bits, elapsed = arm
-        return sum(map(bits.__getitem__, draw)) / sum(map(elapsed.__getitem__, draw))
-
-    a, b = totals(left), totals(right)
-    n = len(left)
-    delta = rate(b, range(n)) - rate(a, range(n))
-    bounds = interval(rate(b, draw) - rate(a, draw) for draw in indices(n))
-    return delta, *bounds
 
 
 def compare(baseline, candidate, require_reread=False):

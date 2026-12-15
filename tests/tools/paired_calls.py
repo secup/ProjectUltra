@@ -14,7 +14,8 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_call_pair import check_cell, check_gain, check_levels
+from check_call_pair import airtime, check_cell, check_gain, check_levels
+from pooled_ratio import pooled_ratio
 
 
 SETTINGS = ("channel", "geometry", "initial_rung", "file_bytes", "peak", "dial_hz",
@@ -119,6 +120,24 @@ def estimate(values):
     n = len(values)
     bounds = interval(sum(map(values.__getitem__, draw)) / n for draw in indices(n))
     return sum(values) / n, *bounds
+
+
+def pooled_delta(left, right):
+    # Resample the two sums in each ratio with the very same seed indices.
+    # A slow failed call changes the denominator even when its rate is zero.
+    def totals(calls):
+        return ([8 * int(c["delivered_bytes"]) for c in calls],
+                [float(c["elapsed_s"]) for c in calls])
+
+    def rate(arm, draw):
+        bits, elapsed = arm
+        return sum(map(bits.__getitem__, draw)) / sum(map(elapsed.__getitem__, draw))
+
+    a, b = totals(left), totals(right)
+    n = len(left)
+    delta = rate(b, range(n)) - rate(a, range(n))
+    bounds = interval(rate(b, draw) - rate(a, draw) for draw in indices(n))
+    return delta, *bounds
 
 
 DATA = ("data_sent", "member")
@@ -280,7 +299,8 @@ def compare(hold, commands, diagnostic, require_command):
         require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
         check_levels(hold, commands, a, b)
         rates, elapsed = [], []
-        for seed in sorted(calls_a):
+        seeds = sorted(calls_a)
+        for seed in seeds:
             rate_a, time_a, size_a = outcome(calls_a[seed])
             rate_b, time_b, size_b = outcome(calls_b[seed])
             if diagnostic:
@@ -295,8 +315,13 @@ def compare(hold, commands, diagnostic, require_command):
             rates.append(rate_b - rate_a)
             elapsed.append(time_b - time_a)
             pairs.append((snr, seed, rates[-1], elapsed[-1]))
+        hold_calls = [calls_a[k] for k in seeds]
+        command_calls = [calls_b[k] for k in seeds]
         summaries.append((snr, *(a[k] for k in settings), a["policy"], b["policy"],
-                          *estimate(rates), *estimate(elapsed)))
+                          *estimate(rates), *estimate(elapsed),
+                          *airtime(hold_calls), *airtime(command_calls),
+                          *pooled_delta(hold_calls, command_calls),
+                          *pooled_ratio(hold_calls, command_calls, indices(len(seeds)))))
     require(not require_command or moved, "no applied command changed a DATA transmission")
     return pairs, summaries, changes, settings
 
@@ -317,7 +342,11 @@ def report(hold, commands, out, diagnostic, require_command):
     write(out / "summary.csv",
           ("snr_db", *settings, "hold_policy", "commands_policy", "mean_delta_bps",
            "bps_low95", "bps_high95", "mean_delta_elapsed_s", "elapsed_low95_s",
-           "elapsed_high95_s"), summaries)
+           "elapsed_high95_s", "hold_pooled_bps", "hold_failures", "hold_failed_s",
+           "commands_pooled_bps", "commands_failures", "commands_failed_s",
+           "pooled_delta_bps", "pooled_low95", "pooled_high95", "pooled_ratio",
+           "ratio_low95", "ratio_high95", "ratio_method", "ratio_draws", "ratio_undefined"),
+          summaries)
 
 
 if __name__ == "__main__":

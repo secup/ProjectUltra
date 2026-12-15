@@ -743,6 +743,41 @@ elapsed time, so read both measures together with the per-arm failures.
 central 95% intervals. Resample the paired differences in seed order with
 the same SplitMix64 draws and ranks as the individual arms. Comparing
 the two separate intervals would discard the pairing.
+
+The controller summary also gives each arm's pooled bits per second,
+failure count and seconds spent on failed calls. A few slow failures can
+lower the pooled rate even when the mean call rate rises. For
+`pooled_delta_bps`, divide each arm's total delivered bits by its total
+elapsed seconds, then subtract hold from commands. For `pooled_low95`
+and `pooled_high95`, draw the same whole seeds for both arms and recompute
+both ratios on every draw. A draw of all failures has zero rate for that
+arm. The receiver comparison uses the same calculation.
+
+For S5b use `pooled_ratio`, the commands pooled rate divided by the hold
+pooled rate in that cell. One means parity. Keep the paired mean and
+delta beside it. A hold arm that delivered nothing has no ratio, so the
+field is blank. Zero commands deliveries against a positive hold rate
+give zero. Both arms pay the full duration of every failed call.
+
+The central 95% limits `ratio_low95` and `ratio_high95` take nearest
+ranks over paired whole-seed resamples. The ratio calculation keeps the
+decimal durations in the call reports as integer multiples of a common
+time unit. The last three columns describe the calculation.
+
+* `ratio_method=exact` counts all n^n ordered draws of n pairs. For k
+  distinct pairs of delivery and duration outcomes, there are at most
+  C(n+k−1,k−1) count vectors. Weight each by the number of draws it
+  represents. The table budget is C(19,10) = 92,378 vectors, enough
+  for ten entirely distinct pairs. Repeated outcomes can fit larger
+  cells. Count constant ratios and all-undefined cases directly.
+* `ratio_method=splitmix64` uses the same 10,000 paired draws as the
+  delta when that table exceeds budget or the cell exceeds the full
+  400-seed acceptance block. This is a sampled interval.
+* `ratio_draws` includes the `ratio_undefined` draws that delivered
+  nothing in hold. Keep that mass in both ranks. Place it first for
+  the lower limit and last for the upper limit. A rank inside that
+  mass gives zero below or `inf` above, never evidence of a win.
+
 If either arm reports file verdicts, verify both arms against their event
 logs before comparing. A claimed delivery needs both station verdicts.
 Recompute airtime on the air clock, including failed calls. Older compact
