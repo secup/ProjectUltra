@@ -39,19 +39,48 @@ double logSumExp(double a, double b) {
     return std::max(a, b) + std::log1p(std::exp(-std::abs(a - b)));
 }
 
+namespace {
+
+bool labelBit(std::size_t label, std::size_t bit, std::size_t bits) {
+    return ((label >> (bits - 1 - bit)) & 1U) != 0;
+}
+
+// A hypothesis's a priori weight from the bits of its label other than `bit`: each such bit's
+// log-probability of its value there, less the larger of its two log-probabilities (a constant
+// per bit, which cancels in the read bit's ratio). With L = ln P(0) - ln P(1) that is min(L, 0)
+// for a 0 and min(-L, 0) for a 1: 0 for the likelier value, -|L| for the other. A certain bit (L
+// infinite) gives 0 or -inf, never inf - inf, and nothing needs a clip.
+double otherBitsWeight(std::size_t label, std::size_t bit, std::span<const float> prior) {
+    double weight = 0.0;
+    for (std::size_t other = 0; other < prior.size(); ++other) {
+        if (other == bit) continue;
+        const auto llr = static_cast<double>(prior[other]);
+        weight += std::min(labelBit(label, other, prior.size()) ? -llr : llr, 0.0);
+    }
+    return weight;
+}
+
+}  // namespace
+
 void marginalise(std::span<const double> metric, std::span<const std::size_t> labels,
-                 std::span<float> llrs) {
-    assert(labels.size() == metric.size());
+                 std::span<const float> prior, std::span<float> llrs) {
+    assert(labels.size() == metric.size() && (prior.empty() || prior.size() == llrs.size()));
     for (std::size_t bit = 0; bit < llrs.size(); ++bit) {
-        const std::size_t mask = std::size_t{1} << (llrs.size() - 1 - bit);
         double zero = -std::numeric_limits<double>::infinity();
         double one = -std::numeric_limits<double>::infinity();
         for (std::size_t h = 0; h < metric.size(); ++h) {
-            double& side = (labels[h] & mask) != 0 ? one : zero;
-            side = logSumExp(side, metric[h]);
+            double& side = labelBit(labels[h], bit, llrs.size()) ? one : zero;
+            const double weighed =
+                prior.empty() ? metric[h] : metric[h] + otherBitsWeight(labels[h], bit, prior);
+            side = logSumExp(side, weighed);
         }
         llrs[bit] = static_cast<float>(zero - one);
     }
+}
+
+void marginalise(std::span<const double> metric, std::span<const std::size_t> labels,
+                 std::span<float> llrs) {
+    marginalise(metric, labels, {}, llrs);
 }
 
 void SoftSymbols::reset(std::span<const std::size_t> group_labels, std::size_t bits,
@@ -67,14 +96,20 @@ void SoftSymbols::add(const SoftSymbols& other) {
         metric[i] += other.metric[i];
 }
 
-void softBits(const SoftSymbols& symbols, std::span<float> llrs) {
+void softBits(const SoftSymbols& symbols, std::span<const float> prior, std::span<float> llrs) {
     const std::size_t hypotheses = symbols.labels.size();
     const std::size_t groups = hypotheses > 0 ? symbols.metric.size() / hypotheses : 0;
-    assert(llrs.size() == groups * symbols.bits_per_group);
+    const std::size_t bits = symbols.bits_per_group;
+    assert(llrs.size() == groups * bits && (prior.empty() || prior.size() == llrs.size()));
     for (std::size_t g = 0; g < groups; ++g) {
         marginalise(std::span(symbols.metric).subspan(g * hypotheses, hypotheses), symbols.labels,
-                    llrs.subspan(g * symbols.bits_per_group, symbols.bits_per_group));
+                    prior.empty() ? prior : prior.subspan(g * bits, bits),
+                    llrs.subspan(g * bits, bits));
     }
+}
+
+void softBits(const SoftSymbols& symbols, std::span<float> llrs) {
+    softBits(symbols, {}, llrs);
 }
 
 double bitInformation(std::span<const float> llrs) {

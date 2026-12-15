@@ -223,7 +223,17 @@ class RobustReceiver {
     std::optional<RxEvent> join(const Candidate& candidate, std::size_t shape,
                                 const phy::SoftSymbols& symbols, std::span<const float> llrs,
                                 const RxEvent& refused);
-    fec::DecodeOutcome decodeBlock(std::size_t shape, std::span<std::uint8_t> info);
+    // One hypothesis's decodes (robust_decode.cpp): its known bits (none: free), its first
+    // decode, on llrs_, and the a-posteriori LLRs each decode leaves for the next pass.
+    struct DecodeChain {
+        fec::KnownBits known{};
+        fec::DecodeOutcome first{};
+        std::span<float> posterior;
+    };
+    fec::DecodeOutcome decodeBlock(std::size_t shape, const phy::SoftSymbols& symbols,
+                                   std::span<std::uint8_t> info);
+    fec::DecodeOutcome demapAgain(std::size_t shape, const phy::SoftSymbols& symbols,
+                                  const DecodeChain& chain, std::span<std::uint8_t> info);
     FrameEvidence measure(const Candidate& candidate, const phy::FrameQuality& quality, double end,
                           double information);
     double frameFirst(const sync::ChirpDetection& chirp) const;                // in history_
@@ -256,7 +266,15 @@ class RobustReceiver {
     std::vector<Occupied> occupied_;  // decoded frames a later chirp may still lie inside
     std::vector<sync::ChirpDetection> found_;
     std::vector<dsp::Complex> block_;
-    std::vector<float> llrs_;
+    std::vector<float> llrs_;  // the frame's soft bits as read: every decode's first pass
+    // Iterative demapping's workspace (robust_decode.cpp), air bits each: the a-posteriori LLRs
+    // of the free and the pinned chain, the demapper's prior, and a pass's soft bits and the
+    // next's.
+    std::vector<float> posterior_;
+    std::vector<float> pinned_posterior_;
+    std::vector<float> prior_;
+    std::vector<float> input_;
+    std::vector<float> next_input_;
     phy::FrameQuality quality_{};  // the last frame demodulated (decodeAt)
 };
 

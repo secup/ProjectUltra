@@ -36,9 +36,15 @@ double logBesselI0(double x);
 double logSumExp(double a, double b);
 
 // Bit LLRs (positive: 0) from each hypothesis's log-likelihood, marginalised exactly: hypothesis h
-// carries the bits of labels[h], MSB first, llrs.size() of them.
+// carries the bits of labels[h], MSB first, llrs.size() of them. Given a priori LLRs on the same
+// bits (prior.size() == llrs.size(); positive: 0, infinite: certain; empty: none), each
+// hypothesis is weighed by the prior of its label's other bits, never of the bit it reads, so a
+// bit's own prior does not come back to it: its extrinsic information (the turbo principle), which
+// plus its own prior is its exact posterior. A group of one bit reads the same under any prior.
 void marginalise(std::span<const double> metric, std::span<const std::size_t> labels,
-                 std::span<float> llrs);
+                 std::span<const float> prior, std::span<float> llrs);
+void marginalise(std::span<const double> metric, std::span<const std::size_t> labels,
+                 std::span<float> llrs);  // no prior
 
 // A frame's evidence before its bits: for each group (a 16-FSK symbol, a DPSK carrier step), the
 // log-likelihood of each hypothesis, up to a constant per group. Two receptions of one frame,
@@ -55,8 +61,11 @@ struct SoftSymbols {
     void add(const SoftSymbols& other);
 };
 
-// Every group's bit LLRs through marginalise: llrs.size() is groups * bits_per_group.
-void softBits(const SoftSymbols& symbols, std::span<float> llrs);
+// Every group's bit LLRs through marginalise: llrs.size() is groups * bits_per_group. Given a
+// prior on every soft bit (the decoder's extrinsic information, iterative demapping; empty: none),
+// each group reads its own bits' priors.
+void softBits(const SoftSymbols& symbols, std::span<const float> prior, std::span<float> llrs);
+void softBits(const SoftSymbols& symbols, std::span<float> llrs);  // no prior
 
 // The soft bits' mean information per coded bit, in bits: 1 - H_b(p) for each bit, p = 1 / (1 +
 // e^|L|) the chance its sign is wrong when L is its log posterior odds. A code of rate R decodes

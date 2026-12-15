@@ -85,7 +85,7 @@ std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::siz
     if (!joined) return std::nullopt;
     phy::softBits(joined->symbols, llrs_);
     std::vector<std::uint8_t> info(shapes_[shape].code.info_bits / 8);
-    const fec::DecodeOutcome outcome = decodeBlock(shape, info);
+    const fec::DecodeOutcome outcome = decodeBlock(shape, joined->symbols, info);
     if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
     RxEvent event = refused;
     event.kind = RxEventKind::FrameDecoded;
