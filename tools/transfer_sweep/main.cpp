@@ -8,9 +8,12 @@
 //   For OFDM add --arm hold|commands --rung N --out DIRECTORY [--geometry wide].
 //   Both arms run without receiver commands. OFDM seeds default to 1001-1005.
 //   Reserve 54201-55400 (rate.md). Default jobs are half the logical cores for OFDM.
+//   Whole calls also take [--snr-ba-db S[,S...]] (B to A; default each cell's --snr-db),
+//   [--direction ab|ba[,...]] (who sends the file, default ab), and [--level T:DB[,T:DB...]]
+//   [--level-ba T:DB[,...]] (dB added over air time, both ways unless --level-ba).
 //
 // One markdown table row per SNR. A row short of --require N delivered seeds exits 3; a malformed
-// command line exits 2.
+// command line exits 2, naming what it refuses.
 
 #include <algorithm>
 #include <array>
@@ -25,11 +28,13 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "sweep_common/options.hpp"
 #include "sweep_common/stations.hpp"
 #include "transfer_sweep/calls.hpp"
+#include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/jobs.hpp"
 #include "transfer_sweep/run.hpp"
 
@@ -37,55 +42,47 @@ namespace ultra::sweep {
 
 namespace {
 
-std::optional<Plan> planOf(const Options& options) {
-    Plan plan;
-    const auto value = [&options](const char* key) -> const std::string* {
-        const auto found = options.find(key);
-        return found == options.end() ? nullptr : &found->second;
-    };
-    const std::string* snrs = value("snr-db");
-    if (snrs == nullptr) return std::nullopt;
-    const auto list = parseNumbers(*snrs);
-    if (!list) return std::nullopt;
-    plan.snrs = *list;
-    if (const std::string* f = value("fading")) plan.fading_name = *f;
-    const auto fading = fadingOf(plan.fading_name);
-    if (!fading) return std::nullopt;
-    plan.cell.fading = *fading;
+// The radios, the channel and the run's counts; false when a value does not parse or is out of
+// range.
+bool readSettings(Plan& plan, const Options& options) {
     bool ok = true;
-    const auto real = [&](const char* key, double& out) {
-        if (const std::string* text = value(key)) {
-            const auto parsed = parseNumber(*text);
-            ok = ok && parsed.has_value();
-            out = parsed.value_or(out);
-        }
-    };
-    const auto count = [&](const char* key, std::uint64_t& out) {
-        if (const std::string* text = value(key)) {
-            const auto parsed = parseCount(*text);
-            ok = ok && parsed.has_value();
-            out = parsed.value_or(out);
-        }
+    const auto read = [&](const char* key, auto& out, const auto& parse) {
+        const auto parsed = parseOption(options, key, out, parse);
+        ok = ok && parsed.has_value();
+        out = parsed.value_or(out);
     };
     std::uint64_t vox = 0;  // 0 or 1
     std::uint64_t bytes = plan.cell.file_bytes;
-    real("dial-hz", plan.cell.radios.dial_hz);
-    real("clock-ppm", plan.cell.radios.clock_ppm);
-    count("vox", vox);
-    count("file-bytes", bytes);
-    real("timeout-s", plan.cell.timeout_s);
-    count("seeds", plan.seeds);
-    count("seed", plan.first_seed);
-    count("jobs", plan.jobs);
-    count("require", plan.required);
+    read("dial-hz", plan.cell.radios.dial_hz, parseNumber);
+    read("clock-ppm", plan.cell.radios.clock_ppm, parseNumber);
+    read("vox", vox, parseCount);
+    read("file-bytes", bytes, parseCount);
+    read("timeout-s", plan.cell.timeout_s, parseNumber);
+    read("seeds", plan.seeds, parseCount);
+    read("seed", plan.first_seed, parseCount);
+    read("jobs", plan.jobs, parseCount);
+    read("require", plan.required, parseCount);
     plan.cell.radios.vox = vox == 1;
     plan.cell.file_bytes = bytes;
     // link's file stream carries the length in 32 bits.
-    if (!ok || vox > 1 || bytes == 0 || bytes > std::numeric_limits<std::uint32_t>::max() ||
-        plan.seeds == 0 || plan.jobs == 0 || plan.jobs > kMaxJobs || plan.cell.timeout_s <= 0.0 ||
-        !clockFits(plan.cell.radios.clock_ppm))
-        return std::nullopt;
-    if (!configureCalls(plan, options)) return std::nullopt;
+    return ok && vox <= 1 && bytes > 0 && bytes <= std::numeric_limits<std::uint32_t>::max() &&
+           plan.seeds > 0 && plan.jobs > 0 && plan.jobs <= kMaxJobs && plan.cell.timeout_s > 0.0 &&
+           clockFits(plan.cell.radios.clock_ppm);
+}
+
+std::variant<Plan, Refusal> planOf(const Options& options) {
+    Plan plan;
+    if (const auto found = options.find("fading"); found != options.end())
+        plan.fading_name = found->second;
+    const auto fading = fadingOf(plan.fading_name);
+    if (!fading) return Refusal{"--fading awgn|good|moderate|poor"};
+    plan.cell.fading = *fading;
+    if (!readSettings(plan, options))
+        return Refusal{"a number that does not parse whole, or out of its range (see the source)"};
+    if (auto refusal = configureCalls(plan, options)) return *refusal;
+    if (auto refusal = configureCells(plan, options)) return *refusal;
+    if (plan.arm.empty()) return plan;
+    if (auto refusal = callCellsRefusal(plan.cells)) return *refusal;
     return plan;
 }
 
@@ -235,9 +232,9 @@ std::uint64_t printRow(const Plan& plan, double snr, const std::vector<TransferR
 int sweep(const Plan& plan) {
     printHeader();
     bool short_of_required = false;
-    TransferCell cell = plan.cell;
-    for (const double snr : plan.snrs) {
-        cell.snr_db = snr;
+    // The markdown rows' cells are A to B at one SNR both ways (configureCalls).
+    for (const TransferCell& cell : plan.cells) {
+        const double snr = cell.paths[0].snr_db;
         const std::uint64_t delivered = printRow(plan, snr, runAll(cell, plan));
         short_of_required = short_of_required || delivered < plan.required;
     }
@@ -246,15 +243,20 @@ int sweep(const Plan& plan) {
 
 int run(const std::vector<std::string>& args) {
     static const std::set<std::string> known{
-        "snr-db", "fading",    "dial-hz", "clock-ppm", "vox",  "file-bytes", "seeds", "seed",
-        "jobs",   "timeout-s", "require", "arm",       "rung", "geometry",   "out"};
+        "snr-db", "fading",    "dial-hz",   "clock-ppm", "vox",     "file-bytes", "seeds",
+        "seed",   "jobs",      "timeout-s", "require",   "arm",     "rung",       "geometry",
+        "out",    "snr-ba-db", "direction", "level",     "level-ba"};
     const std::optional<Options> options = parseOptions(args, known);
-    const std::optional<Plan> plan = options ? planOf(*options) : std::nullopt;
-    if (!plan) {
-        std::cerr << "usage: transfer_sweep --snr-db S[,S...] [options] (see the source)\n";
+    const std::variant<Plan, Refusal> plan =
+        options ? planOf(*options)
+                : Refusal{"an unknown or repeated option, or an option without its value"};
+    if (const auto* refusal = std::get_if<Refusal>(&plan)) {
+        std::cerr << "transfer_sweep: " << refusal->reason
+                  << "\nusage: transfer_sweep --snr-db S[,S...] [options] (see the source)\n";
         return 2;
     }
-    return plan->arm.empty() ? sweep(*plan) : measureCalls(*plan);
+    const Plan& accepted = std::get<Plan>(plan);
+    return accepted.arm.empty() ? sweep(accepted) : measureCalls(accepted);
 }
 
 }  // namespace
