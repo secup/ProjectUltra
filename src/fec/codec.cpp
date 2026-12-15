@@ -75,13 +75,18 @@ struct Codec::State {
     std::vector<float> prior, extrinsic, app1, app2, alpha;
     std::vector<BitConstraint> known1, known2;
     std::vector<std::uint8_t> previous;
+    std::vector<std::uint32_t> inverse;  // information bit j is decoder 2's step inverse[j]
+    // The coded bits' posteriors, K + 3 each: decoder 1's (from one more pass after the loop) and
+    // decoder 2's (from its last pass); written only when a decode asks for them.
+    std::vector<float> sys1_out, par1_out, sys2_out, par2_out;
+    bool coded_wanted = false;
 
     explicit State(const CodeSpec& code)
         : spec(code), tables(buildTurboTables(code.info_bits, code.air_bits)) {
         const std::size_t k = code.info_bits;
         code_bits.assign(3 * k + kTailBits, 0);
         slots.assign(3 * k + kTailBits, 0.0F);
-        for (auto* v : {&sys1, &par1, &sys2, &par2})
+        for (auto* v : {&sys1, &par1, &sys2, &par2, &sys1_out, &par1_out, &sys2_out, &par2_out})
             v->assign(k + kTerminationSteps, 0.0F);
         for (auto* v : {&prior, &extrinsic, &app1, &app2})
             v->assign(k, 0.0F);
@@ -89,11 +94,16 @@ struct Codec::State {
         known1.assign(k, BitConstraint::Free);
         known2.assign(k, BitConstraint::Free);
         previous.assign(k, 0);
+        inverse.assign(k, 0);
+        for (std::size_t i = 0; i < k; ++i)
+            inverse[tables.interleaver[i]] = static_cast<std::uint32_t>(i);
     }
 
     bool gatherSlots(std::span<const Llr> air_llrs);
     void prepare(KnownBits known);
     int iterate(DecodeOutcome& outcome, std::span<std::uint8_t> info);
+    float slotPosterior(std::uint32_t slot) const;
+    void writePosterior(std::span<Llr> air_posterior);
 };
 
 Codec::Codec(const CodeSpec& spec) : state_(std::make_unique<State>(spec)) {
@@ -130,9 +140,13 @@ void Codec::encode(std::span<const std::uint8_t> info, std::span<std::uint8_t> a
 }
 
 DecodeOutcome Codec::decode(std::span<const Llr> air_llrs, InfoCheck check,
-                            std::span<std::uint8_t> info, KnownBits known) {
+                            std::span<std::uint8_t> info, KnownBits known,
+                            std::span<Llr> air_posterior) {
     State& st = *state_;
+    assert(air_posterior.empty() || air_posterior.size() == st.spec.air_bits);
     std::fill(info.begin(), info.end(), std::uint8_t{0});
+    std::fill(air_posterior.begin(), air_posterior.end(), 0.0F);
+    st.coded_wanted = !air_posterior.empty();
     assert(known.mask.empty() ||
            (known.mask.size() == info.size() && known.values.size() == info.size()));
     for (std::size_t i = 0; i < known.mask.size() * 8; ++i) {
@@ -156,6 +170,7 @@ DecodeOutcome Codec::decode(std::span<const Llr> air_llrs, InfoCheck check,
             break;
         }
     }
+    if (st.coded_wanted) st.writePosterior(air_posterior);
     return outcome;
 }
 
@@ -207,7 +222,8 @@ int Codec::State::iterate(DecodeOutcome& outcome, std::span<std::uint8_t> info) 
     }
     for (std::size_t i = 0; i < k; ++i)
         sys2[i] = slots[tables.interleaver[i]] + extrinsic[tables.interleaver[i]];
-    siso({sys2, par2, known2}, alpha, app2);
+    siso({sys2, par2, known2}, alpha, app2,
+         coded_wanted ? SisoCoded{sys2_out, par2_out} : SisoCoded{});
     int flips = 0;
     int agree = 0;
     int voted = 0;
@@ -226,6 +242,33 @@ int Codec::State::iterate(DecodeOutcome& outcome, std::span<std::uint8_t> info) 
     outcome.half_agreement =
         voted > 0 ? static_cast<float>(agree) / static_cast<float>(voted) : 0.5F;
     return flips;
+}
+
+// A decoder slot's posterior after the loop: an information bit's from decoder 2's last pass
+// (the decisions'), its parity's and tails' from that pass, decoder 1's from writePosterior's.
+float Codec::State::slotPosterior(std::uint32_t slot) const {
+    const std::size_t k = spec.info_bits;
+    if (slot < k) return app2[inverse[slot]];
+    if (slot < 2 * k) return par1_out[slot - k];
+    if (slot < 3 * k) return par2_out[slot - 2 * k];
+    const std::size_t tail = slot - 3 * k;  // x1 z1 x1 z1 x1 z1, then decoder 2's
+    const std::size_t step = k + tail % (2 * kTerminationSteps) / 2;
+    const bool second = tail >= 2 * kTerminationSteps;
+    const bool parity = tail % 2 == 1;
+    if (second) return parity ? par2_out[step] : sys2_out[step];
+    return parity ? par1_out[step] : sys1_out[step];
+}
+
+// Decoder 1 once more with the final prior, so its parity and tails are as fresh as decoder 2's
+// (app1 and alpha are workspace; the prior, extrinsic and decisions stay), then every air bit's
+// slot posterior.
+void Codec::State::writePosterior(std::span<Llr> air_posterior) {
+    const std::size_t k = spec.info_bits;
+    for (std::size_t i = 0; i < k; ++i)
+        sys1[i] = slots[i] + prior[i];
+    siso({sys1, par1, known1}, alpha, app1, SisoCoded{sys1_out, par1_out});
+    for (std::size_t a = 0; a < air_posterior.size(); ++a)
+        air_posterior[a] = slotPosterior(tables.air_slot[a]);
 }
 
 }  // namespace ultra::fec
