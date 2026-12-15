@@ -1,5 +1,6 @@
 #include "burst_replay/replay.hpp"
 
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -37,6 +38,7 @@
 #include "sweep_common/stations.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
+#include "sync/clock_tracker.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "wire/control_frame.hpp"
@@ -134,6 +136,38 @@ std::shared_ptr<rx::OfdmBurstDecoder> prepare(const Arm& arm) {
     return decoder;
 }
 
+// Compare the actual channel streams, independent of the arm's transmitted samples.
+// At each level tick, two adjacent bins distinguish the two fading taps.
+class StreamDigest {
+   public:
+    void observe(double noise, const sim::Path& path, std::size_t sample) {
+        append(noise);
+        if (sample % sim::Path::kLevelStepSamples != 0) return;
+        append(path.levelDb());
+        for (const double hz :
+             {phy::kOfdmCentreHz, phy::kOfdmCentreHz + phy::carrierSpacingHz(kGeometry)}) {
+            const auto h = path.frequencyResponse(hz);
+            append(h.real());
+            append(h.imag());
+        }
+    }
+
+    std::uint64_t value() const { return hash_; }
+
+   private:
+    // FNV-1a (64 bit), low byte first regardless of host byte order.
+    void append(double value) {
+        auto word = std::bit_cast<std::uint64_t>(value);
+        for (std::size_t i = 0; i < sizeof(word); ++i) {
+            hash_ ^= word & 0xffU;
+            hash_ *= 0x100000001b3ULL;
+            word >>= 8;
+        }
+    }
+
+    std::uint64_t hash_ = 0xcbf29ce484222325ULL;
+};
+
 // A private, continuous receiver and one-way path per arm. Same random
 // children as sim::Air, including during turnaround and the silent reply.
 class Channel {
@@ -154,8 +188,12 @@ class Channel {
         if (samples.size() != burst.layout.total || samples.size() >= turn)
             throw std::logic_error("bad rendered duration");
         samples.resize(turn);
-        for (auto& sample : samples)
-            sample = receiver_.step(path_.step(tx_.step(sample)), false);
+        stream = {};
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            double noise = 0.0;
+            samples[i] = receiver_.step(path_.step(tx_.step(samples[i])), false, noise);
+            stream.observe(noise, path_, start + i);
+        }
         std::vector<sync::ChirpDetection> found;
         detector_.push(samples, found);
         analytic.resize(turn);
@@ -177,6 +215,7 @@ class Channel {
 
     dsp::AnalyticFilter filter{rx::kReceiverAnalytic, kSampleRateHz};
     std::vector<dsp::Complex> analytic;
+    StreamDigest stream;
 
    private:
     sim::Transmitter tx_{{.pep_amplitude = sweep::kPeak}};
@@ -244,7 +283,8 @@ void columns(const std::optional<rate::PerOfdmRung>& values) {
     }
 }
 
-void write(const Schedule& schedule, const Arm& arm, std::size_t index, const Observation& result) {
+void write(const Schedule& schedule, const Arm& arm, std::size_t index, const Observation& result,
+           std::uint64_t digest) {
     const auto& plan = schedule.plan;
     for (std::size_t i = 0; i < result.slots.size(); ++i) {
         const auto& slot = result.slots[i];
@@ -257,8 +297,9 @@ void write(const Schedule& schedule, const Arm& arm, std::size_t index, const Ob
         std::cout << plan.first_seed << ',' << plan.fading_name << ',' << plan.cell.snr_db << ','
                   << plan.cell.radios.dial_hz << ',' << schedule.bursts << ','
                   << schedule.turn_samples << ',' << index << ',' << index * schedule.turn_samples
-                  << ',' << +arm.rung.value << ',' << arm.slots << ',' << payloadBytes(arm.rung)
-                  << ',' << result.anchor << ',' << result.descriptor << ',';
+                  << ',' << digest << ',' << +arm.rung.value << ',' << arm.slots << ','
+                  << payloadBytes(arm.rung) << ',' << result.anchor << ',' << result.descriptor
+                  << ',';
         // The only fallback on a lost descriptor is this arm's settled rung.
         if (slot.reported) std::cout << +arm.rung.value;
         std::cout << ',' << i << ',' << slot.reported << ',' << slot.accepted << ','
@@ -281,6 +322,8 @@ void run(const Schedule& schedule, const Arm& arm) {
     const fec::Codec codec(format->code);
     auto data = sim::Random(schedule.plan.first_seed).child("burst_replay:payload");
     Channel channel(schedule.plan);
+    // Only robust members train this tracker in rx. A DATA-only arm starts and stays cold.
+    const sync::ClockTracker clock;
     const auto decoder = prepare(arm);
     for (std::size_t b = 0; b < schedule.bursts; ++b) {
         const auto start = b * schedule.turn_samples;
@@ -288,10 +331,11 @@ void run(const Schedule& schedule, const Arm& arm) {
         const auto anchor = channel.listen(sent.burst, start, schedule.turn_samples);
         Observation result{.slots = std::vector<Slot>(arm.slots)};
         if (anchor) {
-            rx::OfdmBurstReader reader(decoder, *anchor, 1.0, false, channel.filter.delaySamples());
+            rx::OfdmBurstReader reader(decoder, *anchor, clock.ratio(), clock.significant(),
+                                       channel.filter.delaySamples());
             read(result, reader, sent, channel.analytic, start);
         }
-        write(schedule, arm, b, result);
+        write(schedule, arm, b, result, channel.stream.value());
     }
 }
 
@@ -303,7 +347,8 @@ void replay(const Schedule& schedule) {
     const auto anchors = rate::ofdmAnchors(kGeometry);
     if (!reducer || !anchors) throw std::logic_error("missing wide DATA reducer or anchors");
     std::cout << std::setprecision(std::numeric_limits<double>::max_digits10)
-              << "seed,channel,snr_db,dial_hz,bursts,turn_samples,burst,air_start,rung,slots,"
+              << "seed,channel,snr_db,dial_hz,bursts,turn_samples,burst,air_start,stream_digest,"
+                 "rung,slots,"
                  "payload_bytes,anchor,descriptor,read_rung,slot,reported,accepted,service,"
                  "reread_attempted,reread_accepted,valid,censored_cells";
     for (const auto rung : phy::kOfdmDataRungs)

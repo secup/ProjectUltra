@@ -398,7 +398,8 @@ reply and turnaround time silent. Derive the cadence from the engine's
 full turns and verify equal slot boundaries. Advance the same seeded fading,
 noise and slow level streams through every sample, including silence.
 Keep payload randomness separate and receiver history private to each
-rung and seed.
+rung and seed. Hand the reader that arm's ClockTracker estimate. With
+no robust members to train it, the tracker stays at its starting ratio.
 
 Render with tx and read the descriptor and members with rx's burst
 reader. Record each scheduled slot by profile, seed, air start, rung
@@ -426,8 +427,16 @@ default to AWGN, constant level and zero offset. Use the same fading and
 QSB choices as `transfer_sweep`, equal card clocks, PTT and a dial offset
 within the chirp search. SNR spans −60 to 25 dB for lost-anchor controls.
 A stream must fit the wire offset field. All wide rungs run by default.
-`--rung R` runs one worker on the same schedule. Join **all** arms before
-scoring. The smoke test's `--full` compares the isolated and joint runs.
+`--rung R` derives the cadence from R and checks the other rungs against
+it. Join **all** arms before scoring. CTest compares an isolated worker
+to its rows in a two-turn, ten-rung run with fading, QSB and dial offset.
+
+`stream_digest` checks the realized streams within a build. Start a fresh
+64-bit FNV-1a each turn. Append each actual receiver noise draw, then,
+at every 1 ms level tick, the level in dB and the complex path response
+at the centre and one carrier above it (real then imaginary). Each double
+goes low byte first. Include silence. The scorer rejects a mismatch
+between any rows in a turn, including rows from separate workers.
 
 CSV on stdout, one row per scheduled member. `air_start` is the zero-based
 burst start in samples at 48 kHz. Associate a detected chirp with a burst

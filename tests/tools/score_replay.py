@@ -16,7 +16,7 @@ HZ = 48000  # the air clock
 KEY = ("seed", "channel", "snr_db", "dial_hz", "bursts", "turn_samples")
 FLAGS = ("anchor", "descriptor", "reported", "accepted", "service",
          "reread_attempted", "reread_accepted", "valid")
-FIELDS = (*KEY, "burst", "air_start", "rung", "slots", "payload_bytes",
+FIELDS = (*KEY, "burst", "air_start", "stream_digest", "rung", "slots", "payload_bytes",
           "anchor", "descriptor", "read_rung", "slot", *FLAGS[2:], "censored_cells",
           *(f"i{r}" for r in RUNGS), *(f"p{r}" for r in RUNGS), *(f"z{r}" for r in RUNGS))
 
@@ -101,7 +101,7 @@ def records(paths):
 
 def load(paths):
     key, slots = None, 0
-    grid, payload = {}, {}
+    grid, payload, streams = {}, {}, {}
     for row in records(paths):
         settings = tuple(row[k] for k in KEY)
         if key is None:
@@ -111,6 +111,9 @@ def load(paths):
         b, r, i = (unsigned(row[k]) for k in ("burst", "rung", "slot"))
         require(b < int(key[4]) and r in RUNGS and i < slots, "outside schedule")
         require(unsigned(row["air_start"]) == b * int(key[5]), "wrong burst time")
+        digest = unsigned(row["stream_digest"])
+        require(digest < 2**64 and streams.setdefault(b, digest) == digest,
+                "different channel streams")
         size = unsigned(row["payload_bytes"])
         require(payload.setdefault(r, size) == size and 0 < size * slots * int(key[4]) <= 2**24,
                 "invalid payload capacity")

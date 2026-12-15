@@ -14,7 +14,8 @@ from score_replay import FIELDS, RUNGS, report
 def fixture(rung, burst, slot):
     # Rung 4 predicts all targets poorly. The other sources disagree with it.
     return dict(seed=1071, channel="poor/qsb-3-60", snr_db=6, dial_hz=7.3, bursts=3,
-                turn_samples=48000, burst=burst, air_start=48000 * burst, rung=rung,
+                turn_samples=48000, burst=burst, air_start=48000 * burst, stream_digest=burst + 1,
+                rung=rung,
                 slots=2, payload_bytes=10 * rung, anchor=1, descriptor=1, read_rung=rung,
                 slot=slot, reported=1, accepted=1, service=1, reread_attempted=0,
                 reread_accepted=0, valid=1, censored_cells=0,
@@ -179,6 +180,7 @@ class Scoring(unittest.TestCase):
         for change in (dict(anchor=0), dict(service=0), dict(air_start=1), dict(payload_bytes=2),
                        dict(p5=math.nan), dict(p4=1.5), dict(z4=3), dict(z5=math.inf),
                        dict(z5=""), dict(read_rung=4), dict(reported=0),
+                       dict(stream_digest=2), dict(stream_digest=2**64), dict(stream_digest=-1),
                        dict(descriptor=0), dict(seed=1002), dict(channel="bad"), dict(slot=1)):
             with self.subTest(change=change):
                 original = row.copy()
@@ -187,6 +189,14 @@ class Scoring(unittest.TestCase):
                     self.score()
                 self.assertFalse(self.out.exists())
                 row.update(original)
+
+    def test_different_stream_in_one_worker(self):
+        for row in self.data.values():
+            if row["rung"] == 13 and row["burst"] == 2:
+                row.update(stream_digest=42)
+        with self.assertRaisesRegex(ValueError, "stream"):
+            self.score()
+        self.assertFalse(self.out.exists())
 
     def test_incomplete_grid_and_split_workers(self):
         workers = [save(self.root / f"{r}.csv", [row for row in self.data.values()

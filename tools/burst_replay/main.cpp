@@ -35,7 +35,8 @@ bool align(Schedule& schedule) {
     const auto radio = sweep::stationConfig({}, -1.0);
     const auto deaf = audio::deafAfterBound(sweep::stationKeying(radio.keying, radio.card),
                                             static_cast<SampleTime>(radio.card.period_samples));
-    const auto first = phy::kOfdmDataRungs.front();
+    // An isolated worker uses its own rung as the reference for all checks.
+    const auto first = schedule.only == kNoRung ? phy::kOfdmDataRungs.front() : schedule.only;
     const auto base = layout(first);
     const auto turn = engine::turnSamples(first, deaf, deaf);
     if (turn <= static_cast<SampleTime>(base.total)) throw std::logic_error("short turn");
