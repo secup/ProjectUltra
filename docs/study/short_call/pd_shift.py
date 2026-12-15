@@ -37,7 +37,7 @@ def accept(E, w0, pins, N, O):
 def main():
     trials, seed = int(sys.argv[1]), int(sys.argv[2])
     snrs = [float(v) for v in sys.argv[3].split(",")] if len(sys.argv) > 3 else \
-        [-18.0 + 0.5 * i for i in range(17)]
+        [-15.0 + 0.25 * i for i in range(25)]  # the grid PLAN2's step (c) ran
     N = dm.neighbours(N_, K_)
     O = dm.own_others(N_, K_)
     rng = np.random.default_rng(seed)
@@ -53,9 +53,10 @@ def main():
             for bins, pins in OPTIONS.items():
                 ref = lead[:bins].mean(axis=0)
                 counts[bins][i] += accept(E / ref[None, :], w0, pins, N, O)
-    print("snr " + " ".join("pd%d" % b for b in OPTIONS))
+    print("# trials %d a point, seed %d, grid %s" % (trials, seed, ",".join("%g" % v for v in snrs)))
+    print("snr " + " ".join("accepted%d" % b for b in OPTIONS))
     for i, snr in enumerate(snrs):
-        print("%.1f %s" % (snr, " ".join("%.4f" % (counts[b][i] / trials) for b in OPTIONS)))
+        print("%.2f %s" % (snr, " ".join("%d" % counts[b][i] for b in OPTIONS)))
     for level in (0.5, 0.9):
         at = {}
         for b in OPTIONS:

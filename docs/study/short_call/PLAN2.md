@@ -310,7 +310,8 @@ Mac's rulings:
 
 ### Step (c): the modelled pd shift (pd_shift.py)
 
-distance_model.py's idealised glrt (AWGN, genie timing and CFO, (13, 7)), each tone normalised by a
+`python pd_shift.py 4000 SEED` (the default grid, -15 to -9 dB in 0.25 dB steps; each point's
+accepted counts printed). distance_model.py's idealised glrt (AWGN, genie timing and CFO, (13, 7)), each tone normalised by a
 local reference of `bins` noise bins shared by every segment using the tone, a random sent word,
 both references on the same draws, each at its filtered full-dial pins. 4000 trials a point,
 0.25 dB grid, two seeds:

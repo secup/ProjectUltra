@@ -27,9 +27,15 @@ constexpr double kDialHz = 7.3;
 // The receive chain's start-up: an overlap-save FIR's output n has its whole input history from
 // its FFT length on (a block's delay plus taps - 1), and the chain's are in series. 6144 covers
 // the 4096-point IF (any filter of 2048 taps or fewer) then the 2048-point analytic filter;
-// settleSamples checks it per run. The lead moves with it: 29 whole segments, the same guard.
+// chainRefusal checks it per run.
 constexpr std::size_t kSettle = 6144;
-constexpr std::size_t kLead = 97344;  // 2 s idle after the start-up: the callee's noise floor
+// The lead: 29 whole segments from the start-up, then a guard before the first candidate the
+// null scores, longer than the chain's memory (its taps, IF and analytic, less one each), so no
+// antenna sample reaches both the reference and a score: 3000 holds every IF that settles in
+// kSettle with the analytic filter (2482 at 300-2700/150 tilted +-12 dB; Codex 133507).
+constexpr std::size_t kLeadSegments = 29;
+constexpr std::size_t kNullGuard = 3000;
+constexpr std::size_t kLead = kSettle + kLeadSegments * kSegment + kNullGuard;
 constexpr std::size_t kTail = 14400;
 constexpr ultra::dsp::AnalyticDesign kAnalytic{.transition_hz = 100.0, .stopband_db = 60.0};
 }  // namespace
@@ -43,14 +49,19 @@ std::size_t overlapSaveLength(std::size_t taps) {
 }
 }  // namespace
 
-std::size_t settleSamples(const IfChoice& if_filter) {
+std::optional<std::string> chainRefusal(const IfChoice& if_filter) {
     const std::size_t analytic_taps = ultra::dsp::analyticTaps(kAnalytic, kFs).size();
-    return overlapSaveLength(analytic_taps) +
-           (if_filter ? overlapSaveLength(if_filter->taps().size()) : 0);
-}
-
-std::size_t settleBudget() {
-    return kSettle;
+    const std::size_t if_taps = if_filter ? if_filter->taps().size() : 0;
+    const std::size_t settle =
+        overlapSaveLength(analytic_taps) + (if_filter ? overlapSaveLength(if_taps) : 0);
+    const std::size_t memory = analytic_taps - 1 + (if_filter ? if_taps - 1 : 0);
+    if (settle > kSettle)
+        return "the receive chain settles in " + std::to_string(settle) +
+               " samples, after the lead's " + std::to_string(kSettle);
+    if (memory > kNullGuard)
+        return "the receive chain remembers " + std::to_string(memory) +
+               " samples, past the lead's guard of " + std::to_string(kNullGuard);
+    return std::nullopt;
 }
 
 ChannelKind parseChannel(const std::string& s) {

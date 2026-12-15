@@ -80,12 +80,22 @@ constexpr std::array<double, 2> kMarginsLocal87{24.183158, 31.796486};
 constexpr std::array<double, 2> kMarginsKnown{21.193541, 26.746727};
 constexpr double kMarginRounding = 1e-6;
 
+// A comma-separated list of finite numbers, each item read whole; empty when any item is not.
 std::vector<double> parseList(const std::string& s) {
     std::vector<double> v;
     std::stringstream ss(s);
     std::string item;
-    while (std::getline(ss, item, ','))
-        v.push_back(std::stod(item));
+    while (std::getline(ss, item, ',')) {
+        std::size_t used = 0;
+        double value = 0.0;
+        try {
+            value = std::stod(item, &used);
+        } catch (const std::exception&) {
+            return {};
+        }
+        if (used != item.size() || !std::isfinite(value)) return {};
+        v.push_back(value);
+    }
     return v;
 }
 
@@ -435,9 +445,13 @@ int main(int argc, char** argv) {
             channel = next();
         else if (a == "--sync")
             sync = next();
-        else if (a == "--snr")
+        else if (a == "--snr") {
             snrs = parseList(next());
-        else if (a == "--trials")
+            if (snrs.empty()) {
+                std::fprintf(stderr, "--snr: not a list of finite numbers\n");
+                return 2;
+            }
+        } else if (a == "--trials")
             trials = std::stoi(next());
         else if (a == "--seed0")
             seed0 = std::stoull(next());
@@ -516,9 +530,8 @@ int main(int argc, char** argv) {
     }
     const double z = pins.empty() ? thresholdAt(kAlpha / kTemplates) : pins[0];
     const double z_c = thresholdAt(0.01 / kNoiseWords);
-    if (settleSamples(if_filter) > settleBudget()) {
-        std::fprintf(stderr, "the receive chain settles in %zu samples, after the lead's %zu\n",
-                     settleSamples(if_filter), settleBudget());
+    if (const std::optional<std::string> refusal = chainRefusal(if_filter)) {
+        std::fprintf(stderr, "%s\n", refusal->c_str());
         return 2;
     }
     Levels levels{z, z_c,
