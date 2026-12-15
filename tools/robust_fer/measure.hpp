@@ -19,10 +19,11 @@ struct Point {
     // The found frames' channel SNR readings, their mean as a power ratio in dB: on fading a frame
     // reads its own fade, and the mean power is what the path's SNR states (connect_sweep's test).
     double snr_read_db = 0.0;
-    // The receiver's wall time per frame (FrameResult): its mean, and the longest push's mean and
-    // maximum over the frames, in ms.
+    // The receiver's wall time per frame (FrameResult): its mean, and the longest push's mean, 99th
+    // percentile (nearest rank) and maximum over the frames, in ms.
     double rx_ms = 0.0;
     double push_ms = 0.0;
+    double push_p99_ms = 0.0;
     double push_max_ms = 0.0;
 };
 

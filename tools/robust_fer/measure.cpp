@@ -13,10 +13,26 @@ namespace ultra::robustfer {
 
 namespace {
 
+// The nearest-rank `fraction` quantile of the frames' longest pushes, in ms: the smallest push
+// that at least `fraction` of the frames do not exceed.
+double longestPushQuantileMs(const std::vector<FrameResult>& results, double fraction) {
+    if (results.empty()) return 0.0;
+    std::vector<double> pushes;
+    pushes.reserve(results.size());
+    for (const FrameResult& result : results)
+        pushes.push_back(1e3 * result.longest_push_s);
+    const auto rank =
+        static_cast<std::size_t>(std::ceil(fraction * static_cast<double>(pushes.size())));
+    const std::size_t index = std::clamp<std::size_t>(rank, 1, pushes.size()) - 1;
+    std::ranges::nth_element(pushes, pushes.begin() + static_cast<std::ptrdiff_t>(index));
+    return pushes[index];
+}
+
 // Each frame's result in frame order, summed once the workers have ended.
 Point total(const std::vector<FrameResult>& results) {
     Point point;
     point.frames = results.size();
+    point.push_p99_ms = longestPushQuantileMs(results, 0.99);
     double read_sum = 0.0;
     for (const FrameResult& result : results) {
         point.decoded += result.decoded ? 1 : 0;

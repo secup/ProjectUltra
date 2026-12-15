@@ -592,8 +592,12 @@ robust_fer --self-test
   event within 0.1 s of the frame's chirp, decoded or not: a frame without one was lost to sync, the
   others to the decode), their channel SNR readings' mean power ratio in dB (on fading each frame
   reads its own fade, so the mean power is what lines up with the path's SNR, connect_sweep's test;
-  a missed chirp has no reading), the dial, the clock and the first seed. Every input is printed as
-  given. After the table, each rung's 50 % and 10 % FER points (`sweep::crossingDb`,
+  a missed chirp has no reading), the dial, the clock and the first seed; then the receiver's wall
+  time per frame (`rx ms`: every push and the finish) and its longest push, the frame's decision
+  (`push ms` its mean over the frames, `push p99 ms` its 99th percentile by nearest rank, `push max
+  ms` the worst: the CPU a decode adds to the answer deadline, on the machine that ran it), and the false deliveries (`false`: decoded events whose
+  block is not the one sent, which a station would deliver; a point must show none). Every input
+  is printed as given. After the table, each rung's 50 % and 10 % FER points (`sweep::crossingDb`,
   `tools/sweep_common/statistics.hpp`): the first crossing from the low-SNR side, logit(FER)
   interpolated linearly in SNR between the two grid points that straddle it, each FER held half a
   frame inside 0 and 1 (paired_outcomes.py's convention, so a point with no failure is not a zero
