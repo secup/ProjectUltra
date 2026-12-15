@@ -353,4 +353,35 @@ ULTRA_TEST(aTruncatedOfdmRecordingClosesTheRemainingPlacesOnce) {
     }
 }
 
+// A call learns its channel from every frame of its bursts that was on the air (the descriptor
+// and each member), keeps it while a monitor's other direction has its own, and a new call starts
+// without it (prior_pool.hpp).
+ULTRA_TEST(aCallLearnsItsChannelFromItsBurstsAndANewCallForgetsIt) {
+    const auto& g = phy::kWideOfdm;
+    const auto order = sync::ChirpOrder::UpDown;
+    const auto sent = render(g, order, 3);
+    const auto heard =
+        test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52013});
+    const auto expected = expect(g, order, sent.blocks.size());
+    RobustReceiver receiver(sync::ofdmChirp(g), kShapes, expected.accepts);
+    receiver.setExpectation(expected, 0);
+    CHECK(receiver.channelEvidenceFrames() == 0);
+    std::vector<RxEvent> events;
+    receiver.push(heard.audio, events);
+    receiver.finish(events);
+    checkSlots(sent, heard, events, order);
+    CHECK(receiver.channelEvidenceFrames() == sent.blocks.size() + 1);
+    // The other direction (a monitor's): its own path, then this one's pool again.
+    const auto end = static_cast<SampleTime>(heard.audio.size());
+    Expectation reverse = expected;
+    CHECK(reverse.ofdm_burst.has_value());
+    if (reverse.ofdm_burst) std::swap(reverse.ofdm_burst->from, reverse.ofdm_burst->to);
+    receiver.setExpectation(reverse, end);
+    CHECK(receiver.channelEvidenceFrames() == 0);
+    receiver.setExpectation(expected, end);
+    CHECK(receiver.channelEvidenceFrames() == sent.blocks.size() + 1);
+    receiver.newSession(end);
+    CHECK(receiver.channelEvidenceFrames() == 0);
+}
+
 }  // namespace ultra::rx::burst_test

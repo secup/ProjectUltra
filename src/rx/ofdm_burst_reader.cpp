@@ -73,14 +73,17 @@ struct OfdmBurstDecoder {
     Format descriptor;
     wire::KnownBits head;
     std::vector<Format> data;
+    std::shared_ptr<PriorPool> pool;
 
-    OfdmBurstDecoder(const phy::OfdmShape& settled, const OfdmBurstExpectation& burst)
+    OfdmBurstDecoder(const phy::OfdmShape& settled, const OfdmBurstExpectation& burst,
+                     std::shared_ptr<PriorPool> path_pool)
         : front(settled.geometry),
           places(sync::ofdmBurstPlaces(settled, burst.window,
                                        phy::frameSamples(burst.descriptor_shape))),
           expected(burst),
           descriptor(kNoRung, burst.descriptor_shape, burst.descriptor_code),
-          head(descriptorHead(burst)) {
+          head(descriptorHead(burst)),
+          pool(std::move(path_pool)) {
         // Build tables outside the stream loop. Only the active reader selects a rung,
         // since other detections under this expectation can still be in flight.
         data.reserve(kRungs.size());
@@ -119,7 +122,8 @@ struct OfdmBurstDecoder {
 };
 
 std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
-    const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp) {
+    const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
+    std::shared_ptr<PriorPool> pool) {
     if (!expected || !expected->geometry || !expected->accepts || expected->window == 0 ||
         expected->window > kMaxMembers)
         return {};
@@ -132,7 +136,7 @@ std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
         code.info_bits != 8 * (wire::kShortContentBytes + wire::kCrcBytes) ||
         code.air_bits != shape.air_bits || !fec::isValid(code))
         return {};
-    return std::make_shared<OfdmBurstDecoder>(data->shape, *expected);
+    return std::make_shared<OfdmBurstDecoder>(data->shape, *expected, std::move(pool));
 }
 
 OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
@@ -177,15 +181,19 @@ void OfdmBurstReader::startFrame() {
                             .codec = &format.codec,
                             .data_rung = format.rung,
                             .reducer = decoder_->expected.reducer};
+    frame_start_ = origin.first;
+    const std::optional<phy::PriorEvidence> pooled =
+        decoder_->pool ? std::optional(decoder_->pool->before(origin.first)) : std::nullopt;
     if (rung_) {
         reader_.emplace(decoder_->front, std::span(&candidate, 1), origin,
-                        decoder_->expected.accepts);
+                        decoder_->expected.accepts, OfdmReaderOptions{.pooled = pooled});
     } else {
         candidate.known = {.values = decoder_->head.values, .mask = decoder_->head.mask};
         const auto accepts = [burst = decoder_.get()](std::span<const std::uint8_t> info) {
             return burst->parse(info).has_value();
         };
-        reader_.emplace(decoder_->front, std::span(&candidate, 1), origin, accepts);
+        reader_.emplace(decoder_->front, std::span(&candidate, 1), origin, accepts,
+                        OfdmReaderOptions{.pooled = pooled});
     }
 }
 
@@ -225,6 +233,16 @@ std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> strea
     return event;
 }
 
+void OfdmBurstReader::commitPrior(const OfdmDecision& decision, bool accepted) const {
+    // A frame's evidence joins the call's pool when the frame was on the air: decoded, or a
+    // member the decoded descriptor announced. A failed one counts (left out, the frames a too
+    // narrow prior lost could never refute it); a read nothing shows was sent does not (a slot
+    // past the burst's end, a chirp that headed another frame: its cells are not this path's).
+    if (!decoder_->pool || !decision.prior) return;
+    if (!accepted && !(rung_ && member_ < sent_)) return;
+    decoder_->pool->add(frame_start_, decision.prior->evidence);
+}
+
 RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
     const auto& format = decoder_->format(rung_);
     const FrameEvidence evidence{.start = static_cast<SampleTime>(std::floor(start_)),
@@ -245,9 +263,12 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                   .outcome = decision.outcome,
                   .member = member_};
     if (rung_) {
+        commitPrior(decision, decision.accepted.has_value());
         ++member_;
     } else {
         if (decision.accepted) event.descriptor = decoder_->parse(event.info);
+        commitPrior(decision, event.descriptor.has_value());
+        sent_ = event.descriptor ? event.descriptor->frames : 0;
         event.kind =
             event.descriptor ? RxEventKind::DescriptorDecoded : RxEventKind::DescriptorLost;
         event.burst_end = static_cast<SampleTime>(std::ceil(place(decoder_->places.end())));

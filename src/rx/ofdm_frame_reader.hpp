@@ -19,6 +19,7 @@
 #include "fec/codec.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_evidence.hpp"
+#include "phy/ofdm_prior_choice.hpp"
 #include "phy/ofdm_rx.hpp"
 #include "rx/acceptance.hpp"
 #include "rx/data_reducer.hpp"
@@ -74,16 +75,28 @@ struct OfdmDecision {
     std::size_t ffts = 0;                                            // the reader's symbol FFTs
     fec::DecodeOutcome outcome{fec::DecodeStop::NoEnergy, 0, 0.0F};  // the reported attempt
     phy::OfdmDataEvidence data_evidence{};
+    // Use the accepted read's prior and evidence, or the named primary's on refusal.
+    // The wrong CFO can look like Doppler. No value if the selected read had no prior.
+    std::optional<phy::PriorChoice> prior;
+};
+
+// What a caller may add to a frame's read.
+struct OfdmReaderOptions {
+    // The candidate the caller expects there (link's member shape), reported when all are refused;
+    // none: the longest.
+    std::optional<std::size_t> named = std::nullopt;
+    // The call's evidence on this path before the frame (PriorPool::before), which each read's
+    // prior choice draws on; the decision returns the frame's own, and the caller decides whether
+    // it joins the pool. None: each read's evidence alone.
+    std::optional<phy::PriorEvidence> pooled = std::nullopt;
 };
 
 class OfdmFrameReader {
    public:
     // candidates: any order (they are read in airtime order); each of `front_end`'s geometry.
-    // named: the candidate the caller expects there (link's member shape), reported when all are
-    // refused; none: the longest. The front end is borrowed and must outlive the reader.
+    // The front end is borrowed and must outlive the reader.
     OfdmFrameReader(phy::OfdmFrontEnd& front_end, std::span<const OfdmCandidate> candidates,
-                    const OfdmOrigin& origin, Acceptance accepts,
-                    std::optional<std::size_t> named = std::nullopt);
+                    const OfdmOrigin& origin, Acceptance accepts, OfdmReaderOptions options = {});
 
     // `stream` holds stream samples [offset, offset + stream.size()), what the caller keeps so
     // far. Reads and decodes as far as they allow: the decision once every candidate it needs has
@@ -139,6 +152,9 @@ class OfdmFrameReader {
     std::size_t next_ = 0;
     OfdmDecision decision_;
     std::vector<double> primary_bits_;  // each candidate's primary bit information
+    phy::PriorEvidence pooled_;
+    std::optional<phy::PriorChoice> primary_prior_;  // the named primary read's choice
+    std::optional<phy::PriorChoice> last_prior_;     // the latest read's
 };
 
 }  // namespace ultra::rx

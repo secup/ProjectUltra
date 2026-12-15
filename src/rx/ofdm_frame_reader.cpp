@@ -57,7 +57,7 @@ double carrierSnrDb(const phy::LtsReading& lts, std::span<const double> noise) {
 OfdmFrameReader::OfdmFrameReader(phy::OfdmFrontEnd& front_end,
                                  std::span<const OfdmCandidate> candidates,
                                  const OfdmOrigin& origin, Acceptance accepts,
-                                 std::optional<std::size_t> named)
+                                 OfdmReaderOptions options)
     : front_end_(&front_end),
       index_(airtimeOrder(candidates)),
       candidates_(inOrder(candidates, index_)),
@@ -66,7 +66,9 @@ OfdmFrameReader::OfdmFrameReader(phy::OfdmFrontEnd& front_end,
       named_(candidates.empty() ? 0 : candidates.size() - 1),
       transforms_at_start_(front_end.transforms()),
       chirp_(makeGrid(origin.chirp_cfo_hz)),
-      primary_bits_(candidates.size(), kOfdmNaN) {
+      primary_bits_(candidates.size(), kOfdmNaN),
+      pooled_(std::move(options.pooled).value_or(phy::PriorEvidence{})) {
+    const std::optional<std::size_t> named = options.named;
     if (named && *named < candidates.size())
         named_ = static_cast<std::size_t>(std::find(index_.begin(), index_.end(), *named) -
                                           index_.begin());
@@ -151,13 +153,19 @@ bool OfdmFrameReader::readSoftCells(Grid& grid, std::size_t candidate, OfdmDecod
     if (!grid.carrier_snr_db) grid.carrier_snr_db = carrierSnrDb(lts, noise);
     if (which == OfdmDecode::Primary && candidate == named_)
         decision_.carrier_snr_db = *grid.carrier_snr_db;
-    // The frame's prior from its own prediction error (phy::choosePrior), read on the LTS noise.
+    // Each read uses the same snapshot. Keep the named primary for a refusal and
+    // the latest choice for an accepted attempt. Only the caller commits the evidence.
     phy::ChannelPrior prior = phy::kDesignChannel;
+    phy::ChannelPrior fit = phy::kDesignChannel;
     const auto inputs = [&] {
         return phy::ChannelInputs{
-            .lts = &lts, .noise = noise, .prior = prior, .stride = origin_.stride};
+            .lts = &lts, .noise = noise, .prior = prior, .stride = origin_.stride, .fit = fit};
     };
-    prior = phy::choosePrior(tables, cells, inputs());
+    const phy::PriorChoice choice = phy::choosePrior(tables, cells, inputs(), pooled_);
+    last_prior_ = choice;
+    if (which == OfdmDecode::Primary && candidate == named_) primary_prior_ = choice;
+    prior = choice.chosen;
+    fit = choice.fit;
     phy::ResidualNoise residual = phy::residualNoise(tables, cells, inputs());
     if (phy::coverageOf(residual, carriers) != phy::ResidualCoverage::None)
         noise = std::move(residual.noise);
@@ -210,6 +218,7 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
 OfdmDecision OfdmFrameReader::conclude(bool accepted) {
     phase_ = Phase::Done;
     decision_.ffts = front_end_->transforms() - transforms_at_start_;
+    decision_.prior = accepted ? last_prior_ : primary_prior_;
     if (!accepted && !candidates_.empty()) {
         // The named candidate's primary decode, if it had one.
         decision_.reported = index_[named_];

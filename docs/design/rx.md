@@ -1293,6 +1293,35 @@ also waits for the chirp detector's report, the competing controls and the recei
 decision step. A member's end names a sample on the air even when several events arrive
 together.
 
+### The call's channel evidence
+
+A channel's second-order statistics (its Doppler and delay spreads) hold for minutes, and one
+frame's pilots at low SNR cannot resolve a slow channel's Doppler (phy.md, Channel estimate). The
+receiver keeps a `PriorPool` per OFDM path: the sender's and receiver's hashes and the geometry's
+carriers. Every sender-receiver pair is its own path (its own fading, dial and clock), so an
+expectation naming another path starts a new pool. The two latest paths keep theirs: a monitor
+hearing both ends of a call resumes each direction's pool when that direction sends again. A new call (`RobustReceiver::newSession`) drops it, as it drops the clock
+model: a redial between the same stations may come on another band, and a few frames relearn what
+it held. The pool spans a robust-OFDM crossing within the call, since the path is the same.
+
+- Memory: a frame's evidence stays 60 s of stream (`kPriorMemoryS`), every frame weighted alike,
+  so the pool's effective count is its frame count. ITU-R F.1487's channels are stationary over a
+  measurement's minutes; a change the memory has not yet forgotten is the frame's own evidence's
+  to catch, since the pool decides only what a frame cannot (phy.md).
+- Snapshot, then one commit: each burst frame's reader takes the pool before the frame's first
+  sample and probes every read against that copy (the primary CFO, the other CFO, a retry). The
+  prior and DATA evidence come from the accepted read or, if all attempts fail, the named
+  candidate's primary read. A wrong CFO can look like Doppler. The burst reader commits it if
+  the frame was on the air: decoded (a descriptor that parses, a member that decodes), or a member
+  slot below the decoded descriptor's frame count. A failed member counts, since leaving it out
+  would keep exactly the frames a too-narrow prior lost from refuting it. A read nothing shows was
+  sent never counts: the descriptor read of a chirp that headed a control frame, a slot past the
+  burst's last frame, the members of a burst whose descriptor was lost.
+- Test (`test_ofdm_prior_pool.cpp`): ten-frame calls on one channel's statistics (independent
+  realisations, as the pool assumes), frames 2-10 scored against each frame's choice alone, every
+  ITU case at -2, 5 and 20 dB, both geometries; and a fade that starts mid-call, frames 1-5 AWGN
+  and 6-10 ITU Poor at the same level.
+
 ### Timing of the last OFDM event
 
 The station can answer once it has the **last** DATA verdict. Measure delivery lag as
