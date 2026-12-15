@@ -14,6 +14,9 @@ measurement plan: does the callee find its own call, and only its own? Code: `to
   the noise in 3 kHz), dial 7.3 Hz, a 2 s idle lead before the chirp from which the callee
   measures its noise's mean bin energy.
 - Sync: genie (true start and CFO) or real (sync's `ChirpDetector`). Three CFO bins: 0, +-4.8 Hz.
+  The real arm's association is truth-assisted, as in the bottom-rung study (Codex): the detection
+  nearest the true chirp within +-2400 samples, no sweep-order check. Its curves are "detected
+  sync, assisted association", not a station's acquisition; every missed chirp counts as a miss.
 - The noise test: Z, the sum of the 13 segments' normalised energies on a template; threshold
   43.205 = the Gamma(13, 1) quantile at 1e-6 / 48 (16 deaf-after classes x 3 bins, union bound).
 - Two neighbour tests, the arms:
