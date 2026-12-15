@@ -666,8 +666,7 @@ the right air length, and the right information length with an air length in ran
    - the carrier SNR from the [LTS meter](#what-the-lts-meter-reads), the reference signal
      power summed over the band divided by the summed noise power. It reads −∞ dB if either
      LTS symbol is unheard or the signal estimate is nonpositive.
-   - the bit information, the EVM SNR (phy.md, Measured on every frame: on the decoded
-     codeword's points once the CRC passes, else on hard decisions) and the CFO the frame was
+   - the bit information, the hard-decision EVM SNR (M5 DATA, below) and the CFO the frame was
      read at, all from one decode: the accepted one, else the primary. A retry that succeeds
      reports its own decode's three, never the primary's bit information beside the retry's CFO;
    - the CFO readings, new fields of `FrameEvidence` (`rx_event.hpp` holds one `cfo_hz` today):
@@ -789,6 +788,29 @@ evidence: phy.md's paired table, measured on #155's branch at 93d0f16b914f1e36b6
 (v2-ofdm-residual; in v2 as 203da0ba), behind a 2.4 kHz filter: 171 frames decoded only with the
 residuals and 0 only with the LTS reading of 1600 wideband, 0 and 1 of 600 at 500 Hz. Its
 commands, seeds and paired counts are phy.md's, kept with that result.
+
+### OFDM DATA evidence
+
+S5 requests one [PHY summary](phy.md#ofdm-data-evidence) per DATA member
+alongside its frame evidence. Select the same attempt as the bit information
+and CFO. Keep the primary on total failure and replace the whole summary on
+an accepted retry. Never add copies or carry one member's readings to another.
+A lost descriptor still permits measurements at the settled shape. Rate owns
+their eligibility. Descriptor and control events carry no DATA summary.
+
+Use fixed storage owned by the event, or an equivalent preallocated slot
+whose lifetime includes all consumers. No view into reused decode scratch.
+One float SINR and two 16-bit counts per carrier cost 8 bytes. With 59 slots
+and a float hard EVM SNR this is 476 bytes per member before metadata and
+padding, 6,188 bytes for 13. At 500 Hz only 21 slots are active. Carry the
+active count (zero means unavailable) and mark unavailable EVM with NaN.
+A valid all-erased vector has its full active count. A missing LTS floor or
+refusal before measurement leaves the summary unavailable.
+
+Check both geometries, alternate success and failure, ownership across the
+next push, and absence of evidence on non-DATA events. Measure the change
+in event and queue sizes, allocations and CPU time per member, including a
+retry. Recheck the burst's ACK deadline. CRC-reference work runs offline.
 
 ### Held-out wideband LTS timing experiment
 

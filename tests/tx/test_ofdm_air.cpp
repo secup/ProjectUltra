@@ -224,6 +224,12 @@ void checkLayout(const phy::OfdmGeometry& g, sync::ChirpOrder order,
     CHECK(largest >= kPep * 0.97);
 }
 
+// Whether this build reads `order` at `rung`: a measuring build reads both orders, a debug or
+// sanitizer one alternates them by rung (odd rungs DownUp).
+bool readsOrder(RungCode rung, sync::ChirpOrder order) {
+    return test::kMeasuringBuild || (order == sync::ChirpOrder::DownUp) == (rung.value % 2 == 1);
+}
+
 }  // namespace
 
 // Codex on 1c5d18a3: the chirp under the final limit, every OFDM rung at its held (C, L) (its own
@@ -247,10 +253,7 @@ ULTRA_TEST(theFinalLimitLeavesTheChirpsLevel) {
                 byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56U);
             for (const sync::ChirpOrder order :
                  {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
-                if constexpr (!test::kMeasuringBuild) {
-                    const bool down_up = order == sync::ChirpOrder::DownUp;
-                    if (down_up != (rung.code.value % 2 == 1)) continue;
-                }
+                if (!readsOrder(rung.code, order)) continue;
                 const OfdmKeyDown key_down =
                     ofdmKeyDown(frame->tables, air, order,
                                 {.peak = 0.5,
