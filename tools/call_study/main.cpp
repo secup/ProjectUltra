@@ -13,6 +13,10 @@
 //   callee's 16 words (16 x 1716 x 15), over all bins: an augmented rule, never a bound on a
 //   bounded-only one (the journal keeps both maxima; audit_changed counts its effect). A rival
 //   equal to the callee's best is inconclusive: rejected and counted.
+// - glrt (PLAN2.md): the callee's best template w0 clears Z, and D = Z(w0) - Z(w) clears delta_7
+//   against the strongest word at distance 7 from w0 (all 25,740) and delta_13 against the
+//   strongest at 8 or more (the decoder's candidates so filtered, and the callee's other 15
+//   words), each rival at its own best bin with w0 at that bin. Otherwise undecided.
 // --noise lead: the noise mean from the 2 s idle lead (464 bins), so Z / 13 ~ F(26, 928) under
 //   noise (Codex); --noise known: from a 300 s record of the receiver's own, Gamma(13, 1).
 // pd: success is the callee's address AND the caller's deaf-after class; a class too low (it
@@ -51,7 +55,15 @@ constexpr double kAlpha = 1e-6;
 constexpr int kTemplates = 48;
 constexpr double kNoiseWords = 268435456.0 * 3.0;  // 2^28 words x 3 bins
 constexpr std::array<double, 3> kCfoBins{0.0, -4.8, 4.8};
-constexpr std::array<const char*, 3> kRules{"decode", "top7", "veto"};
+constexpr std::array<const char*, 4> kRules{"decode", "top7", "veto", "glrt"};
+constexpr int kGlrt = 3;
+// glrt's margins {delta_7, delta_13} at alpha 1e-4 over 48 hypotheses (PLAN2.md, margin.py),
+// rounded up at the sixth decimal; main checks them against the law.
+constexpr double kGlrtAlpha = 1e-4;
+constexpr std::array<int, 2> kMarginDistances{7, 13};
+constexpr std::array<double, 2> kMarginsLead{21.565239, 27.253776};
+constexpr std::array<double, 2> kMarginsKnown{21.193541, 26.746727};
+constexpr double kMarginRounding = 1e-6;
 
 std::vector<double> parseList(const std::string& s) {
     std::vector<double> v;
@@ -157,6 +169,27 @@ int topSegments(const Energies& e, const Word& w) {
     return n;
 }
 
+// A glrt comparator class's strongest word, at its own best bin.
+struct Comparator {
+    Word word{};
+    int distance = -1;       // from w0
+    int bin = -1;            // its best bin (kCfoBins' index)
+    double z = -1.0;         // its Z there
+    double d = 0.0;          // Z(w0) - Z(w) at its bin: the shared segments cancel
+    double d_own_bin = 0.0;  // the same at w0's bin (journal)
+};
+
+// The sent word's metrics, from the trial's truth: no decision reads them (PLAN2.md).
+struct Sent {
+    bool known = false;
+    double z = -1.0;         // its Z at its best bin
+    int distance = -1;       // from w0
+    bool uncovered = false;  // its class's comparator below it
+    double eps_own_bin =
+        -1.0;  // w0's tone energy over its, on the segments they differ, at w0's bin
+    double eps_sent_bin = -1.0;  // the same at its best bin
+};
+
 // One candidate, over all bins.
 struct Verdict {
     double own = 0.0;  // the callee's best template
@@ -169,22 +202,64 @@ struct Verdict {
     double searched = 0.0;  // the bounded search's best non-own word, over all bins
     double audited = 0.0;   // the best distance-7 neighbour of the callee's 16, over all bins
     double rival() const { return std::max(searched, audited); }
+    Word w0{};  // the callee's best template
+    int own_bin = -1;
+    Comparator near, far;  // glrt's classes
+    Sent sent;
 };
 
+// The strongest of `words` at its own best bin, with D against w0 at that bin and at w0's.
+template <typename Each>
+Comparator strongest(const std::array<Energies, 3>& e, const Word& w0, int own_bin, Each each) {
+    Comparator c;
+    for (int b = 0; b < 3; ++b)
+        each([&](const Word& w) {
+            const double z = score(e[static_cast<std::size_t>(b)], w);
+            if (z > c.z) {
+                c.z = z;
+                c.word = w;
+                c.bin = b;
+            }
+        });
+    if (c.bin < 0) return c;
+    c.distance = distance(c.word, w0);
+    c.d = score(e[static_cast<std::size_t>(c.bin)], w0) - c.z;
+    const Energies& own = e[static_cast<std::size_t>(own_bin)];
+    c.d_own_bin = score(own, w0) - score(own, c.word);
+    return c;
+}
+
+// Sum over the segments where a and b differ of a's tone energy over b's.
+double energyRatio(const Energies& e, const Word& a, const Word& b) {
+    double ea = 0.0, eb = 0.0;
+    for (int k = 0; k < kSegments; ++k) {
+        const auto kk = static_cast<std::size_t>(k);
+        if (a[kk] == b[kk]) continue;
+        ea += e[kk][a[kk]];
+        eb += e[kk][b[kk]];
+    }
+    return eb > 0.0 ? ea / eb : -1.0;
+}
+
 Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double cfo_hz,
-              double noise_bin, std::uint32_t hash) {
+              double noise_bin, std::uint32_t hash, const Word* sent = nullptr) {
     std::array<Word, 16> mine{};
     for (int d = 0; d < 16; ++d)
         mine[static_cast<std::size_t>(d)] = encode(messageOf(hash, d));
     const Agreements& t = agreements();
     Verdict v;
-    for (const double bin : kCfoBins) {
-        const Energies e = measure(x, first, cfo_hz + bin, 0.0, noise_bin);
+    std::array<Energies, 3> energies{};
+    for (std::size_t b = 0; b < kCfoBins.size(); ++b)
+        energies[b] = measure(x, first, cfo_hz + kCfoBins[b], 0.0, noise_bin);
+    for (std::size_t b = 0; b < kCfoBins.size(); ++b) {
+        const Energies& e = energies[b];
         for (int d = 0; d < 16; ++d) {
             const double z = score(e, mine[static_cast<std::size_t>(d)]);
             if (z > v.own) {
                 v.own = z;
                 v.own_deaf = d;
+                v.w0 = mine[static_cast<std::size_t>(d)];
+                v.own_bin = static_cast<int>(b);
                 v.own_top = topSegments(e, mine[static_cast<std::size_t>(d)]);
                 std::array<double, kSegments> parts{};
                 for (int k = 0; k < kSegments; ++k)
@@ -197,7 +272,7 @@ Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double 
                     v.own_weak7 += parts[static_cast<std::size_t>(k)];
             }
         }
-        const Word won = decode(e);
+        const Word won = *decode(e);
         const double z_won = score(e, won);
         if (z_won > v.winner) {
             v.winner = z_won;
@@ -205,7 +280,9 @@ Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double 
             v.winner_mine = it != mine.end();
             v.winner_deaf = v.winner_mine ? static_cast<int>(it - mine.begin()) : -1;
         }
-        v.searched = std::max(v.searched, score(e, decode(e, mine)));
+        const auto other = decode(
+            e, [&](const Word& w) { return std::find(mine.begin(), mine.end(), w) == mine.end(); });
+        if (other) v.searched = std::max(v.searched, score(e, *other));
         for (const Word& w : mine)
             for (const Word& dv : t.values)
                 for (std::uint8_t a = 1; a < 16; ++a) {
@@ -217,24 +294,77 @@ Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double 
                     v.audited = std::max(v.audited, z);
                 }
     }
+    // glrt's classes, by distance from the selected w0, each filtered before its maximum.
+    v.near = strongest(energies, v.w0, v.own_bin, [&](const auto& visit) {
+        for (const Word& dv : t.values)
+            for (std::uint8_t a = 1; a < 16; ++a) {
+                Word w = v.w0;
+                for (int k = 0; k < kSegments; ++k) {
+                    const auto kk = static_cast<std::size_t>(k);
+                    w[kk] = static_cast<std::uint8_t>(w[kk] ^ gfMul(a, dv[kk]));
+                }
+                visit(w);
+            }
+    });
+    auto far_enough = [&](const Word& w) { return distance(w, v.w0) >= 8; };
+    std::array<std::optional<Word>, 3> decoded{};
+    for (std::size_t b = 0; b < kCfoBins.size(); ++b)
+        decoded[b] = decode(energies[b], far_enough);
+    v.far = strongest(energies, v.w0, v.own_bin, [&](const auto& visit) {
+        for (const auto& w : decoded)
+            if (w) visit(*w);
+        for (const Word& w : mine)
+            if (far_enough(w)) visit(w);
+    });
+    if (sent != nullptr) {  // the truth, after everything a decision reads
+        Sent& s = v.sent;
+        s.known = true;
+        int sent_bin = 0;
+        for (int b = 0; b < 3; ++b) {
+            const double z = score(energies[static_cast<std::size_t>(b)], *sent);
+            if (z > s.z) {
+                s.z = z;
+                sent_bin = b;
+            }
+        }
+        s.distance = distance(*sent, v.w0);
+        if (s.distance > 0) {
+            const Comparator& c = s.distance == kMarginDistances[0] ? v.near : v.far;
+            s.uncovered = c.z < s.z;
+            s.eps_own_bin = energyRatio(energies[static_cast<std::size_t>(v.own_bin)], v.w0, *sent);
+            s.eps_sent_bin = energyRatio(energies[static_cast<std::size_t>(sent_bin)], v.w0, *sent);
+        }
+    }
     return v;
 }
 
 struct Decision {
     bool accept = false;
-    bool inconclusive = false;
+    bool inconclusive = false;  // veto: a tie; glrt: undecided after presence
     int deaf = -1;
+};
+
+struct Levels {
+    double z = 0.0, z_c = 0.0;
+    std::array<double, 2> margins{};
 };
 
 // veto's rival: the augmented one (search and audit), or the bounded search's alone, which
 // shows what the exhaustive audit changed; the bounded rule is never claimed from the augmented.
-Decision decide(const Verdict& v, int rule, double z, double z_c, bool bounded = false) {
+Decision decide(const Verdict& v, int rule, const Levels& levels, bool bounded = false) {
+    const double z = levels.z, z_c = levels.z_c;
     Decision d;
     if (rule == 0) {  // decode
         d.accept = v.winner_mine && v.winner >= z;
         d.deaf = v.winner_deaf;
     } else if (rule == 1) {  // top7
         d.accept = v.own >= z && v.own_top >= 7;
+        d.deaf = v.own_deaf;
+    } else if (rule == kGlrt) {
+        if (v.own >= z) {
+            d.accept = v.near.d > levels.margins[0] && v.far.d > levels.margins[1];
+            d.inconclusive = !d.accept;
+        }
         d.deaf = v.own_deaf;
     } else {  // veto
         const double rival = bounded ? v.searched : v.rival();
@@ -249,8 +379,9 @@ Decision decide(const Verdict& v, int rule, double z, double z_c, bool bounded =
 
 struct Tally {
     long trials = 0, chirp_miss = 0, detect = 0, search_loss = 0, audit_beat = 0, audit_changed = 0;
-    std::array<long, 3> accept{}, success{}, deaf_low{}, deaf_high{}, inconclusive{};
-    double own_sum = 0.0;
+    std::array<long, 4> accept{}, success{}, deaf_low{}, deaf_high{}, inconclusive{};
+    long uncovered = 0;
+    double own_sum = 0.0, eps_max = -1.0;
 };
 
 }  // namespace
@@ -304,6 +435,18 @@ int main(int argc, char** argv) {
     };
     const double z = thresholdAt(kAlpha / kTemplates);
     const double z_c = thresholdAt(0.01 / kNoiseWords);
+    Levels levels{z, z_c, known ? kMarginsKnown : kMarginsLead};
+    // The pinned margins hold the law at alpha / 48, and rounding moved them by less than its unit.
+    const int margin_bins = known ? 0 : lead_bins;
+    for (std::size_t i = 0; i < 2; ++i) {
+        const double target = kGlrtAlpha / kTemplates;
+        const double m = levels.margins[i];
+        if (marginTail(kMarginDistances[i], margin_bins, m) > target ||
+            marginTail(kMarginDistances[i], margin_bins, m - kMarginRounding) <= target) {
+            std::fprintf(stderr, "margin %zu (%.6f) disagrees with its law\n", i, m);
+            return 4;
+        }
+    }
     const double known_bin = known ? knownNoiseBin() : 0.0;
     const Address fixed = clustered ? clusteredAddress(0.0005) : Address{};
     std::FILE* journal = journal_path.empty() ? nullptr : std::fopen(journal_path.c_str(), "w");
@@ -329,6 +472,8 @@ int main(int argc, char** argv) {
         clustered ? ", clustered address" : "");
     std::printf("# thresholds exact: Z %.17g Z_c %.17g%s\n", z, z_c,
                 known ? " (Gamma(13): an approximation, the known mean is itself measured)" : "");
+    std::printf("# glrt margins: delta_7 %.6f delta_13 %.6f (alpha %g over %d hypotheses)\n",
+                levels.margins[0], levels.margins[1], kGlrtAlpha, kTemplates);
     if (known) std::printf("# known noise bin mean %.17g\n", known_bin);
     if (journal != nullptr)
         journal_ok &= std::fprintf(journal, "# Z %.17g Z_c %.17g noise %s known_bin %.17g\n", z,
@@ -344,7 +489,10 @@ int main(int argc, char** argv) {
                          "# test snr seed window chirp own_hash own_deaf sent_hash sent_deaf own "
                          "own_class own_top own_weak7 winner winner_mine winner_class searched "
                          "audited g_unique g_shared decode(acc class tie) top7(acc class tie) "
-                         "veto(acc class tie) veto_bounded(acc class tie)\n") > 0;
+                         "veto(acc class tie) veto_bounded(acc class tie) own_bin "
+                         "near(dist bin z d d_own_bin) far(dist bin z d d_own_bin) "
+                         "glrt(acc class undecided) sent(z dist uncovered eps_own_bin "
+                         "eps_sent_bin)\n") > 0;
     // One journal row: every score unrounded, every rule's decision.
     auto journalRow = [&](const char* name, double snr, std::uint64_t seed, long window, bool chirp,
                           const Address& me, const Message& sent, const Verdict& v, double gu,
@@ -358,12 +506,22 @@ int main(int argc, char** argv) {
                          me.hash, me.deaf, hashOf(sent), static_cast<int>(sent[kMessage - 1]),
                          v.own, v.own_deaf, v.own_top, v.own_weak7, v.winner, v.winner_mine ? 1 : 0,
                          v.winner_deaf, v.searched, v.audited, gu, gs) > 0;
-        for (int r = 0; r < 4; ++r) {
-            const Decision d = decide(v, std::min(r, 2), z, z_c, r == 3);
+        auto decision = [&](const Decision& d) {
             journal_ok &= std::fprintf(journal, " %d %d %d", d.accept ? 1 : 0, d.deaf,
                                        d.inconclusive ? 1 : 0) > 0;
-        }
-        journal_ok &= std::fprintf(journal, "\n") > 0;
+        };
+        for (int r = 0; r < 3; ++r)
+            decision(decide(v, r, levels));
+        decision(decide(v, 2, levels, true));
+        journal_ok &= std::fprintf(journal, " %d", v.own_bin) > 0;
+        for (const Comparator* c : {&v.near, &v.far})
+            journal_ok &= std::fprintf(journal, " %d %d %.17g %.17g %.17g", c->distance, c->bin,
+                                       c->z, c->d, c->d_own_bin) > 0;
+        decision(decide(v, kGlrt, levels));
+        // The truth last: written after the decision, read by none.
+        journal_ok &=
+            std::fprintf(journal, " %.17g %d %d %.17g %.17g\n", v.sent.z, v.sent.distance,
+                         v.sent.uncovered ? 1 : 0, v.sent.eps_own_bin, v.sent.eps_sent_bin) > 0;
     };
 
     if (test == "null") {
@@ -373,9 +531,9 @@ int main(int argc, char** argv) {
             z_at[q] = thresholdAt(alphas[q] / kTemplates);
         std::printf(
             "# per-seed counts only (a seed's windows share its noise estimate): seed windows "
-            "own>z(1e-1..1e-4) winner>z(1e-1..1e-4) accept(decode top7 veto)\n");
+            "own>z(1e-1..1e-4) winner>z(1e-1..1e-4) accept(decode top7 veto glrt)\n");
         std::array<long, 4> own_total{}, winner_total{};
-        std::array<long, 3> accept_total{};
+        std::array<long, kRules.size()> accept_total{};
         long windows_total = 0;
         std::atomic<int> next{0};
         auto worker = [&]() {
@@ -388,7 +546,7 @@ int main(int argc, char** argv) {
                 const double bin = known ? known_bin : rec.noise_bin;
                 long windows = 0;
                 std::array<long, 4> own{}, winner{};
-                std::array<long, 3> accept{};
+                std::array<long, kRules.size()> accept{};
                 std::vector<Verdict> verdicts;
                 for (std::size_t s = rec.first; s + kSegment * kSegments <= rec.analytic.size();
                      s += kSegment * kSegments) {
@@ -399,24 +557,24 @@ int main(int argc, char** argv) {
                         own[q] += v.own >= z_at[q] ? 1 : 0;
                         winner[q] += v.winner >= z_at[q] ? 1 : 0;
                     }
-                    for (int r = 0; r < 3; ++r)
-                        accept[static_cast<std::size_t>(r)] += decide(v, r, z, z_c).accept ? 1 : 0;
+                    for (std::size_t r = 0; r < kRules.size(); ++r)
+                        accept[r] += decide(v, static_cast<int>(r), levels).accept ? 1 : 0;
                 }
                 const std::lock_guard<std::mutex> guard(lock);
                 const Address me{hash, -1};
                 for (std::size_t w = 0; w < verdicts.size(); ++w)
                     journalRow("null", 0.0, seed, static_cast<long>(w), true, me, Message{},
                                verdicts[w], -1.0, -1.0);
-                std::printf("%llu %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\n",
+                std::printf("%llu %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\n",
                             static_cast<unsigned long long>(seed), windows, own[0], own[1], own[2],
                             own[3], winner[0], winner[1], winner[2], winner[3], accept[0],
-                            accept[1], accept[2]);
+                            accept[1], accept[2], accept[3]);
                 windows_total += windows;
                 for (std::size_t q = 0; q < 4; ++q) {
                     own_total[q] += own[q];
                     winner_total[q] += winner[q];
                 }
-                for (std::size_t r = 0; r < 3; ++r)
+                for (std::size_t r = 0; r < kRules.size(); ++r)
                     accept_total[r] += accept[r];
             }
         };
@@ -428,16 +586,18 @@ int main(int argc, char** argv) {
         std::printf(
             "# sums of per-seed counts (not independent trials): windows %ld; own>z %ld %ld %ld "
             "%ld; winner>z %ld %ld %ld %ld; "
-            "accepted decode %ld top7 %ld veto %ld\n",
+            "accepted decode %ld top7 %ld veto %ld glrt %ld\n",
             windows_total, own_total[0], own_total[1], own_total[2], own_total[3], winner_total[0],
             winner_total[1], winner_total[2], winner_total[3], accept_total[0], accept_total[1],
-            accept_total[2]);
+            accept_total[2], accept_total[3]);
         return finish();
     }
 
     std::printf(
         "# snr rule trials chirp_miss detect accept success deaf_low deaf_high "
-        "inconclusive search_loss audit_beat audit_changed p_success own_mean\n");
+        "inconclusive search_loss audit_beat audit_changed p_success own_mean uncovered eps_max\n"
+        "# (inconclusive: veto's ties, glrt's undecided after presence; uncovered and eps_max are "
+        "the trial's, from the sent word)\n");
     for (const double snr : snrs) {
         Tally total;
         std::atomic<int> next{0};
@@ -480,17 +640,19 @@ int main(int argc, char** argv) {
                     o.chirp_miss = 1;
                 } else {
                     if (heard.noise_bins != lead_bins) std::abort();
+                    const Word sent_word = encode(sent);
                     v = judge(heard.analytic, heard.first, heard.cfo_hz,
-                              known ? known_bin : heard.noise_bin, me.hash);
+                              known ? known_bin : heard.noise_bin, me.hash, &sent_word);
                     o.detect = v.own >= z ? 1 : 0;
                     o.search_loss = v.own > v.winner ? 1 : 0;
                     o.audit_beat = v.audited > v.searched ? 1 : 0;
                     o.audit_changed =
-                        decide(v, 2, z, z_c).accept != decide(v, 2, z, z_c, true).accept ? 1 : 0;
+                        decide(v, 2, levels).accept != decide(v, 2, levels, true).accept ? 1 : 0;
                     o.own_sum = v.own;
-                    for (int r = 0; r < 3; ++r) {
-                        const auto rr = static_cast<std::size_t>(r);
-                        const Decision d = decide(v, r, z, z_c);
+                    o.uncovered = v.sent.uncovered ? 1 : 0;
+                    o.eps_max = std::max(v.sent.eps_own_bin, v.sent.eps_sent_bin);
+                    for (std::size_t rr = 0; rr < kRules.size(); ++rr) {
+                        const Decision d = decide(v, static_cast<int>(rr), levels);
                         o.accept[rr] = d.accept ? 1 : 0;
                         o.inconclusive[rr] = d.inconclusive ? 1 : 0;
                         // A near call always differs in address and class (the monic difference
@@ -512,7 +674,9 @@ int main(int argc, char** argv) {
                 total.audit_beat += o.audit_beat;
                 total.audit_changed += o.audit_changed;
                 total.own_sum += o.own_sum;
-                for (std::size_t r = 0; r < 3; ++r) {
+                total.uncovered += o.uncovered;
+                total.eps_max = std::max(total.eps_max, o.eps_max);
+                for (std::size_t r = 0; r < kRules.size(); ++r) {
                     total.accept[r] += o.accept[r];
                     total.success[r] += o.success[r];
                     total.deaf_low[r] += o.deaf_low[r];
@@ -526,14 +690,16 @@ int main(int argc, char** argv) {
             pool.emplace_back(worker);
         for (auto& t : pool)
             t.join();
-        for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t r = 0; r < kRules.size(); ++r)
             std::printf(
-                "%6.2f %-6s %4ld %4ld %4ld %4ld %4ld %3ld %3ld %3ld %4ld %4ld %4ld %.4f %.2f\n",
+                "%6.2f %-6s %4ld %4ld %4ld %4ld %4ld %3ld %3ld %3ld %4ld %4ld %4ld %.4f %.2f %4ld "
+                "%.4f\n",
                 snr, kRules[r], total.trials, total.chirp_miss, total.detect, total.accept[r],
                 total.success[r], total.deaf_low[r], total.deaf_high[r], total.inconclusive[r],
                 total.search_loss, total.audit_beat, total.audit_changed,
                 static_cast<double>(total.success[r]) / static_cast<double>(total.trials),
-                total.own_sum / static_cast<double>(std::max(1L, total.trials - total.chirp_miss)));
+                total.own_sum / static_cast<double>(std::max(1L, total.trials - total.chirp_miss)),
+                total.uncovered, total.eps_max);
         std::fflush(stdout);
     }
     return finish();

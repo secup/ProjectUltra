@@ -168,7 +168,7 @@ double score(const Energies& e, const Word& w) {
     return z;
 }
 
-Word decode(const Energies& e, std::span<const Word> exclude) {
+std::optional<Word> decode(const Energies& e, const std::function<bool(const Word&)>& admit) {
     // Per segment, the tones in decreasing energy, and the reliability top - second.
     std::array<std::array<std::uint8_t, kTones>, kSegments> order{};
     std::array<double, kSegments> reliability{};
@@ -219,14 +219,11 @@ Word decode(const Energies& e, std::span<const Word> exclude) {
     for (int j = 0; j < kMessage; ++j)
         y0[static_cast<std::size_t>(j)] =
             order[static_cast<std::size_t>(info[static_cast<std::size_t>(j)])][0];
-    auto excluded = [&](const Word& w) {
-        return std::find(exclude.begin(), exclude.end(), w) != exclude.end();
-    };
-    Word best{};
+    std::optional<Word> best;
     double best_z = -1.0;
     auto consider = [&](const std::array<std::uint8_t, kMessage>& y) {
         const Word w = build(y);
-        if (excluded(w)) return;
+        if (admit && !admit(w)) return;
         const double z = score(e, w);
         if (z > best_z) {
             best_z = z;
@@ -256,6 +253,13 @@ Word decode(const Energies& e, std::span<const Word> exclude) {
                     consider(y);
                 }
     return best;
+}
+
+int distance(const Word& a, const Word& b) {
+    int d = 0;
+    for (int k = 0; k < kSegments; ++k)
+        d += a[static_cast<std::size_t>(k)] != b[static_cast<std::size_t>(k)] ? 1 : 0;
+    return d;
 }
 
 double gammaTail(int k, double z) {
@@ -331,6 +335,28 @@ double ratioThreshold(int k, int n, double alpha) {
         (ratioTail(k, n, mid) > alpha ? lo : hi) = mid;
     }
     return 0.5 * (lo + hi);
+}
+
+double marginTail(int k, int n, double d) {
+    // G1 - G2 given G1 > G2 + d: e^-x sum_{j<k} x^j / j! weighted by G2's law, summed in closed
+    // form; the lead floor averages e^(-d s) (d s)^m over s = Gn / n ~ Gamma(n, 1 / n).
+    double total = 0.0;
+    for (int j = 0; j < k; ++j)
+        for (int i = 0; i <= j; ++i) {
+            const int m = j - i;
+            const double c =
+                std::exp(std::lgamma(k + i) - std::lgamma(k) - (k + i) * std::log(2.0) -
+                         std::lgamma(m + 1.0) - std::lgamma(i + 1.0));
+            if (n == 0) {
+                total += c * std::pow(d, m) * std::exp(-d);
+            } else {
+                const double nn = n;
+                total += c * std::pow(d, m) *
+                         std::exp(std::lgamma(nn + m) - std::lgamma(nn) - m * std::log(nn) -
+                                  (nn + m) * std::log1p(d / nn));
+            }
+        }
+    return total;
 }
 
 }  // namespace cs

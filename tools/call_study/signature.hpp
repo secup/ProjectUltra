@@ -9,6 +9,8 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -58,8 +60,11 @@ double noiseBin(std::span<const std::complex<float>> x, std::size_t from, std::s
 double score(const Energies& e, const Word& w);  // the fixed-template statistic Z
 // Bounded ordered-statistics decode: the 7 most reliable segments as the information set, their
 // best tones, every single substitution and the pairs among the next three tones (295 words).
-// With `exclude`, the best of those words that is none of `exclude` (the strongest competitor).
-Word decode(const Energies& e, std::span<const Word> exclude = {});
+// With `admit`, the best of those words it admits (a class filtered before its maximum); none
+// when it admits none.
+std::optional<Word> decode(const Energies& e,
+                           const std::function<bool(const Word&)>& admit = nullptr);
+int distance(const Word& a, const Word& b);
 
 double gammaTail(int k, double z);           // P(Gamma(k, 1) > z): Z's law under noise
 double gammaThreshold(int k, double alpha);  // z with gammaTail(k, z) = alpha
@@ -67,5 +72,8 @@ double gammaThreshold(int k, double alpha);  // z with gammaTail(k, z) = alpha
 // X ~ Gamma(k, 1), Y ~ Gamma(n, 1), so Z / k ~ F(2k, 2n) (Codex).
 double ratioTail(int k, int n, double z);
 double ratioThreshold(int k, int n, double alpha);
+// The margin's law (PLAN2.md): P(D > d), D = (G1 - G2) / (Gn / n), G1, G2 ~ Gamma(k, 1),
+// Gn ~ Gamma(n, 1); n = 0 for a known floor (Gn / n = 1).
+double marginTail(int k, int n, double d);
 
 }  // namespace cs
