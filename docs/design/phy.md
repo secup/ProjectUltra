@@ -857,11 +857,14 @@ its true error on ITU Good at 25 dB.
     - The Doppler's evidence is read at the delay step chosen first, and pools only with frames
       read at the same step (`PriorEvidence::doppler`, one per delay step).
     - The pool sets the choice, never the fit: each term's least, which prices this frame's
-      estimate and its residual (`PriorChoice::fit`), is the frame's own, a property of its
-      realisation. Pooled, five white frames held the first Poor frames' fit narrow after the
-      choice had followed the channel (Codex, 200 sessions a shape at 96a934e1: the switch's f7
-      meter 0.09 dB (500 Hz) and 0.12 dB (wideband) below each frame alone's, f8 0.05; the fit
-      carried 0.085 of 0.086 dB at 500 Hz).
+      estimate and its residual (`PriorChoice::fit`), is the frame's own. A pooled fit is stale
+      after a change, and the two directions differ: one learned on a still channel prices a
+      fading frame's estimate too smooth and reads its noise high (the meter low: Codex, 200
+      sessions a shape at 96a934e1, white then Poor, f7 0.09 dB (500 Hz) and 0.12 dB (wideband)
+      below each frame alone's, f8 0.05, the fit carrying 0.085 of 0.086 dB); one learned on a
+      fading channel would price a still frame's too rough and read its noise low, the meter's
+      dangerous direction. The frame's own cannot do either. Its cost is the fit's share of a
+      still channel's gain (wideband AWGN -2 dB 0.88 -> 0.94 of each frame alone).
     - Why pooled and not a finer ladder: the frames whose Doppler stays above an eighth are not
       at the ladder's end; their own evidence could not narrow them.
     - Measured (`test_ofdm_prior_pool.cpp`, ten-frame calls, frames 2-10, true error over the
