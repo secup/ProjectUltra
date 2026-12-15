@@ -10,6 +10,7 @@
 #include "base/design_channel.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
 #include "engine/call_trace.hpp"
 #include "engine/data_geometry.hpp"
@@ -70,9 +71,14 @@ std::vector<float> interferingChirp(ChirpOrder order) {
     return audio;
 }
 
-// The wanted path falls into a null for the two sweeps. The other radio
-// overlaps them at B. Preserve the noise, B's monitor and A's payload, including
-// the payload filter's lead inside the closing gap.
+// Erased is the idealised worst case of perfect cancellation over both
+// sweeps. Attenuated leaves the wanted signal 30 dB down across the band.
+// Both isolate mark confusion from frequency-selective fading.
+enum class SweepPath : std::uint8_t { Erased, Attenuated };
+
+// Arrange a worst-case overlap. The foreign station keys at A's burst onset
+// so its delayed chirp reaches B inside the wanted sweep window.
+// Preserve the noise, B's monitor and A's payload, including its filter lead.
 struct Collision {
     int turn;
     ChirpOrder heard;
@@ -81,14 +87,17 @@ struct Collision {
     SampleTime start = -1;
     std::size_t pos = 0;
     bool matches = true;
+    double lost_gain;
 
-    Collision(int burst, ChirpOrder order)
+    Collision(int burst, ChirpOrder order, SweepPath path)
         : turn(burst),
           heard(order),
           wanted(sync::dualChirp(
               sync::kWideChirp, StationSettings{}.peak,
               order == ChirpOrder::UpDown ? ChirpOrder::DownUp : ChirpOrder::UpDown)),
-          other(interferingChirp(order)) {
+          other(interferingChirp(order)),
+          lost_gain(path == SweepPath::Erased ? kPathGain
+                                              : kPathGain * (1.0 - amplitudeRatioFromDb(-30.0))) {
         wanted.resize(static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp) +
                                                sync::sweepSamples(sync::kWideChirp)));
     }
@@ -103,7 +112,7 @@ struct Collision {
             if (pos == 0 && sent == 0.0F) continue;
             if (pos == 0) start = t;
             if (pos < wanted.size()) matches = matches && sent == wanted[pos];
-            const double lost = pos < wanted.size() ? kPathGain * sent : 0.0;
+            const double lost = pos < wanted.size() ? lost_gain * sent : 0.0;
             b.heard[i] += static_cast<float>(other[pos] - lost);
             ++pos;
         }
@@ -194,7 +203,7 @@ void transfer(std::uint64_t seed, int faded_turns, Collision* collision = nullpt
         if (a.saw(StationEventKind::Disconnected) && b.saw(StationEventKind::Disconnected) &&
             a.core.settled() && b.core.settled())
             break;
-        // A deep fade in shared SNR through the selected DATA key-downs.
+        // Raise the noise at both stations through the selected DATA key-downs.
         // Cut just the path back to A for the first reply in the loss cases.
         a.deaf_to_peer = collision != nullptr && !a.saw(StationEventKind::AckHeard);
         const double rms = a.sent <= faded_turns ? kNoisy : kQuiet;
@@ -210,6 +219,19 @@ void transfer(std::uint64_t seed, int faded_turns, Collision* collision = nullpt
     if (collision) collision->check(b, received);
     checkFile(a, b, file, received);
 }
+
+void falseStepDown(SweepPath path) {
+    Collision collision(2, ChirpOrder::DownUp, path);
+    // Keep both upper rungs in the fade for one unanswered run apiece.
+    transfer(0, 2 * link::kUnheardTurnsToStepDown, &collision);
+}
+
+void hiddenStepDown(SweepPath path) {
+    Collision collision(3, ChirpOrder::UpDown, path);
+    // A hears the repeated command, then B misreads the first changed mark.
+    transfer(0, 2, &collision);
+}
+
 }  // namespace
 
 ULTRA_TEST(aFileFollowsTheFadeAcrossTwoRobustRungs) {
@@ -219,15 +241,19 @@ ULTRA_TEST(aFileFollowsTheFadeAcrossTwoRobustRungs) {
 }
 
 ULTRA_TEST(aLostCommandAndAFalseStepDown) {
-    Collision collision(2, ChirpOrder::DownUp);
-    // Keep both upper rungs in the fade for one unanswered run apiece.
-    transfer(0, 2 * link::kUnheardTurnsToStepDown, &collision);
+    falseStepDown(SweepPath::Erased);
 }
 
 ULTRA_TEST(aLostCommandAndAHiddenStepDown) {
-    Collision collision(3, ChirpOrder::UpDown);
-    // A hears the repeated command, then B misreads the first changed mark.
-    transfer(0, 2, &collision);
+    hiddenStepDown(SweepPath::Erased);
+}
+
+ULTRA_TEST(aWeakMarkFalselySignalsAStepDown) {
+    falseStepDown(SweepPath::Attenuated);
+}
+
+ULTRA_TEST(aWeakMarkHidesAStepDown) {
+    hiddenStepDown(SweepPath::Attenuated);
 }
 
 }  // namespace ultra::engine
