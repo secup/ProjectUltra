@@ -4,6 +4,7 @@ Fails closed: every planned file, header, grid point, rule row, trial count, nul
 checked before any number is computed, by explicit tests that hold under python -O.
 The screen judges `glrt` alone; plan 1's rules are reported next to it, descriptively.
 Usage: python -I analyse2.py <run directory> (the 34 tables named as RUNS.txt names them)."""
+import math
 import os
 import random
 import re
@@ -158,6 +159,10 @@ for ch in CHANNELS:
         bad = [x["snr"] for x in g if x["accept"]]
         if acc:
             passed = False
+        for x in g:  # genie sync: every trial heard, every ratio measured
+            require(x["miss"] == 0, "%s: %g genie near cell with chirp misses" % (name, x["snr"]))
+            require(math.isfinite(x["eps_max"]) and x["eps_max"] >= 0.0,
+                    "%s: %g leakage ratio unmeasured or not finite" % (name, x["snr"]))
         loud = max(x["eps_max"] for x in g if x["snr"] >= LOUD)
         eps_loud.append(loud)
         others = " ".join("%s %d" % (r, sum(rows[(snr, r)]["accept"] for snr in GRID_NEAR))

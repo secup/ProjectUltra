@@ -252,7 +252,9 @@ Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double 
     for (int d = 0; d < 16; ++d)
         mine[static_cast<std::size_t>(d)] = encode(messageOf(hash, d));
     const Agreements& t = agreements();
+    if (!(noise_bin > 0.0) || !std::isfinite(noise_bin)) std::abort();
     Verdict v;
+    v.own = -1.0;  // so the first template, even at zero energy, selects w0 and its bin
     std::array<Energies, 3> energies{};
     for (std::size_t b = 0; b < kCfoBins.size(); ++b)
         energies[b] = measure(x, first, cfo_hz + kCfoBins[b], 0.0, noise_bin);
@@ -311,15 +313,22 @@ Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double 
                 visit(w);
             }
     });
+    // The far pool: every word the decoder generates at any bin, at distance 8 or more, and the
+    // callee's other words; each is then scored at every bin (strongest), so a word generated at
+    // one bin competes at all three. In generation order, bin by bin, so ties keep the first.
     auto far_enough = [&](const Word& w) { return distance(w, v.w0) >= 8; };
-    std::array<std::optional<Word>, 3> decoded{};
+    std::vector<Word> pool;
     for (std::size_t b = 0; b < kCfoBins.size(); ++b)
-        decoded[b] = decode(energies[b], far_enough);
+        decode(energies[b], [&](const Word& w) {
+            if (!far_enough(w)) return false;
+            pool.push_back(w);
+            return true;
+        });
+    for (const Word& w : mine)
+        if (far_enough(w)) pool.push_back(w);
     v.far = strongest(energies, v.w0, v.own_bin, [&](const auto& visit) {
-        for (const auto& w : decoded)
-            if (w) visit(*w);
-        for (const Word& w : mine)
-            if (far_enough(w)) visit(w);
+        for (const Word& w : pool)
+            visit(w);
     });
     if (sent != nullptr) {  // the truth, after everything a decision reads
         Sent& s = v.sent;
@@ -702,7 +711,7 @@ int main(int argc, char** argv) {
         for (std::size_t r = 0; r < kRules.size(); ++r)
             std::printf(
                 "%6.2f %-6s %4ld %4ld %4ld %4ld %4ld %3ld %3ld %3ld %4ld %4ld %4ld %.4f %.2f %4ld "
-                "%.4f\n",
+                "%.17g\n",
                 snr, kRules[r], total.trials, total.chirp_miss, total.detect, total.accept[r],
                 total.success[r], total.deaf_low[r], total.deaf_high[r], total.inconclusive[r],
                 total.search_loss, total.audit_beat, total.audit_changed,
