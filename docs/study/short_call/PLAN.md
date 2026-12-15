@@ -56,8 +56,12 @@ these, and no more smoke runs.
 3. `--test near`, all three rules, genie: a call to a neighbour sharing six random tones, AWGN,
    Good, Moderate, Poor, at -12 to +10 dB in 2 dB steps and +25 dB (the danger window is a
    competitor loud enough to lift the callee's template through the shared tones but not itself
-   credible, so the cells span the floor up), with the callee's address random and clustered
-   (`--worst`), 400 trials a cell.
+   credible, so the cells span the floor up), 400 trials a cell, reported separately for three
+   pairings: a random neighbour; the clustered callee address (`--worst`); and the worst pair
+   (`--pair worst`, Mac): of all 1716 six-segment sets, the neighbour whose 7 unique tones have
+   the most coherent mean phasor at the profile's ray delay (0.5 / 1 / 2 ms; AWGN uses 0.5), so
+   on two equal rays its unique tones fade together while the shared ones stay up: the binding
+   case for every arm.
 
 ## Predictions (computed, session.md)
 
@@ -69,7 +73,8 @@ these, and no more smoke runs.
 
 ## Decision rules (declared now)
 
-- An arm is admissible only if `near` counts 0 acceptances in every cell (400 trials: a 95 % upper
+- An arm is admissible only if `near` counts 0 acceptances in every cell, the worst pair's
+  included (400 trials: a 95 % upper
   bound of 0.75 % per loud neighbour call; a claim of 1e-3 needs about 3000 trials a cell, run
   only for the admissible arm before any A/B).
 - Of the admissible arms, the one with the lower 99 % point at AWGN and at Good (genie) goes into

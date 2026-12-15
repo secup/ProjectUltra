@@ -5,6 +5,9 @@
 //       accept: the bounded decode returns its word too, and that word clears it).
 // null: noise only; exceedances of its 48 templates' maximum and of the decoder's winner.
 // near: a call to a neighbour at distance 7 (six shared tones); how often the callee accepts it.
+//   --pair random (default): the six shared segments drawn per trial. --pair worst: of all 1716
+//   six-segment sets, the neighbour whose 7 unique tones have the most coherent mean phasor at
+//   the channel's ray delay, so on two equal rays they fade together while the shared ones stay.
 // The threshold: 48 templates (16 deaf-after classes x 3 CFO bins) at 1e-6 per candidate.
 // --rule decode (default): accept when the bounded decode returns the callee's word and it clears
 //   the threshold. --rule top7: accept when the callee's best template clears the threshold and its
@@ -17,9 +20,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <mutex>
+#include <numbers>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -100,6 +106,30 @@ int topSegments(const Energies& e, const Word& w) {
     return n;
 }
 
+// The six shared segments whose neighbour's seven unique tones fade most together.
+std::array<int, 6> worstAgree(const Message& m, double tau_s) {
+    std::array<int, 6> best{}, pick{};
+    double most = -1.0;
+    for (unsigned mask = 0; mask < (1U << kSegments); ++mask) {
+        if (std::popcount(mask) != 6) continue;
+        int n = 0;
+        for (int k = 0; k < kSegments; ++k)
+            if (((mask >> k) & 1U) != 0) pick[static_cast<std::size_t>(n++)] = k;
+        const Word w = encode(neighbour(m, pick));
+        std::complex<double> sum = 0.0;
+        for (int k = 0; k < kSegments; ++k)
+            if (((mask >> k) & 1U) == 0)
+                sum += std::polar(
+                    1.0, -2.0 * std::numbers::pi *
+                             (kToneBase + kToneStep * w[static_cast<std::size_t>(k)]) * tau_s);
+        if (std::abs(sum) > most) {
+            most = std::abs(sum);
+            best = pick;
+        }
+    }
+    return best;
+}
+
 double competitorThreshold() {
     static const double z = gammaThreshold(kSegments, 0.01 / (268435456.0 * 3.0));
     return z;
@@ -163,6 +193,7 @@ int main(int argc, char** argv) {
     std::uint64_t seed0 = 56001;
     bool worst = false;
     std::string rule = "decode";
+    std::string pair = "random";
     double null_s = 60.0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -185,6 +216,8 @@ int main(int argc, char** argv) {
             worst = true;
         else if (a == "--rule")
             rule = next();
+        else if (a == "--pair")
+            pair = next();
         else if (a == "--null-s")
             null_s = std::stod(next());
         else {
@@ -195,6 +228,7 @@ int main(int argc, char** argv) {
     const ChannelKind kind = parseChannel(channel);
     const double threshold = gammaThreshold(kSegments, kAlpha / kTemplates);
     const Address fixed = worst ? worstAddress(0.0005) : Address{};
+    if (test == "near") std::printf("# pair %s\n", pair.c_str());
     std::printf("# rule %s, competitor Z_c %.3f\n", rule.c_str(), competitorThreshold());
     std::printf(
         "# call_study %s %s %s sync, threshold Z %.3f (48 templates at %.0e), seeds %llu+%d\n",
@@ -273,6 +307,7 @@ int main(int argc, char** argv) {
                                   idx[random.next() % static_cast<std::uint64_t>(k + 1)]);
                     std::array<int, 6> agree{};
                     std::copy_n(idx.begin(), 6, agree.begin());
+                    if (pair == "worst") agree = worstAgree(sent, rayDelayS(kind));
                     sent = neighbour(sent, agree);
                 }
                 const Heard heard =

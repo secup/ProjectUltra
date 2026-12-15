@@ -36,6 +36,12 @@ ChannelKind parseChannel(const std::string& s) {
     return ChannelKind::Awgn;
 }
 
+double rayDelayS(ChannelKind channel) {
+    if (channel == ChannelKind::Moderate) return ultra::kItuModerate.delay_s;
+    if (channel == ChannelKind::Poor) return ultra::kItuPoor.delay_s;
+    return ultra::kItuGood.delay_s;
+}
+
 Heard transmit(std::span<const float> signature, double snr_db, ChannelKind channel, bool real_sync,
                std::uint64_t seed) {
     using namespace ultra;

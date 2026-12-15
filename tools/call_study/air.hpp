@@ -16,6 +16,8 @@ namespace cs {
 
 enum class ChannelKind { Awgn, Good, Moderate, Poor };
 ChannelKind parseChannel(const std::string& s);
+// The second ray's delay (AWGN: Good's, for the worst-pair search only).
+double rayDelayS(ChannelKind channel);
 
 struct Heard {
     std::vector<std::complex<float>> analytic;
