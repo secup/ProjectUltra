@@ -92,7 +92,8 @@ station takes for one OFDM read after a member's last sample (a front end and a 
 per CFO hypothesis: `read_bound`) and for the re-read of a failed one (`reread_bound`). A failed
 member can take three reads: the primary, the alternate CFO grid when the first read's CFO was
 off its prior, and the re-read. rx gives member m the budget end(last) + decode_bound - end(m),
-end(last) being the announced last member when the descriptor decoded and m itself otherwise;
+end(last) being the burst's last place, rounded up (rx.md, Read budget), whether the descriptor
+decoded or not: a burst fills every place, so its last member is the last place either way;
 the primary always runs, and the alternate and the re-read each run only while the costs already
 spent plus their own bound fit it. A rule from settings, never from a clock, so Inline replays
 exactly. Every member before the last has its successor's air behind it; only a slow station's
