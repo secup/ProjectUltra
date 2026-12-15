@@ -1,0 +1,120 @@
+"""End-to-end paired estimates from short synthetic whole-call tables."""
+
+import csv
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+
+PROGRAM = Path(__file__).with_name("paired_calls.py")
+SECONDS = [1, 2, 4, 8, 10, 16, 32, 64, 128]
+
+
+def write(path, data):
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=data[0].keys())
+        writer.writeheader()
+        writer.writerows(data)
+
+
+def read(path):
+    with path.open(encoding="utf-8", newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def fixture(root, arm):
+    root.mkdir()
+    summary, calls = [], []
+    # Different cell order and opposite seed order between arms.
+    for cell, snr in enumerate((3, 12) if arm == "hold" else (12, 3)):
+        summary.append(dict(arm=arm, policy="no_receiver_commands", channel="good",
+                            trace="station_only", snr_db=snr, initial_rung=4, file_bytes=16,
+                            geometry="wide", peak=0.5, clock_ppm=0, dial_hz=0, keying="ptt",
+                            timeout_samples=9600000, occupied_hz=2765.625, raw_bps=1229,
+                            shannon_bps=4596 if snr == 3 else 11575, first_seed=1001, seeds=9))
+        for seed, seconds in enumerate(SECONDS, 1001):
+            if snr == 3 and arm == "hold":
+                seconds = 10  # All A calls in this cell fail.
+            calls.append(dict(cell=cell, seed=seed, snr_db=snr, elapsed_s=seconds,
+                              delivered_bytes=0 if seconds == 10 else 16))
+    write(root / "summary.csv", summary)
+    write(root / "calls.csv", calls if arm == "hold" else calls[::-1])
+
+
+class PairedCalls(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.a, self.b, self.out = [Path(temp.name) / name for name in ("a", "b", "out")]
+        fixture(self.a, "hold")
+        fixture(self.b, "commands")
+
+    def compare(self, error=None):
+        result = subprocess.run([sys.executable, "-I", "-B", PROGRAM, self.a, self.b, self.out],
+                                capture_output=True, text=True, timeout=15)
+        if error is None:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+            self.assertFalse(self.out.exists())
+
+    def test_matched_draws_and_failures(self):
+        self.compare()
+        first, second = read(self.out / "summary.csv")
+        pairs = read(self.out / "pairs.csv")
+        self.assertEqual(len(pairs), 18)
+        for i, seconds in enumerate(SECONDS):
+            row = pairs[i]
+            self.assertEqual(float(row["snr_db"]), 3)
+            self.assertEqual(int(row["seed"]), 1001 + i)
+            self.assertEqual(float(row["delta_bps"]), 0 if seconds == 10 else 128 / seconds)
+            self.assertEqual(float(row["delta_elapsed_s"]), seconds - 10)
+        # At 3 dB compare with C++ summarize(B) for rate and the same
+        # SplitMix64 ranks (250, 9750) on the nine elapsed differences.
+        # At 12 dB the arms vary strongly but each difference is zero.
+        expected = {"mean_delta_bps": 255 / 9, "bps_low95": 58 / 9, "bps_high95": 520 / 9,
+                    "mean_delta_elapsed_s": 175 / 9, "elapsed_low95_s": -2,
+                    "elapsed_high95_s": 440 / 9}
+        for key, value in expected.items():
+            self.assertAlmostEqual(float(first[key]), value)
+            self.assertEqual(float(second[key]), 0)
+
+    def test_negative_deltas_when_b_loses_the_transfer(self):
+        for src, arm in ((self.a, "commands"), (self.b, "hold")):
+            data = read(src / "summary.csv")
+            for row in data:
+                row["arm"] = arm
+            write(src / "summary.csv", data)
+        self.a, self.b = self.b, self.a
+        self.compare()
+        _, row = read(self.out / "summary.csv")
+        self.assertAlmostEqual(float(row["mean_delta_bps"]), -255 / 9)
+        self.assertLess(float(row["bps_high95"]), 0)
+        self.assertAlmostEqual(float(row["mean_delta_elapsed_s"]), -175 / 9)
+
+    def test_incomplete_or_ambiguous_input(self):
+        path = self.b / "calls.csv"
+        data = read(path)
+        for bad, message in ((data[1:], "missing seed"), (data + data[:1], "duplicate seed")):
+            write(path, bad)
+            self.compare(message)
+        for changes, reason in (({"elapsed_s": "nan"}, "invalid duration"),
+                                ({"delivered_bytes": 1}, "partial file"),
+                                ({"snr_db": 12}, "wrong cell"),
+                                ({"seed": 1200}, "unexpected seed")):
+            write(path, [dict(data[0], **changes)] + data[1:])
+            self.compare(reason)
+
+    def test_mismatched_radio(self):
+        path = self.b / "summary.csv"
+        data = read(path)
+        data[0]["clock_ppm"] = "100"
+        write(path, data)
+        self.compare("different clock_ppm")
+
+
+if __name__ == "__main__":
+    unittest.main()
