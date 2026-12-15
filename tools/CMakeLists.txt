@@ -372,3 +372,13 @@ add_test(NAME transfer_sweep_clean COMMAND transfer_sweep --snr-db 10 --file-byt
                                            --timeout-s 400 --require 1)
 add_test(NAME transfer_sweep_rejects_unknown COMMAND transfer_sweep --snr-db 10 --file-kb 1)
 set_tests_properties(transfer_sweep_rejects_unknown PROPERTIES WILL_FAIL TRUE)
+
+# Scratch study (never merged): bottom-rung candidates' FER through the simulated air.
+add_executable(bottom_study bottom_study/main.cpp bottom_study/common.cpp bottom_study/fsk16_wave.cpp
+                            bottom_study/css_wave.cpp bottom_study/dsss_wave.cpp)
+target_include_directories(bottom_study PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(bottom_study PRIVATE ultra_fec ultra_phy ultra_sim ultra_tx ultra_sync ultra_dsp)
+add_executable(code_floor bottom_study/code_floor.cpp bottom_study/common.cpp bottom_study/fsk16_wave.cpp
+                          bottom_study/css_wave.cpp bottom_study/dsss_wave.cpp)
+target_include_directories(code_floor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(code_floor PRIVATE ultra_fec ultra_phy ultra_sim ultra_tx ultra_sync ultra_dsp)
