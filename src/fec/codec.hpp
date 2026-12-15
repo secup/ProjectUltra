@@ -82,8 +82,15 @@ class Codec {
     // air_llrs: air_bits soft bits in air order (positive = bit 0, any uniform scale). info
     // receives the final hard decisions whatever the outcome, so a caller may inspect a refused
     // block; known bits come back as given.
+    // air_posterior (air_bits entries, or empty: not computed) receives the decoder's final
+    // a-posteriori LLR of every air bit, on air_llrs' scale, whatever the stop (0 on NoEnergy): its
+    // slot's (systematic, either parity, a tail bit), the same on every copy of a repeated slot; a
+    // known bit's is infinite. The air bit's extrinsic is air_posterior[a] - air_llrs[a]. Asking
+    // for it changes neither the decisions nor the outcome. A max-log posterior overstates its
+    // confidence: calibrate it before reading it as a probability.
     DecodeOutcome decode(std::span<const Llr> air_llrs, InfoCheck check,
-                         std::span<std::uint8_t> info, KnownBits known = {});
+                         std::span<std::uint8_t> info, KnownBits known = {},
+                         std::span<Llr> air_posterior = {});
 
    private:
     struct State;
