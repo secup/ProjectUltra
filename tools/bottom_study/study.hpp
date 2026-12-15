@@ -31,11 +31,13 @@ struct Trial {
     std::uint64_t seed = 0;
     double dial_hz = 7.3;
     bool real_sync = false;  // timing and CFO from sync::ChirpDetector on a chirp before the frame
+    bool want_clean = false;  // also deliver the noiseless reception (same fading): genie CSI
 };
 
 // What the receiver gets: its analytic signal and where it believes the frame starts.
 struct Reception {
     std::vector<Complex> analytic;
+    std::vector<Complex> clean;  // the same reception without noise, when Trial::want_clean
     double first = 0.0;   // the frame's first sample in `analytic` (genie or chirp)
     double cfo_hz = 0.0;  // the CFO to remove (genie or chirp)
     bool chirp_found = true;
@@ -99,12 +101,15 @@ struct WaveOptions {
     int passes = 1;         // demod/decode passes (BICM-ID or DD channel re-estimation)
     bool genie_law = false;   // css: the true Rician line fraction (1 AWGN, 0 fading)
     bool genie_doppler = false;  // dsss: the true Doppler spread for the smoother
+    double chip_rate = 1500.0;   // ref: chips/s of c(t), 0 unspread
+    std::string est = "ref";     // ref: "ref" (as written) or "known" (data-aided oracle)
 };
 std::unique_ptr<Waveform> makeWaveform(const WaveOptions& options);
 
 std::unique_ptr<Waveform> makeFsk16(const WaveOptions& options);
 std::unique_ptr<Waveform> makeCss(const WaveOptions& options);
 std::unique_ptr<Waveform> makeDsss(const WaveOptions& options);
+std::unique_ptr<Waveform> makeRef(const WaveOptions& options);
 
 double dopplerSpreadHz(ChannelKind kind);
 double pathDelayS(ChannelKind kind);

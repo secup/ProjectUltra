@@ -80,6 +80,18 @@ Reception transmit(std::span<const float> frame, const Trial& trial, double* pap
     Reception reception;
     reception.analytic.resize(audio.size());
     rx_analytic.process(heard, reception.analytic);
+    if (trial.want_clean) {  // the same path realisation, a receiver without noise
+        sim::Path clean_path(path_config, random.child("path"));
+        sim::ReceiverConfig clean_config = receiver_config;
+        clean_config.noise_sigma = 0.0;
+        sim::Receiver clean_receiver(clean_config, random.child("receiver"));
+        std::vector<float> quiet(audio.size());
+        for (std::size_t n = 0; n < audio.size(); ++n)
+            quiet[n] = clean_receiver.step(clean_path.step(std::complex<double>(sent[n])), false);
+        dsp::AnalyticFilter clean_analytic(kAnalytic, kFs);
+        reception.clean.resize(audio.size());
+        clean_analytic.process(quiet, reception.clean);
+    }
     const double tx_delay = static_cast<double>(tx_analytic.delaySamples());
     const double rx_delay = static_cast<double>(rx_analytic.delaySamples());
     reception.true_first = static_cast<double>(frame_at) + tx_delay + rx_delay;
@@ -205,6 +217,7 @@ std::unique_ptr<Waveform> makeWaveform(const WaveOptions& options) {
     if (options.kind == "fsk16") return makeFsk16(options);
     if (options.kind == "css" || options.kind == "mfsk") return makeCss(options);
     if (options.kind == "dsss") return makeDsss(options);
+    if (options.kind == "ref") return makeRef(options);
     return nullptr;
 }
 

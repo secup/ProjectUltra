@@ -63,6 +63,8 @@ int main(int argc, char** argv) {
         else if (a == "--passes") wave.passes = std::stoi(next());
         else if (a == "--genie-law") wave.genie_law = true;
         else if (a == "--genie-doppler") wave.genie_doppler = true;
+        else if (a == "--chip-rate") wave.chip_rate = std::stod(next());
+        else if (a == "--est") wave.est = next();
         else if (a == "--channel") channel = next();
         else if (a == "--snr") snrs = parseList(next());
         else if (a == "--frames") frames = std::stoi(next());
@@ -103,6 +105,7 @@ int main(int argc, char** argv) {
                 trial.snr_db = snr;
                 trial.channel = parseChannel(channel);
                 trial.seed = seed0 + static_cast<std::uint64_t>(f);
+                trial.want_clean = wave.est == "genie";
                 trial.dial_hz = dial;
                 trial.real_sync = sync == "real";
                 sim::Random info_random = sim::Random(trial.seed).child("info");
