@@ -386,12 +386,16 @@ ultra_apply_standards(robust_fer)
 # The statistics and the judge on values built by hand, then frames end to end: DQPSK R1/4 at 0 dB
 # AWGN decodes, its chirp reading the plan's SNR, the same twice for one seed; -40 dB decodes none.
 add_test(NAME robust_fer_self_test COMMAND robust_fer --self-test)
-# Smoke: DQPSK R1/4 at 10 dB on AWGN decodes all 4 frames over two jobs.
+# Smoke: DQPSK R1/4 at 10 dB on AWGN decodes all 4 frames over two jobs; rung 1's block on the
+# spread modem (--modem) at -10 dB the same.
 add_test(NAME robust_fer_smoke COMMAND robust_fer --rung 3 --snr-db 10 --frames 4 --jobs 2
                                        --require-fer 0.01)
+add_test(NAME robust_fer_smoke_spread COMMAND robust_fer --rung 1 --modem spread --snr-db -10
+                                              --frames 4 --jobs 2 --require-fer 0.01)
 # A command line it must refuse (exit 2 with the usage line): an OFDM rung, a rung or an SNR given
 # twice, a dial past the chirp's +-100 Hz, a clock the cards cannot run, no frames, 65 jobs, a
-# misspelled option.
+# misspelled option, a modem not in the table, a modem whose frame in the rung's airtime fec cannot
+# code (rung 3's 2.58 s holds 121 16-FSK symbols, 484 air bits: not whole bytes).
 function(robust_fer_refuses name)
   string(JOIN "|" args ${ARGN})
   add_test(NAME robust_fer_refuses_${name}
@@ -407,6 +411,8 @@ robust_fer_refuses(a_clock_past_the_cards --rung 1 --snr-db -10 --clock-ppm 1990
 robust_fer_refuses(no_frames --rung 1 --snr-db -10 --frames 0)
 robust_fer_refuses(65_jobs --rung 1 --snr-db -10 --jobs 65)
 robust_fer_refuses(a_misspelled_option --rung 1 --snr-db -10 --frame 2)
+robust_fer_refuses(a_modem_not_in_the_table --rung 1 --modem ofdm --snr-db -10)
+robust_fer_refuses(a_frame_fec_cannot_code --rung 3 --modem fsk16 --snr-db -10)
 
 # Accounting runs on completed calls, independent of the receiver policy.
 add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_accounting.cpp

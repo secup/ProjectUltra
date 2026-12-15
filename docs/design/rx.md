@@ -65,7 +65,9 @@ robust receiver; OFDM members (M4) join the same steps.
   - `decisionLag()`: a frame accepted as a shape whose last symbol ends at stream sample e has had
     its event by the push that takes the stream to e + decisionLag(): the analytic filter's delay,
     one 1024-sample decision step, and a sample for the frame's fractional start (about 1.7k
-    samples). Three different promises: an accepted frame's event by its end + decisionLag(); a
+    samples), plus its read's tail (`RobustReader::tailSamples`: 0 for 16-FSK and DPSK, the
+    search's reach past the frame for the spread modem; rx reads a shape only once its tail has
+    arrived). Three different promises: an accepted frame's event by its end + decisionLag(); a
     refused frame's `FrameFailed` only once its longest shape has been tried (a short DBPSK frame,
     82 symbols, waits for the long 16-FSK shape's 324: 247,808 samples, 5.2 s, more); and whether a frame is missing,
     which only `decidedThrough()` says. Stream samples only: the decode's CPU time is the caller's
@@ -80,7 +82,9 @@ robust receiver; OFDM members (M4) join the same steps.
     its start), both bounded over every ratio the drift model accepts (500 ppm); the chirp's own
     stretch, since rx lays the members from the chirp's nominal span (C x 500 ppm, 29 samples on
     the wide chirp: Codex on #144, a slow card's event came 9-10 samples past the bound without
-    it); and 2 samples for a place's fractional start and its span's ceiling. The robust bursts
+    it); 2 samples for a place's fractional start and its span's ceiling; and the widest read's
+    tail over the receiver's shapes, every span at its bound (the lock spread, 500 ppm over the
+    whole burst, the phantom CFO): 0 unless a shape's read searches. The robust bursts
     link sends run past the first two (the shortest full one, rung 1's single member, is the
     longest frame itself), so on them it is decisionLag() + 31. Link adds it, and its own push
     cadence, to its answer deadline.
@@ -122,9 +126,16 @@ One object per received stream. Each `push`:
    nominal stride loses another 0.2304 sample per 1152-sample symbol. A certified clock
    estimate must enter the origin as well as the stride.
 3. **Demodulate**, as each expected shape, shortest on the air first, once that shape's last
-   symbol has arrived: the shape's reader (`phy::RobustReader`, from its modem's entry in the
-   robust-modem table, phy.md) at the chirp's CFO. DPSK removes the residual CFO its symbols show
-   when it stands out of its noise (`ResidualCfo::Significant`, docs/design/phy.md).
+   symbol and its read's tail have arrived: the shape's reader (`phy::RobustReader`, from its
+   modem's entry in the robust-modem table, phy.md) at the chirp's CFO. DPSK removes the residual
+   CFO its symbols show when it stands out of its noise (`ResidualCfo::Significant`,
+   docs/design/phy.md). Every read carries the spans a search may take (`frameRead`): the chirp's
+   timing lock error, three of its geometry's lock spreads (sync.md, Chirp lock error: 81 samples
+   wideband) plus the drift model's ratio span over the members before it; the chirp's phantom CFO
+   (`sync::phantomBoundHz`, 4.8 Hz wideband); and the drift model's ratio span
+   (`ClockTracker::ratioSpan`: the whole 500 ppm until the model has an interval, then the
+   slope's interval about wherever `ratio()` stands). 16-FSK and DPSK read at the place and
+   ignore them; the spread read searches them.
 4. **Measure.** The carrier SNR is the frame's own (signal per used bin over its noise bins): its
    quality, the transmitter's distortion included. The channel SNR is the chirp's power
    (`sync::chirpPower`) over the channel's noise in 3 kHz, read in the chirp's silent gaps
@@ -135,7 +146,8 @@ One object per received stream. Each `push`:
    below). The first shape it accepts ends the candidate with `FrameDecoded`.
 6. **Recover.** Each hypothesis is bounded and stays only while its measured win rate pays its
    CPU (below), in this order:
-   1. a refused DPSK frame is decoded once more at the other CFO: the chirp's own when the
+   1. a refused frame of a modem whose read follows the residual rule (DPSK, its entry's
+      `decode.residual_rule`) is decoded once more at the other CFO: the chirp's own when the
       residual was removed, the residual's when the frame showed one too weak to stand out;
    2. a refused frame is joined with the earlier refused receptions of the same shape it matches
       (`rx::CopyCombiner`), and held for the next ones at once when that fails too: provisionally,
@@ -364,7 +376,10 @@ transmitter, the code, the labelling and the wire are unchanged.
   first acceptance ends the frame. Otherwise a chain ends after kDemapPasses = 8 passes (the first
   included), on NoEnergy, when the reader has no use for the evidence, or when a reread moves no
   soft bit (the next decode would repeat the last). A modem whose groups hold one bit (DBPSK's
-  entry: `decode.rereads` false) takes its first decode only. A refused frame costs at most 8 x 16
+  entry: `decode.rereads` false) takes its first decode only; the spread modem's groups hold one
+  bit too, but its reread re-estimates the channel on the decoder's evidence (phy.md, Spread robust
+  modem: Passes), so its entry rereads. Its joined receptions decode once: a sum of receptions
+  holds no one channel to re-estimate, and a one-bit group reads the same under any prior. A refused frame costs at most 8 x 16
   turbo iterations per hypothesis; the event's `outcome.iterations` sums its reported chain's
   passes. Acceptance is the wire CRC only, as for any frame: no wrong acceptance in any run below.
 - **Work.** `RobustReceiver::work()` is all the robust decoding the last push (or finish) ran, in
@@ -1755,6 +1770,13 @@ capacity as built through a refused R1/2 frame, the first refused R1/4 frame and
 `reserveDemapping` it fails); a frame of a block the station knows a byte of, refused as the R1/2
 and R1/4 DATA shapes in one push, reports 4 reads and 28 rereads in that push and none in the
 finish after it, and a frame decoded as read one read.
+`tests/rx/test_receiver_table.cpp`: every modem in the robust-modem table, each at a 160-bit
+block's shape, through rx with nothing but its entry: each decodes at its chirp's start (2 samples)
+and CFO (0.1 Hz), with the same events for pushes of 1, 777 and all samples (a read waits for its
+tail); a lone frame of each, expected as a burst of one, has its last event by its end plus
+closureLag; a fresh receiver decodes rung 1's block on the spread modem (10.24 s) through cards
+250 ppm fast and slow (its read searches the whole plausible pair); three spread receptions at
+-16 dB, none decoding alone, decode joined.
 `tests/rx/test_receiver_golden.cpp` (written before the robust-modem table, phy.md): a station's
 receiver, all seven shapes, on fixed noisy frames of every robust modem (16-FSK R1/4 and R1/2 on
 AWGN, R1/4 on ITU Good, DQPSK R1/4 on two airs, DBPSK control, and a DATA block sent twice to a

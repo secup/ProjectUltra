@@ -632,14 +632,22 @@ accepts. Frame f of a point runs on seed + f (its content, the noise and the fad
 `--jobs` (threads).
 
 ```
-robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
-           [--clock-ppm 0] [--frames 200] [--seed 1] [--jobs 1] [--require-fer F]
+robust_fer --rung 1[,2,3] [--modem fsk16|dbpsk|dqpsk|spread] --snr-db S[,S...]
+           [--fading awgn|good|moderate|poor] [--dial-hz 7.3] [--clock-ppm 0] [--frames 200]
+           [--seed 1] [--jobs 1] [--require-fer F]
 robust_fer --self-test
 ```
 
 - **Rungs**: 1 16-FSK R1/4, 2 16-FSK R1/2, 3 DQPSK R1/4: a 480-bit block each, 10.24, 5.12 and
   2.58 s a frame after its 1.2 s chirp (rx.md, Data shapes). DBPSK carries control frames only,
   so it has no row here: frame_probe reads them.
+- **`--modem`** sends each rung's block on another modem of the robust-modem table, in the rung's
+  airtime: the most whole symbols' air bits whose frame fits the rung's (`dataShapeOn`), the
+  receiver expecting that shape as the burst (added to the station's shapes when no station shape
+  is it). Rung 1 on the spread modem is 2240 air bits for the 480-bit block (rate 3/14, the row
+  `1 spread R3/14`), rung 2 1120 (R3/7), rung 3 560 (R6/7). A modem not in the table, or a frame
+  fec cannot code (rung 3 on 16-FSK: 484 air bits, not whole bytes), is refused. The row names
+  the frame: its rung, its modem and its own code rate.
 - **The SNR is connect_sweep's and transfer_sweep's `--snr-db`.** The radios are theirs
   (`sweep::stationConfig`: each radio's PEP 0.5 through its ALC and PA, the modem's peak 0.5,
   each receiver's noise floor, PTT by CAT, the dials and the cards each off by half of `--dial-hz`
@@ -682,7 +690,8 @@ robust_fer --self-test
   - One frame per burst: rung 1's whole burst (its window is 1), the first of rung 2's three and
     of rung 3's six (`engine::dataWindow`). Later members are placed from the chirp by the stride
     and the session's drift model (rx.md, Bursts and Drift), which no row exercises.
-  - A fresh receiver per frame: no drift model learned (ratio 1), no refused reception held to
+  - A fresh receiver per frame: no drift model learned (ratio 1, its span the whole 500 ppm, all
+    of which a spread read searches: its row is the worst read), no refused reception held to
     join a resent copy (rx.md, Recovery: joined receptions), so a retried frame decodes below
     these rows.
   - PTT radios, no VOX, no level profile, no IF filter, unity receive gain; the burst's mark
@@ -697,7 +706,8 @@ robust_fer --self-test
   DQPSK R1/4 at 0 dB AWGN end to end: decoded, its chirp's reading within 4 of its law's standard
   deviations of the plan's SNR, connect_sweep's bound, and the same twice for one seed; nothing
   decoded at -40 dB), a smoke run (DQPSK R1/4 at 10 dB AWGN, 4 frames over two jobs, every one
-  decoded) and eight command lines it must refuse.
+  decoded), the same for rung 1 on the spread modem at -10 dB, and ten command lines it must
+  refuse.
 
 Measured (2026-12-15, v2 at e0bf78b7, macOS, Release; 200 frames a point, seeds 52001-52200, dial
 7.3 Hz, 0 ppm). The rows are these invocations, each with `--frames 200 --seed 52001 --jobs 3`:

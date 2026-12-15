@@ -14,6 +14,7 @@
 
 #include "base/rung.hpp"
 #include "fec/codec.hpp"
+#include "rx/data_shape.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
 #include "sim/path.hpp"
@@ -32,8 +33,14 @@ CallKeys callKeys();
 // whose content parses as a control frame. What a station's receiver hands its session.
 bool wireAccepts(std::span<const std::uint8_t> info, const CallKeys& keys);
 
+// The DATA block of robust rung `rung` on the robust modem `modem`, in the rung's airtime: the most
+// whole symbols' air bits whose frame fits the rung's (rung 1 on the spread modem: 160 blocks of
+// 14, 2240 air bits for its 480, rate 3/14), the rung's own frame on its own modem.
+rx::RobustShape dataShapeOn(RungCode rung, Modulation modem);
+
 struct FrameSetup {
-    RungCode rung;  // a robust data rung
+    RungCode rung;     // a robust data rung
+    Modulation modem;  // the robust modem its block is sent on (dataShapeOn)
     std::optional<sim::FadingProfile> fading;
     double snr_db = 0.0;     // the sender's PEP over the receiver's noise in 3 kHz
     double dial_hz = 0.0;    // the dials' difference

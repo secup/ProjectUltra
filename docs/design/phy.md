@@ -101,25 +101,35 @@ clock ratio) and the CFO. Each symbol is mixed by -CFO and read by one FFT.
 ### The robust-modem table
 
 One table holds the robust modems (`phy/robust.hpp`): `robustModems()`, one `RobustModem` entry
-per robust modulation (16-FSK, DBPSK, DQPSK), and `robustModem(modulation)`. rx and tx pick a
-modem by the frame's modulation and never branch on which one it is; a modulation's own branches
-stay inside its entry (`fsk16_modem.cpp`, `dpsk_modem.cpp`). An entry gives:
+per robust modulation (16-FSK, DBPSK, DQPSK, and the spread modem: a candidate no rung carries,
+Spread robust modem below), and `robustModem(modulation)`. rx and tx pick a modem by the frame's
+modulation and never branch on which one it is; a modulation's own branches stay inside its entry
+(`fsk16_modem.cpp`, `dpsk_modem.cpp`, `spread_modem.cpp`). An entry gives:
 
 - `air_bits(min_air_bits)`: the fewest whole symbols' air bits; `frame_samples(air_bits)`: the
   frame's samples, whole robust symbols (DPSK's reference symbol included);
 - `modulate`: the frame's audio (Modulators, above);
-- `low_hz`, `high_hz`: its tones' or carriers' centres;
+- `low_hz`, `high_hz`: its tones' or carriers' centres, or for a single carrier its 99 % power
+  band (the spread modem's MSK chips: 1.18 x 2000 chips/s about 1500 Hz, 320-2680 Hz);
 - `shaped`: tx's clip rule's inputs (`ShapedEnvelope`), only for an envelope that is not
   constant. 16-FSK has none. DBPSK and DQPSK give the matched read (`dpskMatchedRead`: each
   symbol's carrier bins of the real frame, the reference first, linear: a carrier of amplitude A
   reads A N / 2), each cell's carrier frequency, and the one-pass demapper's information per coded
   bit against a cell's SINR on the matched read's scale (below);
-- `decode.rereads`: whether a later pass can move its soft bits (RobustDecodeShape);
+- `decode` (`RobustDecodeShape`): `rereads`, whether a later pass can move its soft bits, and
+  `residual_rule`, whether its read takes `ResidualCfo` (DPSK: rx reads a refused frame once more
+  at the other CFO, rx.md, Recovery: the chirp's CFO; 16-FSK and the spread modem have no such
+  choice, the spread read searches its residual itself);
 - `make_reader(air_bits)`: a `RobustReader` for frames of that size, built once and reused:
   `read` (the frame's soft bits and `FrameQuality` at a `RobustFrameRead`: first sample, CFO,
-  residual rule, stride), `reread` (a later pass's soft bits from the decoder's a-posteriori LLRs;
-  false, the soft bits untouched, when the frame has no use for them) and `symbols` (the last
-  read's hypothesis metrics, for copy combining).
+  residual rule, stride, and the spans a read that searches may search: the chirp's timing lock
+  error, its phantom CFO, the cards' drift), `reread` (a later pass's soft bits from the decoder's
+  a-posteriori LLRs and the soft bits it decoded; false, the soft bits untouched, when the frame
+  has no use for them; a function of those inputs and the frame's read alone, whatever pass came
+  between), `symbols` (the last read's hypothesis metrics, for copy combining) and `tailSamples`
+  (how far past the frame's last sample a read at those spans reaches: 0 for 16-FSK and DPSK, the
+  spread search's reach for it; rx reads only once the tail has arrived, so a read never depends
+  on how the audio came).
 
 16-FSK and DPSK reread their own symbols the same way (`SymbolReread`, a `Rereader`): each air
 bit's extrinsic LLR (its a-posteriori LLR less the soft bit the decoder read), times
@@ -135,10 +145,11 @@ noise and law estimated from the frame, as rx reads it), 40 frames a point (stan
 dB between points, proportional to the SINR below them, the last point above: information is full
 by 11 dB (DBPSK) and 15 dB (DQPSK), measured on to 25 dB. At 0 dB, 0.42 and 0.22 bit.
 
-The entry is the descriptor agreed for the spread modem (#241), less what no consumer reads yet:
-`RobustFrameRead`'s search spans and `RobustDecodeShape::read_scales_with_drift` come with the
-spread entry. tx's peak control does not read `low_hz`, `high_hz` or `shaped` yet (its clip ratios
-are unchanged). `robustAirBits`, `robustBitsPerSymbol`, `robustSymbols` and `robustModulate` are
+The entry is the descriptor agreed for the spread modem (#241). `RobustFrameRead`'s spans,
+`tailSamples` and `residual_rule` came with the spread entry; `read_scales_with_drift` did not: no
+consumer reads it (the read's cost at each span is measured, Spread robust modem: Decode cost).
+tx's peak control does not read `low_hz`, `high_hz` or `shaped` yet (its clip ratios are
+unchanged). `robustAirBits`, `robustBitsPerSymbol`, `robustSymbols` and `robustModulate` are
 shorthands for an entry's sizes and modulator (tx's frames).
 
 ### Measured (16-FSK)
@@ -256,17 +267,17 @@ allow, finite; `softBits` gives each group its own priors. Ignoring the prior in
 fails the posterior, own-prior and certain-bit tests (Mac); giving every group the first group's
 priors fails the per-group one.
 
-## Spread robust modem (candidate: not wired, pending its confirmation test)
+## Spread robust modem (candidate: a table entry on its R1 branch, not on v2)
 
 `phy/spread.hpp`. MSK-DSSS: a coherent, constant-envelope robust modem. Each coded bit is BPSK
 spread over 8 MSK chips, and one slot in 8 is a known pilot. The receiver finds the paths, the
 residual CFO and the cards' drift on the pilots. It combines up to three paths on a smoothed
 channel estimate, then reads the frame again with the decoder's soft output as evidence.
 
-**Status.** Nothing in rx or tx uses it yet. It is the modem core (modulator, demodulator, channel
-estimate, drift search) with its unit tests. It plugs in after the robust-modem interface below
-exists, as one table entry. The confirmation test on production frames (wire CRC, production chirp
-sync, turbo) decides whether it stays, and the owner decides after that.
+**Status.** One entry in the robust-modem table (`spread_modem.cpp`, `Modulation::Spread`), arm 2
+of the R1 comparison: rx reads it through the table alone, robust_fer sends rung 1's block on it
+(`--modem spread`), and no rung, wire word or tx path carries it. The comparison decides whether
+it stays, and the owner decides after that; until then it lives on its branch, not on v2.
 
 **SPEC conflict.** SPEC, What v2 leaves behind, retires "single-carrier PSK". MSK-DSSS is a
 single-carrier offset-QPSK chip train. If it wins its confirmation, that SPEC line needs the
@@ -440,9 +451,12 @@ rx owns the loop (phy does not see fec):
 2. decode against wire's InfoCheck
 3. if refused, `reread(air_posterior)`, then decode again
 
-Acceptance is wire's CRC under the call's key and nothing else
-(`spreadAcceptsOnTheWireCrcAlone`: strong frames delivered as sent, frames in noise and a frame
-under another call's key never).
+These are rx's passes, the one loop every table modem shares (rx.md, Decode: iterative
+demapping): up to kDemapPasses (8) on a refused DATA frame, since the entry's `decode.rereads` is
+set. Acceptance is the expectation's check (wire's CRC under the call's key) and nothing else.
+Joined receptions (rx.md, Recovery: joined receptions) add their metrics, single bits of plus and
+minus half an LLR, and decode once: a group of one bit reads the same under any prior, and the
+reread on the channel's evidence needs one reception's channel, which a sum does not hold.
 
 A reread weighs each data slot as channel evidence by m = tanh(L_e / 2), L_e the decoder's
 extrinsic LLR: its a-posteriori LLR less the slot's own reading, so a slot's own observation
@@ -498,10 +512,12 @@ inside one OFDM read bound, the worst +-250 ppm read does not. A robust frame is
 so even the worst read and four passes finish inside the next frame; the budget, not the
 airtime, is what caps the passes.
 
-### Robust-modem descriptor (draft for agreement: the refactor builds it)
+### Robust-modem descriptor (the agreed draft; built as the robust-modem table)
 
-The refactor is its own change, with no behaviour change, after the iterative-demapping work
-lands. The spread modem then plugs in as one more entry.
+Built: the table (The robust-modem table, above) is this descriptor, and the spread modem is one
+more entry in it (`spread_modem.cpp`). What the build changed from the draft below: the spans
+and the reader's tail came with the spread entry, `residual_rule` joined `RobustDecodeShape`, and
+`read_scales_with_drift` was not built (no consumer reads it). The draft stays as agreed.
 
 There is one robust-modem table in phy. rx and tx pick a modem from it by the frame's modulation
 and never branch on which one. Each modem describes itself:
@@ -617,8 +633,10 @@ const RobustModem& robustModem(Modulation modulation);
 |---|---|---|---|
 | band | 469-2578 Hz | 516-2484 Hz | 320-2680 Hz |
 | shaped | none (constant) | 8 cells a symbol, their carriers' frequencies, the differential demapper's one-pass curve | none (constant) |
-| rereads | no (today; iterative demapping makes it yes) | no | yes |
-| read_scales_with_drift | no | no | yes |
+| rereads | yes (iterative demapping) | DBPSK no, DQPSK yes | yes (the channel's evidence) |
+| residual_rule | no | yes | no (its read searches the residual) |
+| tail | 0 | 0 | the search's reach past the frame |
+| read_scales_with_drift | not built: no consumer | | |
 
 - **Why spread declares no cells.** Its reader's per-path noise holds the other paths' chips
   (Channel estimate, Noise model), a term proportional to the signal that no single per-cell gain
@@ -724,6 +742,63 @@ model) decoded the same frames as the fixed fit at AWGN -16 (22 %) and Good -11 
 The noise model (Channel estimate) moved the curves from 522fcdd4's: AWGN unchanged
 (-15.85 / -16.37 then), Good's 10 % point from -10.66 to -11.49 dB, Poor -14 dB from 46 % to 36 %.
 
+### Measured through rx (R1 arm 2: `robust_fer --modem spread`)
+
+The frames a station would send and receive: `robust_fer --rung 1 --modem spread` (tools.md), rung
+1's 480-bit block packed and sealed as a sender does, coded in 2240 air bits (rate 3/14, rung 1's
+10.24 s), tx's burst (the dual chirp, then the frame, at the station's peak; a constant envelope,
+so no clip), the sweeps' two radios on `sim::Air`, and `rx::RobustReceiver` with every station
+shape and this one: rx's chirp sync and CFO, the table's reader at the spans rx gives (a fresh
+receiver: the whole 500 ppm drift span, 81 samples, 4.8 Hz), rx's passes (up to 8), wire's CRC
+under the call's key. The study's seeds (57001-57200), 200 frames a point, dial 7.3 Hz, PEP over
+noise in 3 kHz; FER with its 95 % Wilson interval, and the frames whose chirp rx found. No row had
+a wrong acceptance.
+
+AWGN:
+
+| SNR (dB) | FER, 0 ppm | chirps found | FER, +250 ppm | FER, -250 ppm | phy level (above) |
+|---|---|---|---|---|---|
+| -17 | 97.0 % [93.6, 98.6] | 193 | | | 97.5 % |
+| -16.5 | 65.0 % [58.2, 71.3] | 199 | 58.5 % [51.6, 65.1] | 62.5 % [55.6, 68.9] | 66.5 % |
+| -16 | 15.0 % [10.7, 20.6] | 199 | 13.0 % [9.0, 18.4] | 23.5 % [18.2, 29.8] | 19.0 % |
+| -15.5 | 2.5 % [1.1, 5.7] | 200 | 4.5 % [2.4, 8.3] | 2.0 % [0.8, 5.0] | 3.5 % |
+| -15 | 0 [0, 1.9] | 200 | | | 0 |
+| **50 % / 10 % point** | **-16.37 / -15.88** | | -16.42 / -15.87 | -16.35 / -15.81 | -16.39 / -15.81 |
+
+ITU Good:
+
+| SNR (dB) | FER, 0 ppm | chirps found | FER of the found | FER, +250 ppm | phy level (above) |
+|---|---|---|---|---|---|
+| -15 | 70.0 % [63.3, 75.9] | 143 | 58.0 % | | 54.5 % |
+| -14 | 50.0 % [43.1, 56.9] | 157 | 36.3 % | | 42.5 % |
+| -13 | 34.5 % [28.3, 41.3] | 171 | 23.4 % | | 28.5 % |
+| -12 | 21.5 % [16.4, 27.7] | 179 | 12.3 % | 23.5 % [18.2, 29.8] | 14.5 % |
+| -11 | 12.5 % [8.6, 17.8] | 186 | 5.9 % | 14.0 % [9.9, 19.5] | 7.0 % |
+| -10 | 9.5 % [6.2, 14.4] | 190 | 4.7 % | 10.0 % [6.6, 14.9] | 4.0 % |
+| -9 | 6.0 % [3.5, 10.2] | 195 | 3.6 % | | 3.0 % |
+| -8 | 1.5 % [0.5, 4.3] | 198 | 0.5 % | | 0.5 % |
+| -7 | 1.0 % [0.3, 3.6] | 198 | 0 | | 0 |
+| **50 % / 10 % point** | **-14.00 / -10.18** | | | - / -10.0 | -14.65 / -11.49 |
+
+On AWGN the production path matches the truth-timed read: rx's chirp timing and CFO, and the
+500 ppm drift span against the phy level's 0, cost nothing measurable, nor do cards 250 ppm apart
+either way (their rows are other noise: the card's resampling moves every sample). On ITU Good it loses
+0.65 dB at 50 % and 1.3 dB at 10 %, and the loss is sync's: the frames whose chirp was found fail
+at the phy level's rates (within its intervals at every point), and a chirp is missed on up to 57
+frames of 200 at -15 dB, 14 at -11 dB (a fade over the chirp; 16-FSK's rung 1 rows lose chirps
+the same way, rx.md, Measured).
+
+**Passes.** The same frames with the entry's `decode.rereads` false (one decode, a scratch build;
+the first decode is the same, so a pass can only add frames): AWGN -16.5 / -16 / -15.5 dB 53 /
+154 / 192 decoded, against 70 / 170 / 195 with the passes; ITU Good -12 / -11 / -10 dB 150 / 172 /
+180 against 157 / 175 / 181. 47 frames gained, none lost; the AWGN 50 % and 10 % points move from
+-16.27 / -15.75 to -16.37 / -15.88 dB, about 0.1 dB, the phy level's ablation's size. The entry
+rereads.
+
+**CPU (this Mac, three processes at once).** robust_fer's `push ms` (the receiver's longest push,
+the frame's decision, each shape tried; mean / p99 / max): AWGN -16.5 dB 31.2 / 38.8 / 42.0 with
+the passes, 26.1 / 29.8 / 30.4 without; ITU Good 22-29 mean, at most 51.5 (-7 dB).
+
 ### Differences from the study (origin/v2-study-bottom-rung, 0b5cedf9)
 
 The waveform is the study's (2000 chips/s, SF 8, pilots 1/8, up to 3 paths, the Gaussian
@@ -757,8 +832,15 @@ fail, the file restored from the commit (`git show`) and touched, and the test s
 | `spreadSoftBitsMeetCoherentTheory` | BER = coherent BPSK within 0.1 dB at -14 and -10 dB; the errors the soft bits predict meet the count within 3 standard errors over 16 frames | the whole noise reading as the receiver's noise: ratio 1.25 at -10 dB, fails |
 | `spreadReadsNoAbsoluteLevel` | a -80 dB copy reads the same soft bits | - |
 | `spreadGivesNoEvidenceFromSilence` | a half-silenced frame reads its heard half, a silent one gives 0 | - |
-| `spreadAcceptsOnTheWireCrcAlone` | delivered = sent, no false delivery, another key never accepted | every decode accepted, the CRC not asked: frames in noise delivered, fails |
-| `spreadDriftSearchHoldsAtBothExtremes` | +-250 ppm with Poor's 2 ms late ray decodes, and the drift reads within a search step | no drift hypotheses: the drift reads 0, fails |
+| `spreadDriftSearchHoldsAtBothExtremes` | +-250 ppm with Poor's 2 ms late ray decodes in one pass, and the drift reads within a search step | no drift hypotheses: the drift reads 0, fails |
+
+The passes and their acceptance are rx's, tested there over every table modem
+(`tests/rx/test_receiver_table.cpp`, rx.md, Tests): the CRC-only acceptance the spread core
+tested with its own copy of the loop (`spreadAcceptsOnTheWireCrcAlone`) is rx's one rule for every
+frame. The table's own contracts (`tests/phy/test_robust.cpp`): a read takes nothing past its
+tail (the stream cut there reads exactly as the whole), and a reread is a function of its inputs
+(the same posterior on the same soft bits gives the same soft bits whatever pass came between),
+for every entry.
 
 ## Tone ACK (M3)
 

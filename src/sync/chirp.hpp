@@ -19,16 +19,28 @@ struct ChirpGeometry {
     double sweep_s;  // each way
     double gap_s;    // after each sweep
     double ramp_s;   // raised-cosine ramp at each end of a sweep
+    // The lock's spread about its mean, one standard deviation: the largest measured on any
+    // channel, rounded up (docs/design/sync.md, Chirp lock error: ITU Poor, 25.7 samples
+    // wideband, 46.6 at 500 Hz).
+    double lock_spread_samples;
 
     constexpr double sweepRateHzPerS() const { return (high_hz - low_hz) / sweep_s; }
 };
 
 // Inside every SSB passband the modem is specified for: 1.2 s in all.
-inline constexpr ChirpGeometry kWideChirp{
-    .low_hz = 300.0, .high_hz = 2700.0, .sweep_s = 0.5, .gap_s = 0.1, .ramp_s = 0.01};
+inline constexpr ChirpGeometry kWideChirp{.low_hz = 300.0,
+                                          .high_hz = 2700.0,
+                                          .sweep_s = 0.5,
+                                          .gap_s = 0.1,
+                                          .ramp_s = 0.01,
+                                          .lock_spread_samples = 27.0};
 // The centre of a 500 Hz IF filter.
-inline constexpr ChirpGeometry kNarrowChirp{
-    .low_hz = 1250.0, .high_hz = 1750.0, .sweep_s = 1.0, .gap_s = 0.1, .ramp_s = 0.01};
+inline constexpr ChirpGeometry kNarrowChirp{.low_hz = 1250.0,
+                                            .high_hz = 1750.0,
+                                            .sweep_s = 1.0,
+                                            .gap_s = 0.1,
+                                            .ramp_s = 0.01,
+                                            .lock_spread_samples = 47.0};
 
 // The dual chirp's sweep order: UpDown on every frame, DownUp a burst's mark (link: the sender's
 // rung epoch).

@@ -8,7 +8,9 @@ decodes bits. M2 builds the dual chirp.
 
 ## Interface (M2)
 
-- `sync/chirp.hpp`: `ChirpGeometry {low_hz, high_hz, sweep_s, gap_s, ramp_s}`; `kWideChirp`
+- `sync/chirp.hpp`: `ChirpGeometry {low_hz, high_hz, sweep_s, gap_s, ramp_s,
+  lock_spread_samples}` (the last the geometry's measured lock error on fading, Chirp lock error
+  below: 27 samples wideband, 47 at 500 Hz; rx's read spans and frame_probe take three of it); `kWideChirp`
   (300-2700 Hz, 0.5 s sweeps, 0.1 s gaps, 10 ms ramps: 1.2 s) and `kNarrowChirp` (1250-1750 Hz,
   1 s sweeps); `chirpSweep(geometry, up)`, one sweep's analytic signal; `dualChirp(geometry,
   amplitude, order)`, [first][gap][second][gap], real, a constant envelope at `amplitude` (the
@@ -29,7 +31,11 @@ decodes bits. M2 builds the dual chirp.
   takes one burst's timed members (`ClockPoint {nominal, offset}`: sender samples after the
   chirp's end, and how many receiver samples later than that the member was heard); `ratio()` is
   the receiver's samples per sender sample, rx's burst member placing (below; rx owns the
-  session's tracker and times the members, docs/design/rx.md, Drift).
+  session's tracker and times the members, docs/design/rx.md, Drift). `ratioSpan()`: how far the
+  true ratio may lie from `ratio()`, the slope's 0.27 % interval about its mean measured from
+  wherever `ratio()` stands (1 while the slope is not significant), never past
+  `kMaxPlausibleSlope` (500 ppm), all of it while the model has no interval: the drift a read
+  that searches it searches (rx.md, The robust receiver).
 - `sync/burst_places.hpp` (M5): `ofdmChirp(geometry)`, an OFDM geometry's anchor chirp, and
   `ofdmBurstPlaces(member_shape, members, descriptor_samples)` -> `OfdmBurstPlaces`: the anchor's
   length (`anchorSamples`, the dual chirp as rendered), the descriptor's, phy's frame length per
@@ -403,8 +409,9 @@ The fixed two-path cases had little spread (at most 1.5 samples at 500 Hz) excep
 the wideband lock switched paths on `fixed10`. At -6 dB the mean was +80.2 samples and
 the rms 84.4, giving a spread of 26.3 samples. At 0 dB the mean was +7.7 and the rms
 17.6, giving 15.8 samples. At 10 and 20 dB the mean was +1.6 and the spread about 0.1.
-A fitted intercept absorbs a constant bias. `frame_probe` uses the largest measured
-spread for each geometry, rounded up to 27 samples wideband and 47 at 500 Hz.
+A fitted intercept absorbs a constant bias. The largest measured spread for each geometry,
+rounded up, is `ChirpGeometry::lock_spread_samples`: 27 samples wideband and 47 at 500 Hz
+(`frame_probe` and rx's read spans take three of it).
 Doppler can move a lock outside the path-delay interval.
 
 ## Open

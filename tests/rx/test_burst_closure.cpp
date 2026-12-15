@@ -15,7 +15,6 @@
 #include "base/rung.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
-#include "dsp/resampler.hpp"
 #include "phy/robust.hpp"
 #include "phy/symbol_grid.hpp"
 #include "rx/data_shape.hpp"
@@ -33,15 +32,6 @@ constexpr SampleTime kStep = 1024;  // the receiver's decision step
 
 RobustShape shapeOf(std::uint8_t code) {
     return robustDataShape(*rungOfCode(RungCode{code}));
-}
-
-// What a receiving card `ppm` fast records.
-std::vector<float> throughCard(const std::vector<float>& audio, double ppm) {
-    dsp::Resampler card({.passband_hz = 3000.0, .error_db = 60.0}, kSampleRateHz,
-                        1.0 / (1.0 + ppm * 1e-6));
-    std::vector<float> out;
-    card.process(audio, out);
-    return out;
 }
 
 struct Case {
@@ -106,8 +96,8 @@ void noteLast(const RobustReceiver& receiver, const BurstExpectation& named, con
 // The run, pushed one decision step at a time from the stream's first sample.
 Closure closureOf(const Case& erased, std::size_t gap) {
     const Transmission sent = sentFor(erased, gap);
-    const std::vector<float> audio =
-        throughCard(test::overTheAir(sent.audio, {.snr_db = 10.0, .seed = 31}).audio, erased.ppm);
+    const std::vector<float> audio = test::throughCard(
+        test::overTheAir(sent.audio, {.snr_db = 10.0, .seed = 31}).audio, erased.ppm);
     RobustReceiver receiver(sync::kWideChirp, std::vector{shapeOf(1), shapeOf(2), shapeOf(3)},
                             test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),

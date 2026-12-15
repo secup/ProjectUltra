@@ -10,9 +10,10 @@
 #include <vector>
 
 #include "base/sample_time.hpp"
-#include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
+#include "phy/robust.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/frame_span.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
 #include "sim/random.hpp"
@@ -38,19 +39,25 @@ constexpr const char* kSender = "VE2ABC";
 constexpr const char* kReceiver = "W1AW";
 constexpr std::uint16_t kCallSeq = 1;
 
-// The receiver's expectation in a data session at `rung`, as engine's DataReceiver sets it: DATA
-// blocks under the call's key, anything else under the pair's, and the burst at the rung, its
-// window the one frame sent.
-rx::Expectation expectationOf(RungCode rung, const CallKeys& keys) {
+// The receiver's expectation in a data session sending `shape`, as engine's DataReceiver sets it:
+// DATA blocks under the call's key, anything else under the pair's, and the burst of that shape
+// (engine::burstExpectation's at a rung), its window the one frame sent.
+rx::Expectation expectationOf(const rx::RobustShape& shape, const CallKeys& keys) {
     rx::Expectation expected;
     expected.accepts = [keys](std::span<const std::uint8_t> info) {
         const std::uint32_t key = info.size() * 8 == rx::kDataInfoBits ? keys.data : keys.control;
         return wire::infoBlockAccepts(info, &key);
     };
-    rx::BurstExpectation burst = engine::burstExpectation(rung);
-    burst.members = 1;
-    expected.burst = burst;
+    expected.burst = rx::BurstExpectation{.member = shape, .members = 1};
     return expected;
+}
+
+// A station's shapes, and `shape` when it is not one of them (a modem no rung carries yet).
+std::vector<rx::RobustShape> receiverShapes(const rx::RobustShape& shape) {
+    std::vector<rx::RobustShape> shapes = engine::stationShapes();
+    const auto same = [&shape](const rx::RobustShape& s) { return rx::sameShape(s, shape); };
+    if (std::ranges::none_of(shapes, same)) shapes.push_back(shape);
+    return shapes;
 }
 
 // A full DATA frame of random payload at a random seq, stream offset, epoch and rebase flag, packed
@@ -124,6 +131,18 @@ class Listener : public sim::CardClient {
 
 }  // namespace
 
+rx::RobustShape dataShapeOn(RungCode rung, Modulation modem) {
+    const rx::RobustShape own = rx::robustDataShape(*rungOfCode(rung));
+    if (modem == own.modulation) return own;
+    const phy::RobustModem& entry = phy::robustModem(modem);
+    const std::size_t airtime = phy::robustModem(own.modulation).frame_samples(own.code.air_bits);
+    const std::size_t step = entry.air_bits(1);
+    std::size_t air_bits = 0;
+    while (entry.frame_samples(air_bits + step) <= airtime)
+        air_bits += step;
+    return {.modulation = modem, .code = {.info_bits = own.code.info_bits, .air_bits = air_bits}};
+}
+
 CallKeys callKeys() {
     const auto hash = [](const char* call) {
         return wire::hashCallsign(wire::makeCallsign(call).value_or(wire::Callsign{}));
@@ -172,9 +191,9 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
 
 FrameRunner::FrameRunner(const FrameSetup& setup)
     : setup_(setup),
-      shape_(rx::robustDataShape(*rungOfCode(setup.rung))),
+      shape_(dataShapeOn(setup.rung, setup.modem)),
       codec_(shape_.code),
-      shapes_(engine::stationShapes()) {}
+      shapes_(receiverShapes(shape_)) {}
 
 // The burst a station keys for one DATA frame (tx::renderJob, a RobustBurst under PTT: no lead-in),
 // its chirp UpDown (link's mark before any rung change), at the stations' peak.
@@ -200,7 +219,7 @@ FrameResult FrameRunner::run(std::uint64_t seed) const {
                                                     sweep::stationConfig(radios, 1.0)};
     const std::array<sim::PairConfig, 1> pairs{
         {{.from = 0, .to = 1, .snr_db = setup_.snr_db, .fading = setup_.fading}}};
-    const rx::Expectation expected = expectationOf(setup_.rung, keys);
+    const rx::Expectation expected = expectationOf(shape_, keys);
     rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts);
     receiver.setExpectation(expected, 0);
     Player player(audio);

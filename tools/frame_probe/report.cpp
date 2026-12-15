@@ -51,6 +51,8 @@ const char* modulationName(Modulation modulation) {
             return "DBPSK";
         case Modulation::Dqpsk:
             return "DQPSK";
+        case Modulation::Spread:
+            return "spread";
         default:
             return "OFDM";
     }

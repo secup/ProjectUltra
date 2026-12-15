@@ -5,6 +5,8 @@
 #include <limits>
 #include <set>
 
+#include "fec/codec.hpp"
+#include "robust_fer/frame.hpp"
 #include "sweep_common/options.hpp"
 #include "sweep_common/stations.hpp"
 
@@ -86,12 +88,25 @@ bool readChannel(const sweep::Options& options, Plan& plan) {
            plan.require_fer > 0.0;
 }
 
+// The modem --modem names, if given: every rung's block on it must be a code fec builds.
+bool readModem(const sweep::Options& options, Plan& plan) {
+    const auto found = options.find("modem");
+    if (found == options.end()) return true;
+    const auto named = std::ranges::find_if(
+        kModemNames, [&found](const ModemName& name) { return found->second == name.option; });
+    if (named == kModemNames.end()) return false;
+    plan.modem = named->modulation;
+    return std::ranges::all_of(plan.rungs, [&plan](RungCode rung) {
+        return fec::isValid(dataShapeOn(rung, *plan.modem).code);
+    });
+}
+
 }  // namespace
 
 std::optional<Plan> planOf(std::span<const std::string> args) {
     const std::optional<sweep::Options> options =
-        sweep::parseOptions(args, {"rung", "snr-db", "fading", "dial-hz", "clock-ppm", "frames",
-                                   "seed", "jobs", "require-fer"});
+        sweep::parseOptions(args, {"rung", "modem", "snr-db", "fading", "dial-hz", "clock-ppm",
+                                   "frames", "seed", "jobs", "require-fer"});
     if (!options || !options->contains("rung") || !options->contains("snr-db")) return std::nullopt;
     Plan plan;
     const std::optional<std::vector<RungCode>> rungs = rungsOf(options->at("rung"));
@@ -99,7 +114,8 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
     if (!rungs || !snrs) return std::nullopt;
     plan.rungs = *rungs;
     plan.snrs = *snrs;
-    if (!readCounts(*options, plan) || !readChannel(*options, plan)) return std::nullopt;
+    if (!readCounts(*options, plan) || !readChannel(*options, plan) || !readModem(*options, plan))
+        return std::nullopt;
     return plan;
 }
 

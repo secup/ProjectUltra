@@ -20,12 +20,19 @@ namespace ultra::phy {
 
 // Where a frame lies: its first symbol in the analytic span, the CFO to mix it down by, how DPSK
 // treats the residual its own symbols show (16-FSK has none), and the symbol stride in the
-// receiver's samples: the sender's 1024 at the session's clock ratio.
+// receiver's samples: the sender's 1024 at the session's clock ratio. Then how far each may be
+// off, each a bound to search within: the frame's first path from `first` (the chirp's lock error,
+// and the drift over a burst's earlier members), the CFO from cfo_hz (the chirp's phantom bound)
+// and the clocks' ratio from stride / 1024, in ppm. A modem that does not search reads at the
+// values given.
 struct RobustFrameRead {
     double first = 0.0;
     double cfo_hz = 0.0;
     ResidualCfo residual = ResidualCfo::Significant;
     double stride = static_cast<double>(kRobustSymbolSamples);
+    double timing_span_samples = 0.0;
+    double cfo_span_hz = 0.0;
+    double drift_span_ppm = 0.0;
 };
 
 // A later pass's soft bits from the decoder's evidence, on fec's scale (positive: 0): llrs holds
@@ -46,6 +53,9 @@ class RobustReader : public Rereader {
     virtual FrameQuality read(const RobustFrameRead& frame, std::span<const dsp::Complex> analytic,
                               std::span<float> llrs) = 0;
     virtual const SoftSymbols& symbols() const = 0;
+    // The samples past the frame's last one (first plus its samples at the stride) that a read at
+    // `frame` takes: its search's reach. A read is a function of the frame's samples and these.
+    virtual double tailSamples(const RobustFrameRead& frame) const = 0;
 };
 
 // A pass on hypothesis metrics (iterative demapping): every air bit's extrinsic information, its
@@ -86,6 +96,10 @@ struct ShapedEnvelope {
 // What a frame's decode costs depend on. The costs themselves are each platform's measurement.
 struct RobustDecodeShape {
     bool rereads;  // a pass can move its soft bits (else reread is always false)
+    // Its read removes a residual CFO by RobustFrameRead::residual's rule, so a refused frame has a
+    // second reading at the other rule (rx, Recovery). A modem whose symbols show none, or that
+    // searches the CFO within cfo_span_hz itself, has no second reading.
+    bool residual_rule;
 };
 
 struct RobustModem {
@@ -97,7 +111,8 @@ struct RobustModem {
     // control, and the receiver's copy of a decoded frame (its timing).
     void (*modulate)(std::span<const std::uint8_t> air, std::size_t air_bits, double amplitude,
                      std::vector<float>& audio);
-    // The span of its tones' or carriers' centres.
+    // Where its signal lies: the span of its tones' or carriers' centres, or for a single carrier
+    // its 99 % power band.
     double low_hz;
     double high_hz;
     // tx's clip rule's inputs; none for a constant envelope (clip ratio 1).
@@ -110,7 +125,7 @@ struct RobustModem {
 // modem's modulator sends.
 std::vector<std::uint8_t> airBitsOf(std::span<const std::uint8_t> air, std::size_t air_bits);
 
-// The family, one entry per robust modulation: Fsk16, Dbpsk, Dqpsk.
+// The family, one entry per robust modulation: Fsk16, Dbpsk, Dqpsk, Spread.
 std::span<const RobustModem> robustModems();
 // `modulation`'s entry; it must be one of the family's.
 const RobustModem& robustModem(Modulation modulation);

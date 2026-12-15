@@ -157,4 +157,29 @@ ULTRA_TEST(theModelFollowsTheRecentBursts) {
     CHECK(std::abs(tracker.ratio() - (1.0 - 50e-6)) < 1e-6);
 }
 
+// A read's drift span: the whole plausible pair before the model has an interval, then the slope's
+// interval about its mean measured from wherever ratio() stands. Under 100 ppm the third burst
+// makes it significant and the span shrinks to the interval: Student's t at two degrees of freedom
+// (19.2) times the slope's standard error on AWGN (1.3 ppm), 25 ppm. Under no drift on fading
+// ratio() stays 1, and the span still holds the slope's mean wherever it sits.
+ULTRA_TEST(theRatioSpanCoversTheSlopesInterval) {
+    sim::Random random(5);
+    const ClockTracker fresh;
+    CHECK(fresh.ratioSpan() == ClockTracker::kMaxPlausibleSlope);
+    ClockTracker drifting;
+    drifting.addBurst(burst(100.0, 0.5, random));
+    CHECK(drifting.ratioSpan() == ClockTracker::kMaxPlausibleSlope);
+    drifting.addBurst(burst(100.0, 0.5, random));
+    drifting.addBurst(burst(100.0, 0.5, random));
+    CHECK(drifting.significant());
+    CHECK(drifting.ratioSpan() < 30e-6);
+    CHECK(std::abs(drifting.ratio() - (1.0 + 100e-6)) <= drifting.ratioSpan());
+    ClockTracker still;
+    for (std::size_t b = 0; b < ClockTracker::kWindowBursts; ++b)
+        still.addBurst(burst(0.0, 8.0, random));
+    CHECK(!still.significant() && still.ratio() == 1.0);
+    CHECK(std::abs(still.slope()) <= still.ratioSpan());
+    CHECK(still.ratioSpan() <= ClockTracker::kMaxPlausibleSlope);
+}
+
 }  // namespace ultra::sync

@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -16,6 +17,14 @@
 #include "sync/clock_tracker.hpp"
 
 namespace ultra::rx {
+
+namespace {
+
+// A lock error's bound in its spreads: a two-sided 0.27 % normal tail, the convention the drift
+// model's significance and the residual CFO's take.
+constexpr double kLockSigmas = 3.0;
+
+}  // namespace
 
 // The burst the candidate's expectation names for its chirp's order, if any.
 const std::optional<BurstExpectation>& RobustReceiver::namedBurst(const Candidate& candidate) {
@@ -59,7 +68,27 @@ SampleTime RobustReceiver::closureLag(const BurstExpectation& burst) const {
     // needed up to 2 samples past its real end (its start's fraction, its span's ceiling).
     const auto chirp_stretch =
         static_cast<SampleTime>(std::ceil(static_cast<double>(chirp) * kSlope));
-    return std::max({SampleTime{0}, for_longest, for_report}) + chirp_stretch + 2 + decisionLag();
+    // A shape whose read searches takes its tail past its frame's end (frameRead's spans).
+    const auto tail = static_cast<SampleTime>(std::ceil(widestTail(burst)));
+    return std::max({SampleTime{0}, for_longest, for_report}) + tail + chirp_stretch + 2 +
+           decisionLag();
+}
+
+// The longest tail any shape's read takes in such a burst: every span at its bound, the clocks the
+// steepest pair, the timing span grown over the whole burst.
+double RobustReceiver::widestTail(const BurstExpectation& burst) const {
+    constexpr double kRatio = 1.0 + sync::ClockTracker::kMaxPlausibleSlope;
+    const SampleTime span = static_cast<SampleTime>(burst.members) * frameSamples(burst.member);
+    const phy::RobustFrameRead widest{
+        .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples), kRatio),
+        .timing_span_samples = kLockSigmas * geometry_.lock_spread_samples +
+                               sync::ClockTracker::kMaxPlausibleSlope * heard(span, kRatio),
+        .cfo_span_hz = sync::phantomBoundHz(geometry_),
+        .drift_span_ppm = sync::ClockTracker::kMaxPlausibleSlope * 1e6};
+    double tail = 0.0;
+    for (const std::unique_ptr<phy::RobustReader>& reader : readers_)
+        tail = std::max(tail, reader->tailSamples(widest));
+    return tail;
 }
 
 // The burst a first frame decoded as `shape` heads, if the expectation lists one of that shape:
@@ -177,8 +206,9 @@ void RobustReceiver::releaseAhead(Candidate& candidate, std::vector<RxEvent>& ev
 std::optional<RxEvent> RobustReceiver::readMember(Candidate& candidate, bool ended) {
     const std::size_t member = candidate.next_member;
     const double first = memberFirst(candidate, member);
-    const auto span = static_cast<double>(memberSpan(candidate));
-    if (!ended && first + span + 1.0 > static_cast<double>(history_.size())) return std::nullopt;
+    const double end = first + static_cast<double>(memberSpan(candidate)) +
+                       readTail(candidate, candidate.member_shape, member);
+    if (!ended && end + 1.0 > static_cast<double>(history_.size())) return std::nullopt;
     selectKnown(candidate, candidate.member_shape);
     RxEvent event = attempt(candidate, candidate.member_shape, member);
     event.member = member;
@@ -226,6 +256,30 @@ double RobustReceiver::memberFirst(const Candidate& candidate, std::size_t membe
     const SampleTime before =
         static_cast<SampleTime>(member) * frameSamples(shapes_[candidate.member_shape]);
     return frameFirst(candidate.chirp) + heard(before, candidate.clock_ratio);
+}
+
+// Member k's read: its place, the chirp's CFO, the stride at the candidate's clock ratio, and the
+// spans a search takes: the chirp's lock error (kLockSigmas of its spread) and the drift model's
+// reach over the members before it, the chirp's phantom CFO, the drift model's ratio span.
+phy::RobustFrameRead RobustReceiver::frameRead(const Candidate& candidate, std::size_t member,
+                                               phy::ResidualCfo residual) const {
+    const SampleTime before =
+        static_cast<SampleTime>(member) * frameSamples(shapes_[candidate.member_shape]);
+    return {
+        .first = memberFirst(candidate, member),
+        .cfo_hz = candidate.chirp.cfo_hz,
+        .residual = residual,
+        .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples), candidate.clock_ratio),
+        .timing_span_samples = kLockSigmas * geometry_.lock_spread_samples +
+                               candidate.clock_span * heard(before, candidate.clock_ratio),
+        .cfo_span_hz = sync::phantomBoundHz(geometry_),
+        .drift_span_ppm = candidate.clock_span * 1e6};
+}
+
+double RobustReceiver::readTail(const Candidate& candidate, std::size_t shape,
+                                std::size_t member) const {
+    return readers_[shape]->tailSamples(
+        frameRead(candidate, member, phy::ResidualCfo::Significant));
 }
 
 SampleTime RobustReceiver::memberSpan(const Candidate& candidate) const {

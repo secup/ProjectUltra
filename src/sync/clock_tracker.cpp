@@ -82,15 +82,23 @@ double ClockTracker::standardError() const {
     return std::sqrt(std::max(between, within) / count);
 }
 
-bool ClockTracker::significant() const {
+double ClockTracker::interval() const {
     const double error = standardError();
-    if (!std::isfinite(error)) return false;
+    if (!std::isfinite(error)) return error;
     const std::size_t dof = std::min(lines_.size() - 1, residualDof());
-    return std::abs(slope()) > kStudentT[std::min(dof, kStudentT.size()) - 1] * error;
+    return kStudentT[std::min(dof, kStudentT.size()) - 1] * error;
+}
+
+bool ClockTracker::significant() const {
+    return std::abs(slope()) > interval();
 }
 
 double ClockTracker::ratio() const {
     return significant() ? 1.0 + slope() : 1.0;
+}
+
+double ClockTracker::ratioSpan() const {
+    return std::min(kMaxPlausibleSlope, std::abs(ratio() - 1.0 - slope()) + interval());
 }
 
 }  // namespace ultra::sync

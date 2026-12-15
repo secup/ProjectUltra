@@ -13,8 +13,19 @@ namespace ultra {
 enum class Waveform : std::uint8_t { Fsk16, Dpsk, Ofdm };
 
 // Every modulation a frame uses. Dbpsk carries the robust waveform's control frames (the Connect)
-// and is no data rung.
-enum class Modulation : std::uint8_t { Fsk16, Dbpsk, Dqpsk, Qpsk, Psk8, Qam16, Qam32, Qam64 };
+// and is no data rung. Spread is the spread robust modem's (MSK-DSSS: BPSK bits over MSK chips,
+// phy/spread.hpp), a candidate no rung carries.
+enum class Modulation : std::uint8_t {
+    Fsk16,
+    Dbpsk,
+    Dqpsk,
+    Qpsk,
+    Psk8,
+    Qam16,
+    Qam32,
+    Qam64,
+    Spread
+};
 
 // Coded bits each modulation symbol carries (per carrier for the multi-carrier waveforms).
 constexpr int bitsPerSymbol(Modulation modulation) {
@@ -26,6 +37,7 @@ constexpr int bitsPerSymbol(Modulation modulation) {
         case Modulation::Qpsk:
             return 2;
         case Modulation::Dbpsk:
+        case Modulation::Spread:
             return 1;
         case Modulation::Psk8:
             return 3;

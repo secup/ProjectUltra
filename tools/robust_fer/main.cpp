@@ -4,12 +4,15 @@
 // sim::Air, and the station's rx::RobustReceiver (its chirp sync and CFO), judged on the first
 // block the wire accepts.
 //
-//   robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
-//              [--dial-hz 7.3] [--clock-ppm 0] [--frames 200] [--seed 1] [--jobs 1]
-//              [--require-fer F]
+//   robust_fer --rung 1[,2,3] [--modem fsk16|dbpsk|dqpsk|spread] --snr-db S[,S...]
+//              [--fading awgn|good|moderate|poor] [--dial-hz 7.3] [--clock-ppm 0] [--frames 200]
+//              [--seed 1] [--jobs 1] [--require-fer F]
 //   robust_fer --self-test
 //
-// Rungs: 1 16-FSK R1/4, 2 16-FSK R1/2, 3 DQPSK R1/4 (base/rung.hpp). The SNR is the channel SNR,
+// Rungs: 1 16-FSK R1/4, 2 16-FSK R1/2, 3 DQPSK R1/4 (base/rung.hpp). --modem sends each rung's
+// block on that robust modem instead, in the rung's airtime (a modem no rung carries yet: the
+// spread modem's frame is rung 1's block in 2240 air bits); refused where fec cannot build the
+// code. The SNR is the channel SNR,
 // the sender's PEP over the receiver's noise in 3 kHz, on connect_sweep's and transfer_sweep's
 // scale: the same stations' radios (tools/sweep_common), so a row lines up with the M2 and M3
 // gates' --snr-db. --dial-hz and --clock-ppm are the two radios' dial and card differences, each
@@ -25,9 +28,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <string>
@@ -35,6 +40,8 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "fec/codec.hpp"
+#include "robust_fer/frame.hpp"
 #include "robust_fer/measure.hpp"
 #include "robust_fer/plan.hpp"
 #include "robust_fer/self_test.hpp"
@@ -44,11 +51,14 @@ namespace ultra::robustfer {
 
 namespace {
 
-std::string rungName(RungCode code) {
-    const Rung& rung = *rungOfCode(code);
-    const char* modulation = rung.modulation == Modulation::Fsk16 ? "16-FSK" : "DQPSK";
-    return std::to_string(code.value) + " " + modulation + " R" +
-           std::to_string(rung.rate.numerator) + "/" + std::to_string(rung.rate.denominator);
+// A row's frame: the rung, the modem its block is sent on, and that frame's code rate.
+std::string frameName(const Plan& plan, RungCode rung) {
+    const Modulation modem = plan.modem.value_or(rungOfCode(rung)->modulation);
+    const fec::CodeSpec code = dataShapeOn(rung, modem).code;
+    const std::size_t common = std::gcd(code.info_bits, code.air_bits);
+    const auto named = std::ranges::find(kModemNames, modem, &ModemName::modulation);
+    return std::to_string(rung.value) + " " + named->shown + " R" +
+           std::to_string(code.info_bits / common) + "/" + std::to_string(code.air_bits / common);
 }
 
 void printHeader() {
@@ -70,7 +80,7 @@ double printRow(const Plan& plan, RungCode rung, double snr_db, const Point& poi
     std::printf(
         "| %s | %s | %s | %llu/%llu | %.3f | %.3f-%.3f | %llu | %.1f | %llu/%llu | %s | %s | %s "
         "| %llu | %.1f | %.2f | %.2f | %.2f |\n",
-        rungName(rung).c_str(), plan.fading.c_str(), sweep::exact(snr_db).c_str(),
+        frameName(plan, rung).c_str(), plan.fading.c_str(), sweep::exact(snr_db).c_str(),
         static_cast<unsigned long long>(point.decoded),
         static_cast<unsigned long long>(point.frames), fer, low, high,
         static_cast<unsigned long long>(point.wrong_accepts),
@@ -105,8 +115,8 @@ struct Curve {
 void printCrossings(const Plan& plan, std::span<const Curve> curves) {
     std::printf("\n");
     for (const Curve& curve : curves)
-        std::printf("rung %s, %s: 50 %% FER %s, 10 %% FER %s\n", rungName(curve.rung).c_str(),
-                    plan.fading.c_str(),
+        std::printf("rung %s, %s: 50 %% FER %s, 10 %% FER %s\n",
+                    frameName(plan, curve.rung).c_str(), plan.fading.c_str(),
                     crossingText(sweep::crossingDb(curve.points, 0.5), plan).c_str(),
                     crossingText(sweep::crossingDb(curve.points, 0.1), plan).c_str());
 }
@@ -119,6 +129,7 @@ bool runPoints(const Plan& plan) {
     printHeader();
     for (const RungCode rung : plan.rungs) {
         FrameSetup setup{.rung = rung,
+                         .modem = plan.modem.value_or(rungOfCode(rung)->modulation),
                          .fading = plan.profile,
                          .snr_db = 0.0,
                          .dial_hz = plan.dial_hz,

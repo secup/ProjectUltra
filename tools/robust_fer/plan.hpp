@@ -3,6 +3,7 @@
 // robust_fer's command line (main.cpp's header comment): the plan it asks for, or none when it is
 // malformed (exit 2).
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -14,9 +15,22 @@
 
 namespace ultra::robustfer {
 
+// The robust modems by name: as --modem takes them, as the rows show them.
+struct ModemName {
+    Modulation modulation;
+    const char* option;
+    const char* shown;
+};
+inline constexpr std::array<ModemName, 4> kModemNames{{{Modulation::Fsk16, "fsk16", "16-FSK"},
+                                                       {Modulation::Dbpsk, "dbpsk", "DBPSK"},
+                                                       {Modulation::Dqpsk, "dqpsk", "DQPSK"},
+                                                       {Modulation::Spread, "spread", "spread"}}};
+
 struct Plan {
     std::vector<RungCode> rungs;  // robust data rungs (1-3), in the order given
-    std::vector<double> snrs;     // channel SNR, connect_sweep's and transfer_sweep's scale
+    // The modem every rung's block is sent on (dataShapeOn); none: each rung's own.
+    std::optional<Modulation> modem;
+    std::vector<double> snrs;  // channel SNR, connect_sweep's and transfer_sweep's scale
     std::string fading = "awgn";
     std::optional<sim::FadingProfile> profile;  // the fading's, none on AWGN
     double dial_hz = 7.3;                       // the dials' difference (sweep::Radios)

@@ -15,7 +15,9 @@
 #include <span>
 #include <vector>
 
+#include "base/units.hpp"
 #include "dsp/fft.hpp"
+#include "phy/robust.hpp"
 #include "phy/soft_bits.hpp"
 #include "phy/symbol_grid.hpp"
 
@@ -26,6 +28,9 @@ inline constexpr double kSpreadCentreHz = 1500.0;
 // MSK's 99 % power band is 1.18 times its chip rate; the largest rate with whole samples a chip
 // whose 99 % band fits the 2400 Hz of 300-2700 Hz: ceil(48000 x 1.18 / 2400) = 24 samples.
 inline constexpr std::size_t kSpreadChipSamples = 24;
+// That band: 1.18 x 2000 chips/s = 2360 Hz about the centre, 320-2680 Hz.
+inline constexpr double kSpreadBandHz =
+    1.18 * kSampleRateHz / static_cast<double>(kSpreadChipSamples);
 // Chips per coded bit. 2560 slots in 10.24 s: the code sends each of its rate-1/3 bits once and
 // repeats 788, so a longer slot would trade repeats for nothing on AWGN, and a shorter one
 // pass the code's 6x limit; 8 also puts 16 slots in 3 robust symbols.
@@ -98,10 +103,14 @@ class SpreadDemodulator {
     FrameQuality demodulate(const SpreadRead& read, std::span<const dsp::Complex> analytic,
                             std::span<float> llrs);
     // A later pass on the same frame: the decoder's a-posteriori LLR of every air bit (fec's
-    // air_posterior), less the bit's own reading (its extrinsic part), weighs each data slot as
-    // evidence for the channel beside the pilots, and the frame's soft bits are read again.
-    // False (llrs untouched) when no frame was read.
+    // air_posterior), less the soft bit it decoded from (llrs: its extrinsic part), weighs each
+    // data slot as evidence for the channel beside the pilots, and llrs becomes the frame's soft
+    // bits read again. A function of the first pass and its two inputs. False (llrs untouched)
+    // when no frame was read.
     bool reread(std::span<const float> air_posterior, std::span<float> llrs);
+    // The samples past the frame's last one that a read at `read` takes: its paths' and its
+    // drift's reach, and the delays beyond them it reads the noise on.
+    double tailSamples(const SpreadRead& read) const;
 
     const SpreadAcquisition& acquisition() const;
     // The last pass's soft bits as hypothesis metrics (two per bit), for joining receptions.
@@ -111,5 +120,8 @@ class SpreadDemodulator {
     struct State;
     std::unique_ptr<State> state_;
 };
+
+// The spread modem's entry in the robust-modem table (spread_modem.cpp).
+RobustModem spreadModem();
 
 }  // namespace ultra::phy

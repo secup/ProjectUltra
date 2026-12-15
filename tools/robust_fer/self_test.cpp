@@ -121,6 +121,7 @@ void checkFirstAcceptance(const CallKeys& keys) {
 // seed; nothing decodes at -40 dB.
 void checkFrames() {
     const FrameSetup setup{.rung = RungCode{3},
+                           .modem = Modulation::Dqpsk,
                            .fading = std::nullopt,
                            .snr_db = 0.0,
                            .dial_hz = 7.3,
@@ -137,6 +138,7 @@ void checkFrames() {
               again.snr_read_db == first.snr_read_db,
           "a frame is its seed's alone");
     const FrameRunner deaf(FrameSetup{.rung = RungCode{3},
+                                      .modem = Modulation::Dqpsk,
                                       .fading = std::nullopt,
                                       .snr_db = -40.0,
                                       .dial_hz = 7.3,

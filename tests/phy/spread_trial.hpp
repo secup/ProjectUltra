@@ -16,7 +16,6 @@
 
 #include "base/units.hpp"
 #include "channel.hpp"
-#include "fec/codec.hpp"
 #include "phy/spread.hpp"
 #include "sim/noise.hpp"
 #include "sim/path.hpp"
@@ -28,9 +27,8 @@ namespace ultra::phy::test {
 inline constexpr double kSpreadAmplitude = 0.5;
 inline constexpr double kSpreadNoiseSigma = 0.01;
 inline constexpr std::size_t kSpreadLead = 4800;
-// The chirp's lock spread on fading (sync.md, Chirp lock error: 27 samples wideband), three
-// standard deviations of it.
-inline constexpr double kLockSpanSamples = 3.0 * 27.0;
+// Three of the wide chirp's lock spreads on fading (sync.md, Chirp lock error), as rx gives.
+inline constexpr double kLockSpanSamples = 3.0 * sync::kWideChirp.lock_spread_samples;
 
 struct SpreadChannel {
     double snr_db = 0.0;
@@ -78,38 +76,6 @@ inline SpreadRead spreadReadOf(const SpreadReception& reception, double drift_sp
             .timing_span_samples = kLockSpanSamples,
             .cfo_span_hz = sync::phantomBoundHz(sync::kWideChirp),
             .drift_span_ppm = drift_span_ppm};
-}
-
-// A frame's passes: demodulate, decode, and while the check refuses, read again on the decoder's
-// posterior, up to `passes` decodes.
-struct SpreadDecode {
-    bool accepted = false;
-    int passes = 0;
-    std::vector<std::uint8_t> info;
-};
-
-struct SpreadReceiver {
-    SpreadDemodulator& demodulator;
-    fec::Codec& codec;
-    fec::InfoCheck check;
-    int passes = 3;
-};
-
-inline SpreadDecode decodeSpread(const SpreadReceiver& receiver, const SpreadRead& read,
-                                 std::span<const dsp::Complex> analytic) {
-    const fec::CodeSpec& spec = receiver.codec.spec();
-    std::vector<float> llrs(spec.air_bits);
-    std::vector<float> posterior(spec.air_bits);
-    SpreadDecode result{.info = std::vector<std::uint8_t>(spec.info_bits / 8)};
-    receiver.demodulator.demodulate(read, analytic, llrs);
-    for (result.passes = 1;; ++result.passes) {
-        const fec::DecodeOutcome outcome =
-            receiver.codec.decode(llrs, receiver.check, result.info, {}, posterior);
-        result.accepted = outcome.stop == fec::DecodeStop::Accepted;
-        if (result.accepted || result.passes == receiver.passes) break;
-        if (!receiver.demodulator.reread(posterior, llrs)) break;
-    }
-    return result;
 }
 
 }  // namespace ultra::phy::test

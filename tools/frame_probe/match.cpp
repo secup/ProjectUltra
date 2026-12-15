@@ -42,11 +42,7 @@ struct Place {
 };
 
 std::vector<Place> predictions(const PlayedTimes& played, const Alignment& line) {
-    // Largest measured lock standard deviations, rounded up (sync.md, Chirp lock error).
-    constexpr double kWideSigmaSamples = 27.0;
-    constexpr double kNarrowSigmaSamples = 47.0;
-    const bool narrow = played.chirp.sweepRateHzPerS() == sync::kNarrowChirp.sweepRateHzPerS();
-    const double three_sigma = 3.0 * (narrow ? kNarrowSigmaSamples : kWideSigmaSamples);
+    const double three_sigma = 3.0 * played.chirp.lock_spread_samples;
     std::vector<Place> places;
     places.reserve(played.frame_starts.size());
     for (const std::size_t start : played.frame_starts) {
@@ -144,7 +140,7 @@ std::optional<Alignment> fitLine(const std::vector<Pair>& pairs) {
 
 std::optional<Alignment> directFit(const std::vector<Pair>& pairs) {
     const auto line = fitLine(pairs);
-    if (!line) return std::nullopt;
+    if (!line || !line->offset) return std::nullopt;
     for (const Pair& pair : pairs) {
         const double predicted = line->ratio * pair.played + *line->offset;
         if (std::abs(pair.found - predicted) > kTolerance) return std::nullopt;

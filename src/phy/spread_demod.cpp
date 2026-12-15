@@ -72,7 +72,6 @@ struct SpreadDemodulator::State {
     spread::Paths paths;
     spread::Track track;
     SpreadAcquisition acquisition;
-    std::vector<float> channel;  // the last pass's soft bits
     SoftSymbols symbols;
     bool read = false;
 
@@ -88,7 +87,6 @@ void SpreadDemodulator::State::softBits(std::span<float> llrs) {
                       ? 0.0F
                       : static_cast<float>(slotLlr(track, slot, code.reference_energy));
     }
-    channel.assign(llrs.begin(), llrs.end());
     symbols.reset(kBitLabels, 1, llrs.size());
     for (std::size_t a = 0; a < llrs.size(); ++a) {
         symbols.metric[2 * a] = 0.5 * llrs[a];
@@ -153,7 +151,7 @@ bool SpreadDemodulator::reread(std::span<const float> air_posterior, std::span<f
     for (std::size_t a = 0; a < s.code.data.size(); ++a) {
         const std::size_t slot = s.code.data[a];
         // The extrinsic part: a slot's own reading never weighs its own observation.
-        const double evidence = air_posterior[a] - s.channel[a];
+        const double evidence = air_posterior[a] - llrs[a];
         const double half = std::clamp(0.5 * evidence, -kCertainHalfLlr, kCertainHalfLlr);
         s.track.soft[slot] = s.frame.heard[slot] != 0 ? std::tanh(half) : 0.0;
     }
@@ -161,6 +159,10 @@ bool SpreadDemodulator::reread(std::span<const float> air_posterior, std::span<f
     s.softBits(llrs);
     s.report();
     return true;
+}
+
+double SpreadDemodulator::tailSamples(const SpreadRead& read) const {
+    return spread::frameReach(read, state_->code.slots)[1];
 }
 
 const SpreadAcquisition& SpreadDemodulator::acquisition() const {
