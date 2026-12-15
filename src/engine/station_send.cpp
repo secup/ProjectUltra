@@ -1,0 +1,69 @@
+// The data path's sending side (docs/design/engine.md, The data path): each burst's report opens
+// its ACK window, the window's one event answers it through DataSender, and the transfer ends when
+// the file is acknowledged whole or its limits are spent.
+
+#include <algorithm>
+#include <cstdint>
+#include <utility>
+
+#include "engine/station_impl.hpp"
+
+namespace ultra::engine {
+
+// The window's one event: only the open window's turn closes it (an event of a dropped call, or of
+// a window set too late and already answered, is no answer).
+void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at) {
+    if (!data_tx || open_turn != turn) return;
+    open_turn.reset();
+    StationEvent heard{};
+    heard.kind = StationEventKind::AckHeard;
+    heard.at = at;
+    heard.peer = data_peer;
+    heard.frame_kind = event.decoded ? rx::RxEventKind::FrameDecoded : rx::RxEventKind::FrameFailed;
+    heard.evidence.start = event.start;
+    heard.evidence.carrier_snr_db = event.carrier_snr_db;
+    heard.evidence.chirp_strength = event.sync;
+    if (event.decoded && pastLinkLost(airOf(event.start))) {
+        emit(heard);
+        linkLost(at);
+        return;
+    }
+    if (DataSender::closedBy(event)) {
+        emit(heard);
+        noteEvidence(airOf(event.start));
+        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::PeerClosed);
+        return;
+    }
+    heard.ack_answered = data_tx->answered(event, settings.keying.input_latency);
+    emit(heard);
+    if (heard.ack_answered) noteEvidence(airOf(event.start));
+    peer_ready = std::max(peer_ready, data_tx->peerFreeAt());
+    (void)senderEnded(at);
+}
+
+// The sender's transfer is over: acknowledged whole, or failed (on an answer, or when planning the
+// next burst finds a frame's sends spent).
+bool StationCore::Impl::senderEnded(SampleTime at) {
+    if (data_tx->done()) {
+        endTransfer(StationEventKind::FileSent, at);
+        return true;
+    }
+    if (!data_tx->failed()) return false;
+    endTransfer(StationEventKind::TransferFailed, at,
+                data_tx->withoutProgress() ? TransferEnd::NoProgress : TransferEnd::SendsSpent);
+    return true;
+}
+
+// A data burst's report opens its ACK window, under the next turn.
+void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownReport& report,
+                                   SampleTime /*from*/) {
+    if (job.kind != KeyedJob::Kind::Data || !data_tx || job.generation != data_generation) return;
+    ReceiverRequest next{};
+    next.kind = ReceiverRequest::Kind::AckWindow;
+    next.window = data_tx->sent(report.frame_end, settings.keying.input_latency, data_cfo_hz);
+    open_turn = ++ack_turn;
+    next.turn = *open_turn;
+    request(std::move(next));
+}
+
+}  // namespace ultra::engine
