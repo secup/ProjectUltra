@@ -11,6 +11,7 @@
 #include <optional>
 #include <span>
 
+#include "base/ack_shape.hpp"
 #include "base/rung.hpp"
 
 namespace ultra::wire {
@@ -53,7 +54,13 @@ std::uint32_t crc24(std::span<const std::uint8_t> bytes);
 // keeps the key apart from every frame's.
 std::uint32_t ackKey(std::uint32_t pair_key, std::uint16_t call_seq);
 
-// The block of a word. `key` is the call's ackKey; its low 24 bits seed the CRC.
+// The key a shape's ACKs are sealed and checked under: the call's ackKey with the shape's offset
+// in its low 24 bits (wire.md, Tone ACK block). Full's offset is 0, so a full ACK seals as it
+// always has; the same sealed block never passes under two shapes.
+std::uint32_t ackShapeKey(std::uint32_t key, AckShape shape);
+
+// The block of a word. `key` is the call's ackKey for its shape (ackShapeKey); its low 24 bits seed
+// the CRC.
 std::array<std::uint8_t, kAckBlockBytes> sealAck(const AckWord& word, std::uint32_t key);
 
 // Whether a candidate block is an ACK sealed with `key`. Its signature fits fec's InfoCheck, with

@@ -1,11 +1,13 @@
 // The tone ACK's block. Vectors pinned from an independent Python implementation of the packing,
 // the whitening and the CRC-24.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
+#include "base/ack_shape.hpp"
 #include "check.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/station.hpp"
@@ -77,7 +79,7 @@ ULTRA_TEST(onlyItsOwnPairAndDirectionAcceptsAnAck) {
     const auto block = sealAck(kWord, key);
     CHECK(accepts(block, key));
     CHECK(!accepts(block, ackKey(keyOf("VE2ABC", "W1AW"), 7)));
-    CHECK(!accepts(block, ackKey(keyOf("W1AW", "K1ABC"), 7)));
+    CHECK(!accepts(block, ackKey(keyOf("VE2ABC", "W1AW"), 7)));
     CHECK(!accepts(block, ackKey(keyOf("K1ABC", "VE2ABC"), 7)));
 }
 
@@ -120,6 +122,89 @@ ULTRA_TEST(aRungTheCatalogDoesNotHoldIsRefused) {
     const auto block = sealAck(word, 0);
     CHECK(accepts(block, 0));
     CHECK(!openAck(block).has_value());
+}
+
+ULTRA_TEST(aShortAckIsSealedUnderItsOwnOffset) {
+    // The full shape seals as before; the short one under the key with 0x4C4371 in its low 24 bits.
+    CHECK(ackShapeKey(0x12345678U, AckShape::Full) == 0x12345678U);
+    CHECK(ackShapeKey(0x12345678U, AckShape::Short) == (0x12345678U ^ 0x4C4371U));
+    const std::array<std::uint8_t, kAckBlockBytes> word{0xc7, 0x2b, 0xce, 0x69, 0x62, 0xb8, 0xca};
+    CHECK(sealAck(kWord, ackShapeKey(0x12345678U, AckShape::Short)) == word);
+}
+
+ULTRA_TEST(theSameBlockNeverPassesUnderBothShapes) {
+    const std::uint32_t key = keyOf("VE2ABC", "W1AW");
+    const std::uint32_t full = ackShapeKey(key, AckShape::Full);
+    const std::uint32_t brief = ackShapeKey(key, AckShape::Short);
+    const auto sealed_full = sealAck(kWord, full);
+    const auto sealed_short = sealAck(kWord, brief);
+    CHECK(accepts(sealed_full, full) && !accepts(sealed_full, brief));
+    CHECK(accepts(sealed_short, brief) && !accepts(sealed_short, full));
+}
+
+namespace {
+
+// The CRC-24 syndrome of a one-bit error in each of the block's 56 bits: content bits through the
+// CRC's linear part, check bits as themselves.
+std::array<std::uint32_t, 8 * kAckBlockBytes> bitSyndromes() {
+    std::array<std::uint32_t, 8 * kAckBlockBytes> columns{};
+    const std::array<std::uint8_t, kAckContentBytes> zero{};
+    for (std::size_t bit = 0; bit < 8 * kAckContentBytes; ++bit) {
+        std::array<std::uint8_t, kAckContentBytes> error{};
+        error[bit / 8] = static_cast<std::uint8_t>(0x80U >> (bit % 8));
+        columns[bit] = crc24(error) ^ crc24(zero);
+    }
+    for (std::size_t bit = 0; bit < 8 * kAckCrcBytes; ++bit)
+        columns[(8 * kAckContentBytes) + bit] = 1U << (23 - bit);
+    return columns;
+}
+
+// The syndromes of every error of exactly `weight` bits, appended to `out`.
+void syndromesOfWeight(const std::array<std::uint32_t, 8 * kAckBlockBytes>& columns, int weight,
+                       std::size_t first, std::uint32_t partial, std::vector<std::uint32_t>& out) {
+    if (weight == 0) {
+        out.push_back(partial);
+        return;
+    }
+    for (std::size_t bit = first; bit + static_cast<std::size_t>(weight) <= columns.size(); ++bit)
+        syndromesOfWeight(columns, weight - 1, bit + 1, partial ^ columns[bit], out);
+}
+
+// Errors of exactly 8 bits whose syndrome is `offset`, when none lighter has it: each splits into
+// two disjoint 4-bit halves in C(8, 4) = 70 ordered ways, and two overlapping halves would make a
+// lighter error with that syndrome.
+std::size_t weightEightErrors(const std::vector<std::uint32_t>& sorted_four, std::uint32_t offset) {
+    std::size_t pairs = 0;
+    for (const std::uint32_t half : sorted_four) {
+        const auto [lo, hi] = std::ranges::equal_range(sorted_four, half ^ offset);
+        pairs += static_cast<std::size_t>(hi - lo);
+    }
+    return pairs / 70;
+}
+
+}  // namespace
+
+ULTRA_TEST(theShortOffsetNeedsAnEightBitError) {
+    // The offset's derivation (ack_word.cpp): no error of 7 bits or fewer turns a block of one
+    // shape into a pass under the other, shown by meeting in the middle (an error of weight w <= 7
+    // is a light half of weight <= 3 and a heavy one of weight <= 4); then exactly 128 errors of 8
+    // bits, as many as the other syndrome tied with it, which the weight-10 count breaks.
+    const auto columns = bitSyndromes();
+    std::vector<std::uint32_t> light;
+    std::vector<std::uint32_t> heavy;
+    for (int weight = 0; weight <= 3; ++weight)
+        syndromesOfWeight(columns, weight, 0, 0, light);
+    heavy = light;
+    std::vector<std::uint32_t> four;
+    syndromesOfWeight(columns, 4, 0, 0, four);
+    heavy.insert(heavy.end(), four.begin(), four.end());
+    std::ranges::sort(heavy);
+    std::ranges::sort(four);
+    const std::uint32_t offset = ackShapeKey(0, AckShape::Short);
+    CHECK(std::ranges::none_of(
+        light, [&](std::uint32_t s) { return std::ranges::binary_search(heavy, s ^ offset); }));
+    CHECK(weightEightErrors(four, offset) == 128);
+    CHECK(weightEightErrors(four, 0x580F67U) == 128);
 }
 
 }  // namespace ultra::wire

@@ -7,6 +7,7 @@
 #include <optional>
 #include <span>
 
+#include "base/ack_shape.hpp"
 #include "base/rung.hpp"
 #include "wire/info_block.hpp"
 #include "wire/station.hpp"
@@ -60,6 +61,20 @@ std::uint32_t storedCrc(std::span<const std::uint8_t> block) {
 
 std::uint32_t ackKey(std::uint32_t pair_key, std::uint16_t call_seq) {
     return callKey(pair_key, call_seq, kAckKeyDomain);
+}
+
+// Each shape's seal offset, indexed by AckShape. Full's is 0. A block sealed under one shape passes
+// under another exactly when its decoded errors e have CRC-24 syndrome equal to the two offsets'
+// difference (the CRC's initial value cancels between the seeds), so Short's offset is chosen by
+// the code alone: of all 24-bit syndromes, one whose lightest error on the 56-bit block is heaviest
+// (weight 8: every syndrome has an error of weight 8 or less), then with the fewest errors of that
+// weight (128). Two syndromes tie there, 0x4C4371 and 0x580F67; neither has an error of weight 9,
+// and at weight 10 this one has fewer (4378 against 4393). Wire constants, pinned by test
+// (test_ack_word.cpp).
+constexpr std::array<std::uint32_t, 2> kAckShapeOffsets = {0x000000U, 0x4C4371U};
+
+std::uint32_t ackShapeKey(std::uint32_t key, AckShape shape) {
+    return key ^ kAckShapeOffsets[static_cast<std::size_t>(shape)];
 }
 
 std::uint32_t crc24(std::span<const std::uint8_t> bytes) {

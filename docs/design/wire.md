@@ -184,6 +184,20 @@ call on both sides is session's. fec's turbo code carries the block (56 -> 240),
 phy's ACK tones carry the coded bits. A CRC-valid word naming a rung the catalog does not hold is
 refused.
 
+**Shapes.** An ACK goes on the air in one of the shapes phy's ACK table lists (`AckShape`; the full
+one, which every rung may use, and a short one with the same word: link.md, The ACK's length). Each
+shape seals under its own key, `ackShapeKey(key, shape)` = key XOR the shape's offset: 0 for the
+full shape, so a full ACK seals as before, and 0x4C4371 for the short one. The same sealed block
+therefore never passes under two shapes, and a full ACK read as short (or the reverse) needs its
+decoded errors to have exactly the offsets' difference as their CRC-24 syndrome (the CRC's initial
+value cancels between the two seeds). The short offset is the code's choice, not a pick: of all
+24-bit syndromes, one whose lightest error on the 56-bit block is heaviest (8 bits; every syndrome
+has an error of 8 bits or fewer), then with the fewest 8-bit errors (128). Two syndromes tie there,
+0x4C4371 and 0x580F67; neither has a 9-bit error, and at 10 bits this one has fewer (4378 against
+4393). `theShortOffsetNeedsAnEightBitError` re-checks the first two by meeting in the middle. This
+bounds structured, low-weight decoder errors; a different decoded block can still pass under the
+wrong shape, which rx and link measure directly (link.md).
+
 Why 24 bits: the ACK window has no sync threshold (rx's AckReceiver decodes the window's best
 timing), so on a busy frequency another station's 16-FSK reaches the decoder every turn and the CRC
 alone guards it. Up to 16 decoder iterations each test the check: 16 x 2^-24 = 9.5e-7 per turn,
