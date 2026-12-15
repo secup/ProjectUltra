@@ -578,6 +578,19 @@ and B fast for a positive offset. Convert each verdict to the air clock
 before taking the later of the two. Check unfinished calls against the
 timeout, then the pooled rate and failed airtime against individual calls.
 
+For a paired comparison run
+`python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.
+Match each SNR and seed once, regardless of row order. Require the same
+radio, channel, file size, initial rung, deadline and seed block. Event
+times can diverge. `pairs.csv` gives commands minus hold in delivered
+bits per elapsed second and in elapsed seconds for every seed. A failure
+contributes zero rate and its full duration. A faster failure can reduce
+elapsed time, so read both measures together with the per-arm failures.
+`summary.csv` keeps both policy labels and gives the two means and their
+central 95% intervals. Resample the paired differences in seed order with
+the same SplitMix64 draws and ranks as the individual arms. Comparing
+the two separate intervals would discard the pairing.
+
 ## station_live
 
 One `StationCore`, Threads, on a real sound card and a VOX-keyed radio: a v2 CONNECT on the air.

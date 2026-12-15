@@ -375,3 +375,5 @@ add_test(NAME transfer_sweep_whole_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_whole_calls.py
                  $<TARGET_FILE:transfer_sweep>)
 set_tests_properties(transfer_sweep_whole_calls PROPERTIES PROCESSORS 2 TIMEOUT 90)
+add_test(NAME transfer_sweep_paired_calls
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
