@@ -47,11 +47,14 @@ bool sameCodeword(std::span<const float> a, std::span<const float> b, double rel
 }
 
 bool provenSameCodeword(std::span<const float> a, std::span<const float> b, double related) {
-    assert(related < 1.0);
     const Agreement sums = agreementOf(a, b);
-    const double least = std::pow(CopyCombiner::kMatchZ / (1.0 - related), 2);
-    return sums.m >= least &&
+    return sums.m >= proofFloor(related) &&
            sums.s >= related * sums.m + CopyCombiner::kMatchZ * std::sqrt(sums.m);
+}
+
+double proofFloor(double related) {
+    assert(related < 1.0);
+    return std::pow(CopyCombiner::kMatchZ / (1.0 - related), 2);
 }
 
 double relatedAgreement(std::size_t systematic_air_bits, std::size_t air_bits) {
