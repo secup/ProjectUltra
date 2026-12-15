@@ -10,8 +10,9 @@
 // - veto (Mac): the callee's best template clears Z and no other word scores above both it and
 //   Z_c, the noise law's quantile at 0.01 expected noise words over 2^28 words x 3 bins. The
 //   rival is the best non-own word of the bounded search and of every distance-7 neighbour of the
-//   callee's 16 words (16 x 1716 x 15), over all bins. A rival equal to the callee's best is
-//   inconclusive: rejected and counted.
+//   callee's 16 words (16 x 1716 x 15), over all bins: an augmented rule, never a bound on a
+//   bounded-only one (the journal keeps both maxima; audit_changed counts its effect). A rival
+//   equal to the callee's best is inconclusive: rejected and counted.
 // --noise lead: the noise mean from the 2 s idle lead (464 bins), so Z / 13 ~ F(26, 928) under
 //   noise (Codex); --noise known: from a 300 s record of the receiver's own, Gamma(13, 1).
 // pd: success is the callee's address AND the caller's deaf-after class; a class too low (it
@@ -165,8 +166,9 @@ struct Verdict {
     double winner = 0.0;     // the bounded decoder's best word
     bool winner_mine = false;
     int winner_deaf = -1;
-    double rival = 0.0;  // the best non-own word (search and distance-7 audit)
-    bool audit_beat_search = false;
+    double searched = 0.0;  // the bounded search's best non-own word, over all bins
+    double audited = 0.0;   // the best distance-7 neighbour of the callee's 16, over all bins
+    double rival() const { return std::max(searched, audited); }
 };
 
 Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double cfo_hz,
@@ -203,8 +205,7 @@ Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double 
             v.winner_mine = it != mine.end();
             v.winner_deaf = v.winner_mine ? static_cast<int>(it - mine.begin()) : -1;
         }
-        const double searched = score(e, decode(e, mine));
-        double audited = 0.0;
+        v.searched = std::max(v.searched, score(e, decode(e, mine)));
         for (const Word& w : mine)
             for (const Word& dv : t.values)
                 for (std::uint8_t a = 1; a < 16; ++a) {
@@ -213,10 +214,8 @@ Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double 
                         const auto kk = static_cast<std::size_t>(k);
                         z += e[kk][static_cast<std::uint8_t>(w[kk] ^ gfMul(a, dv[kk]))];
                     }
-                    audited = std::max(audited, z);
+                    v.audited = std::max(v.audited, z);
                 }
-        v.rival = std::max({v.rival, searched, audited});
-        if (audited > searched) v.audit_beat_search = true;
     }
     return v;
 }
@@ -227,7 +226,9 @@ struct Decision {
     int deaf = -1;
 };
 
-Decision decide(const Verdict& v, int rule, double z, double z_c) {
+// veto's rival: the augmented one (search and audit), or the bounded search's alone, which
+// shows what the exhaustive audit changed; the bounded rule is never claimed from the augmented.
+Decision decide(const Verdict& v, int rule, double z, double z_c, bool bounded = false) {
     Decision d;
     if (rule == 0) {  // decode
         d.accept = v.winner_mine && v.winner >= z;
@@ -236,9 +237,10 @@ Decision decide(const Verdict& v, int rule, double z, double z_c) {
         d.accept = v.own >= z && v.own_top >= 7;
         d.deaf = v.own_deaf;
     } else {  // veto
+        const double rival = bounded ? v.searched : v.rival();
         if (v.own >= z) {
-            d.inconclusive = v.rival == v.own;
-            d.accept = !d.inconclusive && !(v.rival > v.own && v.rival > z_c);
+            d.inconclusive = rival == v.own;
+            d.accept = !d.inconclusive && !(rival > v.own && rival > z_c);
         }
         d.deaf = v.own_deaf;
     }
@@ -246,7 +248,7 @@ Decision decide(const Verdict& v, int rule, double z, double z_c) {
 }
 
 struct Tally {
-    long trials = 0, chirp_miss = 0, detect = 0, search_loss = 0, audit_beat = 0;
+    long trials = 0, chirp_miss = 0, detect = 0, search_loss = 0, audit_beat = 0, audit_changed = 0;
     std::array<long, 3> accept{}, success{}, deaf_low{}, deaf_high{}, inconclusive{};
     double own_sum = 0.0;
 };
@@ -305,6 +307,18 @@ int main(int argc, char** argv) {
     const double known_bin = known ? knownNoiseBin() : 0.0;
     const Address fixed = clustered ? clusteredAddress(0.0005) : Address{};
     std::FILE* journal = journal_path.empty() ? nullptr : std::fopen(journal_path.c_str(), "w");
+    if (!journal_path.empty() && journal == nullptr) {
+        std::fprintf(stderr, "cannot open journal %s\n", journal_path.c_str());
+        return 3;
+    }
+    bool journal_ok = true;
+    auto finish = [&]() {
+        if (journal != nullptr && (std::fclose(journal) != 0 || !journal_ok)) {
+            std::fprintf(stderr, "journal write failed\n");
+            return 3;
+        }
+        return 0;
+    };
     std::mutex lock;
     std::printf(
         "# call_study %s %s %s sync, %s noise (%d lead bins): Z %.4f, Z_c %.4f, seeds "
@@ -313,15 +327,44 @@ int main(int argc, char** argv) {
         static_cast<unsigned long long>(seed0), trials,
         test == "near" ? (pair == "worst" ? ", worst pair" : ", random pair") : "",
         clustered ? ", clustered address" : "");
+    std::printf("# thresholds exact: Z %.17g Z_c %.17g%s\n", z, z_c,
+                known ? " (Gamma(13): an approximation, the known mean is itself measured)" : "");
+    if (known) std::printf("# known noise bin mean %.17g\n", known_bin);
+    if (journal != nullptr)
+        journal_ok &= std::fprintf(journal, "# Z %.17g Z_c %.17g noise %s known_bin %.17g\n", z,
+                                   z_c, noise.c_str(), known_bin) > 0;
     if (clustered) {
         const double c = meanPhasor(encode(messageOf(fixed.hash, fixed.deaf)), 0.0005);
         std::printf("# clustered address %06x deaf %d: |c| %.3f, two-ray branches %.3f at 0.5 ms\n",
                     fixed.hash, fixed.deaf, c, 2.0 / (1.0 + c * c));
     }
     if (journal != nullptr)
-        std::fprintf(journal,
-                     "# test snr seed chirp own own_deaf own_top winner winner_mine "
-                     "winner_deaf rival audit_beat sent_deaf own_weak7 g_unique g_shared\n");
+        journal_ok &=
+            std::fprintf(journal,
+                         "# test snr seed window chirp own_hash own_deaf sent_hash sent_deaf own "
+                         "own_class own_top own_weak7 winner winner_mine winner_class searched "
+                         "audited g_unique g_shared decode(acc class tie) top7(acc class tie) "
+                         "veto(acc class tie) veto_bounded(acc class tie)\n") > 0;
+    // One journal row: every score unrounded, every rule's decision.
+    auto journalRow = [&](const char* name, double snr, std::uint64_t seed, long window, bool chirp,
+                          const Address& me, const Message& sent, const Verdict& v, double gu,
+                          double gs) {
+        if (journal == nullptr) return;
+        journal_ok &=
+            std::fprintf(journal,
+                         "%s %.2f %llu %ld %d %06x %d %06x %d %.17g %d %d %.17g %.17g %d %d %.17g "
+                         "%.17g %.17g %.17g",
+                         name, snr, static_cast<unsigned long long>(seed), window, chirp ? 1 : 0,
+                         me.hash, me.deaf, hashOf(sent), static_cast<int>(sent[kMessage - 1]),
+                         v.own, v.own_deaf, v.own_top, v.own_weak7, v.winner, v.winner_mine ? 1 : 0,
+                         v.winner_deaf, v.searched, v.audited, gu, gs) > 0;
+        for (int r = 0; r < 4; ++r) {
+            const Decision d = decide(v, std::min(r, 2), z, z_c, r == 3);
+            journal_ok &= std::fprintf(journal, " %d %d %d", d.accept ? 1 : 0, d.deaf,
+                                       d.inconclusive ? 1 : 0) > 0;
+        }
+        journal_ok &= std::fprintf(journal, "\n") > 0;
+    };
 
     if (test == "null") {
         const std::array<double, 4> alphas{1e-1, 1e-2, 1e-3, 1e-4};
@@ -329,7 +372,8 @@ int main(int argc, char** argv) {
         for (std::size_t q = 0; q < alphas.size(); ++q)
             z_at[q] = thresholdAt(alphas[q] / kTemplates);
         std::printf(
-            "# seed windows own>z(1e-1..1e-4) winner>z(1e-1..1e-4) accept(decode top7 veto)\n");
+            "# per-seed counts only (a seed's windows share its noise estimate): seed windows "
+            "own>z(1e-1..1e-4) winner>z(1e-1..1e-4) accept(decode top7 veto)\n");
         std::array<long, 4> own_total{}, winner_total{};
         std::array<long, 3> accept_total{};
         long windows_total = 0;
@@ -345,9 +389,11 @@ int main(int argc, char** argv) {
                 long windows = 0;
                 std::array<long, 4> own{}, winner{};
                 std::array<long, 3> accept{};
+                std::vector<Verdict> verdicts;
                 for (std::size_t s = rec.first; s + kSegment * kSegments <= rec.analytic.size();
                      s += kSegment * kSegments) {
                     const Verdict v = judge(rec.analytic, s, 7.3, bin, hash);
+                    verdicts.push_back(v);
                     ++windows;
                     for (std::size_t q = 0; q < alphas.size(); ++q) {
                         own[q] += v.own >= z_at[q] ? 1 : 0;
@@ -357,6 +403,10 @@ int main(int argc, char** argv) {
                         accept[static_cast<std::size_t>(r)] += decide(v, r, z, z_c).accept ? 1 : 0;
                 }
                 const std::lock_guard<std::mutex> guard(lock);
+                const Address me{hash, -1};
+                for (std::size_t w = 0; w < verdicts.size(); ++w)
+                    journalRow("null", 0.0, seed, static_cast<long>(w), true, me, Message{},
+                               verdicts[w], -1.0, -1.0);
                 std::printf("%llu %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\n",
                             static_cast<unsigned long long>(seed), windows, own[0], own[1], own[2],
                             own[3], winner[0], winner[1], winner[2], winner[3], accept[0],
@@ -376,18 +426,18 @@ int main(int argc, char** argv) {
         for (auto& t : pool)
             t.join();
         std::printf(
-            "# total windows %ld; own>z %ld %ld %ld %ld; winner>z %ld %ld %ld %ld; "
+            "# sums of per-seed counts (not independent trials): windows %ld; own>z %ld %ld %ld "
+            "%ld; winner>z %ld %ld %ld %ld; "
             "accepted decode %ld top7 %ld veto %ld\n",
             windows_total, own_total[0], own_total[1], own_total[2], own_total[3], winner_total[0],
             winner_total[1], winner_total[2], winner_total[3], accept_total[0], accept_total[1],
             accept_total[2]);
-        if (journal != nullptr) std::fclose(journal);
-        return 0;
+        return finish();
     }
 
     std::printf(
         "# snr rule trials chirp_miss detect accept success deaf_low deaf_high "
-        "inconclusive search_loss audit_beat p_success own_mean\n");
+        "inconclusive search_loss audit_beat audit_changed p_success own_mean\n");
     for (const double snr : snrs) {
         Tally total;
         std::atomic<int> next{0};
@@ -434,32 +484,33 @@ int main(int argc, char** argv) {
                               known ? known_bin : heard.noise_bin, me.hash);
                     o.detect = v.own >= z ? 1 : 0;
                     o.search_loss = v.own > v.winner ? 1 : 0;
-                    o.audit_beat = v.audit_beat_search ? 1 : 0;
+                    o.audit_beat = v.audited > v.searched ? 1 : 0;
+                    o.audit_changed =
+                        decide(v, 2, z, z_c).accept != decide(v, 2, z, z_c, true).accept ? 1 : 0;
                     o.own_sum = v.own;
                     for (int r = 0; r < 3; ++r) {
                         const auto rr = static_cast<std::size_t>(r);
                         const Decision d = decide(v, r, z, z_c);
                         o.accept[rr] = d.accept ? 1 : 0;
                         o.inconclusive[rr] = d.inconclusive ? 1 : 0;
-                        o.success[rr] = d.accept && d.deaf == me.deaf ? 1 : 0;
-                        o.deaf_low[rr] = d.accept && d.deaf < me.deaf ? 1 : 0;
-                        o.deaf_high[rr] = d.accept && d.deaf > me.deaf ? 1 : 0;
+                        // A near call always differs in address and class (the monic difference
+                        // changes the deaf nibble too): every acceptance there is false, and
+                        // success and the class errors are pd's alone.
+                        const bool pd = test == "pd";
+                        o.success[rr] = pd && d.accept && d.deaf == me.deaf ? 1 : 0;
+                        o.deaf_low[rr] = pd && d.accept && d.deaf < me.deaf ? 1 : 0;
+                        o.deaf_high[rr] = pd && d.accept && d.deaf > me.deaf ? 1 : 0;
                     }
                 }
                 const std::lock_guard<std::mutex> guard(lock);
-                if (journal != nullptr)
-                    std::fprintf(
-                        journal,
-                        "%s %.2f %llu %d %.4f %d %d %.4f %d %d %.4f %d %d %.4f %.4f %.4f\n",
-                        test.c_str(), snr, static_cast<unsigned long long>(seed),
-                        heard.chirp_found ? 1 : 0, v.own, v.own_deaf, v.own_top, v.winner,
-                        v.winner_mine ? 1 : 0, v.winner_deaf, v.rival, v.audit_beat_search ? 1 : 0,
-                        me.deaf, v.own_weak7, g_unique, g_shared);
+                journalRow(test.c_str(), snr, seed, 0, heard.chirp_found, me, sent, v, g_unique,
+                           g_shared);
                 total.trials += o.trials;
                 total.chirp_miss += o.chirp_miss;
                 total.detect += o.detect;
                 total.search_loss += o.search_loss;
                 total.audit_beat += o.audit_beat;
+                total.audit_changed += o.audit_changed;
                 total.own_sum += o.own_sum;
                 for (std::size_t r = 0; r < 3; ++r) {
                     total.accept[r] += o.accept[r];
@@ -477,14 +528,13 @@ int main(int argc, char** argv) {
             t.join();
         for (std::size_t r = 0; r < 3; ++r)
             std::printf(
-                "%6.2f %-6s %4ld %4ld %4ld %4ld %4ld %3ld %3ld %3ld %4ld %4ld %.4f %.2f\n", snr,
-                kRules[r], total.trials, total.chirp_miss, total.detect, total.accept[r],
+                "%6.2f %-6s %4ld %4ld %4ld %4ld %4ld %3ld %3ld %3ld %4ld %4ld %4ld %.4f %.2f\n",
+                snr, kRules[r], total.trials, total.chirp_miss, total.detect, total.accept[r],
                 total.success[r], total.deaf_low[r], total.deaf_high[r], total.inconclusive[r],
-                total.search_loss, total.audit_beat,
+                total.search_loss, total.audit_beat, total.audit_changed,
                 static_cast<double>(total.success[r]) / static_cast<double>(total.trials),
                 total.own_sum / static_cast<double>(std::max(1L, total.trials - total.chirp_miss)));
         std::fflush(stdout);
     }
-    if (journal != nullptr) std::fclose(journal);
-    return 0;
+    return finish();
 }
