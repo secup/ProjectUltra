@@ -136,6 +136,163 @@ There is no PING, so the caller has no reading of the channel before its first f
   - Symmetric paths and fresh readings only: unequal directions and stale readings were not
     tested.
 
+## A short call (design for measurement, not built)
+
+Two 16-FSK frames take 16.3 s before any turnaround, so a robust connect misses the SPEC's 11 s by
+construction, and a blind fast first try costs 16-36 s when it fails (`L` above). This section
+derives a call whose first frame does only what the callee needs first: detect that a call for
+it is on the air. It is a proposal: nothing changes until the measurement below decides it.
+
+### Detection, not decoding
+
+The callee's first question is a hypothesis test, "is my call here?", against a signal it knows
+in advance, keyed to its own address. That needs far less energy than decoding the 320 bits of
+today's Connect.
+- **The test.** A known waveform with unknown phase, split into K segments combined
+  noncoherently: under noise the statistic is chi-square with 2K degrees of freedom, under the
+  signal noncentral with parameter 2E/N0 (E the signature's total energy). The threshold is the
+  noise law's quantile at a false-alarm probability alpha per test; E/N0 follows from the
+  detection probability. For alpha = 1e-6 and 99 % detection: 14.5 dB at K = 1, 15.5 at K = 4,
+  16.6 at K = 12.
+- **Energy into time.** At full peak power the gate's SNR S (peak power over the noise in 3 kHz)
+  gives S/N0 = S + 34.77 dB-Hz. At K = 12 the signature needs 0.24 s at -12 dB, 0.38 s at -14 and
+  0.60 s at -16 on AWGN.
+- **Fading: diversity, not length.** A flat Rayleigh fade over the whole signature needs 31 dB
+  mean E/N0 for 99 % detection at K = 1, which no length buys at the floor. With the signature's
+  energy over b independent branches: 25.4 dB at b = 2, 21.2 at b = 4 (K = 12). ITU Good's two
+  paths 0.5 ms apart repeat their frequency response every 2 kHz, so the band gives Good about two
+  branches: 0.73 s at -8 dB for 99 % in one shot. Two identical copies a retry apart (beyond Good's
+  coherence time) soft-combined give four: 0.18 s each.
+
+### The signature, from the physics
+
+- **Constant envelope.** The transmitter is peak-limited: the call carries the full peak power
+  only if its envelope is constant (SPEC; tx.md's controlled 16-FSK PAPR is 0.85 dB).
+- **Coherent within the coherence time, noncoherent across it.** ITU Poor's Doppler (2 sigma =
+  1 Hz) keeps a segment's correlation at 0.98 over 64 ms (exp(-2 pi^2 sigma^2 t^2)); longer
+  coherent segments lose on Poor, shorter ones pay the noncoherent combining loss (1.1 dB from
+  K = 4 to K = 12). Segment: 3072 samples, 64 ms.
+- **Spread over the band.** Each segment is one tone, its frequency chosen by the address: the
+  energy visits the whole band, which is where Good's two branches and Poor's five come from.
+  Tones 140.625 Hz apart from 468.75 Hz (whole cycles in a segment, so orthogonal), the 16-FSK
+  plan, so tx and the filters already carry it.
+- **An address code with distance.** The callee's 24-bit hash, as six 4-bit symbols, is encoded
+  in a (12, 6) Reed-Solomon code over GF(16): 12 segments, any two stations' signatures share at
+  most 5 tones (minimum distance 7). The detector is not an energy sum: per segment it scores the
+  log-odds that its own tone carries the signal against the other 15 (the 16-FSK receiver's soft
+  tone likelihood with the estimated signal law). A strong call to another station, sharing 5
+  segments, scores strongly negative on its other 7, so a loud neighbour's call is never this
+  station's. The threshold is that statistic's noise-only quantile at alpha, computed, then
+  checked on noise.
+- **Length.** 12 x 64 ms = 0.768 s: 5 dB over the AWGN floor's single-shot need at -12 dB,
+  -17 dB at 99 % on AWGN, and Good -8 dB at 99 % in one shot.
+
+This is orthogonal tone signalling, derived, not defaulted: a coherent spread waveform would gain
+up to 2 dB on AWGN (K = 1 against K = 12) but needs phase tracking that Poor's Doppler defeats over
+the signature, and loses the constant envelope's peak power unless its own envelope is constant.
+The bottom-rung study (coherent phase spreading against 16-FSK, Mac's) will price that trade; a
+winner there would be re-derived here.
+
+### Does the call need the chirp?
+
+The dual chirp gives three things: detection of an arrival (100 of 100 at -14 dB AWGN, sync.md),
+its timing to a fraction of a sample, and its CFO over +-100 Hz to 0.04 Hz rms at -8 dB.
+- **Anchored (proposal A).** Chirp (1.2 s) then the signature: the signature is tested once per
+  chirp candidate, at the chirp's time and CFO (plus one CFO bin each side for the phantom). The
+  candidates are the chirp detector's noise pairs (at most 0.1 per hour measured, sync.md) and
+  every other station's chirp heard: a busy frequency gives perhaps one every 10 s, 360 per hour.
+  At alpha = 1e-6 per test and three CFO bins: 1e-3 false answers per hour, one in 1000 h. Call:
+  57,600 + 36,864 + 1,024 (faded tail) = 95,488 samples, 1.989 s.
+- **Blind (proposal B).** The signature alone, searched over time (5 ms steps) and CFO (bins of
+  about 20 Hz over +-100 Hz): about 7e6 tests per hour, alpha = 1e-10 for 7e-4 false answers per
+  hour. It costs 1.3 dB (17.9 against 16.6 dB) and saves the 1.2 s chirp: 0.32 s at -12 dB. Open
+  risk: a tone shift of a whole spacing maps one station's signature onto another's at some CFO
+  hypothesis, so the code must keep its distance under integer tone shifts within +-100 Hz, which
+  a Reed-Solomon code does not promise. B is measured only after A, and only with a code proven
+  shift-robust.
+- The later frames keep their chirp: every robust control frame starts with one, and it gives
+  their own timing and CFO.
+
+### The exchange
+
+1. **Call** (caller): the chirp and the callee's signature. Nothing else: the bandwidth is the
+   chirp's geometry (dual-listen already tells them apart), and the caller is unknown until 3.
+   Retries are identical and soft-combined; the callee sums each candidate's statistics across
+   copies at their known spacing.
+2. **Answer** (callee): its own signature on the answer code (the same Reed-Solomon code with a
+   distinct coset, so no call is an answer), at `not_before` from the call's end and the
+   protocol's deaf-after bound. The caller searches only the answer envelope (`L`, 1.5 s) and
+   +-100 Hz. Its tone set carries 4 bits by choosing among 16 cosets: the rung the callee names
+   for frame 3, picked from its measurement of the call (below). That is about 43,000 tests per
+   answer (300 starts, 9 CFO bins, 16 cosets), alpha = 2e-8 each for 1e-3 per answer: 17.2 dB,
+   0.28 s at -12 dB, so no chirp is needed and the 0.789 s answer has the call's margin.
+3. **Caller's frame** at that rung: its 24-bit hash in clear (the callee cannot key a CRC it
+   does not know), its deaf-after, waveform mask, forced rung and codewords, and the rung it
+   names for frame 4 from its measurement of the answer. 60 bits: a short control frame (160
+   info bits) at any rung. Its CRC is keyed to the callee's hash.
+4. **ConnectAck** at the rung the caller named: as today without the answerer's callsign (the
+   caller addressed it): rung, codewords, selection SNR, channel verdict, deaf-after. 40 bits,
+   a short control frame.
+
+Each receiver picks the rung for its own direction (2 for 3, 3 for 4), as it does in session:
+no assumption that the two directions are alike.
+
+- **Air time.** Good channels (both frames at DQPSK short control, 2.117 s): 1.989 + 0.8 +
+  2.117 + 2.117 = 7.0 s, plus three turnarounds. The floor (16-FSK short control, 4.677 s):
+  1.989 + 0.8 + 4.677 + 4.677 = 12.1 s, plus three turnarounds. Today: 16.3 s plus one.
+- **Identification.** The callsigns no longer ride the first frames: the caller sends an `Ident`
+  in its first data turn (and the callee in its first reply), and a station whose call series
+  ends unanswered keys one `Ident` (16-FSK short control) after it, so every transmission series
+  identifies its station.
+
+### The rung pick and its margin
+
+The callee picks, for frame 3, the rung r minimising the expected time to a decoded frame 3:
+`T_r + (1 - p_r(x)) L_r`, with `T_r` the frame's air time, `L_r` what a failure costs (its
+timeout and the retry at the robust rung), and `p_r(x)` the probability that the channel at frame
+3 clears rung r's threshold `theta_r` given the call's reading x. With the reading's error
+`sigma_m` (the estimator's calibration over a 0.77 s signature) and the channel's change over the
+3-5 s to frame 3 (`sigma_c`, per channel class from the simulator's Doppler, the worst class when
+the call gives no verdict): `p_r(x) = Phi((x - theta_r) / sqrt(sigma_m^2 + sigma_c^2))`. The
+margin `x - theta_r` at which r takes over from the rung below is then derived, not chosen:
+`L_r` against the time saved, as in the DBPSK-first break-even above. `theta_r`, `sigma_m` and
+`sigma_c` are measured before the A/B on seeds of their own and frozen.
+
+### Collisions, monitor, 500 Hz, keying
+
+- **Hash collisions.** Two stations in earshot share a 24-bit hash with probability about
+  n / 2^24 (n = 1000: 6e-5), as today's addressing already does: both answer, the answers
+  collide, the call fails and retries the same way. The code's distance makes a near miss (a
+  hash differing in some nibbles) no answer at all.
+- **Monitor and callbook.** A monitor sees "call to hash H", the answer, then frames 3 and 4
+  (decoded, they give the caller's hash and the session) and the callsigns at the `Ident`s. A
+  callbook of hashes heard with callsigns (from any decoded `Ident` or callsign-bearing frame)
+  names a hash before its `Ident` comes.
+- **500 Hz.** The narrow chirp (2.2 s) and the signature on 16 tones over 1265-1758 Hz (31.25 Hz
+  apart: two cycles in 64 ms, orthogonal). The energy budget is the same (S/N0 does not depend on
+  the band), but 500 Hz fades flat on Good: about one branch, so one shot cannot reach 99 % at
+  the floor, and the identical retries' time diversity carries it, as for every narrow robust
+  frame. Call: 2.2 + 0.77 s.
+- **VOX and PTT.** The exchange keys four times instead of two. Each key-up costs the PTT command
+  and T/R switch (15-30 ms on a fast rig, up to 530 ms on slow CAT) or the VOX lead-in (up to
+  500 ms of attack), and each turnaround the sender's deaf-after and the answerer's lateness
+  (0.3 s typical, 1.2 s on the slowest supported station, within `L`). Two more key-ups cost
+  0.6-2.4 s: on good channels about 8.2 s with a fast PTT rig and 10.6 s with a 500 ms VOX,
+  against today's 17 s.
+
+### Measurement, before anything is built into the call path
+
+1. **Detection alone** (frame-level, `sim::Air`): the signature's detection and false-alarm rates
+   against the predictions above. AWGN -18 to -10 dB, Good and Poor -12 to -6 dB, +-100 Hz,
+   +-200 ppm. False answers on hours of noise, on other stations' chirps, and on calls to
+   addresses at distance 7 (the near-miss case).
+2. **The rung pick's inputs**: `theta_r`, `sigma_m` and `sigma_c` per class, on seeds of their
+   own, frozen.
+3. **Connect A/B** (`connect_sweep`, today's handshake against proposal A, matched seeds): the
+   SPEC matrix, the floors (AWGN -12, Good -8), PTT and VOX. Rules declared before the run:
+   connect rate no worse at the floors and every cell, median connect time, the share under 11 s,
+   false answers per hour of noise. The decision goes to the owner.
+
 ## What rx listens for
 
 `rx::RobustReceiver` tries every shape it is given on every chirp it finds, so each extra shape
