@@ -141,6 +141,7 @@ bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
             const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
             const std::string snr_text = sweep::exact(snr);
             std::vector<std::uint8_t> bits;
+            bits.reserve(point.decoded_frames.size());
             for (const bool decoded : point.decoded_frames)
                 bits.push_back(decoded ? sweep::kFrameDecoded : 0);
             outcomes.write({.rung = rung.value,
