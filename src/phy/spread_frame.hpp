@@ -38,6 +38,17 @@ Code makeCode(std::size_t air_bits);
 // The half-sine pulse's autocorrelation over its energy at a lag, 0 past the pulse.
 double pulseCorrelation(double lag_samples);
 
+// The share of a path's slot energy (E^2 |g|^2) a slot's reference reads from the path's other
+// chips at a lag of offset_samples, the chip signs random: (1 / chips) x the sum of the pulse
+// correlation squared at the lag plus whole chips (the same chip's overlap, the coherent part, is
+// R's). 0.143-0.150 a pulse or more away, by the lag's place within a chip.
+double chipInterference(double offset_samples);
+
+// Resolving paths apart multiplies path i's estimate noise by (R^-1)_ii, R their pulse
+// correlations. A set resolves while no path's noise more than doubles (spread_frame.cpp); then
+// `inverse` holds R^-1, n x n.
+bool resolvePaths(std::span<const double> delays_samples, std::vector<double>& inverse);
+
 // The frame mixed to baseband at the read's CFO, around its first sample. A slot's reference at
 // delay d (receiver samples) and drift (fraction) lies at first + d + slot start x scale x
 // (1 + drift), scale = stride / 1024.
@@ -49,20 +60,22 @@ struct Baseband {
 };
 void mixFrame(std::span<const dsp::Complex> analytic, const SpreadRead& read,
               std::array<double, 2> reach, std::size_t slots, Baseband& out);
-dsp::Complex correlate(const Code& code, const Baseband& frame, std::size_t slot, double delay,
-                       double drift);
+dsp::Complex correlate(const Code& code, const Baseband& frame, std::size_t slot,
+                       double delay_samples, double drift);
 // A slot's centre in seconds from the frame's first sample, on the receiver's clock.
 double slotSeconds(const Baseband& frame, std::size_t slot, double drift);
-// A parabola's peak through three equally spaced scores, in steps from the middle (|x| <= 1/2).
-double parabolicPeak(double left, double middle, double right);
 
 // The acquisition (spread_search.cpp): the residual CFO, the drift, the paths and the noise of
 // one correlation (sigma_y^2), from the pilots.
 struct Paths {
     double cfo_hz = 0.0;
     double drift = 0.0;
-    std::vector<double> delays;  // receiver samples from the read's first, at most kSpreadMaxPaths
-    double noise = 0.0;          // one correlation's noise variance
+    std::vector<double> delays_samples;  // from the read's first, at most kSpreadMaxPaths
+    // One correlation's variance at delays past every path: the receiver's noise and the paths'
+    // chips there (the null for a delay that holds no path), from noise_readings correlations.
+    double noise = 0.0;
+    std::size_t noise_readings = 0;
+    std::vector<double> noise_shares;  // per path: its chips' share of `noise` (chipInterference)
     bool significant = false;
 };
 
@@ -70,9 +83,11 @@ struct Paths {
 // point, where the pulse's correlation is 0.9916 (0.073 dB).
 inline constexpr double kSearchStep = 4.0;
 struct DelayGrid {
-    double low = 0.0;
+    double low_samples = 0.0;
     std::size_t points = 0;
-    double delay(std::size_t g) const { return low + kSearchStep * static_cast<double>(g); }
+    double delaySamples(std::size_t g) const {
+        return low_samples + kSearchStep * static_cast<double>(g);
+    }
 };
 
 // The pilots summed coherently per block: within half the design channel's coherence time,
@@ -82,11 +97,14 @@ inline constexpr std::size_t kBlockPilots = static_cast<std::size_t>(
     1.0 / (4.0 * std::numbers::pi * (kItuPoor.spread_hz / 2.0)) / kPilotSeconds);
 static_assert(kBlockPilots == 4);
 
-// Each block's pilots summed coherently at a CFO and drift: blocks x points, from the pilots'
-// correlations (pilots x points).
-void blockSums(const Code& code, const Baseband& frame, std::span<const dsp::Complex> outputs,
-               std::array<double, 2> cfo_drift, std::size_t points,
-               std::vector<dsp::Complex>& sums);
+// The pilots' correlations on `points` delays: pilots x points.
+struct PilotOutputs {
+    std::span<const dsp::Complex> values;
+    std::size_t points = 0;
+};
+// Each block's pilots summed coherently at a CFO and drift ({hz, fraction}): blocks x points.
+void blockSums(const Code& code, const Baseband& frame, PilotOutputs outputs,
+               std::array<double, 2> cfo_drift, std::vector<dsp::Complex>& sums);
 
 // The paths (spread_paths.cpp), from the narrow grid's block sums at the coarse CFO and drift:
 // their delays to the sample, whether any stood out of the noise law, the drift read on them.
@@ -113,7 +131,10 @@ struct Track {
     std::vector<double> coupling;        // paths x paths: pulseCorrelation of the delay differences
     std::vector<dsp::Complex> outputs;   // slots x paths: the paths' correlations, de-rotated
     std::vector<dsp::Complex> raw;       // slots x paths
-    std::vector<double> raw_noise;       // per path
+    std::vector<double> inverse;         // paths x paths: the coupling's inverse
+    double thermal_noise = 0.0;          // one correlation's receiver noise variance
+    std::vector<double> interference;    // per path: the other paths' chips in its correlation
+    std::vector<double> raw_noise;       // per path: a raw gain's noise variance
     std::vector<double> power;           // per path: mean |gain|^2 over the frame
     std::vector<double> soft;            // per slot: the symbol's evidence, -1..1 (pilots 1)
     std::vector<dsp::Complex> estimate;  // slots x paths
@@ -133,7 +154,7 @@ void startTrack(const Code& code, const Baseband& frame, const Paths& paths, Tra
 // Doppler spread whose mean-squared-error-optimal width it is.
 void fitDoppler(const Code& code, Track& track);
 // Smooths every path's gains with the current soft symbols: the width is the Doppler fit's
-// optimum at the observations' rate, or (refit) the width cross-validated on them.
-void smooth(const Code& code, bool refit, Track& track);
+// optimum at the observations' rate.
+void smooth(const Code& code, Track& track);
 
 }  // namespace ultra::phy::spread

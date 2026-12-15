@@ -7,6 +7,7 @@
 #include <numbers>
 
 #include "base/units.hpp"
+#include "dsp/cholesky.hpp"
 #include "phy/spread.hpp"
 
 namespace ultra::phy {
@@ -162,9 +163,9 @@ void mixFrame(std::span<const dsp::Complex> analytic, const SpreadRead& read,
     }
 }
 
-dsp::Complex correlate(const Code& code, const Baseband& frame, std::size_t slot, double delay,
-                       double drift) {
-    const double at = frame.origin + delay +
+dsp::Complex correlate(const Code& code, const Baseband& frame, std::size_t slot,
+                       double delay_samples, double drift) {
+    const double at = frame.origin + delay_samples +
                       static_cast<double>(slot * kSpreadSlotSamples) * frame.scale * (1.0 + drift);
     const auto first = static_cast<std::ptrdiff_t>(std::lround(at));
     const dsp::Complex* reference = code.references.data() + slot * kReferenceSamples;
@@ -188,17 +189,52 @@ double slotSeconds(const Baseband& frame, std::size_t slot, double drift) {
            frame.scale * (1.0 + drift) / kSampleRateHz;
 }
 
-double parabolicPeak(double left, double middle, double right) {
-    const double curvature = left - 2.0 * middle + right;
-    if (curvature >= 0.0) return 0.0;
-    return std::clamp(0.5 * (left - right) / curvature, -0.5, 0.5);
+double chipInterference(double offset_samples) {
+    const auto chip = static_cast<double>(kSpreadChipSamples);
+    const auto reach = static_cast<std::ptrdiff_t>(kPulseSamples / kSpreadChipSamples) + 1;
+    const std::ptrdiff_t own = std::lround(-offset_samples / chip);
+    double sum = 0.0;
+    for (std::ptrdiff_t k = own - reach; k <= own + reach; ++k) {
+        const double lag = offset_samples + static_cast<double>(k) * chip;
+        // Only the chip that lines up with itself (lag 0 at offset 0) is coherent.
+        if (k == 0) continue;
+        sum += std::pow(pulseCorrelation(lag), 2);
+    }
+    return sum / static_cast<double>(kSpreadSlotChips);
 }
 
-void blockSums(const Code& code, const Baseband& frame, std::span<const dsp::Complex> outputs,
-               std::array<double, 2> cfo_drift, std::size_t points,
-               std::vector<dsp::Complex>& sums) {
+// Two paths 14 samples apart reach the bound (their pulse correlation squared is 1/2): closer,
+// the pair is better read as one, whose single estimate keeps its noise (3 dB lost on each beats
+// the pair's shared energy, which the single path keeps). A third path between two counts too,
+// which a bound on pairs would miss. Measured: a bound of 4 decodes the same frames on ITU Good
+// at -11 and -10 dB (200 frames each, paired seeds).
+constexpr double kMostNoiseGain = 2.0;
+
+bool resolvePaths(std::span<const double> delays_samples, std::vector<double>& inverse) {
+    const std::size_t n = delays_samples.size();
+    inverse.assign(n * n, 0.0);
+    std::vector<double> coupling(n * n);
+    std::vector<double> column(n);
+    for (std::size_t c = 0; c < n; ++c) {
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j)
+                coupling[i * n + j] = pulseCorrelation(delays_samples[i] - delays_samples[j]);
+        std::ranges::fill(column, 0.0);
+        column[c] = 1.0;
+        dsp::solveSpd(coupling, column);
+        for (std::size_t row = 0; row < n; ++row)
+            inverse[row * n + c] = column[row];
+    }
+    for (std::size_t i = 0; i < n; ++i)
+        if (!(inverse[i * n + i] <= kMostNoiseGain)) return false;
+    return true;
+}
+
+void blockSums(const Code& code, const Baseband& frame, PilotOutputs outputs,
+               std::array<double, 2> cfo_drift, std::vector<dsp::Complex>& sums) {
     const auto [cfo_hz, drift] = cfo_drift;
     const std::size_t blocks = code.pilots.size() / kBlockPilots;
+    const std::size_t points = outputs.points;
     sums.assign(blocks * points, dsp::Complex{});
     for (std::size_t q = 0; q < blocks * kBlockPilots; ++q) {
         const double phase =
@@ -207,7 +243,7 @@ void blockSums(const Code& code, const Baseband& frame, std::span<const dsp::Com
                                 static_cast<float>(std::sin(phase)));
         dsp::Complex* row = sums.data() + (q / kBlockPilots) * points;
         for (std::size_t g = 0; g < points; ++g)
-            row[g] += outputs[q * points + g] * turn;
+            row[g] += outputs.values[q * points + g] * turn;
     }
 }
 

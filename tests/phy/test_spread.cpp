@@ -140,30 +140,45 @@ ULTRA_TEST(spreadRoundTripsThroughTwoPathsAndAnOffsetChirp) {
     CHECK_NEAR(found.cfo_hz, -4.0, 0.05);
 }
 
+// A point of the soft bits' calibration check: a frame's ratio of the errors its odds predict to
+// the errors it makes spreads `ratio_spread` (measured over 30 frames; derivation below).
+struct CalibrationPoint {
+    double snr_db;
+    double ratio_spread;
+};
+
 // On AWGN the soft bits' error rate is coherent BPSK's within the pilots' estimation loss (the
-// whole frame's pilots, 0.1 dB at most here), and they predict it.
+// whole frame's pilots, 0.1 dB at most here), and they predict it: over 16 frames the errors their
+// own odds predict meet the count within three standard errors. A frame's ratio spreads with the
+// pilots-only gain's amplitude, which scales the soft bits by 1 / sqrt(2 Es/N0 pilots) (8 % at
+// -14 dB, 5 % at -10), and with the count's binomial (7 %, 12 %). At -10 dB the code's own chips
+// in the noise reading, uncorrected, would make the ratio 1.25.
 ULTRA_TEST(spreadSoftBitsMeetCoherentTheory) {
-    const double snr_db = -14.0;
-    std::size_t wrong = 0;
-    std::size_t bits = 0;
-    double predicted = 0.0;
-    for (std::uint64_t seed = 10; seed < 13; ++seed) {
-        const std::vector<std::uint8_t> air = randomAir(kHalfBits, seed);
-        const test::SpreadReception reception =
-            test::receiveSpread(modulated(air, kHalfBits), {.snr_db = snr_db}, seed);
-        const std::vector<float> llrs =
-            demodulate(reception, test::spreadReadOf(reception, 0.0), kHalfBits);
-        wrong += wrongBits(llrs, air);
-        for (const float llr : llrs)
-            predicted += 1.0 / (1.0 + std::exp(std::abs(llr)));
-        bits += llrs.size();
+    constexpr std::uint64_t kFrames = 16;
+    for (const CalibrationPoint point : {CalibrationPoint{.snr_db = -14.0, .ratio_spread = 0.14},
+                                         CalibrationPoint{.snr_db = -10.0, .ratio_spread = 0.17}}) {
+        std::size_t wrong = 0;
+        std::size_t bits = 0;
+        double predicted = 0.0;
+        for (std::uint64_t seed = 10; seed < 10 + kFrames; ++seed) {
+            const std::vector<std::uint8_t> air = randomAir(kHalfBits, seed);
+            const test::SpreadReception reception =
+                test::receiveSpread(modulated(air, kHalfBits), {.snr_db = point.snr_db}, seed);
+            const std::vector<float> llrs =
+                demodulate(reception, test::spreadReadOf(reception, 0.0), kHalfBits);
+            wrong += wrongBits(llrs, air);
+            for (const float llr : llrs)
+                predicted += 1.0 / (1.0 + std::exp(std::abs(llr)));
+            bits += llrs.size();
+        }
+        const double rate = static_cast<double>(wrong) / static_cast<double>(bits);
+        const double best = coherentBitErrors(point.snr_db);
+        const double sigma = std::sqrt(best * (1.0 - best) / static_cast<double>(bits));
+        CHECK(rate > best - 3.0 * sigma);
+        CHECK(rate < coherentBitErrors(point.snr_db - 0.1) + 3.0 * sigma);
+        CHECK_NEAR(predicted / static_cast<double>(bits) / rate, 1.0,
+                   3.0 * point.ratio_spread / std::sqrt(static_cast<double>(kFrames)));
     }
-    const double rate = static_cast<double>(wrong) / static_cast<double>(bits);
-    const double best = coherentBitErrors(snr_db);
-    const double sigma = std::sqrt(best * (1.0 - best) / static_cast<double>(bits));
-    CHECK(rate > best - 3.0 * sigma);
-    CHECK(rate < coherentBitErrors(snr_db - 0.1) + 3.0 * sigma);
-    CHECK_NEAR(predicted / static_cast<double>(bits) / rate, 1.0, 0.1);
 }
 
 ULTRA_TEST(spreadReadsNoAbsoluteLevel) {

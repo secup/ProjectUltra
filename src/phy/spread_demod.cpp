@@ -22,9 +22,11 @@ constexpr double kCertainHalfLlr = 15.0;
 
 // One slot's soft bit with the channel estimate's error: each path's gain is shrunk to its
 // posterior mean beta g_hat (beta = P / (P + e)), its remaining variance v = P e / (P + e) joins
-// the noise, so the paths' outputs y ~ CN(E R mu x, sigma_y^2 R + E^2 R V R) and the bit's log odds
-// are 4 E Re{(C^-1 R mu)^H y}, exact for a Gaussian gain given its estimate.
-double slotLlr(const spread::Track& track, std::size_t slot, double noise, double energy) {
+// the noise, so the paths' outputs y ~ CN(E R mu x, sigma_y^2 R + D + E^2 R V R), D the other
+// paths' chips in each path's output, and the bit's log odds are 4 E Re{(C^-1 R mu)^H y}, exact
+// for a Gaussian gain given its estimate. D is diagonal: the chips' parts in two paths' outputs
+// are taken as uncorrelated.
+double slotLlr(const spread::Track& track, std::size_t slot, double energy) {
     const std::size_t n = track.paths;
     std::array<double, kSpreadMaxPaths * kSpreadMaxPaths> c{};
     std::array<double, kSpreadMaxPaths> re{};
@@ -45,7 +47,8 @@ double slotLlr(const spread::Track& track, std::size_t slot, double noise, doubl
             double rvr = 0.0;
             for (std::size_t l = 0; l < n; ++l)
                 rvr += track.coupling[i * n + l] * v[l] * track.coupling[l * n + j];
-            c[i * n + j] = noise * track.coupling[i * n + j] + energy * energy * rvr;
+            c[i * n + j] = track.thermal_noise * track.coupling[i * n + j] +
+                           (i == j ? track.interference[i] : 0.0) + energy * energy * rvr;
         }
         re[i] = r_mu.real();
         im[i] = r_mu.imag();
@@ -65,7 +68,6 @@ double slotLlr(const spread::Track& track, std::size_t slot, double noise, doubl
 
 struct SpreadDemodulator::State {
     spread::Code code;
-    SpreadFeedback feedback;
     spread::Baseband frame;
     spread::Paths paths;
     spread::Track track;
@@ -82,10 +84,9 @@ struct SpreadDemodulator::State {
 void SpreadDemodulator::State::softBits(std::span<float> llrs) {
     for (std::size_t a = 0; a < code.data.size(); ++a) {
         const std::size_t slot = code.data[a];
-        llrs[a] =
-            frame.heard[slot] == 0 || track.paths == 0
-                ? 0.0F
-                : static_cast<float>(slotLlr(track, slot, paths.noise, code.reference_energy));
+        llrs[a] = frame.heard[slot] == 0 || track.paths == 0
+                      ? 0.0F
+                      : static_cast<float>(slotLlr(track, slot, code.reference_energy));
     }
     channel.assign(llrs.begin(), llrs.end());
     symbols.reset(kBitLabels, 1, llrs.size());
@@ -103,7 +104,7 @@ FrameQuality SpreadDemodulator::State::quality() const {
     double power = 0.0;
     for (const double p : track.power)
         power += p;
-    return {.noise_per_bin = bin * paths.noise / energy,
+    return {.noise_per_bin = bin * track.thermal_noise / energy,
             .signal_per_bin = bin * bin * energy * power / static_cast<double>(kSpreadSlotSamples),
             .residual_cfo_hz = paths.cfo_hz,
             .residual_estimate_hz = paths.cfo_hz};
@@ -112,21 +113,19 @@ FrameQuality SpreadDemodulator::State::quality() const {
 void SpreadDemodulator::State::report() {
     acquisition = {.cfo_hz = paths.cfo_hz,
                    .drift_ppm = paths.drift * 1e6,
-                   .paths = paths.delays.size(),
+                   .paths = paths.delays_samples.size(),
                    .delays_samples = {},
                    .powers = {},
                    .doppler_sigma_hz = track.doppler_sigma_hz,
                    .significant = paths.significant};
-    for (std::size_t i = 0; i < paths.delays.size(); ++i) {
-        acquisition.delays_samples[i] = static_cast<int>(std::lround(paths.delays[i]));
+    for (std::size_t i = 0; i < paths.delays_samples.size(); ++i) {
+        acquisition.delays_samples[i] = static_cast<int>(std::lround(paths.delays_samples[i]));
         acquisition.powers[i] = track.power[i];
     }
 }
 
-SpreadDemodulator::SpreadDemodulator(std::size_t air_bits, SpreadFeedback feedback)
-    : state_(std::make_unique<State>()) {
+SpreadDemodulator::SpreadDemodulator(std::size_t air_bits) : state_(std::make_unique<State>()) {
     state_->code = spread::makeCode(air_bits);
-    state_->feedback = feedback;
 }
 
 SpreadDemodulator::~SpreadDemodulator() = default;
@@ -141,7 +140,7 @@ FrameQuality SpreadDemodulator::demodulate(const SpreadRead& read,
     spread::acquire(s.code, s.frame, read, s.paths);
     spread::startTrack(s.code, s.frame, s.paths, s.track);
     spread::fitDoppler(s.code, s.track);
-    spread::smooth(s.code, false, s.track);
+    spread::smooth(s.code, s.track);
     s.softBits(llrs);
     s.report();
     s.read = true;
@@ -150,15 +149,15 @@ FrameQuality SpreadDemodulator::demodulate(const SpreadRead& read,
 
 bool SpreadDemodulator::reread(std::span<const float> air_posterior, std::span<float> llrs) {
     State& s = *state_;
-    if (!s.read || s.feedback.tracking == SpreadEvidence::Pilots) return false;
-    const bool extrinsic = s.feedback.tracking == SpreadEvidence::Extrinsic;
+    if (!s.read) return false;
     for (std::size_t a = 0; a < s.code.data.size(); ++a) {
         const std::size_t slot = s.code.data[a];
-        const double evidence = air_posterior[a] - (extrinsic ? s.channel[a] : 0.0F);
+        // The extrinsic part: a slot's own reading never weighs its own observation.
+        const double evidence = air_posterior[a] - s.channel[a];
         const double half = std::clamp(0.5 * evidence, -kCertainHalfLlr, kCertainHalfLlr);
         s.track.soft[slot] = s.frame.heard[slot] != 0 ? std::tanh(half) : 0.0;
     }
-    spread::smooth(s.code, s.feedback.width != SpreadEvidence::Pilots, s.track);
+    spread::smooth(s.code, s.track);
     s.softBits(llrs);
     s.report();
     return true;

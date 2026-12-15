@@ -1,8 +1,8 @@
 #pragma once
 
-// The spread modem's trials: a frame between silences through the simulated air (a transmitter's
-// analytic filter, a path, a receiver's noise, the receiving card's clock and its analytic filter)
-// and its read at the truth, with the spans a station's chirp leaves.
+// The spread modem's trials: a frame between silences through the simulated air (channel.hpp,
+// with the receiving card's clock) and its read at the truth, with the spans a station's chirp
+// leaves.
 
 #include <cmath>
 #include <complex>
@@ -11,19 +11,16 @@
 #include <numbers>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "base/units.hpp"
 #include "channel.hpp"
-#include "dsp/analytic.hpp"
-#include "dsp/resampler.hpp"
 #include "fec/codec.hpp"
 #include "phy/spread.hpp"
-#include "sim/card.hpp"
 #include "sim/noise.hpp"
 #include "sim/path.hpp"
 #include "sim/random.hpp"
-#include "sim/receiver.hpp"
 #include "sync/chirp.hpp"
 
 namespace ultra::phy::test {
@@ -49,18 +46,6 @@ struct SpreadReception {
     double cfo_hz = 0.0;  // the frame's carrier offset as the receiver hears it
 };
 
-// The receiving card: card sample m is the air at m / (1 + ppm 1e-6).
-inline std::vector<float> throughCard(const std::vector<float>& air, double clock_ppm) {
-    if (clock_ppm == 0.0) return air;
-    const double step = 1.0 / (1.0 + clock_ppm * 1e-6);
-    dsp::Resampler resampler(sim::kCardResampler, kSampleRateHz, step);
-    std::vector<float> card;
-    resampler.process(air, card);
-    resampler.process(std::vector<float>(2 * resampler.halfWidth() + 8, 0.0F), card);
-    card.resize(air.size());
-    return card;
-}
-
 inline SpreadReception receiveSpread(std::vector<float> audio, const SpreadChannel& channel,
                                      std::uint64_t seed) {
     audio.insert(audio.begin(), kSpreadLead, 0.0F);
@@ -72,28 +57,16 @@ inline SpreadReception receiveSpread(std::vector<float> audio, const SpreadChann
             audio[n] = static_cast<float>((audio[n] + late) / std::numbers::sqrt2);
         }
     }
-    const sim::Random random(seed);
-    dsp::AnalyticFilter tx(kAnalytic, kSampleRateHz);
-    std::vector<dsp::Complex> sent(audio.size());
-    tx.process(audio, sent);
     sim::PathConfig path_config;
     path_config.gain = sim::pathGainForSnr(channel.snr_db, kSpreadAmplitude, kSpreadNoiseSigma);
     path_config.dial_offset_hz = channel.dial_hz;
     path_config.fading = channel.fading;
-    sim::Path path(path_config, random.child("path"));
-    sim::Receiver receiver({.noise_sigma = kSpreadNoiseSigma}, random.child("receiver"));
-    std::vector<float> heard(audio.size());
-    for (std::size_t n = 0; n < audio.size(); ++n)
-        heard[n] = receiver.step(path.step(std::complex<double>(sent[n])), false);
-    heard = throughCard(heard, channel.clock_ppm);
-    dsp::AnalyticFilter rx(kAnalytic, kSampleRateHz);
-    SpreadReception reception{.analytic = std::vector<dsp::Complex>(heard.size())};
-    rx.process(heard, reception.analytic);
-    const double step = 1.0 / (1.0 + channel.clock_ppm * 1e-6);
-    reception.first = (static_cast<double>(kSpreadLead + tx.delaySamples())) / step +
-                      static_cast<double>(rx.delaySamples());
-    reception.cfo_hz = (kSpreadCentreHz + channel.dial_hz) * step - kSpreadCentreHz;
-    return reception;
+    Received received =
+        throughChannel(audio, path_config, kSpreadNoiseSigma, sim::Random(seed), channel.clock_ppm);
+    // The card hears every frequency 1 / ratio as high, the carrier's dial offset with it.
+    return {.analytic = std::move(received.analytic),
+            .first = static_cast<double>(kSpreadLead) * received.ratio + received.delay,
+            .cfo_hz = (kSpreadCentreHz + channel.dial_hz) / received.ratio - kSpreadCentreHz};
 }
 
 // The read a station's chirp leaves: the truth, the chirp's lock spread, its phantom CFO bound, and

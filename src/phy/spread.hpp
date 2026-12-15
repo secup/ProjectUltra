@@ -58,19 +58,6 @@ constexpr bool spreadPilotSlot(std::size_t slot) {
 void spreadModulate(std::span<const std::uint8_t> air, std::size_t air_bits, double amplitude,
                     std::vector<float>& audio);
 
-// Where the receiver's channel estimate takes its evidence after the first pass: the pilots alone,
-// the decoder's a-posteriori soft decisions, or its extrinsic ones (posterior less the bit's own
-// channel reading). Measurement switches of the candidate: the measured winner stays, alone.
-enum class SpreadEvidence : std::uint8_t { Pilots, Posterior, Extrinsic };
-
-// What feeds the smoothing width's fit (cross-validated on the pilots, or re-fitted each pass on
-// the soft decisions too) and what feeds the tracking (the smoother's observations) after the
-// first pass.
-struct SpreadFeedback {
-    SpreadEvidence width = SpreadEvidence::Pilots;
-    SpreadEvidence tracking = SpreadEvidence::Posterior;
-};
-
 // A frame to read: its first sample in the analytic span and the CFO (the chirp's), the stride
 // (1024 at the cards' clock ratio, as RobustRead's), and how far each may be off: the frame's
 // first path from `first` (the chirp's lock error; the design delay is added here), the CFO
@@ -99,7 +86,7 @@ struct SpreadAcquisition {
 // The receiver's state for one frame size, built once and reused frame after frame.
 class SpreadDemodulator {
    public:
-    explicit SpreadDemodulator(std::size_t air_bits, SpreadFeedback feedback = {});
+    explicit SpreadDemodulator(std::size_t air_bits);
     ~SpreadDemodulator();
     SpreadDemodulator(SpreadDemodulator&&) noexcept;
     SpreadDemodulator& operator=(SpreadDemodulator&&) noexcept;
@@ -111,8 +98,9 @@ class SpreadDemodulator {
     FrameQuality demodulate(const SpreadRead& read, std::span<const dsp::Complex> analytic,
                             std::span<float> llrs);
     // A later pass on the same frame: the decoder's a-posteriori LLR of every air bit (fec's
-    // air_posterior) joins the pilots as evidence, and the frame's soft bits are read again.
-    // False (llrs untouched) when no frame was read or the tracking reads the pilots alone.
+    // air_posterior), less the bit's own reading (its extrinsic part), weighs each data slot as
+    // evidence for the channel beside the pilots, and the frame's soft bits are read again.
+    // False (llrs untouched) when no frame was read.
     bool reread(std::span<const float> air_posterior, std::span<float> llrs);
 
     const SpreadAcquisition& acquisition() const;
