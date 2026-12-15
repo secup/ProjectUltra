@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 import math
 from pathlib import Path
 from statistics import NormalDist
@@ -189,6 +189,12 @@ class Scores:
     def mean(self, value):
         return value / self.count if self.count else ""
 
+    def merge(self, other):
+        for field in fields(self):
+            name = field.name
+            setattr(self, name, getattr(self, name) + getattr(other, name))
+        require(math.isfinite(self.loss), "pooled log loss overflow")
+
 
 def score_pair(arm, targets, j, tails):
     scores = Scores()
@@ -214,24 +220,38 @@ def score_pair(arm, targets, j, tails):
     return scores, bins
 
 
-def calibrate(arms, key, writer):
+ACQUISITION = ("rung", "lost_anchor", "lost_descriptor", "scheduled", "reported", "accepted",
+               "service", "reread_attempted", "reread_accepted")
+TAILS = (*KEY, "geometry", "split", "source", "target", "burst", "slot", "p", "z", "service", "loss")
+CALIBRATION = ("source", "target", "scored", "unavailable", "successes", "mean_p",
+               "observed_rate", "brier", "log_loss", "confident_misses", "confident_misses_loss",
+               "surprise_decodes", "surprise_decodes_loss")
+RELIABILITY = ("source", "target", "low", "high", "scored", "successes", "mean_p",
+               "observed_rate", "low95", "high95")
+
+
+def pairs(arms, key, writer):
     # Condition only on the source. A missing target acquisition has already
     # set every target service bit to zero.
-    summaries, reliability = [], []
     for source, arm in arms.items():
         total = len(arm) * len(arm[0])
         for j, target in enumerate(RUNGS):
             tails = []
             s, bins = score_pair(arm, arms[target], j, tails)
             writer.writerows((*key, "wide", split(int(key[0])), source, target, *t) for t in tails)
-            summaries.append((source, target, s.count, total - s.count, s.hits,
-                              s.mean(s.forecast), s.mean(s.hits), s.mean(s.error),
-                              s.mean(s.loss), s.misses, s.misses_loss, s.surprises, s.surprises_loss))
-            for i, group in enumerate(bins):
-                reliability.append((source, target, EDGES[i], EDGES[i + 1], group.count,
-                                    group.hits, group.mean(group.forecast), group.mean(group.hits),
-                                    *wilson(group.hits, group.count)))
-    return summaries, reliability
+            yield source, target, total, s, bins
+
+
+def summary_row(source, target, total, s):
+    return (source, target, s.count, total - s.count, s.hits, s.mean(s.forecast),
+            s.mean(s.hits), s.mean(s.error), s.mean(s.loss), s.misses, s.misses_loss,
+            s.surprises, s.surprises_loss)
+
+
+def bin_row(source, target, i, group):
+    return (source, target, EDGES[i], EDGES[i + 1], group.count,
+            group.hits, group.mean(group.forecast), group.mean(group.hits),
+            *wilson(group.hits, group.count))
 
 
 def estimate(burst):
@@ -305,21 +325,16 @@ def report(paths, out):
     with TemporaryDirectory(dir=out.parent) as tmp:
         folder = Path(tmp) / "report"
         folder.mkdir()
-        write(folder / "acquisition.csv", key,
-              ("rung", "lost_anchor", "lost_descriptor", "scheduled", "reported", "accepted",
-               "service", "reread_attempted", "reread_accepted"), acquisition(arms))
+        write(folder / "acquisition.csv", key, ACQUISITION, acquisition(arms))
+        summaries, reliability = [], []
         with (folder / "confident_errors.csv").open("x", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream)
-            writer.writerow((*KEY, "geometry", "split", "source", "target", "burst", "slot",
-                             "p", "z", "service", "loss"))
-            summaries, bins = calibrate(arms, key, writer)
-        write(folder / "calibration.csv", key,
-              ("source", "target", "scored", "unavailable", "successes", "mean_p",
-               "observed_rate", "brier", "log_loss", "confident_misses", "confident_misses_loss",
-               "surprise_decodes", "surprise_decodes_loss"), summaries)
-        write(folder / "reliability.csv", key,
-              ("source", "target", "low", "high", "scored", "successes", "mean_p",
-               "observed_rate", "low95", "high95"), bins)
+            writer.writerow(TAILS)
+            for s, t, total, scores, bins in pairs(arms, key, writer):
+                summaries.append(summary_row(s, t, total, scores))
+                reliability.extend(bin_row(s, t, i, group) for i, group in enumerate(bins))
+        write(folder / "calibration.csv", key, CALIBRATION, summaries)
+        write(folder / "reliability.csv", key, RELIABILITY, reliability)
         write(folder / "windows.csv", key,
               ("source", "burst", "target", "n", "descriptor", "eligible", "expected_source_Bps",
                "expected_target_Bps", "next_source_Bps", "next_target_Bps", "next_delta_Bps"),

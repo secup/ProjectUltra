@@ -478,6 +478,21 @@ Keep each seed's profiles and rungs together. Use 2001–2600 for training,
 2601–3200 for selection and 3201–3800 only for final confirmation.
 Other permitted seeds are smoke tests and stay out of these sets.
 
+Pool trajectories with
+`python -I -B tests/tools/replay_panel.py PLAN.csv NEW_DIRECTORY --split training`.
+Use the same plan format and seed checks as coverage below. For each
+profile (channel, SNR and dial offset), source and target, pool the slot
+counts and sums before dividing. Keep acquisition totals, raw confident
+errors and the run keys in `trajectories.csv`. Report both all seeds
+and the number contributing at least one forecast to a pair or bin.
+
+`observed_se` and `loss_se` use whole seeds. For m seeds with sums y_i
+and forecast counts n_i, let r be the pooled mean. Its linearized
+standard error is sqrt(m/(m−1) × sum((y_i − r n_i)²)) / sum(n_i).
+Empty seeds contribute zero to the sum of squares. Leave uncertainty
+blank with fewer than two contributing seeds. The Wilson columns remain
+descriptive slot intervals.
+
 For a **specified** policy, run
 `python -I -B tests/tools/replay_coverage.py PLAN.csv NEW_DIRECTORY
 --split training --horizon-s H --up-s U --down-s D --bounds-s B1 B2 B3 B4`.

@@ -11,7 +11,8 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from paired_calls import indices
-from score_replay import KEY, RUNGS, WINDOW, decisions, load, require, split
+from replay_panel import trajectories
+from score_replay import KEY, RUNGS, WINDOW, decisions, require
 
 
 @dataclass(frozen=True)
@@ -120,45 +121,13 @@ def summarize(blocks, rule):
                hits, hits / selected if selected else "", low, missing, len(draws))
 
 
-def files(plan):
-    by_run = defaultdict(list)
-    with plan.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.reader(stream, strict=True)
-        require(next(reader, None) == ["trajectory", "file"], "invalid plan header")
-        for name, path in reader:
-            require(name and path, "empty trajectory or file")
-            by_run[name].append(plan.parent / path)
-    require(by_run, "empty replay plan")
-    return by_run
-
-
-def trajectories(plan, partition):
-    require(partition in ("training", "selection", "confirmation"), "invalid seed split")
-    profiles = defaultdict(set)
-    dimensions = None
-    for name, paths in files(plan).items():
-        key, arms, payload = load(paths)
-        seed, channel, snr, dial, bursts, turn = key
-        seed = int(seed)
-        require(split(seed) == partition, f"{name} outside {partition}")
-        profile = channel, float(snr), float(dial)
-        require(profile not in profiles[seed], f"{name} repeated seed/profile")
-        profiles[seed].add(profile)
-        shape = int(bursts), int(turn), len(arms[RUNGS.start][0]), payload
-        if dimensions is None:
-            dimensions = shape
-        require(shape == dimensions, f"{name} incompatible schedule")
-        yield seed, key, decisions(arms, payload, int(turn))
-    require(len(profiles) >= 5, "fewer than five seeds")  # SPEC minimum per cell
-    require(len({frozenset(v) for v in profiles.values()}) == 1, "unpaired profiles")
-
-
 def audit(plan, partition, rule, writer):
     blocks = defaultdict(lambda: defaultdict(Tally))
     writer.writerow((*KEY, "source", "burst", "target", "n", "descriptor", "eligible", "choice",
                      "missing_forecast", "missing_future",
                      "predicted_bytes", "realized_bytes", "error_bytes", "scale_Bps", "covered"))
-    for seed, key, turns in trajectories(plan, partition):
+    for seed, key, arms, payload in trajectories(plan, partition):
+        turns = decisions(arms, payload, int(key[5]))
         counts = blocks[seed]
         for s, b, n, desc, eligible, rates, after in turns:
             if s + 1 not in RUNGS:

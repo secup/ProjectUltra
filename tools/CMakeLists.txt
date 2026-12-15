@@ -373,6 +373,8 @@ add_test(NAME burst_replay_scoring
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_score_replay.py)
 add_test(NAME burst_replay_coverage
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_replay_coverage.py)
+add_test(NAME burst_replay_panel
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_replay_panel.py)
 
 # The M3 gate: a file between two whole stations over the simulated air (docs/design/tools.md).
 find_package(Threads REQUIRED)
