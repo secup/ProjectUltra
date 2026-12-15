@@ -1,7 +1,8 @@
 """Compare whole calls on matched channel realisations, commands minus hold.
 
 Run paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY.
-The two builds need the same settings, SNRs and seeds. Their events may diverge.
+The two builds need the same settings, cells and seeds. Their events may diverge.
+A cell is its A-to-B SNR, direction, B-to-A SNR and level scripts.
 """
 
 from array import array
@@ -15,6 +16,8 @@ import sys
 SETTINGS = ("channel", "geometry", "initial_rung", "file_bytes", "peak", "dial_hz",
             "clock_ppm", "keying", "timeout_samples", "first_seed", "seeds", "trace",
             "occupied_hz", "raw_bps", "shannon_bps")
+# A cell beyond its A-to-B SNR: who sends, the B-to-A SNR and each way's level script.
+CELL = ("direction", "snr_ba_db", "level_ab", "level_ba")
 DRAWS = 10000  # Same whole-seed bootstrap as transfer_sweep/accounting.cpp.
 
 
@@ -28,20 +31,27 @@ def rows(path):
         yield from csv.DictReader(stream)
 
 
+def cell_of(row):
+    # The A-to-B SNR, then CELL's values in order, each SNR as a number.
+    snr, snr_ba = float(row["snr_db"]), float(row["snr_ba_db"])
+    require(math.isfinite(snr) and math.isfinite(snr_ba), "invalid SNR")
+    return snr, row["direction"], snr_ba, row["level_ab"], row["level_ba"]
+
+
 def load(root, arm):
     cells = {}
     for index, row in enumerate(rows(root / "summary.csv")):
-        snr = float(row["snr_db"])
-        require(math.isfinite(snr) and snr not in cells, "duplicate or invalid SNR")
+        cell = cell_of(row)
+        require(cell not in cells, "duplicate cell")
         require(row["arm"] == arm and row["policy"], "wrong arm or missing policy")
         require(all(row[k] for k in SETTINGS), "missing settings")
         require(int(row["file_bytes"]) > 0 and int(row["seeds"]) >= 5, "invalid plan")
-        cells[snr] = (index, row, {})
+        cells[cell] = (index, row, {})
     require(cells, "no cells")
     for call in rows(root / "calls.csv"):
-        snr = float(call["snr_db"])
-        require(snr in cells, "unexpected SNR")
-        index, row, calls = cells[snr]
+        cell = cell_of(call)
+        require(cell in cells, "unexpected cell")
+        index, row, calls = cells[cell]
         seed = int(call["seed"])
         first = int(row["first_seed"])
         require(int(call["cell"]) == index, "wrong cell")
@@ -87,12 +97,12 @@ def estimate(values):
 def compare(hold, commands):
     left = load(hold, "hold")
     right = load(commands, "commands")
-    require(left.keys() == right.keys(), "different SNRs")
+    require(left.keys() == right.keys(), "different cells")
     pairs, summaries = [], []
-    for snr, (_, a, calls_a) in left.items():
-        _, b, calls_b = right[snr]
+    for (snr, *cell), (_, a, calls_a) in left.items():
+        _, b, calls_b = right[(snr, *cell)]
         for key in SETTINGS:
-            require(a[key] == b[key], f"different {key} at {snr} dB")
+            require(a[key] == b[key], f"different {key} at {snr} dB, {cell}")
         require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
         rates, elapsed = [], []
         for seed in sorted(calls_a):
@@ -100,9 +110,9 @@ def compare(hold, commands):
             rate_b, time_b = calls_b[seed]
             rates.append(rate_b - rate_a)
             elapsed.append(time_b - time_a)
-            pairs.append((snr, seed, rates[-1], elapsed[-1]))
+            pairs.append((snr, seed, rates[-1], elapsed[-1], *cell))
         summaries.append((snr, *(a[k] for k in SETTINGS), a["policy"], b["policy"],
-                          *estimate(rates), *estimate(elapsed)))
+                          *estimate(rates), *estimate(elapsed), *cell))
     return pairs, summaries
 
 
@@ -116,11 +126,11 @@ def write(path, fields, data):
 def report(hold, commands, out):
     pairs, summaries = compare(hold, commands)
     out.mkdir()
-    write(out / "pairs.csv", ("snr_db", "seed", "delta_bps", "delta_elapsed_s"), pairs)
+    write(out / "pairs.csv", ("snr_db", "seed", "delta_bps", "delta_elapsed_s", *CELL), pairs)
     write(out / "summary.csv",
           ("snr_db", *SETTINGS, "hold_policy", "commands_policy", "mean_delta_bps",
            "bps_low95", "bps_high95", "mean_delta_elapsed_s", "elapsed_low95_s",
-           "elapsed_high95_s"), summaries)
+           "elapsed_high95_s", *CELL), summaries)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 namespace ultra::sweep {
 
@@ -67,6 +68,22 @@ std::optional<std::vector<double>> parseNumbers(const std::string& list) {
         values.push_back(*value);
     }
     return values;
+}
+
+std::optional<sim::LevelProfile> parseLevelScript(const std::string& script) {
+    const auto items = parseList(script);
+    if (!items) return std::nullopt;
+    std::vector<sim::LevelPoint> points;
+    for (const std::string& item : *items) {
+        const std::size_t colon = item.find(':');
+        if (colon == std::string::npos) return std::nullopt;
+        const std::optional<double> t_s = parseNumber(item.substr(0, colon));
+        const std::optional<double> db = parseNumber(item.substr(colon + 1));
+        if (!t_s || !db || *t_s < 0.0 || (!points.empty() && *t_s <= points.back().t_s))
+            return std::nullopt;
+        points.push_back({.t_s = *t_s, .db = *db});
+    }
+    return sim::LevelProfile(std::move(points));
 }
 
 }  // namespace ultra::sweep

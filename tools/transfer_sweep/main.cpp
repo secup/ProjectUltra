@@ -8,9 +8,12 @@
 //   For OFDM add --arm hold|commands --rung N --out DIRECTORY [--geometry wide].
 //   Both arms run without receiver commands. OFDM seeds default to 1001-1005.
 //   Reserve 54201-55400 (rate.md). Default jobs are half the logical cores for OFDM.
+//   Whole calls also take [--snr-ba-db S[,S...]] (B to A; default each cell's --snr-db),
+//   [--direction ab|ba[,...]] (who sends the file, default ab), and [--level T:DB[,T:DB...]]
+//   [--level-ba T:DB[,...]] (dB added over air time, both ways unless --level-ba).
 //
 // One markdown table row per SNR. A row short of --require N delivered seeds exits 3; a malformed
-// command line exits 2.
+// command line exits 2, naming what it refuses.
 
 #include <algorithm>
 #include <array>
@@ -25,11 +28,13 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "sweep_common/options.hpp"
 #include "sweep_common/stations.hpp"
 #include "transfer_sweep/calls.hpp"
+#include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/jobs.hpp"
 #include "transfer_sweep/run.hpp"
 
@@ -65,17 +70,19 @@ bool readSettings(Plan& plan, const Options& options) {
            clockFits(plan.cell.radios.clock_ppm);
 }
 
-std::optional<Plan> planOf(const Options& options) {
+std::variant<Plan, Refusal> planOf(const Options& options) {
     Plan plan;
-    const auto snrs = parseOption(options, "snr-db", std::vector<double>{}, parseNumbers);
-    if (!snrs || snrs->empty()) return std::nullopt;
-    plan.snrs = *snrs;
     if (const auto found = options.find("fading"); found != options.end())
         plan.fading_name = found->second;
     const auto fading = fadingOf(plan.fading_name);
-    if (!fading) return std::nullopt;
+    if (!fading) return Refusal{"--fading awgn|good|moderate|poor"};
     plan.cell.fading = *fading;
-    if (!readSettings(plan, options) || !configureCalls(plan, options)) return std::nullopt;
+    if (!readSettings(plan, options))
+        return Refusal{"a number that does not parse whole, or out of its range (see the source)"};
+    if (auto refusal = configureCalls(plan, options)) return *refusal;
+    if (auto refusal = configureCells(plan, options)) return *refusal;
+    if (plan.arm.empty()) return plan;
+    if (auto refusal = callCellsRefusal(plan.cells)) return *refusal;
     return plan;
 }
 
@@ -106,7 +113,7 @@ const char* nameOf(engine::TransferEnd end) {
 }
 
 // The M3 report, its table and its stderr lines, names the stations: its calls are A to B, A the
-// sender and B the receiver.
+// sender and B the receiver (whole calls alone swap them).
 
 // A failed run's cause: the handshake, the end that failed first's TransferEnd (A's if both, as
 // the sender's verdict ends the transfer), or the timeout.
@@ -231,9 +238,9 @@ std::uint64_t printRow(const Plan& plan, double snr, const std::vector<TransferR
 int sweep(const Plan& plan) {
     printHeader();
     bool short_of_required = false;
-    TransferCell cell = plan.cell;
-    for (const double snr : plan.snrs) {
-        cell.snr_db = snr;
+    // The markdown rows' cells are A to B at one SNR both ways (configureCalls).
+    for (const TransferCell& cell : plan.cells) {
+        const double snr = cell.paths[0].snr_db;
         const std::uint64_t delivered = printRow(plan, snr, runAll(cell, plan));
         short_of_required = short_of_required || delivered < plan.required;
     }
@@ -242,15 +249,20 @@ int sweep(const Plan& plan) {
 
 int run(const std::vector<std::string>& args) {
     static const std::set<std::string> known{
-        "snr-db", "fading",    "dial-hz", "clock-ppm", "vox",  "file-bytes", "seeds", "seed",
-        "jobs",   "timeout-s", "require", "arm",       "rung", "geometry",   "out"};
+        "snr-db", "fading",    "dial-hz",   "clock-ppm", "vox",     "file-bytes", "seeds",
+        "seed",   "jobs",      "timeout-s", "require",   "arm",     "rung",       "geometry",
+        "out",    "snr-ba-db", "direction", "level",     "level-ba"};
     const std::optional<Options> options = parseOptions(args, known);
-    const std::optional<Plan> plan = options ? planOf(*options) : std::nullopt;
-    if (!plan) {
-        std::cerr << "usage: transfer_sweep --snr-db S[,S...] [options] (see the source)\n";
+    const std::variant<Plan, Refusal> plan =
+        options ? planOf(*options)
+                : Refusal{"an unknown or repeated option, or an option without its value"};
+    if (const auto* refusal = std::get_if<Refusal>(&plan)) {
+        std::cerr << "transfer_sweep: " << refusal->reason
+                  << "\nusage: transfer_sweep --snr-db S[,S...] [options] (see the source)\n";
         return 2;
     }
-    return plan->arm.empty() ? sweep(*plan) : measureCalls(*plan);
+    const Plan& accepted = std::get<Plan>(plan);
+    return accepted.arm.empty() ? sweep(accepted) : measureCalls(accepted);
 }
 
 }  // namespace
