@@ -448,7 +448,7 @@ sequence wrap before changing rate in a station.
   only when this burst's evidence wishes it again, so every up command on the air has its own
   eligible burst behind it and the controller is the only author of climbs (a repeat through a
   fade burst would climb on a burst that carried nothing). A decode at any rung other than the
-  one held retires it too (the sender moved: #234's fix).
+  one held retires it too (the sender moved; link.md, One command outstanding).
 - **Settlement.** A decoded descriptor settles its rung. A lost one keeps the last settled rung
   (initially the connect pick), adds nothing to the window (its slots may be wrong-shape reads)
   and holds.
