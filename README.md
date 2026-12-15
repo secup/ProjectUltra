@@ -51,7 +51,7 @@ M5 is built in slices, each a working link that the next one extends:
 | --- | --- | --- |
 | S1 | One OFDM burst end to end: a fixed rung, the dual-chirp anchor, the members, the ACK | done: a 6 KB file end to end in sim (20 frames, 2 bursts, 2 ACKs, 63.5 s at 18.6 dB); control frames heard under the anchor; a burst with its first member erased answered on time (CP 128 #204, the burst on the air #205, its reception #206 and #207, the engine wiring) |
 | S2 | Each data frame carries its byte offset in the file | done: a 24-bit offset in every data frame, robust and OFDM (3 of 60 bytes at the floor); the receiver places bytes by offset and refuses a conflicting overlap; files up to 16 MiB |
-| S3 | The burst descriptor: rung and frame count on the air, re-cutting on a rung change | in progress |
+| S3 | The burst descriptor: rung and frame count on the air, re-cutting on a rung change | done: the descriptor on the air and read anchored (a lost one keeps the full window); a rung command between OFDM rungs re-cuts the unacknowledged bytes into a new epoch the receiver adopts from the descriptor; a two-station call deaf to its ACKs steps 8PSK to QPSK by re-cut, the file byte for byte (#214; gated macOS, Linux gcc with ASan and TSan, Windows) |
 | S4 | Session and turn timing: render while the peer talks, key up on time | to do |
 | S5 | The rate controller across the OFDM rungs | to do |
 | S6 | Crossing between robust and OFDM; the 500 Hz geometry | to do |

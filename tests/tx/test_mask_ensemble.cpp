@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <optional>
-#include <thread>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -23,6 +22,7 @@
 #include "tx/clip_rule.hpp"
 #include "tx/ofdm_air.hpp"
 #include "tx/ofdm_peak.hpp"
+#include "workers.hpp"
 
 namespace ultra::tx {
 
@@ -110,12 +110,8 @@ void checkEnsemble(const phy::OfdmGeometry& g, const char* name, std::size_t fra
         frames /= 16;
     }
     std::vector<std::vector<AdjacentPowers>> measured(rungs.size());
-    {
-        std::vector<std::jthread> workers;
-        workers.reserve(rungs.size());
-        for (std::size_t i = 0; i < rungs.size(); ++i)
-            workers.emplace_back([&, i] { measured[i] = heldFrames(g, rungs[i], frames); });
-    }
+    test::parallelFor(rungs.size(),
+                      [&](std::size_t i) { measured[i] = heldFrames(g, rungs[i], frames); });
     for (std::size_t i = 0; i < rungs.size(); ++i) {
         CHECK(measured[i].size() == frames);
         if (measured[i].size() != frames) continue;
@@ -129,11 +125,12 @@ void checkEnsemble(const phy::OfdmGeometry& g, const char* name, std::size_t fra
 
 }  // namespace
 
-ULTRA_TEST(theWidePicksKeepTheMaskOnALargeEnsemble) {
+// The ensembles measure on the isolated job's workers (tests/workers.hpp).
+ULTRA_ISOLATED_TEST(theWidePicksKeepTheMaskOnALargeEnsemble) {
     checkEnsemble(phy::kWideOfdm, "wide", 800);
 }
 
-ULTRA_TEST(theNarrowPicksKeepTheMaskOnALargeEnsemble) {
+ULTRA_ISOLATED_TEST(theNarrowPicksKeepTheMaskOnALargeEnsemble) {
     checkEnsemble(phy::kNarrowOfdm, "narrow", 96);
 }
 
