@@ -379,7 +379,8 @@ margin `x - theta_r` at which r takes over from the rung below is then derived, 
    shared ones topping), and by `decode` once and `veto` three times, all at -12 dB on Moderate or
    Poor (a weak true sender scores under noise's veto level while the callee's template barely
    clears Z, or a fade makes the callee's own word the decoder's winner). Noise alone: no rule
-   accepted, and no excess over the template maximum's union bound was detected. No unsafe deaf-after class.
+   accepted, and no excess over the template maximum's union bound was detected. No unsafe
+   deaf-after class.
    The template alone reaches 99 % at about -16.1 dB on AWGN and -6.7 dB on Good (predicted -16.7
    and -8); with the address and class, -14.75 to -15 and -4.7 to -6 dB. A rule that weighs the
    callee's template against the strongest rival's evidence, not the rival against noise, needs a
