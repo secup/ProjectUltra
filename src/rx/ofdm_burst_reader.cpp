@@ -254,7 +254,9 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                                  .chirp_order = anchor_.order,
                                  .bit_information = decision.bit_information,
                                  .clock_ratio = ratio_,
-                                 .data_evidence = decision.data_evidence};
+                                 .data_evidence = decision.data_evidence,
+                                 .reread_attempted = rung_ && decision.reread_attempted,
+                                 .reread_accepted = rung_ && decision.reread_accepted};
     RxEvent event{.kind = decision.accepted ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
                   .modulation = format.tables.shape.modulation,
                   .code = format.codec.spec(),

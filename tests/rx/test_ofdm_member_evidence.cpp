@@ -134,7 +134,12 @@ ULTRA_TEST(memberEvidenceFollowsTheReportedAttempt) {
         CHECK(primary.data_evidence.carriers == g.carriers);
         CHECK(retry.fec_attempts == 2 && primary.fec_attempts == 1);
         CHECK(!refused.accepted && !reversed.accepted);
-        CHECK(refused.fec_attempts == 2 && reversed.fec_attempts == 2);
+        // Both refused with energy: each DATA member re-read once, refused again (rx.md, Soft
+        // re-read), its measurements still the primary's.
+        CHECK(refused.fec_attempts == 3 && reversed.fec_attempts == 3);
+        CHECK(refused.reread_attempted && !refused.reread_accepted);
+        CHECK(reversed.reread_attempted && !reversed.reread_accepted);
+        CHECK(!retry.reread_attempted && !primary.reread_attempted);
         CHECK(refused.decode == OfdmDecode::Primary && reversed.decode == OfdmDecode::Primary);
         CHECK(refused.data_evidence.carriers == g.carriers);
         CHECK(refused.read_cfo_hz == 7.3);
@@ -148,6 +153,7 @@ ULTRA_TEST(memberEvidenceFollowsTheReportedAttempt) {
         }
         const auto missing = frame.read(0.0, false, true);
         CHECK(missing.decode == OfdmDecode::None && missing.fec_attempts == 0);
+        CHECK(!missing.reread_attempted);
         CHECK(!missing.prior);
         CHECK(missing.carrier_snr_db == -std::numeric_limits<double>::infinity());
         CHECK(missing.data_evidence.carriers == 0);
@@ -175,8 +181,10 @@ ULTRA_TEST(memberPriorAndDataFollowTheNamedPrimaryOnRefusal) {
             const auto alone = sent.readWith(one, {.pooled = history}, 0.0, true);
             const auto refused =
                 sent.readWith(both, {.named = named, .pooled = history}, 0.0, true);
-            CHECK(!alone.accepted && alone.fec_attempts == 2);
-            CHECK(!refused.accepted && refused.fec_attempts == 4);
+            // Only the DATA member (named 0) is re-read.
+            CHECK(!alone.accepted && alone.fec_attempts == (named == 0 ? 3U : 2U));
+            CHECK(!refused.accepted && refused.fec_attempts == (named == 0 ? 5U : 4U));
+            CHECK(refused.reread_attempted == (named == 0) && !refused.reread_accepted);
             CHECK(refused.reported == named && refused.decode == OfdmDecode::Primary);
             CHECK(refused.end == alone.end);
             CHECK(alone.data_evidence.carriers == (named == 0 ? g.carriers : 0));

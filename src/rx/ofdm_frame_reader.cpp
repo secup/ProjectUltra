@@ -5,11 +5,16 @@
 #include <numeric>
 #include <utility>
 
+#include "phy/ofdm_soft_data.hpp"
 #include "phy/soft_bits.hpp"
 
 namespace ultra::rx {
 
 namespace {
+
+// The soft re-read's extrinsic scale A (rx.md, Soft re-read): one global value, picked on held-out
+// seeds by the predeclared calibration (ofdm_fer --extrinsic-scale; phy.md, The choice).
+constexpr double kRereadExtrinsicScale = 1.0;
 
 bool acceptsBlock(std::span<const std::uint8_t> info, const void* context) {
     return (*static_cast<const Acceptance*>(context))(info);
@@ -169,6 +174,7 @@ bool OfdmFrameReader::readSoftCells(Grid& grid, std::size_t candidate, OfdmDecod
     phy::ResidualNoise residual = phy::residualNoise(tables, cells, inputs());
     if (phy::coverageOf(residual, carriers) != phy::ResidualCoverage::None)
         noise = std::move(residual.noise);
+    if (rereadable(candidate, which)) named_noise_ = noise;
     phy::ChannelEstimate estimate;
     if (!phy::estimateChannel(tables, cells, inputs(), estimate)) return false;
     phy::ofdmSoftCells(tables, cells, estimate, {.per_carrier = noise}, soft);
@@ -186,8 +192,15 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     fec::Codec& codec = *candidates_[candidate].codec;
     std::vector<std::uint8_t> info(codec.spec().info_bits / 8);
     ++decision_.fec_attempts;
-    const fec::DecodeOutcome outcome = codec.decode(
-        llrs, {.accepts = acceptsBlock, .context = &accepts_}, info, candidates_[candidate].known);
+    // The named DATA member's primary keeps its decoder's posterior for a soft re-read.
+    std::vector<float> posterior(rereadable(candidate, which) ? llrs.size() : 0);
+    const fec::DecodeOutcome outcome =
+        codec.decode(llrs, {.accepts = acceptsBlock, .context = &accepts_}, info,
+                     candidates_[candidate].known, posterior);
+    if (!posterior.empty()) {
+        named_llrs_ = llrs;
+        named_posterior_ = std::move(posterior);
+    }
     const double bits = phy::bitInformation(llrs);
     if (which == OfdmDecode::Primary) primary_bits_[candidate] = bits;
     // Retain the named primary on total failure. Only an accepted attempt
@@ -215,17 +228,67 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     return true;
 }
 
+// The named candidate's primary decode of a DATA member: the one a soft re-read may follow.
+bool OfdmFrameReader::rereadable(std::size_t candidate, OfdmDecode which) const {
+    return which == OfdmDecode::Primary && candidate == named_ &&
+           candidates_[candidate].data_rung != kNoRung;
+}
+
+// rx.md, Soft re-read: every ordinary attempt refused, the named DATA member read once more on
+// its primary's grid, prior and noise, with that decode's extrinsic information (A (posterior -
+// input)) as soft data symbols. Never after NoEnergy; the same acceptance; true when accepted.
+// The measurements and the evidence stay the primary's (conclude).
+bool OfdmFrameReader::reread() {
+    if (named_posterior_.empty() || !primary_prior_ ||
+        decision_.outcome.stop == fec::DecodeStop::NoEnergy)
+        return false;
+    const phy::PriorChoice prior = *primary_prior_;
+    decision_.reread_attempted = true;
+    const OfdmCandidate& frame = candidates_[named_];
+    const phy::OfdmTables& tables = *frame.tables;
+    const std::vector<phy::DataSymbol> data =
+        phy::extrinsicSymbols(tables, named_llrs_, named_posterior_, kRereadExtrinsicScale);
+    const Grid& grid = primary_is_other_ ? otherGrid() : chirp_;
+    const phy::OfdmCells cells = grid.reader.prefix(symbolsOf(named_));
+    const phy::LtsReading lts = phy::readLts(cells, tables.lts, origin_.stride);
+    const phy::ChannelInputs inputs{.lts = &lts,
+                                    .noise = named_noise_,
+                                    .prior = prior.chosen,
+                                    .stride = origin_.stride,
+                                    .fit = prior.fit,
+                                    .data = data};
+    phy::ChannelEstimate estimate;
+    if (data.empty() || !phy::estimateChannel(tables, cells, inputs, estimate)) return false;
+    phy::OfdmSoftCells soft;
+    phy::ofdmSoftCells(tables, cells, estimate, {.per_carrier = named_noise_}, soft);
+    std::vector<float> llrs(tables.shape.air_bits);
+    phy::ofdmLlrs(tables, soft, llrs);
+    std::vector<std::uint8_t> info(frame.codec->spec().info_bits / 8);
+    ++decision_.fec_attempts;
+    const fec::DecodeOutcome outcome = frame.codec->decode(
+        llrs, {.accepts = acceptsBlock, .context = &accepts_}, info, frame.known);
+    if (outcome.stop != fec::DecodeStop::Accepted) return false;
+    decision_.reread_accepted = true;
+    decision_.accepted = index_[named_];
+    decision_.info = std::move(info);
+    decision_.decode = OfdmDecode::Reread;
+    decision_.outcome = outcome;
+    return true;
+}
+
 OfdmDecision OfdmFrameReader::conclude(bool accepted) {
     phase_ = Phase::Done;
     decision_.ffts = front_end_->transforms() - transforms_at_start_;
-    decision_.prior = accepted ? last_prior_ : primary_prior_;
-    if (!accepted && !candidates_.empty()) {
+    // A re-read's block is accepted on the primary's reading: its prior and measurements.
+    const bool ordinary = accepted && decision_.decode != OfdmDecode::Reread;
+    decision_.prior = ordinary ? last_prior_ : primary_prior_;
+    if (!ordinary && !candidates_.empty()) {
         // The named candidate's primary decode, if it had one.
         decision_.reported = index_[named_];
         decision_.end = endOf(named_);
         decision_.bit_information = primary_bits_[named_];
         if (!std::isnan(decision_.bit_information)) {
-            decision_.decode = OfdmDecode::Primary;
+            if (!accepted) decision_.decode = OfdmDecode::Primary;
             decision_.read_cfo_hz = primary_is_other_ ? otherGrid().cfo_hz : chirp_.cfo_hz;
         }
     }
@@ -256,13 +319,13 @@ std::optional<OfdmDecision> OfdmFrameReader::step(std::span<const dsp::Complex> 
         phase_ = Phase::Alternate;
         next_ = 0;
     }
-    if (!alternate_) return conclude(false);
+    if (!alternate_) return conclude(reread());
     Grid& grid = primary_is_other_ ? chirp_ : otherGrid();
     for (; next_ < candidates_.size(); ++next_) {
         if (!readThrough(grid, stream, offset, symbolsOf(next_))) return std::nullopt;
         if (decodeAt(grid, next_, OfdmDecode::Alternate)) return conclude(true);
     }
-    return conclude(false);
+    return conclude(reread());
 }
 
 std::optional<OfdmDecision> OfdmFrameReader::advance(std::span<const dsp::Complex> stream,
