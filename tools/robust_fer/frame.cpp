@@ -140,6 +140,9 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
     auto own = std::ranges::find_if(events, carries);
     FrameResult result;
     result.decoded = own != events.end();
+    result.false_decodes = static_cast<int>(std::ranges::count_if(events, [&](const auto& event) {
+        return event.kind == rx::RxEventKind::FrameDecoded && !carries(event);
+    }));
     if (!result.decoded) own = std::ranges::find_if(events, at_chirp);
     if (own == events.end()) return result;
     result.found = true;

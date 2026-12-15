@@ -33,6 +33,9 @@ struct FrameResult {
     bool found = false;        // an event at the frame's chirp, decoded or not
     int iterations = 0;        // the turbo iterations of the frame's event (0: none)
     double snr_read_db = 0.0;  // its chirp's channel SNR reading, when found
+    // Decoded events whose block is not the one sent: false deliveries (an acceptance passed on
+    // wrong bits). The station would deliver them, so a point must show none.
+    int false_decodes = 0;
     // The receiver's wall time on the frame: all its pushes and finish, and the longest one (the
     // frame's decision: a push that ends a shape's span demodulates and decodes it).
     double rx_s = 0.0;
@@ -47,7 +50,7 @@ inline constexpr double kFoundToleranceSamples = 4800.0;
 // The verdict on one frame from the receiver's events: decoded when a FrameDecoded event at member
 // 0 carries `block`; found when it decoded or an event's chirp starts within the tolerance of
 // `chirp_start` (receiver stream samples). The frame's event (the decoded one, else the first
-// found) gives the iterations and the SNR reading.
+// found) gives the iterations and the SNR reading. Every other FrameDecoded event is false.
 FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint8_t> block,
                   double chirp_start);
 

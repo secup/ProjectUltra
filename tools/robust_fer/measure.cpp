@@ -22,6 +22,7 @@ Point total(const std::vector<FrameResult>& results) {
         point.decoded += result.decoded ? 1 : 0;
         point.found += result.found ? 1 : 0;
         point.iterations += static_cast<std::uint64_t>(result.iterations);
+        point.false_decodes += static_cast<std::uint64_t>(result.false_decodes);
         read_sum += result.found ? std::pow(10.0, result.snr_read_db / 10.0) : 0.0;
         point.rx_ms += 1e3 * result.rx_s;
         point.push_ms += 1e3 * result.longest_push_s;
