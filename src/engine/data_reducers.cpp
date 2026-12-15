@@ -30,6 +30,13 @@ std::optional<rate::OfdmReducer> reducerOf(const phy::OfdmGeometry& geometry) {
 
 }  // namespace
 
+const DataReducers& DataReducers::shared() {
+    // A function-local static: its initialisation is thread-safe, and readers only ever see it
+    // built.
+    static const DataReducers reducers;
+    return reducers;
+}
+
 DataReducers::DataReducers()
     : wide_(reducerOf(phy::kWideOfdm)), narrow_(reducerOf(phy::kNarrowOfdm)) {
     assert(wide_.has_value() && narrow_.has_value());
