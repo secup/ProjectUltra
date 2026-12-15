@@ -41,6 +41,10 @@ measurement plan: does the callee find its own call, and only its own? Code: `to
 - Success (`pd`) is the callee's address AND the caller's deaf-after class; a class too low (the
   callee would answer into a deaf receiver: unsafe) and too high are counted apart, and the
   search's own loss (the callee's word outscored the decoder's winner) is global.
+- Each journal file is unique to one run, and a manifest records its channel, sync, noise, pair,
+  clustered flag, SNR list, seed range and binary hash; the analysis checks every planned key is
+  present once and that tallies do not depend on thread order. In `null` rows the sent, class and
+  chirp columns are placeholders.
 - A per-trial journal (`--journal`, a failed open, write or close fails the run) keeps every
   verdict for paired analysis, unrounded (%.17g), with each rule's acceptance, class and tie
   flag, the exact thresholds in its header, and one row per window for `null`. It keeps the
@@ -115,8 +119,9 @@ these, and no more smoke runs.
   the design note; if neither is admissible, the note says the neighbour test is open, with the
   numbers, and nothing is tuned on these seeds.
 - The 99 % point is where the failure rate, falling as SNR rises, crosses 1 % (equivalently
-  success rising through 99 %), on the contiguous 1 dB grid only (the +10 / +25 dB loud controls
-  are excluded). Exactly 396/400 counts as reaching it. It is interpolated linearly between the
+  success rising through 99 %), on each sweep's full contiguous grid as specified above (AWGN:
+  17 points, -20 to -13 dB in 0.5 dB steps; each fading sweep: 11 points, -14 to -4 dB in 1 dB
+  steps), the +10 / +25 dB loud controls excluded. Exactly 396/400 counts as reaching it. It is interpolated linearly between the
   last grid point below and the first at or above; a plateau at 99 % takes its first point. A
   curve with no crossing in the grid, or with more than one, stays unresolved and is reported as
   such, never extrapolated. Arms tied, or split between AWGN and Good, stay undecided. The
