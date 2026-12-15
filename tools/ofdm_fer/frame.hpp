@@ -37,8 +37,9 @@ const char* noiseName(NoiseSource source);
 // itself from a noiseless copy of the receiver on the same path, the ceiling of every estimate
 // (truth, genie.hpp); the receiver's with every data cell known, the bound of any data-aided
 // estimate (oracle); the receiver's, and on a failure again with the failed decode's own hard
-// decisions as known data cells (redecode).
-enum class EstimateSource { Read, Truth, Oracle, Redecode };
+// decisions as known data cells (redecode) or its bits' extrinsic information as soft symbols
+// (resoft).
+enum class EstimateSource { Read, Truth, Oracle, Redecode, Resoft };
 const char* estimateName(EstimateSource source);
 
 // phy's production frame: phy::kOfdmMemberCells data cells (rx::ofdmDataCode).

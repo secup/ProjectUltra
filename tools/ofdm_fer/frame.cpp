@@ -311,8 +311,10 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
         heard.fit = choice.fit;
     }
     if (setup_.noise == NoiseSource::Residual) readResiduals(tables, heard, result);
-    decodeHeard(tables, state_->codec, heard, received.info,
-                setup_.estimate == EstimateSource::Redecode, result);
+    const Redecode redecode = setup_.estimate == EstimateSource::Redecode ? Redecode::Hard
+                              : setup_.estimate == EstimateSource::Resoft ? Redecode::Soft
+                                                                          : Redecode::None;
+    decodeHeard(tables, state_->codec, heard, received.info, redecode, result);
     return result;
 }
 

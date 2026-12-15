@@ -3,7 +3,7 @@
 //
 //   ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 //            [--geometry wide|narrow] [--prior chosen|design|channel] [--pilot-spacing 0]
-//            [--noise truth|read|flat|residual] [--estimate read|truth|oracle|redecode]
+//            [--noise truth|read|flat|residual] [--estimate read|truth|oracle|redecode|resoft]
 //            [--if-filter LOW,HIGH]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
 //            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C] [--frame-cells N]
@@ -27,7 +27,8 @@
 // copy of the receiver on the same path: the ceiling of every channel estimate. read (the
 // default): the receiver's own estimate. oracle: the receiver's with every data cell known (the
 // bound of any data-aided estimate); redecode: a failed frame read again with its own decode's
-// hard decisions as known data cells (EstimateSource). Run the ceiling without --tx-clip.
+// hard decisions as known data cells; resoft: its bits' extrinsic information as soft symbols
+// (EstimateSource). Run the ceiling without --tx-clip.
 // --if-filter LOW,HIGH: the receiver's IF filter, -6 dB edges in Hz (sim::IfFilter::design).
 // --dial-hz within +-100 (the chirp's acquisition).
 // --advance A: the FFT window opens A samples (0 to the CP) before each symbol's body; by default

@@ -38,10 +38,14 @@ void readResiduals(const phy::OfdmTables& tables, Heard& heard, FrameResult& res
 std::vector<phy::DataSymbol> knownData(const phy::OfdmTables& tables, const fec::Codec& codec,
                                        std::span<const std::uint8_t> info);
 
-// The estimate, the soft cells and the decode, judged against `sent`. With `redecode`, a frame
-// that fails is read once more with its own decode's hard decisions re-encoded as known data
-// cells (--estimate redecode), and counts as decoded when either read passes.
+// A frame that fails read once more with its own decode as the data cells: not at all, its hard
+// decisions re-encoded as known cells (--estimate redecode), or its bits' extrinsic information
+// as soft symbols (--estimate resoft).
+enum class Redecode { None, Hard, Soft };
+
+// The estimate, the soft cells and the decode, judged against `sent`; with a redecode, a frame
+// that fails is read once more and counts as decoded when either read passes.
 void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& heard,
-                 std::span<const std::uint8_t> sent, bool redecode, FrameResult& result);
+                 std::span<const std::uint8_t> sent, Redecode redecode, FrameResult& result);
 
 }  // namespace ultra::ofdmfer

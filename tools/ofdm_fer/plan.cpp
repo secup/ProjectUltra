@@ -25,6 +25,8 @@ const char* estimateName(EstimateSource source) {
             return "oracle";
         case EstimateSource::Redecode:
             return "redecode";
+        case EstimateSource::Resoft:
+            return "resoft";
     }
     return "?";
 }
@@ -204,8 +206,9 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
         return false;
     }
     if (key == "estimate") {
-        for (const EstimateSource source : {EstimateSource::Read, EstimateSource::Truth,
-                                            EstimateSource::Oracle, EstimateSource::Redecode})
+        for (const EstimateSource source :
+             {EstimateSource::Read, EstimateSource::Truth, EstimateSource::Oracle,
+              EstimateSource::Redecode, EstimateSource::Resoft})
             if (value == estimateName(source)) {
                 plan.estimate = source;
                 return true;

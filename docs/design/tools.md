@@ -216,7 +216,7 @@ fec's decode, judged against the sent information. Frame f of a point runs on se
 ```
 ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--geometry wide|narrow] [--prior chosen|design|channel] [--pilot-spacing 0]
-         [--noise truth|read|flat|residual] [--estimate read|truth|oracle|redecode]
+         [--noise truth|read|flat|residual] [--estimate read|truth|oracle|redecode|resoft]
          [--if-filter LOW,HIGH]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
          [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C]
@@ -233,7 +233,9 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   `oracle` is the receiver's estimate with every data cell known (phy's data-aided estimate,
   phy.md): the bound of any data-aided estimate. `redecode` reads a frame that fails once more,
   its own decode's hard decisions re-encoded as known data cells, and counts it decoded when
-  either read passes. The row's geometry column and the outcomes key (`/est-truth`, ...) name a
+  either read passes; `resoft` the same with its bits' extrinsic information (fec's posterior
+  less the soft bit given, so no cell's observation counts twice) as soft symbols, each cell's
+  mean and variance over the constellation. The row's geometry column and the outcomes key (`/est-truth`, ...) name a
   non-default estimate, so its rows never pair with the receiver's as if only the noise differed.
 - `--cp N` varies the wideband cyclic prefix for measurement, from 96 samples to at most
   one FFT (1024). The LTS, carrier plan and information per frame stay fixed. Compare at
