@@ -526,8 +526,14 @@ Scratch only: `cpu.sh`, `smoke/smoke.sh` in the scratch dir.
 
 Every curve file (66) and both code_floor tables re-run on Windows, MSVC Release (/O2 /Ob2
 /DNDEBUG), the same seeds; SHA256SUMS over the 68 output files 25ed600db33de58b...; the outputs
-stay local. 389 common (file, SNR) keys: 329 identical, 60 differ by 1-8 failures of 200 on the same
-seeds (unexplained same-seed differences). The 50 / 10 / 1 % crossings agree within 0.073 dB; one 1 %
-point is a bracket edge (chirp64id Good genie: -6.387 here vs "-6=" there). code_floor: 60 of 60
-rows identical, the two passes=4 sections included. A -5.0 dB point on three Good reference curves
-exists only in the reproduction and is left out of the comparison.
+stay local. Coverage is the overlap of the two grids (checked independently by Codex):
+- Curves: 389 common (file, SNR) points; 329 have equal failure counts, 60 differ by 1-8 of 200 on
+  the same seeds (unexplained same-seed differences), and the chirp miss counts agree throughout.
+  Five points exist only here at 0b5cedf9 (r2_dsss_good_real, ref1500_awgn_real) and three only in
+  the reproduction (a -5.0 dB point on three Good reference curves); neither enters the comparison.
+- Crossings, over the jointly bracketed ones: the largest shift among 152 is 0.0735 dB
+  (fsk16id_awgn_genie at 1 %), and 0.0701 dB among the 61 at 10 %. One 1 % point is one-sided and
+  kept apart: chirp64id_good_genie, -6.387 dB here against exactly -6 there (1 against 2 failures
+  at -6 dB).
+- code_floor: all 60 shared points in 14 sections equal; 3 points exist only here and 1 only in the
+  reproduction.
