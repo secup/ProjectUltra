@@ -19,6 +19,7 @@ Point total(const std::vector<FrameResult>& results) {
     double read_sum = 0.0;
     for (const FrameResult& result : results) {
         point.decoded += result.decoded ? 1 : 0;
+        point.wrong_accepts += static_cast<std::uint64_t>(result.wrong_accepts);
         point.found += result.found ? 1 : 0;
         point.iterations += static_cast<std::uint64_t>(result.iterations);
         read_sum += result.found ? std::pow(10.0, result.snr_read_db / 10.0) : 0.0;

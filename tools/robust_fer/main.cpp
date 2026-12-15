@@ -1,7 +1,8 @@
 // robust_fer: the robust DATA frame's frame error rate against SNR through the production path
-// (docs/design/tools.md): random content sealed as a station seals a DATA block, fec's encode,
-// tx's burst at the station's peak with its chirp, the sweeps' radios on sim::Air, and the
-// station's rx::RobustReceiver (its chirp sync and CFO), judged against the block sent.
+// (docs/design/tools.md): a DATA frame of random payload packed and sealed as a station's sender
+// does, fec's encode, tx's burst at the station's peak with its chirp, the sweeps' radios on
+// sim::Air, and the station's rx::RobustReceiver (its chirp sync and CFO), judged on the first
+// block the wire accepts.
 //
 //   robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 //              [--dial-hz 7.3] [--clock-ppm 0] [--frames 200] [--seed 1] [--jobs 1]
@@ -12,12 +13,14 @@
 // the sender's PEP over the receiver's noise in 3 kHz, on connect_sweep's and transfer_sweep's
 // scale: the same stations' radios (tools/sweep_common), so a row lines up with the M2 and M3
 // gates' --snr-db. --dial-hz and --clock-ppm are the two radios' dial and card differences, each
-// station off by half (sweep::Radios). One markdown row per rung and SNR: frames decoded, the FER
-// and its 95 % Wilson interval, the mean turbo iterations, the frames whose chirp rx reported, and
-// their channel SNR readings' mean power ratio in dB. After the table, each rung's interpolated
-// 50 % and 10 % FER points. Frame f of a point runs on seed + f, so a row is the same for any
-// --jobs.
-// --require-fer F exits 3 when a row's FER is F or more. A malformed command line exits 2.
+// station off by half (sweep::Radios). One markdown row per rung and SNR: frames decoded (the
+// first block the wire accepted was the one sent), the FER and its 95 % Wilson interval, the wrong
+// acceptances (blocks accepted other than the one sent), the mean turbo iterations, the frames
+// whose chirp rx reported, and their channel SNR readings' mean power ratio in dB. After the table,
+// each rung's interpolated 50 % and 10 % FER points. Frame f of a point runs on seed + f, so a row
+// is the same whatever --jobs is.
+// Exits 3 when a row has a wrong acceptance, or (--require-fer F) a FER of F or more. A malformed
+// command line exits 2.
 
 #include <algorithm>
 #include <array>
@@ -50,9 +53,10 @@ std::string rungName(RungCode code) {
 
 void printHeader() {
     std::printf(
-        "| rung | channel | SNR dB | decoded | FER | FER 95 %% | iterations | chirps found | SNR "
-        "read dB | dial Hz | clock ppm | first seed |\n"
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+        "| rung | channel | SNR dB | decoded | FER | FER 95 %% | wrong accepts | iterations | "
+        "chirps found | SNR read dB | dial Hz | clock ppm | first seed |\n"
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: "
+        "|\n");
 }
 
 // One point's row; its FER.
@@ -63,11 +67,12 @@ double printRow(const Plan& plan, RungCode rung, double snr_db, const Point& poi
     std::array<char, 16> read{};
     std::snprintf(read.data(), read.size(), "%.2f", point.snr_read_db);
     std::printf(
-        "| %s | %s | %s | %llu/%llu | %.3f | %.3f-%.3f | %.1f | %llu/%llu | %s | %s | %s | "
-        "%llu |\n",
+        "| %s | %s | %s | %llu/%llu | %.3f | %.3f-%.3f | %llu | %.1f | %llu/%llu | %s | %s | %s "
+        "| %llu |\n",
         rungName(rung).c_str(), plan.fading.c_str(), sweep::exact(snr_db).c_str(),
         static_cast<unsigned long long>(point.decoded),
         static_cast<unsigned long long>(point.frames), fer, low, high,
+        static_cast<unsigned long long>(point.wrong_accepts),
         static_cast<double>(point.iterations) / static_cast<double>(point.frames),
         static_cast<unsigned long long>(point.found), static_cast<unsigned long long>(point.frames),
         point.found == 0 ? "-" : read.data(), sweep::exact(plan.dial_hz).c_str(),
@@ -104,7 +109,8 @@ void printCrossings(const Plan& plan, std::span<const Curve> curves) {
                     crossingText(sweep::crossingDb(curve.points, 0.1), plan).c_str());
 }
 
-// Every rung and SNR the plan asks for: whether any row's FER reached --require-fer.
+// Every rung and SNR the plan asks for: whether any row had a wrong acceptance or a FER at
+// --require-fer.
 bool runPoints(const Plan& plan) {
     bool failed = false;
     std::vector<Curve> curves;
@@ -119,7 +125,8 @@ bool runPoints(const Plan& plan) {
         for (const double snr : plan.snrs) {
             setup.snr_db = snr;
             const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
-            failed = printRow(plan, rung, snr, point) >= plan.require_fer || failed;
+            failed = printRow(plan, rung, snr, point) >= plan.require_fer ||
+                     point.wrong_accepts != 0 || failed;
             curve.points.push_back(
                 {.snr_db = snr, .failures = point.frames - point.decoded, .frames = point.frames});
         }

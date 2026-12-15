@@ -18,6 +18,7 @@
 #include "sweep_common/stations.hpp"
 #include "sync/chirp.hpp"
 #include "tx/tx_job.hpp"
+#include "wire/control_frame.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
 #include "wire/station.hpp"
@@ -36,23 +37,10 @@ constexpr const char* kSender = "VE2ABC";
 constexpr const char* kReceiver = "W1AW";
 constexpr std::uint16_t kCallSeq = 1;
 
-struct Keys {
-    std::uint32_t control;  // the pair's: every frame but DATA
-    std::uint32_t data;     // the call's DATA key
-};
-
-Keys callKeys() {
-    const auto hash = [](const char* call) {
-        return wire::hashCallsign(wire::makeCallsign(call).value_or(wire::Callsign{}));
-    };
-    const std::uint32_t pair = wire::pairKey(hash(kSender), hash(kReceiver));
-    return {.control = pair, .data = wire::dataKey(pair, kCallSeq)};
-}
-
 // The receiver's expectation in a data session at `rung`, as engine's DataReceiver sets it: DATA
 // blocks under the call's key, anything else under the pair's, and the burst at the rung, its
 // window the one frame sent.
-rx::Expectation expectationOf(RungCode rung, const Keys& keys) {
+rx::Expectation expectationOf(RungCode rung, const CallKeys& keys) {
     rx::Expectation expected;
     expected.accepts = [keys](std::span<const std::uint8_t> info) {
         const std::uint32_t key = info.size() * 8 == rx::kDataInfoBits ? keys.data : keys.control;
@@ -64,12 +52,21 @@ rx::Expectation expectationOf(RungCode rung, const Keys& keys) {
     return expected;
 }
 
-// A DATA block of random content, sealed with the call's key as a station seals one.
+// A full DATA frame of random payload at a random seq, stream offset, epoch and rebase flag, packed
+// and sealed with the call's key as engine's DataSender packs and seals one: every header field
+// and reserved bit legal, so the wire accepts it as sent.
 std::vector<std::uint8_t> drawBlock(std::uint64_t seed, std::uint32_t key) {
     sim::Random random = sim::Random(seed).child("information");
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
-    for (std::uint8_t& byte : content)
+    std::vector<std::uint8_t> payload(wire::dataCapacityBytes(content.size()));
+    const wire::DataHeader header{.seq = static_cast<std::uint16_t>(random.next() >> 48U),
+                                  .offset = static_cast<std::uint32_t>(
+                                      random.next() % (wire::kStreamLimit - payload.size() + 1)),
+                                  .epoch_rebase = (random.next() >> 63U) != 0,
+                                  .move_epoch = static_cast<std::uint8_t>(random.next() >> 62U)};
+    for (std::uint8_t& byte : payload)
         byte = static_cast<std::uint8_t>(random.next() >> 56U);
+    wire::packData(header, payload, content);
     std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
     wire::sealInfoBlock(content, key, block);
     return block;
@@ -111,21 +108,46 @@ class Listener : public sim::CardClient {
 
 }  // namespace
 
-FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint8_t> block,
-                  double chirp_start) {
-    const auto carries = [&block](const rx::RxEvent& event) {
-        return event.kind == rx::RxEventKind::FrameDecoded && event.member == 0 &&
-               std::ranges::equal(event.info, block);
+CallKeys callKeys() {
+    const auto hash = [](const char* call) {
+        return wire::hashCallsign(wire::makeCallsign(call).value_or(wire::Callsign{}));
     };
+    const std::uint32_t pair = wire::pairKey(hash(kSender), hash(kReceiver));
+    return {.control = pair, .data = wire::dataKey(pair, kCallSeq)};
+}
+
+bool wireAccepts(std::span<const std::uint8_t> info, const CallKeys& keys) {
+    if (info.size() <= wire::kCrcBytes) return false;
+    const bool data = info.size() * 8 == rx::kDataInfoBits;
+    const std::uint32_t key = data ? keys.data : keys.control;
+    if (!wire::infoBlockAccepts(info, &key)) return false;
+    std::vector<std::uint8_t> content(wire::contentBytes(info.size()));
+    wire::openInfoBlock(info, content);
+    return data ? wire::parseData(content).has_value() : wire::parseControl(content).has_value();
+}
+
+FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint8_t> block,
+                  double chirp_start, const CallKeys& keys) {
     const auto at_chirp = [chirp_start](const rx::RxEvent& event) {
         return event.member == 0 && std::abs(static_cast<double>(event.evidence.start) -
                                              chirp_start) <= kFoundToleranceSamples;
     };
-    auto own = std::ranges::find_if(events, carries);
     FrameResult result;
-    result.decoded = own != events.end();
-    if (!result.decoded) own = std::ranges::find_if(events, at_chirp);
-    if (own == events.end()) return result;
+    const rx::RxEvent* own = nullptr;
+    bool first = true;
+    for (const rx::RxEvent& event : events) {
+        if (event.kind != rx::RxEventKind::FrameDecoded || !wireAccepts(event.info, keys)) continue;
+        const bool sent = std::ranges::equal(event.info, block);
+        result.wrong_accepts += sent ? 0 : 1;
+        result.decoded = result.decoded || (first && sent);
+        own = first && sent ? &event : own;
+        first = false;
+    }
+    if (own == nullptr) {
+        const auto found = std::ranges::find_if(events, at_chirp);
+        own = found == events.end() ? nullptr : &*found;
+    }
+    if (own == nullptr) return result;
     result.found = true;
     result.iterations = own->outcome.iterations;
     result.snr_read_db = own->evidence.channel_snr_db;
@@ -153,7 +175,7 @@ std::vector<float> FrameRunner::burstAudio(std::span<const std::uint8_t> block) 
 }
 
 FrameResult FrameRunner::run(std::uint64_t seed) const {
-    const Keys keys = callKeys();
+    const CallKeys keys = callKeys();
     const std::vector<std::uint8_t> block = drawBlock(seed, keys.data);
     const std::vector<float> audio = burstAudio(block);
     // The sweeps' radios: A sends (its dial and card off by half one way), B receives.
@@ -175,7 +197,7 @@ FrameResult FrameRunner::run(std::uint64_t seed) const {
     const sim::LinkTruth truth = air.truth(0, 1);
     const double chirp_start =
         truth.clock_ratio * static_cast<double>(kLeadSamples) + truth.offset_samples;
-    return judge(listener.events, block, chirp_start);
+    return judge(listener.events, block, chirp_start, keys);
 }
 
 }  // namespace ultra::robustfer

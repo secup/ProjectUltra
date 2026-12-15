@@ -559,14 +559,16 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
 ## robust_fer
 
 The robust DATA frame's frame error rate against the channel SNR through a station's own path
-(`tools/robust_fer`): random content sealed as a station seals a DATA block (`wire::sealInfoBlock`
-under the call's data key), fec's encode, tx's burst (`tx::renderJob`: a `RobustBurst` of the one
-frame, its dual chirp UpDown, at the stations' peak), the sweeps' two radios on `sim::Air`, and
-`rx::RobustReceiver` as a station builds it (`engine::stationShapes`: every control and data shape,
-tried shortest first) and expects the burst in its data session (DATA blocks under the call's key,
-anything else under the pair's; the burst at the rung, `engine::burstExpectation`, its window the
-one frame sent), judged against the block sent. Frame f of a point runs on seed + f (its content,
-the noise and the fading), whatever `--jobs` (threads).
+(`tools/robust_fer`): a full DATA frame of random payload at a random seq, stream offset, epoch and
+rebase flag, packed and sealed as engine's DataSender does (`wire::packData`, then
+`wire::sealInfoBlock` under the call's data key), fec's encode, tx's burst (`tx::renderJob`: a
+`RobustBurst` of the one frame, its dual chirp UpDown, at the stations' peak), the sweeps' two
+radios on `sim::Air`, and `rx::RobustReceiver` as a station builds it (`engine::stationShapes`:
+every control and data shape, tried shortest first) and expects the burst in its data session (DATA
+blocks under the call's key, anything else under the pair's; the burst at the rung,
+`engine::burstExpectation`, its window the one frame sent), judged on the first block the wire
+accepts. Frame f of a point runs on seed + f (its content, the noise and the fading), whatever
+`--jobs` (threads).
 
 ```
 robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
@@ -586,24 +588,31 @@ robust_fer --self-test
   sits at the PEP, so its Es/N0 is the SNR + 18.06 dB (10 log10(3000 x 1024 / 48000)); DQPSK's
   eight carriers ride under their peak. Every row checks the scale: its last columns are the
   receiver's own reading of each chirp (rx.md, Measure).
+- **The judge reads rx's events in the order rx produced them.** An acceptance is a FrameDecoded
+  event whose block the wire accepts as a station's session would: a DATA-sized block sealed with
+  the call's data key whose content parses (`wire::parseData`: the reserved bits clear, a partial
+  frame's padding well formed), any other sealed with the pair's key whose content parses as a
+  control frame (`wire::parseControl`). A frame is decoded when its first acceptance is the block
+  sent; every acceptance of another block is a wrong acceptance (a later copy of the block sent is
+  none), so a late exact match never hides an earlier wrong one.
 - **The output.** One markdown row per rung and SNR: frames decoded, the FER and its 95 % Wilson
-  interval, the mean turbo iterations (over every frame, 0 for a frame no event reported; a frame
-  that failed reports its attempt at the burst's shape), the frames whose chirp rx reported (an
-  event within 0.1 s of the frame's chirp, decoded or not: a frame without one was lost to sync, the
-  others to the decode), their channel SNR readings' mean power ratio in dB (on fading each frame
-  reads its own fade, so the mean power is what lines up with the path's SNR, connect_sweep's test;
-  a missed chirp has no reading), the dial, the clock and the first seed. Every input is printed as
-  given. After the table, each rung's 50 % and 10 % FER points (`sweep::crossingDb`,
-  `tools/sweep_common/statistics.hpp`): the first crossing from the low-SNR side, logit(FER)
-  interpolated linearly in SNR between the two grid points that straddle it, each FER held half a
-  frame inside 0 and 1 (paired_outcomes.py's convention, so a point with no failure is not a zero
-  FER: with n frames a 10 % point needs n > 5); "below" or "above" the grid when it crosses outside
-  it.
-- `--require-fer F` exits 3 when a row's FER is F or more. A malformed command line exits 2 with
-  the usage line: an unknown or repeated option, a value that does not parse whole, an OFDM rung,
-  a rung or an SNR given twice (0 and -0, 10 and 10.0 are one point), an SNR outside -60..120 dB,
-  a dial past the chirp's +-100 Hz, a clock the cards cannot run (`sweep::clockFits`), no frames,
-  seed + frames past 64 bits, or 0 or over 64 jobs.
+  interval, the wrong acceptances (they must stay 0), the mean turbo iterations (over every frame, 0
+  for a frame no event reported; a frame that failed reports its attempt at the burst's shape), the
+  frames whose chirp rx reported (an event within 0.1 s of the frame's chirp, decoded or not: a
+  frame without one was lost to sync, the others to the decode), their channel SNR readings' mean
+  power ratio in dB (on fading each frame reads its own fade, so the mean power is what lines up
+  with the path's SNR, connect_sweep's test; a missed chirp has no reading), the dial, the clock and
+  the first seed. Every input is printed as given. After the table, each rung's 50 % and 10 % FER
+  points (`sweep::crossingDb`, `tools/sweep_common/statistics.hpp`): the first crossing from the
+  low-SNR side, logit(FER) interpolated linearly in SNR between the two grid points that straddle
+  it, each FER held half a frame inside 0 and 1 (paired_outcomes.py's convention, so a point with no
+  failure is not a zero FER: with n frames a 10 % point needs n > 5); "below" or "above" the grid
+  when it crosses outside it.
+- A row with a wrong acceptance exits 3, as does, with `--require-fer F`, a row whose FER is F or
+  more. A malformed command line exits 2 with the usage line: an unknown or repeated option, a value
+  that does not parse whole, an OFDM rung, a rung or an SNR given twice (0 and -0, 10 and 10.0 are
+  one point), an SNR outside -60..120 dB, a dial past the chirp's +-100 Hz, a clock the cards cannot
+  run (`sweep::clockFits`), no frames, seed + frames past 64 bits, or 0 or over 64 jobs.
 - **What it leaves out against a station**, so a row is a frame sent once at the call's first
   burst:
   - One frame per burst: rung 1's whole burst (its window is 1), the first of rung 2's three and
@@ -617,11 +626,14 @@ robust_fer --self-test
   - What it keeps: the chirp's detection, CFO and timing, the demodulator's own noise and law,
     every shape a station tries before the frame's (their decodes are its CPU) and the CRC's
     acceptance.
-- **In CI**: `--self-test` (the Wilson interval and the crossing on a hand-made curve; the judge
-  on events built by hand; DQPSK R1/4 at 0 dB AWGN end to end: decoded, its chirp's reading within
-  4 of its law's standard deviations of the plan's SNR, connect_sweep's bound, and the same twice
-  for one seed; nothing decoded at -40 dB), a smoke run (DQPSK R1/4 at 10 dB AWGN, 4 frames over
-  two jobs, every one decoded) and eight command lines it must refuse.
+- **In CI**: `--self-test` (the Wilson interval and the crossing on a hand-made curve; the judge on
+  events built by hand from blocks packed and sealed by wire: blocks under another key or with a
+  reserved bit set are no acceptance, another block accepted first fails the frame even when the
+  block sent follows, one accepted after the block sent is a wrong acceptance of a decoded frame;
+  DQPSK R1/4 at 0 dB AWGN end to end: decoded, its chirp's reading within 4 of its law's standard
+  deviations of the plan's SNR, connect_sweep's bound, and the same twice for one seed; nothing
+  decoded at -40 dB), a smoke run (DQPSK R1/4 at 10 dB AWGN, 4 frames over two jobs, every one
+  decoded) and eight command lines it must refuse.
 
 Measured (2026-12-15, v2 at ab78e58f, macOS, Release; 200 frames a point, seeds 52001-52200, dial
 7.3 Hz, 0 ppm). The rows are these invocations, each with `--frames 200 --seed 52001 --jobs 6`:
