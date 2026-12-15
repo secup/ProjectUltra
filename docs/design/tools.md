@@ -597,7 +597,7 @@ robust_fer --self-test
   sent; every acceptance of another block is a wrong acceptance (a later copy of the block sent is
   none), so a late exact match never hides an earlier wrong one.
 - **Paired arms (`--outcomes`).** Every frame's outcome is appended to FILE in ofdm_fer's outcome
-  format (`ofdm_fer/outcomes.hpp`: geometry `robust`, no IF filter, pilots, advance, lock error or
+  format (`sweep_common/outcomes.hpp`, the one writer both tools use: geometry `robust`, no IF filter, pilots, advance, lock error or
   prior, noise `sim`, tx NAME, default `station`): the same frames the rows count, frame f at seed
   + f. Two arms built from two TX variants and run on the same seeds pair frame by frame in
   `ofdm_fer/paired_outcomes.py --by tx` (its whole-seed bootstrap and its one-sided bound on the

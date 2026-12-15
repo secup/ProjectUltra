@@ -20,9 +20,9 @@
 // each rung's interpolated 50 % and 10 % FER points. Frame f of a point runs on seed + f, so a row
 // is the same whatever --jobs is.
 // --outcomes FILE: every frame's outcome appended to FILE in ofdm_fer's outcome format
-// (ofdm_fer/outcomes.hpp; geometry "robust", no IF filter, pilots, advance, lock error or prior,
-// noise "sim", tx NAME, default "station"), so two arms run on the same seeds pair frame by frame
-// in tools/ofdm_fer/paired_outcomes.py --by tx. The lines are the same frames the rows count.
+// (sweep_common/outcomes.hpp; geometry "robust", no IF filter, pilots, advance, lock error or
+// prior, noise "sim", tx NAME, default "station"), so two arms run on the same seeds pair frame by
+// frame in tools/ofdm_fer/paired_outcomes.py --by tx. The lines are the same frames the rows count.
 // Exits 3 when a row has a wrong acceptance, or (--require-fer F) a FER of F or more. A malformed
 // command line exits 2.
 
@@ -39,11 +39,10 @@
 #include <vector>
 
 #include "base/rung.hpp"
-#include "ofdm_fer/measure.hpp"  // kFrameDecoded: the outcome line's bit
-#include "ofdm_fer/outcomes.hpp"
 #include "robust_fer/measure.hpp"
 #include "robust_fer/plan.hpp"
 #include "robust_fer/self_test.hpp"
+#include "sweep_common/outcomes.hpp"
 #include "sweep_common/statistics.hpp"
 
 namespace ultra::robustfer {
@@ -119,7 +118,7 @@ void printCrossings(const Plan& plan, std::span<const Curve> curves) {
 
 // Every rung and SNR the plan asks for: whether any row had a wrong acceptance or a FER at
 // --require-fer.
-bool runPoints(const Plan& plan, ofdmfer::Outcomes& outcomes) {
+bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
     bool failed = false;
     const std::string channel = plan.fading;
     const std::string none = "none";
@@ -140,7 +139,7 @@ bool runPoints(const Plan& plan, ofdmfer::Outcomes& outcomes) {
             const std::string snr_text = sweep::exact(snr);
             std::vector<std::uint8_t> bits;
             for (const bool decoded : point.decoded_frames)
-                bits.push_back(decoded ? ofdmfer::kFrameDecoded : 0);
+                bits.push_back(decoded ? sweep::kFrameDecoded : 0);
             outcomes.write({.rung = rung.value,
                             .geometry = "robust",
                             .channel = channel,
@@ -178,7 +177,7 @@ int main(int argc, char** argv) {
                          "usage: robust_fer --rung 1[,2,3] --snr-db S[,S...] (see the source)\n");
             return 2;
         }
-        ultra::ofdmfer::Outcomes outcomes(plan->outcomes);
+        ultra::sweep::OutcomeFile outcomes(plan->outcomes);
         if (!outcomes.ok()) {
             std::fprintf(stderr, "robust_fer: cannot append to %s\n", plan->outcomes.c_str());
             return 1;

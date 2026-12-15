@@ -42,7 +42,7 @@ add_executable(ofdm_fer ofdm_fer/decode.cpp ofdm_fer/frame.cpp ofdm_fer/genie.cp
                         ofdm_fer/plan.cpp ofdm_fer/recording.cpp ofdm_fer/self_test.cpp
                         ofdm_fer/main.cpp)
 target_include_directories(ofdm_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ofdm_fer PRIVATE ultra_fec ultra_phy ultra_rx ultra_sim ultra_tx)
+target_link_libraries(ofdm_fer PRIVATE sweep_common ultra_fec ultra_phy ultra_rx ultra_sim ultra_tx)
 ultra_apply_standards(ofdm_fer)
 add_test(NAME ofdm_fer_recording_self_test COMMAND ofdm_fer --self-test)
 # Smoke: QPSK R1/2 at 12 dB Es/N0 on ITU Good decodes every one of 8 frames over two jobs.
@@ -233,8 +233,8 @@ set_tests_properties(ack_probe_rejects_unknown ack_probe_rejects_noise_snr PROPE
 
 # The M2 gate: two whole stations CONNECT over the simulated air (docs/design/tools.md).
 # The sweeps' stations and command line: connect_sweep and transfer_sweep run the same stations.
-add_library(sweep_common STATIC sweep_common/options.cpp sweep_common/stations.cpp
-                                sweep_common/statistics.cpp)
+add_library(sweep_common STATIC sweep_common/options.cpp sweep_common/outcomes.cpp
+                                sweep_common/stations.cpp sweep_common/statistics.cpp)
 target_include_directories(sweep_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sweep_common PUBLIC ultra_engine ultra_sim)
 ultra_apply_standards(sweep_common)
@@ -377,7 +377,7 @@ set_tests_properties(transfer_sweep_rejects_unknown PROPERTIES WILL_FAIL TRUE)
 # The robust DATA frame's FER against the channel SNR through the production path, on the sweeps'
 # scale (docs/design/tools.md).
 add_executable(robust_fer robust_fer/frame.cpp robust_fer/main.cpp robust_fer/measure.cpp
-                          robust_fer/plan.cpp robust_fer/self_test.cpp ofdm_fer/outcomes.cpp)
+                          robust_fer/plan.cpp robust_fer/self_test.cpp)
 target_include_directories(robust_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(robust_fer PRIVATE sweep_common Threads::Threads)
 ultra_apply_standards(robust_fer)
