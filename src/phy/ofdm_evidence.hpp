@@ -34,14 +34,16 @@ inline constexpr auto kOfdmDataRungs = [] {
     return codes;
 }();
 
+// Every target rung's information unavailable.
+constexpr std::array<double, kOfdmDataRungs.size()> unavailableInformation() {
+    std::array<double, kOfdmDataRungs.size()> values{};
+    values.fill(std::numeric_limits<double>::quiet_NaN());
+    return values;
+}
+
 struct MemberInformation {
     // NaN is unavailable. An all-erased member has ten measured zeros.
-    std::array<double, kOfdmDataRungs.size()> per_bit = [] {
-        std::array<double, kOfdmDataRungs.size()> values{};
-        for (double& value : values)
-            value = std::numeric_limits<double>::quiet_NaN();
-        return values;
-    }();
+    std::array<double, kOfdmDataRungs.size()> per_bit = unavailableInformation();
     std::uint32_t censored_cells = 0;
 };
 
