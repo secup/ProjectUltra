@@ -21,13 +21,7 @@ def rows(path):
         return list(csv.DictReader(stream))
 
 
-# A cell beyond its A-to-B SNR, in summary.csv and calls.csv alike: who sends, the B-to-A SNR
-# and each way's level script.
-CELL = ("direction", "snr_ba_db", "level_ab", "level_ba")
-SENDERS = {"ab": "A", "ba": "B"}
-
-
-def verdict_time(events, clock_ppm, sender_station):
+def verdict_time(events, clock_ppm):
     # The relative clock error is shared equally, A slow and B fast for +ppm.
     half_offset = clock_ppm * 0.5e-6
     rates = {"A": 1 - half_offset, "B": 1 + half_offset}
@@ -38,7 +32,7 @@ def verdict_time(events, clock_ppm, sender_station):
     for event in events:
         sample = int(event["sample"]) / rates[event["station"]]
         kind = event["event"]
-        if event["station"] == sender_station:
+        if event["station"] == "A":
             if kind == "call_failed":
                 return sample
             if kind in ("file_sent", "transfer_failed"):
@@ -67,9 +61,8 @@ def check_pair(hold, commands):
     for position, (a, b) in enumerate(zip(left, right)):
         require(a.pop("arm") == "hold" and b.pop("arm") == "commands", "wrong arms")
         require(a == b and a["policy"] == "no_receiver_commands", "different summaries")
-        require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples",
-                 *CELL} <= a.keys(), "missing radio or cell settings, rerun both arms")
-        require(a["direction"] in SENDERS, "unknown direction")
+        require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples"}
+                <= a.keys(), "missing radio settings, rerun both arms")
         require(a["geometry"] == "wide" and a["trace"] == "station_only" and
                 a["keying"] in ("ptt", "vox") and 0 < float(a["peak"]) < math.inf and
                 math.isfinite(float(a["dial_hz"])), "unknown radio settings")
@@ -83,12 +76,11 @@ def check_pair(hold, commands):
         require(len(cell) == count, "incomplete cell")
         for seed, call in enumerate(cell, first):
             require(int(call["cell"]) == position and int(call["seed"]) == seed and
-                    all(call[key] == a[key] for key in ("snr_db", *CELL, "geometry")),
-                    "call order, seed or cell mismatch")
+                    call["snr_db"] == a["snr_db"], "call order or seed mismatch")
             name = f"{position}-{seed}.csv"
             require((hold / name).read_bytes() == (commands / name).read_bytes(), name)
             events = rows(hold / name)
-            end = verdict_time(events, clock_ppm, SENDERS[a["direction"]])
+            end = verdict_time(events, clock_ppm)
             elapsed_samples = float(call["elapsed_s"]) * 48000
             if end is None:
                 require(abs(elapsed_samples - timeout) < 0.5, name + " wrong timeout")

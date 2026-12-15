@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <limits>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,14 +18,9 @@ constexpr bool validCallSeeds(std::uint64_t first, std::uint64_t count) {
     return first > 55400 || first + (count - 1) < 54201;
 }
 
-// Why a command line is refused, for the operator (exit 2).
-struct Refusal {
-    std::string reason;
-};
-
 struct Plan {
-    TransferCell cell;                // what every cell shares; each adds its own (cells.hpp)
-    std::vector<TransferCell> cells;  // the grid, in the order of its rows and files
+    TransferCell cell;
+    std::vector<double> snrs;
     std::string fading_name = "awgn";
     std::uint64_t seeds = 5;
     std::uint64_t first_seed = 1;
@@ -37,9 +31,8 @@ struct Plan {
 };
 
 // With --arm, evaluate whole OFDM calls. Both arms currently run the
-// production sender's recovery and no receiver commands. Without --arm, every
-// whole-call option is refused.
-std::optional<Refusal> configureCalls(Plan& plan, const Options& options);
+// production sender's recovery and no receiver commands.
+bool configureCalls(Plan& plan, const Options& options);
 int measureCalls(const Plan& plan);
 
 }  // namespace ultra::sweep

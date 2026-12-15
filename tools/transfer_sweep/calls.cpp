@@ -1,68 +1,63 @@
 #include "transfer_sweep/calls.hpp"
 
 #include <algorithm>
-#include <array>
-#include <cstddef>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <optional>
+#include <set>
 #include <stdexcept>
-#include <string>
-#include <vector>
 
 #include "base/units.hpp"
 #include "engine/data_geometry.hpp"
 #include "link/file_stream.hpp"
-#include "phy/ofdm.hpp"
 #include "transfer_sweep/accounting.hpp"
-#include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/jobs.hpp"
 #include "transfer_sweep/trace.hpp"
 
 namespace ultra::sweep {
 
-namespace {
-
-// The options of whole calls alone.
-constexpr std::array<const char*, 7> kCallOptions{"rung",      "geometry", "out",     "snr-ba-db",
-                                                  "direction", "level",    "level-ba"};
-
-// The engine's call geometry, by the name --geometry and the records give it.
-constexpr const char* kGeometry = "wide";
-static_assert(engine::kDataOfdmGeometry == phy::kWideOfdm, "name the engine's call geometry");
-
-// A deadline of one sample at least, whose sample count a long holds.
-bool validTimeout(double timeout_s) {
-    return timeout_s >= 1.0 / kSampleRateHz &&
-           timeout_s < static_cast<double>(std::numeric_limits<long>::max()) / kSampleRateHz;
+bool configureCalls(Plan& plan, const Options& options) {
+    if (!options.contains("arm"))
+        return !options.contains("rung") && !options.contains("geometry") &&
+               !options.contains("out");
+    if (!options.contains("rung") || !options.contains("out") || options.at("out").empty() ||
+        (options.contains("geometry") && options.at("geometry") != "wide"))
+        return false;
+    plan.arm = options.at("arm");
+    plan.output = options.at("out");
+    if (plan.arm != "hold" && plan.arm != "commands") return false;
+    if (!options.contains("jobs")) plan.jobs = defaultJobs();
+    if (!options.contains("seed")) plan.first_seed = 1001;
+    if (!validCallSeeds(plan.first_seed, plan.seeds) || plan.cell.file_bytes > link::kMaxFileBytes)
+        return false;
+    if (plan.cell.timeout_s < 1.0 / kSampleRateHz ||
+        plan.cell.timeout_s >=
+            static_cast<double>(std::numeric_limits<long>::max()) / kSampleRateHz)
+        return false;
+    const auto code = parseCount(options.at("rung"));
+    if (!code || *code > kMaxRungCode) return false;
+    plan.cell.first_rung = RungCode{static_cast<std::uint8_t>(*code)};
+    std::set<double> levels;
+    for (const double snr : plan.snrs)
+        if (snr < -12 || snr > 25 || !levels.insert(snr).second ||
+            !ceilings(engine::kDataOfdmGeometry, plan.cell.first_rung, snr))
+            return false;
+    return true;
 }
+
+namespace {
 
 struct CellResult {
     Ceilings limits;
     CallSummary summary;
 };
 
-// calls.csv's rows for one cell, seed by seed.
-void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
-                const std::vector<CallSample>& samples,
-                const std::vector<std::string>& histograms) {
-    const TransferCell& cell = plan.cells[row];
-    for (std::size_t i = 0; i < samples.size(); ++i) {
-        const auto& sample = samples[i];
-        detail << row << ',' << cell.paths[0].snr_db << ',' << plan.first_seed + i << ','
-               << sample.elapsed_s << ',';
-        if (sample.connect_s) detail << *sample.connect_s;
-        detail << ',' << sample.delivered_bytes << ',' << histograms[i] << ',';
-        writeCellColumns(detail, cell);
-        detail << ',' << kGeometry << '\n';
-    }
-}
-
 std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::ostream& detail) {
-    const TransferCell& cell = plan.cells[row];
-    const auto limits = ceilingsOf(cell);
+    TransferCell cell = plan.cell;
+    cell.snr_db = plan.snrs[row];
+    const auto limits = ceilings(engine::kDataOfdmGeometry, cell.first_rung, cell.snr_db);
     if (!limits) return std::nullopt;
     std::vector<CallSample> samples(plan.seeds);
     std::vector<std::string> histograms(plan.seeds);
@@ -84,7 +79,13 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
     });
     const auto summary = summarize(samples);
     if (!summary) return std::nullopt;
-    writeCalls(detail, plan, row, samples, histograms);
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        const auto& sample = samples[i];
+        detail << row << ',' << cell.snr_db << ',' << plan.first_seed + i << ',' << sample.elapsed_s
+               << ',';
+        if (sample.connect_s) detail << *sample.connect_s;
+        detail << ',' << sample.delivered_bytes << ',' << histograms[i] << '\n';
+    }
     return CellResult{*limits, *summary};
 }
 
@@ -94,60 +95,25 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
     out << "shannon_bps,raw_bps,occupied_hz,arm,policy,trace,channel,snr_db,initial_rung,"
            "file_bytes,first_seed,seeds,mean_bps,mean_low95,mean_high95,pooled_bps,pooled_low95,"
            "pooled_high95,connect_s,failures,failed_s,worst,geometry,peak,dial_hz,clock_ppm,"
-           "keying,timeout_samples,"
-        << kCellColumns << '\n'
+           "keying,timeout_samples\n"
         << std::setprecision(17);
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& [limit, s] = rows[i];
         out << limit.shannon_bps << ',' << limit.raw_bps << ',' << limit.occupied_hz << ','
             << plan.arm << ",no_receiver_commands,station_only," << plan.fading_name << ','
-            << plan.cells[i].paths[0].snr_db << ','
-            << static_cast<unsigned>(plan.cell.first_rung.value) << ',' << plan.cell.file_bytes
-            << ',' << plan.first_seed << ',' << plan.seeds << ',';
+            << plan.snrs[i] << ',' << static_cast<unsigned>(plan.cell.first_rung.value) << ','
+            << plan.cell.file_bytes << ',' << plan.first_seed << ',' << plan.seeds << ',';
         for (const auto& rate : {s.per_seed, s.per_airtime})
             out << rate.bps << ',' << rate.lower_bps << ',' << rate.upper_bps << ',';
         if (s.mean_connect_s) out << *s.mean_connect_s;
         const auto& radios = plan.cell.radios;
-        out << ',' << s.failures << ',' << s.failed_s << ',' << (&rows[i] == &*worst) << ','
-            << kGeometry << ',' << kPeak << ',' << radios.dial_hz << ',' << radios.clock_ppm << ','
-            << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << ',';
-        writeCellColumns(out, plan.cells[i]);
-        out << '\n';
+        out << ',' << s.failures << ',' << s.failed_s << ',' << (&rows[i] == &*worst) << ",wide,"
+            << kPeak << ',' << radios.dial_hz << ',' << radios.clock_ppm << ','
+            << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << '\n';
     }
 }
 
 }  // namespace
-
-std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
-    if (!options.contains("arm")) {
-        const bool stray = std::ranges::any_of(
-            kCallOptions, [&options](const char* key) { return options.contains(key); });
-        if (stray)
-            return Refusal{
-                "--rung, --geometry, --out, --snr-ba-db, --direction, --level and "
-                "--level-ba belong to whole calls: they need --arm"};
-        return std::nullopt;
-    }
-    if (!options.contains("rung") || !options.contains("out") || options.at("out").empty())
-        return Refusal{"--arm needs --rung and --out"};
-    if (options.contains("geometry") && options.at("geometry") != kGeometry)
-        return Refusal{"--geometry wide: the engine's calls are wideband"};
-    plan.arm = options.at("arm");
-    plan.output = options.at("out");
-    if (plan.arm != "hold" && plan.arm != "commands") return Refusal{"--arm hold|commands"};
-    if (!options.contains("jobs")) plan.jobs = defaultJobs();
-    if (!options.contains("seed")) plan.first_seed = 1001;
-    if (!validCallSeeds(plan.first_seed, plan.seeds))
-        return Refusal{"--seeds 5 or more, from a --seed whose block misses 54201-55400"};
-    if (plan.cell.file_bytes > link::kMaxFileBytes)
-        return Refusal{"--file-bytes past link's largest file"};
-    if (!validTimeout(plan.cell.timeout_s))
-        return Refusal{"--timeout-s from one sample to the sample count's range"};
-    const auto code = parseCount(options.at("rung"));
-    if (!code || *code > kMaxRungCode) return Refusal{"--rung: a rung's code"};
-    plan.cell.first_rung = RungCode{static_cast<std::uint8_t>(*code)};
-    return std::nullopt;
-}
 
 int measureCalls(const Plan& plan) {
     // One fresh directory per arm. Write the summary last so a failed
@@ -159,11 +125,10 @@ int measureCalls(const Plan& plan) {
     std::vector<CellResult> rows;
     std::ofstream detail(plan.output / "calls.csv");
     if (!detail) return 2;
-    detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs," << kCellColumns
-           << ",geometry\n"
+    detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs\n"
            << std::setprecision(17);
     bool short_row = false;
-    for (std::size_t i = 0; i < plan.cells.size(); ++i) {
+    for (std::size_t i = 0; i < plan.snrs.size(); ++i) {
         const auto row = measureCell(plan, i, detail);
         if (!row || !detail) return 2;
         rows.push_back(*row);

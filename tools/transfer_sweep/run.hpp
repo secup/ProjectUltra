@@ -1,50 +1,31 @@
 #pragma once
 
 // One file transfer between two whole stations over the simulated air (docs/design/tools.md,
-// transfer_sweep): the sender, A or B, has a file queued and calls the other; the run ends once
-// both ends have their transfer's verdict, when the sender's call fails, or at the timeout.
+// transfer_sweep): A has a file queued and calls B; the run ends once both ends have their
+// transfer's verdict, when A's call fails, or at the timeout.
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <vector>
 
 #include "base/rung.hpp"
 #include "engine/station_core.hpp"
-#include "sim/air.hpp"
-#include "sim/level_profile.hpp"
 #include "sim/path.hpp"
 #include "sweep_common/stations.hpp"
 #include "transfer_sweep/trace.hpp"
 
 namespace ultra::sweep {
 
-// The stations in the records and the air: A (station 0) and B (station 1).
-inline constexpr std::array<char, 2> kStationNames{'A', 'B'};
-
-// One direction of the air: its sender's PEP over its receiver's noise in 3 kHz, and the level
-// script added to it over air time. The script runs on the air's clock, t = 0 at the air's first
-// sample, where the call is placed (sim::PairConfig::level): paired runs see the same level at
-// the same air time whatever either station sends.
-struct PathSetting {
-    double snr_db = -10.0;
-    sim::LevelProfile level;  // none: snr_db throughout
-};
-
 struct TransferCell {
-    std::array<PathSetting, 2> paths;  // A to B, then B to A
-    std::size_t sender = 0;  // the station that calls and sends the file; the other takes it
-    std::optional<sim::FadingProfile> fading;  // none: AWGN, both ways
+    double snr_db = -10.0;                     // each sender's PEP over the other's noise, 3 kHz
+    std::optional<sim::FadingProfile> fading;  // none: AWGN
     Radios radios;
     std::size_t file_bytes = 1024;
     double timeout_s = 1800.0;
     RungCode first_rung{1};
 };
 
-// Each end by its role: "A" below is the sender and "B" the receiver, so in a cell whose sender is
-// station B the `a_` fields are station B's.
 struct TransferResult {
     double elapsed_s = 0.0;  // call start through both verdicts, or the timeout
     // The only success: B took a file equal to A's, A had it acknowledged (FileSent), and neither
@@ -94,14 +75,6 @@ struct TransferResult {
 // The file's bits over A's Connected to its FileSent: the sender's whole transfer, every resend
 // and turnaround in it (v1's gate reported the same span). 0 unless delivered.
 double goodputBps(const TransferResult& result, std::size_t file_bytes);
-
-// A's radio and card, then B's: each half the dial and clock offsets off, A below and B above.
-std::array<sim::StationConfig, 2> configsOf(const TransferCell& cell);
-
-// The air a cell's call runs on between `clients` (A's, then B's): A to B on paths[0], B to A on
-// paths[1], both on the cell's fading, each its own path ("path 0->1", "path 1->0") from `seed`.
-sim::Air airOf(const TransferCell& cell, std::span<sim::CardClient* const> clients,
-               std::uint64_t seed);
 
 TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed,
                            std::vector<Record>* log = nullptr);

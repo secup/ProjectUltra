@@ -483,8 +483,7 @@ Moderate and Poor at 0 and 10 dB at the first.
 The M3 gate (SPEC, M3): a 1 KB file at -10 dB AWGN on every seed, goodput within 10 % of v1 or
 better. The same two whole stations as connect_sweep (`tools/sweep_common`: one station builder
 for both sweeps, so their radios, cards and keying cannot drift apart): A has a file queued
-(`StationCore::sendFile`, random bytes from the seed) and calls B (whole calls may swap them:
-Paths, below). A run counts **only when it is
+(`StationCore::sendFile`, random bytes from the seed) and calls B. A run counts **only when it is
 delivered**: B took a file equal to A's (`takeFile`), A had it acknowledged (`FileSent`), and
 neither end reported `TransferFailed` (nor A `CallFailed`), by the timeout. A handshake failure
 ends the run. After connection, wait for A's FileSent or failure and B's FileReceived, failure
@@ -498,8 +497,7 @@ transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-
 ```
 
 The command line is read as connect_sweep's: an unknown or repeated option, an empty SNR list, a
-value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exits 2, with a line
-naming what it refuses above the usage.
+value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exits 2.
 
 - **Goodput** is the file's bits over A's Connected to its FileSent, on the air: the sender's
   whole transfer, every burst, resend, ACK and turnaround in it. v1's gate reported the same span
@@ -520,7 +518,6 @@ naming what it refuses above the usage.
   air; a run is a function of its seed alone (Inline stations), so the table is the same for any
   N.
 - **In CI.** 150 bytes at 10 dB AWGN, one seed, delivered; and a misspelled option refused.
-  The whole calls' path options (below) have their own.
 
 Measured (2026-12-13, v2 at 9ac48ebf, macOS, Release; seeds 1-20 per row, 1024 bytes). The rows,
 in order, are these invocations:
@@ -578,8 +575,7 @@ Each worker owns a pair of stations.
   A public ACK verdict alone cannot establish a command or a byte range.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
   connect time when known, confirmed file bytes and the transmitted rung
-  counts when available, then the cell's direction, B-to-A SNR, level
-  scripts and geometry (Paths, below). Each file counts once on whole delivery. Count
+  counts when available. Each file counts once on whole delivery. Count
   through both verdicts on the air clock or charge the timeout. A handshake
   failure ends the call at the caller's failure. A peer that never accepted
   DATA can disconnect without a transfer verdict. Count that disconnect as
@@ -598,8 +594,7 @@ Each worker owns a pair of stations.
   95% of 10,000 whole-seed bootstrap draws, using the same indices in each
   arm. A cell with identical outcomes has no observed spread. The last
   columns record geometry, peak, dial offset, relative card clock error,
-  radio keying and the timeout rounded to air samples, then the cell's
-  direction, B-to-A SNR and level scripts. Different radio
+  radio keying and the timeout rounded to air samples. Different radio
   settings can give identical logs when a call ends before the handshake.
 
 Run `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
@@ -611,8 +606,7 @@ timeout, then the pooled rate and failed airtime against individual calls.
 
 For a paired comparison run
 `python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.
-Match each cell (SNR, direction, B-to-A SNR, level scripts) and seed once,
-regardless of row order; `pairs.csv` and `summary.csv` end with the cell's columns. Require the same
+Match each SNR and seed once, regardless of row order. Require the same
 radio, channel, file size, initial rung, deadline and seed block. Event
 times can diverge. `pairs.csv` gives commands minus hold in delivered
 bits per elapsed second and in elapsed seconds for every seed. A failure
@@ -622,49 +616,6 @@ elapsed time, so read both measures together with the per-arm failures.
 central 95% intervals. Resample the paired differences in seed order with
 the same SplitMix64 draws and ranks as the individual arms. Comparing
 the two separate intervals would discard the pairing.
-
-#### Paths
-
-A whole call's two directions are set apart, for A/Bs whose effect depends on which way a frame
-goes (an ACK that follows the burst's rung) or on a channel that moves during the call:
-
-```
-transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
-               [--direction ab[,ba]] [--level 0:0,60:0,120:-15] [--level-ba T:DB[,...]]
-```
-
-- **Per-direction SNR.** `--snr-db` is the A-to-B SNR (each sender's PEP over the other's noise
-  in 3 kHz), `--snr-ba-db` the B-to-A one; without it each cell runs its `--snr-db` both ways.
-- **Role swap.** `--direction ab` (the default) has A call and send the file to B, `ba` has B
-  call and send it to A: the engine's caller is its file's sender. The stations keep their
-  identities (A is station 0, its dial and card half the offsets below B's; the records' letters
-  are the stations', not the roles), so `ba` carries the file over the B-to-A path. The sender's
-  verdict reads on its own card's clock.
-- **Level scripts.** `--level T:DB,...` adds DB dB at T seconds of air time to both directions,
-  linear between points and held past its ends (`sim::LevelProfile`); `--level-ba` gives B to A
-  its own. A falling channel is its points (`0:0,60:-20`). The clock is the air's: t = 0 at the
-  air's first sample, before which the tool places the call (sim's Slow level changes); the
-  caller's first transmitted sample follows by its engine's and radio's latency. The script is
-  keyed to neither that key-down, which an arm could move, nor a call phase or wall time, so two
-  arms on one seed and script meet the same fade at the same air time whatever either sends.
-- **The grid.** Every `--snr-db` with every `--snr-ba-db` and every `--direction`, in that order
-  of nesting; with none of the new options, cell i is the i-th SNR as before. Two cells alike, or
-  an SNR either way outside SPEC's -12 to 25 dB, are refused. A cell's ceilings are at the
-  highest SNR its data direction reaches (its script's highest point).
-- **Geometry.** Wideband only: the engine runs no 500 Hz call yet (`engine::kDataOfdmGeometry`,
-  M5 S6), so `--geometry` takes `wide` alone and every record says so; a static assert names the
-  geometry again when the engine's changes.
-- **Records.** `calls.csv` appends `direction,snr_ba_db,level_ab,level_ba,geometry` (a script's id
-  is its points, `T:DB` joined by spaces, or `none`) and `summary.csv` the first four; the
-  earlier columns keep their places. `check_call_pair.py` reads each cell's sender from its
-  direction and matches each call's cell to its row.
-- **Tests.** `test_transfer_sweep` builds each cell's air as the tool does (`airOf`): both
-  scripts at their air times on both paths, in the level and in the gain; each direction's SNR
-  in its truth and in the gains' ratio; two arms on one seed and script, one quiet and one keying
-  tones at other times, meeting the same response on both paths at every quarter second (a
-  third seed differs); and, isolated, a whole call with `ba` at 15 dB, 100 ppm, delivered B to A
-  with B's verdict on B's clock. Each new option's malformed value, and each
-  without `--arm`, exits 2 naming it (`transfer_sweep_refuses_*`).
 
 ## station_live
 
