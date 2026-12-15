@@ -65,9 +65,12 @@ rx::AckEvent ackHolding(std::uint16_t held, RungCode rung) {
     return event;
 }
 
-phy::OfdmTables tablesAt(RungCode rung) {
-    return phy::ofdmTables(*phy::ofdmShape(engine::kDataOfdmGeometry, rung,
-                                           rx::ofdmDataCode(*rungOfCode(rung)).air_bits));
+// The rung's data tables on the call's geometry; none if phy has no shape for it.
+std::optional<phy::OfdmTables> tablesAt(RungCode rung) {
+    const std::optional<phy::OfdmShape> shape = phy::ofdmShape(
+        engine::kDataOfdmGeometry, rung, rx::ofdmDataCode(*rungOfCode(rung)).air_bits);
+    if (!shape) return std::nullopt;
+    return phy::ofdmTables(*shape);
 }
 
 }  // namespace
@@ -96,7 +99,10 @@ ULTRA_TEST(theNextBurstIsTheOneRenderedAhead) {
         CHECK(next->frames[i].air == ahead->frames[i].air);
 
     tx::OfdmRenderCache cache(kPeak);
-    const phy::OfdmTables tables = tablesAt(kRung5);
+    const std::optional<phy::OfdmTables> found = tablesAt(kRung5);
+    CHECK(found.has_value());
+    if (!found) return;
+    const phy::OfdmTables& tables = *found;
     cache.prepareHead(tables, ahead->descriptor_air, ahead->order);
     for (const tx::TxFrame& frame : ahead->frames)
         cache.prepare(tables, ahead->rung, frame.air);
