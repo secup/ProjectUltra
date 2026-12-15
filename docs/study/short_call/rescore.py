@@ -10,7 +10,7 @@ import sys
 
 TRIALS = 400
 F_OWN, F_CLASS, F_SENT_DEAF, F_NEAR_D, F_FAR_D, F_ACC = 9, 10, 8, 36, 41, 43
-RUN_LEVELS = {"local": (None, 28.086488, 36.108331), "fitted": (None, 21.565239, 27.253776),
+RUN_LEVELS = {"local87": (None, 30.5, 42.1), "local": (None, 28.086488, 36.108331), "fitted": (None, 21.565239, 27.253776),
               "flat": (None, 21.565239, 27.253776)}
 
 
