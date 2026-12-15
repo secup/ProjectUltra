@@ -1,5 +1,7 @@
+#include <bit>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -155,6 +157,26 @@ ULTRA_TEST(keyedReceiverHearsZeros) {
         CHECK(heard);
         for (int n = 0; n < 5000; ++n)
             CHECK(receiver.step(0.2f, true) == 0.0f);
+    }
+}
+
+ULTRA_TEST(observingNoisePreservesEveryReceiverSample) {
+    // The same stream the radio draws, including the keyed samples it mutes.
+    const Random seed(1071);
+    auto reference = seed.child("receiver:noise");
+    const ReceiverConfig config{.noise_sigma = 0.01};
+    Receiver plain(config, seed);
+    Receiver observed(config, seed);
+    for (int n = 0; n < static_cast<int>(kSampleRateHz); ++n) {
+        const bool keyed = n % 7 == 0;  // touch both halves of a Gaussian pair
+        const float signal = n % 2 == 0 ? 0.25f : -0.25f;
+        double noise = 0.0;
+        const auto audio = observed.step(signal, keyed, noise);
+        CHECK(noise == config.noise_sigma * reference.gaussian());
+        const auto expected = keyed ? 0.0f : static_cast<float>(signal + noise);
+        CHECK(std::bit_cast<std::uint32_t>(audio) == std::bit_cast<std::uint32_t>(expected));
+        CHECK(std::bit_cast<std::uint32_t>(audio) ==
+              std::bit_cast<std::uint32_t>(plain.step(signal, keyed)));
     }
 }
 

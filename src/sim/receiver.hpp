@@ -28,6 +28,9 @@ class Receiver {
     // air: the sum of every path reaching this station; keyed: its own transmitter is keyed.
     // Returns the sound card's sample, within its full scale of -1..1.
     float step(float air, bool keyed);
+    // The same sample, also returning the actual noise before summing at
+    // the antenna. A keyed sample still draws noise on the air clock.
+    float step(float air, bool keyed, double& noise);
 
     // Samples changed by the card's clamp, before resampling.
     std::uint64_t clippedSamples() const { return clipped_samples_; }

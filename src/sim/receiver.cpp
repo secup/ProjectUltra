@@ -19,9 +19,14 @@ Receiver::Receiver(const ReceiverConfig& config, const Random& random)
 }
 
 float Receiver::step(float air, bool keyed) {
+    double noise = 0.0;
+    return step(air, keyed, noise);
+}
+
+float Receiver::step(float air, bool keyed, double& noise) {
     // The noise is drawn on every sample, keyed or not, so its realisation depends on the sample
     // index alone and not on when the station transmits.
-    const double noise = config_.noise_sigma * noise_.gaussian();
+    noise = config_.noise_sigma * noise_.gaussian();
     const double antenna = keyed ? 0.0 : static_cast<double>(air) + noise;
     double audio = antenna;
     if (filter_) audio = filter_->step(dsp::Complex(static_cast<float>(antenna), 0.0f)).real();
