@@ -521,3 +521,13 @@ log-interpolated). Theory: `capacity.py` (CM/BICM limits), `fading_theory.py
 theory_cands_47.json|theory_cands_94.json [draws]` (MI-outage), all in `tools/bottom_study/`.
 Scratch only: `cpu.sh`, `smoke/smoke.sh` in the scratch dir.
 
+
+## Reproduction (Windows, at 0b5cedf9)
+
+Every curve file (66) and both code_floor tables re-run on Windows, MSVC Release (/O2 /Ob2
+/DNDEBUG), the same seeds; SHA256SUMS over the 68 output files 25ed600db33de58b...; the outputs
+stay local. 389 common (file, SNR) keys: 329 identical, 60 differ by 1-8 failures of 200 on the same
+seeds (unexplained same-seed differences). The 50 / 10 / 1 % crossings agree within 0.073 dB; one 1 %
+point is a bracket edge (chirp64id Good genie: -6.387 here vs "-6=" there). code_floor: 60 of 60
+rows identical, the two passes=4 sections included. A -5.0 dB point on three Good reference curves
+exists only in the reproduction and is left out of the comparison.
