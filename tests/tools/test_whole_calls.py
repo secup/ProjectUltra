@@ -2,6 +2,7 @@
 
 import csv
 from pathlib import Path
+from shutil import copytree
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -12,23 +13,35 @@ PROGRAM = Path(sys.argv.pop(1)).resolve()
 CHECKER = Path(__file__).with_name("check_call_pair.py")
 
 
-class WholeCalls(unittest.TestCase):
+def run_arm(folder, status=0, **overrides):
+    options = {"arm": "hold", "rung": "4", "snr-db": "-12,3", "jobs": "2",
+               "timeout-s": "0.02", "out": str(folder)}
+    options.update(overrides)
+    args = [str(PROGRAM)]
+    for name, value in options.items():
+        if value is not None:
+            args += ["--" + name, value]
+    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    if result.returncode != status:
+        raise AssertionError(f"{args} exited {result.returncode}, expected {status}"
+                             f"\n{result.stderr}")
+
+
+def update_rows(path, **fields):
+    with path.open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({**row, **fields})
+
+
+class SweepPlan(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-
-    def run_arm(self, folder, status=0, **overrides):
-        options = {"arm": "hold", "rung": "4", "snr-db": "-12,3", "jobs": "2",
-                   "timeout-s": "0.02", "out": str(self.root / folder)}
-        options.update(overrides)
-        args = [str(PROGRAM)]
-        for name, value in options.items():
-            if value is not None:
-                args += ["--" + name, value]
-        result = subprocess.run(args, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, status, result.stderr)
-        return self.root / folder
+        self.folder = Path(directory.name) / "out"
 
     def test_rejects_an_unsupported_or_ambiguous_plan(self):
         for case in ({"geometry": "narrow"}, {"rung": "3"}, {"rung": None},
@@ -36,20 +49,41 @@ class WholeCalls(unittest.TestCase):
                      {"seed": "55400"}, {"seeds": str(2**64 - 1)}, {"arm": "auto"},
                      {"arm": None}, {"snr-db": "3,3"}, {"out": None}):
             with self.subTest(case=case):
-                self.assertFalse(self.run_arm("bad", 2, **case).exists())
+                run_arm(self.folder, 2, **case)
+                self.assertFalse(self.folder.exists())
 
-    def test_seed_allocation_is_recorded_outside_the_default_block(self):
-        folder = self.run_arm("seeds", seed="1397", **{"snr-db": "3"})
-        with (folder / "summary.csv").open(newline="") as stream:
+    def test_records_custom_seed_block_and_radio_settings(self):
+        run_arm(self.folder, arm="commands", seed="1397", vox="1",
+                **{"snr-db": "3", "dial-hz": "7.3", "clock-ppm": "100"})
+        with (self.folder / "summary.csv").open(newline="") as stream:
             row, = csv.DictReader(stream)
         self.assertEqual((row["first_seed"], row["seeds"]), ("1397", "5"))
-        self.assertTrue((folder / "0-1401.csv").is_file())
+        self.assertTrue((self.folder / "0-1401.csv").is_file())
+        self.assertEqual(float(row["dial_hz"]), 7.3)
+        self.assertEqual(float(row["clock_ppm"]), 100)
+        self.assertEqual(row["keying"], "vox")
+
+
+class WholeCalls(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Run both real arms once. Each checker test mutates its own copies,
+        # so it need not build a pair of stations for every seed again.
+        directory = TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.root = Path(directory.name)
+        run_arm(cls.root / "a", 3, require="1", jobs="1")
+        run_arm(cls.root / "b", arm="commands")
+
+    def copy_pair(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        return (copytree(self.root / "a", root / "a"),
+                copytree(self.root / "b", root / "b"))
 
     def test_failed_calls_cost_airtime_and_leave_identical_logs(self):
-        # Timeout before the first handshake. Exercise both arms and job counts
-        # without spending an entire transfer in every CI job.
-        left = self.run_arm("a", 3, require="1", jobs="1")
-        right = self.run_arm("b", arm="commands")
+        left, right = self.copy_pair()
         names = {f"{row}-{seed}.csv" for row in (0, 1) for seed in range(1001, 1006)}
         for root in (left, right):
             self.assertEqual({path.name for path in root.iterdir()},
@@ -71,6 +105,8 @@ class WholeCalls(unittest.TestCase):
         for cell in cells:
             self.assertEqual(cell["geometry"], "wide")
             self.assertEqual(cell["keying"], "ptt")
+            self.assertEqual(float(cell["dial_hz"]), 0)
+            self.assertEqual(float(cell["clock_ppm"]), 0)
             self.assertEqual(int(cell["timeout_samples"]), 960)
             self.assertEqual(int(cell["failures"]), 5)
             self.assertAlmostEqual(float(cell["failed_s"]), 0.1)
@@ -78,12 +114,11 @@ class WholeCalls(unittest.TestCase):
             self.assertEqual(float(cell["pooled_bps"]), 0)
             self.assertEqual(cell["policy"], "no_receiver_commands")
         previous = (left / "summary.csv").read_bytes()
-        self.run_arm("a", 2, arm="commands")
+        run_arm(left, 2, arm="commands")
         self.assertEqual((left / "summary.csv").read_bytes(), previous)
 
     def test_the_pair_check_rejects_idle_time_even_if_both_reports_agree(self):
-        left = self.run_arm("a")
-        right = self.run_arm("b", arm="commands")
+        left, right = self.copy_pair()
         # Both ends finished before the 960-sample timeout. An answerer that
         # never accepted DATA has no separate transfer failure event.
         for folder in (left, right):
@@ -103,39 +138,34 @@ class WholeCalls(unittest.TestCase):
             self.assertIn(error, result.stderr)
 
     def test_identical_empty_logs_do_not_prove_matching_radios(self):
-        left = self.run_arm("a")
-        for key, value in (("dial-hz", "7.3"), ("clock-ppm", "100"), ("vox", "1")):
+        for key, value in (("dial_hz", 7.3), ("clock_ppm", 100), ("keying", "vox")):
             with self.subTest(key=key):
-                right = self.run_arm(key, arm="commands", **{key: value})
-                self.assertEqual((left / "calls.csv").read_bytes(),
-                                 (right / "calls.csv").read_bytes())
+                left, right = self.copy_pair()
+                update_rows(right / "summary.csv", **{key: value})
                 self.check_pair(left, right, "different summaries")
 
     def test_compare_verdicts_on_the_air_clock(self):
         # Opposite 50 ppm card offsets. Both verdicts fall at air sample 20000.
-        options = {"snr-db": "3", "clock-ppm": "100", "timeout-s": str(20000 / 48000)}
-        left = self.run_arm("a", **options)
-        right = self.run_arm("b", arm="commands", **options)
+        left, right = self.copy_pair()
+        seconds = 20000 / 48000
         for folder in (left, right):
+            update_rows(folder / "summary.csv", clock_ppm=100, timeout_samples=20000,
+                        failed_s=5 * seconds)
+            update_rows(folder / "calls.csv", elapsed_s=seconds)
             (folder / "0-1001.csv").write_text(
                 "sample,station,event,rung,epoch,file_begin,file_end\n"
                 "19999,A,transfer_failed,,,,\n20001,B,transfer_failed,,,,\n",
                 encoding="utf-8")
         self.check_pair(left, right)
+        # Without the clock correction the receiver is one sample late.
+        for folder in (left, right):
+            update_rows(folder / "summary.csv", clock_ppm=0)
+        self.check_pair(left, right, "idle time")
 
     def test_incomplete_call_must_charge_the_actual_timeout(self):
-        left = self.run_arm("a")
-        right = self.run_arm("b", arm="commands")
+        left, right = self.copy_pair()
         for folder in (left, right):
-            summary = folder / "summary.csv"
-            lines = summary.read_text(encoding="utf-8").splitlines()
-            with summary.open("w", newline="", encoding="utf-8") as out:
-                rows = csv.DictReader(lines)
-                writer = csv.DictWriter(out, fieldnames=rows.fieldnames)
-                writer.writeheader()
-                for row in rows:
-                    row["timeout_samples"] = 961
-                    writer.writerow(row)
+            update_rows(folder / "summary.csv", timeout_samples=961)
         self.check_pair(left, right, "timeout")
 
 
