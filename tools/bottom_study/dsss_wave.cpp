@@ -16,6 +16,8 @@
 #include <cstdlib>
 #include <numbers>
 
+#include "dsp/resampler.hpp"
+#include "sim/card.hpp"
 #include "study.hpp"
 
 namespace bs {
@@ -195,7 +197,6 @@ DecodeResult DsssWave::receive(const Reception& r, fec::Codec& codec, const Bloc
             ++noise_n;
         }
     }
-    const double sigma_y2 = noise_sum / noise_n;
     // CFO search over blocks of pilots ~0.13 s long (skipped when the CFO is given exactly).
     const double pilot_spacing = o_.pilot_period * o_.sf / kChipRate;
     const std::size_t per_block = std::max<std::size_t>(1, static_cast<std::size_t>(std::lround(0.128 / pilot_spacing)));
@@ -213,6 +214,78 @@ DecodeResult DsssWave::receive(const Reception& r, fec::Codec& codec, const Bloc
             for (int g = 0; g < grid; ++g) out[g] += std::norm(s[g]);
         }
     };
+    // Sound-card clock drift (--drift): the receiver's card against the sender's stretches the
+    // frame by rho (1e-4 = 49 samples over 10.24 s, two chips). Search rho over +-250 ppm by the
+    // pilots' block energies with each block's delay shifted by rho t_b (and the coarse CFO with
+    // it when the CFO is not given), then resample the baseband by 1 + rho and start again.
+    double drift_ppm = 0.0;
+    if (o_.drift) {
+        // A wider grid than the paths need: the frame's end moves up to 123 samples at 250 ppm.
+        constexpr int kWideLow = -128, kWideHigh = 248;
+        const int gw = (kWideHigh - kWideLow) / kDelayStep + 1;
+        std::vector<C> yw(pilot_slots.size() * gw);
+        for (std::size_t p = 0; p < pilot_slots.size(); ++p)
+            for (int g = 0; g < gw; ++g) yw[p * gw + g] = correlate(rb, pilot_slots[p], kWideLow + g * kDelayStep);
+        std::vector<double> e(blocks * gw), acc(gw);
+        double best = -1.0;
+        const int f_steps = trial.real_sync ? 32 : 0;
+        for (int i = -f_steps; i <= f_steps; ++i) {
+            const double f = 0.25 * i;
+            for (std::size_t q = 0; q < pilot_slots.size(); ++q)
+                rot[q] = std::polar(1.0, -2.0 * kPi * f * slotTime(pilot_slots[q]));
+            for (std::size_t b = 0; b < blocks; ++b)
+                for (int g = 0; g < gw; ++g) {
+                    C sum{};
+                    for (std::size_t q = b * per_block; q < (b + 1) * per_block; ++q) sum += yw[q * gw + g] * rot[q];
+                    e[b * gw + g] = std::norm(sum);
+                }
+            for (int ppm = -250; ppm <= 250; ppm += 2) {
+                std::fill(acc.begin(), acc.end(), 0.0);
+                for (std::size_t b = 0; b < blocks; ++b) {
+                    const double tb = slotTime(pilot_slots[b * per_block + per_block / 2]);
+                    const double shift = ppm * 1e-6 * tb * kFs / kDelayStep;  // grid units
+                    const int whole = static_cast<int>(std::floor(shift));
+                    const double frac = shift - whole;
+                    for (int g = 0; g < gw; ++g) {
+                        const int g0 = g + whole;
+                        if (g0 < 0 || g0 + 1 >= gw) continue;
+                        acc[g] += (1.0 - frac) * e[b * gw + g0] + frac * e[b * gw + g0 + 1];
+                    }
+                }
+                const double mx = *std::max_element(acc.begin(), acc.end());
+                if (mx > best) {
+                    best = mx;
+                    drift_ppm = ppm;
+                }
+            }
+        }
+        if (drift_ppm != 0.0) {
+            const double step = 1.0 + drift_ppm * 1e-6;
+            std::vector<float> re(rb.size()), im(rb.size()), ore, oim;
+            for (std::size_t i = 0; i < rb.size(); ++i) {
+                re[i] = rb[i].real();
+                im[i] = rb[i].imag();
+            }
+            ultra::dsp::Resampler rr(sim::kCardResampler, kFs, step), ri(sim::kCardResampler, kFs, step);
+            const std::vector<float> pad(2 * rr.halfWidth() + 8, 0.0F);
+            rr.process(re, ore);
+            rr.process(pad, ore);
+            ri.process(im, oim);
+            ri.process(pad, oim);
+            for (std::size_t i = 0; i < rb.size(); ++i)
+                rb[i] = i < ore.size() && i < oim.size() ? std::complex<float>(ore[i], oim[i]) : std::complex<float>{};
+            noise_sum = 0.0;
+            noise_n = 0;
+            for (std::size_t p = 0; p < pilot_slots.size(); ++p) {
+                for (int g = 0; g < grid; ++g) yp[p * grid + g] = correlate(rb, pilot_slots[p], kDelayLow + g * kDelayStep);
+                for (int f = 0; f < 4; ++f) {
+                    noise_sum += std::norm(correlate(rb, pilot_slots[p], kFarDelay + f * kNc));
+                    ++noise_n;
+                }
+            }
+        }
+    }
+    const double sigma_y2 = noise_sum / noise_n;
     std::vector<double> prof;
     double f_hat = 0.0;
     if (trial.real_sync) {
@@ -380,7 +453,7 @@ DecodeResult DsssWave::receive(const Reception& r, fec::Codec& codec, const Bloc
     if (std::getenv("BS_DEBUG") != nullptr) {
         std::fprintf(stderr, "seed %llu fingers", static_cast<unsigned long long>(trial.seed));
         for (int i = 0; i < kf; ++i) std::fprintf(stderr, " %d(P=%.3g s2=%.3g)", fingers[i], path_power[i], s2[i]);
-        std::fprintf(stderr, " f_hat %.3f sigma_f %.4f\n", f_hat, sigma_f);
+        std::fprintf(stderr, " f_hat %.3f sigma_f %.4f drift %.0f ppm\n", f_hat, sigma_f, drift_ppm);
     }
     // Soft symbols (pilots 1); the first pass knows only the pilots.
     std::vector<double> soft(slots_, 0.0);

@@ -50,6 +50,7 @@ int main(int argc, char** argv) {
     int frames = 200, jobs = 10;
     std::uint64_t seed0 = 52201;
     double dial = 7.3;
+    double clock_ppm = 0.0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() { return std::string(argv[++i]); };
@@ -64,6 +65,8 @@ int main(int argc, char** argv) {
         else if (a == "--genie-law") wave.genie_law = true;
         else if (a == "--genie-doppler") wave.genie_doppler = true;
         else if (a == "--chip-rate") wave.chip_rate = std::stod(next());
+        else if (a == "--clock-ppm") clock_ppm = std::stod(next());
+        else if (a == "--drift") wave.drift = true;
         else if (a == "--est") wave.est = next();
         else if (a == "--channel") channel = next();
         else if (a == "--snr") snrs = parseList(next());
@@ -108,6 +111,7 @@ int main(int argc, char** argv) {
                 trial.want_clean = wave.est == "genie";
                 trial.dial_hz = dial;
                 trial.real_sync = sync == "real";
+                trial.clock_ppm = clock_ppm;
                 sim::Random info_random = sim::Random(trial.seed).child("info");
                 const Block block = makeBlock(codec, info_random);
                 const std::vector<float> audio = waveform->modulate(block.air_bits);
@@ -127,7 +131,11 @@ int main(int argc, char** argv) {
                 local.rx_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 local.outer += result.outer;
                 local.iterations += result.iterations;
-                if (!result.ok) ++local.fails;
+                if (!result.ok) {
+                    ++local.fails;
+                    if (std::getenv("BS_FAILS") != nullptr)
+                        std::fprintf(stderr, "fail seed %llu snr %.2f\n", static_cast<unsigned long long>(trial.seed), snr);
+                }
             }
             std::lock_guard<std::mutex> lock(mu);
             total.frames += local.frames;

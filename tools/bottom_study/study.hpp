@@ -32,6 +32,7 @@ struct Trial {
     double dial_hz = 7.3;
     bool real_sync = false;  // timing and CFO from sync::ChirpDetector on a chirp before the frame
     bool want_clean = false;  // also deliver the noiseless reception (same fading): genie CSI
+    double clock_ppm = 0.0;   // the receiving card runs this fast (sim::VirtualCard's resampler)
 };
 
 // What the receiver gets: its analytic signal and where it believes the frame starts.
@@ -101,6 +102,7 @@ struct WaveOptions {
     int passes = 1;         // demod/decode passes (BICM-ID or DD channel re-estimation)
     bool genie_law = false;   // css: the true Rician line fraction (1 AWGN, 0 fading)
     bool genie_doppler = false;  // dsss: the true Doppler spread for the smoother
+    bool drift = false;          // dsss: search and undo the sound-card clock drift
     double chip_rate = 1500.0;   // ref: chips/s of c(t), 0 unspread
     std::string est = "ref";     // ref: "ref" (as written) or "known" (data-aided oracle)
 };

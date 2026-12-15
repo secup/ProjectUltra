@@ -4,6 +4,8 @@
 
 #include "base/rung.hpp"
 #include "dsp/analytic.hpp"
+#include "dsp/resampler.hpp"
+#include "sim/card.hpp"
 #include "sim/noise.hpp"
 #include "sim/path.hpp"
 #include "sim/receiver.hpp"
@@ -76,6 +78,19 @@ Reception transmit(std::span<const float> frame, const Trial& trial, double* pap
     std::vector<float> heard(audio.size());
     for (std::size_t n = 0; n < audio.size(); ++n)
         heard[n] = receiver.step(path.step(std::complex<double>(sent[n])), false);
+    // The receiving card's clock: card sample m is air position m * step.
+    const double step = 1.0 / (1.0 + trial.clock_ppm * 1e-6);
+    auto toCard = [&](std::vector<float>& x) {
+        if (trial.clock_ppm == 0.0) return;
+        dsp::Resampler resampler(sim::kCardResampler, kFs, step);
+        std::vector<float> card;
+        card.reserve(x.size() + 64);
+        resampler.process(x, card);
+        resampler.process(std::vector<float>(2 * resampler.halfWidth() + 8, 0.0F), card);
+        card.resize(x.size());
+        x.swap(card);
+    };
+    toCard(heard);
     dsp::AnalyticFilter rx_analytic(kAnalytic, kFs);
     Reception reception;
     reception.analytic.resize(audio.size());
@@ -88,14 +103,15 @@ Reception transmit(std::span<const float> frame, const Trial& trial, double* pap
         std::vector<float> quiet(audio.size());
         for (std::size_t n = 0; n < audio.size(); ++n)
             quiet[n] = clean_receiver.step(clean_path.step(std::complex<double>(sent[n])), false);
+        toCard(quiet);
         dsp::AnalyticFilter clean_analytic(kAnalytic, kFs);
         reception.clean.resize(audio.size());
         clean_analytic.process(quiet, reception.clean);
     }
     const double tx_delay = static_cast<double>(tx_analytic.delaySamples());
     const double rx_delay = static_cast<double>(rx_analytic.delaySamples());
-    reception.true_first = static_cast<double>(frame_at) + tx_delay + rx_delay;
-    reception.true_cfo_hz = trial.dial_hz;
+    reception.true_first = (static_cast<double>(frame_at) + tx_delay) / step + rx_delay;
+    reception.true_cfo_hz = (1500.0 + trial.dial_hz) * step - 1500.0;
     reception.first = reception.true_first;
     reception.cfo_hz = reception.true_cfo_hz;
     if (!trial.real_sync) return reception;
