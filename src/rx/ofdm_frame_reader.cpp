@@ -250,7 +250,7 @@ bool OfdmFrameReader::reread() {
         decision_.outcome.stop == fec::DecodeStop::NoEnergy)
         return false;
     const phy::PriorChoice prior = *primary_prior_;
-    if (!allowance_.affords(costs_.reread)) return false;
+    if (!allowance_.trySpend(costs_.reread)) return false;
     decision_.reread_attempted = true;
     const OfdmCandidate& frame = candidates_[named_];
     const phy::OfdmTables& tables = *frame.tables;
@@ -327,7 +327,7 @@ std::optional<OfdmDecision> OfdmFrameReader::step(std::span<const dsp::Complex> 
         phase_ = Phase::Alternate;
         next_ = 0;
         allowance_.charge(pass());  // rx.md, Read budget: the primary always runs
-        alternate_ = alternate_ && allowance_.affords(pass());
+        alternate_ = alternate_ && allowance_.trySpend(pass());
     }
     if (!alternate_) return conclude(reread());
     Grid& grid = primary_is_other_ ? chirp_ : otherGrid();

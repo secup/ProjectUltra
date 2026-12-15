@@ -39,14 +39,15 @@ constexpr SampleTime frameBudget(const ReadBudget& budget, SampleTime after) {
 }
 
 // One frame's reads against its budget (none: every read runs). The first read is charged and
-// always runs; each further one runs only if what was spent plus its own cost fits.
+// always runs; each further one is spent, and runs, only if what was spent plus its own cost fits
+// (trySpend).
 class FrameAllowance {
    public:
     FrameAllowance() = default;
     explicit FrameAllowance(std::optional<SampleTime> budget) : budget_(budget) {}
 
     void charge(SampleTime cost) { spent_ += cost; }
-    bool affords(SampleTime cost) {
+    bool trySpend(SampleTime cost) {
         if (budget_ && spent_ + cost > *budget_) return false;
         spent_ += cost;
         return true;

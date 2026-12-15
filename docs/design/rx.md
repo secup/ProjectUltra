@@ -1747,7 +1747,7 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   accepted only for frames == places.members; a short transfer repeats to W), so the last member
   is known whether or not the descriptor decoded. The primary always
   runs; the alternate and then the re-read each run only if what was spent plus its own cost is
-  within B(m) (`OfdmFrameReader::affords`); the re-read is charged after any alternate already
+  within B(m) (`FrameAllowance::trySpend`); the re-read is charged after any alternate already
   spent. Every member before the last has a member's airtime more, so on a slow station only the
   last member skips, and only after a refused primary: it is resent next round. Exposure (Codex,
   campaign (i) training cells, 16 profiles, 499,200 slots, the fixed window): 43 re-read rescues

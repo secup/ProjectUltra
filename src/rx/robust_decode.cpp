@@ -135,7 +135,7 @@ fec::DecodeOutcome RobustReceiver::decodeAgain(std::size_t shape, phy::Rereader&
     input_.assign(llrs_.begin(), llrs_.end());
     fec::DecodeOutcome outcome = chain.first;
     for (std::size_t pass = 1; pass < passes && outcome.stop != fec::DecodeStop::NoEnergy; ++pass) {
-        if (!allowance_.affords(costs_.pass)) break;
+        if (!allowance_.trySpend(costs_.pass)) break;
         next_input_.assign(input_.begin(), input_.end());
         if (!rereader.reread(chain.posterior, next_input_)) break;
         ++work_.rereads;

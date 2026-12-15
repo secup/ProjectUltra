@@ -71,7 +71,7 @@ RxEvent RobustReceiver::tryShape(Candidate& candidate, std::size_t shape, std::s
     phy::SoftSymbols symbols = readers_[shape]->symbols();
     std::vector<float> llrs = llrs_;
     const std::optional<phy::ResidualCfo> other = otherReading(quality_);
-    if (other && allowance_.affords(costs_.read)) {
+    if (other && allowance_.trySpend(costs_.read)) {
         RxEvent again = decodeAt(candidate, shape, *other, member);
         if (again.kind == RxEventKind::FrameDecoded) return again;
     }
@@ -87,7 +87,7 @@ std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::siz
                                             std::span<const float> llrs, const RxEvent& refused) {
     const std::optional<JoinedCopies> joined =
         combiner_.join(shape, candidate.epoch, symbols, llrs);
-    if (!joined || !allowance_.affords(costs_.pass)) return std::nullopt;
+    if (!joined || !allowance_.trySpend(costs_.pass)) return std::nullopt;
     phy::softBits(joined->symbols, llrs_);
     joined_reread_.bind(joined->symbols);
     std::vector<std::uint8_t> info(shapes_[shape].code.info_bits / 8);
