@@ -36,21 +36,8 @@ CallKeys callKeys();
 // whose content parses as a control frame. What a station's receiver hands its session.
 bool wireAccepts(std::span<const std::uint8_t> info, const CallKeys& keys);
 
-// The DATA block of robust rung `rung` on the robust modem `modem`, in the rung's airtime: the most
-// whole symbols' air bits whose frame fits the rung's (rung 1 on the spread modem: 160 blocks of
-// 14, 2240 air bits for its 480, rate 3/14), the rung's own frame on its own modem.
-rx::RobustShape dataShapeOn(RungCode rung, Modulation modem);
-
-// A station's shapes with rung `rung`'s DATA slot carrying `shape`, the rung's block on the modem
-// measured. Another modem takes the slot of the rung it would carry, as a station keying it would
-// hold it, rather than joining the set beside it: beside it, each of its frames would first be
-// read as the rung's own shape (rx keeps the station's order between frames of one length), a
-// failed read its station would not pay, in CPU, deadlines and false accepts.
-std::vector<rx::RobustShape> receiverShapes(RungCode rung, const rx::RobustShape& shape);
-
 struct FrameSetup {
-    RungCode rung;     // a robust data rung
-    Modulation modem;  // the robust modem its block is sent on (dataShapeOn)
+    RungCode rung;  // a robust data rung: its own frame (rx::robustDataShape)
     std::optional<sim::FadingProfile> fading;
     double snr_db = 0.0;     // the sender's PEP over the receiver's noise in 3 kHz
     double dial_hz = 0.0;    // the dials' difference
@@ -106,7 +93,7 @@ class FrameRunner {
     FrameSetup setup_;
     rx::RobustShape shape_;
     fec::Codec codec_;
-    std::vector<rx::RobustShape> shapes_;  // receiverShapes: the station's, the slot swapped
+    std::vector<rx::RobustShape> shapes_;  // the station's (engine::stationShapes)
 };
 
 }  // namespace ultra::robustfer

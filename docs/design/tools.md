@@ -730,34 +730,25 @@ accepts. Frame f of a point runs on seed + f (its content, the noise and the fad
 `--jobs` (threads).
 
 ```
-robust_fer --rung 1[,2,3] [--modem fsk16|dbpsk|dqpsk|spread] --snr-db S[,S...]
-           [--fading awgn|good|moderate|poor] [--dial-hz 7.3] [--clock-ppm 0] [--frames 200]
+robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3] [--clock-ppm 0] [--frames 200]
            [--seed 1] [--jobs 1] [--require-fer F] [--outcomes FILE [--tx-label NAME]]
            [--read-budget BOUND:READ:PASS] [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
 robust_fer --self-test
 ```
 
-- **Rungs**: 1 16-FSK R1/4, 2 16-FSK R1/2, 3 DQPSK R1/4: a 480-bit block each, 10.24, 5.12 and
-  2.58 s a frame after its 1.2 s chirp (rx.md, Data shapes). DBPSK carries control frames only,
-  so it has no row here: frame_probe reads them.
-- **`--modem`** sends each rung's block on another modem of the robust-modem table, in the rung's
-  airtime: the most whole symbols' air bits whose frame fits the rung's (`dataShapeOn`), the
-  receiver expecting that shape as the burst. It takes the rung's DATA slot in the station's
-  shapes (`receiverShapes`), as a station keying it would hold it, every control shape and other
-  DATA shape the same: beside the rung's own shape, of the same length, rx would first read each
-  frame as that shape (its order between equal lengths is the station's), a failed read no station
-  pays, biasing the CPU, the deadlines and false acceptance. Rung 1 on the spread modem is 2240
-  air bits for the 480-bit block (rate 3/14, the row `1 spread R3/14`), rung 2 1120 (R3/7), rung 3 560 (R6/7). A modem not in the table, or a frame
-  fec cannot code (rung 3 on 16-FSK: 484 air bits, not whole bytes), is refused. The row names
-  the frame: its rung, its modem and its own code rate.
+- **Rungs**: 1 spread R3/14, 2 16-FSK R1/2, 3 DQPSK R1/4: a 480-bit block each, 10.24, 5.12 and
+  2.58 s a frame after its 1.2 s chirp (rx.md, Data shapes), each the station's own DATA frame to
+  a receiver holding the station's shapes. The row names the frame: its rung, its modem and its
+  code rate (`1 spread R3/14`). DBPSK carries control frames only, so it has no row here:
+  frame_probe reads them.
 - **The SNR is connect_sweep's and transfer_sweep's `--snr-db`.** The radios are theirs
   (`sweep::stationConfig`: each radio's PEP 0.5 through its ALC and PA, the modem's peak 0.5,
   each receiver's noise floor, PTT by CAT, the dials and the cards each off by half of `--dial-hz`
   and `--clock-ppm` in opposite directions), and the pair's SNR is the channel SNR: the sending
   radio's output PEP over the receiving radio's noise in 3 kHz (sim.md, The SNR scale). A row at
-  -12 dB AWGN is the M2 gate's -12 dB, one at -10 dB the M3 gate's. 16-FSK's constant envelope
-  sits at the PEP, so its Es/N0 is the SNR + 18.06 dB (10 log10(3000 x 1024 / 48000)); DQPSK's
-  eight carriers ride under their peak. Every row checks the scale: its last columns are the
+  -12 dB AWGN is the M2 gate's -12 dB, one at -10 dB the M3 gate's. 16-FSK's and the spread
+  modem's constant envelopes sit at the PEP (16-FSK's Es/N0 is the SNR + 18.06 dB, 10 log10(3000 x
+  1024 / 48000)); DQPSK's eight carriers ride under their peak. Every row checks the scale: its last columns are the
   receiver's own reading of each chirp (rx.md, Measure).
 - **The judge reads rx's events in the order rx produced them.** An acceptance is a FrameDecoded
   event whose block the wire accepts as a station's session would: a DATA-sized block sealed with
@@ -785,13 +776,13 @@ robust_fer --self-test
   row (its last column) and every crossing line names the budget, or "no budget". A capped run
   and an uncapped one on the same seeds and SNR pair frame by frame through `--outcomes` under two
   `--tx-label` names (`paired_outcomes.py --by tx`); the budget is not in the outcomes' key, so the
-  two arms are one setting. The self-test runs a 16-FSK rung-1 frame refused at -16 dB under its
-  station's pair: its read alone runs no later pass, R + 7 P runs all seven (the unbudgeted frame
+  two arms are one setting. The self-test runs a 16-FSK rung-2 frame refused at -15 dB under
+  16-FSK's row: its read alone runs no later pass, R + 7 P runs all seven (the unbudgeted frame
   exactly), R + 7 P - 1 six.
 - **IF filter (`--if-filter LOW,HIGH[,SKIRT[,TILT]]`).** ofdm_fer's option and parser
   (`sweep::parseIfFilter`): the receiving radio's IF filter (`sim::ReceiverConfig::if_filter` of
-  station B, `stationConfigs`), the sender's radio unfiltered, the same filter whichever modem the
-  frame rides, so `--modem` arms behind it meet one receiver. None when absent: the audio passes as
+  station B, `stationConfigs`), the sender's radio unfiltered, the same filter whichever rung the
+  frame rides. None when absent: the audio passes as
   it arrives. #248's 2.4 kHz filter is `300,2700,150`, tilted `300,2700,150,-6` or `...,6`. The
   filter shapes the noise with the signal (sim.md, Receiver), so in-band SNR is unchanged and what a
   row measures is the modem's band against the skirts and the tilt: 16-FSK's tones span

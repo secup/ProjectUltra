@@ -11,7 +11,6 @@
 
 #include "base/sample_time.hpp"
 #include "engine/station_impl.hpp"
-#include "phy/robust.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "sim/air.hpp"
@@ -126,18 +125,6 @@ class Listener : public sim::CardClient {
 
 }  // namespace
 
-rx::RobustShape dataShapeOn(RungCode rung, Modulation modem) {
-    const rx::RobustShape own = rx::robustDataShape(*rungOfCode(rung));
-    if (modem == own.modulation) return own;
-    const phy::RobustModem& entry = phy::robustModem(modem);
-    const std::size_t airtime = phy::robustModem(own.modulation).frame_samples(own.code.air_bits);
-    const std::size_t step = entry.air_bits(1);
-    std::size_t air_bits = 0;
-    while (entry.frame_samples(air_bits + step) <= airtime)
-        air_bits += step;
-    return {.modulation = modem, .code = {.info_bits = own.code.info_bits, .air_bits = air_bits}};
-}
-
 CallKeys callKeys() {
     const auto hash = [](const char* call) {
         return wire::hashCallsign(wire::makeCallsign(call).value_or(wire::Callsign{}));
@@ -154,14 +141,6 @@ bool wireAccepts(std::span<const std::uint8_t> info, const CallKeys& keys) {
     std::vector<std::uint8_t> content(wire::contentBytes(info.size()));
     wire::openInfoBlock(info, content);
     return data ? wire::parseData(content).has_value() : wire::parseControl(content).has_value();
-}
-
-std::vector<rx::RobustShape> receiverShapes(RungCode rung, const rx::RobustShape& shape) {
-    std::vector<rx::RobustShape> shapes = engine::stationShapes();
-    const rx::RobustShape slot = rx::robustDataShape(*rungOfCode(rung));
-    std::ranges::replace_if(
-        shapes, [&slot](const rx::RobustShape& s) { return rx::sameShape(s, slot); }, shape);
-    return shapes;
 }
 
 FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint8_t> block,
@@ -194,9 +173,9 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
 
 FrameRunner::FrameRunner(const FrameSetup& setup)
     : setup_(setup),
-      shape_(dataShapeOn(setup.rung, setup.modem)),
+      shape_(rx::robustDataShape(*rungOfCode(setup.rung))),
       codec_(shape_.code),
-      shapes_(receiverShapes(setup.rung, shape_)) {}
+      shapes_(engine::stationShapes()) {}
 
 // The burst a station keys for one DATA frame (tx::renderJob, a RobustBurst under PTT: no lead-in),
 // its chirp UpDown (link's mark before any rung change), at the stations' peak.
