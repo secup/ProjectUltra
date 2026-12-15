@@ -372,6 +372,18 @@ margin `x - theta_r` at which r takes over from the rung below is then derived, 
    both IF edges, clipped and faded, with both banks' scores logged; weak real calls under strong
    answers, for excessive vetoes; the noise-free projections at TX input, after peak control,
    after the PA and at RX input, to find where leakage enters.
+   **Measured (step 1 in part; `docs/study/short_call/RESULTS.md` on the study branch
+   `v2-study-short-call-detect`, seeds 56001-56400, 400 trials a point):** no acceptance rule is
+   admissible yet, so the neighbour test is open. Calls to a neighbour at distance 7 were
+   accepted by `top7` across every fading channel (a notch on the unique tones leaves the six
+   shared ones topping), and by `decode` once and `veto` three times, all at -12 dB on Moderate or
+   Poor (a weak true sender scores under noise's veto level while the callee's template barely
+   clears Z, or a fade makes the callee's own word the decoder's winner). Noise alone: no rule
+   accepted, and the template maximum held its law's union bound. No unsafe deaf-after class.
+   The template alone reaches 99 % at about -16.1 dB on AWGN and -6.7 dB on Good (predicted -16.7
+   and -8); with the address and class, -14.75 to -15 and -4.7 to -6 dB. A rule that weighs the
+   callee's template against the strongest rival's evidence, not the rival against noise, needs a
+   new plan and new seeds before steps 2 and 3.
 2. **The rung pick's inputs**: `theta_r`, `sigma_m` and `sigma_c` per class, on seeds of their
    own, frozen.
    The call inherits the chirp's own misses: on Good, 1.5-2 % of 16-FSK frames' chirps are never
