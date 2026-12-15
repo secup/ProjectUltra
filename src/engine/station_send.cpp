@@ -13,7 +13,11 @@ namespace ultra::engine {
 // The window's one event: only the open window's turn closes it (an event of a dropped call, or of
 // a window set too late and already answered, is no answer).
 void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at) {
-    if (!data_tx || open_turn != turn) return;
+    if (!data_tx) return;
+    if (open_turn != turn) {
+        traceLateAck(event, at);
+        return;
+    }
     open_turn.reset();
     StationEvent heard{};
     heard.kind = StationEventKind::AckHeard;
@@ -24,17 +28,20 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
     heard.evidence.carrier_snr_db = event.carrier_snr_db;
     heard.evidence.chirp_strength = event.sync;
     if (event.decoded && pastLinkLost(airOf(event.start))) {
+        traceAnswer(turn, at, TraceDisposition::Expired, event);
         emit(heard);
         linkLost(at);
         return;
     }
     if (DataSender::closedBy(event)) {
+        traceAnswer(turn, at, TraceDisposition::Closed, event);
         emit(heard);
         noteEvidence(airOf(event.start));
         endTransfer(StationEventKind::TransferFailed, at, TransferEnd::PeerClosed);
         return;
     }
     heard.ack_answered = data_tx->answered(event, settings.keying.input_latency);
+    traceAnswer(turn, at, data_tx->lastDisposition(), event);
     emit(heard);
     if (heard.ack_answered) noteEvidence(airOf(event.start));
     peer_ready = std::max(peer_ready, data_tx->peerFreeAt());
@@ -63,6 +70,7 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
     next.window = data_tx->sent(report.frame_end, settings.keying.input_latency, data_cfo_hz);
     open_turn = ++ack_turn;
     next.turn = *open_turn;
+    traceKeyDown(job, report);  // before the request: Inline may answer a late window at once
     request(std::move(next));
 }
 

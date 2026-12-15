@@ -79,6 +79,9 @@ struct KeyedJob {
     enum class Kind : std::uint8_t { Control, Data, Ack };
     Kind kind = Kind::Control;
     std::uint32_t generation = 0;
+    // An ACK's, for the call trace: the word keyed and the burst it answers.
+    wire::AckWord word{};
+    std::uint32_t rx_burst = 0;
 };
 
 // Whether two acceptances are the same session's: the kind and peer, and while FromPeer the
@@ -139,6 +142,13 @@ struct StationCore::Impl {
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
     void emit(const StationEvent& event);
+    // The call trace (station_trace.cpp): each records nothing with the trace off or finished.
+    void trace(CallTrace record);
+    void traceKeyDown(const KeyedJob& job, const audio::KeyDownReport& report);
+    void traceAnswer(std::uint32_t turn, SampleTime at, TraceDisposition disposition,
+                     const rx::AckEvent& event);
+    void traceReceived(const DataOutcome& outcome, SampleTime at);
+    void traceLateAck(const rx::AckEvent& event, SampleTime at);
     bool command(const Command& given);  // frontend: queues it and wakes control
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
 
@@ -208,8 +218,12 @@ struct StationCore::Impl {
 
     audio::SpscQueue<Command> commands{64};           // frontend -> control
     audio::SpscQueue<StationEvent> events_out{4096};  // control -> frontend
-    std::atomic<SampleTime> card_now{0};              // samples the card has delivered
-    std::vector<RxItem> items;                        // control's batch
+    // The call trace: control -> frontend, when settings.trace_capacity is not 0.
+    std::unique_ptr<audio::SpscQueue<CallTrace>> traces;
+    std::atomic<bool> trace_overflowed{false};
+    bool trace_finished = false;
+    std::atomic<SampleTime> card_now{0};  // samples the card has delivered
+    std::vector<RxItem> items;            // control's batch
 
     // Inline.
     std::vector<float> masked;

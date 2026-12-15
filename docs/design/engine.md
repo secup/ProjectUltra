@@ -399,6 +399,51 @@ member: its readings stay NaN.
 - Pinned by `aFileCrossesInOfdmBursts`: every decoded DATA member carries ten values in [0, 1],
   every descriptor none (26 and 2 at rung 5); without the reducer every member fails.
 
+## The call trace (M5)
+
+A tool that scores whole calls (the call harness) needs to know what each call did, turn by turn,
+on both ends. With `StationSettings::trace_capacity` above 0, control records it as value records
+(`engine/call_trace.hpp`, `CallTrace`) in a preallocated single-producer queue that the frontend
+drains with `takeTraces`. Nothing in the station reads the trace back. With it off, nothing is
+recorded, and a call puts the same samples on the air with it on or off (the test
+`theTraceChangesNothingOnTheAir`). A record that finds the queue full is lost and latches
+`traceOverflowed`, which makes the run's trace incomplete; a tool treats that as fatal.
+
+Every record carries the call's generation and an air time on the recording station's clock. Byte
+ranges are stream-relative: the 8-byte stream header at offsets 0 to 7, file byte i at 8 + i.
+
+The sender (A) records:
+- **DataKeyDown**, at each DATA burst's key-down report: its turn (one per key-down), the chirp's
+  first sample on the air (the report's frame start plus the burst layout's lead), its frames' end,
+  the rung and move epoch it was sent at, its slot count and whether it carried a descriptor.
+- **Member**, one per slot: the slot, its seq (counted from the transfer's first frame through every
+  16-bit wrap), its stream interval, and whether it pads the burst by repeating an earlier slot.
+- **AckDisposition**, exactly one per turn: Applied, OwnRung (a usable word commanding the
+  sender's own rung), Unusable (decoded but refused, by wire or by ARQ), Unobeyable (a rung the call
+  cannot take), Missed (nothing decoded), Closed (the receiver's Close), Expired (decoded past the
+  link-lost deadline), or Pending (still open when the trace was finished), with the word when one
+  decoded.
+- **Acknowledged**: each stream interval that verdict newly acknowledged.
+- **Recut**: the rung move it caused (a command obeyed, or the sender's own step down): the rung
+  asked for, whether the move was accepted (a re-cut can be refused by the epoch cap), and the rung
+  and epoch after it.
+- **LateAck**: a decoded word for a turn no longer open. This is a diagnostic, outside the one
+  verdict per turn.
+
+The receiver (B) records:
+- **Covered**: each stream interval ARQ delivered, with the burst it was read in.
+- **Settled**: each burst it closed (one per closing event, answered or not): its local burst number,
+  the chirp's sync less the input latency (on B's air clock), the rung its members were read at, the
+  descriptor's rung and epoch (unset when the descriptor was lost), and how many members decoded and
+  failed.
+- **AckSent**: each ACK's key-down report, with the burst it answers and the word as keyed.
+
+Turns and bursts are local counters; a tool pairs A's turn with B's burst by their chirp times
+(the clean-call test holds them within 48 samples). `finishTrace`, called by a tool after it has
+stopped the station at a forced end, gives a still-open turn its Pending verdict; `takeTraces` then
+drains what is left, and nothing is recorded after it. An ordinary `takeTraces` never decides
+anything.
+
 ## Deafness
 
 A half-duplex station hears nothing from its key until it hears again: the receiver gets zeros for

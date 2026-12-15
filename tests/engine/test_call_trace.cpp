@@ -1,0 +1,205 @@
+// The call trace (docs/design/engine.md, The call trace): what a whole OFDM call did, as the two
+// stations record it, against what the call is known to have done.
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <utility>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
+#include "check.hpp"
+#include "engine/call_trace.hpp"
+#include "engine/data_geometry.hpp"
+#include "engine/station_core.hpp"
+#include "engine/station_pair.hpp"
+#include "link/file_stream.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/info_block.hpp"
+
+namespace ultra::engine {
+
+using namespace station_pair;  // NOLINT(google-build-using-namespace)
+
+namespace {
+
+constexpr RungCode kRung{5};
+constexpr double kLevel = 0.014;
+
+StationSettings traced(const char* callsign, std::uint64_t seed, std::size_t capacity) {
+    StationSettings settings = ofdmSettingsFor(callsign, seed, kRung);
+    settings.trace_capacity = capacity;
+    return settings;
+}
+
+std::vector<CallTrace> drain(Station& station) {
+    std::vector<CallTrace> all;
+    std::vector<CallTrace> buffer(256);
+    while (const std::size_t n = station.core.takeTraces(buffer))
+        all.insert(all.end(), buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(n));
+    return all;
+}
+
+std::vector<CallTrace> ofKind(const std::vector<CallTrace>& records, TraceKind kind) {
+    std::vector<CallTrace> out;
+    std::copy_if(records.begin(), records.end(), std::back_inserter(out),
+                 [kind](const CallTrace& r) { return r.kind == kind; });
+    return out;
+}
+
+// The bytes the intervals cover, each counted once; and whether any byte was covered twice.
+struct Coverage {
+    std::size_t bytes = 0;
+    bool overlap = false;
+    bool from_zero = false;
+};
+Coverage coverageOf(const std::vector<CallTrace>& intervals) {
+    std::map<std::uint32_t, std::uint32_t> held;  // start -> end
+    Coverage out;
+    for (const CallTrace& r : intervals) {
+        for (const auto& [start, end] : held)
+            out.overlap = out.overlap || (r.offset < end && start < r.offset + r.length);
+        held[r.offset] = std::max(held[r.offset], r.offset + r.length);
+    }
+    std::uint32_t reach = 0;
+    out.from_zero = !held.empty() && held.begin()->first == 0;
+    for (const auto& [start, end] : held) {
+        if (start > reach) break;
+        reach = std::max(reach, end);
+    }
+    out.bytes = reach;
+    return out;
+}
+
+// 20 frames' worth (the stream's header rides in the first): 13 + 7, two bursts at rung 5.
+std::vector<std::uint8_t> twoBurstFile() {
+    const std::size_t payload = wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(kRung)));
+    return fileOf(payload * 20 - link::kFileHeaderBytes, 5);
+}
+
+// A's records of a clean two-burst call: each key-down with its slots (the second burst's padding
+// repeats marked), one Applied verdict per turn, and the acknowledged intervals the whole stream
+// exactly once. Returns the key-downs and the verdicts.
+std::pair<std::vector<CallTrace>, std::vector<CallTrace>> checkSender(
+    const std::vector<CallTrace>& at_a, std::size_t stream) {
+    const std::vector<CallTrace> keyed = ofKind(at_a, TraceKind::DataKeyDown);
+    const std::vector<CallTrace> members = ofKind(at_a, TraceKind::Member);
+    const std::vector<CallTrace> verdicts = ofKind(at_a, TraceKind::AckDisposition);
+    const std::size_t window = dataWindow(kRung);
+    CHECK(keyed.size() == 2 && verdicts.size() == 2 && members.size() == 2 * window);
+    if (keyed.size() != 2 || verdicts.size() != 2 || members.size() != 2 * window) return {};
+    for (std::size_t k = 0; k < 2; ++k) {
+        CHECK(keyed[k].turn == k + 1 && keyed[k].rung == kRung && keyed[k].epoch == 0);
+        CHECK(keyed[k].flag && keyed[k].count == window && keyed[k].call != 0);
+        CHECK(verdicts[k].turn == keyed[k].turn && verdicts[k].at > keyed[k].at);
+        // A full-window key-down's chirp: its frames' end less the rung's chirp-to-end (the
+        // anchor follows the band filter's precursor, never the key-down's first sample).
+        CHECK(keyed[k].chirp_at == keyed[k].at - chirpToEndSamples(kRung));
+        CHECK(verdicts[k].disposition == TraceDisposition::Applied && verdicts[k].word_set);
+    }
+    // Burst 1: seqs 0..12, no repeat. Burst 2: seqs 13..19, then 13..18 again as repeats.
+    for (std::size_t i = 0; i < 2 * window; ++i) {
+        const std::size_t slot = i % window;
+        const bool second = i >= window;
+        const std::size_t seq = second ? window + slot % 7 : slot;
+        CHECK(members[i].turn == (second ? 2U : 1U) && members[i].slot == slot);
+        CHECK(members[i].seq == seq && members[i].flag == (second && slot >= 7));
+    }
+    const Coverage acked = coverageOf(ofKind(at_a, TraceKind::Acknowledged));
+    CHECK(acked.from_zero && !acked.overlap && acked.bytes == stream);
+    return {keyed, verdicts};
+}
+
+// B's records of it: each burst settled whole at the rung its descriptor named, each ACK sent the
+// word A judged, each chirp on A's air clock, and the delivered intervals the stream exactly once.
+void checkReceiver(const std::vector<CallTrace>& at_b, const std::vector<CallTrace>& keyed,
+                   const std::vector<CallTrace>& verdicts, std::size_t stream) {
+    const std::vector<CallTrace> settled = ofKind(at_b, TraceKind::Settled);
+    const std::vector<CallTrace> acks = ofKind(at_b, TraceKind::AckSent);
+    const bool sizes =
+        settled.size() == 2 && acks.size() == 2 && keyed.size() == 2 && verdicts.size() == 2;
+    CHECK(sizes);
+    if (!sizes) return;
+    for (std::size_t k = 0; k < 2; ++k) {
+        CHECK(settled[k].rx_burst == k + 1 && acks[k].rx_burst == k + 1);
+        CHECK(settled[k].read_rung == kRung && settled[k].rung == kRung && settled[k].epoch == 0);
+        CHECK(settled[k].count == dataWindow(kRung) && settled[k].failed == 0);
+        CHECK(acks[k].word_set && acks[k].word == verdicts[k].word);
+        std::printf("burst %zu: A's chirp at %lld, B's at %lld\n", k + 1,
+                    static_cast<long long>(keyed[k].chirp_at),
+                    static_cast<long long>(settled[k].chirp_at));
+        CHECK(std::llabs(settled[k].chirp_at - keyed[k].chirp_at) <= 48);
+    }
+    const Coverage covered = coverageOf(ofKind(at_b, TraceKind::Covered));
+    CHECK(covered.from_zero && !covered.overlap && covered.bytes == stream);
+}
+
+}  // namespace
+
+// A clean two-burst call, both ends traced, is what the call did (checkSender, checkReceiver).
+ULTRA_TEST(aCleanCallsTraceIsWhatTheCallDid) {
+    Station a(traced("VE2ABC", 1, 4096));
+    Station b(traced("W1AW", 2, 4096));
+    const std::vector<std::uint8_t> file = twoBurstFile();
+    const std::size_t stream = file.size() + link::kFileHeaderBytes;
+    CHECK(a.core.sendFile(file) && a.core.call(callsignOf("W1AW")));
+    CHECK(run(a, b, 300.0, kLevel) > 0.0);
+    CHECK(a.saw(StationEventKind::FileSent) && b.saw(StationEventKind::FileReceived));
+    const std::vector<CallTrace> at_a = drain(a);
+    const std::vector<CallTrace> at_b = drain(b);
+    CHECK(!a.core.traceOverflowed() && !b.core.traceOverflowed());
+    const auto [keyed, verdicts] = checkSender(at_a, stream);
+    checkReceiver(at_b, keyed, verdicts, stream);
+}
+
+// The trace is an observer: the same call with it off puts the same samples on the air, and a
+// trace too small for it latches overflow without changing the call.
+ULTRA_TEST(theTraceChangesNothingOnTheAir) {
+    const std::vector<std::uint8_t> file = twoBurstFile();
+    Station a_on(traced("VE2ABC", 1, 4096));
+    Station b_on(traced("W1AW", 2, 4096));
+    Station a_off(traced("VE2ABC", 1, 0));
+    Station b_off(traced("W1AW", 2, 4));
+    for (Station* a : {&a_on, &a_off})
+        CHECK(a->core.sendFile(file) && a->core.call(callsignOf("W1AW")));
+    CHECK(run(a_on, b_on, 300.0, kLevel) > 0.0);
+    CHECK(run(a_off, b_off, 300.0, kLevel) > 0.0);
+    CHECK(a_on.air == a_off.air && b_on.air == b_off.air);
+    CHECK(a_on.events == a_off.events && b_on.events == b_off.events);
+    std::vector<CallTrace> none(8);
+    CHECK(a_off.core.takeTraces(none) == 0 && !a_off.core.traceOverflowed());
+    CHECK(b_off.core.traceOverflowed());
+}
+
+// A forced end with a window open: finishTrace gives it its Pending verdict, takeTraces still
+// drains it, and nothing is recorded after.
+ULTRA_TEST(finishingTheTraceClosesAnOpenWindowAsPending) {
+    Station a(traced("VE2ABC", 1, 4096));
+    Station b(traced("W1AW", 2, 4096));
+    CHECK(a.core.sendFile(twoBurstFile()) && a.core.call(callsignOf("W1AW")));
+    Air air{0, 11, 22, kLevel};
+    std::vector<CallTrace> at_a;
+    // Until A's first burst has left the air (its window is then open until the ACK decides).
+    while (ofKind(at_a, TraceKind::DataKeyDown).empty() && air.at < SampleTime{120} * 48000) {
+        step(a, b, air, kLevel);
+        const std::vector<CallTrace> more = drain(a);
+        at_a.insert(at_a.end(), more.begin(), more.end());
+    }
+    CHECK(ofKind(at_a, TraceKind::DataKeyDown).size() == 1);
+    CHECK(ofKind(at_a, TraceKind::AckDisposition).empty());
+    a.core.finishTrace();
+    const std::vector<CallTrace> last = drain(a);
+    CHECK(last.size() == 1);
+    if (last.size() != 1) return;
+    CHECK(last[0].kind == TraceKind::AckDisposition && last[0].turn == 1);
+    CHECK(last[0].disposition == TraceDisposition::Pending && !last[0].word_set);
+    for (int p = 0; p < 2000; ++p)
+        step(a, b, air, kLevel);
+    CHECK(drain(a).empty());
+}
+
+}  // namespace ultra::engine

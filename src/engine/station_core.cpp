@@ -85,7 +85,10 @@ StationCore::Impl::Impl(const StationSettings& s)
       shapes(stationShapes()),
       receiver(sync::kWideChirp, shapes, acceptanceFor(session::Acceptance::None, me, me)),
       acks(tx::kAckCode),
-      render_cache(s.peak) {}
+      render_cache(s.peak) {
+    if (s.trace_capacity > 0)
+        traces = std::make_unique<audio::SpscQueue<CallTrace>>(s.trace_capacity);
+}
 
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
     if (a.kind != b.kind || a.peer != b.peer) return false;

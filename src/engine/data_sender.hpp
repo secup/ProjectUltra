@@ -14,9 +14,11 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "engine/call_trace.hpp"
 #include "fec/codec.hpp"
 #include "link/arq.hpp"
 #include "link/turns.hpp"
+#include "phy/ofdm.hpp"
 #include "rx/ack_receiver.hpp"
 #include "session/call_control.hpp"
 #include "sync/chirp.hpp"
@@ -76,6 +78,26 @@ class DataSender {
     // call's robust set, is a miss.
     bool answered(const rx::AckEvent& event, SampleTime input_latency);
 
+    // For the call trace (an observer): the last burst planned, as it went on the air, and what
+    // the last answered() did.
+    struct SentSlot {
+        std::uint32_t seq;  // unwrapped (ArqSender::unwrapped)
+        std::uint32_t offset;
+        std::uint32_t length;
+        bool repeat;  // a padding repeat of an earlier slot
+    };
+    struct SentBurst {
+        RungCode rung = kNoRung;
+        std::uint8_t epoch = 0;
+        bool descriptor = false;
+        SampleTime chirp_lead = 0;  // the key-down's frames' first sample to its chirp
+        std::vector<SentSlot> slots;
+    };
+    const SentBurst& lastBurst() const { return last_burst_; }
+    TraceDisposition lastDisposition() const { return disposition_; }
+    const std::vector<link::ArqSender::Interval>& newlyAcked() const { return arq_.newlyAcked(); }
+    std::optional<link::RungMove> takeMove() { return turns_->takeMove(); }
+
     bool done() const { return arq_.done(); }
     bool failed() const { return arq_.failed(); }
     // Failed on no progress (rather than a frame's sends spent): ArqSender fails on it the moment
@@ -86,6 +108,7 @@ class DataSender {
     std::uint16_t base() const { return arq_.base(); }
 
    private:
+    void noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape);
     tx::TxFrame frameOf(std::uint16_t seq, const Rung& rung, const fec::Codec& codec) const;
     wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots,
                                     const fec::CodeSpec& code) const;
@@ -99,6 +122,8 @@ class DataSender {
     // An OFDM call (its first rung's waveform): the sender changes rungs on its side of the
     // crossing.
     bool ofdm_call_;
+    SentBurst last_burst_;
+    TraceDisposition disposition_ = TraceDisposition::None;
 };
 
 }  // namespace ultra::engine

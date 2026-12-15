@@ -58,10 +58,13 @@ ReplyWindow SenderTurns::sent(SampleTime end) {
 }
 
 bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
-    if (!arq_.awaitingAck())
+    if (!arq_.awaitingAck()) {
+        fate_ = AckFate::NoWindow;
         return false;  // no window open: another window's event, or a duplicate
+    }
     free_at_ = replyNotBefore(ack_end, timing_.peer_deaf_after);
     if (!arq_.onAck(word)) {
+        fate_ = AckFate::Unusable;
         arq_.onNoAck();  // unusable: the window is closed all the same
         unheard();
         return false;
@@ -71,9 +74,11 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
         // commands the sender's rung), keyed this word from that rung's end, and it landed in our
         // window by the overlap of two rungs' windows (Codex on #137). As unheard; its mask still
         // counted.
+        fate_ = AckFate::OwnRung;
         unheard();
         return true;
     }
+    fate_ = AckFate::Applied;
     unheard_ = 0;
     // The peer heard us and moved the call (a fade at an up step ends in a command back).
     if (word.rung != kNoRung) (void)changeRung(word.rung);
@@ -82,6 +87,7 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
 
 bool SenderTurns::changeRung(RungCode rung) {
     const std::size_t window = window_for_(rung);
+    move_ = RungMove{.requested = rung, .accepted = false, .rung = rung_, .epoch = arq_.epoch()};
     if (capacity_ && capacity_(rung) != capacity_(rung_)) {
         if (!arq_.recut(capacity_(rung), window)) return false;
     } else {
@@ -94,6 +100,7 @@ bool SenderTurns::changeRung(RungCode rung) {
     unheard_ = 0;
     // The frames' sends at the old rung say nothing about the new one.
     arq_.freshSends();
+    move_ = RungMove{.requested = rung, .accepted = true, .rung = rung_, .epoch = arq_.epoch()};
     return true;
 }
 
@@ -107,8 +114,12 @@ void SenderTurns::unheard() {
 
 void SenderTurns::missed(SampleTime ack_samples) {
     assert(window_.has_value());  // sent() reported the burst's end first
-    if (!window_ || !arq_.awaitingAck()) return;
+    if (!window_ || !arq_.awaitingAck()) {
+        fate_ = AckFate::NoWindow;
+        return;
+    }
     const ReplyWindow window = *window_;
+    fate_ = AckFate::Missed;
     arq_.onNoAck();
     unheard();
     // An ACK keyed at the window's latest start may have failed its check: its sender is deaf

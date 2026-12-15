@@ -199,6 +199,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
         else {
             releaseTeardown(job, report);
             reportData(job, report, from);
+            if (job.kind == KeyedJob::Kind::Ack) traceKeyDown(job, report);
         }
         StationEvent sent_event{};
         sent_event.kind = StationEventKind::FrameSent;
@@ -243,6 +244,8 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::
         KeyedJob keyed_job{KeyedJob::Kind::Ack, generation};
         if (!acks_due.empty()) {
             const AckJob& ack = acks_due.front();
+            keyed_job.word = ack.word;
+            keyed_job.rx_burst = ack.rx_burst;
             if (!keysNow(ack.not_before, take_until)) return;
             key_down.not_before = ack.not_before;
             key_down.audio = tx::voxLeadIn(lead_in, settings.peak);
