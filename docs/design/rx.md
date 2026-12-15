@@ -1533,11 +1533,28 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   outcome of a few re-reads, both ways (wide 1 and 1 of 95, 500 Hz 2 and 3 of 104), since a
   failed decode's posterior amplifies its input's rounding; the rescue count does not move (wide
   12 to 13, 500 Hz 19 to 18 or 19), nor the whole calls' goodput at -40 and +10 dB (1.070 both).
-- **Open.** The Pi 5's tail: one member per burst is decided after its last sample (Codex, from
-  the A/B's 1,820 bursts), so the check is t_primary + t_alternate + t_reread of that member within
-  the answer envelope's headroom (engine::answerLateness <= 1.5 s at the slowest supported
-  settings) and within one member's airtime (1.27 s at rung 4). The scale's calibration on common
-  raw |L| bins ([0, 4), [4, 8), [8, inf) of |posterior -
+- **Pi 5 (2026-12-15).** One member per burst is decided after its last sample (Codex, from the
+  A/B's 1,820 bursts). ofdm_fer at 31d435cd with scratch timers, Release, one thread, ITU Poor
+  rung 13, every first read refused, 400 frames per band on four loaded cores (65 degC, not
+  throttled): wide front end 70.5 ms, refused first read 139.7, re-read 249.3 (worst); 500 Hz
+  100.9, 134.8 and 222.2; loaded over idle about 1.09; the Mac about 2.7x faster. A refused
+  member's three reads (primary, alternate, re-read) take about 0.66 s, inside its 1.27 s airtime,
+  but the slowest supported station has 0.42 s of decode time after a burst (test_answer_envelope):
+  the last member's alternate and re-read do not fit there. Hence the read budget.
+- **Read budget.** The engine gives the expectation the station's decode_bound and its declared
+  read costs (`OfdmReadBudget`; engine.md, Decode costs: `read` a front end and one refused decode
+  on one grid, `reread` the soft re-read; the Pi 5 profile 1.6 x the loaded worst, the throttled
+  clock's ratio). Frame m may spend B(m) = end(last) + decode_bound - end(m) after its own last
+  sample, where the last is the announced member when the descriptor decoded and m itself without
+  one (any member may be the last; the descriptor always has one after it). The primary always
+  runs; the alternate and then the re-read each run only if what was spent plus its own cost is
+  within B(m) (`OfdmFrameReader::affords`). Every member before the last has a member's airtime
+  more, so on a slow station only the last member skips, and only after a refused primary: it is
+  resent next round. The rule reads settings, never a clock, so inline replays stay bit for bit;
+  without a budget, or at zero costs, every read runs (the simulator's stations). A member's three
+  reads must fit its own airtime (2 read + reread <= member samples, asserted in
+  prepareOfdmBurst), so no read waits on the one before.
+- **Open.** The scale's calibration on common raw |L| bins ([0, 4), [4, 8), [8, inf) of |posterior -
   input|, shared by every arm); a map of |L| only if no single scale fits.
 
 ## The tone ACK receiver (M3)

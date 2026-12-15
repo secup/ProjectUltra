@@ -24,6 +24,14 @@
 
 namespace ultra::rx {
 
+// The station's time to read the burst (engine.md, Decode costs; rx.md, Read budget):
+// decode_bound after the burst's last sample before the answer needs its reads, and what each
+// read costs. Both in samples of real time.
+struct OfdmReadBudget {
+    SampleTime decode_bound;
+    OfdmReadCosts costs;
+};
+
 struct OfdmBurstExpectation {
     const phy::OfdmGeometry* geometry;
     phy::OfdmShape descriptor_shape;  // the engine supplies the same shape as TX
@@ -35,6 +43,7 @@ struct OfdmBurstExpectation {
     sync::ChirpOrder order;
     Acceptance accepts;                    // DATA under the call key, at any announced OFDM rung
     const DataReducer* reducer = nullptr;  // alive until the last pending reader is gone
+    std::optional<OfdmReadBudget> read_budget = std::nullopt;  // none: every read runs
 };
 
 // Tables and decoder workspace belong to an expectation. The receiver uses them serially,
@@ -64,6 +73,7 @@ class OfdmBurstReader {
     void startFrame();
     double place(std::size_t samples) const;
     SampleTime frameEnd() const;
+    std::optional<SampleTime> readBudget() const;
     RxEvent takeDecision(OfdmDecision decision);
     void commitPrior(const OfdmDecision& decision, bool accepted) const;
 

@@ -13,6 +13,7 @@
 #include "check.hpp"
 #include "fec/codec.hpp"
 #include "ofdm_air.hpp"
+#include "ofdm_burst_air.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_rx.hpp"
 #include "rx/ofdm_frame_reader.hpp"
@@ -38,7 +39,7 @@ struct Sent {
           air(test::ofdmAir(tables, codec, {.snr_db = snr_db, .seed = seed, .fading = fading})) {}
 
     // `data`: read as a DATA member (re-read allowed) or as a control frame (never re-read).
-    OfdmDecision read(bool data, bool refuse_all) {
+    OfdmDecision read(bool data, bool refuse_all, const OfdmReaderOptions& options = {}) {
         const auto& g = tables.shape.geometry;
         phy::OfdmFrontEnd front(g);
         const OfdmCandidate candidate{
@@ -50,7 +51,7 @@ struct Sent {
         const auto accepts = [&](std::span<const std::uint8_t> info) {
             return !refuse_all && std::ranges::equal(info, air.info);
         };
-        OfdmFrameReader reader(front, std::span(&candidate, 1), origin, accepts);
+        OfdmFrameReader reader(front, std::span(&candidate, 1), origin, accepts, options);
         return reader.finish(air.analytic, 0);
     }
 };
@@ -128,6 +129,49 @@ ULTRA_TEST(noReReadAfterNoEnergy) {
         const OfdmDecision member = sent.read(true, false);
         CHECK(!member.accepted && member.outcome.stop == fec::DecodeStop::NoEnergy);
         CHECK(member.fec_attempts > 0 && !member.reread_attempted && !member.reread_accepted);
+    }
+}
+
+// rx.md, Read budget: the primary always runs; the alternate and the re-read only while what the
+// frame's reads spent plus their own cost fits its budget.
+ULTRA_TEST(aReadBeyondTheFramesBudgetIsNotMade) {
+    Sent sent(phy::kWideOfdm, -1.0, 1, sim::kItuPoor);
+    const OfdmDecision free = sent.read(true, true);
+    CHECK(free.reread_attempted);
+    const auto budgeted = [&](SampleTime budget, SampleTime read, SampleTime reread) {
+        return sent.read(true, true, {.budget = budget, .costs = {.read = read, .reread = reread}});
+    };
+    const OfdmDecision tight = budgeted(0, 0, 1);
+    CHECK(!tight.reread_attempted && tight.fec_attempts + 1 == free.fec_attempts);
+    const OfdmDecision fits = budgeted(1, 0, 1);
+    CHECK(fits.reread_attempted && fits.fec_attempts == free.fec_attempts);
+    for (const SampleTime budget : {0, 1}) {
+        const OfdmDecision primary = budgeted(budget, 1, 1);
+        CHECK(!primary.reread_attempted && primary.fec_attempts == 1);
+        checkPrimaryReading(primary, free);
+    }
+}
+
+// At the burst: with decode_bound one read, the last member is read once while the member before
+// it, a frame's airtime earlier, is re-read; without a budget both are.
+ULTRA_TEST(onlyAMemberOutOfTimeSkipsItsReRead) {
+    using namespace burst_test;
+    const auto& g = phy::kNarrowOfdm;
+    const auto order = sync::ChirpOrder::UpDown;
+    const auto sent = render(g, order, 2);
+    const auto heard =
+        test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = 7.3, .seed = 52003});
+    for (const bool budgeted : {false, true}) {
+        auto expected = expect(g, order, 2, kCall + 1);  // every member refused
+        if (budgeted)
+            expected.ofdm_burst->read_budget =
+                OfdmReadBudget{.decode_bound = 4800, .costs = {.read = 4800, .reread = 4800}};
+        const auto events = receive(heard.audio, expected, 1024);
+        CHECK(events.size() == 3);
+        if (events.size() != 3) continue;
+        CHECK(events[1].kind == RxEventKind::FrameFailed && events[1].evidence.reread_attempted);
+        CHECK(events[2].kind == RxEventKind::FrameFailed);
+        CHECK(events[2].evidence.reread_attempted == !budgeted);
     }
 }
 

@@ -72,7 +72,9 @@ OfdmFrameReader::OfdmFrameReader(phy::OfdmFrontEnd& front_end,
       transforms_at_start_(front_end.transforms()),
       chirp_(makeGrid(origin.chirp_cfo_hz)),
       primary_bits_(candidates.size(), kOfdmNaN),
-      pooled_(std::move(options.pooled).value_or(phy::PriorEvidence{})) {
+      pooled_(std::move(options.pooled).value_or(phy::PriorEvidence{})),
+      budget_(options.budget),
+      costs_(options.costs) {
     const std::optional<std::size_t> named = options.named;
     if (named && *named < candidates.size())
         named_ = static_cast<std::size_t>(std::find(index_.begin(), index_.end(), *named) -
@@ -228,6 +230,18 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     return true;
 }
 
+// One pass over the candidates on one grid: the primary's, or the alternate's.
+SampleTime OfdmFrameReader::pass() const {
+    return costs_.read * static_cast<SampleTime>(candidates_.size());
+}
+
+// rx.md, Read budget: a further read of `cost` fits what the frame may still spend.
+bool OfdmFrameReader::affords(SampleTime cost) {
+    if (budget_ && spent_ + cost > *budget_) return false;
+    spent_ += cost;
+    return true;
+}
+
 // The named candidate's primary decode of a DATA member: the one a soft re-read may follow.
 bool OfdmFrameReader::rereadable(std::size_t candidate, OfdmDecode which) const {
     return which == OfdmDecode::Primary && candidate == named_ &&
@@ -240,7 +254,7 @@ bool OfdmFrameReader::rereadable(std::size_t candidate, OfdmDecode which) const 
 // The measurements and the evidence stay the primary's (conclude).
 bool OfdmFrameReader::reread() {
     if (named_posterior_.empty() || !primary_prior_ ||
-        decision_.outcome.stop == fec::DecodeStop::NoEnergy)
+        decision_.outcome.stop == fec::DecodeStop::NoEnergy || !affords(costs_.reread))
         return false;
     const phy::PriorChoice prior = *primary_prior_;
     decision_.reread_attempted = true;
@@ -318,6 +332,8 @@ std::optional<OfdmDecision> OfdmFrameReader::step(std::span<const dsp::Complex> 
         }
         phase_ = Phase::Alternate;
         next_ = 0;
+        spent_ = pass();
+        alternate_ = alternate_ && affords(pass());
     }
     if (!alternate_) return conclude(reread());
     Grid& grid = primary_is_other_ ? chirp_ : otherGrid();
