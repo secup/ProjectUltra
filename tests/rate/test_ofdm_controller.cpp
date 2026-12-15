@@ -1,0 +1,239 @@
+// The OFDM controller (docs/design/rate.md, The OFDM controller): per burst, decode odds at every
+// rung from the reducer's equivalent SNR and the AWGN anchors; up one rung on an eligible burst
+// and a positive lower bound, down any depth on a positive mean surplus, hold otherwise.
+
+#include <cmath>
+#include <cstddef>
+#include <cstdlib>
+#include <limits>
+#include <optional>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "check.hpp"
+#include "ofdm_awgn_thresholds.hpp"
+#include "phy/constellation.hpp"
+#include "phy/information_curve.hpp"
+#include "phy/ofdm.hpp"
+#include "phy/ofdm_evidence.hpp"
+#include "rate/ofdm_anchors.hpp"
+#include "rate/ofdm_controller.hpp"
+#include "rate/ofdm_reducer.hpp"
+#include "rate/ofdm_rung_model.hpp"
+
+namespace ultra::rate {
+
+namespace {
+
+constexpr double kInf = std::numeric_limits<double>::infinity();
+
+// Flat power tables: equivalent() inverts each target's own curve, which the powers do not touch.
+std::optional<OfdmReducer> makeReducer(const phy::OfdmGeometry& g) {
+    static const std::vector<double> ones(g.carriers, 1.0);
+    static const std::vector<double> small(g.carriers, 1e-3);
+    std::array<OfdmPowers, kOfdmRungs> powers{};
+    powers.fill({ones, small, ones, small});
+    return OfdmReducer::make(g, powers);
+}
+
+const OfdmReducer& wideReducer() {
+    static const OfdmReducer reducer = [] {
+        const std::optional<OfdmReducer> made = makeReducer(phy::kWideOfdm);
+        if (!made) std::abort();  // the tables are the test's own
+        return *made;
+    }();
+    return reducer;
+}
+
+OfdmController controllerFor(const OfdmControllerConfig& c) {
+    const std::optional<OfdmController> made = OfdmController::make(wideReducer(), c);
+    CHECK(made.has_value());
+    if (!made) std::abort();
+    return *made;
+}
+
+// A member on a flat channel at x dB per-carrier Es/N0: every rung's information per coded bit.
+phy::MemberInformation flat(double x_db) {
+    phy::MemberInformation member;
+    for (std::size_t i = 0; i < kOfdmRungs; ++i) {
+        const Rung* rung = rungOfCode(phy::kOfdmDataRungs[i]);
+        member.per_bit[i] = phy::InformationCurve(rung->modulation).at(std::pow(10.0, x_db / 10.0));
+    }
+    return member;
+}
+
+std::size_t indexOf(RungCode code) {
+    for (std::size_t i = 0; i < kOfdmRungs; ++i)
+        if (phy::kOfdmDataRungs[i] == code) return i;
+    return kOfdmRungs;
+}
+
+OfdmControllerConfig config(RungCode first, SurplusBound bound = {0.0, 0.0, 0.0, 0.0}) {
+    OfdmControllerConfig c{.geometry = phy::kWideOfdm,
+                           .first = first,
+                           .full_rate = {},
+                           .horizon_s = 60.0,
+                           .cost = {.up_s = 5.0, .down_s = 2.0, .retry_up_s = 5.0},
+                           .bound = bound};
+    for (std::size_t i = 0; i < kOfdmRungs; ++i) {
+        const Rung* rung = rungOfCode(phy::kOfdmDataRungs[i]);
+        c.full_rate[i] = 100.0 * static_cast<double>(phy::constellationOf(rung->modulation).bits) *
+                         rung->rate.value();
+    }
+    return c;
+}
+
+// A burst of `members` slots at x dB, all accepted or none, settled at `rung`.
+struct Burst {
+    std::vector<OfdmSlot> slots;
+    OfdmBurstView view;
+    Burst(RungCode rung, double x_db, bool accepted, std::size_t members = 13)
+        : slots(members, OfdmSlot{.information = flat(x_db), .accepted = accepted}),
+          view{.descriptor = rung, .read_rung = rung, .slots = slots, .announced = members} {}
+};
+
+constexpr RungCode kSix{6};
+
+}  // namespace
+
+ULTRA_TEST(theAnchorsAreTheThresholdTables) {
+    for (std::size_t i = 0; i < kOfdmRungs; ++i) {
+        const auto rung = phy::kOfdmDataRungs[i].value;
+        constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+        CHECK(kWideOfdmAnchors[i].fifty_db ==
+              test::awgnThresholdDb(phy::kWideOfdm, rung, false).value_or(kNaN));
+        CHECK(kNarrowOfdmAnchors[i].fifty_db ==
+              test::awgnThresholdDb(phy::kNarrowOfdm, rung, false).value_or(kNaN));
+        CHECK(kWideOfdmAnchors[i].ten_db > kWideOfdmAnchors[i].fifty_db);
+        CHECK(kNarrowOfdmAnchors[i].ten_db > kNarrowOfdmAnchors[i].fifty_db);
+    }
+    CHECK(kWideOfdmAnchors.back().ten_db == 16.0003);  // rate.md's table, test's 16.000303
+    const OfdmAnchor& a = kWideOfdmAnchors.front();
+    CHECK(std::abs(decodeProbability(a, a.fifty_db) - 0.5) < 1e-12);
+    CHECK(std::abs(decodeProbability(a, a.ten_db) - 0.9) < 1e-12);
+}
+
+ULTRA_TEST(aFlatChannelRoundTripsToItsOwnOdds) {
+    const OfdmReducer& reducer = wideReducer();
+    auto controller = controllerFor(config(kSix));
+    const Burst burst(kSix, 6.0, true);
+    (void)controller.burst(burst.view);
+    for (std::size_t i = 0; i < kOfdmRungs; ++i) {
+        const double x = reducer.equivalent(flat(6.0), phy::kOfdmDataRungs[i]).db;
+        CHECK(std::abs(x - 6.0) < 1e-6);
+        const double expected =
+            config(kSix).full_rate[i] * decodeProbability(kWideOfdmAnchors[i], 6.0);
+        CHECK(std::abs(controller.expected(phy::kOfdmDataRungs[i]) - expected) <
+              1e-9 * (1 + expected));
+    }
+}
+
+ULTRA_TEST(aStrongEligibleBurstClimbsOneRungNeverTwo) {
+    auto controller = controllerFor(config(kSix));
+    const Burst strong(kSix, 25.0, true);
+    CHECK(controller.burst(strong.view) == RungCode{7});
+}
+
+ULTRA_TEST(withNothingToRepayAChangeTheControllerHolds) {
+    auto c = config(kSix);
+    c.horizon_s = 0.0;  // every surplus is then minus its cost
+    auto controller = controllerFor(c);
+    const Burst strong(kSix, 25.0, true);
+    CHECK(controller.burst(strong.view) == kSix);
+    const Burst faded(kSix, 2.0, false);
+    CHECK(controller.burst(faded.view) == kSix);
+    c.cost.up_s = kInf;
+    CHECK(!OfdmController::make(wideReducer(), c).has_value());  // a cost is finite
+}
+
+ULTRA_TEST(aLostDescriptorNeverClimbsAndAddsNothing) {
+    auto controller = controllerFor(config(kSix));
+    Burst strong(kSix, 25.0, true);
+    strong.view.descriptor = std::nullopt;
+    CHECK(controller.burst(strong.view) == kSix);
+    CHECK(std::isnan(controller.expected(kSix)));
+}
+
+ULTRA_TEST(aBurstWithoutAnAcceptedMemberNeverClimbs) {
+    auto controller = controllerFor(config(kSix));
+    const Burst unaccepted(kSix, 25.0, false);
+    CHECK(controller.burst(unaccepted.view) == kSix);
+    CHECK(!std::isnan(controller.expected(kSix)));  // its readings still count
+}
+
+ULTRA_TEST(anAllInvalidBurstNeverClimbsOnAnOlderWindow) {
+    auto controller = controllerFor(config(kSix));
+    const Burst unaccepted(kSix, 25.0, false);
+    CHECK(controller.burst(unaccepted.view) == kSix);
+    Burst invalid(kSix, 25.0, true);
+    for (OfdmSlot& slot : invalid.slots)
+        slot.information = phy::MemberInformation{};  // NaN everywhere: no reading
+    invalid.view.announced = 0;
+    CHECK(controller.burst(invalid.view) == kSix);
+    const Burst strong(kSix, 25.0, true);
+    CHECK(controller.burst(strong.view) == RungCode{7});
+}
+
+ULTRA_TEST(aFadeDropsBelowMoreThanOneRungAtOnce) {
+    auto controller = controllerFor(config(RungCode{10}));
+    const Burst faded(RungCode{10}, 2.0, false);
+    const RungCode wish = controller.burst(faded.view);
+    CHECK(indexOf(wish) + 1 < indexOf(RungCode{10}));
+    CHECK(wish == RungCode{5});  // the best rung at 2 dB: rung 5's odds ~1, rung 6's ~0
+}
+
+ULTRA_TEST(anAnnouncedMemberRxNeverReportedIsAFailureAtEveryRung) {
+    auto controller = controllerFor(config(kSix));
+    Burst one(kSix, 25.0, true, 1);
+    one.view.announced = 4;
+    (void)controller.burst(one.view);
+    const std::size_t i = indexOf(kSix);
+    const double p = decodeProbability(kWideOfdmAnchors[i], 25.0);
+    CHECK(std::abs(controller.expected(kSix) - config(kSix).full_rate[i] * p / 4.0) < 1e-9);
+}
+
+// Climb 6 -> 7, a lost descriptor, 7 confirmed with nothing accepted, then a strong burst back at
+// 6: the wish after it.
+RungCode afterAFailedClimb(double retry_up_s) {
+    auto c = config(kSix);
+    c.cost.retry_up_s = retry_up_s;
+    auto controller = controllerFor(c);
+    const Burst strong(kSix, 25.0, true);
+    CHECK(controller.burst(strong.view) == RungCode{7});
+    Burst lost(RungCode{7}, 25.0, true);
+    lost.view.descriptor = std::nullopt;
+    CHECK(controller.burst(lost.view) == kSix);  // nothing settled yet
+    const Burst dead(RungCode{7}, 0.0, false);   // confirmed at 7, nothing accepted
+    CHECK(controller.burst(dead.view) != RungCode{8});
+    CHECK(controller.settled() == RungCode{7});
+    const Burst back(kSix, 25.0, true);
+    return controller.burst(back.view);
+}
+
+ULTRA_TEST(aFailedClimbRestartsTheWindowAndPaysTheRetryCost) {
+    CHECK(afterAFailedClimb(1e6) == kSix);         // 7 again costs the retry
+    CHECK(afterAFailedClimb(5.0) == RungCode{7});  // at the ordinary cost it would climb
+}
+
+ULTRA_TEST(aSendersOwnStepDownSettlesTheLowerRung) {
+    auto controller = controllerFor(config(RungCode{8}));
+    const Burst lower(RungCode{7}, 3.0, false);
+    (void)controller.burst(lower.view);
+    CHECK(controller.settled() == RungCode{7});
+}
+
+ULTRA_TEST(aControllerNeedsAnchorsAnOfdmRungAndSaneNumbers) {
+    CHECK(!OfdmController::make(wideReducer(), config(RungCode{1})).has_value());
+    auto c = config(kSix);
+    c.horizon_s = -1.0;
+    CHECK(!OfdmController::make(wideReducer(), c).has_value());
+    c = config(kSix);
+    c.bound[2] = std::numeric_limits<double>::quiet_NaN();
+    CHECK(!OfdmController::make(wideReducer(), c).has_value());
+    c = config(kSix, {kInf, kInf, kInf, kInf});
+    auto never = controllerFor(c);
+    const Burst strong(kSix, 25.0, true);
+    CHECK(never.burst(strong.view) == kSix);  // an infinite bound forbids every climb
+}
+
+}  // namespace ultra::rate
