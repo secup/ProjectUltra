@@ -22,6 +22,7 @@
 #include "link/arq.hpp"
 #include "link/file_stream.hpp"
 #include "link/turn_timing.hpp"
+#include "phy/ofdm_evidence.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/robust_receiver.hpp"
@@ -124,12 +125,14 @@ std::vector<rx::RxEvent> readBurst(const Call& call, std::span<const float> audi
     return heard;
 }
 
+enum class Loss : std::uint8_t { None, AfterChirp, DescriptorOnly };
+
 struct Turn {
     RungCode sent;
     std::uint8_t epoch;
     RungCode command = kNoRung;
     bool lose_ack = false;
-    bool lose_after_chirp = false;
+    Loss loss = Loss::None;
 };
 
 // Each successful window carries exactly one new interval per slot. Track
@@ -165,14 +168,35 @@ struct Stream {
             CHECK(frame->header.offset == bytes + i * capacity);
             CHECK(frame->payload.size() == capacity);
         }
-        if (!turn.lose_after_chirp) receiver_next = first + slots;
-        if (!turn.lose_after_chirp && !turn.lose_ack) {
+        if (turn.loss == Loss::None) receiver_next = first + slots;
+        if (turn.loss == Loss::None && !turn.lose_ack) {
             bytes += slots * capacity;
             next = receiver_next;
         }
         return true;
     }
 };
+
+// We decoded A's original audio independently. B missed the descriptor and
+// tried the settled QPSK shape. Even information above that code's rate
+// cannot prove which rung was sent, including when both rungs use QPSK.
+void checkUnproven(std::span<const StationEvent> members, RungCode sent) {
+    CHECK(sent != kFirst);
+    constexpr auto& kCodes = phy::kOfdmDataRungs;
+    constexpr auto kIndex =
+        static_cast<std::size_t>(std::ranges::find(kCodes, kFirst) - kCodes.begin());
+    static_assert(kIndex < kCodes.size());
+    constexpr auto& kSettled = *rungOfCode(kFirst);
+    for (const auto& member : members) {
+        CHECK(member.frame_kind == rx::RxEventKind::FrameFailed);
+        CHECK(member.modulation == kSettled.modulation);
+        const auto& data = member.evidence.data_evidence;
+        CHECK(data.carriers == kDataOfdmGeometry.carriers);
+        for (const double value : data.information.per_bit)
+            CHECK(std::isfinite(value) && value >= 0.0 && value <= 1.0);
+        CHECK(data.information.per_bit[kIndex] > kSettled.rate.value());
+    }
+}
 
 struct Transfer {
     Call call;
@@ -204,10 +228,13 @@ struct Transfer {
             std::span(a.air).subspan(static_cast<std::size_t>(start - kSecond),
                                      static_cast<std::size_t>(kSecond) + layout.total);
         if (!stream.inspect(turn, readBurst(call, audio))) return false;
-        if (turn.lose_after_chirp) {
+        if (turn.loss != Loss::None) {
             const auto from =
                 start + static_cast<SampleTime>(layout.lead + layout.places.anchor_samples);
-            std::fill(a.air.begin() + from, a.air.begin() + end, 0.0F);
+            const auto to = turn.loss == Loss::AfterChirp
+                                ? end
+                                : from + static_cast<SampleTime>(layout.places.descriptor_samples);
+            std::fill(a.air.begin() + from, a.air.begin() + to, 0.0F);
         }
         return true;
     }
@@ -231,8 +258,10 @@ struct Transfer {
         CHECK(b.frames_heard.size() == before + 1 + dataWindow(turn.sent));
         if (b.frames_heard.size() != before + 1 + dataWindow(turn.sent)) return false;
         const auto& head = b.frames_heard[before];
-        CHECK(head.frame_kind == (turn.lose_after_chirp ? rx::RxEventKind::DescriptorLost
-                                                        : rx::RxEventKind::DescriptorDecoded));
+        CHECK(head.frame_kind == (turn.loss == Loss::None ? rx::RxEventKind::DescriptorDecoded
+                                                          : rx::RxEventKind::DescriptorLost));
+        if (turn.loss == Loss::DescriptorOnly)
+            checkUnproven(std::span(b.frames_heard).subspan(before + 1), turn.sent);
         const SampleTime end = b.sent_at.back();
         const SampleTime start = end - tx::renderedAckSamples();
         if (start < 0 || end > static_cast<SampleTime>(b.air.size())) return false;
@@ -244,7 +273,7 @@ struct Transfer {
         CHECK(word.has_value());
         if (!word || word->type != wire::AckType::Ack) return false;
         CHECK(std::ranges::equal(audio, tx::renderAck(*word, key, call.peer.peak)));
-        CHECK(word->move_epoch == (turn.lose_after_chirp ? 0 : turn.epoch));
+        CHECK(word->move_epoch == (turn.loss == Loss::None ? turn.epoch : 0));
         CHECK(word->group == (stream.receiver_next & 0x3FU) && word->frame_mask == 0);
         word->rung = turn.command;
         const auto reply = tx::renderAck(*word, key, call.peer.peak);
@@ -290,6 +319,17 @@ void checkTurns(std::span<const Turn> turns) {
     transfer.finish(answers);
 }
 
+void checkEpochCap(Loss loss) {
+    static_assert(link::kMaxOpenEpochs == 4);
+    const Turn turns[]{{kFirst, 0, kUp},
+                       {kUp, 1, kBack, false, loss},
+                       {kBack, 2, kUp, false, loss},
+                       {kUp, 3, kBack, false, loss},
+                       {kUp, 3},
+                       {kUp, 3}};
+    checkTurns(turns);
+}
+
 }  // namespace
 
 // Inject commands on the air until the OFDM policy issues them. The lost ACK
@@ -310,14 +350,13 @@ ULTRA_TEST(aRepeatedOfdmCommandRecutsOnlyOnce) {
 // Keep only the anchors so B's real ACKs cannot confirm a new epoch. The
 // fourth change is refused. The next intact descriptor settles the third.
 ULTRA_TEST(anOfdmSenderRefusesACommandPastTheEpochCap) {
-    static_assert(link::kMaxOpenEpochs == 4);
-    const Turn turns[]{{kFirst, 0, kUp},
-                       {kUp, 1, kBack, false, true},
-                       {kBack, 2, kUp, false, true},
-                       {kUp, 3, kBack, false, true},
-                       {kUp, 3},
-                       {kUp, 3}};
-    checkTurns(turns);
+    checkEpochCap(Loss::AfterChirp);
+}
+
+// Preserve the clean DATA while losing only the three descriptors. Each
+// failed read has measurements, but none confirms the sender's new rung.
+ULTRA_TEST(cleanOfdmMembersCanLookStrongAtAnUnprovenRung) {
+    checkEpochCap(Loss::DescriptorOnly);
 }
 
 }  // namespace ultra::engine
