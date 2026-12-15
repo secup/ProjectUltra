@@ -1,6 +1,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <optional>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -20,11 +21,13 @@ namespace {
 // everyShapedFrameAStationKeysHasAThreshold ties the rows to the frames a station keys).
 std::vector<RobustFrameThreshold> framesOf(Modulation modulation) {
     std::vector<RobustFrameThreshold> frames;
+    const std::optional<phy::ShapedEnvelope>& shaped = phy::robustModem(modulation).shaped;
+    CHECK(shaped.has_value());
+    if (!shaped) return frames;
     for (const test::RobustAwgnThreshold& row : test::kRobustAwgnThresholds)
         if (row.modulation == modulation)
-            frames.push_back({row.air_bits, phy::robustModem(modulation)
-                                                .shaped->bit_information(
-                                                    std::pow(10.0, row.cell_sinr_50_db / 10.0))});
+            frames.push_back({row.air_bits,
+                              shaped->bit_information(std::pow(10.0, row.cell_sinr_50_db / 10.0))});
     return frames;
 }
 

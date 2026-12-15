@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -42,75 +43,92 @@ struct Sums {
         : cross(carriers), px(carriers), py(carriers), cells(carriers) {}
 };
 
-// One clip ratio's effect on `air_bits` frames: kRobustClipFrames seeded payloads, the same for
-// every ratio.
-RobustClipEffect measureEffect(Modulation modulation, std::size_t air_bits, double clip_ratio) {
-    const phy::RobustModem& modem = phy::robustModem(modulation);
-    assert(modem.shaped && modem.air_bits(air_bits) == air_bits);
-    const phy::ShapedEnvelope& shaped = *modem.shaped;
+// A frame's matched cells by carrier: each distinct cell frequency once, ascending, and each
+// cell's index among them.
+struct CellCarriers {
+    std::vector<double> carrier_hz;
+    std::vector<std::size_t> carrier_of;
+};
+
+CellCarriers cellCarriers(const phy::ShapedEnvelope& shaped, std::size_t air_bits) {
     const std::size_t cells = shaped.matched_cells(air_bits);
     std::vector<double> cell_hz(cells);
     shaped.cell_hz(air_bits, cell_hz);
-    std::vector<double> carrier_hz = cell_hz;
-    std::ranges::sort(carrier_hz);
-    carrier_hz.erase(std::ranges::unique(carrier_hz).begin(), carrier_hz.end());
-    std::vector<std::size_t> carrier_of(cells);
+    CellCarriers out{.carrier_hz = cell_hz, .carrier_of = std::vector<std::size_t>(cells)};
+    std::ranges::sort(out.carrier_hz);
+    out.carrier_hz.erase(std::ranges::unique(out.carrier_hz).begin(), out.carrier_hz.end());
     for (std::size_t c = 0; c < cells; ++c)
-        carrier_of[c] = static_cast<std::size_t>(std::ranges::lower_bound(carrier_hz, cell_hz[c]) -
-                                                 carrier_hz.begin());
+        out.carrier_of[c] = static_cast<std::size_t>(
+            std::ranges::lower_bound(out.carrier_hz, cell_hz[c]) - out.carrier_hz.begin());
+    return out;
+}
 
+// kRobustClipFrames seeded payloads of `air_bits`, the same for every ratio.
+std::vector<std::vector<std::uint8_t>> clipPayloads(std::size_t air_bits) {
     std::vector<std::vector<std::uint8_t>> payloads(kRobustClipFrames,
                                                     std::vector<std::uint8_t>((air_bits + 7) / 8));
     std::uint64_t state = kPayloadSeed;
     for (std::vector<std::uint8_t>& payload : payloads)
         for (std::uint8_t& byte : payload)
             byte = static_cast<std::uint8_t>(splitmix64Next(state));
+    return payloads;
+}
 
+// The effect per carrier from its sums: the Bussgang decomposition Y = a X + D, a = sum(Y conj X) /
+// sum|X|^2, per cell, over the read's noise gain: the matched read is an unwindowed DFT of a symbol
+// (a carrier of amplitude A reads A N / 2), so real white noise of variance s^2 reads N s^2 per
+// cell, and x is the PEP over the noise per sample. A common scale: it moves no pick.
+RobustClipEffect effectOf(double clip_ratio, const std::vector<double>& carrier_hz,
+                          const Sums& sums, const AdjacentPowers& mask) {
+    RobustClipEffect effect{.clip_ratio = clip_ratio,
+                            .carrier_hz = carrier_hz,
+                            .coherent = std::vector<double>(carrier_hz.size()),
+                            .distortion = std::vector<double>(carrier_hz.size()),
+                            .mask_powers = mask,
+                            .mask_dbc = adjacentChannelDbc(mask)};
+    for (std::size_t k = 0; k < carrier_hz.size(); ++k) {
+        const double n = static_cast<double>(sums.cells[k]) * kNoiseGain;
+        const double coherent_sum = std::norm(sums.cross[k]) / sums.px[k];
+        effect.coherent[k] = coherent_sum / n;
+        effect.distortion[k] = std::max(sums.py[k] - coherent_sum, 0.0) / n;
+    }
+    return effect;
+}
+
+// One clip ratio's effect on `air_bits` frames of a shaped modem.
+RobustClipEffect measureEffect(Modulation modulation, std::size_t air_bits, double clip_ratio) {
+    const phy::RobustModem& modem = phy::robustModem(modulation);
+    assert(modem.shaped && modem.air_bits(air_bits) == air_bits);
+    const phy::ShapedEnvelope& shaped = *modem.shaped;
+    const CellCarriers carriers = cellCarriers(shaped, air_bits);
+    const std::size_t cells = carriers.carrier_of.size();
     std::vector<float> clean;
     std::vector<dsp::Complex> x(cells);
     std::vector<dsp::Complex> y(cells);
-    {
-        PeakControl control = robustPeakControl(modulation);
-        control.clip_ratio = clip_ratio;
-        Sums sums(carrier_hz.size());
-        AdjacentPowers mask{};
-        for (const std::vector<std::uint8_t>& air : payloads) {
-            clean.clear();
-            modem.modulate(air, air_bits, 1.0, clean);
-            const Controlled controlled = controlPeak(clean, control, 1.0);
-            mask += onAirAdjacentPowers(controlled.samples, maskChannel());
-            shaped.matched_read(clean, air_bits, x);
-            shaped.matched_read(
-                std::span<const float>(controlled.samples).subspan(controlled.lead, clean.size()),
-                air_bits, y);
-            for (std::size_t c = 0; c < cells; ++c) {
-                const std::size_t k = carrier_of[c];
-                const std::complex<double> xc(x[c]);
-                const std::complex<double> yc(y[c]);
-                sums.cross[k] += yc * std::conj(xc);
-                sums.px[k] += std::norm(xc);
-                sums.py[k] += std::norm(yc);
-                ++sums.cells[k];
-            }
+    PeakControl control = robustPeakControl(modulation);
+    control.clip_ratio = clip_ratio;
+    Sums sums(carriers.carrier_hz.size());
+    AdjacentPowers mask{};
+    for (const std::vector<std::uint8_t>& air : clipPayloads(air_bits)) {
+        clean.clear();
+        modem.modulate(air, air_bits, 1.0, clean);
+        const Controlled controlled = controlPeak(clean, control, 1.0);
+        mask += onAirAdjacentPowers(controlled.samples, maskChannel());
+        shaped.matched_read(clean, air_bits, x);
+        shaped.matched_read(
+            std::span<const float>(controlled.samples).subspan(controlled.lead, clean.size()),
+            air_bits, y);
+        for (std::size_t c = 0; c < cells; ++c) {
+            const std::size_t k = carriers.carrier_of[c];
+            const std::complex<double> xc(x[c]);
+            const std::complex<double> yc(y[c]);
+            sums.cross[k] += yc * std::conj(xc);
+            sums.px[k] += std::norm(xc);
+            sums.py[k] += std::norm(yc);
+            ++sums.cells[k];
         }
-        RobustClipEffect effect{.clip_ratio = clip_ratio,
-                                .carrier_hz = carrier_hz,
-                                .coherent = std::vector<double>(carrier_hz.size()),
-                                .distortion = std::vector<double>(carrier_hz.size()),
-                                .mask_powers = mask,
-                                .mask_dbc = adjacentChannelDbc(mask)};
-        for (std::size_t k = 0; k < carrier_hz.size(); ++k) {
-            // The Bussgang decomposition Y = a X + D, a = sum(Y conj X) / sum|X|^2, per cell, over
-            // the read's noise gain: the matched read is an unwindowed DFT of a symbol (a carrier
-            // of amplitude A reads A N / 2), so real white noise of variance s^2 reads N s^2 per
-            // cell, and x is the PEP over the noise per sample. A common scale: it moves no pick.
-            const double n = static_cast<double>(sums.cells[k]) * kNoiseGain;
-            const double coherent_sum = std::norm(sums.cross[k]) / sums.px[k];
-            effect.coherent[k] = coherent_sum / n;
-            effect.distortion[k] = std::max(sums.py[k] - coherent_sum, 0.0) / n;
-        }
-        return effect;
     }
+    return effectOf(clip_ratio, carriers.carrier_hz, sums, mask);
 }
 
 }  // namespace
@@ -135,16 +153,18 @@ const RobustClipEffect& robustClipEffect(Modulation modulation, std::size_t air_
 
 RobustClipChoice robustClipChoice(Modulation modulation,
                                   std::span<const RobustFrameThreshold> frames) {
-    assert(!frames.empty());
+    const std::optional<phy::ShapedEnvelope>& shaped = phy::robustModem(modulation).shaped;
+    assert(shaped && !frames.empty());
     RobustClipChoice choice{.clip_ratio = kRobustClipRatios.front(),
                             .required_db = std::vector<double>(
                                 kRobustClipRatios.size(), -std::numeric_limits<double>::infinity()),
                             .least_db = std::numeric_limits<double>::infinity()};
+    if (!shaped) return choice;  // only a shaped modem's clip is chosen (robustClip)
     for (const RobustFrameThreshold& frame : frames) {
         assert(frame.information > 0.0 && frame.information < 1.0);
         const NeedModel model(
             robustClipEffect(modulation, frame.air_bits, kRobustClipRatios.front()).carrier_hz,
-            phy::robustModem(modulation).shaped->bit_information);
+            shaped->bit_information);
         for (std::size_t i = 0; i < kRobustClipRatios.size(); ++i) {
             const RobustClipEffect& effect =
                 robustClipEffect(modulation, frame.air_bits, kRobustClipRatios[i]);
