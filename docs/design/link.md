@@ -644,9 +644,19 @@ receiver does not know the rung, so it cannot key by it.
   - A miss waits as for the longest shape the rung admits.
   - A strong short ACK is decided at its own end (rx's early decision), which is where the saving
     is realised.
-- The two-code search roughly doubles the per-turn false acceptance on noise. That is the
-  measured 4.5e-7 for the full code plus 3.5e-7 for the short one (ACK.md), about 8e-7 a turn.
-  It is measured again on the two-shape receiver.
+- The commanded rung plays no part (Codex). A lost or ignored command, alone or with a lost
+  descriptor, leaves the two ends disagreeing about the NEXT rung, but never about the one being
+  acknowledged:
+  - the sender knows the rung it sent;
+  - the receiver keys the short ACK only on a rung it read from the burst itself (the sealed
+    descriptor, or a member decoded at that rung);
+  - anything less gets the full ACK, which the sender always also tries.
+  The fallback is common to both ends: the full ACK.
+- The two-code search raises the per-turn false acceptance on noise to at most the sum of the two
+  codes' rates: 4.5e-7 for the full code and 3.5e-7 for the short one (ACK.md), about 8e-7 a
+  turn. It need not double exactly (Codex): D / 2^24 is exact only for all-refusal noise offers
+  under a uniform independent key, and with a real word sent it is a proxy. It is measured
+  again on the two-shape receiver, and a smoke run's zero is no tail bound.
 
 **Changes, by owner.** The ACK word, its 56 bits and its seal do not change.
 - phy (Mac): the ACK's air shapes as a table, each with its sync and air bits (today one entry,
@@ -666,7 +676,10 @@ receiver does not know the rung, so it cannot key by it.
   - the sender decodes either shape;
   - the answer envelope and the next burst's due time per shape;
   - the table's re-derivation;
-  - an unchanged air for any rung whose table entry is full.
+  - an unchanged air for any rung whose table entry is full;
+  - lost-command transitions across the length boundary: a command to a short-admitting rung,
+    and one away from it, each lost, then ignored, then lost with the next descriptor. In every
+    case the ACK keyed and the sender's expectation must agree, or fall back to the full ACK.
 
 **Measurements, after the timing fix lands.** Seeds come from Mac's reservation list.
 1. ACK loss for both shapes on the fixed production receiver, with paired seeds, on the four
