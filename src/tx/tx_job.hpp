@@ -15,6 +15,8 @@
 
 namespace ultra::tx {
 
+class OfdmRenderCache;
+
 // One frame's coded air bits, packed MSB-first as fec::Codec::encode writes them, a whole number
 // of symbols of `modulation` (phy::robustAirBits).
 struct TxFrame {
@@ -67,5 +69,7 @@ std::vector<float> voxLeadIn(std::size_t samples, double peak);
 // voxLeadIn (0 under PTT), then the frames: each by robustFrame, in order, or as one robustBurst,
 // or as one ofdmBurst.
 std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in);
+// The same audio, an OfdmBurst's frames taken from `cache` where it holds them (at its peak).
+std::vector<float> renderJob(const TxJob& job, std::size_t lead_in, OfdmRenderCache& cache);
 
 }  // namespace ultra::tx

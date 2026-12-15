@@ -10,6 +10,7 @@
 
 #include "base/units.hpp"
 #include "tx/ofdm_burst.hpp"
+#include "tx/ofdm_render_cache.hpp"
 #include "tx/robust_frame.hpp"
 
 namespace ultra::tx {
@@ -41,8 +42,9 @@ std::vector<float> voxLeadIn(std::size_t samples, double peak) {
 
 namespace {
 
-// An OfdmBurst job's audio (ofdmBurst): every frame one member of the job's rung and geometry.
-std::vector<float> ofdmBurstAudio(const TxJob& job, double peak) {
+// An OfdmBurst job's audio (ofdmBurst, or the cache's burst): every frame one member of the job's
+// rung and geometry.
+std::vector<float> ofdmBurstAudio(const TxJob& job, double peak, OfdmRenderCache* cache) {
     assert(job.geometry != nullptr);
     const std::size_t air_bits = job.frames.front().air_bits;
     const std::optional<phy::OfdmShape> shape = phy::ofdmShape(*job.geometry, job.rung, air_bits);
@@ -54,18 +56,26 @@ std::vector<float> ofdmBurstAudio(const TxJob& job, double peak) {
         assert(frame.air_bits == air_bits);
         airs.push_back(frame.air);
     }
-    return ofdmBurst(tables, job.rung,
-                     OfdmBurstAirs{.descriptor = job.descriptor_air, .members = airs}, job.order,
-                     peak)
-        .samples;
+    const OfdmBurstAirs burst_airs{.descriptor = job.descriptor_air, .members = airs};
+    if (cache != nullptr) return cache->burst(tables, job.rung, burst_airs, job.order).samples;
+    return ofdmBurst(tables, job.rung, burst_airs, job.order, peak).samples;
 }
 
 }  // namespace
 
+std::vector<float> renderJob(const TxJob& job, std::size_t lead_in, OfdmRenderCache& cache) {
+    if (job.shape != TxShape::OfdmBurst || job.frames.empty())
+        return renderJob(job, cache.peak(), lead_in);
+    std::vector<float> audio = voxLeadIn(lead_in, cache.peak());
+    const std::vector<float> rendered = ofdmBurstAudio(job, cache.peak(), &cache);
+    audio.insert(audio.end(), rendered.begin(), rendered.end());
+    return audio;
+}
+
 std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in) {
     std::vector<float> audio = voxLeadIn(lead_in, peak);
     if (job.shape == TxShape::OfdmBurst && !job.frames.empty()) {
-        const std::vector<float> rendered = ofdmBurstAudio(job, peak);
+        const std::vector<float> rendered = ofdmBurstAudio(job, peak, nullptr);
         audio.insert(audio.end(), rendered.begin(), rendered.end());
         return audio;
     }

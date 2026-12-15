@@ -77,6 +77,11 @@ class SenderTurns {
     // A burst planned (next) whose end is not yet known (sent): no bound on its answer exists yet.
     bool awaitingEnd() const { return arq_.awaitingAck() && !window_; }
     const PeerTiming& timing() const { return timing_; }
+    // The rung and chirp mark the next burst goes at, and the frames it may carry new, unless an
+    // answer moves them first: what the sender renders ahead.
+    RungCode rung() const { return rung_; }
+    bool mark() const { return mark_; }
+    std::vector<std::uint16_t> ahead() const { return arq_.unsent(window_for_(rung_)); }
 
     // The burst's air ended at `end`: its chirp's start plus tx's length for its shape and W, peak
     // control's tail included, the same end the receiver keys from (RungCommander's BurstLength).

@@ -51,6 +51,15 @@ that, and `tx` makes it audio.
     of link's window into rx's; `ackEndOfSync(sync)` is the ACK's end on the air (sync + 74,752),
     not the sync plus the whole rendered length.
 
+- `OfdmRenderCache` (M5 S4, engine.md Turn timing): a burst's frames rendered alone and kept.
+  `burst(tables, rung, airs, order)` is `ofdmBurst`'s burst sample for sample, from kept frames
+  where it has them: a member is keyed by (geometry, rung, air), the head by (geometry, the
+  descriptor's air or member 0's with the rung, order). `prepare` renders a member before its
+  burst. The joins are made at assembly on copies, never kept, so a member resent next to other
+  neighbours joins them afresh (`aBurstFromCachedFramesIsTheFreshBurst`: a resend in a new order,
+  the other chirp order, no descriptor). A frame no burst used in the last 2 is dropped. The
+  steps it is built from are public: `ofdmBurstHead`, `ofdmBurstMember`, `assembleBurst`.
+
 The OFDM frame on the air is proposed below (M4); the burst and the TX job follow with their
 milestones.
 
@@ -352,7 +361,7 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
   | 12 64QAM R2/3 | 2.0, 2.2 | 2.5, 2.0 |
   | 13 64QAM R3/4 | 2.0, 2.2 | 2.5, 2.2 |
 - **Member joins.** Each member is rendered and limited on its own when queued (M5: a resend reuses
-  its audio). After the ACK, `assembleMembers` overlap-adds them at their frame stride and runs the
+  its audio, `OfdmRenderCache`). After the ACK, `assembleMembers` overlap-adds them at their frame stride and runs the
   join pass, `limitJoins` at the PEP: the final limit's runs on each join alone, with its own run
   levels.
   - At a join, the previous member's last symbol and the next one's LTS precursor add; their sum

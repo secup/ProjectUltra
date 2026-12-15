@@ -77,6 +77,21 @@ inline OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung,
                      peak);
 }
 
+// ofdmBurst's three steps, for a caller that keeps rendered frames (OfdmRenderCache). Each frame
+// renders alone, so its audio is a function of its arguments only.
+// The burst's first frame: the anchor in `order` with the descriptor (at kDescriptorRung's held
+// clip and limit), or with member 0 when `airs` has no descriptor.
+struct OfdmFrameOnAir;
+OfdmFrameOnAir ofdmBurstHead(const phy::OfdmTables& tables, RungCode rung,
+                             const OfdmBurstAirs& airs, sync::ChirpOrder order, double peak);
+// A member after the head, alone, at `rung`'s held clip and limit.
+OfdmFrameOnAir ofdmBurstMember(const phy::OfdmTables& tables, RungCode rung,
+                               std::span<const std::uint8_t> air, double peak);
+// The frames joined (the head first, then the members after it) and held at `peak`: `members`
+// counts the burst's members, the head's included when there is no descriptor.
+OfdmBurst assembleBurst(const phy::OfdmShape& member, std::span<const OfdmFrameOnAir> frames,
+                        std::size_t members, bool descriptor, double peak);
+
 // The common gain a key-down takes when its envelope (envelopePeak) is over `peak`: every sample
 // scaled by peak / that envelope, so references and data keep their ratio, nothing moves and the
 // length holds; audio at or under `peak` is left as it is. Returns the gain applied (1 if none).
