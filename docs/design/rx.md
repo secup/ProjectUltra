@@ -1468,22 +1468,71 @@ exclude decoding and cannot guarantee a scheduling deadline.
 `rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives
 the window (`AckWindow`: the first and last sample the ACK may start at, 1.5 s apart; the
 session's CFO; the block's acceptance). `AckReceiver` keeps the analytic stream for the window,
-searches it as the stream arrives, and decides at an ACK's own end plus `decisionLag()` when its
-sync clears what noise alone reaches in the window and its block checks; otherwise once the latest
-ACK the window allows has ended, plus `decisionLag()`.
+searches it as the stream arrives, times the ACK on its whole word, and decides at the end of a
+word whose sync clears what noise alone reaches in the window, plus `decisionLag()`, when its
+block checks; otherwise once the latest ACK the window allows has ended, plus `decisionLag()`.
 
-- **The sync search.** Every eighth of a symbol (128 samples) across the window, one FFT mixed by
-  -CFO reads the 16 tones. The best start is the one with the most Costas tones' energy summed
+- **The search.** Every eighth of a symbol (128 samples), one FFT mixed by -CFO reads the 16
+  tones, from the window's first start to a quarter symbol past its last (the word timing's reach,
+  below), and on to the last start's word end.
+- **The sync: the early decision's evidence.** At each start, the Costas tones' energy summed
   over the 12 sync symbols. Its statistic is that energy over the noise per bin, the median of the
-  bins between the tones read over the window, over ln 2 (the median of an exponential law), so a
-  strong ACK in the window doesn't raise it. The start does not depend on the noise (one scale for
-  the window), so a noise estimate that is unavailable never hides an ACK. Positions in digital
+  bins between the tones read over the sync's positions, over ln 2 (the median of an exponential
+  law), so a strong ACK in the window doesn't raise it. Positions in digital
   silence (every sample exactly zero: a muted input, the peer keyed late) are not noise samples
   and leave the median, which over a mostly silent window was 0 and called a clean late ACK
   silence (Codex, #109). A noiseless ACK's statistic is infinite. On noise alone the statistic is
   Gamma(12, 1), and a 1.5 s window's maximum behaves as that of about 212 independent hypotheses
   a second (`ack_probe noise --trials 20000 --seed 1`: median
-  24.5, p99 31.5, p99.9 35.1, max 42.1; the model's p99.9, about 35).
+  24.5, p99 31.5, p99.9 35.1, max 42.1; the model's p99.9, about 35). The sync decides when an
+  early decode may come; it times the ACK only where no word is evidenced (below).
+- **Timing: the whole word.** The word's energy at a start is each sync symbol's on its own tone
+  plus each data symbol's on its strongest tone (its bits are unknown until decoded: the
+  likelihood's maximum over the 16 tones it may be), over the 72 symbols, weighed at each start
+  once its word has arrived (`wordEnergy`). The ACK is decoded at the start whose word holds the
+  most, when that word is evidenced (below).
+  - The mechanism [C]. The Costas property bounds the sync against itself only (phy.md, Tone
+    ACK): a start whole symbols off the ACK's own reads the sync's symbols off their tones. The
+    ACK's data are not a shifted Costas array: a start whole symbols into them meets the sync's
+    tones on Binomial(12, 1/16) symbols (P(>= 2) = 17 %, P(>= 3) = 3.5 % at one alignment, about
+    60 alignments an ACK), each at the data's energy. When a fade leaves the 12 sync symbols weaker
+    than the data after them, two or three chance matches outweigh the sync.
+  - What it cost [M]. The search took the start with the largest sync sum and decoded there: on
+    ITU Good, Moderate and Poor every miss at +5 and +15 dB was timed 13 to 60 whole symbols late,
+    the same seeds at both SNRs: a floor that did not shrink with SNR (table below). With the window
+    cut to 5 ms around the ACK (`ack_probe --window-s 0.005`: the timing given, a diagnosis only, as
+    it also changes the starts and the early bound) every one of those points decoded 200 of 200.
+  - Why the word is not outweighed by its own data [C]. Read from the ACK's own start, the word
+    holds each of the ACK's 72 symbols at its energy. From a start d whole symbols off, each ACK
+    symbol it reads, it reads no better (a sync symbol off its tone reads noise; a data symbol at a
+    sync position counts only on a chance match; at a data position, the same strongest tone), and
+    it loses the |d| symbols it no longer covers. Without noise the difference is the energy of the
+    symbols the shift loses or reads off their tone, never negative, whatever gain the channel
+    gives each symbol.
+  - The starts run a quarter symbol past the window's last [M]. The channel delays the heard word
+    (ITU Moderate's second path by 1 ms, Poor's by 2 ms), so an ACK at the window's last start is
+    best aligned past it. A search that stopped at the last start compared a word a fraction of a
+    symbol off with the word a whole symbol early, aligned on the delayed path, and lost the ACK to
+    it: with the ACK at the window's last start, 70 of 200 on Moderate and 122-124 on Poor, at
+    +5 and +15 dB. The word timing's reach (256 samples) covers the design channel's 2 ms (96
+    samples) and half a search step; the starts it adds count in the early bound's n.
+  - Evidenced [C, M]. On noise alone the word's energy over the noise per bin is a sum of 12
+    Exp(1) and 60 maxima of 16 Exp(1) (`rx/tone_word_law.hpp`; a maximum of 16 Exp(1) is the sum
+    of Exp(1) / j, j = 1..16: mean 214.8, standard deviation 10.3). Its level that noise alone
+    clears at one start with probability 0.05 / n (n the window's starts: Bonferroni, so anywhere in
+    the window with probability at most 0.05) is the saddlepoint's (Lugannani-Rice), 257.2 for a
+    1.5 s window [C]; 40,000 drawn words put the levels for 1 % and 0.1 % within their binomial
+    error (`test_tone_word_law.cpp`) [M]. The ACK is decoded at the best word when that word clears
+    it, and at the best sync's start otherwise. On noise alone the best word is where the data look
+    most like symbols, and the decoder offers the check more blocks there: timed on the best word in
+    every window, 200 windows of noise offered 13.0 blocks a window (10.5 distinct 24-bit seeds)
+    against 9.8 (8.0) at the sync's best, false accepts 6.3e-7 a window against 4.7e-7 [M]. The
+    level decides where the window decodes, never whether: each window still decodes its timing.
+  - The early decision decodes at the timing among the starts up to its sync and the word timing's
+    reach past it (every start of an ACK whose data could have raised that sync), and the last
+    decision at the window's timing. The word timing then refines it within two search steps
+    (below). Two timings within that reach of each other are one: a decode refused at one is not
+    run again at the other.
 - **No threshold.** The receiver always decodes its best timing and lets the block's check
   decide (docs/design/phy.md, Tone ACK). A threshold would only add misses: a strong interferer
   passes any threshold, and noise alone is refused by the CRC.
@@ -1491,26 +1540,35 @@ ACK the window allows has ended, plus `decisionLag()`.
   decision landed at the answer's deadline by construction (G + lag - the peer's deaf_after past
   it), and every sample of the station's own path after it was lateness (Codex, 2026-12-14: a
   default station 68 samples over, a slow one 0.8 s, with nothing rendered). Each start's sync is
-  summed as soon as its 12 symbols have arrived, and the best start so far pends when its
+  summed as soon as its 12 symbols have arrived, and the best sync so far pends when its
   statistic, on the noise read through its sync, clears the Gamma(12, 1) tail at 0.05 / n (n the
   window's starts: Bonferroni, so noise alone clears it anywhere in the window with probability at
-  most 0.05). A pending start is decoded once its word has ended, plus the lag, before any start
-  the stream completes later, so the decisions are the same whatever the pushes' sizes. A block
-  that checks decides the window; one refused is kept, and only a later, higher maximum above the
-  bound is decoded early again. At the latest end the window's best start is decoded as before,
-  unless it is the one refused early (the same decode, not run twice).
-  - The check's false accepts: a window decodes once plus once per maximum above the bound, so
-    noise alone decodes a second time in at most 5 % of windows, and false accepts rise by at most
-    that share. `AckEvent::attempts` counts a window's decodes, `early` its path.
+  most 0.05). A pending sync is decoded once its word has ended, plus the lag, at the timing
+  among the starts up to it, before any start the stream completes later, so the decisions are the
+  same whatever the pushes' sizes. A block that checks decides the window; one refused is kept,
+  and only a later, higher sync above the bound decodes early again, and only at another timing.
+  At the latest end the window's timing is decoded, unless an early decode was refused at it (the
+  same decode, not run twice).
+  - When the sync of a data alignment pends rather than the ACK's own (the faded sync above), the
+    decode comes at that alignment's word end, up to 60 symbols (1.28 s) after the ACK's own end,
+    still before the window's latest: the latency's maximum below [M].
+  - The check's false accepts [C]. A window decodes once, plus once per sync that clears the bound
+    as a new maximum at a timing not yet decoded. Noise alone clears the bound at a start with
+    probability 0.05 / n, so the expected number of starts above it, and of extra decodes, is at
+    most 0.05 a window (linearity: no independence between neighbouring starts is needed). Each
+    decode offers the check at most 16 blocks (the decoder's iteration limit), and wire's 24-bit
+    check accepts a block under one key once in 2^24: a false ACK at most 1.05 x 16 x 2^-24 =
+    1.0e-6 a turn, as before; measured below. `AckEvent::attempts` counts a window's decodes,
+    `early` its path.
   - A working ACK clears the bound by far (the statistic's mean is 12 (1 + SNR per bin), and a
     bin's SNR is the in-band SNR plus 18 dB: about 200 at -6 dB, the bound about 30), so it decides
     about one ACK after it starts. A sync that is not an ACK's costs one refused decode; the ACK
-    after it decodes if its sync is higher, as before. A weaker ACK after a stronger refused sync is
-    missed, as before: the search decodes its best timing only.
-- **Word timing.** The sync is 12 symbols of 72, and alone it timed the ACK poorly near the floor
-  (at -12 dB, 20 of 31 failures were mistimed by more than 16 samples). From the sync's best, the
-  timing that holds the most of the whole word's energy wins (each sync symbol's own tone, each
-  data symbol's strongest), searched ±256 samples in 16-sample steps.
+    after it decodes early if its sync is higher, and at the window's latest otherwise when its
+    word is the window's best. A weaker word after a stronger refused one is missed: the search
+    decodes its best timing only.
+- **Word timing.** From the timing on the search grid, the timing that holds the most of the
+  word's energy, searched ±256 samples in 16-sample steps, and not past the latest start whose
+  word has arrived.
 - **Decode.** `Fsk16Demodulator` reads the 60 data symbols at that timing, and fec decodes under
   the window's acceptance. The event carries the block, the timing, the sync statistic and the
   word's carrier SNR. A window whose every position is digital silence is empty: sync 0 and no
@@ -1520,9 +1578,60 @@ ACK the window allows has ended, plus `decisionLag()`.
   Kept to exactly 2 s, the start's first two search steps fell out of a window opened at the
   limit (Codex, #109).
 
-Cost: a 1.5 s window is about 650 FFTs for the search and 2,400 for the word timing. Measured in
-Release on an Apple M-series, 13 ms per window (median of 32; 6 s of audio's analytic filter
-included).
+Measured before and after [M], with `tools/ack_probe` (docs/design/tools.md), paired by seed
+(seeds 57401-57600, 200 ACKs a point; before is the receiver timed on its sync alone, through the
+same tool): a 3 Hz dial, the window told the CFO 0.15 Hz off on AWGN and 0.8 Hz on fading, the ACK
+at a uniform place in its 1.5 s window, at its first start (`--place-s 0`, the most room for late
+alignments) or at its last (`--place-s 1.5`). Decoded of 200, before -> after:
+
+| Channel, SNR | uniform | first start | last start |
+| --- | ---: | ---: | ---: |
+| Good, +5 dB | 199 -> 200 | 197 -> 200 | 200 -> 200 |
+| Good, +15 dB | 199 -> 200 | 197 -> 200 | 200 -> 200 |
+| Moderate, +5 dB | 193 -> 200 | 184 -> 200 | 200 -> 200 |
+| Moderate, +15 dB | 193 -> 200 | 185 -> 200 | 200 -> 200 |
+| Poor, +5 dB | 184 -> 200 | 166 -> 200 | 200 -> 200 |
+| Poor, +15 dB | 185 -> 200 | 165 -> 200 | 200 -> 200 |
+
+Every miss before was 13 to 60 whole symbols late. Down the fading curves (uniform):
+
+| SNR dB | Good | Moderate | Poor |
+| ---: | ---: | ---: | ---: |
+| -12 | 100 -> 103 | 88 -> 104 | 90 -> 111 |
+| -10 | 146 -> 149 | 137 -> 157 | 142 -> 166 |
+| -8 | 169 -> 171 | 175 -> 187 | 170 -> 192 |
+| -6 | 187 -> 190 | 189 -> 197 | 177 -> 198 |
+| -4 | 194 -> 195 | 191 -> 199 | 180 -> 200 |
+| -2 | 197 -> 198 | 191 -> 200 | 182 -> 200 |
+| 0 | 198 -> 199 | 191 -> 200 | 183 -> 200 |
+| +2 | 199 -> 200 | 193 -> 200 | 184 -> 200 |
+
+AWGN, the floor (uniform; and at the first and the last start from -13 to -11 dB):
+
+| SNR dB | uniform | first start | last start |
+| ---: | ---: | ---: | ---: |
+| -15 | 4 -> 6 | | |
+| -14 | 33 -> 37 | | |
+| -13 | 129 -> 131 | 126 -> 131 | 126 -> 126 |
+| -12 | 187 -> 187 | 193 -> 193 | 188 -> 188 |
+| -11 | 200 -> 200 | 200 -> 200 | 200 -> 200 |
+| -10 | 200 -> 200 | | |
+
+- One ACK of 10,800 decoded before and not after: on Poor at -12 dB (seed 57511) the best word,
+  barely evidenced, lay 5.9 symbols early, where the sync's start had decoded. 430 were rescued.
+- Latency past the ACK's end: the median is unchanged (40 to 51 ms); the maximum rises to 1.0 to
+  1.45 s where an ACK is rescued whose sync a data alignment outscored (it decides at that
+  alignment's word end). Decodes a window: 1.000 to 1.010, before and after alike.
+- Noise alone (200 windows, 10 ms pushes): false accepts 4.83e-7 a window (8.11 distinct 24-bit
+  seeds, 9.88 blocks offered, 1.005 decodes) against 4.75e-7 (7.96, 9.76, 1.000), standard error
+  2.8e-8: equal within 0.3 of it; the bound [C] is 1.0e-6 for both. With another call's ACK in
+  the window (its key refuses it, 200 a point): Good 6.0e-8 against 6.1-6.3e-8, Moderate 6.0e-8
+  against 7.8-8.1e-8, Poor 6.0e-8 against 1.02-1.06e-7 (+5 and +15 dB), AWGN -12 dB 8.9e-8 both:
+  decoded at its own timing, the other call's codeword converges, where a late timing wandered.
+- Cost [M]. The search reads each start's whole word: 1,133 FFTs a 1.5 s window where the sync
+  read 651, plus a maximum of 16 tones per data symbol at each start; the word timing reads its
+  2,376 as before. Release on an Apple M4 laptop under other jobs' load, 6 s of audio in 480-sample
+  pieces around one window: 17.0 ms against 15.2 ms (median of 32 windows), 0.3 % of real time.
 
 ## Measured (sim, Release, Apple M-series)
 
@@ -1594,6 +1703,21 @@ pushes of 1, 480 and 4801 samples, and comes in the push that reaches the latest
 decisionLag(), not one sample before. wire to air and back: an ACK word sealed under the call's
 ACK key (`wire::ackKey`), coded, modulated and heard at 0 dB decodes under that key to the same
 word, and is refused under the bare pair key and under the next call's seq.
+`tests/rx/test_ack_timing.cpp` (helpers shared with test_ack_receiver.cpp in `ack_air.hpp`): an
+ACK whose sync is 20 dB under its data (10 dB, AWGN) at three places in the first half of its
+window decodes at its own start, the same event in 480-sample pieces; ten ACKs at the window's
+last start through ITU Moderate at 15 dB decode, timed within a search step; 40 ACKs over ITU Poor
+at 15 dB all decode; under wire's check a mismatched call's ACK, its sync faded, is refused at its
+own start in one decode, and 100 windows of noise accept nothing in at most 105 decodes; 200
+windows of noise offer the check no more blocks searched whole than at one start, paired by noise,
+within two standard errors (8.85 against 10.70 a window); at -14 dB AWGN 40 ACKs are each timed
+within half a symbol, and at -12 dB 36 or more of them decode. Run once against the receiver timed
+on its sync alone, the faded-sync, Poor, mismatched-call and floor tests fail (6 checks, 38 of 40,
+the mismatched call's timing, 38 of 40); against the whole-word timing without the evidence level
+the blocks test fails (12.54 against 10.54, standard error 0.59); with the starts stopped at the
+window's last the delayed-channel test fails (3 of 10). `tests/rx/test_tone_word_law.cpp`: the
+word's levels for 1 % and 0.1 % and the sync's for 0.1 % against drawn words, within their
+binomial error.
 `tests/rx/test_member_timing.cpp`: a frame read 40 samples early is found within a sample (mean
 under 0.5, rms under 1) at the floors, 16-FSK -10 dB and DQPSK -2 dB, 8 seeds each; a span that
 holds no block over the search gives none.
