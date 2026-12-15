@@ -76,7 +76,6 @@ struct TransferResult {
 // and turnaround in it (v1's gate reported the same span). 0 unless delivered.
 double goodputBps(const TransferResult& result, std::size_t file_bytes);
 
-TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed,
-                           std::vector<Record>* log = nullptr);
+TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, CallLog* log = nullptr);
 
 }  // namespace ultra::sweep

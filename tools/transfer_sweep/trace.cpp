@@ -1,64 +1,162 @@
 #include "transfer_sweep/trace.hpp"
 
+#include <algorithm>
 #include <array>
+#include <map>
 #include <ostream>
-#include <sstream>
 #include <stdexcept>
 #include <string_view>
 
 #include "rx/rx_event.hpp"
 #include "transfer_sweep/accounting.hpp"
+#include "transfer_sweep/trace_index.hpp"
 
 namespace ultra::sweep {
 
 namespace {
 
-Observation kindOf(const engine::StationEvent& event) {
+std::string_view kindOf(const engine::StationEvent& event) {
     using Kind = engine::StationEventKind;
     using Frame = rx::RxEventKind;
     switch (event.kind) {
         case Kind::Calling:
-            return Observation::Calling;
+            return "calling";
         case Kind::Connected:
-            return Observation::Connected;
+            return "connected";
         case Kind::CallFailed:
-            return Observation::CallFailed;
+            return "call_failed";
         case Kind::Disconnected:
-            return Observation::Disconnected;
+            return "disconnected";
         case Kind::FrameSent:
-            return Observation::Sent;
+            return "sent";
         case Kind::FileSent:
-            return Observation::FileSent;
+            return "file_sent";
         case Kind::FileReceived:
-            return Observation::FileReceived;
+            return "file_received";
         case Kind::TransferFailed:
-            return Observation::TransferFailed;
+            return "transfer_failed";
         case Kind::FrameHeard:
-            if (event.frame_kind == Frame::DescriptorDecoded) return Observation::Descriptor;
-            if (event.frame_kind == Frame::DescriptorLost) return Observation::LostDescriptor;
-            return event.frame_kind == Frame::FrameDecoded ? Observation::Decoded
-                                                           : Observation::Failed;
+            if (event.frame_kind == Frame::DescriptorDecoded) return "descriptor";
+            if (event.frame_kind == Frame::DescriptorLost) return "descriptor_lost";
+            return event.frame_kind == Frame::FrameDecoded ? "decoded" : "failed";
         case Kind::AckHeard:
-            if (event.ack_answered) return Observation::Answered;
-            if (event.frame_kind == Frame::FrameDecoded) return Observation::Rejected;
-            return event.evidence.start == 0 ? Observation::Late : Observation::Missed;
+            if (event.ack_answered) return "ack_answered";
+            if (event.frame_kind == Frame::FrameDecoded) return "ack_rejected";
+            return event.evidence.start == 0 ? "ack_late" : "ack_missed";
     }
     throw std::logic_error("unknown station event");
 }
 
-void writePrefix(std::ostream& out, const Record& event) {
-    static constexpr std::array<std::string_view, 20> kNames{
-        "calling",       "connected",       "call_failed",  "disconnected",    "sent",
-        "decoded",       "failed",          "descriptor",   "descriptor_lost", "file_sent",
-        "file_received", "transfer_failed", "ack_answered", "ack_missed",      "ack_rejected",
-        "ack_late",      "data_sent",       "ack_sent",     "recut",           "covered"};
-    out << event.at << ',' << event.station << ','
-        << kNames.at(static_cast<std::size_t>(event.kind)) << ',';
-    if (event.rung != kNoRung || event.kind == Observation::AckSent)
-        out << static_cast<unsigned>(event.rung.value);
-    out << ',';
-    if (event.epoch >= 0) out << event.epoch;
-    out << ',';
+using Kind = engine::TraceKind;
+using Event = engine::CallTrace;
+
+// Off the audio path. Missing values stay empty, including the identity at
+// the other station when its chirp could not be associated.
+using Row = std::map<std::string_view, std::string>;
+constexpr auto kColumns = std::to_array<std::string_view>(
+    {"sample",     "station",   "event",    "rung",        "epoch",     "file_begin",
+     "file_end",   "call",      "turn",     "rx_burst",    "chirp_at",  "read_rung",
+     "descriptor", "slot",      "seq",      "repeat",      "offset",    "length",
+     "decoded",    "failed",    "slots",    "disposition", "requested", "accepted",
+     "ack_type",   "ack_group", "ack_mask", "ack_rung",    "ack_drive", "ack_epoch"});
+
+void write(std::ostream& out, const Row& fields, bool header = false) {
+    for (const auto key : kColumns) {
+        if (key != kColumns.front()) out << ',';
+        if (header)
+            out << key;
+        else if (const auto it = fields.find(key); it != fields.end())
+            out << it->second;
+    }
+    out << '\n';
+}
+
+void identity(Row& row, const Event& e, const TraceIndex& index) {
+    auto turn = e.turn;
+    auto burst = e.rx_burst;
+    if (turn) {
+        const auto it = std::ranges::lower_bound(index.pairs, turn, {}, &BurstPair::turn);
+        if (it != index.pairs.end() && it->turn == turn) burst = it->burst;
+    } else if (burst) {
+        const auto it = std::ranges::lower_bound(index.pairs, burst, {}, &BurstPair::burst);
+        if (it != index.pairs.end() && it->burst == burst) turn = it->turn;
+    }
+    row["call"] = std::to_string(e.call);
+    if (turn) row["turn"] = std::to_string(turn);
+    if (burst) row["rx_burst"] = std::to_string(burst);
+    if (e.chirp_at != engine::kTraceUnsetTime) row["chirp_at"] = std::to_string(e.chirp_at);
+    if (e.rung != kNoRung) row["rung"] = std::to_string(e.rung.value);
+    if (e.epoch != engine::kTraceUnsetEpoch) row["epoch"] = std::to_string(e.epoch);
+}
+
+void ackFields(Row& row, const Event& e) {
+    static constexpr auto kVerdicts =
+        std::to_array<std::string_view>({"", "applied", "own_rung", "unusable", "unobeyable",
+                                         "missed", "closed", "expired", "pending"});
+    static constexpr auto kDrive =
+        std::to_array<std::string_view>({"hold", "up", "down", "steady_hold"});
+    if (e.kind == Kind::AckDisposition)
+        row["disposition"] = kVerdicts.at(static_cast<std::size_t>(e.disposition));
+    if (!e.word_set) return;
+    row["ack_type"] = e.word.type == wire::AckType::Close ? "close" : "ack";
+    row["ack_group"] = std::to_string(e.word.group);
+    row["ack_mask"] = std::to_string(e.word.frame_mask);
+    row["ack_rung"] = std::to_string(e.word.rung.value);
+    row["ack_drive"] = kDrive.at(static_cast<std::size_t>(e.word.drive));
+    row["ack_epoch"] = std::to_string(e.word.move_epoch);
+}
+
+Row fieldsOf(const Event& e, char station, const TraceIndex& index) {
+    static constexpr auto kEvents = std::to_array<std::string_view>(
+        {"data_sent", "member", "ack_disposition", "late_ack", "acknowledged", "recut", "settled",
+         "ack_sent", "covered"});
+    Row row;
+    row["sample"] = std::to_string(e.at);
+    row["station"] = station;
+    row["event"] = kEvents.at(static_cast<std::size_t>(e.kind));
+    identity(row, e, index);
+    ackFields(row, e);
+    if (e.kind == Kind::DataKeyDown) {
+        row["slots"] = std::to_string(e.count);
+        row["descriptor"] = e.flag ? "1" : "0";
+    } else if (e.kind == Kind::Member) {
+        row["slot"] = std::to_string(e.slot);
+        row["seq"] = std::to_string(e.seq);
+        row["repeat"] = e.flag ? "1" : "0";
+    } else if (e.kind == Kind::Recut) {
+        row["requested"] = std::to_string(e.requested.value);
+        row["accepted"] = e.flag ? "1" : "0";
+    } else if (e.kind == Kind::Settled) {
+        if (e.read_rung != kNoRung) row["read_rung"] = std::to_string(e.read_rung.value);
+        row["decoded"] = std::to_string(e.count);
+        row["failed"] = std::to_string(e.failed);
+    }
+    if (e.kind == Kind::Member || e.kind == Kind::Acknowledged || e.kind == Kind::Covered) {
+        row["offset"] = std::to_string(e.offset);
+        row["length"] = std::to_string(e.length);
+    }
+    return row;
+}
+
+bool writeSide(std::ostream& out, const std::vector<Event>& records, char station,
+               const TraceIndex& index, FileCoverage& file) {
+    for (const auto& e : records) {
+        auto row = fieldsOf(e, station, index);
+        if (e.kind == Kind::Acknowledged || e.kind == Kind::Covered) {
+            const auto gaps = file.acknowledge(e.offset, e.length);
+            if (!gaps) return false;
+            // Retain header-only and duplicate stream observations. Count
+            // only the new file intervals, splitting around any holes.
+            for (const auto& part : *gaps) {
+                row["file_begin"] = std::to_string(part.begin);
+                row["file_end"] = std::to_string(part.end);
+                write(out, row);
+            }
+            if (!gaps->empty()) continue;
+        }
+        write(out, row);
+    }
+    return out.good();
 }
 
 }  // namespace
@@ -67,39 +165,22 @@ Record observe(const engine::StationEvent& event, char station) {
     return {event.at, station, kindOf(event)};
 }
 
-std::string rungHistogram(std::span<const Record> records) {
-    std::array<std::size_t, kMaxRungCode + 1> sent{};
-    for (const auto& record : records) {
-        if (record.kind != Observation::DataSent) continue;
-        if (record.rung == kNoRung) return {};
-        ++sent.at(record.rung.value);
+std::optional<TraceSummary> writeRecords(std::ostream& out, const CallLog& log,
+                                         std::size_t file_bytes) {
+    const auto index = indexTrace(log);
+    if (!index) return std::nullopt;
+    write(out, {}, true);
+    for (const auto& e : log.events) {
+        write(out, {{"sample", std::to_string(e.at)},
+                    {"station", std::string(1, e.station)},
+                    {"event", std::string(e.event)}});
     }
-    std::ostringstream out;
-    for (std::size_t i = 1; i < sent.size(); ++i) {
-        if (sent[i] == 0) continue;
-        if (out.tellp() > 0) out << ' ';
-        out << i << '=' << sent[i];
-    }
-    return out.str();
-}
-
-bool writeRecords(std::ostream& output, std::span<const Record> records, std::size_t file_bytes) {
-    output << "sample,station,event,rung,epoch,file_begin,file_end\n";
-    FileCoverage file(file_bytes);
-    for (const auto& record : records) {
-        if (record.kind == Observation::Covered) {
-            const auto gaps = file.acknowledge(record.offset, record.length);
-            if (!gaps) return false;
-            for (const auto& part : *gaps) {
-                writePrefix(output, record);
-                output << part.begin << ',' << part.end << '\n';
-            }
-        } else {
-            writePrefix(output, record);
-            output << ",\n";
-        }
-    }
-    return output.good();
+    FileCoverage a(file_bytes);
+    FileCoverage b(file_bytes);
+    if (!writeSide(out, log.sender, 'A', *index, a) ||
+        !writeSide(out, log.receiver, 'B', *index, b))
+        return std::nullopt;
+    return TraceSummary{index->sent_rungs, a.covered(), b.covered()};
 }
 
 }  // namespace ultra::sweep

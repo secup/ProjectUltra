@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 #include "base/units.hpp"
 #include "engine/data_geometry.hpp"
@@ -60,20 +61,22 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
     const auto limits = ceilings(engine::kDataOfdmGeometry, cell.first_rung, cell.snr_db);
     if (!limits) return std::nullopt;
     std::vector<CallSample> samples(plan.seeds);
-    std::vector<std::string> histograms(plan.seeds);
+    std::vector<TraceSummary> traces(plan.seeds);
     runSeeds(samples.size(), plan.jobs, [&](std::size_t i) {
         const auto seed = plan.first_seed + i;
-        std::vector<Record> events;
+        CallLog events;
         const auto run = runTransfer(cell, seed, &events);
-        histograms[i] = rungHistogram(events);
         auto& sample = samples[i];
         sample.elapsed_s = run.elapsed_s;
         if (run.connected_s > 0.0) sample.connect_s = run.connected_s;
         if (run.delivered) sample.delivered_bytes = cell.file_bytes;
         const auto name = std::to_string(row) + "-" + std::to_string(seed) + ".csv";
         std::ofstream log(plan.output / name);
-        if (!writeRecords(log, events, cell.file_bytes))
-            throw std::runtime_error("invalid call log");
+        auto trace = writeRecords(log, events, cell.file_bytes);
+        if (!trace || (run.a_sent && trace->acknowledged != cell.file_bytes) ||
+            (run.b_received && trace->covered != cell.file_bytes))
+            throw std::runtime_error("invalid call log " + name);
+        traces[i] = std::move(*trace);
         log.close();
         if (!log) throw std::runtime_error("incomplete call log");
     });
@@ -84,7 +87,8 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         detail << row << ',' << cell.snr_db << ',' << plan.first_seed + i << ',' << sample.elapsed_s
                << ',';
         if (sample.connect_s) detail << *sample.connect_s;
-        detail << ',' << sample.delivered_bytes << ',' << histograms[i] << '\n';
+        detail << ',' << sample.delivered_bytes << ',' << traces[i].sent_rungs << ','
+               << traces[i].acknowledged << ',' << traces[i].covered << '\n';
     }
     return CellResult{*limits, *summary};
 }
@@ -100,7 +104,7 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& [limit, s] = rows[i];
         out << limit.shannon_bps << ',' << limit.raw_bps << ',' << limit.occupied_hz << ','
-            << plan.arm << ",no_receiver_commands,station_only," << plan.fading_name << ','
+            << plan.arm << ",no_receiver_commands,call_trace," << plan.fading_name << ','
             << plan.snrs[i] << ',' << static_cast<unsigned>(plan.cell.first_rung.value) << ','
             << plan.cell.file_bytes << ',' << plan.first_seed << ',' << plan.seeds << ',';
         for (const auto& rate : {s.per_seed, s.per_airtime})
@@ -125,7 +129,8 @@ int measureCalls(const Plan& plan) {
     std::vector<CellResult> rows;
     std::ofstream detail(plan.output / "calls.csv");
     if (!detail) return 2;
-    detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs\n"
+    detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs,acknowledged_bytes,"
+              "covered_bytes\n"
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.snrs.size(); ++i) {

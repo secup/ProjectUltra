@@ -10,7 +10,9 @@
 
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
+#include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
+#include "link/arq.hpp"
 #include "rx/rx_event.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
@@ -28,6 +30,25 @@ std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
     for (std::uint8_t& byte : file)
         byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
     return file;
+}
+
+// A 100 ms poll can include a full window of members and its byte ranges.
+// Allow two such batches with room for the burst, ACK and change records.
+// Overflow is checked even on the last drain.
+constexpr std::size_t kTraceCapacity = 4 * link::kMaxWindow;
+
+void drain(engine::StationCore& core, std::vector<engine::CallTrace>& records) {
+    std::array<engine::CallTrace, link::kMaxWindow> batch{};
+    while (const std::size_t n = core.takeTraces(batch))
+        records.insert(records.end(), batch.begin(),
+                       batch.begin() + static_cast<std::ptrdiff_t>(n));
+    if (core.traceOverflowed()) throw std::runtime_error("incomplete station trace");
+}
+
+void finish(engine::StationCore& core, std::vector<engine::CallTrace>& records) {
+    core.stop();
+    core.finishTrace();
+    drain(core, records);
 }
 
 // One end's view of the transfer, from its events, on its own card's clock.
@@ -53,14 +74,15 @@ struct End {
     int keydowns_since_answered = 0;
     std::vector<SampleTime> unanswered;  // decoded words that answered nothing: their starts
 
-    void take(engine::StationCore& core, char station, std::vector<Record>* log) {
+    void take(engine::StationCore& core, char station, CallLog* log) {
         std::array<engine::StationEvent, 16> events{};
         while (const std::size_t n = core.poll(events)) {
             for (const engine::StationEvent& event : std::span(events).first(n)) {
-                if (log != nullptr) log->push_back(observe(event, station));
+                if (log != nullptr) log->events.push_back(observe(event, station));
                 file(event);
             }
         }
+        if (log) drain(core, station == 'A' ? log->sender : log->receiver);
     }
 
     void file(const engine::StationEvent& event) {
@@ -182,6 +204,17 @@ TransferResult resultOf(const End& end_a, const End& end_b, const std::array<dou
     return result;
 }
 
+double elapsed(const TransferResult& result, const End& end_a, const End& end_b, SampleTime limit,
+               double peer_ppm) {
+    // Charge the timeout for an absent verdict. Otherwise exclude padding
+    // to the polling boundary after the last verdict on the air clock.
+    if (!finished(end_a, end_b)) return airSeconds(limit, 0.0);
+    const double disconnected =
+        !end_a.call_failed && !end_b.done() ? airSeconds(end_b.disconnected_at, peer_ppm) : 0.0;
+    return std::max(
+        {result.sent_s, result.received_s, result.a_failed_s, result.b_failed_s, disconnected});
+}
+
 }  // namespace
 
 double goodputBps(const TransferResult& result, std::size_t file_bytes) {
@@ -190,13 +223,17 @@ double goodputBps(const TransferResult& result, std::size_t file_bytes) {
     return 8.0 * static_cast<double>(file_bytes) / span;
 }
 
-TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::vector<Record>* log) {
+TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, CallLog* log) {
     const std::array<sim::StationConfig, 2> configs{stationConfig(cell.radios, -1.0),
                                                     stationConfig(cell.radios, 1.0)};
     auto caller = stationSettings("VE2ABC", configs[0], seed);
     auto peer = stationSettings("W1AW", configs[1], seed + 0x5EED);
     caller.data_rung = cell.first_rung;
     peer.data_rung = cell.first_rung;
+    if (log) {
+        caller.trace_capacity = kTraceCapacity;
+        peer.trace_capacity = kTraceCapacity;
+    }
     Station a(caller);
     Station b(peer);
     const std::array<sim::PairConfig, 2> pairs{
@@ -215,22 +252,18 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
         end_a.take(a.core, 'A', log);
         end_b.take(b.core, 'B', log);
     }
+    if (log) {
+        finish(a.core, log->sender);
+        finish(b.core, log->receiver);
+        log->clock =
+            alignmentOf(air.truth(0, 1), air.card(0).outputLatencySamples(),
+                        air.card(1).inputLatencySamples(), engine::kDataOfdmGeometry.cp_samples);
+    }
     std::vector<std::uint8_t> taken;
     const bool matches = b.core.takeFile(taken) && taken == file;
     auto result =
         resultOf(end_a, end_b, {configs[0].card.clock_ppm, configs[1].card.clock_ppm}, matches);
-    // Charge the full timeout for an absent verdict. Otherwise use the events
-    // on the air clock, excluding padding to the next polling boundary.
-    if (finished(end_a, end_b)) {
-        const double disconnected =
-            !end_a.call_failed && !end_b.done()
-                ? airSeconds(end_b.disconnected_at, configs[1].card.clock_ppm)
-                : 0.0;
-        result.elapsed_s = std::max(
-            {result.sent_s, result.received_s, result.a_failed_s, result.b_failed_s, disconnected});
-    } else {
-        result.elapsed_s = airSeconds(limit, 0.0);
-    }
+    result.elapsed_s = elapsed(result, end_a, end_b, limit, configs[1].card.clock_ppm);
     return result;
 }
 

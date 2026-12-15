@@ -128,6 +128,21 @@ class WholeCalls(unittest.TestCase):
                 encoding="utf-8")
         self.check_pair(left, right, "idle time")
 
+    def test_matching_logs_must_account_for_each_turn_and_interval(self):
+        left, right = self.copy_pair()
+        header = "sample,station,event,turn,rx_burst,slots,rung,file_begin,file_end\n"
+        data = "100,A,data_sent,1,,1,4,,\n"
+        complete = data + "100,A,member,1,,,,,\n200,A,ack_disposition,1,,,,,\n"
+        covered = "300,B,covered,,1,,,0,1\n"
+        for rows, reason in ((data, "incomplete ACK windows"),
+                             (complete, "wrong transmitted rungs"),
+                             (covered, "receiver decision without a frame event"),
+                             ("300,B,decoded,,,,,,\n" + covered, "wrong covered bytes")):
+            with self.subTest(reason=reason):
+                for folder in (left, right):
+                    (folder / "0-1001.csv").write_text(header + rows, encoding="utf-8")
+                self.check_pair(left, right, reason)
+
     def check_pair(self, left, right, error=None):
         result = subprocess.run([sys.executable, "-I", "-B", CHECKER, left, right],
                                 capture_output=True, text=True, timeout=10)

@@ -1,10 +1,11 @@
-"""Verify a station-only A/A pair on the simulator's air clock.
+"""Verify a whole-call A/A pair on the simulator's air clock.
 
 Run check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY. Both arms must use
 the same radio settings. Recompute the terminal time independently of
 the tool's timer, including the deadline for an unfinished call.
 """
 
+from collections import Counter
 import csv
 import math
 from pathlib import Path
@@ -50,6 +51,49 @@ def verdict_time(events, clock_ppm):
     return max(sender, receiver)
 
 
+def interval_total(events, kind, size):
+    intervals = []
+    for event in events:
+        if event["event"] != kind:
+            continue
+        start, end = event["file_begin"], event["file_end"]
+        require(bool(start) == bool(end), "incomplete file interval")
+        if start:
+            intervals.append((int(start), int(end)))
+    total = previous = 0
+    for start, end in sorted(intervals):
+        require(previous <= start < end <= size, "overlapping or invalid file intervals")
+        total += end - start
+        previous = end
+    return total
+
+
+def check_trace(events, call, size):
+    keyed = [e for e in events if e["event"] == "data_sent"]
+    verdicts = [e for e in events if e["event"] == "ack_disposition"]
+    turns = [e["turn"] for e in keyed]
+    require(len(set(turns)) == len(turns) and turns == [e["turn"] for e in verdicts],
+            "incomplete ACK windows")
+    slots = Counter(e["turn"] for e in events if e["event"] == "member")
+    require(slots == {e["turn"]: int(e["slots"]) for e in keyed}, "missing members")
+    a = {(e["turn"], e["rx_burst"]) for e in keyed if e["rx_burst"]}
+    b = {(e["turn"], e["rx_burst"]) for e in events if e["event"] == "settled" and e["turn"]}
+    require(a == b, "inconsistent burst pairing")
+    heard = {e["sample"] for e in events if e["station"] == "B" and
+             e["event"] in ("decoded", "failed", "descriptor", "descriptor_lost")}
+    for event in events:
+        if event["event"] in ("covered", "settled"):
+            require(event["sample"] in heard, "receiver decision without a frame event")
+    sent = Counter(int(e["rung"]) for e in keyed)
+    histogram = " ".join(f"{rung}={sent[rung]}" for rung in sorted(sent))
+    require(histogram == call["sent_rungs"], "wrong transmitted rungs")
+    for kind in ("covered", "acknowledged"):
+        total = interval_total(events, kind, size)
+        require(int(call[kind + "_bytes"]) == total, "wrong " + kind + " bytes")
+        require(int(call["delivered_bytes"]) in (0, size) and
+                total >= int(call["delivered_bytes"]), "unconfirmed delivery")
+
+
 def check_pair(hold, commands):
     left = rows(hold / "summary.csv")
     right = rows(commands / "summary.csv")
@@ -63,7 +107,7 @@ def check_pair(hold, commands):
         require(a == b and a["policy"] == "no_receiver_commands", "different summaries")
         require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples"}
                 <= a.keys(), "missing radio settings, rerun both arms")
-        require(a["geometry"] == "wide" and a["trace"] == "station_only" and
+        require(a["geometry"] == "wide" and a["trace"] == "call_trace" and
                 a["keying"] in ("ptt", "vox") and 0 < float(a["peak"]) < math.inf and
                 math.isfinite(float(a["dial_hz"])), "unknown radio settings")
         timeout = int(a["timeout_samples"])
@@ -80,6 +124,7 @@ def check_pair(hold, commands):
             name = f"{position}-{seed}.csv"
             require((hold / name).read_bytes() == (commands / name).read_bytes(), name)
             events = rows(hold / name)
+            check_trace(events, call, int(a["file_bytes"]))
             end = verdict_time(events, clock_ppm)
             elapsed_samples = float(call["elapsed_s"]) * 48000
             if end is None:

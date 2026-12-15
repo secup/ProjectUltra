@@ -568,11 +568,14 @@ overlap with the reserved 54201–55400 or wrap past the last 64-bit seed.
 Jobs default to half the logical cores, at least one and at most 64.
 Each worker owns a pair of stations.
 
-* `CELL-SEED.csv` contains the station events in poll order, on each card's
-  own sample clock. The sweep records them between calls to the simulator
-  and writes the file after the call. The current `station_only` rows leave
-  unreported fields empty. A missed descriptor never supplies a rung.
-  A public ACK verdict alone cannot establish a command or a byte range.
+* `CELL-SEED.csv` starts with station events in poll order. The sender's
+  trace follows, then the receiver's, each in recording order. Each card
+  has its own sample clock. For `data_sent`, `member` and `ack_sent`,
+  `sample` is the end of the frames. For receiver decisions it is the
+  control step that heard the frame. `chirp_at` is the anchor on the air.
+  A file can arrive before the last repeat in a burst. The sweep drains
+  the two queues between simulator steps, stops both stations at the end
+  and finishes any open ACK window as `pending`. Overflow fails the run.
 * `call` is local to one station. Match A's `turn` to B's `rx_burst`
   by the chirp anchors. Map A to B using the simulator's link truth,
   subtracting A's output latency scaled to B's clock and B's input
@@ -580,15 +583,26 @@ Each worker owns a pair of stations.
   Keep the radio delay. Allow one cyclic prefix either way, as in
   `sync_cost`. Ambiguity fails the run. A blank peer ID means there
   is no matching record. The deadline can interrupt a burst.
+* Each reported DATA key-down has one `member` per slot, including
+  padding repeats, and one `ack_disposition`. A `late_ack` answers
+  no window. Compare the ACK fields on both sides. A `recut` gives
+  the request, acceptance and resulting rung and epoch. A `settled`
+  row gives the decoded and failed counts and the rung used to read
+  the members. Its descriptor rung and epoch stay blank if unknown.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
-  connect time when known, confirmed file bytes and the transmitted rung
-  counts when available. Each file counts once on whole delivery. Count
+  connect time when known and confirmed file bytes. `sent_rungs` counts
+  reported DATA key-downs by actual rung. `acknowledged_bytes` counts
+  A's confirmed file bytes and `covered_bytes` counts B's received
+  file bytes. Each file counts once on whole delivery. Count
   through both verdicts on the air clock or charge the timeout. A handshake
   failure ends the call at the caller's failure. A peer that never accepted
   DATA can disconnect without a transfer verdict. Count that disconnect as
-  the peer's end and still wait for the sender. The trace tests subtract
-  the eight stream header bytes and check disjoint file intervals across
-  retransmissions and re-cuts.
+  the peer's end and still wait for the sender.
+* On `acknowledged` and `covered` rows, `offset` and `length` refer
+  to the stream. Remove the eight header bytes and any bytes already
+  counted on that side to get new half-open file intervals
+  `[file_begin, file_end)`. Split a range across holes. Keep a header-only
+  or duplicate record with both file fields blank.
 * `summary.csv` gives the ceilings first. For bandwidth B equal to carrier
   count times bin spacing, the optimistic Shannon bound in bits/s is
   B log2(1 + PEP/noise × 3000/B), using the specified 3 kHz noise reference.
@@ -606,7 +620,9 @@ Each worker owns a pair of stations.
 
 Run `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
 on the two outputs. It checks that the settings match and compares event
-logs byte for byte. Each card takes half the relative clock error, A slow
+logs byte for byte. It checks the turns, slot counts, receiver decision
+times and paired IDs, then recomputes transmitted rung counts and distinct
+file bytes from the logs. Each card takes half the relative clock error, A slow
 and B fast for a positive offset. Convert each verdict to the air clock
 before taking the later of the two. Check unfinished calls against the
 timeout, then the pooled rate and failed airtime against individual calls.
