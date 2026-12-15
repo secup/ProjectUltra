@@ -21,9 +21,13 @@ std::size_t airBits(std::size_t min_air_bits) {
     return (min_air_bits + kBitsPerSymbol - 1) / kBitsPerSymbol * kBitsPerSymbol;
 }
 
-std::size_t frameSamples(std::size_t air_bits) {
+std::size_t frameSymbols(std::size_t air_bits) {
     assert(air_bits % kBitsPerSymbol == 0);
-    return air_bits / kBitsPerSymbol * kRobustSymbolSamples;
+    return air_bits / kBitsPerSymbol;
+}
+
+std::size_t frameSamples(std::size_t air_bits) {
+    return frameSymbols(air_bits) * kRobustSymbolSamples;
 }
 
 void modulate(std::span<const std::uint8_t> air, std::size_t air_bits, double amplitude,
@@ -46,7 +50,7 @@ class Reader final : public RobustReader {
     FrameQuality read(const RobustFrameRead& frame, std::span<const dsp::Complex> analytic,
                       std::span<float> llrs) override {
         const SymbolGrid grid{
-            .first = frame.first, .stride = frame.stride, .count = llrs.size() / kBitsPerSymbol};
+            .first = frame.first, .stride = frame.stride, .count = frameSymbols(llrs.size())};
         return demodulator_.demodulate(analytic, grid, frame.cfo_hz, llrs);
     }
     bool reread(std::span<const float> air_posterior, std::span<float> llrs) override {

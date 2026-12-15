@@ -25,10 +25,14 @@ std::size_t airBits(std::size_t min_air_bits) {
 }
 
 // The data symbols and the reference before them.
+std::size_t frameSymbols(Modulation modulation, std::size_t air_bits) {
+    assert(air_bits % dpskBitsPerSymbol(modulation) == 0);
+    return air_bits / dpskBitsPerSymbol(modulation) + 1;
+}
+
 template <Modulation M>
 std::size_t frameSamples(std::size_t air_bits) {
-    assert(air_bits % dpskBitsPerSymbol(M) == 0);
-    return (air_bits / dpskBitsPerSymbol(M) + 1) * kRobustSymbolSamples;
+    return frameSymbols(M, air_bits) * kRobustSymbolSamples;
 }
 
 template <Modulation M>
@@ -54,7 +58,7 @@ class Reader final : public RobustReader {
                       std::span<float> llrs) override {
         const SymbolGrid grid{.first = frame.first,
                               .stride = frame.stride,
-                              .count = llrs.size() / dpskBitsPerSymbol(modulation_) + 1};
+                              .count = frameSymbols(modulation_, llrs.size())};
         return demodulator_.demodulate(analytic, grid, frame.cfo_hz, llrs, frame.residual);
     }
     bool reread(std::span<const float> air_posterior, std::span<float> llrs) override {
@@ -69,19 +73,14 @@ class Reader final : public RobustReader {
 };
 
 template <Modulation M>
-std::size_t frameSymbols(std::size_t air_bits) {
-    return frameSamples<M>(air_bits) / kRobustSymbolSamples;
-}
-
-template <Modulation M>
 std::size_t matchedCells(std::size_t air_bits) {
-    return frameSymbols<M>(air_bits) * kDpskCarriers;
+    return frameSymbols(M, air_bits) * kDpskCarriers;
 }
 
 template <Modulation M>
 void matchedRead(std::span<const float> audio, std::size_t air_bits,
                  std::span<dsp::Complex> cells) {
-    dpskMatchedRead(audio, frameSymbols<M>(air_bits), cells);
+    dpskMatchedRead(audio, frameSymbols(M, air_bits), cells);
 }
 
 template <Modulation M>
