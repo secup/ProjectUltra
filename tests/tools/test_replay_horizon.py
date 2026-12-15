@@ -1,0 +1,136 @@
+"""A forecast is fixed before the first member being scored."""
+
+import csv
+import math
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from replay_coverage import Policy
+from replay_horizon import Trial, classes, curve, report, trials
+from test_score_replay import RUNGS, erase, fixture, save
+
+
+class Lag(unittest.TestCase):
+    def setUp(self):
+        self.seeds = list(range(2001, 2006))
+        self.draws = [list(range(5))] * 40
+
+    def results(self, rows, seconds=2):
+        return list(curve(rows, self.seeds, seconds, self.draws))
+
+    def test_known_slopes_cumulative_seconds_and_censoring(self):
+        # x = 2 per seed. The second observation has only one future.
+        rows = [Trial(s, 2, (3, -1)) for s in self.seeds]
+        rows += [Trial(s, 2, (1,)) for s in self.seeds]
+        rows += [Trial(s, 100, ()) for s in self.seeds]
+        a, b = self.results(rows)
+        self.assertEqual([r["lag_s"] for r in (a, b)], [2, 4])
+        self.assertEqual([r["scored"] for r in (a, b)], [10, 5])
+        self.assertEqual([r["censored"] for r in (a, b)], [5, 10])
+        self.assertEqual([r["forecast_Bps"] for r in (a, b)], [2, 2])
+        self.assertEqual([r["realized_Bps"] for r in (a, b)], [2, -1])
+        self.assertEqual([r["beta"] for r in (a, b)], [1, -.5])
+        self.assertEqual([r["cumulative_s"] for r in (a, b)], [2, 1])
+        self.assertEqual((b["low95"], b["high95"]), (-.5, -.5))
+
+    def test_quintiles_expose_nonlinearity_and_keep_ties_together(self):
+        rows = [Trial(s, -x, (-x*x,)) for s in self.seeds for x in range(1, 6)]
+        groups = dict(classes(rows))
+        self.assertEqual([self.results(groups[f"q{i}"])[0]["beta"] for i in range(1, 6)],
+                         [1, 2, 3, 4, 5])
+        total, = self.results(groups["all"])
+        self.assertAlmostEqual(total["beta"], 225 / 55)
+        self.assertEqual((total["wins"], total["ties"], total["losses"]), (0, 0, 25))
+
+    def test_zero_forecast_ties_and_undefined_bootstraps(self):
+        rows = [Trial(s, 0, (0, 0)) for s in self.seeds]
+        tied, later = self.results(rows)
+        self.assertEqual((tied["ties"], tied["beta"], later["cumulative_s"]), (5, "", ""))
+        rows.append(Trial(2001, 1, (2,)))
+        a, b = self.results(rows)
+        self.assertEqual((a["beta"], a["contributing"], a["low95"]), (2, 1, ""))
+        self.assertEqual((b["beta"], b["cumulative_s"]), ("", ""))
+        self.draws = [[i] * 5 for i in range(5)] * 8
+        rows.append(Trial(2002, 1, (3,)))
+        first = self.results(rows)[0]
+        self.assertEqual((first["undefined_draws"], first["low95"], first["high95"]), (24, "", ""))
+
+    def test_whole_seed_slope_interval_weights_each_cross_product(self):
+        self.draws = [[i] * 5 for i in range(5)] * 8
+        rows = [Trial(s, 1, (i,)) for i, s in enumerate(self.seeds)]
+        rows.append(Trial(2001, 2, (-5,)))
+        point, = self.results(rows)
+        self.assertEqual(point["beta"], 0)
+        self.assertEqual((point["low95"], point["high95"]), (-2, 4))
+
+    def test_selection_and_lag_use_the_source_history_only(self):
+        policy = Policy(3, 1, 0, (0, 0, 0, math.inf))
+        rates = dict.fromkeys(RUNGS, 0)
+        rates.update({4: 20, 5: 10, 6: 30, 7: 100})
+        after = dict.fromkeys(RUNGS, 0)
+        after.update({4: 3, 5: 5, 6: 1})
+        # No evidence at b=1. Its realized service still counts at b=0.
+        turns = [(5, 0, 1, True, True, rates, after),
+                 (5, 1, 1, False, False, {}, {})]
+        rows = list(trials(2001, turns, policy))
+        selected = [(s, r, t) for s, r, scope, t in rows if scope == "selected"]
+        self.assertEqual(selected, [(5, 6, Trial(2001, 20, (-4,)))])
+        self.assertIn((5, 4, "all", Trial(2001, 10, (-2,))), rows)
+        self.assertIn((5, 7, "all", Trial(2001, 90, (-5,))), rows)
+        self.assertIn((5, 6, "all", Trial(2001, None, ())), rows)
+        self.assertIn((5, 6, "ineligible", Trial(2001, None, ())), rows)
+        self.assertIn((5, 6, "eligible", Trial(2001, 20, (-4,))), rows)
+        self.assertFalse(any(r == 7 and scope == "positive" for _, r, scope, _ in rows))
+        turns[0] = (5, 0, 1, True, False, rates, after)
+        no_climb = list(trials(2001, turns, policy))
+        self.assertIn((5, 4, "selected", Trial(2001, 10, (-2,))), no_climb)
+        self.assertFalse(any(r > s and scope == "selected" for s, r, scope, _ in no_climb))
+        self.assertFalse(any(r > s and scope == "positive" for s, r, scope, _ in no_climb))
+
+    def test_paired_plan_keeps_losses_and_missing_forecasts_separate(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            plan = root / "plan.csv"
+            with plan.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(("trajectory", "file"))
+                for seed in self.seeds:
+                    name = f"{seed}.csv"
+                    save(root / name, sample(seed))
+                    writer.writerow((seed, name))
+            out = root / "out"
+            report(plan, out, Policy(3, 0, 0, (0, 0, 0, 0)), (4, 5))
+            with (out / "horizon.csv").open(encoding="utf-8", newline="") as stream:
+                data = list(csv.DictReader(stream))
+            self.assertEqual({r["direction"] for r in data}, {"up"})
+            a, b = [r for r in data if r["scope"] == r["group"] == "all"]
+            self.assertEqual((a["missing"], a["censored"], a["scored"]), ("5", "5", "5"))
+            self.assertEqual(float(a["beta"]), 1)
+            self.assertAlmostEqual(float(b["beta"]), -.8)
+            self.assertAlmostEqual(float(b["cumulative_s"]), .2)
+            picked = [r for r in data if r["scope"] == "selected" and r["group"] == "all"]
+            self.assertEqual([r["scored"] for r in picked], ["5", "5"])
+            with self.assertRaisesRegex(ValueError, "output exists"):
+                report(plan, out)
+
+
+def sample(seed):
+    for r in RUNGS:
+        for b in range(3):
+            for i in range(2):
+                row = dict(fixture(r, b, i), seed=seed)
+                if r == 4:
+                    row.update(p4=0, p5=1)
+                    if b == 1:
+                        erase(row)
+                        row.update(descriptor=0, service=0)
+                if r == 5 and b == 2:
+                    row.update(accepted=0, service=0)
+                yield row
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -371,6 +371,8 @@ add_test(NAME burst_replay_schedule
                  $<TARGET_FILE:burst_replay>)
 add_test(NAME burst_replay_scoring
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_score_replay.py)
+add_test(NAME burst_replay_horizon
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_replay_horizon.py)
 add_test(NAME burst_replay_coverage
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_replay_coverage.py)
 

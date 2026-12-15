@@ -474,6 +474,31 @@ The scorer checks the full schedule before publishing any report.
   A missing forecast and a missing future are separate blank fields.
   The eligibility flag describes the source burst before choosing a move.
 
+For training only, run
+`python -I -B tests/tools/replay_horizon.py PLAN.csv NEW_DIRECTORY`.
+Use the coverage plan below. Measure up and down separately within each
+profile. Add `--pair S R` to isolate a directed pair. Scope `all` retains
+every distinct source and target. `eligible` and `ineligible` split that
+population by the source burst's climb eligibility. `positive` screens for positive forecast
+advantage on drops and eligible one-rung climbs, before any costs or bounds.
+Supply all four policy options from coverage to add `selected` for actual
+policy choices on the fixed arms. `settings.csv` records these inputs.
+
+In `horizon.csv`, x is forecast target minus source payload bytes/s at
+the decision. y is the same difference in service k turns later. Report
+all forecasts, each sign and quintiles of |x|. Set cuts by inclusive
+nearest ranks before looking at future service. Ties stay together, so
+some bins can be empty. Count absent forecasts separately. Exclude and
+count right-censored futures. A known future without service contributes
+zero bytes for that arm. Keep wins, ties, losses and both paired means.
+
+The through-origin slope at lag k is sum(x y) / sum(x²). Resample whole
+seeds together for a central 95% interval, keeping the cuts fixed and
+placing undefined draws at the adverse end for each limit. Suppress
+limits with fewer than two contributing seeds. A zero denominator gives
+no slope. Accumulate the slopes times the turn duration in seconds up to
+each lag, stopping at any missing slope. This curve fits no policy.
+
 Keep each seed's profiles and rungs together. Use 2001–2600 for training,
 2601–3200 for selection and 3201–3800 only for final confirmation.
 Other permitted seeds are smoke tests and stay out of these sets.
