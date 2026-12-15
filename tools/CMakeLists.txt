@@ -221,15 +221,21 @@ add_executable(ack_probe ack_probe/main.cpp ack_probe/options.cpp ack_probe/self
 target_include_directories(ack_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ack_probe PRIVATE ultra_rx ultra_sim ultra_wire)
 ultra_apply_standards(ack_probe)
-# Smoke: four ACKs at 0 dB on Good all decode, over two jobs; the noise mode runs; and a misspelled
-# option and noise given an SNR are refused (exit 2).
+# Smoke: four ACKs at 0 dB on Good all decode, over two jobs, and two at the window's first start;
+# the noise mode runs, alone and with another call's ACK; and a misspelled option, noise given an
+# SNR and an ACK placed past the window are refused (exit 2).
 add_test(NAME ack_probe_fer COMMAND ack_probe fer --snr-db 0 --fading good --trials 4 --jobs 2
                                     --require-all 1)
+add_test(NAME ack_probe_fer_placed COMMAND ack_probe fer --snr-db 0 --fading good --trials 2
+                                           --place-s 0 --require-all 1)
 add_test(NAME ack_probe_noise COMMAND ack_probe noise --trials 4 --jobs 2)
+add_test(NAME ack_probe_noise_mismatched COMMAND ack_probe noise --trials 2 --mismatched-ack-db 10)
 add_test(NAME ack_probe_self_test COMMAND ack_probe self-test)
 add_test(NAME ack_probe_rejects_unknown COMMAND ack_probe fer --snr-db 0 --trails 4)
 add_test(NAME ack_probe_rejects_noise_snr COMMAND ack_probe noise --snr-db 0)
-set_tests_properties(ack_probe_rejects_unknown ack_probe_rejects_noise_snr PROPERTIES WILL_FAIL TRUE)
+add_test(NAME ack_probe_rejects_place_past_window COMMAND ack_probe fer --snr-db 0 --place-s 1.6)
+set_tests_properties(ack_probe_rejects_unknown ack_probe_rejects_noise_snr
+                     ack_probe_rejects_place_past_window PROPERTIES WILL_FAIL TRUE)
 
 # The M2 gate: two whole stations CONNECT over the simulated air (docs/design/tools.md).
 # The sweeps' stations and command line: connect_sweep and transfer_sweep run the same stations.

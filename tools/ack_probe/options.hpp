@@ -26,6 +26,9 @@ struct Plan {
     std::uint64_t seed = 1;  // trial t runs on seed + t
     std::uint64_t jobs = 1;
     bool require_all = false;
+    bool misses = false;  // fer: a line per failed trial, its timing against the truth
+    // noise: another call's ACK in the window at this SNR, dB; none: noise alone
+    std::optional<double> mismatched_db = std::nullopt;
 };
 
 // The mode, then `--key value` pairs the mode knows, each at most once; none if anything is off.
