@@ -1,12 +1,13 @@
 """Compare whole calls on matched channel realisations, commands minus hold.
 
-Run paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY.
+Run paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY [--decisions].
 The two builds need the same settings, SNRs and seeds. Their events may diverge.
 """
 
 from array import array
 import csv
 from functools import lru_cache
+from itertools import zip_longest
 import math
 from pathlib import Path
 import sys
@@ -53,7 +54,7 @@ def load(root, arm):
         require(math.isfinite(seconds) and seconds > 0, "invalid duration")
         rate = 8 * size / seconds
         require(math.isfinite(rate), "invalid rate")
-        calls[seed] = (rate, seconds)
+        calls[seed] = (rate, seconds, size)
     for _, row, calls in cells.values():
         require(len(calls) == int(row["seeds"]), "missing seed")
     return cells
@@ -84,26 +85,115 @@ def estimate(values):
     return sum(values) / n, draws[DRAWS // 40 - 1], draws[DRAWS - DRAWS // 40 - 1]
 
 
-def compare(hold, commands):
+DATA = ("data_sent", "member")
+RESPONSE = ("settled", "covered", "ack_sent", "ack_disposition", "acknowledged", "recut")
+DETAIL = ("snr_db", "seed", "change", "arm", "log", "turn", "rx_burst", "chirp_at",
+          "sent_rung", "sent_epoch", "read_rung", "descriptor_rung", "ack_sent_rung",
+          "ack_sent_mask", "ack_heard_rung", "ack_heard_mask", "disposition", "requested",
+          "accepted", "after_rung", "after_epoch", "covered_ranges", "acknowledged_ranges",
+          "delivered_bytes", "elapsed_s")
+
+
+def read_turns(path, delivered):
+    # Only the harness's within-call pairing relates B's report to a DATA turn.
+    # A detection without such a turn must never shift the rest of the call.
+    turns = {}
+    for row in rows(path):
+        turn, kind = row["turn"], row["event"]
+        if not turn:
+            require(kind not in DATA + ("ack_disposition", "recut", "acknowledged"),
+                    f"missing sender turn in {path}")
+            continue
+        if kind == "data_sent":
+            require(turn not in turns and row["chirp_at"], f"invalid DATA in {path}")
+            turns[turn] = {}
+        require(kind in DATA + RESPONSE and turn in turns, f"unknown turn in {path}")
+        group = turns[turn]
+        require(kind in ("member", "covered", "acknowledged") or kind not in group,
+                f"duplicate {kind} in {path}")
+        group.setdefault(kind, []).append(row)
+    require(turns or not delivered, f"delivery without DATA in {path}")
+    for group in turns.values():
+        key = group["data_sent"][0]
+        require(group.get("ack_disposition") and group["ack_disposition"][0]["disposition"] and
+                len(group.get("member", [])) == int(key["slots"]) > 0,
+                f"incomplete turn in {path}")
+        require(bool(key["rx_burst"]) == ("settled" in group) and
+                all(row["rx_burst"] == key["rx_burst"] for block in group.values()
+                    for row in block), f"inconsistent receiver in {path}")
+    return list(turns.values())
+
+
+def evidence(turn, kind):
+    # The two runs may assign different local counters to the same observations.
+    return [{k: v for k, v in row.items() if k not in ("call", "turn", "rx_burst")}
+            for row in turn.get(kind, [])]
+
+
+def details(turn):
+    def first(kind):
+        return turn.get(kind, [{}])[0]
+
+    def intervals(kind):
+        return " ".join(f"[{e['file_begin']},{e['file_end']})"
+                        for e in turn.get(kind, []) if e["file_begin"])
+
+    key, closed = first("data_sent"), first("settled")
+    sent, heard, move = first("ack_sent"), first("ack_disposition"), first("recut")
+    return (key.get("turn"), key.get("rx_burst"), key.get("chirp_at"),
+            key.get("rung"), key.get("epoch"), closed.get("read_rung"), closed.get("rung"),
+            sent.get("ack_rung"), sent.get("ack_mask"), heard.get("ack_rung"),
+            heard.get("ack_mask"), heard.get("disposition"), move.get("requested"),
+            move.get("accepted"), move.get("rung"), move.get("epoch"),
+            intervals("covered"), intervals("acknowledged"))
+
+
+def decisions(snr, seed, arms):
+    streams = [read_turns(path, size) for _, path, size, _ in arms]
+    changed = False
+    for left, right in zip_longest(*streams, fillvalue={}):
+        # Stop at the first different transmission, including timing, slot
+        # contents or one side stopping. Later fades need not correspond.
+        split = [k for k in DATA if evidence(left, k) != evidence(right, k)]
+        delta = split or [k for k in RESPONSE if evidence(left, k) != evidence(right, k)]
+        if not delta:
+            continue
+        changed = True
+        for (arm, path, size, duration), turn in zip(arms, (left, right)):
+            yield (snr, seed, " ".join(delta), arm, path.name, *details(turn), size, duration)
+        if split:
+            return
+    # The handshake or terminal verdict can differ without any DATA decision.
+    if not changed and arms[0][2:] != arms[1][2:]:
+        for arm, path, size, duration in arms:
+            yield (snr, seed, "outcome_only", arm, path.name, *details({}), size, duration)
+
+
+def compare(hold, commands, diagnostic):
     left = load(hold, "hold")
     right = load(commands, "commands")
     require(left.keys() == right.keys(), "different SNRs")
-    pairs, summaries = [], []
-    for snr, (_, a, calls_a) in left.items():
-        _, b, calls_b = right[snr]
+    pairs, summaries, changes = [], [], []
+    for snr, (i, a, calls_a) in left.items():
+        j, b, calls_b = right[snr]
         for key in SETTINGS:
             require(a[key] == b[key], f"different {key} at {snr} dB")
         require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
         rates, elapsed = [], []
         for seed in sorted(calls_a):
-            rate_a, time_a = calls_a[seed]
-            rate_b, time_b = calls_b[seed]
+            rate_a, time_a, size_a = calls_a[seed]
+            rate_b, time_b, size_b = calls_b[seed]
+            if diagnostic:
+                require(a["trace"] == "call_trace", "decisions require call traces")
+                arms = (("hold", hold / f"{i}-{seed}.csv", size_a, time_a),
+                        ("commands", commands / f"{j}-{seed}.csv", size_b, time_b))
+                changes.extend(decisions(snr, seed, arms))
             rates.append(rate_b - rate_a)
             elapsed.append(time_b - time_a)
             pairs.append((snr, seed, rates[-1], elapsed[-1]))
         summaries.append((snr, *(a[k] for k in SETTINGS), a["policy"], b["policy"],
                           *estimate(rates), *estimate(elapsed)))
-    return pairs, summaries
+    return pairs, summaries, changes
 
 
 def write(path, fields, data):
@@ -113,10 +203,12 @@ def write(path, fields, data):
         writer.writerows(data)
 
 
-def report(hold, commands, out):
-    pairs, summaries = compare(hold, commands)
+def report(hold, commands, out, diagnostic):
+    pairs, summaries, changes = compare(hold, commands, diagnostic)
     out.mkdir()
     write(out / "pairs.csv", ("snr_db", "seed", "delta_bps", "delta_elapsed_s"), pairs)
+    if diagnostic:
+        write(out / "decisions.csv", DETAIL, changes)
     write(out / "summary.csv",
           ("snr_db", *SETTINGS, "hold_policy", "commands_policy", "mean_delta_bps",
            "bps_low95", "bps_high95", "mean_delta_elapsed_s", "elapsed_low95_s",
@@ -124,9 +216,9 @@ def report(hold, commands, out):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        sys.exit("usage: paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY")
+    if len(sys.argv) < 4 or sys.argv[4:] not in ([], ["--decisions"]):
+        sys.exit("usage: paired_calls.py HOLD_DIR COMMANDS_DIR NEW_DIR [--decisions]")
     try:
-        report(*(Path(arg) for arg in sys.argv[1:]))
+        report(*(Path(arg) for arg in sys.argv[1:4]), diagnostic=len(sys.argv) == 5)
     except (OSError, KeyError, TypeError, ValueError, OverflowError, csv.Error) as error:
         sys.exit(f"paired_calls: {error}")

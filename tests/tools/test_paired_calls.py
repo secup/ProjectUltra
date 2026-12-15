@@ -43,6 +43,35 @@ def fixture(root, arm):
     write(root / "calls.csv", calls if arm == "hold" else calls[::-1])
 
 
+def traced_turn(turn, rung=4, burst=None, shift=0, request=0, missed=False):
+    anchor = 1000 * turn + shift
+    fields = dict(sample=anchor + 150, station="A", event="data_sent", turn=turn,
+                  rx_burst=burst or turn, chirp_at="", rung="", epoch="", read_rung="",
+                  ack_rung="", ack_mask="", disposition="", requested="", accepted="",
+                  slots="", slot="", seq="", file_begin="", file_end="")
+    rows = [dict(fields, chirp_at=anchor, slots=1, rung=rung, epoch=0),
+            dict(fields, event="member", slot=0, seq=turn),
+            dict(fields, event="settled", station="B", chirp_at=anchor + 40,
+                 read_rung=rung, rung=rung, epoch=0, sample=anchor + 200),
+            dict(fields, event="ack_sent", station="B", ack_rung=request,
+                 ack_mask=1, sample=anchor + 300),
+            dict(fields, event="ack_disposition", disposition="missed" if missed else "applied",
+                 ack_rung="" if missed else request, sample=anchor + 400)]
+    if request and not missed:
+        rows.append(dict(fields, event="recut", requested=request, accepted=1, rung=request,
+                         epoch=1, sample=anchor + 400))
+    return rows
+
+
+def with_traces(root):
+    summary = read(root / "summary.csv")
+    for i, row in enumerate(summary):
+        row["trace"] = "call_trace"
+        for seed in range(1001, 1010):
+            write(root / f"{i}-{seed}.csv", traced_turn(1))
+    write(root / "summary.csv", summary)
+
+
 class PairedCalls(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -51,15 +80,99 @@ class PairedCalls(unittest.TestCase):
         fixture(self.a, "hold")
         fixture(self.b, "commands")
 
-    def compare(self, error=None):
-        result = subprocess.run([sys.executable, "-I", "-B", PROGRAM, self.a, self.b, self.out],
-                                capture_output=True, text=True, timeout=15)
+    def compare(self, error=None, diagnostic=False):
+        command = [sys.executable, "-I", "-B", PROGRAM, self.a, self.b, self.out]
+        if diagnostic:
+            command.append("--decisions")
+        result = subprocess.run(command, capture_output=True, text=True, timeout=15)
         if error is None:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(error, result.stderr)
             self.assertFalse(self.out.exists())
+
+    def test_unheard_command_then_move_and_first_different_data(self):
+        for root in (self.a, self.b):
+            with_traces(root)
+        # The same SNR has different cell indices in the two runs. A counter
+        # difference alone must not report a different observation.
+        hold = traced_turn(1, missed=True) + traced_turn(2) + traced_turn(3) + traced_turn(4)
+        other = (traced_turn(1, request=5, missed=True) + traced_turn(2, request=5) +
+                 traced_turn(3, rung=5) + traced_turn(4, rung=5, request=6))
+        write(self.a / "0-1001.csv", hold)
+        write(self.b / "1-1001.csv", other)
+        write(self.b / "0-1002.csv", traced_turn(1, burst=9))
+        self.compare(diagnostic=True)
+        diff = read(self.out / "decisions.csv")
+        rows = [row for row in diff if row["change"] != "outcome_only"]
+        self.assertEqual([row["arm"] for row in rows], ["hold", "commands"] * 3)
+        self.assertEqual([row["turn"] for row in rows], list("112233"))
+        self.assertEqual([row["log"] for row in rows], ["0-1001.csv", "1-1001.csv"] * 3)
+        self.assertEqual(rows[1]["change"], "ack_sent")
+        self.assertEqual(rows[1]["ack_sent_rung"], "5")
+        self.assertEqual(rows[1]["ack_heard_rung"], "")
+        self.assertEqual(rows[1]["disposition"], "missed")
+        self.assertEqual(rows[3]["change"], "ack_sent ack_disposition recut")
+        self.assertEqual(rows[3]["after_rung"], "5")
+        self.assertEqual(rows[3]["accepted"], "1")
+        self.assertEqual(rows[5]["change"], "data_sent")
+        self.assertEqual(rows[5]["sent_rung"], "5")
+        self.assertEqual([row["delivered_bytes"] for row in rows[-2:]], ["0", "16"])
+        # Seed 1005 takes ten seconds and fails in both arms.
+        self.assertEqual({row["seed"] for row in diff if row["change"] == "outcome_only"},
+                         {str(i) for i in range(1002, 1010) if i != 1005})
+
+    def test_split_on_timing_member_or_end_without_inventing_a_peer(self):
+        for root in (self.a, self.b):
+            with_traces(root)
+        write(self.b / "0-1001.csv", traced_turn(1, shift=1))
+        member = traced_turn(1)
+        member[1]["seq"] = 99
+        write(self.b / "0-1002.csv", member)
+        write(self.b / "0-1003.csv", traced_turn(1) + traced_turn(2))
+        self.compare(diagnostic=True)
+        rows = [row for row in read(self.out / "decisions.csv") if float(row["snr_db"]) == 12]
+        self.assertEqual([row["change"] for row in rows[1::2]],
+                         ["data_sent member", "member", "data_sent member"])
+        self.assertEqual(rows[-2]["turn"], "")
+        self.assertEqual(rows[-1]["turn"], "2")
+
+    def test_invalid_trace_fails_before_publication(self):
+        self.compare("decisions require call traces", diagnostic=True)
+        for root in (self.a, self.b):
+            with_traces(root)
+        path = self.a / "0-1001.csv"
+        write(path, [dict(row, turn="") for row in traced_turn(1)])
+        self.compare("missing sender turn", diagnostic=True)
+        write(path, traced_turn(1)[:-1])
+        self.compare("incomplete turn", diagnostic=True)
+        write(path, traced_turn(1) * 2)
+        self.compare("invalid DATA", diagnostic=True)
+        path.unlink()
+        self.compare("0-1001.csv", diagnostic=True)
+
+    def test_lost_chirp_and_separate_byte_ledgers(self):
+        for root in (self.a, self.b):
+            with_traces(root)
+        hold = traced_turn(1, missed=True)
+        missed = [dict(row, rx_burst="") for row in hold if row["station"] == "A"]
+        # A stray reception unrelated to either DATA turn.
+        missed.append(dict(hold[2], turn="", rx_burst=8))
+        heard = traced_turn(1)
+        heard.append(dict(heard[2], event="covered", file_begin=0, file_end=3))
+        for begin, end in ((0, 1), (2, 3)):
+            heard.append(dict(heard[4], event="acknowledged", file_begin=begin, file_end=end))
+        write(self.a / "0-1001.csv", missed)
+        write(self.b / "1-1001.csv", heard)
+        self.compare(diagnostic=True)
+        a, b = read(self.out / "decisions.csv")[:2]
+        self.assertEqual(a["rx_burst"], "")
+        self.assertEqual(a["ack_sent_rung"], "")
+        self.assertEqual(a["disposition"], "missed")
+        self.assertEqual(b["change"], "settled covered ack_sent ack_disposition acknowledged")
+        self.assertEqual(b["covered_ranges"], "[0,3)")
+        self.assertEqual(b["acknowledged_ranges"], "[0,1) [2,3)")
 
     def test_matched_draws_and_failures(self):
         self.compare()

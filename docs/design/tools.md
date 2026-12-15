@@ -646,6 +646,20 @@ central 95% intervals. Resample the paired differences in seed order with
 the same SplitMix64 draws and ranks as the individual arms. Comparing
 the two separate intervals would discard the pairing.
 
+Append `--decisions` to that command to read the per-call event logs.
+`decisions.csv` gives two rows per difference, with the arm, source log,
+local IDs, DATA and descriptor rungs, ACK sent and heard, re-cut, newly
+received and acknowledged file ranges and the whole-call outcome. Compare
+the common sequence of DATA transmissions, ignoring local counter values.
+For the same DATA, `change` lists the differing response records. An ACK
+can differ on the air and be missed by both senders. Keep comparing while
+the same slots go out at the same times. A `data_sent` or `member` change
+marks the first different transmission, including one arm stopping. Show
+the records at that boundary and stop pairing turns. Later events can see
+different fades. If only the final bytes or duration differ, the rows say
+`outcome_only`. Unpaired detections stay in the original logs. These rows
+locate differences. They cannot by themselves establish causation.
+
 ## station_live
 
 One `StationCore`, Threads, on a real sound card and a VOX-keyed radio: a v2 CONNECT on the air.
