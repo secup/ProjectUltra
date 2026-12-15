@@ -1,0 +1,28 @@
+ref0 moderate genie -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 0
+ref0 poor genie -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 0
+ref1500 moderate genie -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 1500
+ref1500 poor genie -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 1500
+ref0csi good genie -14,-13,-12,-11,-10,-9,-8,-7,-6 --wave ref --chip-rate 0 --est genie
+ref0csi moderate genie -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 0 --est genie
+ref0csi poor genie -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 0 --est genie
+ref0known good genie -14,-13,-12,-11,-10,-9,-8,-7,-6 --wave ref --chip-rate 0 --est known
+ref0known moderate genie -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 0 --est known
+ref0known poor genie -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 0 --est known
+ref1500 good real -14,-13,-12,-11,-10,-9,-8,-7,-6 --wave ref --chip-rate 1500
+ref1500tail awgn real -14,-13.5 --wave ref --chip-rate 1500
+ref750 awgn genie -16.5,-16,-15.5,-15,-14.5 --wave ref --chip-rate 750
+ref750 good genie -14,-13,-12,-11,-10,-9,-8,-7,-6 --wave ref --chip-rate 750
+ref750 awgn real -16.5,-16,-15.5,-15,-14.5 --wave ref --chip-rate 750
+r2_ref0 awgn genie -14.5,-14,-13.5,-13,-12.5,-12 --wave ref --chip-rate 0 --rate-den 2
+r2_ref0 awgn real -14.5,-14,-13.5,-13,-12.5,-12 --wave ref --chip-rate 0 --rate-den 2
+r2_ref0 good genie -12,-11,-10,-9,-8,-7,-6,-5,-4 --wave ref --chip-rate 0 --rate-den 2
+ref1500csi good genie -14,-13,-12,-11,-10,-9,-8,-7,-6 --wave ref --chip-rate 1500 --est genie
+ref1500csi poor genie -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 1500 --est genie
+ref0 moderate real -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 0
+ref0 poor real -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 0
+ref0csi awgn genie -17,-16.5,-16,-15.5,-15 --wave ref --chip-rate 0 --est genie
+ref1500csi awgn genie -16,-15.5,-15,-14.5,-14 --wave ref --chip-rate 1500 --est genie
+r2_ref1500 awgn genie -13.5,-13,-12.5,-12,-11.5,-11 --wave ref --chip-rate 1500 --rate-den 2
+r2_ref0 poor genie -13,-12,-11,-10,-9,-8,-7,-6 --wave ref --chip-rate 0 --rate-den 2
+ref750 poor genie -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 750
+ref1500known poor genie -15,-14,-13,-12,-11,-10,-9,-8,-7 --wave ref --chip-rate 1500 --est known

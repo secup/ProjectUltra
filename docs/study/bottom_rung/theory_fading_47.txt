@@ -1,0 +1,15 @@
+16-FSK R1/4                  good      FER10%  -9.28 dB  FER1%  -6.78 dB
+16-FSK R1/4                  moderate  FER10% -10.39 dB  FER1%  -9.21 dB
+16-FSK R1/4                  poor      FER10% -10.83 dB  FER1% -10.03 dB
+64-FSK R1/4                  good      FER10%  -9.54 dB  FER1%  -6.90 dB
+64-FSK R1/4                  moderate  FER10% -10.76 dB  FER1%  -9.70 dB
+64-FSK R1/4                  poor      FER10% -11.09 dB  FER1% -10.39 dB
+chirp-64 R0.27 RAKE bound    good      FER10%  -9.36 dB  FER1%  -7.17 dB
+chirp-64 R0.27 RAKE bound    moderate  FER10% -10.78 dB  FER1%  -9.74 dB
+chirp-64 R0.27 RAKE bound    poor      FER10% -11.15 dB  FER1% -10.41 dB
+MSK-DSSS SF8 P8              good      FER10% -12.59 dB  FER1%  -9.85 dB
+MSK-DSSS SF8 P8              moderate  FER10% -14.18 dB  FER1% -12.94 dB
+MSK-DSSS SF8 P8              poor      FER10% -14.56 dB  FER1% -13.78 dB
+ref-phase unspread           good      FER10% -10.59 dB  FER1%  -6.78 dB
+ref-phase unspread           moderate  FER10% -13.07 dB  FER1% -11.53 dB
+ref-phase unspread           poor      FER10% -13.56 dB  FER1% -12.26 dB

@@ -1,0 +1,6 @@
+# ref-phase 1500 chip/s R1/4: 1920 air bits (code rate 0.2500), airtime 10.240 s, info rate 46.88 bps, real sync, awgn
+# snr_db frames fails fer lo95 hi95 chirp_miss timing_rms_smp cfo_rms_hz passes iters rx_ms papr_db
+-16.00  200  200 1.0000 0.9812 1.0000   1    1.04  0.090 1.00 16.0   320.4 1.30
+-15.50  200  184 0.9200 0.8740 0.9502   0    0.98  0.085 1.00 15.3   328.9 1.30
+-15.00  200  121 0.6050 0.5359 0.6702   0    0.93  0.080 1.00 11.7   319.4 1.30
+-14.50  200   39 0.1950 0.1461 0.2554   0    0.87  0.075 1.00 6.1   321.4 1.30

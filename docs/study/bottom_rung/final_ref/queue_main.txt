@@ -1,0 +1,12 @@
+r2_dsss good real -13,-12,-11,-10,-9,-8,-7,-6 --wave dsss --sf 8 --pilot 8 --passes 3 --frame-s 5.12
+r2_dssstail good genie -6,-5 --wave dsss --sf 8 --pilot 8 --passes 3 --frame-s 5.12
+r2_fsk16 moderate genie -10,-9,-8,-7,-6 --wave fsk16 --rate-den 2
+r2_dsss moderate genie -13,-12,-11,-10,-9 --wave dsss --sf 8 --pilot 8 --passes 3 --frame-s 5.12
+r2_fsk16 poor genie -10,-9,-8,-7,-6 --wave fsk16 --rate-den 2
+r2_dsss poor genie -13,-12,-11,-10,-9 --wave dsss --sf 8 --pilot 8 --passes 3 --frame-s 5.12
+fsk16id moderate genie -12,-11,-10,-9,-8 --wave fsk16 --passes 4
+fsk16id poor genie -12,-11,-10,-9,-8 --wave fsk16 --passes 4
+fsk16id moderate real -12,-11,-10,-9,-8 --wave fsk16 --passes 4
+fsk16id poor real -12,-11,-10,-9,-8 --wave fsk16 --passes 4
+r2_fsk16id good real -10,-9,-8,-7,-6,-5,-4 --wave fsk16 --rate-den 2 --passes 4
+r2_fsk16id awgn real -12,-11.5,-11,-10.5,-10 --wave fsk16 --rate-den 2 --passes 4

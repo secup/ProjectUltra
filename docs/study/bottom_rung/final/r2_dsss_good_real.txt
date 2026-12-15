@@ -1,0 +1,3 @@
+# MSK-DSSS SF8 pilot 1/8 DD x3: 1120 air bits (code rate 0.4286), airtime 5.120 s, info rate 93.74 bps, real sync, good
+# snr_db frames fails fer lo95 hi95 chirp_miss timing_rms_smp cfo_rms_hz passes iters rx_ms papr_db
+-13.00  200  154 0.7700 0.7069 0.8229  39   12.07  0.419 2.43 35.1    23.2 0.76

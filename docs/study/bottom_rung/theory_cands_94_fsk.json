@@ -1,0 +1,1 @@
+[{"name": "16-FSK R1/2 (fixed thr)", "kind": "fsk16", "tsym": 0.021333333333333333, "symbols": 240, "airtime": 5.12, "papr_db": 0.82, "thr_esn0_db": 6.9703, "snr_lo": -14, "snr_hi": 0, "m": 16, "f0": 468.75, "df": 140.625}]

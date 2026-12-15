@@ -1,0 +1,3 @@
+16-FSK R1/2 (fixed thr)      good      FER10%  -5.42 dB  FER1%  -1.58 dB
+16-FSK R1/2 (fixed thr)      moderate  FER10%  -6.18 dB  FER1%  -4.46 dB
+16-FSK R1/2 (fixed thr)      poor      FER10%  -6.70 dB  FER1%  -5.43 dB

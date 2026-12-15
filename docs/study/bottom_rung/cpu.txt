@@ -1,0 +1,20 @@
+16-FSK awgn 3.8
+16-FSK-ID awgn 4.4
+64-FSK awgn 25.1
+chirp-128 awgn 45.2
+chirp-256 awgn 84.5
+DSSS awgn 13.5
+DSSS+drift+CFO-search real awgn 188.8
+ref-unspread awgn 104.5
+ref-1500 awgn 104.7
+ref-unspread real awgn 118.5
+16-FSK good 3.7
+16-FSK-ID good 4.4
+64-FSK good 24.6
+chirp-128 good 45.3
+chirp-256 good 84.8
+DSSS good 20.8
+DSSS+drift+CFO-search real good 245.7
+ref-unspread good 102.3
+ref-1500 good 102.4
+ref-unspread real good 116.8

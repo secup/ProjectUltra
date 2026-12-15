@@ -1,0 +1,23 @@
+16-FSK 1024 smp                  Rb= 46.88 r=0.250 CM  : Es/N0  2.60 dB  Eb/N0  2.60 dB -> SNR(3k) -15.46 dB
+16-FSK 1024 smp                  Rb= 46.88 r=0.250 BICM: Es/N0  4.15 dB  Eb/N0  4.15 dB -> SNR(3k) -13.92 dB
+64-ary (chirp/FSK) B=2000        Rb= 46.88 r=0.250 CM  : Es/N0  3.43 dB  Eb/N0  1.67 dB -> SNR(3k) -16.39 dB
+64-ary (chirp/FSK) B=2000        Rb= 46.88 r=0.250 BICM: Es/N0  5.78 dB  Eb/N0  4.02 dB -> SNR(3k) -14.04 dB
+128-ary B=2000                   Rb= 46.88 r=0.429 CM  : Es/N0  5.65 dB  Eb/N0  0.88 dB -> SNR(3k) -17.18 dB
+128-ary B=2000                   Rb= 46.88 r=0.429 BICM: Es/N0  7.67 dB  Eb/N0  2.90 dB -> SNR(3k) -15.16 dB
+256-ary B=2000                   Rb= 46.88 r=0.750 CM  : Es/N0  8.56 dB  Eb/N0  0.78 dB -> SNR(3k) -17.28 dB
+256-ary B=2000                   Rb= 46.88 r=0.750 BICM: Es/N0  9.97 dB  Eb/N0  2.19 dB -> SNR(3k) -15.88 dB
+32-ary B=2000                    Rb= 46.88 r=0.150 CM  : Es/N0  1.54 dB  Eb/N0  2.79 dB -> SNR(3k) -15.27 dB
+32-ary B=2000                    Rb= 46.88 r=0.150 BICM: Es/N0  3.82 dB  Eb/N0  5.07 dB -> SNR(3k) -12.99 dB
+coherent BPSK (any spreading)    Rb= 46.88 r=0.250: BPSK-capacity Eb/N0 -0.87 dB -> SNR(3k) -18.93 dB
+coherent BPSK (any spreading)    Rb= 46.88 r=0.500: BPSK-capacity Eb/N0  0.19 dB -> SNR(3k) -17.88 dB
+16-FSK 1024 smp                  Rb= 93.75 r=0.500 CM  : Es/N0  5.07 dB  Eb/N0  2.06 dB -> SNR(3k) -12.99 dB
+16-FSK 1024 smp                  Rb= 93.75 r=0.500 BICM: Es/N0  6.30 dB  Eb/N0  3.29 dB -> SNR(3k) -11.76 dB
+64-ary (chirp/FSK) B=2000        Rb= 93.75 r=0.500 CM  : Es/N0  5.88 dB  Eb/N0  1.11 dB -> SNR(3k) -13.94 dB
+64-ary (chirp/FSK) B=2000        Rb= 93.75 r=0.500 BICM: Es/N0  7.58 dB  Eb/N0  2.81 dB -> SNR(3k) -12.25 dB
+128-ary B=2000                   Rb= 93.75 r=0.857 CM  : Es/N0  9.23 dB  Eb/N0  1.45 dB -> SNR(3k) -13.60 dB
+128-ary B=2000                   Rb= 93.75 r=0.857 BICM: Es/N0 10.31 dB  Eb/N0  2.53 dB -> SNR(3k) -12.52 dB
+256-ary B=2000                   Rb= 93.75: code rate 1.500 out of range
+32-ary B=2000                    Rb= 93.75 r=0.300 CM  : Es/N0  3.62 dB  Eb/N0  1.86 dB -> SNR(3k) -13.19 dB
+32-ary B=2000                    Rb= 93.75 r=0.300 BICM: Es/N0  5.51 dB  Eb/N0  3.75 dB -> SNR(3k) -11.30 dB
+coherent BPSK (any spreading)    Rb= 93.75 r=0.250: BPSK-capacity Eb/N0 -0.77 dB -> SNR(3k) -15.82 dB
+coherent BPSK (any spreading)    Rb= 93.75 r=0.500: BPSK-capacity Eb/N0  0.18 dB -> SNR(3k) -14.87 dB
