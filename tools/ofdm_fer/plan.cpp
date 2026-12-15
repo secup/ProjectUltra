@@ -15,6 +15,20 @@
 
 namespace ultra::ofdmfer {
 
+const char* noiseName(NoiseSource source) {
+    switch (source) {
+        case NoiseSource::Truth:
+            return "truth";
+        case NoiseSource::Read:
+            return "read";
+        case NoiseSource::Flat:
+            return "flat";
+        case NoiseSource::Residual:
+            return "residual";
+    }
+    return "?";
+}
+
 std::optional<sim::FadingProfile> profileOf(const std::string& name) {
     if (name == "good") return sim::kItuGood;
     if (name == "moderate") return sim::kItuModerate;
@@ -174,6 +188,10 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
             }
         }
         return false;
+    }
+    if (key == "estimate") {
+        plan.true_estimate = value == "truth";
+        return value == "truth" || value == "read";
     }
     if (key == "if-filter") {
         // Designed once, before any worker starts: a filter that cannot keep its promise is

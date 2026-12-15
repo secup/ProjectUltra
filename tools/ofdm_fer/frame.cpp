@@ -15,6 +15,7 @@
 #include "dsp/analytic.hpp"
 #include "dsp/resampler.hpp"
 #include "fec/codec.hpp"
+#include "ofdm_fer/genie.hpp"
 #include "phy/constellation.hpp"
 #include "phy/ofdm_prior_choice.hpp"
 #include "rx/data_shape.hpp"
@@ -28,20 +29,6 @@
 #include "tx/ofdm_peak.hpp"
 
 namespace ultra::ofdmfer {
-
-const char* noiseName(NoiseSource source) {
-    switch (source) {
-        case NoiseSource::Truth:
-            return "truth";
-        case NoiseSource::Read:
-            return "read";
-        case NoiseSource::Flat:
-            return "flat";
-        case NoiseSource::Residual:
-            return "residual";
-    }
-    return "?";
-}
 
 namespace {
 
@@ -118,6 +105,7 @@ namespace {
 struct Received {
     std::vector<std::uint8_t> info;
     std::vector<dsp::Complex> analytic;
+    std::vector<dsp::Complex> clean;  // --estimate truth: the noiseless copy's analytic signal
     double noise_per_bin;
     double first;           // first LTS position predicted with the nominal clock
     double cell_power;      // a data cell's mean power at the receiver's FFT (the ICI's scale)
@@ -180,6 +168,16 @@ double recordOnCard(const FrameSetup& setup, std::vector<float>& heard, double f
     return (first - to_lts) * ratio + to_lts;
 }
 
+// The recording on the card and its analytic signal; the first LTS's position in it.
+double analyticOf(const FrameSetup& setup, std::vector<float>& heard, double first,
+                  std::vector<dsp::Complex>& analytic) {
+    const double on_card = recordOnCard(setup, heard, first);
+    dsp::AnalyticFilter rx_analytic(kAnalytic, kSampleRateHz);
+    analytic.resize(heard.size());
+    rx_analytic.process(heard, analytic);
+    return on_card + static_cast<double>(rx_analytic.delaySamples());
+}
+
 Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const fec::Codec& codec,
                   std::uint64_t seed) {
     const phy::OfdmGeometry& g = setup.geometry;
@@ -209,15 +207,18 @@ Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const 
     tx_analytic.process(audio, sent);
     sim::Path path({.gain = 1.0, .fading = setup.fading, .dial_offset_hz = setup.dial_hz},
                    random.child("path"));
+    receiver_config.noise_sigma = 0.0;
+    sim::Receiver twin(receiver_config, random.child("twin"));
     std::vector<float> heard(audio.size());
-    for (std::size_t n = 0; n < audio.size(); ++n)
-        heard[n] = receiver.step(path.step(std::complex<double>(sent[n])), false);
+    std::vector<float> clean(setup.true_estimate ? audio.size() : 0);
+    for (std::size_t n = 0; n < audio.size(); ++n) {
+        const float arriving = path.step(std::complex<double>(sent[n]));
+        heard[n] = receiver.step(arriving, false);
+        if (setup.true_estimate) clean[n] = twin.step(arriving, false);
+    }
     const double first = static_cast<double>(on_air.frame_at + delay + receiver.latencySamples());
-    out.first = recordOnCard(setup, heard, first);
-    dsp::AnalyticFilter rx_analytic(kAnalytic, kSampleRateHz);
-    out.analytic.resize(heard.size());
-    rx_analytic.process(heard, out.analytic);
-    out.first += static_cast<double>(rx_analytic.delaySamples());
+    out.first = analyticOf(setup, heard, first, out.analytic);
+    if (setup.true_estimate) analyticOf(setup, clean, first, out.clean);
     return out;
 }
 
@@ -283,6 +284,7 @@ struct Heard {
     double stride;
     phy::ChannelPrior prior;
     std::optional<phy::ChannelPrior> fit;  // the best-fitting prior, the estimate regressed on it
+    const phy::ChannelEstimate* given = nullptr;  // --estimate truth's, in place of the estimate
 };
 
 // The residuals' noise where the data is, in place of the LTS's; a frame they cover nowhere is
@@ -309,7 +311,10 @@ void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& 
                                     .stride = heard.stride,
                                     .fit = heard.fit};
     phy::ChannelEstimate estimate;
-    if (!phy::estimateChannel(tables, *heard.cells, inputs, estimate)) return;
+    if (heard.given != nullptr)
+        estimate = *heard.given;
+    else if (!phy::estimateChannel(tables, *heard.cells, inputs, estimate))
+        return;
     phy::OfdmSoftCells soft;
     phy::ofdmSoftCells(tables, *heard.cells, estimate, {.per_carrier = heard.noise}, soft);
     std::vector<float> llrs(tables.shape.air_bits);
@@ -323,6 +328,16 @@ void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& 
 }
 
 }  // namespace
+
+bool FrameRunner::readTruth(const phy::OfdmGridRead& grid, std::span<const dsp::Complex> clean,
+                            std::span<const std::uint8_t> info, phy::ChannelEstimate& estimate) {
+    const phy::OfdmTables& tables = state_->tables;
+    phy::OfdmCells cells;
+    state_->front_end.read(grid, clean, phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);
+    std::vector<std::uint8_t> air((tables.shape.air_bits + 7) / 8);
+    state_->codec.encode(info, air);
+    return trueEstimate(tables, cells, sentCells(tables, air), estimate);
+}
 
 double windowAdvance(const FrameSetup& setup) {
     return setup.advance.value_or(static_cast<double>(phy::defaultOfdmAdvance(setup.geometry)));
@@ -340,16 +355,12 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
     state_->front_end.read(grid, received.analytic,
                            phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);
     const phy::LtsReading lts = phy::readLts(cells, tables.lts, grid.stride);
-    // A frame whose LTS pair was not heard, or gave no noise reading, is lost here.
-    if (!lts.heard)
-        return {.decoded = false,
-                .iterations = 0,
-                .es_n0_db = received.es_n0_db,
-                .evm_db = received.evm_db};
     FrameResult result{.decoded = false,
                        .iterations = 0,
                        .es_n0_db = received.es_n0_db,
                        .evm_db = received.evm_db};
+    // A frame whose LTS pair was not heard, or gave no noise reading, is lost here.
+    if (!lts.heard) return result;
     Heard heard{.cells = &cells,
                 .lts = &lts,
                 .noise = noiseOf(setup_, state_->filter_power, lts, received),
@@ -357,6 +368,11 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
                 .prior = setup_.prior,
                 .fit = std::nullopt};
     if (heard.noise.size() != g.carriers) return result;
+    phy::ChannelEstimate truth;
+    if (setup_.true_estimate) {
+        if (!readTruth(grid, received.clean, received.info, truth)) return result;
+        heard.given = &truth;
+    }
     if (setup_.choose_prior) {
         // Each frame alone: the tool's frames are independent draws, not one call's path.
         const phy::PriorChoice choice = phy::choosePrior(

@@ -26,6 +26,7 @@ struct Plan {
     // channel's, or the fading profile's own (a simulation's reference).
     const char* prior = "chosen";
     NoiseSource noise = NoiseSource::Truth;
+    bool true_estimate = false;  // --estimate truth (genie.hpp); read: the receiver's estimate
     std::optional<sim::IfFilter> if_filter;
     std::size_t pilot_spacing = 0;
     std::uint64_t frames = 200;

@@ -3,7 +3,7 @@
 //
 //   ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 //            [--geometry wide|narrow] [--prior chosen|design|channel] [--pilot-spacing 0]
-//            [--noise truth|read|flat|residual] [--if-filter LOW,HIGH]
+//            [--noise truth|read|flat|residual] [--estimate read|truth] [--if-filter LOW,HIGH]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
 //            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C] [--frame-cells N]
 //            [--cp N] [--clock-ppm P]
@@ -22,6 +22,9 @@
 // bits take as each carrier's noise: truth (the noise and the Doppler's ICI through the IF filter),
 // read (the frame's LTS, phy::noisePerCarrier), flat (the LTS difference's mean over the band) or
 // residual (the pilots' leave-one-out residuals, phy::residualNoise).
+// --estimate truth: the decoder is handed the channel itself (genie.hpp), read from a noiseless
+// copy of the receiver on the same path: the ceiling of every channel estimate. read (the
+// default): the receiver's own estimate. Run the ceiling without --tx-clip.
 // --if-filter LOW,HIGH: the receiver's IF filter, -6 dB edges in Hz (sim::IfFilter::design).
 // --dial-hz within +-100 (the chirp's acquisition).
 // --advance A: the FFT window opens A samples (0 to the CP) before each symbol's body; by default
@@ -158,7 +161,8 @@ FrameSetup setupOf(const Plan& plan, const Rung& rung) {
             .advance = plan.advance,
             .lock_error = plan.lock_error.value_or(0.0),
             .data_cells = plan.frame_cells.value_or(kProductionCells),
-            .clock_ppm = plan.clock_ppm};
+            .clock_ppm = plan.clock_ppm,
+            .true_estimate = plan.true_estimate};
 }
 
 // Every input as given, so a row can be run again.
@@ -179,7 +183,8 @@ Labels labelsOf(const Plan& plan) {
                     (plan.clock_ppm != 0.0 ? ", clock " + exact(plan.clock_ppm) + " ppm" : "") +
                     (plan.advance ? ", advance " + exact(*plan.advance) : "") +
                     (plan.lock_error ? ", lock " + exact(*plan.lock_error) : "") +
-                    (plan.frame_cells ? ", " + std::to_string(*plan.frame_cells) + " cells" : "")};
+                    (plan.frame_cells ? ", " + std::to_string(*plan.frame_cells) + " cells" : "") +
+                    (plan.true_estimate ? ", true estimate" : "")};
 }
 
 // One point's row; its FER.

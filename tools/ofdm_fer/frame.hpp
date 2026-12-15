@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -53,6 +54,9 @@ struct FrameSetup {
     std::optional<TxRender> tx = std::nullopt;  // none: phy's frame as modulated
     std::size_t data_cells = kProductionCells;  // the codeword's data cells
     double clock_ppm = 0.0;  // rate error of the recording card, nominal grid at the receiver
+    // --estimate truth: the decoder is handed the channel itself, from a noiseless copy of the
+    // receiver on the same path (genie.hpp); the ceiling of every estimate.
+    bool true_estimate = false;
 
     phy::OfdmShape shape() const;
 };
@@ -92,6 +96,11 @@ class FrameRunner {
     FrameResult run(std::uint64_t seed);
 
    private:
+    // --estimate truth's estimate: the noiseless copy's cells read on the receiver's grid, over the
+    // cells `info`'s codeword was sent in (genie.hpp). False when it cannot be read.
+    bool readTruth(const phy::OfdmGridRead& grid, std::span<const dsp::Complex> clean,
+                   std::span<const std::uint8_t> info, phy::ChannelEstimate& estimate);
+
     struct State;
     FrameSetup setup_;
     std::unique_ptr<State> state_;

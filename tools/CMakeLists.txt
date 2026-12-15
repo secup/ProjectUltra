@@ -38,7 +38,7 @@ set_tests_properties(frame_probe_sim_f32 PROPERTIES FIXTURES_SETUP frame_probe_c
 set_tests_properties(frame_probe_read_f32 PROPERTIES FIXTURES_REQUIRED frame_probe_capture_f32)
 
 # The OFDM data frame's FER through the modem's own OFDM receiver (the M4 gate's measurement).
-add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/measure.cpp ofdm_fer/outcomes.cpp
+add_executable(ofdm_fer ofdm_fer/frame.cpp ofdm_fer/genie.cpp ofdm_fer/measure.cpp ofdm_fer/outcomes.cpp
                         ofdm_fer/plan.cpp ofdm_fer/recording.cpp ofdm_fer/self_test.cpp
                         ofdm_fer/main.cpp)
 target_include_directories(ofdm_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -48,6 +48,10 @@ add_test(NAME ofdm_fer_recording_self_test COMMAND ofdm_fer --self-test)
 # Smoke: QPSK R1/2 at 12 dB Es/N0 on ITU Good decodes every one of 8 frames over two jobs.
 add_test(NAME ofdm_fer_smoke COMMAND ofdm_fer --rung 5 --snr-db 12 --fading good --frames 8
                                      --jobs 2 --require-fer 0.01)
+# The true estimate (genie.hpp): 64QAM R3/4 at 24 dB on ITU Poor decodes every frame handed the
+# channel itself. A twin read off its grid, or cells divided by the wrong points, decodes none.
+add_test(NAME ofdm_fer_true_estimate COMMAND ofdm_fer --rung 13 --snr-db 24 --fading poor
+                                     --estimate truth --frames 8 --jobs 2 --require-fer 0.01)
 # A command line's exit code and output together: a refusal is the command line's (exit 2 with
 # the usage line), never a failure inside a run; an accepted boundary runs (exit 0) and its row
 # gives the input back exactly.
