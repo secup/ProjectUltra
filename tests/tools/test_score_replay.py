@@ -107,6 +107,26 @@ class Scoring(unittest.TestCase):
         self.assertEqual((scored["scored"], scored["unavailable"]), ("2", "4"))
         self.assertEqual(float(scored["mean_p"]), 0.125)
 
+    def test_predictions_alone_do_not_authorize_a_climb(self):
+        for i in range(2):
+            self.data[5, 0, i].update(accepted=0, service=0, p6=1, p5=0)
+        self.score()
+        first = self.rows("windows", source=5, target=6)[0]
+        self.assertEqual(float(first["expected_target_Bps"]), 120)
+        self.assertEqual(first["eligible"], "0")
+
+    def test_lost_anchor_keeps_both_the_mean_and_window_count(self):
+        for i in range(2):
+            for b in (0, 2):
+                self.data[4, b, i].update(p5=.5)
+            missing = self.data[4, 1, i]
+            erase(missing)
+            missing.update(anchor=0, descriptor=0, reported=0, read_rung="", accepted=0, service=0)
+        self.score()
+        before, missing, after = self.rows("windows", source=4, target=5)
+        self.assertEqual([r["n"] for r in (before, missing, after)], ["1", "1", "2"])
+        self.assertEqual(float(after["expected_target_Bps"]), 50)
+
     def test_no_anchor_no_vote_and_zero_target_service(self):
         for i in range(2):
             row = self.data[5, 1, i]

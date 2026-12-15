@@ -31,6 +31,13 @@ class Rule(unittest.TestCase):
         rates[6] = 4  # A zero surplus holds.
         self.assertEqual(choose(RULE, 5, rates, True, 1), 0)
 
+    def test_drop_must_strictly_improve_on_hold_or_an_earlier_drop(self):
+        free = Policy(3, 1, 0, RULE.bounds)
+        rates = dict.fromkeys(RUNGS, 3)
+        self.assertEqual(choose(free, 5, rates, True, 1), 0)
+        rates[4] = rates[5] = 8
+        self.assertEqual(choose(free, 6, rates, True, 1), 4)
+
     def test_bound_and_zero_or_tiny_incumbent(self):
         policy = Policy(1, 0, 0, (.5, .4, 0, math.inf))
         rates = dict.fromkeys(RUNGS, 0)
@@ -136,6 +143,13 @@ class Panel(unittest.TestCase):
         self.assertEqual(sum(int(r["missing_forecast"]) for r in rows), 5)
         self.assertEqual(sum(int(r["missing_future"]) for r in rows), 45)
         self.assertEqual(sum(r["covered"] != "" for r in rows), 5)
+
+    def test_refuse_four_paired_seeds(self):
+        for seed in range(2001, 2005):
+            self.add(seed)
+        with self.assertRaisesRegex(ValueError, "five seeds"):
+            self.score()
+        self.assertFalse(self.out.exists())
 
     def test_refuse_smoke_mixed_and_incomplete_panels(self):
         for seed in range(2001, 2006):
