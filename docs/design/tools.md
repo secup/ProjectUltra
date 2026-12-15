@@ -570,6 +570,47 @@ overlap with the reserved 54201–55400 or wrap past the last 64-bit seed.
 Jobs default to half the logical cores, at least one and at most 64.
 Each worker owns a pair of stations.
 
+#### Slow changes of level
+
+For the paired experiments in [rate.md](rate.md) add one of the following
+to a whole OFDM call. Without either option the channel mean stays fixed.
+
+* `--qsb 3,60` draws the slow change in dB with a standard deviation of
+  3 dB and a correlation time of 60 s. The other predeclared pairs are
+  `1.5,60`, `6,60`, `3,30` and `3,120`. Run all five for sensitivity.
+  These are experiment assumptions. Each seed uses `sim::slowFade` on
+  the separate `transfer_sweep:level` random stream with one-second knots
+  through the timeout. Changing the slow fade leaves the Watterson and
+  receiver noise streams alone. The random levels are never clipped.
+* `--levels t0,d0,t1,d1,...` gives strictly increasing air times in seconds
+  and changes in dB relative to each `--snr-db`. Start at zero seconds and
+  reach or pass the timeout. Keep the explicit levels after addition in
+  the sweep range of −12 through +25 dB. The simulator interpolates in dB
+  and updates the gain every millisecond. Space knots one millisecond
+  apart for a step. For example, with `--snr-db 20 --timeout-s 180` use
+  `--levels 0,0,29.999,0,30,-18,69.999,-18,70,0,119.999,0,120,-18,159.999,-18,160,0,180,0`
+  for two 40 s dips to 2 dB, 90 s apart. For a two-minute 20 → 0 → 20 dB
+  excursion starting at 30 s use `--levels 0,0,30,0,90,-20,150,0,180,0`.
+
+Both directions follow the same slow profile, including during silence.
+Only the simulator and the scorer have access to it. The tool checks both
+simulated paths against the plan. Profiled summaries state the v2 SNR
+reference, transmitter PEP over noise in 3 kHz. A profile adds `/qsb-3-60` (or its chosen
+pair) or `/levels` to the channel label. `levels-SEED.csv` records
+`time_s,level_db` for the whole timeout, once per seed across the SNR grid.
+Use the same settings and seed block for both arms. All three comparison
+scripts check matching knots and full time coverage. The Shannon column
+is the reference at the nominal SNR before the slow change. Keep these
+trials separate from the stationary matrix.
+
+Check stationary replay with
+`python tests/tools/test_level_control.py BEFORE_EXE AFTER_EXE NEW_DIRECTORY`.
+Supply two builds, the parent and the one with profiles. Every stationary
+output file must match byte for byte, including the summaries. A third run
+with explicit zero changes must keep the same events and outcomes.
+
+#### Call records
+
 * `CELL-SEED.csv` starts with station events in poll order. The sender's
   trace follows, then the receiver's, each in recording order. Each card
   has its own sample clock. For `data_sent`, `member` and `ack_sent`,

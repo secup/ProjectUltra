@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
@@ -22,6 +23,8 @@ struct Plan {
     TransferCell cell;
     std::vector<double> snrs;
     std::string fading_name = "awgn";
+    double sigma_db = 0.0;  // Nonzero only for rate.md's random slow fade.
+    double tau_s = 0.0;
     std::uint64_t seeds = 5;
     std::uint64_t first_seed = 1;
     std::uint64_t jobs = 1;
@@ -33,6 +36,8 @@ struct Plan {
 // With --arm, evaluate whole OFDM calls. Both arms currently run the
 // production sender's recovery and no receiver commands.
 bool configureCalls(Plan& plan, const Options& options);
+bool configureLevels(Plan& plan, const Options& options);
+TransferCell trialFor(const Plan& plan, std::size_t row, std::uint64_t seed);
 int measureCalls(const Plan& plan);
 
 }  // namespace ultra::sweep

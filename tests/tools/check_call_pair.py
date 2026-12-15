@@ -223,6 +223,33 @@ def check_cell(root, position, row, calls, repeat=None):
     return attempted
 
 
+def check_levels(left, right, row, other):
+    # Equal seeds alone don't prove that the same slow drift was applied.
+    profile = row["channel"].partition("/")[2]
+    if not profile:
+        return
+    require(row.get("snr_reference") == other.get("snr_reference") == "pep_over_noise_3khz",
+            "wrong SNR reference")
+    random = profile.startswith("qsb-")
+    require(random or profile == "levels", "unknown level profile")
+    duration = int(row["timeout_samples"]) / 48000
+    first = int(row["first_seed"])
+    for seed in range(first, first + int(row["seeds"])):
+        name = f"levels-{seed}.csv"
+        require((left / name).read_bytes() == (right / name).read_bytes(),
+                "different levels in " + name)
+        points = rows(left / name)
+        require(len(points) >= 2 and float(points[0]["time_s"]) == 0, "missing level origin")
+        previous = -1
+        for index, point in enumerate(points):
+            t, db = float(point["time_s"]), float(point["level_db"])
+            require(previous < t < math.inf and math.isfinite(db), "invalid level trace")
+            if random:
+                require(t == index, "missing one-second knot")
+            previous = t
+        require(previous >= duration, "levels end before timeout")
+
+
 def check_pair(hold, repeat):
     left = rows(hold / "summary.csv")
     right = rows(repeat / "summary.csv")
@@ -235,6 +262,7 @@ def check_pair(hold, repeat):
         # Older A/A reports used the commands label with both controllers off.
         require(a.pop("arm") == "hold" and b.pop("arm") in ("hold", "commands"), "wrong arms")
         require(a == b and a["policy"] == "no_receiver_commands", "different summaries")
+        check_levels(hold, repeat, a, b)
         count = int(a["seeds"])
         check_cell(hold, position, a, calls[index:index + count], repeat)
         index += count

@@ -215,6 +215,22 @@ double elapsed(const TransferResult& result, const End& end_a, const End& end_b,
         {result.sent_s, result.received_s, result.a_failed_s, result.b_failed_s, disconnected});
 }
 
+// The saved knots describe the entire call, including the return ACK path.
+// Check the simulator's own record before reporting the trial.
+BurstAlignment callClock(const sim::Air& air, const sim::LevelProfile& expected) {
+    const auto forward = air.truth(0, 1);
+    const auto matches = [&expected](const sim::LevelProfile& actual) {
+        return std::ranges::equal(expected.points(), actual.points(),
+                                  [](const sim::LevelPoint& a, const sim::LevelPoint& b) {
+                                      return a.t_s == b.t_s && a.db == b.db;
+                                  });
+    };
+    if (!matches(forward.level) || !matches(air.truth(1, 0).level))
+        throw std::runtime_error("level profile disagrees with simulated path");
+    return alignmentOf(forward, air.card(0).outputLatencySamples(),
+                       air.card(1).inputLatencySamples(), engine::kDataOfdmGeometry.cp_samples);
+}
+
 }  // namespace
 
 double goodputBps(const TransferResult& result, std::size_t file_bytes) {
@@ -237,8 +253,8 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, CallLog
     Station a(caller);
     Station b(peer);
     const std::array<sim::PairConfig, 2> pairs{
-        {{.from = 0, .to = 1, .snr_db = cell.snr_db, .fading = cell.fading},
-         {.from = 1, .to = 0, .snr_db = cell.snr_db, .fading = cell.fading}}};
+        {{.from = 0, .to = 1, .snr_db = cell.snr_db, .fading = cell.fading, .level = cell.level},
+         {.from = 1, .to = 0, .snr_db = cell.snr_db, .fading = cell.fading, .level = cell.level}}};
     const std::array<sim::CardClient*, 2> clients{&a, &b};
     sim::Air air(configs, pairs, clients, seed);
     const std::vector<std::uint8_t> file = fileOf(cell.file_bytes, seed);
@@ -255,9 +271,7 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, CallLog
     if (log) {
         finish(a.core, log->sender);
         finish(b.core, log->receiver);
-        log->clock =
-            alignmentOf(air.truth(0, 1), air.card(0).outputLatencySamples(),
-                        air.card(1).inputLatencySamples(), engine::kDataOfdmGeometry.cp_samples);
+        log->clock = callClock(air, cell.level);
     }
     std::vector<std::uint8_t> taken;
     const bool received = b.core.takeFile(taken);

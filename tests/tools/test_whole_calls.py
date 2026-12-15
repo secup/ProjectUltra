@@ -52,6 +52,56 @@ class SweepPlan(unittest.TestCase):
                 run_arm(self.folder, 2, **case)
                 self.assertFalse(self.folder.exists())
 
+    def test_rejects_invalid_level_profiles_before_creating_output(self):
+        for case in ({"qsb": "3,60", "levels": "0,0,1,0"}, {"qsb": "3,0"},
+                     {"qsb": "3"}, {"qsb": "6,120"}, {"levels": "0,0,1"},
+                     {"levels": "0,0,0,1"}, {"levels": "0,0,2,0,1,0"},
+                     {"levels": "0,0,0.019,1"}, {"levels": "0.01,0,1,0"},
+                     {"levels": "0,0,1,nan"}, {"levels": "0,0,1,1e30"},
+                     {"arm": None, "rung": None, "out": None, "qsb": "3,60"}):
+            with self.subTest(case=case):
+                run_arm(self.folder, 2, **case)
+                self.assertFalse(self.folder.exists())
+
+    def test_slow_fade_uses_the_same_knots_across_workers_and_arms(self):
+        repeat = self.folder.parent / "repeat"
+        for folder, jobs in ((self.folder, 1), (repeat, 3)):
+            run_arm(folder, jobs=str(jobs), fading="poor", qsb="3,60", **{"snr-db": "8"})
+        with (repeat / "summary.csv").open(newline="") as stream:
+            row, = csv.DictReader(stream)
+        self.assertEqual(row["channel"], "poor/qsb-3-60")
+        self.assertEqual(row["snr_reference"], "pep_over_noise_3khz")
+        files = [repeat / f"levels-{seed}.csv" for seed in range(1001, 1006)]
+        self.assertEqual(len({p.read_bytes() for p in files}), len(files))
+        with files[0].open(newline="") as stream:
+            knots = list(csv.DictReader(stream))
+        self.assertEqual([float(row["time_s"]) for row in knots], [0, 1])
+        self.assertNotEqual(knots[0]["level_db"], knots[1]["level_db"])
+        pair = [sys.executable, "-I", "-B", CHECKER, self.folder, repeat]
+        subprocess.run(pair, check=True, capture_output=True)
+        original = files[0].read_bytes()
+        files[0].write_bytes(files[1].read_bytes())
+        result = subprocess.run(pair, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("different levels", result.stderr)
+        files[0].write_bytes(original)
+        # Reuse the tables to exercise the comparator without another simulation.
+        update_rows(repeat / "summary.csv", arm="commands", policy="ofdm_rate_commands")
+        compare = [sys.executable, "-I", "-B", CHECKER.with_name("paired_calls.py"),
+                   self.folder, repeat]
+        subprocess.run([*compare, repeat.parent / "ok"], check=True, capture_output=True)
+        files[0].write_bytes(files[1].read_bytes())
+        result = subprocess.run([*compare, repeat.parent / "bad"], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("different levels", result.stderr)
+        self.assertFalse((repeat.parent / "bad").exists())
+
+    def test_explicit_levels_cover_the_air_timeout(self):
+        run_arm(self.folder, levels="0,0,0.01,-6,0.02,0", **{"snr-db": "8"})
+        with (self.folder / "levels-1001.csv").open(newline="") as stream:
+            knots = [(float(r["time_s"]), float(r["level_db"])) for r in csv.DictReader(stream)]
+        self.assertEqual(knots, [(0, 0), (0.01, -6), (0.02, 0)])
+
     def test_records_custom_seed_block_and_radio_settings(self):
         run_arm(self.folder, arm="commands", seed="1397", vox="1",
                 **{"snr-db": "3", "dial-hz": "7.3", "clock-ppm": "100"})

@@ -24,7 +24,7 @@ namespace ultra::sweep {
 bool configureCalls(Plan& plan, const Options& options) {
     if (!options.contains("arm"))
         return !options.contains("rung") && !options.contains("geometry") &&
-               !options.contains("out");
+               !options.contains("out") && !options.contains("qsb") && !options.contains("levels");
     if (!options.contains("rung") || !options.contains("out") || options.at("out").empty() ||
         (options.contains("geometry") && options.at("geometry") != "wide"))
         return false;
@@ -47,7 +47,7 @@ bool configureCalls(Plan& plan, const Options& options) {
         if (snr < -12 || snr > 25 || !levels.insert(snr).second ||
             !ceilings(engine::kDataOfdmGeometry, plan.cell.first_rung, snr))
             return false;
-    return true;
+    return configureLevels(plan, options);
 }
 
 namespace {
@@ -60,14 +60,13 @@ struct CellResult {
 };
 
 std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::ostream& detail) {
-    TransferCell cell = plan.cell;
-    cell.snr_db = plan.snrs[row];
-    const auto limits = ceilings(engine::kDataOfdmGeometry, cell.first_rung, cell.snr_db);
+    const auto limits = ceilings(engine::kDataOfdmGeometry, plan.cell.first_rung, plan.snrs[row]);
     if (!limits) return std::nullopt;
     std::vector<CallSample> samples(plan.seeds);
     std::vector<TraceSummary> traces(plan.seeds);
     runSeeds(samples.size(), plan.jobs, [&](std::size_t i) {
         const auto seed = plan.first_seed + i;
+        const auto cell = trialFor(plan, row, seed);
         CallLog events;
         const auto run = runTransfer(cell, seed, &events);
         auto& sample = samples[i];
@@ -97,8 +96,8 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         const auto& trace = traces[i];
         result.reread += trace.reread;
         result.rescued += trace.rescued;
-        detail << row << ',' << cell.snr_db << ',' << plan.first_seed + i << ',' << sample.elapsed_s
-               << ',';
+        detail << row << ',' << plan.snrs[row] << ',' << plan.first_seed + i << ','
+               << sample.elapsed_s << ',';
         if (sample.connect_s) detail << *sample.connect_s;
         detail << ',' << sample.delivered_bytes << ',' << trace.sent_rungs << ','
                << trace.acknowledged << ',' << trace.covered << ','
@@ -109,12 +108,14 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
 }
 
 void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream& out) {
+    const bool varying = plan.sigma_db > 0.0 || !plan.cell.level.constant();
     const auto worst = std::ranges::min_element(
         rows, {}, [](const CellResult& row) { return row.summary.per_airtime.bps; });
     out << "shannon_bps,raw_bps,occupied_hz,arm,policy,trace,channel,snr_db,initial_rung,"
            "file_bytes,first_seed,seeds,mean_bps,mean_low95,mean_high95,pooled_bps,pooled_low95,"
            "pooled_high95,connect_s,failures,failed_s,worst,geometry,peak,dial_hz,clock_ppm,"
-           "keying,timeout_samples,corrupt_files,reread,rescued\n"
+           "keying,timeout_samples,corrupt_files,reread,rescued"
+        << (varying ? ",snr_reference" : "") << '\n'
         << std::setprecision(17);
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& [limit, s, reread, rescued] = rows[i];
@@ -129,7 +130,8 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
         out << ',' << s.failures << ',' << s.failed_s << ',' << (&rows[i] == &*worst) << ",wide,"
             << kPeak << ',' << radios.dial_hz << ',' << radios.clock_ppm << ','
             << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << ','
-            << s.corrupt_files << ',' << reread << ',' << rescued << '\n';
+            << s.corrupt_files << ',' << reread << ',' << rescued
+            << (varying ? ",pep_over_noise_3khz" : "") << '\n';
     }
 }
 

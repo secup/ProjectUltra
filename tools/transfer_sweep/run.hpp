@@ -11,6 +11,7 @@
 
 #include "base/rung.hpp"
 #include "engine/station_core.hpp"
+#include "sim/level_profile.hpp"
 #include "sim/path.hpp"
 #include "sweep_common/stations.hpp"
 #include "transfer_sweep/trace.hpp"
@@ -24,6 +25,7 @@ struct TransferCell {
     std::size_t file_bytes = 1024;
     double timeout_s = 1800.0;
     RungCode first_rung{1};
+    sim::LevelProfile level{};  // Common to both directions on the air clock.
 };
 
 struct TransferResult {

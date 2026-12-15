@@ -203,6 +203,36 @@ class Receivers(unittest.TestCase):
         write(calls, read(calls)[1:])
         self.compare("eight paired seeds")
 
+    def test_profiles_must_match_and_cover_the_deadline_even_after_early_delivery(self):
+        knots = [dict(time_s=t, level_db=0.25 * t) for t in range(11)]
+        for root in (self.a, self.b):
+            summary = root / "summary.csv"
+            row, = read(summary)
+            write(summary, [dict(row, channel="poor/qsb-3-60", snr_reference="pep_over_noise_3khz")])
+            for seed in range(1001, 1009):
+                write(root / f"levels-{seed}.csv", knots)
+        name = "levels-1008.csv"
+        path = self.b / "summary.csv"
+        row, = read(path)
+        write(path, [dict(row, snr_reference="other")])
+        self.compare("wrong SNR reference")
+        write(path, [row])
+        write(self.b / name, knots[:-1])
+        self.compare("different levels")
+        for bad, error in ((knots[:-1], "before timeout"), (knots[1:], "level origin"),
+                           (knots[:2] + knots[3:], "one-second knot"),
+                           (knots[:2] + knots[1:], "invalid level"),
+                           (knots[:-1] + [dict(time_s=10, level_db="nan")], "invalid level")):
+            with self.subTest(error=error):
+                for root in (self.a, self.b):
+                    write(root / name, bad)
+                self.compare(error)
+        for root in (self.a, self.b):
+            write(root / name, knots)
+        self.compare()
+        summary, = read(self.out / "summary.csv")
+        self.assertEqual(summary["channel"], "poor/qsb-3-60")
+
     def test_cannot_pair_a_run_with_itself(self):
         self.b = self.a
         self.compare("two report directories")

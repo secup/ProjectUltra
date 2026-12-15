@@ -365,6 +365,7 @@ peak_probe_expect(refuses_a_clip_under_half 2 "usage" --trials 1 --clip 0.49)
 find_package(Threads REQUIRED)
 add_executable(transfer_sweep transfer_sweep/main.cpp transfer_sweep/run.cpp
                               transfer_sweep/accounting.cpp transfer_sweep/calls.cpp
+                              transfer_sweep/levels.cpp
                                transfer_sweep/burst_alignment.cpp
                                transfer_sweep/trace_index.cpp
                               transfer_sweep/trace.cpp)

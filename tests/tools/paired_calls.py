@@ -14,7 +14,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_call_pair import check_cell
+from check_call_pair import check_cell, check_levels
 
 
 SETTINGS = ("channel", "geometry", "initial_rung", "file_bytes", "peak", "dial_hz",
@@ -266,6 +266,7 @@ def compare(hold, commands, diagnostic, require_command):
         for key in SETTINGS:
             require(a[key] == b[key], f"different {key} at {snr} dB")
         require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
+        check_levels(hold, commands, a, b)
         rates, elapsed = [], []
         for seed in sorted(calls_a):
             rate_a, time_a, size_a = outcome(calls_a[seed])
