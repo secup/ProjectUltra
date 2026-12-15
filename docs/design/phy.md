@@ -958,7 +958,7 @@ its true error on ITU Good at 25 dB.
   noise (0.27 %, sync's convention), and the interpolation then runs once more with it. v1
   thermal-only noise made its LLRs overconfident at high SNR, so its FER rose with SNR.
 
-#### Data-aided estimate (approved 2026-12-14; measured, not yet in rx)
+#### Data-aided estimate (approved 2026-12-14; in rx as the soft re-read)
 
 The owner approved bringing data-aided estimation back (SPEC, What v2 leaves behind: the
 decision-directed channel tracker) to build whichever data-aided candidate the measurements

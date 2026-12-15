@@ -3,9 +3,11 @@
 // One OFDM frame read from its origin (docs/design/rx.md, OFDM frames, steps 3-6): the LTS probe
 // at the chirp's CFO, the primary CFO its reading allows, each candidate decoded in airtime order
 // as soon as its last symbol has arrived, then, every candidate refused, each once more at the
-// other CFO. Acquisition and slicing (steps 1-2) are the caller's: the reader takes the origin, so
-// a burst's members (M5) and the sync cost's handed arm read frames alike. It keeps no stream:
-// each call is handed the samples the caller keeps, in the stream's coordinates.
+// other CFO, and last a refused DATA member once more with its own decode's extrinsic information
+// as soft data symbols (rx.md, Soft re-read). Acquisition and slicing (steps 1-2) are the
+// caller's: the reader takes the origin, so a burst's members (M5) and the sync cost's handed arm
+// read frames alike. It keeps no stream: each call is handed the samples the caller keeps, in the
+// stream's coordinates.
 
 #include <cstddef>
 #include <cstdint>
@@ -48,8 +50,9 @@ struct OfdmOrigin {
     std::optional<double> advance = std::nullopt;
 };
 
-// Which decode a decision reports: the accepted one, else the primary.
-enum class OfdmDecode : std::uint8_t { None, Primary, Alternate };
+// Which decode a decision reports: the accepted one, else the primary. Reread: the named DATA
+// member's soft re-read (rx.md, Soft re-read), whose measurements stay its primary's.
+enum class OfdmDecode : std::uint8_t { None, Primary, Alternate, Reread };
 
 inline constexpr double kOfdmNaN = std::numeric_limits<double>::quiet_NaN();
 
@@ -136,6 +139,8 @@ class OfdmFrameReader {
     bool readSoftCells(Grid& grid, std::size_t candidate, OfdmDecode which,
                        phy::OfdmSoftCells& soft);
     bool decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which);
+    bool rereadable(std::size_t candidate, OfdmDecode which) const;
+    bool reread();
     OfdmDecision conclude(bool accepted);
     std::optional<OfdmDecision> step(std::span<const dsp::Complex> stream, std::size_t offset);
 
@@ -159,6 +164,11 @@ class OfdmFrameReader {
     phy::PriorEvidence pooled_;
     std::optional<phy::PriorChoice> primary_prior_;  // the named primary read's choice
     std::optional<phy::PriorChoice> last_prior_;     // the latest read's
+    // The named DATA member's primary decode, kept for its soft re-read: its noise per carrier,
+    // the soft bits the decoder was given and its posterior of every air bit (empty: no decode).
+    std::vector<double> named_noise_;
+    std::vector<float> named_llrs_;
+    std::vector<float> named_posterior_;
 };
 
 }  // namespace ultra::rx
