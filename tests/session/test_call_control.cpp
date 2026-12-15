@@ -75,6 +75,29 @@ ULTRA_TEST(aMissedAnswerIsRepeatedIdentically) {
     CHECK((eventsOf(b.control) == std::vector{CallEventKind::Connected}));  // once
 }
 
+// A caller that tried DBPSK first retries in 16-FSK (session.md, The first Connect's modulation):
+// the repeated answer takes the retry's modulation, not the one that already failed it.
+ULTRA_TEST(aRetryInAnotherModulationIsAnsweredInIt) {
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir sent = a.transmit(0, b.hash).value_or(OnAir{});
+    OnAir first = sent;  // the same Connect, as B would read it in DBPSK
+    first.modulation = Modulation::Dbpsk;
+    b.control.heard(heardOf(first));
+    const OnAir lost_ack = b.transmit(first.end, a.hash).value_or(OnAir{});
+    CHECK(lost_ack.decoded && lost_ack.modulation == Modulation::Dbpsk);
+    const OnAir retry = nextFrame(a, lost_ack.end, b.hash).value_or(OnAir{});
+    CHECK(retry.decoded && retry.modulation == Modulation::Fsk16);
+    b.control.heard(heardOf(retry));
+    const OnAir ack = b.transmit(retry.end, a.hash).value_or(OnAir{});
+    CHECK(ack.decoded && std::holds_alternative<wire::ConnectAck>(ack.frame.body));
+    CHECK(ack.modulation == Modulation::Fsk16);
+    a.control.heard(heardOf(ack));
+    CHECK(a.control.state() == CallState::Connected);
+}
+
 ULTRA_TEST(aCallFailsAfterItsAttempts) {
     Station a = stationOf("VE2ABC", 1);
     const wire::StationHash nobody = wire::hashCallsign(callsignOf("W1AW"));

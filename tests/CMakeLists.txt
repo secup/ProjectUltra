@@ -69,7 +69,8 @@ set(ULTRA_ISOLATED_TESTS_phy aMalformedDifferenceGivesNoReading)
 # never beside a shard's thread count.
 set(ULTRA_ISOLATED_TESTS_tx theWideTablesAreTheRulesPick theNarrowTablesAreTheRulesPick
                             theWidePicksKeepTheMaskOnALargeEnsemble
-                            theNarrowPicksKeepTheMaskOnALargeEnsemble)
+                            theNarrowPicksKeepTheMaskOnALargeEnsemble
+                            theHeldPowersAreClipEffects)
 set(ULTRA_TEST_WORKERS_tx 8)
 # Three times the longest measured: the optimized gate's job alone on 8 workers took 1,129 s on the
 # Linux builder (gcc Release; the narrow tables 680 s of it). Debug and sanitizer builds skip the

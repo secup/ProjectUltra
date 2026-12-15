@@ -44,6 +44,7 @@ struct Link {
     ArqReceiver receiver;
     FileAssembler file;
     std::vector<std::uint8_t> data;
+    std::size_t delivered_bytes = 0;
 
     explicit Link(std::size_t bytes, std::size_t window = kWide) : sender(window), data(bytes) {
         for (std::size_t i = 0; i < bytes; ++i)
@@ -75,8 +76,10 @@ struct Link {
     }
 
     void drain() {
-        for (const StreamPiece& piece : receiver.takeDelivered())
+        for (const StreamPiece& piece : receiver.takeDelivered()) {
+            delivered_bytes += piece.bytes.size();
             file.add(piece.offset, piece.bytes);
+        }
     }
 
     // Clean turns until the transfer completes (or a bound passes).
@@ -142,6 +145,33 @@ ULTRA_TEST(aRecutResendsOnlyTheUnacknowledgedBytes) {
         link.sender.onNoAck();
         link.finish();
         CHECK(link.delivered());
+    }
+}
+
+// Lose slots 2 and 3 in both epochs. Starting 13 seqs apart puts 65535 and 0
+// in those holes first after the re-cut, then before it (the new base wraps).
+ULTRA_TEST(aRecutAcrossTheSeqWrapDeliversEachByteOnce) {
+    const Turn gaps{.member = [](std::size_t slot) { return slot != 2 && slot != 3; }};
+    for (const std::size_t start : {std::size_t{65520}, std::size_t{65533}}) {
+        // At five bytes per frame the 16-byte hole needs four frames and the
+        // 24 unsent bytes need five. They cannot share a frame across the gap.
+        const std::size_t bytes = (start + kWide + 3) * kCapacity;
+        Link link(bytes - kFileHeaderBytes);
+        advance(link, start);
+        CHECK(link.turn(gaps));
+        CHECK(link.sender.base() == static_cast<std::uint16_t>(start + 2));
+        CHECK(link.sender.recut(5, kNarrow));
+        const auto origin = static_cast<std::uint16_t>(start + kWide);
+        CHECK(link.sender.epoch() == 1 && link.sender.origin() == origin);
+        CHECK(link.turn(gaps));
+        CHECK(link.receiver.epoch() == 1 && link.sender.openEpochs() == 1);
+        CHECK(link.receiver.next() == static_cast<std::uint16_t>(origin + 2));
+        CHECK(link.sender.base() == link.receiver.next());
+        CHECK(link.turn(clean()));
+        CHECK(link.sender.done() && link.delivered());
+        CHECK(link.sender.base() == static_cast<std::uint16_t>(origin + kNarrow));
+        CHECK(link.receiver.next() == link.sender.base());
+        CHECK(link.delivered_bytes == bytes);  // before the assembler can hide duplicate bytes
     }
 }
 

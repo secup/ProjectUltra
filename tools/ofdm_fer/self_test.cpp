@@ -1,4 +1,5 @@
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <limits>
@@ -6,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "ofdm_fer/decode.hpp"
+#include "ofdm_fer/frame.hpp"
 #include "ofdm_fer/recording.hpp"
 #include "phy/ofdm.hpp"
 #include "tx/ofdm_air.hpp"
@@ -69,10 +72,21 @@ void checkProbe() {
     }
 }
 
+// resoft's reliability bins on each operand widened (Codex on b12fb3dd): 4 - 2^-25 lies under the
+// edge 4, which a float difference rounded onto it.
+void checkReliabilityBins() {
+    check(reliabilityBin(std::abs(scaledExtrinsic(4.0F, 0x1p-25F, 1.0))) == 4,
+          "4 - 2^-25 binned at 4");
+    check(reliabilityBin(std::abs(scaledExtrinsic(4.0F, 0.0F, 1.0))) == 5, "4 binned below it");
+    check(reliabilityBin(0.0) == 0 && reliabilityBin(1e9) == kReliabilityEdges.size() - 1,
+          "the end bins");
+}
+
 }  // namespace
 
 int recordingSelfTest() {
     checkPlacement();
+    checkReliabilityBins();
     checkProbe();
     checkRefused({{1, 2, 3, 4}, 2, 2, 0});  // earlier precursor
     checkRefused({{1, 2, 3, 4}, 0, 2, 0});  // later tail

@@ -14,21 +14,12 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "phy/information_curve.hpp"
 #include "phy/ofdm.hpp"
 
 namespace ultra::tx {
 
-// The BICM information per coded bit as a function of the SNR (linear), monotone cubic between
-// the points of a table in dB.
-class InformationCurve {
-   public:
-    explicit InformationCurve(Modulation modulation);
-    double at(double snr) const;
-
-   private:
-    std::vector<double> values_;
-    std::vector<double> slopes_;
-};
+using InformationCurve = phy::InformationCurve;
 
 class NeedModel {
    public:

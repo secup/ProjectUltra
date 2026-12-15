@@ -14,12 +14,15 @@
 #include <span>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "dsp/fft.hpp"
 #include "fec/codec.hpp"
 #include "phy/ofdm.hpp"
+#include "phy/ofdm_evidence.hpp"
 #include "phy/ofdm_prior_choice.hpp"
 #include "phy/ofdm_rx.hpp"
 #include "rx/acceptance.hpp"
+#include "rx/data_reducer.hpp"
 
 namespace ultra::rx {
 
@@ -29,7 +32,9 @@ namespace ultra::rx {
 struct OfdmCandidate {
     const phy::OfdmTables* tables;
     fec::Codec* codec;
-    fec::KnownBits known{};  // the caller keeps these bits alive with the tables
+    fec::KnownBits known{};        // the caller keeps these bits alive with the tables
+    RungCode data_rung = kNoRung;  // no DATA evidence on other frames
+    const DataReducer* reducer = nullptr;
 };
 
 // Where the frame lies and what it was acquired at.
@@ -69,8 +74,9 @@ struct OfdmDecision {
     std::size_t fec_attempts = 0;
     std::size_t ffts = 0;                                            // the reader's symbol FFTs
     fec::DecodeOutcome outcome{fec::DecodeStop::NoEnergy, 0, 0.0F};  // the reported attempt
-    // The prior the accepted read chose and its evidence; refused, the first primary read's (a
-    // read at the other CFO sees the wrong one's rotation as Doppler). None: nothing was read.
+    phy::OfdmDataEvidence data_evidence{};
+    // Use the accepted read's prior and evidence, or the named primary's on refusal.
+    // The wrong CFO can look like Doppler. No value if the selected read had no prior.
     std::optional<phy::PriorChoice> prior;
 };
 
@@ -123,9 +129,9 @@ class OfdmFrameReader {
     bool readThrough(Grid& grid, std::span<const dsp::Complex> stream, std::size_t offset,
                      std::size_t symbols);
     void probe();
+    bool readSoftCells(Grid& grid, std::size_t candidate, OfdmDecode which,
+                       phy::OfdmSoftCells& soft);
     bool decodeAt(Grid& grid, std::size_t candidate, OfdmDecode which);
-    bool llrsFor(const phy::OfdmTables& tables, const phy::OfdmCells& cells,
-                 const phy::LtsReading& lts, OfdmDecode which, std::vector<float>& llrs);
     OfdmDecision conclude(bool accepted);
     std::optional<OfdmDecision> step(std::span<const dsp::Complex> stream, std::size_t offset);
 
@@ -147,7 +153,7 @@ class OfdmFrameReader {
     OfdmDecision decision_;
     std::vector<double> primary_bits_;  // each candidate's primary bit information
     phy::PriorEvidence pooled_;
-    std::optional<phy::PriorChoice> primary_prior_;  // the first primary read's choice
+    std::optional<phy::PriorChoice> primary_prior_;  // the named primary read's choice
     std::optional<phy::PriorChoice> last_prior_;     // the latest read's
 };
 

@@ -26,6 +26,7 @@ struct Plan {
     // channel's, or the fading profile's own (a simulation's reference).
     const char* prior = "chosen";
     NoiseSource noise = NoiseSource::Truth;
+    EstimateSource estimate = EstimateSource::Read;  // --estimate (frame.hpp)
     std::optional<sim::IfFilter> if_filter;
     std::size_t pilot_spacing = 0;
     std::uint64_t frames = 200;
@@ -42,10 +43,21 @@ struct Plan {
     std::optional<double> tx_clip;
     // --frame-cells N: the codeword's data cells, a tool-only comparison; none: phy's 2592.
     std::optional<std::size_t> frame_cells;
-    std::optional<std::size_t> cp;  // nonstandard wideband prefix, measurement only
-    double clock_ppm = 0.0;         // receiver clock relative to the transmitter
+    std::optional<std::size_t> observations;  // --observations: each cell's budget (phy's 32)
+    // --extrinsic-scale A (resoft): the extrinsic LLRs scaled by A before they make soft symbols.
+    std::optional<double> extrinsic_scale;  // --extrinsic-scale as given (resoft only)
+    std::string reliability;                // --reliability: resoft's per-frame CSV; none if empty
+    std::optional<std::size_t> cp;          // nonstandard wideband prefix, measurement only
+    double clock_ppm = 0.0;                 // receiver clock relative to the transmitter
     std::vector<float> tx_taps;
 };
+
+// The extrinsic scale a run's key and label name: given and not 1 (a unit scale keeps the
+// unsuffixed key of the runs before the option).
+inline std::optional<double> scaleTag(const Plan& plan) {
+    if (!plan.extrinsic_scale || *plan.extrinsic_scale == 1.0) return std::nullopt;
+    return plan.extrinsic_scale;
+}
 
 // The ITU profile of that name; none for awgn (or an unknown name).
 std::optional<sim::FadingProfile> profileOf(const std::string& name);

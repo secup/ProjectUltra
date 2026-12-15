@@ -50,6 +50,13 @@ SampleTime fullBurstSamples(RungCode rung);
 // The receiver's expectation of a burst at a robust `rung`: its data shape and window.
 rx::BurstExpectation burstExpectation(RungCode rung);
 
+// How many of `candidates` frames to render ahead while a burst of `air` samples is on the air,
+// at `frame_render_bound` per frame (StationSettings): the head first, then members, all done
+// before the burst ends (its ACK window is asked for at its end, and the control step renders
+// until the render worker exists). 0, no head either, when not even the head and one member fit.
+std::size_t framesRenderedAhead(SampleTime air, SampleTime frame_render_bound,
+                                std::size_t candidates);
+
 // rate's FullRate: a full burst's payload bits over one turn, in bits per second. A turn is the
 // burst, then the later of two waits that overlap (Codex on v2-engine-data): the ACK sender ready
 // for the next burst (the data sender's deaf-after and the guard, the rendered ACK, its own

@@ -16,6 +16,7 @@
 #include "link/turns.hpp"
 #include "rate/decode_odds.hpp"
 #include "rate/robust_rate.hpp"
+#include "rx/data_reducer.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
@@ -42,8 +43,10 @@ struct DataOutcome {
 
 class DataReceiver {
    public:
-    // `setup`: the answerer's DataSetup; `me`: this station.
-    DataReceiver(const session::DataSetup& setup, wire::StationHash me);
+    // `setup`: the answerer's DataSetup; `me`: this station; `reducer`: the station's for the
+    // data geometry, borrowed into every OFDM burst expected (null: no readings).
+    DataReceiver(const session::DataSetup& setup, wire::StationHash me,
+                 const rx::DataReducer* reducer = nullptr);
     // The commander's BurstLength reads this receiver: it stays where it was built.
     DataReceiver(const DataReceiver&) = delete;
     DataReceiver& operator=(const DataReceiver&) = delete;
@@ -90,6 +93,7 @@ class DataReceiver {
     link::RungCommander commander_;
     // Robust rate control, on a robust call. An OFDM call holds its first rung until M5 S5.
     std::optional<rate::RobustRate> rate_;
+    const rx::DataReducer* reducer_;
     bool closing_ = false;
     double burst_clock_ratio_ = 1.0;  // the closing burst's, read by the commander's BurstLength
     // The burst being read: its events (rx reports them in order, all at one shape), and whether a

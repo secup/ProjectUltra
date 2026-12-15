@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
 #include "link/turn_timing.hpp"
 #include "tx/ack_tx.hpp"
@@ -108,7 +109,8 @@ void StationCore::Impl::installSetups(SampleTime from) {
             file_to_send.reset();
             continue;
         }
-        data_rx = std::make_unique<DataReceiver>(*setup, me);
+        data_rx =
+            std::make_unique<DataReceiver>(*setup, me, reducers.reducerFor(kDataOfdmGeometry));
         ReceiverRequest next{};
         next.kind = ReceiverRequest::Kind::Expectation;
         next.expectation = data_rx->expectation();
@@ -363,7 +365,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::
                 return;
             }
             key_down.not_before = job->not_before;
-            key_down.audio = tx::renderJob(*job, settings.peak, lead_in);
+            key_down.audio = tx::renderJob(*job, lead_in, render_cache);
             keyed_job.kind = KeyedJob::Kind::Data;
         } else {
             return;
@@ -372,6 +374,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::
         assert(queued);
         (void)queued;
         keyed.push_back(keyed_job);
+        if (keyed_job.kind == KeyedJob::Kind::Data) renderAhead();
     }
 }
 

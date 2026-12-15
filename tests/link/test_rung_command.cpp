@@ -238,6 +238,24 @@ ULTRA_TEST(aDecodeElsewhereDropsAProvisionalStepsCommand) {
     CHECK(commander.current() == kRung1 && !commander.mark() && commander.ackRung() == kNoRung);
 }
 
+ULTRA_TEST(aSenderThatMovedRetiresTheCommandItMissed) {
+    // Between OFDM rungs the mark stays (link.md, Rung changes): the decoded rung itself shows the
+    // sender moved. A command it missed is repeated while it stays (5, 6 commanded), and retired
+    // once it steps down on its own (4): never 6 over 4, two rungs above the rung it sends.
+    const link::BurstLength length = [](RungCode rung) { return SampleTime{1000} * rung.value; };
+    const RungCode five{5};
+    const RungCode four{4};
+    const RungCode six{6};
+    link::RungCommander commander(five, length);
+    commander.want(six);
+    CHECK(commander.burst(0, false, five) == length(five));  // the command missed
+    CHECK(commander.ackRung() == six);                       // repeated
+    CHECK(commander.burst(0, false, four) == length(four));  // the sender's own step-down
+    CHECK(commander.current() == four && commander.ackRung() == kNoRung);
+    commander.want(five);  // rate's next wish, from where the sender is
+    CHECK(commander.ackRung() == five);
+}
+
 ULTRA_TEST(noRungIsNoEvidence) {
     link::RungCommander commander(kRung2, lengthOf);
     CHECK(commander.burst(0, false, kNoRung) == lengthOf(kRung2));

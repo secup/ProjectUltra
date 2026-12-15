@@ -113,6 +113,13 @@ std::vector<std::uint16_t> ArqSender::nextBurst() {
     return burst;
 }
 
+std::vector<std::uint16_t> ArqSender::unsent(std::size_t count) const {
+    std::vector<std::uint16_t> seqs;
+    for (std::size_t i = sent_; i < frames_.size() && seqs.size() < count; ++i)
+        if (!frames_[i].abandoned) seqs.push_back(static_cast<std::uint16_t>(base_ + i));
+    return seqs;
+}
+
 bool ArqSender::onAck(const wire::AckWord& word) {
     if (!awaiting_ || word.type != wire::AckType::Ack) return false;
     // The ACK speaks for the epoch it names (link.md, An ACK is read in its own epoch): its next
