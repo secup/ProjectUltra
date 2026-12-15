@@ -116,7 +116,7 @@ struct FrameResult {
     std::vector<double> symbol_error{};
     // resoft: the first read and its re-read (FrameReliability); none: the decoder was never
     // reached (NoRead).
-    std::optional<FrameReliability> reliability;
+    std::optional<FrameReliability> reliability{};
 };
 
 // Builds the setup's tables and codec once; run() is then a function of the seed alone.
