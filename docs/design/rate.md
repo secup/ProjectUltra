@@ -427,21 +427,30 @@ sequence wrap before changing rate in a station.
 
 - **Interface.** `OfdmController(reducer, config)`; `burst(view)` once per settled burst, as its
   ACK is built, returns the rung to command. The view: the decoded descriptor's rung (or none),
-  the rung the members were read at, and every physical DATA slot (its `MemberInformation`,
-  whether its block passed acceptance). The config: the connect pick, B_r per rung (W x payload
-  after header and CRC, the engine's), H, C_sr up and down, and the surplus bound table. Pure: no
-  allocation after construction, no clock.
+  the rung the members were read at, every member rx reported (its `MemberInformation`; accepted
+  = decoded and not refused by wire, the engine's settled count, a wire-refused member's reading
+  kept) and, with a decoded descriptor, how many members it announced. The config: the connect
+  pick, R_r per rung (the engine's `fullRateBps` / 8 with the call's deaf-afters: file bytes per
+  second of channel time when every member decodes), H and C_sr up and down in seconds, and the
+  surplus bound table. Pure: no allocation after construction, no clock.
+- **Per second, not per turn** (engine review): W is the largest window whose burst fits the
+  burst cap, so the dense rungs reach `link::kMaxWindow` with shorter bursts and shorter turns;
+  "What a change must earn"'s common T holds only below the cap. U_r = R_r x mean p_r in bytes
+  per second, H and C_sr in seconds, the bound in seconds of the incumbent's rate.
 - **Settlement.** A decoded descriptor settles its rung and clears any outstanding target. A lost
   one keeps the last settled rung (initially the connect pick), adds nothing to the window (its
   slots may be wrong-shape reads) and caps the command at the settled rung.
 - **Per burst.** Each slot's x_r = `OfdmReducer::equivalent(information, r)`; p_r from the two
   anchors a_r, b_r with m_r = 0 (rung 4's third anchor stays out until tested on fresh calls).
   `CurveLimit::Invalid` drops the slot from the burst (missing evidence: a burst with none adds
-  nothing, so no climb); `Low` and `High` use the bounded x. The burst's p_r is its slots' mean.
+  nothing, so no climb); `Low` and `High` use the bounded x. A member the decoded descriptor
+  announced and rx never reported counts p = 0 at every rung: no reading, no delivery (dropping it
+  would bias p up exactly when deep fades take whole members). The burst's p_r is its slots'
+  mean.
   The anchors move from `tests/ofdm_awgn_thresholds.hpp` into `rate` (both geometries, 50 % and
   10 %), the tests reading the same copy.
 - **Window.** The last `kOfdmWindowBursts` = 4 contributing bursts, equal weights, kept across rung
-  changes (x_r already translates a burst read at s to every r). U_r = B_r x mean p_r. A climb whose
+  changes (x_r already translates a burst read at s to every r). U_r = R_r x mean p_r. A climb whose
   first burst at the new rung carried no accepted member is a failed climb: the window restarts
   from that burst ("fresh settled evidence").
 - **Choice.** Candidates: hold s, every lower rung, and s + 1 when the burst is eligible (decoded
@@ -452,7 +461,9 @@ sequence wrap before changing rate in a station.
 - **Measured before the switch turns on** (none has a default; the engine's switch stays off
   until all are): (1) p_r's calibration and the bound table from hold arms at every rung on the
   SAME channel traces (seeds, Watterson and slow-fade streams), each burst's prediction at every r
-  scored against what rung r's arm then delivered, resampled by whole call, by evidence count;
+  scored against what rung r's arm then delivered, resampled by whole call, by evidence count, on
+  builds WITH the soft re-read (#230): a rescued member is accepted while its information is the
+  failed primary's, so a build without it underpredicts success where rescues happen;
   (2) H from the persistence of the ranking on the #211 slow-fade profiles; (3) C_sr from paired
   runs that differ only by one scripted command at a fixed turn (a harness hook, never a station
   setting), excess time to acknowledge the same fresh bytes over T. Training, selection and final

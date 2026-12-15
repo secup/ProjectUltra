@@ -4,7 +4,8 @@
 // burst, the rung among hold, one above and every one below that moves the most new file bytes
 // over the next H turns once the change has paid its cost. Up one rung, only from a burst whose
 // descriptor settled the rung it was read at and that carried a member, and only when the
-// surplus's lower bound is positive; down as far as the surplus says. Pure: no allocation after
+// surplus's lower bound (the window's mean less the bound table's entry times the incumbent's
+// rate) is positive; down as far as a positive mean surplus says. Pure: no allocation after
 // construction, no clock, no I/O.
 
 #include <array>
@@ -18,8 +19,9 @@
 
 namespace ultra::rate {
 
-// One physical DATA slot of a burst, failures included: its information per coded bit at every
-// rung (OfdmReducer::reduce) and whether its block passed acceptance.
+// One DATA member of a burst, failures included: its information per coded bit at every rung
+// (OfdmReducer::reduce) and whether its block was accepted (decoded and not refused by wire, the
+// engine's settled count; a wire-refused member's reading still counts).
 struct OfdmSlot {
     phy::MemberInformation information;
     bool accepted = false;
@@ -29,28 +31,33 @@ struct OfdmSlot {
 struct OfdmBurstView {
     std::optional<RungCode> descriptor;  // the decoded descriptor's rung; nullopt: lost
     RungCode read_rung;                  // the rung its members were read at
-    std::span<const OfdmSlot> slots;
+    std::span<const OfdmSlot> slots;     // the members rx reported
+    // The members the decoded descriptor announced; each one rx never reported counts as no
+    // delivery at every rung (p = 0). Unused without a descriptor.
+    std::size_t announced = 0;
 };
 
-// The switching cost C_sr in turns at the incumbent's rate (rate.md, What a change must earn), by
-// direction; measured, never assumed.
+// The switching cost C_sr in seconds of the incumbent's rate (rate.md, What a change must earn),
+// by direction; measured, never assumed.
 struct SwitchCost {
-    double up_turns;
-    double down_turns;
+    double up_s;
+    double down_s;
 };
 
-// The surplus's uncertainty: the one-sided 95 % bound below the window's mean surplus, in
-// incumbent turns, by how many bursts the window holds (index 0: one burst). Tabulated offline
-// from whole-call resampling (rate.md); +inf forbids a climb on that evidence.
+// The surplus's uncertainty: the one-sided 95 % bound below the window's mean surplus, in seconds
+// of the incumbent's rate, by how many bursts the window holds (index 0: one burst). Tabulated
+// offline from whole-call resampling (rate.md); +inf forbids a climb on that evidence.
 inline constexpr std::size_t kOfdmWindowBursts = 4;
 using SurplusBound = std::array<double, kOfdmWindowBursts>;
 
 struct OfdmControllerConfig {
     RungCode first;  // the connect pick: the settled rung before any descriptor
-    // B_r: W times the frame's payload after header and CRC, bytes per turn, per OFDM rung in
-    // phy::kOfdmDataRungs order (the engine's, from tx and link).
-    std::array<double, phy::kOfdmDataRungs.size()> payload_bytes;
-    double horizon_turns;  // H
+    // R_r: the rung's full rate, file bytes per second of channel time when every member decodes
+    // (the engine's fullRateBps over 8, with the call's deaf-afters), per OFDM rung in
+    // phy::kOfdmDataRungs order. Per second, not per turn: a rung whose window the cap cuts has
+    // a shorter turn.
+    std::array<double, phy::kOfdmDataRungs.size()> full_rate;
+    double horizon_s;  // H
     SwitchCost cost;
     SurplusBound bound;
 };
@@ -64,7 +71,7 @@ class OfdmController {
 
     RungCode settled() const { return settled_; }
 
-    // U_r over the window, bytes per turn (NaN: no evidence).
+    // U_r over the window, file bytes per second (NaN: no evidence).
     double expected(RungCode rung) const;
 
    private:
