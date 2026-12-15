@@ -133,15 +133,24 @@ std::optional<float> sampleCorrection(std::complex<float> z, double target);
 LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<const float> taps,
                            std::span<const SampleSpan> references = {});
 
+// The join pass: limitEnvelope's runs on each of `joins` (the spans where two members' audio
+// overlaps), each join on its own with its own run levels, correcting within the taps' reach of it
+// (a cut there regrows the envelope that far) and reading that far again (where the cuts' effect
+// ends). Every sample farther from a join keeps its input: the members were each limited alone.
+// Its PEP is the largest of the joins' and the input's elsewhere.
+LimitOutcome limitJoins(std::vector<float>& audio, double level, std::span<const float> taps,
+                        std::span<const SampleSpan> references, std::span<const SampleSpan> joins);
+
 OfdmFrameOnAir ofdmFrameOnAir(const phy::OfdmTables& tables, std::span<const std::uint8_t> air,
                               const OfdmAirSettings& settings);
 
 // A burst's members, each on the air alone (ofdmFrameOnAir, all at one PEP `peak` and one band's
 // `taps`), back to back: member k's frame starts where member k-1's ends, its precursor and the
-// previous one's tail overlap-added. Then one join pass: limitEnvelope at `peak`, every member's
-// LTS a reference. At a join the
-// previous member's last symbol and the next one's LTS precursor add, and their sum can pass the
-// PEP (x 1.175 measured wideband, 64QAM at C 1.2, L 1.3); the pass moves only those samples.
+// previous one's tail overlap-added. Then the join pass: limitJoins at `peak`, every member's LTS
+// a reference. At a join the previous member's last symbol and the next one's LTS precursor add,
+// and their sum can pass the PEP (x 1.175 measured wideband, 64QAM at C 1.2, L 1.3); the pass
+// moves only the samples near the joins (13 wideband members: ~0.04 s against the whole burst's
+// ~0.3 s, the LTS-to-data scale held within 0.05 dB).
 // Rendering and limiting each member on its own lets a resend reuse its audio (M5: members are
 // rendered when queued; after the ACK only this assembly runs, docs/design/tx.md).
 struct OfdmMembers {

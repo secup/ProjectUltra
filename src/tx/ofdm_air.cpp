@@ -110,9 +110,14 @@ OfdmMembers assembleMembers(std::span<const OfdmFrameOnAir> members, double peak
     std::size_t at = lead;
     std::vector<SampleSpan> references;
     references.reserve(members.size());
+    std::vector<SampleSpan> joins;
+    joins.reserve(members.size());
     for (const OfdmFrameOnAir& member : members) {
         assert(member.frame_start <= at);
         const std::size_t first = at - member.frame_start;
+        // Where this member's precursor lies on the previous one's tail.
+        if (out.samples.size() > first)
+            joins.push_back({.start = first, .length = out.samples.size() - first});
         if (out.samples.size() < first + member.samples.size())
             out.samples.resize(first + member.samples.size(), 0.0F);
         for (std::size_t n = 0; n < member.samples.size(); ++n)
@@ -121,7 +126,7 @@ OfdmMembers assembleMembers(std::span<const OfdmFrameOnAir> members, double peak
         references.push_back({.start = at, .length = member.lts_samples});
         at += member.frame_samples;
     }
-    out.join = limitEnvelope(out.samples, peak, taps, references);
+    out.join = limitJoins(out.samples, peak, taps, references, joins);
     return out;
 }
 
