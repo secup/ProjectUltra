@@ -36,6 +36,11 @@ struct StationSettings {
     // arrived (C_max). Inline holds every RxEvent this long before control sees it, so a reply
     // timed too tightly for a real station's threads fails in the simulator too.
     SampleTime decode_bound = 0;
+    // The longest this station takes to render one OFDM frame alone (a member, or a burst's head),
+    // in samples of real time, at worst: what rendering ahead may spend is budgeted from it
+    // (data_geometry.hpp, framesRenderedAhead). The default is the slowest supported station's
+    // (a Pi 5, ~3-4x the Windows desktop's 30-90 ms per frame), with margin.
+    SampleTime frame_render_bound = 12'000;
     bool take_calls = true;  // answer a Connect addressed to this station
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.

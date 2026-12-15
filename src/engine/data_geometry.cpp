@@ -98,4 +98,12 @@ double fullRateBps(RungCode rung, SampleTime sender_deaf_after, SampleTime acker
            static_cast<double>(turnSamples(rung, sender_deaf_after, acker_deaf_after));
 }
 
+std::size_t framesRenderedAhead(SampleTime air, SampleTime frame_render_bound,
+                                std::size_t candidates) {
+    assert(frame_render_bound > 0);
+    const auto frames = static_cast<std::size_t>(std::max<SampleTime>(air, 0) / frame_render_bound);
+    if (frames < 2) return 0;  // the head and at least one member, or nothing
+    return std::min(candidates, frames - 1);
+}
+
 }  // namespace ultra::engine

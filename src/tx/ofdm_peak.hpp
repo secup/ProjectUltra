@@ -8,6 +8,8 @@
 // carriers, and its CP is copied from the processed body. Nothing reaches across a symbol, and the
 // LTS pair is untouched.
 
+#include <complex>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -75,6 +77,24 @@ DataCellPowers dataCellPowers(const phy::OfdmTables& tables, std::span<const flo
 std::vector<DataCellPowers> dataCellPowersPerCarrier(
     const phy::OfdmTables& tables, std::span<const float> rendered,
     std::span<const float> reference, CellAperture aperture = CellAperture::Receiver);
+
+// Per carrier, the raw sums over one role's cells of a frame's data symbols: sum(Y conj X),
+// sum|X|^2, sum|Y|^2 and the cells, with the reference's mean pilot power (the unit). Raw, so
+// several frames' sums pool before a ratio is formed: a carrier holds a handful of pilots a frame,
+// and |a|^2 read from so few cells is biased up by the distortion.
+struct CarrierCellSums {
+    std::vector<std::complex<double>> cross;
+    std::vector<double> px;
+    std::vector<double> py;
+    std::vector<std::size_t> cells;
+    double unit = 0.0;
+};
+
+// The pilots' sums (phy::kPilotCell): the cells a channel estimator reads.
+CarrierCellSums pilotCellSumsPerCarrier(const phy::OfdmTables& tables,
+                                        std::span<const float> rendered,
+                                        std::span<const float> reference,
+                                        CellAperture aperture = CellAperture::Receiver);
 
 // A symbol's cells as the receiver's FFT sees them, before any channel: the window at `aperture`
 // of symbol `symbol` of `frame` (0 and 1 the LTS pair, then the data symbols), at each carrier's

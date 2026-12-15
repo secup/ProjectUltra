@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
@@ -18,6 +19,7 @@
 #include "link/turns.hpp"
 #include "rx/ack_receiver.hpp"
 #include "session/call_control.hpp"
+#include "sync/chirp.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/station.hpp"
@@ -41,6 +43,17 @@ class DataSender {
     // while the last burst awaits its answer, or when nothing waits. A plan charges its frames'
     // sends, so the engine asks only when it will submit the job.
     std::optional<tx::TxJob> nextJob(SampleTime now);
+    // What the next burst would carry new if its answer keeps the rung and the epoch, rendered
+    // ahead while this one is on the air (engine.md, Turn timing): its rung, chirp order,
+    // descriptor and the frames never sent. Only an OFDM burst's, and only while one awaits its
+    // answer.
+    struct Ahead {
+        RungCode rung;
+        sync::ChirpOrder order;
+        std::vector<std::uint8_t> descriptor_air;
+        std::vector<tx::TxFrame> frames;
+    };
+    std::optional<Ahead> ahead() const;
     // When the next burst may key, if one is due; asking charges nothing.
     std::optional<SampleTime> readyAt() const { return turns_->readyAt(); }
     SampleTime peerFreeAt() const { return turns_->peerFreeAt(); }
@@ -73,6 +86,7 @@ class DataSender {
     std::uint16_t base() const { return arq_.base(); }
 
    private:
+    tx::TxFrame frameOf(std::uint16_t seq, const Rung& rung, const fec::Codec& codec) const;
     wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots,
                                     const fec::CodeSpec& code) const;
 

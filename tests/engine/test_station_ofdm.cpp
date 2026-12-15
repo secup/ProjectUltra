@@ -17,6 +17,8 @@
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "link/file_stream.hpp"
+#include "phy/ofdm_evidence.hpp"
+#include "rx/rx_event.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
 
@@ -39,6 +41,13 @@ double heardSnrDb(const Station& a, double level) {
         power += static_cast<double>(a.airAt(t)) * a.airAt(t);
     power *= kPathGain * kPathGain / static_cast<double>(longest.second - longest.first + 1);
     return 10.0 * std::log10(power / (level * level * 3000.0 / 24000.0));
+}
+
+// Every value of a member's information: in [0, 1] (`finite`) or unavailable.
+bool everyPerBit(const phy::MemberInformation& information, bool finite) {
+    return std::all_of(information.per_bit.begin(), information.per_bit.end(), [&](double v) {
+        return finite ? std::isfinite(v) && v >= 0.0 && v <= 1.0 : std::isnan(v);
+    });
 }
 
 }  // namespace
@@ -69,6 +78,23 @@ ULTRA_TEST(aFileCrossesInOfdmBursts) {
     CHECK(a.count(StationEventKind::AckHeard) == 2 && a.answered == 2);
     CHECK(b.saw(StationEventKind::Disconnected) && !b.saw(StationEventKind::TransferFailed));
     CHECK(took > 0.0);
+    // The station's reducer reached rx: each decoded DATA member carries its information for all
+    // ten OFDM targets, each descriptor none (it is no DATA member).
+    int members = 0;
+    int descriptors = 0;
+    for (const StationEvent& event : b.frames_heard) {
+        const phy::OfdmDataEvidence& data = event.evidence.data_evidence;
+        if (event.frame_kind == rx::RxEventKind::FrameDecoded && data.carriers > 0) {
+            ++members;
+            CHECK(everyPerBit(data.information, true));
+        }
+        if (event.frame_kind == rx::RxEventKind::DescriptorDecoded) {
+            ++descriptors;
+            CHECK(everyPerBit(data.information, false));
+        }
+    }
+    std::printf("B decoded %d DATA members and %d descriptors\n", members, descriptors);
+    CHECK(members >= 20 && descriptors >= 1);
 }
 
 }  // namespace ultra::engine
