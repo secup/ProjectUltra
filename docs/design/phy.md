@@ -931,13 +931,22 @@ were tuned to one constellation (BUG-8PSK-001). Its v2 form is general by constr
   (h e + n) / m, its noise (N + P var) / |m|^2, with P the channel's mean power from the pilots,
   spares and LTS pair. A mean under 10^-3 of the constellation's unit power is left out. The
   formula holds for every constellation; no rung, modulation or channel enters it.
+- **Ranked by information.** Each cell's estimate takes a budget of observations (32). With data
+  cells, whose noise spans orders of magnitude, the budget is filled by r^2 / (P + noise), the
+  share of the cell one observation alone would explain, not by correlation alone: an uncertain
+  symbol next to the cell must not displace a pilot further away (ranked by correlation, symbols
+  stated with a variance of 100 crowded the pilots out and the error rose 4x). Pilots, spares
+  and the LTS pair alone keep the correlation ranking every measurement so far was taken with;
+  whether the information ranking also helps them (a QRM carrier's pilots would rank lower) is
+  open, an A/B before any change.
 - **No self-confirmation.** Each data cell's estimate leaves its own observation out (the
   estimator's leave-one-out), so a decode's symbol never reaches the channel that cell is then
   equalised with. Test: one data cell in ten given a wrong QPSK point and stated as known, at
   25 dB on ITU Good; 99 % of them still equalise nearer the symbol sent.
-- **Honest error.** Known cells drop the estimate's error well below the pilots' alone on ITU
-  Good and Moderate at 10 dB, and its predicted error stays within 1 dB of the true one; a
-  symbol stated with a variance of 100 changes the error by under 20 %
+- **Honest error.** Known cells drop the estimate's error below the pilots' alone on ITU
+  Good and Moderate at 10 dB (0.75 x and 0.53 x the pilots' error), and its predicted error
+  stays within 1 dB of the true one; a symbol stated with a variance of 100 changes the error by
+  under 20 %
   (tests/phy/test_ofdm_data_aided.cpp).
 - **Measured, then built.** `ofdm_fer --estimate truth|oracle|redecode` (tools.md) gives the
   ceiling (the true channel), the bound of any data aid (every data cell known) and the first

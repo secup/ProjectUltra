@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <span>
 #include <vector>
@@ -65,15 +66,22 @@ double meanPower(std::span<const Observation> observations);
 // (ofdm_prior.cpp). Observations centred on the mean delay; `start` seeds the weights.
 double crossPower(std::span<const Observation> observations, const Correlations& r, double start);
 
-// One cell's Wiener estimate from the observations the model correlates most with it.
+// How a cell's estimate picks its budget of observations: those the model correlates most with
+// it (pilots, spares and the LTS pair, whose noise differs little), or those that alone would
+// explain most of it, r^2 / (P + noise) (with a decode's data cells, whose noise spans orders of
+// magnitude: an uncertain symbol near the cell must not displace a pilot further away).
+enum class Ranking : std::uint8_t { Correlation, Information };
+
+// One cell's Wiener estimate from the observations the ranking puts first.
 class CellEstimator {
    public:
     CellEstimator(std::span<const Observation> observations, const Correlations& r, double power,
-                  std::size_t budget)
+                  std::size_t budget, Ranking ranking = Ranking::Correlation)
         : observations_(observations),
           r_(r),
           power_(power),
           budget_(std::min(budget, observations.size())),
+          ranking_(ranking),
           ranked_(observations.size()) {}
 
     // The estimate at (half_symbol, carrier) and its error variance, P - w^T P r, from every
@@ -137,15 +145,14 @@ class CellEstimator {
         std::size_t index;
     };
 
-    // The budget's most correlated observations, ties to the earlier one so every platform
+    // The budget's first observations by the ranking, ties to the earlier one so every platform
     // chooses the same set, in index order so every platform sums in the same order.
     void choose(std::size_t half_symbol, std::size_t carrier, std::size_t left_out, std::size_t n) {
         for (std::size_t i = 0; i < observations_.size(); ++i) {
             const Observation& o = observations_[i];
-            ranked_[i] = {i == left_out
-                              ? -std::numeric_limits<double>::infinity()
-                              : r_.between(o.half_symbol, o.carrier, half_symbol, carrier),
-                          i};
+            const double r = r_.between(o.half_symbol, o.carrier, half_symbol, carrier);
+            const double score = ranking_ == Ranking::Correlation ? r : r * r / (power_ + o.noise);
+            ranked_[i] = {i == left_out ? -std::numeric_limits<double>::infinity() : score, i};
         }
         const auto before = [](const Ranked& a, const Ranked& b) {
             return a.correlation > b.correlation ||
@@ -163,6 +170,7 @@ class CellEstimator {
     const Correlations& r_;
     double power_;
     std::size_t budget_;
+    Ranking ranking_;
     std::vector<Ranked> ranked_;
     std::vector<std::size_t> chosen_;
     std::vector<double> matrix_;

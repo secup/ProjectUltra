@@ -231,7 +231,9 @@ bool estimateChannel(const OfdmTables& tables, const OfdmCells& cells, const Cha
     const Prepared prepared = prepare(tables, cells, inputs);
     estimate.power = prepared.power;
     estimate.mean_delay_s = prepared.mean_delay_s;
-    CellEstimator cell(prepared.observations, prepared.r, estimate.power, inputs.observations);
+    CellEstimator cell(
+        prepared.observations, prepared.r, estimate.power, inputs.observations,
+        inputs.data.empty() ? prior::Ranking::Correlation : prior::Ranking::Information);
     estimate.h.assign(symbols * carriers, {});
     estimate.error.assign(symbols * carriers, estimate.power);
     const std::optional<prior::Correlations> fit_r = fitCorrelations(tables, cells, inputs);
