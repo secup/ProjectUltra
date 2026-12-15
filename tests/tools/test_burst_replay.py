@@ -3,16 +3,21 @@
 import csv
 import io
 import math
+import re
 import subprocess
 import sys
 
 
-def run(*args, code=0):
+def invoke(*args, code=0):
     result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True, check=False)
     assert result.returncode == code, (args, result.returncode, result.stderr)
     if code:
         assert "usage" in result.stderr and not result.stdout
-    return result.stdout
+    return result
+
+
+def run(*args, code=0):
+    return invoke(*args, code=code).stdout
 
 
 def check(text, count, arms):
@@ -50,6 +55,31 @@ def check(text, count, arms):
     return rows
 
 
+def check_reads(path, level, descriptor):
+    args = [*path, "--bursts", "1", "--snr-db", level, "--rung", "4"]
+    free = invoke(*args, "--reads", "unrestricted")
+    slow = invoke(*args, "--reads", "slowest")
+    # Pin the station fixture in samples. A cost change requires a fresh study.
+    identity = re.fullmatch(r"(seed=1071 rung=4 block_digest=\d+) reads=unrestricted\n",
+                            free.stderr)
+    assert identity and slow.stderr == (
+        identity[1] + " reads=slowest decode_samples=18144 read_samples=18144 "
+        "reread_samples=19152\n"
+    )
+    before, after = (check(result.stdout, 1, [4]) for result in (free, slow))
+    assert all(row["anchor"] == row["reported"] == "1" and row["descriptor"] == descriptor
+               for row in before + after)
+    # No past history differs on the first burst. Earlier slots can still
+    # re-read, even on fallback. Only the last place runs out of time.
+    assert before[:-1] == after[:-1]
+    assert any(row["reread_attempted"] == "1" for row in after[:-1])
+    assert before[-1]["stream_digest"] == after[-1]["stream_digest"]
+    assert before[-1]["reread_attempted"] == "1"
+    assert after[-1]["reread_attempted"] == after[-1]["reread_accepted"] == "0"
+    if descriptor == "0":
+        assert all(row["service"] == row["valid"] == "0" for row in before + after)
+
+
 def main():
     for seed in ("54201", "55000", "55400", "-1", "18446744073709551616"):
         run("--seed", seed, "--bursts", "1", "--snr-db", "10", code=2)
@@ -60,6 +90,8 @@ def main():
     for rung in ("0", "3", "14", "260"):
         run(*common, "--bursts", "1", "--rung", rung, code=2)
     clean = [*common, "--bursts", "2", "--rung", "4"]
+    run(*clean, "--reads", "other", code=2)
+    run(*clean, "--reads", "slowest", "--reads", "unrestricted", code=2)
     text = run(*clean)
     rows = check(text, 2, [4])
     assert all(r["valid"] == r["service"] == "1" for r in rows)
@@ -71,9 +103,8 @@ def main():
     # Even when a fallback slot is reported, losing the descriptor rules
     # out both service and an evidence update. check() checks all p and z.
     path = ["--seed", "1071", "--fading", "poor", "--qsb", "3,60", "--dial-hz", "7.3"]
-    fallback = check(run(*path, "--bursts", "1", "--snr-db", "-8", "--rung", "4"), 1, [4])
-    assert all(r["anchor"] == r["reported"] == "1" and
-               r["descriptor"] == r["service"] == r["valid"] == "0" for r in fallback)
+    check_reads(path, "-8", "0")
+    check_reads(path, "0", "1")
     joint = [*path, "--bursts", "2", "--snr-db", "6"]
     isolated = check(run(*joint, "--rung", "4"), 2, [4])
     assert all(r["channel"] == "poor/qsb-3-60" and float(r["dial_hz"]) == 7.3 for r in isolated)

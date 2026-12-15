@@ -431,6 +431,25 @@ A stream must fit the wire offset field. All wide rungs run by default.
 it. Join **all** arms before scoring. CTest compares an isolated worker
 to its rows in a two-turn, ten-rung run with fading, QSB and dial offset.
 
+The read-budget study pairs `--reads unrestricted` (the default) with
+`--reads slowest` on the same binary and schedule. The latter takes
+`kSlowestStationDecodeCosts` from the engine and allows one primary
+read after the last place. Check the station's answer envelope and the
+airtime for a primary, alternate and re-read before rendering. Pass the
+budget to the production burst reader. It decides which reads fit,
+including after descriptor loss. Start each arm independently and keep
+its own receiver history across turns. Never remove rescues after the fact.
+
+Each completed rung also reports its seed, rung, digest of sealed DATA
+blocks and read setting on stderr, including the three sample counts for
+the slow station. Hash block bytes in transmission order with the same
+FNV-1a as below, starting fresh per rung. Require a successful exit, the
+expected setting and costs, matching block digests and matching per-turn
+channel digests before pairing. Compare service over all slots and forecasts
+on their own and common valid slots. Report the last place separately.
+This study measures the receiver under a declared budget. It cannot measure
+CPU time or whole-call goodput.
+
 `stream_digest` checks the realized streams within a build. Start a fresh
 64-bit FNV-1a each turn. Append each actual receiver noise draw, then,
 at every 1 ms level tick, the level in dB and the complex path response

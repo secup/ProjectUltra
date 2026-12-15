@@ -113,7 +113,7 @@ Sent render(const Arm& arm, const phy::OfdmTables& tables, const fec::Codec& cod
         tx::ofdmBurst(tables, arm.rung, tx::OfdmBurstAirs{head, members}, kOrder, sweep::kPeak)};
 }
 
-std::shared_ptr<rx::OfdmBurstDecoder> prepare(const Arm& arm) {
+std::shared_ptr<rx::OfdmBurstDecoder> prepare(const Arm& arm, const Schedule& schedule) {
     const auto head = tx::ofdmDescriptorShape(kGeometry);
     const rx::OfdmBurstExpectation expected{
         .geometry = &kGeometry,
@@ -128,7 +128,8 @@ std::shared_ptr<rx::OfdmBurstDecoder> prepare(const Arm& arm) {
             [key = arm.key](std::span<const std::uint8_t> bytes) {
                 return wire::infoBlockAccepts(bytes, &key);
             },
-        .reducer = &arm.reducer};
+        .reducer = &arm.reducer,
+        .read_budget = schedule.read_budget};
     const rx::PriorPath path{kFrom, kTo, kGeometry.carriers};
     auto decoder =
         rx::prepareOfdmBurst(expected, sync::kWideChirp, std::make_shared<rx::PriorPool>(path));
@@ -140,6 +141,11 @@ std::shared_ptr<rx::OfdmBurstDecoder> prepare(const Arm& arm) {
 // At each level tick, two adjacent bins distinguish the two fading taps.
 class StreamDigest {
    public:
+    void observe(std::span<const std::uint8_t> block) {
+        for (const auto byte : block)
+            mix(byte);
+    }
+
     void observe(double noise, const sim::Path& path, std::size_t sample) {
         append(noise);
         if (sample % sim::Path::kLevelStepSamples != 0) return;
@@ -156,11 +162,15 @@ class StreamDigest {
 
    private:
     // FNV-1a (64 bit), low byte first regardless of host byte order.
+    void mix(std::uint8_t byte) {
+        hash_ ^= byte;
+        hash_ *= 0x100000001b3ULL;
+    }
+
     void append(double value) {
         auto word = std::bit_cast<std::uint64_t>(value);
         for (std::size_t i = 0; i < sizeof(word); ++i) {
-            hash_ ^= word & 0xffU;
-            hash_ *= 0x100000001b3ULL;
+            mix(static_cast<std::uint8_t>(word));
             word >>= 8;
         }
     }
@@ -278,6 +288,22 @@ void write(const Schedule& schedule, const Arm& arm, std::size_t index, const Ob
     }
 }
 
+// Keep the canonical slot CSV unchanged. Pair the two logs only if the
+// actual sealed DATA blocks match as well as the per-turn channel streams.
+void receipt(const Schedule& schedule, RungCode rung, const StreamDigest& blocks) {
+    const auto& budget = schedule.read_budget;
+    std::cerr << "seed=" << schedule.plan.first_seed << " rung=" << +rung.value
+              << " block_digest=" << blocks.value();
+    if (budget) {
+        std::cerr << " reads=slowest decode_samples=" << budget->decode_bound
+                  << " read_samples=" << budget->costs.read
+                  << " reread_samples=" << budget->costs.reread;
+    } else {
+        std::cerr << " reads=unrestricted";
+    }
+    if (!(std::cerr << '\n')) throw std::runtime_error("incomplete replay receipt");
+}
+
 void run(const Schedule& schedule, const Arm& arm) {
     const auto format = rx::ofdmDataShape(kGeometry, arm.rung);
     if (!format) throw std::logic_error("missing DATA shape");
@@ -287,10 +313,13 @@ void run(const Schedule& schedule, const Arm& arm) {
     Channel channel(schedule.plan);
     // Only robust members train this tracker in rx. A DATA-only arm starts and stays cold.
     const sync::ClockTracker clock;
-    const auto decoder = prepare(arm);
+    const auto decoder = prepare(arm, schedule);
+    StreamDigest blocks;
     for (std::size_t b = 0; b < schedule.bursts; ++b) {
         const auto start = b * schedule.turn_samples;
         auto sent = render(arm, tables, codec, b * arm.slots, data);
+        for (const auto& block : sent.blocks)
+            blocks.observe(block);
         const auto anchor = channel.listen(sent.burst, start, schedule.turn_samples);
         Observation result{.slots = std::vector<Slot>(arm.slots)};
         if (anchor) {
@@ -300,6 +329,7 @@ void run(const Schedule& schedule, const Arm& arm) {
         }
         write(schedule, arm, b, result, channel.stream.value());
     }
+    receipt(schedule, arm.rung, blocks);
 }
 
 }  // namespace
