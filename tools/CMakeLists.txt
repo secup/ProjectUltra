@@ -375,10 +375,12 @@ set_tests_properties(transfer_sweep_rejects_unknown PROPERTIES WILL_FAIL TRUE)
 
 # Scratch study (never merged): bottom-rung candidates' FER through the simulated air.
 add_executable(bottom_study bottom_study/main.cpp bottom_study/common.cpp bottom_study/fsk16_wave.cpp
-                            bottom_study/css_wave.cpp bottom_study/dsss_wave.cpp bottom_study/ref_wave.cpp)
+                            bottom_study/css_wave.cpp bottom_study/dsss_wave.cpp bottom_study/ref_wave.cpp
+                            bottom_study/energy.cpp)
 target_include_directories(bottom_study PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(bottom_study PRIVATE ultra_fec ultra_phy ultra_sim ultra_tx ultra_sync ultra_dsp)
 add_executable(code_floor bottom_study/code_floor.cpp bottom_study/common.cpp bottom_study/fsk16_wave.cpp
-                          bottom_study/css_wave.cpp bottom_study/dsss_wave.cpp bottom_study/ref_wave.cpp)
+                          bottom_study/css_wave.cpp bottom_study/dsss_wave.cpp bottom_study/ref_wave.cpp
+                            bottom_study/energy.cpp)
 target_include_directories(code_floor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(code_floor PRIVATE ultra_fec ultra_phy ultra_sim ultra_tx ultra_sync ultra_dsp)

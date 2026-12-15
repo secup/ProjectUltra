@@ -105,6 +105,7 @@ struct WaveOptions {
     bool drift = false;          // dsss: search and undo the sound-card clock drift
     double chip_rate = 1500.0;   // ref: chips/s of c(t), 0 unspread
     std::string est = "ref";     // ref: "ref" (as written) or "known" (data-aided oracle)
+    std::string ref_proj = "plain";  // ref: "plain" (as written) or "oblique" (data-null)
 };
 std::unique_ptr<Waveform> makeWaveform(const WaveOptions& options);
 
@@ -112,6 +113,26 @@ std::unique_ptr<Waveform> makeFsk16(const WaveOptions& options);
 std::unique_ptr<Waveform> makeCss(const WaveOptions& options);
 std::unique_ptr<Waveform> makeDsss(const WaveOptions& options);
 std::unique_ptr<Waveform> makeRef(const WaveOptions& options);
+
+// The reference-phase arm's oblique projection, checked on its own modulator (ref_wave.cpp):
+// prints one line per check, returns the failures.
+int refSelfTest();
+
+// A frame's energy after the transmitter's peak control (the rule `transmit` applies), each
+// quantity on its own: a body PAPR is neither in-band distortion nor emissions.
+struct EnergyReport {
+    double body_s = 0.0;              // the modulated frame
+    double keyed_s = 0.0;             // what is keyed: peak control's lead, the body, its tail
+    double body_papr_db = 0.0;        // the body's envelope peak over its mean power
+    double body_energy_peak_s = 0.0;  // the body's energy in seconds at the peak power
+    double keyed_energy_peak_s = 0.0; // the whole keyed output's, the same unit
+    double peak_db = 0.0;             // the keyed output's largest envelope over the target peak
+    double occupied_lo_hz = 0.0;      // 99 % of the keyed output's power lies between these
+    double occupied_hi_hz = 0.0;
+    double outside_band_db = 0.0;     // power outside 300-2700 Hz over the total
+};
+EnergyReport measureEnergy(std::span<const float> frame);
+void printEnergy(const std::string& name, const EnergyReport& e);
 
 double dopplerSpreadHz(ChannelKind kind);
 double pathDelayS(ChannelKind kind);

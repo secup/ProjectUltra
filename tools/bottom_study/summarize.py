@@ -14,12 +14,16 @@ def load(p):
     pts.sort(key=lambda d: d["snr"])
     return head, pts
 def cross(pts, p):
+    # A point exactly at p is the crossing itself (e.g. 2/200 at the grid's last SNR for 1 %), not
+    # a bound: equality closes the bracket at either end.
     if not pts: return "n/a"
     if pts[0]["fer"] < p: return "<%.1f" % pts[0]["snr"]
     for a, b in zip(pts, pts[1:]):
-        if a["fer"] >= p > b["fer"]:
+        if a["fer"] >= p >= b["fer"]:
+            if a["fer"] == p: return "%.2f" % a["snr"]
             fa = math.log(a["fer"]); fb = math.log(max(b["fer"], 0.5 / b["n"]))
             return "%.2f" % (a["snr"] + (math.log(p) - fa) * (b["snr"] - a["snr"]) / (fb - fa))
+    if pts[-1]["fer"] == p: return "%.2f" % pts[-1]["snr"]
     return ">%.1f" % pts[-1]["snr"]
 for d in sys.argv[1:]:
     for p in sorted(glob.glob(os.path.join(d, "*.txt"))):

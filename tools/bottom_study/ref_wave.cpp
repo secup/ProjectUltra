@@ -15,6 +15,18 @@
 // and, with real sync, the residual CFO searched on the reference (+-8 Hz coarse, +-0.3 Hz fine).
 // `--est known` replaces the reference by the whole known symbol (the data-aided bound on
 // tracking, an oracle).
+//
+// `--ref-proj oblique` (the reviewer's data-null projection; default `plain`, as written): the
+// reference and the data are not orthogonal (both cos th and sin th are >= 0), so a bit's plain
+// reference projection R / C, R = sum z cos th, reads h (1 + j d X / C), X = sum cos th sin th:
+// it carries the data. With Q = sum z sin th = h (X + j d S), S = sum sin^2 th,
+//   h_obs = (R - (X / S) Q) / (C - X^2 / S)
+// is h for either d, its noise sigma^2 / (C - X^2 / S) where the plain one's is sigma^2 / C: a
+// penalty of 10 log10(C / (C - X^2 / S)) = 0.335 dB on the channel observation only (the data
+// statistic Q is untouched), and its noise is uncorrelated with Q's. The smoother keeps the
+// leave-one-out rule and takes the oblique noise in its variance. The delay and CFO search keep
+// the plain projection (its leak is zero-mean over the data and adds signal energy there).
+// `bottom_study --wave ref --self-test` checks both claims (refSelfTest).
 
 #include <algorithm>
 #include <cmath>
@@ -67,6 +79,7 @@ class RefWave final : public Waveform {
     std::string name() const override {
         std::string n = "ref-phase " + (o_.chip_rate > 0 ? std::to_string(static_cast<int>(o_.chip_rate)) + " chip/s" : std::string("unspread")) +
                         " R1/" + std::to_string(o_.rate_den);
+        if (oblique()) n += " [oblique reference]";
         if (o_.est == "known") n += " [known-data estimate]";
         if (o_.est == "genie") n += " [genie CSI]";
         return n;
@@ -74,18 +87,55 @@ class RefWave final : public Waveform {
     std::size_t airBits() const override { return bits_; }
     double airtimeS() const override { return bits_ * kT / kFs; }
 
+    // Baseband sample t of a bit d (+-1): c(t) [cos th + j d sin th].
+    C baseband(std::size_t t, double d) const {
+        const int m = static_cast<int>(t % kT);
+        return C(code_[t]) * C(cos_[m], d * sin_[m]);
+    }
+
     std::vector<float> modulate(std::span<const std::uint8_t> bits) const override {
         std::vector<float> audio(bits_ * kT);
         for (std::size_t k = 0; k < bits_; ++k) {
             const double d = bits[k] ? -1.0 : 1.0;
             for (int m = 0; m < kT; ++m) {
                 const std::size_t t = k * kT + m;
-                const C s = C(code_[t]) * C(cos_[m], d * sin_[m]);
+                const C s = baseband(t, d);
                 audio[t] = static_cast<float>(std::real(s * std::polar(1.0, 2.0 * kPi * kCentreHz * double(t) / kFs)));
             }
         }
         return audio;
     }
+
+    // Bit k's projections from baseband rb, the bit's first sample at rb[base]: ref = R / C and
+    // quad = Q (see the header), de-spread by c(t).
+    void project(std::span<const std::complex<float>> rb, long base, std::size_t k, C& ref, C& quad) const {
+        float rr = 0, ri = 0, qr = 0, qi = 0;
+        for (int m = 0; m < kT; ++m) {
+            const long at = base + m;
+            if (at < 0 || at >= static_cast<long>(rb.size())) continue;
+            const std::complex<float> z = rb[static_cast<std::size_t>(at)] * std::conj(code_[k * kT + m]);
+            rr += z.real() * static_cast<float>(cos_[m]);
+            ri += z.imag() * static_cast<float>(cos_[m]);
+            qr += z.real() * static_cast<float>(sin_[m]);
+            qi += z.imag() * static_cast<float>(sin_[m]);
+        }
+        ref = C(rr, ri) / c2_;
+        quad = C(qr, qi);
+    }
+
+    bool oblique() const { return o_.ref_proj == "oblique"; }
+    // The channel observation of one bit from its projections, and that observation's noise for a
+    // complex noise of sigma2 per sample.
+    C channelObservation(C ref, C quad) const {
+        if (!oblique()) return ref;
+        return (c2_ * ref - (sc_ / s2_) * quad) / (c2_ - sc_ * sc_ / s2_);
+    }
+    double observationNoise(double sigma2) const {
+        return oblique() ? sigma2 / (c2_ - sc_ * sc_ / s2_) : sigma2 / c2_;
+    }
+    double sumCos2() const { return c2_; }
+    double sumSin2() const { return s2_; }
+    double sumSinCos() const { return sc_; }
 
     DecodeResult receive(const Reception& r, fec::Codec& codec, const Block& block,
                          const Trial& trial) const override {
@@ -105,19 +155,7 @@ class RefWave final : public Waveform {
         const double sigma2 = power / static_cast<double>(span);
         // Each bit's reference and quadrature projections at delay d.
         auto project = [&](int d, std::size_t k, C& ref, C& quad) {
-            float rr = 0, ri = 0, qr = 0, qi = 0;
-            const long base = kMargin + d + static_cast<long>(k * kT);
-            for (int m = 0; m < kT; ++m) {
-                const long at = base + m;
-                if (at < 0 || at >= static_cast<long>(span)) continue;
-                const std::complex<float> z = rb[at] * std::conj(code_[k * kT + m]);
-                rr += z.real() * static_cast<float>(cos_[m]);
-                ri += z.imag() * static_cast<float>(cos_[m]);
-                qr += z.real() * static_cast<float>(sin_[m]);
-                qi += z.imag() * static_cast<float>(sin_[m]);
-            }
-            ref = C(rr, ri) / c2_;
-            quad = C(qr, qi);
+            this->project(rb, kMargin + d + static_cast<long>(k * kT), k, ref, quad);
         };
         auto bitTime = [](std::size_t k) { return (k + 0.5) * kT / kFs; };
         // Delay (single correlator) and residual CFO from the reference's block-coherent energy.
@@ -201,9 +239,9 @@ class RefWave final : public Waveform {
             const C rot = std::polar(1.0, -2.0 * kPi * f_hat * bitTime(k));
             ref[k] *= rot;
             quad[k] *= rot;
-            obs[k] = ref[k];
+            obs[k] = channelObservation(ref[k], quad[k]);
         }
-        double obs_noise = sigma2 / c2_;  // a reference projection's noise
+        double obs_noise = observationNoise(sigma2);  // a channel observation's noise
         if (o_.est == "genie") {  // perfect CSI for this correlator: the noiseless reference projection
             std::vector<C> h(bits_);
             for (std::size_t k = 0; k < bits_; ++k) {
@@ -308,6 +346,98 @@ class RefWave final : public Waveform {
 
 std::unique_ptr<Waveform> makeRef(const WaveOptions& options) {
     return std::make_unique<RefWave>(options);
+}
+
+// The oblique projection's two claims, on RefWave's own modulator and projection:
+// 1. noise-free, a flat scalar channel h: the oblique observation equals h for d = +1 and -1
+//    (the plain one reads h (1 + j d X / C)), unspread and spread;
+// 2. its noise penalty: Monte Carlo of noise-only projections, var(oblique) / var(plain) against
+//    C / (C - X^2 / S) (0.335 dB), the data statistic's noise (Q) the same under both, and the
+//    oblique observation's noise uncorrelated with Q's.
+int refSelfTest() {
+    int failures = 0;
+    auto check = [&](bool ok, const char* what) {
+        std::printf("%s  %s\n", ok ? "pass" : "FAIL", what);
+        failures += ok ? 0 : 1;
+    };
+    const C h = std::polar(0.7, 1.1);
+    for (const double chip_rate : {0.0, 1500.0}) {
+        for (const char* proj : {"plain", "oblique"}) {
+            WaveOptions o;
+            o.kind = "ref";
+            o.chip_rate = chip_rate;
+            o.ref_proj = proj;
+            const RefWave w(o);
+            const double c = w.sumCos2(), s = w.sumSin2(), x = w.sumSinCos();
+            double worst = 0.0;
+            double leak = 0.0;
+            for (std::size_t k : {std::size_t{0}, std::size_t{1}, std::size_t{17}, std::size_t{400}}) {
+                for (const double d : {1.0, -1.0}) {
+                    std::vector<std::complex<float>> rb(kT);
+                    for (int m = 0; m < kT; ++m) rb[m] = std::complex<float>(h * w.baseband(k * kT + m, d));
+                    C ref, quad;
+                    w.project(rb, 0, k, ref, quad);
+                    const C obs = w.channelObservation(ref, quad);
+                    worst = std::max(worst, std::abs(obs - h) / std::abs(h));
+                    // The plain observation's leak: obs / h - 1 = j d X / C.
+                    leak = std::max(leak, std::abs(ref / h - C(1.0, d * x / c)));
+                }
+            }
+            char line[200];
+            if (std::string(proj) == "oblique") {
+                std::snprintf(line, sizeof line,
+                              "noise-free, %s, oblique: |obs - h| / |h| = %.2e for d = +-1 (C %.4f S %.4f X %.10f)",
+                              chip_rate > 0 ? "1500 chip/s" : "unspread", worst, c, s, x);
+                check(worst < 1e-5, line);  // float accumulation over 256 samples
+            } else {
+                std::snprintf(line, sizeof line,
+                              "noise-free, %s, plain: obs = h (1 + j d X/C), X/C = %.4f (residual %.1e)",
+                              chip_rate > 0 ? "1500 chip/s" : "unspread", x / c, leak);
+                check(leak < 1e-5 && worst > 0.4, line);
+            }
+        }
+    }
+    // Noise only: complex white noise of variance 1 per sample (0.5 per component).
+    WaveOptions plain_o, oblique_o;
+    plain_o.kind = oblique_o.kind = "ref";
+    plain_o.chip_rate = oblique_o.chip_rate = 0.0;
+    oblique_o.ref_proj = "oblique";
+    const RefWave plain(plain_o), obl(oblique_o);
+    sim::Random rnd = sim::Random(0x5eed).child("oblique-noise");
+    const std::size_t trials = 400000;
+    double vp = 0.0, vo = 0.0, vq = 0.0;
+    C cross{};
+    std::vector<std::complex<float>> rb(kT);
+    for (std::size_t t = 0; t < trials; ++t) {
+        for (auto& v : rb) v = std::complex<float>(static_cast<float>(rnd.gaussian() * std::sqrt(0.5)),
+                                                   static_cast<float>(rnd.gaussian() * std::sqrt(0.5)));
+        C ref, quad;
+        plain.project(rb, 0, 0, ref, quad);
+        const C op = plain.channelObservation(ref, quad);
+        const C oo = obl.channelObservation(ref, quad);
+        vp += std::norm(op);
+        vo += std::norm(oo);
+        vq += std::norm(quad);
+        cross += oo * std::conj(quad);
+    }
+    vp /= trials;
+    vo /= trials;
+    vq /= trials;
+    cross /= static_cast<double>(trials);
+    const double c = obl.sumCos2(), s = obl.sumSin2(), x = obl.sumSinCos();
+    const double theory_db = 10.0 * std::log10(c / (c - x * x / s));
+    const double measured_db = 10.0 * std::log10(vo / vp);
+    char line[240];
+    std::snprintf(line, sizeof line, "penalty: C / (C - X^2/S) = %.5f dB (computed); var(oblique) / var(plain) = %.4f dB (%zu noise bits)",
+                  theory_db, measured_db, trials);
+    check(std::abs(measured_db - theory_db) < 0.03 && std::abs(theory_db - 0.335) < 0.001, line);
+    std::snprintf(line, sizeof line, "observation noise: plain %.5f (model %.5f), oblique %.5f (model %.5f)", vp,
+                  plain.observationNoise(1.0), vo, obl.observationNoise(1.0));
+    check(std::abs(vp / plain.observationNoise(1.0) - 1) < 0.01 && std::abs(vo / obl.observationNoise(1.0) - 1) < 0.01, line);
+    std::snprintf(line, sizeof line, "data statistic: var(Q) = %.3f = S %.3f under both (Q is not touched); |E[obs_oblique Q*]| = %.4f (sqrt(var var) %.3f)",
+                  vq, s, std::abs(cross), std::sqrt(vo * vq));
+    check(std::abs(vq / s - 1) < 0.01 && std::abs(cross) < 0.01 * std::sqrt(vo * vq), line);
+    return failures;
 }
 
 }  // namespace bs
