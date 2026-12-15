@@ -41,10 +41,24 @@ Delta on the screen's curves (genie, lead), in seconds:
 | >= -12 (p about 1) | -1.8 | -1.2 | -4 | -1.6 | -1.0 | -1.6 | -1.8 |
 | >= -6 (DBPSK frames) | -5.2 | -4.6 | >= 0 (DBPSK) | -5.2 | -4.6 | | |
 
-- **Crossovers (ii) against (i):** AWGN -13.4 dB (PTT) and -13.1 (VOX); fading -9.0 to -9.3
-  (PTT) and -7.9 to -8.3 (VOX).
-  - Every crossover lies at or below the full CONNECT's own floors (16-FSK: AWGN -12 measured
-    10/10, below that untested; Good -8).
+- **Crossovers (ii) against (i)**, recomputed independently by Codex (linear, no controls,
+  break-even p* 0.7344 PTT and 0.8202 VOX), in dB, PTT / VOX:
+
+  | Channel | Genie | Real sync |
+  | --- | --- | --- |
+  | AWGN | -13.34 / -13.16 | -13.35 / -13.16 |
+  | Good | -9.35 / -8.31 | -9.29 / -8.17 |
+  | Moderate | -8.95 / -7.81 | -8.56 / -7.32 |
+  | Poor | -9.13 / -8.24 | -8.96 / -8.12 |
+  | Good, clustered address | -8.39 / -6.81 | -8.22 / -6.63 |
+
+  - With PTT every crossover lies at or below the full CONNECT's own floors (16-FSK: AWGN -12
+    measured 10/10, below that untested; Good -8).
+  - With VOX, the fading crossovers sit at -8.3 to -6.6 dB: at or above the Good floor. There the
+    short call costs time at the floor: real-sync Moderate VOX +0.29 s at -8 dB, and real-sync
+    clustered Good +0.49 s VOX (-0.09 s PTT).
+  - These are modelled point estimates over the screen's mix of classes; the sign can turn at the
+    floor.
   - Above them (ii) is faster everywhere: by 1.2-1.8 s while frames 3 and 4 need 16-FSK, by
     4.6-5.2 s at DBPSK and 6.3-6.9 s at DQPSK.
   - Below them (ii) costs up to W, about 5 s, on calls that were already at or past the full
@@ -94,6 +108,10 @@ across codes, and only each code's shift against (13, 7) is used.
   - The screen's journals are consistent with that: most undecided calls fail both margins
     together, and the far failures are almost all distance-8 comparators. By themselves they do
     not attribute the loss to distance 7 (Codex).
+- **What a longer code must buy (Codex):** t seconds added to both the success and fallback
+  paths cost exactly t on average. To beat d = 7 where frames 3 and 4 need 16-FSK, a code must
+  raise p by more than t / (W + saving): for (16, 7)'s +0.192 s, 2.82 percentage points (PTT) or
+  2.86 (VOX), before any loss on later frames.
 - **The missing number:** the shift on fading, where the cost is largest (about 4 dB at 95 % on
   fading). The idealised model does not cover fades, so this needs call_study generalised to (n, k)
   and one pd sweep per candidate code on Good, Moderate and Poor (about 10 minutes each here),
