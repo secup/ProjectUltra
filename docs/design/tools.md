@@ -479,8 +479,9 @@ Use `selection` or `confirmation` for the corresponding held-out set.
 Keep the plan and policy with each result. A bound can be `inf`.
 
 `climbs.csv` gives each possible one-rung climb and the actual choice
-against hold and all drops on that fixed source. No arm has a previous
-failed climb. H and the costs come from the caller. For expected and
+against hold and all drops on that fixed source. A hold issues no
+command (kNoRung), labelled in the file by the unchanged source rung.
+No arm has a previous failed climb. H and the costs come from the caller. For expected and
 next-turn rates separately, surplus is H times target minus incumbent
 rate, less U times incumbent rate. The error is forecast minus realized
 surplus in bytes. The scale is the larger forecast rate in bytes/s. A

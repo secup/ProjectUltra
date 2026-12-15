@@ -37,8 +37,8 @@ class Policy:
 def choose(rule, s, rates, eligible, n):
     # OfdmController::choose on a fixed source: no previous failed climb.
     if not rates:
-        return s
-    best, gain = s, 0.0
+        return 0
+    best, gain = 0, 0.0  # kNoRung: holding issues no command.
     for r in range(RUNGS.start, s):
         predicted = rule.surplus(s, r, rates)
         if predicted > gain:
@@ -163,7 +163,7 @@ def audit(plan, partition, rule, writer):
         for s, b, n, desc, eligible, rates, after in turns:
             if s + 1 not in RUNGS:
                 continue
-            move = choose(rule, s, rates, eligible, n)
+            move = choose(rule, s, rates, eligible, n) or s  # Label a hold by its source.
             prediction, actual, error, scale, covered = evaluate(rule, s, rates, after, n)
             selected = move == s + 1
             if rates:

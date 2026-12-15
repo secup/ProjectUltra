@@ -25,20 +25,20 @@ class Rule(unittest.TestCase):
         self.assertEqual(choose(RULE, 5, rates, True, 1), 4)
         rates[4] = 3
         self.assertEqual(choose(RULE, 5, rates, True, 1), 6)
-        self.assertEqual(choose(RULE, 5, rates, False, 1), 5)
-        self.assertEqual(choose(RULE, 5, rates, True, 4), 5)
-        self.assertEqual(choose(RULE, 5, {}, True, 0), 5)
+        self.assertEqual(choose(RULE, 5, rates, False, 1), 0)
+        self.assertEqual(choose(RULE, 5, rates, True, 4), 0)
+        self.assertEqual(choose(RULE, 5, {}, True, 0), 0)
         rates[6] = 4  # A zero surplus holds.
-        self.assertEqual(choose(RULE, 5, rates, True, 1), 5)
+        self.assertEqual(choose(RULE, 5, rates, True, 1), 0)
 
     def test_bound_and_zero_or_tiny_incumbent(self):
         policy = Policy(1, 0, 0, (.5, .4, 0, math.inf))
         rates = dict.fromkeys(RUNGS, 0)
         rates.update({4: 5, 5: 10})
-        self.assertEqual(choose(policy, 4, rates, True, 1), 4)
+        self.assertEqual(choose(policy, 4, rates, True, 1), 0)
         self.assertEqual(choose(policy, 4, rates, True, 2), 5)
         rates[4] = rates[5] = 0
-        self.assertEqual(choose(policy, 4, rates, True, 4), 4)
+        self.assertEqual(choose(policy, 4, rates, True, 4), 0)
         rates[5] = 1e-200
         self.assertEqual(choose(policy, 4, rates, True, 3), 5)
         rates[4] = 1e-202
