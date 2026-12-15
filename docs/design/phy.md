@@ -434,7 +434,7 @@ lands. The spread modem then plugs in as one more entry.
 There is one robust-modem table in phy. rx and tx pick a modem from it by the frame's modulation
 and never branch on which one. Each modem describes itself:
 
-- what tx's clip rule needs (win dev's (a)-(d));
+- what tx's clip rule needs (win dev's (a)-(e)), only where its envelope is not constant;
 - one soft-output contract that the decoder-aided passes (16-FSK's iterative demapping, the
   spread estimate's evidence) share;
 - the shape of its decode cost.
@@ -449,6 +449,7 @@ them, with a golden-output test over 16-FSK, DBPSK and DQPSK frames written befo
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -485,11 +486,23 @@ class RobustReader {
     virtual const SoftSymbols& symbols() const = 0;
 };
 
-// (a), (d): what the transmitter sends.
-struct RobustEnvelope {
-    bool constant;   // a constant complex envelope: tx's clip rule gives a clip ratio of 1
-    double low_hz;   // the occupied band (99 % of the power): tx's peak control keeps the
-    double high_hz;  // signal inside it
+// Every input of tx's clip rule, SINR_k = 1 / (1 / (g_k P x) + D / P), only for a modem whose
+// envelope is not constant. The clip grid (1.0-1.3) is tx's, not phy's.
+struct ShapedEnvelope {
+    // (b) The matched read, LINEAR: the statistics the one-pass demodulator decides on, at the
+    // frame's nominal timing and no CFO, matched_cells(air_bits) of them (DPSK: each symbol's
+    // carrier bins). tx reads the clean frame and its controlled copy through it: P from the
+    // clean cells, D from the controlled cells less their least-squares projection on the clean
+    // ones, and each cell's noise gain from unit white noise read through it.
+    std::size_t (*matched_cells)(std::size_t air_bits);
+    void (*matched_read)(std::span<const float> audio, std::size_t air_bits,
+                         std::span<dsp::Complex> cells);
+    // (e) Each cell's frequency: tx takes g = |H(f_cell)|^2 on a design-channel snapshot, OFDM's
+    // form.
+    void (*cell_hz)(std::size_t air_bits, std::span<double> hz);
+    // (c) Information per coded bit of the ONE-PASS demapper against a cell's SINR (linear),
+    // tabulated like InformationCurve.
+    double (*bit_information)(double cell_sinr);
 };
 
 // What the decode's cost depends on. The costs themselves are each platform's measurement (the
@@ -508,18 +521,12 @@ struct RobustModem {
     // (a) The frame's audio; `amplitude` is the complex envelope's level (a carrier's, for DPSK).
     void (*modulate)(std::span<const std::uint8_t> air, std::size_t air_bits, double amplitude,
                      std::vector<float>& audio);
-    RobustEnvelope envelope;
-    // (b) The matched read: the linear statistics the demodulator decides on, at the frame's
-    // nominal timing and no CFO, matched_cells(air_bits) of them. 16-FSK: each symbol's 16 tone
-    // bins; DPSK: each symbol's carrier bins; spread: each slot's despread correlation. tx reads the
-    // clean frame and its controlled copy through it: P from the clean cells, D from the controlled
-    // cells less their least-squares projection on the clean ones.
-    std::size_t (*matched_cells)(std::size_t air_bits);
-    void (*matched_read)(std::span<const float> audio, std::size_t air_bits,
-                         std::span<dsp::Complex> cells);
-    // (c) Information per coded bit of this modem's demapper against one matched cell's SINR
-    // (linear), tabulated like InformationCurve.
-    double (*bit_information)(double cell_sinr);
+    // The band every modem keeps, 99 % of its power: tx's peak control holds the signal inside.
+    double low_hz;
+    double high_hz;
+    // (d) The clip rule's inputs. nullopt: a constant envelope, clip ratio 1, the rule does not
+    // run (a tested fact, not a declaration: see below).
+    std::optional<ShapedEnvelope> shaped;
     RobustDecodeShape decode;
     std::unique_ptr<RobustReader> (*make_reader)(std::size_t air_bits);
 };
@@ -536,16 +543,26 @@ const RobustModem& robustModem(Modulation modulation);
 
 | | 16-FSK | DBPSK / DQPSK | spread |
 |---|---|---|---|
-| envelope | constant, 469-2578 Hz | not constant, 516-2484 Hz | constant, 320-2680 Hz |
-| matched cells | 16 a symbol | 8 a symbol | 1 a slot |
-| information | noncoherent 16-ary, bitwise | differential, per carrier | BPSK with the estimate's loss |
+| band | 469-2578 Hz | 516-2484 Hz | 320-2680 Hz |
+| shaped | none (constant) | 8 cells a symbol, their carriers' frequencies, the differential demapper's one-pass curve | none (constant) |
 | rereads | no (today; iterative demapping makes it yes) | no | yes |
 | read_scales_with_drift | no | no | yes |
 
+- **Why spread declares no cells.** Its reader's per-path noise holds the other paths' chips
+  (Channel estimate, Noise model), a term proportional to the signal that no single per-cell gain
+  can carry. With a constant envelope the rule never runs on it anyway.
+- **"Constant" is a tested fact, not a declaration.** A modem without `shaped` gets a test (win
+  dev writes it with tx's `robustPeakControl` change) that runs its frames through tx at clip
+  ratio 1 and asserts that their distortion D/P sits below the smallest D/P the rule prices on
+  the shaped modems. A skipped rule then costs less than any choice it would make.
+- **Rereads.** `bit_information` is the one-pass demapper's curve. A check on DBPSK and DQPSK,
+  written with the refactor, asserts that the clip choice is the same at one pass as at the full
+  pass budget.
+
 **What tx and engine change (win dev).**
 
-- tx's `robustPeakControl(modulation)` reads `envelope` and the clip rule, and stops branching on
-  the modulation.
+- tx's `robustPeakControl(modulation)` reads the band and `shaped`: with `shaped`, the clip rule
+  on its grid; without, clip ratio 1. It stops branching on the modulation.
 - tx composes a spread burst exactly as a 16-FSK one: the dual chirp, then the frame. The frame is
   whole robust symbols, so the chirp-to-frame distance and the burst's timing rules do not change.
 - engine's `DecodeCosts` gains a robust entry per modem: {read_bound, reread_bound}, measured on
