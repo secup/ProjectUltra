@@ -21,8 +21,9 @@ double rayDelayS(ChannelKind channel);
 
 struct Heard {
     std::vector<std::complex<float>> analytic;
-    std::size_t first = 0;  // the signature's first sample (genie or chirp)
-    double cfo_hz = 0.0;    // genie or chirp
+    std::size_t first = 0;      // the signature's first sample (genie or chirp)
+    double timing_error = 0.0;  // first minus the true first, samples (genie: rounding only)
+    double cfo_hz = 0.0;        // genie or chirp
     bool chirp_found = true;
     double noise_bin = 1.0;  // measured over the idle lead
     int noise_bins = 0;      // how many bin energies that mean averaged

@@ -45,26 +45,34 @@ The source pins these, rounded up at the sixth decimal (exact: 21.5652386730, 27
 
 **Leakage (Mac's amendment; Codex showed it is not harmless in general).** Leakage onto w0's tone
 raises D's tail once it is large enough: with eps = 0.5 at k = 7 the tail is many times the design
-level. So eps is bounded from the geometry, and the tail is computed at that bound.
-- CFO: the three bins are hypotheses for the whole word, 4.8 Hz apart, so a tone is at most 2.4 Hz
-  off its nearest bin. w0's tone and the rival's are at least one tone apart, 140.625 Hz, 9 FFT bins
-  of 15.625 Hz (3072 samples). The rival's tone leaks into the nearest other tone's bin by
-  sinc^2((140.625 - 2.4) x 0.064) = 2.7e-4 (-35.7 dB).
-- Time: a segment's window takes in the neighbouring segment's tone over the multipath delay
-  (2 ms on ITU Poor, 96 samples) plus the sync's timing error (at most 81 samples, the chirp's
-  span), 177 of 3072 samples: an amplitude fraction 0.058, an energy fraction 3.3e-3 for a
-  coherent tone. That lands on w0's tone only where w0's tone is the rival's neighbouring tone.
-- eps_max = 3.6e-3 (2.7e-4 + 3.3e-3); 0.058 even if the time leakage added incoherently in energy.
-- `leak.py` computes D's tail exactly with leakage (noncentral chi-square on both tones, the
-  rival's signal S from 0.001 to 1e6 noise-bin units, which covers the +25 dB cells), at delta_7 and
-  delta_13 and at 0.8x and 1.2x them (the lead estimate's spread at about 3 sigma). For every
-  eps <= 0.1 the tail is largest as S -> 0, where it is noise alone: leakage lowers it at every
-  signal level (ratio to noise alone 0.95-0.999). It first exceeds the noise-alone level near
-  eps = 0.2 (1.003 to 1.77 there, by threshold), and at 0.5 it is 5.7 to 550 times it.
-- So the bound holds for eps <= 0.1, 1.7x above the pessimistic 0.058 and 28x above eps_max. The
-  journal records eps's empirical counterpart in every `near` trial (w0's tone energy over the rival's
-  on the differing segments, at both hypotheses), so the loud cells test the bound directly.
-- alpha is therefore a design target for one ideal pair with eps <= 0.1; the claim rests on the
+level. The margins' law is therefore claimed only for eps <= 0.1, and only under its model.
+- The ideal fixed pair (Codex's certificate): independent complex Gaussian bins, fixed signal
+  powers, an ideal independent lead estimate or an exact known scale. For eps <= 0.1 the tail's
+  supremum over every signal strength S >= 0 is its noise-alone value, for the lead (n = 464) and
+  known branches, k = 7 to 13, at the pinned margins and at 0.8x and 1.2x them. The proof
+  conditions on the combined Poisson count m of the two noncentral powers (the leak count given m
+  is Bin(m, p), p <= 1/11), checks m < 128 in exact rational arithmetic and bounds m >= 128 by
+  Chernoff. Only the nominal margins claim alpha / 48.
+- `leak.py` reproduces a grid of it: the known floor, nominal and 0.8x / 1.2x margins, S on a log
+  grid 1e-3 to 1e6, eps 3.6e-3 to 0.5. Up to eps 0.1 the grid's largest ratio to noise alone is
+  0.9992; at 0.2 it is 0.9986 to 1.77 by margin, at 0.5 5.7 to 550.
+- The geometry, a model, not a bound on the channel. The three bins are whole-word hypotheses 4.8
+  Hz apart; w0's tone and a rival's are at least 140.625 Hz (9 FFT bins) apart. The selected bin
+  need not be the nearest, so a tone may be 7.2 Hz off it: a sidelobe of amplitude 0.037 into the
+  nearest other tone (energy 1.4e-3). A segment's window takes in the neighbouring segment's tone
+  over the multipath delay (2 ms on ITU Poor, 96 samples) plus the sync's timing error. The near
+  runs use genie sync (error 0 by construction; the journal records it); with real sync the
+  study's association accepts up to 2400 samples, so no timing bound is claimed there. At genie
+  timing the spill's amplitude is at most 96 / 3072 = 0.031; added in amplitude to the sidelobe,
+  0.068, an energy fraction 4.7e-3 for a fixed pair.
+- Under fading that is not a fixed fraction: two-ray cancellation can lower the true tone in a
+  segment while the spill from its neighbour stays up, so a realised ratio can exceed the model's.
+  The bound is conditional, and the journal measures it: per trial, on the segments where w0 and
+  the sent word differ, w0's tone energy and the sent word's at w0's bin and at the sent word's
+  best bin, their ratio, both bins and the signed timing error. The results report each cell's
+  maximum ratio next to 0.1 (Mac); it includes noise and selection, so it means something only in
+  the loud cells (>= 10 dB), where a maximum at or above 0.1 fails the screen.
+- alpha is therefore a design target for the ideal pair with eps <= 0.1; the claim rests on the
   measured screen and confirmation below, not on the law alone.
 
 **Why the bound holds, and where it needs a measurement.**
@@ -101,8 +109,9 @@ is screened, so there is no selection among arms.
   class (too low: unsafe; too high), per cell.
 - `null`: acceptances (expected 0; any one disqualifies the rule), and the presence gate's
   template maximum against its union bound as plan 1 (whole-seed bootstrap, 20,000 draws, seeds in
-  order, the sorted draws' element at index floor(q x 20,000), lower limits at 0.05/4 within a
-  branch and 0.05/8 across both). D has no tested law under noise alone: there w0 and both
+  order, the sorted draws' element at index floor(q x 20,000)). The decision is joint over both
+  branches and the four levels: an excess is a lower limit at 0.05/8 above the level; the 0.05/4
+  limits are descriptive. D has no tested law under noise alone: there w0 and both
   comparators are selected maxima; its law is checked by margin.py's simulation and leak.py.
 - The journal adds, per trial: w0's class and bin; each class's comparator, its distance, bin and
   Z; both D's at the comparator's best bin and at w0's; eps's empirical counterpart; and, written
@@ -111,8 +120,10 @@ is screened, so there is no selection among arms.
 ## Decision rules (declared now)
 
 - **Screen:** 0 `near` acceptances in every cell (400 trials: the worst cell's risk below 0.746 %
-  at 95 % for this one rule), 0 unsafe classes in every `pd` cell, 0 `null` acceptances, and no
-  excess of D over its law. Then a frozen confirmation on fresh seeds (Mac), 2,995 trials in each
+  at 95 % for this one rule), 0 unsafe classes in every `pd` cell, 0 `null` acceptances, no excess
+  of the presence gate's template maximum over its union bound (the joint 0.05/8 limit, as above),
+  and every loud `near` cell's leakage ratio below 0.1. D under noise alone has no tested law and no
+  gate: margin.py, leak.py and the certificate carry it. Then a frozen confirmation on fresh seeds (Mac), 2,995 trials in each
   `near` cell, 0 acceptances, before any claim of 1e-3 a neighbour call (0 / 2,995 bounds it at
   0.09997 %, one-sided 95 %).
 - **The fallback rate is the second result,** reported per cell with its 99 % point (the SNR where

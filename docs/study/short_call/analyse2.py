@@ -204,11 +204,13 @@ for n in ("lead", "known"):
         def rate(sample):
             return sum(s[2 + k] for s in sample) / sum(s[1] for s in sample)
         boot = sorted(rate([seeds[rng.randrange(len(seeds))] for _ in seeds]) for _ in range(draws))
-        lo4 = boot[int(0.05 / 4 * draws)]  # the four levels of one branch
-        lo8 = boot[int(0.05 / 8 * draws)]  # both branches, for a shared verdict
-        print("  per-candidate %.0e: observed %.3e, lower 0.05/4 %.3e, 0.05/8 %.3e -> %s"
-              % (alpha, rate(seeds), lo4, lo8, "EXCESS" if lo4 > alpha else "no excess detected"))
-print("(D has no tested law under noise alone: margin.py and leak.py carry it)")
+        lo4 = boot[int(0.05 / 4 * draws)]  # one branch's four levels: descriptive
+        lo8 = boot[int(0.05 / 8 * draws)]  # both branches jointly: the decision (PLAN2.md)
+        if lo8 > alpha:
+            passed = False
+        print("  per-candidate %.0e: observed %.3e, lower 0.05/4 %.3e (descriptive), 0.05/8 %.3e -> %s"
+              % (alpha, rate(seeds), lo4, lo8, "EXCESS" if lo8 > alpha else "no excess detected"))
+print("(D under noise alone has no tested law and no gate: margin.py, leak.py, the certificate)")
 
 print("\n== 99 % points (success = address and deaf class; loud controls excluded) ==")
 for name, (rows, grid) in pd.items():
@@ -224,5 +226,6 @@ for name in ("pd_awgn_genie_lead", "pd_good_genie_lead"):
     print(name + ": " + "  ".join("%g:%d/%d" % (snr, rows[(snr, RULE)]["inconclusive"],
                                               TRIALS - rows[(snr, RULE)]["miss"] - rows[(snr, RULE)]["detect"])
                                   for snr in grid))
-print("\nscreen (0 near acceptances, 0 unsafe classes, 0 null acceptances, loud leakage < %g): %s"
+print("\nscreen (0 near acceptances, 0 unsafe classes, 0 null acceptances, no joint excess, "
+      "loud leakage < %g): %s"
       % (EPS_BOUND, "PASS" if passed else "FAIL"))

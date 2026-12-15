@@ -184,10 +184,15 @@ struct Sent {
     bool known = false;
     double z = -1.0;         // its Z at its best bin
     int distance = -1;       // from w0
+    int bin = -1;            // its best bin
     bool uncovered = false;  // its class's comparator below it
-    double eps_own_bin =
-        -1.0;  // w0's tone energy over its, on the segments they differ, at w0's bin
-    double eps_sent_bin = -1.0;  // the same at its best bin
+    // On the segments where w0 and it differ: w0's tone energy and its, at w0's bin and at its
+    // own. eps is their ratio: leakage plus noise and selection, an observed counterpart only.
+    std::array<double, 2> own_bin_energies{-1.0, -1.0};
+    std::array<double, 2> sent_bin_energies{-1.0, -1.0};
+    double epsOwnBin() const { return ratio(own_bin_energies); }
+    double epsSentBin() const { return ratio(sent_bin_energies); }
+    static double ratio(const std::array<double, 2>& e) { return e[1] > 0.0 ? e[0] / e[1] : -1.0; }
 };
 
 // One candidate, over all bins.
@@ -229,16 +234,16 @@ Comparator strongest(const std::array<Energies, 3>& e, const Word& w0, int own_b
     return c;
 }
 
-// Sum over the segments where a and b differ of a's tone energy over b's.
-double energyRatio(const Energies& e, const Word& a, const Word& b) {
-    double ea = 0.0, eb = 0.0;
+// Over the segments where a and b differ: a's tone energy and b's.
+std::array<double, 2> differingEnergies(const Energies& e, const Word& a, const Word& b) {
+    std::array<double, 2> sums{};
     for (int k = 0; k < kSegments; ++k) {
         const auto kk = static_cast<std::size_t>(k);
         if (a[kk] == b[kk]) continue;
-        ea += e[kk][a[kk]];
-        eb += e[kk][b[kk]];
+        sums[0] += e[kk][a[kk]];
+        sums[1] += e[kk][b[kk]];
     }
-    return eb > 0.0 ? ea / eb : -1.0;
+    return sums;
 }
 
 Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double cfo_hz,
@@ -319,20 +324,21 @@ Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double 
     if (sent != nullptr) {  // the truth, after everything a decision reads
         Sent& s = v.sent;
         s.known = true;
-        int sent_bin = 0;
         for (int b = 0; b < 3; ++b) {
             const double z = score(energies[static_cast<std::size_t>(b)], *sent);
             if (z > s.z) {
                 s.z = z;
-                sent_bin = b;
+                s.bin = b;
             }
         }
         s.distance = distance(*sent, v.w0);
         if (s.distance > 0) {
             const Comparator& c = s.distance == kMarginDistances[0] ? v.near : v.far;
             s.uncovered = c.z < s.z;
-            s.eps_own_bin = energyRatio(energies[static_cast<std::size_t>(v.own_bin)], v.w0, *sent);
-            s.eps_sent_bin = energyRatio(energies[static_cast<std::size_t>(sent_bin)], v.w0, *sent);
+            s.own_bin_energies =
+                differingEnergies(energies[static_cast<std::size_t>(v.own_bin)], v.w0, *sent);
+            s.sent_bin_energies =
+                differingEnergies(energies[static_cast<std::size_t>(s.bin)], v.w0, *sent);
         }
     }
     return v;
@@ -491,12 +497,12 @@ int main(int argc, char** argv) {
                          "audited g_unique g_shared decode(acc class tie) top7(acc class tie) "
                          "veto(acc class tie) veto_bounded(acc class tie) own_bin "
                          "near(dist bin z d d_own_bin) far(dist bin z d d_own_bin) "
-                         "glrt(acc class undecided) sent(z dist uncovered eps_own_bin "
-                         "eps_sent_bin)\n") > 0;
+                         "glrt(acc class undecided) sent(z dist bin uncovered "
+                         "own_bin(e_w0 e_sent eps) sent_bin(e_w0 e_sent eps)) timing_error\n") > 0;
     // One journal row: every score unrounded, every rule's decision.
     auto journalRow = [&](const char* name, double snr, std::uint64_t seed, long window, bool chirp,
                           const Address& me, const Message& sent, const Verdict& v, double gu,
-                          double gs) {
+                          double gs, double timing_error) {
         if (journal == nullptr) return;
         journal_ok &=
             std::fprintf(journal,
@@ -519,9 +525,12 @@ int main(int argc, char** argv) {
                                        c->z, c->d, c->d_own_bin) > 0;
         decision(decide(v, kGlrt, levels));
         // The truth last: written after the decision, read by none.
+        const Sent& t = v.sent;
         journal_ok &=
-            std::fprintf(journal, " %.17g %d %d %.17g %.17g\n", v.sent.z, v.sent.distance,
-                         v.sent.uncovered ? 1 : 0, v.sent.eps_own_bin, v.sent.eps_sent_bin) > 0;
+            std::fprintf(journal, " %.17g %d %d %d %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n",
+                         t.z, t.distance, t.bin, t.uncovered ? 1 : 0, t.own_bin_energies[0],
+                         t.own_bin_energies[1], t.epsOwnBin(), t.sent_bin_energies[0],
+                         t.sent_bin_energies[1], t.epsSentBin(), timing_error) > 0;
     };
 
     if (test == "null") {
@@ -564,7 +573,7 @@ int main(int argc, char** argv) {
                 const Address me{hash, -1};
                 for (std::size_t w = 0; w < verdicts.size(); ++w)
                     journalRow("null", 0.0, seed, static_cast<long>(w), true, me, Message{},
-                               verdicts[w], -1.0, -1.0);
+                               verdicts[w], -1.0, -1.0, 0.0);
                 std::printf("%llu %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\n",
                             static_cast<unsigned long long>(seed), windows, own[0], own[1], own[2],
                             own[3], winner[0], winner[1], winner[2], winner[3], accept[0],
@@ -650,7 +659,7 @@ int main(int argc, char** argv) {
                         decide(v, 2, levels).accept != decide(v, 2, levels, true).accept ? 1 : 0;
                     o.own_sum = v.own;
                     o.uncovered = v.sent.uncovered ? 1 : 0;
-                    o.eps_max = std::max(v.sent.eps_own_bin, v.sent.eps_sent_bin);
+                    o.eps_max = std::max(v.sent.epsOwnBin(), v.sent.epsSentBin());
                     for (std::size_t rr = 0; rr < kRules.size(); ++rr) {
                         const Decision d = decide(v, static_cast<int>(rr), levels);
                         o.accept[rr] = d.accept ? 1 : 0;
@@ -666,7 +675,7 @@ int main(int argc, char** argv) {
                 }
                 const std::lock_guard<std::mutex> guard(lock);
                 journalRow(test.c_str(), snr, seed, 0, heard.chirp_found, me, sent, v, g_unique,
-                           g_shared);
+                           g_shared, heard.timing_error);
                 total.trials += o.trials;
                 total.chirp_miss += o.chirp_miss;
                 total.detect += o.detect;

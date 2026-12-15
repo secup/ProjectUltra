@@ -81,7 +81,8 @@ Heard transmit(std::span<const float> signature, double snr_db, ChannelKind chan
 
     const double tx_delay = static_cast<double>(tx_analytic.delaySamples());
     const double rx_delay = static_cast<double>(rx_analytic.delaySamples());
-    double first = static_cast<double>(frame_at) + tx_delay + rx_delay;
+    const double true_first = static_cast<double>(frame_at) + tx_delay + rx_delay;
+    double first = true_first;
     out.cfo_hz = kDialHz;
     if (real_sync) {
         sync::ChirpDetector detector(sync::kWideChirp, 1.0);
@@ -107,6 +108,7 @@ Heard transmit(std::span<const float> signature, double snr_db, ChannelKind chan
         out.cfo_hz = hit->cfo_hz;
     }
     out.first = static_cast<std::size_t>(std::lround(first));
+    out.timing_error = static_cast<double>(out.first) - true_first;
     out.noise_bin = noiseBin(out.analytic, kSettle, chirp_at, out.cfo_hz, &out.noise_bins);
     return out;
 }
