@@ -151,3 +151,46 @@ add: the comparator classes by distance from w0 (the callee's own other words in
 from the trial's truth, the margins from `margin.py`'s table (lead and known, pinned in the source
 with the law's check), and the new journal columns. Smoke on throwaway seeds 900001+ only. The confirmation's seeds come from
 Mac after the screen passes.
+
+## Amendment: the noise reference per tone (Mac's ruling; the confirmation on 58801 superseded)
+
+**Why.** The rule normalised every tone by one flat mean over the 16 tones. A real receiver's IF
+passband shapes the antenna's noise with the signal, so the noise level differs per tone.
+- A +-3 dB tilt (+1.5 dB at the top, -1.5 at the bottom) puts per-tone noise at 0.71-1.41 of the
+  flat mean.
+- For a neighbour whose 7 differing segments put w0's tones high and the rival's low, D under noise
+  is about 1.41 G1 - 0.71 G2: mean +4.9, sd about 4.1. P(D > delta_7) is then of order 1e-5,
+  against the design's alpha / 48, 2e-6.
+- A 2.4 kHz SSB filter's upper skirt does the same non-linearly: behind 300-2700 Hz with a 300 Hz
+  transition, the top call tone (2578.1 Hz) sits in the skirt.
+- The confirmation on 58801-61795 confirmed the flat rule. It was stopped unfinished on Mac's
+  ruling and sealed unopened (its MANIFEST: SUPERSEDED, SHA256SUMS c36a44fd...). Those seeds are
+  retired.
+
+**The candidates** (call_study `--reference`; one model for the call and the answer):
+- **fitted:** the 16 tone means over the lead fitted as a line in dB against frequency
+  (2 parameters); each tone normalised by the line at its frequency. The law is taken as the 464-bin
+  one (an approximation: 2 degrees of freedom spent), with the same margins.
+- **local:** each tone's own mean, 29 bins. Z / 13 is not exactly F(26, 58) (each segment's tone is
+  normalised by its own tone's estimate), but every tone's estimate has 29 bins, so the margins
+  are Codex's law at n = 29: delta_7 28.086488, delta_13 36.108331, presence Z 73.6645 (vs 21.565239,
+  27.253776, 44.6815 at 464), pinned and checked at startup like the others.
+- **flat:** today's rule, run as a descriptive arm only.
+
+**The screen** (seeds 62201-62600 from Mac, 400 per cell; lead noise; each cell run under each
+candidate on the same seeds):
+- The receive chains:
+  - no filter;
+  - 300-2700 Hz at transitions 150 and 300 (sim::IfFilter, no tilt);
+  - +-3 and +-6 dB tilts once Mac's sim PR lands (the same cells, on the same seeds, added then).
+- The cells: plan 2's pd set and near set (random, worst pair, clustered; AWGN, Good, Moderate,
+  Poor) on both sync branches, and null.
+- **Decision (declared now):** a candidate is admissible if, in every chain:
+  - every near cell has 0 glrt acceptances;
+  - the null shows no joint 0.05/8 excess over its union bound.
+  Among admissible candidates, the higher pd at the 90 % point decides (genie lead, summed over
+  the channels; a tie goes to fitted, the lower-variance estimate). If neither is admissible, the
+  rule goes back to Mac.
+- The fitted reference must also cost nothing measurable on the unfiltered chain (descriptive: its
+  90 % point against flat's).
+- Then one frozen confirmation of the amended rule on a fresh range from Mac.

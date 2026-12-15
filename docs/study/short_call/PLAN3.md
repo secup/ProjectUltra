@@ -50,7 +50,10 @@ segments of the normalised energy on w's tones.
   that is the price of the answer's 8 payload bits.
 - The source pins them rounded up and checks them against the law at startup, as plan 2.
 
-**The caller's noise reference (Mac: the call bank during the answer, under condition 1).**
+**The caller's noise reference (Mac: the call bank during the answer, under condition 1).** The
+per-tone model is the one plan 2's amendment chooses for the call (fitted or local, by its screen),
+so both banks use one model; the text below is written for fitted, local's analogue being each
+answer tone's two neighbouring reference tones.
 - The caller has just keyed its call. It hears again only after its deaf-after, and then waits at
   most the 1.5 s envelope, so a 2 s idle lead like the callee's is not available.
 - The reference is the call bank's 16 tones over the answer's own 14 segments, 224 bins. It is
