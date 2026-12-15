@@ -72,9 +72,9 @@ OfdmControllerConfig config(RungCode first, SurplusBound bound = {0.0, 0.0, 0.0,
     OfdmControllerConfig c{.geometry = phy::kWideOfdm,
                            .first = first,
                            .full_rate = {},
-                           .horizon_s = 60.0,
-                           .cost = {.up_s = 5.0, .down_s = 2.0, .retry_up_s = 5.0},
-                           .bound = bound};
+                           .policy = {.horizon_s = 60.0,
+                                      .cost = {.up_s = 5.0, .down_s = 2.0, .retry_up_s = 5.0},
+                                      .bound = bound}};
     for (std::size_t i = 0; i < kOfdmRungs; ++i) {
         const Rung* rung = rungOfCode(phy::kOfdmDataRungs[i]);
         c.full_rate[i] = 100.0 * static_cast<double>(phy::constellationOf(rung->modulation).bits) *
@@ -160,24 +160,24 @@ ULTRA_TEST(aClimbsCostIsPricedAtTheNewRungsRate) {
     const double r6 = c.full_rate[indexOf(kSix)];
     const double r7 = c.full_rate[indexOf(RungCode{7})];
     CHECK(r7 > r6);
-    c.cost.up_s = c.horizon_s * (r7 - r6) / ((r6 + r7) / 2.0);
+    c.policy.cost.up_s = c.policy.horizon_s * (r7 - r6) / ((r6 + r7) / 2.0);
     auto controller = controllerFor(c);
     const Burst strong(kSix, 25.0, true);  // p ~ 1 at 6 and 7
     CHECK(controller.burst(strong.view) == kNoRung);
-    c.cost.up_s *= 0.9 * r6 / ((r6 + r7) / 2.0);  // below the U_r break-even: it climbs
+    c.policy.cost.up_s *= 0.9 * r6 / ((r6 + r7) / 2.0);  // below the U_r break-even: it climbs
     auto cheaper = controllerFor(c);
     CHECK(cheaper.burst(strong.view) == RungCode{7});
 }
 
 ULTRA_TEST(withNothingToRepayAChangeTheControllerHolds) {
     auto c = config(kSix);
-    c.horizon_s = 0.0;  // every surplus is then minus its cost
+    c.policy.horizon_s = 0.0;  // every surplus is then minus its cost
     auto controller = controllerFor(c);
     const Burst strong(kSix, 25.0, true);
     CHECK(controller.burst(strong.view) == kNoRung);  // hold: no wish
     const Burst faded(kSix, 2.0, false);
     CHECK(controller.burst(faded.view) == kNoRung);
-    c.cost.up_s = kInf;
+    c.policy.cost.up_s = kInf;
     CHECK(!OfdmController::make(wideReducer(), c).has_value());  // a cost is finite
 }
 
@@ -254,7 +254,7 @@ ULTRA_TEST(anAnnouncedMemberRxNeverReportedIsAFailureAtEveryRung) {
 // strong burst back at 6: the wish after it.
 RungCode afterAFailedClimb(double retry_up_s) {
     auto c = config(kSix);
-    c.cost.retry_up_s = retry_up_s;
+    c.policy.cost.retry_up_s = retry_up_s;
     auto controller = controllerFor(c);
     const Burst strong(kSix, 25.0, true);
     CHECK(controller.burst(strong.view) == RungCode{7});
@@ -284,10 +284,10 @@ ULTRA_TEST(aSendersOwnStepDownSettlesTheLowerRung) {
 ULTRA_TEST(aControllerNeedsAnchorsAnOfdmRungAndSaneNumbers) {
     CHECK(!OfdmController::make(wideReducer(), config(RungCode{1})).has_value());
     auto c = config(kSix);
-    c.horizon_s = -1.0;
+    c.policy.horizon_s = -1.0;
     CHECK(!OfdmController::make(wideReducer(), c).has_value());
     c = config(kSix);
-    c.bound[2] = std::numeric_limits<double>::quiet_NaN();
+    c.policy.bound[2] = std::numeric_limits<double>::quiet_NaN();
     CHECK(!OfdmController::make(wideReducer(), c).has_value());
     c = config(kSix, {kInf, kInf, kInf, kInf});
     auto never = controllerFor(c);

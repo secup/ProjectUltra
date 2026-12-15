@@ -70,15 +70,22 @@ std::optional<PerOfdmRung> memberOdds(const OfdmReducer& reducer, const OfdmAnch
 std::optional<PerOfdmRung> memberLogits(const OfdmReducer& reducer, const OfdmAnchors& anchors,
                                         const phy::MemberInformation& member);
 
+// The controller's measured policy: H, C_sr and the climb bound (rate.md, Measured before the
+// switch turns on). No defaults exist in src: a station without one holds its first rung, and the
+// one the app runs is set from the campaigns with its provenance in rate.md.
+struct OfdmRatePolicy {
+    double horizon_s;  // H
+    SwitchCost cost;
+    SurplusBound bound;
+};
+
 struct OfdmControllerConfig {
     phy::OfdmGeometry geometry;  // picks the anchors
     RungCode first;              // the connect pick: the settled rung before any descriptor
     // R_r: the rung's full rate, file bytes per second of channel time when every member decodes
     // (the engine's fullRateBps over 8, with the call's deaf-afters).
     PerOfdmRung full_rate;
-    double horizon_s;  // H
-    SwitchCost cost;
-    SurplusBound bound;
+    OfdmRatePolicy policy;
 };
 
 class OfdmController {
