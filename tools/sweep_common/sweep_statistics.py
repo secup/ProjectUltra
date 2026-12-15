@@ -86,9 +86,19 @@ def arm_ends(counts, patterns, snrs, fer, n):
             for arm in (0, 1)]
 
 
-def adverse(ends):
-    """A - B with each open crossing at its end least favourable to B."""
-    return ends[0][0] - ends[1][1]
+def shift_range(ends):
+    """The values A - B can take given both arms' F points as ranges: an open crossing bounds its
+    arm on one side only (above the grid [top, +inf), below it (-inf, bottom]), so the shift lies
+    in [A low - B high, A high - B low], infinite where a side is open."""
+    return ends[0][0] - ends[1][1], ends[0][1] - ends[1][0]
+
+
+def interval_95(ranges):
+    """Two-sided bounds of draws that are ranges: rank 250 of their minima, rank 9750 of their
+    maxima. A finite limit an open draw still has is kept; an open side is infinite, never an
+    invented edge."""
+    return (nominal_95(sorted(low for low, _ in ranges))[0],
+            nominal_95(sorted(high for _, high in ranges))[1])
 
 
 def open_ends(ends):
@@ -144,11 +154,18 @@ def checks():
         (len(resample_indices(500)) == RESAMPLES and len(row) == 500
          and list(row[:3]) == [next(stream) % 500 for _ in range(3)], "a draw's indices"),
         (nominal_95(list(range(10000))) == (249, 9749), "ranks 250 and 9750"),
-        # An open crossing at its end least favourable to B: B never down to F against A at 10 is
-        # -inf, A above its highest (12) against B at 8 is 12 - 8, A below 6 is -inf.
-        (adverse([(10.0, 10.0), (12.0, math.inf)]) == -math.inf
-         and adverse([(12.0, math.inf), (8.0, 8.0)]) == 4.0
-         and adverse([(-math.inf, 6.0), (8.0, 8.0)]) == -math.inf, "the adverse end"),
+        # A draw's shift as the range its open crossings allow: B never down to F against A at 10
+        # is (-inf, -2], A above its highest (12) against B at 8 is [4, +inf).
+        (shift_range([(10.0, 10.0), (12.0, math.inf)]) == (-math.inf, -2.0)
+         and shift_range([(12.0, math.inf), (8.0, 8.0)]) == (4.0, math.inf), "a draw's range"),
+        # Open draws on each side: 200 with A below 6 against B at 8, (-inf, -2]; 300 with A above
+        # 12 against B at 14, [-2, +inf); 9500 at A 10, B 8, exactly 2. Rank 250 of the minima is
+        # -2 (the 200 -inf under it), rank 9750 of the maxima +inf (300 past 9700); the old rule,
+        # each draw at its end least favourable to B, read 2 for the upper bound.
+        (interval_95([shift_range([(-math.inf, 6.0), (8.0, 8.0)])] * 200
+                     + [shift_range([(12.0, math.inf), (14.0, 14.0)])] * 300
+                     + [shift_range([(10.0, 10.0), (8.0, 8.0)])] * 9500) == (-2.0, math.inf),
+         "open draws on each side"),
         (all(case_holds(*case) for case in read_cases()), "crossing_cases.csv"),
         # 9600 finite draws within 0.1 dB and 400 open above: the bound is finite and within.
         (nearest_rank(sorted([x * 0.1 / 9.6 for x in finite] + [math.inf] * 400), 0.95) <= 0.1,

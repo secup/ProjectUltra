@@ -323,8 +323,8 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   Only the recording is padded. Key-down duration for goodput stays the transmitter's.
   TX outcome geometry ends in `/preN/postM` with those two margins in samples, so a run
   with different margins or an older untagged run cannot pair with it.
-- `tools/ofdm_fer/paired_outcomes.py --arms A B [--by noise|tx] [--shift [--fer F] [--max-penalty L]] FILE...`
-  (or `--fer F --joint FILE,FILE[,...]`): two arms of those files
+- `tools/ofdm_fer/paired_outcomes.py --arms A B [--by noise|tx] [--shift [--fer F] [--max-penalty L] [--exact]] FILE...`
+  (or `--fer F [--exact] --joint FILE,FILE[,...]`): two arms of those files
   paired frame by frame, the arms values of the noise column (the default) or of tx (a frame is
   its setting, the other of the two columns, the advance and the lock error included, and its
   seed; a pool holds them fixed too: arms read at another window are other frames, never paired).
@@ -345,25 +345,36 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
     else logit(FER) interpolated between it and the point before, each FER held half a frame inside
     0 and 1. `tools/sweep_common/crossing_cases.csv` pins both on the same curves (CTest
     `sweep_crossing_cases` reads it in C++, `paired_outcomes_self_test` in Python). A curve past
-    the grid's edge is a range there ([-inf, lowest] or [highest, +inf]: "below X", "above X").
-    Printed: B - A, the SNR B needs beyond A, and A - B, positive when B needs less (with
-    `--arms fsk16 spread`, positive when spread is better). Each draw recomputes both arms and
-    takes an open crossing at its end least favourable to B, never dropped; A - B's nominal 95 %
-    is ranks 250 and 9750 of those draws, and the draws not bracketed are counted (the last
-    column). The one-sided 95 % upper bound on B - A, the bound tx.md's clip rule reads (A the
-    best clip, B a gentler one), is the nearest rank 9500 of the same draws: +inf when more than
-    5 % are open against B. `--max-penalty L` (with `--shift`) adds whether that bound is within
-    L dB, compared unrounded.
+    the grid's edge is a range there ([-inf, lowest] or [highest, +inf]), and a point estimate open
+    in the whole sample prints "unresolved (setup limit)", never a number. Printed: B - A, the SNR
+    B needs beyond A, and A - B, positive when B needs less (with `--arms fsk16 spread`, positive
+    when spread is better). Each draw recomputes both arms; its shift is the range its open
+    crossings allow, [A low - B high, A high - B low], infinite on an open side, never dropped:
+    A - B's nominal 95 % is rank 250 of the draws' minima and rank 9750 of their maxima, so a
+    finite limit an open draw still has is kept and an open side is never given an invented edge.
+    The draws not bracketed are counted (the last column). The one-sided 95 % upper bound on
+    B - A, the bound tx.md's clip rule reads (A the best clip, B a gentler one), is rank 9500 of
+    B - A's maxima: +inf when more than 5 % are open against B. `--max-penalty L` (with
+    `--shift`) adds whether that bound is within L dB, compared unrounded.
+  - **`--exact`** prints every point and bound unrounded, in the outcomes' one spelling of a
+    number: a rule that compares a shift or a bound with a boundary reads these, never the
+    2-decimal display (-0.499 shows as -0.50, 0.004 as +0.00). A diagnostic SNR taken from a
+    point (the budget cross-checks' S50 and S10) is the exact value rounded to 0.05 dB, halves
+    away from zero.
   - **`--joint a.csv,b.csv[,...]`:** one curve a file, the same seeds in each (Good, Moderate and
     Poor of one campaign): each file's A - B and its interval, then their mean, every draw applying
-    the same resample of the seeds to all the files. A file of two curves or other seeds is refused
+    the same resample of the seeds to all the files; the mean's range in a draw is the files'
+    minima summed and their maxima summed, over the files. A file of two curves or other seeds is refused
     (exit 1); `--joint` with files or `--shift` given too is a usage error.
   - Every interval is nominal 95 %, selection-dependent and not simultaneous; the output says so
     under each table. `--self-test` checks SplitMix64 against its published outputs from state 0
-    and the pinned stream's first three, a draw's indices, the ranks, the adverse end, the crossing
-    cases and the one-sided bound's convention; each check was made to fail once (a wrong adverse
-    end, rank 9751, a wrong start and multiplier), and the C++ cases on the crossing before exact
-    hits (the last point's and a lone point's hits read +inf).
+    and the pinned stream's first three, a draw's indices, the ranks, a draw's range, open draws on
+    each side (rank 250 of the minima keeps -2 over 200 draws at -inf, rank 9750 of the maxima is
+    +inf over 300 open draws), the crossing cases, the one-sided bound's convention, `--exact`'s
+    spelling and an open point printed as unresolved. Each check was made to fail once (the open
+    draws under the rule that took each draw at its end least favourable to B, rank 9751, a wrong
+    start and multiplier), and the C++ cases on the crossing before exact hits (the last point's
+    and a lone point's hits read +inf).
   Another header, a short line, a `decoded` or `residual_read` other than 0 or 1 (never counted
   as a loss), a frame given twice for one arm or held by one arm only exit 1, naming the file and
   line where there is one.

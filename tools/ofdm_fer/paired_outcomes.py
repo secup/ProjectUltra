@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Two arms of ofdm_fer --outcomes, paired frame by frame.
 
-Usage: paired_outcomes.py --arms A B [--by noise|tx] [--shift [--fer F] [--max-penalty L]] FILE...
-       paired_outcomes.py --arms A B [--by noise|tx] [--fer F] --joint FILE,FILE[,FILE...]
+Usage: paired_outcomes.py --arms A B [--by noise|tx] [--shift [--fer F] [--max-penalty L] [--exact]]
+                          FILE...
+       paired_outcomes.py --arms A B [--by noise|tx] [--fer F] [--exact] --joint FILE,FILE[,FILE...]
        paired_outcomes.py --self-test
 
 The arms are two values of one column: the noise (the default) or the TX (ofdm_fer --tx-clip's
@@ -28,14 +29,18 @@ first point at or under F from the low-SNR side, that point when its FER is F ex
 logit(FER) interpolated between it and the point before (FER held half a frame inside 0 and 1);
 tools/sweep_common/crossing_cases.csv pins both on the same curves. A curve already under F at its
 lowest SNR crosses below it, one never down to F above its highest: the point is then a range
-([-inf, lowest], [highest, +inf]), the shift the range its ends allow. Each draw recomputes both
-arms, an open crossing taken at its end least favourable to B, never dropped: A - B's nominal 95 %
-is ranks 250 and 9750 of those draws. The one-sided 95 % upper bound on B - A is the nearest rank
-9500 of the same draws (+inf when more than 5 % are open against B): what tx.md's clip rule reads,
-with A the best clip and B a gentler one. --max-penalty L: whether that bound is within L dB,
-compared before any rounding ("within L": yes or no). A curve of one seed has no shift.
+([-inf, lowest], [highest, +inf]), and a point estimate open in the whole sample prints
+"unresolved (setup limit)", never a number. Each draw recomputes both arms; its shift is the range
+its open crossings allow, [A low - B high, A high - B low], infinite where a side is open: A - B's
+nominal 95 % is rank 250 of the draws' minima and rank 9750 of their maxima. The one-sided 95 %
+upper bound on B - A is rank 9500 of B - A's maxima (+inf when more than 5 % are open above): what
+tx.md's clip rule reads, with A the best clip and B a gentler one. --max-penalty L: whether that
+bound is within L dB, compared before any rounding ("within L": yes or no). --exact prints every
+point and bound unrounded (number_of's spelling): -0.499 is not -0.50. A curve of one seed has no
+shift.
 --joint: one curve a file (Good, Moderate and Poor, say), the same seeds in each: each file's A - B
-and the mean over the files, every draw the same resample of the seeds in all of them.
+and the mean over the files, every draw the same resample of the seeds in all of them, the mean's
+range in a draw the files' minima summed and their maxima summed, over the files.
 Every interval is nominal 95 %, selection-dependent and not simultaneous; the output says so.
 
 Refused (exit 1): another header, a line of another width, a frame given twice for one arm, and a
@@ -54,8 +59,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir,
                                 "sweep_common"))
 import sweep_statistics  # noqa: E402
-from sweep_statistics import (RESAMPLES, Curve, adverse, nearest_rank, nominal_95,  # noqa: E402
-                              open_ends, resample_indices)
+from sweep_statistics import (RESAMPLES, Curve, interval_95, nearest_rank,  # noqa: E402
+                              nominal_95, open_ends, resample_indices, shift_range)
 
 HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,"
           "noise,tx,snr_db,seed,decoded,residual_read").split(",")
@@ -154,21 +159,23 @@ def seed_blocks(blocks):
     return nominal_95(diffs)
 
 
-def db(value):
-    """A shift, a point or a bound in dB: -inf or +inf where the grid leaves it open."""
+def db(value, exact=False):
+    """A shift, a point or a bound in dB: -inf or +inf where open; with --exact its unrounded
+    spelling (number_of's), else two decimals."""
     if math.isinf(value):
         return "+inf" if value > 0 else "-inf"
-    return f"{value:+.2f}"
+    return number_of(repr(value)) if exact else f"{value:+.2f}"
 
 
-def span(low, high, signed=True):
-    """A range as printed: one number when it is one, else 'below X', 'above X' or 'any'."""
-    show = db if signed else (lambda v: db(v).removeprefix("+"))
-    if low == high:
-        return show(low)
-    if math.isinf(low) and math.isinf(high):
-        return "any"
-    return f"below {show(high)}" if math.isinf(low) else f"above {show(low)}"
+UNRESOLVED = "unresolved (setup limit)"
+
+
+def point(low, high, exact=False, signed=True):
+    """A point estimate from the whole sample: its value, or UNRESOLVED when the grid leaves it a
+    range, never a number."""
+    if low != high:
+        return UNRESOLVED
+    return db(low, exact) if signed or exact else db(low).removeprefix("+")
 
 
 def within(upper, max_penalty):
@@ -176,8 +183,9 @@ def within(upper, max_penalty):
     return upper <= max_penalty
 
 
-NOMINAL = ("Intervals: nominal 95 %, selection-dependent; not simultaneous. Each draw takes an open "
-           "crossing at its end least favourable to {b}.")
+NOMINAL = ("Intervals: nominal 95 %, selection-dependent; not simultaneous. A draw's shift is the "
+           "range its open crossings allow: the lower bound ranks the draws' minima, the upper their "
+           "maxima.")
 
 
 def level(fer):
@@ -201,7 +209,7 @@ def seeds_of(curve, outcomes):
     return seeds, snrs
 
 
-def print_shifts(a, b, columns, arms, fer, max_penalty=None):
+def print_shifts(a, b, columns, arms, fer, max_penalty=None, exact=False):
     print()
     print(f"| {' | '.join(columns[:-1])} | {arms[0]} {level(fer)} dB | {arms[1]} {level(fer)} dB | "
           f"{arms[1]} - {arms[0]} dB | {arms[0]} - {arms[1]} dB (+: {arms[1]} better) | "
@@ -217,15 +225,17 @@ def print_shifts(a, b, columns, arms, fer, max_penalty=None):
                   + ("" if max_penalty is None else " - |") + " 0 |")
             continue
         curve = Curve(seeds, curves[name], snrs, fer)
-        (a_low, a_high), (b_low, b_high) = curve.ends
-        draws = sorted(adverse(ends) for ends in curve.draws)
-        upper = nearest_rank(sorted(ends[1][1] - ends[0][0] for ends in curve.draws), 0.95)
+        ends = curve.ends
+        ranges = [shift_range(draw) for draw in curve.draws]
+        # The one-sided bound on B - A by the same rule on its side: rank 9500 of B - A's maxima.
+        upper = nearest_rank(sorted(draw[1][1] - draw[0][0] for draw in curve.draws), 0.95)
         verdict = "" if max_penalty is None else f" {'yes' if within(upper, max_penalty) else 'no'} |"
-        low, high = nominal_95(draws)
-        print(f"| {' | '.join(name)} | {span(a_low, a_high, signed=False)} | "
-              f"{span(b_low, b_high, signed=False)} | {span(b_low - a_high, b_high - a_low)} | "
-              f"{span(a_low - b_high, a_high - b_low)} | {db(low)} to {db(high)} | {db(upper)} |"
-              f"{verdict} {sum(open_ends(ends) for ends in curve.draws)} |")
+        low, high = interval_95(ranges)
+        shift = shift_range(ends)
+        print(f"| {' | '.join(name)} | {point(*ends[0], exact, False)} | "
+              f"{point(*ends[1], exact, False)} | {point(ends[1][0] - ends[0][1], ends[1][1] - ends[0][0], exact)} | "
+              f"{point(*shift, exact)} | {db(low, exact)} to {db(high, exact)} | {db(upper, exact)} |"
+              f"{verdict} {sum(open_ends(draw) for draw in curve.draws)} |")
     print()
     print(NOMINAL.format(b=arms[1]))
 
@@ -241,7 +251,7 @@ def joint_curve(path, arms, by):
     return name, seeds, outcomes, snrs
 
 
-def print_joint(paths, arms, by, fer):
+def print_joint(paths, arms, by, fer, exact=False):
     parts = [joint_curve(path, arms, by) for path in paths]
     if any(seeds != parts[0][1] for _, seeds, _, _ in parts) or len(parts[0][1]) < 2:
         fail("--joint: the files must hold the same seeds, two or more")
@@ -250,18 +260,20 @@ def print_joint(paths, arms, by, fer):
           f"{arms[0]} - {arms[1]} dB (+: {arms[1]} better) | nominal 95 % | draws not bracketed |")
     print("|" + " --- |" * 7)
     for path, (name, _, _, _), curve in zip(paths, parts, curves):
-        (a_low, a_high), (b_low, b_high) = curve.ends
-        low, high = nominal_95(sorted(adverse(ends) for ends in curve.draws))
-        print(f"| {path} | {' / '.join(name)} | {span(a_low, a_high, signed=False)} | "
-              f"{span(b_low, b_high, signed=False)} | {span(a_low - b_high, a_high - b_low)} | "
-              f"{db(low)} to {db(high)} | {sum(open_ends(ends) for ends in curve.draws)} |")
+        low, high = interval_95([shift_range(draw) for draw in curve.draws])
+        print(f"| {path} | {' / '.join(name)} | {point(*curve.ends[0], exact, False)} | "
+              f"{point(*curve.ends[1], exact, False)} | {point(*shift_range(curve.ends), exact)} | "
+              f"{db(low, exact)} to {db(high, exact)} | "
+              f"{sum(open_ends(draw) for draw in curve.draws)} |")
     k = len(curves)
-    point = (sum(c.ends[0][0] - c.ends[1][1] for c in curves) / k,
-             sum(c.ends[0][1] - c.ends[1][0] for c in curves) / k)
-    means = sorted(sum(adverse(c.draws[r]) for c in curves) / k for r in range(RESAMPLES))
-    low, high = nominal_95(means)
+    # The mean's range in a draw: the sum of the files' minima, and of their maxima, over k.
+    means = [tuple(sum(shift_range(c.draws[r])[side] for c in curves) / k for side in (0, 1))
+             for r in range(RESAMPLES)]
+    whole = tuple(sum(shift_range(c.ends)[side] for c in curves) / k for side in (0, 1))
+    low, high = interval_95(means)
     unbracketed = sum(any(open_ends(c.draws[r]) for c in curves) for r in range(RESAMPLES))
-    print(f"| mean of {k} | - | - | - | {span(*point)} | {db(low)} to {db(high)} | {unbracketed} |")
+    print(f"| mean of {k} | - | - | - | {point(*whole, exact)} | {db(low, exact)} to "
+          f"{db(high, exact)} | {unbracketed} |")
     print()
     print(NOMINAL.format(b=arms[1]))
 
@@ -313,6 +325,11 @@ def self_test():
         # A bound of 0.104 dB prints +0.10 but is not within 0.10; an open bound never is.
         (not within(0.104, 0.10) and db(0.104) == "+0.10", "0.104 is over 0.10 before rounding"),
         (not within(math.inf, 1e9) and within(0.1, 0.1), "within's edges"),
+        # --exact spells what two decimals round away: -0.499 is not -0.50, 0.004 not +0.00.
+        (db(-0.499, True) == "-0.499" and db(0.004, True) == "0.004" and db(2.0, True) == "2"
+         and db(-math.inf, True) == "-inf", "--exact's spelling"),
+        (point(10.0, math.inf) == UNRESOLVED and point(-2.0, -2.0) == "-2.00"
+         and point(9.0, 9.0, False, False) == "9.00", "an open point is no number"),
     ]
     failed = [what for ok, what in checks if not ok]
     for what in failed:
@@ -328,10 +345,11 @@ def usage():
 
 def parse(args):
     """The options and the files, or None for a usage error."""
-    options = {"by": "noise", "shift": False, "max_penalty": None, "fer": None, "joint": None}
-    while args and args[0] in ("--by", "--shift", "--max-penalty", "--fer", "--joint"):
-        if args[0] == "--shift":
-            options["shift"], args = True, args[1:]
+    options = {"by": "noise", "shift": False, "exact": False, "max_penalty": None, "fer": None,
+               "joint": None}
+    while args and args[0] in ("--by", "--shift", "--exact", "--max-penalty", "--fer", "--joint"):
+        if args[0] in ("--shift", "--exact"):
+            options[args[0][2:]], args = True, args[1:]
             continue
         if len(args) < 2:
             return None
@@ -353,6 +371,8 @@ def parse(args):
     if (fer is not None and not 0.0 < fer < 1.0) or (fer is not None and not (options["shift"] or joint)):
         return None
     if options["max_penalty"] is not None and not options["shift"]:
+        return None
+    if options["exact"] and not (options["shift"] or joint):
         return None
     if bool(joint) == bool(args) or (joint and options["shift"]):
         return None
@@ -378,7 +398,7 @@ def main(argv):
               file=sys.stderr)
         return 2
     if options["joint"]:
-        print_joint(options["joint"], arms, by, fer)
+        print_joint(options["joint"], arms, by, fer, options["exact"])
         return 0
     columns = setting_of(by)
     a, b = read(paths, arms, by, columns)
@@ -386,7 +406,7 @@ def main(argv):
         fail(f"no frame of {arms[0]} or {arms[1]}")
     print_tables(a, b, columns, pool_of(by), arms)
     if options["shift"]:
-        print_shifts(a, b, columns, arms, fer, options["max_penalty"])
+        print_shifts(a, b, columns, arms, fer, options["max_penalty"], options["exact"])
     return 0
 
 

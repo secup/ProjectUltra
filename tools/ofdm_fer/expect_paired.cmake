@@ -156,15 +156,24 @@ set(shift_rows
 lines(shift ${shift_rows})
 expect(0 shift --arms plain clip1.3 --by tx --shift ${DIR}/shift.csv)
 # The interval is the resample's (the pinned generator): only what the grid forces is pinned. A - B
-# beside B - A, positive when clip1.3 needs less; rung 6's A - B is above +3 and every draw takes
-# plain's open crossing at its end least favourable to clip1.3 (10 dB).
+# beside B - A, positive when clip1.3 needs less. Rung 6's plain never comes down to 50 %: its
+# point, and both shifts, are unresolved, never a number; its upper bound is +inf (most draws open
+# above, their maxima infinite).
 expect_prefixes(shift "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 9.00 | 7.00 | -2.00 | +2.00 | "
-                "| 6 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | above 10.00 | 7.00 | below -3.00 | above +3.00 | "
+                "| 6 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | unresolved (setup limit) | 7.00 | unresolved (setup limit) | unresolved (setup limit) | "
                 "| 7 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 7.00 | 7.00 | +0.00 | +0.00 | ")
+string(REGEX MATCH "\\| 6 \\| wide/cp96 [^\n]*\\| [-+0-9.inf]+ to \\+inf \\|" six "${output}")
+if(NOT six)
+  message(FATAL_ERROR "shift: rung 6's upper bound is not +inf:\n${output}")
+endif()
 string(FIND "${output}" "Intervals: nominal 95 %, selection-dependent; not simultaneous." stated)
 if(stated EQUAL -1)
   message(FATAL_ERROR "shift: the intervals' statement is missing:\n${output}")
 endif()
+# --exact: the same points unrounded, in the outcomes' spelling.
+expect(0 exact --arms plain clip1.3 --by tx --shift --exact ${DIR}/shift.csv)
+expect_prefixes(exact "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 9 | 7 | -2 | 2 | ")
+expect(2 exact_without_shift --arms plain clip1.3 --by tx --exact ${DIR}/shift.csv)
 # --fer 0.25: plain's 3/4 at 8 and 1/4 at 10 put its point on 10 exactly, clip1.3's on 8.
 expect(0 fer --arms plain clip1.3 --by tx --shift --fer 0.25 ${DIR}/shift.csv)
 expect_prefixes(fer "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 10.00 | 8.00 | -2.00 | +2.00 | ")
@@ -186,6 +195,8 @@ list(FILTER joint_seven INCLUDE REGEX "^r1,7,")
 lines(joint_seven ${joint_seven})
 expect(0 joint --arms plain clip1.3 --by tx --joint ${DIR}/joint_five.csv,${DIR}/joint_seven.csv)
 expect_prefixes(joint "| mean of 2 | - | - | - | +1.00 | ")
+expect(0 joint_exact --arms plain clip1.3 --by tx --exact --joint ${DIR}/joint_five.csv,${DIR}/joint_seven.csv)
+expect_prefixes(joint_exact "| mean of 2 | - | - | - | 1 | ")
 string(FIND "${output}" "Intervals: nominal 95 %, selection-dependent; not simultaneous." stated)
 if(stated EQUAL -1)
   message(FATAL_ERROR "joint: the intervals' statement is missing:\n${output}")
@@ -210,8 +221,8 @@ expect(2 penalty_without_shift --arms plain clip1.3 --by tx --max-penalty 0.5 ${
 expect(2 penalty_not_a_number --arms plain clip1.3 --by tx --shift --max-penalty x ${DIR}/shift.csv)
 # Codex's case: 10 seeds, 6 and 10 dB. A loses all ten at 6 and 1-5 at 10 (on the grid at 10, by
 # half); B loses 1-7 at 6 and 1-2 at 10 (crosses between). A draw with five or more of seeds 1-2
-# and one or more of 3-5 puts B at 10 exactly and A above: taken at its end least favourable to B,
-# A - B is 0 there. The lower bound of A - B reaches 0 or below: an open draw is never dropped.
+# and one or more of 3-5 puts B at 10 exactly and A above: A - B's minimum is 0 there. The lower
+# bound of A - B (rank 250 of the minima) reaches 0 or below: an open draw is never dropped.
 set(rows "")
 foreach(seed RANGE 1 10)
   foreach(case "A;6;10" "A;10;5" "B;6;7" "B;10;2")
