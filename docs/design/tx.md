@@ -86,7 +86,9 @@ transition is not narrowed below 100 Hz.
   peak-controlled its own way (The OFDM frame on the air, below): its carriers reach past
   300-2700 Hz, and no 1024-sample lead or tail can sit between its LTS pair and its data.
   - DPSK (eight carriers) gains the average power its crest factor wasted: PAPR 10.8 -> 3.1 dB
-    (DBPSK), 9.3 -> 3.8 dB (DQPSK, measured at its former 1.3).
+    (DBPSK), 9.8 -> 3.5 dB (DQPSK, 64 frames' mean, each 3.3-3.6; 3.8 dB at its former 1.3). The
+    distortion under the signal through the matched read: 10.3 dB (DBPSK), 11.9 dB (DQPSK; 13.5 dB
+    at 1.3).
   - 16-FSK needs it too. Its tone jumps are not narrowband, so its analytic envelope overshoots
     its level by up to 29 % at symbol boundaries; a radio's ALC and PA would act on those spikes
     (and splatter). Controlled: PAPR 0.85 dB.

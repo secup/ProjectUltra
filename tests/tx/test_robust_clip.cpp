@@ -51,7 +51,7 @@ void measureEveryEffect() {
 // The held clip ratio of each shaped modulation is the rule's pick over every frame shape it keys,
 // by the OFDM rule's own test: its need within kPickToleranceDb of the least. On a miss the
 // re-derived needs are printed.
-ULTRA_TEST(theRobustClipIsTheRulesPick) {
+ULTRA_ISOLATED_TEST(theRobustClipIsTheRulesPick) {
     measureEveryEffect();
     for (const Modulation modulation : {Modulation::Dbpsk, Modulation::Dqpsk}) {
         const std::vector<RobustFrameThreshold> frames = framesOf(modulation);
@@ -75,7 +75,7 @@ ULTRA_TEST(theRobustClipIsTheRulesPick) {
 
 // Every candidate ratio keeps the neighbours kMaskMarginDb under the mask on every frame shape
 // (the mask is far from binding: the shaped symbols' spectrum is the band's).
-ULTRA_TEST(everyRobustClipKeepsTheMask) {
+ULTRA_ISOLATED_TEST(everyRobustClipKeepsTheMask) {
     measureEveryEffect();
     for (const Modulation modulation : {Modulation::Dbpsk, Modulation::Dqpsk})
         for (const RobustFrameThreshold& frame : framesOf(modulation))
