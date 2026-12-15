@@ -80,6 +80,51 @@ class CommandSplit(unittest.TestCase):
         self.assertFalse(self.split(traced_turn(1) + traced_turn(2), first))
 
 
+class LostCommand(unittest.TestCase):
+    def check(self, bursts):
+        from check_call_pair import check_requests
+        events = []
+        for i, (descriptor, read, decoded, target) in enumerate(bursts, 1):
+            closed, ack = traced_turn(i)[2:4]
+            closed.update(rung=descriptor, read_rung=read, decoded=decoded, failed=1-decoded)
+            ack.update(ack_rung=str(target))
+            events.extend((closed, ack))
+        check_requests(events, dict(initial_rung=7, policy="ofdm_rate_commands"), "test")
+
+    def test_latest_settlement_can_be_below_the_highest(self):
+        # The descriptor confirms the drop. A failed fallback at 7 proves nothing.
+        with self.assertRaisesRegex(ValueError, "climb after lost descriptor"):
+            self.check([(7, 7, 1, 5), (5, 5, 1, 0), ("", 7, 0, 6)])
+
+    def test_proven_read_after_a_drop_retires_old_settlement(self):
+        with self.assertRaisesRegex(ValueError, "climb after lost descriptor"):
+            self.check([(7, 7, 1, 5), ("", 5, 1, 7)])
+        with self.assertRaisesRegex(ValueError, "climb after lost descriptor"):
+            self.check([(5, 5, 1, 6), ("", 4, 1, 6)])
+        self.check([(7, 7, 1, 5), ("", 5, 1, 0), ("", 4, 0, 5)])
+
+    def test_repeat_needs_the_previous_ack_in_this_call(self):
+        self.check([(5, 5, 1, 6), ("", 5, 0, 6), ("", 5, 1, 6)])
+        for previous in (0, 4):
+            with self.subTest(previous=previous), self.assertRaisesRegex(
+                    ValueError, "climb after lost descriptor"):
+                self.check([(5, 5, 1, 6), ("", 5, 0, previous), ("", 5, 0, 6)])
+
+    def test_request_range_applies_even_to_drops_and_unit_climbs(self):
+        for target in (3, 14):
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "invalid OFDM"):
+                self.check([(13, 13, 1, target)])
+
+    def test_repeat_does_not_cross_calls(self):
+        from check_call_pair import check_requests
+        first = traced_turn(1, request=5)[2:4]
+        second = traced_turn(2, request=5)[2:4]
+        second[0].update(rung="", epoch="", call=2)
+        second[1].update(call=2)
+        with self.assertRaisesRegex(ValueError, "climb after lost descriptor"):
+            check_requests(first + second, dict(initial_rung=4, policy="ofdm_rate_commands"), "test")
+
+
 class CommandEvidence(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -143,21 +188,20 @@ class CommandEvidence(unittest.TestCase):
             with self.subTest(field=field):
                 self.reject("unmatched receiver command")
 
-    def test_lost_descriptor_limits_request_to_last_settled_rung(self):
-        # The sender took the first command. B cannot know that yet.
+    def test_lost_descriptor_never_authorizes_a_fresh_climb(self):
+        # The DATA proves the move to 5, but cannot earn a new climb.
         middle = traced_turn(2, rung=5, request=6, epoch=1, missed=True)
         middle[2].update(rung="", epoch="", read_rung=5)
         self.commands(middle, traced_turn(3, rung=5, epoch=1))
         self.reject("climb after lost descriptor")
-        # A lost descriptor does not erase a prior settlement or promote
-        # a read at a guessed shape into evidence of a new rung.
+        # A drop remains legal.
         middle[3]["ack_rung"] = 4
         self.commands(middle, traced_turn(3, rung=5, epoch=1))
         report(self.a, self.b, self.out, True, True)
 
     def test_first_descriptor_lost_starts_from_agreed_rung(self):
         first = traced_turn(1, request=5, missed=True)
-        first[2].update(rung="", epoch="", read_rung=5)
+        first[2].update(rung="", epoch="", read_rung=4)
         transmitted(self.b, [first, traced_turn(2, request=5),
                              traced_turn(3, rung=5, epoch=1)])
         self.reject("climb after lost descriptor")
@@ -169,7 +213,7 @@ class CommandEvidence(unittest.TestCase):
         for burst, rung, request in ((1, "4", "5"), (2, "5", "0"),
                                      (3, "", "0"), (4, "", "5")):
             closed, ack = traced_turn(burst)[2:4]
-            closed.update(turn="", rung=rung, read_rung=rung or "7")
+            closed.update(turn="", rung=rung, read_rung=rung or "7", decoded=int(bool(rung)))
             ack.update(turn="", ack_rung=request)
             events.extend((closed, ack))
         check_requests(events, plan, "local")
@@ -180,6 +224,13 @@ class CommandEvidence(unittest.TestCase):
         ack["ack_rung"] = "5"
         with self.assertRaisesRegex(ValueError, "climb after lost descriptor"):
             check_requests(events, plan, "local")
+
+    def test_previous_ack_repeated_on_loss_can_reach_the_air(self):
+        first = traced_turn(1, request=5, missed=True)
+        repeat = traced_turn(2, request=5)
+        repeat[2].update(rung="", epoch="")
+        transmitted(self.b, [first, repeat, traced_turn(3, rung=5, epoch=1)])
+        report(self.a, self.b, self.out, True, True)
 
     def test_repeating_a_missed_climb_requires_fresh_success(self):
         first = traced_turn(1, request=5, missed=True)

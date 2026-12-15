@@ -255,25 +255,24 @@ def climb_supported(closed, target):
 
 
 def check_requests(events, plan, name):
-    # After DATA diverges, check B's own decisions even on ACKs A never
-    # heard. A turn number may be missing when a chirp has no peer.
+    # Check B's requests even on ACKs A never heard. Return proven repeats.
     if plan["policy"] == "no_receiver_commands":
         require(all(e["ack_rung"] == "0" for e in events if e["event"] == "ack_sent"),
                 name + " command in hold arm")
-        return
-    pending, settled = {}, {}
+        return set()
+    pending, settled, previous, repeats = {}, {}, {}, set()
     for event in events:
+        call, burst = event.get("call"), event.get("rx_burst")
         if event["event"] == "settled" and event["station"] == "B":
-            call = event["call"]
-            if event["rung"]:
-                settled[call] = event["rung"]
-            source = settled.get(call, plan["initial_rung"])
-            pending[call, event["rx_burst"]] = event, int(source)
-        if event["event"] != "ack_sent" or event["ack_rung"] == "0":
+            if event["rung"] or int(event["decoded"]) > 0:
+                settled[call] = int(event["rung"] or event["read_rung"])
+            pending[call, burst] = event, settled.get(call, int(plan["initial_rung"]))
+        if event["event"] != "ack_sent":
             continue
-        if event["ack_type"] == "close":
+        last = previous.pop(call, None)
+        if event["ack_rung"] == "0" or event["ack_type"] == "close":
             continue
-        call, burst = event["call"], event["rx_burst"]
+        previous[call] = event["ack_rung"]
         closed, source = pending.pop((call, burst), (None, None))
         where = f"{name} B burst {burst}"
         require(call and burst and closed and event["station"] == "B" and
@@ -281,11 +280,15 @@ def check_requests(events, plan, name):
                 where + " unmatched receiver command")
         target = int(event["ack_rung"])
         require(4 <= target <= 13, where + " invalid OFDM request")
-        # Without a descriptor the attempted read can have the wrong
-        # shape. Never turn it into a known source rung.
-        if target > source:
-            require(closed["rung"], where + " climb after lost descriptor")
+        if target <= source:
+            continue
+        if closed["rung"]:
             require(climb_supported(closed, target), where + " unsupported climb")
+        else:
+            require(target == source + 1 and last == event["ack_rung"],
+                    where + " climb after lost descriptor")
+            repeats.add((call, burst))
+    return repeats
 
 
 def check_cell(root, position, row, calls, repeat=None):

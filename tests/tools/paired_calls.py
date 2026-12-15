@@ -155,8 +155,7 @@ def read_turns(path, delivered, plan=None):
     # A detection without such a turn must never shift the rest of the call.
     turns = {}
     events = list(rows(path))
-    if plan:
-        check_requests(events, plan, path.name)
+    repeats = check_requests(events, plan, path.name) if plan else set()
     for row in events:
         turn, kind = row["turn"], row["event"]
         if not turn:
@@ -180,6 +179,10 @@ def read_turns(path, delivered, plan=None):
         require(bool(key["rx_burst"]) == ("settled" in group) and
                 all(row["rx_burst"] == key["rx_burst"] for block in group.values()
                     for row in block), f"inconsistent receiver in {path}")
+        if "ack_sent" in group:
+            sent = group["ack_sent"][0]
+            if (sent["call"], sent["rx_burst"]) in repeats:
+                group["repeat"] = True
     return list(turns.values())
 
 
@@ -207,14 +210,15 @@ def details(turn):
             intervals("covered"), intervals("acknowledged"))
 
 
-def supported_move(before, closed, target):
-    # S5 can drop several rungs. A climb needs the current descriptor
-    # and an accepted member at that rung, and may go up just one.
+def supported_move(before, closed, target, repeated):
+    # A proven repeat must still be one step from the sender's actual rung.
     source = int(before["rung"])
     if not (4 <= source <= 13 and 4 <= target <= 13):
         return False
     if target < source:
         return True
+    if repeated:
+        return target == source + 1
     return (closed["rung"] == before["rung"] and closed["epoch"] == before["epoch"]
             and climb_supported(closed, target))
 
@@ -244,7 +248,7 @@ def applied_command(turn, following):
             int(before["sample"]) < int(heard["sample"]) == int(move["sample"])
             <= int(following["chirp_at"]) < int(following["sample"]) and
             int(following["turn"]) == int(before["turn"]) + 1 and
-            supported_move(before, closed, int(target)) and
+            supported_move(before, closed, int(target), "repeat" in turn) and
             target == move["requested"] == move["rung"] == following["rung"] and
             # M5 OFDM rungs have distinct capacities. With more DATA to
             # send, ARQ re-cuts at the next two-bit epoch.
@@ -311,10 +315,8 @@ def compare(hold, commands, diagnostic, require_command):
                 require(a["trace"] == "call_trace", "decisions require call traces")
                 arms = (("hold", hold / f"{i}-{seed}.csv", size_a, time_a),
                         ("commands", commands / f"{j}-{seed}.csv", size_b, time_b))
-                # Current reports were checked by check_cell. A compact
-                # report needs the same policy checks for a command proof.
-                verify = require_command and "corrupt_files" not in a
-                streams = [read_turns(path, size, row if verify else None)
+                # A live proof needs the receiver's repeat history for both log formats.
+                streams = [read_turns(path, size, row if require_command else None)
                            for (_, path, size, _), row in zip(arms, (a, b))]
                 if require_command:
                     moved = moved or commanded_split(*streams)

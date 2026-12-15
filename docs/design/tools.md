@@ -737,11 +737,14 @@ In full reports check every ordinary rung request B sends, including
 ACKs A misses and turns after the two arms diverge. Match the ACK to
 B's earlier settlement by local call and burst. Each decoded descriptor
 sets the settled rung, even when it differs from the previous request.
-A climb can go up exactly one rung. It needs a matching read rung and
-at least one accepted DATA member in that burst, even for a repeated
-request. On a lost descriptor the ceiling stays at the last settled rung
-in this call, or the agreed starting rung before the first descriptor.
-A guessed read cannot raise it. Holds and drops of any depth are legal.
+If the descriptor is lost, an accepted DATA member proves the read rung.
+Otherwise keep the last proven rung in this call, initially the connect
+pick. A decoded descriptor requires fresh evidence for every climb, even
+a repeat. Require the matching read rung, at least one accepted member
+and a single step up. After a lost descriptor the only permitted climb
+repeats the preceding ACK's rung command in this call and is one step
+above the updated proof. A hold breaks the repeat. A live proof checks
+the step against the sender's actual rung too. Drops may span many rungs.
 
 For a paired comparison run
 `python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.
