@@ -442,6 +442,33 @@ target R, empty for every target when the descriptor or evidence is missing.
 when the probability rounds to one. Both use 17 significant digits.
 Discard a partial run on any error.
 
+Score one wide trajectory with
+`python -I -B tests/tools/score_replay.py NEW_DIRECTORY REPLAY.csv ...`.
+Supply either all ten worker files or one complete run. A missing row
+means a broken log. A missed transmission has rows with zero service.
+The scorer checks the full schedule before publishing any report.
+
+- `acquisition.csv` counts lost anchors and then lost descriptors among
+  detected bursts. Other counts are in scheduled members.
+- `calibration.csv` compares each source's zero-margin probabilities to
+  each target's same-slot service. Report missing predictions separately,
+  mean squared probability error (Brier) and mean log loss in nats. For
+  log odds z use softplus(−z) on success, softplus(z) on failure.
+  Keep counts and total losses for misses above 99% and successes below
+  1%. `confident_errors.csv` identifies each of these slots and its loss.
+- `reliability.csv` groups the same pairs at 0, .1, .3, .7, .9 and 1.
+  Lower edges are inclusive, as is the final 1. Wilson 95% intervals
+  describe the slot counts. Fading correlates slots, so use whole seeds
+  for inference.
+- `windows.csv` keeps four contributing bursts per fixed source. Each
+  row gives expected payload bytes/s and the first post-ACK service.
+  A missing forecast and a missing future are separate blank fields.
+  The eligibility flag describes the source burst before choosing a move.
+
+Keep each seed's profiles and rungs together. Use 2001–2600 for training,
+2601–3200 for selection and 3201–3800 only for final confirmation.
+Other permitted seeds are smoke tests and stay out of these sets.
+
 ## connect_sweep
 
 The M2 gate (SPEC, M2). Two whole stations, each a `StationCore` behind its own `sim::VirtualCard`
