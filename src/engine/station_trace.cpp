@@ -33,10 +33,11 @@ void StationCore::Impl::traceKeyDown(const KeyedJob& job, const audio::KeyDownRe
         return;
     }
     if (job.kind != KeyedJob::Kind::Data || !data_tx || !open_turn) return;
+    const std::uint32_t turn = *open_turn;
     const DataSender::SentBurst& burst = data_tx->lastBurst();
     CallTrace record{};
     record.kind = TraceKind::DataKeyDown;
-    record.turn = *open_turn;
+    record.turn = turn;
     record.at = report.frame_end;
     record.chirp_at = report.frame_start + burst.chirp_lead;
     record.rung = burst.rung;
@@ -47,7 +48,7 @@ void StationCore::Impl::traceKeyDown(const KeyedJob& job, const audio::KeyDownRe
     for (std::size_t i = 0; i < burst.slots.size(); ++i) {
         CallTrace member{};
         member.kind = TraceKind::Member;
-        member.turn = *open_turn;
+        member.turn = turn;
         member.at = report.frame_end;
         member.slot = static_cast<std::uint16_t>(i);
         member.seq = burst.slots[i].seq;
