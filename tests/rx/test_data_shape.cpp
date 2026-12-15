@@ -45,6 +45,24 @@ ULTRA_TEST(everyRobustRungCarriesOneDataBlock) {
     CHECK(robust == kAir.size());
 }
 
+// Every rung's data shape names it back, so no two rungs share a shape; any other shape names none.
+ULTRA_TEST(everyRungsDataShapeNamesItBack) {
+    for (const Rung& rung : kRungs) {
+        if (rung.waveform == Waveform::Ofdm) {
+            CHECK(rungOfShape(rung.modulation, ofdmDataCode(rung)) == rung.code);
+        } else {
+            const RobustShape shape = robustDataShape(rung);
+            CHECK(rungOfShape(shape.modulation, shape.code) == rung.code);
+        }
+    }
+    const Rung& last = kRungs.back();
+    const fec::CodeSpec code =
+        last.waveform == Waveform::Ofdm ? ofdmDataCode(last) : robustDataShape(last).code;
+    CHECK(
+        !rungOfShape(last.modulation, {.info_bits = code.info_bits - 8, .air_bits = code.air_bits})
+             .has_value());
+}
+
 namespace {
 
 bool sameBlock(std::span<const std::uint8_t> info, const void* context) {
