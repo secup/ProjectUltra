@@ -196,3 +196,21 @@ candidate on the same seeds):
 - The fitted reference must also cost nothing measurable on the unfiltered chain (descriptive: its
   90 % point against flat's).
 - Then one frozen confirmation of the amended rule on a fresh range from Mac.
+
+### Amendment status: neither candidate's law holds (Codex, verified); the running screen is descriptive
+
+- **local:** the n = 29 shared-scale law is NOT conservative (Codex's exact counterexample,
+  reproduced here).
+  - A word with one tone c in all its differing segments has a score X with a single denominator,
+    while a rival on other tones is independent of it. Nothing cancels, unlike a shared scale.
+  - P(X - Y > d) >= S_X(d + 29k/28) gives 4.88e-6 at k = 7 and 1.14e-5 at k = 13, against
+    alpha / 48 = 2.08e-6.
+  - The two-constant case at k = 13 integrates to 2.19e-5 (Codex); Monte Carlo here gives 2.35e-5
+    (4e6 draws), against 1.75e-6 for the shared law it was meant to match.
+- **fitted:** no law. The line in log-power is biased low ((10/ln 10)(psi(n) - ln n) per tone
+  mean), and its weights are partly negative. The answer's top tone lies beyond the last reference
+  tone. Its tails depend on the word's tone sequence (Codex, 124326).
+- **So** part A on 62201-62600 cannot certify either candidate. It runs to the end as a
+  descriptive record: how flat, fitted and local behave behind the skirts. Nothing is tuned on
+  it, and its seeds are spent. The decision screen waits for a derived law per candidate, then
+  needs fresh seeds from Mac.

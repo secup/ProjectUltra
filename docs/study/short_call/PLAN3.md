@@ -43,8 +43,8 @@ segments of the normalised energy on w's tones.
 
 | Noise reference | delta_7 | delta_14 | Z_a (presence, 1e-6 / 768) |
 | --- | ---: | ---: | ---: |
-| 224 bins (the call bank's 16 tones x 14 segments, during the answer) | 25.827735 | 33.244487 | 52.7716 (F(28, 448) x 14) |
-| known floor | 24.723338 | 31.696101 | 48.7298 (Gamma(14)) |
+| 224 bins (the call bank's 16 tones x 14 segments, during the answer) | 25.827735 | 33.244488 | 52.771561 (F(28, 448) x 14) |
+| known floor | 24.723338 | 31.696102 | 48.729763 (Gamma(14)) |
 
 - They are larger than the call's (21.57 / 27.25 lead) because of the 16x larger hypothesis set:
   that is the price of the answer's 8 payload bits.
@@ -122,3 +122,31 @@ second result, per cell.
 - The call's results must reproduce bit for bit at (13, 7) on the call bank. That is checked
   against plan 2's screen journals at a few seeds before the answer runs, so the generalisation
   cannot move plan 2's rule.
+
+## Review findings to fold in before any code (Codex 124139, 124326, 124402)
+
+- **Pins:** delta_14 rounds up to 33.244488 (224) and 31.696102 (known); the earlier decimals
+  exceeded the tail budget by about 1.2e-7 and 1.5e-7 relative. With these, the leakage certificate
+  (condition 2) passes k = 7..14 for the flat and known scalar references at eps <= 0.1, nominal
+  and at 0.8x / 1.2x. It does not cover the fitted reference.
+- **The reference per CFO bin:** R_b is measured at each trial bin b, on the same 14 segments and
+  shift as the answer bank at b. Normalised scores are maximised at that same R_b; raw energies are
+  never maximised first and divided after.
+- **The fitted reference is not conservative:** 39 of its weights are negative (+10 dB on the first
+  reference tone lowers the top answer tone's prediction by 1.13 dB). The top answer tone (2640.6 Hz)
+  lies beyond the last reference tone (2578.1). The per-tone reference stays open until plan 2's
+  amendment derives a law (see there).
+- **pd:** declare the legal frame-3 rung map and invalid-value handling. Zero unsafe accepts (a
+  wrong rung, a deaf class too early); a success needs both nibbles. Count misses, role rejects,
+  absent, undecided and wrong accepts apart. State the grid and whether any power target is claimed
+  (an always-silent detector passes the negative controls).
+- **Role:** declare the role score across unequal durations (13 vs 14 segments), the tie policy and
+  the required last answer segment. Test a punctured overlap, a truncated last segment, swapped
+  banks, loud mismatches and opposite-role interference at the envelope edge. Add +10/+25 pd
+  controls.
+- **near/far:** classify against the selected w0, not the planted pair. Log distances to both, every
+  generated word rescored at all bins, the true score, uncovered and accepted (far too). The stress
+  enumeration is 3432 x 15 (7 shared, 7 unique). Keep real misses apart.
+- **null:** 60 s holds 66 disjoint 0.896 s windows. 768 is per candidate, not per envelope. Fixed-window
+  maxima before role and presence are kept apart from the caller's all-candidates verdict over an
+  envelope. Pin the joint family across chains, levels and syncs (0.05/8 covers 2 x 4 only).
