@@ -125,12 +125,15 @@ There is no PING, so the caller has no reading of the channel before its first f
   Moderate from -12 to +20 dB, PTT and VOX, 20 matched seeds each; the gate frozen at 0 dB chirp
   SNR on a decoded 16-FSK Connect from the same peer, on a separate realisation of the same path):
   - All 440 calls connected in both arms; both floor cells (AWGN -12, Good -8) unchanged.
-  - Where it pays: 233 of 440 calls were 6.9 s faster (9.9 s PTT, 10.2 s VOX), all on readings
-    of +2 dB or more, and they meet the SPEC's 11.0 s.
+  - Where it pays: of the 236 admitted calls, 233 connected about 6.9 s faster (9.9 s PTT,
+    10.2 s VOX) and met the SPEC's 11.0 s. Of these gains, 69 followed readings below +2 dB and
+    164 at or above it (all 164 admissions there were faster). These splits describe the 0 dB
+    trial; no other cut was declared before it or tested.
   - The tail near the gate: at Good -2 dB, 3 admitted calls failed in DBPSK and took 33.2 to
     52.8 s against 16.7-17.0 s; the mean saving there was +0.55 s (PTT) and -1.95 s (VOX), both
     intervals spanning 0.
-  - Symmetric paths and fresh readings only: an unequal or stale path can only be worse.
+  - Symmetric paths and fresh readings only: unequal directions and stale readings were not
+    tested.
 
 ## What rx listens for
 
@@ -237,8 +240,8 @@ report follows it, in order; nothing revokes a taken job.
   DBPSK-first handshake). Two 16-FSK frames take 16.3 s before any turnaround, so the 16-FSK-first
   decision above misses it by construction, and 16-FSK first stays. The DBPSK-first path on a
   reading of the target is not built (`call` always starts 16-FSK). The measured A/B above is the
-  evidence on both sides: 6.9 s faster on 233 of 440 calls, all at readings of +2 dB or more,
-  against a tail of 2-3x the 16-FSK time near the gate. The owner decides whether the target
+  evidence on both sides: 233 of 440 calls 6.9 s faster, against a tail of 2-3x the 16-FSK time
+  near the gate. The owner decides whether the target
   applies only where that path would be taken, or changes. Any gate would first be judged on new
   seeds with unequal directions and stale readings.
 - `C_max` measured on a Pi 5 (until then the simulator's `decode_bound` is a placeholder).
