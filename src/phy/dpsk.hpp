@@ -12,6 +12,7 @@
 
 #include "base/rung.hpp"
 #include "dsp/fft.hpp"
+#include "phy/robust.hpp"
 #include "phy/soft_bits.hpp"
 #include "phy/symbol_grid.hpp"
 
@@ -63,5 +64,8 @@ class DpskDemodulator {
     double noise_ = 0.0;
     SoftSymbols symbols_;
 };
+
+// DBPSK's or DQPSK's entry in the robust-modem table (dpsk_modem.cpp).
+RobustModem dpskModem(Modulation modulation);
 
 }  // namespace ultra::phy

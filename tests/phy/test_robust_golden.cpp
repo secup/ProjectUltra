@@ -79,14 +79,13 @@ constexpr std::size_t kLead = 4800;
 constexpr double kDialHz = 7.0;
 constexpr double kCfoErrorHz = 0.6;  // the reading's error: DPSK's residual reads it
 
-// The frame's soft bits through the robust family's reader, read at the CFO given.
+// The frame's soft bits through its modem's reader, read at the CFO given.
 FrameQuality readFrame(Modulation modulation, const test::Received& received, double cfo_hz,
                        std::span<float> llrs) {
-    RobustDemodulator demodulator;
-    return demodulator.demodulate({.modulation = modulation,
-                                   .first = static_cast<double>(kLead) + received.delay,
-                                   .cfo_hz = cfo_hz},
-                                  received.analytic, llrs);
+    return robustModem(modulation)
+        .make_reader(llrs.size())
+        ->read({.first = static_cast<double>(kLead) + received.delay, .cfo_hz = cfo_hz},
+               received.analytic, llrs);
 }
 
 // A carrier of amplitude A in a 1024-sample symbol against real white noise of deviation sigma:

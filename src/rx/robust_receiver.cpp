@@ -52,6 +52,7 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
     for (const RobustShape& shape : shapes_) {
         assert(fec::isValid(shape.code));
         codecs_.emplace_back(shape.code);
+        readers_.push_back(phy::robustModem(shape.modulation).make_reader(shape.code.air_bits));
         related.push_back(
             relatedAgreement(codecs_.back().systematicAirBits(), shape.code.air_bits));
         longest = std::max(longest, frameSamples(shape));
@@ -285,18 +286,18 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
     const RobustShape& expected = shapes_[shape];
     llrs_.assign(expected.code.air_bits, 0.0F);
     const double first = member == 0 ? frameFirst(chirp) : memberFirst(candidate, member);
+    phy::RobustReader& reader = *readers_[shape];
     const phy::FrameQuality quality =
-        demodulator_.demodulate({.modulation = expected.modulation,
-                                 .first = first,
-                                 .cfo_hz = chirp.cfo_hz,
-                                 .residual = residual,
-                                 .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples),
-                                                 candidate.clock_ratio)},
-                                history_, llrs_);
+        reader.read({.first = first,
+                     .cfo_hz = chirp.cfo_hz,
+                     .residual = residual,
+                     .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples),
+                                     candidate.clock_ratio)},
+                    history_, llrs_);
     quality_ = quality;
     const double information = phy::bitInformation(llrs_);
     std::vector<std::uint8_t> info(expected.code.info_bits / 8);
-    const fec::DecodeOutcome outcome = decodeBlock(shape, demodulator_.symbols(), info);
+    const fec::DecodeOutcome outcome = decodeBlock(shape, reader, info);
     const bool decoded = outcome.stop == fec::DecodeStop::Accepted;
     if (!decoded) info.clear();
     const double end = first + heard(frameSamples(expected), candidate.clock_ratio);

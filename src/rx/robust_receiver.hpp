@@ -146,8 +146,8 @@ class RobustReceiver {
     std::size_t channelEvidenceFrames() const {
         return prior_pools_[0] ? prior_pools_[0]->size() : 0;
     }
-    // Iterative demapping's workspace, each buffer's capacity in soft bits (robust_decode.cpp):
-    // reserved at construction for the largest frame that iterates, so no decode allocates.
+    // The pass loop's workspace, each buffer's capacity in soft bits (robust_decode.cpp): reserved
+    // at construction for the largest frame whose passes run, so no decode allocates.
     std::array<std::size_t, 5> demapCapacities() const;
 
    private:
@@ -234,10 +234,12 @@ class RobustReceiver {
         std::span<float> posterior;
     };
     void reserveDemapping();
-    fec::DecodeOutcome decodeBlock(std::size_t shape, const phy::SoftSymbols& symbols,
+    std::size_t passesOf(std::size_t shape) const;
+    fec::DecodeOutcome decodeBlock(std::size_t shape, phy::Rereader& rereader,
                                    std::span<std::uint8_t> info);
-    fec::DecodeOutcome demapAgain(std::size_t shape, const phy::SoftSymbols& symbols,
-                                  const DecodeChain& chain, std::span<std::uint8_t> info);
+    fec::DecodeOutcome decodeAgain(std::size_t shape, phy::Rereader& rereader,
+                                   const DecodeChain& chain, std::size_t passes,
+                                   std::span<std::uint8_t> info);
     FrameEvidence measure(const Candidate& candidate, const phy::FrameQuality& quality, double end,
                           double information);
     double frameFirst(const sync::ChirpDetection& chirp) const;                // in history_
@@ -257,7 +259,8 @@ class RobustReceiver {
     std::size_t next_epoch_ = 1;
     sync::ChirpDetector detector_;
     dsp::AnalyticFilter analytic_;
-    phy::RobustDemodulator demodulator_;
+    // Each shape's reader, from its modem's entry (phy::robustModem), in shapes_' order.
+    std::vector<std::unique_ptr<phy::RobustReader>> readers_;
     CopyCombiner combiner_;
     sync::ClockTracker clock_;
     SampleTime session_from_ = std::numeric_limits<SampleTime>::min();  // newSession's `from`
@@ -271,14 +274,14 @@ class RobustReceiver {
     std::vector<sync::ChirpDetection> found_;
     std::vector<dsp::Complex> block_;
     std::vector<float> llrs_;  // the frame's soft bits as read: every decode's first pass
-    // Iterative demapping's workspace (robust_decode.cpp), air bits each: the a-posteriori LLRs
-    // of the free and the pinned chain, the demapper's prior, and a pass's soft bits and the
-    // next's. Reserved at construction (reserveDemapping).
+    // The pass loop's workspace (robust_decode.cpp), air bits each: the a-posteriori LLRs of the
+    // free and the pinned chain, a pass's soft bits and the next's, and the passes on joined
+    // receptions. Reserved at construction (reserveDemapping).
     std::vector<float> posterior_;
     std::vector<float> pinned_posterior_;
-    std::vector<float> prior_;
     std::vector<float> input_;
     std::vector<float> next_input_;
+    phy::SymbolReread joined_reread_{0};
     phy::FrameQuality quality_{};  // the last frame demodulated (decodeAt)
 };
 

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "dsp/fft.hpp"
+#include "phy/robust.hpp"
 #include "phy/soft_bits.hpp"
 #include "phy/symbol_grid.hpp"
 
@@ -51,5 +52,8 @@ class Fsk16Demodulator {
     std::vector<double> energies_;  // kFsk16Tones per symbol
     SoftSymbols symbols_;
 };
+
+// 16-FSK's entry in the robust-modem table (fsk16_modem.cpp).
+RobustModem fsk16Modem();
 
 }  // namespace ultra::phy
