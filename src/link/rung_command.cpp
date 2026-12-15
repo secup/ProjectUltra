@@ -40,8 +40,12 @@ void RungCommander::follow(bool mark, RungCode rung) {
         // The provisional step was a misread: the sender never left. A command it never applied
         // stands again.
         outstanding_ = restore_;
-    } else if (flipped || outstanding_ == rung) {
-        outstanding_.reset();  // carried, or overtaken by where the sender really is
+    } else if (flipped || rung != current_ || outstanding_ == rung) {
+        // Carried, or overtaken by where the sender really is. A move shows as a flipped mark
+        // between robust rungs and only as the rung itself between OFDM rungs, whose mark stays: a
+        // command the sender missed before stepping down on its own is not repeated over the new
+        // rung.
+        outstanding_.reset();
     }
     if (flipped) other_ = current_;
     current_ = rung;
