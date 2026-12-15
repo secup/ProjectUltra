@@ -249,6 +249,45 @@ def check_totals(row, calls):
         require(corrupt == int(row["corrupt_files"]), "wrong corrupt file count")
 
 
+def climb_supported(closed, target):
+    return (target == int(closed["rung"]) + 1 and
+            closed["read_rung"] == closed["rung"] and int(closed["decoded"]) > 0)
+
+
+def check_requests(events, plan, name):
+    # After DATA diverges, check B's own decisions even on ACKs A never
+    # heard. A turn number may be missing when a chirp has no peer.
+    if plan["policy"] == "no_receiver_commands":
+        require(all(e["ack_rung"] == "0" for e in events if e["event"] == "ack_sent"),
+                name + " command in hold arm")
+        return
+    pending, settled = {}, {}
+    for event in events:
+        if event["event"] == "settled" and event["station"] == "B":
+            call = event["call"]
+            if event["rung"]:
+                settled[call] = event["rung"]
+            source = settled.get(call, plan["initial_rung"])
+            pending[call, event["rx_burst"]] = event, int(source)
+        if event["event"] != "ack_sent" or event["ack_rung"] == "0":
+            continue
+        if event["ack_type"] == "close":
+            continue
+        call, burst = event["call"], event["rx_burst"]
+        closed, source = pending.pop((call, burst), (None, None))
+        where = f"{name} B burst {burst}"
+        require(call and burst and closed and event["station"] == "B" and
+                int(closed["sample"]) < int(event["sample"]),
+                where + " unmatched receiver command")
+        target = int(event["ack_rung"])
+        require(4 <= target <= 13, where + " invalid OFDM request")
+        # Without a descriptor the attempted read can have the wrong
+        # shape. Never turn it into a known source rung.
+        if target > source:
+            require(closed["rung"], where + " climb after lost descriptor")
+            require(climb_supported(closed, target), where + " unsupported climb")
+
+
 def check_cell(root, position, row, calls, repeat=None):
     """Verify a cell and report any retry, even in an unfinished burst."""
     require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples"}
@@ -273,9 +312,7 @@ def check_cell(root, position, row, calls, repeat=None):
             require((root / name).read_bytes() == (repeat / name).read_bytes(), name)
         events = rows(root / name)
         attempted |= any(e.get("reread_attempted") == "1" for e in events)
-        if row["policy"] == "no_receiver_commands":
-            require(all(e["ack_rung"] == "0" for e in events if e["event"] == "ack_sent"),
-                    name + " command in hold arm")
+        check_requests(events, row, name)
         check_trace(events, call, size)
         first = next((e["rung"] for e in events if e["event"] == "data_sent"), None)
         require(first is None or first == row["initial_rung"], name + " wrong starting rung")

@@ -14,7 +14,8 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_call_pair import airtime, check_cell, check_gain, check_levels
+from check_call_pair import (airtime, check_cell, check_gain, check_levels, check_requests,
+                             climb_supported)
 from pooled_ratio import pooled_ratio
 
 
@@ -149,14 +150,15 @@ DETAIL = ("snr_db", "seed", "change", "arm", "log", "turn", "rx_burst", "chirp_a
           "delivered_bytes", "elapsed_s")
 
 
-def read_turns(path, delivered, check_hold=False):
+def read_turns(path, delivered, plan=None):
     # Only the harness's within-call pairing relates B's report to a DATA turn.
     # A detection without such a turn must never shift the rest of the call.
     turns = {}
-    for row in rows(path):
+    events = list(rows(path))
+    if plan:
+        check_requests(events, plan, path.name)
+    for row in events:
         turn, kind = row["turn"], row["event"]
-        if check_hold and kind == "ack_sent":
-            require(row["ack_rung"] == "0", "command in hold arm")
         if not turn:
             require(kind not in DATA + ("ack_disposition", "recut", "acknowledged"),
                     f"missing sender turn in {path}")
@@ -213,8 +215,8 @@ def supported_move(before, closed, target):
         return False
     if target < source:
         return True
-    return (target == source + 1 and closed["rung"] == closed["read_rung"] == before["rung"]
-            and closed["epoch"] == before["epoch"] and int(closed["decoded"]) > 0)
+    return (closed["rung"] == before["rung"] and closed["epoch"] == before["epoch"]
+            and climb_supported(closed, target))
 
 
 def applied_command(turn, following):
@@ -307,8 +309,11 @@ def compare(hold, commands, diagnostic, require_command):
                 require(a["trace"] == "call_trace", "decisions require call traces")
                 arms = (("hold", hold / f"{i}-{seed}.csv", size_a, time_a),
                         ("commands", commands / f"{j}-{seed}.csv", size_b, time_b))
-                streams = [read_turns(path, size, require_command and arm == "hold")
-                           for arm, path, size, _ in arms]
+                # Current reports were checked by check_cell. A compact
+                # report needs the same policy checks for a command proof.
+                verify = require_command and "corrupt_files" not in a
+                streams = [read_turns(path, size, row if verify else None)
+                           for (_, path, size, _), row in zip(arms, (a, b))]
                 if require_command:
                     moved = moved or commanded_split(*streams)
                 changes.extend(decisions(snr, seed, arms, streams))

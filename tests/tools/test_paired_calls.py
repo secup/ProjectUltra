@@ -115,23 +115,22 @@ class PairedCalls(unittest.TestCase):
         self.compare()
 
     def check_broken_command_fields(self, path, command):
-        for event, field, value in (("ack_sent", "ack_rung", 0),
-                                    ("ack_sent", "sample", 1100),
-                                    ("ack_sent", "call", 9),
-                                    ("settled", "station", "A"),
-                                    ("settled", "decoded", 0),
-                                    ("settled", "rung", ""),
-                                    ("settled", "epoch", 2),
-                                    ("recut", "sample", 1401),
-                                    ("ack_disposition", "ack_mask", 3),
-                                    ("ack_disposition", "disposition", "missed"),
-                                    ("recut", "accepted", 0), ("recut", "epoch", 2),
-                                    ("recut", "requested", 6)):
+        unmatched, absent = "unmatched receiver command", "no applied command"
+        for event, field, value, error in (
+                ("ack_sent", "ack_rung", 0, absent), ("ack_sent", "sample", 1100, unmatched),
+                ("ack_sent", "call", 9, unmatched), ("settled", "station", "A", unmatched),
+                ("settled", "decoded", 0, "unsupported climb"),
+                ("settled", "rung", "", "climb after lost descriptor"),
+                ("settled", "epoch", 2, absent), ("recut", "sample", 1401, absent),
+                ("ack_disposition", "ack_mask", 3, absent),
+                ("ack_disposition", "disposition", "missed", absent),
+                ("recut", "accepted", 0, absent), ("recut", "epoch", 2, absent),
+                ("recut", "requested", 6, absent)):
             with self.subTest(event=event, field=field):
                 broken = [row.copy() for row in command]
                 next(row for row in broken if row["event"] == event)[field] = value
                 write(path, broken)
-                self.compare("no applied command", require_command=True)
+                self.compare(error, require_command=True)
 
     def test_require_a_command_to_reach_the_next_transmission(self):
         for root in (self.a, self.b):
@@ -156,8 +155,9 @@ class PairedCalls(unittest.TestCase):
         for row in late:
             if row["event"] in ("ack_disposition", "recut"):
                 row["sample"] = 2001
+        write(path, traced_turn(1, request=6) + traced_turn(2, rung=6, epoch=1))
+        self.compare("unsupported climb", require_command=True)
         for bad in (late + second,
-                    traced_turn(1, request=6) + traced_turn(2, rung=6, epoch=1),
                     [dict(row, epoch=0) if row["event"] == "recut" else row
                      for row in first] + traced_turn(2, rung=5)):
             write(path, bad)

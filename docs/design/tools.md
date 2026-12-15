@@ -725,11 +725,20 @@ first different DATA transmission must use the rung requested by B on the
 previous turn. A must hear that same ACK, apply it and accept the move.
 Check the order on each station's own clock. B must settle the burst before
 its ACK ends. A must apply the move before the next chirp, and the new
-rung and epoch must reach the air. A climb needs the matching descriptor
-and at least one accepted member. B must send no rung command in
+rung and epoch must reach the air. B must send no rung command in
 the hold arm. To check existing matched reports use `--require-command`
 in place of `--decisions` below. A short file or a weak link can legitimately
 have no move, so run this check on the strong multi-turn case.
+
+In full reports check every ordinary rung request B sends, including
+ACKs A misses and turns after the two arms diverge. Match the ACK to
+B's earlier settlement by local call and burst. Each decoded descriptor
+sets the settled rung, even when it differs from the previous request.
+A climb can go up exactly one rung. It needs a matching read rung and
+at least one accepted DATA member in that burst, even for a repeated
+request. On a lost descriptor the ceiling stays at the last settled rung
+in this call, or the agreed starting rung before the first descriptor.
+A guessed read cannot raise it. Holds and drops of any depth are legal.
 
 For a paired comparison run
 `python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.

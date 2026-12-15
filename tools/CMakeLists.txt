@@ -399,5 +399,7 @@ add_test(NAME transfer_sweep_paired_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
 add_test(NAME transfer_sweep_pooled_ratio
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_pooled_ratio.py)
+add_test(NAME transfer_sweep_command_evidence
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_command_evidence.py)
 add_test(NAME transfer_sweep_receivers
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_compare_receivers.py)
