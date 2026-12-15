@@ -77,6 +77,9 @@ set(ULTRA_TEST_WORKERS_tx 8)
 # table re-derivations and read a sixteenth of one rung's ensemble, so they finish far inside it.
 set(ULTRA_ISOLATED_TIMEOUT_tx 3400)
 
+# phy's spread modem decodes its frames through fec's codec under wire's CRC, read at the spans
+# sync's chirp leaves.
+set(ULTRA_TEST_SOURCES_phy fec wire sync)
 # rx's tests receive frames as tx builds them (peak control included).
 set(ULTRA_TEST_SOURCES_rx tx)
 # sync's chirp-gap test reads tx's key-down (its band filter's tails in the gaps) through rx's

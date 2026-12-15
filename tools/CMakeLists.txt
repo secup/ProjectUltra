@@ -364,9 +364,11 @@ peak_probe_expect(refuses_a_clip_under_half 2 "usage" --trials 1 --clip 0.49)
 
 # The M3 gate: a file between two whole stations over the simulated air (docs/design/tools.md).
 find_package(Threads REQUIRED)
-add_executable(transfer_sweep transfer_sweep/main.cpp transfer_sweep/run.cpp)
+add_executable(transfer_sweep transfer_sweep/main.cpp transfer_sweep/run.cpp
+                              transfer_sweep/accounting.cpp transfer_sweep/calls.cpp
+                              transfer_sweep/trace.cpp)
 target_include_directories(transfer_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(transfer_sweep PRIVATE sweep_common Threads::Threads)
+target_link_libraries(transfer_sweep PRIVATE sweep_common ultra_link ultra_phy Threads::Threads)
 ultra_apply_standards(transfer_sweep)
 # Smoke in CI: 150 bytes at 10 dB AWGN, one seed, delivered; a malformed line is refused.
 add_test(NAME transfer_sweep_clean COMMAND transfer_sweep --snr-db 10 --file-bytes 150 --seeds 1
@@ -405,3 +407,20 @@ robust_fer_refuses(a_clock_past_the_cards --rung 1 --snr-db -10 --clock-ppm 1990
 robust_fer_refuses(no_frames --rung 1 --snr-db -10 --frames 0)
 robust_fer_refuses(65_jobs --rung 1 --snr-db -10 --jobs 65)
 robust_fer_refuses(a_misspelled_option --rung 1 --snr-db -10 --frame 2)
+
+# Accounting runs on completed calls, independent of the receiver policy.
+add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_accounting.cpp
+                                   ../tests/tools/test_jobs.cpp ../tests/tools/test_call_records.cpp
+                                   transfer_sweep/accounting.cpp transfer_sweep/trace.cpp)
+target_include_directories(test_transfer_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+                                                      ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(test_transfer_sweep PRIVATE ultra_link ultra_phy Threads::Threads)
+ultra_apply_standards(test_transfer_sweep)
+add_test(NAME transfer_sweep_accounting COMMAND test_transfer_sweep)
+set_tests_properties(transfer_sweep_accounting PROPERTIES PROCESSORS 5 TIMEOUT 60)
+add_test(NAME transfer_sweep_whole_calls
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_whole_calls.py
+                 $<TARGET_FILE:transfer_sweep>)
+set_tests_properties(transfer_sweep_whole_calls PROPERTIES PROCESSORS 2 TIMEOUT 90)
+add_test(NAME transfer_sweep_paired_calls
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)

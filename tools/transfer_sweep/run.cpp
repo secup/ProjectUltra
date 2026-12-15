@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -32,6 +33,7 @@ std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
 // One end's view of the transfer, from its events, on its own card's clock.
 struct End {
     SampleTime connected_at = -1;
+    SampleTime disconnected_at = -1;
     SampleTime received_at = -1;
     SampleTime sent_at = -1;
     SampleTime failed_at = -1;
@@ -51,11 +53,13 @@ struct End {
     int keydowns_since_answered = 0;
     std::vector<SampleTime> unanswered;  // decoded words that answered nothing: their starts
 
-    void take(engine::StationCore& core) {
+    void take(engine::StationCore& core, char station, std::vector<Record>* log) {
         std::array<engine::StationEvent, 16> events{};
         while (const std::size_t n = core.poll(events)) {
-            for (const engine::StationEvent& event : std::span(events).first(n))
+            for (const engine::StationEvent& event : std::span(events).first(n)) {
+                if (log != nullptr) log->push_back(observe(event, station));
                 file(event);
+            }
         }
     }
 
@@ -63,7 +67,11 @@ struct End {
         using Kind = engine::StationEventKind;
         switch (event.kind) {
             case Kind::Connected:
+                disconnected_at = -1;  // a renewed Connect can end an earlier exchange
                 if (connected_at < 0) connected_at = event.at;
+                break;
+            case Kind::Disconnected:
+                disconnected_at = event.at;
                 break;
             case Kind::FileReceived:
                 received_at = event.at;
@@ -95,13 +103,14 @@ struct End {
     }
 
     void count(const engine::StationEvent& event) {
+        const bool decoded_frame = event.frame_kind == rx::RxEventKind::FrameDecoded;
+        if (decoded_frame) last_decoded_at = event.at;
         std::size_t index = 2;
         if (event.modulation == Modulation::Fsk16) index = 0;
         if (event.modulation == Modulation::Dqpsk) index = 1;
+        if (index == 2 && event.modulation != Modulation::Dbpsk) return;
         ++found.at(index);
-        if (event.frame_kind != rx::RxEventKind::FrameDecoded) return;
-        ++decoded.at(index);
-        last_decoded_at = event.at;
+        if (decoded_frame) ++decoded.at(index);
     }
 
     void ack(const engine::StationEvent& event) {
@@ -121,6 +130,12 @@ struct End {
 
     bool done() const { return failed || received_at >= 0 || sent_at >= 0; }
 };
+
+// An answerer that never accepted DATA can disconnect without TransferFailed.
+// It cannot tell a lost file transfer from a call with no file (engine's linkLost).
+bool finished(const End& sender, const End& peer) {
+    return sender.done() && (sender.call_failed || peer.done() || peer.disconnected_at >= 0);
+}
 
 // The run's result from each end's events, each on its own card's clock (`ppm`: A's, B's).
 TransferResult resultOf(const End& end_a, const End& end_b, const std::array<double, 2>& ppm,
@@ -175,33 +190,48 @@ double goodputBps(const TransferResult& result, std::size_t file_bytes) {
     return 8.0 * static_cast<double>(file_bytes) / span;
 }
 
-TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed) {
+TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::vector<Record>* log) {
     const std::array<sim::StationConfig, 2> configs{stationConfig(cell.radios, -1.0),
                                                     stationConfig(cell.radios, 1.0)};
-    Station a(stationSettings("VE2ABC", configs[0], seed));
-    Station b(stationSettings("W1AW", configs[1], seed + 0x5EED));
+    auto caller = stationSettings("VE2ABC", configs[0], seed);
+    auto peer = stationSettings("W1AW", configs[1], seed + 0x5EED);
+    caller.data_rung = cell.first_rung;
+    peer.data_rung = cell.first_rung;
+    Station a(caller);
+    Station b(peer);
     const std::array<sim::PairConfig, 2> pairs{
         {{.from = 0, .to = 1, .snr_db = cell.snr_db, .fading = cell.fading},
          {.from = 1, .to = 0, .snr_db = cell.snr_db, .fading = cell.fading}}};
     const std::array<sim::CardClient*, 2> clients{&a, &b};
     sim::Air air(configs, pairs, clients, seed);
     const std::vector<std::uint8_t> file = fileOf(cell.file_bytes, seed);
-    (void)a.core.sendFile(file);
-    (void)a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{}));
+    if (!a.core.sendFile(file) || !a.core.call(peer.callsign))
+        throw std::runtime_error("station refused file or call");
     End end_a;
     End end_b;
     const SampleTime limit = samplesOf(cell.timeout_s);
-    // Until both ends have their verdict. A's call failing is B's too (nothing reached it); a
-    // transfer A gave up on still runs until B gives its own (its link-lost timer), so B's
-    // TransferFailed is counted.
-    while (air.now() < limit && !(end_a.done() && (end_b.done() || end_a.call_failed))) {
+    while (air.now() < limit && !finished(end_a, end_b)) {
         air.run(std::min(kChunk, limit - air.now()));  // never past the timeout
-        end_a.take(a.core);
-        end_b.take(b.core);
+        end_a.take(a.core, 'A', log);
+        end_b.take(b.core, 'B', log);
     }
     std::vector<std::uint8_t> taken;
     const bool matches = b.core.takeFile(taken) && taken == file;
-    return resultOf(end_a, end_b, {configs[0].card.clock_ppm, configs[1].card.clock_ppm}, matches);
+    auto result =
+        resultOf(end_a, end_b, {configs[0].card.clock_ppm, configs[1].card.clock_ppm}, matches);
+    // Charge the full timeout for an absent verdict. Otherwise use the events
+    // on the air clock, excluding padding to the next polling boundary.
+    if (finished(end_a, end_b)) {
+        const double disconnected =
+            !end_a.call_failed && !end_b.done()
+                ? airSeconds(end_b.disconnected_at, configs[1].card.clock_ppm)
+                : 0.0;
+        result.elapsed_s = std::max(
+            {result.sent_s, result.received_s, result.a_failed_s, result.b_failed_s, disconnected});
+    } else {
+        result.elapsed_s = airSeconds(limit, 0.0);
+    }
+    return result;
 }
 
 }  // namespace ultra::sweep
