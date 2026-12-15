@@ -573,6 +573,13 @@ Each worker owns a pair of stations.
   and writes the file after the call. The current `station_only` rows leave
   unreported fields empty. A missed descriptor never supplies a rung.
   A public ACK verdict alone cannot establish a command or a byte range.
+* `call` is local to one station. Match A's `turn` to B's `rx_burst`
+  by the chirp anchors. Map A to B using the simulator's link truth,
+  subtracting A's output latency scaled to B's clock and B's input
+  latency from the offset. The anchors already exclude those buffers.
+  Keep the radio delay. Allow one cyclic prefix either way, as in
+  `sync_cost`. Ambiguity fails the run. A blank peer ID means there
+  is no matching record. The deadline can interrupt a burst.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
   connect time when known, confirmed file bytes and the transmitted rung
   counts when available. Each file counts once on whole delivery. Count

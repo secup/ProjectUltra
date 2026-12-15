@@ -365,6 +365,8 @@ peak_probe_expect(refuses_a_clip_under_half 2 "usage" --trials 1 --clip 0.49)
 find_package(Threads REQUIRED)
 add_executable(transfer_sweep transfer_sweep/main.cpp transfer_sweep/run.cpp
                               transfer_sweep/accounting.cpp transfer_sweep/calls.cpp
+                               transfer_sweep/burst_alignment.cpp
+                               transfer_sweep/trace_index.cpp
                               transfer_sweep/trace.cpp)
 target_include_directories(transfer_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(transfer_sweep PRIVATE sweep_common ultra_link ultra_phy Threads::Threads)
@@ -378,6 +380,9 @@ set_tests_properties(transfer_sweep_rejects_unknown PROPERTIES WILL_FAIL TRUE)
 # Accounting runs on completed calls, independent of the receiver policy.
 add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_accounting.cpp
                                    ../tests/tools/test_jobs.cpp ../tests/tools/test_call_records.cpp
+                                   ../tests/tools/test_burst_alignment.cpp
+                                   transfer_sweep/burst_alignment.cpp
+                                   transfer_sweep/trace_index.cpp
                                    transfer_sweep/accounting.cpp transfer_sweep/trace.cpp)
 target_include_directories(test_transfer_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                                                       ${CMAKE_SOURCE_DIR}/tests)

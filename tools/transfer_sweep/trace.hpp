@@ -5,10 +5,13 @@
 #include <iosfwd>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "engine/call_trace.hpp"
 #include "engine/station_core.hpp"
+#include "transfer_sweep/burst_alignment.hpp"
 
 namespace ultra::sweep {
 
@@ -45,6 +48,13 @@ struct Record {
     int epoch = -1;
     std::size_t offset = 0;
     std::size_t length = 0;
+};
+
+struct CallLog {
+    std::vector<Record> events;
+    std::vector<engine::CallTrace> sender;
+    std::vector<engine::CallTrace> receiver;
+    BurstAlignment clock{};
 };
 
 Record observe(const engine::StationEvent& event, char station);
