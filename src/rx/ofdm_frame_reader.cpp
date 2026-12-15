@@ -73,7 +73,7 @@ OfdmFrameReader::OfdmFrameReader(phy::OfdmFrontEnd& front_end,
       chirp_(makeGrid(origin.chirp_cfo_hz)),
       primary_bits_(candidates.size(), kOfdmNaN),
       pooled_(std::move(options.pooled).value_or(phy::PriorEvidence{})),
-      budget_(options.budget),
+      allowance_(options.budget),
       costs_(options.costs) {
     const std::optional<std::size_t> named = options.named;
     if (named && *named < candidates.size())
@@ -235,13 +235,6 @@ SampleTime OfdmFrameReader::pass() const {
     return costs_.read * static_cast<SampleTime>(candidates_.size());
 }
 
-// rx.md, Read budget: a further read of `cost` fits what the frame may still spend.
-bool OfdmFrameReader::affords(SampleTime cost) {
-    if (budget_ && spent_ + cost > *budget_) return false;
-    spent_ += cost;
-    return true;
-}
-
 // The named candidate's primary decode of a DATA member: the one a soft re-read may follow.
 bool OfdmFrameReader::rereadable(std::size_t candidate, OfdmDecode which) const {
     return which == OfdmDecode::Primary && candidate == named_ &&
@@ -257,7 +250,7 @@ bool OfdmFrameReader::reread() {
         decision_.outcome.stop == fec::DecodeStop::NoEnergy)
         return false;
     const phy::PriorChoice prior = *primary_prior_;
-    if (!affords(costs_.reread)) return false;
+    if (!allowance_.trySpend(costs_.reread)) return false;
     decision_.reread_attempted = true;
     const OfdmCandidate& frame = candidates_[named_];
     const phy::OfdmTables& tables = *frame.tables;
@@ -333,8 +326,8 @@ std::optional<OfdmDecision> OfdmFrameReader::step(std::span<const dsp::Complex> 
         }
         phase_ = Phase::Alternate;
         next_ = 0;
-        spent_ = pass();
-        alternate_ = alternate_ && affords(pass());
+        allowance_.charge(pass());  // rx.md, Read budget: the primary always runs
+        alternate_ = alternate_ && allowance_.trySpend(pass());
     }
     if (!alternate_) return conclude(reread());
     Grid& grid = primary_is_other_ ? chirp_ : otherGrid();

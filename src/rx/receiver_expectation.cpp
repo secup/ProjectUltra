@@ -18,7 +18,8 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     // it may come in (Codex on #133: a DownUp burst sized by the UpDown one pushed each member's
     // copy out before its retry).
     assert(burstsAreShapes(expected));  // a burst of no shape the receiver reads is never read
-    const auto ofdm = prepareOfdmBurst(expected.ofdm_burst, geometry_, priorPool(expected));
+    const auto ofdm =
+        prepareOfdmBurst(expected.ofdm_burst, geometry_, priorPool(expected), expected.read_budget);
     const std::size_t epoch = next_epoch_++;
     std::size_t members = 1;
     for (const std::optional<BurstExpectation>& burst : {expected.burst, expected.down_up_burst})

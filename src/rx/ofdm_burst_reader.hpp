@@ -17,20 +17,13 @@
 #include "rx/data_reducer.hpp"
 #include "rx/ofdm_frame_reader.hpp"
 #include "rx/prior_pool.hpp"
+#include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::rx {
-
-// The station's time to read the burst (engine.md, Decode costs; rx.md, Read budget):
-// decode_bound after the burst's last sample before the answer needs its reads, and what each
-// read costs. Both in samples of real time.
-struct OfdmReadBudget {
-    SampleTime decode_bound;
-    OfdmReadCosts costs;
-};
 
 struct OfdmBurstExpectation {
     const phy::OfdmGeometry* geometry;
@@ -43,17 +36,17 @@ struct OfdmBurstExpectation {
     sync::ChirpOrder order;
     Acceptance accepts;                    // DATA under the call key, at any announced OFDM rung
     const DataReducer* reducer = nullptr;  // alive until the last pending reader is gone
-    std::optional<OfdmReadBudget> read_budget = std::nullopt;  // none: every read runs
 };
 
 // Tables and decoder workspace belong to an expectation. The receiver uses them serially,
 // including when two pending detections overlap.
 struct OfdmBurstDecoder;
 // pool: the call's prior evidence on this path (prior_pool.hpp), shared by every burst of the
-// call; none reads each frame alone.
+// call; none reads each frame alone. budget: the station's time to read (rx.md, Read budget);
+// none: every read runs.
 std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
     const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
-    std::shared_ptr<PriorPool> pool = nullptr);
+    std::shared_ptr<PriorPool> pool = nullptr, std::optional<ReadBudget> budget = std::nullopt);
 
 class OfdmBurstReader {
    public:

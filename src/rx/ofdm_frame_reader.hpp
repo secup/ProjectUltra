@@ -26,6 +26,7 @@
 #include "phy/ofdm_rx.hpp"
 #include "rx/acceptance.hpp"
 #include "rx/data_reducer.hpp"
+#include "rx/read_budget.hpp"
 
 namespace ultra::rx {
 
@@ -89,14 +90,6 @@ struct OfdmDecision {
 };
 
 // What a caller may add to a frame's read.
-// What one read costs the station's own CPU, in samples of real time (engine.md, Decode costs;
-// rx.md, Read budget): `read` a front end and one refused decode on one grid, `reread` the soft
-// re-read. Zero: free.
-struct OfdmReadCosts {
-    SampleTime read = 0;
-    SampleTime reread = 0;
-};
-
 struct OfdmReaderOptions {
     // The candidate the caller expects there (link's member shape), reported when all are refused;
     // none: the longest.
@@ -156,7 +149,6 @@ class OfdmFrameReader {
     bool rereadable(std::size_t candidate, OfdmDecode which) const;
     bool reread();
     SampleTime pass() const;
-    bool affords(SampleTime cost);
     OfdmDecision conclude(bool accepted);
     std::optional<OfdmDecision> step(std::span<const dsp::Complex> stream, std::size_t offset);
 
@@ -178,9 +170,8 @@ class OfdmFrameReader {
     OfdmDecision decision_;
     std::vector<double> primary_bits_;  // each candidate's primary bit information
     phy::PriorEvidence pooled_;
-    std::optional<SampleTime> budget_;
+    FrameAllowance allowance_;  // the reads' cost so far, against the frame's budget
     OfdmReadCosts costs_;
-    SampleTime spent_ = 0;                           // the reads' cost so far, against budget_
     std::optional<phy::PriorChoice> primary_prior_;  // the named primary read's choice
     std::optional<phy::PriorChoice> last_prior_;     // the latest read's
     // The named DATA member's primary decode, kept for its soft re-read: its noise per carrier,
