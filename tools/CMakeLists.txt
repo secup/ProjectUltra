@@ -362,12 +362,16 @@ peak_probe_expect(refuses_a_clip_of_1e-60 2 "usage" --trials 1 --clip 1e-60)
 peak_probe_expect(refuses_a_clip_under_half 2 "usage" --trials 1 --clip 0.49)
 
 # The M3 gate: a file between two whole stations over the simulated air (docs/design/tools.md).
+# Everything but main is a library, so its tests link the tool's own code.
 find_package(Threads REQUIRED)
-add_executable(transfer_sweep transfer_sweep/main.cpp transfer_sweep/run.cpp
-                              transfer_sweep/accounting.cpp transfer_sweep/calls.cpp
-                              transfer_sweep/trace.cpp)
-target_include_directories(transfer_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(transfer_sweep PRIVATE sweep_common ultra_link ultra_phy Threads::Threads)
+add_library(transfer_sweep_calls STATIC transfer_sweep/accounting.cpp transfer_sweep/calls.cpp
+                                        transfer_sweep/run.cpp transfer_sweep/trace.cpp)
+target_include_directories(transfer_sweep_calls PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(transfer_sweep_calls PUBLIC sweep_common ultra_link ultra_phy
+                                                  Threads::Threads)
+ultra_apply_standards(transfer_sweep_calls)
+add_executable(transfer_sweep transfer_sweep/main.cpp)
+target_link_libraries(transfer_sweep PRIVATE transfer_sweep_calls)
 ultra_apply_standards(transfer_sweep)
 # Smoke in CI: 150 bytes at 10 dB AWGN, one seed, delivered; a malformed line is refused.
 add_test(NAME transfer_sweep_clean COMMAND transfer_sweep --snr-db 10 --file-bytes 150 --seeds 1
@@ -377,11 +381,9 @@ set_tests_properties(transfer_sweep_rejects_unknown PROPERTIES WILL_FAIL TRUE)
 
 # Accounting runs on completed calls, independent of the receiver policy.
 add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_accounting.cpp
-                                   ../tests/tools/test_jobs.cpp ../tests/tools/test_call_records.cpp
-                                   transfer_sweep/accounting.cpp transfer_sweep/trace.cpp)
-target_include_directories(test_transfer_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-                                                      ${CMAKE_SOURCE_DIR}/tests)
-target_link_libraries(test_transfer_sweep PRIVATE ultra_link ultra_phy Threads::Threads)
+                                   ../tests/tools/test_jobs.cpp ../tests/tools/test_call_records.cpp)
+target_include_directories(test_transfer_sweep PRIVATE ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(test_transfer_sweep PRIVATE transfer_sweep_calls)
 ultra_apply_standards(test_transfer_sweep)
 add_test(NAME transfer_sweep_accounting COMMAND test_transfer_sweep)
 set_tests_properties(transfer_sweep_accounting PROPERTIES PROCESSORS 5 TIMEOUT 60)
