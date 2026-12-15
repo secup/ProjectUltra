@@ -13,6 +13,9 @@ import math
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_call_pair import check_cell
+
 
 SETTINGS = ("channel", "geometry", "initial_rung", "file_bytes", "peak", "dial_hz",
             "clock_ppm", "keying", "timeout_samples", "first_seed", "seeds", "trace",
@@ -58,6 +61,18 @@ def load(root, arm):
     for _, row, calls in cells.values():
         require(len(calls) == int(row["seeds"]), "missing seed")
     return cells
+
+
+def check_outcomes(arms):
+    # The shorter tables have no station verdicts. If either arm reports
+    # them, check both from the logs before crediting bits or airtime.
+    if not any("corrupt_files" in row or any("file_verdict" in c for c in calls.values())
+               for _, cells in arms for _, row, calls in cells.values()):
+        return
+    for root, cells in arms:
+        for index, row, calls in cells.values():
+            require("corrupt_files" in row, "missing file integrity data")
+            check_cell(root, index, row, [calls[k] for k in sorted(calls)])
 
 
 def outcome(call):
@@ -240,6 +255,7 @@ def compare(hold, commands, diagnostic, require_command):
     left = load(hold, "hold")
     right = load(commands, "commands")
     require(left.keys() == right.keys(), "different SNRs")
+    check_outcomes(((hold, left), (commands, right)))
     pairs, summaries, changes = [], [], []
     moved = False
     for snr, (i, a, calls_a) in left.items():

@@ -142,6 +142,29 @@ class WholeCalls(unittest.TestCase):
                         failures=0 if delivered else 5, failed_s=0 if delivered else 0.1,
                         corrupt_files=5 if corrupt else 0)
 
+    def test_controller_comparison_verifies_both_verdicts_and_elapsed_time(self):
+        left, right = self.copy_pair()
+        self.set_file_outcome((left, right), "file_received", "file_sent", 1024)
+        update_rows(right / "summary.csv", arm="commands", policy="ofdm_rate_commands")
+        program = CHECKER.with_name("paired_calls.py")
+        command = [sys.executable, "-I", "-B", program, left, right]
+        good = subprocess.run([*command, left.parent / "ok"], capture_output=True, text=True,
+                              timeout=10)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        changes = ((left, "960,A,file_sent", "959,A,file_sent", "idle time"),
+                   (right, "file_sent", "transfer_failed", "delivery disagrees"))
+        for folder, old, new, error in changes:
+            with self.subTest(arm=folder.name):
+                path = folder / "0-1001.csv"
+                original = path.read_text(encoding="utf-8")
+                path.write_text(original.replace(old, new), encoding="utf-8")
+                out = left.parent / ("bad-" + folder.name)
+                result = subprocess.run([*command, out], capture_output=True, text=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertFalse(out.exists())
+                path.write_text(original, encoding="utf-8")
+
     def test_identical_reports_cannot_claim_delivery_after_sender_failure(self):
         pair = self.copy_pair()
         self.set_file_outcome(pair, "file_received", "file_sent", 1024)

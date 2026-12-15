@@ -673,6 +673,10 @@ elapsed time, so read both measures together with the per-arm failures.
 central 95% intervals. Resample the paired differences in seed order with
 the same SplitMix64 draws and ranks as the individual arms. Comparing
 the two separate intervals would discard the pairing.
+If either arm reports file verdicts, verify both arms against their event
+logs before comparing. A claimed delivery needs both station verdicts.
+Recompute airtime on the air clock, including failed calls. Older compact
+tables without file verdicts lack these checks.
 
 Append `--decisions` to that command to read the per-call event logs.
 `decisions.csv` gives two rows per difference, with the arm, source log,
