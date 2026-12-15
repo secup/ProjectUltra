@@ -141,6 +141,12 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
         return real(plan.dial_hz) && std::abs(plan.dial_hz) <= 100.0;
     }
     if (key == "require-fer") return real(plan.require_fer);
+    if (key == "extrinsic-scale") {
+        double scale = 0.0;
+        if (!real(scale) || scale <= 0.0 || scale > 4.0) return false;
+        plan.extrinsic_scale = scale == 1.0 ? std::nullopt : std::optional<double>(scale);
+        return true;
+    }
     if (key == "advance" || key == "lock-error") {
         double value_read = 0.0;
         if (!real(value_read)) return false;
@@ -177,6 +183,13 @@ bool readPrefix(const std::string& value, Plan& plan) {
 
 bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "cp") return readPrefix(value, plan);
+    if (key == "observations") {
+        // A tool-only comparison of phy's CPU budget (kEstimateObservations).
+        const auto count = whole(value, 256);
+        if (!count || *count < 8) return false;
+        plan.observations = static_cast<std::size_t>(*count);
+        return true;
+    }
     if (key == "tx-clip") return readClip(value, plan);
     if (key == "rung") return readRungs(value, plan);
     if (key == "snr-db") {
@@ -232,6 +245,10 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
         plan.outcomes = value;
         return !value.empty();
     }
+    if (key == "reliability") {
+        plan.reliability = value;
+        return !value.empty();
+    }
     return readNumber(key, value, plan);
 }
 
@@ -263,6 +280,9 @@ std::optional<Plan> planOf(int argc, char** argv) {
     if (plan.advance && (*plan.advance < 0.0 || *plan.advance > cp)) return std::nullopt;
     if (plan.lock_error && std::abs(*plan.lock_error) > cp) return std::nullopt;
     if (!readyTx(plan)) return std::nullopt;
+    if ((plan.extrinsic_scale || !plan.reliability.empty()) &&
+        plan.estimate != EstimateSource::Resoft)
+        return std::nullopt;
     // Every frame the plan asks for can be built, before any worker starts or a row is written:
     // phy's shape and the codec's (a short frame can leave a rung too few information bits for
     // its tail, fec::isValid).

@@ -220,7 +220,8 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--if-filter LOW,HIGH]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
          [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C]
-         [--frame-cells N] [--cp N] [--clock-ppm P]
+         [--frame-cells N] [--cp N] [--clock-ppm P] [--observations N]
+         [--extrinsic-scale A] [--reliability FILE]
 ```
 
 - `--estimate` sets the channel estimate the decoder is handed (`ofdm_fer/decode.hpp`,
@@ -237,6 +238,16 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   less the soft bit given, so no cell's observation counts twice) as soft symbols, each cell's
   mean and variance over the constellation. The row's geometry column and the outcomes key (`/est-truth`, ...) name a
   non-default estimate, so its rows never pair with the receiver's as if only the noise differed.
+- `--extrinsic-scale A` (0 < A <= 4, `resoft` only) scales the extrinsic LLRs by A before they
+  make the soft symbols (a max-log decoder's overconfidence). Every `resoft` row is followed by a
+  `reliability` line: the scaled extrinsic on the failed first reads, by |L| bin, each bin's
+  bits, the error rate its |L| predicts (1/(1+e^|L|)) and the rate measured against the bits
+  sent; `--reliability FILE` appends the same per frame as CSV (`kReliabilityHeader`: the
+  frame's outcome columns, the first read's stop and whether it was re-read, then one line per
+  nonempty bin with its bits, wrong signs, predicted errors and log loss in nats). The decode
+  stops on the sent information (a genie), so wrong accepts are not measured
+  here. `--observations N` (8..256) sets each cell's estimate's budget in place of phy's 32, a
+  CPU comparison. Both name themselves in the outcomes key (`/xsA`, `/obsN`).
 - `--cp N` varies the wideband cyclic prefix for measurement, from 96 samples to at most
   one FFT (1024). The LTS, carrier plan and information per frame stay fixed. Compare at
   equal PEP with `--tx-clip` and charge every symbol, including both LTS symbols, for its

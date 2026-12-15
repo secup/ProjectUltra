@@ -43,8 +43,12 @@ struct Plan {
     std::optional<double> tx_clip;
     // --frame-cells N: the codeword's data cells, a tool-only comparison; none: phy's 2592.
     std::optional<std::size_t> frame_cells;
-    std::optional<std::size_t> cp;  // nonstandard wideband prefix, measurement only
-    double clock_ppm = 0.0;         // receiver clock relative to the transmitter
+    std::optional<std::size_t> observations;  // --observations: each cell's budget (phy's 32)
+    // --extrinsic-scale A (resoft): the extrinsic LLRs scaled by A before they make soft symbols.
+    std::optional<double> extrinsic_scale;
+    std::string reliability;  // --reliability: resoft's per-frame CSV; none if empty
+    std::optional<std::size_t> cp;            // nonstandard wideband prefix, measurement only
+    double clock_ppm = 0.0;                   // receiver clock relative to the transmitter
     std::vector<float> tx_taps;
 };
 

@@ -941,17 +941,35 @@ were tuned to one constellation (BUG-8PSK-001). Its v2 form is general by constr
   open, an A/B before any change.
 - **No self-confirmation.** Each data cell's estimate leaves its own observation out (the
   estimator's leave-one-out), so a decode's symbol never reaches the channel that cell is then
-  equalised with. Test: one data cell in ten given a wrong QPSK point and stated as known, at
-  25 dB on ITU Good; 99 % of them still equalise nearer the symbol sent.
+  equalised with. Test: one data cell in 20 given a wrong QPSK point stated as known, the rest
+  unknown, on ITU Poor at 25 dB: each wrong cell's equalised value moves 2.8 % of the way toward
+  its wrong symbol (bound 6 %); with its own observation in it moved 15.5 %.
 - **Honest error.** Known cells drop the estimate's error below the pilots' alone on ITU
   Good and Moderate at 10 dB (0.75 x and 0.53 x the pilots' error), and its predicted error
   stays within 1 dB of the true one; a symbol stated with a variance of 100 changes the error by
   under 20 %
   (tests/phy/test_ofdm_data_aided.cpp).
-- **Measured, then built.** `ofdm_fer --estimate truth|oracle|redecode` (tools.md) gives the
-  ceiling (the true channel), the bound of any data aid (every data cell known) and the first
-  candidate (a failed frame read again with its own hard decisions). rx reads no data cells
-  until a candidate is measured and agreed; the numbers and the choice are recorded here.
+- **Measured, then built.** `ofdm_fer --estimate truth|oracle|redecode|resoft` (tools.md) gives
+  the ceiling (the true channel), the bound of any data aid (every data cell known) and the
+  candidates. rx reads no data cells until a candidate is measured and agreed.
+- **The ceiling (2026-12-15, 32 cases: wide and 500 Hz, AWGN/Good/Moderate/Poor, QPSK R1/4 and
+  R2/3, 16QAM, 64QAM; 200 frames a point, seeds 52101-52300).** Gain over the receiver at 50 %
+  FER: the true channel +0.0-0.4 dB on AWGN and Good, +0.35-0.84 on Moderate, +0.7-1.4 on Poor
+  (part of it the Doppler's ICI, which the noiseless copy also cancels and no estimator can);
+  every data cell known recovers about half of that (Poor +0.34-0.71, Moderate +0.15-0.38).
+  Buildable: a failed frame re-read with its bits' extrinsic information as soft symbols
+  (resoft) +0.37-0.45 dB on Poor QPSK R1/4, +0.19-0.22 at R2/3, +0.11-0.21 on Moderate QPSK,
+  about 0 on AWGN, Good and 64QAM; the failed decode's hard decisions (redecode) less. Ruled out
+  by measurement: the next member's LTS pair observed too (+0-0.12), a budget of 64 or 128
+  observations (<= 0.09), the profile's own prior in place of the frame's chosen one (none;
+  worse at 500 Hz).
+- **The choice (agreed by the owners and Codex, 2026-12-15): resoft, on failed members only.**
+  One retry a member, after every ordinary attempt has failed, on the named candidate's primary
+  decode (its input LLRs, posterior, grid, tables and known bits kept together); NoEnergy is
+  skipped; a rescued block passes the same acceptance; nothing read from unverified data
+  becomes state for the next member. Its extrinsic's scale is calibrated first (ofdm_fer
+  --extrinsic-scale, one global scale picked on seeds 53401-53600, confirmed on 53601-53800,
+  scored on every frame); then the Pi 5's worst case and a whole-call A/B decide whether it ships.
 
 ### Soft bits
 

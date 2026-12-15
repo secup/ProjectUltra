@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ofdm_fer/genie.hpp"
+#include "phy/ofdm_soft_data.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -50,6 +51,7 @@ std::optional<fec::DecodeOutcome> readOnce(const phy::OfdmTables& tables, fec::C
                                     .noise = heard.noise,
                                     .prior = heard.prior,
                                     .stride = heard.stride,
+                                    .observations = heard.observations,
                                     .fit = heard.fit,
                                     .data = data};
     phy::ChannelEstimate estimate;
@@ -66,50 +68,58 @@ std::optional<fec::DecodeOutcome> readOnce(const phy::OfdmTables& tables, fec::C
                         read.posterior);
 }
 
-// P(bit = 0) of an LLR (positive: 0), exact at +-infinity.
-double zeroProbability(float llr) {
-    return 1.0 / (1.0 + std::exp(-static_cast<double>(llr)));
+// ln(1 + e^x) without overflow.
+double softplus(double x) {
+    return x > 0.0 ? x + std::log1p(std::exp(-x)) : std::log1p(std::exp(x));
 }
 
-// Each data cell's symbol from its bits' extrinsic information (the decoder's posterior less the
-// soft bit it was given, so the cell's own observation is not counted twice): the constellation's
-// mean and variance under the bits' independent probabilities. A label's bits past the air bits
-// are 0, as the modulator sends them.
-std::vector<phy::DataSymbol> softData(const phy::OfdmTables& tables, const Read& read) {
-    const phy::Constellation& k = tables.constellation;
-    const std::size_t air_bits = tables.shape.air_bits;
-    // One symbol for each of the tables' data cells, as estimateChannel takes them.
-    const auto cells = static_cast<std::size_t>(std::count_if(
-        tables.roles.begin(), tables.roles.end(), [](std::int32_t r) { return r >= 0; }));
-    std::vector<phy::DataSymbol> data(cells);
-    std::vector<double> p0(k.bits);
-    for (std::size_t d = 0; d < cells; ++d) {
-        for (std::size_t b = 0; b < k.bits; ++b) {
-            const std::size_t a = d * k.bits + b;
-            p0[b] = a < air_bits ? zeroProbability(read.posterior[a] - read.llrs[a]) : 1.0;
-        }
-        std::complex<double> mean = 0.0;
-        double power = 0.0;
-        for (std::size_t label = 0; label < k.points.size(); ++label) {
-            double p = 1.0;
-            for (std::size_t b = 0; b < k.bits; ++b)
-                p *= ((label >> (k.bits - 1 - b)) & 1U) == 0 ? p0[b] : 1.0 - p0[b];
-            const std::complex<double> x(k.points[label]);
-            mean += p * x;
-            power += p * std::norm(x);
-        }
-        data[d] = {.mean = dsp::Complex(mean),
-                   .variance = static_cast<float>(std::max(0.0, power - std::norm(mean)))};
+const char* stopName(fec::DecodeStop stop) {
+    switch (stop) {
+        case fec::DecodeStop::Accepted:
+            return "Accepted";
+        case fec::DecodeStop::Converged:
+            return "Converged";
+        case fec::DecodeStop::Exhausted:
+            return "Exhausted";
+        case fec::DecodeStop::NoEnergy:
+            return "NoEnergy";
     }
-    return data;
+    return "?";
+}
+
+// The scaled extrinsic LLRs against the bits sent, by |L| bin (FrameReliability::bins); bits
+// whose posterior or input is not finite (known bits) are left out.
+std::vector<double> reliabilityOf(const phy::OfdmTables& tables, const fec::Codec& codec,
+                                  const Read& read, std::span<const std::uint8_t> sent,
+                                  double scale) {
+    std::vector<std::uint8_t> air((tables.shape.air_bits + 7) / 8);
+    codec.encode(sent, air);
+    std::vector<double> bins(kReliabilitySums * kReliabilityEdges.size(), 0.0);
+    for (std::size_t a = 0; a < tables.shape.air_bits; ++a) {
+        if (!std::isfinite(read.posterior[a]) || !std::isfinite(read.llrs[a])) continue;
+        const double l = scale * static_cast<double>(read.posterior[a] - read.llrs[a]);
+        const double truth = ((air[a / 8] >> (7 - a % 8)) & 1U) != 0 ? -1.0 : 1.0;
+        const double magnitude = std::abs(l);
+        std::size_t bin = kReliabilityEdges.size() - 1;
+        while (bin > 0 && magnitude < kReliabilityEdges[bin]) --bin;
+        double* sums = &bins[kReliabilitySums * bin];
+        sums[0] += 1.0;
+        sums[1] += l == 0.0 ? 0.5 : (l * truth < 0.0 ? 1.0 : 0.0);
+        sums[2] += 1.0 / (1.0 + std::exp(magnitude));
+        sums[3] += softplus(-truth * l);
+    }
+    return bins;
 }
 
 }  // namespace
 
 void readResiduals(const phy::OfdmTables& tables, Heard& heard, FrameResult& result) {
-    phy::ResidualNoise where_the_data_is = phy::residualNoise(
-        tables, *heard.cells,
-        {.lts = heard.lts, .noise = heard.noise, .prior = heard.prior, .stride = heard.stride});
+    phy::ResidualNoise where_the_data_is = phy::residualNoise(tables, *heard.cells,
+                                                              {.lts = heard.lts,
+                                                               .noise = heard.noise,
+                                                               .prior = heard.prior,
+                                                               .stride = heard.stride,
+                                                               .observations = heard.observations});
     if (phy::coverageOf(where_the_data_is, tables.shape.geometry.carriers) ==
         phy::ResidualCoverage::None)
         return;
@@ -143,6 +153,7 @@ std::vector<double> errorProfile(const phy::OfdmTables& tables, const Heard& hea
                                .noise = heard.noise,
                                .prior = heard.prior,
                                .stride = heard.stride,
+                               .observations = heard.observations,
                                .fit = heard.fit},
                               estimate) ||
         estimate.h.size() != truth.h.size())
@@ -171,12 +182,22 @@ void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& 
     if (!first) return;
     result.decoded = first->stop == fec::DecodeStop::Accepted;
     result.iterations = first->iterations;
-    if (result.decoded || redecode == Redecode::None) return;
+    if (redecode == Redecode::Soft)
+        result.reliability =
+            FrameReliability{.first_decoded = result.decoded, .stop = stopName(first->stop)};
+    // A soft bit with no information re-reads nothing (rx skips NoEnergy).
+    if (result.decoded || redecode == Redecode::None || first->stop == fec::DecodeStop::NoEnergy)
+        return;
     // The failed read's own decode as the data cells (its hard decisions re-encoded, or its
     // bits' extrinsic information as soft symbols), then the frame read again.
-    const std::vector<phy::DataSymbol> guessed = redecode == Redecode::Soft
-                                                     ? softData(tables, read)
-                                                     : knownData(tables, codec, read.decoded);
+    if (redecode == Redecode::Soft) {
+        result.reliability->attempted = true;
+        result.reliability->bins = reliabilityOf(tables, codec, read, sent, heard.extrinsic_scale);
+    }
+    const std::vector<phy::DataSymbol> guessed =
+        redecode == Redecode::Soft
+            ? phy::extrinsicSymbols(tables, read.llrs, read.posterior, heard.extrinsic_scale)
+            : knownData(tables, codec, read.decoded);
     read.posterior.clear();
     const auto second = readOnce(tables, codec, heard, guessed, sent, read);
     if (!second) return;

@@ -290,7 +290,9 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
                 .noise = noiseOf(setup_, state_->filter_power, lts, received),
                 .stride = grid.stride,
                 .prior = setup_.prior,
-                .fit = std::nullopt};
+                .fit = std::nullopt,
+                .observations = setup_.observations,
+                .extrinsic_scale = setup_.extrinsic_scale};
     if (heard.noise.size() != g.carriers) return result;
     phy::ChannelEstimate truth;
     std::vector<phy::DataSymbol> oracle;
@@ -304,9 +306,12 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
     }
     if (setup_.choose_prior) {
         // Each frame alone: the tool's frames are independent draws, not one call's path.
-        const phy::PriorChoice choice = phy::choosePrior(
-            tables, cells,
-            {.lts = &lts, .noise = heard.noise, .prior = setup_.prior, .stride = grid.stride});
+        const phy::PriorChoice choice = phy::choosePrior(tables, cells,
+                                                         {.lts = &lts,
+                                                          .noise = heard.noise,
+                                                          .prior = setup_.prior,
+                                                          .stride = grid.stride,
+                                                          .observations = setup_.observations});
         heard.prior = choice.chosen;
         heard.fit = choice.fit;
     }

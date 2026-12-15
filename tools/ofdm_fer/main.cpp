@@ -7,7 +7,8 @@
 //            [--if-filter LOW,HIGH]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
 //            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C] [--frame-cells N]
-//            [--cp N] [--clock-ppm P]
+//            [--cp N] [--clock-ppm P] [--observations N] [--extrinsic-scale A]
+//            [--reliability FILE]
 //
 // --cp N varies the wideband prefix for a measurement only (96..1024 samples).
 // --clock-ppm P sets the receiver clock relative to the transmitter (within +-200 ppm).
@@ -29,6 +30,12 @@
 // bound of any data-aided estimate); redecode: a failed frame read again with its own decode's
 // hard decisions as known data cells; resoft: its bits' extrinsic information as soft symbols
 // (EstimateSource). Run the ceiling without --tx-clip.
+// --observations N (8..256): each cell's estimate's budget in place of phy's 32, a CPU comparison.
+// --extrinsic-scale A (0 < A <= 4, resoft only): the extrinsic LLRs scaled by A before they make
+// the soft symbols (a max-log decoder's overconfidence), and one line after the row: the scaled
+// extrinsic's reliability on the failed first reads by |L| bin, each bin's bits, the error rate
+// their |L| predicts and the rate measured against the bits sent (printed for every resoft row).
+// --reliability FILE (resoft only): the same per frame, appended as CSV (kReliabilityHeader).
 // --if-filter LOW,HIGH: the receiver's IF filter, -6 dB edges in Hz (sim::IfFilter::design).
 // --dial-hz within +-100 (the chirp's acquisition).
 // --advance A: the FFT window opens A samples (0 to the CP) before each symbol's body; by default
@@ -166,7 +173,9 @@ FrameSetup setupOf(const Plan& plan, const Rung& rung) {
             .lock_error = plan.lock_error.value_or(0.0),
             .data_cells = plan.frame_cells.value_or(kProductionCells),
             .clock_ppm = plan.clock_ppm,
-            .estimate = plan.estimate};
+            .estimate = plan.estimate,
+            .observations = plan.observations.value_or(phy::kEstimateObservations),
+            .extrinsic_scale = plan.extrinsic_scale.value_or(1.0)};
 }
 
 // Every input as given, so a row can be run again.
@@ -182,15 +191,18 @@ Labels labelsOf(const Plan& plan) {
                                        exact(plan.if_filter->config().high_hz) + " Hz"
                                  : "none",
         .dial = exact(plan.dial_hz),
-        .geometry = std::string(plan.narrow ? "500 Hz" : "wide") +
-                    (plan.cp ? ", CP " + std::to_string(*plan.cp) : "") +
-                    (plan.clock_ppm != 0.0 ? ", clock " + exact(plan.clock_ppm) + " ppm" : "") +
-                    (plan.advance ? ", advance " + exact(*plan.advance) : "") +
-                    (plan.lock_error ? ", lock " + exact(*plan.lock_error) : "") +
-                    (plan.frame_cells ? ", " + std::to_string(*plan.frame_cells) + " cells" : "") +
-                    (plan.estimate != EstimateSource::Read
-                         ? std::string(", estimate ") + estimateName(plan.estimate)
-                         : "")};
+        .geometry =
+            std::string(plan.narrow ? "500 Hz" : "wide") +
+            (plan.cp ? ", CP " + std::to_string(*plan.cp) : "") +
+            (plan.clock_ppm != 0.0 ? ", clock " + exact(plan.clock_ppm) + " ppm" : "") +
+            (plan.advance ? ", advance " + exact(*plan.advance) : "") +
+            (plan.lock_error ? ", lock " + exact(*plan.lock_error) : "") +
+            (plan.frame_cells ? ", " + std::to_string(*plan.frame_cells) + " cells" : "") +
+            (plan.estimate != EstimateSource::Read
+                 ? std::string(", estimate ") + estimateName(plan.estimate)
+                 : "") +
+            (plan.observations ? ", " + std::to_string(*plan.observations) + " observations" : "") +
+            (plan.extrinsic_scale ? ", extrinsic x" + exact(*plan.extrinsic_scale) : "")};
 }
 
 // --estimate truth: the receiver's estimate error by data symbol, its mean over the frames in dB
@@ -200,6 +212,25 @@ void printProfile(const FrameSetup& setup, const Point& point) {
     std::printf("profile rung %u %s dB:", setup.rung.code.value, exact(setup.snr_db).c_str());
     for (const double sum : point.symbol_error)
         std::printf(" %.1f", 10.0 * std::log10(sum / static_cast<double>(point.profiled)));
+    std::printf("\n");
+}
+
+// resoft: the scaled extrinsic's reliability on the failed first reads, by |L| bin: its bits, the
+// error rate their |L| predicts and the rate measured against the bits sent (%).
+void printReliability(const FrameSetup& setup, const Point& point) {
+    if (point.reliability.empty()) return;
+    std::vector<double> sums(kReliabilitySums * kReliabilityEdges.size(), 0.0);
+    for (const std::optional<FrameReliability>& frame : point.reliability)
+        for (std::size_t i = 0; frame && i < frame->bins.size(); ++i)
+            sums[i] += frame->bins[i];
+    std::printf("reliability rung %u %s dB:", setup.rung.code.value, exact(setup.snr_db).c_str());
+    for (std::size_t b = 0; b < kReliabilityEdges.size(); ++b) {
+        const double n = sums[kReliabilitySums * b];
+        if (n == 0.0) continue;
+        std::printf(" |L|>=%g n=%.0f pred=%.2f%% meas=%.2f%%;", kReliabilityEdges[b], n,
+                    100.0 * sums[kReliabilitySums * b + 2] / n,
+                    100.0 * sums[kReliabilitySums * b + 1] / n);
+    }
     std::printf("\n");
 }
 
@@ -234,6 +265,7 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
     const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
     const double fer = printRow(plan, setup, point, labels, arm);
     printProfile(setup, point);
+    printReliability(setup, point);
     const std::string snr_text = exact(setup.snr_db);
     const std::string advance_text = exact(windowAdvance(setup));
     const std::string lock_text = exact(setup.lock_error);
@@ -245,24 +277,27 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
         std::to_string(setup.geometry.cp_samples) +
         (plan.clock_ppm != 0.0 ? "/ppm" + exact(plan.clock_ppm) : "") +
         (plan.estimate != EstimateSource::Read ? std::string("/est-") + estimateName(plan.estimate)
-                                               : "");
+                                               : "") +
+        (plan.observations ? "/obs" + std::to_string(*plan.observations) : "") +
+        (plan.extrinsic_scale ? "/xs" + exact(*plan.extrinsic_scale) : "");
     const std::string key = setup.tx ? geometry_text + "/pre" +
                                            std::to_string(setup.tx->interval.before) + "/post" +
                                            std::to_string(setup.tx->interval.after)
                                      : geometry_text;
-    outcomes.write({.rung = setup.rung.code.value,
-                    .geometry = key.c_str(),
-                    .channel = plan.fading,
-                    .if_filter = labels.filter,
-                    .dial_hz = labels.dial,
-                    .pilot_spacing = setup.pilot_spacing,
-                    .advance = advance_text,
-                    .lock_error = lock_text,
-                    .prior = plan.prior,
-                    .noise = noiseName(plan.noise),
-                    .tx = arm.name,
-                    .snr_db = snr_text},
-                   point.frames, plan.seed);
+    const OutcomePoint columns{.rung = setup.rung.code.value,
+                               .geometry = key.c_str(),
+                               .channel = plan.fading,
+                               .if_filter = labels.filter,
+                               .dial_hz = labels.dial,
+                               .pilot_spacing = setup.pilot_spacing,
+                               .advance = advance_text,
+                               .lock_error = lock_text,
+                               .prior = plan.prior,
+                               .noise = noiseName(plan.noise),
+                               .tx = arm.name,
+                               .snr_db = snr_text};
+    outcomes.write(columns, point.frames, plan.seed);
+    outcomes.writeReliability(columns, point.reliability, point.frames.size(), plan.seed);
     if (!outcomes.ok()) return std::nullopt;
     return fer;
 }
@@ -290,10 +325,10 @@ std::optional<bool> runPoints(const Plan& plan, const Labels& labels, Outcomes& 
 
 int run(const Plan& plan) {
     const Labels labels = labelsOf(plan);
-    Outcomes outcomes(plan.outcomes);
+    Outcomes outcomes(plan.outcomes, plan.reliability);
     if (!outcomes.ok()) {
-        std::fprintf(stderr, "ofdm_fer: cannot append to %s (or it holds another header)\n",
-                     plan.outcomes.c_str());
+        std::fprintf(stderr, "ofdm_fer: cannot append to %s or %s (or one holds another header)\n",
+                     plan.outcomes.c_str(), plan.reliability.c_str());
         return 4;
     }
     printHeader(plan);

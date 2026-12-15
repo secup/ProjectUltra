@@ -4,6 +4,7 @@
 // LTS, channel estimate, soft bits) into the turbo decoder: decoded or not (docs/design/tools.md,
 // ofdm_fer).
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -64,6 +65,8 @@ struct FrameSetup {
     std::size_t data_cells = kProductionCells;  // the codeword's data cells
     double clock_ppm = 0.0;  // rate error of the recording card, nominal grid at the receiver
     EstimateSource estimate = EstimateSource::Read;
+    std::size_t observations = phy::kEstimateObservations;  // each cell's estimate's budget
+    double extrinsic_scale = 1.0;  // resoft: the extrinsic LLRs' scale before the soft symbols
 
     phy::OfdmShape shape() const;
 };
@@ -75,6 +78,24 @@ double windowAdvance(const FrameSetup& setup);
 // (QPSK 8 x 648 air bits, 8PSK 12, 16QAM 16, 32QAM 20, 64QAM 24); --frame-cells another count
 // (a tool-only comparison: phy's 2592 stays production). The information is the rate's share in
 // whole bytes.
+// The |L| bins' lower edges of FrameReliability::bins; the last bin is open above.
+inline constexpr std::array<double, 9> kReliabilityEdges = {0.0, 0.5, 1.0, 2.0, 3.0,
+                                                            4.0, 6.0, 8.0, 12.0};
+inline constexpr std::size_t kReliabilitySums = 4;  // count, wrong, expected errors, log loss
+
+// resoft, a frame's first read (the source attempt): whether it decoded, its decoder's stop
+// (fec::DecodeStop's name), whether the re-read ran (a failure the decoder reached with energy),
+// and on a re-read the scaled extrinsic LLRs L = A (posterior - input) against the bits sent, by
+// |L| bin (kReliabilityEdges): per bin its finite bits, the wrong signs (a tie half), the errors
+// their |L| predicts (sum of 1/(1+e^|L|)) and the log loss, sum of ln(1+e^(-t L)) with t = +1 for
+// a 0 sent, kReliabilitySums numbers a bin.
+struct FrameReliability {
+    bool first_decoded = false;
+    const char* stop = "NoRead";
+    bool attempted = false;
+    std::vector<double> bins;
+};
+
 struct FrameResult {
     bool decoded;
     int iterations;
@@ -93,6 +114,9 @@ struct FrameResult {
     // --estimate truth: each data symbol's error of the receiver's own estimate against the true
     // channel, sum |h^ - h|^2 / sum |h|^2 over its carriers (empty when the estimate was refused).
     std::vector<double> symbol_error;
+    // resoft: the first read and its re-read (FrameReliability); none: the decoder was never
+    // reached (NoRead).
+    std::optional<FrameReliability> reliability;
 };
 
 // Builds the setup's tables and codec once; run() is then a function of the seed alone.

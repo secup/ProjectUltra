@@ -37,6 +37,10 @@ void record(std::uint64_t f, const FrameResult& result, Point& point, PerFrame& 
     per_frame.evm[f] = result.evm_db;
     point.frames[f] = static_cast<std::uint8_t>((result.decoded ? kFrameDecoded : 0) |
                                                 (result.residual_read ? kFrameResidualRead : 0));
+    if (result.reliability) {
+        point.reliability.resize(point.frames.size());
+        point.reliability[f] = result.reliability;
+    }
     if (result.symbol_error.empty()) return;
     point.symbol_error.resize(std::max(point.symbol_error.size(), result.symbol_error.size()), 0.0);
     for (std::size_t s = 0; s < result.symbol_error.size(); ++s)

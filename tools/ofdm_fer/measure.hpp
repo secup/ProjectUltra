@@ -4,6 +4,7 @@
 // seed + f, whatever the number of threads, so a point's totals are the same for any --jobs.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,6 +26,9 @@ struct Point {
     // over the `profiled` frames that read one.
     std::vector<double> symbol_error;
     std::uint64_t profiled = 0;
+    // resoft: each frame's FrameResult::reliability (none: never reached the decoder); empty
+    // when no frame had one.
+    std::vector<std::optional<FrameReliability>> reliability;
 };
 
 inline constexpr std::uint8_t kFrameDecoded = 1;
