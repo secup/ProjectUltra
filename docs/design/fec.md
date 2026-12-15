@@ -81,6 +81,61 @@ block into one frame's air bits and decodes soft air bits back.
 - **Multi-seed CRC checks, "air posterior" output and seed solving inside the codec.** A key is
   `wire`'s: the hard decisions suffice.
 
+## Proposal: soft output on the coded bits (not built; for approval)
+
+The candidate it serves: soft data-aided re-estimation of the channel on near-threshold frames
+that failed (rx/phy, Mac). It needs, for every air bit, the decoder's belief after its last
+iteration. That is the "air posterior" output v2 dropped above, back for a new consumer, so it
+goes to the user with Mac's estimator-ceiling numbers before anything is built.
+
+- **What exists.** Each iteration's second constituent pass gives the information bits'
+  posteriors (`app2`), and the hard decisions come from them. No pass computes a parity bit's
+  posterior: the backward pass keeps the best path through each input value only.
+- **API.** One optional output on `decode`: `std::span<Llr> air_posterior` (air_bits entries,
+  in air order; empty: not computed, today's cost).
+  - Written whatever the stop: Accepted, Converged, Exhausted. NoEnergy leaves it zero.
+  - Each entry is the posterior of the air bit's decoder slot: systematic, parity 1, parity 2 or
+    tail. A repeated slot gives every copy the same value; a punctured slot is on no air bit.
+  - Extrinsic on air bit a = `air_posterior[a] - air_llrs[a]`, the caller's subtraction. The
+    estimator decides which it wants. Re-estimating on the posterior lets a wrong decision confirm
+    the estimate that produced it; the extrinsic keeps the bit's own channel reading out (the
+    turbo principle).
+  - Known bits come back infinite, as the decoder holds them.
+- **How.** `SisoInput` gains an optional span for the parity posteriors. When it is given, the
+  backward pass also keeps the best path through each parity value (same metrics, one more max
+  per branch) and writes the 3 terminating steps' posteriors too. After the loop, with
+  `air_posterior` asked for, one more constituent-1 pass runs with the final prior, so parity 1
+  is as fresh as parity 2. Then the slots' posteriors go out in air order through `air_slot`.
+  The workspace grows by two K + 3 float arrays at construction; nothing allocates in `decode`.
+- **Calibration.** Max-log-MAP overstates its LLRs: the extrinsic is scaled by 0.75 for that
+  reason (`kExtrinsicScale`). A soft symbol built as tanh(L/2) from raw posteriors is
+  overconfident by the same mechanism. The study calibrates |L| bins against error rates on AWGN
+  and fading before trusting the posteriors; that is rx/phy's, not a constant in fec.
+- **Where it matters.** An accepted frame needs none of this: its CRC passed, so `encode` of its
+  information bits gives the sent air bits exactly (to the CRC's 2^-32), and re-estimation can
+  treat them as certain. Only failed frames need soft output, and there the decoder is least
+  sure. `half_agreement` already says how far a failed decode got.
+- **Cost, measured** (scratch build of this decoder, MSVC Release, one core of a shared machine,
+  best of repeated trials; a failed decode runs all 16 iterations):
+
+  | Code (air, rate, K) | One iteration | One constituent pass | With parity kept |
+  |---|---|---|---|
+  | 5184, R1/4, 1296 | 171 us | 77 us | 78 us (+2 %) |
+  | 5184, R1/2, 2592 | 319 us | 153 us | 155 us (+2 %) |
+  | 5184, R3/4, 3888 | 476 us | 232 us | 233 us (+1 %) |
+  | 15552, R1/4, 3888 | 709 us | 227 us | 233 us (+3 %) |
+  | 15552, R1/2, 7776 | 964 us | 461 us | 466 us (+1 %) |
+  | 15552, R3/4, 11664 | 1451 us | 685 us | 698 us (+2 %) |
+
+  - The soft output costs the extra constituent-1 pass (about half an iteration) plus 1-3 % of
+    two passes: about 3 % of a failed 16-iteration decode.
+  - What the candidate really costs is the second decode after re-estimating: up to 16 more
+    iterations, 23 ms at 64QAM R3/4. Against a wideband member's ~1 s of air, one core keeps up
+    with a re-decode of every failed member many times over.
+- **Owed before it is built:** the posterior's sign equals the sent bit on clean input (systematic,
+  both parities, tails; the prototype was timed, not checked against truth); the decode outcome is
+  identical with and without the output; repeated and punctured slots; calibration curves.
+
 ## Tests
 
 `tests/fec/`:
