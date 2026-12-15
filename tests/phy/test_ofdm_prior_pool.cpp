@@ -99,10 +99,11 @@ void checkSession(const OfdmGeometry& g, const Case& c, double snr_db) {
         s.alone.predicted_error / s.alone.true_error,
         s.pooled.predicted_error / s.pooled.true_error, s.contradicted, s.narrower, kSession - 1);
     // Never meaningfully worse than each frame's own (measured at most +3 %, 500 Hz Poor at
-    // -2 dB); on a still channel well under it (measured 0.78-0.88).
+    // -2 dB); on a still channel under it by the choice alone, the fit being each frame's own
+    // (measured 0.79-0.94, wideband -2 dB the least; 0.78-0.88 when the pool also set the fit).
     CHECK(std::isfinite(s.pooled.true_error));
     CHECK(s.pooled.true_error < 1.05 * s.alone.true_error);
-    if (!c.fading) CHECK(s.pooled.true_error < 0.92 * s.alone.true_error);
+    if (!c.fading) CHECK(s.pooled.true_error < 0.95 * s.alone.true_error);
     if (c.fading) CHECK(s.narrower <= 2);
 }
 
