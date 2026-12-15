@@ -15,6 +15,8 @@
 #include "dsp/analytic.hpp"
 #include "dsp/resampler.hpp"
 #include "fec/codec.hpp"
+#include "ofdm_fer/decode.hpp"
+#include "ofdm_fer/genie.hpp"
 #include "phy/constellation.hpp"
 #include "phy/ofdm_prior_choice.hpp"
 #include "rx/data_shape.hpp"
@@ -29,20 +31,6 @@
 
 namespace ultra::ofdmfer {
 
-const char* noiseName(NoiseSource source) {
-    switch (source) {
-        case NoiseSource::Truth:
-            return "truth";
-        case NoiseSource::Read:
-            return "read";
-        case NoiseSource::Flat:
-            return "flat";
-        case NoiseSource::Residual:
-            return "residual";
-    }
-    return "?";
-}
-
 namespace {
 
 constexpr double kRms = 0.05;
@@ -52,15 +40,6 @@ constexpr dsp::AnalyticDesign kAnalytic{.transition_hz = 100.0, .stopband_db = 6
 double cellScale(const phy::OfdmGeometry& g) {
     return kRms * static_cast<double>(g.fft_size) *
            std::sqrt(2.0 / static_cast<double>(g.carriers));
-}
-
-struct Expected {
-    const std::vector<std::uint8_t>* info;
-};
-
-bool sameInfo(std::span<const std::uint8_t> info, const void* context) {
-    const auto* expected = static_cast<const Expected*>(context);
-    return std::equal(info.begin(), info.end(), expected->info->begin(), expected->info->end());
 }
 
 // The IF filter's power response at each carrier as received, from its taps (1 without a
@@ -118,6 +97,7 @@ namespace {
 struct Received {
     std::vector<std::uint8_t> info;
     std::vector<dsp::Complex> analytic;
+    std::vector<dsp::Complex> clean;  // --estimate truth: the noiseless copy's analytic signal
     double noise_per_bin;
     double first;           // first LTS position predicted with the nominal clock
     double cell_power;      // a data cell's mean power at the receiver's FFT (the ICI's scale)
@@ -180,6 +160,16 @@ double recordOnCard(const FrameSetup& setup, std::vector<float>& heard, double f
     return (first - to_lts) * ratio + to_lts;
 }
 
+// The recording on the card and its analytic signal; the first LTS's position in it.
+double analyticOf(const FrameSetup& setup, std::vector<float>& heard, double first,
+                  std::vector<dsp::Complex>& analytic) {
+    const double on_card = recordOnCard(setup, heard, first);
+    dsp::AnalyticFilter rx_analytic(kAnalytic, kSampleRateHz);
+    analytic.resize(heard.size());
+    rx_analytic.process(heard, analytic);
+    return on_card + static_cast<double>(rx_analytic.delaySamples());
+}
+
 Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const fec::Codec& codec,
                   std::uint64_t seed) {
     const phy::OfdmGeometry& g = setup.geometry;
@@ -209,15 +199,18 @@ Received transmit(const FrameSetup& setup, const phy::OfdmTables& tables, const 
     tx_analytic.process(audio, sent);
     sim::Path path({.gain = 1.0, .fading = setup.fading, .dial_offset_hz = setup.dial_hz},
                    random.child("path"));
+    receiver_config.noise_sigma = 0.0;
+    sim::Receiver twin(receiver_config, random.child("twin"));
     std::vector<float> heard(audio.size());
-    for (std::size_t n = 0; n < audio.size(); ++n)
-        heard[n] = receiver.step(path.step(std::complex<double>(sent[n])), false);
+    std::vector<float> clean(setup.estimate == EstimateSource::Truth ? audio.size() : 0);
+    for (std::size_t n = 0; n < audio.size(); ++n) {
+        const float arriving = path.step(std::complex<double>(sent[n]));
+        heard[n] = receiver.step(arriving, false);
+        if (!clean.empty()) clean[n] = twin.step(arriving, false);
+    }
     const double first = static_cast<double>(on_air.frame_at + delay + receiver.latencySamples());
-    out.first = recordOnCard(setup, heard, first);
-    dsp::AnalyticFilter rx_analytic(kAnalytic, kSampleRateHz);
-    out.analytic.resize(heard.size());
-    rx_analytic.process(heard, out.analytic);
-    out.first += static_cast<double>(rx_analytic.delaySamples());
+    out.first = analyticOf(setup, heard, first, out.analytic);
+    if (!clean.empty()) analyticOf(setup, clean, first, out.clean);
     return out;
 }
 
@@ -260,69 +253,15 @@ std::vector<double> noiseOf(const FrameSetup& setup, const std::vector<double>& 
 
 }  // namespace
 
-namespace {
-
-// The mean over the carriers of 10 log10(read / base), over the carriers where both are above 0.
-double meanRiseDb(std::span<const double> read, std::span<const double> base) {
-    double sum = 0.0;
-    std::size_t n = 0;
-    for (std::size_t k = 0; k < read.size() && k < base.size(); ++k) {
-        if (!(read[k] > 0.0 && base[k] > 0.0)) continue;
-        sum += 10.0 * std::log10(read[k] / base[k]);
-        ++n;
-    }
-    return n == 0 ? 0.0 : sum / static_cast<double>(n);
+bool FrameRunner::readTruth(const phy::OfdmGridRead& grid, std::span<const dsp::Complex> clean,
+                            std::span<const std::uint8_t> info, phy::ChannelEstimate& estimate) {
+    const phy::OfdmTables& tables = state_->tables;
+    phy::OfdmCells cells;
+    state_->front_end.read(grid, clean, phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);
+    std::vector<std::uint8_t> air((tables.shape.air_bits + 7) / 8);
+    state_->codec.encode(info, air);
+    return trueEstimate(tables, cells, sentCells(tables, air), estimate);
 }
-
-// What the front end heard of a frame: its cells, its LTS reading, the noise per carrier the
-// decoder will use and the grid's stride.
-struct Heard {
-    const phy::OfdmCells* cells;
-    const phy::LtsReading* lts;
-    std::vector<double> noise;
-    double stride;
-    phy::ChannelPrior prior;
-    std::optional<phy::ChannelPrior> fit;  // the best-fitting prior, the estimate regressed on it
-};
-
-// The residuals' noise where the data is, in place of the LTS's; a frame they cover nowhere is
-// read as with the LTS alone.
-void readResiduals(const phy::OfdmTables& tables, Heard& heard, FrameResult& result) {
-    phy::ResidualNoise where_the_data_is = phy::residualNoise(
-        tables, *heard.cells,
-        {.lts = heard.lts, .noise = heard.noise, .prior = heard.prior, .stride = heard.stride});
-    if (phy::coverageOf(where_the_data_is, tables.shape.geometry.carriers) ==
-        phy::ResidualCoverage::None)
-        return;
-    result.residual_read = true;
-    result.uncovered = where_the_data_is.uncovered;
-    result.residual_rise_db = meanRiseDb(where_the_data_is.noise, heard.noise);
-    heard.noise = std::move(where_the_data_is.noise);
-}
-
-// The channel estimate, the soft cells and the turbo decode, judged against the sent information.
-void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& heard,
-                 const Received& received, FrameResult& result) {
-    const phy::ChannelInputs inputs{.lts = heard.lts,
-                                    .noise = heard.noise,
-                                    .prior = heard.prior,
-                                    .stride = heard.stride,
-                                    .fit = heard.fit};
-    phy::ChannelEstimate estimate;
-    if (!phy::estimateChannel(tables, *heard.cells, inputs, estimate)) return;
-    phy::OfdmSoftCells soft;
-    phy::ofdmSoftCells(tables, *heard.cells, estimate, {.per_carrier = heard.noise}, soft);
-    std::vector<float> llrs(tables.shape.air_bits);
-    phy::ofdmLlrs(tables, soft, llrs);
-    std::vector<std::uint8_t> decoded(received.info.size());
-    const Expected expected{&received.info};
-    const fec::DecodeOutcome outcome =
-        codec.decode(llrs, {.accepts = sameInfo, .context = &expected}, decoded);
-    result.decoded = outcome.stop == fec::DecodeStop::Accepted;
-    result.iterations = outcome.iterations;
-}
-
-}  // namespace
 
 double windowAdvance(const FrameSetup& setup) {
     return setup.advance.value_or(static_cast<double>(phy::defaultOfdmAdvance(setup.geometry)));
@@ -340,33 +279,48 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
     state_->front_end.read(grid, received.analytic,
                            phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);
     const phy::LtsReading lts = phy::readLts(cells, tables.lts, grid.stride);
-    // A frame whose LTS pair was not heard, or gave no noise reading, is lost here.
-    if (!lts.heard)
-        return {.decoded = false,
-                .iterations = 0,
-                .es_n0_db = received.es_n0_db,
-                .evm_db = received.evm_db};
     FrameResult result{.decoded = false,
                        .iterations = 0,
                        .es_n0_db = received.es_n0_db,
                        .evm_db = received.evm_db};
+    // A frame whose LTS pair was not heard, or gave no noise reading, is lost here.
+    if (!lts.heard) return result;
     Heard heard{.cells = &cells,
                 .lts = &lts,
                 .noise = noiseOf(setup_, state_->filter_power, lts, received),
                 .stride = grid.stride,
                 .prior = setup_.prior,
-                .fit = std::nullopt};
+                .fit = std::nullopt,
+                .observations = setup_.observations,
+                .extrinsic_scale = setup_.extrinsic_scale};
     if (heard.noise.size() != g.carriers) return result;
+    phy::ChannelEstimate truth;
+    std::vector<phy::DataSymbol> oracle;
+    if (setup_.estimate == EstimateSource::Oracle) {
+        oracle = knownData(tables, state_->codec, received.info);
+        heard.data = oracle;
+    }
+    if (setup_.estimate == EstimateSource::Truth) {
+        if (!readTruth(grid, received.clean, received.info, truth)) return result;
+        heard.given = &truth;
+    }
     if (setup_.choose_prior) {
         // Each frame alone: the tool's frames are independent draws, not one call's path.
-        const phy::PriorChoice choice = phy::choosePrior(
-            tables, cells,
-            {.lts = &lts, .noise = heard.noise, .prior = setup_.prior, .stride = grid.stride});
+        const phy::PriorChoice choice = phy::choosePrior(tables, cells,
+                                                         {.lts = &lts,
+                                                          .noise = heard.noise,
+                                                          .prior = setup_.prior,
+                                                          .stride = grid.stride,
+                                                          .observations = setup_.observations});
         heard.prior = choice.chosen;
         heard.fit = choice.fit;
     }
     if (setup_.noise == NoiseSource::Residual) readResiduals(tables, heard, result);
-    decodeHeard(tables, state_->codec, heard, received, result);
+    if (heard.given != nullptr) result.symbol_error = errorProfile(tables, heard, truth);
+    const Redecode redecode = setup_.estimate == EstimateSource::Redecode ? Redecode::Hard
+                              : setup_.estimate == EstimateSource::Resoft ? Redecode::Soft
+                                                                          : Redecode::None;
+    decodeHeard(tables, state_->codec, heard, received.info, redecode, result);
     return result;
 }
 

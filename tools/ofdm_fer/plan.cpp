@@ -15,6 +15,36 @@
 
 namespace ultra::ofdmfer {
 
+const char* estimateName(EstimateSource source) {
+    switch (source) {
+        case EstimateSource::Read:
+            return "read";
+        case EstimateSource::Truth:
+            return "truth";
+        case EstimateSource::Oracle:
+            return "oracle";
+        case EstimateSource::Redecode:
+            return "redecode";
+        case EstimateSource::Resoft:
+            return "resoft";
+    }
+    return "?";
+}
+
+const char* noiseName(NoiseSource source) {
+    switch (source) {
+        case NoiseSource::Truth:
+            return "truth";
+        case NoiseSource::Read:
+            return "read";
+        case NoiseSource::Flat:
+            return "flat";
+        case NoiseSource::Residual:
+            return "residual";
+    }
+    return "?";
+}
+
 std::optional<sim::FadingProfile> profileOf(const std::string& name) {
     if (name == "good") return sim::kItuGood;
     if (name == "moderate") return sim::kItuModerate;
@@ -111,6 +141,12 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
         return real(plan.dial_hz) && std::abs(plan.dial_hz) <= 100.0;
     }
     if (key == "require-fer") return real(plan.require_fer);
+    if (key == "extrinsic-scale") {
+        double scale = 0.0;
+        if (!real(scale) || scale <= 0.0 || scale > 4.0) return false;
+        plan.extrinsic_scale = scale;  // a given 1 too: only resoft may be given a scale
+        return true;
+    }
     if (key == "advance" || key == "lock-error") {
         double value_read = 0.0;
         if (!real(value_read)) return false;
@@ -147,6 +183,13 @@ bool readPrefix(const std::string& value, Plan& plan) {
 
 bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "cp") return readPrefix(value, plan);
+    if (key == "observations") {
+        // A tool-only comparison of phy's CPU budget (kEstimateObservations).
+        const auto count = whole(value, 256);
+        if (!count || *count < 8) return false;
+        plan.observations = static_cast<std::size_t>(*count);
+        return true;
+    }
     if (key == "tx-clip") return readClip(value, plan);
     if (key == "rung") return readRungs(value, plan);
     if (key == "snr-db") {
@@ -175,6 +218,16 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
         }
         return false;
     }
+    if (key == "estimate") {
+        for (const EstimateSource source :
+             {EstimateSource::Read, EstimateSource::Truth, EstimateSource::Oracle,
+              EstimateSource::Redecode, EstimateSource::Resoft})
+            if (value == estimateName(source)) {
+                plan.estimate = source;
+                return true;
+            }
+        return false;
+    }
     if (key == "if-filter") {
         // Designed once, before any worker starts: a filter that cannot keep its promise is
         // refused here.
@@ -190,6 +243,10 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     }
     if (key == "outcomes") {
         plan.outcomes = value;
+        return !value.empty();
+    }
+    if (key == "reliability") {
+        plan.reliability = value;
         return !value.empty();
     }
     return readNumber(key, value, plan);
@@ -223,6 +280,9 @@ std::optional<Plan> planOf(int argc, char** argv) {
     if (plan.advance && (*plan.advance < 0.0 || *plan.advance > cp)) return std::nullopt;
     if (plan.lock_error && std::abs(*plan.lock_error) > cp) return std::nullopt;
     if (!readyTx(plan)) return std::nullopt;
+    if ((plan.extrinsic_scale || !plan.reliability.empty()) &&
+        plan.estimate != EstimateSource::Resoft)
+        return std::nullopt;
     // Every frame the plan asks for can be built, before any worker starts or a row is written:
     // phy's shape and the codec's (a short frame can leave a rung too few information bits for
     // its tail, fec::isValid).

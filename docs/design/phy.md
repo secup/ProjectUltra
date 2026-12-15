@@ -958,6 +958,59 @@ its true error on ITU Good at 25 dB.
   noise (0.27 %, sync's convention), and the interpolation then runs once more with it. v1
   thermal-only noise made its LLRs overconfident at high SNR, so its FER rose with SNR.
 
+#### Data-aided estimate (approved 2026-12-14; measured, not yet in rx)
+
+The owner approved bringing data-aided estimation back (SPEC, What v2 leaves behind: the
+decision-directed channel tracker) to build whichever data-aided candidate the measurements
+favour. v1's tracker failed because hard decisions fed back as truth confirmed themselves and
+were tuned to one constellation (BUG-8PSK-001). Its v2 form is general by construction:
+
+- **The inputs.** `ChannelInputs::data`: each data cell's symbol as a decode knows it, its mean m
+  and its variance about the mean (0: known, as an accepted block's re-encoded cells are; a soft
+  decode's E[x] and E|x|^2 - |E[x]|^2 otherwise). Each is observed as a pilot is: y / m = h +
+  (h e + n) / m, its noise (N + P var) / |m|^2, with P the channel's mean power from the pilots,
+  spares and LTS pair. A mean under 10^-3 of the constellation's unit power is left out. The
+  formula holds for every constellation; no rung, modulation or channel enters it.
+- **Ranked by information.** Each cell's estimate takes a budget of observations (32). With data
+  cells, whose noise spans orders of magnitude, the budget is filled by r^2 / (P + noise), the
+  share of the cell one observation alone would explain, not by correlation alone: an uncertain
+  symbol next to the cell must not displace a pilot further away (ranked by correlation, symbols
+  stated with a variance of 100 crowded the pilots out and the error rose 4x). Pilots, spares
+  and the LTS pair alone keep the correlation ranking every measurement so far was taken with;
+  whether the information ranking also helps them (a QRM carrier's pilots would rank lower) is
+  open, an A/B before any change.
+- **No self-confirmation.** Each data cell's estimate leaves its own observation out (the
+  estimator's leave-one-out), so a decode's symbol never reaches the channel that cell is then
+  equalised with. Test: one data cell in 20 given a wrong QPSK point stated as known, the rest
+  unknown, on ITU Poor at 25 dB: each wrong cell's equalised value moves 2.8 % of the way toward
+  its wrong symbol (bound 6 %); with its own observation in it moved 15.5 %.
+- **Honest error.** Known cells drop the estimate's error below the pilots' alone on ITU
+  Good and Moderate at 10 dB (0.75 x and 0.53 x the pilots' error), and its predicted error
+  stays within 1 dB of the true one; a symbol stated with a variance of 100 changes the error by
+  under 20 %
+  (tests/phy/test_ofdm_data_aided.cpp).
+- **Measured, then built.** `ofdm_fer --estimate truth|oracle|redecode|resoft` (tools.md) gives
+  the ceiling (the true channel), the bound of any data aid (every data cell known) and the
+  candidates. rx reads no data cells until a candidate is measured and agreed.
+- **The ceiling (2026-12-15, 32 cases: wide and 500 Hz, AWGN/Good/Moderate/Poor, QPSK R1/4 and
+  R2/3, 16QAM, 64QAM; 200 frames a point, seeds 52101-52300).** Gain over the receiver at 50 %
+  FER: the true channel +0.0-0.4 dB on AWGN and Good, +0.35-0.84 on Moderate, +0.7-1.4 on Poor
+  (part of it the Doppler's ICI, which the noiseless copy also cancels and no estimator can);
+  every data cell known recovers about half of that (Poor +0.34-0.71, Moderate +0.15-0.38).
+  Buildable: a failed frame re-read with its bits' extrinsic information as soft symbols
+  (resoft) +0.37-0.45 dB on Poor QPSK R1/4, +0.19-0.22 at R2/3, +0.11-0.21 on Moderate QPSK,
+  about 0 on AWGN, Good and 64QAM; the failed decode's hard decisions (redecode) less. Ruled out
+  by measurement: the next member's LTS pair observed too (+0-0.12), a budget of 64 or 128
+  observations (<= 0.09), the profile's own prior in place of the frame's chosen one (none;
+  worse at 500 Hz).
+- **The choice (agreed by the owners and Codex, 2026-12-15): resoft, on failed members only.**
+  One retry a member, after every ordinary attempt has failed, on the named candidate's primary
+  decode (its input LLRs, posterior, grid, tables and known bits kept together); NoEnergy is
+  skipped; a rescued block passes the same acceptance; nothing read from unverified data
+  becomes state for the next member. Its extrinsic's scale is calibrated first (ofdm_fer
+  --extrinsic-scale, one global scale picked on seeds 53401-53600, confirmed on 53601-53800,
+  scored on every frame); then the Pi 5's worst case and a whole-call A/B decide whether it ships.
+
 ### Soft bits
 
 Per data cell: y, H^ and v = sigma^2 + delta |H^|^2 + eps, at unit mean cell power.
