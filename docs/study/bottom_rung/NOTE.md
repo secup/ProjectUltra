@@ -17,16 +17,20 @@ here).
   2000 chip/s half-sine chips, 8 a coded bit, 1/8 pilots, RAKE, decision-directed estimation)
   decodes the 16-FSK frame's 480 bits at **-15.93 / -15.65 dB on AWGN** (genie / real sync)
   against 16-FSK's -12.24 / -12.28: **+3.7 / +3.4 dB**; on ITU Good / Moderate / Poor +2.9 /
-  +3.1 / +3.1 dB with genie sync [M, 200 frames, seeds 52201-52400]; +2.2 dB at 93.75 bps.
+  +3.1 / +3.1 dB with genie sync [M, 200 frames, seeds 52201-52400]; +2.2 dB at 93.75 bps on
+  AWGN. Every FER here is recovery under a perfect judge (the sent bytes), and "real" sync is the
+  chirp detector's reading associated with the frame by truth (§1).
 - **Noncoherent M-ary is not it.** 64-ary gains 0.25-0.5 dB at the code floor (the coordinator's
   0.16 / 0.47 dB claim holds), 64-FSK +0.5-0.7 dB in the chain; chirp keying gains on AWGN only
   at high code rates (M = 256: +1.9 dB) and loses on fading (Good -1.4 dB).
 - **The coordinator's reference-phase arm, as specified**: +3.6 / +3.5 dB on AWGN (as good as
   MSK-DSSS, lowest PAPR), +2.3 dB on Good at 10 % but nothing at 1 % (no frequency diversity),
-  and **-0.55 dB on Poor** (its 1/4-energy reference loses 2.2-3.2 dB of tracking there). Spread
+  and **-0.55 dB on Poor** (3.2 dB from a true-data oracle there, §5; how much of that is the
+  1/4-energy reference's tracking rests on smoke points until the pending rows run). Spread
   at 1500 chip/s it loses 1.4 dB to the 300-2700 Hz band, has no RAKE, and collapses at 100 ppm.
 - **The session floor will not follow the data frame by itself.** The chirp's misses cap every
-  candidate on fading near -11 dB (MSK-DSSS real-sync gain there: +2.0 / +1.3 / +1.1 dB), and the
+  candidate on fading near -11 dB (MSK-DSSS real-sync gain there: +2.0 dB on Good, +1.11 on Poor;
+  on Moderate its crossing lies above -11 dB, the grid's end, so ~+1.3 is an extrapolation), and the
   tone ACK fails 5 % at -12 dB AWGN. A coherent spread rung must also track sound-card drift (2.8
   dB lost at 100 ppm without; nothing with this study's pilot drift search).
 - **Do now, receiver only**: BICM-ID on 16-FSK (+0.8 dB AWGN, +0.7-1.1 dB fading, no wire change).
@@ -47,16 +51,49 @@ here).
   at 1.0 x RMS, 4 passes, scaled to the peak 0.5) after the dual chirp. What a candidate loses to
   it is its measured envelope PAPR after control: 16-FSK 0.82 dB, 64-FSK 0.54, chirp keying
   0.70-0.86, MSK-DSSS 0.77, reference-phase unspread 0.25, reference-phase 750 chip/s 0.48,
-  1500 chip/s 1.30.
+  1500 chip/s 1.30. That body PAPR is the body's mean power under its peak, and only that: it is
+  neither in-band distortion nor emissions. Each quantity on its own (`bottom_study ... --energy`,
+  `energy.cpp`, one frame on seed 52201; keyed = peak control's 1024-sample lead, the body, its
+  tail; energy in seconds at the peak power; occupied = 99 % of the keyed output's power; the
+  envelope's largest value is at the target peak within 0.002 dB for every arm) [M]:
+
+  | Arm | Body s | Keyed s | Body PAPR dB | Body energy (peak-s) | Keyed energy (peak-s) | Occupied 99 % (Hz) | Outside 300-2700 Hz |
+  | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+  | 16-FSK R1/4 | 10.240 | 10.283 | 0.82 | 8.480 | 8.480 | 445-2602 | -44.9 dB |
+  | 16-FSK R1/2 | 5.120 | 5.163 | 0.81 | 4.248 | 4.248 | 445-2602 | -45.5 dB |
+  | 64-FSK | 10.240 | 10.283 | 0.57 | 8.986 | 8.986 | 504-2496 | -55.6 dB |
+  | chirp-64 / -128 / -256 | 10.240 | 10.283 | 0.90 / 0.76 / 0.71 | 8.328 / 8.594 / 8.689 | the same | 469-2531 / 480-2520 / 492-2508 | -43.9 / -46.5 / -49.9 dB |
+  | chirp-64, 5.12 s | 5.120 | 5.163 | 0.88 | 4.178 | 4.178 | 469-2531 | -44.4 dB |
+  | MSK-DSSS 10.24 / 5.12 s | 10.241 / 5.121 | 10.283 / 5.163 | 0.77 / 0.76 | 8.575 / 4.296 | the same | 410-2566 | -40.8 / -40.0 dB |
+  | ref-phase unspread R1/4 / R1/2 | 10.240 / 5.120 | 10.283 / 5.163 | 0.25 | 9.897 / 4.948 | the same | 984-2016 | -63.6 dB |
+  | ref-phase 750 / 1500 chip/s | 10.240 | 10.283 | 0.46 / 1.31 | 9.216 / 7.577 | the same | 586-2426 / 422-2578 | -45.5 / -39.5 dB |
+
+  The lead and tail carry under 1e-4 peak-seconds: the keyed energy is the body's. What a
+  candidate gains or loses at equal peak is its body energy (the SNR scale is PEP over the noise);
+  what it costs its neighbours is its occupied band and out-of-band power, which this table gives
+  apart. None of the arms was measured for in-band distortion (EVM against the unclipped signal):
+  not claimed.
 - **Chain [D]**: tx analytic filter, `sim::Path` (gain from the SNR, ITU preset, 7.3 Hz dial),
   `sim::Receiver` noise, rx analytic filter. ITU presets as in sim.md: Good 0.5 ms / 0.1 Hz,
   Moderate 1 ms / 0.5 Hz, Poor 2 ms / 1 Hz, two equal Watterson paths.
 - **Sync**: *genie* = true frame start and CFO; *real* = `sync::ChirpDetector` on the chirp in
   front of the frame (its start and CFO, the frame placed at the nominal distance), and each
   candidate's own residual search on top. A missed chirp counts as a failed frame and is also
-  reported on its own.
+  reported on its own. **The association is truth-assisted** (`common.cpp` `transmit`): of the
+  detector's detections the one nearest the true chirp start within +-2400 samples is taken, with
+  no check of the sweep order and no competition from other detections; a detection further away
+  counts as a miss. So every "real" column below is *real (truth-associated)* sync: the detector's
+  own start and CFO, but a receiver that must pick its chirp among false ones could do worse.
+- **The decoder's judge is ideal** (`common.cpp` `decodeOnce`, lines 145-171): the turbo decoder
+  stops on an iteration whose decisions equal the sent bytes. Every FER here is recovery under a
+  perfect judge: not the wire's CRC acceptance, and no false delivery is measured or possible.
+  The CRC's own false-accept cost (it grows with every extra decode a receiver tries: BICM-ID or
+  decision-directed passes, several timings) is a separate number; for the ACK it is measured in
+  `ACK.md`.
 - **Statistics [M]**: 200 frames a point, seeds 52201-52400 (frame f on seed 52201 + f: content,
-  noise and fading), FER with 95 % Wilson interval. The tables give the SNR at FER 10 % (and 1 %
+  noise and fading), FER with 95 % Wilson interval. `--frame-log FILE` writes one row per frame,
+  missed chirps included, with the failure reason (ok / chirp_miss / decode_fail), so arms pair
+  by seed; the runs of this note predate it. The tables give the SNR at FER 10 % (and 1 %
   where measured), log-FER interpolated between the two bracketing points; a 0.5-1 dB grid, so
   read a crossing to about +-0.15 dB on AWGN and +-0.3 dB on fading (one 200-frame point at
   10 % has a Wilson interval of 6.6-15 %).
@@ -165,7 +202,7 @@ two-path Gaussian-Doppler channel, each symbol's instantaneous SNR through the c
 BICM mutual-information curve, the frame lost when its mean MI is under the value at which the
 same code hits FER 10 % on AWGN; 1000 channel draws a point). *Genie / real* [M]: 200 frames a
 point, seeds 52201-52400; "real" includes the missed chirps (§8). Bold = the baseline and the
-two coherent candidates. "s" = smoke point (40-100 frames, seeds from 52201), not a 200-frame curve; the full curves are §11's Windows list.
+two coherent candidates. "real" is truth-associated chirp sync (§1). "s" = smoke point (40-100 frames, seeds from 52201), not a 200-frame curve; the full curves are §11's Windows list. ">" = the crossing lies past the grid's last point (not bracketed).
 
 **46.9 bps**
 
@@ -177,15 +214,16 @@ two coherent candidates. "s" = smoke point (40-100 frames, seeds from 52201), no
 | chirp-64 | -12.35 | -12.30 | -12.27 | -9.4 (RAKE bound) | -7.83 | -7.42 | | | | | | |
 | chirp-64 BICM-ID | | -12.98 | -12.97 | | -8.60 | -8.07 | | | | | | |
 | chirp-128 | -13.62 | -13.56 | -13.55 | | -8.69 | -8.09 | | -10.05 | | | -10.57 | |
-| chirp-256 | -14.05 | -14.13 | -14.11 | | -6.79 | ~-5.1 | | | | | | |
-| **MSK-DSSS** | -15.91 | **-15.93** | **-15.65** | -12.6 | **-11.09** | **-9.86** | -14.2 | **-13.27** | **~-10.9** (a) | -14.6 | **-13.48** | **-11.25** |
+| chirp-256 | -14.05 | -14.13 | -14.11 | | -6.79 | > -5 (11 % at -5) | | | | | | |
+| **MSK-DSSS** | -15.91 | **-15.93** | **-15.65** | -12.6 | **-11.09** | **-9.86** | -14.2 | **-13.27** | **> -11** (a) | -14.6 | **-13.48** | **-11.25** |
 | **ref-phase unspread** (as written) | -15.77 | **-15.83** | **-15.78** | -10.6 | **-10.44** | **-9.35** | -13.1 | **~-12.1 (s)** | | -13.6 | **-9.87** | |
 | ref-phase unspread, genie CSI | | ~-16.0 (s, 40 frames) | | | ~-10.4 (s) | | | ~-12.6 (s) | | | -13.07 | |
 | ref-phase 750 chip/s | -15.54 | ~-15.7 (s) | | | ~-9.8 (s) | | | | | | | |
 | ref-phase 1500 chip/s | -14.72 | -14.44 | -14.5: 19.5 % (b) | | -8.74 | | | ~-9.5 (s) | | | ~-9.7 (s) | |
 
-(a) at -11 dB FER 11 %, all 22 failures missed chirps; the decodable frames alone reach 10 % at
-the genie point. (b) the run was stopped at the routing change before its last two points.
+(a) the grid ends at -11 dB with FER 11 % (22 of 200), every failure a missed chirp: the crossing
+is above -11 dB and not bracketed; ~-10.9 is an extrapolation. The decodable frames alone reach 10 %
+at the genie point. (b) the run was stopped at the routing change before its last two points.
 
 **93.75 bps**
 
@@ -194,11 +232,12 @@ the genie point. (b) the run was stopped at the routing change before its last t
 | **16-FSK R1/2** | -10.29 | **-10.35** | **-10.36** | -5.4 | **-4.00** | **-4.00** | -6.2 | -6.7 |
 | 16-FSK R1/2 BICM-ID | | -10.73 | | | -4.35 | | | |
 | chirp-64 R0.53 | -10.62 | -10.53 | -10.55 | -7.0 (RAKE bound) | -4.13 | > -4 | -7.4 | -8.1 |
-| **MSK-DSSS R0.43** | -12.66 | **-12.59** | **-12.62** | -8.7 | **~-6.8** (c) | | -10.1 | -10.6 |
+| **MSK-DSSS R0.43** | -12.66 | **-12.59** | **-12.62** | -8.7 | **> -7** (c) | (c) | -10.1 | -10.6 |
 | ref-phase unspread R1/2 | -12.24 | ~-12.2 (s) | | -4.9 | > -4 (s: 16 % at -4) | | -7.3 | -8.1 |
 
-(c) 11 % at -7 dB, the grid's last point. Moderate / Poor at 93.75 bps were not run (routed to the
-Windows sweep, §11); the MI theory is there.
+(c) genie: 11 % at -7 dB, the grid's last point, so the crossing is above -7 dB (~-6.8 is a
+projection); the real-sync run has only its -13 dB point. Moderate / Poor at 93.75 bps were not run
+(routed to the Windows sweep, §11); the MI theory is there.
 
 **Gains over 16-FSK at FER 10 % (dB)**
 
@@ -207,8 +246,8 @@ Windows sweep, §11); the MI theory is there.
 | 16-FSK BICM-ID (receiver only) | +0.79 / +0.77 | +0.76 / +0.72 | ~+1.1 (s) / - | ~+0.9 (s) / - | +0.38 / +0.35 |
 | 64-FSK | +0.51 / +0.50 | +0.69 / +0.64 | +0.65 / - | +0.71 / - | |
 | chirp-128 | +1.32 / +1.27 | +0.53 / +0.21 | -0.11 / - | +0.15 / - | |
-| chirp-256 | +1.89 / +1.83 | -1.37 / ~-2.8 | | | |
-| **MSK-DSSS** | **+3.69 / +3.37** | **+2.93 / +1.98** | **+3.11 / ~+1.3** | **+3.06 / +1.11** | **+2.24 / ~+2.8** |
+| chirp-256 | +1.89 / +1.83 | -1.37 / < -2.9 (real > -5) | | | |
+| **MSK-DSSS** | **+3.69 / +3.37** | **+2.93 / +1.98** | **+3.11 / < +1.4** (crossing above -11, ~+1.3 extrapolated) | **+3.06 / +1.11** (bracketed, 1.108) | **+2.23** (bracketed) **/ ~+2.8** (a projection: genie crossing above -7) |
 | **ref-phase unspread** (as written) | **+3.59 / +3.50** | **+2.28 / +1.47** | ~+1.9 (s) / - | **-0.55** / - | ~+1.85 (s) / < 0 (s) |
 | ref-phase 1500 chip/s | +2.20 / - | +0.58 / - | | | |
 
@@ -255,21 +294,33 @@ had to be built from the whole known symbol.
   better than 16-FSK's -6.36: one flat Rayleigh-like fade at 1500 Hz, no frequency diversity.
   1500 chip/s: -8.74 (+0.6): the as-written single correlator collects one of Good's two paths
   (one chip apart), the other is interference.
-- **Tracking loss** (as written vs perfect CSI for the same correlator, genie sync):
+- **Gap to a true-data oracle** (as written vs "perfect CSI" for the same correlator, genie sync;
+  that CSI is built per bit from the noiseless signal and the *true* data, so the gap is to an
+  oracle, not a pure tracking loss):
 
-  | | as written | perfect CSI | loss | whole symbol known (data-aided bound) |
+  | | as written | perfect CSI (true-data oracle) | gap | whole symbol known (data-aided bound) |
   | --- | ---: | ---: | ---: | ---: |
   | AWGN | -15.83 | ~-16.0 (s, 40 frames) | ~0.1 | |
   | Good (0.1 Hz) | -10.44 | ~-10.4 (s) | ~0 | ~-10.4 (s) |
   | Moderate (0.5 Hz) | ~-12.1 (200 + s) | ~-12.6 (s) | ~0.5 | |
-  | Poor (1 Hz) | **-9.87** | **-13.07** | **3.2 dB** | ~-12.1 (s) |
+  | Poor (1 Hz) | **-9.87** | **-13.07** | **3.20 dB** | ~-12.1 (s) |
 
   The paper named this its main risk, and it shows: as written, the arm on Poor is **0.55 dB
-  worse than 16-FSK**. Splitting the 3.2 dB: the data-aided bound uses the same smoother and
+  worse than 16-FSK**. Splitting the 3.20 dB gap (to a true-data oracle): the data-aided bound uses the same smoother and
   suffers the same intersymbol interference (Poor's second path is 96 samples late, 37 % of a
   bit, and the specified single correlator has no equaliser), differing only in 4x the
-  estimation energy, and it recovers ~2.2 dB; so 2.2-3.2 dB is estimation (the rest may be ISI,
-  which the perfect-CSI bound absorbs because it is built per bit from the noiseless signal).
+  estimation energy, and on a smoke point it recovers ~2.2 dB; so up to 2.2-3.2 dB may be
+  estimation (the rest may be ISI, which the perfect-CSI bound absorbs because it is built per bit
+  from the noiseless signal). The ~2.2 dB rests on that smoke point until the pending rows
+  (`ref0wknown`, `ref0wcsi`, full_curves.sh) run.
+- **The reviewer's oblique (data-null) reference projection** is now an option
+  (`--ref-proj oblique`, ref_wave.cpp): it reads h for either data bit (the plain projection reads
+  h (1 + 0.472 j d)) at a noise penalty of 10 log10(C / (C - X^2 / S)) = 0.33512 dB on the channel
+  observation only, the smoother's variance taking the same denominator
+  (`bottom_study --wave ref --self-test`: noise-free |h_obs - h| / |h| < 1e-6 for d = +-1, unspread
+  and 1500 chip/s; 400,000 noise bits give 0.338 dB; the data statistic's noise unchanged and
+  uncorrelated with the observation's). Not measured on seeds 52201-52400: that comparison needs
+  its own agreement.
   Per bit, the reference projection is at about -7 dB SNR at -13 dB [C], against a coherence time
   of ~0.3 s (~60 bits) on Poor. Part of the loss may be this study's choice of smoother (the CV
   kernel width); the specification does not fix one [open]. MSK-DSSS's decision-directed passes
@@ -280,7 +331,7 @@ had to be built from the whole known symbol.
 **Verdict on the arm**: on AWGN it is as good as MSK-DSSS (within 0.1 dB) with the simplest
 transmitter and the lowest PAPR, because both are coherent BPSK on the same code. On fading it
 loses to MSK-DSSS everywhere: no frequency diversity unspread, no RAKE spread, and its
-reference-only channel estimate (as built here) loses 2.2-3.2 dB on Poor. Its useful idea is the continuous reference (no pilot slots, trivial
+reference-only channel estimate (as built here) sits 3.2 dB from a true-data oracle on Poor. Its useful idea is the continuous reference (no pilot slots, trivial
 timing); its missing pieces are exactly MSK-DSSS's receiver (multipath combining and
 decision-directed estimation), at which point it is a spread coherent BPSK with 1/4 reference
 energy instead of 1/8 pilots.
@@ -333,9 +384,9 @@ real sync, AWGN (100 frames a point unless marked; seeds from 52201):
 The drift search (scratch, `--drift`): the pilots' 0.128 s block energies on a delay grid wide
 enough for +-250 ppm (-128..+248 samples), each block shifted by rho t_b with linear
 interpolation, rho on a 2 ppm grid jointly with the coarse CFO; then the baseband is resampled by
-1 + rho and the normal receiver runs. Its estimate scatters by about +-12 ppm rms at -15.5 dB
-(12 frames each at 0 and -150 ppm, and at +100 ppm on an earlier, coarser grid [M]), which leaves at most ~6 samples at the frame's end:
-harmless against a 48-sample pulse. **A coherent spread rung must carry this; a narrowband or
+1 + rho and the normal receiver runs. Its estimate scatters by about 12 ppm rms at -15.5 dB
+(12 frames each at 0 and -150 ppm, and at +100 ppm on an earlier, coarser grid [M]): 5.90 samples
+rms at the frame's end (10.24 s), a scatter, not a bound; small against a 48-sample pulse. **A coherent spread rung must carry this; a narrowband or
 FSK rung barely notices.** robust_fer's 16-FSK figure for 100 ppm is 0.17 dB on the 50 % point
 [D].
 
@@ -358,8 +409,8 @@ misses for every candidate, so one row serves all; 200 frames per cell):
   to bite at -16.5 (1.5 %) and its 50 % point is about -19 dB [D].
 - **Fading: the chirp is already the limit.** Its misses alone reach 10 % at about -11.1 dB
   (Good), -10.8 (Moderate) and -11.5 (Poor) [M]. Every candidate whose frame decodes below that
-  is capped there: MSK-DSSS's genie points on Moderate / Poor (-13.3 / -13.5) become -10.9 /
-  -11.25 with real sync, and at -11 dB on Moderate every one of its 22 failures (of 200) was a
+  is capped there: MSK-DSSS's genie points on Moderate / Poor (-13.3 / -13.5) become above -11
+  (not bracketed; ~-10.9 extrapolated) / -11.25 with real sync, and at -11 dB on Moderate every one of its 22 failures (of 200) was a
   missed chirp [M]. Even 16-FSK loses 0.3-0.6 dB to it on fading today.
 - **What it would need**: a second, time-diverse way to find the frame. A 1.2 s chirp sits
   inside one fade (coherence time about 1 / (2 pi sigma_f) = 3.2 s on Good, 0.6 s on Moderate
@@ -423,11 +474,11 @@ receiver correlates by brute force, not FFT).
 
 | Candidate | TX | RX | Risk |
 | --- | --- | --- | --- |
-| 16-FSK BICM-ID | none | the demapper takes the decoder's extrinsic, 4 passes | **low**: receiver only, no wire change; the CRC judges every pass |
+| 16-FSK BICM-ID | none | the demapper takes the decoder's extrinsic, 4 passes | **low**: receiver only, no wire change; in production the CRC judges every pass (here a perfect judge did, §1: each extra pass adds CRC trials, whose false-accept cost is not measured here) |
 | 64-FSK | new tone set | as 16-FSK | low; wire change for +0.5-0.7 dB |
 | chirp keying | new | dechirp/FFT, pilot profile | low to build, but no fading gain: not worth a wire change |
-| MSK-DSSS | trivial (OQPSK half-sine chips, a PN and a pilot grid) | the largest: profile + fingers, joint LS, CV smoother, DD passes, CFO search, **drift search** | **medium**: every part exists here and measured; the risks are drift (handled, §7), Poor's CFO phantom (+-8 Hz search covers v2's <= 5.8 Hz [D]), chirp timing spread on Poor (rms 30-47 samples [M]; the delay grid spans -48..+168), and DD self-confirmation (v1's failure [D]: here DD uses the decoder's soft posteriors only after a failed CRC, and the CRC decides) |
-| reference-phase unspread | trivial | simplest coherent receiver | low to build; **its weakness is physical**: no frequency diversity (one flat fade at 1500 Hz) and a reference-only estimate that lost 2.2-3.2 dB on 1 Hz Doppler here (§5) |
+| MSK-DSSS | trivial (OQPSK half-sine chips, a PN and a pilot grid) | the largest: profile + fingers, joint LS, CV smoother, DD passes, CFO search, **drift search** | **medium**: every part exists here and measured; the risks are drift (handled, §7), Poor's CFO phantom (+-8 Hz search covers v2's <= 5.8 Hz [D]), chirp timing spread on Poor (rms 30-47 samples [M]; the delay grid spans -48..+168), and DD self-confirmation (v1's failure [D]: here DD uses the decoder's soft posteriors only after a failed decode, and a perfect judge decides, §1; with the wire's CRC the passes add CRC trials) |
+| reference-phase unspread | trivial | simplest coherent receiver | low to build; **its weakness is physical**: no frequency diversity (one flat fade at 1500 Hz) and a reference-only estimate 3.2 dB from a true-data oracle on 1 Hz Doppler here (§5) |
 | reference-phase spread | trivial | needs a RAKE and drift tracking the specification does not have | medium; loses 1.4 dB to the 300-2700 Hz band at 1500 chip/s |
 
 
@@ -438,7 +489,8 @@ constant-envelope band-spread BPSK (MSK-DSSS: 2000 chip/s half-sine offset-QPSK 
 coded bit, 1 slot in 8 a pilot, RAKE fingers, a cross-validated kernel channel estimate,
 decision-directed passes from the decoder's soft output, a pilot drift search) decodes the same
 480-bit frame **3.7 dB (genie) / 3.4 dB (real sync) lower than 16-FSK on AWGN and ~3 dB lower on
-ITU Good, Moderate and Poor** (genie sync), 2.2-2.8 dB at 93.75 bps; at 93.75 bps it needs less
+ITU Good, Moderate and Poor** (genie sync), 2.2 dB at 93.75 bps on AWGN (bracketed; Good's ~2.8
+is a projection past the grid's end); at 93.75 bps it needs less
 SNR on AWGN (-12.6) than 16-FSK does at half the rate (-12.24). It costs ~0.6 dB of pilots, the
 same PAPR as 16-FSK and tens of ms of CPU a frame. **Noncoherent M-ary is not the answer**: 64-ary
 buys 0.25-0.5 dB at the code floor (the paper's 0.16 / 0.47 dB claim holds), 64-FSK +0.5-0.7 dB in
@@ -447,14 +499,15 @@ the full chain, and chirp keying gains on AWGN only by raising its code rate (M 
 specified** equals MSK-DSSS on AWGN (+3.5 dB, lowest PAPR) but gains only +1.5-2.3 dB on Good,
 nothing at 1 % FER there, and is 0.55 dB worse than 16-FSK on Poor (tracking, §5).
 
-**But the session floor is not the data frame's.** With real sync the chirp's misses cap every
-candidate on fading near -11 dB (MSK-DSSS's real-sync gain shrinks to +2.0 Good, +1.3 Moderate,
-+1.1 Poor), and the tone ACK fails 5 % at -12 dB on AWGN. A new rung alone would move the AWGN
+**But the session floor is not the data frame's.** With real (truth-associated) sync the chirp's misses cap every
+candidate on fading near -11 dB (MSK-DSSS's real-sync gain shrinks to +2.0 Good, +1.11 Poor, and
+on Moderate under +1.4: its crossing lies above -11 dB, ~+1.3 extrapolated), and the tone ACK fails 5 % at -12 dB on AWGN. A new rung alone would move the AWGN
 session floor by ~0 dB (ACK-bound) and the fading floor by ~1-2 dB.
 
 So, in order (each slice is measurable on its own, smallest first):
 1. **16-FSK BICM-ID, receiver only, no wire change** (now): rx feeds the turbo decoder's
-   extrinsic back to the 16-FSK demapper, up to 4 passes, the CRC judging each. Measured on the
+   extrinsic back to the 16-FSK demapper, up to 4 passes, the CRC judging each (measured here
+   under a perfect judge, §1; the passes' CRC false-accept cost is to measure in the gate). Measured on the
    data frame: +0.79 dB AWGN, +0.76 Good (genie), +0.72 Good real, +0.38 at R1/2 [M]. Apply the
    same to the tone ACK and the 16-FSK CONNECT (ACK effect not measured [A]). Gate: robust_fer
    rung 1/2 rows and ack_probe, 200 frames, seeds of the doc.
@@ -490,8 +543,11 @@ code_floor`.
 `bottom_study --wave fsk16|mfsk|css|dsss|ref [--m M] [--pilot P] [--sf SF] [--passes N]
 [--rate-den 2] [--frame-s S] [--chip-rate C] [--est ref|genie|known] [--drift] [--clock-ppm P]
 --channel awgn|good|moderate|poor --sync genie|real --snr S1,S2,... --frames 200 --seed0 52201
---jobs J` prints one row per SNR (snr frames fails fer lo95 hi95 chirp_miss timing_rms cfo_rms
-passes iters rx_ms papr). Frame f runs on seed seed0 + f whatever the thread count.
+--jobs J [--frame-log FILE] [--ref-proj plain|oblique]` prints one row per SNR (snr frames fails
+fer lo95 hi95 chirp_miss timing_rms cfo_rms passes iters rx_ms papr). Frame f runs on seed seed0 + f
+whatever the thread count. `--frame-log` appends one row per frame (snr seed ok|fail
+ok|chirp_miss|decode_fail timing_err cfo_err passes iters); `--energy` prints one frame's energy
+report (§1); `--wave ref --self-test` checks the oblique projection (§5).
 
 Arms (the flags that define each):
 
@@ -508,13 +564,22 @@ Arms (the flags that define each):
 
 **Full curves for the Windows desktop**: `tools/bottom_study/full_curves.sh BIN_DIR OUT_DIR
 [JOBS] [pending|measured|all]` runs every arm x channel x sync x SNR grid at 200 frames, seeds
-52201-52400, one file per curve, skipping finished files. Group `pending` (default) is what the
+52201-52400, one file per curve, skipping a file only when it already holds its whole grid at 200
+frames a point. It plans every curve first and refuses to run (exit 2) if one file name would
+hold two different curves (until 2026-12-15 the pending reference-arm curves shared names with the
+measured ones on other grids, so `all` silently kept whichever ran first; the pending ones are now
+`ref0w` / `ref750w` / `ref1500w`, bounds `ref0wcsi` / `ref0wknown` ...). After the runs it checks
+every expected file, lists the missing or short ones (MISSING / FAILED with its `.part` /
+INCOMPLETE with the SNRs lacking 200 frames) and exits 1 unless all are complete; "done" is
+printed only then. Group `pending` (default) is what the
 Mac did not finish: the reference-phase arm at 0 / 750 / 1500 chip/s on all four channels, genie
 and real, with both bounds; reference-phase and MSK-DSSS at 93.75 bps on Good / Moderate / Poor;
 16-FSK BICM-ID, 64-FSK and chirp-128 real sync on Moderate / Poor; the clock-offset rows at +100
 and -150 ppm. Group `measured` re-runs this note's 200-frame curves and the code floors as a
-cross-machine check. Sizes (dry-run with a stub binary): `pending` 91 curves, 672 SNR points,
-134,400 frames; `measured` 67 curves; `all` 149 (+ code floors). Rough cost of `pending`: a few
+cross-machine check (code floors one file per code, `code_floor_<mode><m>_<air>.txt`). Sizes
+(dry-run with a stub binary): `pending` 91 curves, 672 SNR points, 134,400 frames; `measured` 66
+curves and 12 code floors; `all` 169 (the three pending reference-arm curves on the Good grid now
+repeat measured ones under their own names). Rough cost of `pending`: a few
 CPU-hours, about an hour on 8 threads [A, from the per-frame receiver times of §9 plus the
 channel simulation]. Summarise with `python3 tools/bottom_study/summarize.py OUT_DIR` (FER 10 % / 1 % crossings,
 log-interpolated). Theory: `capacity.py` (CM/BICM limits), `fading_theory.py
