@@ -1,4 +1,4 @@
-# Short call: the answer's neighbour test (plan 3, for review before any seed)
+# Short call: the answer's neighbour test (plan 3; approved by Mac with two conditions)
 
 Mac, after the address-distance decision: the caller accepts only answers from the address it
 called, but the answer is a (14, 8) code with d = 7. So an answer at distance 7 from one of the
@@ -50,24 +50,40 @@ segments of the normalised energy on w's tones.
   that is the price of the answer's 8 payload bits.
 - The source pins them rounded up and checks them against the law at startup, as plan 2.
 
-**The caller's noise reference, an open choice for review.**
-- The caller has just keyed its call. It hears again only after its deaf-after, and then waits
-  at most the 1.5 s envelope, so a 2 s idle lead like the callee's is not available.
-- Proposed: the call bank's bins during the answer's own segments. These are orthogonal to the
-  answer's tones on aligned segments, but leak at the CFO bins' offsets (session.md: a 4.8 Hz
-  error leaves -23 dB in the other bank).
-- A loud answer therefore inflates its own noise estimate. That is conservative: a raised
-  estimate lowers every normalised energy, so less is accepted.
-- Its law under noise is checked in the null run.
-- The alternative is the gap between the caller's deaf-after and the answer's chirp: up to 1.5 s
-  minus the chirp, often far shorter.
+**The caller's noise reference (Mac: the call bank during the answer, under condition 1).**
+- The caller has just keyed its call. It hears again only after its deaf-after, and then waits at
+  most the 1.5 s envelope, so a 2 s idle lead like the callee's is not available.
+- The reference is the call bank's 16 tones over the answer's own 14 segments, 224 bins. It is
+  concurrent, so it tracks HF's moving floor (QRM, static crashes), which a pre-chirp gap cannot.
+  A loud answer, or an overlapping caller, only inflates it: a raised estimate lowers every
+  normalised energy, so D shrinks and less is accepted.
+- **Spectral position (condition 1): interleaved, not disjoint.**
+  - The call tones are 468.75 + 140.625 i Hz and the answer tones 62.5 Hz above each (531.25 to
+    2640.625 Hz). So every answer tone sits between two reference tones, 62.5 Hz above one and
+    78.125 Hz below the next, across the same 2.2 kHz span.
+  - A flat average is still wrong under a tilt. A radio's SSB filter tilts several dB across the
+    passband, and shapes the signal and the antenna's noise alike: each tone's own SNR is
+    unchanged, but the noise level per tone is not. A single mean then makes high-gain tones read
+    above 1 under noise. That inflates presence, and biases D wherever w0 and a rival differ on
+    tones from different ends: the non-conservative direction.
+  - So the reference is fitted, not averaged. The 16 reference tones' means over the 14 segments
+    are fitted as a straight line in dB against frequency, and each answer tone is normalised by
+    the fit at its own frequency. That removes a linear tilt, interpolating between neighbours
+    62.5 and 78.125 Hz away, and spends 2 of the 224 degrees of freedom.
+  - The fitted normalisation has no exact law. The margins keep the 224-bin values above, an
+    approximation that the null and tilt cells check.
+  - A per-tone local reference (the two neighbouring reference tones alone, 28 bins) would follow
+    any shape, at a far heavier tail; it is the fallback if the tilt cells show an excess.
+- **The tilt model:** sim's IF filter (`sim/if_filter.hpp`) is flat in its passband and has no
+  tilt. The tilt cells need one: a linear-in-dB slope over the passband, applied to the received
+  audio (signal and noise alike). Mac decides whether it belongs in sim or study-local.
 
 **Leakage:** plan 2's analysis carries over, with Codex's certificate (k = 7 to 13). The answer's
-far class reaches k = 14, so the certificate's range must be extended to 14, or checked there,
-before the screen. The geometry is the same: tones 140.625 Hz apart within a bank, genie or chirp
+far class reaches k = 14, so the certificate is extended to k = 14 before the screen (condition 2),
+at the answer's margins and both references. The geometry is the same: tones 140.625 Hz apart within a bank, genie or chirp
 timing. The journal records the same ratios.
 
-## Runs (seeds from Mac; 400 per cell, as plan 2's screen)
+## Runs (screen seeds 61801-62200 from Mac, after the (13, 7) reproduction; 400 per cell)
 
 - **pd:** the called station answers, with a random deaf-after and rung. Cells: AWGN, Good,
   Moderate, Poor; genie and real sync; both noise references. The same grids as plan 2's pd.
@@ -81,6 +97,9 @@ timing. The journal records the same ratios.
 - **null:** noise only, on the answer bank, with per-seed counts as plan 2.
 - **role:** a call (the call bank) in the answer window, at the near grid's loud cells: it must
   never be accepted as an answer.
+- **tilt (condition 1):** pd and near (random and stress pair) behind an IF passband tilted +-6 dB
+  across 0.3-2.9 kHz (both signs), and null behind the same, on both sync branches. Here "6 dB"
+  stands for "several"; the value is to be set with Mac.
 
 **Decision rules (declared now):**
 - 0 acceptances in every near, far and role cell;
