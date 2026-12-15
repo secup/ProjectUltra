@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from paired_calls import indices
-from replay_panel import trajectories
+from replay_panel import trajectories as panels
 from score_replay import KEY, RUNGS, WINDOW, decisions, require
 
 
@@ -121,13 +121,17 @@ def summarize(blocks, rule):
                hits, hits / selected if selected else "", low, missing, len(draws))
 
 
+def trajectories(plan, partition):
+    for seed, key, arms, payload in panels(plan, partition):
+        yield seed, key, decisions(arms, payload, int(key[5]))
+
+
 def audit(plan, partition, rule, writer):
     blocks = defaultdict(lambda: defaultdict(Tally))
     writer.writerow((*KEY, "source", "burst", "target", "n", "descriptor", "eligible", "choice",
                      "missing_forecast", "missing_future",
                      "predicted_bytes", "realized_bytes", "error_bytes", "scale_Bps", "covered"))
-    for seed, key, arms, payload in trajectories(plan, partition):
-        turns = decisions(arms, payload, int(key[5]))
+    for seed, key, turns in trajectories(plan, partition):
         counts = blocks[seed]
         for s, b, n, desc, eligible, rates, after in turns:
             if s + 1 not in RUNGS:
