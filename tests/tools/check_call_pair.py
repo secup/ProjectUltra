@@ -223,6 +223,18 @@ def check_cell(root, position, row, calls, repeat=None):
     return attempted
 
 
+def check_gain(row, calls):
+    measured = "rx_gain_db" in row
+    require(math.isfinite(float(row.get("rx_gain_db", 0))), "invalid rx_gain_db")
+    for call in calls:
+        for name in ("a_clipped_samples", "b_clipped_samples"):
+            require((name in call) == measured, "incomplete clipped sample counts")
+            if measured:
+                text = call[name]
+                require(text and text.isascii() and text.isdecimal() and
+                        int(text) <= int(row["timeout_samples"]), "invalid clipped sample count")
+
+
 def check_levels(left, right, row, other):
     # Equal seeds alone don't prove that the same slow drift was applied.
     profile = row["channel"].partition("/")[2]
@@ -264,7 +276,9 @@ def check_pair(hold, repeat):
         require(a == b and a["policy"] == "no_receiver_commands", "different summaries")
         check_levels(hold, repeat, a, b)
         count = int(a["seeds"])
-        check_cell(hold, position, a, calls[index:index + count], repeat)
+        group = calls[index:index + count]
+        check_gain(a, group)
+        check_cell(hold, position, a, group, repeat)
         index += count
     require(index == len(calls), "unexpected calls")
     print(f"{index} matching whole calls, {len(left)} cells")

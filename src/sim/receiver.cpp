@@ -1,6 +1,7 @@
 #include "sim/receiver.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <span>
 
 #include "base/units.hpp"
@@ -25,7 +26,9 @@ float Receiver::step(float air, bool keyed) {
     double audio = antenna;
     if (filter_) audio = filter_->step(dsp::Complex(static_cast<float>(antenna), 0.0f)).real();
     if (keyed) return 0.0f;
-    return static_cast<float>(std::clamp(gain_ * audio, -1.0, 1.0));
+    const double input = gain_ * audio;
+    if (std::abs(input) > 1.0) ++clipped_samples_;
+    return static_cast<float>(std::clamp(input, -1.0, 1.0));
 }
 
 }  // namespace ultra::sim

@@ -14,7 +14,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_call_pair import check_cell, check_levels
+from check_call_pair import check_cell, check_gain, check_levels
 
 
 SETTINGS = ("channel", "geometry", "initial_rung", "file_bytes", "peak", "dial_hz",
@@ -60,7 +60,18 @@ def load(root, arm):
         calls[seed] = call
     for _, row, calls in cells.values():
         require(len(calls) == int(row["seeds"]), "missing seed")
+        check_gain(row, calls.values())
     return cells
+
+
+def settings_for(left, right):
+    # Reports without an explicit gain use the simulator's unity setting.
+    if not any("rx_gain_db" in row for arm in (left, right) for _, row, _ in arm.values()):
+        return SETTINGS
+    for arm in (left, right):
+        for _, row, _ in arm.values():
+            row["rx_gain_db"] = float(row.get("rx_gain_db", 0))
+    return (*SETTINGS, "rx_gain_db")
 
 
 def check_outcomes(arms):
@@ -256,6 +267,7 @@ def compare(hold, commands, diagnostic, require_command):
     right = load(commands, "commands")
     require(left.keys() == right.keys(), "different SNRs")
     check_outcomes(((hold, left), (commands, right)))
+    settings = settings_for(left, right)
     pairs, summaries, changes = [], [], []
     moved = False
     for snr, (i, a, calls_a) in left.items():
@@ -263,7 +275,7 @@ def compare(hold, commands, diagnostic, require_command):
         if require_command:
             require(a["policy"] == "no_receiver_commands" and
                     b["policy"] == "ofdm_rate_commands", "wrong controller policies")
-        for key in SETTINGS:
+        for key in settings:
             require(a[key] == b[key], f"different {key} at {snr} dB")
         require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
         check_levels(hold, commands, a, b)
@@ -283,10 +295,10 @@ def compare(hold, commands, diagnostic, require_command):
             rates.append(rate_b - rate_a)
             elapsed.append(time_b - time_a)
             pairs.append((snr, seed, rates[-1], elapsed[-1]))
-        summaries.append((snr, *(a[k] for k in SETTINGS), a["policy"], b["policy"],
+        summaries.append((snr, *(a[k] for k in settings), a["policy"], b["policy"],
                           *estimate(rates), *estimate(elapsed)))
     require(not require_command or moved, "no applied command changed a DATA transmission")
-    return pairs, summaries, changes
+    return pairs, summaries, changes, settings
 
 
 def write(path, fields, data):
@@ -297,13 +309,13 @@ def write(path, fields, data):
 
 
 def report(hold, commands, out, diagnostic, require_command):
-    pairs, summaries, changes = compare(hold, commands, diagnostic, require_command)
+    pairs, summaries, changes, settings = compare(hold, commands, diagnostic, require_command)
     out.mkdir()
     write(out / "pairs.csv", ("snr_db", "seed", "delta_bps", "delta_elapsed_s"), pairs)
     if diagnostic:
         write(out / "decisions.csv", DETAIL, changes)
     write(out / "summary.csv",
-          ("snr_db", *SETTINGS, "hold_policy", "commands_policy", "mean_delta_bps",
+          ("snr_db", *settings, "hold_policy", "commands_policy", "mean_delta_bps",
            "bps_low95", "bps_high95", "mean_delta_elapsed_s", "elapsed_low95_s",
            "elapsed_high95_s"), summaries)
 

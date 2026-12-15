@@ -4,6 +4,7 @@
 // transfer_sweep): A has a file queued and calls B; the run ends once both ends have their
 // transfer's verdict, when A's call fails, or at the timeout.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -25,10 +26,12 @@ struct TransferCell {
     std::size_t file_bytes = 1024;
     double timeout_s = 1800.0;
     RungCode first_rung{1};
-    sim::LevelProfile level{};  // Common to both directions on the air clock.
+    sim::LevelProfile level{};         // Common to both directions on the air clock.
+    std::optional<double> rx_gain_db;  // Both receivers, after noise. Omitted uses unity.
 };
 
 struct TransferResult {
+    std::array<std::uint64_t, 2> clipped_samples{};  // A then B, before the cards resample.
     double elapsed_s = 0.0;  // call start through both verdicts, or the timeout
     // The only success: B took a file equal to A's, A had it acknowledged (FileSent), and neither
     // end reported TransferFailed, by the timeout.

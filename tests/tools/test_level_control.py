@@ -1,4 +1,4 @@
-"""Compare the unmodified and profile-capable executables on one stationary channel."""
+"""Check the unchanged default and explicit zero settings on one stationary channel."""
 
 import csv
 from pathlib import Path
@@ -9,17 +9,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_call_pair import check_pair, require, rows
 
 
+def check_unity(fixed, gain):
+    reference, = rows(fixed / "summary.csv")
+    measured, = rows(gain / "summary.csv")
+    require(measured.pop("rx_gain_db") == "0" and reference == measured, "wrong gain summary")
+    calls = rows(gain / "calls.csv")
+    for call in calls:
+        require(call.pop("a_clipped_samples") == call.pop("b_clipped_samples") == "0",
+                "unexpected clipped sample")
+        name = f"{call['cell']}-{call['seed']}.csv"
+        require((fixed / name).read_bytes() == (gain / name).read_bytes(), "gain changed " + name)
+    require(calls == rows(fixed / "calls.csv"), "gain changed calls")
+
+
 def exercise(before, after, root):
     require(not before.samefile(after), "supply the two builds")
     root.mkdir()
     left, right, zero = (root / name for name in ("before", "after", "zero"))
+    unity = root / "unity"
     # A whole call over Watterson, with nonzero dial and clock errors.
     # Changing any random stream or either direction's gain can change the trace.
     common = ["--arm", "hold", "--rung", "4", "--fading", "poor", "--snr-db", "8",
               "--dial-hz", "7.3", "--clock-ppm", "100", "--file-bytes", "2048",
               "--seed", "1071", "--seeds", "8", "--jobs", "5", "--timeout-s", "60"]
     for program, out, options in ((before, left, []), (after, right, []),
-                                  (after, zero, ["--levels", "0,0,60,0"])):
+                                  (after, zero, ["--levels", "0,0,60,0"]),
+                                  (after, unity, ["--rx-gain-db", "0"])):
         subprocess.run([program.resolve(), *common, *options, "--out", out], check=True)
     files = {"summary.csv", "calls.csv"} | {f"0-{s}.csv" for s in range(1071, 1079)}
     for folder in (left, right):
@@ -29,6 +44,7 @@ def exercise(before, after, root):
         if name != "summary.csv":
             require((left / name).read_bytes() == (zero / name).read_bytes(), "zero " + name)
     check_pair(left, right)
+    check_unity(left, unity)
     fixed, = rows(left / "summary.csv")
     explicit, = rows(zero / "summary.csv")
     require(fixed["channel"] == "poor" and explicit.pop("channel") == "poor/levels" and

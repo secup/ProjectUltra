@@ -24,13 +24,23 @@ namespace ultra::sweep {
 bool configureCalls(Plan& plan, const Options& options) {
     if (!options.contains("arm"))
         return !options.contains("rung") && !options.contains("geometry") &&
-               !options.contains("out") && !options.contains("qsb") && !options.contains("levels");
+               !options.contains("out") && !options.contains("qsb") &&
+               !options.contains("levels") && !options.contains("rx-gain-db");
     if (!options.contains("rung") || !options.contains("out") || options.at("out").empty() ||
         (options.contains("geometry") && options.at("geometry") != "wide"))
         return false;
     plan.arm = options.at("arm");
     plan.output = options.at("out");
     if (plan.arm != "hold" && plan.arm != "commands") return false;
+    if (options.contains("rx-gain-db")) {
+        const auto db = parseNumber(options.at("rx-gain-db"));
+        if (!db) return false;
+        // A unit sample scaled by this ratio must fit the card's float format.
+        const double gain = amplitudeRatioFromDb(*db);
+        if (gain < std::numeric_limits<float>::min() || gain > std::numeric_limits<float>::max())
+            return false;
+        plan.cell.rx_gain_db = *db;
+    }
     if (!options.contains("jobs")) plan.jobs = defaultJobs();
     if (!options.contains("seed")) plan.first_seed = 1001;
     if (!validCallSeeds(plan.first_seed, plan.seeds) || plan.cell.file_bytes > link::kMaxFileBytes)
@@ -59,11 +69,16 @@ struct CellResult {
     std::size_t rescued = 0;
 };
 
+struct CallDetail {
+    TraceSummary trace;
+    std::array<std::uint64_t, 2> clipped_samples;
+};
+
 std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::ostream& detail) {
     const auto limits = ceilings(engine::kDataOfdmGeometry, plan.cell.first_rung, plan.snrs[row]);
     if (!limits) return std::nullopt;
     std::vector<CallSample> samples(plan.seeds);
-    std::vector<TraceSummary> traces(plan.seeds);
+    std::vector<CallDetail> calls(plan.seeds);
     runSeeds(samples.size(), plan.jobs, [&](std::size_t i) {
         const auto seed = plan.first_seed + i;
         const auto cell = trialFor(plan, row, seed);
@@ -83,7 +98,7 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         if (!trace || (run.a_sent && trace->acknowledged != cell.file_bytes) ||
             (run.b_received && trace->covered != cell.file_bytes))
             throw std::runtime_error("invalid call log " + name);
-        traces[i] = std::move(*trace);
+        calls[i] = {std::move(*trace), run.clipped_samples};
         log.close();
         if (!log) throw std::runtime_error("incomplete call log");
     });
@@ -93,7 +108,7 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
     CellResult result{*limits, *summary};
     for (std::size_t i = 0; i < samples.size(); ++i) {
         const auto& sample = samples[i];
-        const auto& trace = traces[i];
+        const auto& [trace, clipped_samples] = calls[i];
         result.reread += trace.reread;
         result.rescued += trace.rescued;
         detail << row << ',' << plan.snrs[row] << ',' << plan.first_seed + i << ','
@@ -102,7 +117,9 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         detail << ',' << sample.delivered_bytes << ',' << trace.sent_rungs << ','
                << trace.acknowledged << ',' << trace.covered << ','
                << kFiles.at(static_cast<std::size_t>(sample.file_verdict)) << ',' << trace.reread
-               << ',' << trace.rescued << '\n';
+               << ',' << trace.rescued;
+        if (plan.cell.rx_gain_db) detail << ',' << clipped_samples[0] << ',' << clipped_samples[1];
+        detail << '\n';
     }
     return result;
 }
@@ -115,7 +132,7 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
            "file_bytes,first_seed,seeds,mean_bps,mean_low95,mean_high95,pooled_bps,pooled_low95,"
            "pooled_high95,connect_s,failures,failed_s,worst,geometry,peak,dial_hz,clock_ppm,"
            "keying,timeout_samples,corrupt_files,reread,rescued"
-        << (varying ? ",snr_reference" : "") << '\n'
+        << (varying ? ",snr_reference" : "") << (plan.cell.rx_gain_db ? ",rx_gain_db" : "") << '\n'
         << std::setprecision(17);
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& [limit, s, reread, rescued] = rows[i];
@@ -131,7 +148,9 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
             << kPeak << ',' << radios.dial_hz << ',' << radios.clock_ppm << ','
             << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << ','
             << s.corrupt_files << ',' << reread << ',' << rescued
-            << (varying ? ",pep_over_noise_3khz" : "") << '\n';
+            << (varying ? ",pep_over_noise_3khz" : "");
+        if (plan.cell.rx_gain_db) out << ',' << *plan.cell.rx_gain_db;
+        out << '\n';
     }
 }
 
@@ -148,7 +167,8 @@ int measureCalls(const Plan& plan) {
     std::ofstream detail(plan.output / "calls.csv");
     if (!detail) return 2;
     detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs,acknowledged_bytes,"
-              "covered_bytes,file_verdict,reread,rescued\n"
+              "covered_bytes,file_verdict,reread,rescued"
+           << (plan.cell.rx_gain_db ? ",a_clipped_samples,b_clipped_samples" : "") << '\n'
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.snrs.size(); ++i) {

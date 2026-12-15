@@ -15,7 +15,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_call_pair import check_cell, check_levels
-from paired_calls import SETTINGS, estimate, indices, interval, load, outcome, require, write
+from paired_calls import estimate, indices, interval, load, outcome, require, settings_for, write
 
 
 def verified(root, forbid_reread=False):
@@ -58,9 +58,10 @@ def compare(baseline, candidate, require_reread=False):
         require(any(int(row["reread"]) > 0 for _, row, _ in right.values()),
                 "candidate never attempted a settled reread")
     pairs, summaries = [], []
+    settings = settings_for(left, right)
     for snr, (_, a, calls_a) in left.items():
         _, b, calls_b = right[snr]
-        for key in SETTINGS:
+        for key in settings:
             require(a[key] == b[key], f"different {key} at {snr} dB")
         require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
         check_levels(baseline, candidate, a, b)
@@ -76,17 +77,17 @@ def compare(baseline, candidate, require_reread=False):
                           size_a, size_b, time_a, time_b, rates[-1], elapsed[-1],
                           ca.get("reread"), ca.get("rescued"), cb.get("reread"), cb.get("rescued")))
         pooled = pooled_delta([calls_a[k] for k in seeds], [calls_b[k] for k in seeds])
-        summaries.append((snr, *(a[k] for k in SETTINGS),
+        summaries.append((snr, *(a[k] for k in settings),
                           *(row.get(k) for row in (a, b) for k in METRICS),
                           *pooled, *estimate(rates), *estimate(elapsed)))
-    return pairs, summaries
+    return pairs, summaries, settings
 
 
 METRICS = ("pooled_bps", "failures", "failed_s", "corrupt_files", "reread", "rescued")
 
 
 def report(baseline, candidate, out, require_reread=False):
-    pairs, summaries = compare(baseline, candidate, require_reread)
+    pairs, summaries, settings = compare(baseline, candidate, require_reread)
     out.mkdir()
     write(out / "pairs.csv",
           ("snr_db", "seed", "baseline_verdict", "candidate_verdict",
@@ -94,7 +95,7 @@ def report(baseline, candidate, out, require_reread=False):
            "candidate_elapsed_s", "delta_bps", "delta_elapsed_s", "baseline_reread",
            "baseline_rescued", "candidate_reread", "candidate_rescued"), pairs)
     write(out / "summary.csv",
-          ("snr_db", *SETTINGS, *(f"{arm}_{k}" for arm in ("baseline", "candidate")
+          ("snr_db", *settings, *(f"{arm}_{k}" for arm in ("baseline", "candidate")
                                  for k in METRICS),
            "pooled_delta_bps", "pooled_low95", "pooled_high95", "mean_delta_bps",
            "bps_low95", "bps_high95", "mean_delta_elapsed_s", "elapsed_low95_s",

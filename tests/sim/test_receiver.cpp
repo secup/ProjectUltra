@@ -122,6 +122,28 @@ ULTRA_TEST(rxGainScalesAndTheCardClips) {
     CHECK_NEAR(loud.step(0.05f, false), 0.5, 1e-6);
 }
 
+ULTRA_TEST(receiverCountsOnlySamplesChangedByClipping) {
+    Receiver unity({}, Random(1));
+    Receiver loud({.rx_gain_db = 10.0}, Random(1));
+    // 1500 Hz at 48 kHz gives 32 samples per cycle. At +10 dB a half-scale
+    // sine clips when |sin| > 2/sqrt(10), at indices 4..12 and 20..28.
+    for (int n = 0; n < 32; ++n) {
+        const float sample = static_cast<float>(0.5 * std::sin(2 * std::numbers::pi * n / 32));
+        CHECK(unity.step(sample, false) == sample);
+        loud.step(sample, false);
+    }
+    CHECK(loud.clippedSamples() == 18);
+    CHECK(loud.step(1.0F, true) == 0.0F);
+    CHECK(loud.clippedSamples() == 18);
+    CHECK(unity.step(1.0F, false) == 1.0F);
+    CHECK(unity.step(-1.0F, false) == -1.0F);
+    CHECK(unity.clippedSamples() == 0);
+    const float over = std::nextafter(1.0F, 2.0F);
+    CHECK(unity.step(over, false) == 1.0F);
+    CHECK(unity.step(-over, false) == -1.0F);
+    CHECK(unity.clippedSamples() == 2);
+}
+
 ULTRA_TEST(keyedReceiverHearsZeros) {
     for (const bool filtered : {false, true}) {
         ReceiverConfig config{.noise_sigma = 0.1};

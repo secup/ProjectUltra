@@ -6,6 +6,7 @@
 // has the antenna and the radio mutes its audio: the sound card hears zeros.
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 
 #include "dsp/fir.hpp"
@@ -28,6 +29,9 @@ class Receiver {
     // Returns the sound card's sample, within its full scale of -1..1.
     float step(float air, bool keyed);
 
+    // Samples changed by the card's clamp, before resampling.
+    std::uint64_t clippedSamples() const { return clipped_samples_; }
+
     // Output sample n carries air sample n - latencySamples(): the IF filter's delay.
     std::size_t latencySamples() const { return latency_; }
 
@@ -37,6 +41,7 @@ class Receiver {
     std::optional<dsp::FftFir> filter_;
     std::size_t latency_ = 0;
     double gain_;
+    std::uint64_t clipped_samples_ = 0;
 };
 
 }  // namespace ultra::sim

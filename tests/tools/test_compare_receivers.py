@@ -99,6 +99,20 @@ class Receivers(unittest.TestCase):
             self.assertIn(error, result.stderr)
             self.assertFalse(self.out.exists())
 
+    def test_gain_is_matched_but_clipping_can_differ(self):
+        for folder, gain, hits in ((self.a, -40, 0), (self.b, 10, 3)):
+            row, = read(folder / "summary.csv")
+            write(folder / "summary.csv", [dict(row, rx_gain_db=gain)])
+            calls = read(folder / "calls.csv")
+            write(folder / "calls.csv", [dict(c, a_clipped_samples=hits, b_clipped_samples=0)
+                                         for c in calls])
+        self.compare("different rx_gain_db")
+        row, = read(self.a / "summary.csv")
+        write(self.a / "summary.csv", [dict(row, rx_gain_db=10)])
+        self.compare()
+        row, = read(self.out / "summary.csv")
+        self.assertEqual(float(row["rx_gain_db"]), 10)
+
     def test_only_an_observed_reread_can_prove_the_mechanism_ran(self):
         self.compare("missing reread evidence", require_reread=True)
         add_counts(self.a)

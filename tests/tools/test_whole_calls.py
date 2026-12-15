@@ -47,7 +47,9 @@ class SweepPlan(unittest.TestCase):
         for case in ({"geometry": "narrow"}, {"rung": "3"}, {"rung": None},
                      {"rung": "260"}, {"seeds": "4"}, {"seed": "54197"},
                      {"seed": "55400"}, {"seeds": str(2**64 - 1)}, {"arm": "auto"},
-                     {"arm": None}, {"snr-db": "3,3"}, {"out": None}):
+                     {"arm": None}, {"snr-db": "3,3"}, {"out": None},
+                     {"rx-gain-db": "nan"}, {"rx-gain-db": "1e6"}, {"rx-gain-db": "-1e6"},
+                     {"arm": None, "out": None, "rung": None, "rx-gain-db": "10"}):
             with self.subTest(case=case):
                 run_arm(self.folder, 2, **case)
                 self.assertFalse(self.folder.exists())
@@ -95,6 +97,26 @@ class SweepPlan(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("different levels", result.stderr)
         self.assertFalse((repeat.parent / "bad").exists())
+
+    def test_gain_after_noise_reaches_both_cards(self):
+        # In the opening silence, +60 dB turns the 0.01 noise sigma into 10.
+        # Full scale is then one tenth of a standard deviation on either card.
+        run_arm(self.folder, qsb="3,60", **{"snr-db": "8", "rx-gain-db": "+60"})
+        with (self.folder / "summary.csv").open(newline="") as stream:
+            row, = csv.DictReader(stream)
+        self.assertEqual((row["channel"], row["rx_gain_db"]), ("awgn/qsb-3-60", "60"))
+        with (self.folder / "calls.csv").open(newline="") as stream:
+            calls = list(csv.DictReader(stream))
+        self.assertEqual(len(calls), 5)
+        for call in calls:
+            for key in ("a_clipped_samples", "b_clipped_samples"):
+                self.assertTrue(0 < int(call[key]) < int(row["timeout_samples"]))
+        repeat = copytree(self.folder, self.folder.parent / "repeat")
+        update_rows(repeat / "summary.csv", rx_gain_db=10)
+        result = subprocess.run([sys.executable, "-I", "-B", CHECKER, self.folder, repeat],
+                                capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("different summaries", result.stderr)
 
     def test_explicit_levels_cover_the_air_timeout(self):
         run_arm(self.folder, levels="0,0,0.01,-6,0.02,0", **{"snr-db": "8"})

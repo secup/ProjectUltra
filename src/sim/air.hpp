@@ -80,6 +80,9 @@ class Air {
 
     const VirtualCard& card(std::size_t station) const;
 
+    // Receiver input clips on the air clock, before the card resamples.
+    std::uint64_t clippedSamples(std::size_t station) const;
+
     // The truth of a pair that hears each other; the pair must be listed.
     LinkTruth truth(std::size_t from, std::size_t to) const;
 

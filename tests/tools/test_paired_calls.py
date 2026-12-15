@@ -96,6 +96,21 @@ class PairedCalls(unittest.TestCase):
             self.assertIn(error, result.stderr)
             self.assertFalse(self.out.exists())
 
+    def test_missing_gain_means_unity_and_counts_must_match_the_schema(self):
+        path = self.b / "summary.csv"
+        summary = read(path)
+        write(path, [dict(r, rx_gain_db=-40) for r in summary])
+        self.compare("clipped sample")
+        calls = read(self.b / "calls.csv")
+        for count in (-1, 9600001, 0):
+            write(self.b / "calls.csv", [dict(c, a_clipped_samples=0, b_clipped_samples=count)
+                                        for c in calls])
+            self.compare("clipped sample" if count else "different rx_gain_db")
+        write(path, [dict(r, rx_gain_db="nan") for r in summary])
+        self.compare("rx_gain_db")
+        write(path, [dict(r, rx_gain_db=0) for r in summary])
+        self.compare()
+
     def test_require_a_command_to_reach_the_next_transmission(self):
         for root in (self.a, self.b):
             with_traces(root)

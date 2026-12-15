@@ -240,8 +240,9 @@ double goodputBps(const TransferResult& result, std::size_t file_bytes) {
 }
 
 TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, CallLog* log) {
-    const std::array<sim::StationConfig, 2> configs{stationConfig(cell.radios, -1.0),
-                                                    stationConfig(cell.radios, 1.0)};
+    std::array configs{stationConfig(cell.radios, -1.0), stationConfig(cell.radios, 1.0)};
+    for (auto& config : configs)
+        config.receiver.rx_gain_db = cell.rx_gain_db.value_or(0.0);
     auto caller = stationSettings("VE2ABC", configs[0], seed);
     auto peer = stationSettings("W1AW", configs[1], seed + 0x5EED);
     caller.data_rung = cell.first_rung;
@@ -279,6 +280,7 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, CallLog
     auto result =
         resultOf(end_a, end_b, {configs[0].card.clock_ppm, configs[1].card.clock_ppm}, matches);
     result.file_taken = received;
+    result.clipped_samples = {air.clippedSamples(0), air.clippedSamples(1)};
     result.elapsed_s = elapsed(result, end_a, end_b, limit, configs[1].card.clock_ppm);
     return result;
 }

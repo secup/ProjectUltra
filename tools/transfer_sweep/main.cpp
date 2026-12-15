@@ -5,7 +5,7 @@
 //   transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
 //                  [--clock-ppm 100] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
 //                  [--timeout-s 1800] [--jobs 1] [--require N]
-//   For OFDM add --arm hold|commands --rung N --out DIRECTORY [--geometry wide].
+//   For OFDM add --arm hold|commands --rung N --out DIRECTORY [--geometry wide] [--rx-gain-db G].
 //   Add a slow change of level with --qsb sigma_db,tau_s or --levels t_s,delta_db,...
 //   Both arms run without receiver commands. OFDM seeds default to 1001-1005.
 //   Reserve 54201-55400 (rate.md). Default jobs are half the logical cores for OFDM.
@@ -249,7 +249,7 @@ int run(const std::vector<std::string>& args) {
     static const std::set<std::string> known{
         "snr-db", "fading",   "dial-hz", "clock-ppm", "vox",     "file-bytes",
         "seeds",  "seed",     "jobs",    "timeout-s", "require", "arm",
-        "rung",   "geometry", "out",     "qsb",       "levels"};
+        "rung",   "geometry", "out",     "qsb",       "levels",  "rx-gain-db"};
     const std::optional<Options> options = parseOptions(args, known);
     const std::optional<Plan> plan = options ? planOf(*options) : std::nullopt;
     if (!plan) {

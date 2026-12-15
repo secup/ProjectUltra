@@ -97,6 +97,28 @@ ULTRA_TEST(aKeyedStationHearsNothing) {
         CHECK(sample == 0.0f);
 }
 
+ULTRA_TEST(airCountsClipsAtEachReceiverBeforeItsCardResamples) {
+    // One silent input and one with the noise sigma amplified to full scale.
+    StationConfig loud = quietStation();
+    loud.receiver.rx_gain_db = dbFromAmplitudeRatio(1.0 / kSigma);
+    loud.card.clock_ppm = 100.0;
+    const std::vector<StationConfig> stations{StationConfig{}, loud};
+    ToneStation a(0.0, 0.0);
+    ToneStation b(0.0, 0.0);
+    std::vector<CardClient*> clients{&a, &b};
+    Air air(stations, {}, clients, 7);
+    Receiver reference(loud.receiver, Random(7).child("station 1"));
+    const auto period = static_cast<SampleTime>(loud.card.period_samples);
+    for (int block = 0; block < 2; ++block) {
+        air.run(period);
+        for (SampleTime n = 0; n < period; ++n)
+            reference.step(0.0F, false);
+        CHECK(air.clippedSamples(0) == 0);
+        CHECK(air.clippedSamples(1) == reference.clippedSamples());
+        CHECK(air.clippedSamples(1) > 0);
+    }
+}
+
 ULTRA_TEST(aFastCardRunsMorePeriods) {
     // A card 0.5 % fast plays and records 0.5 % more samples per air second.
     StationConfig fast = quietStation();

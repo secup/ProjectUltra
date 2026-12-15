@@ -570,6 +570,22 @@ overlap with the reserved 54201–55400 or wrap past the last 64-bit seed.
 Jobs default to half the logical cores, at least one and at most 64.
 Each worker owns a pair of stations.
 
+#### Receiver gain
+
+For SPEC's receiver check run the same whole-call plan with `--rx-gain-db G`
+at −40, 0 and +10 dB. Both cards apply this amplitude gain to signal and noise
+together. A path level change affects the signal alone. With explicit gain,
+`summary.csv` records `rx_gain_db` and `calls.csv` gives `a_clipped_samples` and
+`b_clipped_samples`. Each counts samples outside ±1 at that card's input before
+resampling, including listening between bursts. Inspect these counts before
+attributing a changed outcome to level sensitivity. A clipped waveform can
+lose information.
+
+Omitting the option keeps unity gain and omits the three fields. Compare
+arms at equal gain. The clipped sample counts can differ as their calls diverge.
+Run `tests/tools/test_level_control.py BEFORE_EXE AFTER_EXE NEW_DIRECTORY`
+to check the default reports byte for byte and both explicit zero settings.
+
 #### Slow changes of level
 
 For the paired experiments in [rate.md](rate.md) add one of the following

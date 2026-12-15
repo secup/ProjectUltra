@@ -99,6 +99,7 @@ pair may carry a `LevelProfile`, added to its `snr_db` over air time:
 
 - The order is the radio's: antenna (sum of paths plus the noise floor), IF filter, audio gain,
   the sound card's clip at +-1.
+  `Air::clippedSamples(i)` counts samples outside ±1 after gain, before resampling.
 - The IF filter is stated by its -6 dB edges, as radios state theirs. It is a Kaiser-windowed
   ideal band filter, flat within 60 dB (`kIfStopbandDb`, a radio's ultimate rejection) from half
   a transition inside each edge, and that far down from half a transition outside. Its length

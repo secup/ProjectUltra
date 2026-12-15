@@ -152,4 +152,8 @@ const VirtualCard& Air::card(std::size_t station) const {
     return stations_[station]->card;
 }
 
+std::uint64_t Air::clippedSamples(std::size_t station) const {
+    return stations_[station]->receiver.clippedSamples();
+}
+
 }  // namespace ultra::sim
