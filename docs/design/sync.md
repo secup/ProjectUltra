@@ -183,6 +183,13 @@ decodes bits. M2 builds the dual chirp.
   own, each a mark link would take for the other rung, and 265 reads; after, none and 220 reads,
   the same 70 frames decoded (`test_robust_chirp_cut.cpp`). At a 37 Hz dial offset the crossing
   leaves the band end and the old detector gave none either.
+
+  Cost on the hot path (Release, the M4 Mac, `nice`: 600 s of noise with a chirp every 10 s, orders
+  alternating, every other one's first sweep cut to 10 %, pushed a second at a time; three runs of
+  each build, alternating): wide 2.720 -> 2.748 ms of CPU per pushed second on average (+1.0 %),
+  p99 4.06 -> 4.10 ms (+0.9 %); 500 Hz 2.997 -> 3.034 ms (+1.2 %), p99 4.67 -> 4.73 ms (+1.3 %).
+  What it adds is a store per sample into the energy ring and `explains()` when a sweep closes. The
+  same stream: 59 chirps sent, 88 found wide and 151 at 500 Hz before, 59 each after.
 - **Multipath: time the earliest path.** Each sweep is timed on its earliest path within 10 dB of
   its strongest and above what the strongest's own sidelobe (-13 dB) plus the noise can reach:
   (sqrt(0.05 S) + z)^2 with exp(-z^2) = 1e-4 (`pathLevel`), which binds below about 5 dB. With the
