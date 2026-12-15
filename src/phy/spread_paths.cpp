@@ -138,13 +138,13 @@ Column columnAt(const Code& code, const Baseband& frame, double delay_samples,
 // Each path to the sample: the grid left it at most half a step off.
 void refineToSample(const Code& code, const Baseband& frame, const NarrowSearch& search,
                     PathSet& set) {
-    const auto reach = static_cast<int>(kSearchStep / 2.0);
+    const auto reach_samples = static_cast<int>(kSearchStep / 2.0);
     for (std::size_t i = 0; i < set.delays_samples.size(); ++i) {
         double best = projected(set);
-        const double centre = set.delays_samples[i];
-        for (int offset = -reach; offset <= reach; ++offset) {
+        const double centre_samples = set.delays_samples[i];
+        for (int offset = -reach_samples; offset <= reach_samples; ++offset) {
             if (offset == 0) continue;
-            const double delay_samples = centre + offset;
+            const double delay_samples = centre_samples + offset;
             Column column = columnAt(code, frame, delay_samples, {search.cfo_hz, search.drift});
             const double value = projectedWith(set, i, delay_samples, column);
             if (value > best) {

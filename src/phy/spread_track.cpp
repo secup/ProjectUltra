@@ -23,7 +23,8 @@ namespace {
 constexpr double kWidthRatio = 1.189207115002721;  // 2^(1/4)
 // The Doppler read back from a width, 40 steps a decade (half a step: 0.125 dB of sigma_f). From a
 // channel at rest for a frame (1 mHz turns a gain 0.06 rad in 10.24 s) to the widest spectrum the
-// pilots sample: +-2 sigma_f inside their +-15.6 Hz (31.25 pilots a second), 3.9 Hz.
+// pilots sample unaliased: +-4 sigma_f (all but 6e-5 of its power) inside their +-15.6 Hz
+// (31.25 pilots a second), 3.9 Hz.
 constexpr double kLowestSigmaHz = 1e-3;
 constexpr double kHighestSigmaHz = 1.0 / (2.0 * kPilotSeconds) / 4.0;
 constexpr double kSigmaRatio = 1.0592537251772889;  // 10^(1/40)
@@ -266,8 +267,8 @@ void modelNoise(const Code& code, const Baseband& frame, const Paths& paths, Tra
             if (j == i) continue;
             const double power = std::max(
                 0.0, energies.mean[j] - track.thermal_noise * track.inverse[j * n + j] / e2);
-            const double lag = paths.delays_samples[i] - paths.delays_samples[j];
-            track.interference[i] += chipInterference(lag) * e2 * power;
+            const double lag_samples = paths.delays_samples[i] - paths.delays_samples[j];
+            track.interference[i] += chipInterference(lag_samples) * e2 * power;
         }
     track.raw_noise.assign(n, 0.0);
     track.power.assign(n, 0.0);

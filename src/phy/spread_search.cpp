@@ -17,8 +17,8 @@ namespace {
 // Noise delays per pilot, a pulse apart, beyond every path: 4 x 320 pilots read sigma_y^2 to a
 // relative standard deviation of 1 / sqrt(1280) = 2.8 % (0.12 dB), under the delay grid's loss.
 constexpr std::size_t kNoiseDelays = 4;
-DelayGrid gridOf(double span) {
-    const double half = std::ceil(span / kSearchStep);
+DelayGrid gridOf(double span_samples) {
+    const double half = std::ceil(span_samples / kSearchStep);
     return {.low_samples = -half * kSearchStep, .points = 2 * static_cast<std::size_t>(half) + 1};
 }
 
@@ -36,17 +36,18 @@ std::vector<dsp::Complex> pilotOutputs(const Code& code, const Baseband& frame,
 
 // One correlation's noise: the pilots' references at delays past every path read noise and other
 // chips (a PN train, noise-like at any lag but the path's).
-double noiseDelay(double beyond, std::size_t f) {
-    return beyond + static_cast<double>((f + 2) * kPulseSamples);
+double noiseDelay(double beyond_samples, std::size_t f) {
+    return beyond_samples + static_cast<double>((f + 2) * kPulseSamples);
 }
 
-void correlationNoise(const Code& code, const Baseband& frame, double beyond, Paths& paths) {
+void correlationNoise(const Code& code, const Baseband& frame, double beyond_samples,
+                      Paths& paths) {
     double sum = 0.0;
     std::size_t count = 0;
     for (const std::size_t slot : code.pilots) {
         if (frame.heard[slot] == 0) continue;
         for (std::size_t f = 0; f < kNoiseDelays; ++f) {
-            sum += std::norm(correlate(code, frame, slot, noiseDelay(beyond, f), 0.0));
+            sum += std::norm(correlate(code, frame, slot, noiseDelay(beyond_samples, f), 0.0));
             ++count;
         }
     }
@@ -56,12 +57,12 @@ void correlationNoise(const Code& code, const Baseband& frame, double beyond, Pa
 
 // Each path's chips' share of the noise reading. The lag's place within a chip moves under a
 // drift; the share moves 0.143-0.150 with it, 2.5 % of the chips' part at most.
-void noiseShares(double beyond, Paths& paths) {
+void noiseShares(double beyond_samples, Paths& paths) {
     paths.noise_shares.assign(paths.delays_samples.size(), 0.0);
     for (std::size_t j = 0; j < paths.delays_samples.size(); ++j) {
         for (std::size_t f = 0; f < kNoiseDelays; ++f)
             paths.noise_shares[j] +=
-                chipInterference(noiseDelay(beyond, f) - paths.delays_samples[j]);
+                chipInterference(noiseDelay(beyond_samples, f) - paths.delays_samples[j]);
         paths.noise_shares[j] /= static_cast<double>(kNoiseDelays);
     }
 }
@@ -205,25 +206,26 @@ double pathSpanSamples(const SpreadRead& read) {
 namespace {
 // The drift's reach at the frame's end, receiver samples, and one grid step to spare.
 double driftReach(const SpreadRead& read, std::size_t slots) {
-    const double frame = static_cast<double>(slots * kSpreadSlotSamples) * read.stride /
-                         static_cast<double>(kRobustSymbolSamples);
-    return read.drift_span_ppm * 1e-6 * frame + kSearchStep;
+    const double frame_samples = static_cast<double>(slots * kSpreadSlotSamples) * read.stride /
+                                 static_cast<double>(kRobustSymbolSamples);
+    return read.drift_span_ppm * 1e-6 * frame_samples + kSearchStep;
 }
 }  // namespace
 
 std::array<double, 2> frameReach(const SpreadRead& read, std::size_t slots) {
-    const double wide = pathSpanSamples(read) + driftReach(read, slots) + kSearchStep;
-    const double noise = static_cast<double>((kNoiseDelays + 2) * kPulseSamples);
-    return {wide + 1.0, wide + noise + static_cast<double>(kReferenceSamples) + 1.0};
+    const double wide_samples = pathSpanSamples(read) + driftReach(read, slots) + kSearchStep;
+    const double noise_samples = static_cast<double>((kNoiseDelays + 2) * kPulseSamples);
+    return {wide_samples + 1.0,
+            wide_samples + noise_samples + static_cast<double>(kReferenceSamples) + 1.0};
 }
 
 void acquire(const Code& code, const Baseband& frame, const SpreadRead& read, Paths& paths) {
-    const double span = pathSpanSamples(read);
-    const std::array<DelayGrid, 2> grids{gridOf(span),
-                                         gridOf(span + driftReach(read, code.slots) + kSearchStep)};
+    const double span_samples = pathSpanSamples(read);
+    const std::array<DelayGrid, 2> grids{
+        gridOf(span_samples), gridOf(span_samples + driftReach(read, code.slots) + kSearchStep)};
     const std::vector<dsp::Complex> wide = pilotOutputs(code, frame, grids[1], 0.0);
-    const double beyond = grids[1].delaySamples(grids[1].points - 1);
-    correlationNoise(code, frame, beyond, paths);
+    const double beyond_samples = grids[1].delaySamples(grids[1].points - 1);
+    correlationNoise(code, frame, beyond_samples, paths);
     const Steps steps = stepsOf(code, frame, read);
     const Coarse coarse = coarseSearch(code, frame, wide, grids, steps);
     const std::vector<dsp::Complex> narrow = pilotOutputs(code, frame, grids[0], coarse.drift);
@@ -234,7 +236,7 @@ void acquire(const Code& code, const Baseband& frame, const SpreadRead& read, Pa
                         .drift_step = steps.drift};
     blockSums(code, frame, {narrow, grids[0].points}, {coarse.cfo_hz, coarse.drift}, search.sums);
     findPaths(code, frame, search, paths);
-    noiseShares(beyond, paths);
+    noiseShares(beyond_samples, paths);
     paths.cfo_hz = coarse.cfo_hz;
     paths.cfo_hz = fineCfo(code, frame, paths, steps.cfo_hz);
 }

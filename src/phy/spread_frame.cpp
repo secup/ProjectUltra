@@ -195,10 +195,9 @@ double chipInterference(double offset_samples) {
     const std::ptrdiff_t own = std::lround(-offset_samples / chip);
     double sum = 0.0;
     for (std::ptrdiff_t k = own - reach; k <= own + reach; ++k) {
-        const double lag = offset_samples + static_cast<double>(k) * chip;
         // Only the chip that lines up with itself (lag 0 at offset 0) is coherent.
         if (k == 0) continue;
-        sum += std::pow(pulseCorrelation(lag), 2);
+        sum += std::pow(pulseCorrelation(offset_samples + static_cast<double>(k) * chip), 2);
     }
     return sum / static_cast<double>(kSpreadSlotChips);
 }
