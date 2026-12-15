@@ -33,10 +33,11 @@ bool validStationSettings(const StationSettings& settings) {
         .has_value();
 }
 
-rx::OfdmReadBudget readBudget(const StationSettings& settings) {
+rx::ReadBudget readBudget(const StationSettings& settings) {
+    const DecodeCosts& c = settings.decode_costs;
     return {.decode_bound = settings.decode_bound,
-            .costs = {.read = settings.decode_costs.read_bound,
-                      .reread = settings.decode_costs.reread_bound}};
+            .ofdm = {.read = c.read_bound, .reread = c.reread_bound},
+            .robust = {.read = c.robust_read_bound, .pass = c.robust_pass_bound}};
 }
 
 }  // namespace ultra::engine

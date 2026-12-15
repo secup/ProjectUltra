@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -13,6 +14,7 @@
 
 #include "phy/robust.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
 
 namespace ultra::rx {
@@ -41,6 +43,38 @@ std::size_t RobustReceiver::passesOf(std::size_t shape) const {
     const bool iterates = expected.code.info_bits == kDataInfoBits &&
                           phy::robustModem(expected.modulation).decode.rereads;
     return iterates ? kDemapPasses : 1;
+}
+
+// rx.md, Read budget: the frame's decodes as `shape` may spend, after its last sample, decode_bound
+// and the air of the frames its burst still has after it: W - 1 - member frames of the shape (a
+// burst fills its W places, link.md), none for a frame that heads no burst of that shape.
+void RobustReceiver::startAllowance(const Candidate& candidate, std::size_t shape,
+                                    std::size_t member) {
+    const std::optional<ReadBudget>& budget = candidate.expected.read_budget;
+    costs_ = budget ? budget->robust : RobustReadCosts{};
+    if (!budget) {
+        allowance_ = FrameAllowance{};
+        return;
+    }
+    std::size_t members = candidate.members;
+    if (member == 0) {
+        const std::optional<BurstExpectation> burst = burstShaped(candidate, shapes_[shape]);
+        members = burst ? burst->members : 1;
+    }
+    const std::size_t later = members > member ? members - 1 - member : 0;
+    // A member's decodes fit its own air, so none waits on the one before (as an OFDM member's).
+    assert(later == 0 || worstWork(shape) <= frameSamples(shapes_[shape]));
+    const auto after = static_cast<SampleTime>(std::floor(heard(
+        static_cast<SampleTime>(later) * frameSamples(shapes_[shape]), candidate.clock_ratio)));
+    allowance_ = FrameAllowance(frameBudget(*budget, after));
+}
+
+// The most a frame of `shape` decodes at costs_, under any budget, with no known bits (no DATA
+// frame has any): the chirp's reading and the other one, each a first decode and its later passes,
+// and a join's decode and its later passes.
+SampleTime RobustReceiver::worstWork(std::size_t shape) const {
+    const auto passes = static_cast<SampleTime>(passesOf(shape));
+    return 2 * costs_.read + (3 * passes - 2) * costs_.pass;
 }
 
 // The workspace at its largest before the first frame: every buffer as many soft bits as the
@@ -92,15 +126,16 @@ fec::DecodeOutcome RobustReceiver::decodeBlock(std::size_t shape, phy::Rereader&
 // The later passes of one chain, its first decode on llrs_ having left its a-posteriori LLRs in
 // chain.posterior: the one loop of every modem. Each pass rereads the frame on the decoder's
 // evidence and decodes the new soft bits, until the check accepts, the decoder finds no energy,
-// the passes run out, the frame has no use for the evidence, or a reread moves no soft bit, when
-// the next decode would repeat the last. Reports the last pass, its iterations those of every
-// pass.
+// the passes run out, the frame's read budget affords no more, the frame has no use for the
+// evidence, or a reread moves no soft bit, when the next decode would repeat the last. Reports the
+// last pass, its iterations those of every pass.
 fec::DecodeOutcome RobustReceiver::decodeAgain(std::size_t shape, phy::Rereader& rereader,
                                                const DecodeChain& chain, std::size_t passes,
                                                std::span<std::uint8_t> info) {
     input_.assign(llrs_.begin(), llrs_.end());
     fec::DecodeOutcome outcome = chain.first;
     for (std::size_t pass = 1; pass < passes && outcome.stop != fec::DecodeStop::NoEnergy; ++pass) {
+        if (!allowance_.affords(costs_.pass)) break;
         next_input_.assign(input_.begin(), input_.end());
         if (!rereader.reread(chain.posterior, next_input_)) break;
         ++work_.rereads;

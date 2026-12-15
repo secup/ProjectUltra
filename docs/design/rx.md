@@ -437,9 +437,10 @@ at once, which neither the shipped build at the same seeds (71.4 ms) nor any tim
 did: it is that build's own output, a line per pass from four processes at once, not decoding, and
 is left out. A robust candidate never carries an OFDM read: under an OFDM burst's chirp the receiver
 skips the robust DATA shapes (`candidate.ofdm`). The two costs join the slowest station's decode
-costs (engine), and the passes are then capped by work as the OFDM re-read is: a further pass runs
-only while the read, the passes already run and one more fit end(last) + decode_bound - end(m), from
-settings, never a clock, so Inline replays exactly; the robust-modem table's one pass loop takes it.
+costs (engine), and the passes are capped by work as the OFDM re-read is (Read budget, below): the
+first reading always runs; the other CFO's reading (a read), a join's decode and every later pass
+(a pass each) run only while what the frame spent and their own cost fit B(m), from settings, never
+a clock, so Inline replays exactly. The one pass loop checks it (`RobustReceiver::decodeAgain`).
 
 **Memory.** The workspace (the free and pinned chains' posteriors, a pass's soft bits and the
 next's, and the joined receptions' reread) is reserved when the receiver is built, for the longest
@@ -490,8 +491,6 @@ and 98 of 100 chirps found).
   this receiver.
 - A known DATA block (none today) would run a pinned chain too, doubling the worst decode work.
 - The control frames' and the tone ACK's gain are not measured.
-- The passes' cap by work (Decode costs) is not built here: it needs the two costs in the slowest
-  station's decode costs (engine) and lands with the robust-modem table's one pass loop.
 
 ## Recovery: the chirp's CFO
 
@@ -1758,6 +1757,18 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   without a budget, or at zero costs, every read runs (the simulator's stations). A member's three
   reads must fit its own airtime (2 read + reread <= member samples, asserted in
   prepareOfdmBurst), so no read waits on the one before.
+- **The robust frame's budget** (`rx/read_budget.hpp`: one `ReadBudget` per station, on the
+  `Expectation`, with both modems' costs; `FrameAllowance`, the one affordability rule, which the
+  OFDM reader uses too). A robust burst fills its W places as an OFDM one does (link.md), so frame
+  m as a shape may spend decode_bound plus the air of the W - 1 - m frames of that shape after it;
+  a frame that heads no burst of the shape it is tried as (a control frame) has decode_bound alone
+  (`startAllowance`). Charged: the chirp's reading, always (`read`); the other CFO's reading
+  (`read`), a join's first decode and each later pass (`pass`), each only if it fits. A member's
+  worst decodes, two readings and 3 x passes - 2 passes, must fit its own air, so no member waits
+  on the one before (asserted). Tests (`test_robust_read_budget`): a lone refused frame runs the
+  passes its budget affords (3, 2, 0, all 7); a station with no time for passes loses the frames
+  they decode at -13.25 dB (at most 2 of 10, against 7 or more); in a burst of three under a decode
+  bound of one read only the last member runs no pass.
 - **Open.** The scale's calibration on common raw |L| bins ([0, 4), [4, 8), [8, inf) of |posterior -
   input|, shared by every arm); a map of |L| only if no single scale fits.
 

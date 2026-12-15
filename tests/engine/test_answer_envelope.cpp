@@ -5,7 +5,7 @@
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
 #include "engine/station_pair.hpp"
-#include "rx/ofdm_burst_reader.hpp"
+#include "rx/read_budget.hpp"
 #include "session/call_control.hpp"
 
 namespace ultra::engine {
@@ -57,19 +57,21 @@ ULTRA_TEST(decodeCostsAreCheckedAgainstTheDecodeBound) {
     CHECK(validStationSettings(station));
 }
 
-// The budget a station gives its OFDM bursts is its decode bound and its costs; the simulator's
-// costs nothing, so its bursts read everything.
+// The budget a station gives its data frames is its decode bound and both modems' costs; the
+// simulator's costs nothing, so it reads everything.
 ULTRA_TEST(aStationsReadBudgetIsItsDecodeBoundAndCosts) {
     StationSettings station = station_pair::settingsFor("W1AW", 1);
-    const rx::OfdmReadBudget free = readBudget(station);
+    const rx::ReadBudget free = readBudget(station);
     CHECK(free.decode_bound == station.decode_bound);
-    CHECK(free.costs.read == 0 && free.costs.reread == 0);
+    CHECK(free.ofdm.read == 0 && free.ofdm.reread == 0);
+    CHECK(free.robust.read == 0 && free.robust.pass == 0);
     station.decode_costs = kSlowestStationDecodeCosts;
     station.decode_bound = kSlowestStationDecodeCosts.read_bound;
-    const rx::OfdmReadBudget slow = readBudget(station);
-    CHECK(slow.decode_bound == kSlowestStationDecodeCosts.read_bound);
-    CHECK(slow.costs.read == kSlowestStationDecodeCosts.read_bound);
-    CHECK(slow.costs.reread == kSlowestStationDecodeCosts.reread_bound);
+    const rx::ReadBudget slow = readBudget(station);
+    const DecodeCosts& c = kSlowestStationDecodeCosts;
+    CHECK(slow.decode_bound == c.read_bound);
+    CHECK(slow.ofdm.read == c.read_bound && slow.ofdm.reread == c.reread_bound);
+    CHECK(slow.robust.read == c.robust_read_bound && slow.robust.pass == c.robust_pass_bound);
 }
 
 ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {

@@ -16,7 +16,7 @@
 #include "engine/call_trace.hpp"
 #include "engine/ofdm_wishes.hpp"
 #include "rate/ofdm_controller.hpp"
-#include "rx/ofdm_burst_reader.hpp"
+#include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
 #include "wire/station.hpp"
 
@@ -152,9 +152,10 @@ bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
 // policy the controller accepts. A tool checks before constructing; StationCore asserts it.
 bool validStationSettings(const StationSettings& settings);
 
-// The read budget every OFDM burst this station expects carries (rx.md, Read budget): its decode
-// bound and its OFDM decode costs. The default station's costs nothing, so it reads everything.
-rx::OfdmReadBudget readBudget(const StationSettings& settings);
+// The read budget every data frame this station expects carries (rx.md, Read budget): its decode
+// bound and both modems' decode costs. The default station's costs nothing, so it reads
+// everything.
+rx::ReadBudget readBudget(const StationSettings& settings);
 
 class StationCore {
    public:
