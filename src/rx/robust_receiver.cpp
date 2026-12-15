@@ -65,6 +65,7 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
 
 void RobustReceiver::newSession(SampleTime from) {
     clock_ = {};
+    prior_pools_ = {};  // like the clock, a new call learns its channel anew (prior_pool.hpp)
     session_from_ = from;
     Expectation in_force = acceptanceAt(from).expected;  // a copy: setExpectation replaces it
     setExpectation(std::move(in_force), from);

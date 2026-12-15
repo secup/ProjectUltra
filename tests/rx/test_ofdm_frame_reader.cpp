@@ -271,7 +271,7 @@ ULTRA_TEST(aRefusalKeepsTheNamedPrimaryMeter) {
         air.analytic.resize(static_cast<std::size_t>(frameEnd(g, longer, air)));
         phy::OfdmFrontEnd front_end(g);
         const auto refuse = [](std::span<const std::uint8_t>) { return false; };
-        OfdmFrameReader reader(front_end, both, originOf(g, air), refuse, 1);
+        OfdmFrameReader reader(front_end, both, originOf(g, air), refuse, {.named = 1});
         const OfdmDecision d = reader.finish(air.analytic, 0);
         CHECK(!d.accepted && d.reported == 1 && d.decode == OfdmDecode::Primary);
         CHECK(d.fec_attempts == 4 && d.end == frameEnd(g, sent, air));

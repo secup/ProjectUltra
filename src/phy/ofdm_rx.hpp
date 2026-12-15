@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -221,6 +222,11 @@ struct ChannelInputs {
     ChannelPrior prior;
     double stride;
     std::size_t observations = kEstimateObservations;
+    // The prior the frame's prediction error fits best (choosePrior's `fit`,
+    // ofdm_prior_choice.hpp), where narrower than `prior` in a term: estimateChannel regresses its
+    // estimate on the channel as this prior describes it, and residualNoise prices its residuals'
+    // predicted error under it. None: the estimate and the residuals as `prior` gives them.
+    std::optional<ChannelPrior> fit = std::nullopt;
 };
 
 // The physical domain a frame's prior and stride are read in (channelInputsFit). ITU-R F.1487's
@@ -249,21 +255,6 @@ struct ChannelEstimate {
     double power = 0.0;         // the frame's mean channel power per cell, the prior's P
     double mean_delay_s = 0.0;  // removed before the interpolation and restored after
 };
-
-// The frame's channel prior, chosen by its own prediction error: each pilot and spare cell of
-// the data symbols predicted from every other observation (leave one out) under a ladder of
-// priors, the design channel's terms doubled and halved three times (2, 1, 0.5, 0.25, 0.125),
-// the delay spread's at the design Doppler, then the Doppler's at the chosen spread. Each term
-// narrows to the widest step whose residuals' power over the noise sums within one standard
-// error (of the paired, cell-by-cell difference) of the least, and widens past the design's
-// only where the wider step sums more than one standard error below it. inputs.prior is not
-// read. The design channel's when the inputs do not fit.
-// Why: one prior for every frame (the design channel's, ITU Poor) averaged a still, flat channel
-// over far fewer pilots than it allows and overstated the estimate's error there, and
-// understated it on Poor's own fades (Codex, 24,000 development frames: on AWGN the matched prior
-// decoded 9 % more frames at 500 Hz QPSK R1/4, 9 % wideband, 19 % at wideband r11, same level).
-ChannelPrior choosePrior(const OfdmTables& tables, const OfdmCells& cells,
-                         const ChannelInputs& inputs);
 
 // Two-sided Wiener interpolation over the frame, time and frequency together, from the LTS pair's
 // mean and every heard pilot and spare cell. Joint, not one axis after the other: a separable

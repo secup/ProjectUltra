@@ -15,6 +15,7 @@
 #include "phy/ofdm.hpp"
 #include "rx/acceptance.hpp"
 #include "rx/ofdm_frame_reader.hpp"
+#include "rx/prior_pool.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
@@ -37,8 +38,11 @@ struct OfdmBurstExpectation {
 // Tables and decoder workspace belong to an expectation. The receiver uses them serially,
 // including when two pending detections overlap.
 struct OfdmBurstDecoder;
+// pool: the call's prior evidence on this path (prior_pool.hpp), shared by every burst of the
+// call; none reads each frame alone.
 std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
-    const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp);
+    const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
+    std::shared_ptr<PriorPool> pool = nullptr);
 
 class OfdmBurstReader {
    public:
@@ -59,6 +63,7 @@ class OfdmBurstReader {
     double place(std::size_t samples) const;
     SampleTime frameEnd() const;
     RxEvent takeDecision(OfdmDecision decision);
+    void commitPrior(const OfdmDecision& decision, bool accepted) const;
 
     std::shared_ptr<OfdmBurstDecoder> decoder_;
     sync::ChirpDetection anchor_;
@@ -68,6 +73,8 @@ class OfdmBurstReader {
     std::size_t delay_;
     std::optional<RungCode> rung_;  // unset while reading the descriptor
     std::size_t member_ = 0;
+    std::size_t sent_ = 0;      // the members the decoded descriptor announced; 0 without one
+    double frame_start_ = 0.0;  // the frame being read's first sample, for the pool
     double channel_snr_db_ = kOfdmNaN;
     std::optional<OfdmFrameReader> reader_;
     std::optional<OfdmDecision> decision_;
