@@ -184,7 +184,7 @@ void checkLastMemberBudget(const burst_test::Burst& sent, bool erased) {
     for (const bool budgeted : {false, true}) {
         auto expected = expect(g, order, 2, kCall + 1);  // every member refused
         if (budgeted)
-            expected.ofdm_burst->read_budget =
+            expected.ofdm_burst.value().read_budget =
                 OfdmReadBudget{.decode_bound = 4800, .costs = {.read = 4800, .reread = 4800}};
         const auto events = receive(heard.audio, expected, 1024);
         CHECK(events.size() == 3);

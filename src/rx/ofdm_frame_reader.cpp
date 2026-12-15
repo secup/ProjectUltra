@@ -254,9 +254,10 @@ bool OfdmFrameReader::rereadable(std::size_t candidate, OfdmDecode which) const 
 // The measurements and the evidence stay the primary's (conclude).
 bool OfdmFrameReader::reread() {
     if (named_posterior_.empty() || !primary_prior_ ||
-        decision_.outcome.stop == fec::DecodeStop::NoEnergy || !affords(costs_.reread))
+        decision_.outcome.stop == fec::DecodeStop::NoEnergy)
         return false;
     const phy::PriorChoice prior = *primary_prior_;
+    if (!affords(costs_.reread)) return false;
     decision_.reread_attempted = true;
     const OfdmCandidate& frame = candidates_[named_];
     const phy::OfdmTables& tables = *frame.tables;

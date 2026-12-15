@@ -138,8 +138,8 @@ std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
         return {};
     auto decoder = std::make_shared<OfdmBurstDecoder>(data->shape, *expected, std::move(pool));
     // rx.md, Read budget: a member's three reads fit its own airtime, so none waits on another.
-    if (const auto& budget = expected->read_budget)
-        assert(2 * budget->costs.read + budget->costs.reread <=
+    assert(!expected->read_budget ||
+           2 * expected->read_budget->costs.read + expected->read_budget->costs.reread <=
                static_cast<SampleTime>(decoder->places.member_samples));
     return decoder;
 }

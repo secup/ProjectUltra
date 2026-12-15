@@ -38,7 +38,8 @@ struct MemberInformation {
     // NaN is unavailable. An all-erased member has ten measured zeros.
     std::array<double, kOfdmDataRungs.size()> per_bit = [] {
         std::array<double, kOfdmDataRungs.size()> values{};
-        values.fill(std::numeric_limits<double>::quiet_NaN());
+        for (double& value : values)
+            value = std::numeric_limits<double>::quiet_NaN();
         return values;
     }();
     std::uint32_t censored_cells = 0;
