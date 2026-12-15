@@ -30,14 +30,23 @@ bool usable(const OfdmControllerConfig& config) {
 
 }  // namespace
 
-std::optional<PerOfdmRung> memberOdds(const OfdmReducer& reducer, const OfdmAnchors& anchors,
-                                      const phy::MemberInformation& member) {
-    PerOfdmRung p{};
+std::optional<PerOfdmRung> memberLogits(const OfdmReducer& reducer, const OfdmAnchors& anchors,
+                                        const phy::MemberInformation& member) {
+    PerOfdmRung z{};
     for (std::size_t i = 0; i < kOfdmRungs; ++i) {
         const phy::EquivalentSnr x = reducer.equivalent(member, phy::kOfdmDataRungs[i]);
         if (x.limit == phy::CurveLimit::Invalid || !std::isfinite(x.db)) return std::nullopt;
-        p[i] = decodeProbability(anchors[i], x.db);
+        z[i] = decodeLogit(anchors[i], x.db);
     }
+    return z;
+}
+
+std::optional<PerOfdmRung> memberOdds(const OfdmReducer& reducer, const OfdmAnchors& anchors,
+                                      const phy::MemberInformation& member) {
+    std::optional<PerOfdmRung> p = memberLogits(reducer, anchors, member);
+    if (!p) return std::nullopt;
+    for (double& z : *p)
+        z = 1.0 / (1.0 + std::exp(-z));
     return p;
 }
 

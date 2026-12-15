@@ -134,6 +134,17 @@ ULTRA_TEST(memberOddsIsTheAnchorsCurveOrNothing) {
     for (std::size_t i = 0; odds && i < kOfdmRungs; ++i)
         CHECK(std::abs((*odds)[i] - decodeProbability(kWideOfdmAnchors[i], 4.0)) < 1e-6);
     CHECK(!memberOdds(wideReducer(), kWideOfdmAnchors, phy::MemberInformation{}).has_value());
+    CHECK(!memberLogits(wideReducer(), kWideOfdmAnchors, phy::MemberInformation{}).has_value());
+    // Far above the anchors the probability rounds to exactly 1; the logit stays finite (a
+    // saturated reading is the curve's bounded top, CurveLimit::High).
+    const auto strong = memberLogits(wideReducer(), kWideOfdmAnchors, flat(30.0));
+    CHECK(strong.has_value());
+    for (std::size_t i = 0; strong && i < kOfdmRungs; ++i) {
+        const double x = wideReducer().equivalent(flat(30.0), phy::kOfdmDataRungs[i]).db;
+        CHECK(std::isfinite((*strong)[i]));
+        CHECK(std::abs((*strong)[i] - decodeLogit(kWideOfdmAnchors[i], x)) < 1e-9);
+    }
+    CHECK(decodeProbability(kWideOfdmAnchors.front(), 30.0) == 1.0);
 }
 
 ULTRA_TEST(aStrongEligibleBurstClimbsOneRungNeverTwo) {

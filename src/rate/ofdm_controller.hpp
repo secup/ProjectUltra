@@ -64,6 +64,12 @@ using PerOfdmRung = std::array<double, kOfdmRungs>;  // in phy::kOfdmDataRungs o
 std::optional<PerOfdmRung> memberOdds(const OfdmReducer& reducer, const OfdmAnchors& anchors,
                                       const phy::MemberInformation& member);
 
+// The same member's decode log odds at every rung (decodeLogit), nullopt exactly when memberOdds
+// is: what a scorer takes a log loss from, since a probability rounds to exactly 1 where the
+// logit is still finite.
+std::optional<PerOfdmRung> memberLogits(const OfdmReducer& reducer, const OfdmAnchors& anchors,
+                                        const phy::MemberInformation& member);
+
 struct OfdmControllerConfig {
     phy::OfdmGeometry geometry;  // picks the anchors
     RungCode first;              // the connect pick: the settled rung before any descriptor
