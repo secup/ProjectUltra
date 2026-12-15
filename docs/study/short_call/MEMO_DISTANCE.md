@@ -81,18 +81,21 @@ across codes, and only each code's shift against (13, 7) is used.
 | (15, 7) | 9 | 24 | +0.128 s | -0.7 dB | -0.8 dB |
 | (16, 7), extended (point 0) | 10 | 24 | +0.192 s | -1.0 dB | -1.0 dB |
 
-- Applied to the measured AWGN 90 % point (about -13.0 dB): (13, 5) about -14.1, (13, 3) about
-  -15.3. That is the bounded decoder's own -15.3: d = 11 removes the AWGN cost. The longer codes
-  keep all 24 bits for 0.1-0.2 s of air.
+- The measured AWGN 90 % point is unresolved (89.25 % at -13 dB, the grid top), so the shifts
+  are applied to the 50 % point: glrt -13.84 dB against decode -17.07 (genie lead).
+  - (13, 5): about -15.1.
+  - (13, 3): about -16.3, still about 0.8 dB short of decode at 50 %.
+  - The longer codes keep all 24 bits for 0.1-0.2 s of air.
   - GF(16) admits n up to 17 (doubly extended), so (17, 7) d = 11 is also possible; it is not
     modelled.
 - **No lever without a wire change:** per-distance far margins (each far distance class its own
-  maximum and delta_j, which keeps the bound) gain at most 0.03 in success at any point. The cost
-  comes from the distance itself, not from holding distance-8 words to delta_13.
-  - The screen's journals agree: most undecided calls fail both margins together, and the far
-    failures are almost all distance-8 comparators.
-- **The missing number:** the shift on fading, where the cost is largest (about 5 dB at 95 % on
-  Good). The idealised model does not cover fades, so this needs call_study generalised to (n, k)
+  maximum and delta_j, which keeps the bound) gain at most 0.03 in success at any point. In the
+  model the cost comes from the distance, not from holding distance-8 words to delta_13.
+  - The screen's journals are consistent with that: most undecided calls fail both margins
+    together, and the far failures are almost all distance-8 comparators. By themselves they do
+    not attribute the loss to distance 7 (Codex).
+- **The missing number:** the shift on fading, where the cost is largest (about 4 dB at 95 % on
+  fading). The idealised model does not cover fades, so this needs call_study generalised to (n, k)
   and one pd sweep per candidate code on Good, Moderate and Poor (about 10 minutes each here),
   before a wire decision.
 
@@ -133,3 +136,26 @@ across codes, and only each code's shift against (13, 7) is used.
 
   (13, 3) buys the most, -2.3 dB, but its 8-bit address makes false wakes routine.
 - A code change retires the plan 2 confirmation, so the fading sweep comes first.
+
+## Decision (Mac)
+
+- **Keep RS(13, 7), d = 7. No wire change.** The short call is faster than the full CONNECT
+  everywhere above crossovers that sit at or below the full CONNECT's own floors. A better code
+  buys about 1 dB of short-call sensitivity, only where the full CONNECT barely works. That does
+  not pay for a wire change, a retired screen and, for (13, 5), 16-bit addresses.
+- **The fading shift measurement is skipped.**
+- **The confirmation runs** on seeds 58801-61795, 2,995 per near cell, with the screened binary.
+
+## Open item, with its trigger
+
+- **Trigger:** the full CONNECT's floor moves down (the bottom-rung work aims at about -16 dB).
+  - The -16 to -13 dB band then becomes the short call's costly zone: up to about W = 5 s of a
+    17 s connect, never a failure.
+- **Then the cheaper lever comes first:** a caller that already knows the path's SNR (a redial, a
+  monitored station) skips the short call below its measured 90 % point.
+- Code distance comes second.
+- **Also open, before the short call ships:** the answer's neighbour test. The answer is a
+  (14, 8) code with d = 7, so a colliding station's answer at distance 7 is the same problem on the
+  caller's side. Its rule (presence, a GLRT margin against the strongest distance-7 answer word
+  and the far class, undecided meaning no session) and a screen with fresh seeds are planned
+  after this confirmation.
