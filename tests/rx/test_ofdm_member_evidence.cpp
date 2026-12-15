@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +11,7 @@
 #include "fec/codec.hpp"
 #include "ofdm_air.hpp"
 #include "phy/ofdm.hpp"
+#include "phy/ofdm_prior_choice.hpp"
 #include "phy/ofdm_rx.hpp"
 #include "rx/data_reducer.hpp"
 #include "rx/ofdm_frame_reader.hpp"
@@ -39,20 +41,29 @@ struct Member {
     phy::OfdmTables tables;
     test::OfdmAir air;
 
-    Member(const phy::OfdmGeometry& geometry, const Rung& rung, double dial)
-        : codec(test::ofdmCode(rung)),
+    Member(const phy::OfdmGeometry& geometry, const Rung& rung, double dial,
+           std::size_t cells = 2592)
+        : codec(test::ofdmCode(rung, cells)),
           tables(phy::ofdmTables({.geometry = geometry,
                                   .modulation = rung.modulation,
                                   .pilot_spacing = phy::pilotSpacing(geometry, rung),
                                   .air_bits = codec.spec().air_bits})),
           air(test::ofdmAir(tables, codec, {.dial_hz = dial, .seed = 3})) {}
 
+    OfdmCandidate candidate(const Signature& reducer) {
+        return {.tables = &tables, .codec = &codec, .data_rung = {5}, .reducer = &reducer};
+    }
+
     OfdmDecision read(double bound, bool refuse, bool miss_lts = false) {
+        const Signature reducer;
+        const std::array one{candidate(reducer)};
+        return readWith(one, {}, bound, refuse, miss_lts);
+    }
+
+    OfdmDecision readWith(std::span<const OfdmCandidate> candidates, OfdmReaderOptions options,
+                          double bound, bool refuse, bool miss_lts = false) const {
         const auto& g = tables.shape.geometry;
         phy::OfdmFrontEnd front(g);
-        const Signature reducer;
-        const OfdmCandidate candidate{
-            .tables = &tables, .codec = &codec, .data_rung = {5}, .reducer = &reducer};
         const OfdmOrigin origin{.first = air.first,
                                 .stride = static_cast<double>(phy::symbolSamples(g)),
                                 .chirp_cfo_hz = 7.3,
@@ -60,21 +71,41 @@ struct Member {
         const auto accepts = [&](std::span<const std::uint8_t> info) {
             return !refuse && std::ranges::equal(info, air.info);
         };
-        OfdmFrameReader reader(front, std::span(&candidate, 1), origin, accepts);
+        OfdmFrameReader reader(front, candidates, origin, accepts, options);
         const std::size_t from =
             miss_lts ? static_cast<std::size_t>(air.first) + phy::symbolSamples(g) : 0;
         return reader.finish(std::span(air.analytic).subspan(from), from);
     }
 };
 
+void checkSamePrior(const phy::PriorChoice& a, const phy::PriorChoice& b) {
+    CHECK(a.chosen.delay_rms_s == b.chosen.delay_rms_s);
+    CHECK(a.chosen.doppler_hz == b.chosen.doppler_hz);
+    CHECK(a.fit.delay_rms_s == b.fit.delay_rms_s);
+    CHECK(a.fit.doppler_hz == b.fit.doppler_hz);
+    CHECK(a.contradicted == b.contradicted);
+    CHECK(a.evidence.delay.cells > 0);
+    CHECK(a.evidence.delay.cells == b.evidence.delay.cells);
+    CHECK(a.evidence.delay.sums == b.evidence.delay.sums);
+    for (std::size_t i = 0; i < phy::kPriorSteps; ++i)
+        CHECK(a.evidence.doppler[i].sums == b.evidence.doppler[i].sums);
+}
+
 void checkSameReading(const OfdmDecision& a, const OfdmDecision& b) {
+    CHECK(a.prior && b.prior);
+    if (a.prior && b.prior) checkSamePrior(*a.prior, *b.prior);
     const auto& x = a.data_evidence;
     const auto& y = b.data_evidence;
     CHECK(a.read_cfo_hz == b.read_cfo_hz);
     CHECK(std::isfinite(a.carrier_snr_db));
     CHECK(a.carrier_snr_db == b.carrier_snr_db);
     CHECK(a.bit_information == b.bit_information);
-    CHECK(x.carriers > 0 && x.carriers == y.carriers);
+    CHECK(x.carriers == y.carriers);
+    if (y.carriers == 0) {
+        CHECK(std::isnan(x.hard_evm_db));
+        CHECK(std::isnan(x.information.per_bit.front()));
+        return;
+    }
     CHECK(x.hard_evm_db == y.hard_evm_db);
     CHECK(x.information.per_bit == y.information.per_bit);
     for (std::size_t k = 0; k < x.bins.size(); ++k) {
@@ -100,6 +131,7 @@ ULTRA_TEST(memberEvidenceFollowsTheReportedAttempt) {
         const auto reversed = frame.read(10.0, true);
         CHECK(retry.accepted && retry.decode == OfdmDecode::Alternate);
         CHECK(primary.accepted && primary.decode == OfdmDecode::Primary);
+        CHECK(primary.data_evidence.carriers == g.carriers);
         CHECK(retry.fec_attempts == 2 && primary.fec_attempts == 1);
         CHECK(!refused.accepted && !reversed.accepted);
         CHECK(refused.fec_attempts == 2 && reversed.fec_attempts == 2);
@@ -116,10 +148,49 @@ ULTRA_TEST(memberEvidenceFollowsTheReportedAttempt) {
         }
         const auto missing = frame.read(0.0, false, true);
         CHECK(missing.decode == OfdmDecode::None && missing.fec_attempts == 0);
+        CHECK(!missing.prior);
         CHECK(missing.carrier_snr_db == -std::numeric_limits<double>::infinity());
         CHECK(missing.data_evidence.carriers == 0);
         CHECK(std::isnan(missing.data_evidence.hard_evm_db));
         CHECK(std::isnan(missing.data_evidence.information.per_bit.front()));
+    }
+}
+
+// The shorter, non-DATA candidate is tried first even though it is listed
+// second. Read each length alone on the same audio for its primary evidence.
+ULTRA_TEST(memberPriorAndDataFollowTheNamedPrimaryOnRefusal) {
+    for (const auto& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
+        const Rung& rung = *rungOfCode({5});
+        Member sent(g, rung, 13.3);
+        Member shorter(g, rung, 7.3, 1296);
+        const OfdmCandidate control{.tables = &shorter.tables, .codec = &shorter.codec};
+        const auto previous = shorter.readWith(std::span(&control, 1), {}, 0.0, false);
+        CHECK(previous.accepted && previous.prior);
+        if (!previous.prior) continue;
+        const auto& history = previous.prior->evidence;
+        const Signature reducer;
+        const std::array both{sent.candidate(reducer), control};
+        for (std::size_t named = 0; named < both.size(); ++named) {
+            const auto one = std::span(both).subspan(named, 1);
+            const auto alone = sent.readWith(one, {.pooled = history}, 0.0, true);
+            const auto refused =
+                sent.readWith(both, {.named = named, .pooled = history}, 0.0, true);
+            CHECK(!alone.accepted && alone.fec_attempts == 2);
+            CHECK(!refused.accepted && refused.fec_attempts == 4);
+            CHECK(refused.reported == named && refused.decode == OfdmDecode::Primary);
+            CHECK(refused.end == alone.end);
+            CHECK(alone.data_evidence.carriers == (named == 0 ? g.carriers : 0));
+            checkSameReading(refused, alone);
+        }
+        // An accepted retry of the other length supersedes the named primary.
+        const auto retry = sent.readWith(both, {.named = 1, .pooled = history}, 0.0, false);
+        const auto direct =
+            sent.readWith(std::span(both).first(1), {.pooled = history}, 10.0, false);
+        CHECK(retry.accepted == 0 && retry.reported == 0 && retry.fec_attempts == 4);
+        CHECK(direct.accepted == 0 && direct.fec_attempts == 1);
+        CHECK(retry.decode == OfdmDecode::Alternate && direct.decode == OfdmDecode::Primary);
+        CHECK(direct.data_evidence.carriers == g.carriers);
+        checkSameReading(retry, direct);
     }
 }
 
