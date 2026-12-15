@@ -111,6 +111,7 @@ SampleTime RobustReceiver::decidedThrough() const {
 }
 
 void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& events) {
+    work_ = {};
     while (!audio.empty()) {
         const SampleTime end = historyEnd();
         const SampleTime to_step = kStepSamples - end % kStepSamples;
@@ -129,6 +130,7 @@ void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& ev
 }
 
 void RobustReceiver::finish(std::vector<RxEvent>& events) {
+    work_ = {};
     detector_.finish(found_);
     takeChirps();
     for (Candidate& candidate : candidates_)

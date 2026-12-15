@@ -75,10 +75,12 @@ fec::DecodeOutcome RobustReceiver::decodeBlock(std::size_t shape, phy::Rereader&
         assert(known_->values.size() == info.size() && known_->mask.size() == info.size());
         pinned.known = {.values = known_->values, .mask = known_->mask};
         pinned.first = codecs_[shape].decode(llrs_, check_, info, pinned.known, pinned.posterior);
+        ++work_.reads;
         if (accepted(pinned.first)) return pinned.first;
     }
     const DecodeChain free{.first = codecs_[shape].decode(llrs_, check_, info, {}, posterior_),
                            .posterior = posterior_};
+    ++work_.reads;
     if (accepted(free.first) || passes == 1) return free.first;
     if (known_ != nullptr) {
         const fec::DecodeOutcome again = decodeAgain(shape, rereader, pinned, passes, info);
@@ -100,7 +102,9 @@ fec::DecodeOutcome RobustReceiver::decodeAgain(std::size_t shape, phy::Rereader&
     fec::DecodeOutcome outcome = chain.first;
     for (std::size_t pass = 1; pass < passes && outcome.stop != fec::DecodeStop::NoEnergy; ++pass) {
         next_input_.assign(input_.begin(), input_.end());
-        if (!rereader.reread(chain.posterior, next_input_) || next_input_ == input_) break;
+        if (!rereader.reread(chain.posterior, next_input_)) break;
+        ++work_.rereads;
+        if (next_input_ == input_) break;
         std::swap(input_, next_input_);
         const bool last = pass + 1 == passes;
         const fec::DecodeOutcome again = codecs_[shape].decode(

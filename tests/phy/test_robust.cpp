@@ -86,4 +86,27 @@ ULTRA_TEST(aModemRereadsExactlyWhenItsEntrySays) {
     }
 }
 
+// A reread on as many soft bits as reserved never allocates: each reader reserves its frame's
+// air bits, rx its joined receptions' at the longest frame whose passes run.
+ULTRA_TEST(aRereadOfItsReservedSizeNeverAllocates) {
+    constexpr std::size_t kAirBits = 648;
+    const RobustModem& modem = robustModem(Modulation::Fsk16);
+    std::vector<float> audio(4800, 0.0F);
+    modem.modulate(std::vector<std::uint8_t>(kAirBits / 8, 0x5A), kAirBits, 0.002, audio);
+    audio.resize(audio.size() + 4800, 0.0F);
+    const test::Received received =
+        test::throughChannel(audio, sim::PathConfig{}, 0.008, sim::Random(6));
+    const std::unique_ptr<RobustReader> reader = modem.make_reader(kAirBits);
+    std::vector<float> llrs(kAirBits);
+    reader->read({.first = 4800.0 + received.delay}, received.analytic, llrs);
+    SymbolReread reread(kAirBits);
+    const std::size_t reserved = reread.reserved();
+    CHECK(reserved >= kAirBits);
+    reread.bind(reader->symbols());
+    const std::vector<float> posterior(kAirBits, 2.0F);
+    CHECK(reread.reread(posterior, llrs));
+    CHECK(reread.reread(posterior, llrs));
+    CHECK(reread.reserved() == reserved);
+}
+
 }  // namespace ultra::phy

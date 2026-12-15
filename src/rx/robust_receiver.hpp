@@ -76,6 +76,16 @@ struct Expectation {
     std::optional<OfdmBurstExpectation> ofdm_burst{};
 };
 
+// The robust decoding a push ran, what a station's time guard prices with its modem's decode
+// costs: each chain's first decode with the read it decodes (read_bound) and each later pass
+// (reread_bound: its reread and, unless the reread moved no soft bit, its decode), over every
+// shape tried, CFO reading, chain and join.
+struct DecodeWork {
+    std::size_t reads = 0;
+    std::size_t rereads = 0;
+    bool operator==(const DecodeWork&) const = default;
+};
+
 class RobustReceiver {
    public:
     // shapes: every frame a chirp may carry (codes isValid, air bits whole symbols). accepts: the
@@ -124,6 +134,9 @@ class RobustReceiver {
     // The stream has ended (a recording's last sample): decides every frame on what arrived, the
     // symbols that did not counting as no evidence.
     void finish(std::vector<RxEvent>& events);
+    // The robust decoding the last push or finish ran, every frame's (its events' or one still
+    // waiting for its longer shapes).
+    const DecodeWork& work() const { return work_; }
 
     // A new session, whose peer's frames start at or after stream sample `from` (the chirp of the
     // frame that made it): its peer's sound card is another, so the drift model starts again, and
@@ -283,6 +296,7 @@ class RobustReceiver {
     std::vector<float> next_input_;
     phy::SymbolReread joined_reread_{0};
     phy::FrameQuality quality_{};  // the last frame demodulated (decodeAt)
+    DecodeWork work_{};            // the current push's or finish's (work())
 };
 
 }  // namespace ultra::rx
