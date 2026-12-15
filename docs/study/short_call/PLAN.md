@@ -17,24 +17,33 @@ measurement plan: does the callee find its own call, and only its own? Code: `to
   The real arm's association is truth-assisted, as in the bottom-rung study (Codex): the detection
   nearest the true chirp within +-2400 samples, no sweep-order check. Its curves are "detected
   sync, assisted association", not a station's acquisition; every missed chirp counts as a miss.
-- The noise test: Z, the sum of the 13 segments' normalised energies on a template; threshold
-  43.205 = the Gamma(13, 1) quantile at 1e-6 / 48 (16 deaf-after classes x 3 bins, union bound).
-- Two neighbour tests, the arms:
-  - `decode`: a bounded ordered-statistics decode (the 7 most reliable segments, every single
-    substitution, pairs among the next three tones: 295 words) must return one of the callee's
-    16 words, which clears the threshold.
-  - `top7`: the callee's best template clears the threshold and its tone is the strongest of 16
-    in at least 7 of the 13 segments (a neighbour shares at most 6).
-  - `veto` (Mac): the callee's best template clears the threshold and no other word scores above
-    both it and Z_c = 53.0, the Gamma(13, 1) quantile at 0.01 expected noise-only words over
-    2^28 words x 3 bins (16.8 are expected above 43.2, which is what the full decode pays for).
-    The competitor is the bounded search's best word that is none of the callee's 16. Only a
-    credible competitor vetoes: a likelihood-ratio test with a stated threshold, where `top7`
-    counts tones with no fading model.
+- The noise test: Z, the sum of the 13 segments' energies on a template over the noise's mean bin
+  energy. Two noise branches, both recorded (Codex):
+  - `--noise lead`: the mean from the 2 s idle lead before the chirp, 464 bins, so under noise
+    Z / 13 ~ F(26, 928): threshold 44.6815 at 1e-6 / 48 (16 deaf-after classes x 3 CFO bins,
+    union bound). A station measures its floor this way.
+  - `--noise known`: from a 300 s record of the receiver's own, Gamma(13, 1): 43.2051.
+- One verdict per candidate, global over the three CFO bins (Codex): the callee's best template
+  (its deaf class, and how many segments its tone tops in its bin), the bounded decoder's best
+  word over all bins, and the strongest rival that is none of the callee's 16 words, from the
+  bounded search and from an exhaustive audit of every distance-7 neighbour of each of the 16
+  (16 x 1716 x 15; whether the audit beat the search is counted). Every rule decides on that one
+  verdict, so the three arms are paired trial for trial in one run:
+  - `decode`: the decoder's best word is one of the callee's 16 and clears Z.
+  - `top7`: the callee's best template clears Z and its tone tops at least 7 of the 13 segments of
+    its bin (a neighbour shares at most 6).
+  - `veto` (Mac): the callee's best template clears Z and no rival scores above both it and Z_c,
+    the noise law's quantile at 0.01 expected noise words over 2^28 words x 3 bins (55.4224
+    lead, 53.0234 known; 16.8 noise words are expected above Z, which is what the full decode
+    pays for). A rival equal to the callee's best is inconclusive: rejected and counted.
+- Success (`pd`) is the callee's address AND the caller's deaf-after class; a class too low (the
+  callee would answer into a deaf receiver: unsafe) and too high are counted apart, and the
+  search's own loss (the callee's word outscored the decoder's winner) is global.
+- A per-trial journal (`--journal`) keeps every verdict for paired analysis.
 
 ## Smoke (throwaway seeds 900001+, 20-40 trials; not results)
 
-The threshold computes to 43.205 (Codex's figure). The plain template score accepted 40 of 40
+The known-noise threshold computes to 43.205 (Codex's figure; the smoke used it). The plain template score accepted 40 of 40
 loud calls to a neighbour (Codex's objection, confirmed). `decode` lost about 1.5-2 dB against
 the template alone at AWGN (40 trials: 97.5 % at -15 dB, 57.5 % at -17), almost all of it
 fundamental (another word outscored the callee's), not the bounded search. `top7` kept the
@@ -45,20 +54,23 @@ these, and no more smoke runs.
 
 ## Runs (seeds 56001-56400, one seed per trial, paired across arms; 8 threads)
 
-1. `--test pd`, all three rules, genie and real sync:
+1. `--test pd`, both noise branches, genie and real sync (all three rules in each run):
    AWGN -20 to -13 dB in 0.5 dB steps; Good, Moderate and Poor -14 to -4 dB in 1 dB steps;
    Good again on the clustered address (`--worst`: the largest mean phasor at 0.5 ms of 200,000
    addresses). 400 trials a point.
-2. `--test null`, all three rules: 400 seeds x 60 s of noise, every non-overlapping candidate
-   (about 28,800): exceedance rates of the callee's 48-template maximum at per-candidate 1e-1 to
-   1e-4 against the union bound, and of the decoder's winner (a selected statistic, no chi-square
-   law); acceptances (expected 0).
-3. `--test near`, all three rules, genie: a call to a neighbour sharing six random tones, AWGN,
+2. `--test null`, both noise branches: 400 seeds x 60 s of noise, 72 non-overlapping candidates
+   a seed, counted per seed (a seed's candidates share its noise estimate: not 28,800
+   independent trials): exceedances of the callee's 48-template maximum at per-candidate 1e-1 to
+   1e-4 against the union bound of its branch's law, of the decoder's winner (a selected
+   statistic, no such law), and acceptances by each rule (expected 0).
+3. `--test near`, lead noise, genie: a call to a neighbour at distance 7 (six shared tones, its
+   leading coefficient a in 1..15), AWGN,
    Good, Moderate, Poor, at -12 to +10 dB in 2 dB steps and +25 dB (the danger window is a
    competitor loud enough to lift the callee's template through the shared tones but not itself
    credible, so the cells span the floor up), 400 trials a cell, reported separately for three
    pairings: a random neighbour; the clustered callee address (`--worst`); and the worst pair
-   (`--pair worst`, Mac): of all 1716 six-segment sets, the neighbour whose 7 unique tones have
+   (`--pair worst`, Mac): of all 1716 six-segment sets x 15 coefficients, the neighbour whose 7
+   unique tones have
    the most coherent mean phasor at the profile's ray delay (0.5 / 1 / 2 ms; AWGN uses 0.5), so
    on two equal rays its unique tones fade together while the shared ones stay up: the binding
    case for every arm.
@@ -77,10 +89,15 @@ these, and no more smoke runs.
   included (400 trials: a 95 % upper
   bound of 0.75 % per loud neighbour call; a claim of 1e-3 needs about 3000 trials a cell, run
   only for the admissible arm before any A/B).
-- Of the admissible arms, the one with the lower 99 % point at AWGN and at Good (genie) goes into
+- Of the admissible arms, the one with the lower 99 % success point (address and deaf class,
+  lead noise) at AWGN and at Good (genie) goes into
   the design note; if neither is admissible, the note says the neighbour test is open, with the
   numbers, and nothing is tuned on these seeds.
-- `null`: if the 48-template maximum exceeds the union bound by more than its binomial 95 %
-  interval at any level, the noise test's law is wrong and is reported before anything else.
+- `null`: the 48-template maximum's exceedances are compared with the union bound of the branch's
+  law with whole-seed bootstrap intervals (not a binomial over candidates); an excess beyond the
+  interval at any level means the noise law is wrong, reported before anything else. Any
+  acceptance under noise disqualifies its rule.
+- An arm is admissible only if it accepts no deaf-after class below the one sent (unsafe) in any
+  `pd` cell, as for neighbours; classes too high are reported.
 - Results go to session.md's short-call section and to the owner; nothing changes in the call
   path from this study.

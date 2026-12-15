@@ -36,8 +36,10 @@ Message messageOf(std::uint32_t hash, int deaf);  // hash nibbles MSB first, the
 std::uint32_t hashOf(const Message& m);
 Word encode(const Message& m);  // c_i = m(alpha^i), m(x) = sum m_j x^j
 // A message whose word agrees with m's on exactly the six segments `agree` (distance 7):
-// m + prod over agree of (x + alpha^i).
-Message neighbour(const Message& m, std::span<const int, 6> agree);
+// m + a prod over agree of (x + alpha^i), a in 1..15.
+Message neighbour(const Message& m, std::span<const int, 6> agree, std::uint8_t a = 1);
+// prod over agree of (x + alpha^i) at every evaluation point: a neighbour's word is w_k + a D_k.
+Word agreementPolynomial(std::span<const int, 6> agree);
 // The mean phasor of the word's tones through a ray tau later: effective two-ray branches
 // 2 / (1 + |c|^2).
 double meanPhasor(const Word& w, double tau_s);
@@ -48,9 +50,10 @@ std::vector<float> modulate(const Word& w, double offset_hz);
 // Energies of one bank at a start and CFO, normalised by noise_bin (the noise's mean bin energy).
 Energies measure(std::span<const std::complex<float>> x, std::size_t first, double cfo_hz,
                  double offset_hz, double noise_bin);
-// The noise's mean bin energy over whole segments of x in [from, to).
+// The noise's mean bin energy over whole segments of x in [from, to); `bins` receives how many
+// bin energies were averaged.
 double noiseBin(std::span<const std::complex<float>> x, std::size_t from, std::size_t to,
-                double cfo_hz);
+                double cfo_hz, int* bins = nullptr);
 
 double score(const Energies& e, const Word& w);  // the fixed-template statistic Z
 // Bounded ordered-statistics decode: the 7 most reliable segments as the information set, their
@@ -60,5 +63,9 @@ Word decode(const Energies& e, std::span<const Word> exclude = {});
 
 double gammaTail(int k, double z);           // P(Gamma(k, 1) > z): Z's law under noise
 double gammaThreshold(int k, double alpha);  // z with gammaTail(k, z) = alpha
+// Z's law when the noise mean is itself estimated from n independent bins: Z = X / (Y / n),
+// X ~ Gamma(k, 1), Y ~ Gamma(n, 1), so Z / k ~ F(2k, 2n) (Codex).
+double ratioTail(int k, int n, double z);
+double ratioThreshold(int k, int n, double alpha);
 
 }  // namespace cs

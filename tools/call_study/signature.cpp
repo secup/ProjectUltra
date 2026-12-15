@@ -69,8 +69,10 @@ Word encode(const Message& m) {
     return w;
 }
 
-Message neighbour(const Message& m, std::span<const int, 6> agree) {
-    std::array<std::uint8_t, kMessage> d{};  // prod (x + a_i), low coefficient first
+namespace {
+// prod over agree of (x + alpha^i), low coefficient first (degree 6, monic).
+std::array<std::uint8_t, kMessage> agreementCoefficients(std::span<const int, 6> agree) {
+    std::array<std::uint8_t, kMessage> d{};
     d[0] = 1;
     int degree = 0;
     for (const int i : agree) {
@@ -81,10 +83,24 @@ Message neighbour(const Message& m, std::span<const int, 6> agree) {
         d[0] = gfMul(a, d[0]);
         ++degree;
     }
+    return d;
+}
+}  // namespace
+
+Message neighbour(const Message& m, std::span<const int, 6> agree, std::uint8_t a) {
+    assert(a != 0 && a < 16);
+    const std::array<std::uint8_t, kMessage> d = agreementCoefficients(agree);
     Message out = m;
     for (int j = 0; j < kMessage; ++j)
-        out[static_cast<std::size_t>(j)] ^= d[static_cast<std::size_t>(j)];
+        out[static_cast<std::size_t>(j)] ^= gfMul(a, d[static_cast<std::size_t>(j)]);
     return out;
+}
+
+Word agreementPolynomial(std::span<const int, 6> agree) {
+    Message d{};
+    const std::array<std::uint8_t, kMessage> c = agreementCoefficients(agree);
+    std::copy(c.begin(), c.end(), d.begin());
+    return encode(d);
 }
 
 double meanPhasor(const Word& w, double tau_s) {
@@ -132,7 +148,7 @@ Energies measure(std::span<const std::complex<float>> x, std::size_t first, doub
 }
 
 double noiseBin(std::span<const std::complex<float>> x, std::size_t from, std::size_t to,
-                double cfo_hz) {
+                double cfo_hz, int* bins) {
     double sum = 0.0;
     int count = 0;
     for (std::size_t s = from; s + kSegment <= to; s += kSegment)
@@ -141,6 +157,7 @@ double noiseBin(std::span<const std::complex<float>> x, std::size_t from, std::s
             ++count;
         }
     assert(count > 0);
+    if (bins != nullptr) *bins = count;
     return sum / count;
 }
 
@@ -261,6 +278,57 @@ double gammaThreshold(int k, double alpha) {
     for (int it = 0; it < 200; ++it) {
         const double mid = 0.5 * (lo + hi);
         (gammaTail(k, mid) > alpha ? lo : hi) = mid;
+    }
+    return 0.5 * (lo + hi);
+}
+
+namespace {
+// The regularised incomplete beta I_x(a, b), by its continued fraction.
+double betaFraction(double a, double b, double x) {
+    constexpr double kTiny = 1e-300;
+    double c = 1.0, d = 1.0 - (a + b) * x / (a + 1.0);
+    d = 1.0 / (std::abs(d) < kTiny ? kTiny : d);
+    double h = d;
+    for (int m = 1; m < 10000; ++m) {
+        const double m2 = 2.0 * m;
+        double aa = m * (b - m) * x / ((a + m2 - 1.0) * (a + m2));
+        d = 1.0 + aa * d;
+        d = 1.0 / (std::abs(d) < kTiny ? kTiny : d);
+        c = 1.0 + aa / c;
+        c = std::abs(c) < kTiny ? kTiny : c;
+        h *= d * c;
+        aa = -(a + m) * (a + b + m) * x / ((a + m2) * (a + m2 + 1.0));
+        d = 1.0 + aa * d;
+        d = 1.0 / (std::abs(d) < kTiny ? kTiny : d);
+        c = 1.0 + aa / c;
+        c = std::abs(c) < kTiny ? kTiny : c;
+        const double del = d * c;
+        h *= del;
+        if (std::abs(del - 1.0) < 1e-15) break;
+    }
+    return h;
+}
+double incompleteBeta(double a, double b, double x) {
+    if (x <= 0.0) return 0.0;
+    if (x >= 1.0) return 1.0;
+    const double front = std::exp(std::lgamma(a + b) - std::lgamma(a) - std::lgamma(b) +
+                                  a * std::log(x) + b * std::log1p(-x));
+    if (x < (a + 1.0) / (a + b + 2.0)) return front * betaFraction(a, b, x) / a;
+    return 1.0 - front * betaFraction(b, a, 1.0 - x) / b;
+}
+}  // namespace
+
+double ratioTail(int k, int n, double z) {
+    // P(F(2k, 2n) > z / k) = I_{n / (n + z)}(n, k).
+    return incompleteBeta(static_cast<double>(n), static_cast<double>(k),
+                          static_cast<double>(n) / (static_cast<double>(n) + z));
+}
+
+double ratioThreshold(int k, int n, double alpha) {
+    double lo = 0.0, hi = 1000.0;
+    for (int it = 0; it < 200; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        (ratioTail(k, n, mid) > alpha ? lo : hi) = mid;
     }
     return 0.5 * (lo + hi);
 }

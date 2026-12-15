@@ -1,21 +1,26 @@
 // call_study: detection of the short call's signature through v2's simulated air (scratch).
 //   call_study --test pd|null|near --channel awgn|good|moderate|poor --sync genie|real
-//              --snr -18,-17 --trials 400 --seed0 56001 --jobs 4 [--worst] [--null-s 60]
-// pd:   the callee's acceptance of its own call (detect: its best template clears the threshold;
-//       accept: the bounded decode returns its word too, and that word clears it).
-// null: noise only; exceedances of its 48 templates' maximum and of the decoder's winner.
-// near: a call to a neighbour at distance 7 (six shared tones); how often the callee accepts it.
-//   --pair random (default): the six shared segments drawn per trial. --pair worst: of all 1716
-//   six-segment sets, the neighbour whose 7 unique tones have the most coherent mean phasor at
-//   the channel's ray delay, so on two equal rays they fade together while the shared ones stay.
-// The threshold: 48 templates (16 deaf-after classes x 3 CFO bins) at 1e-6 per candidate.
-// --rule decode (default): accept when the bounded decode returns the callee's word and it clears
-//   the threshold. --rule top7: accept when the callee's best template clears the threshold and its
-//   tone is the strongest of 16 in at least 7 of the 13 segments (a neighbour shares at most 6).
-// --rule veto: accept when the callee's best template clears the threshold and no other word
-//   (the bounded search's strongest competitor) scores above both it and Z_c, the Gamma(13, 1)
-//   quantile at 0.01 expected noise words over 2^28 words x 3 bins (53.0): only a credible
-//   competitor vetoes (Mac).
+//              --snr -18,-17 --trials 400 --seed0 56001 --jobs 4 --noise lead|known
+//              [--worst] [--pair random|worst] [--null-s 60] [--journal FILE]
+// Every trial is judged once, globally over the three CFO bins (0, +-4.8 Hz), and every rule
+// decides on that one verdict, so the rules are paired trial for trial:
+// - decode: the bounded decoder's best word over all bins is one of the callee's 16 and clears Z.
+// - top7: the callee's best template clears Z and its tone is the strongest of 16 in at least 7
+//   of the 13 segments of that template's bin (a neighbour shares at most 6).
+// - veto (Mac): the callee's best template clears Z and no other word scores above both it and
+//   Z_c, the noise law's quantile at 0.01 expected noise words over 2^28 words x 3 bins. The
+//   rival is the best non-own word of the bounded search and of every distance-7 neighbour of the
+//   callee's 16 words (16 x 1716 x 15), over all bins. A rival equal to the callee's best is
+//   inconclusive: rejected and counted.
+// --noise lead: the noise mean from the 2 s idle lead (464 bins), so Z / 13 ~ F(26, 928) under
+//   noise (Codex); --noise known: from a 300 s record of the receiver's own, Gamma(13, 1).
+// pd: success is the callee's address AND the caller's deaf-after class; a class too low (it
+//     would answer into a deaf receiver) and too high are counted apart.
+// null: noise only, non-overlapping candidates; counts per seed (a seed's windows share one
+//     noise estimate, so they are not independent trials).
+// near: a call to a neighbour at distance 7, its leading coefficient a in 1..15; --pair random
+//     draws the six shared segments, --pair worst takes, of all 1716 x 15, the neighbour whose
+//     seven unique tones have the most coherent mean phasor at the channel's ray delay.
 
 #include <algorithm>
 #include <array>
@@ -24,6 +29,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <numbers>
 #include <sstream>
@@ -41,7 +47,9 @@ namespace {
 
 constexpr double kAlpha = 1e-6;
 constexpr int kTemplates = 48;
+constexpr double kNoiseWords = 268435456.0 * 3.0;  // 2^28 words x 3 bins
 constexpr std::array<double, 3> kCfoBins{0.0, -4.8, 4.8};
+constexpr std::array<const char*, 3> kRules{"decode", "top7", "veto"};
 
 std::vector<double> parseList(const std::string& s) {
     std::vector<double> v;
@@ -52,148 +60,177 @@ std::vector<double> parseList(const std::string& s) {
     return v;
 }
 
+// Every six-segment agreement set and its polynomial's values at the evaluation points.
+struct Agreements {
+    std::vector<std::array<int, 6>> sets;
+    std::vector<Word> values;
+};
+const Agreements& agreements() {
+    static const Agreements table = [] {
+        Agreements t;
+        for (unsigned mask = 0; mask < (1U << kSegments); ++mask) {
+            if (std::popcount(mask) != 6) continue;
+            std::array<int, 6> set{};
+            int n = 0;
+            for (int k = 0; k < kSegments; ++k)
+                if (((mask >> k) & 1U) != 0) set[static_cast<std::size_t>(n++)] = k;
+            t.sets.push_back(set);
+            t.values.push_back(agreementPolynomial(set));
+        }
+        return t;
+    }();
+    return table;
+}
+
 struct Address {
     std::uint32_t hash = 0;
     int deaf = 0;
 };
 
 // The clustered address: the largest mean phasor at Good's delay over a fixed search.
-Address worstAddress(double tau_s) {
+Address clusteredAddress(double tau_s) {
     ultra::sim::Random random(0x5eed);
     Address best;
-    double worst = -1.0;
+    double most = -1.0;
     for (int i = 0; i < 200000; ++i) {
         const Address a{static_cast<std::uint32_t>(random.next() & 0xFFFFFF),
                         static_cast<int>(random.next() & 0xF)};
         const double c = meanPhasor(encode(messageOf(a.hash, a.deaf)), tau_s);
-        if (c > worst) {
-            worst = c;
+        if (c > most) {
+            most = c;
             best = a;
         }
     }
     return best;
 }
 
-struct Outcome {
-    int trials = 0, chirp_miss = 0, detect = 0, accept = 0, other = 0, deaf_ok = 0;
-    int search_loss = 0;  // detected, not accepted, and its own word outscored the winner
-    double z_sum = 0.0;
-};
-
-// The callee's verdict on one candidate: its 48 templates and the decoder, over the CFO bins.
-struct Verdict {
-    bool detect = false, accept = false, other = false;
-    bool search_loss = false;  // a bin where its own word outscored the decoder's winner
-    bool top7 = false;         // a bin where its best template clears and tops 7 segments
-    int top7_deaf = -1;
-    bool veto_ok = false;  // a bin where its best template clears and no credible word beats it
-    int veto_deaf = -1;
-    int deaf = -1;
-    double z_max = 0.0;     // the best of its own templates
-    double z_winner = 0.0;  // the decoder's winner, whoever it names
-};
+// The neighbour whose seven unique tones fade most together at tau.
+Message worstNeighbour(const Message& m, double tau_s) {
+    const Agreements& t = agreements();
+    Message best = m;
+    double most = -1.0;
+    for (std::size_t s = 0; s < t.sets.size(); ++s)
+        for (std::uint8_t a = 1; a < 16; ++a) {
+            const Message n = neighbour(m, t.sets[s], a);
+            const Word w = encode(n);
+            std::complex<double> sum = 0.0;
+            for (int k = 0; k < kSegments; ++k)
+                if (std::find(t.sets[s].begin(), t.sets[s].end(), k) == t.sets[s].end())
+                    sum += std::polar(
+                        1.0, -2.0 * std::numbers::pi *
+                                 (kToneBase + kToneStep * w[static_cast<std::size_t>(k)]) * tau_s);
+            if (std::abs(sum) > most) {
+                most = std::abs(sum);
+                best = n;
+            }
+        }
+    return best;
+}
 
 int topSegments(const Energies& e, const Word& w) {
     int n = 0;
     for (int k = 0; k < kSegments; ++k) {
         const auto& row = e[static_cast<std::size_t>(k)];
         const double own = row[w[static_cast<std::size_t>(k)]];
-        bool top = true;
-        for (const double v : row)
-            top = top && v <= own;
-        n += top ? 1 : 0;
+        n += std::all_of(row.begin(), row.end(), [own](double v) { return v <= own; }) ? 1 : 0;
     }
     return n;
 }
 
-// The six shared segments whose neighbour's seven unique tones fade most together.
-std::array<int, 6> worstAgree(const Message& m, double tau_s) {
-    std::array<int, 6> best{}, pick{};
-    double most = -1.0;
-    for (unsigned mask = 0; mask < (1U << kSegments); ++mask) {
-        if (std::popcount(mask) != 6) continue;
-        int n = 0;
-        for (int k = 0; k < kSegments; ++k)
-            if (((mask >> k) & 1U) != 0) pick[static_cast<std::size_t>(n++)] = k;
-        const Word w = encode(neighbour(m, pick));
-        std::complex<double> sum = 0.0;
-        for (int k = 0; k < kSegments; ++k)
-            if (((mask >> k) & 1U) == 0)
-                sum += std::polar(
-                    1.0, -2.0 * std::numbers::pi *
-                             (kToneBase + kToneStep * w[static_cast<std::size_t>(k)]) * tau_s);
-        if (std::abs(sum) > most) {
-            most = std::abs(sum);
-            best = pick;
-        }
-    }
-    return best;
-}
-
-double competitorThreshold() {
-    static const double z = gammaThreshold(kSegments, 0.01 / (268435456.0 * 3.0));
-    return z;
-}
+// One candidate, over all bins.
+struct Verdict {
+    double own = 0.0;  // the callee's best template
+    int own_deaf = -1;
+    int own_top = 0;      // segments its tone tops, in its bin
+    double winner = 0.0;  // the bounded decoder's best word
+    bool winner_mine = false;
+    int winner_deaf = -1;
+    double rival = 0.0;  // the best non-own word (search and distance-7 audit)
+    bool audit_beat_search = false;
+};
 
 Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double cfo_hz,
-              double noise_bin, std::uint32_t hash, double threshold) {
+              double noise_bin, std::uint32_t hash) {
     std::array<Word, 16> mine{};
     for (int d = 0; d < 16; ++d)
         mine[static_cast<std::size_t>(d)] = encode(messageOf(hash, d));
+    const Agreements& t = agreements();
     Verdict v;
     for (const double bin : kCfoBins) {
         const Energies e = measure(x, first, cfo_hz + bin, 0.0, noise_bin);
-        double z_mine = 0.0;
-        int best_deaf = 0;
         for (int d = 0; d < 16; ++d) {
             const double z = score(e, mine[static_cast<std::size_t>(d)]);
-            if (z > z_mine) {
-                z_mine = z;
-                best_deaf = d;
+            if (z > v.own) {
+                v.own = z;
+                v.own_deaf = d;
+                v.own_top = topSegments(e, mine[static_cast<std::size_t>(d)]);
             }
         }
-        if (z_mine >= threshold && topSegments(e, mine[static_cast<std::size_t>(best_deaf)]) >= 7) {
-            v.top7 = true;
-            v.top7_deaf = best_deaf;
-        }
-        if (z_mine >= threshold) {
-            const Word rival = decode(e, mine);
-            const double z_rival = score(e, rival);
-            if (!(z_rival > z_mine && z_rival > competitorThreshold())) {
-                v.veto_ok = true;
-                v.veto_deaf = best_deaf;
-            }
-        }
-        v.z_max = std::max(v.z_max, z_mine);
         const Word won = decode(e);
-        const double z = score(e, won);
-        if (z_mine > z) v.search_loss = true;
-        v.z_winner = std::max(v.z_winner, z);
-        int deaf = -1;
-        for (int d = 0; d < 16; ++d)
-            if (won == mine[static_cast<std::size_t>(d)]) deaf = d;
-        if (z < threshold) continue;
-        if (deaf >= 0) {
-            v.accept = true;
-            v.deaf = deaf;
-        } else {
-            v.other = true;
+        const double z_won = score(e, won);
+        if (z_won > v.winner) {
+            v.winner = z_won;
+            const auto it = std::find(mine.begin(), mine.end(), won);
+            v.winner_mine = it != mine.end();
+            v.winner_deaf = v.winner_mine ? static_cast<int>(it - mine.begin()) : -1;
         }
+        const double searched = score(e, decode(e, mine));
+        double audited = 0.0;
+        for (const Word& w : mine)
+            for (const Word& dv : t.values)
+                for (std::uint8_t a = 1; a < 16; ++a) {
+                    double z = 0.0;
+                    for (int k = 0; k < kSegments; ++k) {
+                        const auto kk = static_cast<std::size_t>(k);
+                        z += e[kk][static_cast<std::uint8_t>(w[kk] ^ gfMul(a, dv[kk]))];
+                    }
+                    audited = std::max(audited, z);
+                }
+        v.rival = std::max({v.rival, searched, audited});
+        if (audited > searched) v.audit_beat_search = true;
     }
-    v.detect = v.z_max >= threshold;
     return v;
 }
+
+struct Decision {
+    bool accept = false;
+    bool inconclusive = false;
+    int deaf = -1;
+};
+
+Decision decide(const Verdict& v, int rule, double z, double z_c) {
+    Decision d;
+    if (rule == 0) {  // decode
+        d.accept = v.winner_mine && v.winner >= z;
+        d.deaf = v.winner_deaf;
+    } else if (rule == 1) {  // top7
+        d.accept = v.own >= z && v.own_top >= 7;
+        d.deaf = v.own_deaf;
+    } else {  // veto
+        if (v.own >= z) {
+            d.inconclusive = v.rival == v.own;
+            d.accept = !d.inconclusive && !(v.rival > v.own && v.rival > z_c);
+        }
+        d.deaf = v.own_deaf;
+    }
+    return d;
+}
+
+struct Tally {
+    long trials = 0, chirp_miss = 0, detect = 0, search_loss = 0, audit_beat = 0;
+    std::array<long, 3> accept{}, success{}, deaf_low{}, deaf_high{}, inconclusive{};
+    double own_sum = 0.0;
+};
 
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::string test = "pd", channel = "awgn", sync = "genie";
+    std::string test = "pd", channel = "awgn", sync = "genie", noise = "lead", pair = "random";
+    std::string journal_path;
     std::vector<double> snrs{-16.0};
     int trials = 400, jobs = 4;
     std::uint64_t seed0 = 56001;
-    bool worst = false;
-    std::string rule = "decode";
-    std::string pair = "random";
+    bool clustered = false;
     double null_s = 60.0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -213,59 +250,95 @@ int main(int argc, char** argv) {
         else if (a == "--jobs")
             jobs = std::stoi(next());
         else if (a == "--worst")
-            worst = true;
-        else if (a == "--rule")
-            rule = next();
+            clustered = true;
         else if (a == "--pair")
             pair = next();
+        else if (a == "--noise")
+            noise = next();
         else if (a == "--null-s")
             null_s = std::stod(next());
+        else if (a == "--journal")
+            journal_path = next();
         else {
             std::fprintf(stderr, "unknown argument %s\n", a.c_str());
             return 2;
         }
     }
     const ChannelKind kind = parseChannel(channel);
-    const double threshold = gammaThreshold(kSegments, kAlpha / kTemplates);
-    const Address fixed = worst ? worstAddress(0.0005) : Address{};
-    if (test == "near") std::printf("# pair %s\n", pair.c_str());
-    std::printf("# rule %s, competitor Z_c %.3f\n", rule.c_str(), competitorThreshold());
+    const bool known = noise == "known";
+    const int lead_bins = noiseOnly(0.0, 1).noise_bins;
+    auto thresholdAt = [&](double alpha) {
+        return known ? gammaThreshold(kSegments, alpha)
+                     : ratioThreshold(kSegments, lead_bins, alpha);
+    };
+    const double z = thresholdAt(kAlpha / kTemplates);
+    const double z_c = thresholdAt(0.01 / kNoiseWords);
+    const double known_bin = known ? knownNoiseBin() : 0.0;
+    const Address fixed = clustered ? clusteredAddress(0.0005) : Address{};
+    std::FILE* journal = journal_path.empty() ? nullptr : std::fopen(journal_path.c_str(), "w");
+    std::mutex lock;
     std::printf(
-        "# call_study %s %s %s sync, threshold Z %.3f (48 templates at %.0e), seeds %llu+%d\n",
-        test.c_str(), channel.c_str(), sync.c_str(), threshold, kAlpha,
-        static_cast<unsigned long long>(seed0), trials);
-    if (worst) {
-        const Word w = encode(messageOf(fixed.hash, fixed.deaf));
-        const double c = meanPhasor(w, 0.0005);
-        std::printf("# worst address %06x deaf %d: |c| %.3f, two-ray branches %.3f at 0.5 ms\n",
+        "# call_study %s %s %s sync, %s noise (%d lead bins): Z %.4f, Z_c %.4f, seeds "
+        "%llu+%d%s%s\n",
+        test.c_str(), channel.c_str(), sync.c_str(), noise.c_str(), lead_bins, z, z_c,
+        static_cast<unsigned long long>(seed0), trials,
+        test == "near" ? (pair == "worst" ? ", worst pair" : ", random pair") : "",
+        clustered ? ", clustered address" : "");
+    if (clustered) {
+        const double c = meanPhasor(encode(messageOf(fixed.hash, fixed.deaf)), 0.0005);
+        std::printf("# clustered address %06x deaf %d: |c| %.3f, two-ray branches %.3f at 0.5 ms\n",
                     fixed.hash, fixed.deaf, c, 2.0 / (1.0 + c * c));
     }
+    if (journal != nullptr)
+        std::fprintf(journal,
+                     "# test snr seed chirp own own_deaf own_top winner winner_mine "
+                     "winner_deaf rival audit_beat sent_deaf\n");
 
     if (test == "null") {
-        // Noise only: non-overlapping candidates through a long record per seed.
         const std::array<double, 4> alphas{1e-1, 1e-2, 1e-3, 1e-4};
         std::array<double, 4> z_at{};
         for (std::size_t q = 0; q < alphas.size(); ++q)
-            z_at[q] = gammaThreshold(kSegments, alphas[q] / kTemplates);
-        std::array<std::atomic<long>, 4> own{}, winner{};
-        std::atomic<long> candidates{0}, accepts{0};
+            z_at[q] = thresholdAt(alphas[q] / kTemplates);
+        std::printf(
+            "# seed windows own>z(1e-1..1e-4) winner>z(1e-1..1e-4) accept(decode top7 veto)\n");
+        std::array<long, 4> own_total{}, winner_total{};
+        std::array<long, 3> accept_total{};
+        long windows_total = 0;
         std::atomic<int> next{0};
         auto worker = [&]() {
             for (int f = next++; f < trials; f = next++) {
                 const std::uint64_t seed = seed0 + static_cast<std::uint64_t>(f);
                 ultra::sim::Random random = ultra::sim::Random(seed).child("address");
-                const std::uint32_t hash = static_cast<std::uint32_t>(random.next() & 0xFFFFFF);
+                const auto hash = static_cast<std::uint32_t>(random.next() & 0xFFFFFF);
                 const NoiseRecord rec = noiseOnly(null_s, seed);
+                if (rec.noise_bins != lead_bins) std::abort();
+                const double bin = known ? known_bin : rec.noise_bin;
+                long windows = 0;
+                std::array<long, 4> own{}, winner{};
+                std::array<long, 3> accept{};
                 for (std::size_t s = rec.first; s + kSegment * kSegments <= rec.analytic.size();
                      s += kSegment * kSegments) {
-                    const Verdict v = judge(rec.analytic, s, 7.3, rec.noise_bin, hash, threshold);
-                    ++candidates;
-                    if (rule == "top7" ? v.top7 : rule == "veto" ? v.veto_ok : v.accept) ++accepts;
+                    const Verdict v = judge(rec.analytic, s, 7.3, bin, hash);
+                    ++windows;
                     for (std::size_t q = 0; q < alphas.size(); ++q) {
-                        if (v.z_max >= z_at[q]) ++own[q];
-                        if (v.z_winner >= z_at[q]) ++winner[q];
+                        own[q] += v.own >= z_at[q] ? 1 : 0;
+                        winner[q] += v.winner >= z_at[q] ? 1 : 0;
                     }
+                    for (int r = 0; r < 3; ++r)
+                        accept[static_cast<std::size_t>(r)] += decide(v, r, z, z_c).accept ? 1 : 0;
                 }
+                const std::lock_guard<std::mutex> guard(lock);
+                std::printf("%llu %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\n",
+                            static_cast<unsigned long long>(seed), windows, own[0], own[1], own[2],
+                            own[3], winner[0], winner[1], winner[2], winner[3], accept[0],
+                            accept[1], accept[2]);
+                windows_total += windows;
+                for (std::size_t q = 0; q < 4; ++q) {
+                    own_total[q] += own[q];
+                    winner_total[q] += winner[q];
+                }
+                for (std::size_t r = 0; r < 3; ++r)
+                    accept_total[r] += accept[r];
             }
         };
         std::vector<std::thread> pool;
@@ -273,71 +346,93 @@ int main(int argc, char** argv) {
             pool.emplace_back(worker);
         for (auto& t : pool)
             t.join();
-        std::printf("# candidates %ld, accepted %ld\n# alpha z own_rate winner_rate\n",
-                    candidates.load(), accepts.load());
-        for (std::size_t q = 0; q < alphas.size(); ++q)
-            std::printf("%.0e %.3f %.6f %.6f\n", alphas[q], z_at[q],
-                        static_cast<double>(own[q]) / static_cast<double>(candidates),
-                        static_cast<double>(winner[q]) / static_cast<double>(candidates));
+        std::printf(
+            "# total windows %ld; own>z %ld %ld %ld %ld; winner>z %ld %ld %ld %ld; "
+            "accepted decode %ld top7 %ld veto %ld\n",
+            windows_total, own_total[0], own_total[1], own_total[2], own_total[3], winner_total[0],
+            winner_total[1], winner_total[2], winner_total[3], accept_total[0], accept_total[1],
+            accept_total[2]);
+        if (journal != nullptr) std::fclose(journal);
         return 0;
     }
 
     std::printf(
-        "# snr trials chirp_miss detect accept other deaf_ok search_loss pd_accept z_mean\n");
+        "# snr rule trials chirp_miss detect accept success deaf_low deaf_high "
+        "inconclusive search_loss audit_beat p_success own_mean\n");
     for (const double snr : snrs) {
-        Outcome total;
-        std::mutex lock;
+        Tally total;
         std::atomic<int> next{0};
         auto worker = [&]() {
             for (int f = next++; f < trials; f = next++) {
                 const std::uint64_t seed = seed0 + static_cast<std::uint64_t>(f);
                 ultra::sim::Random random = ultra::sim::Random(seed).child("address");
                 Address me = fixed;
-                if (!worst) {
+                if (!clustered) {
                     me.hash = static_cast<std::uint32_t>(random.next() & 0xFFFFFF);
                     me.deaf = static_cast<int>(random.next() & 0xF);
                 }
                 Message sent = messageOf(me.hash, me.deaf);
-                if (test == "near") {  // six shared segments, drawn per trial
-                    std::array<int, kSegments> idx{};
-                    for (int k = 0; k < kSegments; ++k)
-                        idx[static_cast<std::size_t>(k)] = k;
-                    for (int k = kSegments - 1; k > 0; --k)
-                        std::swap(idx[static_cast<std::size_t>(k)],
-                                  idx[random.next() % static_cast<std::uint64_t>(k + 1)]);
-                    std::array<int, 6> agree{};
-                    std::copy_n(idx.begin(), 6, agree.begin());
-                    if (pair == "worst") agree = worstAgree(sent, rayDelayS(kind));
-                    sent = neighbour(sent, agree);
+                if (test == "near") {
+                    if (pair == "worst") {
+                        sent = worstNeighbour(sent, rayDelayS(kind));
+                    } else {
+                        std::array<int, kSegments> idx{};
+                        for (int k = 0; k < kSegments; ++k)
+                            idx[static_cast<std::size_t>(k)] = k;
+                        for (int k = kSegments - 1; k > 0; --k)
+                            std::swap(idx[static_cast<std::size_t>(k)],
+                                      idx[random.next() % static_cast<std::uint64_t>(k + 1)]);
+                        std::array<int, 6> agree{};
+                        std::copy_n(idx.begin(), 6, agree.begin());
+                        const auto a = static_cast<std::uint8_t>(1 + random.next() % 15);
+                        sent = neighbour(sent, agree, a);
+                    }
                 }
                 const Heard heard =
                     transmit(modulate(encode(sent), 0.0), snr, kind, sync == "real", seed);
-                Outcome o;
+                Tally o;
                 o.trials = 1;
+                Verdict v;
                 if (!heard.chirp_found) {
                     o.chirp_miss = 1;
                 } else {
-                    const Verdict v = judge(heard.analytic, heard.first, heard.cfo_hz,
-                                            heard.noise_bin, me.hash, threshold);
-                    o.detect = v.detect;
-                    o.accept = rule == "top7" ? v.top7 : rule == "veto" ? v.veto_ok : v.accept;
-                    o.other = v.other;
-                    o.deaf_ok = rule == "top7"   ? (v.top7 && v.top7_deaf == me.deaf)
-                                : rule == "veto" ? (v.veto_ok && v.veto_deaf == me.deaf)
-                                                 : (v.accept && v.deaf == me.deaf);
-
-                    o.search_loss = v.detect && !v.accept && v.search_loss;
-                    o.z_sum = v.z_max;
+                    if (heard.noise_bins != lead_bins) std::abort();
+                    v = judge(heard.analytic, heard.first, heard.cfo_hz,
+                              known ? known_bin : heard.noise_bin, me.hash);
+                    o.detect = v.own >= z ? 1 : 0;
+                    o.search_loss = v.own > v.winner ? 1 : 0;
+                    o.audit_beat = v.audit_beat_search ? 1 : 0;
+                    o.own_sum = v.own;
+                    for (int r = 0; r < 3; ++r) {
+                        const auto rr = static_cast<std::size_t>(r);
+                        const Decision d = decide(v, r, z, z_c);
+                        o.accept[rr] = d.accept ? 1 : 0;
+                        o.inconclusive[rr] = d.inconclusive ? 1 : 0;
+                        o.success[rr] = d.accept && d.deaf == me.deaf ? 1 : 0;
+                        o.deaf_low[rr] = d.accept && d.deaf < me.deaf ? 1 : 0;
+                        o.deaf_high[rr] = d.accept && d.deaf > me.deaf ? 1 : 0;
+                    }
                 }
                 const std::lock_guard<std::mutex> guard(lock);
+                if (journal != nullptr)
+                    std::fprintf(journal, "%s %.2f %llu %d %.4f %d %d %.4f %d %d %.4f %d %d\n",
+                                 test.c_str(), snr, static_cast<unsigned long long>(seed),
+                                 heard.chirp_found ? 1 : 0, v.own, v.own_deaf, v.own_top, v.winner,
+                                 v.winner_mine ? 1 : 0, v.winner_deaf, v.rival,
+                                 v.audit_beat_search ? 1 : 0, me.deaf);
                 total.trials += o.trials;
                 total.chirp_miss += o.chirp_miss;
                 total.detect += o.detect;
-                total.accept += o.accept;
-                total.other += o.other;
-                total.deaf_ok += o.deaf_ok;
                 total.search_loss += o.search_loss;
-                total.z_sum += o.z_sum;
+                total.audit_beat += o.audit_beat;
+                total.own_sum += o.own_sum;
+                for (std::size_t r = 0; r < 3; ++r) {
+                    total.accept[r] += o.accept[r];
+                    total.success[r] += o.success[r];
+                    total.deaf_low[r] += o.deaf_low[r];
+                    total.deaf_high[r] += o.deaf_high[r];
+                    total.inconclusive[r] += o.inconclusive[r];
+                }
             }
         };
         std::vector<std::thread> pool;
@@ -345,11 +440,16 @@ int main(int argc, char** argv) {
             pool.emplace_back(worker);
         for (auto& t : pool)
             t.join();
-        std::printf("%6.2f %5d %4d %5d %5d %4d %5d %4d %.4f %.2f\n", snr, total.trials,
-                    total.chirp_miss, total.detect, total.accept, total.other, total.deaf_ok,
-                    total.search_loss, static_cast<double>(total.accept) / total.trials,
-                    total.z_sum / std::max(1, total.trials - total.chirp_miss));
+        for (std::size_t r = 0; r < 3; ++r)
+            std::printf(
+                "%6.2f %-6s %4ld %4ld %4ld %4ld %4ld %3ld %3ld %3ld %4ld %4ld %.4f %.2f\n", snr,
+                kRules[r], total.trials, total.chirp_miss, total.detect, total.accept[r],
+                total.success[r], total.deaf_low[r], total.deaf_high[r], total.inconclusive[r],
+                total.search_loss, total.audit_beat,
+                static_cast<double>(total.success[r]) / static_cast<double>(total.trials),
+                total.own_sum / static_cast<double>(std::max(1L, total.trials - total.chirp_miss)));
         std::fflush(stdout);
     }
+    if (journal != nullptr) std::fclose(journal);
     return 0;
 }
