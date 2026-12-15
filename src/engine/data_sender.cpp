@@ -148,6 +148,8 @@ std::optional<DataSender::Ahead> DataSender::ahead() const {
     if (rung.waveform != Waveform::Ofdm || !arq_.awaitingAck()) return std::nullopt;
     const fec::CodeSpec code = rx::ofdmDataCode(rung);
     const fec::Codec codec(code);
+    // The descriptor names W frames, as nextJob's does: every OFDM burst fills its W slots
+    // (repeats pad it), which theNextBurstIsTheOneRenderedAhead pins.
     Ahead out{.rung = rung.code,
               .order = orderOf(turns_->mark()),
               .descriptor_air =
