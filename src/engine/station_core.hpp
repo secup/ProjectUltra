@@ -16,6 +16,7 @@
 #include "engine/call_trace.hpp"
 #include "engine/ofdm_wishes.hpp"
 #include "rate/ofdm_controller.hpp"
+#include "rx/ofdm_burst_reader.hpp"
 #include "rx/rx_event.hpp"
 #include "wire/station.hpp"
 
@@ -80,10 +81,6 @@ struct StationSettings {
     std::vector<ScriptedWish> scripted_ofdm_wishes;
 };
 
-// Whether `settings` can build a station: a policy the controller accepts, and scripted wishes as
-// validScriptedWishes accepts. A tool checks before constructing; StationCore asserts it.
-bool validStationSettings(const StationSettings& settings);
-
 enum class StationEventKind : std::uint8_t {
     Calling,       // a CONNECT went out to `peer`
     Connected,     // the call is up
@@ -144,10 +141,15 @@ SampleTime answerLateness(const StationSettings& settings, SampleTime period);
 // a frontend checks it before it builds the station.
 bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
 
-// Whether `settings` can build a station: decode costs not negative, and a decode bound that
-// covers one read (rx always runs a member's primary read, so a shorter bound answers late). A
-// tool checks before constructing; StationCore asserts it.
+// Whether `settings` can build a station: decode costs not negative, a decode bound that covers
+// one read (rx always runs a member's primary read, so a shorter bound answers late), scripted
+// wishes as validScriptedWishes accepts, and a policy the controller accepts. A tool checks before
+// constructing; StationCore asserts it.
 bool validStationSettings(const StationSettings& settings);
+
+// The read budget every OFDM burst this station expects carries (rx.md, Read budget): its decode
+// bound and its OFDM decode costs. The default station's costs nothing, so it reads everything.
+rx::OfdmReadBudget readBudget(const StationSettings& settings);
 
 class StationCore {
    public:

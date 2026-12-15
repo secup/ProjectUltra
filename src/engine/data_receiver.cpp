@@ -92,7 +92,8 @@ std::optional<rate::OfdmController> ofdmController(
 }  // namespace
 
 DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me,
-                           const rate::OfdmReducer* reducer, OfdmRateSetup ofdm)
+                           const rate::OfdmReducer* reducer, OfdmRateSetup ofdm,
+                           std::optional<rx::OfdmReadBudget> read_budget)
     : me_(me),
       peer_(setup.peer),
       control_key_(wire::pairKey(setup.peer, me)),
@@ -108,7 +109,8 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
                          static_cast<double>(chirpToEndSamples(rung)) * burst_clock_ratio_));
                  }),
       ofdm_(!robust(setup.first_rung)),
-      reducer_(reducer) {
+      reducer_(reducer),
+      read_budget_(read_budget) {
     assert(setup.role == session::CallRole::Answerer);
     if (ofdm_)
         wishes_.emplace(ofdmController(reducer, ofdm.policy, setup.first_rung, timing_),
@@ -288,7 +290,8 @@ rx::Expectation DataReceiver::expectation() const {
                 .to = me_,
                 .order = mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown,
                 .accepts = expected.accepts,
-                .reducer = reducer_};
+                .reducer = reducer_,
+                .read_budget = read_budget_};
         return expected;
     }
     if (const std::optional<RungCode> up = commander_.rungFor(false))

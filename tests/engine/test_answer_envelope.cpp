@@ -5,6 +5,7 @@
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
 #include "engine/station_pair.hpp"
+#include "rx/ofdm_burst_reader.hpp"
 #include "session/call_control.hpp"
 
 namespace ultra::engine {
@@ -45,6 +46,21 @@ ULTRA_TEST(decodeCostsAreCheckedAgainstTheDecodeBound) {
     CHECK(validStationSettings(station));
     station.decode_costs.reread_bound = -1;
     CHECK(!validStationSettings(station));
+}
+
+// The budget a station gives its OFDM bursts is its decode bound and its costs; the simulator's
+// costs nothing, so its bursts read everything.
+ULTRA_TEST(aStationsReadBudgetIsItsDecodeBoundAndCosts) {
+    StationSettings station = station_pair::settingsFor("W1AW", 1);
+    const rx::OfdmReadBudget free = readBudget(station);
+    CHECK(free.decode_bound == station.decode_bound);
+    CHECK(free.costs.read == 0 && free.costs.reread == 0);
+    station.decode_costs = kSlowestStationDecodeCosts;
+    station.decode_bound = kSlowestStationDecodeCosts.read_bound;
+    const rx::OfdmReadBudget slow = readBudget(station);
+    CHECK(slow.decode_bound == kSlowestStationDecodeCosts.read_bound);
+    CHECK(slow.costs.read == kSlowestStationDecodeCosts.read_bound);
+    CHECK(slow.costs.reread == kSlowestStationDecodeCosts.reread_bound);
 }
 
 ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {

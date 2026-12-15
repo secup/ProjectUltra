@@ -1,4 +1,5 @@
-// What a station's settings must hold before it is built (station_core.hpp, validStationSettings).
+// What a station's settings must hold before it is built (station_core.hpp, validStationSettings),
+// and the read budget they give its OFDM bursts.
 
 #include <optional>
 
@@ -28,6 +29,12 @@ bool validStationSettings(const StationSettings& settings) {
                                                  .full_rate = full_rate,
                                                  .policy = *settings.ofdm_rate})
         .has_value();
+}
+
+rx::OfdmReadBudget readBudget(const StationSettings& settings) {
+    return {.decode_bound = settings.decode_bound,
+            .costs = {.read = settings.decode_costs.read_bound,
+                      .reread = settings.decode_costs.reread_bound}};
 }
 
 }  // namespace ultra::engine
