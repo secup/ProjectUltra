@@ -1,8 +1,6 @@
-"""Verify a whole-call A/A pair on the simulator's air clock.
+"""Verify a whole-call A/A pair with identical radio settings on the simulator's air clock.
 
-Run check_call_pair.py HOLD_DIRECTORY REPEAT_DIRECTORY. Both runs must use
-the same radio settings. Recompute connection and terminal times independently of
-the tool's timer, including the deadline for an unfinished call.
+Recompute connection and end times, including timeouts, independently of the tool's timer.
 """
 
 from collections import Counter
@@ -264,9 +262,12 @@ def check_requests(events, plan, name):
     for event in events:
         call, burst = event.get("call"), event.get("rx_burst")
         if event["event"] == "settled" and event["station"] == "B":
+            before = settled.setdefault(call, int(plan["initial_rung"]))
             if event["rung"] or int(event["decoded"]) > 0:
                 settled[call] = int(event["rung"] or event["read_rung"])
-            pending[call, burst] = event, settled.get(call, int(plan["initial_rung"]))
+            if event["rung"] or settled[call] != before:
+                previous.pop(call, None)
+            pending[call, burst] = event, settled[call]
         if event["event"] != "ack_sent":
             continue
         last = previous.pop(call, None)

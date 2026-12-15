@@ -743,8 +743,11 @@ pick. A decoded descriptor requires fresh evidence for every climb, even
 a repeat. Require the matching read rung, at least one accepted member
 and a single step up. After a lost descriptor the only permitted climb
 repeats the preceding ACK's rung command in this call and is one step
-above the updated proof. A hold breaks the repeat. A live proof checks
-the step against the sender's actual rung too. Drops may span many rungs.
+above the updated proof. A hold breaks the repeat. A decoded descriptor
+or an accepted read at a different rung retires the previous command
+even if B sends no ACK. An unchanged read after a lost descriptor lets
+the command stand. A live proof checks the step against the sender's
+actual rung too. Drops may span many rungs.
 
 For a paired comparison run
 `python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.
