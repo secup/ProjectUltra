@@ -57,6 +57,7 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
         longest = std::max(longest, frameSamples(shape));
     }
     combiner_ = CopyCombiner(std::move(related));
+    reserveDemapping();
     // A chirp is reported within the detector's lag of its start, and its frame follows it.
     detection_span_ = detector_.reportLag();
     keep_ = detection_span_ + longest + kStepSamples +

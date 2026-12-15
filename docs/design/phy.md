@@ -84,12 +84,15 @@ mixed by -CFO and read by one FFT.
   the same code): rx's iterative demapping (docs/design/rx.md, Decode). Each bit's extrinsic LLR:
   its group's hypotheses weighed by the a priori log-probabilities of their labels' other bits,
   never by the bit's own. Each other bit enters as its log-probability less the larger of its two,
-  min(L, 0) for a 0 and min(-L, 0) for a 1 (L = ln P(0) - ln P(1)): the subtracted constant is the
-  same for every hypothesis, so it cancels in the ratio and the result is exact, with no
-  transcendental per prior. So the bit's own prior plus its extrinsic LLR is its exact posterior;
-  a certain bit (L infinite) weighs 0 or -inf, ruling out the hypotheses it contradicts with no
-  inf - inf and no clip; and a group of one bit reads the same under any prior (it has no other
-  bits to learn from). Shared by every robust modulation through `SoftSymbols`.
+  min(L, 0) for a 0 and min(-L, 0) for a 1 (L = ln P(0) - ln P(1)). That weight is exact, not an
+  approximation: the subtracted constant is the same for every hypothesis and cancels in the ratio,
+  and it costs no exp or log (a hypothesis's weight is a sum of these minima). The marginalisation
+  over the hypotheses is unchanged: the same exact log-sum-exp as without a prior (the larger term
+  plus log1p(exp(-|a - b|)), one exp and one log1p per hypothesis and bit), log-MAP, not max-log or
+  min-sum. So the bit's own prior plus its extrinsic LLR is its exact posterior; a certain bit (L
+  infinite) weighs 0 or -inf, ruling out the hypotheses it contradicts with no inf - inf and no
+  clip; and a group of one bit reads the same under any prior (it has no other bits to learn
+  from). Shared by every robust modulation through `SoftSymbols`.
 - **Residual CFO (DPSK).** The chirp's phantom leaves up to 5.8 Hz (ITU Poor), which turns a
   symbol by 0.78 rad: DBPSK would lose 3 dB and DQPSK fail. Every step is a multiple of 2 pi / M
   from the first, so z^M (z = y_now conj(y_prev)) turns by M times the residual rotation whatever

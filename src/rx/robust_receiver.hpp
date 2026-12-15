@@ -146,6 +146,9 @@ class RobustReceiver {
     std::size_t channelEvidenceFrames() const {
         return prior_pools_[0] ? prior_pools_[0]->size() : 0;
     }
+    // Iterative demapping's workspace, each buffer's capacity in soft bits (robust_decode.cpp):
+    // reserved at construction for the largest frame that iterates, so no decode allocates.
+    std::array<std::size_t, 5> demapCapacities() const;
 
    private:
     // The receiver decides at the end of every step of the stream, counted from its first sample,
@@ -230,6 +233,7 @@ class RobustReceiver {
         fec::DecodeOutcome first{};
         std::span<float> posterior;
     };
+    void reserveDemapping();
     fec::DecodeOutcome decodeBlock(std::size_t shape, const phy::SoftSymbols& symbols,
                                    std::span<std::uint8_t> info);
     fec::DecodeOutcome demapAgain(std::size_t shape, const phy::SoftSymbols& symbols,
@@ -269,7 +273,7 @@ class RobustReceiver {
     std::vector<float> llrs_;  // the frame's soft bits as read: every decode's first pass
     // Iterative demapping's workspace (robust_decode.cpp), air bits each: the a-posteriori LLRs
     // of the free and the pinned chain, the demapper's prior, and a pass's soft bits and the
-    // next's.
+    // next's. Reserved at construction (reserveDemapping).
     std::vector<float> posterior_;
     std::vector<float> pinned_posterior_;
     std::vector<float> prior_;

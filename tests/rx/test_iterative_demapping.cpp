@@ -1,3 +1,4 @@
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -17,10 +18,13 @@ using test::Air;
 using test::Heard;
 using test::Transmission;
 
-// The robust DATA frame on 16-FSK R1/4 (480 bits in 1920), and the same block on DBPSK, whose
-// groups carry one bit each; a 16-FSK Connect, a control frame.
+// The robust DATA frame on 16-FSK R1/4 (480 bits in 1920) and R1/2 (in 960), and the same block on
+// DBPSK, whose groups carry one bit each; a 16-FSK Connect, a control frame.
 constexpr RobustShape kFskData{.modulation = Modulation::Fsk16,
                                .code = {.info_bits = kDataInfoBits, .air_bits = 4 * kDataInfoBits}};
+constexpr RobustShape kFskHalfData{
+    .modulation = Modulation::Fsk16,
+    .code = {.info_bits = kDataInfoBits, .air_bits = 2 * kDataInfoBits}};
 constexpr RobustShape kDbpskData{
     .modulation = Modulation::Dbpsk,
     .code = {.info_bits = kDataInfoBits, .air_bits = 4 * kDataInfoBits}};
@@ -54,9 +58,10 @@ Transmission oneFrame(const RobustShape& shape, std::uint64_t seed) {
 }  // namespace
 
 // Ten DATA frames at -13.25 dB AWGN, 0.6 dB under the single decode's 50 % point: the single
-// decode takes 3 of 200 there (robust_fer, docs/design/rx.md), the iterative receiver 189 of 200.
-// At least 7 of 10 must decode: a single decode passes that with odds under 1e-12, the iterative
-// receiver fails it with odds about 1e-3 (binomial at those rates).
+// decode takes 0 of 200 there (robust_fer, docs/design/rx.md), the iterative receiver 191 of 200.
+// At least 7 of 10 must decode: a single decode passes that with odds about 1e-10 even at its
+// rate's 95 % Wilson bound (1.9 %), the iterative receiver fails it with odds about 7e-4
+// (binomial).
 ULTRA_TEST(dataFramesUnderTheSingleDecodesFloorDecodeIteratively) {
     constexpr std::size_t kFrames = 10;
     Transmission sent;
@@ -118,6 +123,41 @@ ULTRA_TEST(aControlFrameIsDecodedOnce) {
     for (const RxEvent& event : events) {
         CHECK(event.kind == RxEventKind::FrameFailed);
         CHECK(event.outcome.iterations <= kDecodeIterations);
+    }
+}
+
+// No decode allocates: the demapping workspace holds the longest DATA frame's soft bits from the
+// receiver's construction. The first refused frame (the shorter shape's), the first frame of the
+// longer shape and one after it, each pushed and decided on its own, leave every buffer's capacity
+// as constructed. The first frame is decided once its longer shape's span is in, 5.12 s past its
+// own end: the second follows 8 s after it.
+ULTRA_TEST(aDecodeNeverGrowsTheDemappingWorkspace) {
+    Transmission sent;
+    test::appendFrame(sent, kFskHalfData.modulation, kFskHalfData.code, 1.0, 64);
+    test::appendFrame(sent, kFskData.modulation, kFskData.code, 8.0, 65);
+    test::appendFrame(sent, kFskData.modulation, kFskData.code, 1.0, 66);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = kHopelessSnrDb});
+    const std::array shapes{kFskHalfData, kFskData};
+    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    const std::array<std::size_t, 5> reserved = receiver.demapCapacities();
+    for (const std::size_t capacity : reserved)
+        CHECK(capacity >= kFskData.code.air_bits);
+    std::vector<RxEvent> events;
+    std::size_t from = 0;
+    for (std::size_t next = 1; next <= sent.frame_starts.size(); ++next) {
+        const std::size_t to = next < sent.frame_starts.size()
+                                   ? heard.delay + sent.frame_starts[next]
+                                   : heard.audio.size();
+        receiver.push(std::span(heard.audio).subspan(from, to - from), events);
+        CHECK(events.size() == next);
+        CHECK(receiver.demapCapacities() == reserved);
+        from = to;
+    }
+    receiver.finish(events);
+    CHECK(receiver.demapCapacities() == reserved);
+    for (const RxEvent& event : events) {
+        CHECK(event.kind == RxEventKind::FrameFailed);
+        CHECK(event.outcome.iterations > kDecodeIterations);
     }
 }
 

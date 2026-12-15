@@ -1,11 +1,14 @@
 // The robust receiver's decode of a frame's soft symbols: the decoder on the soft bits as read,
 // then, on a refused DATA frame, iterative demapping (docs/design/rx.md, Decode).
 
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include "phy/soft_bits.hpp"
 #include "rx/data_shape.hpp"
@@ -19,8 +22,8 @@ namespace {
 // Each pass gains less: 16-FSK R1/4 at -13.5 dB AWGN decodes 1, 23, 67, 93, 124 and 133 frames of
 // 200 at 1, 2, 3, 4, 6 and 8 passes (damping 0.75); at damping 0.5, 150 at 8 and 164 at 12, and
 // ITU Good no more at 12 than at 8: twelve would add half the worst decode work again for about
-// 0.05 dB on AWGN alone. Eight fit the slowest station's decode bound with room (docs/design/rx.md,
-// Decode: CPU).
+// 0.05 dB on AWGN alone. What the passes cost in time is measured in docs/design/rx.md, Decode:
+// CPU.
 constexpr int kDemapPasses = 8;
 
 // The decoder's extrinsic information goes back to the demapper scaled by 0.5, frozen at the
@@ -43,6 +46,23 @@ bool demapsIteratively(const RobustShape& shape) {
 }
 
 }  // namespace
+
+// The workspace at its largest before the first frame: every buffer as many soft bits as the
+// longest frame that iterates, so a decode never allocates (input_ and next_input_ trade buffers
+// each pass, both reserved).
+void RobustReceiver::reserveDemapping() {
+    std::size_t air_bits = 0;
+    for (const RobustShape& shape : shapes_)
+        air_bits = demapsIteratively(shape) ? std::max(air_bits, shape.code.air_bits) : air_bits;
+    for (std::vector<float>* buffer :
+         {&posterior_, &pinned_posterior_, &prior_, &input_, &next_input_})
+        buffer->reserve(air_bits);
+}
+
+std::array<std::size_t, 5> RobustReceiver::demapCapacities() const {
+    return {posterior_.capacity(), pinned_posterior_.capacity(), prior_.capacity(),
+            input_.capacity(), next_input_.capacity()};
+}
 
 // The block in llrs_ (the soft bits of `symbols`): with the frame's known bits pinned first when
 // it has some for this shape, then free, for a frame that is not the expected one; exactly that,
