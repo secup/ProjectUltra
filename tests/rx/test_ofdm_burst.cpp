@@ -33,6 +33,10 @@ void checkSlots(const Burst& sent, const test::Heard& heard, const std::vector<R
     if (events.size() != sent.blocks.size() + 1) return;
     CHECK(events.front().kind == RxEventKind::DescriptorDecoded);
     CHECK(!events.front().last);
+    // The descriptor is never re-read, nor a member its ordinary attempt decoded (rx.md, Soft
+    // re-read).
+    CHECK(!events.front().evidence.reread_attempted);
+    CHECK(!events.front().evidence.reread_accepted);
     for (std::size_t k = 0; k < sent.blocks.size(); ++k) {
         const auto& e = events[k + 1];
         CHECK(e.member == k);
@@ -56,6 +60,8 @@ void checkSlots(const Burst& sent, const test::Heard& heard, const std::vector<R
             for (const double value : e.evidence.data_evidence.information.per_bit)
                 CHECK(std::isnan(value));
             CHECK(e.outcome.stop == fec::DecodeStop::Accepted);
+            CHECK(!e.evidence.reread_attempted);
+            CHECK(!e.evidence.reread_accepted);
             CHECK(e.evidence.bit_information > 0.0);
             CHECK(std::isfinite(e.evidence.carrier_snr_db));
             CHECK(std::isfinite(e.evidence.channel_snr_db));

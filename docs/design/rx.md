@@ -11,7 +11,8 @@ robust receiver; OFDM members (M4) join the same steps.
 
 - `rx/rx_event.hpp`:
   - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength,
-    chirp_order, bit_information, clock_ratio, data_evidence}`, one per demodulated frame,
+    chirp_order, bit_information, clock_ratio, data_evidence, reread_attempted,
+    reread_accepted}`, one per demodulated frame,
     decoded or not. See [DATA measurements](#data-measurements-and-cost-m5-s5a) for the
     OFDM member summary. `end` is one past
     the frame's last symbol in the stream (a member's own place; a failed frame as the shape its
@@ -22,7 +23,9 @@ robust receiver; OFDM members (M4) join the same steps.
     (`phy::bitInformation`; rate reads its codes' thresholds in it, docs/design/rate.md);
     `clock_ratio` is the drift model's ratio when rx found the frame's chirp, the one every place of
     its burst was laid with: link converts the burst's nominal length with it, never with a later
-    `clockRatio()` the burst's own members may have moved (#141);
+    `clockRatio()` the burst's own members may have moved (#141); `reread_attempted` and
+    `reread_accepted`, only on OFDM DATA members, say whether the member's soft re-read ran and
+    whether it was accepted (Soft re-read, below; false until it is built);
   - `RxEvent {kind, modulation, code, info, evidence, outcome, copies, member, last, tried}`, kind
     `FrameDecoded` or `FrameFailed`; `last` marks the chirp's final event (a lone frame's, or its
     burst's last place), the one link answers a burst on; `tried`, a chirp's own failed frame's
@@ -1462,6 +1465,34 @@ five passes, wall time was 0.73 ms median in both geometries, 1.78 and
 1.80 ms maximum observed respectively. Instrumented C++ new recorded no
 allocations. A successful retry can incur two calls. These measurements
 exclude decoding and cannot guarantee a scheduling deadline.
+
+### Soft re-read (M5, agreed 2026-12-15; flags only until built)
+
+The channel estimator's ceiling (phy.md, Data-aided estimate) left one buildable candidate: a
+member every ordinary attempt refused, read once more with its own decode's extrinsic
+information as soft data symbols. It gains +0.37-0.45 dB at 50 % FER on ITU Poor QPSK R1/4,
++0.2 at R2/3, +0.1-0.2 on Moderate QPSK and about 0 on AWGN and Good, the measured winner the
+owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
+
+- **When.** Only an OFDM DATA member, only after the primary and the alternate (if any) are
+  refused, only once, and never after a NoEnergy stop. The descriptor and control frames are
+  never re-read.
+- **Its source.** The named candidate's primary decode, kept together: its input LLRs, its
+  posterior (fec's soft output), its grid and CFO, its tables and its known bits. Never a later
+  alternate's scratch with the primary's cells.
+- **Its data.** Each data cell's symbol from its bits' extrinsic information, A (posterior -
+  input), the constellation's mean and variance under the bits' probabilities (phy's
+  `ChannelInputs::data`, each cell's own observation left out). A is one global scale picked on
+  held-out seeds (ofdm_fer --extrinsic-scale; Codex measured the unscaled extrinsic about 10x
+  overconfident at |L| >= 6 on failed frames).
+- **Its verdict.** The block passes the same acceptance as any other: nothing reaches link that
+  the frame's CRC refused. `FrameEvidence` keeps the ordinary attempt's measurements and says
+  only `reread_attempted` and `reread_accepted`; nothing read from unverified data becomes state
+  for the next member (the prior pool takes the primary's evidence, as on any refusal).
+- **Proof before it ships.** The scale's selection and confirmation in ofdm_fer, the Pi 5's
+  worst case of consecutive re-reads against the ACK deadline, then a paired whole-call A/B of
+  two receiver builds (the flags without the re-read, and with it) on Poor, Moderate, AWGN and
+  Good, scored on every call (tests/tools/compare_receivers.py --require-reread).
 
 ## The tone ACK receiver (M3)
 

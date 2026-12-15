@@ -75,6 +75,10 @@ struct OfdmDecision {
     std::size_t ffts = 0;                                            // the reader's symbol FFTs
     fec::DecodeOutcome outcome{fec::DecodeStop::NoEnergy, 0, 0.0F};  // the reported attempt
     phy::OfdmDataEvidence data_evidence{};
+    // The named candidate's soft re-read (rx.md, Soft re-read): whether it ran (every ordinary
+    // attempt refused, the decoder reached with energy) and whether its block was accepted.
+    bool reread_attempted = false;
+    bool reread_accepted = false;
     // Use the accepted read's prior and evidence, or the named primary's on refusal.
     // The wrong CFO can look like Doppler. No value if the selected read had no prior.
     std::optional<phy::PriorChoice> prior;
