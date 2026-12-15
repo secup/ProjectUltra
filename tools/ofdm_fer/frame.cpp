@@ -311,6 +311,7 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
         heard.fit = choice.fit;
     }
     if (setup_.noise == NoiseSource::Residual) readResiduals(tables, heard, result);
+    if (heard.given != nullptr) result.symbol_error = errorProfile(tables, heard, truth);
     const Redecode redecode = setup_.estimate == EstimateSource::Redecode ? Redecode::Hard
                               : setup_.estimate == EstimateSource::Resoft ? Redecode::Soft
                                                                           : Redecode::None;

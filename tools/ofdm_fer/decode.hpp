@@ -38,6 +38,11 @@ void readResiduals(const phy::OfdmTables& tables, Heard& heard, FrameResult& res
 std::vector<phy::DataSymbol> knownData(const phy::OfdmTables& tables, const fec::Codec& codec,
                                        std::span<const std::uint8_t> info);
 
+// The receiver's own estimate of the heard frame (its pilots alone) against `truth`, by data
+// symbol: sum |h^ - h|^2 / sum |h|^2 over the symbol's carriers. Empty when it refuses the frame.
+std::vector<double> errorProfile(const phy::OfdmTables& tables, const Heard& heard,
+                                 const phy::ChannelEstimate& truth);
+
 // A frame that fails read once more with its own decode as the data cells: not at all, its hard
 // decisions re-encoded as known cells (--estimate redecode), or its bits' extrinsic information
 // as soft symbols (--estimate resoft).

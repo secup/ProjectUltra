@@ -135,6 +135,34 @@ std::vector<phy::DataSymbol> knownData(const phy::OfdmTables& tables, const fec:
     return data;
 }
 
+std::vector<double> errorProfile(const phy::OfdmTables& tables, const Heard& heard,
+                                 const phy::ChannelEstimate& truth) {
+    phy::ChannelEstimate estimate;
+    if (!phy::estimateChannel(tables, *heard.cells,
+                              {.lts = heard.lts,
+                               .noise = heard.noise,
+                               .prior = heard.prior,
+                               .stride = heard.stride,
+                               .fit = heard.fit},
+                              estimate) ||
+        estimate.h.size() != truth.h.size())
+        return {};
+    const std::size_t carriers = tables.shape.geometry.carriers;
+    std::vector<double> profile(estimate.h.size() / carriers, 0.0);
+    for (std::size_t s = 0; s < profile.size(); ++s) {
+        double error = 0.0;
+        double power = 0.0;
+        for (std::size_t c = 0; c < carriers; ++c) {
+            const std::size_t i = s * carriers + c;
+            error +=
+                std::norm(std::complex<double>(estimate.h[i]) - std::complex<double>(truth.h[i]));
+            power += std::norm(std::complex<double>(truth.h[i]));
+        }
+        profile[s] = power > 0.0 ? error / power : 0.0;
+    }
+    return profile;
+}
+
 void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& heard,
                  std::span<const std::uint8_t> sent, Redecode redecode, FrameResult& result) {
     Read read;

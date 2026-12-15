@@ -193,6 +193,16 @@ Labels labelsOf(const Plan& plan) {
                          : "")};
 }
 
+// --estimate truth: the receiver's estimate error by data symbol, its mean over the frames in dB
+// against the channel's power, one line after the row (the edge symbols against the middle).
+void printProfile(const FrameSetup& setup, const Point& point) {
+    if (point.profiled == 0) return;
+    std::printf("profile rung %u %s dB:", setup.rung.code.value, exact(setup.snr_db).c_str());
+    for (const double sum : point.symbol_error)
+        std::printf(" %.1f", 10.0 * std::log10(sum / static_cast<double>(point.profiled)));
+    std::printf("\n");
+}
+
 // One point's row; its FER.
 double printRow(const Plan& plan, const FrameSetup& setup, const Point& point, const Labels& labels,
                 const Arm& arm) {
@@ -223,6 +233,7 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
                              const FrameSetup& setup, const Arm& arm) {
     const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
     const double fer = printRow(plan, setup, point, labels, arm);
+    printProfile(setup, point);
     const std::string snr_text = exact(setup.snr_db);
     const std::string advance_text = exact(windowAdvance(setup));
     const std::string lock_text = exact(setup.lock_error);

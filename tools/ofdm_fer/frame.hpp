@@ -90,6 +90,9 @@ struct FrameResult {
     // rest of their power) over that coherent power, in dB: what decodes, and what is noise.
     double es_n0_db = 0.0;
     double evm_db = 0.0;
+    // --estimate truth: each data symbol's error of the receiver's own estimate against the true
+    // channel, sum |h^ - h|^2 / sum |h|^2 over its carriers (empty when the estimate was refused).
+    std::vector<double> symbol_error;
 };
 
 // Builds the setup's tables and codec once; run() is then a function of the seed alone.
