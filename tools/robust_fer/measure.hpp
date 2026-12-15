@@ -13,9 +13,9 @@ namespace ultra::robustfer {
 struct Point {
     std::uint64_t frames = 0;
     std::uint64_t decoded = 0;
+    std::uint64_t wrong_accepts = 0;  // blocks the wire accepted other than the frames sent
     std::uint64_t found = 0;          // frames with an event at their chirp
     std::uint64_t iterations = 0;     // summed over every frame (0 for a frame with no event)
-    std::uint64_t false_decodes = 0;  // decoded events carrying a block not sent
     // The found frames' channel SNR readings, their mean as a power ratio in dB: on fading a frame
     // reads its own fade, and the mean power is what the path's SNR states (connect_sweep's test).
     double snr_read_db = 0.0;

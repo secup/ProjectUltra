@@ -6,15 +6,19 @@
 #include <cstdint>
 #include <cstdio>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "base/sample_time.hpp"
 #include "robust_fer/frame.hpp"
+#include "rx/data_shape.hpp"
 #include "sweep_common/statistics.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_level.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/info_block.hpp"
 
 namespace ultra::robustfer {
 
@@ -62,24 +66,53 @@ rx::RxEvent event(rx::RxEventKind kind, std::vector<std::uint8_t> info, SampleTi
     return out;
 }
 
-// Decoded only by the block sent at member 0; found by any event at the chirp; the frame's event
-// (the decoded one, else the first found) gives its iterations and reading.
-void checkJudge() {
+// A DATA block of the call, its payload all `fill`: sealed with `key`, its flags byte `flags`
+// (0 is legal; a reserved bit makes a block whose CRC passes and whose content the wire refuses).
+std::vector<std::uint8_t> dataBlock(std::uint8_t fill, std::uint32_t key, std::uint8_t flags = 0) {
+    std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
+    const std::vector<std::uint8_t> payload(wire::dataCapacityBytes(content.size()), fill);
+    wire::packData({.seq = 7, .offset = 0, .epoch_rebase = false, .move_epoch = 0}, payload,
+                   content);
+    content[0] = flags;
+    std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
+    wire::sealInfoBlock(content, key, block);
+    return block;
+}
+
+// Blocks the wire refuses are no acceptance: one under another key, one whose content breaks the
+// DATA layout; the block sent after them decodes the frame, its event the frame's.
+void checkRefusedBlocks(const CallKeys& keys) {
     using Kind = rx::RxEventKind;
-    const std::vector<std::uint8_t> block{1, 2, 3};
-    const std::vector<rx::RxEvent> other{event(Kind::FrameDecoded, {1, 2, 4}, 10'003, 0),
-                                         event(Kind::FrameDecoded, {1, 2, 3}, 10'010, 1),
-                                         event(Kind::FrameFailed, {}, 20'000, 0)};
-    const FrameResult refused = judge(other, block, 10'000.0);
-    check(!refused.decoded && refused.found && refused.iterations == 3,
-          "another block or member is no decode, and the first event at the chirp is the frame's");
-    std::vector<rx::RxEvent> events = other;
-    events.push_back(event(Kind::FrameDecoded, {1, 2, 3}, 10'042, 0));
-    const FrameResult decoded = judge(events, block, 10'000.0);
-    check(decoded.decoded && decoded.found && decoded.iterations == 42 &&
-              decoded.snr_read_db == 10.042,
-          "the block sent at member 0 decodes the frame, its event the frame's");
-    const FrameResult far = judge(std::vector<rx::RxEvent>{other.back()}, block, 10'000.0);
+    const std::vector<std::uint8_t> sent = dataBlock(1, keys.data);
+    check(wireAccepts(sent, keys), "the wire accepts a DATA block packed and sealed");
+    const std::vector<rx::RxEvent> events{
+        event(Kind::FrameDecoded, dataBlock(1, keys.data + 1), 10'003, 0),
+        event(Kind::FrameDecoded, dataBlock(1, keys.data, 0x01), 10'004, 0),
+        event(Kind::FrameDecoded, sent, 10'042, 0)};
+    const FrameResult result = judge(events, sent, 10'000.0, keys);
+    check(result.decoded && result.wrong_accepts == 0 && result.iterations == 42 &&
+              result.snr_read_db == 10.042,
+          "refused blocks are no acceptance; the block sent decodes the frame");
+}
+
+// The first acceptance decides: another block accepted first is a failed frame whatever follows,
+// one accepted after the block sent leaves it decoded; each counts as a wrong acceptance.
+void checkFirstAcceptance(const CallKeys& keys) {
+    using Kind = rx::RxEventKind;
+    const std::vector<std::uint8_t> sent = dataBlock(1, keys.data);
+    const rx::RxEvent other = event(Kind::FrameDecoded, dataBlock(2, keys.data), 10'003, 0);
+    const rx::RxEvent own = event(Kind::FrameDecoded, sent, 10'042, 0);
+    const FrameResult late = judge(std::vector<rx::RxEvent>{other, own, own}, sent, 10'000.0, keys);
+    check(!late.decoded && late.wrong_accepts == 1 && late.found && late.iterations == 3,
+          "another block accepted first fails the frame; its first event at the chirp is its own");
+    const FrameResult early = judge(std::vector<rx::RxEvent>{own, other}, sent, 10'000.0, keys);
+    check(early.decoded && early.wrong_accepts == 1 && early.iterations == 42,
+          "a block accepted after the one sent is a wrong acceptance of a decoded frame");
+    const std::vector<rx::RxEvent> failed{event(Kind::FrameFailed, {}, 10'010, 0),
+                                          event(Kind::FrameFailed, {}, 20'000, 0)};
+    const FrameResult near = judge(failed, sent, 10'000.0, keys);
+    check(!near.decoded && near.found && near.iterations == 10, "a failed event at the chirp");
+    const FrameResult far = judge(std::span(failed).last(1), sent, 10'000.0, keys);
     check(!far.found && far.iterations == 0, "an event a tenth of a second off is another chirp's");
 }
 
@@ -95,7 +128,8 @@ void checkFrames() {
     const FrameRunner runner(setup);
     const FrameResult first = runner.run(1);
     const double sigma = sync::chirpSnrReadingSigma(sync::kWideChirp, 1.0);
-    check(first.decoded && first.found && first.iterations > 0, "a frame at 0 dB decodes");
+    check(first.decoded && first.found && first.iterations > 0 && first.wrong_accepts == 0,
+          "a frame at 0 dB decodes");
     check(std::abs(std::pow(10.0, first.snr_read_db / 10.0) - 1.0) <= 4.0 * sigma,
           "the chirp reads the plan's SNR");
     const FrameResult again = runner.run(1);
@@ -115,7 +149,8 @@ void checkFrames() {
 int selfTest() {
     checkWilson();
     checkCrossing();
-    checkJudge();
+    checkRefusedBlocks(callKeys());
+    checkFirstAcceptance(callKeys());
     checkFrames();
     std::printf("self-test passed\n");
     return 0;
