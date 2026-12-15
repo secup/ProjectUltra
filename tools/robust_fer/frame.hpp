@@ -1,0 +1,82 @@
+#pragma once
+
+// One robust DATA frame through the production path (docs/design/tools.md, robust_fer): a DATA
+// frame of random payload packed and sealed as a station's sender does, fec's encode, tx's burst
+// at the station's peak with its chirp, the sweeps' two radios on sim::Air, and rx::RobustReceiver
+// built and expecting the burst as a station's data session does, judged on the first block the
+// wire accepts.
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "fec/codec.hpp"
+#include "rx/robust_receiver.hpp"
+#include "rx/rx_event.hpp"
+#include "sim/path.hpp"
+
+namespace ultra::robustfer {
+
+// The call the frames belong to: its pair's key (every frame but DATA) and its DATA key.
+struct CallKeys {
+    std::uint32_t control;
+    std::uint32_t data;
+};
+CallKeys callKeys();
+
+// Whether the wire accepts a decoded block as the call's: a DATA-sized block sealed with the DATA
+// key whose content parses as a DATA frame (wire::parseData), any other sealed with the pair's key
+// whose content parses as a control frame. What a station's receiver hands its session.
+bool wireAccepts(std::span<const std::uint8_t> info, const CallKeys& keys);
+
+struct FrameSetup {
+    RungCode rung;  // a robust data rung
+    std::optional<sim::FadingProfile> fading;
+    double snr_db = 0.0;     // the sender's PEP over the receiver's noise in 3 kHz
+    double dial_hz = 0.0;    // the dials' difference
+    double clock_ppm = 0.0;  // the cards' difference
+};
+
+// What the receiver made of one frame.
+struct FrameResult {
+    bool decoded = false;      // the first block the wire accepted is the block sent
+    int wrong_accepts = 0;     // blocks the wire accepted other than the block sent
+    bool found = false;        // decoded, or an event at the frame's chirp
+    int iterations = 0;        // the turbo iterations of the frame's event (0: none)
+    double snr_read_db = 0.0;  // its chirp's channel SNR reading, when found
+};
+
+// An event belongs to the frame when its chirp starts within this of the frame's on the
+// receiver's stream: a tenth of a second, far past the chirp's lock error and the design delay
+// (2 ms), far inside the 1.2 s chirp, so neither a late lock nor another chirp is mistaken.
+inline constexpr double kFoundToleranceSamples = 4800.0;
+
+// The verdict on one frame from the receiver's events, in the order rx produced them: its
+// acceptances are the FrameDecoded events whose block the wire accepts (wireAccepts); decoded when
+// the first of them is `block`, every other accepted block a wrong acceptance (a later copy of
+// `block` is none); found when it decoded or an event at member 0 starts within the tolerance of
+// `chirp_start` (receiver stream samples). The frame's event (the decoded one, else the first
+// found) gives the iterations and the SNR reading.
+FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint8_t> block,
+                  double chirp_start, const CallKeys& keys);
+
+// Runs frames of one setup; one per worker thread (fec's codec is not reentrant).
+class FrameRunner {
+   public:
+    explicit FrameRunner(const FrameSetup& setup);
+    // The frame drawn from `seed`: its information, the channel's noise and fading all from it.
+    FrameResult run(std::uint64_t seed) const;
+
+   private:
+    std::vector<float> burstAudio(std::span<const std::uint8_t> block) const;
+
+    FrameSetup setup_;
+    rx::RobustShape shape_;
+    fec::Codec codec_;
+    std::vector<rx::RobustShape> shapes_;  // a station's: every control and data shape
+};
+
+}  // namespace ultra::robustfer

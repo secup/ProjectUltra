@@ -233,7 +233,8 @@ set_tests_properties(ack_probe_rejects_unknown ack_probe_rejects_noise_snr PROPE
 
 # The M2 gate: two whole stations CONNECT over the simulated air (docs/design/tools.md).
 # The sweeps' stations and command line: connect_sweep and transfer_sweep run the same stations.
-add_library(sweep_common STATIC sweep_common/options.cpp sweep_common/stations.cpp)
+add_library(sweep_common STATIC sweep_common/options.cpp sweep_common/stations.cpp
+                                sweep_common/statistics.cpp)
 target_include_directories(sweep_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sweep_common PUBLIC ultra_engine ultra_sim)
 ultra_apply_standards(sweep_common)
@@ -391,3 +392,35 @@ add_test(NAME transfer_sweep_whole_calls
 set_tests_properties(transfer_sweep_whole_calls PROPERTIES PROCESSORS 2 TIMEOUT 90)
 add_test(NAME transfer_sweep_paired_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
+
+# The robust DATA frame's FER against the channel SNR through the production path, on the sweeps'
+# scale (docs/design/tools.md).
+add_executable(robust_fer robust_fer/frame.cpp robust_fer/main.cpp robust_fer/measure.cpp
+                          robust_fer/plan.cpp robust_fer/self_test.cpp)
+target_include_directories(robust_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(robust_fer PRIVATE sweep_common Threads::Threads)
+ultra_apply_standards(robust_fer)
+# The statistics and the judge on values built by hand, then frames end to end: DQPSK R1/4 at 0 dB
+# AWGN decodes, its chirp reading the plan's SNR, the same twice for one seed; -40 dB decodes none.
+add_test(NAME robust_fer_self_test COMMAND robust_fer --self-test)
+# Smoke: DQPSK R1/4 at 10 dB on AWGN decodes all 4 frames over two jobs.
+add_test(NAME robust_fer_smoke COMMAND robust_fer --rung 3 --snr-db 10 --frames 4 --jobs 2
+                                       --require-fer 0.01)
+# A command line it must refuse (exit 2 with the usage line): an OFDM rung, a rung or an SNR given
+# twice, a dial past the chirp's +-100 Hz, a clock the cards cannot run, no frames, 65 jobs, a
+# misspelled option.
+function(robust_fer_refuses name)
+  string(JOIN "|" args ${ARGN})
+  add_test(NAME robust_fer_refuses_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:robust_fer> "-DARGS=${args}" -DEXIT=2
+                   "-DPATTERN=usage: robust_fer"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+endfunction()
+robust_fer_refuses(an_ofdm_rung --rung 4 --snr-db -10)
+robust_fer_refuses(a_rung_twice --rung 1,1 --snr-db -10)
+robust_fer_refuses(an_snr_twice --rung 1 --snr-db -10,-10.0)
+robust_fer_refuses(a_dial_past_100_hz --rung 1 --snr-db -10 --dial-hz 100.5)
+robust_fer_refuses(a_clock_past_the_cards --rung 1 --snr-db -10 --clock-ppm 19900)
+robust_fer_refuses(no_frames --rung 1 --snr-db -10 --frames 0)
+robust_fer_refuses(65_jobs --rung 1 --snr-db -10 --jobs 65)
+robust_fer_refuses(a_misspelled_option --rung 1 --snr-db -10 --frame 2)
