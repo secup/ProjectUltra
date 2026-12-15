@@ -1758,11 +1758,16 @@ finish after it, and a frame decoded as read one read.
 `tests/rx/test_receiver_golden.cpp` (written before the robust-modem table, phy.md): a station's
 receiver, all seven shapes, on fixed noisy frames of every robust modem (16-FSK R1/4 and R1/2 on
 AWGN, R1/4 on ITU Good, DQPSK R1/4 on two airs, DBPSK control, and a DATA block sent twice to a
-receiver that knows part of it: pinned and free chains and a join) gives its decoded blocks, passes
-and copies exactly and its readings' soft-bit information and carrier SNR within 1e-4. Passes, not
-iterations: a Debug and a Release build read the same soft bits to 1e-8 and then decode 16-FSK
-frames that need passes up to two iterations apart; each scenario's seed is one whose passes both
-builds agree on.
+receiver that knows part of it: pinned and free chains and a join) gives its decoded blocks and
+copies exactly, its passes where they are stable, and its readings' soft-bit information and
+carrier SNR within 1e-4. A frame near its code's threshold decodes on another pass, or not at all,
+a rounding apart: a Debug and a Release build read the soft bits equal to 1e-8 and decoded 16-FSK
+frames a pass apart, and MSVC, on bit-identical 16-FSK audio, decoded a frame and a join a pass
+earlier each and decoded at pass 7 a frame the Mac refuses. So each scenario is also heard with
+every sample moved by 1e-5 relative (ten times a float FFT's rounding) and every hearing must give
+its pins: its seed is one whose decodes none of 64 such hearings moves, and a frame's passes are
+pinned only where none of the 64 moves them (picked on the Mac; the test re-checks four hearings
+on every platform, so a grossly fragile pin fails everywhere). Passes, not iterations.
 `tests/rx/test_receiver_expectation.cpp`: 20 frames sharing all but a ConnectAck's unknown bytes
 decode at -13 dB 18 or more with the known block, 6 or fewer free (without the pinned decode it
 fails); two frames of the known size whose known bits are neither's both decode (without the free
