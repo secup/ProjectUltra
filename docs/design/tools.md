@@ -669,6 +669,12 @@ with explicit zero changes must keep the same events and outcomes.
   failure ends the call at the caller's failure. A peer that never accepted
   DATA can disconnect without a transfer verdict. Count that disconnect as
   the peer's end and still wait for the sender.
+* In `calls.csv`, `connect_s` measures the time to the caller's first
+  `connected` event on the air clock. Convert A's samples at its own rate
+  (−½ of the signed relative clock offset). A peer connection alone leaves
+  the field blank. A later reconnect does not restart the timer.
+  In `summary.csv`, average only calls where A connected, including calls
+  whose transfers failed. Leave the mean blank if A never connected.
 * On `acknowledged` and `covered` rows, `offset` and `length` refer
   to the stream. Remove the eight header bytes and any bytes already
   counted on that side to get new half-open file intervals

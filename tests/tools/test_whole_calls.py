@@ -199,6 +199,7 @@ class WholeCalls(unittest.TestCase):
         corrupt = receiver == "file_corrupt"
         trace = ("sample,station,event,turn,rx_burst,slots,rung,file_begin,file_end,"
                  "reread_attempted,reread_accepted\n"
+                 "48,A,connected,,,,,,,,\n"
                  "100,A,data_sent,1,,1,4,,\n100,A,member,1,,,,,\n"
                  "800,B,decoded,,,,,,,0,0\n800,B,covered,,,,,0,1024\n"
                  f"800,B,{receiver},,,,,,\n960,A,ack_disposition,1,,,,,\n")
@@ -208,11 +209,11 @@ class WholeCalls(unittest.TestCase):
             for path in folder.glob("*-*.csv"):
                 path.write_text(trace + f"960,A,{sender},,,,,,\n", encoding="utf-8")
             update_rows(folder / "calls.csv", sent_rungs="4=1", covered_bytes=1024,
-                        file_verdict="corrupt" if corrupt else "exact",
+                        file_verdict="corrupt" if corrupt else "exact", connect_s=0.001,
                         acknowledged_bytes=delivered, delivered_bytes=delivered)
             update_rows(folder / "summary.csv", pooled_bps=8 * delivered / 0.02,
                         failures=0 if delivered else 5, failed_s=0 if delivered else 0.1,
-                        corrupt_files=5 if corrupt else 0)
+                        corrupt_files=5 if corrupt else 0, connect_s=0.001)
 
     def test_controller_comparison_verifies_both_verdicts_and_elapsed_time(self):
         left, right = self.copy_pair()

@@ -1,7 +1,7 @@
 """Verify a whole-call A/A pair on the simulator's air clock.
 
 Run check_call_pair.py HOLD_DIRECTORY REPEAT_DIRECTORY. Both runs must use
-the same radio settings. Recompute the terminal time independently of
+the same radio settings. Recompute connection and terminal times independently of
 the tool's timer, including the deadline for an unfinished call.
 """
 
@@ -22,11 +22,12 @@ def rows(path):
         return list(csv.DictReader(stream))
 
 
-def verdict_time(events, clock_ppm):
+def call_times(events, clock_ppm):
     # The relative clock error is shared equally, A slow and B fast for +ppm.
     half_offset = clock_ppm * 0.5e-6
     rates = {"A": 1 - half_offset, "B": 1 + half_offset}
     require(min(rates.values()) > 0, "invalid clock rate")
+    connected = None
     sender = None
     receiver = None
     disconnect = None
@@ -34,8 +35,10 @@ def verdict_time(events, clock_ppm):
         sample = int(event["sample"]) / rates[event["station"]]
         kind = event["event"]
         if event["station"] == "A":
+            if kind == "connected" and connected is None:
+                connected = sample
             if kind == "call_failed":
-                return sample
+                return connected, sample
             if kind in ("file_sent", "transfer_failed"):
                 sender = sample
         elif kind == "connected":
@@ -47,8 +50,36 @@ def verdict_time(events, clock_ppm):
     if receiver is None:
         receiver = disconnect
     if sender is None or receiver is None:
-        return None  # An unfinished call needs the run's timeout.
-    return max(sender, receiver)
+        return connected, None  # An unfinished call needs the run's timeout.
+    return connected, max(sender, receiver)
+
+
+def check_connect_time(text, samples, name, count=1):
+    if samples is None:
+        require(text == "", name + " unexpected connect time")
+        return
+    # Check the sum so averaging can't hide a one-sample error.
+    seconds = float(text) if text else 0
+    require(seconds > 0 and abs(seconds * 48000 * count - samples) < 0.5,
+            name + " wrong connect time")
+
+
+def check_times(events, call, clock_ppm, timeout, name):
+    connected, end = call_times(events, clock_ppm)
+    elapsed = float(call["elapsed_s"]) * 48000
+    require(elapsed > 0, name + " invalid elapsed time")
+    if end is None:
+        require(abs(elapsed - timeout) < 0.5, name + " wrong timeout")
+    else:
+        require(abs(elapsed - end) < 0.5, name + " idle time")
+    if "connect_s" in call:
+        check_connect_time(call["connect_s"], connected, name)
+        if connected is None:
+            require(not int(call["delivered_bytes"]), name + " delivery without connection")
+        else:
+            require(float(call["connect_s"]) <= float(call["elapsed_s"]),
+                    name + " connection after call")
+    return connected
 
 
 def interval_total(events, kind, size):
@@ -195,6 +226,9 @@ def check_cell(root, position, row, calls, repeat=None):
     require(timeout > 0 and math.isfinite(clock_ppm), "invalid clocks")
     size = int(row["file_bytes"])
     require(size > 0 and len(calls) == int(row["seeds"]) >= 5, "incomplete cell")
+    require(all(("connect_s" in call) == ("connect_s" in row) for call in calls),
+            "incomplete connect time report")
+    connections = []
     attempted = False
     for seed, call in enumerate(calls, int(row["first_seed"])):
         require(int(call["cell"]) == position and int(call["seed"]) == seed and
@@ -212,13 +246,12 @@ def check_cell(root, position, row, calls, repeat=None):
         require(first is None or first == row["initial_rung"], name + " wrong starting rung")
         require(first is not None or not int(call["delivered_bytes"]), name + " delivery without DATA")
         check_file(events, call, size)
-        end = verdict_time(events, clock_ppm)
-        elapsed_samples = float(call["elapsed_s"]) * 48000
-        require(elapsed_samples > 0, name + " invalid elapsed time")
-        if end is None:
-            require(abs(elapsed_samples - timeout) < 0.5, name + " wrong timeout")
-        else:
-            require(abs(elapsed_samples - end) < 0.5, name + " idle time")
+        connected = check_times(events, call, clock_ppm, timeout, name)
+        if connected is not None:
+            connections.append(connected)
+    if "connect_s" in row:
+        total = math.fsum(connections) if connections else None
+        check_connect_time(row["connect_s"], total, "summary", len(connections))
     check_totals(row, calls)
     return attempted
 

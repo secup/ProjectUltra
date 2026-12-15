@@ -79,6 +79,33 @@ def add_counts(root, active=False):
     write(root / "summary.csv", [dict(row, reread=int(active), rescued=int(active))])
 
 
+def connection_cell(root, ppm):
+    # Only two callers connect. All eight transfers time out, even the
+    # two with a connection. At +100 ppm, A counts 19999 samples and B
+    # counts 20001 for every 20000 on the air. Reverse them at -100 ppm.
+    a, b = (19999, 20001) if ppm > 0 else (20001, 19999)
+    calls = read(root / "calls.csv")
+    for call in calls:
+        seed = int(call["seed"])
+        periods = {1001: 1, 1002: 2}.get(seed)
+        events = "sample,station,event\n"
+        if periods:
+            events += f"{a * periods},A,connected\n"
+            if periods == 1:
+                events += f"{2 * a},A,disconnected\n{3 * a},A,connected\n"
+        elif seed == 1003:
+            events += f"{b},B,connected\n"
+        (root / f"0-{seed}.csv").write_text(events, encoding="utf-8")
+        call.update(elapsed_s=2, sent_rungs="", delivered_bytes=0, file_verdict="none",
+                    covered_bytes=0, acknowledged_bytes=0,
+                    connect_s=periods * 20000 / 48000 if periods else "")
+    write(root / "calls.csv", calls)
+    row, = read(root / "summary.csv")
+    row.update(clock_ppm=ppm, timeout_samples=96000, pooled_bps=0, failures=8, failed_s=16,
+               corrupt_files=0, connect_s=30000 / 48000)
+    write(root / "summary.csv", [row])
+
+
 class Receivers(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -98,6 +125,71 @@ class Receivers(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(error, result.stderr)
             self.assertFalse(self.out.exists())
+
+    def test_first_caller_connection_on_each_clock(self):
+        for ppm in (100, -100):
+            with self.subTest(ppm=ppm):
+                self.out = self.a.parent / f"out-{ppm}"
+                for root in (self.a, self.b):
+                    connection_cell(root, ppm)
+                self.compare()
+
+    def test_connection_requires_the_callers_event(self):
+        for root in (self.a, self.b):
+            connection_cell(root, 100)
+        path = self.a / "calls.csv"
+        calls = read(path)
+        for index, seconds in ((0, ""), (0, "nan"), (0, 19999 / 48000), (0, 60000 / 48000),
+                               (2, 20000 / 48000), (3, 0)):
+            with self.subTest(index=index, seconds=seconds):
+                changed = calls.copy()
+                changed[index] = dict(calls[index], connect_s=seconds)
+                write(path, changed)
+                self.compare("connect")
+        write(path, [{k: v for k, v in c.items() if k != "connect_s"} for c in calls])
+        self.compare("connect")
+
+    def test_mean_includes_failed_transfers_but_excludes_unconnected_calls(self):
+        for root in (self.a, self.b):
+            connection_cell(root, -100)
+        path = self.b / "summary.csv"
+        row, = read(path)
+        for seconds in ("", "inf", 60000 / 8 / 48000, 30000.375 / 48000):
+            with self.subTest(seconds=seconds):
+                write(path, [dict(row, connect_s=seconds)])
+                self.compare("connect")
+        del row["connect_s"]
+        write(path, [row])
+        self.compare("connect")
+
+    def test_no_caller_connection_leaves_the_mean_blank(self):
+        for root in (self.a, self.b):
+            connection_cell(root, 100)
+            path = root / "calls.csv"
+            write(path, [dict(call, connect_s="") for call in read(path)])
+            for seed in (1001, 1002):
+                (root / f"0-{seed}.csv").write_text("sample,station,event\n", encoding="utf-8")
+        self.compare("unexpected connect time")
+        for root in (self.a, self.b):
+            path = root / "summary.csv"
+            write(path, [dict(row, connect_s="") for row in read(path)])
+        self.compare()
+
+    def test_delivery_requires_a_connection_in_timed_reports(self):
+        for name in ("calls.csv", "summary.csv"):
+            path = self.a / name
+            write(path, [dict(row, connect_s="") for row in read(path)])
+        self.compare("delivery without connection")
+
+    def test_connection_must_be_within_the_call(self):
+        for root in (self.a, self.b):
+            connection_cell(root, 100)
+        (self.a / "0-1001.csv").write_text("sample,station,event\n99995,A,connected\n",
+                                           encoding="utf-8")
+        calls = read(self.a / "calls.csv")
+        calls[0]["connect_s"] = 100000 / 48000
+        write(self.a / "calls.csv", calls)
+        self.compare("connection after call")
 
     def test_gain_is_matched_but_clipping_can_differ(self):
         for folder, gain, hits in ((self.a, -40, 0), (self.b, 10, 3)):
