@@ -98,9 +98,10 @@ There is no PING, so the caller has no reading of the channel before its first f
 - **Expected time.** A DBPSK exchange that succeeds saves `S` against 16-FSK first; one that
   fails costs `L` more, its frames plus the caller's wait and back-off before the 16-FSK retry. So
   DBPSK first pays only when `p > L / (L + S)`, where `p` is the chance that the DBPSK exchange
-  succeeds. Measured (connect A/B, below): `S` = 6.9 s (9.9 s against 16.7 s with PTT), and `L` =
-  16.5 to 35.8 s, so `p` must exceed about 0.71 to 0.84. Pricing a failure at the DBPSK exchange
-  alone (`p > E_d / E_f`, about 0.59) leaves out the wait and back-off.
+  succeeds. Measured (connect A/B, below): `S` = 6.9 s (9.88 s against 16.74 s with PTT,
+  10.17 s against 17.04 s with VOX), and `L` = 16.5 to 35.8 s, so `p` must exceed about 0.71 to
+  0.84. Pricing a failure at the DBPSK exchange alone (`p > E_d / E_f`, about 0.59) leaves out
+  the wait and back-off.
 - **Floors through `sim::Air`** (`frame_probe sim`, peak control on, 10 frames per point):
 
   | Channel | DBPSK connect | 16-FSK connect |
@@ -125,8 +126,8 @@ There is no PING, so the caller has no reading of the channel before its first f
   Moderate from -12 to +20 dB, PTT and VOX, 20 matched seeds each; the gate frozen at 0 dB chirp
   SNR on a decoded 16-FSK Connect from the same peer, on a separate realisation of the same path):
   - All 440 calls connected in both arms; both floor cells (AWGN -12, Good -8) unchanged.
-  - Where it pays: of the 236 admitted calls, 233 connected about 6.9 s faster (9.9 s PTT,
-    10.2 s VOX) and met the SPEC's 11.0 s. Of these gains, 69 followed readings below +2 dB and
+  - Where it pays: of the 236 admitted calls, 233 connected about 6.9 s faster (9.88 s PTT,
+    10.17 s VOX) and met the SPEC's 11.0 s. Of these gains, 69 followed readings below +2 dB and
     164 at or above it (all 164 admissions there were faster). These splits describe the 0 dB
     trial; no other cut was declared before it or tested.
   - The tail near the gate: at Good -2 dB, 3 admitted calls failed in DBPSK and took 33.2 to
