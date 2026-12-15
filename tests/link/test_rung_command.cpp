@@ -256,6 +256,21 @@ ULTRA_TEST(aSenderThatMovedRetiresTheCommandItMissed) {
     CHECK(commander.ackRung() == five);
 }
 
+ULTRA_TEST(aRetiredCommandIsSaidAgainOnlyWhenWishedAgain) {
+    // An OFDM burst decodes at the old rung with the command missed: retired, the ACK carries no
+    // rung until rate wishes it again from this burst's evidence.
+    const link::BurstLength length = [](RungCode rung) { return SampleTime{1000} * rung.value; };
+    const RungCode five{5};
+    const RungCode six{6};
+    link::RungCommander commander(five, length);
+    commander.want(six);
+    CHECK(commander.burst(0, false, five) == length(five));
+    commander.retire();
+    CHECK(commander.ackRung() == kNoRung && commander.current() == five);
+    commander.want(six);
+    CHECK(commander.ackRung() == six);
+}
+
 ULTRA_TEST(noRungIsNoEvidence) {
     link::RungCommander commander(kRung2, lengthOf);
     CHECK(commander.burst(0, false, kNoRung) == lengthOf(kRung2));

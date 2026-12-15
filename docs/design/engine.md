@@ -399,10 +399,59 @@ member: its readings stay NaN.
 - **Lifetime.** The static is destroyed after every station built after it, so it outlives every
   pending reader that borrowed one; it never changes after construction, and `reduce` is const, so
   every station's worker reads it without a lock.
-- **Readings only.** No decision reads them yet: rate's calibrated predictor comes next, and
-  until it lands the rung decisions are what they were.
+- **Read by the OFDM rung command** (below), when the station has a policy; without one they
+  are readings only.
 - Pinned by `aFileCrossesInOfdmBursts`: every decoded DATA member carries ten values in [0, 1],
   every descriptor none (26 and 2 at rung 5); without the reducer every member fails.
+
+## The OFDM rung command (M5 S5b)
+
+On an OFDM call the data receiver closes each burst in this order (`OfdmWishes`):
+
+1. link's commander takes the burst (`RungCommander::burst`) with the rung it proved: its decoded
+   descriptor's, else an accepted member's read rung.
+2. A decoded descriptor retires the outstanding command (`RungCommander::retire`, link.md, One
+   command outstanding): between OFDM rungs a missed command and one still on its way look the
+   same, so only this burst's evidence may say it again.
+3. rate's controller weighs the burst (`rate::OfdmBurstView`: the descriptor's rung and frame
+   count, the read rung, each member's `MemberInformation` and whether wire accepted its block)
+   and wishes; `want` passes the wish to link, which ignores it while a command is out.
+4. The ACK is planned with the commander's `ackRung`.
+
+- **Only the sent members are weighed** (defensive). rate's `weigh` takes at most the decoded
+  descriptor's frame count of slots. rx accepts only a descriptor whose count is the expected
+  burst's (`OfdmBurstReader`'s parse), so today every slot is sent; `ofdmSlots` keeps a slot past
+  the count, whose noise would read as a fade, out of the controller should that change.
+- **A descriptor alone** (defensive: rx closes a burst only once every slot of its shape has its
+  event, `OfdmBurstReader::done`, the stream's end failing the rest). A burst closed on its decoded
+  descriptor before any member would be settled and counted, the commander following its rung as
+  from a decoded member (the next burst is expected there; nothing is answered), and retire the
+  command (step 2), but never be weighed: its members' absence is rx's, not the channel's, and rate's `weigh` would read
+  the announced members as a total fade. The controller is not told: its settled rung follows at its
+  next weighed burst, which carries its own descriptor or read rung and its own accepted flag, and
+  it makes no wish in between, so nothing decides on the stale settlement. A scripted wish it
+  triggers goes out on the next ACK.
+
+The render-ahead cache cannot outrun the retirement: it is keyed by rung and air, and the next
+burst is cut by `nextJob` only after the ACK is decided.
+
+- **The policy.** `StationSettings::ofdm_rate`, a `std::optional<rate::OfdmRatePolicy>` (H, C_sr,
+  the bound): absent, an OFDM call holds its first rung. src holds no value; the app's comes from
+  the campaigns, with its provenance in rate.md. `full_rate` per rung is `fullRateBps` / 8 from
+  the call's announced deaf-afters, the peer sending.
+- **Scripted wishes (harness only).** `StationSettings::scripted_ofdm_wishes`, for campaign C_sr:
+  at the call's n-th settled burst (one that proved a rung, counted from 1), the scripted rung
+  goes to `want` in place of the controller's wish, which the controller still computes so its
+  window stays the call's. They work with or without a policy. OFDM rungs only, n strictly
+  increasing (`validScriptedWishes`); `validStationSettings` checks them and the policy, and
+  StationCore asserts it.
+- **Never silent.** Every scripted wish is traced (`TraceKind::Scripted`, after its burst's
+  Settled): Taken (the outstanding command), Ignored (link refused it), then for a taken one
+  Carried (a burst settled at its rung) or Retired (a descriptor settled another rung first). A
+  campaign classes a script with no trace record as no trigger, and a taken one with neither
+  ending as unresolved.
+- Pinned by `test_ofdm_wishes`: the order, retirement, each outcome, and the controller's wish
+  replaced by a script.
 
 ## The call trace (M5)
 
