@@ -35,6 +35,18 @@ void checkEnvelope(StationSettings station, const char* method, SampleTime key_u
 
 }  // namespace
 
+ULTRA_TEST(decodeCostsAreCheckedAgainstTheDecodeBound) {
+    StationSettings station = station_pair::settingsFor("W1AW", 1);
+    CHECK(validStationSettings(station));  // the simulator's: costs nothing
+    station.decode_costs = kSlowestStationDecodeCosts;
+    station.decode_bound = kSlowestStationDecodeCosts.read_bound - 1;
+    CHECK(!validStationSettings(station));  // its last member's primary would answer late
+    ++station.decode_bound;
+    CHECK(validStationSettings(station));
+    station.decode_costs.reread_bound = -1;
+    CHECK(!validStationSettings(station));
+}
+
 ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
     // 200 ms card buffers each way and a 500 ms CAT command with a 30 ms T/R switch.
     StationSettings ptt = station_pair::settingsFor("W1AW", 1);
@@ -42,6 +54,11 @@ ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
     ptt.keying.output_latency = 9600;
     ptt.keying.command_latency = 24000;
     ptt.keying.tx_delay = 1440;
+    // It declares its decode costs, and a decode bound that covers one read of its last member
+    // (its alternate and re-read do not fit; rx skips them there).
+    ptt.decode_costs = kSlowestStationDecodeCosts;
+    ptt.decode_bound = kSlowestStationDecodeCosts.read_bound;
+    CHECK(validStationSettings(ptt));
     checkEnvelope(ptt, "PTT", ptt.keying.command_latency + ptt.keying.tx_delay);
 
     // A 500 ms VOX attack plus the lead-in margin replaces the PTT key-up.

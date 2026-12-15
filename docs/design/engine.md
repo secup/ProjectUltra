@@ -87,6 +87,34 @@ set by the protocol (when the peer hears again, from its announced deaf-after), 
 a thread ran; `not_before` carries it. The real-time gate checks that real decodes stay inside
 `C_max` (SPEC, Real-time gate).
 
+**Decode costs.** `StationSettings::decode_costs` declares, in samples of real time, the most this
+station takes for one OFDM read after a member's last sample (a front end and a refused decode,
+per CFO hypothesis: `read_bound`) and for the re-read of a failed one (`reread_bound`). A failed
+member can take three reads: the primary, the alternate CFO grid when the first read's CFO was
+off its prior, and the re-read. rx gives member m the budget end(last) + decode_bound - end(m),
+end(last) being the burst's last place, rounded up (rx.md, Read budget), whether the descriptor
+decoded or not: a burst fills every place, so its last member is the last place either way;
+the primary always runs, and the alternate and the re-read each run only while the costs already
+spent plus their own bound fit it. A rule from settings, never from a clock, so Inline replays
+exactly. Every member before the last has its successor's air behind it; only a slow station's
+last member skips (and is resent the next round).
+- **The default costs nothing**: the simulator's station reads everything, as before the rule. A
+  real station sets its platform's costs; the app's come from a measurement like the one below.
+- **The slowest supported station** (`kSlowestStationDecodeCosts`, a Pi 5): measured with
+  `ofdm_fer` in Release on one thread, ITU Poor, rung 13, every first read failing, 400 frames per
+  geometry, four such processes loading the four cores (65 C, not throttled). Worst cases: front
+  end plus refused decode 235.7 ms (500 Hz; wideband 210.2), re-read 249.3 ms (wideband; 500 Hz
+  222.2); load moved them by a factor of about 1.09. The margin is the throttled clock: the Pi 5
+  falls from 2.4 to 1.5 GHz hot, a factor of 1.6. So read_bound = 1.6 x 236 ms = 378 ms (18 144
+  samples) and reread_bound = 1.6 x 249 ms = 399 ms (19 152).
+- **Checks.** A member's worst chain, 2 x read_bound + reread_bound (1.155 s at the slowest), fits
+  within one member's air (1.272 s), so reads never queue (asserted by rx on its expectation).
+  A station's decode bound covers one read, so its last member's primary never answers late,
+  and its costs are not negative (`validStationSettings`, asserted at construction: rx always
+  runs the primary). The slowest station, declaring decode_bound = read_bound, answers inside
+  the envelope (`test_answer_envelope`); its alternate and re-read do not fit there and are
+  skipped. A station with ordinary buffers and CAT has about 1 s.
+
 ## What is built (M2)
 
 `StationCore` runs Inline; `Threading::Threads` comes with the real-card engine (asserted until

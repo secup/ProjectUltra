@@ -31,6 +31,18 @@ enum class Threading : std::uint8_t {
     Threads,
 };
 
+// The most a station takes, in samples of real time, at worst: one OFDM read after a member's last
+// sample (a front end and a refused decode, per CFO hypothesis), and the re-read of a failed one.
+struct DecodeCosts {
+    SampleTime read_bound = 0;
+    SampleTime reread_bound = 0;
+};
+
+// The slowest supported station's (a Pi 5), measured loaded and scaled to its throttled clock
+// (engine.md, Decode costs).
+inline constexpr DecodeCosts kSlowestStationDecodeCosts{.read_bound = 18'144,
+                                                        .reread_bound = 19'152};
+
 struct StationSettings {
     wire::Callsign callsign;
     double peak = 0.5;  // the transmit analytic envelope's largest value, in full scale
@@ -49,6 +61,10 @@ struct StationSettings {
     // drains between takeTraces calls; a record that finds it full is lost and latches
     // traceOverflowed.
     std::size_t trace_capacity = 0;
+    // This platform's decode costs (docs/design/engine.md, Decode costs): rx runs a member's
+    // alternate CFO read and its re-read only while they fit its budget. The default costs
+    // nothing (the simulator's station, which reads everything); a real station sets its own.
+    DecodeCosts decode_costs{};
     bool take_calls = true;  // answer a Connect addressed to this station
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
@@ -127,6 +143,11 @@ SampleTime answerLateness(const StationSettings& settings, SampleTime period);
 // Whether a station with these settings and card period answers within the protocol's envelope:
 // a frontend checks it before it builds the station.
 bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
+
+// Whether `settings` can build a station: decode costs not negative, and a decode bound that
+// covers one read (rx always runs a member's primary read, so a shorter bound answers late). A
+// tool checks before constructing; StationCore asserts it.
+bool validStationSettings(const StationSettings& settings);
 
 class StationCore {
    public:

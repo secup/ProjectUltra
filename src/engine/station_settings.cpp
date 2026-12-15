@@ -12,6 +12,10 @@
 namespace ultra::engine {
 
 bool validStationSettings(const StationSettings& settings) {
+    const DecodeCosts& costs = settings.decode_costs;
+    if (costs.read_bound < 0 || costs.reread_bound < 0 || settings.decode_bound < 0 ||
+        settings.decode_bound < costs.read_bound)
+        return false;
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
     if (!settings.ofdm_rate) return true;
     // rate's own check, on inputs otherwise valid: the engine keeps no copy of its rules.
