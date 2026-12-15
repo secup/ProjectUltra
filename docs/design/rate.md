@@ -500,13 +500,18 @@ sequence wrap before changing rate in a station.
      direction, ties and censoring kept, on the #211 slow-fade profiles; never from the level's
      60 s correlation or the window's length. H and the window chosen on training seeds, validated
      on fresh calls (acknowledged service, failures, time) before they freeze.
-  3. C_sr (up, down, and up after a failed climb) by harness-only intervention: identical inputs
-     to the same pre-ACK history, then one ordinary ACK's command varied before encoding, through
-     the same render, channel and decode; requested, heard and applied, and the next descriptor
-     stored apart; the excess time until A newly acknowledges the same predeclared byte range, less
-     the matched steady difference between r and s (an already-at-r reference), lost, rejected and
-     return cases included, deadline censoring reported. No forced recut, no bypass of a lost
-     command, recovery charged once.
+  3. C_sr (up, down, and up after a failed climb) by harness-only intervention (settled 2026-12-15):
+     controller off; a scripted wish enters `link::RungCommander::want` at one predeclared settled
+     burst (the engine's harness-only seam), so repeats, retirement and recovery are link's own;
+     arms identical up to that settlement (trace digests, else the pair is refused). Three arms:
+     H holds s (the already-at-s state), M wishes r at the fork, R runs at r since the first OFDM
+     burst; the fork is an air sample. Primary: distinct new file bytes credited at A over the same
+     air window [fork, fork + 6 turns] in every arm, so every arm sees the same channel over the same
+     air time; C = (B_R - B_M) / U_R in seconds, the cumulative gap reported per turn (the transition
+     is over where it flattens; not extrapolated if it has not). Secondary: time to a fixed byte
+     interval. Every intervention kept: no trigger, ignored, taken, carried, unresolved at the
+     deadline; requested, heard, applied and the next descriptor apart; files that outlast the
+     window, recovery charged once.
   Training, selection and final seeds disjoint, as above.
 - **Tests.** A flat channel round-trips (x_r at the read rung equals its reading); equal evidence
   holds (no wish); a strong eligible burst climbs one, never two; a lost descriptor never
