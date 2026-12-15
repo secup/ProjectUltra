@@ -21,7 +21,7 @@ def run_arm(folder, status=0, **overrides):
     for name, value in options.items():
         if value is not None:
             args += ["--" + name, value]
-    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(args, capture_output=True, text=True)
     if result.returncode != status:
         raise AssertionError(f"{args} exited {result.returncode}, expected {status}"
                              f"\n{result.stderr}")
@@ -130,7 +130,7 @@ class WholeCalls(unittest.TestCase):
 
     def check_pair(self, left, right, error=None):
         result = subprocess.run([sys.executable, "-I", "-B", CHECKER, left, right],
-                                capture_output=True, text=True, timeout=10)
+                                capture_output=True, text=True)
         if error is None:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:

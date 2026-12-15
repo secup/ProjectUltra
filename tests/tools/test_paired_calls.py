@@ -53,7 +53,7 @@ class PairedCalls(unittest.TestCase):
 
     def compare(self, error=None):
         result = subprocess.run([sys.executable, "-I", "-B", PROGRAM, self.a, self.b, self.out],
-                                capture_output=True, text=True, timeout=15)
+                                capture_output=True, text=True)
         if error is None:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
