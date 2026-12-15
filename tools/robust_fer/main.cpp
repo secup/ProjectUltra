@@ -146,6 +146,18 @@ void printCrossings(const Plan& plan, std::span<const Curve> curves) {
                     crossingText(sweep::crossingDb(curve.points, 0.1), plan).c_str());
 }
 
+// A rung's frames as the plan runs them, at 0 dB until a point sets its SNR.
+FrameSetup setupOf(const Plan& plan, RungCode rung) {
+    return {.rung = rung,
+            .modem = plan.modem.value_or(rungOfCode(rung)->modulation),
+            .fading = plan.profile,
+            .snr_db = 0.0,
+            .dial_hz = plan.dial_hz,
+            .clock_ppm = plan.clock_ppm,
+            .read_budget = plan.read_budget,
+            .if_filter = plan.if_filter};
+}
+
 // Every rung and SNR the plan asks for: whether any row had a wrong acceptance or a FER at
 // --require-fer.
 bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
@@ -160,14 +172,7 @@ bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
     std::vector<Curve> curves;
     printHeader();
     for (const RungCode rung : plan.rungs) {
-        FrameSetup setup{.rung = rung,
-                         .modem = plan.modem.value_or(rungOfCode(rung)->modulation),
-                         .fading = plan.profile,
-                         .snr_db = 0.0,
-                         .dial_hz = plan.dial_hz,
-                         .clock_ppm = plan.clock_ppm,
-                         .read_budget = plan.read_budget,
-                         .if_filter = plan.if_filter};
+        FrameSetup setup = setupOf(plan, rung);
         Curve curve{.rung = rung, .points = {}};
         for (const double snr : plan.snrs) {
             setup.snr_db = snr;

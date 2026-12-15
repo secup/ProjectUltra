@@ -90,8 +90,10 @@ add_test(NAME ofdm_fer_pairs_its_outcomes
                  -DDIR=${CMAKE_CURRENT_BINARY_DIR}/paired_outcomes
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_paired.cmake)
 set_tests_properties(ofdm_fer_pairs_its_outcomes PROPERTIES TIMEOUT 60)
-# Its one-sided upper bound's convention on constructed draws (Codex on 5e1aca5b).
-add_test(NAME ofdm_fer_pairs_one_sided_bound
+# Its statistics on constructed values (sweep_statistics.checks: SplitMix64's published outputs,
+# the pinned draws, the ranks, the adverse end, crossing_cases.csv, the one-sided bound's
+# convention) and the clip rule's verdict.
+add_test(NAME paired_outcomes_self_test
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
                  --self-test)
 set(usage "usage: ofdm_fer")
@@ -252,6 +254,12 @@ add_library(sweep_common STATIC sweep_common/if_filter.cpp sweep_common/options.
 target_include_directories(sweep_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sweep_common PUBLIC ultra_engine ultra_sim)
 ultra_apply_standards(sweep_common)
+# sweep::crossingDb and paired_outcomes.py's mirror (sweep_statistics.py) on one set of curves.
+add_executable(sweep_crossing_cases sweep_common/crossing_cases.cpp)
+target_link_libraries(sweep_crossing_cases PRIVATE sweep_common)
+ultra_apply_standards(sweep_crossing_cases)
+add_test(NAME sweep_crossing_cases
+         COMMAND sweep_crossing_cases ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/crossing_cases.csv)
 
 add_executable(connect_sweep connect_sweep/main.cpp connect_sweep/row.cpp connect_sweep/truth.cpp
                              connect_sweep/row_self_test.cpp connect_sweep/run.cpp)

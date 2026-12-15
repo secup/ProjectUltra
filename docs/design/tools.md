@@ -323,27 +323,47 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   Only the recording is padded. Key-down duration for goodput stays the transmitter's.
   TX outcome geometry ends in `/preN/postM` with those two margins in samples, so a run
   with different margins or an older untagged run cannot pair with it.
-- `tools/ofdm_fer/paired_outcomes.py --arms A B [--by noise|tx] [--shift] [--max-penalty L] FILE...`: two arms of those files
+- `tools/ofdm_fer/paired_outcomes.py --arms A B [--by noise|tx] [--shift [--fer F] [--max-penalty L]] FILE...`
+  (or `--fer F --joint FILE,FILE[,...]`): two arms of those files
   paired frame by frame, the arms values of the noise column (the default) or of tx (a frame is
   its setting, the other of the two columns, the advance and the lock error included, and its
   seed; a pool holds them fixed too: arms read at another window are other frames, never paired).
   `phy` against a rendered TX is a usage error (exit 2): their SNRs are on different scales.
-  `--shift` adds each curve's (a setting without its SNR) 50 % point per arm and B - A, the SNR
-  B needs beyond A, with a 95 % interval resampling whole seeds (one draw for both arms): the
-  first crossing from the low-SNR side, interpolated in logit(FER) between the grid points that
-  straddle it (FER held half a frame inside 0 and 1). A curve past the grid's edge is a range
-  there ([-inf, lowest] or [highest, +inf]: "below X", "above X"), and B - A the range its ends
-  allow; the interval takes the 2.5 % point of the draws' lower ends and the 97.5 % of their
-  upper ends, the draws past the grid counted (the last column), never dropped. It also prints
-  the one-sided 95 % upper bound on B - A, the bound tx.md's clip rule reads (A the best clip, B
-  a gentler one): the smallest of the draws' upper ends that 95 % of them lie at or below, +inf
-  when more than 5 % are open above. `--max-penalty L` (with `--shift`) adds whether that bound
-  is within L dB, compared unrounded. `--self-test` checks the bound's convention. An SNR has one
-  spelling (0 and -0, 10 and 10.0 are one point: a frame given twice). Per setting: both, A only, B only,
-  neither. Per pool (geometry, channel, IF filter, dial,
-  advance, lock error, prior): the difference in decode rate
-  with a 95 % interval as independent pairs and one resampling whole seeds (a seed's frames share
-  bits, channel and noise across a run's SNRs and rungs; 10000 resamples, a fixed generator).
+  - **Resampling** (`tools/sweep_common/sweep_statistics.py`): 10000 draws of a pool's or a
+    curve's n seeds with replacement, whole seeds (a seed's frames share bits, channel and noise
+    across a run's SNRs and rungs). Each index is a SplitMix64 output mod n, the generator started
+    at state 68801 and read draw by draw, so every pool, curve and file of n seeds is resampled by
+    one index matrix. Two-sided bounds are the nearest ranks 250 and 9750 of the sorted draws.
+  - **Per setting:** both, A only, B only, neither. **Per pool** (geometry, channel, IF filter,
+    dial, advance, lock error, prior): the difference in decode rate with a 95 % interval as
+    independent pairs and one by seed blocks. An SNR has one spelling (0 and -0, 10 and 10.0 are
+    one point: a frame given twice).
+  - **`--shift`:** for each curve (a setting without its SNR), each arm's F point (`--fer F`,
+    0 < F < 1, default 0.5) over every SNR the files hold for it, so rescue levels and a second
+    seed range pool with the first pass. The point is `sweep::crossingDb`'s, mirrored in Python:
+    the first point at or under F from the low-SNR side, that point when its FER is F exactly,
+    else logit(FER) interpolated between it and the point before, each FER held half a frame inside
+    0 and 1. `tools/sweep_common/crossing_cases.csv` pins both on the same curves (CTest
+    `sweep_crossing_cases` reads it in C++, `paired_outcomes_self_test` in Python). A curve past
+    the grid's edge is a range there ([-inf, lowest] or [highest, +inf]: "below X", "above X").
+    Printed: B - A, the SNR B needs beyond A, and A - B, positive when B needs less (with
+    `--arms fsk16 spread`, positive when spread is better). Each draw recomputes both arms and
+    takes an open crossing at its end least favourable to B, never dropped; A - B's nominal 95 %
+    is ranks 250 and 9750 of those draws, and the draws not bracketed are counted (the last
+    column). The one-sided 95 % upper bound on B - A, the bound tx.md's clip rule reads (A the
+    best clip, B a gentler one), is the nearest rank 9500 of the same draws: +inf when more than
+    5 % are open against B. `--max-penalty L` (with `--shift`) adds whether that bound is within
+    L dB, compared unrounded.
+  - **`--joint a.csv,b.csv[,...]`:** one curve a file, the same seeds in each (Good, Moderate and
+    Poor of one campaign): each file's A - B and its interval, then their mean, every draw applying
+    the same resample of the seeds to all the files. A file of two curves or other seeds is refused
+    (exit 1); `--joint` with files or `--shift` given too is a usage error.
+  - Every interval is nominal 95 %, selection-dependent and not simultaneous; the output says so
+    under each table. `--self-test` checks SplitMix64 against its published outputs from state 0
+    and the pinned stream's first three, a draw's indices, the ranks, the adverse end, the crossing
+    cases and the one-sided bound's convention; each check was made to fail once (a wrong adverse
+    end, rank 9751, a wrong start and multiplier), and the C++ cases on the crossing before exact
+    hits (the last point's and a lone point's hits read +inf).
   Another header, a short line, a `decoded` or `residual_read` other than 0 or 1 (never counted
   as a loss), a frame given twice for one arm or held by one arm only exit 1, naming the file and
   line where there is one.
@@ -777,7 +797,8 @@ robust_fer --self-test
   its longest push, the frame's decision (`push ms` its mean over the frames, `push p99 ms` its 99th
   percentile by nearest rank, `push max ms` the worst: the CPU a decode adds to the answer deadline,
   on the machine that ran it). Every input is printed as given. After the table, each rung's 50 %
-  and 10 % FER points (`sweep::crossingDb`, `tools/sweep_common/statistics.hpp`): the first crossing
+  and 10 % FER points (`sweep::crossingDb`, `tools/sweep_common/statistics.hpp`, its cases in
+  `crossing_cases.csv`): the first crossing
   from the low-SNR side: the first grid point at or under the rate, itself when its FER is exactly
   the rate (an exact hit, on the last point too: 100 failures in 1,000 frames is 10 %), else
   logit(FER) interpolated linearly in SNR between it and the point before, each FER held half a
@@ -806,8 +827,7 @@ robust_fer --self-test
   - What it keeps: the chirp's detection, CFO and timing, the demodulator's own noise and law,
     every shape a station tries before the frame's (their decodes are its CPU) and the CRC's
     acceptance.
-- **In CI**: `--self-test` (the Wilson interval and the crossing on hand-made curves, an exact hit
-  on the last and on a lone grid point among them; the IF filter's parse, name and refusal of a
+- **In CI**: `--self-test` (the Wilson interval on hand-made counts; the IF filter's parse, name and refusal of a
   fifth field, the receiving station's filter alone, and a 16-FSK frame decoded through #248's
   2.4 kHz filter tilted -6 dB at -10 dB; the judge on
   events built by hand from blocks packed and sealed by wire: blocks under another key or with a
@@ -816,7 +836,7 @@ robust_fer --self-test
   DQPSK R1/4 at 0 dB AWGN end to end: decoded, its chirp's reading within 4 of its law's standard
   deviations of the plan's SNR, connect_sweep's bound, and the same twice for one seed; nothing
   decoded at -40 dB), a smoke run (DQPSK R1/4 at 10 dB AWGN, 4 frames over two jobs, every one
-  decoded), the same for rung 1 on the spread modem at -10 dB, and ten command lines it must
+  decoded), the same for rung 1 on the spread modem at -10 dB, and fifteen command lines it must
   refuse.
 
 Measured (2026-12-15, v2 at e0bf78b7, macOS, Release; 200 frames a point, seeds 52001-52200, dial

@@ -44,42 +44,6 @@ void checkWilson() {
     check(std::abs(low_half + high_half - 1.0) < 1e-12, "Wilson's interval of 100 in 200");
 }
 
-// A curve given out of order: 50 % read at its grid point; 10 % between 100/200 and 0/200 (held at
-// 0.5/200), logit-interpolated: -13 + ln(1/9) / ln(0.0025/0.9975) = -12.63312; past either edge.
-void checkCrossing() {
-    const std::array<sweep::FerPoint, 3> curve{{{.snr_db = -12.0, .failures = 0, .frames = 200},
-                                                {.snr_db = -14.0, .failures = 200, .frames = 200},
-                                                {.snr_db = -13.0, .failures = 100, .frames = 200}}};
-    check(sweep::crossingDb(curve, 0.5) == -13.0, "the 50 % point on a grid point");
-    check(std::abs(sweep::crossingDb(curve, 0.1) + 12.63312) < 1e-4, "the 10 % point");
-    const std::array<sweep::FerPoint, 1> clean{{{.snr_db = -5.0, .failures = 0, .frames = 10}}};
-    check(std::isinf(sweep::crossingDb(clean, 0.5)) && sweep::crossingDb(clean, 0.5) < 0.0,
-          "a curve under the rate at its lowest point");
-    const std::array<sweep::FerPoint, 2> lost{{{.snr_db = -5.0, .failures = 10, .frames = 10},
-                                               {.snr_db = -4.0, .failures = 9, .frames = 10}}};
-    check(std::isinf(sweep::crossingDb(lost, 0.5)) && sweep::crossingDb(lost, 0.5) > 0.0,
-          "a curve over the rate at every point");
-    check(std::isnan(sweep::crossingDb({}, 0.5)), "no points");
-}
-
-// An exact hit is its own crossing wherever it sits: 100 failures in 1,000 frames is exactly 10 %,
-// on the last grid point and on a lone one. The FIRST fall through wins: a curve that bounces back
-// to 10 % after falling under it crosses between -14 and -13 (logit interpolation, -13.07086),
-// not at the later hit.
-void checkExactCrossing() {
-    const std::array<sweep::FerPoint, 3> last{{{.snr_db = -14.0, .failures = 1000, .frames = 1000},
-                                               {.snr_db = -13.0, .failures = 500, .frames = 1000},
-                                               {.snr_db = -12.0, .failures = 100, .frames = 1000}}};
-    check(sweep::crossingDb(last, 0.1) == -12.0, "a hit on the last grid point");
-    const std::array<sweep::FerPoint, 1> lone{{{.snr_db = -9.0, .failures = 100, .frames = 1000}}};
-    check(sweep::crossingDb(lone, 0.1) == -9.0, "a hit on a lone grid point");
-    const std::array<sweep::FerPoint, 3> bounce{
-        {{.snr_db = -14.0, .failures = 1000, .frames = 1000},
-         {.snr_db = -13.0, .failures = 50, .frames = 1000},
-         {.snr_db = -12.0, .failures = 100, .frames = 1000}}};
-    check(std::abs(sweep::crossingDb(bounce, 0.1) + 13.07086) < 1e-4, "the first fall through");
-}
-
 rx::RxEvent event(rx::RxEventKind kind, std::vector<std::uint8_t> info, SampleTime start,
                   std::size_t member) {
     rx::RxEvent out{};
@@ -246,8 +210,8 @@ void checkIfFilter() {
                            .clock_ppm = 0.0,
                            .if_filter = ssb};
     const std::array<sim::StationConfig, 2> stations = stationConfigs(setup);
-    check(!stations[0].receiver.if_filter && stations[1].receiver.if_filter &&
-              stations[1].receiver.if_filter->config().tilt_db == -6.0,
+    const std::optional<sim::IfFilter>& heard = stations[1].receiver.if_filter;
+    check(!stations[0].receiver.if_filter && heard.has_value() && heard->config().tilt_db == -6.0,
           "the receiving station's filter, the sender's none");
     check(FrameRunner(setup).run(1).decoded, "a frame decodes through the 2.4 kHz filter");
 }
@@ -256,8 +220,6 @@ void checkIfFilter() {
 
 int selfTest() {
     checkWilson();
-    checkCrossing();
-    checkExactCrossing();
     checkRefusedBlocks(callKeys());
     checkFirstAcceptance(callKeys());
     checkFrames();
