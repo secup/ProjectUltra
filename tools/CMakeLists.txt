@@ -382,3 +382,8 @@ add_executable(code_floor bottom_study/code_floor.cpp bottom_study/common.cpp bo
                           bottom_study/css_wave.cpp bottom_study/dsss_wave.cpp bottom_study/ref_wave.cpp)
 target_include_directories(code_floor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(code_floor PRIVATE ultra_fec ultra_phy ultra_sim ultra_tx ultra_sync ultra_dsp)
+
+# Scratch study (never merged): detection of the short call's signature (session.md).
+add_executable(call_study call_study/main.cpp call_study/air.cpp call_study/signature.cpp)
+target_include_directories(call_study PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(call_study PRIVATE ultra_phy ultra_sim ultra_tx ultra_sync ultra_dsp)

@@ -1,0 +1,63 @@
+#pragma once
+
+// Short-call detection study (scratch, never merged): the call signature of session.md's "A short
+// call", a (13, 7) Reed-Solomon code over GF(16) of the callee's 24-bit hash and the caller's
+// deaf-after class, one 16-FSK tone per 64 ms segment, and its receiver: per-segment tone energies,
+// the fixed-template statistic and a bounded soft decoder.
+
+#include <array>
+#include <complex>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace cs {
+
+inline constexpr int kSegments = 13;
+inline constexpr int kMessage = 7;
+inline constexpr int kTones = 16;
+inline constexpr std::size_t kSegment = 3072;  // 64 ms at 48 kHz
+inline constexpr double kFs = 48000.0;
+inline constexpr double kToneBase = 468.75;  // the 16-FSK plan: whole cycles in a segment
+inline constexpr double kToneStep = 140.625;
+inline constexpr double kAnswerOffsetHz = 62.5;  // the answer bank, 4 cycles above
+
+using Word = std::array<std::uint8_t, kSegments>;
+using Message = std::array<std::uint8_t, kMessage>;
+// Normalised energy (E / N, N the noise's mean bin energy) per segment and tone.
+using Energies = std::array<std::array<double, kTones>, kSegments>;
+
+std::uint8_t gfMul(std::uint8_t a, std::uint8_t b);
+std::uint8_t gfInv(std::uint8_t a);
+std::uint8_t gfPoint(int i);  // alpha^i, x^4 + x + 1, the evaluation points 0..12
+
+Message messageOf(std::uint32_t hash, int deaf);  // hash nibbles MSB first, then deaf
+std::uint32_t hashOf(const Message& m);
+Word encode(const Message& m);  // c_i = m(alpha^i), m(x) = sum m_j x^j
+// A message whose word agrees with m's on exactly the six segments `agree` (distance 7):
+// m + prod over agree of (x + alpha^i).
+Message neighbour(const Message& m, std::span<const int, 6> agree);
+// The mean phasor of the word's tones through a ray tau later: effective two-ray branches
+// 2 / (1 + |c|^2).
+double meanPhasor(const Word& w, double tau_s);
+
+// Continuous-phase unit-amplitude audio of the word's tones, offset_hz above the call bank.
+std::vector<float> modulate(const Word& w, double offset_hz);
+
+// Energies of one bank at a start and CFO, normalised by noise_bin (the noise's mean bin energy).
+Energies measure(std::span<const std::complex<float>> x, std::size_t first, double cfo_hz,
+                 double offset_hz, double noise_bin);
+// The noise's mean bin energy over whole segments of x in [from, to).
+double noiseBin(std::span<const std::complex<float>> x, std::size_t from, std::size_t to,
+                double cfo_hz);
+
+double score(const Energies& e, const Word& w);  // the fixed-template statistic Z
+// Bounded ordered-statistics decode: the 7 most reliable segments as the information set, their
+// best tones, every single substitution and the pairs among the next three tones (295 words).
+Word decode(const Energies& e);
+
+double gammaTail(int k, double z);           // P(Gamma(k, 1) > z): Z's law under noise
+double gammaThreshold(int k, double alpha);  // z with gammaTail(k, z) = alpha
+
+}  // namespace cs
