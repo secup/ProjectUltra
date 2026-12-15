@@ -7,9 +7,12 @@
 #include <optional>
 #include <vector>
 
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_sender.hpp"
+#include "engine/station_core.hpp"
 #include "link/arq.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/data_shape.hpp"
@@ -127,4 +130,22 @@ ULTRA_TEST(aRobustCallRendersNothingAhead) {
     engine::DataSender sender(callerAt(session::kFirstDataRung), kA, fileOf(500));
     (void)sender.nextJob(0);
     CHECK(!sender.ahead());
+}
+
+// What rendering ahead may spend: the head and members at the station's frame render bound, all
+// within the burst on the air. A burst too short for the head and one member renders nothing
+// ahead; a full wideband burst covers every candidate even at the slowest station's bound.
+ULTRA_TEST(renderingAheadFitsInTheBurstOnTheAir) {
+    constexpr SampleTime kBound = engine::StationSettings{}.frame_render_bound;
+    CHECK(engine::framesRenderedAhead(kBound, kBound, 13) == 0);
+    CHECK(engine::framesRenderedAhead(2 * kBound - 1, kBound, 13) == 0);
+    CHECK(engine::framesRenderedAhead(2 * kBound, kBound, 13) == 1);
+    CHECK(engine::framesRenderedAhead(5 * kBound + kBound / 2, kBound, 13) == 4);
+    CHECK(engine::framesRenderedAhead(100 * kBound, kBound, 13) == 13);
+    for (const Rung& rung : kRungs) {
+        if (rung.waveform != Waveform::Ofdm) continue;
+        const std::size_t window = engine::dataWindow(rung.code);
+        CHECK(engine::framesRenderedAhead(engine::fullBurstSamples(rung.code), kBound, window) ==
+              window);
+    }
 }

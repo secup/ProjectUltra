@@ -320,7 +320,13 @@ What that costs:
      A frame unused for 2 bursts is dropped. Tests: `theNextBurstIsTheOneRenderedAhead` (the
      next burst's frames and descriptor are the ones named ahead; with them rendered, the burst
      renders nothing new and is the same audio), `aRungCommandLeavesTheAheadUnused`. Until the
-     render worker (point 4) this runs in the control step, during our own key-down.
+     render worker (point 4) this runs in the control step, during our own key-down: the burst's
+     whole audio is already with Playout (the callback plays it; PTT is the callback's), but the
+     burst's ACK window is asked for only at its report, so the renders must end before the burst
+     does. They are budgeted (`framesRenderedAhead`): the head and members at
+     `StationSettings::frame_render_bound` (default 0.25 s, the slowest station's with margin)
+     within a full burst's air (every OFDM burst fills its W slots); a burst too short for the
+     head and a member renders nothing ahead. A wideband burst covers all W at the default.
 2. **The descriptor head is rendered ahead too** (Codex). `DataSender::descriptorOf` takes the
    window base from `arq_.origin()`, the epoch's first seq, not the sliding base, and every burst
    carries W frames (`ArqSender::nextBurst` pads with repeats). So at one rung and epoch the

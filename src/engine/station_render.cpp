@@ -2,6 +2,7 @@
 // station deaf for it, the next burst's new members and head render into the cache, so the burst
 // after the ACK has only its joins left to make.
 
+#include <cstddef>
 #include <optional>
 
 #include "base/rung.hpp"
@@ -19,13 +20,17 @@ void StationCore::Impl::renderAhead() {
     if (!data_tx) return;
     const std::optional<DataSender::Ahead> ahead = data_tx->ahead();
     if (!ahead) return;
+    // Every OFDM burst fills its W slots: the burst on the air is a full one at its rung.
+    const std::size_t members = framesRenderedAhead(
+        fullBurstSamples(ahead->rung), settings.frame_render_bound, ahead->frames.size());
+    if (members == 0) return;
     const std::optional<phy::OfdmShape> shape = phy::ofdmShape(
         kDataOfdmGeometry, ahead->rung, rx::ofdmDataCode(*rungOfCode(ahead->rung)).air_bits);
     if (!shape) return;
     const phy::OfdmTables tables = phy::ofdmTables(*shape);
     render_cache.prepareHead(tables, ahead->descriptor_air, ahead->order);
-    for (const tx::TxFrame& frame : ahead->frames)
-        render_cache.prepare(tables, ahead->rung, frame.air);
+    for (std::size_t k = 0; k < members; ++k)
+        render_cache.prepare(tables, ahead->rung, ahead->frames[k].air);
 }
 
 }  // namespace ultra::engine
