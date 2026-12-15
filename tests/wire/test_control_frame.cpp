@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "check.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
@@ -185,6 +186,11 @@ ULTRA_TEST(fieldsKeepTheirValues) {
     std::get<Connect>(call.body).deaf_after_ms = 451;
     const auto back = parseControl(packed(call));
     CHECK(back && std::get<Connect>(back->body).deaf_after_ms == 460);
+    // Every waveform's bit is legal, the last one's included.
+    const auto all_waveforms = static_cast<std::uint8_t>((1U << kWaveformCount) - 1);
+    std::get<Connect>(call.body).waveform_mask = all_waveforms;
+    const auto every = parseControl(packed(call));
+    CHECK(every && std::get<Connect>(every->body).waveform_mask == all_waveforms);
 }
 
 ULTRA_TEST(outOfRangeFieldsAreRefused) {
@@ -196,7 +202,7 @@ ULTRA_TEST(outOfRangeFieldsAreRefused) {
     const ControlFrame call = connectFrom("VE2ABC", "W1AW");
     const ControlFrame desc = descriptorFrame(Descriptor{4, 1, RungCode{3}, false, 0, 0});
     CHECK(refused_with(call, 0, 10));     // no kind 10
-    CHECK(refused_with(call, 19, 0x08));  // waveform mask bit 3
+    CHECK(refused_with(call, 19, 0x10));  // waveform mask bit 4: no such waveform
     CHECK(refused_with(call, 20, 32));    // rung 32
     CHECK(refused_with(desc, 9, 0));      // a burst of no frames
     CHECK(refused_with(desc, 9, 17));
@@ -287,7 +293,7 @@ ULTRA_TEST(aDescriptorHasTheKnownHeader) {
 ULTRA_TEST(firstContactRunsEveryParseCheck) {
     // Each change resealed with the right key: the CRC passes, the parse refuses.
     CHECK(resealedRefused(23, 1));     // an unused byte
-    CHECK(resealedRefused(19, 0x08));  // waveform mask bit 3
+    CHECK(resealedRefused(19, 0x10));  // waveform mask bit 4: no such waveform
     CHECK(resealedRefused(20, 32));    // rung 32
     CHECK(resealedRefused(18, 0x01));  // a callsign trailing bit
     CHECK(resealedRefused(9, 0x00));   // another callsign: not the sender's

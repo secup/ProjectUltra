@@ -126,7 +126,7 @@ last member skips (and is resent the next round).
   | Modem | read | pass | Measured |
   | --- | --- | --- | --- |
   | 16-FSK | 3 541 | 339 | R1/4, AWGN -13.5 dB: read 46.1 ms, pass 4.41 ms, the loaded worsts over six points |
-  | DBPSK | 3 541 | 339 | inherited from 16-FSK, unmeasured |
+  | DBPSK | 3 541 | 339 | inherited from 16-FSK, unmeasured; no v2 station sends DBPSK |
   | DQPSK | 3 541 | 339 | inherited from 16-FSK, unmeasured (DQPSK's own point read 35.9 ms) |
   | spread | 13 838 | 785 | rung 1 DATA, AWGN, 250 ppm and ITU Good: read 180 ms, pass 10.2 ms, the loaded worsts |
 

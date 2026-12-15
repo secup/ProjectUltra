@@ -6,6 +6,7 @@
 #include <variant>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "call_harness.hpp"
 #include "check.hpp"
 #include "session/call_control.hpp"
@@ -23,6 +24,9 @@ ULTRA_TEST(aCallIsAnswered) {
     CHECK(a.control.acceptance() == Acceptance::FromPeer);
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(connect.decoded && connect.modulation == Modulation::Fsk16 && connect.end == 390400);
+    // It offers every robust rung's waveform, as the catalog has them.
+    const auto* offer = std::get_if<wire::Connect>(&connect.frame.body);
+    CHECK(offer != nullptr && offer->waveform_mask == robustWaveformMask());
     b.control.heard(heardOf(connect));
     const OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
     CHECK(ack.decoded && std::holds_alternative<wire::ConnectAck>(ack.frame.body));
