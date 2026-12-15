@@ -307,6 +307,26 @@ What that costs:
    - **What:** the next W frames past the window's end, the most the next burst could carry, at the
      current rung, speculatively; the holes the ACK leaves are already cached. An ACK that changes
      the rung voids the new members' audio (that burst pays the render, as today).
+   - **Built** (tx `OfdmRenderCache`, `DataSender::ahead`, `station_render.cpp`): right after a
+     DATA burst is queued, control renders the next burst's head and its never-sent frames
+     (`ArqSender::unsent`, up to W) at the current rung and epoch into the station's cache; every
+     OFDM burst then renders through it. Nothing is invalidated: the cache is keyed by content,
+     a frame by (geometry, rung, its air bytes), a head by (geometry, the descriptor's air, chirp
+     order), and the air bytes carry seq, offset and epoch. An ACK that moves the rung or the
+     epoch (a re-cut) gives the next burst other air, so it misses and renders; an ACK that
+     changes only which frames are due changes the burst's membership, not its frames' air, so
+     the held frames hit. Wrong audio would need a key missing an input of the render: the peak
+     is the cache's (one per station), the clip, limit and taps follow from rung and geometry.
+     A frame unused for 2 bursts is dropped. Tests: `theNextBurstIsTheOneRenderedAhead` (the
+     next burst's frames and descriptor are the ones named ahead; with them rendered, the burst
+     renders nothing new and is the same audio), `aRungCommandLeavesTheAheadUnused`. Until the
+     render worker (point 4) this runs in the control step, during our own key-down: the burst's
+     whole audio is already with Playout (the callback plays it; PTT is the callback's), but the
+     burst's ACK window is asked for only at its report, so the renders must end before the burst
+     does. They are budgeted (`framesRenderedAhead`): the head and members at
+     `StationSettings::frame_render_bound` (default 0.25 s, the slowest station's with margin)
+     within a full burst's air (every OFDM burst fills its W slots); a burst too short for the
+     head and a member renders nothing ahead. A wideband burst covers all W at the default.
 2. **The descriptor head is rendered ahead too** (Codex). `DataSender::descriptorOf` takes the
    window base from `arq_.origin()`, the epoch's first seq, not the sliding base, and every burst
    carries W frames (`ArqSender::nextBurst` pads with repeats). So at one rung and epoch the
@@ -364,16 +384,21 @@ collision, not our burst.
 
 ## The DATA readings (M5 S5a)
 
-The station owns one `rate::OfdmReducer` per geometry (`DataReducers`, wideband and 500 Hz),
-built once at construction from tx's powers at each rung's held setting (`tx::ofdmRungPowers`,
+The process holds one `rate::OfdmReducer` per geometry (`DataReducers`, wideband and 500 Hz),
+built once from tx's powers at each rung's held setting (`tx::ofdmRungPowers`,
 docs/design/tx.md). Every OFDM burst the data receiver expects borrows its geometry's reducer
 (`rx::OfdmBurstExpectation::reducer`); rx reduces each DATA member's cells on its worker, so the
 member's event carries `MemberInformation` for all ten OFDM targets. A descriptor is no DATA
 member: its readings stay NaN.
 
-- **Lifetime.** The reducers are declared before the receiver in the station, so they outlive
-  every pending reader that borrowed one; they never change after construction, so the worker
-  reads them without a lock.
+- **One set per process.** The reducers depend on nothing but the two geometries and tx's held
+  powers, so every station shares one immutable set (`DataReducers::shared()`): a function-local
+  static, built by the first station's construction on its setup thread, thread-safe by the
+  language's rule for such statics. Building them took most of a station's construction (about
+  50 ms in Release, 200 ms in Debug), which a tool constructing many stations paid every time.
+- **Lifetime.** The static is destroyed after every station built after it, so it outlives every
+  pending reader that borrowed one; it never changes after construction, and `reduce` is const, so
+  every station's worker reads it without a lock.
 - **Readings only.** No decision reads them yet: rate's calibrated predictor comes next, and
   until it lands the rung decisions are what they were.
 - Pinned by `aFileCrossesInOfdmBursts`: every decoded DATA member carries ten values in [0, 1],

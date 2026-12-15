@@ -202,7 +202,7 @@ Labels labelsOf(const Plan& plan) {
                  ? std::string(", estimate ") + estimateName(plan.estimate)
                  : "") +
             (plan.observations ? ", " + std::to_string(*plan.observations) + " observations" : "") +
-            (plan.extrinsic_scale ? ", extrinsic x" + exact(*plan.extrinsic_scale) : "")};
+            (scaleTag(plan) ? ", extrinsic x" + exact(scaleTag(plan).value_or(1.0)) : "")};
 }
 
 // --estimate truth: the receiver's estimate error by data symbol, its mean over the frames in dB
@@ -282,7 +282,7 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
         (plan.estimate != EstimateSource::Read ? std::string("/est-") + estimateName(plan.estimate)
                                                : "") +
         (plan.observations ? "/obs" + std::to_string(*plan.observations) : "") +
-        (plan.extrinsic_scale ? "/xs" + exact(*plan.extrinsic_scale) : "");
+        (scaleTag(plan) ? "/xs" + exact(scaleTag(plan).value_or(1.0)) : "");
     const std::string key = setup.tx ? geometry_text + "/pre" +
                                            std::to_string(setup.tx->interval.before) + "/post" +
                                            std::to_string(setup.tx->interval.after)

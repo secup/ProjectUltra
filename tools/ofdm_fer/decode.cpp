@@ -68,6 +68,21 @@ std::optional<fec::DecodeOutcome> readOnce(const phy::OfdmTables& tables, fec::C
                         read.posterior);
 }
 
+}  // namespace
+
+double scaledExtrinsic(float posterior, float input, double scale) {
+    return scale * (static_cast<double>(posterior) - static_cast<double>(input));
+}
+
+std::size_t reliabilityBin(double magnitude) {
+    std::size_t bin = kReliabilityEdges.size() - 1;
+    while (bin > 0 && magnitude < kReliabilityEdges[bin])
+        --bin;
+    return bin;
+}
+
+namespace {
+
 // ln(1 + e^x) without overflow.
 double softplus(double x) {
     return x > 0.0 ? x + std::log1p(std::exp(-x)) : std::log1p(std::exp(x));
@@ -97,13 +112,10 @@ std::vector<double> reliabilityOf(const phy::OfdmTables& tables, const fec::Code
     std::vector<double> bins(kReliabilitySums * kReliabilityEdges.size(), 0.0);
     for (std::size_t a = 0; a < tables.shape.air_bits; ++a) {
         if (!std::isfinite(read.posterior[a]) || !std::isfinite(read.llrs[a])) continue;
-        const double l = scale * static_cast<double>(read.posterior[a] - read.llrs[a]);
+        const double l = scaledExtrinsic(read.posterior[a], read.llrs[a], scale);
         const double truth = ((air[a / 8] >> (7 - a % 8)) & 1U) != 0 ? -1.0 : 1.0;
         const double magnitude = std::abs(l);
-        std::size_t bin = kReliabilityEdges.size() - 1;
-        while (bin > 0 && magnitude < kReliabilityEdges[bin])
-            --bin;
-        double* sums = &bins[kReliabilitySums * bin];
+        double* sums = &bins[kReliabilitySums * reliabilityBin(magnitude)];
         sums[0] += 1.0;
         sums[1] += l == 0.0 ? 0.5 : (l * truth < 0.0 ? 1.0 : 0.0);
         sums[2] += 1.0 / (1.0 + std::exp(magnitude));

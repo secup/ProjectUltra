@@ -24,6 +24,7 @@
 #include "rx/ack_receiver.hpp"
 #include "rx/robust_receiver.hpp"
 #include "session/call_control.hpp"
+#include "tx/ofdm_render_cache.hpp"
 
 namespace ultra::engine {
 
@@ -119,6 +120,7 @@ struct StationCore::Impl {
     std::optional<RxItem> receiverApply(const ReceiverRequest& request);
     void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
     void submitData(SampleTime from, SampleTime take_until, std::size_t lead_in);
+    void renderAhead();
     void checkLinkLost(SampleTime decided_through);
     void linkLost(SampleTime at);
     bool pastLinkLost(SampleTime air) const;
@@ -156,8 +158,9 @@ struct StationCore::Impl {
     wire::StationHash me;
     audio::Playout playout;
     std::vector<rx::RobustShape> shapes;
-    // Before `receiver`: its pending readers borrow a reducer, so it outlives them.
-    DataReducers reducers;
+    // The process's shared set (built here by the first station), which outlives every reader
+    // that borrows one.
+    const DataReducers& reducers = DataReducers::shared();
     rx::RobustReceiver receiver;
     std::unique_ptr<session::CallControl> calls;  // built once the period size is known
     rx::AckReceiver acks;                         // the receiver side's, beside `receiver`
@@ -167,6 +170,9 @@ struct StationCore::Impl {
     // air time of the peer's latest qualifying evidence.
     std::optional<std::uint32_t> data_generation;
     std::unique_ptr<DataSender> data_tx;
+    // OFDM bursts' frames rendered alone and kept: a resend reuses its members, and the next
+    // burst's new members and head render while this burst is on the air (station_render.cpp).
+    tx::OfdmRenderCache render_cache;
     std::unique_ptr<DataReceiver> data_rx;
     double data_cfo_hz = 0.0;
     std::optional<std::vector<std::uint8_t>> file_to_send;

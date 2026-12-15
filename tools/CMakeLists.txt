@@ -96,6 +96,16 @@ add_test(NAME ofdm_fer_pairs_one_sided_bound
                  --self-test)
 set(usage "usage: ofdm_fer")
 ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
+# An extrinsic scale or a reliability file belongs to --estimate resoft alone, a scale of 1 too.
+ofdm_fer_expect(refuses_a_unit_scale_without_resoft 2 ${usage} --rung 4 --snr-db 0
+                --extrinsic-scale 1)
+ofdm_fer_expect(refuses_reliability_without_resoft 2 ${usage} --rung 4 --snr-db 0
+                --reliability rel.csv)
+# resoft at the selected unit scale keeps the unsuffixed key; another scale names itself.
+ofdm_fer_expect(resoft_unit_scale_keeps_its_key 0 "estimate resoft \\|" --rung 4 --snr-db 0
+                --frames 2 --estimate resoft --extrinsic-scale 1)
+ofdm_fer_expect(resoft_names_another_scale 0 "estimate resoft, extrinsic x0.5 \\|" --rung 4
+                --snr-db 0 --frames 2 --estimate resoft --extrinsic-scale 0.5)
 # A pilot spacing of 1 is refused (every cell a pilot); 0 (the geometry's own), 2 and 32 run.
 ofdm_fer_expect(refuses_pilot_spacing_1 2 ${usage} --rung 5 --snr-db 30 --frames 1
                 --pilot-spacing 1)

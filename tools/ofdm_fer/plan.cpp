@@ -144,7 +144,7 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "extrinsic-scale") {
         double scale = 0.0;
         if (!real(scale) || scale <= 0.0 || scale > 4.0) return false;
-        plan.extrinsic_scale = scale == 1.0 ? std::nullopt : std::optional<double>(scale);
+        plan.extrinsic_scale = scale;  // a given 1 too: only resoft may be given a scale
         return true;
     }
     if (key == "advance" || key == "lock-error") {

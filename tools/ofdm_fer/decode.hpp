@@ -55,4 +55,10 @@ enum class Redecode { None, Hard, Soft };
 void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& heard,
                  std::span<const std::uint8_t> sent, Redecode redecode, FrameResult& result);
 
+// resoft's reliability export: a bit's extrinsic LLR, scale x (posterior - input), each operand
+// widened before the difference as phy::extrinsicSymbols takes it, and the kReliabilityEdges bin
+// its magnitude falls in.
+double scaledExtrinsic(float posterior, float input, double scale);
+std::size_t reliabilityBin(double magnitude);
+
 }  // namespace ultra::ofdmfer

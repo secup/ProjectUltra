@@ -78,6 +78,9 @@ class ArqSender {
     // Empty while the last burst awaits its answer (nothing is charged), when nothing waits, or
     // when one of them has had kMaxSends sends (then failed()).
     std::vector<std::uint16_t> nextBurst();
+    // Up to `count` frames never sent, oldest first: the new frames a later burst may carry
+    // (rendered ahead, engine.md Turn timing). Charges nothing.
+    std::vector<std::uint16_t> unsent(std::size_t count) const;
 
     // Each burst is answered once: by the ACK its window decoded (onAck) or by its absence
     // (onNoAck). The 6-bit group alone cannot tell a current word from one 64 seqs old, so a word
