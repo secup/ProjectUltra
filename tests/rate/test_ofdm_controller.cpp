@@ -153,6 +153,22 @@ ULTRA_TEST(aStrongEligibleBurstClimbsOneRungNeverTwo) {
     CHECK(controller.burst(strong.view) == RungCode{7});
 }
 
+// A change's cost is time the link would have spent at the new rung: priced at U_r, not U_s. With
+// C between the two pricings' break-evens a climb holds; at the incumbent's price it would climb.
+ULTRA_TEST(aClimbsCostIsPricedAtTheNewRungsRate) {
+    auto c = config(kSix);
+    const double r6 = c.full_rate[indexOf(kSix)];
+    const double r7 = c.full_rate[indexOf(RungCode{7})];
+    CHECK(r7 > r6);
+    c.cost.up_s = c.horizon_s * (r7 - r6) / ((r6 + r7) / 2.0);
+    auto controller = controllerFor(c);
+    const Burst strong(kSix, 25.0, true);  // p ~ 1 at 6 and 7
+    CHECK(controller.burst(strong.view) == kNoRung);
+    c.cost.up_s *= 0.9 * r6 / ((r6 + r7) / 2.0);  // below the U_r break-even: it climbs
+    auto cheaper = controllerFor(c);
+    CHECK(cheaper.burst(strong.view) == RungCode{7});
+}
+
 ULTRA_TEST(withNothingToRepayAChangeTheControllerHolds) {
     auto c = config(kSix);
     c.horizon_s = 0.0;  // every surplus is then minus its cost

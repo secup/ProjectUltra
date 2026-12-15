@@ -109,9 +109,11 @@ double OfdmController::meanRate(std::size_t index) const {
     return config_.full_rate[index] * sum / static_cast<double>(bursts_);
 }
 
+// The cost is time lost against an instant change (rate.md: measured against an already-at-r
+// reference), so it is priced at the rate the link would have delivered in it: r's.
 double OfdmController::meanSurplus(std::size_t s, std::size_t r, double cost_s) const {
-    const double incumbent = meanRate(s);
-    return config_.horizon_s * (meanRate(r) - incumbent) - cost_s * incumbent;
+    const double candidate = meanRate(r);
+    return config_.horizon_s * (candidate - meanRate(s)) - cost_s * candidate;
 }
 
 RungCode OfdmController::choose(bool may_climb) {

@@ -355,9 +355,10 @@ S5 needs no per-rung timing input from the engine. Average slots within a burst,
 then weight complete bursts equally. Check this full-frame estimate against
 newly acknowledged bytes per elapsed second including retries and short jobs.
 
-Measure switching cost C_sr in turns at the incumbent's rate. In matched runs
-start at the same window, compare changing now with already running r, and
-divide excess time to acknowledge the same fresh byte range by T. Include partial
+Measure switching cost C_sr as time: in matched runs start at the same window, compare changing
+now with already running r, and take the excess time. The link would have spent that time
+delivering at r, so the surplus prices it at U_r (corrected 2026-12-15: it said the incumbent's
+rate, which understates a climb's cost by U_r / U_s). Include partial
 frames from re-cutting holes, lost commands, a failed trial and the return turn.
 Charge only excess over steady service. Estimate costs by direction and trial
 outcome frequency. Count a repeated byte interval only once.
@@ -392,9 +393,9 @@ already modelled by Watterson.
 
 For each change the predicted surplus in bytes is
 
-    H × (U_r − U_s) − C_sr × U_s.
+    H × (U_r − U_s) − C_sr × U_r.
 
-For example, a 25% gain takes four turns just to repay a one-turn cost. Use the
+For example, a 25% gain takes five turns just to repay a one-turn cost. Use the
 largest surplus among eligible choices. Hold wins ties. Require a positive 95%
 lower bound on surplus for a climb, a valid descriptor and at least one accepted
 DATA member in the latest settled window. Use whole-call resampling offline to
@@ -478,7 +479,7 @@ sequence wrap before changing rate in a station.
 - **Choice.** Candidates: hold s, every lower rung, and s + 1 when the burst is eligible (decoded
   descriptor = read rung = s, at least one accepted slot, and the burst itself contributed a valid
   reading: an all-invalid burst never climbs on an older window). Per window burst b, surplus
-  S_r,b = H (U_r,b - U_s,b) - C U_s,b with C = C_up or C_down. A drop needs mean S > 0; a climb needs
+  S_r,b = H (U_r,b - U_s,b) - C U_r,b with C = C_up or C_down. A drop needs mean S > 0; a climb needs
   mean S - bound[n - 1] x max(U_s, U_r) > 0 over the window's n bursts; an infinite
   entry forbids the climb. The largest qualifying mean surplus
   wins, hold (no wish) on ties. No usable evidence in the window: hold (recovery is link's).
