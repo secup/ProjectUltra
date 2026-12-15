@@ -274,3 +274,36 @@ candidate on the same seeds):
      codes. If marginal, n = 29;
    - (d) the decision screen with the chosen reference on fresh seeds 63001-63400;
    - (e) the confirmation range from Mac after it passes.
+
+### Codex's filtered bounds and Mac's rulings (132323-133036)
+
+The levels below are Codex's sufficient levels, Z / delta_7 / delta_8..13, not minima. Its model:
+- the actual analytic and IF taps;
+- both 300-2700 IFs (transitions 150 and 300 Hz) and no IF;
+- finite windows, correlated numerators, unequal and correlated 87-bin estimates;
+- leakage <= 0.1 in true per-bin noise units.
+
+| Range | n = 29 matched | n = 87 matched |
+| --- | --- | --- |
+| full dial +-100, search to +-105 | **86.6 / 39.6 / 57.9** | **61.5 / 30.5 / 42.1** |
+| corrections within +-55 | 78.3 / 35.1 / 49.8 | 54.7 / 26.6 / 35.5 |
+| 7.3 Hz +- the three bins | 77.0 / 34.1 / 48.3 | 53.3 / 25.6 / 33.9 |
+
+- The reused-centre reference at n = 87 would need 67.4 / 34.5 / 47.9. Across both transitions its
+  bias is 0.8847-1.1266; matched (search edge +-105), 0.9700-1.0100.
+
+Mac's rulings:
+1. One common rule over the full dial (+-100, search to +-105): a station does not know its dial
+   error in advance. The +-55 and 7.3 Hz rows are sensitivity only.
+2. **The production pins are the filtered, full-dial, leakage-inclusive levels** (the bold row),
+   never the ideal ones. This supersedes 73.664520 / 31.596042 / 44.362398 above.
+   - Step (c) compares like for like: n = 29 at 86.6 / 39.6 / 57.9 against n = 87 at
+     61.5 / 30.5 / 42.1, on a modelled pd shift. >= 0.5 dB -> n = 87, otherwise n = 29.
+   - Any replay of n = 29's journalled Z and D is labelled a pricing proxy: an 87-bin reception
+     changes the scores themselves.
+3. Presence uses the filtered law's Z, in the tool (`--pins`) and in production, not the ideal F.
+4. Tilt cells are a check, not a claim, until Codex extends the bound to +-6 dB (+-12 headroom) or
+   shows the skirt case dominates it.
+5. The receive chain settles before the lead (caf0d09e: kSettle 6144, kLead 97344, settleSamples
+   refuses a longer chain). Part A and plan 2 ran no IF and are unaffected.
+6. The decision screen runs on 63001-63400 with the chosen pins.
