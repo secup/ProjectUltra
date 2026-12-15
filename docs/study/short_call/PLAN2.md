@@ -214,3 +214,22 @@ candidate on the same seeds):
   descriptive record: how flat, fitted and local behave behind the skirts. Nothing is tuned on
   it, and its seeds are spent. The decision screen waits for a derived law per candidate, then
   needs fresh seeds from Mac.
+
+### Mac's ruling: local, with the certified law (Codex 125450)
+
+- Fitted is retired: it has no law. Codex's Mellin quadrature, on flat iid noise, puts its presence
+  at 13.4x and its delta_13 at 6.9x their budgets for constant edge-tone words. Flat plus a guard is
+  retired too: it would be silent on common radios.
+- **Local's law**, from Codex in exact rationals (local_exact.py). It is an upper envelope over
+  every repeated or cross-shared tone pattern, at a fixed bin, in iid noise, with each tone's scale
+  an independent Gamma(29)/29:
+  - presence Z 73.664520;
+  - delta_7 31.691005;
+  - delta for distances 8 to 13: 44.362398.
+  Each six-place pin fails one unit lower. Constant words attain the presence and k = 13 envelopes.
+  At k = 7, two constant lists cannot come from a valid distance-7 pair, so that envelope is
+  conservative there.
+- **Not covered yet:** leakage (plan 2's certificate covered the scalar reference), fading, and
+  the n = 87 widening (Mac's refinement, still to be priced).
+- **Next:** rescore.py prices these levels on part A's journals, descriptively. Then the tool takes
+  the pins, and the decision screen runs on fresh seeds.
