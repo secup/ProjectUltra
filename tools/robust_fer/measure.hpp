@@ -25,6 +25,7 @@ struct Point {
     double push_ms = 0.0;
     double push_p99_ms = 0.0;
     double push_max_ms = 0.0;
+    std::vector<bool> decoded_frames;  // frame f (seed + f) decoded: what --outcomes writes
 };
 
 // The point's totals over `frames` frames on `jobs` threads; a frame that throws stops the others

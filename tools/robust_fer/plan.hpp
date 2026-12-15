@@ -25,6 +25,11 @@ struct Plan {
     std::uint64_t seed = 1;  // frame f of a point runs on seed + f
     std::uint64_t jobs = 1;
     double require_fer = 2.0;  // exit 3 when a row's FER reaches it; above 1, never
+    // --outcomes: every frame's outcome appended to this file in ofdm_fer's outcome format, the
+    // arm named tx_label, so two runs on the same seeds pair frame by frame
+    // (tools/ofdm_fer/paired_outcomes.py --by tx).
+    std::string outcomes;
+    std::string tx_label = "station";
 };
 
 // The plan of `args` (argv after the program name); none when an option is unknown or repeated, a

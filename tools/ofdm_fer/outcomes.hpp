@@ -1,10 +1,8 @@
 #pragma once
 
-// Each frame's outcome as one CSV line, appended to a file across runs, so that two runs' arms
-// can be paired frame by frame (tools/ofdm_fer/paired_outcomes.py): every input that makes a
-// frame (rung, geometry, channel, IF filter, dial, pilot spacing, the window's advance as read
-// and the lock error, prior, TX, SNR, seed) is a column, and each run's lines carry a run id. A
-// file holding another header is refused, never mixed.
+// ofdm_fer's outcome files: each frame's outcome line (sweep_common/outcomes.hpp, shared with
+// robust_fer) and, with --reliability, resoft's per-frame reliability lines, which carry the same
+// run id and the outcome line's first 14 columns.
 
 #include <cstdint>
 #include <fstream>
@@ -13,12 +11,9 @@
 #include <string>
 
 #include "ofdm_fer/frame.hpp"
+#include "sweep_common/outcomes.hpp"
 
 namespace ultra::ofdmfer {
-
-inline constexpr const char* kOutcomesHeader =
-    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,"
-    "snr_db,seed,decoded,residual_read";
 
 // --reliability: resoft's source attempt per frame (FrameReliability), its first 14 columns the
 // frame's outcome line's; one line per nonempty |L| bin (bin_lo, kReliabilityEdges), or one with
@@ -28,21 +23,7 @@ inline constexpr const char* kReliabilityHeader =
     "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,"
     "snr_db,seed,first_decoded,stop,attempted,bin_lo,count,wrong,expected_errors,logloss_sum";
 
-// One point's columns before its frames: every input but the seed, as the row prints them.
-struct OutcomePoint {
-    unsigned rung;
-    const char* geometry;
-    const std::string& channel;
-    const std::string& if_filter;
-    const std::string& dial_hz;
-    std::size_t pilot_spacing;
-    const std::string& advance;     // the advance the grid read with (windowAdvance), never "none"
-    const std::string& lock_error;  // 0 when none was given
-    const char* prior;
-    const char* noise;
-    const std::string& tx;  // the arm: phy, or with --tx-clip plain and clipC
-    const std::string& snr_db;
-};
+using sweep::OutcomePoint;
 
 class Outcomes {
    public:
@@ -54,7 +35,7 @@ class Outcomes {
     Outcomes& operator=(const Outcomes&) = delete;
 
     // Nothing was asked, or the file is open, holds this header and every write so far succeeded.
-    bool ok() const { return !failed_; }
+    bool ok() const { return outcomes_.ok() && !failed_; }
 
     // One line a frame: frame f is seed first_seed + f, its bits kFrameDecoded |
     // kFrameResidualRead.
@@ -71,10 +52,10 @@ class Outcomes {
     void close();
 
    private:
-    std::ofstream file_;
+    sweep::OutcomeFile outcomes_;
     std::ofstream reliability_;
-    bool failed_ = false;  // a file was asked for and could not be opened, or a write failed
-    std::string run_;
+    bool failed_ =
+        false;  // the reliability file was asked for and could not be opened, or a write failed
 };
 
 }  // namespace ultra::ofdmfer

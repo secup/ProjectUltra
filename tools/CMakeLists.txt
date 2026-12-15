@@ -42,7 +42,7 @@ add_executable(ofdm_fer ofdm_fer/decode.cpp ofdm_fer/frame.cpp ofdm_fer/genie.cp
                         ofdm_fer/plan.cpp ofdm_fer/recording.cpp ofdm_fer/self_test.cpp
                         ofdm_fer/main.cpp)
 target_include_directories(ofdm_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ofdm_fer PRIVATE ultra_fec ultra_phy ultra_rx ultra_sim ultra_tx)
+target_link_libraries(ofdm_fer PRIVATE sweep_common ultra_fec ultra_phy ultra_rx ultra_sim ultra_tx)
 ultra_apply_standards(ofdm_fer)
 add_test(NAME ofdm_fer_recording_self_test COMMAND ofdm_fer --self-test)
 # Smoke: QPSK R1/2 at 12 dB Es/N0 on ITU Good decodes every one of 8 frames over two jobs.
@@ -239,8 +239,8 @@ set_tests_properties(ack_probe_rejects_unknown ack_probe_rejects_noise_snr
 
 # The M2 gate: two whole stations CONNECT over the simulated air (docs/design/tools.md).
 # The sweeps' stations and command line: connect_sweep and transfer_sweep run the same stations.
-add_library(sweep_common STATIC sweep_common/options.cpp sweep_common/stations.cpp
-                                sweep_common/statistics.cpp)
+add_library(sweep_common STATIC sweep_common/options.cpp sweep_common/outcomes.cpp
+                                sweep_common/stations.cpp sweep_common/statistics.cpp)
 target_include_directories(sweep_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sweep_common PUBLIC ultra_engine ultra_sim)
 ultra_apply_standards(sweep_common)
@@ -449,6 +449,12 @@ ultra_apply_standards(robust_fer)
 # The statistics and the judge on values built by hand, then frames end to end: DQPSK R1/4 at 0 dB
 # AWGN decodes, its chirp reading the plan's SNR, the same twice for one seed; -40 dB decodes none.
 add_test(NAME robust_fer_self_test COMMAND robust_fer --self-test)
+# --outcomes: each point's lines count what its row prints, and two arms pair frame by frame.
+add_test(NAME robust_fer_writes_its_outcomes
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/robust_fer/test_outcomes.py
+                 $<TARGET_FILE:robust_fer> ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
+                 ${CMAKE_CURRENT_BINARY_DIR}/robust_fer_outcomes)
+set_tests_properties(robust_fer_writes_its_outcomes PROPERTIES PROCESSORS 4 TIMEOUT 120)
 # Smoke: DQPSK R1/4 at 10 dB on AWGN decodes all 4 frames over two jobs.
 add_test(NAME robust_fer_smoke COMMAND robust_fer --rung 3 --snr-db 10 --frames 4 --jobs 2
                                        --require-fer 0.01)
@@ -470,3 +476,5 @@ robust_fer_refuses(a_clock_past_the_cards --rung 1 --snr-db -10 --clock-ppm 1990
 robust_fer_refuses(no_frames --rung 1 --snr-db -10 --frames 0)
 robust_fer_refuses(65_jobs --rung 1 --snr-db -10 --jobs 65)
 robust_fer_refuses(a_misspelled_option --rung 1 --snr-db -10 --frame 2)
+robust_fer_refuses(a_tx_label_without_outcomes --rung 1 --snr-db -10 --tx-label a)
+robust_fer_refuses(a_tx_label_with_a_comma --rung 1 --snr-db -10 --outcomes x.csv --tx-label a,b)

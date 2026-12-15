@@ -36,6 +36,7 @@ Point total(const std::vector<FrameResult>& results) {
     double read_sum = 0.0;
     for (const FrameResult& result : results) {
         point.decoded += result.decoded ? 1 : 0;
+        point.decoded_frames.push_back(result.decoded);
         point.wrong_accepts += static_cast<std::uint64_t>(result.wrong_accepts);
         point.found += result.found ? 1 : 0;
         point.iterations += static_cast<std::uint64_t>(result.iterations);
