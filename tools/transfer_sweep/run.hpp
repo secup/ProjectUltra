@@ -9,9 +9,11 @@
 #include <optional>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "engine/station_core.hpp"
 #include "sim/path.hpp"
 #include "sweep_common/stations.hpp"
+#include "transfer_sweep/trace.hpp"
 
 namespace ultra::sweep {
 
@@ -21,9 +23,11 @@ struct TransferCell {
     Radios radios;
     std::size_t file_bytes = 1024;
     double timeout_s = 1800.0;
+    RungCode first_rung{1};
 };
 
 struct TransferResult {
+    double elapsed_s = 0.0;  // call start through both verdicts, or the timeout
     // The only success: B took a file equal to A's, A had it acknowledged (FileSent), and neither
     // end reported TransferFailed, by the timeout.
     bool delivered = false;
@@ -72,6 +76,7 @@ struct TransferResult {
 // and turnaround in it (v1's gate reported the same span). 0 unless delivered.
 double goodputBps(const TransferResult& result, std::size_t file_bytes);
 
-TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed);
+TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed,
+                           std::vector<Record>* log = nullptr);
 
 }  // namespace ultra::sweep

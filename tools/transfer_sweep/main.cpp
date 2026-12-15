@@ -1,17 +1,19 @@
-// transfer_sweep: the M3 gate (docs/SPEC.md). Two whole stations over the simulated air, A sending
+// transfer_sweep: the robust gate and whole OFDM calls. Two stations over simulated air, A sending
 // B a file, for every SNR given and every seed; a run counts only when B took the file whole and
 // A had it acknowledged, with no TransferFailed at either end, by the timeout.
 //
 //   transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
 //                  [--clock-ppm 100] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
 //                  [--timeout-s 1800] [--jobs 1] [--require N]
+//   For OFDM add --arm hold|commands --rung N --out DIRECTORY [--geometry wide].
+//   Both arms run without receiver commands. OFDM seeds default to 1001-1005.
+//   Reserve 54201-55400 (rate.md). Default jobs are half the logical cores for OFDM.
 //
 // One markdown table row per SNR. A row short of --require N delivered seeds exits 3; a malformed
 // command line exits 2.
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -19,33 +21,21 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "sweep_common/options.hpp"
 #include "sweep_common/stations.hpp"
+#include "transfer_sweep/calls.hpp"
+#include "transfer_sweep/jobs.hpp"
 #include "transfer_sweep/run.hpp"
 
 namespace ultra::sweep {
 
 namespace {
-
-struct Plan {
-    TransferCell cell;
-    std::vector<double> snrs;
-    std::string fading_name = "awgn";
-    std::uint64_t seeds = 5;
-    std::uint64_t first_seed = 1;
-    std::uint64_t jobs = 1;
-    std::uint64_t required = 0;
-};
-
-constexpr std::uint64_t kMaxJobs = 64;
 
 std::optional<Plan> planOf(const Options& options) {
     Plan plan;
@@ -95,35 +85,15 @@ std::optional<Plan> planOf(const Options& options) {
         plan.seeds == 0 || plan.jobs == 0 || plan.jobs > kMaxJobs || plan.cell.timeout_s <= 0.0 ||
         !clockFits(plan.cell.radios.clock_ppm))
         return std::nullopt;
+    if (!configureCalls(plan, options)) return std::nullopt;
     return plan;
 }
 
 // Each seed's run, `jobs` at a time; runs[i] is seed first_seed + i.
 std::vector<TransferResult> runAll(const TransferCell& cell, const Plan& plan) {
     std::vector<TransferResult> runs(plan.seeds);
-    std::atomic<std::uint64_t> next{0};
-    // A worker's exception (a failed allocation) ends its work and is rethrown here after the
-    // join, so main reports it and returns 2 instead of the thread terminating the process.
-    std::mutex failure_mutex;
-    std::exception_ptr failure;
-    const auto work = [&] {
-        try {
-            for (std::uint64_t i = next++; i < plan.seeds; i = next++)
-                runs[i] = runTransfer(cell, plan.first_seed + i);
-        } catch (...) {
-            next = plan.seeds;  // the others stop at their next seed
-            const std::scoped_lock lock(failure_mutex);
-            if (!failure) failure = std::current_exception();
-        }
-    };
-    std::vector<std::thread> threads;
-    const std::uint64_t workers = std::min(plan.jobs, plan.seeds);
-    threads.reserve(workers);
-    for (std::uint64_t j = 0; j < workers; ++j)
-        threads.emplace_back(work);
-    for (std::thread& thread : threads)
-        thread.join();
-    if (failure) std::rethrow_exception(failure);
+    runSeeds(runs.size(), plan.jobs,
+             [&](std::size_t i) { runs[i] = runTransfer(cell, plan.first_seed + i); });
     return runs;
 }
 
@@ -275,16 +245,16 @@ int sweep(const Plan& plan) {
 }
 
 int run(const std::vector<std::string>& args) {
-    static const std::set<std::string> known{"snr-db", "fading",     "dial-hz", "clock-ppm",
-                                             "vox",    "file-bytes", "seeds",   "seed",
-                                             "jobs",   "timeout-s",  "require"};
+    static const std::set<std::string> known{
+        "snr-db", "fading",    "dial-hz", "clock-ppm", "vox",  "file-bytes", "seeds", "seed",
+        "jobs",   "timeout-s", "require", "arm",       "rung", "geometry",   "out"};
     const std::optional<Options> options = parseOptions(args, known);
     const std::optional<Plan> plan = options ? planOf(*options) : std::nullopt;
     if (!plan) {
         std::cerr << "usage: transfer_sweep --snr-db S[,S...] [options] (see the source)\n";
         return 2;
     }
-    return sweep(*plan);
+    return plan->arm.empty() ? sweep(*plan) : measureCalls(*plan);
 }
 
 }  // namespace
