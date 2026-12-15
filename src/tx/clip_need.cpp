@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <utility>
 
 #include "base/design_channel.hpp"
 #include "base/splitmix64.hpp"
@@ -45,18 +46,16 @@ double normal(std::uint64_t& state) {
 
 // A design channel's power gains, draw-major: kFadeDraws frames of two equal paths delay_s apart
 // (each of mean power 1/2), at each carrier's frequency.
-std::vector<double> fadeGains(const phy::OfdmGeometry& geometry, const ItuChannel& channel,
+std::vector<double> fadeGains(std::span<const double> carrier_hz, const ItuChannel& channel,
                               std::uint64_t seed) {
     std::vector<double> gains;
-    gains.reserve(kFadeDraws * geometry.carriers);
+    gains.reserve(kFadeDraws * carrier_hz.size());
     std::uint64_t state = seed;
     for (std::size_t d = 0; d < kFadeDraws; ++d) {
         std::array<std::complex<double>, 2> path{};
         for (std::complex<double>& a : path)
             a = {0.5 * normal(state), 0.5 * normal(state)};
-        for (std::size_t c = 0; c < geometry.carriers; ++c) {
-            const double hz = static_cast<double>(phy::carrierBin(geometry, c)) * kSampleRateHz /
-                              static_cast<double>(geometry.fft_size);
+        for (const double hz : carrier_hz) {
             const std::complex<double> h =
                 path[0] + path[1] * std::polar(1.0, -2.0 * std::numbers::pi * hz * channel.delay_s);
             gains.push_back(std::norm(h));
@@ -73,7 +72,7 @@ struct CarrierPowers {
 
 // The median over the draws of a frame's mean information at x (linear), each carrier at its own
 // coherent power and distortion floor.
-double medianInformation(const InformationCurve& curve, std::span<const double> gains,
+double medianInformation(const Information& information, std::span<const double> gains,
                          const CarrierPowers& powers, double x, std::vector<double>& frames) {
     const std::span<const double> coherent = powers.coherent;
     const std::span<const double> floor = powers.floor;
@@ -84,7 +83,7 @@ double medianInformation(const InformationCurve& curve, std::span<const double> 
         double sum = 0.0;
         for (std::size_t c = 0; c < carriers; ++c) {
             const double signal = gains[d * carriers + c] * coherent[c] * x;
-            sum += curve.at(1.0 / (1.0 / signal + floor[c]));
+            sum += information(1.0 / (1.0 / signal + floor[c]));
         }
         frames[d] = sum / static_cast<double>(carriers);
     }
@@ -94,11 +93,11 @@ double medianInformation(const InformationCurve& curve, std::span<const double> 
 }
 
 // The x in dB where the median frame meets the threshold; infinite if it never does.
-double channelRequiredDb(const InformationCurve& curve, std::span<const double> gains,
+double channelRequiredDb(const Information& information, std::span<const double> gains,
                          const CarrierPowers& powers, double threshold) {
     std::vector<double> frames;
     const auto meets = [&](double db) {
-        return medianInformation(curve, gains, powers, fromDb(db), frames) >= threshold;
+        return medianInformation(information, gains, powers, fromDb(db), frames) >= threshold;
     };
     if (!meets(kSearchHighDb)) return std::numeric_limits<double>::infinity();
     double low = kSearchLowDb;
@@ -110,14 +109,28 @@ double channelRequiredDb(const InformationCurve& curve, std::span<const double> 
     return high;
 }
 
+// An OFDM geometry's carriers' frequencies, in carrier order.
+std::vector<double> ofdmCarrierHz(const phy::OfdmGeometry& geometry) {
+    std::vector<double> hz(geometry.carriers);
+    for (std::size_t c = 0; c < geometry.carriers; ++c)
+        hz[c] = static_cast<double>(phy::carrierBin(geometry, c)) * kSampleRateHz /
+                static_cast<double>(geometry.fft_size);
+    return hz;
+}
+
 }  // namespace
 
-NeedModel::NeedModel(const phy::OfdmGeometry& geometry, Modulation modulation)
-    : curve_(modulation), channels_{std::vector<double>(geometry.carriers, 1.0)} {
+NeedModel::NeedModel(std::span<const double> carrier_hz, Information information)
+    : information_(std::move(information)),
+      channels_{std::vector<double>(carrier_hz.size(), 1.0)} {
     std::uint64_t seed = kFadeSeed;
     for (const ItuChannel& channel : {kItuGood, kItuModerate, kItuPoor})
-        channels_.push_back(fadeGains(geometry, channel, splitmix64Next(seed)));
+        channels_.push_back(fadeGains(carrier_hz, channel, splitmix64Next(seed)));
 }
+
+NeedModel::NeedModel(const phy::OfdmGeometry& geometry, Modulation modulation)
+    : NeedModel(ofdmCarrierHz(geometry),
+                [curve = InformationCurve(modulation)](double sinr) { return curve.at(sinr); }) {}
 
 double NeedModel::requiredDb(std::span<const double> coherent, std::span<const double> floor,
                              double threshold) const {
@@ -125,7 +138,8 @@ double NeedModel::requiredDb(std::span<const double> coherent, std::span<const d
     for (const std::vector<double>& gains : channels_)
         worst = std::max(
             worst,
-            channelRequiredDb(curve_, gains, {.coherent = coherent, .floor = floor}, threshold));
+            channelRequiredDb(information_, gains, {.coherent = coherent, .floor = floor},
+                              threshold));
     return worst;
 }
 

@@ -65,12 +65,13 @@ set(ULTRA_TEST_SHARDS_tx 8)
 # through another macro, counts one in a comment or a disabled #if, and goes stale until cmake
 # re-runs. An edit here re-runs cmake.
 set(ULTRA_ISOLATED_TESTS_phy aMalformedDifferenceGivesNoReading)
-# tx's threaded measurements (the clip and band tables, the mask ensembles): on 8 reserved workers,
-# never beside a shard's thread count.
+# tx's threaded measurements (the clip and band tables, the mask ensembles, the robust clip): on 8
+# reserved workers, never beside a shard's thread count.
 set(ULTRA_ISOLATED_TESTS_tx theWideTablesAreTheRulesPick theNarrowTablesAreTheRulesPick
                             theWidePicksKeepTheMaskOnALargeEnsemble
                             theNarrowPicksKeepTheMaskOnALargeEnsemble
-                            theHeldPowersAreClipEffects)
+                            theHeldPowersAreClipEffects theRobustClipIsTheRulesPick
+                            everyRobustClipKeepsTheMask)
 set(ULTRA_TEST_WORKERS_tx 8)
 # Three times the longest measured: the optimized gate's job alone on 8 workers took 1,129 s on the
 # Linux builder (gcc Release; the narrow tables 680 s of it). Debug and sanitizer builds skip the
