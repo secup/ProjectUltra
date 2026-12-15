@@ -358,3 +358,13 @@ add_test(NAME transfer_sweep_clean COMMAND transfer_sweep --snr-db 10 --file-byt
                                            --timeout-s 400 --require 1)
 add_test(NAME transfer_sweep_rejects_unknown COMMAND transfer_sweep --snr-db 10 --file-kb 1)
 set_tests_properties(transfer_sweep_rejects_unknown PROPERTIES WILL_FAIL TRUE)
+
+# Accounting runs on completed calls, independent of the receiver policy.
+add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_accounting.cpp
+                                   ../tests/tools/test_jobs.cpp transfer_sweep/accounting.cpp)
+target_include_directories(test_transfer_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+                                                      ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(test_transfer_sweep PRIVATE ultra_link ultra_phy Threads::Threads)
+ultra_apply_standards(test_transfer_sweep)
+add_test(NAME transfer_sweep_accounting COMMAND test_transfer_sweep)
+set_tests_properties(transfer_sweep_accounting PROPERTIES PROCESSORS 5 TIMEOUT 60)

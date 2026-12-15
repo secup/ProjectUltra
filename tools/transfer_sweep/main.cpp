@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -19,16 +18,15 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "sweep_common/options.hpp"
 #include "sweep_common/stations.hpp"
+#include "transfer_sweep/jobs.hpp"
 #include "transfer_sweep/run.hpp"
 
 namespace ultra::sweep {
@@ -44,8 +42,6 @@ struct Plan {
     std::uint64_t jobs = 1;
     std::uint64_t required = 0;
 };
-
-constexpr std::uint64_t kMaxJobs = 64;
 
 std::optional<Plan> planOf(const Options& options) {
     Plan plan;
@@ -101,29 +97,8 @@ std::optional<Plan> planOf(const Options& options) {
 // Each seed's run, `jobs` at a time; runs[i] is seed first_seed + i.
 std::vector<TransferResult> runAll(const TransferCell& cell, const Plan& plan) {
     std::vector<TransferResult> runs(plan.seeds);
-    std::atomic<std::uint64_t> next{0};
-    // A worker's exception (a failed allocation) ends its work and is rethrown here after the
-    // join, so main reports it and returns 2 instead of the thread terminating the process.
-    std::mutex failure_mutex;
-    std::exception_ptr failure;
-    const auto work = [&] {
-        try {
-            for (std::uint64_t i = next++; i < plan.seeds; i = next++)
-                runs[i] = runTransfer(cell, plan.first_seed + i);
-        } catch (...) {
-            next = plan.seeds;  // the others stop at their next seed
-            const std::scoped_lock lock(failure_mutex);
-            if (!failure) failure = std::current_exception();
-        }
-    };
-    std::vector<std::thread> threads;
-    const std::uint64_t workers = std::min(plan.jobs, plan.seeds);
-    threads.reserve(workers);
-    for (std::uint64_t j = 0; j < workers; ++j)
-        threads.emplace_back(work);
-    for (std::thread& thread : threads)
-        thread.join();
-    if (failure) std::rethrow_exception(failure);
+    runSeeds(runs.size(), plan.jobs,
+             [&](std::size_t i) { runs[i] = runTransfer(cell, plan.first_seed + i); });
     return runs;
 }
 
