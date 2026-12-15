@@ -109,6 +109,7 @@ struct StationCore::Impl {
     // The data path (station_data.cpp).
     void installSetups(SampleTime from);
     void dropStaleData();
+    void peerEndedTransfer(SampleTime at);
     void endTransfer(StationEventKind kind, SampleTime at, TransferEnd why = TransferEnd::None);
     void deliverData(const rx::RxEvent& event, SampleTime at);
     void deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
