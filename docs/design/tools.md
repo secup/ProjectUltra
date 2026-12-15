@@ -776,8 +776,9 @@ robust_fer --self-test
   checks the lines against the rows.
 - **Read budget (`--read-budget BOUND:READ:PASS`).** Unbudgeted by default: the receiver's
   expectation carries no `rx::ReadBudget`, and every read and pass runs. With the option it carries
-  one, decode_bound BOUND and robust costs READ and PASS (whole samples at 48 kHz), on every shape
-  rx tries on the frame's chirp: a station has one robust cost pair (rx.md, Read budget). A frame
+  one, decode_bound BOUND and every robust modem's row at READ and PASS (whole samples at 48 kHz),
+  on every shape rx tries on the frame's chirp (a station's rows differ by modem, rx.md, Decode
+  costs per modem; the option prices them alike, so one run checks one modem's row). A frame
   is its burst's last, so its budget is BOUND: its first read is charged and always runs, the other
   reading and each later pass run while what was spent and their cost fit (16-FSK's pair
   3541:339 under 18144 affords all seven later passes, the spread modem's 13838:785 five). Every

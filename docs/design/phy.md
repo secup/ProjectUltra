@@ -526,10 +526,10 @@ A frame's decode is one primary read plus passes:
 - **Pass.** A reread plus a decode.
 
 The cost fits the read-budget rule of the OFDM re-read (#230): the primary read always runs, and
-each pass runs only while the costs already spent plus `reread_bound` fit the frame's budget. The
+each pass runs only while the costs already spent plus its modem's `pass` fit the frame's budget. The
 drift search has its own cap, the span rx gives it. Once the session's drift model is
 significant, rx passes the model's uncertainty, and the search shrinks to a few drifts. Its worst
-case, +-250 ppm, is what `read_bound` must cover.
+case, +-250 ppm, is what its modem's `read` must cover.
 
 Measured on this Mac (MacBook Pro M4, Release, one thread, three such processes at once, so the
 figures carry that load; 200 frames per point, seeds 57001-57200), per frame, in ms as mean /
@@ -672,9 +672,9 @@ struct ShapedEnvelope {
 };
 
 // What the decode's cost depends on. The costs themselves are each platform's measurement (the
-// station's DecodeCosts entry for this modem: read_bound, the primary read with its first decode
-// at the widest drift span; reread_bound, one further pass), never declared here. How many
-// passes run is the budget's: rx runs another while spent + reread_bound fits.
+// station's row for this modem in its RobustCostTable: read, the primary read with its first
+// decode at the widest drift span; pass, one further pass), never declared here. How many
+// passes run is the budget's: rx runs another while spent + pass fits.
 struct RobustDecodeShape {
     bool rereads;                 // reread can take the decoder's evidence (else always false)
     bool read_scales_with_drift;  // the read searches drift_span_ppm (its bound: the widest span)
@@ -733,8 +733,8 @@ const RobustModem& robustModem(Modulation modulation);
   on its grid; without, clip ratio 1. It stops branching on the modulation.
 - tx composes a spread burst exactly as a 16-FSK one: the dual chirp, then the frame. The frame is
   whole robust symbols, so the chirp-to-frame distance and the burst's timing rules do not change.
-- engine's `DecodeCosts` gains a robust entry per modem: {read_bound, reread_bound}, measured on
-  each platform as OFDM's are. rx runs a frame's later passes only while they fit its budget.
+- engine's `DecodeCosts` gains a robust entry per modem: `rx::RobustCostTable`, a {read, pass}
+  row per robust modem, measured on each platform as OFDM's are. rx runs a frame's later passes only while they fit its budget.
 - wire carries the spread rung as a rung or shape word. Its data frame is 2240 air bits for the
   480-bit block (rate 3/14). That word is win dev's to assign.
 

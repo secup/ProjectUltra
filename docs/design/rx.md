@@ -386,8 +386,8 @@ transmitter, the code, the labelling and the wire are unchanged.
   turbo iterations per hypothesis; the event's `outcome.iterations` sums its reported chain's
   passes. Acceptance is the wire CRC only, as for any frame: no wrong acceptance in any run below.
 - **Work.** `RobustReceiver::work()` is all the robust decoding the last push (or finish) ran, in
-  the two units a station's decode costs price (read_bound and reread_bound, the descriptor of
-  #241): reads, each chain's first decode with the read it decodes, and rereads, each later pass,
+  the two units a station's decode costs price (its modem's row's read and pass, the
+  descriptor of #241): reads, each chain's first decode with the read it decodes, and rereads, each later pass,
   over every shape tried, CFO reading, chain and join, whether or not the push ended a frame. Per
   push, not per event: a push can decode a shorter shape while its frame waits for the longer
   ones, and an event can follow decodes from earlier pushes. A frame refused as two DATA shapes

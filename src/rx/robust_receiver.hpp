@@ -81,9 +81,9 @@ struct Expectation {
 };
 
 // The robust decoding a push ran, what a station's time guard prices with its modem's decode
-// costs: each chain's first decode with the read it decodes (read_bound) and each later pass
-// (reread_bound: its reread and, unless the reread moved no soft bit, its decode), over every
-// shape tried, CFO reading, chain and join.
+// costs (its RobustCostTable row): each chain's first decode with the read it decodes (read) and
+// each later pass (pass: its reread and, unless the reread moved no soft bit, its decode), over
+// every shape tried, CFO reading, chain and join.
 struct DecodeWork {
     std::size_t reads = 0;
     std::size_t rereads = 0;

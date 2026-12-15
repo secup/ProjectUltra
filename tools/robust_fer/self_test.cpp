@@ -170,8 +170,8 @@ void checkReadBudget() {
                      .clock_ppm = 0.0};
     const FrameResult unbudgeted = FrameRunner(setup).run(1);
     const auto budgeted = [&setup](SampleTime bound) {
-        setup.read_budget =
-            rx::ReadBudget{.decode_bound = bound, .robust = {.read = kRead, .pass = kPass}};
+        setup.read_budget = rx::ReadBudget{
+            .decode_bound = bound, .robust = rx::sameForEveryModem({.read = kRead, .pass = kPass})};
         return FrameRunner(setup).run(1);
     };
     const FrameResult read_alone = budgeted(kRead);

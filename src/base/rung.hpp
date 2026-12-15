@@ -10,11 +10,14 @@
 
 namespace ultra {
 
-enum class Waveform : std::uint8_t { Fsk16, Dpsk, Ofdm };
+// Spread (MSK-DSSS: BPSK bits over MSK chips, phy/spread.hpp) is the last, so kWaveformCount
+// counts every waveform.
+enum class Waveform : std::uint8_t { Fsk16, Dpsk, Ofdm, Spread };
+inline constexpr std::size_t kWaveformCount = static_cast<std::size_t>(Waveform::Spread) + 1;
 
 // Every modulation a frame uses. Dbpsk carries the robust waveform's control frames (the Connect)
-// and is no data rung. Spread is the spread robust modem's (MSK-DSSS: BPSK bits over MSK chips,
-// phy/spread.hpp), a candidate no rung carries.
+// and is no data rung. Spread is the spread robust modem's, rung 1's data modem (phy.md, The
+// spread robust modem).
 enum class Modulation : std::uint8_t {
     Fsk16,
     Dbpsk,
@@ -71,9 +74,11 @@ struct Rung {
     CodeRate rate;
 };
 
-// Codes are grouped by waveform, slowest first within one.
+// Codes are grouped by waveform, slowest first within one. Rung 1 is the spread modem's: its
+// 480-bit block in 2240 air bits (rate 3/14), 160 spread blocks, the airtime of 16-FSK R1/4's
+// 480 symbols (phy.md, The spread robust modem).
 inline constexpr std::array<Rung, 13> kRungs = {{
-    {{1}, Waveform::Fsk16, Modulation::Fsk16, {1, 4}},
+    {{1}, Waveform::Spread, Modulation::Spread, {3, 14}},
     {{2}, Waveform::Fsk16, Modulation::Fsk16, {1, 2}},
     {{3}, Waveform::Dpsk, Modulation::Dqpsk, {1, 4}},
     {{4}, Waveform::Ofdm, Modulation::Qpsk, {1, 4}},
@@ -94,6 +99,15 @@ constexpr const Rung* rungOfCode(RungCode code) {
         if (rung.code == code) return &rung;
     }
     return nullptr;
+}
+
+// The waveforms a station receives on its robust rungs, one bit per Waveform (a Connect's waveform
+// mask, wire.md): every non-OFDM rung's waveform, so the mask follows the catalog.
+constexpr std::uint8_t robustWaveformMask() {
+    unsigned mask = 0;
+    for (const Rung& rung : kRungs)
+        if (rung.waveform != Waveform::Ofdm) mask |= 1U << static_cast<unsigned>(rung.waveform);
+    return static_cast<std::uint8_t>(mask);
 }
 
 // Information bits per modulation symbol: the rung's raw-rate factor (times symbols per second
