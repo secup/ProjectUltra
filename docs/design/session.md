@@ -117,7 +117,8 @@ There is no PING, so the caller has no reading of the channel before its first f
     covers fading (2-4 dB between AWGN and Good) and the two directions: the path loss is
     reciprocal, but each end's noise floor and TX power are not.
   - Retries are always 16-FSK.
-  - The ConnectAck takes the Connect's modulation.
+  - The ConnectAck takes the Connect's modulation, and a repeated answer the retry's: a caller
+    whose DBPSK Connect went unanswered hears the answer to its 16-FSK retry in 16-FSK.
 
 ## What rx listens for
 
@@ -220,6 +221,12 @@ report follows it, in order; nothing revokes a taken job.
   Disconnect (with link) would end it sooner. To settle with the M3 engine test that queues data
   before the ConnectAck and hangs up after the answer is taken.
 
+- Connect time against SPEC: the SPEC's wideband target is 11.0 s (v1's figure, from a
+  DBPSK-first handshake). Two 16-FSK frames take 16.3 s before any turnaround, so the 16-FSK-first
+  decision above misses it by construction. The DBPSK-first path on a reading of the target is not
+  built yet (`call` always starts 16-FSK). The owner decides whether the target applies only where
+  that path is taken, or the decision changes. A connect_sweep A/B of the reading-gated path, with
+  the -12 dB AWGN and -8 dB Good floors as its guard, is the evidence.
 - `C_max` measured on a Pi 5 (until then the simulator's `decode_bound` is a placeholder).
 - The VOX attack bound in `K_max`.
 - 500 Hz: the narrow chirp is 2.2 s, and the narrow robust modulation is not built yet.
