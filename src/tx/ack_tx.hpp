@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "base/ack_shape.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
 #include "phy/ack_tone.hpp"
@@ -18,7 +19,7 @@ namespace ultra::tx {
 // The ACK block's code: wire's sealed word (56 bits), turbo-coded to phy's 240 air bits (rate
 // 7/30). rx's AckReceiver takes the same spec.
 inline constexpr fec::CodeSpec kAckCode{.info_bits = wire::kAckBlockBytes * 8,
-                                        .air_bits = phy::kAckAirBits};
+                                        .air_bits = phy::ackAirBits(AckShape::Full)};
 
 // Where the sync's first sample lies in renderAck's audio: peak control's lead-in comes first, so
 // an ACK keyed at its not_before puts nothing on the air before it, and its sync that much later.

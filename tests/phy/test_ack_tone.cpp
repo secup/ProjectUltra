@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/ack_shape.hpp"
 #include "check.hpp"
 #include "dsp/fft.hpp"
 #include "phy/ack_tone.hpp"
@@ -55,23 +56,28 @@ ULTRA_TEST(theSyncIsACostasArray) {
     CHECK(displacements.size() == pairs);
 }
 
-// The sync's tones, then the coded bits as 16-FSK sends them; ackSamples gives its length.
+// Each shape is the sync's tones, then its coded bits as 16-FSK sends them; ackSamples gives its
+// length: 72 and 42 symbols of 1024 samples.
 ULTRA_TEST(anAckIsItsSyncThenItsBits) {
+    constexpr std::array<std::size_t, 2> kSamples{73'728, 43'008};
     sim::Random random(5);
-    std::vector<std::uint8_t> bits(kAckAirBits);
-    for (std::uint8_t& bit : bits)
-        bit = random.uniform() < 0.5 ? 0 : 1;
-    std::vector<float> audio;
-    ackModulate(bits, 0.5, audio);
-    CHECK(audio.size() == ackSamples(kAckAirBits));
-    const std::array<int, kAckSyncSymbols> tones = ackSyncTones();
-    for (std::size_t k = 0; k < tones.size(); ++k)
-        CHECK(strongestTone(audio, k * kRobustSymbolSamples) == tones[k]);
-    std::vector<float> data;
-    fsk16Modulate(bits, 0.5, data);
-    CHECK(std::equal(
-        data.begin(), data.end(),
-        audio.begin() + static_cast<std::ptrdiff_t>(kAckSyncSymbols * kRobustSymbolSamples)));
+    for (const AckShape shape : {AckShape::Full, AckShape::Short}) {
+        std::vector<std::uint8_t> bits(ackAirBits(shape));
+        for (std::uint8_t& bit : bits)
+            bit = random.uniform() < 0.5 ? 0 : 1;
+        std::vector<float> audio;
+        ackModulate(bits, 0.5, audio);
+        CHECK(audio.size() == ackSamples(bits.size()));
+        CHECK(audio.size() == kSamples[static_cast<std::size_t>(shape)]);
+        const std::array<int, kAckSyncSymbols> tones = ackSyncTones();
+        for (std::size_t k = 0; k < tones.size(); ++k)
+            CHECK(strongestTone(audio, k * kRobustSymbolSamples) == tones[k]);
+        std::vector<float> data;
+        fsk16Modulate(bits, 0.5, data);
+        CHECK(std::equal(
+            data.begin(), data.end(),
+            audio.begin() + static_cast<std::ptrdiff_t>(kAckSyncSymbols * kRobustSymbolSamples)));
+    }
 }
 
 }  // namespace ultra::phy

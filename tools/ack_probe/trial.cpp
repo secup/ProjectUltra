@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 
+#include "base/ack_shape.hpp"
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
 #include "fec/codec.hpp"
@@ -24,7 +25,7 @@ namespace {
 
 constexpr double kPeak = 0.5;         // the transmitter's PEP amplitude
 constexpr double kNoiseSigma = 0.01;  // the receiver's noise; the path's gain sets the SNR
-constexpr fec::CodeSpec kAckCode{.info_bits = 56, .air_bits = phy::kAckAirBits};
+constexpr fec::CodeSpec kAckCode{.info_bits = 56, .air_bits = phy::ackAirBits(AckShape::Full)};
 // The channel's noise for half a second before the window: the receiver hears no edge.
 constexpr auto kLead = static_cast<std::size_t>(kSampleRateHz / 2);
 // The receiver is fed as a sound card delivers: 10 ms periods.

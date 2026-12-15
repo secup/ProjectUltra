@@ -195,6 +195,17 @@ peak: 72 symbols, 1.54 s. (v1's tone ACK took 6.8 s at -10 dB.) 16-FSK because a
 arrive whenever the data did: it is the robust waveform's bottom rung, at a constant envelope at
 the full PEP.
 
+That is the Full shape (`AckShape`, base), the one every rung may use. The Short shape codes the
+same block to 120 bits (rate 7/15): the same sync, then 30 data symbols, 42 symbols, 0.896 s. Its
+decoder gets half the energy (30 data symbols against 60: 3.01 dB), so its waterfall sits 3 dB
+above Full's from energy alone, plus what the weaker code loses. The keyed ACK's whole energy drops
+only 2.34 dB (42 symbols against 72), since the sync keeps its 12 symbols: detection is unchanged,
+and only the word's decode pays. link sends it only for a rung whose decoded bursts prove that
+margin.
+wire seals each shape under its own key, so a block never passes as the other shape.
+`phy::ackAirBits(shape)` is the table; `ackSamples` and `ackModulate` take any whole number of
+symbols.
+
 - **No chirp.** The sender knows when the ACK may start (link: within 1.5 s after the burst's
   end, the receiver's announced deaf-after and the guard) and the session's CFO, so the ACK needs
   timing only. The sync is 12 tones on a Costas array: Welch's for the prime 17 and root 3 (tone
