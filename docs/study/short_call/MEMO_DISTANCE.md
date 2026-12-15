@@ -1,0 +1,135 @@
+# Short call: the address distance (decision memo for Mac)
+
+Inputs:
+- the plan 2 screen (RESULTS2.md, seeds 58401-58800);
+- session.md's airtimes and exchange;
+- two scripts here: `connect_time.py` (the time model) and `distance_model.py` (an idealised glrt
+  per code).
+
+No new simulator sweep: one number is missing, and it is named below.
+
+## 1. Connect time: (i) full CONNECT, (ii) short call + glrt + fallback at d = 7, (iii) larger d
+
+Model:
+- Delta = E[T_ii] - T_i = p (T_short - T_full) + (1 - p) W, where p is glrt's measured success.
+- An undecided call and an absent one both leave the callee silent, so both cost W.
+- W is the call, then the caller's wait to its answer deadline, then the chirp's 1.25 s to
+  resolve a candidate, after which the full CONNECT keys. The wait is the deaf-after class plus
+  2G plus the 1.5 s envelope.
+- T_full is the measured exchange (16.74 s PTT, 17.04 s VOX).
+- T_short is the call, the answer and frames 3 and 4, plus three gaps (0.47 s PTT, 0.77 s VOX,
+  from the measured exchange). Frames 3 and 4 go at 16-FSK short control below the DBPSK floor
+  (AWGN -6, fading 0 dB), at DBPSK above.
+- Assumed: the answer, frames 3 and 4 and the full CONNECT succeed. Below its floors the full
+  CONNECT costs both arms alike; the short path's own frame losses are unmeasured, an optimistic
+  assumption for (ii).
+
+| Station | W | Saving per decided call (16-FSK / DBPSK / DQPSK frames) | Break-even p |
+| --- | ---: | --- | --- |
+| PTT | 4.99 s | 1.81 / 5.22 / 6.93 s | 0.73 / 0.49 / 0.42 |
+| VOX | 5.50 s | 1.21 / 4.62 / 6.33 s | 0.82 / 0.54 / 0.47 |
+
+Delta on the screen's curves (genie, lead), in seconds:
+
+| SNR dB | AWGN PTT | AWGN VOX | SNR dB | Good PTT | Good VOX | Moderate PTT | Poor PTT |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| -16 | +5.0 | +5.5 | -14 | +3.3 | +3.9 | +3.7 | +3.7 |
+| -15 | +4.4 | +4.9 | -12 | +1.8 | +2.4 | +1.9 | +2.3 |
+| -14 | +2.1 | +2.7 | -10 | +0.4 | +1.0 | +0.6 | +0.7 |
+| -13.5 | +0.5 | +1.1 | -9 | -0.2 | +0.4 | 0.0 | -0.1 |
+| -13 | -1.1 | -0.5 | -8 | -0.8 | -0.2 | -0.5 | -0.7 |
+| >= -12 (p about 1) | -1.8 | -1.2 | -4 | -1.6 | -1.0 | -1.6 | -1.8 |
+| >= -6 (DBPSK frames) | -5.2 | -4.6 | >= 0 (DBPSK) | -5.2 | -4.6 | | |
+
+- **Crossovers (ii) against (i):** AWGN -13.4 dB (PTT) and -13.1 (VOX); fading -9.0 to -9.3
+  (PTT) and -7.9 to -8.3 (VOX).
+  - Every crossover lies at or below the full CONNECT's own floors (16-FSK: AWGN -12 measured
+    10/10, below that untested; Good -8).
+  - Above them (ii) is faster everywhere: by 1.2-1.8 s while frames 3 and 4 need 16-FSK, by
+    4.6-5.2 s at DBPSK and 6.3-6.9 s at DQPSK.
+  - Below them (ii) costs up to W, about 5 s, on calls that were already at or past the full
+    CONNECT's single-shot floor.
+- **On your test** (slower than (i) only below about -13 AWGN / -5 Good): (ii) at d = 7 meets it
+  on AWGN and beats it on fading. As you put it, that is a time trade, not a safety one.
+- **(iii) on AWGN:** a larger d moves the curves (section 2). (13, 5) shifts the AWGN crossover
+  to about -14.5 dB, and (13, 3) to about -15.6. Those gains fall where the full CONNECT is
+  already past its floor. On fading the shift is the missing number.
+
+## 2. The address code at 13 segments and longer
+
+Today's code is Reed-Solomon (13, 7) over GF(16), MDS, d = n - k + 1 = 7. Its message is a 24-bit
+callee hash and a 4-bit class, with A_7 = C(13, 6) x 15 = 25,740 words at distance 7.
+
+`distance_model.py` scores an idealised glrt on AWGN:
+- real RS codes over GF(16), with the near class enumerated exhaustively (C(n, k-1) x 15 words);
+- the same ordered-statistics decoder (base, singles, pairs among the next three) for the far
+  class;
+- the margins at alpha / 48 for each code: delta_7..13 = 21.19, 22.23, 23.22, 24.15, 25.05,
+  25.92, 26.75 (known floor; they match call_study's pinned values);
+- presence at Gamma(n);
+- genie timing and one CFO bin.
+
+Calibration: the model's (13, 7) curve is steeper than the measurement. Its 50 % point matches the
+measured one (-13.85 dB, known branch) at 0.7 dB of implementation loss. That loss stays fixed
+across codes, and only each code's shift against (13, 7) is used.
+
+| Code | d | Address bits | Airtime | 50 % point | 90 % point |
+| --- | ---: | ---: | --- | ---: | ---: |
+| (13, 7), today | 7 | 24 | 0.832 s | 0 | 0 |
+| (13, 5) | 9 | 16 | same | -1.3 dB | -1.1 dB |
+| (13, 3) | 11 | 8 | same | -2.5 dB | -2.3 dB |
+| (15, 7) | 9 | 24 | +0.128 s | -0.7 dB | -0.8 dB |
+| (16, 7), extended (point 0) | 10 | 24 | +0.192 s | -1.0 dB | -1.0 dB |
+
+- Applied to the measured AWGN 90 % point (about -13.0 dB): (13, 5) about -14.1, (13, 3) about
+  -15.3. That is the bounded decoder's own -15.3: d = 11 removes the AWGN cost. The longer codes
+  keep all 24 bits for 0.1-0.2 s of air.
+  - GF(16) admits n up to 17 (doubly extended), so (17, 7) d = 11 is also possible; it is not
+    modelled.
+- **No lever without a wire change:** per-distance far margins (each far distance class its own
+  maximum and delta_j, which keeps the bound) gain at most 0.03 in success at any point. The cost
+  comes from the distance itself, not from holding distance-8 words to delta_13.
+  - The screen's journals agree: most undecided calls fail both margins together, and the far
+    failures are almost all distance-8 comparators.
+- **The missing number:** the shift on fading, where the cost is largest (about 5 dB at 95 % on
+  Good). The idealised model does not cover fades, so this needs call_study generalised to (n, k)
+  and one pd sweep per candidate code on Good, Moderate and Poor (about 10 minutes each here),
+  before a wire decision.
+
+## 3. What an address collision costs
+
+- **Nothing irreversible.** Frame 3 carries both hashes under the pair key, and "a session
+  delivers nothing irreversible before the peer's Ident verifies its hash" (session.md). The
+  answer is a (14, 8) code of the answerer's full 24-bit hash, its deaf-after and the rung. The
+  caller tests only the answers of the address it called. So a station that shares only the
+  short address answers with a different codeword, which the caller's test rejects. That is
+  another neighbour test, on the (14, 8) code's distance 7; its rule is not yet specified.
+- **The cost is airtime and a retry:**
+  - The colliding station keys a 2.117 s answer: a false wake, and QRM on the band.
+  - If the true callee also answers, the two answers overlap at the caller, which may decode
+    neither and fall back to the full CONNECT (about W + T_full).
+- **Probability per call**, that at least one of M other active stations in range shares the
+  callee's short address: 1 - (1 - 2^-b)^M, about M / 2^b. M = 50 is a busy band in range; 200
+  is pessimistic.
+
+| Address bits (code) | M = 50 | M = 200 |
+| --- | ---: | ---: |
+| 24 ((13, 7), (15, 7), (16, 7)) | 3.0e-6 | 1.2e-5 |
+| 16 ((13, 5)) | 7.6e-4 | 3.0e-3 |
+| 8 ((13, 3)) | 0.18 | 0.54 |
+
+- So 16 bits is cheap: under 1 call in 300 wakes a stranger even at M = 200.
+- 8 bits is not: 18-54 % of calls would key a stranger's answer, a cost to the band, not only to
+  this link.
+- The 24-bit hash itself collides with probability 6e-5 per station among 1000 (session.md).
+
+## Reading
+
+- **(ii) at d = 7 is worth keeping on time alone.** It is faster above every crossover, and the
+  crossovers sit at the full CONNECT's floors.
+- **If the floor matters,** the codes worth a fading measurement are:
+  - (13, 5): -1.1 dB on AWGN, a 16-bit address, a cheap collision cost;
+  - (16, 7): -1.0 dB, 24 bits, +0.192 s of air.
+
+  (13, 3) buys the most, -2.3 dB, but its 8-bit address makes false wakes routine.
+- A code change retires the plan 2 confirmation, so the fading sweep comes first.
