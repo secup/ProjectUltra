@@ -179,21 +179,25 @@ std::optional<AckEvent> AckReceiver::advance(const AckWindow& window) {
     return attemptBy(window, stream_end_);
 }
 
-// The pending sync's early decode, if its word has ended, plus the lag, by `now`: at the timing
-// among the starts up to it and the word timing's reach past it (an ACK whose own data outscored
-// its sync starts before it), unless that timing was refused.
+// The pending sync's early decode by `now`, once the word of the last start it weighs has been
+// read: at the timing among the starts up to the sync and the word timing's reach past it, within
+// the window's (an ACK whose own data outscored its sync starts before it), unless that timing was
+// refused. Within the window that is the sync's word end plus decisionLag(); a sync in the reach
+// past the window's last start weighs the starts up to the last, and decides by the window's
+// latest decision, so the same whatever the pushes' sizes.
 std::optional<AckEvent> AckReceiver::attemptBy(const AckWindow& window, SampleTime now) {
     Scan& s = scan_;
-    const auto ack = static_cast<SampleTime>(phy::ackSamples(code_.air_bits));
-    if (!s.pending || startOf(*s.pending) + ack + decisionLag() > now) return std::nullopt;
+    if (!s.pending) return std::nullopt;
     const std::size_t sync_start = *s.pending;
+    const std::size_t last = std::min(sync_start + kRefineSteps, s.starts - 1);
+    const auto word_end = startOf(last) + static_cast<SampleTime>(phy::ackSamples(code_.air_bits)) +
+                          static_cast<SampleTime>(analytic_.delaySamples());
+    if (word_end > now) return std::nullopt;
     s.pending.reset();
     const std::size_t gaps = s.gap_end[sync_start + kSyncSpan];
-    const std::size_t start =
-        timing(std::min(sync_start + kRefineSteps, s.starts - 1), sync_start, gaps);
+    const std::size_t start = timing(last, sync_start, gaps);
     if (s.refused && oneTiming(start, s.refused_start)) return std::nullopt;
-    AckEvent event = decodeAt(window, startOf(start), startOf(sync_start) + kRefineSpan,
-                              statistic(s.best_sum, gaps));
+    AckEvent event = decodeAt(window, startOf(start), startOf(last), statistic(s.best_sum, gaps));
     event.early = true;
     event.attempts = ++s.attempts;
     if (event.decoded) return event;
@@ -236,11 +240,14 @@ double AckReceiver::wordEnergy(std::size_t start) const {
 // a tie) if its energy, over the noise read through `gaps`, clears what noise alone makes in the
 // window, else at `sync_start`. Noise alone's best word is where its data look most like symbols,
 // and the decoder offers the check more blocks there than on data the search did not pick
-// (docs/design/rx.md, Tone ACK), so a word sets the timing only where it is evidenced.
+// (docs/design/rx.md, Tone ACK), so a word sets the timing only where it is evidenced. Every start
+// up to `last` has its word in: each decision waits for the word at `last` (attemptBy; decide by
+// the window's latest start's), so the timing is the same whatever the pushes' sizes.
 std::size_t AckReceiver::timing(std::size_t last, std::size_t sync_start, std::size_t gaps) const {
     const std::vector<double>& words = scan_.words;
+    assert(last < words.size());
     std::size_t best = 0;
-    for (std::size_t start = 1; start <= last && start < words.size(); ++start)
+    for (std::size_t start = 1; start <= last; ++start)
         if (words[start] > words[best]) best = start;
     return statistic(words[best], gaps) > scan_.word_bound ? best : sync_start;
 }
@@ -257,8 +264,9 @@ double AckReceiver::statistic(double sum, std::size_t gaps) const {
 }
 
 // At the window's latest: the window's timing, refined and decoded there, unless an early decode
-// was refused at it. The search always decodes its best timing: the block's check, not a
-// threshold, decides (docs/design/rx.md).
+// was refused at it. The latest start lies within the word timing's reach past the window's, which
+// decisionLag() holds, so its word has been read. The search always decodes its best timing: the
+// block's check, not a threshold, decides (docs/design/rx.md).
 AckEvent AckReceiver::decide(const AckWindow& window) {
     Scan& s = scan_;
     while (s.summed < s.starts && s.summed + kSyncSpan < s.read)

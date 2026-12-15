@@ -1543,9 +1543,11 @@ block checks; otherwise once the latest ACK the window allows has ended, plus `d
   summed as soon as its 12 symbols have arrived, and the best sync so far pends when its
   statistic, on the noise read through its sync, clears the Gamma(12, 1) tail at 0.05 / n (n the
   window's starts: Bonferroni, so noise alone clears it anywhere in the window with probability at
-  most 0.05). A pending sync is decoded once its word has ended, plus the lag, at the timing
-  among the starts up to it, before any start the stream completes later, so the decisions are the
-  same whatever the pushes' sizes. A block that checks decides the window; one refused is kept,
+  most 0.05). A pending sync is decoded once the word of the last start it weighs has been read
+  (its own word end plus the lag; for a sync in the reach past the window's last start, by the
+  window's latest decision), at the timing among the starts up to it, before any start the stream
+  completes later, so the decisions are the same whatever the pushes' sizes. `timing` asserts
+  that every start it weighs has its word in. A block that checks decides the window; one refused is kept,
   and only a later, higher sync above the bound decodes early again, and only at another timing.
   At the latest end the window's timing is decoded, unless an early decode was refused at it (the
   same decode, not run twice).
@@ -1708,7 +1710,12 @@ ACK whose sync is 20 dB under its data (10 dB, AWGN) at three places in the firs
 window decodes at its own start, the same event in 480-sample pieces; ten ACKs at the window's
 last start through ITU Moderate at 15 dB decode, timed within a search step; 40 ACKs over ITU Poor
 at 15 dB all decode; under wire's check a mismatched call's ACK, its sync faded, is refused at its
-own start in one decode, and 100 windows of noise accept nothing in at most 105 decodes; 200
+own start in one decode, and 100 windows of noise accept nothing in at most 105 decodes; an ACK
+whose faded sync leaves the timing to its word gives the same event in pushes of 1, 480 and 4096
+samples and all at once, a quarter into its window (AWGN), at its last start through ITU
+Moderate, and heard 256 samples past it (on the previous deadline, a sync in that reach decided
+early in some push sizes and at the window's latest in others; with the deadline one search step
+short, a Debug build stops on the assert); 200
 windows of noise offer the check no more blocks searched whole than at one start, paired by noise,
 within two standard errors (8.85 against 10.70 a window); at -14 dB AWGN 40 ACKs are each timed
 within half a symbol, and at -12 dB 36 or more of them decode. Run once against the receiver timed
