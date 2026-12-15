@@ -121,6 +121,7 @@ std::vector<std::uint16_t> ArqSender::unsent(std::size_t count) const {
 }
 
 bool ArqSender::onAck(const wire::AckWord& word) {
+    newly_acked_.clear();
     if (!awaiting_ || word.type != wire::AckType::Ack) return false;
     // The ACK speaks for the epoch it names (link.md, An ACK is read in its own epoch): its next
     // is a legal next there, from the epoch's first seq (or the base, if later) up to one past
@@ -143,6 +144,10 @@ bool ArqSender::onAck(const wire::AckWord& word) {
     bool progress = false;
     const auto acknowledge = [&](Frame& frame) {
         progress = progress || (!frame.acked && !frame.abandoned);
+        if (!frame.acked)
+            newly_acked_.push_back(
+                {.offset = frame.piece.offset,
+                 .length = static_cast<std::uint32_t>(frame.piece.bytes.size())});
         frame.acked = true;
     };
     for (std::size_t i = 0; i < lead; ++i)
@@ -159,6 +164,7 @@ bool ArqSender::onAck(const wire::AckWord& word) {
 }
 
 void ArqSender::onNoAck() {
+    newly_acked_.clear();
     if (!awaiting_) return;
     awaiting_ = false;
     ++missed_acks_;
@@ -174,6 +180,10 @@ const StreamPiece& ArqSender::piece(std::uint16_t seq) const {
     return frame(seq).piece;
 }
 
+std::uint32_t ArqSender::unwrapped(std::uint16_t seq) const {
+    return retired_ + offset(seq, base_);
+}
+
 const ArqSender::Frame& ArqSender::frame(std::uint16_t seq) const {
     const std::uint16_t i = offset(seq, base_);
     assert(i < frames_.size());
@@ -184,6 +194,7 @@ void ArqSender::retireFront() {
     while (!frames_.empty() && frames_.front().acked) {
         frames_.pop_front();
         ++base_;
+        ++retired_;
         if (sent_ > 0) --sent_;
     }
 }

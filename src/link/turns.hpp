@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -52,6 +53,24 @@ struct SenderRungs {
     RungCode first;
     RungCode floor{1};
     CapacityRule capacity{};
+};
+
+// What one ACK window did to the sender (an observer's record: the call trace).
+enum class AckFate : std::uint8_t {
+    Applied,   // a usable word: its mask counted, and its command obeyed or none asked
+    OwnRung,   // a usable word commanding the sender's own rung: its mask counted, as unheard
+    Unusable,  // a word ArqSender refused (another epoch's group, a mask past the sent span)
+    Missed,    // no usable word in the window
+    NoWindow,  // a word with no window open: a duplicate or another window's
+};
+
+// A rung change the sender tried: a command obeyed, or its own step down. Refused (accepted
+// false) when the re-cut it needs is (the epoch cap): nothing then changed.
+struct RungMove {
+    RungCode requested;
+    bool accepted;
+    RungCode rung;       // the rung after it
+    std::uint8_t epoch;  // the move epoch after it
 };
 
 class SenderTurns {
@@ -103,6 +122,10 @@ class SenderTurns {
     // shows the peer is in this call and heard it (the link-lost timer's evidence; Codex on #141).
     bool acked(const wire::AckWord& word, SampleTime ack_end);
     void missed(SampleTime ack_samples);
+    // The last acked or missed window's fate, and the rung moves it made (one at most); taking
+    // the moves clears them.
+    AckFate lastFate() const { return fate_; }
+    std::optional<RungMove> takeMove() { return std::exchange(move_, std::nullopt); }
 
    private:
     // False (nothing changes) if the re-cut it needs is refused.
@@ -118,7 +141,9 @@ class SenderTurns {
     int unheard_ = 0;  // windows in a row with no usable answer
     WindowRule window_for_;
     std::optional<ReplyWindow> window_;  // the burst on the air's, once its end is known
-    SampleTime free_at_ = 0;             // when the peer hears again
+    AckFate fate_ = AckFate::Missed;
+    std::optional<RungMove> move_;
+    SampleTime free_at_ = 0;  // when the peer hears again
 };
 
 struct AckPlan {
