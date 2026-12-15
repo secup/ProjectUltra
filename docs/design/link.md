@@ -575,3 +575,110 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 | Holes resent first in the next burst | Kept | The same rule as the robust burst |
 | Rung change re-cuts from the window base | Re-cut only the unacknowledged bytes, offsets in the header | A rung change resends nothing held |
 | Up-crossing probation | Kept, its count measured | Same physics: the new waveform may not carry |
+
+## Proposal: the ACK's length follows the acknowledged burst (design only, not built)
+
+Approved by the user on 2026-12-15, under four conditions: (a) work starts after rx's tone-ACK
+timing fix lands, and every number here is re-measured with that receiver; (b) the length is keyed
+to the acknowledged burst's rung; (c) the step-down round is the binding risk, with a margin derived
+from each rung's operating SNR and the short ACK's loss measured one rung below; (d) the decision is
+made at goodput, over several seeds. Codex reviews this note before anything is built.
+
+**The starting point** (Mac's ACK study, `docs/study/bottom_rung/ACK.md` at 2bbba198, timing given:
+the ACK window cut to +-256 samples around the true start, which bounds the fixed receiver).
+Measured on 200 ACKs a point, seeds 56801-57000:
+
+| ACK | Body / keyed s | E/N0 = SNR + | 10 % loss AWGN / Good | Fast-mode loss (AWGN +3, Good +5/+15, Moderate +5/+15, Poor +5/+15) |
+| --- | ---: | ---: | ---: | --- |
+| tone 12 + 60 (56/240), today | 1.536 / 1.579 | 36.04 dB | -11.90 / -7.07 dB | 0 at every point |
+| tone 12 + 30 (56/120) | 0.896 / 0.939 | 33.74 dB | -10.45 / -3.45 dB (timing not given) | 1/200 at Good +5, else 0 |
+
+- The short ACK carries 2.3 dB less energy. Its 10 % point is about 1.5 dB worse on AWGN and about
+  3.6 dB worse on Good. At fast-mode SNRs it keeps 10-20 dB of margin.
+- 0/200 bounds a loss rate only at 1.9 % (95 %). The rule below needs loss differences resolved to
+  about a percent, so these numbers are a starting point, not evidence for the table.
+- **The saving is 0.640 s of key-down a round.** A round is the burst, the ACK, and about 0.5 s of
+  deaf-afters and guards. So the saving is 9.1 % of a 5 s burst's round, 5.3 % of a 10 s burst's
+  and 3.0 % of a 19 s burst's. ACK.md's 5-15 % is for a 0.512 s MSK-DSSS ACK; that shape enters
+  only if MSK-DSSS becomes a rung (ACK.md section 3: a coherent ACK gains on fading only with
+  it). The design is a table of shapes, so it takes either without change.
+
+**What gets an ACK, and what losing one costs.** These two facts set the rule.
+- A receiver that finds a burst's start keys its ACK whatever the rung, even when every member
+  fails. It finds the start from the descriptor, or from the anchor alone (OFDM bursts, Descriptor
+  lost, anchor heard).
+- So ACKs are sent from the start detector's floor upward, far below the rung's operating SNR.
+  The answers near that floor are the ones that carry a step-down command.
+- The short ACK's risk therefore covers that whole range, not only the rung below. The rung below
+  is still measured, as condition (c) asks.
+- A lost ACK costs one round: the burst goes again with the same frames (Timeouts and failure).
+- A lost step-down command delays the step by at most one more round. After two windows with no
+  usable answer, the sender steps itself down.
+- So each lost ACK costs about one round. That is less than an RTO.
+
+**The rule, derived per rung.** For rung r, the round is T(r): engine's `turnSamples`, with the
+burst at its full window and the full ACK. Goodput per round goes as (1 - p) / T, with p the ACK's
+loss. The short ACK, saving Delta, is at least as good where
+
+    p_short - p_full <= (1 - p_full) x Delta / T(r).
+
+Rung r admits the short ACK only if that inequality holds on every design channel (AWGN, ITU
+Good, Moderate, Poor) and at every SNR from the start detector's floor on r's geometry up to r's
+operating point. Each side uses its measured value, with the left side at its upper 95 % bound
+from paired seeds (the same channel realisation for both shapes). Nothing is picked by hand:
+- A long-burst rung has a small Delta / T, so it needs the tighter loss match.
+- A rung whose answers reach down near the short ACK's own floor fails the test; the robust
+  rungs are expected to.
+- The table is derived from the measurement and pinned by a test that re-derives it, like tx's
+  clip table. It is protocol: both ends hold the same table, and it has no runtime switch.
+
+**Ambiguity: the rung is sometimes unknown.** With the descriptor lost and no member decoded, the
+receiver does not know the rung, so it cannot key by it.
+- The receiver keys the short ACK only when it knows the acknowledged burst's rung (from the
+  descriptor or a decoded member) and the table admits it. Otherwise it keys the full ACK.
+- The sender, for a rung that admits the short ACK, tries both codes at the sync it detects. The
+  sync is the same 12 Costas symbols; 30 or 60 data symbols follow. That costs one more decode in
+  the window.
+- So the receiver chooses the length within the table, and the sender never mistimes.
+  - A decoded ACK ends where its own shape ends.
+  - A miss waits as for the longest shape the rung admits.
+  - A strong short ACK is decided at its own end (rx's early decision), which is where the saving
+    is realised.
+- The two-code search roughly doubles the per-turn false acceptance on noise. That is the
+  measured 4.5e-7 for the full code plus 3.5e-7 for the short one (ACK.md), about 8e-7 a turn.
+  It is measured again on the two-shape receiver.
+
+**Changes, by owner.** The ACK word, its 56 bits and its seal do not change.
+- phy (Mac): the ACK's air shapes as a table, each with its sync and air bits (today one entry,
+  `kAckAirBits` 240). `ackSamples` and `ackModulate` take a shape.
+- tx (mine): `kAckCode`, `renderAck`, `renderedAckSamples` and `ackEndOfSync` take the shape. No
+  shape is named on a shared path.
+- rx (Mac): `AckReceiver` takes the window's admissible shapes, and decides each at its own end.
+- link (mine): `ackShapes(rung)`, the derived table, and the receiver's choice rule above.
+  `replyWindow` is unchanged, since it bounds the ACK's start. The sender's wait after a miss
+  (`missed`, `peerFreeBound`) uses the longest admissible shape.
+- engine (mine): `turnSamples` and `fullRateBps` per rung use the rung's shapes. `data_sender`
+  passes the shapes to the window. `station_data` renders the chosen shape. The answering side
+  chooses from the burst's closing event, which says whether the rung is known.
+- Tests:
+  - every shape's round trip;
+  - descriptor lost, rung unknown, full ACK keyed;
+  - the sender decodes either shape;
+  - the answer envelope and the next burst's due time per shape;
+  - the table's re-derivation;
+  - an unchanged air for any rung whose table entry is full.
+
+**Measurements, after the timing fix lands.** Seeds come from Mac's reservation list.
+1. ACK loss for both shapes on the fixed production receiver, with paired seeds, on the four
+   channels. Each sweep runs in 1 dB steps from the start detector's floor up to +25 dB, with the
+   operating SNRs of r and r - 1 always included. Where the inequality is within a factor of two
+   of its bound, the run takes at least 2,000 ACKs a point.
+2. The start detector's floor on each geometry and channel: the rate of answered bursts against
+   SNR, from `transfer_sweep`'s traces.
+3. Derive the table from 1 and 2, and land its test.
+4. The decision, condition (d): a paired goodput A/B, the table against full only, on several
+   seeds per cell, with `transfer_sweep` / the call harness. It runs on the four channels at
+   fast-mode SNRs, and through a falling SNR that crosses the step-down region if the tools can
+   script one; otherwise that gap is reported. Adopt only if the pooled paired gain's lower 95 %
+   bound is above zero and no channel's upper bound is below zero.
+5. False acceptance on noise for the two-shape search.
