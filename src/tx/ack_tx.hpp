@@ -25,9 +25,11 @@ inline constexpr fec::CodeSpec kAckCode{.info_bits = wire::kAckBlockBytes * 8,
 inline constexpr std::size_t kAckLeadSamples = kPeakControlTailSamples;
 
 // Two start samples (Codex on #131): link bounds when the rendered AUDIO starts
-// (link::replyWindow); rx's AckReceiver times the SYNC, and refines only a quarter symbol past its
-// window. So rx's window is link's with both ends moved by the lead, and the ACK's end on the air
-// is its detected sync plus what follows it, never the sync plus the whole rendered length.
+// (link::replyWindow); rx's AckReceiver reports where the SYNC starts (timed on the whole word when
+// a word clears noise's level, else on the sync's tones: rx.md), searching starts to a quarter
+// symbol past its window. So rx's window is link's with both ends moved by the lead, and the ACK's
+// end on the air is its detected sync plus what follows it, never the sync plus the whole rendered
+// length.
 constexpr SampleTime ackSyncOfAudioStart(SampleTime audio_start) {
     return audio_start + static_cast<SampleTime>(kAckLeadSamples);
 }
