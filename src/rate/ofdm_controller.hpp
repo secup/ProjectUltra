@@ -42,6 +42,7 @@ struct OfdmBurstView {
 struct SwitchCost {
     double up_s;
     double down_s;
+    double retry_up_s;  // up to a rung whose last climb failed (no accepted member)
 };
 
 // The surplus's uncertainty: the one-sided 95 % bound below the window's mean surplus, in seconds
@@ -66,7 +67,8 @@ class OfdmController {
    public:
     OfdmController(const OfdmReducer& reducer, const OfdmControllerConfig& config);
 
-    // A settled burst (its ACK is being built). Returns the rung to command in that ACK.
+    // A settled burst (its ACK is being built). Returns the rung to command in that ACK, or
+    // kNoRung to hold: never the settled rung, which link reads as unheard (OwnRung).
     RungCode burst(const OfdmBurstView& burst);
 
     RungCode settled() const { return settled_; }
@@ -78,6 +80,8 @@ class OfdmController {
     const OfdmReducer* reducer_;
     OfdmControllerConfig config_;
     RungCode settled_;
+    RungCode target_ = kNoRung;  // commanded and not yet named by a descriptor
+    RungCode failed_ = kNoRung;  // the rung whose last climb failed, until it carries
     // Per burst in the window: mean decode probability at every rung.
     std::array<std::array<double, phy::kOfdmDataRungs.size()>, kOfdmWindowBursts> window_{};
     std::size_t bursts_ = 0;  // bursts in the window, at most kOfdmWindowBursts
