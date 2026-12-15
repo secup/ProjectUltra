@@ -421,6 +421,48 @@ members under the [re-cut rules](link.md#rung-changes-and-crossings). A member a
 can do none of these. Test lost ACKs, lost descriptors, repeats, caps on re-cuts and
 sequence wrap before changing rate in a station.
 
+### The OFDM controller (S5b build, proposal for review 2026-12-15)
+
+`rate/ofdm_controller.hpp`, the rules above as code; the engine owns its wiring and the switch.
+
+- **Interface.** `OfdmController(reducer, config)`; `burst(view)` once per settled burst, as its
+  ACK is built, returns the rung to command. The view: the decoded descriptor's rung (or none),
+  the rung the members were read at, and every physical DATA slot (its `MemberInformation`,
+  whether its block passed acceptance). The config: the connect pick, B_r per rung (W x payload
+  after header and CRC, the engine's), H, C_sr up and down, and the surplus bound table. Pure: no
+  allocation after construction, no clock.
+- **Settlement.** A decoded descriptor settles its rung and clears any outstanding target. A lost
+  one keeps the last settled rung (initially the connect pick), adds nothing to the window (its
+  slots may be wrong-shape reads) and caps the command at the settled rung.
+- **Per burst.** Each slot's x_r = `OfdmReducer::equivalent(information, r)`; p_r from the two
+  anchors a_r, b_r with m_r = 0 (rung 4's third anchor stays out until tested on fresh calls).
+  `CurveLimit::Invalid` drops the slot from the burst (missing evidence: a burst with none adds
+  nothing, so no climb); `Low` and `High` use the bounded x. The burst's p_r is its slots' mean.
+  The anchors move from `tests/ofdm_awgn_thresholds.hpp` into `rate` (both geometries, 50 % and
+  10 %), the tests reading the same copy.
+- **Window.** The last `kOfdmWindowBursts` = 4 contributing bursts, equal weights, kept across rung
+  changes (x_r already translates a burst read at s to every r). U_r = B_r x mean p_r. A climb whose
+  first burst at the new rung carried no accepted member is a failed climb: the window restarts
+  from that burst ("fresh settled evidence").
+- **Choice.** Candidates: hold s, every lower rung, and s + 1 when the burst is eligible (decoded
+  descriptor = read rung = s, at least one accepted slot). Per window burst b, surplus
+  S_r,b = H (U_r,b - U_s,b) - C U_s,b with C = C_up or C_down. A drop needs mean S > 0; a climb needs
+  mean S - bound[n - 1] x U_s > 0 over the window's n bursts. The largest qualifying mean surplus
+  wins, hold on ties. No usable evidence in the window: hold (recovery is link's).
+- **Measured before the switch turns on** (none has a default; the engine's switch stays off
+  until all are): (1) p_r's calibration and the bound table from hold arms at every rung on the
+  SAME channel traces (seeds, Watterson and slow-fade streams), each burst's prediction at every r
+  scored against what rung r's arm then delivered, resampled by whole call, by evidence count;
+  (2) H from the persistence of the ranking on the #211 slow-fade profiles; (3) C_sr from paired
+  runs that differ only by one scripted command at a fixed turn (a harness hook, never a station
+  setting), excess time to acknowledge the same fresh bytes over T. Training, selection and final
+  seeds disjoint, as above.
+- **Tests.** A flat channel round-trips (x_r at the read rung equals its reading); equal evidence
+  holds; a strong eligible burst climbs one, never two; a lost descriptor never climbs and adds
+  nothing; a burst without an accepted slot never climbs; a fade drops below more than one rung at
+  once; an unconfirmed target is repeated only on fresh eligible evidence; a failed climb restarts
+  the window; all-invalid evidence holds.
+
 ### Evidence required for S5
 
 **S5a** starts with m_r = 0, measured C_sr and H, the 95% lower-bound climb
