@@ -103,7 +103,7 @@ ULTRA_TEST(aLostFinalAckLeavesReceiverBytesOnly) {
     CHECK(csv.find("290,B,covered,,,0,5,1,6,3,") != std::string::npos);
     // When the descriptor is lost, only the read rung is known.
     CHECK(csv.find("310,B,settled,,,,,1,6,3,121,7,") != std::string::npos);
-    CHECK(csv.find(",ack,5,2,6,down,0\n") != std::string::npos);
+    CHECK(csv.find(",ack,5,2,6,down,0,,,,\n") != std::string::npos);
     CHECK(csv.find(",missed,") != std::string::npos);
 }
 
@@ -156,12 +156,12 @@ ULTRA_TEST(anUnheardTurnCanRecutWithoutAReceiverOrARequestWord) {
     std::ostringstream out;
     CHECK(writeRecords(out, log, 5));
     CHECK(out.str().find("400,A,recut,6,1,,,2,6,,") != std::string::npos);
-    CHECK(out.str().find(",6,1,,,,,,\n") != std::string::npos);
+    CHECK(out.str().find(",6,1,,,,,,,,,,\n") != std::string::npos);
     log.sender.back().flag = false;
     log.sender.back().rung = {7};
     std::ostringstream refused;
     CHECK(writeRecords(refused, log, 5));
-    CHECK(refused.str().find(",6,0,,,,,,\n") != std::string::npos);
+    CHECK(refused.str().find(",6,0,,,,,,,,,,\n") != std::string::npos);
 }
 
 ULTRA_TEST(traceIntegrityChecksApplyWithinEachStation) {
@@ -187,6 +187,54 @@ ULTRA_TEST(onlyTheStationsFileCorruptVerdictIdentifiesARefusedFile) {
     CHECK(observe(event, 'B', 0).event == "transfer_failed");
     event.transfer_end = engine::TransferEnd::FileCorrupt;
     CHECK(observe(event, 'B', 0).event == "file_corrupt");
+}
+
+ULTRA_TEST(eachRereadIsReportedAndOnlySettledMembersCount) {
+    auto log = oneTurn(Verdict::Missed);
+    engine::StationEvent frame{};
+    frame.kind = engine::StationEventKind::FrameHeard;
+    frame.at = 310;
+    frame.evidence.start = 201;
+    frame.frame_kind = rx::RxEventKind::FrameDecoded;
+    frame.evidence.reread_attempted = true;
+    frame.evidence.reread_accepted = true;
+    log.events.push_back(observe(frame, 'B', 80));
+    frame.frame_kind = rx::RxEventKind::FrameFailed;
+    frame.evidence.reread_accepted = false;
+    log.events.push_back(observe(frame, 'B', 80));
+    std::ostringstream out;
+    const auto pending = writeRecords(out, log, 5);
+    CHECK(pending && pending->reread == 0 && pending->rescued == 0);
+    CHECK(out.str().find(",reread_attempted,reread_accepted,reread,rescued\n") !=
+          std::string::npos);
+    CHECK(out.str().find(",1,1,,\n") != std::string::npos);
+    CHECK(out.str().find(",1,0,,\n") != std::string::npos);
+    receive(log);
+    auto& settled = log.receiver[1];
+    settled.reread = 2;
+    settled.rescued = 1;
+    std::ostringstream closed;
+    const auto totals = writeRecords(closed, log, 5);
+    CHECK(totals && totals->reread == 2 && totals->rescued == 1);
+    CHECK(closed.str().find(",,2,1\n") != std::string::npos);
+    settled.rescued = 2;
+    CHECK(!writeRecords(out, log, 5));
+    settled.rescued = 0;
+    CHECK(!writeRecords(out, log, 5));
+    settled.reread = 0;
+    settled.rescued = 1;
+    CHECK(!writeRecords(out, log, 5));
+}
+
+ULTRA_TEST(onlyAnAttemptedDecodedMemberCanReportARereadAcceptance) {
+    auto log = oneTurn(Verdict::Pending);
+    log.events = {{100, 'B', "decoded", 40, false, true}};
+    std::ostringstream out;
+    CHECK(!writeRecords(out, log, 5));
+    log.events = {{100, 'B', "failed", 40, true, true}};
+    CHECK(!writeRecords(out, log, 5));
+    log.events = {{100, 'B', "descriptor", 40, true, false}};
+    CHECK(!writeRecords(out, log, 5));
 }
 
 ULTRA_TEST(theStationVerdictDoesNotInventAMissingRung) {

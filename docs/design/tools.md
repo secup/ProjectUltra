@@ -592,6 +592,15 @@ Each worker owns a pair of stations.
   the request, acceptance and resulting rung and epoch. A `settled`
   row gives the decoded and failed counts and the rung used to read
   the members. Its descriptor rung and epoch stay blank if unknown.
+* On `decoded` and `failed` rows, `reread_attempted` records a second
+  read using decoder feedback. `reread_accepted` records acceptance by
+  rx. Match members at B to their settlement by the chirp sample.
+  `reread` counts the members tried again. `rescued` counts only those
+  whose second read passed both rx acceptance and the DATA parser.
+  A refusal by the parser counts in `failed`. A repeated slot can count
+  as another attempt but contributes no additional unique file bytes.
+  `calls.csv` and `summary.csv` total these two counts over settled bursts.
+  A frame still awaiting settlement at timeout keeps its own flags.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
   connect time when known and confirmed file bytes. `sent_rungs` counts
   reported DATA key-downs by actual rung. `acknowledged_bytes` counts
@@ -659,6 +668,18 @@ the records at that boundary and stop pairing turns. Later events can see
 different fades. If only the final bytes or duration differ, the rows say
 `outcome_only`. Unpaired detections stay in the original logs. These rows
 locate differences. They cannot by themselves establish causation.
+
+Compare receiver builds with
+`python tests/tools/compare_receivers.py BASELINE_DIR CANDIDATE_DIR NEW_DIR`.
+Use `hold` on each, with at least eight matched seeds per cell. Check the
+logs before reporting the change from baseline to candidate. In each paired
+draw recompute both pooled rates from all the drawn bits and seconds,
+including failed calls. The per-seed and cell reports give attempts and
+rescues by arm. Older reports leave missing counts blank. For a decoder
+feedback trial add `--require-reread`. The baseline must have no retries,
+even in a burst cut short by the deadline. The candidate must have at
+least one attempt in a settled burst across the run. Zero rescues is a
+valid result.
 
 ## station_live
 

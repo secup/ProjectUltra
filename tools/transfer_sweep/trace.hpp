@@ -22,6 +22,8 @@ struct Record {
     char station;
     std::string_view event;
     std::optional<SampleTime> chirp_at;
+    bool reread_attempted = false;
+    bool reread_accepted = false;  // rx acceptance, before the station parses the member
 };
 
 struct CallLog {
@@ -35,6 +37,9 @@ struct TraceSummary {
     std::string sent_rungs;
     std::size_t acknowledged;
     std::size_t covered;
+    // Count only settled bursts, including their repeated members.
+    std::size_t reread = 0;
+    std::size_t rescued = 0;
 };
 
 Record observe(const engine::StationEvent& event, char station, SampleTime input_latency);

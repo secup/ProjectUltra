@@ -1,6 +1,8 @@
 """Compare two receiver builds with commands off, candidate minus baseline.
 
-Run compare_receivers.py BASELINE_DIR CANDIDATE_DIR NEW_DIR. Use transfer_sweep
+Run compare_receivers.py BASELINE_DIR CANDIDATE_DIR NEW_DIR [--require-reread].
+For the retry experiment require no retries in the baseline and at least
+one settled retry in the candidate. A retry need not succeed. Use transfer_sweep
 --arm hold on both builds with the same radio plan and >=8 seeds per cell.
 The unit of pairing and resampling is the entire call. A file refused as
 corrupt counts once regardless of cause. An exact file without confirmation
@@ -16,13 +18,14 @@ from check_call_pair import check_cell
 from paired_calls import SETTINGS, estimate, indices, interval, load, outcome, require, write
 
 
-def verified(root):
+def verified(root, forbid_reread=False):
     cells = load(root, "hold")
     for index, row, calls in cells.values():
         require(row["policy"] == "no_receiver_commands", "receiver commands enabled")
         require(len(calls) >= 8, "receiver comparison needs at least eight paired seeds")
         require("corrupt_files" in row, "missing file integrity data")
-        check_cell(root, index, row, [calls[k] for k in sorted(calls)])
+        attempted = check_cell(root, index, row, [calls[k] for k in sorted(calls)])
+        require(not (forbid_reread and attempted), "reread in baseline")
     return cells
 
 
@@ -44,10 +47,16 @@ def pooled_delta(left, right):
     return delta, *bounds
 
 
-def compare(baseline, candidate):
+def compare(baseline, candidate, require_reread=False):
     require(not baseline.samefile(candidate), "expected two report directories")
-    left, right = verified(baseline), verified(candidate)
+    left = verified(baseline, forbid_reread=require_reread)
+    right = verified(candidate)
     require(left.keys() == right.keys(), "different SNRs")
+    if require_reread:
+        require(all("reread" in row for arm in (left, right) for _, row, _ in arm.values()),
+                "missing reread evidence")
+        require(any(int(row["reread"]) > 0 for _, row, _ in right.values()),
+                "candidate never attempted a settled reread")
     pairs, summaries = [], []
     for snr, (_, a, calls_a) in left.items():
         _, b, calls_b = right[snr]
@@ -63,24 +72,26 @@ def compare(baseline, candidate):
             rates.append(rate_b - rate_a)
             elapsed.append(time_b - time_a)
             pairs.append((snr, seed, ca["file_verdict"], cb["file_verdict"],
-                          size_a, size_b, time_a, time_b, rates[-1], elapsed[-1]))
+                          size_a, size_b, time_a, time_b, rates[-1], elapsed[-1],
+                          ca.get("reread"), ca.get("rescued"), cb.get("reread"), cb.get("rescued")))
         pooled = pooled_delta([calls_a[k] for k in seeds], [calls_b[k] for k in seeds])
         summaries.append((snr, *(a[k] for k in SETTINGS),
-                          *(row[k] for row in (a, b) for k in METRICS),
+                          *(row.get(k) for row in (a, b) for k in METRICS),
                           *pooled, *estimate(rates), *estimate(elapsed)))
     return pairs, summaries
 
 
-METRICS = ("pooled_bps", "failures", "failed_s", "corrupt_files")
+METRICS = ("pooled_bps", "failures", "failed_s", "corrupt_files", "reread", "rescued")
 
 
-def report(baseline, candidate, out):
-    pairs, summaries = compare(baseline, candidate)
+def report(baseline, candidate, out, require_reread=False):
+    pairs, summaries = compare(baseline, candidate, require_reread)
     out.mkdir()
     write(out / "pairs.csv",
           ("snr_db", "seed", "baseline_verdict", "candidate_verdict",
            "baseline_delivered_bytes", "candidate_delivered_bytes", "baseline_elapsed_s",
-           "candidate_elapsed_s", "delta_bps", "delta_elapsed_s"), pairs)
+           "candidate_elapsed_s", "delta_bps", "delta_elapsed_s", "baseline_reread",
+           "baseline_rescued", "candidate_reread", "candidate_rescued"), pairs)
     write(out / "summary.csv",
           ("snr_db", *SETTINGS, *(f"{arm}_{k}" for arm in ("baseline", "candidate")
                                  for k in METRICS),
@@ -90,9 +101,9 @@ def report(baseline, candidate, out):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        sys.exit("usage: compare_receivers.py BASELINE_DIR CANDIDATE_DIR NEW_DIR")
+    if len(sys.argv) < 4 or sys.argv[4:] not in ([], ["--require-reread"]):
+        sys.exit("usage: compare_receivers.py BASELINE_DIR CANDIDATE_DIR NEW_DIR [--require-reread]")
     try:
-        report(*(Path(arg) for arg in sys.argv[1:]))
+        report(*(Path(arg) for arg in sys.argv[1:4]), require_reread=len(sys.argv) == 5)
     except (OSError, KeyError, TypeError, ValueError, OverflowError, csv.Error) as error:
         sys.exit(f"compare_receivers: {error}")

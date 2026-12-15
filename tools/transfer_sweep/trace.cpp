@@ -54,12 +54,40 @@ using Event = engine::CallTrace;
 // Off the audio path. Missing values stay empty, including the identity at
 // the other station when its chirp could not be associated.
 using Row = std::map<std::string_view, std::string>;
-constexpr auto kColumns = std::to_array<std::string_view>(
-    {"sample",     "station",   "event",    "rung",        "epoch",     "file_begin",
-     "file_end",   "call",      "turn",     "rx_burst",    "chirp_at",  "read_rung",
-     "descriptor", "slot",      "seq",      "repeat",      "offset",    "length",
-     "decoded",    "failed",    "slots",    "disposition", "requested", "accepted",
-     "ack_type",   "ack_group", "ack_mask", "ack_rung",    "ack_drive", "ack_epoch"});
+constexpr auto kColumns = std::to_array<std::string_view>({"sample",
+                                                           "station",
+                                                           "event",
+                                                           "rung",
+                                                           "epoch",
+                                                           "file_begin",
+                                                           "file_end",
+                                                           "call",
+                                                           "turn",
+                                                           "rx_burst",
+                                                           "chirp_at",
+                                                           "read_rung",
+                                                           "descriptor",
+                                                           "slot",
+                                                           "seq",
+                                                           "repeat",
+                                                           "offset",
+                                                           "length",
+                                                           "decoded",
+                                                           "failed",
+                                                           "slots",
+                                                           "disposition",
+                                                           "requested",
+                                                           "accepted",
+                                                           "ack_type",
+                                                           "ack_group",
+                                                           "ack_mask",
+                                                           "ack_rung",
+                                                           "ack_drive",
+                                                           "ack_epoch",
+                                                           "reread_attempted",
+                                                           "reread_accepted",
+                                                           "reread",
+                                                           "rescued"});
 
 void write(std::ostream& out, const Row& fields, bool header = false) {
     for (const auto key : kColumns) {
@@ -131,6 +159,8 @@ Row fieldsOf(const Event& e, char station, const TraceIndex& index) {
         if (e.read_rung != kNoRung) row["read_rung"] = std::to_string(e.read_rung.value);
         row["decoded"] = std::to_string(e.count);
         row["failed"] = std::to_string(e.failed);
+        row["reread"] = std::to_string(e.reread);
+        row["rescued"] = std::to_string(e.rescued);
     }
     if (e.kind == Kind::Member || e.kind == Kind::Acknowledged || e.kind == Kind::Covered) {
         row["offset"] = std::to_string(e.offset);
@@ -166,8 +196,11 @@ Record observe(const engine::StationEvent& event, char station, SampleTime input
     Record record{event.at, station, kindOf(event), std::nullopt};
     // A frame's sync was measured in the capture stream. Settled uses
     // the receiver's air clock, one input buffer earlier.
-    if (event.kind == engine::StationEventKind::FrameHeard)
+    if (event.kind == engine::StationEventKind::FrameHeard) {
         record.chirp_at = event.evidence.start - input_latency;
+        record.reread_attempted = event.evidence.reread_attempted;
+        record.reread_accepted = event.evidence.reread_accepted;
+    }
     return record;
 }
 
@@ -181,6 +214,13 @@ std::optional<TraceSummary> writeRecords(std::ostream& out, const CallLog& log,
                 {"station", std::string(1, e.station)},
                 {"event", std::string(e.event)}};
         if (e.chirp_at) row["chirp_at"] = std::to_string(*e.chirp_at);
+        if (e.reread_accepted && (!e.reread_attempted || e.event != "decoded")) return std::nullopt;
+        if (e.event == "decoded" || e.event == "failed") {
+            row["reread_attempted"] = e.reread_attempted ? "1" : "0";
+            row["reread_accepted"] = e.reread_accepted ? "1" : "0";
+        } else if (e.reread_attempted) {
+            return std::nullopt;
+        }
         write(out, row);
     }
     FileCoverage a(file_bytes);
@@ -188,7 +228,15 @@ std::optional<TraceSummary> writeRecords(std::ostream& out, const CallLog& log,
     if (!writeSide(out, log.sender, 'A', *index, a) ||
         !writeSide(out, log.receiver, 'B', *index, b))
         return std::nullopt;
-    return TraceSummary{index->sent_rungs, a.covered(), b.covered()};
+    TraceSummary result{index->sent_rungs, a.covered(), b.covered()};
+    for (const auto& e : log.receiver) {
+        if (e.kind != Kind::Settled) continue;
+        if (e.rescued > e.count || e.rescued > e.reread || e.reread - e.rescued > e.failed)
+            return std::nullopt;
+        result.reread += e.reread;
+        result.rescued += e.rescued;
+    }
+    return result;
 }
 
 }  // namespace ultra::sweep

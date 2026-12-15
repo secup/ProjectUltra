@@ -56,6 +56,29 @@ def fixture(root, candidate=False):
         corrupt_files=0 if candidate else 4)])
 
 
+def add_counts(root, active=False):
+    calls = read(root / "calls.csv")
+    for call in calls:
+        n = int(active and call["seed"] == "1005")
+        call.update(reread=n, rescued=n)
+        path = root / f"0-{call['seed']}.csv"
+        events = read(path)
+        for e in events:
+            e.update(chirp_at="", epoch="", decoded="", failed="", reread="", rescued="",
+                     reread_attempted="", reread_accepted="")
+        events[0].update(rx_burst=1)
+        heard = next(e for e in events if e["event"] == "decoded")
+        heard.update(chirp_at=10, reread_attempted=n, reread_accepted=n)
+        events.insert(2, dict(heard, event="descriptor", sample=150,
+                              reread_attempted="", reread_accepted=""))
+        events.append(dict(events[2], event="settled", turn=1, rx_burst=1, sample=200,
+                           rung=4, epoch=0, decoded=1, failed=0, reread=n, rescued=n))
+        write(path, events)
+    write(root / "calls.csv", calls)
+    row, = read(root / "summary.csv")
+    write(root / "summary.csv", [dict(row, reread=int(active), rescued=int(active))])
+
+
 class Receivers(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -64,15 +87,69 @@ class Receivers(unittest.TestCase):
         fixture(self.a)
         fixture(self.b, candidate=True)
 
-    def compare(self, error=None):
-        result = subprocess.run([sys.executable, "-I", "-B", PROGRAM, self.a, self.b, self.out],
-                                capture_output=True, text=True, timeout=15)
+    def compare(self, error=None, require_reread=False):
+        command = [sys.executable, "-I", "-B", PROGRAM, self.a, self.b, self.out]
+        if require_reread:
+            command.append("--require-reread")
+        result = subprocess.run(command, capture_output=True, text=True, timeout=15)
         if error is None:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(error, result.stderr)
             self.assertFalse(self.out.exists())
+
+    def test_only_an_observed_reread_can_prove_the_mechanism_ran(self):
+        self.compare("missing reread evidence", require_reread=True)
+        add_counts(self.a)
+        add_counts(self.b)
+        self.compare("candidate never attempted", require_reread=True)
+        # Rebuild just the changed receiver's evidence.
+        fixture_dir = self.b.parent / "active"
+        fixture(fixture_dir, candidate=True)
+        add_counts(fixture_dir, active=True)
+        self.a, self.b = fixture_dir, self.a
+        self.compare("reread in baseline", require_reread=True)
+        self.a, self.b = self.b, self.a
+        self.compare(require_reread=True)
+        summary, = read(self.out / "summary.csv")
+        self.assertEqual((summary["baseline_reread"], summary["candidate_reread"],
+                          summary["candidate_rescued"]), ("0", "1", "1"))
+        pairs = read(self.out / "pairs.csv")
+        self.assertEqual([p["seed"] for p in pairs if p["candidate_rescued"] == "1"], ["1005"])
+
+    def test_unsettled_attempt_still_disqualifies_the_baseline(self):
+        add_counts(self.a)
+        add_counts(self.b, active=True)
+        # A failed retry at a different anchor before settlement. None of
+        # the settled counts change, but this baseline ran the candidate.
+        path = self.a / "0-1001.csv"
+        rows = read(path)
+        heard = next(e for e in rows if e["event"] == "decoded")
+        rows.insert(2, dict(heard, event="failed", sample=90, chirp_at=5, reread_attempted=1))
+        write(path, rows)
+        self.compare("reread in baseline", require_reread=True)
+
+    def test_trace_call_and_cell_must_agree_on_the_rescues(self):
+        add_counts(self.a)
+        add_counts(self.b, active=True)
+        path = self.b / "0-1005.csv"
+        rows = read(path)
+        for event, changes, error in (("decoded", dict(reread_attempted=0), "invalid member"),
+                                      ("settled", dict(reread=2), "wrong reread count"),
+                                      ("settled", dict(rescued=0), "impossible rescue count"),
+                                      ("settled", dict(rescued=2), "impossible rescue count")):
+            with self.subTest(changes=changes):
+                write(path, [dict(e, **changes) if e["event"] == event else e for e in rows])
+                self.compare(error)
+        write(path, rows)
+        calls = read(self.b / "calls.csv")
+        write(self.b / "calls.csv", [dict(c, rescued=0) for c in calls])
+        self.compare("wrong call rescued")
+        write(self.b / "calls.csv", calls)
+        row, = read(self.b / "summary.csv")
+        write(self.b / "summary.csv", [dict(row, reread=0)])
+        self.compare("wrong cell reread")
 
     def test_more_deliveries_but_lower_pooled_rate(self):
         self.compare()
@@ -84,6 +161,7 @@ class Receivers(unittest.TestCase):
         summary, = read(self.out / "summary.csv")
         self.assertEqual(int(summary["baseline_corrupt_files"]), 4)
         self.assertEqual(int(summary["candidate_corrupt_files"]), 0)
+        self.assertEqual(summary["candidate_reread"], "")
         self.assertEqual(float(summary["baseline_failed_s"]), 8)
         self.assertAlmostEqual(float(summary["mean_delta_bps"]), 64 / 3 + 64 / 5 - 64)
         self.assertAlmostEqual(float(summary["pooled_delta_bps"]), 32 - 512 / 12)

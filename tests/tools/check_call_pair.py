@@ -68,31 +68,54 @@ def interval_total(events, kind, size):
     return total
 
 
-def check_settlements(events):
+def check_retry_counts(closed, heard):
+    # FrameHeard precedes wire parsing. A decoded retry refused there
+    # remains an attempt but cannot contribute to the rescued total.
+    attempts = sum(e["reread_attempted"] == "1" for e in heard)
+    accepted = sum(e["reread_accepted"] == "1" for e in heard)
+    decoded, failed = int(closed["decoded"]), int(closed["failed"])
+    rescued = int(closed["rescued"])
+    refused = sum(e["event"] == "decoded" for e in heard) - decoded
+    require(int(closed["reread"]) == attempts, "wrong reread count")
+    require(0 <= rescued <= min(accepted, decoded) and
+            accepted - rescued <= refused and attempts - rescued <= failed,
+            "impossible rescue count")
+
+
+def check_settlements(events, call):
     # B's two independent reports of the same burst are on the same clock.
     # Some FrameHeard events have no settlement after a disconnect or timeout.
     closed = [e for e in events if e["event"] == "settled"]
-    if not closed:
-        return
+    measured = "reread" in call
     verdicts = {}
     members = {}
     for e in events:
         if e["station"] != "B":
             continue
-        anchor = e["chirp_at"]
+        anchor = e.get("chirp_at")
         if e["event"] in ("descriptor", "descriptor_lost"):
             require(anchor and anchor not in verdicts, "missing or duplicate descriptor anchor")
             verdicts[anchor] = e["event"]
         elif e["event"] in ("decoded", "failed"):
-            members.setdefault(anchor, []).append(e["sample"])
+            if measured:
+                attempted, accepted = e.get("reread_attempted"), e.get("reread_accepted")
+                require(attempted in ("0", "1") and accepted in ("0", "1") and
+                        (accepted == "1") == (attempted == "1" and e["event"] == "decoded"),
+                        "invalid member reread")
+            members.setdefault(anchor, []).append(e)
     for e in closed:
         anchor = e["chirp_at"]
         require(anchor in verdicts, "unmatched descriptor anchor")
         known = verdicts.pop(anchor) == "descriptor"
         require(bool(e["rung"]) == bool(e["epoch"]) == known, "descriptor verdict mismatch")
-        times = members.get(anchor, [])
-        require(times and times[-1] == e["sample"], "settlement without its last member")
-        require(len(times) == int(e["decoded"]) + int(e["failed"]), "wrong member count")
+        heard = members.get(anchor, [])
+        require(heard and heard[-1]["sample"] == e["sample"], "settlement without its last member")
+        require(len(heard) == int(e["decoded"]) + int(e["failed"]), "wrong member count")
+        if measured:
+            check_retry_counts(e, heard)
+    if measured:
+        for key in ("reread", "rescued"):
+            require(sum(int(e[key]) for e in closed) == int(call[key]), "wrong call " + key)
 
 
 def check_trace(events, call, size):
@@ -106,7 +129,6 @@ def check_trace(events, call, size):
     a = {(e["turn"], e["rx_burst"]) for e in keyed if e["rx_burst"]}
     b = {(e["turn"], e["rx_burst"]) for e in events if e["event"] == "settled" and e["turn"]}
     require(a == b, "inconsistent burst pairing")
-    check_settlements(events)
     heard = {e["sample"] for e in events if e["station"] == "B" and
              e["event"] in ("decoded", "failed", "descriptor", "descriptor_lost")}
     for event in events:
@@ -120,6 +142,7 @@ def check_trace(events, call, size):
         require(int(call[kind + "_bytes"]) == total, "wrong " + kind + " bytes")
         require(int(call["delivered_bytes"]) in (0, size) and
                 total >= int(call["delivered_bytes"]), "unconfirmed delivery")
+    check_settlements(events, call)
 
 
 def check_file(events, call, size):
@@ -139,6 +162,11 @@ def check_file(events, call, size):
 
 
 def check_totals(row, calls):
+    for key in ("reread", "rescued"):
+        require(all((key in item) == ("reread" in row) for item in [row, *calls]),
+                "incomplete reread report")
+        if key in row:
+            require(sum(int(call[key]) for call in calls) == int(row[key]), "wrong cell " + key)
     elapsed = sum(float(call["elapsed_s"]) for call in calls)
     bits = 8 * sum(int(call["delivered_bytes"]) for call in calls)
     require(elapsed > 0 and math.isclose(bits / elapsed, float(row["pooled_bps"])),
@@ -156,6 +184,7 @@ def check_totals(row, calls):
 
 
 def check_cell(root, position, row, calls, repeat=None):
+    """Verify a cell and report any retry, even in an unfinished burst."""
     require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples"}
             <= row.keys(), "missing radio settings, rerun both arms")
     require(row["geometry"] == "wide" and row["trace"] == "call_trace" and
@@ -166,6 +195,7 @@ def check_cell(root, position, row, calls, repeat=None):
     require(timeout > 0 and math.isfinite(clock_ppm), "invalid clocks")
     size = int(row["file_bytes"])
     require(size > 0 and len(calls) == int(row["seeds"]) >= 5, "incomplete cell")
+    attempted = False
     for seed, call in enumerate(calls, int(row["first_seed"])):
         require(int(call["cell"]) == position and int(call["seed"]) == seed and
                 call["snr_db"] == row["snr_db"], "call order or seed mismatch")
@@ -173,6 +203,7 @@ def check_cell(root, position, row, calls, repeat=None):
         if repeat is not None:
             require((root / name).read_bytes() == (repeat / name).read_bytes(), name)
         events = rows(root / name)
+        attempted |= any(e.get("reread_attempted") == "1" for e in events)
         if row["policy"] == "no_receiver_commands":
             require(all(e["ack_rung"] == "0" for e in events if e["event"] == "ack_sent"),
                     name + " command in hold arm")
@@ -189,6 +220,7 @@ def check_cell(root, position, row, calls, repeat=None):
         else:
             require(abs(elapsed_samples - end) < 0.5, name + " idle time")
     check_totals(row, calls)
+    return attempted
 
 
 def check_pair(hold, repeat):

@@ -55,6 +55,8 @@ namespace {
 struct CellResult {
     Ceilings limits;
     CallSummary summary;
+    std::size_t reread = 0;
+    std::size_t rescued = 0;
 };
 
 std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::ostream& detail) {
@@ -89,16 +91,21 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
     const auto summary = summarize(samples);
     if (!summary) return std::nullopt;
     static constexpr auto kFiles = std::to_array<std::string_view>({"none", "exact", "corrupt"});
+    CellResult result{*limits, *summary};
     for (std::size_t i = 0; i < samples.size(); ++i) {
         const auto& sample = samples[i];
+        const auto& trace = traces[i];
+        result.reread += trace.reread;
+        result.rescued += trace.rescued;
         detail << row << ',' << cell.snr_db << ',' << plan.first_seed + i << ',' << sample.elapsed_s
                << ',';
         if (sample.connect_s) detail << *sample.connect_s;
-        detail << ',' << sample.delivered_bytes << ',' << traces[i].sent_rungs << ','
-               << traces[i].acknowledged << ',' << traces[i].covered << ','
-               << kFiles.at(static_cast<std::size_t>(sample.file_verdict)) << '\n';
+        detail << ',' << sample.delivered_bytes << ',' << trace.sent_rungs << ','
+               << trace.acknowledged << ',' << trace.covered << ','
+               << kFiles.at(static_cast<std::size_t>(sample.file_verdict)) << ',' << trace.reread
+               << ',' << trace.rescued << '\n';
     }
-    return CellResult{*limits, *summary};
+    return result;
 }
 
 void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream& out) {
@@ -107,10 +114,10 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
     out << "shannon_bps,raw_bps,occupied_hz,arm,policy,trace,channel,snr_db,initial_rung,"
            "file_bytes,first_seed,seeds,mean_bps,mean_low95,mean_high95,pooled_bps,pooled_low95,"
            "pooled_high95,connect_s,failures,failed_s,worst,geometry,peak,dial_hz,clock_ppm,"
-           "keying,timeout_samples,corrupt_files\n"
+           "keying,timeout_samples,corrupt_files,reread,rescued\n"
         << std::setprecision(17);
     for (std::size_t i = 0; i < rows.size(); ++i) {
-        const auto& [limit, s] = rows[i];
+        const auto& [limit, s, reread, rescued] = rows[i];
         out << limit.shannon_bps << ',' << limit.raw_bps << ',' << limit.occupied_hz << ','
             << plan.arm << ",no_receiver_commands,call_trace," << plan.fading_name << ','
             << plan.snrs[i] << ',' << static_cast<unsigned>(plan.cell.first_rung.value) << ','
@@ -122,7 +129,7 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
         out << ',' << s.failures << ',' << s.failed_s << ',' << (&rows[i] == &*worst) << ",wide,"
             << kPeak << ',' << radios.dial_hz << ',' << radios.clock_ppm << ','
             << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << ','
-            << s.corrupt_files << '\n';
+            << s.corrupt_files << ',' << reread << ',' << rescued << '\n';
     }
 }
 
@@ -139,7 +146,7 @@ int measureCalls(const Plan& plan) {
     std::ofstream detail(plan.output / "calls.csv");
     if (!detail) return 2;
     detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs,acknowledged_bytes,"
-              "covered_bytes,file_verdict\n"
+              "covered_bytes,file_verdict,reread,rescued\n"
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.snrs.size(); ++i) {

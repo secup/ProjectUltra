@@ -99,6 +99,7 @@ class WholeCalls(unittest.TestCase):
             self.assertEqual(float(call["elapsed_s"]), 0.02)
             self.assertEqual(int(call["delivered_bytes"]), 0)
             self.assertEqual(call["file_verdict"], "none")
+            self.assertEqual((call["reread"], call["rescued"]), ("0", "0"))
         with (left / "summary.csv").open(newline="") as stream:
             cells = list(csv.DictReader(stream))
         self.assertEqual(len(cells), 2)
@@ -111,6 +112,7 @@ class WholeCalls(unittest.TestCase):
             self.assertEqual(int(cell["timeout_samples"]), 960)
             self.assertEqual(int(cell["failures"]), 5)
             self.assertEqual(int(cell["corrupt_files"]), 0)
+            self.assertEqual((cell["reread"], cell["rescued"]), ("0", "0"))
             self.assertAlmostEqual(float(cell["failed_s"]), 0.1)
             self.assertEqual(float(cell["mean_bps"]), 0)
             self.assertEqual(float(cell["pooled_bps"]), 0)
@@ -122,9 +124,10 @@ class WholeCalls(unittest.TestCase):
     def set_file_outcome(self, pair, receiver, sender, delivered):
         # Small complete traces. The sender can give up even if B got the file.
         corrupt = receiver == "file_corrupt"
-        trace = ("sample,station,event,turn,rx_burst,slots,rung,file_begin,file_end\n"
+        trace = ("sample,station,event,turn,rx_burst,slots,rung,file_begin,file_end,"
+                 "reread_attempted,reread_accepted\n"
                  "100,A,data_sent,1,,1,4,,\n100,A,member,1,,,,,\n"
-                 "800,B,decoded,,,,,,\n800,B,covered,,,,,0,1024\n"
+                 "800,B,decoded,,,,,,,0,0\n800,B,covered,,,,,0,1024\n"
                  f"800,B,{receiver},,,,,,\n960,A,ack_disposition,1,,,,,\n")
         if delivered:
             trace += "960,A,acknowledged,1,,,,0,1024\n"
@@ -168,6 +171,34 @@ class WholeCalls(unittest.TestCase):
         update_rows(pair[1] / "summary.csv", arm="hold")
         self.check_pair(*pair)
 
+    def test_only_settled_retries_accepted_by_wire_count_as_rescues(self):
+        left, right = self.copy_pair()
+        header = ("sample,station,event,turn,rx_burst,chirp_at,rung,epoch,decoded,failed,"
+                  "reread,rescued,reread_attempted,reread_accepted\n")
+        # The first burst never settles. The next has an ordinary decode,
+        # two accepted retries (one refused by wire), and one failed retry.
+        trace = ("100,B,descriptor,,,11,4,0,,,,,,\n"
+                 "110,B,decoded,,,11,,,,,,,1,1\n"
+                 "200,B,descriptor,,,22,4,0,,,,,,\n"
+                 "210,B,decoded,,,22,,,,,,,0,0\n"
+                 "220,B,decoded,,,22,,,,,,,1,1\n"
+                 "230,B,decoded,,,22,,,,,,,1,1\n"
+                 "240,B,failed,,,22,,,,,,,1,0\n"
+                 "240,B,settled,,1,22,4,0,2,2,3,1,,\n")
+        for root in (left, right):
+            update_rows(root / "summary.csv", reread=15, rescued=5)
+            update_rows(root / "calls.csv", reread=3, rescued=1)
+            for path in root.glob("*-*.csv"):
+                path.write_text(header + trace, encoding="utf-8")
+        self.check_pair(left, right)
+        for root in (left, right):
+            # One accepted retry moves to the incomplete burst. A total
+            # over the whole file would miss the wrong anchor.
+            moved = trace.replace("220,B,decoded,,,22", "220,B,decoded,,,11")
+            moved = moved.replace("2,2,3,1,,", "1,2,3,1,,")
+            (root / "0-1001.csv").write_text(header + moved, encoding="utf-8")
+        self.check_pair(left, right, "wrong reread count")
+
     def test_hold_requires_silence_on_the_command_field_in_both_logs(self):
         pair = self.copy_pair()
         for folder in pair:
@@ -203,11 +234,12 @@ class WholeCalls(unittest.TestCase):
 
     def test_match_descriptor_verdicts_by_anchor_even_when_times_tie(self):
         left, right = self.copy_pair()
-        header = "sample,station,event,turn,rx_burst,chirp_at,rung,epoch,decoded,failed\n"
+        header = ("sample,station,event,turn,rx_burst,chirp_at,rung,epoch,decoded,failed,"
+                  "reread,rescued,reread_attempted,reread_accepted\n")
         # An earlier detection never closes. Both decisions share a control step.
         heard = ("200,B,descriptor_lost,,,0,,,,\n200,B,descriptor,,,99,,,,\n"
-                 "250,B,failed,,,99,,,,\n")
-        settled = "250,B,settled,,1,99,4,0,0,1\n"
+                 "250,B,failed,,,99,,,,,,,0,0\n")
+        settled = "250,B,settled,,1,99,4,0,0,1,0,0,,\n"
         for rows, error in (
                 (heard + settled, None),
                 (heard.replace("descriptor,,,99", "descriptor_lost,,,99") +
@@ -216,7 +248,7 @@ class WholeCalls(unittest.TestCase):
                 (heard + settled.replace(",4,0,", ",,,"), "descriptor verdict mismatch"),
                 (heard + settled.replace(",99,", ",67,"), "unmatched descriptor anchor"),
                 (heard.replace("failed,,,99", "failed,,,0") + settled, "last member"),
-                (heard + settled.replace(",0,1\n", ",0,2\n"), "wrong member count")):
+                (heard + settled.replace(",0,1,0,0", ",0,2,0,0"), "wrong member count")):
             with self.subTest(error=error):
                 for folder in (left, right):
                     (folder / "0-1001.csv").write_text(header + rows, encoding="utf-8")
