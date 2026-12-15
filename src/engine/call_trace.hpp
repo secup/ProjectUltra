@@ -25,7 +25,7 @@ enum class TraceKind : std::uint8_t {
     Recut,           // a rung move tried: turn, requested, accepted, rung and epoch after it
     // The receiver (B).
     Settled,  // a burst closed, its descriptor lost or not: rx_burst, chirp_at, read_rung,
-              // rung and epoch (the descriptor's, else unset), decoded, failed
+              // rung and epoch (the descriptor's, else unset), decoded, failed, rescued, reread
     AckSent,  // an ACK left the air: rx_burst, at (its end), word
     Covered,  // a stream interval ARQ delivered: rx_burst, offset, length
 };
@@ -65,6 +65,10 @@ struct CallTrace {
     std::uint16_t slot = 0;
     std::uint16_t count = 0;   // DataKeyDown: slots; Settled: members decoded
     std::uint16_t failed = 0;  // Settled: members not decoded
+    // Settled: the members rx read again from the decoder's soft output (reread), and those of
+    // them decoded (rescued, within count).
+    std::uint16_t rescued = 0;
+    std::uint16_t reread = 0;
     std::uint32_t seq = 0;     // Member: unwrapped from the transfer's first frame
     std::uint32_t offset = 0;  // stream-relative (the 8-byte header at 0..7)
     std::uint32_t length = 0;

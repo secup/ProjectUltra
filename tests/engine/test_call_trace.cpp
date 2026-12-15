@@ -129,6 +129,7 @@ void checkReceiver(const Station& b, const std::vector<CallTrace>& at_b,
         CHECK(settled[k].rx_burst == k + 1 && acks[k].rx_burst == k + 1);
         CHECK(settled[k].read_rung == kRung && settled[k].rung == kRung && settled[k].epoch == 0);
         CHECK(settled[k].count == dataWindow(kRung) && settled[k].failed == 0);
+        CHECK(settled[k].reread == 0 && settled[k].rescued == 0);  // nothing to re-read
         CHECK(acks[k].word_set && acks[k].word == verdicts[k].word);
         std::printf("burst %zu: A's chirp at %lld, B's at %lld\n", k + 1,
                     static_cast<long long>(keyed[k].chirp_at),

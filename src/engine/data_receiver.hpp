@@ -43,6 +43,8 @@ struct BurstSettled {
     std::optional<std::uint8_t> descriptor_epoch;
     std::uint16_t decoded;  // members decoded and accepted by wire
     std::uint16_t failed;   // the other members
+    std::uint16_t reread;   // members rx read again from the decoder's soft output
+    std::uint16_t rescued;  // of those, the decoded (within `decoded`)
 };
 
 // What one event did.

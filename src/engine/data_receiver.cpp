@@ -60,7 +60,8 @@ const tx::OfdmDescriptorShape& descriptorShape() {
 }
 
 // The burst as the trace reports it: the descriptor's verdict, the members' shape, and how many
-// decoded (a member wire refused counts as not decoded, as rate counts it).
+// decoded (a member wire refused counts as not decoded, as rate counts it), and how many of the
+// members rx read again from the decoder's soft output decoded.
 BurstSettled settlementOf(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
                           std::uint32_t rx_burst, SampleTime input_latency) {
     assert(!events.empty());
@@ -70,7 +71,9 @@ BurstSettled settlementOf(const std::vector<rx::RxEvent>& events, const std::vec
                          .descriptor_rung = std::nullopt,
                          .descriptor_epoch = std::nullopt,
                          .decoded = 0,
-                         .failed = 0};
+                         .failed = 0,
+                         .reread = 0,
+                         .rescued = 0};
     for (std::size_t i = 0; i < events.size(); ++i) {
         const rx::RxEvent& event = events[i];
         if (isDescriptor(event)) {
@@ -83,6 +86,8 @@ BurstSettled settlementOf(const std::vector<rx::RxEvent>& events, const std::vec
         if (!settled.read_rung) settled.read_rung = rungOfShape(event);
         const bool decoded = event.kind == rx::RxEventKind::FrameDecoded && !refused[i];
         ++(decoded ? settled.decoded : settled.failed);
+        if (event.evidence.reread_attempted) ++settled.reread;
+        if (decoded && event.evidence.reread_accepted) ++settled.rescued;
     }
     return settled;
 }

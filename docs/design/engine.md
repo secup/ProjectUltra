@@ -443,7 +443,9 @@ The receiver (B) records:
 - **Settled**: each burst it closed (one per closing event, answered or not): its local burst number,
   the chirp's sync less the input latency (on B's air clock), the rung its members were read at, the
   descriptor's rung and epoch (unset when the descriptor was lost), and how many members decoded and
-  failed.
+  failed. It also counts the members rx read a second time from the decoder's soft output (rx's
+  `reread_attempted`), and how many of those decoded (`reread_accepted`, within the decoded count):
+  a receiver A/B on the same audio sees each build's rescues per burst.
 - **AckSent**: each ACK's key-down report, with the burst it answers and the word as keyed.
 
 Turns and bursts are local counters; a tool pairs A's turn with B's burst by their chirp times

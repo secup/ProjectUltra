@@ -202,3 +202,44 @@ ULTRA_TEST(aFailedFrameNoMarkNamedTeachesNothing) {
     CHECK(after.ack->word == alone.ack->word);
     CHECK(after.ack->word.rung == kNoRung);  // no climb without a carried burst
 }
+
+// The burst's settlement counts rx's soft re-reads: every member read again, and of those the
+// decoded wire accepted. A re-read member wire refuses (here, a reserved header bit set past rx's
+// acceptance) is a failure.
+ULTRA_TEST(theSettlementCountsTheMembersReadAgainAndRescued) {
+    const std::vector<std::uint8_t> payload(
+        wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)), 0x42);
+    std::vector<std::uint8_t> unparsed(rx::kDataInfoBits / 8);
+    {
+        std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
+        wire::packData({.seq = 0, .offset = 0, .epoch_rebase = false, .move_epoch = 0}, payload,
+                       content);
+        content[0] |= 0x01;  // a reserved flag: parseData refuses the frame
+        wire::sealInfoBlock(content, wire::dataKey(wire::pairKey(kA, kB), kSeq), unparsed);
+    }
+    struct Case {
+        std::optional<std::vector<std::uint8_t>> block;
+        bool attempted;
+        bool accepted;
+        std::uint16_t decoded, reread, rescued;
+    };
+    const std::array<Case, 4> cases{{
+        {dataBlock(0, payload), false, false, 1, 0, 0},  // decoded on the ordinary read
+        {dataBlock(0, payload), true, true, 1, 1, 1},    // rescued
+        {std::nullopt, true, false, 0, 1, 0},            // read again, still failed
+        {unparsed, true, true, 0, 1, 0},                 // rescued by rx, refused by wire
+    }};
+    for (const Case& c : cases) {
+        engine::DataReceiver receiver(answererSetup(), kB);
+        rx::RxEvent event = rung1Event(1000000, c.block);
+        event.evidence.reread_attempted = c.attempted;
+        event.evidence.reread_accepted = c.accepted;
+        const engine::DataOutcome outcome = receiver.event(event, kLatency);
+        CHECK(outcome.settled.has_value());
+        if (!outcome.settled) continue;
+        CHECK(outcome.settled->decoded == c.decoded);
+        CHECK(outcome.settled->failed == 1 - c.decoded);
+        CHECK(outcome.settled->reread == c.reread);
+        CHECK(outcome.settled->rescued == c.rescued);
+    }
+}

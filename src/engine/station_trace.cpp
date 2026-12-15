@@ -127,6 +127,8 @@ void StationCore::Impl::traceReceived(const DataOutcome& outcome, SampleTime at)
     record.epoch = burst.descriptor_epoch.value_or(kTraceUnsetEpoch);
     record.count = burst.decoded;
     record.failed = burst.failed;
+    record.rescued = burst.rescued;
+    record.reread = burst.reread;
     trace(record);
 }
 
