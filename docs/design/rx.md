@@ -1552,8 +1552,10 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   within B(m) (`OfdmFrameReader::affords`); the re-read is charged after any alternate already
   spent. Every member before the last has a member's airtime more, so on a slow station only the
   last member skips, and only after a refused primary: it is resent next round. Exposure (Codex,
-  descriptive, campaign (i) training cells, 436,800 slots): of 521 re-read rescues 34 were on a
-  final announced member (3 the sole acceptance), what a Pi-class station gives up. The rule reads settings, never a clock, so inline replays stay bit for bit;
+  campaign (i) training cells, 16 profiles, 499,200 slots, the fixed window): 43 re-read rescues
+  fell on a burst's last place (3 of them its sole acceptance) and all 20 after a lost descriptor
+  on earlier places. This is descriptive exposure, not a measured loss: on a slow station earlier
+  decisions and alternate reads may change too. The rule reads settings, never a clock, so inline replays stay bit for bit;
   without a budget, or at zero costs, every read runs (the simulator's stations). A member's three
   reads must fit its own airtime (2 read + reread <= member samples, asserted in
   prepareOfdmBurst), so no read waits on the one before.
