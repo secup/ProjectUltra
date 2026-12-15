@@ -12,11 +12,15 @@
 
 namespace ultra::sweep {
 
-// Five calls minimum per SPEC cell. Keep the reserved block in rate.md
-// untouched even if a requested range would span it or wrap around.
-constexpr bool validCallSeeds(std::uint64_t first, std::uint64_t count) {
-    if (count < 5 || count - 1 > std::numeric_limits<std::uint64_t>::max() - first) return false;
+// Keep the reserved block in rate.md untouched even if a requested
+// range would span it or wrap around.
+constexpr bool unreservedSeeds(std::uint64_t first, std::uint64_t count) {
+    if (count == 0 || count - 1 > std::numeric_limits<std::uint64_t>::max() - first) return false;
     return first > 55400 || first + (count - 1) < 54201;
+}
+
+constexpr bool validCallSeeds(std::uint64_t first, std::uint64_t count) {
+    return count >= 5 && unreservedSeeds(first, count);  // SPEC minimum per cell
 }
 
 struct Plan {
@@ -37,6 +41,7 @@ struct Plan {
 // production sender's recovery and no receiver commands.
 bool configureCalls(Plan& plan, const Options& options);
 bool configureLevels(Plan& plan, const Options& options);
+sim::LevelProfile levelFor(const Plan& plan, std::uint64_t seed);
 TransferCell trialFor(const Plan& plan, std::size_t row, std::uint64_t seed);
 int measureCalls(const Plan& plan);
 

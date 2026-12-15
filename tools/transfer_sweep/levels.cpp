@@ -70,14 +70,17 @@ bool configureLevels(Plan& plan, const Options& options) {
     return false;
 }
 
+sim::LevelProfile levelFor(const Plan& plan, std::uint64_t seed) {
+    if (plan.sigma_db <= 0.0) return plan.cell.level;
+    // The same one-second innovations for all arms and SNRs (rate.md).
+    const auto stream = sim::Random(seed).child("transfer_sweep:level");
+    return sim::slowFade(stream, plan.sigma_db, plan.tau_s, duration(plan), 1.0);
+}
+
 TransferCell trialFor(const Plan& plan, std::size_t row, std::uint64_t seed) {
     TransferCell cell = plan.cell;
     cell.snr_db = plan.snrs[row];
-    if (plan.sigma_db > 0.0) {
-        // The same one-second innovations for all arms and SNRs (rate.md).
-        const auto stream = sim::Random(seed).child("transfer_sweep:level");
-        cell.level = sim::slowFade(stream, plan.sigma_db, plan.tau_s, duration(plan), 1.0);
-    }
+    cell.level = levelFor(plan, seed);
     // One shared trace per seed. A later SNR never overwrites the first.
     if (row == 0 && !cell.level.constant()) {
         const auto path = plan.output / ("levels-" + std::to_string(seed) + ".csv");

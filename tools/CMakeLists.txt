@@ -361,6 +361,15 @@ peak_probe_expect(refuses_another_geometry 2 "usage" --trials 1 --geometry poor)
 peak_probe_expect(refuses_a_clip_of_1e-60 2 "usage" --trials 1 --clip 1e-60)
 peak_probe_expect(refuses_a_clip_under_half 2 "usage" --trials 1 --clip 0.49)
 
+# Full OFDM bursts on one clock across rungs (docs/design/tools.md).
+add_executable(burst_replay burst_replay/main.cpp burst_replay/replay.cpp
+                            transfer_sweep/levels.cpp)
+target_link_libraries(burst_replay PRIVATE sweep_common ultra_rate ultra_rx ultra_tx ultra_phy)
+ultra_apply_standards(burst_replay)
+add_test(NAME burst_replay_schedule
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_burst_replay.py
+                 $<TARGET_FILE:burst_replay>)
+
 # The M3 gate: a file between two whole stations over the simulated air (docs/design/tools.md).
 find_package(Threads REQUIRED)
 add_executable(transfer_sweep transfer_sweep/main.cpp transfer_sweep/run.cpp

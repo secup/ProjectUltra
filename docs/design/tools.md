@@ -420,6 +420,26 @@ confirmation seeds. Refuse any overlap with 54201–55400. This measures
 accepted payload capacity. Only whole calls test new acknowledged file
 bytes, retransmissions and the cost of a change.
 
+Run `burst_replay --seed 1071 --bursts 2 --snr-db 6 --fading poor
+--qsb 3,60 --dial-hz 7.3` for one trajectory. The last three options
+default to AWGN, constant level and zero offset. Use the same fading and
+QSB choices as `transfer_sweep`, equal card clocks, PTT and a dial offset
+within the chirp search. SNR spans −60 to 25 dB for lost-anchor controls.
+A stream must fit the wire offset field. All wide rungs run by default.
+`--rung R` runs one worker on the same schedule. Join **all** arms before
+scoring. The smoke test's `--full` compares the isolated and joint runs.
+
+CSV on stdout, one row per scheduled member. `air_start` is the zero-based
+burst start in samples at 48 kHz. Associate a detected chirp with a burst
+within one cyclic prefix of its expected arrival, including radio delays.
+Use only the detected timing and offset for decoding. `accepted` preserves
+the actual DATA verdict, even on a fallback read. `service` requires the
+descriptor as well. Count lost anchors and lost descriptors by burst on
+each rung. An empty `iR` means unavailable information per coded bit, zero
+means a measured erasure. `pR` is the shared `rate::memberOdds` result for
+target R, empty for every target when the descriptor or evidence is missing.
+Discard a partial run on any error.
+
 ## connect_sweep
 
 The M2 gate (SPEC, M2). Two whole stations, each a `StationCore` behind its own `sim::VirtualCard`
