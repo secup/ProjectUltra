@@ -6,7 +6,8 @@
 //              -6 dB edges and transition, Hz, and its tilt, the upper edge's gain over the lower,
 //              dB; none by default)
 //              [--reference flat|local|local87] (the noise reference, signature.hpp's Reference;
-//              measured at each trial CFO bin)
+//              measured at each trial CFO bin) [--pins Z:DELTA_7:DELTA_13] (glrt's presence and
+//              margins given, e.g. Codex's filtered levels, in place of the law's)
 // Every trial is judged once, globally over the three CFO bins (0, +-4.8 Hz), and every rule
 // decides on that one verdict, so the rules are paired trial for trial:
 // - decode: the bounded decoder's best word over all bins is one of the callee's 16 and clears Z.
@@ -419,7 +420,7 @@ struct Tally {
 
 int main(int argc, char** argv) {
     std::string test = "pd", channel = "awgn", sync = "genie", noise = "lead", pair = "random";
-    std::string journal_path, if_spec, reference_name = "flat";
+    std::string journal_path, if_spec, pins_spec, reference_name = "flat";
     std::vector<double> snrs{-16.0};
     int trials = 400, jobs = 4;
     std::uint64_t seed0 = 56001;
@@ -456,6 +457,8 @@ int main(int argc, char** argv) {
             if_spec = next();
         else if (a == "--reference")
             reference_name = next();
+        else if (a == "--pins")
+            pins_spec = next();
         else {
             std::fprintf(stderr, "unknown argument %s\n", a.c_str());
             return 2;
@@ -500,17 +503,34 @@ int main(int argc, char** argv) {
         return known ? gammaThreshold(kSegments, alpha)
                      : ratioThreshold(kSegments, law_bins, alpha);
     };
-    const double z = thresholdAt(kAlpha / kTemplates);
+    std::vector<double> pins;
+    if (!pins_spec.empty()) {
+        std::string list = pins_spec;
+        std::replace(list.begin(), list.end(), ':', ',');
+        pins = parseList(list);
+        if (pins.size() != 3 || std::ranges::any_of(pins, [](double v) { return !(v > 0.0); })) {
+            std::fprintf(stderr, "--pins %s: not Z:DELTA_7:DELTA_13 of positive levels\n",
+                         pins_spec.c_str());
+            return 2;
+        }
+    }
+    const double z = pins.empty() ? thresholdAt(kAlpha / kTemplates) : pins[0];
     const double z_c = thresholdAt(0.01 / kNoiseWords);
+    if (settleSamples(if_filter) > settleBudget()) {
+        std::fprintf(stderr, "the receive chain settles in %zu samples, after the lead's %zu\n",
+                     settleSamples(if_filter), settleBudget());
+        return 2;
+    }
     Levels levels{z, z_c,
                   known                                  ? kMarginsKnown
                   : reference_kind == Reference::Local   ? kMarginsLocal
                   : reference_kind == Reference::Local87 ? kMarginsLocal87
                                                          : kMarginsLead};
+    if (!pins.empty()) levels.margins = {pins[1], pins[2]};
     // The pinned scalar margins hold the law at alpha / 48, and rounding moved them by less than
     // its unit. The local pins are Codex's exact proofs (no scalar law to check them against).
     const int margin_bins = known ? 0 : law_bins;
-    for (std::size_t i = 0; i < 2 && (known || !local); ++i) {
+    for (std::size_t i = 0; i < 2 && pins.empty() && (known || !local); ++i) {
         const double target = kGlrtAlpha / kTemplates;
         const double m = levels.margins[i];
         if (marginTail(kMarginDistances[i], margin_bins, m) > target ||
@@ -549,6 +569,9 @@ int main(int argc, char** argv) {
     std::printf("# glrt margins: delta_7 %.6f delta_13 %.6f (alpha %g over %d hypotheses)\n",
                 levels.margins[0], levels.margins[1], kGlrtAlpha, kTemplates);
     if (known) std::printf("# known noise bin mean %.17g\n", known_bin);
+    if (!pins.empty())
+        std::printf("# pins Z %.6f delta_7 %.6f delta_13 %.6f (given)\n", z, levels.margins[0],
+                    levels.margins[1]);
     // Printed only off the default, so plan 2's outputs reproduce byte for byte.
     if (reference_kind != Reference::Flat)
         std::printf("# reference %s (law n %d)\n", reference_name.c_str(), law_bins);

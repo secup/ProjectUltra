@@ -48,4 +48,9 @@ NoiseRecord noiseOnly(double seconds, std::uint64_t seed, const IfChoice& if_fil
 // branch, its flat mean's estimation error about 0.4 % (per tone, 2 %).
 BinNoiseSums knownNoise(const IfChoice& if_filter);
 
+// The receive chain's start-up (its filters' overlap-save lengths, in series), and the lead's
+// first sample: a run whose chain needs more than the budget refuses to start.
+std::size_t settleSamples(const IfChoice& if_filter);
+std::size_t settleBudget();
+
 }  // namespace cs

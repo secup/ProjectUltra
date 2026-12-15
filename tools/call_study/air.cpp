@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 
 #include "base/design_channel.hpp"
@@ -23,11 +24,34 @@ namespace {
 constexpr double kPeak = 0.5;
 constexpr double kNoiseSigma = 0.01;
 constexpr double kDialHz = 7.3;
-constexpr std::size_t kLead = 96000;  // 2 s idle: the callee's noise floor
+// The receive chain's start-up: an overlap-save FIR's output n has its whole input history from
+// its FFT length on (a block's delay plus taps - 1), and the chain's are in series. 6144 covers
+// the 4096-point IF (any filter of 2048 taps or fewer) then the 2048-point analytic filter;
+// settleSamples checks it per run. The lead moves with it: 29 whole segments, the same guard.
+constexpr std::size_t kSettle = 6144;
+constexpr std::size_t kLead = 97344;  // 2 s idle after the start-up: the callee's noise floor
 constexpr std::size_t kTail = 14400;
-constexpr std::size_t kSettle = 4800;  // the analytic filter's start-up
 constexpr ultra::dsp::AnalyticDesign kAnalytic{.transition_hz = 100.0, .stopband_db = 60.0};
 }  // namespace
+
+namespace {
+std::size_t overlapSaveLength(std::size_t taps) {
+    std::size_t length = 1;
+    while (length < 2 * taps)
+        length *= 2;
+    return length;
+}
+}  // namespace
+
+std::size_t settleSamples(const IfChoice& if_filter) {
+    const std::size_t analytic_taps = ultra::dsp::analyticTaps(kAnalytic, kFs).size();
+    return overlapSaveLength(analytic_taps) +
+           (if_filter ? overlapSaveLength(if_filter->taps().size()) : 0);
+}
+
+std::size_t settleBudget() {
+    return kSettle;
+}
 
 ChannelKind parseChannel(const std::string& s) {
     if (s == "good") return ChannelKind::Good;
