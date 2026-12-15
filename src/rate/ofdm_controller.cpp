@@ -83,17 +83,17 @@ OfdmController::Weighed OfdmController::weigh(const OfdmBurstView& burst) const 
     return weighed;
 }
 
-void OfdmController::settle(RungCode descriptor, const Weighed& weighed) {
+void OfdmController::settle(RungCode rung, bool accepted) {
     const std::size_t before = indexOf(settled_);
-    const std::size_t now = indexOf(descriptor);
-    if (now > before && !weighed.accepted) {
-        failed_ = descriptor;  // a failed climb: the next attempt starts from fresh evidence
+    const std::size_t now = indexOf(rung);
+    if (now > before && !accepted) {
+        failed_ = rung;  // a failed climb: the next attempt starts from fresh evidence
         bursts_ = 0;
         next_ = 0;
-    } else if (descriptor == failed_ && weighed.accepted) {
+    } else if (rung == failed_ && accepted) {
         failed_ = kNoRung;
     }
-    settled_ = descriptor;
+    settled_ = rung;
 }
 
 void OfdmController::remember(const Weighed& weighed) {
@@ -134,18 +134,24 @@ RungCode OfdmController::choose(bool may_climb) {
         const double scale = std::max(meanRate(s), meanRate(up));
         if (surplus - bound * scale > 0.0 && surplus > best_surplus) best = up;
     }
-    return phy::kOfdmDataRungs[best];
+    return best == s ? kNoRung : phy::kOfdmDataRungs[best];  // hold: no wish
 }
 
 RungCode OfdmController::burst(const OfdmBurstView& burst) {
-    // Lost: nothing settles, nothing joins the window (its members may be wrong-shape reads), no
-    // climb: hold the settled rung.
-    if (!burst.descriptor || indexOf(*burst.descriptor) == kOfdmRungs) return settled_;
+    if (!burst.descriptor || indexOf(*burst.descriptor) == kOfdmRungs) {
+        // Lost: no prediction (its members may be wrong-shape reads) and no wish. A member
+        // accepted at the read rung still proves where the sender is, the engine's proof
+        // (data_receiver.cpp) that link's commander follows: the controller settles there too, or
+        // a later wish would be measured from a rung the sender has left.
+        const bool proven = std::ranges::any_of(burst.slots, &OfdmSlot::accepted);
+        if (proven && indexOf(burst.read_rung) != kOfdmRungs) settle(burst.read_rung, true);
+        return kNoRung;
+    }
     const Weighed weighed = weigh(burst);
     const bool own_shape = burst.read_rung == *burst.descriptor;
-    settle(*burst.descriptor, weighed);
+    settle(*burst.descriptor, weighed.accepted);
     if (own_shape && weighed.counted) remember(weighed);
-    if (bursts_ == 0) return settled_;  // no usable evidence: no ranking, recovery is link's
+    if (bursts_ == 0) return kNoRung;  // no usable evidence: no ranking, recovery is link's
     return choose(own_shape && weighed.valid_reading && weighed.accepted);
 }
 

@@ -88,10 +88,11 @@ class OfdmController {
     static std::optional<OfdmController> make(const OfdmReducer& reducer,
                                               const OfdmControllerConfig& config);
 
-    // A settled burst (its ACK is being built). Returns rate's wish for the next burst, the
-    // settled rung to hold (link::RungCommander::want: it keeps the one outstanding command,
-    // repeats it until a member decodes at it, ignores a wish while one is outstanding, and never
-    // puts the sender's own rung on the air).
+    // A settled burst (its ACK is being built). Returns rate's wish for the next burst: a rung to
+    // command, or kNoRung to hold. link::RungCommander::want ignores kNoRung, so a hold never puts
+    // a command on the air, even where link's view of the sender's rung (a mark adopted without a
+    // decode) differs from the controller's; it keeps the one outstanding command and never puts
+    // the sender's own rung on the air.
     RungCode burst(const OfdmBurstView& burst);
 
     RungCode settled() const { return settled_; }
@@ -111,7 +112,7 @@ class OfdmController {
                    const OfdmAnchors& anchors);
 
     Weighed weigh(const OfdmBurstView& burst) const;
-    void settle(RungCode descriptor, const Weighed& weighed);
+    void settle(RungCode rung, bool accepted);
     void remember(const Weighed& weighed);
     RungCode choose(bool may_climb);
     double meanRate(std::size_t index) const;

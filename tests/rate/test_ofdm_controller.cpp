@@ -158,9 +158,9 @@ ULTRA_TEST(withNothingToRepayAChangeTheControllerHolds) {
     c.horizon_s = 0.0;  // every surplus is then minus its cost
     auto controller = controllerFor(c);
     const Burst strong(kSix, 25.0, true);
-    CHECK(controller.burst(strong.view) == kSix);
+    CHECK(controller.burst(strong.view) == kNoRung);  // hold: no wish
     const Burst faded(kSix, 2.0, false);
-    CHECK(controller.burst(faded.view) == kSix);
+    CHECK(controller.burst(faded.view) == kNoRung);
     c.cost.up_s = kInf;
     CHECK(!OfdmController::make(wideReducer(), c).has_value());  // a cost is finite
 }
@@ -169,26 +169,49 @@ ULTRA_TEST(aLostDescriptorNeverClimbsAndAddsNothing) {
     auto controller = controllerFor(config(kSix));
     Burst strong(kSix, 25.0, true);
     strong.view.descriptor = std::nullopt;
-    CHECK(controller.burst(strong.view) == kSix);
+    CHECK(controller.burst(strong.view) == kNoRung);
     CHECK(std::isnan(controller.expected(kSix)));
+    Burst unproven(RungCode{7}, 25.0, false);  // nothing accepted: nothing proven, nothing settles
+    unproven.view.descriptor = std::nullopt;
+    CHECK(controller.burst(unproven.view) == kNoRung);
+    CHECK(controller.settled() == kSix);
+}
+
+// The reviewer's case (2026-12-15): a drop 7 -> 5 commanded and applied, then 5's descriptor lost
+// with a member accepted at 5. Holding 7 would put 7 on the air from 5, two rungs with no evidence.
+ULTRA_TEST(aLostDescriptorWithAnAcceptedMemberSettlesWhereItWasRead) {
+    auto controller = controllerFor(config(RungCode{7}));
+    const Burst faded(RungCode{7}, 2.0, false);
+    CHECK(controller.burst(faded.view) == RungCode{5});
+    Burst proven(RungCode{5}, 25.0, true);
+    proven.view.descriptor = std::nullopt;
+    CHECK(controller.burst(proven.view) == kNoRung);
+    CHECK(controller.settled() == RungCode{5});
+    // A sender's own step-down seen only through its members: the next climb is from 4, one rung.
+    Burst lower(RungCode{4}, 25.0, true);
+    lower.view.descriptor = std::nullopt;
+    CHECK(controller.burst(lower.view) == kNoRung);
+    CHECK(controller.settled() == RungCode{4});
+    const Burst strong(RungCode{4}, 25.0, true);
+    CHECK(controller.burst(strong.view) == RungCode{5});
 }
 
 ULTRA_TEST(aBurstWithoutAnAcceptedMemberNeverClimbs) {
     auto controller = controllerFor(config(kSix));
     const Burst unaccepted(kSix, 25.0, false);
-    CHECK(controller.burst(unaccepted.view) == kSix);
+    CHECK(controller.burst(unaccepted.view) == kNoRung);
     CHECK(!std::isnan(controller.expected(kSix)));  // its readings still count
 }
 
 ULTRA_TEST(anAllInvalidBurstNeverClimbsOnAnOlderWindow) {
     auto controller = controllerFor(config(kSix));
     const Burst unaccepted(kSix, 25.0, false);
-    CHECK(controller.burst(unaccepted.view) == kSix);
+    CHECK(controller.burst(unaccepted.view) == kNoRung);
     Burst invalid(kSix, 25.0, true);
     for (OfdmSlot& slot : invalid.slots)
         slot.information = phy::MemberInformation{};  // NaN everywhere: no reading
     invalid.view.announced = 0;
-    CHECK(controller.burst(invalid.view) == kSix);
+    CHECK(controller.burst(invalid.view) == kNoRung);
     const Burst strong(kSix, 25.0, true);
     CHECK(controller.burst(strong.view) == RungCode{7});
 }
@@ -211,18 +234,19 @@ ULTRA_TEST(anAnnouncedMemberRxNeverReportedIsAFailureAtEveryRung) {
     CHECK(std::abs(controller.expected(kSix) - config(kSix).full_rate[i] * p / 4.0) < 1e-9);
 }
 
-// Climb 6 -> 7, a lost descriptor, 7 confirmed with nothing accepted, then a strong burst back at
-// 6: the wish after it.
+// Climb 6 -> 7, a lost descriptor with nothing accepted, 7 confirmed with nothing accepted, then a
+// strong burst back at 6: the wish after it.
 RungCode afterAFailedClimb(double retry_up_s) {
     auto c = config(kSix);
     c.cost.retry_up_s = retry_up_s;
     auto controller = controllerFor(c);
     const Burst strong(kSix, 25.0, true);
     CHECK(controller.burst(strong.view) == RungCode{7});
-    Burst lost(RungCode{7}, 25.0, true);
+    Burst lost(RungCode{7}, 0.0, false);
     lost.view.descriptor = std::nullopt;
-    CHECK(controller.burst(lost.view) == kSix);  // nothing settled yet
-    const Burst dead(RungCode{7}, 0.0, false);   // confirmed at 7, nothing accepted
+    CHECK(controller.burst(lost.view) == kNoRung);
+    CHECK(controller.settled() == kSix);        // nothing proven yet
+    const Burst dead(RungCode{7}, 0.0, false);  // confirmed at 7, nothing accepted
     CHECK(controller.burst(dead.view) != RungCode{8});
     CHECK(controller.settled() == RungCode{7});
     const Burst back(kSix, 25.0, true);
@@ -230,7 +254,7 @@ RungCode afterAFailedClimb(double retry_up_s) {
 }
 
 ULTRA_TEST(aFailedClimbRestartsTheWindowAndPaysTheRetryCost) {
-    CHECK(afterAFailedClimb(1e6) == kSix);         // 7 again costs the retry
+    CHECK(afterAFailedClimb(1e6) == kNoRung);      // 7 again costs the retry: hold
     CHECK(afterAFailedClimb(5.0) == RungCode{7});  // at the ordinary cost it would climb
 }
 
@@ -252,7 +276,7 @@ ULTRA_TEST(aControllerNeedsAnchorsAnOfdmRungAndSaneNumbers) {
     c = config(kSix, {kInf, kInf, kInf, kInf});
     auto never = controllerFor(c);
     const Burst strong(kSix, 25.0, true);
-    CHECK(never.burst(strong.view) == kSix);  // an infinite bound forbids every climb
+    CHECK(never.burst(strong.view) == kNoRung);  // an infinite bound forbids every climb
 }
 
 }  // namespace ultra::rate
