@@ -1,4 +1,4 @@
-# Short call: a two-hypothesis rule (plan 2, predeclared, for review before any seed)
+# Short call: a two-hypothesis rule (plan 2, predeclared; approved by Mac with the leakage amendment)
 
 Plan 1's result (RESULTS.md): no rule was admissible. Its veto compared a real rival with noise's
 level, so a weak true sender just under Z_c read as "no rival". This plan decides between the
@@ -13,40 +13,69 @@ known branch), Z(w) = sum over the 13 segments of E_t(w_t). w0 is the callee's b
 its 16 (one per deaf-after class) over the three CFO bins.
 
 1. **Present:** Z(w0) >= Z, noise's level, as plan 1 (it gates whether anything is there).
-2. **Margins.** For a rival w at Hamming distance k from w0, D(w0, w) = Z(w0) - Z(w) sums only the
-   k segments where they differ: the shared ones cancel, whatever the fade did to them. The callee
-   accepts only if every rival class clears its margin:
-   - the strongest word at distance 7 from w0, other than w0 (exhaustive: the audit's distance-7
-     neighbours of the 16, and the callee's own other words): D > delta_7;
-   - the decoder's best word at distance 8 or more (and the callee's own other words there):
-     D > delta_13.
+2. **Margins.** For a rival w at Hamming distance k from the selected w0, D(w0, w) = Z(w0) - Z(w)
+   at the same timing and CFO hypothesis sums only the k segments where they differ: the shared ones
+   cancel there, whatever the fade did to them (Codex: they cancel only at the same hypothesis).
+   Each rival is scored at its own best CFO bin (the maximum over the same three bins as w0, Mac),
+   which only lowers D under "the rival sent it"; D at w0's bin is journalled too. Distances are
+   from the selected w0, and each class is filtered by distance as it is enumerated, before its
+   maximum is taken. The callee accepts only if both classes clear their margins:
+   - near: the strongest of the 25,740 words at distance 7 from w0 (all of them, enumerated; an MDS
+     code has C(13, 7) x 15 at that distance): D > delta_7;
+   - far: the strongest word at distance 8 or more from w0 among the decoder's candidates and the
+     callee's own 15 other words (each at distance 13 from w0): D > delta_13.
 3. **Undecided** otherwise: no answer; the caller's full CONNECT follows (session.md, The exchange).
    Rejection of a call that is plainly someone else's is the same silence.
 
 **The margin's law.** Under "rival w_s sent it", the signal on the k differing segments sits on w_s's
-tones; the callee's tones there hold noise, plus leakage of w_s's own energy (the multipath tail of
-a neighbouring segment, or a CFO bin's sidelobe), which is a fraction of w_s's energy on the same
-segment. Signal on w_s's tones only lowers D, so the least favourable case is noise alone:
-D = (G1 - G2) / (Gn / n), G1 and G2 ~ Gamma(k, 1) independent, Gn ~ Gamma(n, 1) the lead's n = 464 noise
-bins (n infinite for the known floor). delta_k solves P(D > delta_k) = alpha / 48 (16 deaf classes
-x 3 CFO bins: w0 is chosen among 48). `margin.py` computes it; at k = 7 its law gives 0.01876 at
-delta 8 against 0.01864 simulated (2e6 draws).
+tones; w0's tones there hold noise plus leakage of w_s's energy, a fraction eps of it. With eps = 0
+the least favourable case is noise alone: D = (G1 - G2) / (Gn / n), G1 and G2 ~ Gamma(k, 1)
+independent, Gn ~ Gamma(n, 1) the lead's n = 464 noise bins (n infinite for the known floor).
+delta_k solves P(D > delta_k) = alpha / 48 (16 deaf classes x 3 CFO bins: w0 is chosen among 48; the
+union bound needs no independence across bins). `margin.py` computes it; at k = 7 its law gives
+0.01876 at delta 8 against 0.01864 simulated (2e6 draws).
 
 | alpha | branch | delta_7 | delta_13 |
 | --- | --- | ---: | ---: |
-| 1e-4 | lead | 21.5652 | 27.2538 |
-| 1e-4 | known | 21.1935 | 26.7467 |
+| 1e-4 | lead | 21.565239 | 27.253776 |
+| 1e-4 | known | 21.193541 | 26.746727 |
+
+The source pins these, rounded up at the sixth decimal (exact: 21.5652386730, 27.2537758927,
+21.1935402399, 26.7467265564), with margin.py's check.
+
+**Leakage (Mac's amendment; Codex showed it is not harmless in general).** Leakage onto w0's tone
+raises D's tail once it is large enough: with eps = 0.5 at k = 7 the tail is many times the design
+level. So eps is bounded from the geometry, and the tail is computed at that bound.
+- CFO: the three bins are hypotheses for the whole word, 4.8 Hz apart, so a tone is at most 2.4 Hz
+  off its nearest bin. w0's tone and the rival's are at least one tone apart, 140.625 Hz, 9 FFT bins
+  of 15.625 Hz (3072 samples). The rival's tone leaks into the nearest other tone's bin by
+  sinc^2((140.625 - 2.4) x 0.064) = 2.7e-4 (-35.7 dB).
+- Time: a segment's window takes in the neighbouring segment's tone over the multipath delay
+  (2 ms on ITU Poor, 96 samples) plus the sync's timing error (at most 81 samples, the chirp's
+  span), 177 of 3072 samples: an amplitude fraction 0.058, an energy fraction 3.3e-3 for a
+  coherent tone. That lands on w0's tone only where w0's tone is the rival's neighbouring tone.
+- eps_max = 3.6e-3 (2.7e-4 + 3.3e-3); 0.058 even if the time leakage added incoherently in energy.
+- `leak.py` computes D's tail exactly with leakage (noncentral chi-square on both tones, the
+  rival's signal S from 0.001 to 1e6 noise-bin units, which covers the +25 dB cells), at delta_7 and
+  delta_13 and at 0.8x and 1.2x them (the lead estimate's spread at about 3 sigma). For every
+  eps <= 0.1 the tail is largest as S -> 0, where it is noise alone: leakage lowers it at every
+  signal level (ratio to noise alone 0.95-0.999). It first exceeds the noise-alone level near
+  eps = 0.2 (1.003 to 1.77 there, by threshold), and at 0.5 it is 5.7 to 550 times it.
+- So the bound holds for eps <= 0.1, 1.7x above the pessimistic 0.058 and 28x above eps_max. The
+  journal records eps's empirical counterpart in every `near` trial (w0's tone energy over the rival's
+  on the differing segments, at both hypotheses), so the loud cells test the bound directly.
+- alpha is therefore a design target for one ideal pair with eps <= 0.1; the claim rests on the
+  measured screen and confirmation below, not on the law alone.
 
 **Why the bound holds, and where it needs a measurement.**
 - A sent rival w_s at distance 7 from w0 is in the exhaustive set, so the strongest there has
   Z >= Z(w_s), and accepting needs D(w0, w_s) > delta_7: probability at most alpha / 48 per
   hypothesis.
 - A sent rival at distance k >= 8: delta_13 >= delta_k (the margin grows with k), so the same holds
-  whenever the decoder's best word scores at least Z(w_s). When the bounded decoder misses a weak
-  w_s and returns a weaker word, it does not. That is measured, not assumed: the study knows w_s,
+  whenever the far comparator scores at least Z(w_s). When the bounded decoder misses a weak w_s and
+  returns a weaker word, it does not. That is measured, not assumed: the study knows w_s,
   so each trial records Z(w_s), the class comparator's score, and `uncovered` = the comparator
   below Z(w_s). The false-acceptance bound is then alpha + P(uncovered and accepted).
-- Leakage is checked by the loud cells (+10, +25 dB), where it is largest in absolute terms.
 - The two classes' margins differ, so D against a far word is held to delta_13, the larger. The
   cost is in detection only against far rivals, which under "the callee was called" are noise
   words (the strongest rival there is a distance-7 neighbour sharing six signal tones).
@@ -59,19 +88,25 @@ factor of ten for `uncovered`, leakage and the CFO bins' correlation.
 have D = 45.02 - 55.13 and 47.41 - 54.39 against the rival found, both negative: undecided. Seed
 56091 has D = 86.18 - 85.52 = 0.66 against the strongest rival: undecided.
 
-## Runs (new seeds from Mac; one seed per trial, 8 threads)
+## Runs (screen seeds 58001-58400 from Mac; one seed per trial, 8 threads)
 
 As PLAN.md (the `pd`, `null` and `near` sweeps, cells, pairings, stress pair and both noise branches),
 with the one rule `glrt` and plan 1's three kept only as journal columns for comparison. One rule
 is screened, so there is no selection among arms.
 
-- `near`: wrong acceptances (each one false), undecided, and `uncovered`, per cell.
-- `pd`: accepted with the right address and class (success), undecided (the fallback rate), wrong
+- `near`: wrong acceptances (each one false), undecided, and `uncovered`, per cell; real-sync
+  misses (no chirp found) are counted apart from `uncovered`.
+- `pd`: accepted with the right address and class (success), undecided after presence (the
+  template cleared Z, a margin did not: the fallback rate), absent (nothing cleared Z), wrong
   class (too low: unsafe; too high), per cell.
-- `null`: acceptances (expected 0), and D's exceedances against its law at per-candidate 1e-1 to
-  1e-4, whole-seed bootstrap as PLAN.md.
-- The journal adds, per trial: w0's class, the distance-7 comparator and its Z, the far comparator,
-  its distance and Z, both D's, Z(w_s) when a call was sent, and `uncovered`.
+- `null`: acceptances (expected 0; any one disqualifies the rule), and the presence gate's
+  template maximum against its union bound as plan 1 (whole-seed bootstrap, 20,000 draws, seeds in
+  order, the sorted draws' element at index floor(q x 20,000), lower limits at 0.05/4 within a
+  branch and 0.05/8 across both). D has no tested law under noise alone: there w0 and both
+  comparators are selected maxima; its law is checked by margin.py's simulation and leak.py.
+- The journal adds, per trial: w0's class and bin; each class's comparator, its distance, bin and
+  Z; both D's at the comparator's best bin and at w0's; eps's empirical counterpart; and, written
+  after the decision so nothing feeds it, Z(w_s) and `uncovered` when a call was sent.
 
 ## Decision rules (declared now)
 
@@ -79,7 +114,7 @@ is screened, so there is no selection among arms.
   at 95 % for this one rule), 0 unsafe classes in every `pd` cell, 0 `null` acceptances, and no
   excess of D over its law. Then a frozen confirmation on fresh seeds (Mac), 2,995 trials in each
   `near` cell, 0 acceptances, before any claim of 1e-3 a neighbour call (0 / 2,995 bounds it at
-  0.1 %, 95 %).
+  0.09997 %, one-sided 95 %).
 - **The fallback rate is the second result,** reported per cell with its 99 % point (the SNR where
   success, i.e. accepted and right, reaches 99 %, as PLAN.md) and the undecided share at each SNR.
   If undecided dominates near the floor, the short call needs more address distance there: a wire
@@ -93,4 +128,5 @@ is screened, so there is no selection among arms.
 The verdict already computes Z(w0), the audit's distance-7 maximum and the decoder's best word. To
 add: the comparator classes by distance from w0 (the callee's own other words included), Z(w_s)
 from the trial's truth, the margins from `margin.py`'s table (lead and known, pinned in the source
-with the law's check), and the new journal columns. Smoke on throwaway seeds 900001+ only.
+with the law's check), and the new journal columns. Smoke on throwaway seeds 900001+ only. The confirmation's seeds come from
+Mac after the screen passes.
