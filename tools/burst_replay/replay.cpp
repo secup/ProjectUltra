@@ -237,12 +237,23 @@ void read(Observation& result, rx::OfdmBurstReader& reader, const Sent& sent,
     }
 }
 
+void columns(const std::optional<rate::PerOfdmRung>& values) {
+    for (std::size_t j = 0; j < rate::kOfdmRungs; ++j) {
+        std::cout << ',';
+        if (values) std::cout << (*values)[j];
+    }
+}
+
 void write(const Schedule& schedule, const Arm& arm, std::size_t index, const Observation& result) {
     const auto& plan = schedule.plan;
     for (std::size_t i = 0; i < result.slots.size(); ++i) {
         const auto& slot = result.slots[i];
         const auto odds = result.descriptor ? rate::memberOdds(arm.reducer, arm.anchors, slot.info)
                                             : std::nullopt;
+        const auto logits = result.descriptor
+                                ? rate::memberLogits(arm.reducer, arm.anchors, slot.info)
+                                : std::nullopt;
+        if (odds.has_value() != logits.has_value()) throw std::logic_error("inconsistent odds");
         std::cout << plan.first_seed << ',' << plan.fading_name << ',' << plan.cell.snr_db << ','
                   << plan.cell.radios.dial_hz << ',' << schedule.bursts << ','
                   << schedule.turn_samples << ',' << index << ',' << index * schedule.turn_samples
@@ -257,10 +268,8 @@ void write(const Schedule& schedule, const Arm& arm, std::size_t index, const Ob
             std::cout << ',';
             if (std::isfinite(value)) std::cout << value;
         }
-        for (std::size_t j = 0; j < rate::kOfdmRungs; ++j) {
-            std::cout << ',';
-            if (odds) std::cout << (*odds)[j];
-        }
+        columns(odds);
+        columns(logits);
         std::cout << '\n';
     }
 }
@@ -301,6 +310,8 @@ void replay(const Schedule& schedule) {
         std::cout << ",i" << +rung.value;
     for (const auto rung : phy::kOfdmDataRungs)
         std::cout << ",p" << +rung.value;
+    for (const auto rung : phy::kOfdmDataRungs)
+        std::cout << ",z" << +rung.value;
     std::cout << '\n';
     const auto key = wire::dataKey(wire::pairKey(kFrom, kTo), kCall);
     for (const auto rung : phy::kOfdmDataRungs)

@@ -438,6 +438,8 @@ descriptor as well. Count lost anchors and lost descriptors by burst on
 each rung. An empty `iR` means unavailable information per coded bit, zero
 means a measured erasure. `pR` is the shared `rate::memberOdds` result for
 target R, empty for every target when the descriptor or evidence is missing.
+`zR` gives the corresponding finite log odds from `rate::memberLogits` even
+when the probability rounds to one. Both use 17 significant digits.
 Discard a partial run on any error.
 
 ## connect_sweep

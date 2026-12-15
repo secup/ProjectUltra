@@ -36,9 +36,12 @@ def check(text, count, arms):
         assert row["read_rung"] == (str(r) if row["reported"] == "1" else "")
         for target in range(4, 14):
             p = row[f"p{target}"]
-            assert bool(p) == bool(valid)
+            z = row[f"z{target}"]
+            assert bool(p) == bool(z) == bool(valid)
             if valid:
                 assert 0 <= float(p) <= 1 and math.isfinite(float(row[f"i{target}"]))
+                assert math.isfinite(float(z))
+                assert math.isclose(float(p), 1 / (1 + math.exp(-float(z))), rel_tol=1e-14)
     assert len(indices) == len(rows)
     return rows
 
@@ -56,6 +59,7 @@ def main():
     text = run(*clean)
     rows = check(text, 2, [4])
     assert all(r["valid"] == r["service"] == "1" for r in rows)
+    assert any(float(r["p4"]) == 1 and float(r["z4"]) > 37 for r in rows)
     lost = check(run("--seed", "1071", "--bursts", "1", "--snr-db", "-60",
                      "--rung", "13"), 1, [13])
     assert all(r["anchor"] == r["valid"] == r["service"] == "0" for r in lost)
