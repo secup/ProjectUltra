@@ -363,7 +363,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::
                 return;
             }
             key_down.not_before = job->not_before;
-            key_down.audio = tx::renderJob(*job, settings.peak, lead_in);
+            key_down.audio = tx::renderJob(*job, lead_in, render_cache);
             keyed_job.kind = KeyedJob::Kind::Data;
         } else {
             return;
@@ -372,6 +372,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::
         assert(queued);
         (void)queued;
         keyed.push_back(keyed_job);
+        if (keyed_job.kind == KeyedJob::Kind::Data) renderAhead();
     }
 }
 

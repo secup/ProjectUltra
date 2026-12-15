@@ -23,6 +23,18 @@ OfdmRenderCache::Key OfdmRenderCache::memberKey(const phy::OfdmTables& tables, R
             .air = {air.begin(), air.end()}};
 }
 
+// A head's key: its descriptor's air (rung kNoRung), or member 0's with the rung.
+OfdmRenderCache::Key OfdmRenderCache::headKey(const phy::OfdmTables& tables, RungCode rung,
+                                              std::span<const std::uint8_t> first,
+                                              sync::ChirpOrder order) {
+    return {.head = true,
+            .fft_size = tables.shape.geometry.fft_size,
+            .carriers = tables.shape.geometry.carriers,
+            .rung = rung.value,
+            .order = order,
+            .air = {first.begin(), first.end()}};
+}
+
 template <class Render>
 const OfdmFrameOnAir& OfdmRenderCache::frame(const Key& key, Render render) {
     const auto kept = std::ranges::find(entries_, key, &Entry::key);
@@ -41,19 +53,22 @@ void OfdmRenderCache::prepare(const phy::OfdmTables& tables, RungCode rung,
                 [&] { return ofdmBurstMember(tables, rung, air, peak_); });
 }
 
+void OfdmRenderCache::prepareHead(const phy::OfdmTables& tables,
+                                  std::span<const std::uint8_t> descriptor,
+                                  sync::ChirpOrder order) {
+    assert(!descriptor.empty());
+    const OfdmBurstAirs airs{.descriptor = descriptor, .members = {}};
+    (void)frame(headKey(tables, kNoRung, descriptor, order),
+                [&] { return ofdmBurstHead(tables, kNoRung, airs, order, peak_); });
+}
+
 OfdmBurst OfdmRenderCache::burst(const phy::OfdmTables& tables, RungCode rung,
                                  const OfdmBurstAirs& airs, sync::ChirpOrder order) {
     assert(!airs.members.empty());
     ++bursts_;
     const bool descriptor = !airs.descriptor.empty();
-    const std::span<const std::uint8_t> first =
-        descriptor ? airs.descriptor : std::span<const std::uint8_t>(airs.members[0]);
-    const Key head{.head = true,
-                   .fft_size = tables.shape.geometry.fft_size,
-                   .carriers = tables.shape.geometry.carriers,
-                   .rung = descriptor ? std::uint8_t{0} : rung.value,
-                   .order = order,
-                   .air = {first.begin(), first.end()}};
+    const Key head = descriptor ? headKey(tables, kNoRung, airs.descriptor, order)
+                                : headKey(tables, rung, airs.members[0], order);
     std::vector<OfdmFrameOnAir> frames;
     frames.reserve(airs.members.size() + 1);
     frames.push_back(frame(head, [&] { return ofdmBurstHead(tables, rung, airs, order, peak_); }));

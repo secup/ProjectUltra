@@ -307,6 +307,20 @@ What that costs:
    - **What:** the next W frames past the window's end, the most the next burst could carry, at the
      current rung, speculatively; the holes the ACK leaves are already cached. An ACK that changes
      the rung voids the new members' audio (that burst pays the render, as today).
+   - **Built** (tx `OfdmRenderCache`, `DataSender::ahead`, `station_render.cpp`): right after a
+     DATA burst is queued, control renders the next burst's head and its never-sent frames
+     (`ArqSender::unsent`, up to W) at the current rung and epoch into the station's cache; every
+     OFDM burst then renders through it. Nothing is invalidated: the cache is keyed by content,
+     a frame by (geometry, rung, its air bytes), a head by (geometry, the descriptor's air, chirp
+     order), and the air bytes carry seq, offset and epoch. An ACK that moves the rung or the
+     epoch (a re-cut) gives the next burst other air, so it misses and renders; an ACK that
+     changes only which frames are due changes the burst's membership, not its frames' air, so
+     the held frames hit. Wrong audio would need a key missing an input of the render: the peak
+     is the cache's (one per station), the clip, limit and taps follow from rung and geometry.
+     A frame unused for 2 bursts is dropped. Tests: `theNextBurstIsTheOneRenderedAhead` (the
+     next burst's frames and descriptor are the ones named ahead; with them rendered, the burst
+     renders nothing new and is the same audio), `aRungCommandLeavesTheAheadUnused`. Until the
+     render worker (point 4) this runs in the control step, during our own key-down.
 2. **The descriptor head is rendered ahead too** (Codex). `DataSender::descriptorOf` takes the
    window base from `arq_.origin()`, the epoch's first seq, not the sliding base, and every burst
    carries W frames (`ArqSender::nextBurst` pads with repeats). So at one rung and epoch the

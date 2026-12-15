@@ -41,6 +41,10 @@ RungCode floorRung(bool ofdm_call) {
     return RungCode{1};
 }
 
+sync::ChirpOrder orderOf(bool mark) {
+    return mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown;
+}
+
 // The stream bytes one DATA frame at `rung` carries.
 std::size_t capacityOf(RungCode rung) {
     return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung)));
@@ -91,7 +95,6 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     const std::optional<link::BurstPlan> plan = turns_->next(now);
     if (!plan) return std::nullopt;
     const Rung& rung = *rungOfCode(plan->rung);
-    const std::size_t block_bytes = dataBlockBytes(rung.code);
     const bool ofdm = rung.waveform == Waveform::Ofdm;
     const fec::CodeSpec code = ofdm ? rx::ofdmDataCode(rung) : rx::robustDataShape(rung).code;
     const fec::Codec codec(code);
@@ -104,22 +107,44 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
         job.descriptor_air =
             tx::ofdmDescriptorAir(descriptorOf(rung.code, plan->seqs.size(), code));
     }
-    job.order = plan->mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown;
+    job.order = orderOf(plan->mark);
+    for (const std::uint16_t seq : plan->seqs)
+        job.frames.push_back(frameOf(seq, rung, codec));
+    return job;
+}
+
+std::optional<DataSender::Ahead> DataSender::ahead() const {
+    const Rung& rung = *rungOfCode(turns_->rung());
+    if (rung.waveform != Waveform::Ofdm || !arq_.awaitingAck()) return std::nullopt;
+    const fec::CodeSpec code = rx::ofdmDataCode(rung);
+    const fec::Codec codec(code);
+    Ahead out{.rung = rung.code,
+              .order = orderOf(turns_->mark()),
+              .descriptor_air =
+                  tx::ofdmDescriptorAir(descriptorOf(rung.code, dataWindow(rung.code), code)),
+              .frames = {}};
+    for (const std::uint16_t seq : turns_->ahead())
+        out.frames.push_back(frameOf(seq, rung, codec));
+    return out;
+}
+
+// DATA frame `seq` at `rung`, sealed under the call's key and encoded by `codec` (the rung's).
+tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
+                                const fec::Codec& codec) const {
+    const std::size_t block_bytes = dataBlockBytes(rung.code);
     std::vector<std::uint8_t> content(wire::contentBytes(block_bytes));
     std::vector<std::uint8_t> block(block_bytes);
-    for (const std::uint16_t seq : plan->seqs) {
-        const link::StreamPiece& piece = arq_.piece(seq);
-        const wire::DataHeader header{
-            .seq = seq, .offset = piece.offset, .epoch_rebase = false, .move_epoch = arq_.epoch()};
-        wire::packData(header, piece.bytes, content);
-        wire::sealInfoBlock(content, data_key_, block);
-        tx::TxFrame frame{.modulation = rung.modulation,
-                          .air = std::vector<std::uint8_t>((code.air_bits + 7) / 8),
-                          .air_bits = code.air_bits};
-        codec.encode(block, frame.air);
-        job.frames.push_back(std::move(frame));
-    }
-    return job;
+    const link::StreamPiece& piece = arq_.piece(seq);
+    const wire::DataHeader header{
+        .seq = seq, .offset = piece.offset, .epoch_rebase = false, .move_epoch = arq_.epoch()};
+    wire::packData(header, piece.bytes, content);
+    wire::sealInfoBlock(content, data_key_, block);
+    const std::size_t air_bits = codec.spec().air_bits;
+    tx::TxFrame frame{.modulation = rung.modulation,
+                      .air = std::vector<std::uint8_t>((air_bits + 7) / 8),
+                      .air_bits = air_bits};
+    codec.encode(block, frame.air);
+    return frame;
 }
 
 rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz) {
