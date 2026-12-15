@@ -378,3 +378,26 @@ The modelled shift at the 90 % point is about 1.0 dB, over the 0.5 dB rule: **n 
   - The confirmation runs at 61.8 / 30.7 / 42.3 directly.
   - The claim says "at" the discrete tilts 0, +-3, +-6 until Codex shows the levels monotone or
     smooth in tilt between them ("up to +-6 dB" then).
+
+## The decision screen's result and the confirmation
+
+- **The screen PASSES** (decision.py on the 111 valid tables and the 2 tilt null reruns): 0 glrt
+  acceptances in every near cell and null, 0 unsafe classes, every loud cell's leakage under 0.1,
+  on all three chains and both tilt checks. pd 90 % points -5.2 to -5.9 dB on the fading
+  channels; AWGN, goodworst and every 99 % point unresolved on the screen's grids. The replay at
+  the production pins (rescore.py, every row first reproducing its own decision): 0 near, 0 null,
+  0 unsafe; pd loses at most 5 of 400 at a point. Sealed with the run.
+- **The confirmation (Mac's ruling)**, at 61.8 / 30.7 / 42.3, local87, on e09836b9's binary for
+  every cell (one exe, the null guard in):
+  - chains none, 150 Hz, 300 Hz, and the 150 Hz IF tilted +-6 and +-3 dB, each the full cell set:
+    24 near cells, 10 pd cells and a null (245 tables; no carve-out per tilt);
+  - near: 2,995 trials a cell on seeds 64201-67195, the screen's grid. Decision: 0 acceptances in
+    every cell, then "<= 1e-3 per neighbour call at 95 %" (0 / 2,995 -> 0.09997 %), at the IF tilts
+    0, +-3, +-6 dB;
+  - pd: 400 a point on 67201-67600, grids extended to resolve the open points (AWGN -13..-7,
+    fading -4..+6, 1 dB steps, plus the 10 and 25 dB controls): 90 % and 99 % points and the
+    undecided share; 0 unsafe classes required;
+  - null: 28,800 windows a chain on 67201-67600: 0 acceptances, exceedances descriptive;
+  - the reader is confirm3.py, frozen before any table exists (test_confirm3.py: a planned
+    245-table directory passes, and 11 mutations each fail or are refused);
+  - run order: the untilted chains, then +-6, then +-3, at below-normal priority (gates first).
