@@ -46,6 +46,15 @@ ULTRA_TEST(decodeCostsAreCheckedAgainstTheDecodeBound) {
     CHECK(validStationSettings(station));
     station.decode_costs.reread_bound = -1;
     CHECK(!validStationSettings(station));
+    station.decode_costs = kSlowestStationDecodeCosts;
+    station.decode_costs.robust_pass_bound = -1;
+    CHECK(!validStationSettings(station));
+    // A robust read longer than the OFDM read sets the bound instead.
+    station.decode_costs = DecodeCosts{.robust_read_bound = 3'541};
+    station.decode_bound = 3'540;
+    CHECK(!validStationSettings(station));  // its robust frame's first decode would answer late
+    ++station.decode_bound;
+    CHECK(validStationSettings(station));
 }
 
 // The budget a station gives its OFDM bursts is its decode bound and its costs; the simulator's

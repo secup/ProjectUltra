@@ -111,10 +111,18 @@ last member skips (and is resent the next round).
   222.2); load moved them by a factor of about 1.09. The margin is the throttled clock: the Pi 5
   falls from 2.4 to 1.5 GHz hot, a factor of 1.6. So read_bound = 1.6 x 236 ms = 378 ms (18 144
   samples) and reread_bound = 1.6 x 249 ms = 399 ms (19 152).
+- **The robust DATA frame** (rx's iterative demapping): `robust_read_bound` is every shape's first
+  decode and `robust_pass_bound` each further demapping pass, which rx's pass loop runs only while
+  the costs already spent plus one more pass fit the same budget (a rule from settings, as the
+  OFDM re-read). The slowest station's, measured on the Pi 5 (GCC 14.2.0 Release, four loaded
+  processes at 2.4 GHz, not throttled; rx.md, Decode costs) and scaled by the same 1.6: the read
+  46.1 ms worst loaded push, 1.6 x 46.1 ms = 73.8 ms (3 541 samples); one more pass 4.41 ms, 1.6 x
+  4.41 ms = 7.06 ms (339). Its worst frame, the read and seven passes, is 5 914 samples; with a join
+  chain 8 626; both well inside read_bound.
 - **Checks.** A member's worst chain, 2 x read_bound + reread_bound (1.155 s at the slowest), fits
   within one member's air (1.272 s), so reads never queue (asserted by rx on its expectation).
-  A station's decode bound covers one read, so its last member's primary never answers late,
-  and its costs are not negative (`validStationSettings`, asserted at construction: rx always
+  A station's decode bound covers one read of either kind, so its last member's primary and its
+  robust frame's first decode never answer late, and its costs are not negative (`validStationSettings`, asserted at construction: rx always
   runs the primary). The slowest station, declaring decode_bound = read_bound, answers inside
   the envelope (`test_answer_envelope`); its alternate and re-read do not fit there and are
   skipped. A station with ordinary buffers and CAT has about 1 s.
