@@ -170,7 +170,7 @@ decodes bits. M2 builds the dual chirp.
 SNRs are PEP over the noise in 3 kHz. **M** measured, **C** computed from a stated law, **A**
 assumed.
 
-**What a missed chirp is (M).** `robust_fer --rung 1` (16-FSK R1/4), 200 frames a point, seeds
+**What a missed chirp is (M).** `robust_fer --rung 1` (16-FSK R1/4, rung 1 then), 200 frames a point, seeds
 56601-56800, dial 7.3 Hz, 0 ppm. A frame's chirp is missed when rx reports no event within 4800
 samples of its true start. A scratch probe ran the same frames through `sim::Air` 1 ms at a time
 into the same `RobustReceiver`, read the path's two tap gains every millisecond (the truth), and
