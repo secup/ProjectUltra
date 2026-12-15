@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "air.hpp"
+#include "base/ack_shape.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
 #include "phy/ack_tone.hpp"
@@ -19,7 +20,8 @@
 
 namespace ultra::rx::test {
 
-inline constexpr fec::CodeSpec kAckCode{.info_bits = 56, .air_bits = phy::kAckAirBits};
+inline constexpr fec::CodeSpec kAckCode{.info_bits = 56,
+                                        .air_bits = phy::ackAirBits(AckShape::Full)};
 inline constexpr std::size_t kAckLead = 48'000;    // silence before the window opens
 inline constexpr std::size_t kAckWindow = 72'000;  // 1.5 s: link's bound on when an ACK starts
 

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 
+#include "base/ack_shape.hpp"
 #include "check.hpp"
 #include "phy/ack_tone.hpp"
 #include "phy/fsk16.hpp"
@@ -53,7 +54,7 @@ bool levelHolds(const ToneWordLaw& law, double chance, std::size_t words, std::u
 // matches 40,000 drawn words (the saddlepoint's).
 ULTRA_TEST(theWordsNoiseLevelMatchesDrawnWords) {
     const ToneWordLaw word{.known = phy::kAckSyncSymbols,
-                           .unknown = phy::kAckAirBits / phy::kFsk16BitsPerSymbol,
+                           .unknown = phy::ackAirBits(AckShape::Full) / phy::kFsk16BitsPerSymbol,
                            .tones = phy::kFsk16Tones};
     CHECK(levelHolds(word, 1e-2, 40'000, 57401));
     CHECK(levelHolds(word, 1e-3, 40'000, 57402));

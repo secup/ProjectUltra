@@ -9,11 +9,20 @@
 #include <span>
 #include <vector>
 
+#include "base/ack_shape.hpp"
+
 namespace ultra::phy {
 
 inline constexpr std::size_t kAckSyncSymbols = 12;
-// The coded bits: 60 symbols. With wire's 56-bit block, turbo rate 7/30.
-inline constexpr std::size_t kAckAirBits = 240;
+// Each shape's coded bits (base::AckShape's order), on wire's 56-bit block: Full, 60 symbols
+// (turbo rate 7/30, 1.54 s with the sync), the ACK every rung may use; Short, 30 symbols (7/15,
+// 0.896 s), for rungs whose own decoded bursts prove more SNR than its waterfall needs (link
+// chooses; phy.md, Tone ACK).
+inline constexpr std::array<std::size_t, 2> kAckAirBits{240, 120};
+
+constexpr std::size_t ackAirBits(AckShape shape) {
+    return kAckAirBits[static_cast<std::size_t>(shape)];
+}
 
 // The sync's tones, one per symbol: Welch's Costas array for the prime 17 and its primitive root
 // 3 (tone k = 3^(k+1) mod 17, less one), cut to its first 12 columns, which is still a Costas
