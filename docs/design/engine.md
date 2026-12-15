@@ -384,16 +384,21 @@ collision, not our burst.
 
 ## The DATA readings (M5 S5a)
 
-The station owns one `rate::OfdmReducer` per geometry (`DataReducers`, wideband and 500 Hz),
-built once at construction from tx's powers at each rung's held setting (`tx::ofdmRungPowers`,
+The process holds one `rate::OfdmReducer` per geometry (`DataReducers`, wideband and 500 Hz),
+built once from tx's powers at each rung's held setting (`tx::ofdmRungPowers`,
 docs/design/tx.md). Every OFDM burst the data receiver expects borrows its geometry's reducer
 (`rx::OfdmBurstExpectation::reducer`); rx reduces each DATA member's cells on its worker, so the
 member's event carries `MemberInformation` for all ten OFDM targets. A descriptor is no DATA
 member: its readings stay NaN.
 
-- **Lifetime.** The reducers are declared before the receiver in the station, so they outlive
-  every pending reader that borrowed one; they never change after construction, so the worker
-  reads them without a lock.
+- **One set per process.** The reducers depend on nothing but the two geometries and tx's held
+  powers, so every station shares one immutable set (`DataReducers::shared()`): a function-local
+  static, built by the first station's construction on its setup thread, thread-safe by the
+  language's rule for such statics. Building them took most of a station's construction (about
+  50 ms in Release, 200 ms in Debug), which a tool constructing many stations paid every time.
+- **Lifetime.** The static is destroyed after every station built after it, so it outlives every
+  pending reader that borrowed one; it never changes after construction, and `reduce` is const, so
+  every station's worker reads it without a lock.
 - **Readings only.** No decision reads them yet: rate's calibrated predictor comes next, and
   until it lands the rung decisions are what they were.
 - Pinned by `aFileCrossesInOfdmBursts`: every decoded DATA member carries ten values in [0, 1],
