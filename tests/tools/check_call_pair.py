@@ -42,7 +42,7 @@ def verdict_time(events, clock_ppm):
             disconnect = None
         elif kind == "disconnected":
             disconnect = sample
-        elif kind in ("file_received", "transfer_failed"):
+        elif kind in ("file_received", "transfer_failed", "file_corrupt"):
             receiver = sample
     if receiver is None:
         receiver = disconnect
@@ -122,6 +122,72 @@ def check_trace(events, call, size):
                 total >= int(call["delivered_bytes"]), "unconfirmed delivery")
 
 
+def check_file(events, call, size):
+    # Coverage alone does not prove that either station reported completion.
+    sent = any(e["station"] == "A" and e["event"] == "file_sent" for e in events)
+    received = any(e["station"] == "B" and e["event"] == "file_received" for e in events)
+    corrupt = any(e["station"] == "B" and e["event"] == "file_corrupt" for e in events)
+    failed = any(e["event"] in ("transfer_failed", "call_failed", "file_corrupt") for e in events)
+    require(not (received and corrupt), "contradictory receiver verdicts")
+    require(not sent or int(call["acknowledged_bytes"]) == size, "incomplete acknowledged file")
+    require(not received or int(call["covered_bytes"]) == size, "incomplete received file")
+    delivered = size if sent and received and not failed else 0
+    require(int(call["delivered_bytes"]) == delivered, "delivery disagrees with station verdicts")
+    if "file_verdict" in call:
+        verdict = "corrupt" if corrupt else "exact" if received else "none"
+        require(call["file_verdict"] == verdict, "wrong file verdict")
+
+
+def check_totals(row, calls):
+    elapsed = sum(float(call["elapsed_s"]) for call in calls)
+    bits = 8 * sum(int(call["delivered_bytes"]) for call in calls)
+    require(elapsed > 0 and math.isclose(bits / elapsed, float(row["pooled_bps"])),
+            "wrong pooled rate")
+    failed = [call for call in calls if int(call["delivered_bytes"]) == 0]
+    require(len(failed) == int(row["failures"]) and
+            math.isclose(sum(float(call["elapsed_s"]) for call in failed),
+                         float(row["failed_s"])), "wrong failure time")
+    # Archived A/A reports predate both columns. Never infer zero from their absence.
+    require(all(("file_verdict" in call) == ("corrupt_files" in row) for call in calls),
+            "incomplete integrity report")
+    if "corrupt_files" in row:
+        corrupt = sum(call["file_verdict"] == "corrupt" for call in calls)
+        require(corrupt == int(row["corrupt_files"]), "wrong corrupt file count")
+
+
+def check_cell(root, position, row, calls, repeat=None):
+    require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples"}
+            <= row.keys(), "missing radio settings, rerun both arms")
+    require(row["geometry"] == "wide" and row["trace"] == "call_trace" and
+            row["keying"] in ("ptt", "vox") and 0 < float(row["peak"]) < math.inf and
+            math.isfinite(float(row["dial_hz"])), "unknown radio settings")
+    timeout = int(row["timeout_samples"])
+    clock_ppm = float(row["clock_ppm"])
+    require(timeout > 0 and math.isfinite(clock_ppm), "invalid clocks")
+    size = int(row["file_bytes"])
+    require(size > 0 and len(calls) == int(row["seeds"]) >= 5, "incomplete cell")
+    for seed, call in enumerate(calls, int(row["first_seed"])):
+        require(int(call["cell"]) == position and int(call["seed"]) == seed and
+                call["snr_db"] == row["snr_db"], "call order or seed mismatch")
+        name = f"{position}-{seed}.csv"
+        if repeat is not None:
+            require((root / name).read_bytes() == (repeat / name).read_bytes(), name)
+        events = rows(root / name)
+        if row["policy"] == "no_receiver_commands":
+            require(all(e["ack_rung"] == "0" for e in events if e["event"] == "ack_sent"),
+                    name + " command in hold arm")
+        check_trace(events, call, size)
+        check_file(events, call, size)
+        end = verdict_time(events, clock_ppm)
+        elapsed_samples = float(call["elapsed_s"]) * 48000
+        require(elapsed_samples > 0, name + " invalid elapsed time")
+        if end is None:
+            require(abs(elapsed_samples - timeout) < 0.5, name + " wrong timeout")
+        else:
+            require(abs(elapsed_samples - end) < 0.5, name + " idle time")
+    check_totals(row, calls)
+
+
 def check_pair(hold, commands):
     left = rows(hold / "summary.csv")
     right = rows(commands / "summary.csv")
@@ -133,40 +199,8 @@ def check_pair(hold, commands):
     for position, (a, b) in enumerate(zip(left, right)):
         require(a.pop("arm") == "hold" and b.pop("arm") == "commands", "wrong arms")
         require(a == b and a["policy"] == "no_receiver_commands", "different summaries")
-        require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples"}
-                <= a.keys(), "missing radio settings, rerun both arms")
-        require(a["geometry"] == "wide" and a["trace"] == "call_trace" and
-                a["keying"] in ("ptt", "vox") and 0 < float(a["peak"]) < math.inf and
-                math.isfinite(float(a["dial_hz"])), "unknown radio settings")
-        timeout = int(a["timeout_samples"])
-        clock_ppm = float(a["clock_ppm"])
-        require(timeout > 0 and math.isfinite(clock_ppm), "invalid clocks")
-        first = int(a["first_seed"])
         count = int(a["seeds"])
-        require(count >= 5, "too few seeds")
-        cell = calls[index:index + count]
-        require(len(cell) == count, "incomplete cell")
-        for seed, call in enumerate(cell, first):
-            require(int(call["cell"]) == position and int(call["seed"]) == seed and
-                    call["snr_db"] == a["snr_db"], "call order or seed mismatch")
-            name = f"{position}-{seed}.csv"
-            require((hold / name).read_bytes() == (commands / name).read_bytes(), name)
-            events = rows(hold / name)
-            check_trace(events, call, int(a["file_bytes"]))
-            end = verdict_time(events, clock_ppm)
-            elapsed_samples = float(call["elapsed_s"]) * 48000
-            if end is None:
-                require(abs(elapsed_samples - timeout) < 0.5, name + " wrong timeout")
-            else:
-                require(abs(elapsed_samples - end) < 0.5, name + " idle time")
-        elapsed = sum(float(call["elapsed_s"]) for call in cell)
-        bits = 8 * sum(int(call["delivered_bytes"]) for call in cell)
-        require(elapsed > 0 and math.isclose(bits / elapsed, float(a["pooled_bps"])),
-                "wrong pooled rate")
-        failed = [call for call in cell if int(call["delivered_bytes"]) == 0]
-        require(len(failed) == int(a["failures"]) and
-                math.isclose(sum(float(call["elapsed_s"]) for call in failed),
-                             float(a["failed_s"])), "wrong failure time")
+        check_cell(hold, position, a, calls[index:index + count], commands)
         index += count
     require(index == len(calls), "unexpected calls")
     print(f"{index} matching whole calls, {len(left)} cells")

@@ -34,6 +34,7 @@ std::string_view kindOf(const engine::StationEvent& event) {
         case Kind::FileReceived:
             return "file_received";
         case Kind::TransferFailed:
+            if (event.transfer_end == engine::TransferEnd::FileCorrupt) return "file_corrupt";
             return "transfer_failed";
         case Kind::FrameHeard:
             if (event.frame_kind == Frame::DescriptorDecoded) return "descriptor";

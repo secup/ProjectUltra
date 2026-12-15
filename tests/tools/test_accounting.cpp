@@ -8,6 +8,7 @@
 #include "check.hpp"
 #include "link/file_stream.hpp"
 #include "transfer_sweep/accounting.hpp"
+#include "transfer_sweep/run.hpp"
 
 namespace ultra::sweep {
 
@@ -42,7 +43,11 @@ ULTRA_TEST(malformedStreamRangesNeverClaimBytes) {
 
 ULTRA_TEST(failureCostsItsEntireCallEvenWithNoConnect) {
     // Three 100-byte successes in 10 s each and two failures in 20 s and 50 s.
-    const CallSample calls[]{{10, 2, 100}, {10, 3, 100}, {10, 4, 100}, {20, 7, 0}, {50, {}, 0}};
+    const CallSample calls[]{{10, 2, 100, FileVerdict::Exact},
+                             {10, 3, 100, FileVerdict::Exact},
+                             {10, 4, 100, FileVerdict::Exact},
+                             {20, 7, 0},
+                             {50, {}, 0}};
     const auto s = summarize(calls);
     CHECK(s.has_value());
     if (!s) return;
@@ -57,6 +62,42 @@ ULTRA_TEST(failureCostsItsEntireCallEvenWithNoConnect) {
     CHECK(s->per_airtime.upper_bps == 80);
 }
 
+ULTRA_TEST(onlyARefusedFileCountsAsCorruptAndAnAcceptedMismatchInvalidatesTheRun) {
+    TransferResult run{};
+    CHECK(fileVerdict(run) == FileVerdict::None);
+    run.b_failed = true;
+    run.b_end = engine::TransferEnd::LinkLost;
+    CHECK(fileVerdict(run) == FileVerdict::None);
+    run.b_end = engine::TransferEnd::FileCorrupt;
+    CHECK(fileVerdict(run) == FileVerdict::Corrupt);
+    run = TransferResult{};
+    run.b_received = true;
+    CHECK(!fileVerdict(run));
+    run.file_taken = true;
+    CHECK(!fileVerdict(run));
+    run.file_matches = true;
+    CHECK(fileVerdict(run) == FileVerdict::Exact);
+    run.b_received = false;
+    CHECK(!fileVerdict(run));
+}
+
+ULTRA_TEST(aRefusedFileAndAnUnconfirmedFileBothCostTheirAirtime) {
+    // Complete at B without the last ACK, refused by B, and delivered.
+    CallSample calls[]{{20, 1, 0, FileVerdict::Exact},
+                       {30, 1, 0, FileVerdict::Corrupt},
+                       {10, 1, 120, FileVerdict::Exact}};
+    const auto result = summarize(calls);
+    CHECK(result.has_value());
+    if (!result) return;
+    CHECK(result->failures == 2 && result->failed_s == 50);
+    CHECK(result->corrupt_files == 1);
+    CHECK(result->per_airtime.bps == 16);
+    calls[2].file_verdict = FileVerdict::Corrupt;
+    CHECK(!summarize(calls));
+    calls[2].file_verdict = FileVerdict::None;
+    CHECK(!summarize(calls));
+}
+
 ULTRA_TEST(noDeliveriesStillHaveAirtime) {
     std::array<CallSample, 5> calls;
     calls.fill({15, {}, 0});
@@ -68,9 +109,9 @@ ULTRA_TEST(noDeliveriesStillHaveAirtime) {
     CHECK(s->per_seed.upper_bps == 0 && s->per_airtime.upper_bps == 0);
     CHECK(!summarize({}));
     CHECK(!summarize(std::span(calls).first(1)));
-    calls[0] = {15, {}, 1};
+    calls[0] = {15, {}, 1, FileVerdict::Exact};
     CHECK(!summarize(calls));
-    calls[0] = {15, 16, 1};
+    calls[0] = {15, 16, 1, FileVerdict::Exact};
     CHECK(!summarize(calls));
     calls[0] = {0, {}, 0};
     CHECK(!summarize(calls));

@@ -4,6 +4,7 @@
 // runs on the recorded events after each station has left its audio path.
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
@@ -44,10 +45,18 @@ struct Ceilings {
 
 std::optional<Ceilings> ceilings(const phy::OfdmGeometry& geometry, RungCode code, double snr_db);
 
+// A file can be complete and byte-exact at B even when A never hears its ACK.
+enum class FileVerdict : std::uint8_t { None, Exact, Corrupt };
+
+struct TransferResult;
+// No verdict if the file queue disagrees with the station, or B accepted wrong bytes.
+std::optional<FileVerdict> fileVerdict(const TransferResult& run);
+
 struct CallSample {
     double elapsed_s;
     std::optional<double> connect_s;
     std::size_t delivered_bytes;  // whole file verified at B and acknowledged at A, zero otherwise
+    FileVerdict file_verdict = FileVerdict::None;
 };
 
 struct RateEstimate {
@@ -61,6 +70,7 @@ struct CallSummary {
     RateEstimate per_airtime;
     std::optional<double> mean_connect_s;
     std::size_t failures;
+    std::size_t corrupt_files;
     double failed_s;
 };
 

@@ -36,6 +36,7 @@ struct TransferResult {
     bool a_failed = false;       // TransferFailed or CallFailed at A
     bool a_call_failed = false;  // CallFailed: the handshake never connected
     bool b_failed = false;       // TransferFailed at B: its file never completed
+    bool file_taken = false;     // takeFile succeeded, independently of B's event
     bool file_matches = false;   // what B took equals what A queued
     // On the air, in seconds from the call: A's Connected, B's FileReceived, A's FileSent.
     double connected_s = 0.0;

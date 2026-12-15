@@ -98,6 +98,7 @@ class WholeCalls(unittest.TestCase):
             self.assertEqual(call["connect_s"], "")
             self.assertEqual(float(call["elapsed_s"]), 0.02)
             self.assertEqual(int(call["delivered_bytes"]), 0)
+            self.assertEqual(call["file_verdict"], "none")
         with (left / "summary.csv").open(newline="") as stream:
             cells = list(csv.DictReader(stream))
         self.assertEqual(len(cells), 2)
@@ -109,6 +110,7 @@ class WholeCalls(unittest.TestCase):
             self.assertEqual(float(cell["clock_ppm"]), 0)
             self.assertEqual(int(cell["timeout_samples"]), 960)
             self.assertEqual(int(cell["failures"]), 5)
+            self.assertEqual(int(cell["corrupt_files"]), 0)
             self.assertAlmostEqual(float(cell["failed_s"]), 0.1)
             self.assertEqual(float(cell["mean_bps"]), 0)
             self.assertEqual(float(cell["pooled_bps"]), 0)
@@ -116,6 +118,57 @@ class WholeCalls(unittest.TestCase):
         previous = (left / "summary.csv").read_bytes()
         run_arm(left, 2, arm="commands")
         self.assertEqual((left / "summary.csv").read_bytes(), previous)
+
+    def set_file_outcome(self, pair, receiver, sender, delivered):
+        # Small complete traces. The sender can give up even if B got the file.
+        corrupt = receiver == "file_corrupt"
+        trace = ("sample,station,event,turn,rx_burst,slots,rung,file_begin,file_end\n"
+                 "100,A,data_sent,1,,1,4,,\n100,A,member,1,,,,,\n"
+                 "800,B,decoded,,,,,,\n800,B,covered,,,,,0,1024\n"
+                 f"800,B,{receiver},,,,,,\n960,A,ack_disposition,1,,,,,\n")
+        if delivered:
+            trace += "960,A,acknowledged,1,,,,0,1024\n"
+        for folder in pair:
+            for path in folder.glob("*-*.csv"):
+                path.write_text(trace + f"960,A,{sender},,,,,,\n", encoding="utf-8")
+            update_rows(folder / "calls.csv", sent_rungs="4=1", covered_bytes=1024,
+                        file_verdict="corrupt" if corrupt else "exact",
+                        acknowledged_bytes=delivered, delivered_bytes=delivered)
+            update_rows(folder / "summary.csv", pooled_bps=8 * delivered / 0.02,
+                        failures=0 if delivered else 5, failed_s=0 if delivered else 0.1,
+                        corrupt_files=5 if corrupt else 0)
+
+    def test_identical_reports_cannot_claim_delivery_after_sender_failure(self):
+        pair = self.copy_pair()
+        self.set_file_outcome(pair, "file_received", "file_sent", 1024)
+        self.check_pair(*pair)
+        for folder in pair:
+            path = folder / "0-1001.csv"
+            path.write_text(path.read_text().replace("file_sent", "transfer_failed"))
+        self.check_pair(*pair, "delivery disagrees with station verdicts")
+
+    def test_exact_file_without_final_ack_is_still_a_failed_call(self):
+        pair = self.copy_pair()
+        self.set_file_outcome(pair, "file_received", "transfer_failed", 0)
+        self.check_pair(*pair)
+        for folder in pair:
+            update_rows(folder / "calls.csv", file_verdict="none")
+        self.check_pair(*pair, "wrong file verdict")
+
+    def test_corrupt_file_is_counted_once_as_a_refusal(self):
+        pair = self.copy_pair()
+        self.set_file_outcome(pair, "file_corrupt", "transfer_failed", 0)
+        self.check_pair(*pair)
+        for folder in pair:
+            update_rows(folder / "summary.csv", corrupt_files=0)
+        self.check_pair(*pair, "wrong corrupt file count")
+
+    def test_hold_requires_silence_on_the_command_field_in_both_logs(self):
+        pair = self.copy_pair()
+        for folder in pair:
+            (folder / "0-1001.csv").write_text(
+                "sample,station,event,ack_rung\n100,B,ack_sent,7\n", encoding="utf-8")
+        self.check_pair(*pair, "command in hold arm")
 
     def test_the_pair_check_rejects_idle_time_even_if_both_reports_agree(self):
         left, right = self.copy_pair()

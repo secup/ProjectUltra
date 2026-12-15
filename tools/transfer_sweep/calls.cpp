@@ -1,6 +1,7 @@
 #include "transfer_sweep/calls.hpp"
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -8,6 +9,7 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #include "base/units.hpp"
@@ -71,6 +73,10 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         if (run.connected_s > 0.0) sample.connect_s = run.connected_s;
         if (run.delivered) sample.delivered_bytes = cell.file_bytes;
         const auto name = std::to_string(row) + "-" + std::to_string(seed) + ".csv";
+        const auto verdict = fileVerdict(run);
+        if (!verdict)
+            throw std::runtime_error("accepted wrong bytes or inconsistent file queue in " + name);
+        sample.file_verdict = *verdict;
         std::ofstream log(plan.output / name);
         auto trace = writeRecords(log, events, cell.file_bytes);
         if (!trace || (run.a_sent && trace->acknowledged != cell.file_bytes) ||
@@ -82,13 +88,15 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
     });
     const auto summary = summarize(samples);
     if (!summary) return std::nullopt;
+    static constexpr auto kFiles = std::to_array<std::string_view>({"none", "exact", "corrupt"});
     for (std::size_t i = 0; i < samples.size(); ++i) {
         const auto& sample = samples[i];
         detail << row << ',' << cell.snr_db << ',' << plan.first_seed + i << ',' << sample.elapsed_s
                << ',';
         if (sample.connect_s) detail << *sample.connect_s;
         detail << ',' << sample.delivered_bytes << ',' << traces[i].sent_rungs << ','
-               << traces[i].acknowledged << ',' << traces[i].covered << '\n';
+               << traces[i].acknowledged << ',' << traces[i].covered << ','
+               << kFiles.at(static_cast<std::size_t>(sample.file_verdict)) << '\n';
     }
     return CellResult{*limits, *summary};
 }
@@ -99,7 +107,7 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
     out << "shannon_bps,raw_bps,occupied_hz,arm,policy,trace,channel,snr_db,initial_rung,"
            "file_bytes,first_seed,seeds,mean_bps,mean_low95,mean_high95,pooled_bps,pooled_low95,"
            "pooled_high95,connect_s,failures,failed_s,worst,geometry,peak,dial_hz,clock_ppm,"
-           "keying,timeout_samples\n"
+           "keying,timeout_samples,corrupt_files\n"
         << std::setprecision(17);
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& [limit, s] = rows[i];
@@ -113,7 +121,8 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
         const auto& radios = plan.cell.radios;
         out << ',' << s.failures << ',' << s.failed_s << ',' << (&rows[i] == &*worst) << ",wide,"
             << kPeak << ',' << radios.dial_hz << ',' << radios.clock_ppm << ','
-            << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << '\n';
+            << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << ','
+            << s.corrupt_files << '\n';
     }
 }
 
@@ -130,7 +139,7 @@ int measureCalls(const Plan& plan) {
     std::ofstream detail(plan.output / "calls.csv");
     if (!detail) return 2;
     detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs,acknowledged_bytes,"
-              "covered_bytes\n"
+              "covered_bytes,file_verdict\n"
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.snrs.size(); ++i) {

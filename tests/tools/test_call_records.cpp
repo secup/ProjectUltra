@@ -180,6 +180,15 @@ ULTRA_TEST(traceIntegrityChecksApplyWithinEachStation) {
     CHECK(!indexTrace(log));
 }
 
+ULTRA_TEST(onlyTheStationsFileCorruptVerdictIdentifiesARefusedFile) {
+    engine::StationEvent event{};
+    event.kind = engine::StationEventKind::TransferFailed;
+    event.transfer_end = engine::TransferEnd::LinkLost;
+    CHECK(observe(event, 'B', 0).event == "transfer_failed");
+    event.transfer_end = engine::TransferEnd::FileCorrupt;
+    CHECK(observe(event, 'B', 0).event == "file_corrupt");
+}
+
 ULTRA_TEST(theStationVerdictDoesNotInventAMissingRung) {
     engine::StationEvent event{};
     event.kind = engine::StationEventKind::AckHeard;

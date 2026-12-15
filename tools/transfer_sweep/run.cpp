@@ -260,9 +260,11 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, CallLog
                         air.card(1).inputLatencySamples(), engine::kDataOfdmGeometry.cp_samples);
     }
     std::vector<std::uint8_t> taken;
-    const bool matches = b.core.takeFile(taken) && taken == file;
+    const bool received = b.core.takeFile(taken);
+    const bool matches = received && taken == file;
     auto result =
         resultOf(end_a, end_b, {configs[0].card.clock_ppm, configs[1].card.clock_ppm}, matches);
+    result.file_taken = received;
     result.elapsed_s = elapsed(result, end_a, end_b, limit, configs[1].card.clock_ppm);
     return result;
 }

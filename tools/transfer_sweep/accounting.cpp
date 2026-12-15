@@ -7,6 +7,7 @@
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
 #include "link/file_stream.hpp"
+#include "transfer_sweep/run.hpp"
 
 namespace ultra::sweep {
 
@@ -96,6 +97,15 @@ void resample(CallSummary& summary, const Totals& total, std::span<const CallSam
 
 }  // namespace
 
+std::optional<FileVerdict> fileVerdict(const TransferResult& run) {
+    if (run.b_received != run.file_taken || run.file_taken != run.file_matches) return std::nullopt;
+    if (run.b_end == engine::TransferEnd::FileCorrupt) {
+        if (run.b_received) return std::nullopt;
+        return FileVerdict::Corrupt;
+    }
+    return run.b_received ? FileVerdict::Exact : FileVerdict::None;
+}
+
 std::optional<CallSummary> summarize(std::span<const CallSample> calls) {
     // A single seed supplies no between-call uncertainty.
     if (calls.size() < 2) return std::nullopt;
@@ -114,6 +124,9 @@ std::optional<CallSummary> summarize(std::span<const CallSample> calls) {
         } else if (call.delivered_bytes != 0) {
             return std::nullopt;
         }
+        if (call.delivered_bytes != 0 && call.file_verdict != FileVerdict::Exact)
+            return std::nullopt;
+        if (call.file_verdict == FileVerdict::Corrupt) ++summary.corrupt_files;
         if (call.delivered_bytes == 0) {
             ++summary.failures;
             summary.failed_s += call.elapsed_s;
