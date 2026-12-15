@@ -159,10 +159,24 @@ today's Connect.
   0.60 s at -16 on AWGN.
 - **Fading: diversity, not length.** A flat Rayleigh fade over the whole signature needs 31 dB
   mean E/N0 for 99 % detection at K = 1, which no length buys at the floor. With the signature's
-  energy over b independent branches: 25.4 dB at b = 2, 21.2 at b = 4 (K = 12). ITU Good's two
-  paths 0.5 ms apart repeat their frequency response every 2 kHz, so the band gives Good about two
-  branches: 0.73 s at -8 dB for 99 % in one shot. Two identical copies a retry apart (beyond Good's
-  coherence time) soft-combined give four: 0.18 s each.
+  energy over b independent branches: 25.4 dB at b = 2, 21.2 at b = 4 (K = 12).
+  - **The band gives at most two, and only to some addresses.** The simulator's Good and Poor are
+    each two rays tau apart (0.5 and 2 ms): at tone f the channel is a + b e^(-j 2 pi f tau), so
+    the band never gives more than two branches. A codeword's share is the eigenvalues of its
+    tones' 2 x 2 Gram matrix, sum over k of v_k v_k^H with v_k = (1, e^(-j 2 pi f_k tau)):
+    13 +- |sum e^(-j 2 pi f_k tau)|. Two equal branches when the phases spread over whole cycles,
+    one when the tones cluster. The 16 tones span 2.11 kHz, barely one cycle at Good's 0.5 ms, and
+    a code meeting the Singleton bound takes every value on any 7 segments, so some addresses
+    cluster whatever fixed hop offset is added (Mac). On Good the effective branches are a
+    property of each address, between one and two: 0.73 s at -8 dB is the two-branch figure, and
+    Good is measured on the worst addresses, not the mean.
+  - **Time gives the rest.** Over the 0.83 s signature the gain's correlation
+    exp(-2 pi^2 sigma^2 t^2) falls to 0.03 on Poor (sigma = 0.5 Hz) and 0.43 on Moderate: their
+    extra branches are time, not band. On Good (sigma = 0.05 Hz) a signature is one time branch.
+  - **Retries are the time diversity for Good.** Its power correlation is 0.67 at 2 s, 0.20 at
+    4 s and 0.08 at 5 s. A retry comes after the call and the answer envelope, at least about
+    5 s later: two copies soft-combined are close to independent, twice the branches (0.18 s each
+    at four).
 
 ### The signature, from the physics
 
@@ -173,7 +187,8 @@ today's Connect.
   coherent segments lose on Poor, shorter ones pay the noncoherent combining loss (1.1 dB from
   K = 4 to K = 12). Segment: 3072 samples, 64 ms.
 - **Spread over the band.** Each segment is one tone, its frequency chosen by the address: the
-  energy visits the whole band, which is where Good's two branches and Poor's five come from.
+  energy visits the band, which is where Good's up-to-two branches come from (Poor's extra ones
+  are time, above).
   Tones 140.625 Hz apart from 468.75 Hz (whole cycles in a segment, so orthogonal), the 16-FSK
   plan, so tx and the filters already carry it.
 - **A short code with distance.** The call's content, the callee's 24-bit hash and the caller's
@@ -191,9 +206,10 @@ today's Connect.
     rays, 5.1 against 2.0 in relative energy). A faded segment is weak evidence, not evidence
     against; only comparing whole codewords weighs it right.
 - **Length.** 13 x 64 ms = 0.832 s. Against noise the test needs 16.8 dB (13 segments at
-  alpha = 1e-6), 0.25 s at -12 dB on AWGN: 5 dB to spare; -17 dB at 99 %, and Good -8 dB at 99 %
-  in one shot. The decode's own error rate at these energies, and the false-acceptance rate of
-  calls at distance 7 under fading, are measured (below), not assumed.
+  alpha = 1e-6), 0.25 s at -12 dB on AWGN: 5 dB to spare; -17 dB at 99 %. Good -8 dB at 99 % in
+  one shot holds for addresses with two branches; a clustered address leans on the retry. The
+  decode's own error rate at these energies, and the false-acceptance rate of calls at distance 7
+  under fading, are measured (below), not assumed.
 
 This is orthogonal tone signalling, derived, not defaulted: a coherent spread waveform would gain
 up to 2 dB on AWGN (K = 1 against K = 12) but needs phase tracking that Poor's Doppler defeats over
@@ -303,15 +319,23 @@ margin `x - theta_r` at which r takes over from the rung below is then derived, 
 
 1. **Detection alone** (frame-level, `sim::Air`): the signature's detection and false-alarm rates
    against the predictions above. AWGN -18 to -10 dB, Good and Poor -12 to -6 dB, +-100 Hz,
-   +-200 ppm. False answers on hours of noise, on other stations' chirps and answers, and on
+   +-200 ppm, Good on the addresses whose Gram matrix gives the fewest branches as well as on
+   random ones. False answers on hours of noise, on other stations' chirps and answers, and on
    loud calls to addresses at distance 7 under fading (the near-miss case, measured separately
    from noise), with the address decode's error and the deaf-after's.
 2. **The rung pick's inputs**: `theta_r`, `sigma_m` and `sigma_c` per class, on seeds of their
    own, frozen.
+   The call inherits the chirp's own misses: on Good, 1.5-2 % of 16-FSK frames' chirps are never
+   found even at -5 to -4 dB (`robust_fer`, sync's to investigate), a floor on the call's miss
+   rate that no signature length moves.
 3. **Connect A/B** (`connect_sweep`, today's handshake against proposal A, matched seeds): the
    SPEC matrix, the floors (AWGN -12, Good -8), PTT and VOX. Rules declared before the run:
    connect rate no worse at the floors and every cell, median connect time, the share under 11 s,
    false answers per hour of noise. The decision goes to the owner.
+4. **What the call does not move.** At both gates the tone ACK, not the data frame, is the weaker
+   link (`ack_probe`, 400 trials: lost 5 % at -12 dB AWGN, 38 % at -13, 85 % at -14, 14.8 % at
+   Good -8; the 16-FSK data frame alone 0.5 % at -12 and 9 % at Good -8). A faster connect does
+   not lower the session floor; that is the ACK's work.
 
 ## What rx listens for
 
