@@ -101,8 +101,14 @@ only if the soft candidate wins the measurements.
     tail. A repeated slot gives every copy the same value; a punctured slot is on no air bit.
   - Extrinsic on air bit a = `air_posterior[a] - air_llrs[a]`, the caller's subtraction. The
     estimator decides which it wants. Re-estimating on the posterior lets a wrong decision confirm
-    the estimate that produced it; the extrinsic keeps the bit's own channel reading out (the
-    turbo principle).
+    the estimate that produced it; the subtraction removes the bit's own channel reading from its
+    posterior's direct term (the turbo principle), but not from what it fed the other bits over
+    the iterations, which comes back through them. Measured (Codex on 5e241f86, failed frames,
+    BPSK/AWGN): the sign of posterior - input disagreed with the posterior of a decode with that
+    one input erased on 8-26 % of sampled bits (R1/4 at 0.5 dB about 10 %, R1/2 at 0.5 dB about
+    25 %). So the extrinsic is not a leave-one-out reading; an estimator that needs one judges on
+    held-out observations or the next frame. On a repeated slot, the subtraction removes this
+    copy's reading only: the slot's channel value is the copies' sum.
   - Known bits come back infinite, as the decoder holds them.
 - **How.** `siso` takes an optional `SisoCoded` (two K + 3 spans). When it is given, the
   backward pass also keeps the best path through each parity value (same metrics, one more max
