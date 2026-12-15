@@ -216,7 +216,7 @@ its timing to a fraction of a sample, and its CFO over +-100 Hz to 0.04 Hz rms a
   n - k + 1 (the Singleton bound, met here) maps any k of its segments one to one onto all
   16^k symbol tuples. So a codeword whose symbols on k segments are all below 15 has a neighbour
   whose symbols there are exactly one tone higher: shifted by one spacing the two agree on k
-  segments, and the shifted distance drops to n - 2k + 1 (Codex). Each signature keeps its
+  segments, so the shifted distance is at most n - k, 6 for the call (Codex). The call keeps its
   chirp, which fixes the CFO to a fraction of a tone before any test.
 - The later frames keep their chirp: every robust control frame starts with one, and it gives
   their own timing and CFO.
@@ -230,12 +230,21 @@ its timing to a fraction of a sample, and its CFO over +-100 Hz to 0.04 Hz rms a
    identical and soft-combined; the callee sums each candidate's segment likelihoods across
    copies at their known spacing.
 2. **Answer** (callee), at `not_before` from the call's end and the caller's deaf-after: its own
-   chirp, then a (14, 8) Reed-Solomon code (its own generator and length: an idle station tests
-   13-segment calls, and an answer read as one decodes to a hash at random, 2^-24 its own) of
-   its hash, its deaf-after (4 bits) and the rung it names for frame 3, picked from its
-   measurement of the call (below). The caller tests chirps in the answer envelope (`L`, 1.5 s)
-   only, knowing the hash it expects. 2.117 s: 57,600 + 43,008 + 1,024 samples. Without its chirp
-   the answer would need a blind CFO search, and so the shift-safe code no length-14 code is.
+   chirp, then a (14, 8) Reed-Solomon code of its hash, its deaf-after (4 bits) and the rung it
+   names for frame 3, picked from its measurement of the call (below). The caller tests chirps in
+   the answer envelope (`L`, 1.5 s) only, knowing the hash it expects. 2.117 s: 57,600 + 43,008 +
+   1,024 samples.
+   - **The answer's tones are not the call's.** A different code is no role marker: punctured to
+     13 segments, the (14, 8) code and the (13, 7) call code share a subspace of dimension at
+     least 8 + 7 - 13 = 2, so at least 256 answers would read as exact calls to some address
+     (Codex). The answer's 16 tones sit 62.5 Hz above the call's (531.25 to 2640.625 Hz): a
+     whole 4 cycles in a 64 ms segment, so each is orthogonal to every call tone, and a call
+     detector sees an answer as no energy at all. The chirp leaves at most the 4.8 Hz phantom,
+     well inside half that offset.
+   - **The chirp is a choice here, not a necessity.** The caller knows the hash, so it tests the
+     2^8 answers of one address, not the whole address book: the impossibility above does not
+     cover that conditional codebook. A chirpless answer would need a shift-safe conditional
+     code, shown, and saves 1.2 s; it is not in this proposal.
 3. **Caller's frame** at that rung: its 24-bit hash in clear (the callee cannot key a CRC it
    does not know), its deaf-after, waveform mask, forced rung and codewords, and the rung it
    names for frame 4 from its measurement of the answer. 60 bits: a short control frame (160
