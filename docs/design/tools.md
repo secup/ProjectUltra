@@ -635,68 +635,66 @@ robust_fer --self-test
   decoded at -40 dB), a smoke run (DQPSK R1/4 at 10 dB AWGN, 4 frames over two jobs, every one
   decoded) and eight command lines it must refuse.
 
-Measured (2026-12-15, v2 at ab78e58f, macOS, Release; 200 frames a point, seeds 52001-52200, dial
-7.3 Hz, 0 ppm). The rows are these invocations, each with `--frames 200 --seed 52001 --jobs 6`:
+Measured (2026-12-15, v2 at e0bf78b7, macOS, Release; 200 frames a point, seeds 52001-52200, dial
+7.3 Hz, 0 ppm). The rows are these invocations, each with `--frames 200 --seed 52001 --jobs 3`:
 
 ```
-robust_fer --rung 1 --snr-db -16,-15,-14,-13,-12,-11,-10,-9,-8 --fading awgn
-robust_fer --rung 1 --snr-db -13,-12.75,-12.5,-12.25,-12 --fading awgn
+robust_fer --rung 1 --snr-db -16,-15,-14,-13,-12.75,-12.5,-12.25,-12,-11,-10,-9,-8 --fading awgn
 robust_fer --rung 1 --snr-db -12,-11,-10,-9,-8,-7,-6,-5,-4 --fading good
-robust_fer --rung 2 --snr-db -12,-11,-10,-9,-8,-7,-6,-5,-4 --fading awgn
-robust_fer --rung 2 --snr-db -11,-10.75,-10.5,-10.25,-10 --fading awgn
+robust_fer --rung 2 --snr-db -12,-11,-10.75,-10.5,-10.25,-10,-9,-8,-7,-6,-5,-4 --fading awgn
 ```
 
 FER (frames failed of 200); in brackets, on Good, the frames whose chirp rx never reported. Every
-AWGN chirp was found, down to -16 dB.
+AWGN chirp was found, down to -16 dB, and no row had a wrong acceptance.
 
 | SNR dB | 16-FSK R1/4, AWGN | 16-FSK R1/4, ITU Good | 16-FSK R1/2, AWGN |
 | ---: | ---: | ---: | ---: |
 | -16 to -14 | 1.000 | | |
-| -13 | 0.935 | | |
-| -12.75 | 0.670 | | |
-| -12.5 | 0.285 | | |
-| -12.25 | 0.070 | | |
-| -12 | 0.005 | 0.635 (22) | 1.000 |
-| -11 | 0 | 0.435 (16) | 0.740 |
-| -10.75 | | | 0.480 |
-| -10.5 | | | 0.170 |
-| -10.25 | | | 0.035 |
-| -10 | 0 | 0.255 (12) | 0 |
-| -9 | 0 | 0.165 (11) | 0 |
-| -8 | 0 | 0.090 (8) | 0 |
-| -7 | | 0.060 (6) | 0 |
-| -6 | | 0.030 (4) | 0 |
+| -13 | 0.920 | | |
+| -12.75 | 0.675 | | |
+| -12.5 | 0.280 | | |
+| -12.25 | 0.045 | | |
+| -12 | 0.005 | 0.615 (22) | 1.000 |
+| -11 | 0 | 0.455 (16) | 0.780 |
+| -10.75 | | | 0.490 |
+| -10.5 | | | 0.190 |
+| -10.25 | | | 0.040 |
+| -10 | 0 | 0.255 (12) | 0.015 |
+| -9 | 0 | 0.170 (11) | 0 |
+| -8 | 0 | 0.100 (8) | 0 |
+| -7 | | 0.050 (6) | 0 |
+| -6 | | 0.025 (4) | 0 |
 | -5 | | 0.020 (4) | 0 |
 | -4 | | 0.015 (3) | 0 |
 
-- **The 50 % and 10 % FER points**, on the 0.25 dB grids where there is one: R1/4 AWGN -12.64 and
-  -12.31 dB (-12.67 and -12.39 on the 1 dB grid alone), R1/4 Good -11.32 and -8.17, R1/2 AWGN
-  -10.77 and -10.41 (-10.85 and -10.54). Each AWGN curve falls from 93.5 % (R1/4) or 74 % (R1/2)
-  to under 1 % in 1 dB; on Good the slope is a fade's, 8 dB from 64 % to 1.5 %.
+- **The 50 % and 10 % FER points**: R1/4 AWGN -12.64 and -12.35 dB, R1/4 Good -11.28 and -8.00,
+  R1/2 AWGN -10.76 and -10.39. Each AWGN curve falls from 92 % (R1/4) or 78 % (R1/2) to 1.5 % or
+  under in 1 dB; on Good the slope is a fade's, 8 dB from 62 % to 1.5 %.
 - **Ceilings** (SPEC): Shannon's limit in 3 kHz at the rung's information rate (480 bits on 480
   or 240 symbols of 21.3 ms: 46.9 and 93.75 bps, the chirp aside) is -19.6 dB for R1/4 and -16.6
   dB for R1/2. The R1/4 frame's 50 % point lies 7.0 dB above its limit, R1/2's 5.8 dB.
 - **The readings** lie within 0.07 dB of the SNR on AWGN (the chirp leaves at 16-FSK's level, the
   PEP), and 0.07-0.43 dB above it on Good, where the frames whose chirp faded out read nothing.
-- **From -5 dB on Good every failure is a missed chirp**, 1.5-2 % of the frames: the receiver
-  reported no event for them at all (checked at -6 to -4 dB); on AWGN no chirp was missed.
+- **From -5 dB on Good every failure is a missed chirp**, 1.5-2 % of the frames: rx reported no
+  event at their chirp; on AWGN no chirp was missed.
 - **A clock offset costs R1/4 up to 0.4 dB.** A rung-1 burst has one member, and the drift model
   learns only from bursts of two or more (`sync::ClockTracker::addBurst`), so a call on rung 1
-  reads every 10.24 s frame at ratio 1 as here: at 100 ppm (the gates' second rows) -12.5 dB fails
-  56 % and -12 dB 2.5 % (0 ppm: 28.5 % and 0.5 %), the 50 % point 0.17 dB higher; at 200 ppm
-  82.5 % at -12.5, 14 % at -12, 0 at -11.5, 0.37 dB higher (`--clock-ppm 100` and `200`, the same
-  seeds).
+  reads every 10.24 s frame at ratio 1 as here. At 100 ppm (the gates' second rows) -12.75 dB fails
+  90 %, -12.5 dB 47.5 % and -12 dB 1.5 % (0 ppm: 67.5, 28 and 0.5 %), the 50 % point at -12.51 dB,
+  0.13 dB higher; at 200 ppm -12.5 dB fails 88 %, -12 dB 20 % and -11.5 dB 1 %, the 50 % point at
+  -12.21 dB, 0.43 dB higher (`--clock-ppm 100` and `200`, the same seeds).
 - **Against the gates.** On AWGN the M2 and M3 gates' -12 dB sits 0.6 dB above R1/4's 50 % point:
   a frame sent once fails 1 in 200 there, and nearly all by -13 dB. The tone ACK on the same scale
   (`ack_probe fer --dial-hz 7.3 --trials 400 --seed 52001`: a genie acceptance, the ACK anywhere in
   a 1.5 s window) fails 5 % at -12 dB, 38 % at -13 and 85 % at -14: below -12.5 dB the data frame
   goes first, at the gate's own -12 dB the ACK loses the more. On Good there is no cliff: at the
-  -8 dB gate the frame fails 9 % (8 of the 18 with no chirp found), and the ACK 14.8 % (27 % at
-  -10, 48 % at -12); the data frame's 50 % point is 3.3 dB below the gate.
+  -8 dB gate, R1/4's 10 % point, the frame fails 10 % (8 of the 20 with no chirp found), and the
+  ACK 14.8 % (27 % at -10, 48 % at -12); the data frame's 50 % point is 3.3 dB below the gate.
 - **Cost**: one thread runs a rung-1 frame (13.5 s of air with the lead and the trail) in 0.44 s of
-  CPU, a rung-2 frame (8.3 s) in 0.27 s, 0.6 and 0.4 s on a shared machine, decoded or not (the
-  decodes of the shapes tried first cost little next to the air and the receiver's front end); six
-  jobs ran a 1800-frame curve in 2.3 min (rung 1) and 1.4 min (rung 2) on an otherwise idle machine.
+  CPU on an otherwise idle machine, a rung-2 frame (8.3 s) in 0.27 s, decoded or not (the decodes
+  of the shapes tried first cost little next to the air and the receiver's front end). The rows
+  above ran at three niced jobs on a shared machine: 2400 rung-1 frames in 8.0 min (0.56 s of CPU
+  a frame), 2400 rung-2 frames in 4.5 min (0.33 s).
 
 ## station_live
 
