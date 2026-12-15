@@ -80,6 +80,19 @@ mixed by -CFO and read by one FFT.
   carrier step the 2 or 4 steps'; `softBits` turns them into the bit LLRs. Two receptions of one
   frame, each with its own noise, combine by adding them: their likelihoods multiply (rx's joined
   receptions, docs/design/rx.md).
+- **Soft bits given a prior** (`softBits` and `marginalise` with a prior; an empty prior is none,
+  the same code): rx's iterative demapping (docs/design/rx.md, Decode). Each bit's extrinsic LLR:
+  its group's hypotheses weighed by the a priori log-probabilities of their labels' other bits,
+  never by the bit's own. Each other bit enters as its log-probability less the larger of its two,
+  min(L, 0) for a 0 and min(-L, 0) for a 1 (L = ln P(0) - ln P(1)). That weight is exact, not an
+  approximation: the subtracted constant is the same for every hypothesis and cancels in the ratio,
+  and it costs no exp or log (a hypothesis's weight is a sum of these minima). The marginalisation
+  over the hypotheses is unchanged: the same exact log-sum-exp as without a prior (the larger term
+  plus log1p(exp(-|a - b|)), one exp and one log1p per hypothesis and bit), log-MAP, not max-log or
+  min-sum. So the bit's own prior plus its extrinsic LLR is its exact posterior; a certain bit (L
+  infinite) weighs 0 or -inf, ruling out the hypotheses it contradicts with no inf - inf and no
+  clip; and a group of one bit reads the same under any prior (it has no other bits to learn
+  from). Shared by every robust modulation through `SoftSymbols`.
 - **Residual CFO (DPSK).** The chirp's phantom leaves up to 5.8 Hz (ITU Poor), which turns a
   symbol by 0.78 rad: DBPSK would lose 3 dB and DQPSK fail. Every step is a multiple of 2 pi / M
   from the first, so z^M (z = y_now conj(y_prev)) turns by M times the residual rotation whatever
@@ -183,6 +196,13 @@ frame cut halfway by digital silence gives the whole frame's soft bits and carri
 heard half (within 10 %) and none after. The tone ACK (`tests/phy/test_ack_tone.cpp`): its sync is a
 Costas array (distinct tones, every displacement between two of its symbols distinct); an ACK is
 its sync's tones, then its bits exactly as `fsk16Modulate` sends them, `ackSamples` long.
+Soft bits given a prior (`tests/phy/test_soft_bits_prior.cpp`, 16-FSK's labels, random metrics
+and priors): extrinsic plus own prior equals the brute-force posterior; a bit's own prior never
+moves its LLR while the others' do; no prior (zeros) reads as `marginalise` and a one-bit group
+exactly so under any prior; three certain bits leave the fourth the log ratio of the two tones they
+allow, finite; `softBits` gives each group its own priors. Ignoring the prior in `marginalise`
+fails the posterior, own-prior and certain-bit tests (Mac); giving every group the first group's
+priors fails the per-group one.
 
 ## Tone ACK (M3)
 

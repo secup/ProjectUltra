@@ -57,6 +57,7 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
         longest = std::max(longest, frameSamples(shape));
     }
     combiner_ = CopyCombiner(std::move(related));
+    reserveDemapping();
     // A chirp is reported within the detector's lag of its start, and its frame follows it.
     detection_span_ = detector_.reportLag();
     keep_ = detection_span_ + longest + kStepSamples +
@@ -277,18 +278,6 @@ void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) 
     }
 }
 
-// The block in llrs_: with the frame's known bits pinned first when it has some for this shape,
-// then free, for a frame that is not the expected one.
-fec::DecodeOutcome RobustReceiver::decodeBlock(std::size_t shape, std::span<std::uint8_t> info) {
-    if (known_ != nullptr) {
-        assert(known_->values.size() == info.size() && known_->mask.size() == info.size());
-        const fec::DecodeOutcome pinned = codecs_[shape].decode(
-            llrs_, check_, info, {.values = known_->values, .mask = known_->mask});
-        if (pinned.stop == fec::DecodeStop::Accepted) return pinned;
-    }
-    return codecs_[shape].decode(llrs_, check_, info);
-}
-
 // One of the candidate's frames (0: its chirp's own; k: its member k) as one shape.
 RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
                                  phy::ResidualCfo residual, std::size_t member) {
@@ -307,7 +296,7 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
     quality_ = quality;
     const double information = phy::bitInformation(llrs_);
     std::vector<std::uint8_t> info(expected.code.info_bits / 8);
-    const fec::DecodeOutcome outcome = decodeBlock(shape, info);
+    const fec::DecodeOutcome outcome = decodeBlock(shape, demodulator_.symbols(), info);
     const bool decoded = outcome.stop == fec::DecodeStop::Accepted;
     if (!decoded) info.clear();
     const double end = first + heard(frameSamples(expected), candidate.clock_ratio);
