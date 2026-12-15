@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from paired_calls import report
+from paired_calls import commanded_split, read_turns, report
 from test_compare_receivers import fixture
 from test_paired_calls import read, traced_turn, write
 
@@ -52,6 +52,32 @@ def transmitted(root, turns, seed=1001):
     write(root / f"0-{seed}.csv", records)
     call["sent_rungs"] = " ".join(f"{r}={sent[r]}" for r in sorted(sent))
     write(root / "calls.csv", calls)
+
+
+class CommandSplit(unittest.TestCase):
+    def split(self, hold, commands):
+        with TemporaryDirectory() as tmp:
+            a, b = (Path(tmp) / name for name in ("hold.csv", "commands.csv"))
+            write(a, hold)
+            write(b, commands)
+            return commanded_split(read_turns(a, 0), read_turns(b, 0))
+
+    def test_no_call_on_either_station_cannot_prove_a_command(self):
+        hold = traced_turn(1) + traced_turn(2)
+        commands = traced_turn(1, request=5) + traced_turn(2, rung=5, epoch=1)
+        self.assertTrue(self.split(hold, commands))
+        for station in ("A", "B"):
+            with self.subTest(station=station):
+                absent = [dict(e, call=0) if e["station"] == station else e for e in commands]
+                self.assertFalse(self.split(hold, absent))
+
+    def test_first_different_data_after_one_arm_ends(self):
+        first = traced_turn(1, request=5)
+        moved = traced_turn(2, rung=5, epoch=1)
+        self.assertTrue(self.split(traced_turn(1), first + moved))
+        self.assertFalse(self.split(traced_turn(1), first + traced_turn(2)))
+        self.assertFalse(self.split(traced_turn(1), traced_turn(1) + moved))
+        self.assertFalse(self.split(traced_turn(1) + traced_turn(2), first))
 
 
 class CommandEvidence(unittest.TestCase):

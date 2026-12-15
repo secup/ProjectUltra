@@ -725,8 +725,11 @@ first different DATA transmission must use the rung requested by B on the
 previous turn. A must hear that same ACK, apply it and accept the move.
 Check the order on each station's own clock. B must settle the burst before
 its ACK ends. A must apply the move before the next chirp, and the new
-rung and epoch must reach the air. B must send no rung command in
-the hold arm. To check existing matched reports use `--require-command`
+rung and epoch must reach the air. Require a nonzero call generation at
+each station. If hold finishes first, the next DATA on the commands arm
+can still prove the move. An ACK without that next transmission cannot.
+B must send no rung command in the hold arm. To check existing matched
+reports use `--require-command`
 in place of `--decisions` below. A short file or a weak link can legitimately
 have no move, so run this check on the strong multi-turn case.
 

@@ -234,12 +234,12 @@ def applied_command(turn, following):
     # Compare only times and call IDs from the same station. A's recut
     # happens at the disposition, before the new burst starts on the air.
     return (closed["station"] == sent["station"] == "B" and
-            closed["call"] == sent["call"] and bool(sent["call"]) and
+            closed["call"] == sent["call"] and sent["call"] not in ("", "0") and
             int(closed["sample"]) < int(sent["sample"]) and sent["ack_type"] == "ack" and
             all(sent[k] and sent[k] == heard[k] for k in word) and
             all(e["station"] == "A" for e in (before, heard, move, following)) and
             heard["disposition"] == "applied" and move["accepted"] == "1" and
-            bool(before["call"]) and
+            before["call"] not in ("", "0") and
             all(e["call"] == before["call"] for e in (heard, move, following)) and
             int(before["sample"]) < int(heard["sample"]) == int(move["sample"])
             <= int(following["chirp_at"]) < int(following["sample"]) and
@@ -254,11 +254,13 @@ def applied_command(turn, following):
 def commanded_split(hold, commands):
     # Once DATA differs, the two receivers need not observe the same fade.
     previous = None
-    for a, b in zip(hold, commands):
-        if any(evidence(a, kind) != evidence(b, kind) for kind in DATA):
+    for a, b in zip_longest(hold, commands):
+        if b is None:
+            return False  # No transmission to prove the command took effect.
+        if a is None or any(evidence(a, kind) != evidence(b, kind) for kind in DATA):
             following = b["data_sent"][0]
-            return (previous is not None and following["rung"] != a["data_sent"][0]["rung"]
-                    and applied_command(previous, following))
+            different = a is None or following["rung"] != a["data_sent"][0]["rung"]
+            return previous is not None and different and applied_command(previous, following)
         previous = b
     return False
 
