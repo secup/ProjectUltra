@@ -441,11 +441,14 @@ sequence wrap before changing rate in a station.
   comparison).
 - **Hold is the settled rung; the command is link's.** `burst` returns rate's wish, the settled
   rung to hold, and the engine passes it to `link::RungCommander::want`, which owns the one
-  outstanding command: it repeats it in every ACK until a DATA member decodes at it, ignores a
-  wish while one is outstanding (rate asks again after the next burst), and never puts the rung it
-  holds as the sender's on the air (a command naming the sender's own rung reads as unheard,
-  `link/turns.cpp`, and two unheard step the sender down). So a missed command is repeated by
-  link, a sender's own step-down is followed by link, and the controller keeps no target.
+  outstanding command and never puts the rung it holds as the sender's on the air (a command
+  naming the sender's own rung reads as unheard, `link/turns.cpp`, and two unheard step the sender
+  down). Between OFDM rungs every decoded descriptor retires the outstanding command before
+  `want` (agreed 2026-12-15, the engine's at S5b wiring): a command the sender missed is said again
+  only when this burst's evidence wishes it again, so every up command on the air has its own
+  eligible burst behind it and the controller is the only author of climbs (a repeat through a
+  fade burst would climb on a burst that carried nothing). A decode at any rung other than the
+  one held retires it too (the sender moved: #234's fix).
 - **Settlement.** A decoded descriptor settles its rung. A lost one keeps the last settled rung
   (initially the connect pick), adds nothing to the window (its slots may be wrong-shape reads)
   and holds.
