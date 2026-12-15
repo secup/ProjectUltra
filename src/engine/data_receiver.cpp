@@ -187,10 +187,18 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const auto first_member = std::find_if(events.begin(), events.end(),
                                            [](const rx::RxEvent& e) { return !isDescriptor(e); });
     if (first_member == events.end()) {
-        // A decoded descriptor alone still settles its rung (rule (b), engine.md).
-        if (wishes_ && events.front().kind == rx::RxEventKind::DescriptorDecoded &&
-            events.front().descriptor)
-            outcome.scripted = wishes_->descriptorOnly(commander_, events.front().descriptor->rung);
+        // A decoded descriptor alone still settles its rung (rule (b), engine.md): the commander
+        // follows it, as it follows a decoded member, so the next burst is expected there.
+        // Nothing is measured or answered.
+        if (events.front().kind == rx::RxEventKind::DescriptorDecoded &&
+            events.front().descriptor) {
+            const RungCode rung = events.front().descriptor->rung;
+            const rx::FrameEvidence& chirp = events.front().evidence;
+            burst_clock_ratio_ = chirp.clock_ratio;
+            static_cast<void>(commander_.burst(
+                chirp.start - input_latency, chirp.chirp_order == sync::ChirpOrder::DownUp, rung));
+            if (wishes_) outcome.scripted = wishes_->descriptorOnly(commander_, rung);
+        }
         return std::nullopt;
     }
     const std::optional<RungCode> read_at =

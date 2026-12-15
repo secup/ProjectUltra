@@ -424,8 +424,9 @@ On an OFDM call the data receiver closes each burst in this order (`OfdmWishes`)
   the count, whose noise would read as a fade, out of the controller should that change.
 - **A descriptor alone** (defensive: rx closes a burst only once every slot of its shape has its
   event, `OfdmBurstReader::done`, the stream's end failing the rest). A burst closed on its decoded
-  descriptor before any member would be settled and counted, and retire the command (step 2), but
-  never be weighed: its members' absence is rx's, not the channel's, and rate's `weigh` would read
+  descriptor before any member would be settled and counted, the commander following its rung as
+  from a decoded member (the next burst is expected there; nothing is answered), and retire the
+  command (step 2), but never be weighed: its members' absence is rx's, not the channel's, and rate's `weigh` would read
   the announced members as a total fade. The controller is not told: its settled rung follows at its
   next weighed burst, which carries its own descriptor or read rung and its own accepted flag, and
   it makes no wish in between, so nothing decides on the stale settlement. A scripted wish it
