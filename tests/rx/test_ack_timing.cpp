@@ -106,6 +106,37 @@ ULTRA_TEST(anAckAtTheWindowsLastStartDecodesThroughADelayedChannel) {
     }
 }
 
+// The word sets the timing and the event is the same whatever the pushes' sizes (1, 480 and 4096
+// samples, and all at once): an ACK whose sync is 20 dB under its data, a quarter into its window
+// at 10 dB (AWGN); at the window's last start through ITU Moderate at 15 dB, where its best word
+// lies past the window's last start; and heard at the end of the word timing's reach past it (256
+// samples, AWGN 10 dB), where its best word is the last start weighed. A decision reads every word
+// up to the word timing's reach past its sync, within the window's, and waits for the last of them
+// with no slack: one that came sooner would decide on fewer words, or on unread samples, in short
+// pushes.
+ULTRA_TEST(theWordsTimingIsTheSameWhateverThePushes) {
+    const std::array<std::size_t, 3> offsets{kAckWindow / 4, kAckWindow, kAckWindow + 256};
+    const std::array<Air, 3> airs{Air{.snr_db = 10.0, .seed = 57481},
+                                  Air{.snr_db = 15.0, .fading = sim::kItuModerate, .seed = 57482},
+                                  Air{.snr_db = 10.0, .seed = 57483}};
+    for (std::size_t i = 0; i < offsets.size(); ++i) {
+        SentAck sent = test::ackAt(offsets[i], airs[i].seed);
+        fadeSync(sent, 20.0);
+        const Heard heard = test::overTheAir(sent.audio, airs[i]);
+        const std::vector<AckEvent> whole = test::receive(sent, heard);
+        CHECK(whole.size() == 1);
+        if (whole.size() != 1) continue;
+        CHECK(whole[0].decoded && timingError(whole[0], sent, heard) <= 128.0);
+        for (const std::size_t chunk : {std::size_t{1}, std::size_t{480}, std::size_t{4096}}) {
+            const std::vector<AckEvent> pieces = test::receive(sent, heard, chunk);
+            CHECK(pieces.size() == 1);
+            if (pieces.size() != 1) continue;
+            CHECK(pieces[0].decoded == whole[0].decoded && pieces[0].start == whole[0].start);
+            CHECK(pieces[0].early == whole[0].early && pieces[0].attempts == whole[0].attempts);
+        }
+    }
+}
+
 // ITU Poor at 15 dB: the channel decorrelates within the ACK (1 Hz Doppler), so a fade over the
 // sync under strong data is common; every one of 40 ACKs at uniform places decodes.
 ULTRA_TEST(acksOverPoorFadingDecodes) {

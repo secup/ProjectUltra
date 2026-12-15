@@ -62,8 +62,8 @@ class AckReceiver {
     // The next audio, as the sound card delivered it. The window's event comes in the push that
     // takes the stream to the latest ACK's end (`to` plus its length) plus decisionLag(), or
     // sooner: to the end of a word whose sync clears what noise alone reaches in the window, plus
-    // decisionLag(), if the block at the timing up to it checks. The same whatever the pushes'
-    // sizes.
+    // decisionLag() (no later than the latest's), if the block at the timing up to it checks. The
+    // same whatever the pushes' sizes.
     void push(std::span<const float> audio, std::vector<AckEvent>& events);
 
     SampleTime decisionLag() const;
