@@ -12,6 +12,7 @@
 #include "audio/playout.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "engine/call_trace.hpp"
 #include "rx/rx_event.hpp"
 #include "wire/station.hpp"
 
@@ -41,6 +42,10 @@ struct StationSettings {
     // (data_geometry.hpp, framesRenderedAhead). The default is the slowest supported station's
     // (a Pi 5, ~3-4x the Windows desktop's 30-90 ms per frame), with margin.
     SampleTime frame_render_bound = 12'000;
+    // The call trace's room (call_trace.hpp): 0, off, records nothing. A tool sizes it for what it
+    // drains between takeTraces calls; a record that finds it full is lost and latches
+    // traceOverflowed.
+    std::size_t trace_capacity = 0;
     bool take_calls = true;  // answer a Connect addressed to this station
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
@@ -151,6 +156,16 @@ class StationCore {
 
     // Frontend, one thread: moves the events since the last poll into `events`; returns how many.
     std::size_t poll(std::span<StationEvent> events);
+
+    // The call trace (StationSettings::trace_capacity), frontend thread: moves the records since
+    // the last take into `records`; returns how many. Taking never decides anything.
+    std::size_t takeTraces(std::span<CallTrace> records);
+    // A record was lost to a full trace: the run's trace is incomplete.
+    bool traceOverflowed() const;
+    // Ends the trace: an ACK window still open gets its Pending verdict, then takeTraces drains
+    // what is left. For a tool's forced end, with the station no longer running (Threads: after
+    // stop()); the station records nothing after it.
+    void finishTrace();
 
     // Samples the card has delivered: the station's clock.
     SampleTime now() const;

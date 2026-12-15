@@ -30,6 +30,19 @@ struct AckJob {
     wire::AckWord word;
     std::uint32_t key;
     SampleTime not_before;
+    std::uint32_t rx_burst = 0;  // the burst it answers (the call trace's)
+};
+
+// A burst the receiver closed, answered or not (the call trace's Settled): its descriptor lost
+// or not, its members read at `read_rung` (none when only a descriptor came).
+struct BurstSettled {
+    std::uint32_t rx_burst;
+    SampleTime chirp_at;  // the anchor's sync, in air time
+    std::optional<RungCode> read_rung;
+    std::optional<RungCode> descriptor_rung;
+    std::optional<std::uint8_t> descriptor_epoch;
+    std::uint16_t decoded;  // members decoded and accepted by wire
+    std::uint16_t failed;   // the other members
 };
 
 // What one event did.
@@ -39,6 +52,10 @@ struct DataOutcome {
     std::optional<AckJob> ack;  // the burst closed with an end to answer from
     // Which rung each mark names changed: the engine installs the new expectation.
     bool expectation_changed = false;
+    std::uint32_t rx_burst = 0;           // the burst this event is read in (the trace's)
+    std::optional<BurstSettled> settled;  // the burst this event closed
+    // Stream intervals ARQ delivered on this event, in order.
+    std::vector<link::ArqSender::Interval> covered;
 };
 
 class DataReceiver {
@@ -79,7 +96,7 @@ class DataReceiver {
     std::span<const std::uint8_t> file() const { return file_.file(); }
 
    private:
-    std::optional<AckJob> close(SampleTime input_latency);
+    std::optional<AckJob> close(SampleTime input_latency, DataOutcome& outcome);
     std::pair<std::optional<RungCode>, std::optional<RungCode>> marks() const;
 
     wire::StationHash me_;
@@ -95,7 +112,9 @@ class DataReceiver {
     std::optional<rate::RobustRate> rate_;
     const rx::DataReducer* reducer_;
     bool closing_ = false;
-    double burst_clock_ratio_ = 1.0;  // the closing burst's, read by the commander's BurstLength
+    double burst_clock_ratio_ = 1.0;
+    std::uint32_t bursts_closed_ = 0;  // the call trace's rx_burst  // the closing burst's, read by
+                                       // the commander's BurstLength
     // The burst being read: its events (rx reports them in order, all at one shape), and whether a
     // member decoded but wire refused it (rate then counts it as not decoded).
     std::vector<rx::RxEvent> burst_;

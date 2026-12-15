@@ -59,6 +59,34 @@ const tx::OfdmDescriptorShape& descriptorShape() {
     return shape;
 }
 
+// The burst as the trace reports it: the descriptor's verdict, the members' shape, and how many
+// decoded (a member wire refused counts as not decoded, as rate counts it).
+BurstSettled settlementOf(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
+                          std::uint32_t rx_burst, SampleTime input_latency) {
+    assert(!events.empty());
+    BurstSettled settled{.rx_burst = rx_burst,
+                         .chirp_at = events.front().evidence.start - input_latency,
+                         .read_rung = std::nullopt,
+                         .descriptor_rung = std::nullopt,
+                         .descriptor_epoch = std::nullopt,
+                         .decoded = 0,
+                         .failed = 0};
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        const rx::RxEvent& event = events[i];
+        if (isDescriptor(event)) {
+            if (event.kind == rx::RxEventKind::DescriptorDecoded && event.descriptor) {
+                settled.descriptor_rung = event.descriptor->rung;
+                settled.descriptor_epoch = event.descriptor->move_epoch;
+            }
+            continue;
+        }
+        if (!settled.read_rung) settled.read_rung = rungOfShape(event);
+        const bool decoded = event.kind == rx::RxEventKind::FrameDecoded && !refused[i];
+        ++(decoded ? settled.decoded : settled.failed);
+    }
+    return settled;
+}
+
 }  // namespace
 
 DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me,
@@ -97,6 +125,7 @@ bool DataReceiver::isData(const rx::RxEvent& event) {
 DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_latency) {
     assert(isData(event));
     DataOutcome outcome;
+    outcome.rx_burst = bursts_closed_ + 1;
     // rx closes every burst it opens with one `last`; another chirp before it is a burst rx gave
     // up, never answered.
     if (!burst_.empty() && burst_.front().evidence.start != event.evidence.start) {
@@ -129,21 +158,25 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
             outcome.evidence = true;
         }
     }
-    for (const link::StreamPiece& piece : arq_.takeDelivered())
+    for (const link::StreamPiece& piece : arq_.takeDelivered()) {
         file_.add(piece.offset, piece.bytes);
+        outcome.covered.push_back(
+            {.offset = piece.offset, .length = static_cast<std::uint32_t>(piece.bytes.size())});
+    }
     burst_.push_back(event);
     refused_.push_back(refused);
     if (event.last) {
         const auto before = marks();
-        outcome.ack = close(input_latency);
+        outcome.ack = close(input_latency, outcome);
         outcome.expectation_changed = marks() != before;
     }
     return outcome;
 }
 
-std::optional<AckJob> DataReceiver::close(SampleTime input_latency) {
+std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome& outcome) {
     const std::vector<rx::RxEvent> events = std::exchange(burst_, {});
     const std::vector<bool> refused = std::exchange(refused_, {});
+    outcome.settled = settlementOf(events, refused, ++bursts_closed_, input_latency);
     // An OFDM burst opens with its descriptor's verdict; the rung is its members' (M5 S3).
     const auto first_member = std::find_if(events.begin(), events.end(),
                                            [](const rx::RxEvent& e) { return !isDescriptor(e); });
@@ -180,7 +213,10 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency) {
     link::AckPlan plan =
         link::planAck(arq_, *end, timing_, commander_.ackRung(), wire::DriveAdvice::Hold);
     if (closing_) plan.word.type = wire::AckType::Close;
-    return AckJob{.word = plan.word, .key = ack_key_, .not_before = plan.not_before};
+    return AckJob{.word = plan.word,
+                  .key = ack_key_,
+                  .not_before = plan.not_before,
+                  .rx_burst = bursts_closed_};
 }
 
 std::pair<std::optional<RungCode>, std::optional<RungCode>> DataReceiver::marks() const {
