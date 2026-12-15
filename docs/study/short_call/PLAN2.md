@@ -307,3 +307,18 @@ Mac's rulings:
 5. The receive chain settles before the lead (caf0d09e: kSettle 6144, kLead 97344, settleSamples
    refuses a longer chain). Part A and plan 2 ran no IF and are unaffected.
 6. The decision screen runs on 63001-63400 with the chosen pins.
+
+### Step (c): the modelled pd shift (pd_shift.py)
+
+distance_model.py's idealised glrt (AWGN, genie timing and CFO, (13, 7)), each tone normalised by a
+local reference of `bins` noise bins shared by every segment using the tone, a random sent word,
+both references on the same draws, each at its filtered full-dial pins. 4000 trials a point,
+0.25 dB grid, two seeds:
+
+| seed | pd 50 %: n = 29 / n = 87 / shift | pd 90 %: n = 29 / n = 87 / shift |
+| --- | --- | --- |
+| 1 | -12.307 / -13.316 / 1.009 dB | -11.512 / -12.504 / 0.992 dB |
+| 2 | -12.323 / -13.313 / 0.991 dB | -11.538 / -12.493 / 0.955 dB |
+
+The modelled shift at the 90 % point is about 1.0 dB, over the 0.5 dB rule: **n = 87 by the rule**
+(Mac rules). A model: the filters' correlation enters only through the pins; the screen measures.
