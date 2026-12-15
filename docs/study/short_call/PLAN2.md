@@ -322,3 +322,30 @@ both references on the same draws, each at its filtered full-dial pins. 4000 tri
 
 The modelled shift at the 90 % point is about 1.0 dB, over the 0.5 dB rule: **n = 87 by the rule**
 (Mac rules). A model: the filters' correlation enters only through the pins; the screen measures.
+
+### Mac's ruling: n = 87; the decision screen (63001-63400)
+
+- **n = 87.** The modelled shift (about 1.0 dB at both pd points, both seeds) clears the 0.5 dB
+  rule. The shift is modelled: the filters enter it only through the pins. The screen is the
+  measurement.
+- **The rule screened:** glrt with the local87 reference (each tone's bin and its +-1 neighbours,
+  87 bins from the 2 s lead), measured at each trial CFO bin, at the filtered full-dial pins
+  `--pins 61.5:30.5:42.1` (presence at the filtered Z, not the ideal F).
+- **The runs (RUNS.txt, 113, 400 trials each, seeds 63001-63400):**
+  - part A's 105 cells: chains none, 300-2700/150, 300-2700/300; pd (AWGN, Good, Moderate, Poor,
+    Good worst) and near (random, clustered, worst pair; four channels) on both sync branches, and
+    null (60 s);
+  - 8 **check** cells behind 300-2700/150 tilted +6 and -6 dB: pd Good real, near AWGN random and
+    worst pair real, null. Checks, not claims, until Codex extends the bound to the tilts.
+  - Tool caf0d09e (the chain settles before the lead); exe sha256 in MANIFEST.
+- **Decision (declared before any table is read):**
+  - 0 glrt acceptances in every near cell of every chain (the worst cell's risk below 0.746 % at
+    95 %);
+  - 0 unsafe classes in every pd cell;
+  - 0 null acceptances;
+  - every loud near cell's leakage ratio below 0.1.
+  - The presence maximum against a union bound is **descriptive**: with correlated filtered bins
+    no scalar law gives it. Codex's sufficient levels carry the false-alarm budget.
+  - Second result: each pd cell's 90 % and 99 % points and the undecided share per SNR.
+  - A tilt check that fails any of the above goes back to Mac before any claim.
+  - Pass -> one frozen confirmation on a fresh range from Mac, 2,995 trials in each near cell.
