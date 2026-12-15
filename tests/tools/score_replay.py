@@ -83,6 +83,8 @@ def parse_slot(row):
     for probability, logit in zip(p, z):
         tail = math.exp(-abs(logit))
         expected = (1 if logit >= 0 else tail) / (1 + tail)
+        # The wide curve floor keeps z >= -458. If extended, account for
+        # C++ exp(-z) overflowing before exp(z) rounds to zero.
         # Allow only rounding differences in exp and the equivalent logistic forms.
         require(math.isclose(probability, expected, rel_tol=1e-14), "inconsistent log odds")
     return Slot(anchor, desc, seen, accepted, service, tried, rescued, p, z)

@@ -197,18 +197,27 @@ class Scoring(unittest.TestCase):
 
     def test_reject_corruption_before_publication(self):
         row = self.data[5, 0, 0]
-        for change in (dict(anchor=0), dict(service=0), dict(air_start=1), dict(payload_bytes=2),
-                       dict(p5=math.nan), dict(p4=1.5), dict(z4=3), dict(z5=math.inf),
-                       dict(z5=""), dict(read_rung=4), dict(reported=0),
-                       dict(stream_digest=2), dict(stream_digest=2**64), dict(stream_digest=-1),
-                       dict(descriptor=0), dict(seed=1002), dict(channel="bad"), dict(slot=1)):
+        changes = (dict(anchor=0), dict(service=0), dict(air_start=1), dict(payload_bytes=2),
+                   dict(p5=math.nan), dict(p4=1.5), dict(z4=3), dict(z5=math.inf),
+                   dict(z4=logit(.9) + 1e-5),
+                   dict(accepted=0, service=0, reread_attempted=1, reread_accepted=1),
+                   dict(z5=""), dict(read_rung=4), dict(reported=0),
+                   dict(stream_digest=2), dict(stream_digest=2**64), dict(stream_digest=-1),
+                   dict(descriptor=0), dict(seed=1002), dict(channel="bad"), dict(slot=1))
+        for index, change in enumerate(changes):
             with self.subTest(change=change):
-                original = row.copy()
-                row.update(change)
+                self.out = self.root / f"bad-{index}"
+                self.data[5, 0, 0] = dict(row, **change)
                 with self.assertRaises(ValueError):
                     self.score()
                 self.assertFalse(self.out.exists())
-                row.update(original)
+
+    def test_reported_fallback_cannot_predict(self):
+        for i in range(2):
+            self.data[4, 1, i].update(descriptor=0, service=0)
+        with self.assertRaisesRegex(ValueError, "verdicts"):
+            self.score()
+        self.assertFalse(self.out.exists())
 
     def test_different_stream_in_one_worker(self):
         for row in self.data.values():
@@ -229,10 +238,11 @@ class Scoring(unittest.TestCase):
         self.assertEqual(len(self.rows("windows")), 300)
 
     def test_forbid_reserved_seed_even_on_complete_grid(self):
-        for row in self.data.values():
-            row.update(seed=54201)
-        with self.assertRaises(ValueError):
-            self.score()
+        for seed in (54201, 55400):
+            for row in self.data.values():
+                row.update(seed=seed)
+            with self.subTest(seed=seed), self.assertRaises(ValueError):
+                self.score()
 
 
 if __name__ == "__main__":

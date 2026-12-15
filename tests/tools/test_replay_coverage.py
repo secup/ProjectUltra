@@ -85,7 +85,7 @@ class Panel(unittest.TestCase):
         self.panel = self.root / "plan.csv"
         self.rows = []
 
-    def add(self, seed, channel="good"):
+    def add(self, seed, channel="good", lost_head=False):
         # Only source 4 can win a climb. The target goes silent next turn.
         path = self.root / f"{seed}-{channel}.csv"
         rows = []
@@ -98,6 +98,9 @@ class Panel(unittest.TestCase):
                         row.update(p4=0)
                     if r == 5 and b == 1:
                         row.update(accepted=0, service=0)
+                    if lost_head and r == 4 and b == 1:
+                        row.update(descriptor=0, service=0, valid=0)
+                        row.update({f"p{t}": "" for t in RUNGS})
                     rows.append(row)
         save(path, rows)
         self.rows.append((path.stem, path.name))
@@ -117,6 +120,7 @@ class Panel(unittest.TestCase):
         with (self.out / "coverage.csv").open(encoding="utf-8", newline="") as stream:
             a, b, last, empty = list(csv.DictReader(stream))
         self.assertEqual((a["seeds"], a["selected_scored"], a["covered"]), ("5", "10", "0"))
+        self.assertEqual([r["seeds_selected"] for r in (a, b, last, empty)], ["5", "5", "0", "0"])
         self.assertEqual((a["coverage"], a["lower95"]), ("0.0", "0.0"))
         self.assertEqual(b["selected_scored"], "10")
         self.assertEqual((last["selected_incomplete"], last["selected_scored"]), ("10", "0"))
@@ -143,6 +147,19 @@ class Panel(unittest.TestCase):
         self.assertEqual(sum(int(r["missing_forecast"]) for r in rows), 5)
         self.assertEqual(sum(int(r["missing_future"]) for r in rows), 45)
         self.assertEqual(sum(r["covered"] != "" for r in rows), 5)
+        self.assertEqual({r["choice"] for r in rows if r["missing_forecast"] == "1"}, {"4"})
+        with (self.out / "coverage.csv").open(encoding="utf-8", newline="") as stream:
+            by_n = list(csv.DictReader(stream))
+        self.assertEqual(sum(int(r["scored"]) + int(r["incomplete"]) for r in by_n), 130)
+
+    def test_missing_forecast_with_previous_evidence_is_excluded(self):
+        # A lost descriptor holds the accumulated window at n=1, but offers no forecast.
+        for seed in range(2001, 2006):
+            self.add(seed, lost_head=True)
+        self.score()
+        with (self.out / "coverage.csv").open(encoding="utf-8", newline="") as stream:
+            first = next(csv.DictReader(stream))
+        self.assertEqual((first["scored"], first["incomplete"]), ("45", "0"))
 
     def test_refuse_four_paired_seeds(self):
         for seed in range(2001, 2005):
