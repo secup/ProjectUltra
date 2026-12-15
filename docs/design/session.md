@@ -168,9 +168,10 @@ today's Connect.
     tones' 2 x 2 Gram matrix, sum over k of v_k v_k^H with v_k = (1, e^(-j 2 pi f_k tau)):
     13 +- |sum e^(-j 2 pi f_k tau)|, an effective count 2 / (1 + |c|^2) with c the mean phasor.
     Two equal branches when the phases spread over whole cycles, one when the tones cluster: a
-    constant word (one tone throughout) gives 1.01 on Good, 13 spread tones 1.99 (Codex). The 16 tones span 2.11 kHz, barely one cycle at Good's 0.5 ms, and
-    a code meeting the Singleton bound takes every value on any 7 segments, so some addresses
-    cluster whatever fixed hop offset is added (Mac). On Good the effective branches are a
+    constant word (one tone throughout) gives 1.01 on Good, 13 spread tones 1.99 (Codex). The
+    16 tones span 2.11 kHz, barely one cycle at Good's 0.5 ms, and a code meeting the Singleton
+    bound takes every value on any 7 segments, so some addresses cluster whatever fixed hop
+    offset is added (Mac). On Good the effective branches are a
     property of each address, between one and two: 0.76 s at -8 dB is the two-branch figure, so
     the 0.832 s signature has 0.4 dB to spare there, before filter and mismatch losses; Good is
     measured on the worst addresses, not the mean.
