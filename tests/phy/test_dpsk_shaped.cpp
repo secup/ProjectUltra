@@ -11,22 +11,18 @@
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
-#include "channel.hpp"
 #include "check.hpp"
+#include "dpsk_trial.hpp"
 #include "phy/dpsk.hpp"
 #include "phy/robust.hpp"
-#include "sim/path.hpp"
-#include "sim/random.hpp"
 
 namespace ultra::phy {
 
 namespace {
 
-// The DATA frame's air bits, and each carrier's amplitude: low enough that the noise of the lowest
-// SINR stays inside the receiver's full scale.
+// The DATA frame's air bits.
 constexpr std::size_t kAirBits = 1920;
-constexpr double kAmplitude = 0.0005;
-constexpr std::size_t kLead = 4800;
+constexpr double kAmplitude = test::kDpskTrialAmplitude;
 constexpr auto kSymbolSamples = static_cast<double>(kRobustSymbolSamples);
 
 std::vector<std::uint8_t> randomBits(std::size_t count, std::uint64_t seed) {
@@ -43,28 +39,14 @@ struct Information {
     double standard_error = 0.0;
 };
 
-// Frames of random bits at a cell SINR, the matched read's: a carrier of amplitude A reads A N / 2
-// in its bin, real white noise of variance s^2 reads N s^2 there. Read by the receiver's DPSK
-// demodulator at the exact CFO.
+// Frames of random bits at a cell SINR, the matched read's (dpsk_trial.hpp).
 Information measured(Modulation modulation, double cell_sinr, std::size_t frames,
                      std::uint64_t seed) {
-    const double sigma = kAmplitude * std::sqrt(kSymbolSamples / (4.0 * cell_sinr));
     double sum = 0.0;
     double sum_squares = 0.0;
     for (std::size_t f = 0; f < frames; ++f) {
         const std::vector<std::uint8_t> bits = randomBits(kAirBits, seed + f);
-        std::vector<float> audio(kLead, 0.0F);
-        dpskModulate(modulation, bits, kAmplitude, audio);
-        audio.resize(audio.size() + kLead, 0.0F);
-        const test::Received received =
-            test::throughChannel(audio, sim::PathConfig{}, sigma, sim::Random(seed + f));
-        DpskDemodulator demodulator(modulation);
-        std::vector<float> llrs(kAirBits);
-        demodulator.demodulate(received.analytic,
-                               {.first = static_cast<double>(kLead) + received.delay,
-                                .stride = kSymbolSamples,
-                                .count = kAirBits / dpskBitsPerSymbol(modulation) + 1},
-                               0.0, llrs);
+        const std::vector<float> llrs = test::dpskTrial(modulation, bits, cell_sinr, seed + f);
         for (std::size_t b = 0; b < kAirBits; ++b) {
             const double margin = bits[b] == 0 ? llrs[b] : -llrs[b];
             const double term =

@@ -135,6 +135,36 @@ noise and law estimated from the frame, as rx reads it), 40 frames a point (stan
 dB between points, proportional to the SINR below them, the last point above: information is full
 by 11 dB (DBPSK) and 15 dB (DQPSK), measured on to 25 dB. At 0 dB, 0.42 and 0.22 bit.
 
+DPSK's decode thresholds are on the same scale (`tests/robust_awgn_thresholds.hpp`, beside OFDM's):
+the cell SINR where one pass's frame error rate crosses 50 %, for each frame tx keys on DPSK.
+DBPSK's are the control frames (`tx::controlCode`: 160 information bits in 648 air bits, 320 in
+1296); no session keys DBPSK yet (a caller opens on 16-FSK, an answer takes the call's modulation).
+DQPSK's is the rung-3 DATA frame (480 in 1920). Unclipped frames (no peak control, the clip rule's
+reference), read by `DpskDemodulator` at the exact CFO and timing as the curve's frames are
+(`tests/phy/dpsk_trial.hpp`, one helper for both), decoded once against the block sent. Seeds
+62601-63000 at every level, 0.05 dB steps over +-0.5 dB around a locator's point (100 seeds, 0.5 dB
+grid), linear interpolation between the two levels that straddle 50 % (logit agrees within 0.0001
+dB), 95 % intervals the central 95 % of 20,000 whole-seed bootstrap draws, build a36c1cfb:
+
+| frame | 50 % (dB) | 95 % interval | 10 % (dB) | information at 50 % | rate | gap |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| DBPSK control, 648 air bits | -1.1800 | -1.2412 to -1.1208 | above -0.75 | 0.312 | 0.247 | 0.81 dB |
+| DBPSK control, 1296 air bits | -1.2063 | -1.2475 to -1.1667 | -0.76 | 0.310 | 0.247 | 0.79 dB |
+| DQPSK DATA, 1920 air bits | 1.1244 | 1.0980 to 1.1488 | 1.52 | 0.307 | 0.250 | 0.77 dB |
+
+- The information is the curve's at the 50 % point, the gap the distance from the SINR where the
+  curve gives the code's rate: no frame decodes where the information is under the rate
+  (`eachDpskThresholdClearsItsRatesInformation`), and the same code family keeps the same gap on
+  both modulations.
+- The waterfalls are shallower than OFDM's: 50 % to 10 % in about 0.45 dB (DBPSK 1296, DQPSK), more
+  for the short frame.
+- The measuring build re-measures them (`theDpskThresholdsHoldOnTheirSeeds`, 24 s): on the same
+  seeds at least half the frames fail at an interval's low end (216-218 of 400) and at most half at
+  its high end (180-186), so a point that leaves its interval fails it (DQPSK's moved up 0.06 dB:
+  181 at its low end).
+- The raw outcomes (per level, one digit per seed) are kept off the repository with their SHA-256
+  (648: f10609a5..., 1296: aafcf02a..., DQPSK: 6fc4a82f...).
+
 The entry is the descriptor agreed for the spread modem (#241), less what no consumer reads yet:
 `RobustFrameRead`'s search spans and `RobustDecodeShape::read_scales_with_drift` come with the
 spread entry. tx's peak control does not read `low_hz`, `high_hz` or `shaped` yet (its clip ratios
@@ -244,7 +274,9 @@ entry says, in its band; a reread that moves the soft bits exactly when the entr
 `tests/phy/test_dpsk_shaped.cpp`: only DPSK declares `shaped`; a clean DBPSK frame's matched read
 gives every cell A N / 2 at its carrier's frequency and each carrier's step the bit it carries;
 the information curve is 0 without signal, rising, at most one bit; measured again on other
-frames at every fifth point it agrees within four standard errors and 0.008. Golden
+frames at every fifth point it agrees within four standard errors and 0.008.
+`tests/phy/test_dpsk_thresholds.cpp`: each held threshold is one shaped frame, inside its interval,
+its information over its rate, and re-measured in the measuring build (above). Golden
 frames (`tests/phy/test_robust_golden.cpp`, written before the table): each modem's audio bit for
 bit (16-FSK R1/4 and R1/2 sizes, DBPSK control, DQPSK R1/4) and its soft bits on a fixed noisy
 frame by sums within 1e-5 of their magnitudes (float FFTs and the platform's exp and log).
