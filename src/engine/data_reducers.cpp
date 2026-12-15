@@ -42,7 +42,7 @@ DataReducers::DataReducers()
     assert(wide_.has_value() && narrow_.has_value());
 }
 
-const rx::DataReducer* DataReducers::reducerFor(const phy::OfdmGeometry& geometry) const {
+const rate::OfdmReducer* DataReducers::reducerFor(const phy::OfdmGeometry& geometry) const {
     if (geometry == phy::kWideOfdm && wide_) return &*wide_;
     if (geometry == phy::kNarrowOfdm && narrow_) return &*narrow_;
     return nullptr;

@@ -184,7 +184,8 @@ None of the following is ported, even as an option. An agent who finds a reason 
 - **Retired waveforms and codes:**
   - Schmidl-Cox sync (OFDM_COX)
   - differential OFDM (DQPSK/D8PSK on OFDM)
-  - the decision-directed channel tracker
+  - the decision-directed channel tracker (the owner approved a data-aided successor on 2026-12-14, built
+    as a refused member's soft re-read: phy.md, Data-aided estimate; rx.md, Soft re-read)
   - LDPC codes, for data and control frames alike: turbo leads by 0.05-0.75 dB at 1 % FER on every control frame (fec PR #42)
   - single-carrier PSK
   - the OTFS/MFSK placeholders

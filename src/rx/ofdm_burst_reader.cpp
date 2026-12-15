@@ -136,7 +136,12 @@ std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
         code.info_bits != 8 * (wire::kShortContentBytes + wire::kCrcBytes) ||
         code.air_bits != shape.air_bits || !fec::isValid(code))
         return {};
-    return std::make_shared<OfdmBurstDecoder>(data->shape, *expected, std::move(pool));
+    auto decoder = std::make_shared<OfdmBurstDecoder>(data->shape, *expected, std::move(pool));
+    // rx.md, Read budget: a member's three reads fit its own airtime, so none waits on another.
+    assert(!expected->read_budget ||
+           2 * expected->read_budget->costs.read + expected->read_budget->costs.reread <=
+               static_cast<SampleTime>(decoder->places.member_samples));
+    return decoder;
 }
 
 OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
@@ -167,6 +172,17 @@ SampleTime OfdmBurstReader::frameEnd() const {
         std::ceil(place(decoder_->places.memberStart(rung_ ? member_ + 1 : 0))));
 }
 
+// rx.md, Read budget: what this frame's reads may spend after its last sample, when the answer
+// needs the burst's last member read by its end + decode_bound. A burst fills every place (parse
+// accepts a descriptor only for frames == places.members; a short transfer repeats to W), so its
+// last member is the last place, the descriptor decoded or not.
+std::optional<SampleTime> OfdmBurstReader::readBudget() const {
+    const auto& budget = decoder_->expected.read_budget;
+    if (!budget) return std::nullopt;
+    const auto last_end = static_cast<SampleTime>(std::ceil(place(decoder_->places.end())));
+    return std::max<SampleTime>(0, last_end + budget->decode_bound - frameEnd());
+}
+
 void OfdmBurstReader::startFrame() {
     const auto& g = decoder_->front.geometry();
     const auto& layout = decoder_->places;
@@ -182,18 +198,22 @@ void OfdmBurstReader::startFrame() {
                             .data_rung = format.rung,
                             .reducer = decoder_->expected.reducer};
     frame_start_ = origin.first;
+    const OfdmReadCosts costs =
+        decoder_->expected.read_budget ? decoder_->expected.read_budget->costs : OfdmReadCosts{};
     const std::optional<phy::PriorEvidence> pooled =
         decoder_->pool ? std::optional(decoder_->pool->before(origin.first)) : std::nullopt;
     if (rung_) {
-        reader_.emplace(decoder_->front, std::span(&candidate, 1), origin,
-                        decoder_->expected.accepts, OfdmReaderOptions{.pooled = pooled});
+        reader_.emplace(
+            decoder_->front, std::span(&candidate, 1), origin, decoder_->expected.accepts,
+            OfdmReaderOptions{.pooled = pooled, .budget = readBudget(), .costs = costs});
     } else {
         candidate.known = {.values = decoder_->head.values, .mask = decoder_->head.mask};
         const auto accepts = [burst = decoder_.get()](std::span<const std::uint8_t> info) {
             return burst->parse(info).has_value();
         };
-        reader_.emplace(decoder_->front, std::span(&candidate, 1), origin, accepts,
-                        OfdmReaderOptions{.pooled = pooled});
+        reader_.emplace(
+            decoder_->front, std::span(&candidate, 1), origin, accepts,
+            OfdmReaderOptions{.pooled = pooled, .budget = readBudget(), .costs = costs});
     }
 }
 
@@ -254,7 +274,9 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                                  .chirp_order = anchor_.order,
                                  .bit_information = decision.bit_information,
                                  .clock_ratio = ratio_,
-                                 .data_evidence = decision.data_evidence};
+                                 .data_evidence = decision.data_evidence,
+                                 .reread_attempted = rung_ && decision.reread_attempted,
+                                 .reread_accepted = rung_ && decision.reread_accepted};
     RxEvent event{.kind = decision.accepted ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
                   .modulation = format.tables.shape.modulation,
                   .code = format.codec.spec(),

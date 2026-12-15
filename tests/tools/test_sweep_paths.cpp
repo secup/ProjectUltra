@@ -1,0 +1,229 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <cstddef>
+#include <initializer_list>
+#include <numbers>
+#include <span>
+#include <vector>
+
+#include "base/units.hpp"
+#include "check.hpp"
+#include "sim/air.hpp"
+#include "sim/path.hpp"
+#include "sweep_common/options.hpp"
+#include "sweep_common/stations.hpp"
+#include "transfer_sweep/cells.hpp"
+#include "transfer_sweep/run.hpp"
+
+namespace ultra::sweep {
+
+namespace {
+
+// A station's card that plays silence and never keys.
+class Quiet : public sim::CardClient {
+   public:
+    bool period(std::span<const float> /*heard*/, std::span<float> played) override {
+        std::ranges::fill(played, 0.0F);
+        return false;
+    }
+};
+
+// A station that keys and plays a 1500 Hz tone, under the radios' 0.5 peak, over [from, to) of its
+// card's samples: another arm's traffic, keyed elsewhere than the quiet arm's.
+class Tone : public sim::CardClient {
+   public:
+    Tone(SampleTime from, SampleTime to) : from_(from), to_(to) {}
+    bool period(std::span<const float> /*heard*/, std::span<float> played) override {
+        const auto end = position_ + static_cast<SampleTime>(played.size());
+        const bool keyed = end > from_ && position_ < to_;
+        for (float& sample : played) {
+            const bool on = position_ >= from_ && position_ < to_;
+            const double phase =
+                2.0 * std::numbers::pi * 1500.0 * static_cast<double>(position_) / kSampleRateHz;
+            sample = on ? static_cast<float>(0.4 * std::sin(phase)) : 0.0F;
+            ++position_;
+        }
+        return keyed;
+    }
+
+   private:
+    SampleTime from_;
+    SampleTime to_;
+    SampleTime position_ = 0;
+};
+
+// The cells a command line asks for; none when it is refused.
+std::vector<TransferCell> cellsOf(const Options& options, const TransferCell& base = {}) {
+    Plan plan;
+    plan.cell = base;
+    return configureCells(plan, options) ? std::vector<TransferCell>{} : plan.cells;
+}
+
+// The air transfer_sweep runs a cell's call on, between the two clients.
+struct CellAir {
+    CellAir(const TransferCell& cell, std::array<sim::CardClient*, 2> clients, std::uint64_t seed)
+        : air(airOf(cell, clients, seed)) {}
+    sim::Air air;
+};
+
+constexpr SampleTime kQuarterSecond = 12'000;  // a whole number of the paths' 48-sample level steps
+
+}  // namespace
+
+ULTRA_TEST(aLevelScriptReadsWholeOrNotAtAll) {
+    const auto script = parseLevelScript("0:0,2.5:-12,4:3");
+    CHECK(script.has_value());
+    if (!script) return;
+    CHECK(script->points().size() == 3 && script->dbAt(1.25) == -6.0);
+    CHECK(levelId(*script) == "0:0 2.5:-12 4:3");
+    CHECK(levelId(sim::LevelProfile{}) == "none");
+    for (const char* bad : {"", "0:0,", "0:0,,1:2", "0", "0:x", "1:0,1:-3", "2:0,1:-3", "-1:0",
+                            "0:0:1", "0:nan", " 0:0"})
+        CHECK(!parseLevelScript(bad));
+}
+
+ULTRA_TEST(theLevelScriptsReachTheAirAtTheirAirTimesBothWays) {
+    const auto cells =
+        cellsOf({{"snr-db", "10"}, {"level", "0.5:0,2.5:-12"}, {"level-ba", "1:3,2:-6"}});
+    CHECK(cells.size() == 1);
+    if (cells.size() != 1) return;
+    const auto ab = parseLevelScript("0.5:0,2.5:-12").value_or(sim::LevelProfile{});
+    const auto ba = parseLevelScript("1:3,2:-6").value_or(sim::LevelProfile{});
+    CHECK(!ab.constant() && !ba.constant());
+    Quiet a;
+    Quiet b;
+    CellAir channel(cells.front(), {&a, &b}, 7);
+    sim::Air& air = channel.air;
+    // The gains at the first sample, each at its script's level at t = 0.
+    const std::array<double, 2> first{std::abs(air.path(0, 1)->frequencyResponse(1500.0)),
+                                      std::abs(air.path(1, 0)->frequencyResponse(1500.0))};
+    for (int step = 0; step < 11; ++step) {  // to 2.75 s: past both scripts' last points
+        air.run(kQuarterSecond);
+        // The level in force on the air's clock: the paths' last level step, 1 ms before now.
+        const double t_s =
+            static_cast<double>(air.now() - static_cast<SampleTime>(sim::Path::kLevelStepSamples)) /
+            kSampleRateHz;
+        for (const auto& [from, script] :
+             {std::pair{std::size_t{0}, ab}, std::pair{std::size_t{1}, ba}}) {
+            const sim::Path& path = *air.path(from, 1 - from);
+            CHECK_NEAR(path.levelDb(), script.dbAt(t_s), 1e-9);
+            // and in the gain the sender's signal meets (AWGN: no taps)
+            CHECK_NEAR(20.0 * std::log10(std::abs(path.frequencyResponse(1500.0)) / first.at(from)),
+                       script.dbAt(t_s) - script.dbAt(0.0), 1e-9);
+        }
+    }
+    // --level alone scripts both ways.
+    const auto both = cellsOf({{"snr-db", "10"}, {"level", "0:0,1:-6"}});
+    CHECK(both.size() == 1 && levelId(both.front().paths[0].level) == "0:0 1:-6" &&
+          levelId(both.front().paths[1].level) == "0:0 1:-6");
+}
+
+ULTRA_TEST(eachDirectionRunsAtItsOwnSnr) {
+    const auto cells = cellsOf({{"snr-db", "10,4"}, {"snr-ba-db", "-2"}});
+    CHECK(cells.size() == 2);
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        const double ab_db = i == 0 ? 10.0 : 4.0;
+        Quiet a;
+        Quiet b;
+        const CellAir channel(cells[i], {&a, &b}, 7);
+        CHECK(channel.air.truth(0, 1).snr_db == ab_db && channel.air.truth(1, 0).snr_db == -2.0);
+        // Both transmitters and noise floors alike: on the air the A-to-B gain stands above the
+        // B-to-A gain by the two SNRs' difference.
+        const double gain_ratio = std::abs(channel.air.path(0, 1)->frequencyResponse(1500.0)) /
+                                  std::abs(channel.air.path(1, 0)->frequencyResponse(1500.0));
+        CHECK_NEAR(20.0 * std::log10(gain_ratio), ab_db + 2.0, 1e-9);
+    }
+    // Without --snr-ba-db each cell runs its --snr-db both ways.
+    for (const TransferCell& cell : cellsOf({{"snr-db", "10,4"}}))
+        CHECK(cell.paths[1].snr_db == cell.paths[0].snr_db);
+}
+
+// Two arms on one seed and one script: whatever each station sends, and whenever, both
+// directions' channel is the same at every air time, fading and level alike. Another seed is
+// another channel, so the comparison can fail.
+ULTRA_TEST(armsOnOneSeedMeetOneChannel) {
+    TransferCell base;
+    base.fading = sim::kItuGood;
+    const auto cells = cellsOf(
+        {{"snr-db", "6"}, {"snr-ba-db", "0"}, {"level", "0:0,1:-10,1.5:2"}, {"level-ba", "0.5:4"}},
+        base);
+    CHECK(cells.size() == 1);
+    if (cells.size() != 1) return;
+    Quiet quiet_a;
+    Quiet quiet_b;
+    Tone early(4'800, 28'800);  // A: 0.1-0.6 s of its card's clock
+    Tone late(48'000, 72'000);  // B: 1-1.5 s
+    Quiet other_a;
+    Quiet other_b;
+    CellAir quiet(cells.front(), {&quiet_a, &quiet_b}, 1001);
+    CellAir busy(cells.front(), {&early, &late}, 1001);
+    CellAir other(cells.front(), {&other_a, &other_b}, 1002);
+    // Both paths' responses across the band, exactly equal.
+    const auto same = [](const CellAir& left, const CellAir& right) {
+        bool equal = true;
+        for (const auto& [from, to] : {std::pair<std::size_t, std::size_t>{0, 1}, {1, 0}})
+            for (const double hz : {500.0, 1500.0, 2500.0})
+                equal = equal && left.air.path(from, to)->frequencyResponse(hz) ==
+                                     right.air.path(from, to)->frequencyResponse(hz);
+        return equal;
+    };
+    other.air.run(kQuarterSecond);
+    for (int step = 0; step < 8; ++step) {
+        quiet.air.run(kQuarterSecond);
+        busy.air.run(kQuarterSecond);
+        CHECK(same(quiet, busy));
+        if (step == 0) CHECK(!same(quiet, other));
+    }
+    // Under live scripts: 2 s in, A to B holds its last point, B to A its only one.
+    CHECK_NEAR(quiet.air.path(0, 1)->levelDb(), 2.0, 1e-9);
+    CHECK_NEAR(quiet.air.path(1, 0)->levelDb(), 4.0, 1e-9);
+}
+
+// --direction ba: B calls A and sends the file. Each card is half the offset off, B fast, so the
+// sender's verdict reads on B's clock.
+ULTRA_ISOLATED_TEST(theFileGoesFromBToAWhenBSends) {
+    TransferCell base;
+    base.radios.clock_ppm = 100.0;
+    base.file_bytes = 150;
+    base.timeout_s = 120.0;  // three times the ~37 s such a call takes from A (16.7 s to connect)
+    base.first_rung = RungCode{4};
+    const auto cells = cellsOf({{"snr-db", "15"}, {"direction", "ba"}}, base);
+    CHECK(cells.size() == 1 && cells.front().sender == 1);
+    if (cells.size() != 1) return;
+    std::vector<Record> log;
+    const TransferResult result = runTransfer(cells.front(), 1001, &log);
+    CHECK(result.delivered);
+    // Each event's stations, by its kind: B called and sent, A took the file.
+    const auto stations = [&log](Observation kind) {
+        std::vector<char> found;
+        for (const Record& record : log)
+            if (record.kind == kind) found.push_back(record.station);
+        return found;
+    };
+    const auto callers = stations(Observation::Calling);  // a CONNECT and any retries
+    CHECK(!callers.empty() && std::ranges::count(callers, 'B') == std::ssize(callers));
+    CHECK(stations(Observation::FileSent) == std::vector<char>{'B'});
+    CHECK(stations(Observation::FileReceived) == std::vector<char>{'A'});
+    const auto sent = std::ranges::find(log, Observation::FileSent, &Record::kind);
+    if (sent != log.end()) {
+        CHECK(result.sent_s == airSeconds(sent->at, 50.0));
+    }
+    // The result names the roles: its sender's counts are B's records, its receiver's A's. Only
+    // the sender hears ACK windows, so read by station its count would be A's, none.
+    const auto count = [&stations](char station, std::initializer_list<Observation> kinds) {
+        std::ptrdiff_t found = 0;
+        for (const Observation kind : kinds)
+            found += std::ranges::count(stations(kind), station);
+        return found;
+    };
+    CHECK(result.sender_keydowns == count('B', {Observation::Sent}));
+    CHECK(result.receiver_keydowns == count('A', {Observation::Sent}));
+    CHECK(result.sender_ack_windows > 0 &&
+          result.sender_ack_windows == count('B', {Observation::Answered, Observation::Rejected,
+                                                   Observation::Missed, Observation::Late}));
+    CHECK(result.sender_ack_answered == count('B', {Observation::Answered}));
+}
+
+}  // namespace ultra::sweep

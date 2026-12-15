@@ -221,19 +221,26 @@ add_executable(ack_probe ack_probe/main.cpp ack_probe/options.cpp ack_probe/self
 target_include_directories(ack_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ack_probe PRIVATE ultra_rx ultra_sim ultra_wire)
 ultra_apply_standards(ack_probe)
-# Smoke: four ACKs at 0 dB on Good all decode, over two jobs; the noise mode runs; and a misspelled
-# option and noise given an SNR are refused (exit 2).
+# Smoke: four ACKs at 0 dB on Good all decode, over two jobs, and two at the window's first start;
+# the noise mode runs, alone and with another call's ACK; and a misspelled option, noise given an
+# SNR and an ACK placed past the window are refused (exit 2).
 add_test(NAME ack_probe_fer COMMAND ack_probe fer --snr-db 0 --fading good --trials 4 --jobs 2
                                     --require-all 1)
+add_test(NAME ack_probe_fer_placed COMMAND ack_probe fer --snr-db 0 --fading good --trials 2
+                                           --place-s 0 --require-all 1)
 add_test(NAME ack_probe_noise COMMAND ack_probe noise --trials 4 --jobs 2)
+add_test(NAME ack_probe_noise_mismatched COMMAND ack_probe noise --trials 2 --mismatched-ack-db 10)
 add_test(NAME ack_probe_self_test COMMAND ack_probe self-test)
 add_test(NAME ack_probe_rejects_unknown COMMAND ack_probe fer --snr-db 0 --trails 4)
 add_test(NAME ack_probe_rejects_noise_snr COMMAND ack_probe noise --snr-db 0)
-set_tests_properties(ack_probe_rejects_unknown ack_probe_rejects_noise_snr PROPERTIES WILL_FAIL TRUE)
+add_test(NAME ack_probe_rejects_place_past_window COMMAND ack_probe fer --snr-db 0 --place-s 1.6)
+set_tests_properties(ack_probe_rejects_unknown ack_probe_rejects_noise_snr
+                     ack_probe_rejects_place_past_window PROPERTIES WILL_FAIL TRUE)
 
 # The M2 gate: two whole stations CONNECT over the simulated air (docs/design/tools.md).
 # The sweeps' stations and command line: connect_sweep and transfer_sweep run the same stations.
-add_library(sweep_common STATIC sweep_common/options.cpp sweep_common/stations.cpp)
+add_library(sweep_common STATIC sweep_common/options.cpp sweep_common/stations.cpp
+                                sweep_common/statistics.cpp)
 target_include_directories(sweep_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sweep_common PUBLIC ultra_engine ultra_sim)
 ultra_apply_standards(sweep_common)
@@ -362,32 +369,104 @@ peak_probe_expect(refuses_a_clip_of_1e-60 2 "usage" --trials 1 --clip 1e-60)
 peak_probe_expect(refuses_a_clip_under_half 2 "usage" --trials 1 --clip 0.49)
 
 # The M3 gate: a file between two whole stations over the simulated air (docs/design/tools.md).
+# Everything but main is a library, so its tests link the tool's own code.
 find_package(Threads REQUIRED)
-add_executable(transfer_sweep transfer_sweep/main.cpp transfer_sweep/run.cpp
-                              transfer_sweep/accounting.cpp transfer_sweep/calls.cpp
-                              transfer_sweep/trace.cpp)
-target_include_directories(transfer_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(transfer_sweep PRIVATE sweep_common ultra_link ultra_phy Threads::Threads)
+add_library(transfer_sweep_calls STATIC transfer_sweep/accounting.cpp transfer_sweep/calls.cpp
+                                        transfer_sweep/cells.cpp transfer_sweep/run.cpp
+                                        transfer_sweep/trace.cpp)
+target_include_directories(transfer_sweep_calls PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(transfer_sweep_calls PUBLIC sweep_common ultra_link ultra_phy
+                                                  Threads::Threads)
+ultra_apply_standards(transfer_sweep_calls)
+add_executable(transfer_sweep transfer_sweep/main.cpp)
+target_link_libraries(transfer_sweep PRIVATE transfer_sweep_calls)
 ultra_apply_standards(transfer_sweep)
 # Smoke in CI: 150 bytes at 10 dB AWGN, one seed, delivered; a malformed line is refused.
 add_test(NAME transfer_sweep_clean COMMAND transfer_sweep --snr-db 10 --file-bytes 150 --seeds 1
                                            --timeout-s 400 --require 1)
 add_test(NAME transfer_sweep_rejects_unknown COMMAND transfer_sweep --snr-db 10 --file-kb 1)
 set_tests_properties(transfer_sweep_rejects_unknown PROPERTIES WILL_FAIL TRUE)
+# Each whole-call option refused with exit 2 and its reason. A line wrongly accepted ends within
+# its 0.02 s deadline per call, not ctest's.
+function(transfer_sweep_refuses name pattern)
+  string(JOIN "|" args --arm hold --rung 4 --timeout-s 0.02
+              --out ${CMAKE_CURRENT_BINARY_DIR}/refused_${name} ${ARGN})
+  add_test(NAME transfer_sweep_refuses_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:transfer_sweep> "-DARGS=${args}" -DEXIT=2
+                   "-DPATTERN=${pattern}" -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+endfunction()
+transfer_sweep_refuses(snr_ba_not_a_number "--snr-ba-db S" --snr-db 3 --snr-ba-db x)
+transfer_sweep_refuses(snr_ba_outside_the_matrix "within SPEC's matrix" --snr-db 3 --snr-ba-db 26)
+transfer_sweep_refuses(a_repeated_snr_ba "two cells alike" --snr-db 3 --snr-ba-db 1,1)
+transfer_sweep_refuses(an_unknown_direction "--direction ab[|]ba" --snr-db 3 --direction ac)
+transfer_sweep_refuses(a_repeated_direction "two cells alike" --snr-db 3 --direction ba,ba)
+transfer_sweep_refuses(a_level_without_its_db "--level T:DB" --snr-db 3 --level 0)
+transfer_sweep_refuses(a_level_back_in_time "--level T:DB" --snr-db 3 --level 1:0,0.5:-3)
+transfer_sweep_refuses(a_level_ba_ending_in_a_comma "--level-ba T:DB" --snr-db 3
+                       --level-ba 0:0,)
+# Without --arm each is refused: the markdown rows are A to B at one SNR, with no script.
+foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0)
+  string(REPLACE ":" ";" fields ${option})
+  list(POP_FRONT fields key)
+  string(JOIN ":" value ${fields})
+  string(REPLACE "-" "_" name ${key})
+  add_test(NAME transfer_sweep_refuses_${name}_without_arm
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:transfer_sweep>
+                   "-DARGS=--snr-db|3|--seeds|1|--timeout-s|0.02|--${key}|${value}" -DEXIT=2
+                   "-DPATTERN=need --arm"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+endforeach()
 
-# Accounting runs on completed calls, independent of the receiver policy.
+# Accounting runs on completed calls, independent of the receiver policy; the cells' paths on the
+# simulated air; and, isolated with ctest's default timeout, one whole call from B to A.
 add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_accounting.cpp
                                    ../tests/tools/test_jobs.cpp ../tests/tools/test_call_records.cpp
-                                   transfer_sweep/accounting.cpp transfer_sweep/trace.cpp)
-target_include_directories(test_transfer_sweep PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-                                                      ${CMAKE_SOURCE_DIR}/tests)
-target_link_libraries(test_transfer_sweep PRIVATE ultra_link ultra_phy Threads::Threads)
+                                   ../tests/tools/test_sweep_paths.cpp)
+target_include_directories(test_transfer_sweep PRIVATE ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(test_transfer_sweep PRIVATE transfer_sweep_calls)
 ultra_apply_standards(test_transfer_sweep)
-add_test(NAME transfer_sweep_accounting COMMAND test_transfer_sweep)
+add_test(NAME transfer_sweep_accounting COMMAND test_transfer_sweep --shard 0/1)
 set_tests_properties(transfer_sweep_accounting PROPERTIES PROCESSORS 5 TIMEOUT 60)
+add_test(NAME transfer_sweep_swapped_call
+         COMMAND test_transfer_sweep --isolated theFileGoesFromBToAWhenBSends)
 add_test(NAME transfer_sweep_whole_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_whole_calls.py
                  $<TARGET_FILE:transfer_sweep>)
-set_tests_properties(transfer_sweep_whole_calls PROPERTIES PROCESSORS 2 TIMEOUT 90)
+# ctest's timeout is the one hang bound: the script's commands take none of their own, which a
+# loaded sanitizer gate overran (TSan: one 7.6 s command took over 30 s beside four other jobs).
+# The slowest whole run measured, TSan on a loaded gate, is 65 s.
+set_tests_properties(transfer_sweep_whole_calls PROPERTIES PROCESSORS 2 TIMEOUT 180)
 add_test(NAME transfer_sweep_paired_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
+
+# The robust DATA frame's FER against the channel SNR through the production path, on the sweeps'
+# scale (docs/design/tools.md).
+add_executable(robust_fer robust_fer/frame.cpp robust_fer/main.cpp robust_fer/measure.cpp
+                          robust_fer/plan.cpp robust_fer/self_test.cpp)
+target_include_directories(robust_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(robust_fer PRIVATE sweep_common Threads::Threads)
+ultra_apply_standards(robust_fer)
+# The statistics and the judge on values built by hand, then frames end to end: DQPSK R1/4 at 0 dB
+# AWGN decodes, its chirp reading the plan's SNR, the same twice for one seed; -40 dB decodes none.
+add_test(NAME robust_fer_self_test COMMAND robust_fer --self-test)
+# Smoke: DQPSK R1/4 at 10 dB on AWGN decodes all 4 frames over two jobs.
+add_test(NAME robust_fer_smoke COMMAND robust_fer --rung 3 --snr-db 10 --frames 4 --jobs 2
+                                       --require-fer 0.01)
+# A command line it must refuse (exit 2 with the usage line): an OFDM rung, a rung or an SNR given
+# twice, a dial past the chirp's +-100 Hz, a clock the cards cannot run, no frames, 65 jobs, a
+# misspelled option.
+function(robust_fer_refuses name)
+  string(JOIN "|" args ${ARGN})
+  add_test(NAME robust_fer_refuses_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:robust_fer> "-DARGS=${args}" -DEXIT=2
+                   "-DPATTERN=usage: robust_fer"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+endfunction()
+robust_fer_refuses(an_ofdm_rung --rung 4 --snr-db -10)
+robust_fer_refuses(a_rung_twice --rung 1,1 --snr-db -10)
+robust_fer_refuses(an_snr_twice --rung 1 --snr-db -10,-10.0)
+robust_fer_refuses(a_dial_past_100_hz --rung 1 --snr-db -10 --dial-hz 100.5)
+robust_fer_refuses(a_clock_past_the_cards --rung 1 --snr-db -10 --clock-ppm 19900)
+robust_fer_refuses(no_frames --rung 1 --snr-db -10 --frames 0)
+robust_fer_refuses(65_jobs --rung 1 --snr-db -10 --jobs 65)
+robust_fer_refuses(a_misspelled_option --rung 1 --snr-db -10 --frame 2)

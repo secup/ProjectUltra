@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -13,6 +14,9 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/call_trace.hpp"
+#include "engine/ofdm_wishes.hpp"
+#include "rate/ofdm_controller.hpp"
+#include "rx/ofdm_burst_reader.hpp"
 #include "rx/rx_event.hpp"
 #include "wire/station.hpp"
 
@@ -27,6 +31,18 @@ enum class Threading : std::uint8_t {
     // and clock). For a real sound card.
     Threads,
 };
+
+// The most a station takes, in samples of real time, at worst: one OFDM read after a member's last
+// sample (a front end and a refused decode, per CFO hypothesis), and the re-read of a failed one.
+struct DecodeCosts {
+    SampleTime read_bound = 0;
+    SampleTime reread_bound = 0;
+};
+
+// The slowest supported station's (a Pi 5), measured loaded and scaled to its throttled clock
+// (engine.md, Decode costs).
+inline constexpr DecodeCosts kSlowestStationDecodeCosts{.read_bound = 18'144,
+                                                        .reread_bound = 19'152};
 
 struct StationSettings {
     wire::Callsign callsign;
@@ -46,6 +62,10 @@ struct StationSettings {
     // drains between takeTraces calls; a record that finds it full is lost and latches
     // traceOverflowed.
     std::size_t trace_capacity = 0;
+    // This platform's decode costs (docs/design/engine.md, Decode costs): rx runs a member's
+    // alternate CFO read and its re-read only while they fit its budget. The default costs
+    // nothing (the simulator's station, which reads everything); a real station sets its own.
+    DecodeCosts decode_costs{};
     bool take_calls = true;  // answer a Connect addressed to this station
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
@@ -53,6 +73,12 @@ struct StationSettings {
     // The calls' data rung until a connect-time pick exists (session::CallSettings::data_rung, M5
     // S1-S3): both stations must be given the same one.
     RungCode data_rung{1};
+    // The OFDM rung command at the receiver (docs/design/engine.md, The OFDM rung command): the
+    // controller's measured H, C_sr and bound. Absent (the default), an OFDM call holds its first
+    // rung. No value exists in src: the app's is set from the campaigns (rate.md).
+    std::optional<rate::OfdmRatePolicy> ofdm_rate;
+    // A harness's scripted wishes (campaign C_sr, never the app's): see ScriptedWish.
+    std::vector<ScriptedWish> scripted_ofdm_wishes;
 };
 
 enum class StationEventKind : std::uint8_t {
@@ -114,6 +140,16 @@ SampleTime answerLateness(const StationSettings& settings, SampleTime period);
 // Whether a station with these settings and card period answers within the protocol's envelope:
 // a frontend checks it before it builds the station.
 bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
+
+// Whether `settings` can build a station: decode costs not negative, a decode bound that covers
+// one read (rx always runs a member's primary read, so a shorter bound answers late), scripted
+// wishes as validScriptedWishes accepts, and a policy the controller accepts. A tool checks before
+// constructing; StationCore asserts it.
+bool validStationSettings(const StationSettings& settings);
+
+// The read budget every OFDM burst this station expects carries (rx.md, Read budget): its decode
+// bound and its OFDM decode costs. The default station's costs nothing, so it reads everything.
+rx::OfdmReadBudget readBudget(const StationSettings& settings);
 
 class StationCore {
    public:

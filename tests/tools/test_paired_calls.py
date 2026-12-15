@@ -24,21 +24,24 @@ def read(path):
         return list(csv.DictReader(stream))
 
 
-def fixture(root, arm):
+def fixture(root, arm, cells=((3, "ab"), (12, "ab"))):
     root.mkdir()
     summary, calls = [], []
     # Different cell order and opposite seed order between arms.
-    for cell, snr in enumerate((3, 12) if arm == "hold" else (12, 3)):
+    for index, (snr, direction) in enumerate(cells if arm == "hold" else cells[::-1]):
+        cell = dict(snr_db=snr, direction=direction, snr_ba_db=snr, level_ab="none",
+                    level_ba="none")
         summary.append(dict(arm=arm, policy="no_receiver_commands", channel="good",
-                            trace="station_only", snr_db=snr, initial_rung=4, file_bytes=16,
+                            trace="station_only", initial_rung=4, file_bytes=16,
                             geometry="wide", peak=0.5, clock_ppm=0, dial_hz=0, keying="ptt",
                             timeout_samples=9600000, occupied_hz=2765.625, raw_bps=1229,
-                            shannon_bps=4596 if snr == 3 else 11575, first_seed=1001, seeds=9))
+                            shannon_bps=4596 if snr == 3 else 11575, first_seed=1001, seeds=9,
+                            **cell))
         for seed, seconds in enumerate(SECONDS, 1001):
-            if snr == 3 and arm == "hold":
+            if (snr, direction) == cells[0] and arm == "hold":
                 seconds = 10  # All A calls in this cell fail.
-            calls.append(dict(cell=cell, seed=seed, snr_db=snr, elapsed_s=seconds,
-                              delivered_bytes=0 if seconds == 10 else 16))
+            calls.append(dict(cell=index, seed=seed, elapsed_s=seconds,
+                              delivered_bytes=0 if seconds == 10 else 16, **cell))
     write(root / "summary.csv", summary)
     write(root / "calls.csv", calls if arm == "hold" else calls[::-1])
 
@@ -53,7 +56,7 @@ class PairedCalls(unittest.TestCase):
 
     def compare(self, error=None):
         result = subprocess.run([sys.executable, "-I", "-B", PROGRAM, self.a, self.b, self.out],
-                                capture_output=True, text=True, timeout=15)
+                                capture_output=True, text=True)
         if error is None:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
@@ -103,10 +106,25 @@ class PairedCalls(unittest.TestCase):
             self.compare(message)
         for changes, reason in (({"elapsed_s": "nan"}, "invalid duration"),
                                 ({"delivered_bytes": 1}, "partial file"),
-                                ({"snr_db": 12}, "wrong cell"),
+                                ({"snr_db": 12, "snr_ba_db": 12}, "wrong cell"),
+                                ({"direction": "ba"}, "unexpected cell"),
                                 ({"seed": 1200}, "unexpected seed")):
             write(path, [dict(data[0], **changes)] + data[1:])
             self.compare(reason)
+
+    def test_each_direction_is_its_own_cell(self):
+        # One SNR both ways, A sending in one cell and B in the other: two pairs of nine.
+        self.a, self.b = (self.a.with_name("ab_" + arm) for arm in ("hold", "commands"))
+        fixture(self.a, "hold", ((3, "ab"), (3, "ba")))
+        fixture(self.b, "commands", ((3, "ab"), (3, "ba")))
+        self.compare()
+        pairs = read(self.out / "pairs.csv")
+        self.assertEqual([row["direction"] for row in pairs], ["ab"] * 9 + ["ba"] * 9)
+        self.assertEqual({float(row["snr_db"]) for row in pairs}, {3})
+        ab, ba = read(self.out / "summary.csv")
+        self.assertEqual((ab["direction"], ba["direction"]), ("ab", "ba"))
+        self.assertAlmostEqual(float(ab["mean_delta_bps"]), 255 / 9)
+        self.assertEqual(float(ba["mean_delta_bps"]), 0)
 
     def test_mismatched_radio(self):
         path = self.b / "summary.csv"

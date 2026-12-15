@@ -10,13 +10,17 @@
 #include <vector>
 
 #include "base/sample_time.hpp"
+#include "engine/ofdm_wishes.hpp"
 #include "link/arq.hpp"
 #include "link/file_stream.hpp"
 #include "link/rung_command.hpp"
 #include "link/turns.hpp"
 #include "rate/decode_odds.hpp"
+#include "rate/ofdm_controller.hpp"
+#include "rate/ofdm_reducer.hpp"
 #include "rate/robust_rate.hpp"
 #include "rx/data_reducer.hpp"
+#include "rx/ofdm_burst_reader.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
@@ -56,14 +60,26 @@ struct DataOutcome {
     std::optional<BurstSettled> settled;  // the burst this event closed
     // Stream intervals ARQ delivered on this event, in order.
     std::vector<link::ArqSender::Interval> covered;
+    // The scripted wishes the burst this event closed triggered or resolved (the trace's).
+    std::vector<ScriptedEvent> scripted;
+};
+
+// The station's OFDM rung command (StationSettings::ofdm_rate, scripted_ofdm_wishes): without a
+// policy the call holds its first rung; scripted wishes are a harness's.
+struct OfdmRateSetup {
+    std::optional<rate::OfdmRatePolicy> policy;
+    std::vector<ScriptedWish> scripted;
 };
 
 class DataReceiver {
    public:
     // `setup`: the answerer's DataSetup; `me`: this station; `reducer`: the station's for the
-    // data geometry, borrowed into every OFDM burst expected (null: no readings).
+    // data geometry, borrowed into every OFDM burst expected (null: no readings, and no
+    // controller); `ofdm`: the OFDM rung command, on an OFDM call; `read_budget`: the station's
+    // (readBudget), on every OFDM burst expected (none: every read runs).
     DataReceiver(const session::DataSetup& setup, wire::StationHash me,
-                 const rx::DataReducer* reducer = nullptr);
+                 const rate::OfdmReducer* reducer = nullptr, OfdmRateSetup ofdm = {},
+                 std::optional<rx::OfdmReadBudget> read_budget = std::nullopt);
     // The commander's BurstLength reads this receiver: it stays where it was built.
     DataReceiver(const DataReceiver&) = delete;
     DataReceiver& operator=(const DataReceiver&) = delete;
@@ -97,6 +113,9 @@ class DataReceiver {
 
    private:
     std::optional<AckJob> close(SampleTime input_latency, DataOutcome& outcome);
+    // rate's wish from the closed burst, robust or OFDM, into the commander.
+    void wish(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
+              RungCode read_at, std::optional<RungCode> proven, DataOutcome& outcome);
     std::pair<std::optional<RungCode>, std::optional<RungCode>> marks() const;
 
     wire::StationHash me_;
@@ -108,13 +127,16 @@ class DataReceiver {
     link::ArqReceiver arq_;
     link::FileAssembler file_;
     link::RungCommander commander_;
-    // Robust rate control, on a robust call. An OFDM call holds its first rung until M5 S5.
+    bool ofdm_;  // an OFDM call: its first rung is an OFDM rung
+    // Robust rate control, on a robust call.
     std::optional<rate::RobustRate> rate_;
-    const rx::DataReducer* reducer_;
+    // The OFDM rung command, on an OFDM call.
+    std::optional<OfdmWishes> wishes_;
+    const rate::OfdmReducer* reducer_;
+    std::optional<rx::OfdmReadBudget> read_budget_;
     bool closing_ = false;
-    double burst_clock_ratio_ = 1.0;
-    std::uint32_t bursts_closed_ = 0;  // the call trace's rx_burst  // the closing burst's, read by
-                                       // the commander's BurstLength
+    double burst_clock_ratio_ = 1.0;   // the closing burst's, read by the commander's BurstLength
+    std::uint32_t bursts_closed_ = 0;  // the call trace's rx_burst
     // The burst being read: its events (rx reports them in order, all at one shape), and whether a
     // member decoded but wire refused it (rate then counts it as not decoded).
     std::vector<rx::RxEvent> burst_;

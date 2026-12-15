@@ -199,9 +199,13 @@ the full PEP.
   end, the receiver's announced deaf-after and the guard) and the session's CFO, so the ACK needs
   timing only. The sync is 12 tones on a Costas array: Welch's for the prime 17 and root 3 (tone
   k = 3^(k+1) mod 17, less one), cut to 12 columns. Shifted by any number of symbols and tones, it
-  meets its own tones on at most one symbol, so neither a mistimed search nor the ACK's own data
-  can pass for it. The data symbols are `fsk16Modulate`'s; `fsk16AppendTone` writes one tone, so
-  the sync and the data share one modulator.
+  meets its own tones on at most one symbol, so a search mistimed against the sync itself reads
+  noise. That bounds the sync against itself only: the ACK's data are not a shifted Costas array,
+  and a start whole symbols into them meets the sync's tones on Binomial(12, 1/16) symbols, each at
+  the data's energy. On a fading channel that leaves the sync weaker than the data, those chance
+  matches outweigh the sync, so the receiver times the ACK on its whole word wherever the word
+  holds more than noise alone makes (docs/design/rx.md, The tone ACK receiver). The data symbols are `fsk16Modulate`'s;
+  `fsk16AppendTone` writes one tone, so the sync and the data share one modulator.
 - **Measured** with `tools/ack_probe` (docs/design/tools.md): phy's tones through sim's
   peak-limited transmitter, path and receiver into `rx::AckReceiver`, each ACK at a uniform start
   in its 1.5 s window, a 3 Hz dial, the window told the CFO 0.15 Hz off on AWGN and 0.8 Hz on ITU
@@ -219,8 +223,9 @@ the full PEP.
   `ack_probe fer --snr-db -14,-13,-12,-11,-10 --dial-hz 3 --cfo-error-hz 0.15 --trials 400
   --seed 1 --jobs 8`, and `--snr-db -10,-8,-6,-4,-2,2 --fading good --cfo-error-hz 0.8`. The
   waterfall is steep: seeds 1001-1400 read 3.0 % (1.7-5.2) at -12 dB, and the CFO error does not
-  matter (none: 4.8 % at -12). On Good the remainder is fading outage: a Doppler of 0.1 Hz holds
-  the whole ACK inside one fade, sync and data alike, and only ARQ covers that.
+  matter (none: 4.8 % at -12). These tables predate the whole-word timing (rx.md): the Good curve's
+  tail (+2 dB) included ACKs timed whole symbols late on their own data, not only fading outage;
+  rx.md measures before and after, paired by seed, on AWGN, Good, Moderate and Poor.
 - **Why this size.** A scratch design study (not kept) compared shorter words: 12 + 56/192
   (1.28 s) and 8 + 48/176 (1.11 s) lost about 10 % at -12 dB AWGN where 56/240 lost 2 %, and
   four Hamming (15,11) copies of 60 bits, with the timing given, lost 15 % at -12 dB AWGN and kept
@@ -958,7 +963,7 @@ its true error on ITU Good at 25 dB.
   noise (0.27 %, sync's convention), and the interpolation then runs once more with it. v1
   thermal-only noise made its LLRs overconfident at high SNR, so its FER rose with SNR.
 
-#### Data-aided estimate (approved 2026-12-14; measured, not yet in rx)
+#### Data-aided estimate (approved 2026-12-14; in rx as the soft re-read)
 
 The owner approved bringing data-aided estimation back (SPEC, What v2 leaves behind: the
 decision-directed channel tracker) to build whichever data-aided candidate the measurements

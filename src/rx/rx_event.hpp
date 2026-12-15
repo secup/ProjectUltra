@@ -38,6 +38,11 @@ struct FrameEvidence {
     double clock_ratio;
     // Only OFDM DATA members. The same attempt as the CFO and bit information.
     phy::OfdmDataEvidence data_evidence{};
+    // Only OFDM DATA members: the soft re-read ran (every ordinary attempt refused, the decoder
+    // reached with energy), and its block was accepted (implies attempted). The evidence above
+    // stays the ordinary attempt's (rx.md, Soft re-read).
+    bool reread_attempted = false;
+    bool reread_accepted = false;
 };
 
 // A chirp's own frame read as one of the receiver's shapes and refused: the measurements a
