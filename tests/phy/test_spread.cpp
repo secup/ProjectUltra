@@ -30,7 +30,7 @@ std::vector<std::uint8_t> randomAir(std::size_t air_bits, std::uint64_t seed) {
 }
 
 int airBit(const std::vector<std::uint8_t>& air, std::size_t n) {
-    return (air[n / 8] >> (7U - n % 8U)) & 1U;
+    return static_cast<int>((air[n / 8] >> (7U - n % 8U)) & 1U);
 }
 
 std::vector<float> modulated(const std::vector<std::uint8_t>& air, std::size_t air_bits) {
@@ -74,7 +74,7 @@ ULTRA_TEST(spreadFrameIsWholeRobustSymbols) {
 // A short frame is a whole number of carrier cycles and its chip train is cyclic: the audio is
 // periodic over the frame, so one transform of it is its exact spectrum, no window, no leakage.
 std::vector<dsp::Complex> spectrumOf(const std::vector<float>& audio) {
-    dsp::Fft fft(audio.size());
+    const dsp::Fft fft(audio.size());
     std::vector<dsp::Complex> spectrum(audio.begin(), audio.end());
     fft.forward(spectrum);
     return spectrum;

@@ -29,6 +29,11 @@ constexpr double kLowestSigmaHz = 1e-3;
 constexpr double kHighestSigmaHz = 1.0 / (2.0 * kPilotSeconds) / 4.0;
 constexpr double kSigmaRatio = 1.0592537251772889;  // 10^(1/40)
 
+// The points of the geometric grid first x ratio^k from first to last.
+std::size_t gridPoints(double first, double last, double ratio) {
+    return static_cast<std::size_t>(std::log(last / first) / std::log(ratio)) + 1;
+}
+
 double frameSeconds(const Code& code) {
     return static_cast<double>(code.slots) * kSlotSeconds;
 }
@@ -47,7 +52,9 @@ double smoothingBias(double width_s, double sigma_hz, double power) {
 double optimalWidth(double sigma_hz, double power, double noise, double rate_hz, double frame_s) {
     double best = kSlotSeconds;
     double best_error = std::numeric_limits<double>::infinity();
-    for (double width_s = kSlotSeconds; width_s < 4.0 * frame_s; width_s *= kSigmaRatio) {
+    const std::size_t points = gridPoints(kSlotSeconds, 4.0 * frame_s, kSigmaRatio);
+    for (std::size_t k = 0; k < points; ++k) {
+        const double width_s = kSlotSeconds * std::pow(kSigmaRatio, static_cast<double>(k));
         const double count = std::max(1.0, rate_hz * 2.0 * std::sqrt(std::numbers::pi) * width_s);
         const double error = smoothingBias(width_s, sigma_hz, power) + noise / count;
         if (error < best_error) {
@@ -155,7 +162,9 @@ double heldOutError(const Code& code, std::size_t path, const Track& track) {
 double crossValidatedWidth(const Code& code, Track& track) {
     double best = kPilotSeconds;
     double best_error = std::numeric_limits<double>::infinity();
-    for (double width_s = kPilotSeconds; width_s <= frameSeconds(code); width_s *= kWidthRatio) {
+    const std::size_t points = gridPoints(kPilotSeconds, frameSeconds(code), kWidthRatio);
+    for (std::size_t k = 0; k < points; ++k) {
+        const double width_s = kPilotSeconds * std::pow(kWidthRatio, static_cast<double>(k));
         kernelSpectra(code, width_s, track);
         weightSums(code, track);
         double error = 0.0;
@@ -312,7 +321,9 @@ void fitDoppler(const Code& code, Track& track) {
         static_cast<std::size_t>(std::ranges::max_element(track.power) - track.power.begin());
     const double rate_hz = observationRate(code, track);
     double best_mismatch = std::numeric_limits<double>::infinity();
-    for (double sigma = kLowestSigmaHz; sigma <= kHighestSigmaHz; sigma *= kSigmaRatio) {
+    const std::size_t points = gridPoints(kLowestSigmaHz, kHighestSigmaHz, kSigmaRatio);
+    for (std::size_t k = 0; k < points; ++k) {
+        const double sigma = kLowestSigmaHz * std::pow(kSigmaRatio, static_cast<double>(k));
         const double fitted = optimalWidth(sigma, track.power[strongest],
                                            track.raw_noise[strongest], rate_hz, frameSeconds(code));
         const double mismatch = std::abs(std::log(fitted / width_s));

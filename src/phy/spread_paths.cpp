@@ -100,21 +100,29 @@ void pursue(const std::vector<Column>& columns, const DelayGrid& grid, double th
     }
 }
 
+// The grid point that most raises J with path i moved there, the others held; grid.points when
+// none raises it.
+std::size_t bestMove(const std::vector<Column>& columns, const DelayGrid& grid, const PathSet& set,
+                     std::size_t i) {
+    double best = projected(set);
+    std::size_t best_g = grid.points;
+    for (std::size_t g = 0; g < grid.points; ++g) {
+        const double value = projectedWith(set, i, grid.delaySamples(g), columns[g]);
+        if (value > best) {
+            best = value;
+            best_g = g;
+        }
+    }
+    return best_g;
+}
+
 // Each path moved, the others held, to the grid delay that most raises J. One sweep per path at
 // most: the work's bound (a sweep that moves nothing ends it sooner).
 void ascend(const std::vector<Column>& columns, const DelayGrid& grid, PathSet& set) {
     for (std::size_t sweep = 0; sweep < set.delays_samples.size(); ++sweep) {
         bool moved = false;
         for (std::size_t i = 0; i < set.delays_samples.size(); ++i) {
-            double best = projected(set);
-            std::size_t best_g = grid.points;
-            for (std::size_t g = 0; g < grid.points; ++g) {
-                const double value = projectedWith(set, i, grid.delaySamples(g), columns[g]);
-                if (value > best) {
-                    best = value;
-                    best_g = g;
-                }
-            }
+            const std::size_t best_g = bestMove(columns, grid, set, i);
             if (best_g == grid.points) continue;
             set.delays_samples[i] = grid.delaySamples(best_g);
             set.columns[i] = columns[best_g];
