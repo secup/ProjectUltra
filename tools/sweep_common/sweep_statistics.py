@@ -41,6 +41,30 @@ def nominal_95(values):
     return nearest_rank(values, 0.025), nearest_rank(values, 0.975)
 
 
+def paired_interval(only_a, only_b, n):
+    """A - B's decode-rate difference over n independent pairs, only_a and only_b the discordant
+    ones: its 95 % normal interval."""
+    se = math.sqrt(max(0.0, only_a + only_b - (only_a - only_b) ** 2 / n)) / n
+    diff = (only_a - only_b) / n
+    return diff - 1.96 * se, diff + 1.96 * se
+
+
+def seed_blocks(blocks):
+    """{seed: (A only minus B only, frames)}: the decode-rate difference's two-sided bounds over the
+    pinned draws of whole seeds, the ratio of the sums each time."""
+    seeds = sorted(blocks)
+    diffs = []
+    for row in resample_indices(len(seeds)):
+        d = n = 0
+        for index in row:
+            bd, bn = blocks[seeds[index]]
+            d += bd
+            n += bn
+        diffs.append(d / n)
+    diffs.sort()
+    return nominal_95(diffs)
+
+
 def held_logit(failures, frames):
     """A point's FER held half a frame inside 0 and 1, as a log-odds (sweep::crossingDb's)."""
     held = min(max(failures / frames, 0.5 / frames), 1.0 - 0.5 / frames)

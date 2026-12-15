@@ -60,7 +60,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.p
                                 "sweep_common"))
 import sweep_statistics  # noqa: E402
 from sweep_statistics import (RESAMPLES, Curve, interval_95, nearest_rank,  # noqa: E402
-                              nominal_95, open_ends, resample_indices, shift_range)
+                              open_ends, paired_interval, seed_blocks, shift_range)
 
 HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,"
           "noise,tx,snr_db,seed,decoded,residual_read").split(",")
@@ -137,26 +137,6 @@ def read(paths, arms, by, columns):
         if missing:
             fail(f"{len(missing)} frames have no {name} outcome, the first {missing[0]}")
     return a, b
-
-
-def interval(only_a, only_b, n):
-    se = math.sqrt(max(0.0, only_a + only_b - (only_a - only_b) ** 2 / n)) / n
-    diff = (only_a - only_b) / n
-    return diff - 1.96 * se, diff + 1.96 * se
-
-
-def seed_blocks(blocks):
-    seeds = sorted(blocks)
-    diffs = []
-    for row in resample_indices(len(seeds)):
-        d = n = 0
-        for index in row:
-            bd, bn = blocks[seeds[index]]
-            d += bd
-            n += bn
-        diffs.append(d / n)
-    diffs.sort()
-    return nominal_95(diffs)
 
 
 def db(value, exact=False):
@@ -308,7 +288,7 @@ def print_tables(a, b, columns, pool_columns, arms):
             line = dict(zip(columns, key[:-1]))
             if tuple(line[c] for c in pool_columns) == pool and decoded_a != b[key]:
                 cells[0 if decoded_a else 1] += 1
-        low, high = interval(cells[0], cells[1], n)
+        low, high = paired_interval(cells[0], cells[1], n)
         # Codex on 79a7413d: one seed resamples itself; there is no spread between seeds to show.
         blocked = "one seed: none"
         if len(blocks) >= 2:
