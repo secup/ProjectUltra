@@ -45,7 +45,7 @@ def trials(seed, turns, policy):
                 if delta is None:
                     continue
                 if delta > 0 and (r < s or (r == s + 1 and eligible)):
-                    yield s, r, "positive", row
+                    yield s, r, "positive_screen", row
                 if choice == r:
                     yield s, r, "selected", row
 
@@ -67,20 +67,25 @@ def classes(rows):
     yield from sorted(groups.items())
 
 
-def interval(xx, xy, draws):
+def slopes(xx, xy, draws):
     # Resample sums, never individual turns or a mean of per-seed slopes.
-    # Put undefined draws at the adverse end for each nearest-rank limit.
-    slopes = []
+    if not any(xx):
+        return [None] * len(draws)
+    values = []
     for draw in draws:
         norm = sum(map(xx.__getitem__, draw))
-        if norm:
-            slopes.append(sum(map(xy.__getitem__, draw)) / norm)
-    missing = len(draws) - len(slopes)
-    lower = math.ceil(.025 * len(draws)) - 1 - missing
-    upper = math.ceil(.975 * len(draws)) - 1
-    slopes.sort()
-    return (slopes[lower] if lower >= 0 else "",
-            slopes[upper] if upper < len(slopes) else "", missing)
+        values.append(sum(map(xy.__getitem__, draw)) / norm if norm else None)
+    return values
+
+
+def interval(values, supported):
+    # Put undefined draws at the adverse end for each nearest-rank limit.
+    observed = sorted(x for x in values if x is not None)
+    missing = len(values) - len(observed)
+    lower = math.ceil(.025 * len(values)) - 1 - missing
+    upper = math.ceil(.975 * len(values)) - 1
+    return (observed[lower] if supported and lower >= 0 else "",
+            observed[upper] if supported and upper < len(observed) else "", missing)
 
 
 def fit(paired, seeds, draws):
@@ -94,13 +99,10 @@ def fit(paired, seeds, draws):
     beta = math.fsum(xy) / denom if denom else ""
     if beta != "":
         require(math.isfinite(beta), "nonfinite slope")
-    if contributing >= 2:
-        low, high, missing = interval(xx, xy, draws)
-    else:
-        low = high = ""
-        missing = sum(not any(map(xx.__getitem__, draw)) for draw in draws) if denom else len(draws)
+    values = slopes(xx, xy, draws)
+    low, high, missing = interval(values, contributing >= 2)
     return dict(contributing=contributing, beta=beta, low95=low, high95=high,
-                undefined_draws=missing, draws=len(draws))
+                undefined_draws=missing, draws=len(draws)), values
 
 
 def curve(rows, seeds, seconds, draws, lags=None):
@@ -108,11 +110,19 @@ def curve(rows, seeds, seconds, draws, lags=None):
         lags = max(len(t.future) for t in rows)
     known = [t for t in rows if t.forecast is not None]
     total = 0.0
+    cumulative = [0.0] * len(draws)
+    supported = True
     for k in range(lags):
         paired = [(r.seed, r.forecast, r.future[k]) for r in known if len(r.future) > k]
-        result = fit(paired, seeds, draws)
+        result, values = fit(paired, seeds, draws)
         beta = result["beta"]
         total = total + seconds * beta if total != "" and beta != "" else ""
+        # Draw i uses the same seed multiset at every lag. Integrate its
+        # full curve before taking quantiles. An absent slope stays absent.
+        cumulative = [t + seconds * v if t is not None and v is not None else None
+                      for t, v in zip(cumulative, values)]
+        supported = supported and result["contributing"] >= 2
+        low, high, missing = interval(cumulative, supported)
         n = len(paired)
         wins = sum(y > 0 for _, _, y in paired)
         losses = sum(y < 0 for _, _, y in paired)
@@ -121,7 +131,8 @@ def curve(rows, seeds, seconds, draws, lags=None):
                    wins=wins, ties=n - wins - losses, losses=losses,
                    forecast_Bps=math.fsum(x for _, x, _ in paired) / n if n else "",
                    realized_Bps=math.fsum(y for _, _, y in paired) / n if n else "",
-                   **result, cumulative_s=total)
+                   **result, cumulative_s=total, cumulative_low95_s=low,
+                   cumulative_high95_s=high, cumulative_undefined_draws=missing)
 
 
 def collect(plan, policy, pair):

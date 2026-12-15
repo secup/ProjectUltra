@@ -479,7 +479,7 @@ For training only, run
 Use the coverage plan below. Measure up and down separately within each
 profile. Add `--pair S R` to isolate a directed pair. Scope `all` retains
 every distinct source and target. `eligible` and `ineligible` split that
-population by the source burst's climb eligibility. `positive` screens for positive forecast
+population by the source burst's climb eligibility. `positive_screen` screens for positive forecast
 advantage on drops and eligible one-rung climbs, before any costs or bounds.
 Supply all four policy options from coverage to add `selected` for actual
 policy choices on the fixed arms. `settings.csv` records these inputs.
@@ -497,7 +497,14 @@ seeds together for a central 95% interval, keeping the cuts fixed and
 placing undefined draws at the adverse end for each limit. Suppress
 limits with fewer than two contributing seeds. A zero denominator gives
 no slope. Accumulate the slopes times the turn duration in seconds up to
-each lag, stopping at any missing slope. This curve fits no policy.
+each lag, stopping at any missing slope. Accumulate each resampled
+curve using the same seed draw at every lag, then take its interval.
+This curve fits no policy.
+
+After review, compare the screen estimate H₀ with H₁ from `selected`
+at H₀ and fixed costs and bounds. Keep H₀ if H₁ falls inside H₀'s
+whole-seed interval. Otherwise report one more check at H₁. Keep the
+tables separate and report continued disagreement.
 
 Keep each seed's profiles and rungs together. Use 2001–2600 for training,
 2601–3200 for selection and 3201–3800 only for final confirmation.

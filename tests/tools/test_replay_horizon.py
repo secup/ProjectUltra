@@ -83,12 +83,30 @@ class Lag(unittest.TestCase):
         self.assertIn((5, 6, "all", Trial(2001, None, ())), rows)
         self.assertIn((5, 6, "ineligible", Trial(2001, None, ())), rows)
         self.assertIn((5, 6, "eligible", Trial(2001, 20, (-4,))), rows)
-        self.assertFalse(any(r == 7 and scope == "positive" for _, r, scope, _ in rows))
+        self.assertIn((5, 6, "positive_screen", Trial(2001, 20, (-4,))), rows)
+        self.assertFalse(any(r == 7 and scope == "positive_screen" for _, r, scope, _ in rows))
         turns[0] = (5, 0, 1, True, False, rates, after)
         no_climb = list(trials(2001, turns, policy))
         self.assertIn((5, 4, "selected", Trial(2001, 10, (-2,))), no_climb)
         self.assertFalse(any(r > s and scope == "selected" for s, r, scope, _ in no_climb))
-        self.assertFalse(any(r > s and scope == "positive" for s, r, scope, _ in no_climb))
+        self.assertFalse(any(r > s and scope == "positive_screen" for s, r, scope, _ in no_climb))
+
+    def test_cumulative_interval_keeps_the_same_seed_draw_across_lags(self):
+        self.draws = [[i] * 5 for i in range(5)] * 8
+        rows = [Trial(s, 1, (i, 4-i)) for i, s in enumerate(self.seeds)]
+        a, b = self.results(rows)
+        self.assertEqual((a["low95"], a["high95"]), (0, 4))
+        self.assertEqual((a["cumulative_low95_s"], a["cumulative_high95_s"]), (0, 8))
+        # Every seed realizes exactly 8 cumulative seconds despite variable slopes.
+        self.assertEqual((b["cumulative_low95_s"], b["cumulative_high95_s"]), (8, 8))
+        self.assertEqual(b["cumulative_undefined_draws"], 0)
+
+    def test_cumulative_interval_cannot_skip_an_empty_lag(self):
+        rows = [Trial(s, 1, (1,)) for s in self.seeds]
+        rows.append(Trial(2001, 0, (1, 0)))
+        _, last = self.results(rows)
+        self.assertEqual(last["cumulative_undefined_draws"], 40)
+        self.assertEqual((last["cumulative_low95_s"], last["cumulative_high95_s"]), ("", ""))
 
     def test_paired_plan_keeps_losses_and_missing_forecasts_separate(self):
         with TemporaryDirectory() as temp:
