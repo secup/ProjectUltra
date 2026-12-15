@@ -1370,11 +1370,9 @@ noise decodes the same frames), the model noise -0.05 to 0.7 dB.
 The frame's `FrameQuality` extends to OFDM:
 
 - the noise and signal per bin (LTS);
-- per carrier, the effective SNR |H^|^2 / (sigma^2 + delta |H^|^2 + eps) over the frame, for
-  rate's per-carrier selection;
-- the decision-directed EVM SNR over the code-carrying cells, on the decoded codeword's points
-  once its CRC passes and otherwise on hard decisions. It is an independent check of the
-  effective SNR, which comes from the model;
+- the per-carrier effective DATA SINR and counts for rate, defined below,
+- hard-decision EVM SNR on every readable member, with a separate CRC-referenced reading
+  offline to measure decision bias,
 - the residual CFO readings, the mean delay, and the Doppler and delay readings with their
   standard errors.
 
@@ -1388,6 +1386,38 @@ which tx returns with the rendered job (M5).
 - Rate decisions do not read the channel SNR; they read the effective SNR and the EVM, which do
   see the compression. A receiver estimate of the on-air ratio (the data's received peak over the
   LTS) is noisy at low SNR and changed by fading: a candidate for M5, measured before it is used.
+
+### OFDM DATA evidence
+
+For [S5](rate.md#what-the-receiver-can-know) reduce one member's existing
+`OfdmSoftCells` before combining copies. Walk the nonnegative roles in
+`OfdmTables` in symbol order. Each role indexes one code-carrying cell.
+Training, pilots and known spares contribute nothing. The 2,592 cells need
+not divide evenly over the carriers.
+
+* For each carrier in increasing bin order return the total coded count,
+  erased count and mean **linear** SINR of the usable cells. Each cell's
+  SINR is its matched filter statistic g = |Ĥ|² / v, including the same
+  noise, distortion, channel error and rounding floor as `ofdmSoftCells`.
+  A zero g counts as erased. An entirely erased bin reads zero. Weight
+  information by usable count and divide by total coded count, so each
+  erasure contributes zero once. Invalid shapes or nonfinite statistics
+  invalidate the reading. Check the loss from averaging within each carrier
+  against per-cell information offline on time-varying paths.
+* At each usable cell take u = z / g and the nearest constellation point d
+  (first in table order on a tie). Use the same decision rule on failures
+  and successes. Report hard EVM SNR in dB as
+  `10 log10(sum |d|² / sum |u − d|²)`. Accumulate both sums in double.
+  Zero error with positive reference energy gives +∞. No usable reference
+  gives an unavailable reading. Handle these cases before taking a logarithm.
+  For the offline bias check use the same u and mask with d from the accepted
+  block re-encoded and mapped in air order. Keep that reading out of rate.
+
+One pass per attempt, 2,592 accumulations and at most 2,592 × 64 point
+comparisons if the demapper's maximum metric is unavailable. Reusing that
+metric must preserve tie order. No additional FFT, channel solve, FEC decode
+or heap allocation. Check the counts, flat gain, selective erasures and
+EVM against a direct calculation, including a CRC failure and zero energy.
 
 ### Receiver cost
 

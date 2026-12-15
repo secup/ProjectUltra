@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <limits>
 #include <optional>
-#include <thread>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -17,6 +16,7 @@
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
 #include "tx/ofdm_air.hpp"
+#include "workers.hpp"
 
 namespace ultra::tx {
 
@@ -41,15 +41,14 @@ std::vector<RungThreshold> thresholdsOf(const phy::OfdmGeometry& g, std::size_t 
     return thresholds;
 }
 
-// Every (rung, T) measured at once (each is independent; serially the Release tables take
-// minutes), so the rule then reads them all from the cache.
+// Every (rung, T) measured on the job's workers (each is independent; serially the Release tables
+// take minutes), so the rule then reads them all from the cache.
 void measureAll(const phy::OfdmGeometry& g, const std::vector<RungThreshold>& thresholds) {
-    std::vector<std::thread> workers;
-    for (const RungThreshold& threshold : thresholds)
-        for (const double t : kOfdmBandTransitionsHz)
-            workers.emplace_back([&g, &threshold, t] { (void)clipEffects(g, threshold.rung, t); });
-    for (std::thread& worker : workers)
-        worker.join();
+    const std::size_t transitions = kOfdmBandTransitionsHz.size();
+    test::parallelFor(thresholds.size() * transitions, [&](std::size_t i) {
+        (void)clipEffects(g, thresholds[i / transitions].rung,
+                          kOfdmBandTransitionsHz[i % transitions]);
+    });
 }
 
 // Every candidate pair (each rung, transition and measuring frame), limited with its references
@@ -173,12 +172,13 @@ ULTRA_TEST(theBasisIsTheGeometry) {
     CHECK(phy::defaultOfdmAdvance(phy::kNarrowOfdm) == test::kThresholdNarrowAdvance);
 }
 
-ULTRA_TEST(theWideTablesAreTheRulesPick) {
+// The tables measure on the isolated job's workers (tests/workers.hpp).
+ULTRA_ISOLATED_TEST(theWideTablesAreTheRulesPick) {
     if (!measuring("wide tables")) return;
     checkTables(phy::kWideOfdm, "wide", test::kOfdmAwgnThresholds.size());
 }
 
-ULTRA_TEST(theNarrowTablesAreTheRulesPick) {
+ULTRA_ISOLATED_TEST(theNarrowTablesAreTheRulesPick) {
     if (!measuring("narrow tables")) return;
     checkTables(phy::kNarrowOfdm, "narrow", test::kOfdmAwgnThresholds.size());
 }
