@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -40,10 +39,16 @@ inline constexpr fec::CodeSpec kDescriptorCode{
     .info_bits = 8 * (wire::kShortContentBytes + wire::kCrcBytes),
     .air_bits = tx::kShortControlAirBits};
 
+// The value of an optional the fixture's own constants always give: a test fails (and gets a
+// default) when one does not, rather than reading an empty optional.
+template <typename T>
+T required(std::optional<T>&& value) {
+    CHECK(value.has_value());
+    return std::move(value).value_or(T{});
+}
+
 inline phy::OfdmShape descriptorShape(const phy::OfdmGeometry& geometry) {
-    const auto shape = phy::ofdmShape(geometry, kControl, kDescriptorCode.air_bits);
-    if (!shape) throw std::logic_error("burst test: invalid descriptor geometry");
-    return *shape;
+    return required(phy::ofdmShape(geometry, kControl, kDescriptorCode.air_bits));
 }
 
 inline constexpr std::uint16_t kCall = 11;
@@ -89,14 +94,13 @@ struct Burst {
 
 inline tx::OfdmAirSettings settings(const phy::OfdmGeometry& geometry, RungCode rung,
                                     std::span<const float> taps) {
-    const auto clip = tx::ofdmClip(geometry, rung);
-    if (!clip) throw std::logic_error("burst test: unknown peak control");
+    const auto clip = required(tx::ofdmClip(geometry, rung));
     return {.peak = test::kPeak,
-            .control = {.clip_ratio = clip->clip_ratio,
+            .control = {.clip_ratio = clip.clip_ratio,
                         .iterations = tx::kClipPasses,
                         .unit_data_gain = true},
             .taps = taps,
-            .final_limit = clip->limit};
+            .final_limit = clip.limit};
 }
 
 inline wire::ControlFrame announce(std::size_t members, RungCode rung) {
@@ -139,18 +143,16 @@ struct Contents {
 inline Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::size_t members,
                     const Contents& contents = {}) {
     const auto& [rung, descriptor, distinct] = contents;
-    const auto data = ofdmDataShape(g, rung);
-    if (!data) throw std::logic_error("burst test: invalid DATA format");
-    const fec::Codec codec(data->code);
-    const auto tables = phy::ofdmTables(data->shape);
-    const auto taps = tx::bandFilterTaps(tx::ofdmBand(g, sync::ofdmChirp(g)));
-    if (!taps) throw std::logic_error("burst test: band filter design failed");
-    const auto tx_settings = settings(g, rung, *taps);
+    const auto data = required(ofdmDataShape(g, rung));
+    const fec::Codec codec(data.code);
+    const auto tables = phy::ofdmTables(data.shape);
+    const auto taps = required(tx::bandFilterTaps(tx::ofdmBand(g, sync::ofdmChirp(g))));
+    const auto tx_settings = settings(g, rung, taps);
     std::vector<tx::OfdmFrameOnAir> frames;
-    frames.push_back(header(g, order, descriptor.value_or(announce(members, rung)), *taps));
+    frames.push_back(header(g, order, descriptor.value_or(announce(members, rung)), taps));
     Burst burst;
     for (std::size_t k = 0; k < members; ++k) {
-        auto& block = burst.blocks.emplace_back(data->code.info_bits / 8);
+        auto& block = burst.blocks.emplace_back(data.code.info_bits / 8);
         const auto index = k % distinct.value_or(members);
         std::vector<std::uint8_t> content(wire::contentBytes(block.size()));
         const auto payload =
@@ -161,11 +163,11 @@ inline Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::siz
         fields.move_epoch = 3;
         wire::packData(fields, payload, content);
         wire::sealInfoBlock(content, keyFor(kCall), block);
-        std::vector<std::uint8_t> air(data->code.air_bits / 8);
+        std::vector<std::uint8_t> air(data.code.air_bits / 8);
         codec.encode(block, air);
         frames.push_back(tx::ofdmFrameOnAir(tables, air, tx_settings));
     }
-    const auto rendered = tx::assembleMembers(frames, test::kPeak, *taps);
+    const auto rendered = tx::assembleMembers(frames, test::kPeak, taps);
     burst.audio.resize(static_cast<std::size_t>(kSampleRateHz));
     burst.anchor = burst.audio.size() + rendered.frame_starts.front();
     burst.descriptor = burst.anchor + sync::anchorSamples(sync::ofdmChirp(g));

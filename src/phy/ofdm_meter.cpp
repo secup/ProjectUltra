@@ -161,9 +161,8 @@ bool knownFits(std::span<const double> known, std::size_t carriers) {
 
 }  // namespace
 
-std::vector<double> segmentedNoise(std::span<const double> sums,
-                                   std::span<const std::size_t> counts,
-                                   std::span<const double> known) {
+NoiseReading segmentedReading(std::span<const double> sums, std::span<const std::size_t> counts,
+                              std::span<const double> known) {
     const std::size_t carriers = sums.size();
     if (carriers == 0 || carriers > kMaxNoiseCarriers || counts.size() != carriers ||
         !knownFits(known, carriers))
@@ -181,7 +180,8 @@ std::vector<double> segmentedNoise(std::span<const double> sums,
     // Circular binary segmentation: cut out of the band the run whose noise is significantly not
     // the rest's, then the same in each piece, until no piece has one; each carrier reads its
     // piece's mean.
-    std::vector<double> noise(carriers);
+    NoiseReading out{.noise = std::vector<double>(carriers),
+                     .readings = std::vector<std::size_t>(carriers)};
     std::vector<Segment> pending{{0, carriers}};
     while (!pending.empty()) {
         const Segment segment = pending.back();
@@ -203,15 +203,25 @@ std::vector<double> segmentedNoise(std::span<const double> sums,
         const std::size_t count =
             std::accumulate(counts.begin() + from, counts.begin() + to, std::size_t{0});
         const double mean = std::max(0.0, sum - known_sum) / static_cast<double>(count);
-        std::fill(noise.begin() + static_cast<std::ptrdiff_t>(segment.first),
-                  noise.begin() + static_cast<std::ptrdiff_t>(segment.last), mean);
+        std::fill(out.noise.begin() + from, out.noise.begin() + to, mean);
+        std::fill(out.readings.begin() + from, out.readings.begin() + to, count);
     }
-    return noise;
+    return out;
+}
+
+std::vector<double> segmentedNoise(std::span<const double> sums,
+                                   std::span<const std::size_t> counts,
+                                   std::span<const double> known) {
+    return segmentedReading(sums, counts, known).noise;
+}
+
+NoiseReading ltsNoiseReading(const LtsReading& lts) {
+    if (!lts.heard) return {};
+    return segmentedReading(lts.difference, std::vector<std::size_t>(lts.difference.size(), 1));
 }
 
 std::vector<double> noisePerCarrier(const LtsReading& lts) {
-    if (!lts.heard) return {};
-    return segmentedNoise(lts.difference, std::vector<std::size_t>(lts.difference.size(), 1));
+    return ltsNoiseReading(lts).noise;
 }
 
 }  // namespace ultra::phy

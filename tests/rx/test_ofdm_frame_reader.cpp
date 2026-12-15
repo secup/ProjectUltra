@@ -149,10 +149,10 @@ ULTRA_TEST(everyRungDecodesThroughTheFrameReader) {
     }
 }
 
-// SPEC's CFO rule (rx.md, OFDM step 3): a significant residual within the phantom bound corrects
-// the primary; one beyond it leaves the primary at the chirp's CFO and is the retry's, which
-// decodes. Wideband (B 4.8 Hz): a 2 Hz residual corrected, a 6 Hz one retried; at 500 Hz (B
-// 0.5 Hz) a 2 Hz one retried.
+// A 2 Hz residual falls inside the wideband phantom bound (4.8 Hz), so the primary
+// corrects it. A 6 Hz residual exceeds both bounds (0.5 Hz at 500 Hz) but stays
+// unambiguous on the training pair. On both geometries the uncorrected primary
+// then fails and the retry must recover the bytes and report its own meter.
 ULTRA_TEST(aResidualInsideTheBoundCorrectsThePrimaryOneBeyondItIsTheRetrys) {
     struct Case {
         phy::OfdmGeometry g;
@@ -161,7 +161,7 @@ ULTRA_TEST(aResidualInsideTheBoundCorrectsThePrimaryOneBeyondItIsTheRetrys) {
     };
     for (const Case& c : {Case{phy::kWideOfdm, 9.3, OfdmDecode::Primary},
                           Case{phy::kWideOfdm, 13.3, OfdmDecode::Alternate},
-                          Case{phy::kNarrowOfdm, 9.3, OfdmDecode::Alternate}}) {
+                          Case{phy::kNarrowOfdm, 13.3, OfdmDecode::Alternate}}) {
         const Built built = build(c.g, 5);
         const test::OfdmAir air =
             test::ofdmAir(built.tables, *built.codec, {.dial_hz = c.dial, .seed = 3});

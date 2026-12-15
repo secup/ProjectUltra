@@ -41,8 +41,9 @@ struct FrameSetup {
     std::size_t pilot_spacing;
     std::optional<sim::FadingProfile> fading;  // none: AWGN
     double snr_db;  // per-carrier Es/N0, a cell's power over its noise; with tx, the channel SNR
-    phy::ChannelPrior prior;  // the estimate's
-    double dial_hz;           // removed exactly: sync is not measured here
+    phy::ChannelPrior prior;    // the estimate's, unless chosen
+    bool choose_prior = false;  // phy::choosePrior's from each frame, the receiver's
+    double dial_hz;             // removed exactly: sync is not measured here
     std::optional<sim::IfFilter> if_filter = std::nullopt;  // the receiver's (sim::Receiver)
     NoiseSource noise = NoiseSource::Truth;
     // The FFT window's advance before each body, in samples. Omit for phy::defaultOfdmAdvance.

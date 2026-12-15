@@ -151,10 +151,13 @@ bool OfdmFrameReader::readSoftCells(Grid& grid, std::size_t candidate, OfdmDecod
     if (!grid.carrier_snr_db) grid.carrier_snr_db = carrierSnrDb(lts, noise);
     if (which == OfdmDecode::Primary && candidate == named_)
         decision_.carrier_snr_db = *grid.carrier_snr_db;
+    // The frame's prior from its own prediction error (phy::choosePrior), read on the LTS noise.
+    phy::ChannelPrior prior = phy::kDesignChannel;
     const auto inputs = [&] {
         return phy::ChannelInputs{
-            .lts = &lts, .noise = noise, .prior = phy::kDesignChannel, .stride = origin_.stride};
+            .lts = &lts, .noise = noise, .prior = prior, .stride = origin_.stride};
     };
+    prior = phy::choosePrior(tables, cells, inputs());
     phy::ResidualNoise residual = phy::residualNoise(tables, cells, inputs());
     if (phy::coverageOf(residual, carriers) != phy::ResidualCoverage::None)
         noise = std::move(residual.noise);
