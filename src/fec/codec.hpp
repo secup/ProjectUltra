@@ -85,7 +85,8 @@ class Codec {
     // air_posterior (air_bits entries, or empty: not computed) receives the decoder's final
     // a-posteriori LLR of every air bit, on air_llrs' scale, whatever the stop (0 on NoEnergy): its
     // slot's (systematic, either parity, a tail bit), the same on every copy of a repeated slot; a
-    // known bit's is infinite. The air bit's extrinsic is air_posterior[a] - air_llrs[a]. Asking
+    // known bit's is infinite. air_posterior[a] - air_llrs[a] removes the bit's own reading from
+    // the direct term only: it fed the other bits over the iterations, and that comes back. Asking
     // for it changes neither the decisions nor the outcome. A max-log posterior overstates its
     // confidence: calibrate it before reading it as a probability.
     DecodeOutcome decode(std::span<const Llr> air_llrs, InfoCheck check,

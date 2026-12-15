@@ -7,56 +7,22 @@
 #include <numbers>
 
 #include "dsp/fft.hpp"
+#include "tx/envelope_detail.hpp"
 #include "tx/ofdm_air.hpp"
 
-// The envelope reads and the final limit (ofdm_air.hpp), apart from the frame's assembly.
+// The local peak read and the final limit (ofdm_air.hpp), apart from the frame's assembly; the
+// oversampled envelope reads are envelope_read.cpp's, the runs envelope_runs.cpp's.
 
 namespace ultra::tx {
 
+namespace detail {
+
 namespace {
 
-constexpr std::size_t kOversample = 4;
+// The local peak reads interpolate between the samples at the envelope reads' oversampling.
+constexpr std::size_t kOversample = kEnvelopeOversample;
 
 }  // namespace
-
-namespace {
-
-// The analytic signal of real audio, kOversample times oversampled, over the whole zero-padded
-// transform (its last samples hold the audio's wrap).
-std::vector<dsp::Complex> analyticOversampled(std::span<const float> audio) {
-    std::size_t length = 1;
-    while (length < audio.size() + 64)
-        length *= 2;
-    std::vector<dsp::Complex> z(length);
-    std::copy(audio.begin(), audio.end(), z.begin());
-    dsp::Fft(length).forward(z);
-    const dsp::Fft fine(length * kOversample);
-    std::vector<dsp::Complex> spectrum(fine.length());
-    for (std::size_t k = 1; k < length / 2; ++k)
-        spectrum[k] = 2.0F * static_cast<float>(kOversample) * z[k];
-    fine.inverse(spectrum);
-    return spectrum;
-}
-
-}  // namespace
-
-std::vector<double> envelope(std::span<const float> audio) {
-    static_assert(kEnvelopeOversample == kOversample);
-    const std::vector<dsp::Complex> analytic = analyticOversampled(audio);
-    std::vector<double> out(audio.size() * kOversample);
-    for (std::size_t i = 0; i < out.size(); ++i)
-        out[i] = static_cast<double>(std::abs(analytic[i]));
-    return out;
-}
-
-double envelopePeak(std::span<const float> audio) {
-    double largest = 0.0;
-    for (const dsp::Complex& s : analyticOversampled(audio))
-        largest = std::max(largest, static_cast<double>(std::abs(s)));
-    return largest;
-}
-
-namespace {
 
 // The analytic signal of real audio at the sample rate: one transform pair (zero-padded; DC and the
 // negative frequencies out).
@@ -82,6 +48,8 @@ std::vector<dsp::Complex> analyticAtRate(std::span<const float> audio) {
 // one (B under 3 kHz: 1.9 %, so 3 % misses none; test_ofdm_air checks it against the transform).
 // The intersample values come from a Kaiser-windowed sinc of kInterpolationHalf taps a side on the
 // complex analytic signal (at 16 times its bandwidth's Nyquist).
+namespace {
+
 constexpr double kPeakDip = 0.03;
 constexpr std::ptrdiff_t kInterpolationHalf = 16;
 constexpr double kInterpolationBeta = 8.0;
@@ -133,9 +101,11 @@ double interpolatedMagnitude(std::span<const dsp::Complex> z, std::ptrdiff_t bas
     return std::abs(value);
 }
 
+}  // namespace
+
 // With `skip` (as long as z), the peak of the samples it leaves: their envelope between them and
 // their neighbours, read through every sample.
-double localPeakOf(std::span<const dsp::Complex> z, const std::vector<bool>& skip = {}) {
+double localPeakOf(std::span<const dsp::Complex> z, const std::vector<bool>& skip) {
     const auto skipped = [&](std::ptrdiff_t n) {
         return !skip.empty() && skip[static_cast<std::size_t>(n)];
     };
@@ -160,9 +130,13 @@ double localPeakOf(std::span<const dsp::Complex> z, const std::vector<bool>& ski
     return peak;
 }
 
+namespace {
+
 double localPeak(std::span<const float> audio) {
     return localPeakOf(analyticAtRate(audio));
 }
+
+}  // namespace
 
 // The band filter's analytic taps: h + j H{h}, 2 K - 1 long for K taps, centred on h's centre (the
 // Hilbert part rings past h's ends; a band filter with no DC or Nyquist response keeps it under
@@ -215,22 +189,10 @@ void correctionThrough(std::span<const dsp::Complex> htaps, std::span<const floa
               a.begin() + static_cast<std::ptrdiff_t>(half + n), d.begin());
 }
 
-}  // namespace
+}  // namespace detail
 
 double localEnvelopePeak(std::span<const float> audio) {
-    return localPeak(audio);
-}
-
-double dataEnvelopeRms(std::span<const float> filtered, std::size_t data_start,
-                       std::size_t data_samples) {
-    assert(data_samples > 0 && data_start + data_samples <= filtered.size());
-    const std::vector<double> magnitude = envelope(filtered);
-    double power = 0.0;
-    const std::size_t first = data_start * kEnvelopeOversample;
-    const std::size_t last = (data_start + data_samples) * kEnvelopeOversample;
-    for (std::size_t i = first; i < last; ++i)
-        power += magnitude[i] * magnitude[i];
-    return std::sqrt(power / static_cast<double>(last - first));
+    return detail::localPeak(audio);
 }
 
 std::optional<float> sampleCorrection(std::complex<float> z, double target) {
@@ -241,68 +203,11 @@ std::optional<float> sampleCorrection(std::complex<float> z, double target) {
 
 namespace {
 
-std::vector<bool> referenceMask(std::size_t samples, std::span<const SampleSpan> references) {
-    std::vector<bool> reference(samples, false);
-    for (const SampleSpan& span : references) {
-        assert(span.start + span.length <= samples);
-        std::fill_n(reference.begin() + static_cast<std::ptrdiff_t>(span.start), span.length, true);
-    }
-    return reference;
-}
-
-// A run's levels: the limit's own, the data's run level and the references', with the references'
-// previous level and the PEP ratio it gave (0 before the second run).
-struct RunLevels {
-    double level;
-    double data;
-    double reference;
-    double last_reference = 0.0;
-    double last_reference_ratio = 0.0;
-};
-
-// The references' next run level, after a run left their PEP `ratio` times the level. Their cut
-// covers a few samples at a time (the junction's, inside the filter's main lobe of ~2 fs / B
-// samples), so the ratio step, which suits the data's wide cut, lowers that peak only by a
-// fraction of the step: the ratio falls monotonically with the level, and the secant through the
-// last two runs solves for the level that gives 1. Never less than the ratio step, never under 0.
-void nextReferenceLevel(RunLevels& levels, double ratio) {
-    const double step = levels.reference / ratio;
-    double next = step;
-    const double moved = levels.last_reference - levels.reference;
-    const double fell = levels.last_reference_ratio - ratio;
-    if (moved > 0.0 && fell > 0.0)
-        next = std::min(step, levels.reference - (ratio - 1.0) * moved / fell);
-    levels.last_reference = levels.reference;
-    levels.last_reference_ratio = ratio;
-    levels.reference = std::max(0.0, next);
-}
-
-// What the limiter may do to a sample: a data sample, a reference sample under the level (never
-// corrected), or one found over it (cut to the references' run level).
-enum class Sample : std::uint8_t { Data, Reference, ReferenceOver };
-
-// The reference samples over the level: their own envelope, or (from a run's output) their
-// envelope plus the spill of the corrections around them. Once over, a sample stays cut.
-void markOver(std::span<const dsp::Complex> z, double level, std::vector<Sample>& kind) {
-    for (std::size_t n = 0; n < z.size(); ++n)
-        if (kind[n] == Sample::Reference && std::abs(z[n]) > level) kind[n] = Sample::ReferenceOver;
-}
-
-// Each sample's kind, the references over the level in `analytic` marked.
-std::vector<Sample> sampleKinds(const std::vector<bool>& reference,
-                                std::span<const dsp::Complex> analytic, double level) {
-    std::vector<Sample> kind(reference.size());
-    std::transform(reference.begin(), reference.end(), kind.begin(),
-                   [](bool r) { return r ? Sample::Reference : Sample::Data; });
-    markOver(analytic, level, kind);
-    return kind;
-}
-
 // No taps, no band: the limit's correction is the band filter's, so without one there is none to
 // make. The audio stays as it is and the outcome reports its PEP (Codex: the taps' analytic form
 // has no centre without taps).
 LimitOutcome bandless(std::span<const float> audio, double level) {
-    const double ratio = localPeak(audio) / level;
+    const double ratio = detail::localPeak(audio) / level;
     return {.runs = 0,
             .reached = ratio <= 1.0 + kLimitTolerance,
             .peak_over_level = ratio,
@@ -310,38 +215,50 @@ LimitOutcome bandless(std::span<const float> audio, double level) {
             .reference_cut_db = -std::numeric_limits<double>::infinity()};
 }
 
-// The run's sparse correction: every data sample over the data's run level, and every reference
-// sample over the level itself, brought to its run level.
-void runCorrection(std::span<const dsp::Complex> analytic, const std::vector<Sample>& kind,
-                   RunLevels levels, std::vector<float>& correction, std::vector<std::size_t>& at) {
-    std::fill(correction.begin(), correction.end(), 0.0F);
-    at.clear();
-    for (std::size_t n = 0; n < analytic.size(); ++n) {
-        if (kind[n] == Sample::Reference) continue;
-        const std::optional<float> cut =
-            sampleCorrection(analytic[n], kind[n] == Sample::Data ? levels.data : levels.reference);
-        if (!cut) continue;
-        correction[n] = *cut;
-        at.push_back(n);
-    }
+// The references' power: the reference cut's scale.
+double referencePower(std::span<const float> audio, const std::vector<bool>& reference) {
+    double power = 0.0;
+    for (std::size_t n = 0; n < audio.size(); ++n)
+        power += reference[n] ? static_cast<double>(audio[n]) * audio[n] : 0.0;
+    return power;
 }
 
-// The kept run's cut on the references: the samples and their energy over the references'.
-void noteReferenceCut(std::span<const float> original, const std::vector<bool>& reference,
-                      std::span<const float> correction, std::span<const std::size_t> at,
-                      LimitOutcome& outcome) {
-    outcome.reference_samples_cut = 0;
-    double cut = 0.0;
-    for (const std::size_t n : at) {
-        if (!reference[n]) continue;
-        ++outcome.reference_samples_cut;
-        cut += static_cast<double>(correction[n]) * correction[n];
+double cutDb(double cut, double power) {
+    return power > 0.0 && cut > 0.0 ? 10.0 * std::log10(cut / power)
+                                    : -std::numeric_limits<double>::infinity();
+}
+
+// The stretches the join pass limits, in order: each join widened on both sides by the taps' reach
+// (correctable: a cut there regrows the envelope that far), then by it again (fixed: where those
+// corrections' effect ends). Stretches that would overlap merge.
+struct Stretch {
+    std::size_t start;
+    std::size_t correctable_start;
+    std::size_t correctable_end;
+    std::size_t end;
+};
+
+std::vector<Stretch> joinStretches(std::size_t samples, std::span<const SampleSpan> joins,
+                                   std::size_t reach) {
+    std::vector<Stretch> out;
+    out.reserve(joins.size());
+    for (const SampleSpan& join : joins) {
+        assert(join.start + join.length <= samples);
+        const std::size_t first = join.start - std::min(join.start, reach);
+        const std::size_t last = std::min(samples, join.start + join.length + reach);
+        const Stretch s{.start = first - std::min(first, reach),
+                        .correctable_start = first,
+                        .correctable_end = last,
+                        .end = std::min(samples, last + reach)};
+        if (!out.empty() && s.start < out.back().end) {
+            assert(s.start >= out.back().start);
+            out.back().correctable_end = s.correctable_end;
+            out.back().end = s.end;
+            continue;
+        }
+        out.push_back(s);
     }
-    double power = 0.0;
-    for (std::size_t n = 0; n < original.size(); ++n)
-        power += reference[n] ? static_cast<double>(original[n]) * original[n] : 0.0;
-    outcome.reference_cut_db = power > 0.0 && cut > 0.0 ? 10.0 * std::log10(cut / power)
-                                                        : -std::numeric_limits<double>::infinity();
+    return out;
 }
 
 }  // namespace
@@ -350,50 +267,65 @@ LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<co
                            std::span<const SampleSpan> references) {
     assert(std::isfinite(level) && level > 0.0);
     if (taps.empty()) return bandless(audio, level);
-    const std::vector<bool> reference = referenceMask(audio.size(), references);
-    std::vector<bool> data(reference.size());
-    std::transform(reference.begin(), reference.end(), data.begin(), [](bool r) { return !r; });
+    const std::vector<bool> reference = detail::referenceMask(audio.size(), references);
     const std::vector<float> original = audio;
-    const std::vector<dsp::Complex> analytic = analyticAtRate(original);
-    const std::vector<dsp::Complex> htaps = analyticTaps(taps);
-    // The run's output, its limited form through the band filter, is the in-band input plus the
-    // correction through it (to the passband ripple). Each run level falls by its own samples'
-    // regrowth: the data's by the data's, the references' (over the level only) by theirs.
-    std::vector<float> correction(audio.size());
-    std::vector<std::size_t> at;
-    std::vector<dsp::Complex> through;
-    std::vector<dsp::Complex> run_analytic(audio.size());
-    RunLevels levels{.level = level, .data = level, .reference = level};
-    std::vector<Sample> kind = sampleKinds(reference, analytic, level);
+    const std::vector<dsp::Complex> analytic = detail::analyticAtRate(original);
+    const std::vector<dsp::Complex> htaps = detail::analyticTaps(taps);
+    detail::RunResult result = detail::limitRuns({.original = original,
+                                                  .analytic = analytic,
+                                                  .htaps = htaps,
+                                                  .reference = reference,
+                                                  .fixed_before = 0,
+                                                  .fixed_after = 0,
+                                                  .level = level},
+                                                 audio);
+    result.outcome.reference_cut_db =
+        cutDb(result.reference_cut_energy, referencePower(original, reference));
+    return result.outcome;
+}
+
+LimitOutcome limitJoins(std::vector<float>& audio, double level, std::span<const float> taps,
+                        std::span<const SampleSpan> references, std::span<const SampleSpan> joins) {
+    assert(std::isfinite(level) && level > 0.0);
+    if (taps.empty()) return bandless(audio, level);
+    const std::vector<bool> reference = detail::referenceMask(audio.size(), references);
+    const std::vector<float> original = audio;
+    const std::vector<dsp::Complex> analytic = detail::analyticAtRate(original);
+    const std::vector<dsp::Complex> htaps = detail::analyticTaps(taps);
+    const std::size_t reach = (htaps.size() - 1) / 2;
     LimitOutcome outcome{.runs = 0,
                          .reached = false,
                          .peak_over_level = 0.0,
                          .reference_samples_cut = 0,
                          .reference_cut_db = -std::numeric_limits<double>::infinity()};
-    double kept = std::numeric_limits<double>::infinity();
-    for (int run = 1; run <= kLimitRuns; ++run) {
-        runCorrection(analytic, kind, levels, correction, at);
-        correctionThrough(htaps, correction, at, through);
-        for (std::size_t n = 0; n < original.size(); ++n)
-            run_analytic[n] = analytic[n] + through[n];
-        const double data_ratio = localPeakOf(run_analytic, reference) / level;
-        const double reference_ratio =
-            references.empty() ? 0.0 : localPeakOf(run_analytic, data) / level;
-        outcome.runs = run;
-        // Kept: the run with the lowest PEP so far, the whole signal's (what the radio sees).
-        if (std::max(data_ratio, reference_ratio) < kept) {
-            kept = std::max(data_ratio, reference_ratio);
-            for (std::size_t n = 0; n < original.size(); ++n)
-                audio[n] = original[n] + through[n].real();
-            outcome.peak_over_level = kept;
-            noteReferenceCut(original, reference, correction, at, outcome);
-        }
-        if (data_ratio > 1.0 + kLimitTolerance) levels.data /= data_ratio;
-        if (reference_ratio > 1.0 + kLimitTolerance) nextReferenceLevel(levels, reference_ratio);
-        if (data_ratio <= 1.0 + kLimitTolerance && reference_ratio <= 1.0 + kLimitTolerance) break;
-        markOver(run_analytic, level, kind);
+    double cut = 0.0;
+    // Outside the stretches the audio is the members' own: its PEP is read once, on its input.
+    std::vector<bool> inside(audio.size(), false);
+    for (const Stretch& s : joinStretches(audio.size(), joins, reach)) {
+        std::fill(inside.begin() + static_cast<std::ptrdiff_t>(s.start),
+                  inside.begin() + static_cast<std::ptrdiff_t>(s.end), true);
+        const std::size_t length = s.end - s.start;
+        const std::vector<bool> stretch_reference(
+            reference.begin() + static_cast<std::ptrdiff_t>(s.start),
+            reference.begin() + static_cast<std::ptrdiff_t>(s.end));
+        const detail::RunResult result = detail::limitRuns(
+            {.original = std::span<const float>(original).subspan(s.start, length),
+             .analytic = std::span<const dsp::Complex>(analytic).subspan(s.start, length),
+             .htaps = htaps,
+             .reference = stretch_reference,
+             .fixed_before = s.correctable_start - s.start,
+             .fixed_after = s.end - s.correctable_end,
+             .level = level},
+            std::span<float>(audio).subspan(s.start, length));
+        outcome.runs = std::max(outcome.runs, result.outcome.runs);
+        outcome.peak_over_level = std::max(outcome.peak_over_level, result.outcome.peak_over_level);
+        outcome.reference_samples_cut += result.outcome.reference_samples_cut;
+        cut += result.reference_cut_energy;
     }
+    outcome.peak_over_level =
+        std::max(outcome.peak_over_level, detail::localPeakOf(analytic, inside) / level);
     outcome.reached = outcome.peak_over_level <= 1.0 + kLimitTolerance;
+    outcome.reference_cut_db = cutDb(cut, referencePower(original, reference));
     return outcome;
 }
 
