@@ -19,8 +19,9 @@
 // null: noise only, non-overlapping candidates; counts per seed (a seed's windows share one
 //     noise estimate, so they are not independent trials).
 // near: a call to a neighbour at distance 7, its leading coefficient a in 1..15; --pair random
-//     draws the six shared segments, --pair worst takes, of all 1716 x 15, the neighbour whose
-//     seven unique tones have the most coherent mean phasor at the channel's ray delay.
+//     draws the six shared segments and a, --pair worst takes the stress neighbour (Codex): of
+//     all 1716 x 15, the largest gap between the shared and unique tones' mean phasors at the
+//     channel's ray delay (journal: both tone groups' gains at that notch).
 
 #include <algorithm>
 #include <array>
@@ -104,24 +105,42 @@ Address clusteredAddress(double tau_s) {
     return best;
 }
 
-// The neighbour whose seven unique tones fade most together at tau.
-Message worstNeighbour(const Message& m, double tau_s) {
+// The stress neighbour at tau (Codex): of all 1716 x 15, the largest |s - u|, with s the mean
+// phasor e^(-j 2 pi f tau) of the six shared tones and u that of the seven unique ones: on two
+// equal rays at the phase that notches the unique tones hardest relative to the shared ones, the
+// unique tones fade and the shared stay up. A static diagnostic, not a worst fading probability.
+// Ties keep the first in (set, a) order.
+struct Stress {
+    Message message{};
+    double g_unique = 0.0;  // the unique tones' gain at the notch against u, 1 - |u|
+    double g_shared = 0.0;  // the shared tones' there, 1 - Re(s conj(u)) / |u|
+};
+Stress stressNeighbour(const Message& m, double tau_s) {
     const Agreements& t = agreements();
-    Message best = m;
+    Stress best;
     double most = -1.0;
-    for (std::size_t s = 0; s < t.sets.size(); ++s)
+    for (std::size_t si = 0; si < t.sets.size(); ++si)
         for (std::uint8_t a = 1; a < 16; ++a) {
-            const Message n = neighbour(m, t.sets[s], a);
+            const Message n = neighbour(m, t.sets[si], a);
             const Word w = encode(n);
-            std::complex<double> sum = 0.0;
-            for (int k = 0; k < kSegments; ++k)
-                if (std::find(t.sets[s].begin(), t.sets[s].end(), k) == t.sets[s].end())
-                    sum += std::polar(
-                        1.0, -2.0 * std::numbers::pi *
-                                 (kToneBase + kToneStep * w[static_cast<std::size_t>(k)]) * tau_s);
-            if (std::abs(sum) > most) {
-                most = std::abs(sum);
-                best = n;
+            std::complex<double> shared = 0.0, unique = 0.0;
+            for (int k = 0; k < kSegments; ++k) {
+                const std::complex<double> p = std::polar(
+                    1.0, -2.0 * std::numbers::pi *
+                             (kToneBase + kToneStep * w[static_cast<std::size_t>(k)]) * tau_s);
+                const bool in =
+                    std::find(t.sets[si].begin(), t.sets[si].end(), k) != t.sets[si].end();
+                (in ? shared : unique) += p;
+            }
+            shared /= 6.0;
+            unique /= 7.0;
+            const double gap = std::abs(shared - unique);
+            if (gap > most) {
+                most = gap;
+                best.message = n;
+                const double u = std::abs(unique);
+                best.g_unique = 1.0 - u;
+                best.g_shared = u > 0.0 ? 1.0 - std::real(shared * std::conj(unique)) / u : 1.0;
             }
         }
     return best;
@@ -141,8 +160,9 @@ int topSegments(const Energies& e, const Word& w) {
 struct Verdict {
     double own = 0.0;  // the callee's best template
     int own_deaf = -1;
-    int own_top = 0;      // segments its tone tops, in its bin
-    double winner = 0.0;  // the bounded decoder's best word
+    int own_top = 0;         // segments its tone tops, in its bin
+    double own_weak7 = 0.0;  // its seven weakest segments' sum (erasure diagnostic, Codex)
+    double winner = 0.0;     // the bounded decoder's best word
     bool winner_mine = false;
     int winner_deaf = -1;
     double rival = 0.0;  // the best non-own word (search and distance-7 audit)
@@ -164,6 +184,15 @@ Verdict judge(std::span<const std::complex<float>> x, std::size_t first, double 
                 v.own = z;
                 v.own_deaf = d;
                 v.own_top = topSegments(e, mine[static_cast<std::size_t>(d)]);
+                std::array<double, kSegments> parts{};
+                for (int k = 0; k < kSegments; ++k)
+                    parts[static_cast<std::size_t>(k)] =
+                        e[static_cast<std::size_t>(k)]
+                         [mine[static_cast<std::size_t>(d)][static_cast<std::size_t>(k)]];
+                std::sort(parts.begin(), parts.end());
+                v.own_weak7 = 0.0;
+                for (int k = 0; k < 7; ++k)
+                    v.own_weak7 += parts[static_cast<std::size_t>(k)];
             }
         }
         const Word won = decode(e);
@@ -292,7 +321,7 @@ int main(int argc, char** argv) {
     if (journal != nullptr)
         std::fprintf(journal,
                      "# test snr seed chirp own own_deaf own_top winner winner_mine "
-                     "winner_deaf rival audit_beat sent_deaf\n");
+                     "winner_deaf rival audit_beat sent_deaf own_weak7 g_unique g_shared\n");
 
     if (test == "null") {
         const std::array<double, 4> alphas{1e-1, 1e-2, 1e-3, 1e-4};
@@ -372,9 +401,13 @@ int main(int argc, char** argv) {
                     me.deaf = static_cast<int>(random.next() & 0xF);
                 }
                 Message sent = messageOf(me.hash, me.deaf);
+                double g_unique = -1.0, g_shared = -1.0;
                 if (test == "near") {
                     if (pair == "worst") {
-                        sent = worstNeighbour(sent, rayDelayS(kind));
+                        const Stress stress = stressNeighbour(sent, rayDelayS(kind));
+                        sent = stress.message;
+                        g_unique = stress.g_unique;
+                        g_shared = stress.g_shared;
                     } else {
                         std::array<int, kSegments> idx{};
                         for (int k = 0; k < kSegments; ++k)
@@ -415,11 +448,13 @@ int main(int argc, char** argv) {
                 }
                 const std::lock_guard<std::mutex> guard(lock);
                 if (journal != nullptr)
-                    std::fprintf(journal, "%s %.2f %llu %d %.4f %d %d %.4f %d %d %.4f %d %d\n",
-                                 test.c_str(), snr, static_cast<unsigned long long>(seed),
-                                 heard.chirp_found ? 1 : 0, v.own, v.own_deaf, v.own_top, v.winner,
-                                 v.winner_mine ? 1 : 0, v.winner_deaf, v.rival,
-                                 v.audit_beat_search ? 1 : 0, me.deaf);
+                    std::fprintf(
+                        journal,
+                        "%s %.2f %llu %d %.4f %d %d %.4f %d %d %.4f %d %d %.4f %.4f %.4f\n",
+                        test.c_str(), snr, static_cast<unsigned long long>(seed),
+                        heard.chirp_found ? 1 : 0, v.own, v.own_deaf, v.own_top, v.winner,
+                        v.winner_mine ? 1 : 0, v.winner_deaf, v.rival, v.audit_beat_search ? 1 : 0,
+                        me.deaf, v.own_weak7, g_unique, g_shared);
                 total.trials += o.trials;
                 total.chirp_miss += o.chirp_miss;
                 total.detect += o.detect;

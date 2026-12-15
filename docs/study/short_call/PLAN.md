@@ -57,7 +57,10 @@ these, and no more smoke runs.
 1. `--test pd`, both noise branches, genie and real sync (all three rules in each run):
    AWGN -20 to -13 dB in 0.5 dB steps; Good, Moderate and Poor -14 to -4 dB in 1 dB steps;
    Good again on the clustered address (`--worst`: the largest mean phasor at 0.5 ms of 200,000
-   addresses). 400 trials a point.
+   addresses); loud intended calls as controls, +10 and +25 dB on every channel. 400 trials a
+   point. The journal also keeps the callee's best template's seven weakest segments' sum, an
+   erasure diagnostic (Codex): under a different word at distance 7, at least 7 positions are
+   noise only; logged, not a rule.
 2. `--test null`, both noise branches: 400 seeds x 60 s of noise, 72 non-overlapping candidates
    a seed, counted per seed (a seed's candidates share its noise estimate: not 28,800
    independent trials): exceedances of the callee's 48-template maximum at per-candidate 1e-1 to
@@ -69,11 +72,15 @@ these, and no more smoke runs.
    competitor loud enough to lift the callee's template through the shared tones but not itself
    credible, so the cells span the floor up), 400 trials a cell, reported separately for three
    pairings: a random neighbour; the clustered callee address (`--worst`); and the worst pair
-   (`--pair worst`, Mac): of all 1716 six-segment sets x 15 coefficients, the neighbour whose 7
-   unique tones have
-   the most coherent mean phasor at the profile's ray delay (0.5 / 1 / 2 ms; AWGN uses 0.5), so
-   on two equal rays its unique tones fade together while the shared ones stay up: the binding
-   case for every arm.
+   (`--pair worst`): the stress neighbour (Codex's correction of Mac's coherence criterion): of
+   all 1716 six-segment sets x 15 coefficients, the largest |s - u|, s and u the mean phasors
+   e^(-j 2 pi f tau) of the six shared and seven unique tones at the profile's ray delay
+   (0.5 / 1 / 2 ms; AWGN uses 0.5). At the equal-ray phase that notches against u, the unique
+   tones' gain is 1 - |u| and the shared ones' 1 - Re(s conj u) / |u|; both are journalled. (The
+   unique tones' coherence alone does not keep the shared ones up: a word of one tone throughout
+   is perfectly coherent and its notch takes every tone.) A static stress case, not a worst
+   fading probability; ties keep the first in (set, coefficient) order. Codex's vector checks:
+   own 1234567 against 0b75a1c (shared 2, 3, 6, 8, 9, 10) gives 0.0194974 and 1.2625283.
 
 ## Predictions (computed, session.md)
 
@@ -85,16 +92,20 @@ these, and no more smoke runs.
 
 ## Decision rules (declared now)
 
-- An arm is admissible only if `near` counts 0 acceptances in every cell, the worst pair's
-  included (400 trials: a 95 % upper
-  bound of 0.75 % per loud neighbour call; a claim of 1e-3 needs about 3000 trials a cell, run
-  only for the admissible arm before any A/B).
+- Admissibility is a screen, not a reliability pass. An arm passes it only with 0 `near`
+  acceptances in every cell, the stress pair's included. For one fixed rule that bounds the
+  worst cell's risk at 0.746 % (95 %); choosing among three rules on the same trials raises it to
+  1.018 % (Codex). The chosen arm is then frozen and run on fresh trials (seeds from Mac) at 4093
+  a cell, 0 acceptances allowed, before any claim of 0.1 % a neighbour call and before any A/B.
 - Of the admissible arms, the one with the lower 99 % success point (address and deaf class,
   lead noise) at AWGN and at Good (genie) goes into
   the design note; if neither is admissible, the note says the neighbour test is open, with the
   numbers, and nothing is tuned on these seeds.
+- A 99 % point is the first descending bracket of the success curve, interpolated; a curve with
+  no bracket in the grid, or two, stays unresolved and is reported as such, never extrapolated.
 - `null`: the 48-template maximum's exceedances are compared with the union bound of the branch's
-  law with whole-seed bootstrap intervals (not a binomial over candidates); an excess beyond the
+  law with whole-seed bootstrap intervals (not a binomial over candidates), the four levels
+  judged together (Bonferroni over 4, as they share each seed's noise estimate); an excess beyond the
   interval at any level means the noise law is wrong, reported before anything else. Any
   acceptance under noise disqualifies its rule.
 - An arm is admissible only if it accepts no deaf-after class below the one sent (unsafe) in any
