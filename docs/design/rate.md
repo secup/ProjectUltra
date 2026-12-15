@@ -426,7 +426,7 @@ sequence wrap before changing rate in a station.
 `rate/ofdm_controller.hpp`, the rules above as code; the engine owns its wiring and the switch.
 
 - **Interface.** `OfdmController(reducer, config)`; `burst(view)` once per settled burst, as its
-  ACK is built, returns the rung to command. The view: the decoded descriptor's rung (or none),
+  ACK is built, returns the rung to command or none (`kNoRung`, hold). The view: the decoded descriptor's rung (or none),
   the rung the members were read at, every member rx reported (its `MemberInformation`; accepted
   = decoded and not refused by wire, the engine's settled count, a wire-refused member's reading
   kept) and, with a decoded descriptor, how many members it announced. The config: the connect
@@ -439,9 +439,11 @@ sequence wrap before changing rate in a station.
   W = 13, so every rung's turn is the same (`anOfdmRungsBurstIsTxsLayout`) and this ranks exactly
   as bytes per turn; per second stays right if turns ever differ (another geometry, a mixed
   comparison).
-- **Hold is the settled rung; the command is link's.** `burst` returns rate's wish, the settled
-  rung to hold, and the engine passes it to `link::RungCommander::want`, which owns the one
-  outstanding command and never puts the rung it holds as the sender's on the air (a command
+- **Hold is no wish; the command is link's.** `burst` returns rate's wish, `kNoRung` to hold,
+  and the engine passes it to `link::RungCommander::want`, which ignores `kNoRung` (so a hold never
+  puts a command on the air, even where link's view of the sender's rung, a mark adopted without a
+  decode, differs from the controller's), owns the one outstanding command and never puts the
+  rung it holds as the sender's on the air (a command
   naming the sender's own rung reads as unheard, `link/turns.cpp`, and two unheard step the sender
   down). Between OFDM rungs every decoded descriptor retires the outstanding command before
   `want` (agreed 2026-12-15, the engine's at S5b wiring): a command the sender missed is said again
@@ -449,9 +451,12 @@ sequence wrap before changing rate in a station.
   eligible burst behind it and the controller is the only author of climbs (a repeat through a
   fade burst would climb on a burst that carried nothing). A decode at any rung other than the
   one held retires it too (the sender moved; link.md, One command outstanding).
-- **Settlement.** A decoded descriptor settles its rung. A lost one keeps the last settled rung
-  (initially the connect pick), adds nothing to the window (its slots may be wrong-shape reads)
-  and holds.
+- **Settlement.** A decoded descriptor settles its rung. A lost one adds nothing to the window
+  (its slots may be wrong-shape reads) and wishes nothing; if a member was accepted at the read
+  rung, that rung settles (the engine's proof, `data_receiver.cpp`, which link's commander follows),
+  else the last settled rung stays (initially the connect pick). Without that, a drop applied and
+  then a lost descriptor would leave the controller measuring from the rung the sender left, and a
+  later wish could climb two rungs with no evidence (the review of 2026-12-15).
 - **A failed climb.** The first decoded descriptor naming a climbed-to rung, on a burst with no
   accepted member (no usable evidence included), is a failed climb: the window restarts from that
   burst, and the next climb to that rung needs a full fresh eligibility and pays `retry_up_s`, the
@@ -476,7 +481,7 @@ sequence wrap before changing rate in a station.
   S_r,b = H (U_r,b - U_s,b) - C U_s,b with C = C_up or C_down. A drop needs mean S > 0; a climb needs
   mean S - bound[n - 1] x max(U_s, U_r) > 0 over the window's n bursts; an infinite
   entry forbids the climb. The largest qualifying mean surplus
-  wins, hold on ties. No usable evidence in the window: hold (recovery is link's).
+  wins, hold (no wish) on ties. No usable evidence in the window: hold (recovery is link's).
 - **Measured before the switch turns on** (none has a default; the engine's switch stays off
   until all are; Codex's review):
   1. p_r and the bound table from a burst calibration replay, not from station calls (a HOLD
@@ -503,8 +508,9 @@ sequence wrap before changing rate in a station.
      command, recovery charged once.
   Training, selection and final seeds disjoint, as above.
 - **Tests.** A flat channel round-trips (x_r at the read rung equals its reading); equal evidence
-  holds (the settled rung); a strong eligible burst climbs one, never two; a lost descriptor never
-  climbs and adds nothing; a burst without an accepted slot never climbs; an all-invalid burst
+  holds (no wish); a strong eligible burst climbs one, never two; a lost descriptor never
+  climbs and adds nothing, and settles only where a member was accepted (a drop then a lost
+  descriptor read at the new rung measures the next climb from there); a burst without an accepted slot never climbs; an all-invalid burst
   never climbs on an older window; a fade drops below more than one rung at once; an announced
   member rx never reported counts as a failure at every rung; a lost descriptor then a confirmed
   higher rung with no accepted member is a failed climb (the window restarts, the retry cost
