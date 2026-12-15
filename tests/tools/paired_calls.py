@@ -52,12 +52,16 @@ def load(root, arm):
         size = int(call["delivered_bytes"])
         require(size in (0, int(row["file_bytes"])), "partial file")
         require(math.isfinite(seconds) and seconds > 0, "invalid duration")
-        rate = 8 * size / seconds
-        require(math.isfinite(rate), "invalid rate")
-        calls[seed] = (rate, seconds, size)
+        require(math.isfinite(8 * size / seconds), "invalid rate")
+        calls[seed] = call
     for _, row, calls in cells.values():
         require(len(calls) == int(row["seeds"]), "missing seed")
     return cells
+
+
+def outcome(call):
+    seconds, size = float(call["elapsed_s"]), int(call["delivered_bytes"])
+    return 8 * size / seconds, seconds, size
 
 
 @lru_cache(maxsize=1)
@@ -78,11 +82,16 @@ def indices(n):
     return draws
 
 
+def interval(samples):
+    draws = sorted(samples)
+    # Nearest ranks for the central 95%, as in the per-arm reports.
+    return draws[DRAWS // 40 - 1], draws[DRAWS - DRAWS // 40 - 1]
+
+
 def estimate(values):
     n = len(values)
-    draws = sorted(sum(map(values.__getitem__, draw)) / n for draw in indices(n))
-    # Nearest ranks for the central 95%, as in the per-arm reports.
-    return sum(values) / n, draws[DRAWS // 40 - 1], draws[DRAWS - DRAWS // 40 - 1]
+    bounds = interval(sum(map(values.__getitem__, draw)) / n for draw in indices(n))
+    return sum(values) / n, *bounds
 
 
 DATA = ("data_sent", "member")
@@ -181,8 +190,8 @@ def compare(hold, commands, diagnostic):
         require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
         rates, elapsed = [], []
         for seed in sorted(calls_a):
-            rate_a, time_a, size_a = calls_a[seed]
-            rate_b, time_b, size_b = calls_b[seed]
+            rate_a, time_a, size_a = outcome(calls_a[seed])
+            rate_b, time_b, size_b = outcome(calls_b[seed])
             if diagnostic:
                 require(a["trace"] == "call_trace", "decisions require call traces")
                 arms = (("hold", hold / f"{i}-{seed}.csv", size_a, time_a),

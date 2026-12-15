@@ -163,6 +163,11 @@ class WholeCalls(unittest.TestCase):
             update_rows(folder / "summary.csv", corrupt_files=0)
         self.check_pair(*pair, "wrong corrupt file count")
 
+    def test_identical_hold_builds_can_be_checked_before_comparing_receivers(self):
+        pair = self.copy_pair()
+        update_rows(pair[1] / "summary.csv", arm="hold")
+        self.check_pair(*pair)
+
     def test_hold_requires_silence_on_the_command_field_in_both_logs(self):
         pair = self.copy_pair()
         for folder in pair:

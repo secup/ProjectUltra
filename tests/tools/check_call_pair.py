@@ -1,6 +1,6 @@
 """Verify a whole-call A/A pair on the simulator's air clock.
 
-Run check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY. Both arms must use
+Run check_call_pair.py HOLD_DIRECTORY REPEAT_DIRECTORY. Both runs must use
 the same radio settings. Recompute the terminal time independently of
 the tool's timer, including the deadline for an unfinished call.
 """
@@ -177,6 +177,9 @@ def check_cell(root, position, row, calls, repeat=None):
             require(all(e["ack_rung"] == "0" for e in events if e["event"] == "ack_sent"),
                     name + " command in hold arm")
         check_trace(events, call, size)
+        first = next((e["rung"] for e in events if e["event"] == "data_sent"), None)
+        require(first is None or first == row["initial_rung"], name + " wrong starting rung")
+        require(first is not None or not int(call["delivered_bytes"]), name + " delivery without DATA")
         check_file(events, call, size)
         end = verdict_time(events, clock_ppm)
         elapsed_samples = float(call["elapsed_s"]) * 48000
@@ -188,19 +191,20 @@ def check_cell(root, position, row, calls, repeat=None):
     check_totals(row, calls)
 
 
-def check_pair(hold, commands):
+def check_pair(hold, repeat):
     left = rows(hold / "summary.csv")
-    right = rows(commands / "summary.csv")
+    right = rows(repeat / "summary.csv")
     require(len(left) == len(right) > 0, "missing rows")
-    require((hold / "calls.csv").read_bytes() == (commands / "calls.csv").read_bytes(),
+    require((hold / "calls.csv").read_bytes() == (repeat / "calls.csv").read_bytes(),
             "different call results")
     calls = rows(hold / "calls.csv")
     index = 0
     for position, (a, b) in enumerate(zip(left, right)):
-        require(a.pop("arm") == "hold" and b.pop("arm") == "commands", "wrong arms")
+        # Older A/A reports used the commands label with both controllers off.
+        require(a.pop("arm") == "hold" and b.pop("arm") in ("hold", "commands"), "wrong arms")
         require(a == b and a["policy"] == "no_receiver_commands", "different summaries")
         count = int(a["seeds"])
-        check_cell(hold, position, a, calls[index:index + count], commands)
+        check_cell(hold, position, a, calls[index:index + count], repeat)
         index += count
     require(index == len(calls), "unexpected calls")
     print(f"{index} matching whole calls, {len(left)} cells")
@@ -208,5 +212,5 @@ def check_pair(hold, commands):
 
 if __name__ == "__main__":
     if len(sys.argv) != 3:
-        sys.exit("usage: check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY")
+        sys.exit("usage: check_call_pair.py HOLD_DIRECTORY REPEAT_DIRECTORY")
     check_pair(Path(sys.argv[1]), Path(sys.argv[2]))
