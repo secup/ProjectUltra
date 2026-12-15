@@ -18,7 +18,7 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     // it may come in (Codex on #133: a DownUp burst sized by the UpDown one pushed each member's
     // copy out before its retry).
     assert(burstsAreShapes(expected));  // a burst of no shape the receiver reads is never read
-    const auto ofdm = prepareOfdmBurst(expected.ofdm_burst, geometry_);
+    const auto ofdm = prepareOfdmBurst(expected.ofdm_burst, geometry_, priorPool(expected));
     const std::size_t epoch = next_epoch_++;
     std::size_t members = 1;
     for (const std::optional<BurstExpectation>& burst : {expected.burst, expected.down_up_burst})
@@ -40,6 +40,21 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     std::erase_if(acceptances_, [&](const ScheduledAcceptance& s) { return s.from >= from; });
     acceptances_.push_back(
         {.from = from, .expected = std::move(expected), .epoch = epoch, .ofdm = ofdm});
+}
+
+std::shared_ptr<PriorPool> RobustReceiver::priorPool(const Expectation& expected) {
+    // One pool per call and geometry (prior_pool.hpp): a new path starts a new one.
+    if (!expected.ofdm_burst || !expected.ofdm_burst->geometry) return nullptr;
+    const OfdmBurstExpectation& burst = *expected.ofdm_burst;
+    const PriorPath path{.from = burst.from, .to = burst.to, .carriers = burst.geometry->carriers};
+    // A monitor hears a call's two ends, each its own path: the two latest paths keep their pools.
+    if (prior_pools_[1] && prior_pools_[1]->path() == path)
+        std::swap(prior_pools_[0], prior_pools_[1]);
+    if (!prior_pools_[0] || prior_pools_[0]->path() != path) {
+        prior_pools_[1] = std::move(prior_pools_[0]);
+        prior_pools_[0] = std::make_shared<PriorPool>(path);
+    }
+    return prior_pools_[0];
 }
 
 void RobustReceiver::armBurst(Candidate& candidate,
