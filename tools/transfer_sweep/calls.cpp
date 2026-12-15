@@ -97,7 +97,8 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
         rows, {}, [](const CellResult& row) { return row.summary.per_airtime.bps; });
     out << "shannon_bps,raw_bps,occupied_hz,arm,policy,trace,channel,snr_db,initial_rung,"
            "file_bytes,first_seed,seeds,mean_bps,mean_low95,mean_high95,pooled_bps,pooled_low95,"
-           "pooled_high95,connect_s,failures,failed_s,worst\n"
+           "pooled_high95,connect_s,failures,failed_s,worst,geometry,peak,dial_hz,clock_ppm,"
+           "keying,timeout_samples\n"
         << std::setprecision(17);
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& [limit, s] = rows[i];
@@ -108,7 +109,10 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
         for (const auto& rate : {s.per_seed, s.per_airtime})
             out << rate.bps << ',' << rate.lower_bps << ',' << rate.upper_bps << ',';
         if (s.mean_connect_s) out << *s.mean_connect_s;
-        out << ',' << s.failures << ',' << s.failed_s << ',' << (&rows[i] == &*worst) << '\n';
+        const auto& radios = plan.cell.radios;
+        out << ',' << s.failures << ',' << s.failed_s << ',' << (&rows[i] == &*worst) << ",wide,"
+            << kPeak << ',' << radios.dial_hz << ',' << radios.clock_ppm << ','
+            << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << '\n';
     }
 }
 

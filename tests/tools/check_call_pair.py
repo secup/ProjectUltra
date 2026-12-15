@@ -1,8 +1,8 @@
-"""Verify a station-only A/A pair on the simulator's nominal 48 kHz clocks.
+"""Verify a station-only A/A pair on the simulator's air clock.
 
 Run check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY. Both arms must use
-the same settings with zero card clock offset. A label is the only permitted
-difference. Recompute the terminal time independently of the tool's timer.
+the same radio settings. Recompute the terminal time independently of
+the tool's timer, including the deadline for an unfinished call.
 """
 
 import csv
@@ -21,12 +21,16 @@ def rows(path):
         return list(csv.DictReader(stream))
 
 
-def verdict_time(events):
+def verdict_time(events, clock_ppm):
+    # The relative clock error is shared equally, A slow and B fast for +ppm.
+    half_offset = clock_ppm * 0.5e-6
+    rates = {"A": 1 - half_offset, "B": 1 + half_offset}
+    require(min(rates.values()) > 0, "invalid clock rate")
     sender = None
     receiver = None
     disconnect = None
     for event in events:
-        sample = int(event["sample"])
+        sample = int(event["sample"]) / rates[event["station"]]
         kind = event["event"]
         if event["station"] == "A":
             if kind == "call_failed":
@@ -57,6 +61,14 @@ def check_pair(hold, commands):
     for position, (a, b) in enumerate(zip(left, right)):
         require(a.pop("arm") == "hold" and b.pop("arm") == "commands", "wrong arms")
         require(a == b and a["policy"] == "no_receiver_commands", "different summaries")
+        require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples"}
+                <= a.keys(), "missing radio settings, rerun both arms")
+        require(a["geometry"] == "wide" and a["trace"] == "station_only" and
+                a["keying"] in ("ptt", "vox") and 0 < float(a["peak"]) < math.inf and
+                math.isfinite(float(a["dial_hz"])), "unknown radio settings")
+        timeout = int(a["timeout_samples"])
+        clock_ppm = float(a["clock_ppm"])
+        require(timeout > 0 and math.isfinite(clock_ppm), "invalid clocks")
         first = int(a["first_seed"])
         count = int(a["seeds"])
         require(count >= 5, "too few seeds")
@@ -68,10 +80,12 @@ def check_pair(hold, commands):
             name = f"{position}-{seed}.csv"
             require((hold / name).read_bytes() == (commands / name).read_bytes(), name)
             events = rows(hold / name)
-            end = verdict_time(events)
-            if end is not None:
-                # A completed call ends at the later verdict, to within half a sample.
-                require(abs(float(call["elapsed_s"]) * 48000 - end) < 0.5, name + " idle time")
+            end = verdict_time(events, clock_ppm)
+            elapsed_samples = float(call["elapsed_s"]) * 48000
+            if end is None:
+                require(abs(elapsed_samples - timeout) < 0.5, name + " wrong timeout")
+            else:
+                require(abs(elapsed_samples - end) < 0.5, name + " idle time")
         elapsed = sum(float(call["elapsed_s"]) for call in cell)
         bits = 8 * sum(int(call["delivered_bytes"]) for call in cell)
         require(elapsed > 0 and math.isclose(bits / elapsed, float(a["pooled_bps"])),

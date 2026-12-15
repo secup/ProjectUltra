@@ -562,12 +562,17 @@ cores, at least one and at most 64. Each worker owns a pair of stations.
   Failures contribute zero bits and their full duration. The first lowest
   pooled rate marks the worst cell in this run. Intervals are the central
   95% of 10,000 whole-seed bootstrap draws, using the same indices in each
-  arm. A cell with identical outcomes has no observed spread.
+  arm. A cell with identical outcomes has no observed spread. The last
+  columns record geometry, peak, dial offset, relative card clock error,
+  radio keying and the timeout rounded to air samples. Different radio
+  settings can give identical logs when a call ends before the handshake.
 
 Run `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
-on the two outputs with zero clock offset. It compares the event logs byte
-for byte, recomputes completed call durations from the verdicts, and checks
-the pooled rate and failed airtime against the individual calls.
+on the two outputs. It checks that the settings match and compares event
+logs byte for byte. Each card takes half the relative clock error, A slow
+and B fast for a positive offset. Convert each verdict to the air clock
+before taking the later of the two. Check unfinished calls against the
+timeout, then the pooled rate and failed airtime against individual calls.
 
 ## station_live
 

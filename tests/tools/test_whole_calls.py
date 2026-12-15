@@ -9,6 +9,7 @@ import unittest
 
 
 PROGRAM = Path(sys.argv.pop(1)).resolve()
+CHECKER = Path(__file__).with_name("check_call_pair.py")
 
 
 class WholeCalls(unittest.TestCase):
@@ -48,9 +49,7 @@ class WholeCalls(unittest.TestCase):
                              names | {"summary.csv", "calls.csv"})
         for name in names | {"calls.csv"}:
             self.assertEqual((left / name).read_bytes(), (right / name).read_bytes())
-        checker = Path(__file__).with_name("check_call_pair.py")
-        subprocess.run([sys.executable, "-I", "-B", checker, left, right],
-                       check=True, timeout=10)
+        self.check_pair(left, right)
         with (left / "calls.csv").open(newline="") as stream:
             calls = list(csv.DictReader(stream))
         self.assertEqual(len(calls), 10)
@@ -63,6 +62,9 @@ class WholeCalls(unittest.TestCase):
         self.assertEqual(len(cells), 2)
         self.assertEqual(sum(int(cell["worst"]) for cell in cells), 1)
         for cell in cells:
+            self.assertEqual(cell["geometry"], "wide")
+            self.assertEqual(cell["keying"], "ptt")
+            self.assertEqual(int(cell["timeout_samples"]), 960)
             self.assertEqual(int(cell["failures"]), 5)
             self.assertAlmostEqual(float(cell["failed_s"]), 0.1)
             self.assertEqual(float(cell["mean_bps"]), 0)
@@ -82,11 +84,52 @@ class WholeCalls(unittest.TestCase):
                 "sample,station,event,rung,epoch,file_begin,file_end\n"
                 "100,B,connected,,,,\n200,B,disconnected,,,,\n600,A,transfer_failed,,,,\n",
                 encoding="utf-8")
-        checker = Path(__file__).with_name("check_call_pair.py")
-        result = subprocess.run([sys.executable, "-I", "-B", checker, left, right],
+        self.check_pair(left, right, "idle time")
+
+    def check_pair(self, left, right, error=None):
+        result = subprocess.run([sys.executable, "-I", "-B", CHECKER, left, right],
                                 capture_output=True, text=True, timeout=10)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("idle time", result.stderr)
+        if error is None:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+
+    def test_identical_empty_logs_do_not_prove_matching_radios(self):
+        left = self.run_arm("a")
+        for key, value in (("dial-hz", "7.3"), ("clock-ppm", "100"), ("vox", "1")):
+            with self.subTest(key=key):
+                right = self.run_arm(key, arm="commands", **{key: value})
+                self.assertEqual((left / "calls.csv").read_bytes(),
+                                 (right / "calls.csv").read_bytes())
+                self.check_pair(left, right, "different summaries")
+
+    def test_compare_verdicts_on_the_air_clock(self):
+        # Opposite 50 ppm card offsets. Both verdicts fall at air sample 20000.
+        options = {"snr-db": "3", "clock-ppm": "100", "timeout-s": str(20000 / 48000)}
+        left = self.run_arm("a", **options)
+        right = self.run_arm("b", arm="commands", **options)
+        for folder in (left, right):
+            (folder / "0-1001.csv").write_text(
+                "sample,station,event,rung,epoch,file_begin,file_end\n"
+                "19999,A,transfer_failed,,,,\n20001,B,transfer_failed,,,,\n",
+                encoding="utf-8")
+        self.check_pair(left, right)
+
+    def test_incomplete_call_must_charge_the_actual_timeout(self):
+        left = self.run_arm("a")
+        right = self.run_arm("b", arm="commands")
+        for folder in (left, right):
+            summary = folder / "summary.csv"
+            lines = summary.read_text(encoding="utf-8").splitlines()
+            with summary.open("w", newline="", encoding="utf-8") as out:
+                rows = csv.DictReader(lines)
+                writer = csv.DictWriter(out, fieldnames=rows.fieldnames)
+                writer.writeheader()
+                for row in rows:
+                    row["timeout_samples"] = 961
+                    writer.writerow(row)
+        self.check_pair(left, right, "timeout")
 
 
 if __name__ == "__main__":
