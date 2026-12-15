@@ -8,9 +8,13 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
+
+#include "signature.hpp"
+#include "sim/if_filter.hpp"
 
 namespace cs {
 
@@ -25,22 +29,23 @@ struct Heard {
     double timing_error = 0.0;  // first minus the true first, samples (genie: rounding only)
     double cfo_hz = 0.0;        // genie or chirp
     bool chirp_found = true;
-    double noise_bin = 1.0;  // measured over the idle lead
-    int noise_bins = 0;      // how many bin energies that mean averaged
+    NoiseSums noise;  // measured over the idle lead
 };
 
+// The receiving radio's IF filter (sim::Receiver's), or none: the audio as it arrives.
+using IfChoice = std::optional<ultra::sim::IfFilter>;
+
 Heard transmit(std::span<const float> signature, double snr_db, ChannelKind channel, bool real_sync,
-               std::uint64_t seed);
+               std::uint64_t seed, const IfChoice& if_filter);
 
 struct NoiseRecord {
     std::vector<std::complex<float>> analytic;
     std::size_t first = 0;  // the first candidate, after the noise-floor lead
-    double noise_bin = 1.0;
-    int noise_bins = 0;
+    NoiseSums noise;
 };
-NoiseRecord noiseOnly(double seconds, std::uint64_t seed);
-// The receiver's noise mean bin energy from a long record of its own (300 s, a seed of its own):
-// the known-mean branch, its estimation error about 0.4 %.
-double knownNoiseBin();
+NoiseRecord noiseOnly(double seconds, std::uint64_t seed, const IfChoice& if_filter);
+// The receiver's noise from a long record of its own (300 s, a seed of its own): the known-mean
+// branch, its flat mean's estimation error about 0.4 % (per tone, 2 %).
+NoiseSums knownNoise(const IfChoice& if_filter);
 
 }  // namespace cs

@@ -43,7 +43,7 @@ double rayDelayS(ChannelKind channel) {
 }
 
 Heard transmit(std::span<const float> signature, double snr_db, ChannelKind channel, bool real_sync,
-               std::uint64_t seed) {
+               std::uint64_t seed, const IfChoice& if_filter) {
     using namespace ultra;
     const tx::Controlled controlled =
         tx::controlPeak(signature, tx::robustPeakControl(Modulation::Fsk16), kPeak);
@@ -70,6 +70,7 @@ Heard transmit(std::span<const float> signature, double snr_db, ChannelKind chan
     sim::Path path(path_config, random.child("path"));
     sim::ReceiverConfig receiver_config;
     receiver_config.noise_sigma = kNoiseSigma;
+    receiver_config.if_filter = if_filter;
     sim::Receiver receiver(receiver_config, random.child("receiver"));
     std::vector<float> heard(audio.size());
     for (std::size_t n = 0; n < audio.size(); ++n)
@@ -80,8 +81,11 @@ Heard transmit(std::span<const float> signature, double snr_db, ChannelKind chan
     rx_analytic.process(heard, out.analytic);
 
     const double tx_delay = static_cast<double>(tx_analytic.delaySamples());
+    // The receiver's delays: the IF filter's (in `heard`, so the chirp detector sees it) and the
+    // analytic filter's (after it).
+    const double if_delay = static_cast<double>(receiver.latencySamples());
     const double rx_delay = static_cast<double>(rx_analytic.delaySamples());
-    const double true_first = static_cast<double>(frame_at) + tx_delay + rx_delay;
+    const double true_first = static_cast<double>(frame_at) + tx_delay + if_delay + rx_delay;
     double first = true_first;
     out.cfo_hz = kDialHz;
     if (real_sync) {
@@ -89,7 +93,7 @@ Heard transmit(std::span<const float> signature, double snr_db, ChannelKind chan
         std::vector<sync::ChirpDetection> found;
         detector.push(heard, found);
         detector.finish(found);
-        const double true_chirp = static_cast<double>(chirp_at) + tx_delay;
+        const double true_chirp = static_cast<double>(chirp_at) + tx_delay + if_delay;
         double best = std::numeric_limits<double>::infinity();
         const sync::ChirpDetection* hit = nullptr;
         for (const sync::ChirpDetection& d : found) {
@@ -109,15 +113,16 @@ Heard transmit(std::span<const float> signature, double snr_db, ChannelKind chan
     }
     out.first = static_cast<std::size_t>(std::lround(first));
     out.timing_error = static_cast<double>(out.first) - true_first;
-    out.noise_bin = noiseBin(out.analytic, kSettle, chirp_at, out.cfo_hz, &out.noise_bins);
+    out.noise = noiseSums(out.analytic, kSettle, chirp_at, out.cfo_hz);
     return out;
 }
 
-NoiseRecord noiseOnly(double seconds, std::uint64_t seed) {
+NoiseRecord noiseOnly(double seconds, std::uint64_t seed, const IfChoice& if_filter) {
     using namespace ultra;
     const std::size_t total = kLead + static_cast<std::size_t>(seconds * kFs);
     sim::ReceiverConfig receiver_config;
     receiver_config.noise_sigma = kNoiseSigma;
+    receiver_config.if_filter = if_filter;
     sim::Receiver receiver(receiver_config, sim::Random(seed).child("channel").child("receiver"));
     std::vector<float> heard(total);
     for (std::size_t n = 0; n < total; ++n)
@@ -127,16 +132,13 @@ NoiseRecord noiseOnly(double seconds, std::uint64_t seed) {
     out.analytic.resize(total);
     rx_analytic.process(heard, out.analytic);
     out.first = kLead;
-    out.noise_bin = noiseBin(out.analytic, kSettle, kLead, kDialHz, &out.noise_bins);
+    out.noise = noiseSums(out.analytic, kSettle, kLead, kDialHz);
     return out;
 }
 
-double knownNoiseBin() {
-    static const double bin = [] {
-        const NoiseRecord rec = noiseOnly(300.0, 0x6e6f697365ULL);
-        return noiseBin(rec.analytic, kSettle, rec.analytic.size(), kDialHz);
-    }();
-    return bin;
+NoiseSums knownNoise(const IfChoice& if_filter) {
+    const NoiseRecord rec = noiseOnly(300.0, 0x6e6f697365ULL, if_filter);
+    return noiseSums(rec.analytic, kSettle, rec.analytic.size(), kDialHz);
 }
 
 }  // namespace cs

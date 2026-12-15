@@ -49,13 +49,30 @@ double meanPhasor(const Word& w, double tau_s);
 // Continuous-phase unit-amplitude audio of the word's tones, offset_hz above the call bank.
 std::vector<float> modulate(const Word& w, double offset_hz);
 
-// Energies of one bank at a start and CFO, normalised by noise_bin (the noise's mean bin energy).
+// The noise's mean bin energy at each tone: what one tone's energy is normalised by.
+using ToneNoise = std::array<double, kTones>;
+
+// Energies of one bank at a start and CFO, each tone normalised by its noise level.
 Energies measure(std::span<const std::complex<float>> x, std::size_t first, double cfo_hz,
-                 double offset_hz, double noise_bin);
-// The noise's mean bin energy over whole segments of x in [from, to); `bins` receives how many
-// bin energies were averaged.
-double noiseBin(std::span<const std::complex<float>> x, std::size_t from, std::size_t to,
-                double cfo_hz, int* bins = nullptr);
+                 double offset_hz, const ToneNoise& noise);
+
+// The noise's bin energies over whole segments of x in [from, to): per tone, and in total (summed
+// in segment order, then tone order).
+struct NoiseSums {
+    ToneNoise per_tone{};
+    double total = 0.0;
+    int bins_per_tone = 0;
+    int bins() const { return bins_per_tone * kTones; }
+};
+NoiseSums noiseSums(std::span<const std::complex<float>> x, std::size_t from, std::size_t to,
+                    double cfo_hz);
+
+// The noise reference a receiver normalises by:
+// - flat: one mean over every tone (a receive passband's tilt or skirt biases it per tone);
+// - fitted: the per-tone means fitted as a straight line in dB against frequency (2 parameters);
+// - local: each tone's own mean (follows any shape; each from bins_per_tone bins).
+enum class Reference { Flat, Fitted, Local };
+ToneNoise reference(const NoiseSums& sums, Reference kind);
 
 double score(const Energies& e, const Word& w);  // the fixed-template statistic Z
 // Bounded ordered-statistics decode: the 7 most reliable segments as the information set, their

@@ -138,27 +138,58 @@ double binEnergy(std::span<const std::complex<float>> x, std::size_t start, doub
 }  // namespace
 
 Energies measure(std::span<const std::complex<float>> x, std::size_t first, double cfo_hz,
-                 double offset_hz, double noise_bin) {
+                 double offset_hz, const ToneNoise& noise) {
     Energies e{};
     for (int k = 0; k < kSegments; ++k)
         for (int t = 0; t < kTones; ++t)
             e[static_cast<std::size_t>(k)][static_cast<std::size_t>(t)] =
-                binEnergy(x, first + k * kSegment, toneHz(t, offset_hz) + cfo_hz) / noise_bin;
+                binEnergy(x, first + k * kSegment, toneHz(t, offset_hz) + cfo_hz) /
+                noise[static_cast<std::size_t>(t)];
     return e;
 }
 
-double noiseBin(std::span<const std::complex<float>> x, std::size_t from, std::size_t to,
-                double cfo_hz, int* bins) {
-    double sum = 0.0;
-    int count = 0;
-    for (std::size_t s = from; s + kSegment <= to; s += kSegment)
+NoiseSums noiseSums(std::span<const std::complex<float>> x, std::size_t from, std::size_t to,
+                    double cfo_hz) {
+    NoiseSums sums;
+    for (std::size_t s = from; s + kSegment <= to; s += kSegment) {
         for (int t = 0; t < kTones; ++t) {
-            sum += binEnergy(x, s, toneHz(t, 0.0) + cfo_hz);
-            ++count;
+            const double e = binEnergy(x, s, toneHz(t, 0.0) + cfo_hz);
+            sums.total += e;
+            sums.per_tone[static_cast<std::size_t>(t)] += e;
         }
-    assert(count > 0);
-    if (bins != nullptr) *bins = count;
-    return sum / count;
+        ++sums.bins_per_tone;
+    }
+    assert(sums.bins_per_tone > 0);
+    return sums;
+}
+
+ToneNoise reference(const NoiseSums& sums, Reference kind) {
+    ToneNoise out{};
+    const double per = sums.bins_per_tone;
+    if (kind == Reference::Flat) {
+        out.fill(sums.total / static_cast<double>(sums.bins()));
+        return out;
+    }
+    if (kind == Reference::Local) {
+        for (std::size_t t = 0; t < out.size(); ++t)
+            out[t] = sums.per_tone[t] / per;
+        return out;
+    }
+    // Least squares of ln(mean) on the tone index (the tones are equally spaced in Hz).
+    double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+    for (int t = 0; t < kTones; ++t) {
+        const double y = std::log(sums.per_tone[static_cast<std::size_t>(t)] / per);
+        sx += t;
+        sy += y;
+        sxx += static_cast<double>(t) * t;
+        sxy += t * y;
+    }
+    const double n = kTones;
+    const double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+    const double intercept = (sy - slope * sx) / n;
+    for (int t = 0; t < kTones; ++t)
+        out[static_cast<std::size_t>(t)] = std::exp(intercept + slope * t);
+    return out;
 }
 
 double score(const Energies& e, const Word& w) {
