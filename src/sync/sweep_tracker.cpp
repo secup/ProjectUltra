@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "dsp/peak.hpp"
+
 namespace ultra::sync {
 
 double pathLevel(double strongest) {
@@ -23,10 +25,8 @@ std::optional<SweepPeak> SweepTracker::step(SampleTime position, double strength
     }
     if (open_ && previous_ >= threshold_ && previous_ > previous2_ && previous_ >= strength) {
         // The parabola through the maximum and its neighbours.
-        const double curvature = previous2_ - 2.0 * previous_ + strength;
-        const double fraction = curvature < 0.0 ? 0.5 * (previous2_ - strength) / curvature : 0.0;
         paths_.push_back({.position = position - 1,
-                          .fraction = std::clamp(fraction, -0.5, 0.5),
+                          .fraction = dsp::parabolicPeak(previous2_, previous_, strength),
                           .strength = previous_});
     }
     if (strength >= threshold_) {

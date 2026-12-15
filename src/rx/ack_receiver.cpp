@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/units.hpp"
+#include "dsp/gamma_law.hpp"
 #include "phy/ack_tone.hpp"
 #include "phy/symbol_grid.hpp"
 #include "rx/analytic_design.hpp"
@@ -43,29 +44,13 @@ bool callAcceptance(std::span<const std::uint8_t> info, const void* context) {
 // where it decoded once, so the check's false accepts on noise rise by at most this share.
 constexpr double kEarlyChance = 0.05;
 
-// P(Gamma(k, 1) > t) = e^-t sum_{i<k} t^i / i!: the sync statistic's tail on noise alone.
-double gammaTail(std::size_t k, double t) {
-    double term = std::exp(-t);
-    double sum = term;
-    for (std::size_t i = 1; i < k; ++i) {
-        term *= t / static_cast<double>(i);
-        sum += term;
-    }
-    return sum;
-}
-
 // The statistic noise alone exceeds at one start with probability kEarlyChance / starts, so at any
 // of the window's starts with probability at most kEarlyChance (Bonferroni: neighbouring starts
-// overlap, and the window's maximum behaves as fewer independent ones; rx.md).
+// overlap, and the window's maximum behaves as fewer independent ones; rx.md). On noise alone the
+// sync statistic is a Gamma(kAckSyncSymbols, 1).
 double earlyBound(std::size_t starts) {
     const double tail = kEarlyChance / static_cast<double>(std::max<std::size_t>(starts, 1));
-    double low = 0.0;
-    double high = 1000.0;
-    for (int i = 0; i < 64; ++i) {
-        const double middle = 0.5 * (low + high);
-        (gammaTail(phy::kAckSyncSymbols, middle) > tail ? low : high) = middle;
-    }
-    return high;
+    return dsp::gammaTailQuantile(phy::kAckSyncSymbols, tail);
 }
 
 double carrierSnrDb(const phy::FrameQuality& quality) {
