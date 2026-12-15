@@ -409,7 +409,10 @@ recorded, and a call puts the same samples on the air with it on or off (the tes
 `theTraceChangesNothingOnTheAir`). A record that finds the queue full is lost and latches
 `traceOverflowed`, which makes the run's trace incomplete; a tool treats that as fatal.
 
-Every record carries the call's generation and an air time on the recording station's clock. Byte
+Every record carries the call's generation and a time on the recording station's clock: a
+key-down's records the frames' end of its report, every other record the control step that decided
+it (the time FrameHeard, AckHeard and FileReceived carry). Only `chirp_at` names the anchor on the
+air, and the two ends pair on it. Byte
 ranges are stream-relative: the 8-byte stream header at offsets 0 to 7, file byte i at 8 + i.
 
 The sender (A) records:

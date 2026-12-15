@@ -21,7 +21,9 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     if (closing ? air > closing_until : pastLinkLost(air)) return;
     const link::FileAssembler::Status before = data_rx->status();
     const DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
-    traceReceived(outcome, air);
+    // Timed when control decided it, as FrameHeard and FileReceived are: `air` is the burst's
+    // anchor, which Settled carries apart as chirp_at.
+    traceReceived(outcome, at);
     if (outcome.evidence) {
         noteEvidence(air);
         data_heard = true;

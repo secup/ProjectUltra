@@ -101,8 +101,8 @@ void StationCore::Impl::traceAnswer(std::uint32_t turn, SampleTime at, TraceDisp
     }
 }
 
-// One DATA event's: the intervals ARQ delivered, then the burst it closed. `at`: the event's frame
-// on the air.
+// One DATA event's: the intervals ARQ delivered, then the burst it closed. `at`: when control
+// decided the event (FrameHeard's time), never the burst's anchor.
 void StationCore::Impl::traceReceived(const DataOutcome& outcome, SampleTime at) {
     if (!traces) return;
     for (const link::ArqSender::Interval& covered : outcome.covered) {

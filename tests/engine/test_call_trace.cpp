@@ -116,8 +116,9 @@ std::pair<std::vector<CallTrace>, std::vector<CallTrace>> checkSender(
 
 // B's records of it: each burst settled whole at the rung its descriptor named, each ACK sent the
 // word A judged, each chirp on A's air clock, and the delivered intervals the stream exactly once.
-void checkReceiver(const std::vector<CallTrace>& at_b, const std::vector<CallTrace>& keyed,
-                   const std::vector<CallTrace>& verdicts, std::size_t stream) {
+void checkReceiver(const Station& b, const std::vector<CallTrace>& at_b,
+                   const std::vector<CallTrace>& keyed, const std::vector<CallTrace>& verdicts,
+                   std::size_t stream) {
     const std::vector<CallTrace> settled = ofKind(at_b, TraceKind::Settled);
     const std::vector<CallTrace> acks = ofKind(at_b, TraceKind::AckSent);
     const bool sizes =
@@ -133,7 +134,15 @@ void checkReceiver(const std::vector<CallTrace>& at_b, const std::vector<CallTra
                     static_cast<long long>(keyed[k].chirp_at),
                     static_cast<long long>(settled[k].chirp_at));
         CHECK(std::llabs(settled[k].chirp_at - keyed[k].chirp_at) <= 48);
+        // Settled is timed with the member that closed the burst (when B decided it), after the
+        // burst left A's air; its ACK leaves later still.
+        CHECK(settled[k].at > keyed[k].at && acks[k].at > settled[k].at);
+        CHECK(std::any_of(b.frames_heard.begin(), b.frames_heard.end(),
+                          [&](const StationEvent& e) { return e.at == settled[k].at; }));
     }
+    // The last delivery completes the file: FileReceived's time.
+    const std::vector<CallTrace> delivered = ofKind(at_b, TraceKind::Covered);
+    CHECK(!delivered.empty() && delivered.back().at == b.timeOf(StationEventKind::FileReceived));
     const Coverage covered = coverageOf(ofKind(at_b, TraceKind::Covered));
     CHECK(covered.from_zero && !covered.overlap && covered.bytes == stream);
 }
@@ -153,7 +162,7 @@ ULTRA_TEST(aCleanCallsTraceIsWhatTheCallDid) {
     const std::vector<CallTrace> at_b = drain(b);
     CHECK(!a.core.traceOverflowed() && !b.core.traceOverflowed());
     const auto [keyed, verdicts] = checkSender(at_a, stream);
-    checkReceiver(at_b, keyed, verdicts, stream);
+    checkReceiver(b, at_b, keyed, verdicts, stream);
 }
 
 // The trace is an observer: the same call with it off puts the same samples on the air, and a

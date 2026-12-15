@@ -48,8 +48,10 @@ inline constexpr std::uint8_t kTraceUnsetEpoch = 0xFF;
 // Every field is always present; one a kind does not set keeps its default (unset).
 struct CallTrace {
     TraceKind kind = TraceKind::DataKeyDown;
-    std::uint32_t call = 0;      // the call's generation
-    SampleTime at = 0;           // this station's clock (air time)
+    std::uint32_t call = 0;  // the call's generation
+    // When this station recorded it, on its clock: a key-down's frames' end (DataKeyDown, Member,
+    // AckSent), else the control step that decided it (the time of the station's own event).
+    SampleTime at = 0;
     std::uint32_t turn = 0;      // the sender's turn: one per DATA key-down reported
     std::uint32_t rx_burst = 0;  // the receiver's burst: one per burst closed
     // The anchor's first chirp sample on the air: the sender's key-down, or the receiver's sync
