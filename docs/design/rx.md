@@ -367,7 +367,7 @@ transmitter, the code, the labelling and the wire are unchanged.
   every shape runs the passes on each of the station's three robust DATA shapes, and a DQPSK
   shape's other-CFO read and a join (Recovery, below) each run their own chain.
 
-**CPU [M on this Mac; the Pi 5 factor A].** One refused 480/1920 decode (16 iterations, posterior
+**CPU [M on this Mac; the Pi 5: Decode costs, below].** One refused 480/1920 decode (16 iterations, posterior
 asked) takes 0.78 ms and one prior-aware demap of the R1/4 frame's 480 16-FSK symbols 0.63 ms
 (median of 400 on one thread, Apple M4, Release): a pass costs 1.41 ms. Per frame, the longest
 single push, which holds a shape's decodes once that shape's span is in (the station's seven shapes,
@@ -392,22 +392,37 @@ chain); the one-pass worst 20.8 ms: 1.7 times. At -12 dB, where every frame deco
 pass or two, the mean still rises 3.5 ms: the shorter DATA shapes (DQPSK R1/4, 16-FSK R1/2) are
 tried first and refused after all their passes.
 
-**Decode costs [A: an estimate; no platform bound is claimed].** A robust frame's decode would
-need its own entry beside the OFDM read's (`kSlowestStationDecodeCosts`, engine.md, measured on a
-Pi 5), two costs: its single read (every shape's first decode, as before this change) and one more
-pass. Estimated from this Mac's numbers at an assumed 3x per core for a Pi 5 and that entry's 1.6
-hot-clock factor: the read 20.8 ms -> 100 ms (4,800 samples at 48 kHz), a pass 1.41 ms -> 6.8 ms
-(330 samples), the measured worst push 35.7 ms -> 171 ms (8,230 samples). A join chain in the same
-push (Recovery: joined receptions) adds at most one first decode and seven passes, about 2,460
-samples; a pinned chain the same if a DATA frame ever has known bits (none does): about 10,700
-samples (223 ms) in all. Whether that fits a station's decode bound (the slowest's read_bound is
-18,144 samples) is not claimed: the 3x is an assumption, and the Pi's own timing (cold and loaded,
-measured separately) replaces this estimate. A robust candidate never carries an OFDM read: under
-an OFDM burst's chirp the receiver skips the robust DATA shapes (`candidate.ofdm`). Were a
-station's bound short of the worst, the passes would be capped by work as the OFDM re-read is: a
-further pass runs only while the read, the passes already run and one more fit end(last) +
-decode_bound - end(m), from settings, never a clock, so Inline replays exactly. Not built until the
-Pi's measurement says a station needs it.
+**Decode costs [M: Raspberry Pi 5].** robust_fer at ef5d4757 on a Pi 5 (GCC 14.2.0, Release), seeds
+56401, 50 frames a point, one thread per process; cold (one process, the Pi idle) and loaded (four
+identical processes at once, every core busy: 2.4 GHz, throttled 0x0, at most 75 C). Three builds:
+one pass (kDemapPasses = 1: the read alone), shipped, and shipped with each extra pass timed. The
+loaded worsts, in ms:
+
+| Point | Read: worst push | Shipped: worst push | A pass: worst |
+| --- | --- | --- | --- |
+| R1/4 AWGN -13.5 dB | 46.1 | 77.0 | 4.41 |
+| R1/4 AWGN -13.25 dB | 38.4 | 69.4 | 3.99 |
+| R1/4 AWGN -12 dB | 33.5 | 68.5 | 3.88 |
+| R1/4 ITU Good -11 dB | 37.8 | 71.4 | 4.27 |
+| R1/2 AWGN -11 dB | 41.1 | 70.6 | 4.16 |
+| DQPSK R1/4 AWGN -4.5 dB | 35.9 | 70.1 | 3.59 |
+
+Cold, the read's worst was 33.3 ms, the shipped build's 64.1 and a pass's 3.42: the loaded worsts are
+the costs. Each is taken at 1.6 times, the slowest station's clock factor (2.4 GHz measured, 1.5 GHz
+throttled; `kSlowestStationDecodeCosts`, engine.md), at 48 samples a ms, rounded up: the read 46.1 ms
+-> 3,541 samples, a pass 4.41 ms -> 339 samples. A frame's worst under the pass cap is the read and
+seven passes, 5,914 samples (123 ms; the shipped build's own worst, 77.0 ms, is the same 5,914); with
+a join chain in the same push (Recovery: joined receptions; at most a first decode and seven passes,
+each within a pass), 8,626 samples (180 ms). A pinned chain would add the same, but no DATA frame has
+known bits. Against the slowest station's decode bound, 18,144 samples, the worst fits 2.1 times
+over. The timed build's loaded Good -11 dB point read one push of 1.07-1.24 s in all four processes
+at once, which neither the shipped build at the same seeds (71.4 ms) nor any timed pass (4.27 ms)
+did: it is that build's own output, a line per pass from four processes at once, not decoding, and
+is left out. A robust candidate never carries an OFDM read: under an OFDM burst's chirp the receiver
+skips the robust DATA shapes (`candidate.ofdm`). The two costs join the slowest station's decode
+costs (engine), and the passes are then capped by work as the OFDM re-read is: a further pass runs
+only while the read, the passes already run and one more fit end(last) + decode_bound - end(m), from
+settings, never a clock, so Inline replays exactly; the robust-modem table's one pass loop takes it.
 
 **Memory.** The workspace (the free and pinned chains' posteriors, the prior, a pass's soft bits
 and the next's) is reserved when the receiver is built, for the longest shape that iterates, so no
@@ -457,7 +472,8 @@ and 98 of 100 chirps found).
   this receiver.
 - A known DATA block (none today) would run a pinned chain too, doubling the worst decode work.
 - The control frames' and the tone ACK's gain are not measured.
-- The Pi 5's decode time: the [A] estimate above until the Pi is measured (cold and loaded).
+- The passes' cap by work (Decode costs) is not built here: it needs the two costs in the slowest
+  station's decode costs (engine) and lands with the robust-modem table's one pass loop.
 
 ## Recovery: the chirp's CFO
 
