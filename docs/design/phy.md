@@ -503,14 +503,37 @@ bits); a pass's cost is mostly its turbo decode. The +-250 ppm drift search roug
 read (its (2 c + 1)(2 d + 1) hypotheses: d = 31 drift steps a side against 0). The 16-FSK
 control reads and decodes a frame in 5-10 ms.
 
-**Pi 5: assumed, not measured.** A 4x slower core, times the 1.6 of the Pi's throttled clock
-(#230's decode costs), gives a read of about 170 ms mean at no drift span and 300 ms at
-+-250 ppm, about 680 ms at worst; a pass (reread and decode) about 10 ms mean, 300 ms at worst
-(one 46 ms frame on the Mac). A Pi measurement waits for the owner's OK. Against #230's
-`kSlowestStationDecodeCosts` (read 18144, reread 19152 samples: 378 / 399 ms), the mean read fits
-inside one OFDM read bound, the worst +-250 ppm read does not. A robust frame is 10.24 s of air,
-so even the worst read and four passes finish inside the next frame; the budget, not the
-airtime, is what caps the passes.
+**Pi 5, measured.** `robust_fer --rung 1 --modem spread` on a Raspberry Pi 5 (Release, one
+thread a process; the receiver holds a station's shapes, the spread shape in rung 1's DATA slot),
+40 frames a point (seeds 57001-57040): AWGN -16.5 and -16 dB, -16 dB with the cards 250 ppm apart,
+ITU Good -13 and -11 dB. Cold is one process on the idle Pi, loaded four at once (one a core).
+Three builds: the entry; the entry with `decode.rereads` false, whose longest push is the read
+alone; the entry timing each later pass. The Pi never throttled (`get_throttled` 0, at most
+75 C), so the figures are at its full clock, and the budget takes them times 1.6, its throttled
+clock (1.5 GHz against 2.4, #230's factor), in samples at 48 kHz:
+
+| ms (x 1.6, samples) | cold | loaded: worst of four processes |
+|---|---|---|
+| read, the frame's deciding push without passes: mean / worst | 90 / 104 (7,960) | 108 / 180 (13,838) |
+| a pass, a reread and its decode (every shape's): mean / p99 / worst | 2.5 / 3.3 / 3.3 (256) | 2.5 / 4.0 / 10.2 (785) |
+| frame, the deciding push with its passes: worst | 115 (8,797) | 223 (17,124) |
+| bound: the worst read and 7 passes at the worst | 127 (9,751) | 252 (19,332) |
+
+The deciding push holds the spread read, about 90 ms at every SNR (a fresh receiver searches the
+whole 500 ppm drift span), and its passes; the shorter DATA shapes (DQPSK R1/4, 16-FSK R1/2) are
+tried and refused in earlier pushes, as their frames end: 13-17 later passes a frame in all, at
+2.5 ms. A frame's decoding, all its pushes, takes 0.4-0.5 s against its 11.4 s of air.
+
+Against `kSlowestStationDecodeCosts`' read (18,144 samples, 378 ms): the worst read fits, with
+4,306 samples to spare, and so did every frame measured (17,124, 5 % inside). The bound does not
+fit: the worst read with seven passes at the worst is 19,332 samples, and a join chain in the same
+push (one decode and seven passes more) makes it about 25,600. **The spread rung needs the pass
+cap by work** (rx.md, Decode costs: a further pass runs only while the read, the passes already
+run and one more fit the station's decode bound). With it the read always runs and leaves room
+for five passes at their worst; the passes the cap would stop are the frame's last, worth about
+0.1 dB in all (Passes, Measured through rx). The first Pi run, with the spread shape added beside
+16-FSK's rung 1 shape, read the same (90.7 ms cold, 195.7 ms the loaded worst): the refused
+16-FSK read cost about three passes a frame and little time.
 
 ### Robust-modem descriptor (the agreed draft; built as the robust-modem table)
 
@@ -747,12 +770,15 @@ The noise model (Channel estimate) moved the curves from 522fcdd4's: AWGN unchan
 The frames a station would send and receive: `robust_fer --rung 1 --modem spread` (tools.md), rung
 1's 480-bit block packed and sealed as a sender does, coded in 2240 air bits (rate 3/14, rung 1's
 10.24 s), tx's burst (the dual chirp, then the frame, at the station's peak; a constant envelope,
-so no clip), the sweeps' two radios on `sim::Air`, and `rx::RobustReceiver` with every station
-shape and this one: rx's chirp sync and CFO, the table's reader at the spans rx gives (a fresh
+so no clip), the sweeps' two radios on `sim::Air`, and `rx::RobustReceiver` with a station's
+shapes, this one in rung 1's DATA slot (tools.md, `--modem`): rx's chirp sync and CFO, the table's reader at the spans rx gives (a fresh
 receiver: the whole 500 ppm drift span, 81 samples, 4.8 Hz), rx's passes (up to 8), wire's CRC
 under the call's key. The study's seeds (57001-57200), 200 frames a point, dial 7.3 Hz, PEP over
 noise in 3 kHz; FER with its 95 % Wilson interval, and the frames whose chirp rx found. No row had
-a wrong acceptance.
+a wrong acceptance. The rows first ran with this shape added beside 16-FSK's rung 1 shape, rx
+reading each frame as that one first; with the slot swapped every row is the same in every
+column but the CPU's (decoded, iterations, chirps found, SNR read), so the failed read changed no
+decision, only the cost.
 
 AWGN:
 
@@ -795,9 +821,11 @@ the first decode is the same, so a pass can only add frames): AWGN -16.5 / -16 /
 -16.27 / -15.75 to -16.37 / -15.88 dB, about 0.1 dB, the phy level's ablation's size. The entry
 rereads.
 
-**CPU (this Mac, three processes at once).** robust_fer's `push ms` (the receiver's longest push,
-the frame's decision, each shape tried; mean / p99 / max): AWGN -16.5 dB 31.2 / 38.8 / 42.0 with
-the passes, 26.1 / 29.8 / 30.4 without; ITU Good 22-29 mean, at most 51.5 (-7 dB).
+**CPU.** On this Mac (three processes at once), with the shape beside 16-FSK's: robust_fer's
+`push ms` (the receiver's longest push, the frame's decision; mean / p99 / max) at AWGN -16.5 dB
+31.2 / 38.8 / 42.0 with the passes, 26.1 / 29.8 / 30.4 without; ITU Good 22-29 mean, at most
+51.5 (-7 dB). The swapped arm's Mac run shared the machine with an eight-thread test, so its times
+are no cost; the Pi's are (Decode cost and its budget, above).
 
 ### Differences from the study (origin/v2-study-bottom-rung, 0b5cedf9)
 

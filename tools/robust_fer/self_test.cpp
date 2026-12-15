@@ -1,5 +1,6 @@
 #include "robust_fer/self_test.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -11,9 +12,12 @@
 #include <utility>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "engine/station_impl.hpp"
 #include "robust_fer/frame.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/frame_span.hpp"
 #include "sweep_common/statistics.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_level.hpp"
@@ -146,6 +150,25 @@ void checkFrames() {
     check(!deaf.run(1).decoded, "nothing decodes at -40 dB");
 }
 
+// The spread modem takes rung 1's DATA slot: the station's shapes in its order, only that one
+// changed; rung 1 on its own modem leaves the station's shapes as they are.
+void checkSlotSwap() {
+    const std::vector<rx::RobustShape> station = engine::stationShapes();
+    const RungCode rung{1};
+    const rx::RobustShape own = rx::robustDataShape(*rungOfCode(rung));
+    const rx::RobustShape spread = dataShapeOn(rung, Modulation::Spread);
+    const auto is_own = [&own](const rx::RobustShape& s) { return rx::sameShape(s, own); };
+    check(std::ranges::count_if(station, is_own) == 1, "a station holds rung 1's DATA slot once");
+    const std::vector<rx::RobustShape> swapped = receiverShapes(rung, spread);
+    std::size_t changed = 0;
+    for (std::size_t s = 0; s < station.size() && s < swapped.size(); ++s) {
+        changed += rx::sameShape(swapped[s], is_own(station[s]) ? spread : station[s]) ? 0 : 1;
+    }
+    check(swapped.size() == station.size() && changed == 0, "the spread modem takes rung 1's slot");
+    const std::vector<rx::RobustShape> same = receiverShapes(rung, own);
+    check(std::ranges::equal(same, station, rx::sameShape), "rung 1 on 16-FSK keeps the station's");
+}
+
 }  // namespace
 
 int selfTest() {
@@ -154,6 +177,7 @@ int selfTest() {
     checkRefusedBlocks(callKeys());
     checkFirstAcceptance(callKeys());
     checkFrames();
+    checkSlotSwap();
     std::printf("self-test passed\n");
     return 0;
 }

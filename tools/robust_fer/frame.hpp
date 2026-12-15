@@ -38,6 +38,13 @@ bool wireAccepts(std::span<const std::uint8_t> info, const CallKeys& keys);
 // 14, 2240 air bits for its 480, rate 3/14), the rung's own frame on its own modem.
 rx::RobustShape dataShapeOn(RungCode rung, Modulation modem);
 
+// A station's shapes with rung `rung`'s DATA slot carrying `shape`, the rung's block on the modem
+// measured. Another modem takes the slot of the rung it would carry, as a station keying it would
+// hold it, rather than joining the set beside it: beside it, each of its frames would first be
+// read as the rung's own shape (rx keeps the station's order between frames of one length), a
+// failed read its station would not pay, in CPU, deadlines and false accepts.
+std::vector<rx::RobustShape> receiverShapes(RungCode rung, const rx::RobustShape& shape);
+
 struct FrameSetup {
     RungCode rung;     // a robust data rung
     Modulation modem;  // the robust modem its block is sent on (dataShapeOn)
@@ -87,7 +94,7 @@ class FrameRunner {
     FrameSetup setup_;
     rx::RobustShape shape_;
     fec::Codec codec_;
-    std::vector<rx::RobustShape> shapes_;  // a station's: every control and data shape
+    std::vector<rx::RobustShape> shapes_;  // receiverShapes: the station's, the slot swapped
 };
 
 }  // namespace ultra::robustfer

@@ -52,14 +52,6 @@ rx::Expectation expectationOf(const rx::RobustShape& shape, const CallKeys& keys
     return expected;
 }
 
-// A station's shapes, and `shape` when it is not one of them (a modem no rung carries yet).
-std::vector<rx::RobustShape> receiverShapes(const rx::RobustShape& shape) {
-    std::vector<rx::RobustShape> shapes = engine::stationShapes();
-    const auto same = [&shape](const rx::RobustShape& s) { return rx::sameShape(s, shape); };
-    if (std::ranges::none_of(shapes, same)) shapes.push_back(shape);
-    return shapes;
-}
-
 // A full DATA frame of random payload at a random seq, stream offset, epoch and rebase flag, packed
 // and sealed with the call's key as engine's DataSender packs and seals one: every header field
 // and reserved bit legal, so the wire accepts it as sent.
@@ -161,6 +153,14 @@ bool wireAccepts(std::span<const std::uint8_t> info, const CallKeys& keys) {
     return data ? wire::parseData(content).has_value() : wire::parseControl(content).has_value();
 }
 
+std::vector<rx::RobustShape> receiverShapes(RungCode rung, const rx::RobustShape& shape) {
+    std::vector<rx::RobustShape> shapes = engine::stationShapes();
+    const rx::RobustShape slot = rx::robustDataShape(*rungOfCode(rung));
+    std::ranges::replace_if(
+        shapes, [&slot](const rx::RobustShape& s) { return rx::sameShape(s, slot); }, shape);
+    return shapes;
+}
+
 FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint8_t> block,
                   double chirp_start, const CallKeys& keys) {
     const auto at_chirp = [chirp_start](const rx::RxEvent& event) {
@@ -193,7 +193,7 @@ FrameRunner::FrameRunner(const FrameSetup& setup)
     : setup_(setup),
       shape_(dataShapeOn(setup.rung, setup.modem)),
       codec_(shape_.code),
-      shapes_(receiverShapes(shape_)) {}
+      shapes_(receiverShapes(setup.rung, shape_)) {}
 
 // The burst a station keys for one DATA frame (tx::renderJob, a RobustBurst under PTT: no lead-in),
 // its chirp UpDown (link's mark before any rung change), at the stations' peak.

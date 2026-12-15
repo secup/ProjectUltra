@@ -643,8 +643,11 @@ robust_fer --self-test
   so it has no row here: frame_probe reads them.
 - **`--modem`** sends each rung's block on another modem of the robust-modem table, in the rung's
   airtime: the most whole symbols' air bits whose frame fits the rung's (`dataShapeOn`), the
-  receiver expecting that shape as the burst (added to the station's shapes when no station shape
-  is it). Rung 1 on the spread modem is 2240 air bits for the 480-bit block (rate 3/14, the row
+  receiver expecting that shape as the burst. It takes the rung's DATA slot in the station's
+  shapes (`receiverShapes`), as a station keying it would hold it, every control shape and other
+  DATA shape the same: beside the rung's own shape, of the same length, rx would first read each
+  frame as that shape (its order between equal lengths is the station's), a failed read no station
+  pays, biasing the CPU, the deadlines and false acceptance. Rung 1 on the spread modem is 2240 air bits for the 480-bit block (rate 3/14, the row
   `1 spread R3/14`), rung 2 1120 (R3/7), rung 3 560 (R6/7). A modem not in the table, or a frame
   fec cannot code (rung 3 on 16-FSK: 484 air bits, not whole bytes), is refused. The row names
   the frame: its rung, its modem and its own code rate.
