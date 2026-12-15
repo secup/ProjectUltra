@@ -164,6 +164,8 @@ void CallControl::answerAgain(const Heard& heard) {
     // The caller's retry: our ConnectAck was missed. One reception of one chirp is answered once,
     // and an answer still waiting to be taken covers it.
     if (heard.start <= last_peer_start_ || ackWaiting()) return;
+    // The answer takes the retry's modulation: a caller that tried DBPSK first retries in 16-FSK.
+    modulation_ = heard.modulation;
     notePeer(heard, std::get<wire::Connect>(heard.frame.body).deaf_after_ms);
     queueAck();
 }
