@@ -57,6 +57,13 @@ using SurplusBound = std::array<double, kOfdmWindowBursts>;
 inline constexpr std::size_t kOfdmRungs = phy::kOfdmDataRungs.size();
 using PerOfdmRung = std::array<double, kOfdmRungs>;  // in phy::kOfdmDataRungs order
 
+// One member's decode probability at every rung: its equivalent SNR per target
+// (OfdmReducer::equivalent; a limit reads the bounded value) through that rung's anchors with no
+// margin. nullopt when any target's reading is invalid: missing evidence, no vote. The one
+// definition the controller and the calibration replay share.
+std::optional<PerOfdmRung> memberOdds(const OfdmReducer& reducer, const OfdmAnchors& anchors,
+                                      const phy::MemberInformation& member);
+
 struct OfdmControllerConfig {
     phy::OfdmGeometry geometry;  // picks the anchors
     RungCode first;              // the connect pick: the settled rung before any descriptor

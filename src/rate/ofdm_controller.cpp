@@ -30,6 +30,17 @@ bool usable(const OfdmControllerConfig& config) {
 
 }  // namespace
 
+std::optional<PerOfdmRung> memberOdds(const OfdmReducer& reducer, const OfdmAnchors& anchors,
+                                      const phy::MemberInformation& member) {
+    PerOfdmRung p{};
+    for (std::size_t i = 0; i < kOfdmRungs; ++i) {
+        const phy::EquivalentSnr x = reducer.equivalent(member, phy::kOfdmDataRungs[i]);
+        if (x.limit == phy::CurveLimit::Invalid || !std::isfinite(x.db)) return std::nullopt;
+        p[i] = decodeProbability(anchors[i], x.db);
+    }
+    return p;
+}
+
 std::optional<OfdmController> OfdmController::make(const OfdmReducer& reducer,
                                                    const OfdmControllerConfig& config) {
     const std::optional<OfdmAnchors> anchors = ofdmAnchors(config.geometry);
@@ -46,17 +57,10 @@ OfdmController::Weighed OfdmController::weigh(const OfdmBurstView& burst) const 
     std::size_t members = 0;
     for (const OfdmSlot& slot : burst.slots) {
         weighed.accepted = weighed.accepted || slot.accepted;
-        PerOfdmRung p{};
-        bool valid = true;
-        for (std::size_t i = 0; i < kOfdmRungs && valid; ++i) {
-            const phy::EquivalentSnr x =
-                reducer_->equivalent(slot.information, phy::kOfdmDataRungs[i]);
-            valid = x.limit != phy::CurveLimit::Invalid && std::isfinite(x.db);
-            p[i] = valid ? decodeProbability(anchors_[i], x.db) : 0.0;
-        }
-        if (!valid) continue;  // missing evidence: no reading, no vote
+        const std::optional<PerOfdmRung> p = memberOdds(*reducer_, anchors_, slot.information);
+        if (!p) continue;  // missing evidence: no reading, no vote
         for (std::size_t i = 0; i < kOfdmRungs; ++i)
-            weighed.p[i] += p[i];
+            weighed.p[i] += (*p)[i];
         ++members;
         weighed.valid_reading = true;
     }

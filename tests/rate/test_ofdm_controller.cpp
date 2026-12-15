@@ -128,6 +128,14 @@ ULTRA_TEST(aFlatChannelRoundTripsToItsOwnOdds) {
     }
 }
 
+ULTRA_TEST(memberOddsIsTheAnchorsCurveOrNothing) {
+    const auto odds = memberOdds(wideReducer(), kWideOfdmAnchors, flat(4.0));
+    CHECK(odds.has_value());
+    for (std::size_t i = 0; odds && i < kOfdmRungs; ++i)
+        CHECK(std::abs((*odds)[i] - decodeProbability(kWideOfdmAnchors[i], 4.0)) < 1e-6);
+    CHECK(!memberOdds(wideReducer(), kWideOfdmAnchors, phy::MemberInformation{}).has_value());
+}
+
 ULTRA_TEST(aStrongEligibleBurstClimbsOneRungNeverTwo) {
     auto controller = controllerFor(config(kSix));
     const Burst strong(kSix, 25.0, true);
