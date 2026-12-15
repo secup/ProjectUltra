@@ -17,7 +17,8 @@ namespace ultra::tx {
 //   16-FSK, clip 1.0: 3.1 -> 0.85 dB, 34 dB. Its tone jumps are not narrowband, so its analytic
 //     envelope (the radio's) overshoots its level by up to 29 % at symbol boundaries.
 //   DBPSK, clip 1.1: 10.8 -> 3.1 dB, 10 dB.
-//   DQPSK, at its former clip 1.3: 9.3 -> 3.8 dB, 13.6 dB.
+//   DQPSK, clip 1.2: 9.8 -> 3.5 dB, 11.9 dB (mean of 64 frames; at its former 1.3, 3.8 dB and
+//     13.5 dB).
 // 16-FSK pays ~0.4 dB in the simulator, whose PA soft-clips the raw spikes for free (at -12 dB 0
 // lost raw, 2 controlled); a real radio's PA turns those spikes into splatter.
 namespace {
