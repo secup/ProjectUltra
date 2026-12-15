@@ -1,5 +1,6 @@
 #include "phy/spread_frame.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <complex>
@@ -185,6 +186,29 @@ dsp::Complex correlate(const Code& code, const Baseband& frame, std::size_t slot
 double slotSeconds(const Baseband& frame, std::size_t slot, double drift) {
     return (static_cast<double>(slot) + 0.5) * static_cast<double>(kSpreadSlotSamples) *
            frame.scale * (1.0 + drift) / kSampleRateHz;
+}
+
+double parabolicPeak(double left, double middle, double right) {
+    const double curvature = left - 2.0 * middle + right;
+    if (curvature >= 0.0) return 0.0;
+    return std::clamp(0.5 * (left - right) / curvature, -0.5, 0.5);
+}
+
+void blockSums(const Code& code, const Baseband& frame, std::span<const dsp::Complex> outputs,
+               std::array<double, 2> cfo_drift, std::size_t points,
+               std::vector<dsp::Complex>& sums) {
+    const auto [cfo_hz, drift] = cfo_drift;
+    const std::size_t blocks = code.pilots.size() / kBlockPilots;
+    sums.assign(blocks * points, dsp::Complex{});
+    for (std::size_t q = 0; q < blocks * kBlockPilots; ++q) {
+        const double phase =
+            -2.0 * std::numbers::pi * cfo_hz * slotSeconds(frame, code.pilots[q], drift);
+        const dsp::Complex turn(static_cast<float>(std::cos(phase)),
+                                static_cast<float>(std::sin(phase)));
+        dsp::Complex* row = sums.data() + (q / kBlockPilots) * points;
+        for (std::size_t g = 0; g < points; ++g)
+            row[g] += outputs[q * points + g] * turn;
+    }
 }
 
 }  // namespace spread

@@ -16,7 +16,6 @@ namespace ultra::phy::spread {
 
 namespace {
 
-constexpr double kPilotSeconds = static_cast<double>(kSpreadPilotPeriod) * kSlotSeconds;
 // The cross-validated widths: from the pilot spacing (a narrower kernel reaches no other pilot)
 // to the frame, a fourth of an octave apart (the error curve is flat within that).
 constexpr double kWidthRatio = 1.189207115002721;  // 2^(1/4)

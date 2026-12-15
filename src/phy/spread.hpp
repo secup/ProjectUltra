@@ -3,9 +3,10 @@
 // MSK-DSSS, the coherent spread robust modem (docs/design/phy.md, Spread robust modem): BPSK coded
 // bits, each spread over 8 MSK chips at 2000 chips/s centred on 1500 Hz, one slot in 8 a known
 // pilot. MSK chips are offset-QPSK half-sine pulses, so the complex envelope is constant (the
-// audio's analytic one ripples where MSK's spectrum reaches past 0 Hz: 1.25 dB peak over mean). The receiver acquires the paths, the residual CFO and the cards' drift on
-// the pilots, combines up to three paths (RAKE) on a smoothed channel estimate, and reads the
-// frame again with the decoder's soft output as evidence (decoder-aided passes).
+// audio's analytic one ripples where MSK's spectrum reaches past 0 Hz: 1.25 dB peak over mean). The
+// receiver acquires the paths, the residual CFO and the cards' drift on the pilots, combines up to
+// three paths (RAKE) on a smoothed channel estimate, and reads the frame again with the decoder's
+// soft output as evidence (decoder-aided passes).
 
 #include <array>
 #include <cstddef>

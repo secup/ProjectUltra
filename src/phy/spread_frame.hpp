@@ -7,9 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <numbers>
 #include <span>
 #include <vector>
 
+#include "base/design_channel.hpp"
 #include "base/units.hpp"
 #include "dsp/fft.hpp"
 #include "phy/spread.hpp"
@@ -51,6 +53,8 @@ dsp::Complex correlate(const Code& code, const Baseband& frame, std::size_t slot
                        double drift);
 // A slot's centre in seconds from the frame's first sample, on the receiver's clock.
 double slotSeconds(const Baseband& frame, std::size_t slot, double drift);
+// A parabola's peak through three equally spaced scores, in steps from the middle (|x| <= 1/2).
+double parabolicPeak(double left, double middle, double right);
 
 // The acquisition (spread_search.cpp): the residual CFO, the drift, the paths and the noise of
 // one correlation (sigma_y^2), from the pilots.
@@ -61,6 +65,39 @@ struct Paths {
     double noise = 0.0;          // one correlation's noise variance
     bool significant = false;
 };
+
+// The acquisition's delay grid: a step of 4 samples leaves a path at most 2 samples off a grid
+// point, where the pulse's correlation is 0.9916 (0.073 dB).
+inline constexpr double kSearchStep = 4.0;
+struct DelayGrid {
+    double low = 0.0;
+    std::size_t points = 0;
+    double delay(std::size_t g) const { return low + kSearchStep * static_cast<double>(g); }
+};
+
+// The pilots summed coherently per block: within half the design channel's coherence time,
+// 1 / (2 pi sigma_f) with ITU Poor's sigma_f = spread / 2 = 0.5 Hz: 0.159 s, 4 pilots of 32 ms.
+inline constexpr double kPilotSeconds = static_cast<double>(kSpreadPilotPeriod) * kSlotSeconds;
+inline constexpr std::size_t kBlockPilots = static_cast<std::size_t>(
+    1.0 / (4.0 * std::numbers::pi * (kItuPoor.spread_hz / 2.0)) / kPilotSeconds);
+static_assert(kBlockPilots == 4);
+
+// Each block's pilots summed coherently at a CFO and drift: blocks x points, from the pilots'
+// correlations (pilots x points).
+void blockSums(const Code& code, const Baseband& frame, std::span<const dsp::Complex> outputs,
+               std::array<double, 2> cfo_drift, std::size_t points,
+               std::vector<dsp::Complex>& sums);
+
+// The paths (spread_paths.cpp), from the narrow grid's block sums at the coarse CFO and drift:
+// their delays to the sample, whether any stood out of the noise law, the drift read on them.
+struct NarrowSearch {
+    DelayGrid grid;
+    std::vector<dsp::Complex> sums;  // blocks x points
+    double cfo_hz = 0.0;
+    double drift = 0.0;
+    double drift_step = 0.0;  // the coarse search's (0: no drift searched)
+};
+void findPaths(const Code& code, const Baseband& frame, const NarrowSearch& search, Paths& paths);
 // The delays a path may take: the read's timing span plus the design delay either way.
 double pathSpanSamples(const SpreadRead& read);
 // How far before the read's first sample, and after the frame's nominal end, the acquisition
