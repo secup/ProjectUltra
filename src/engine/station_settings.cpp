@@ -1,6 +1,7 @@
 // What a station's settings must hold before it is built (station_core.hpp, validStationSettings),
 // and the read budget they give its OFDM bursts.
 
+#include <algorithm>
 #include <optional>
 
 #include "engine/data_geometry.hpp"
@@ -13,9 +14,10 @@
 namespace ultra::engine {
 
 bool validStationSettings(const StationSettings& settings) {
-    const DecodeCosts& costs = settings.decode_costs;
-    if (costs.read_bound < 0 || costs.reread_bound < 0 || settings.decode_bound < 0 ||
-        settings.decode_bound < costs.read_bound)
+    const DecodeCosts& c = settings.decode_costs;
+    const bool costs_valid = c.read_bound >= 0 && c.reread_bound >= 0 && c.robust_read_bound >= 0 &&
+                             c.robust_pass_bound >= 0;
+    if (!costs_valid || settings.decode_bound < std::max(c.read_bound, c.robust_read_bound))
         return false;
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
     if (!settings.ofdm_rate) return true;
@@ -31,10 +33,11 @@ bool validStationSettings(const StationSettings& settings) {
         .has_value();
 }
 
-rx::OfdmReadBudget readBudget(const StationSettings& settings) {
+rx::ReadBudget readBudget(const StationSettings& settings) {
+    const DecodeCosts& c = settings.decode_costs;
     return {.decode_bound = settings.decode_bound,
-            .costs = {.read = settings.decode_costs.read_bound,
-                      .reread = settings.decode_costs.reread_bound}};
+            .ofdm = {.read = c.read_bound, .reread = c.reread_bound},
+            .robust = {.read = c.robust_read_bound, .pass = c.robust_pass_bound}};
 }
 
 }  // namespace ultra::engine

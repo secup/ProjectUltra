@@ -696,6 +696,7 @@ accepts. Frame f of a point runs on seed + f (its content, the noise and the fad
 ```
 robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
            [--clock-ppm 0] [--frames 200] [--seed 1] [--jobs 1] [--require-fer F]
+           [--outcomes FILE [--tx-label NAME]]
 robust_fer --self-test
 ```
 
@@ -718,6 +719,14 @@ robust_fer --self-test
   control frame (`wire::parseControl`). A frame is decoded when its first acceptance is the block
   sent; every acceptance of another block is a wrong acceptance (a later copy of the block sent is
   none), so a late exact match never hides an earlier wrong one.
+- **Paired arms (`--outcomes`).** Every frame's outcome is appended to FILE in the tools' one
+  outcome format (`sweep_common/outcomes.hpp`, ofdm_fer's too): geometry `robust` (`robust/ppmP`
+  at `--clock-ppm P`, so arms at two clocks never pair), no IF filter,
+  pilots, advance, lock error or prior, noise `sim`, tx NAME (default `station`). The lines are
+  the frames the rows count, frame f at seed + f. Two arms built from two TX variants and run on
+  the same seeds pair frame by frame in `ofdm_fer/paired_outcomes.py --by tx` (its whole-seed
+  bootstrap and its one-sided bound on the 50 % point's shift); `robust_fer_writes_its_outcomes`
+  checks the lines against the rows.
 - **The output.** One markdown row per rung and SNR: frames decoded, the FER and its 95 % Wilson
   interval, the wrong acceptances (they must stay 0), the mean turbo iterations (over every frame, 0
   for a frame no event reported; a frame that failed reports its attempt at the burst's shape), the
@@ -725,12 +734,15 @@ robust_fer --self-test
   frame without one was lost to sync, the others to the decode), their channel SNR readings' mean
   power ratio in dB (on fading each frame reads its own fade, so the mean power is what lines up
   with the path's SNR, connect_sweep's test; a missed chirp has no reading), the dial, the clock and
-  the first seed. Every input is printed as given. After the table, each rung's 50 % and 10 % FER
-  points (`sweep::crossingDb`, `tools/sweep_common/statistics.hpp`): the first crossing from the
-  low-SNR side, logit(FER) interpolated linearly in SNR between the two grid points that straddle
-  it, each FER held half a frame inside 0 and 1 (paired_outcomes.py's convention, so a point with no
-  failure is not a zero FER: with n frames a 10 % point needs n > 5); "below" or "above" the grid
-  when it crosses outside it.
+  the first seed; then the receiver's wall time per frame (`rx ms`: every push and the finish) and
+  its longest push, the frame's decision (`push ms` its mean over the frames, `push p99 ms` its 99th
+  percentile by nearest rank, `push max ms` the worst: the CPU a decode adds to the answer deadline,
+  on the machine that ran it). Every input is printed as given. After the table, each rung's 50 %
+  and 10 % FER points (`sweep::crossingDb`, `tools/sweep_common/statistics.hpp`): the first crossing
+  from the low-SNR side, logit(FER) interpolated linearly in SNR between the two grid points that
+  straddle it, each FER held half a frame inside 0 and 1 (paired_outcomes.py's convention, so a
+  point with no failure is not a zero FER: with n frames a 10 % point needs n > 5); "below" or
+  "above" the grid when it crosses outside it.
 - A row with a wrong acceptance exits 3, as does, with `--require-fer F`, a row whose FER is F or
   more. A malformed command line exits 2 with the usage line: an unknown or repeated option, a value
   that does not parse whole, an OFDM rung, a rung or an SNR given twice (0 and -0, 10 and 10.0 are

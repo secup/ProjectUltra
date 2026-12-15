@@ -20,9 +20,9 @@ struct Peak {
     double strength;
 };
 
-// One cluster of narrow peaks (each half as strong either side), then quiet until it closes.
-std::optional<SweepPeak> track(const std::vector<Peak>& peaks) {
-    std::vector<double> statistic(600, 0.0);
+// Narrow peaks (each half as strong either side), then quiet until every cluster has closed.
+std::vector<SweepPeak> trackAll(const std::vector<Peak>& peaks) {
+    std::vector<double> statistic(1200, 0.0);
     for (const Peak& peak : peaks) {
         const auto at = static_cast<std::size_t>(peak.at);
         statistic[at] = peak.strength;
@@ -30,10 +30,18 @@ std::optional<SweepPeak> track(const std::vector<Peak>& peaks) {
         statistic[at + 1] = peak.strength / 2.0;
     }
     SweepTracker tracker(kThreshold, kSpread);
-    std::optional<SweepPeak> closed;
+    std::vector<SweepPeak> closed;
     for (std::size_t i = 0; i < statistic.size(); ++i)
-        if (auto peak = tracker.step(static_cast<SampleTime>(i), statistic[i])) closed = peak;
+        if (auto peak = tracker.step(static_cast<SampleTime>(i), statistic[i]))
+            closed.push_back(*peak);
     return closed;
+}
+
+// One cluster of narrow peaks: the last cluster closed.
+std::optional<SweepPeak> track(const std::vector<Peak>& peaks) {
+    const std::vector<SweepPeak> closed = trackAll(peaks);
+    if (closed.empty()) return std::nullopt;
+    return closed.back();
 }
 
 SampleTime timedAt(double earlier, double strongest) {
@@ -93,6 +101,32 @@ ULTRA_TEST(anEarlierPathMustBeatTheSidelobeAndTheNoise) {
     CHECK(timedAt(0.3 * 170.0, 170.0) == 100);
     CHECK(timedAt(0.12 * 1200.0, 1200.0) == 100);
     CHECK(timedAt(0.09 * 1200.0, 1200.0) == 129);
+}
+
+// An arrival's span counts from its earliest path, not from the first sample above the threshold:
+// weak lags ahead of it (the skirt of a 500 Hz path that ITU Poor's Doppler smeared over about
+// 100 samples, a sidelobe) do not split it. Counted from the first sample, the skirt here (17 at
+// 1, 200 and 550) took the span, and the strongest path, 320 samples after the earliest, closed
+// as a second sweep of its own.
+ULTRA_TEST(aSkirtAheadOfTheEarliestPathDoesNotSplitTheArrival) {
+    const std::vector<SweepPeak> closed =
+        trackAll({{1, 17.0}, {200, 17.0}, {380, 150.0}, {550, 17.0}, {700, 300.0}});
+    CHECK(closed.size() == 1);
+    if (closed.size() != 1) return;
+    CHECK(closed[0].position == 380);
+    CHECK_NEAR(closed[0].strength, 300.0, 1e-9);
+}
+
+// The bound: a cluster ends three spreads after its first sample, even while each path, 200
+// samples after the last and a hundred times as strong, makes itself the earliest at its level.
+// Without it this one never closed while the statistic kept rising.
+ULTRA_TEST(aClusterEndsThreeSpreadsAfterItsFirstSample) {
+    const std::vector<SweepPeak> closed =
+        trackAll({{1, 17.0}, {201, 1.7e3}, {401, 1.7e5}, {601, 1.7e7}, {801, 1.7e9}});
+    CHECK(closed.size() == 2);
+    if (closed.size() != 2) return;
+    CHECK(closed[0].position == 601);
+    CHECK(closed[1].position == 801);
 }
 
 }  // namespace ultra::sync

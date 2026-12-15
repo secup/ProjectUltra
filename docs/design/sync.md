@@ -90,8 +90,16 @@ decodes bits. M2 builds the dual chirp.
   model-based limit on stationary noise. It does not cover interference.
 - **Arrivals.** The samples above the threshold gather into clusters, one arrival with all its
   paths (a cluster closes 5 ms after its last sample above the threshold, beyond ITU Poor's 2 ms
-  delay spread). Each local maximum is a path, interpolated by a parabola to a fraction of a
-  sample.
+  delay spread, or 10 ms after its earliest path). Each local maximum is a path, interpolated by
+  a parabola to a fraction of a sample. The span counts from the earliest path, not from the
+  first sample above the threshold: before it lie a sidelobe or the skirt of a path that Doppler
+  smeared (kappa = fs / k samples per Hz: 10 wide, 96 at 500 Hz, so ITU Poor's 1 Hz spreads a
+  500 Hz path over about 100 samples each way). Counted from the first sample, a strong 500 Hz
+  arrival on fading split in two and the half holding the strongest path paired on its own
+  (M: 20, 35 and 58 extra detections in 200 chirps at 20 dB on Good, Moderate and Poor; now
+  0, 2 and 11; Fading, below). The span still ends three spreads after the first sample: a skirt
+  longer than a spread ahead of the earliest path is no path's, and the bound keeps a cluster
+  finite while ever-stronger paths keep moving its earliest.
 - **CFO and timing from the pair.** A CFO of df moves the up sweep's peak by -df fs / k and the
   down sweep's by +df fs / k, k the sweep rate (4800 Hz/s wide: 10 samples per Hz). So
   df = (dn_down - dn_up) k / (2 fs), and the start is the mean of the two, free of the CFO, in
@@ -150,6 +158,128 @@ decodes bits. M2 builds the dual chirp.
   should gate the LTS correction at all, and how often a wrong residual passes it on fading
   (Good, Moderate, Poor), is measured with the sync cost (rx.md), not assumed: until then the
   bound is a hypothesis with a derivation, not a result.
+
+### Fading: why a robust frame's chirp is missed
+
+SNRs are PEP over the noise in 3 kHz. **M** measured, **C** computed from a stated law, **A**
+assumed.
+
+**What a missed chirp is (M).** `robust_fer --rung 1` (16-FSK R1/4), 200 frames a point, seeds
+56601-56800, dial 7.3 Hz, 0 ppm. A frame's chirp is missed when rx reports no event within 4800
+samples of its true start. A scratch probe ran the same frames through `sim::Air` 1 ms at a time
+into the same `RobustReceiver`, read the path's two tap gains every millisecond (the truth), and
+ran a second correlator, trackers and detector on the audio rx heard; it reproduced every point's
+decoded and found counts. Every miss by cause:
+
+| Channel | Missed, -12 to -4 dB | 1 no pair | 2 wrong order | 3 timing or CFO | 4 not reported | 5 decode time |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Good | 27 15 8 7 5 3 2 0 0 | 67 | 0 | 0 | 0 | 0 |
+| Moderate | 31 21 15 8 3 1 1 1 1 | 82 | 0 | 0 | 0 | 0 |
+| Poor | 15 11 6 4 4 2 2 0 0 | 44 | 0 | 0 | 0 | 0 |
+| AWGN (-14 to -10) | 0 0 0 0 0 | 0 | 0 | 0 | 0 | 0 |
+
+1: no pair formed anywhere near the start. 2: a pair there in the other order. 3: a pair formed
+off the start or at the wrong CFO. 4: the detector paired it and rx reported nothing. 5: rx
+dropped a candidate for decode time: none by construction, `robust_fer` runs rx offline (a
+station's decode time is its caller's, rx.md). In the no-pair misses one sweep reached the 16 each
+sweep has to reach alone and the other did not in 46 of 67 on Good, 78 of 82 on Moderate and 44
+of 44 on Poor; in the rest neither did.
+
+**The channel (C).** A sweep's statistic holds the two paths as two peaks tau apart (24, 48 and
+96 samples on Good, Moderate and Poor), resolved: the compressed pulse is fs / B = 20 samples
+wide. A path of mean power g reads S * TB of about TB rho g / (1 + rho G) (rho the SNR in the
+detector's noise bandwidth, G the band's mean gain). Each tap is Gaussian with a Gaussian Doppler
+spectrum of spread 2 sigma_f (0.1, 0.5 and 1 Hz), so its amplitude keeps a correlation
+exp(-2 pi^2 sigma_f^2 dt^2): over the 0.6 s between the sweeps' centres 0.98, 0.64 and 0.17
+(power 0.965, 0.41 and 0.03), and within one 0.5 s sweep 0.998, 0.95 and 0.84 of its power stays
+coherent on average. On Good the two sweeps fade together: the chirp has the two paths' frequency
+diversity and almost no time diversity. On Poor they fade independently. The two sweeps' noise is
+independent on every channel (they read audio a gap apart). The detector uses none of this: each
+sweep alone has to reach 16 on its strongest path, so one faded sweep loses the chirp whatever the
+other reads.
+
+**Detector or channel (C from M).** From each frame's truth (each path's power over each sweep),
+400 noise draws per frame give each rule's expected misses. The ideal detector sums both paths of
+both sweeps with their delays known (a genie on the delay profile, so a bound), at a stated false
+chirp rate: S * TB 38.9 at 0.01 an hour, 41.6 at 0.0009 (the rate of 16 each, by the law below).
+
+Misses in 200 at -12 / -10 / -8 dB (the models take each path's coherent power over each sweep,
+the squared mean of its gain):
+
+| Channel | Measured, 16 each | Model, 16 each | Measured, pair test | Model, pair test | Ideal |
+| --- | --- | --- | --- | --- | --- |
+| Good | 27 / 8 / 5 | 27.7 / 12.8 / 5.6 | 17 / 6 / 2 | 19.8 / 8.2 / 3.2 | 13.3 / 5.3 / 1.2 |
+| Moderate | 31 / 15 / 3 | 31.6 / 15.4 / 6.4 | 17 / 5 / 1 | 19.0 / 8.2 / 3.1 | 4.1 / 0.4 / 0.0 |
+| Poor | 15 / 6 / 4 | 37.6 / 19.4 / 10.4 | 7 / 4 / 1 | 22.9 / 11.9 / 6.7 | 5.0 / 2.3 / 1.0 |
+
+The model reproduces 16 each's misses on Good and Moderate. On Poor it overcounts them: there
+a tap's phase turns within the sweep (1 Hz), which moves its compressed peak by kappa samples per Hz
+more than it spreads it, so the coherent power understates what the peak search finds (with each
+path's full mean power instead 16 each's model gives 13.4 at -12 dB against 15 measured).
+The gap is the detector's, in two parts. Each sweep must reach 16 alone: the pair test below
+closes that part (on Good and Moderate its model and its measurement agree within 3 frames).
+Each sweep is timed on one path where the ideal sums both: open, and largest on Moderate, whose
+two paths fade apart (4 misses ideal, 17 with the pair test at -12 dB).
+
+**The pair test (M, C; not in: branch `v2-sync-chirp-pair-rule`).** Noise crosses a level u in one
+sweep's statistic at Rice's rate B sqrt(pi u / 3) exp(-u) per second (B the swept band), and the two
+sweeps' noise is independent. So each sweep can be held only to stand above the noise in its pair
+window (T_w = 2 W / fs, 94 ms wide, 811 ms at 500 Hz; probability 0.01: S * TB 11.26 wide, 11.87 at
+500 Hz) and the two together to what noise reaches 0.01 times an hour (a false chirp is two
+independent excursions one spacing apart: S_up + S_down >= 31.88 wide, 30.57 at 500 Hz, from F <= 2
+* 3600 * T_w * (pi B^2 / 6) * exp(-c) * ((c - 2 u_t)(c + 1) + c + 2), c = max(u_p, 2 u_t)), pairs
+competing on the sum. 16 each sits at 0.0009 an hour by the same law. On the same frames, with the
+tracker below: missed chirps 67 -> 38 on Good, 82 -> 42 on Moderate, 44 -> 19 on Poor, AWGN none
+either way; decoded at -12 / -11 / -10 dB 77 / 115 / 145 -> 81 / 119 / 146 on Good, 58 / 129 / 175
+-> 64 / 137 / 185 on Moderate, 38 / 133 / 186 -> 40 / 138 / 188 on Poor; 10 % FER -8.16 -> -8.37,
+-9.75 -> -10.18, -10.20 -> -10.28 dB; every miss left still cause 1. Noise alone: no false chirp in
+30 hours per geometry.
+
+It is not in because the noise law does not price the station's own audio. 16-FSK's statistic has
+the noise's mean (1.0 to 1.3 over each 0.25 s of a 16-FSK burst at 10 dB) but not its tail: its
+largest value per 0.25 s is 10 to 22, against 5 to 9 for noise and for DQPSK. With each sweep
+needing only 11.26, those peaks pair: in `test_receiver_marks.cpp`'s scenario (a DQPSK burst, then
+a 16-FSK burst whose second member rx does not read, 10 dB, seeds 1-40) 41 events beyond the
+frames', against 1 with 16 each, one of them a false UpDown mark read as a three-member burst
+(the scenario's test fails on its seed 6). The detector alone on back-to-back 16-FSK R1/4 payloads
+without chirps at 20 dB: 58 -> 203 false chirps per 100 payloads; on tone ACKs 27 -> 77 per 100
+(rx holds the channel through a frame it decodes, so a station sees these only where it does not
+read the audio). Two guards were tried and measured: each lag
+divided by the mean of the 0.5 s before it (never under 1) left 105 per 100 16-FSK frames at
+10 dB (151 without it, 42 with 16 each); and the sweep's coherence over K segments of the
+template, G = |sum c_k|^2 / sum |c_k|^2 (K for a chirp, 1 for energy in one segment), read 2.5
+to 4.2 of 8 on the false sweeps, 7.96 on a strong chirp, about 5 expected for a chirp at the weak
+sweep's level with its noise: no separation where it is needed.
+
+**The arrival tracker (M, in).** Arrivals, above: the span counts from the earliest path. Against the
+detector before it, on the same audio:
+
+- Dual chirps alone (`sim::Path`, 200 a point, both orders, 7.3 Hz, seeds 56601-56800, wide and
+  500 Hz, AWGN, Good, Moderate and Poor, -18 to 20 dB): every chirp found before is found, at the
+  same start and CFO (rms, 95th percentile and maximum equal to the printed digit), with no wrong
+  order. Extra detections at 500 Hz at 20 dB went 20 -> 0 on Good, 35 -> 2 on Moderate and
+  58 -> 11 on Poor, and 12 -> 0 on Poor at 0 dB. Wide had none before or after.
+- OFDM's chirp (`sync_cost --rung 4`, QPSK R1/4, 200 frames, -3 / 0 / 5 / 20 dB, Good and Poor,
+  both geometries): every frame decoded as before, acquired and handed. At 500 Hz on Poor, false
+  events went 2 -> 0, 7 -> 1, 25 -> 3 and 41 -> 11, of which companions were 34 -> 3 at 20 dB
+  and reversed or 33-43 Hz placements 22 and 16 -> 2 and 2. On Good at 20 dB they went 2 -> 0.
+  Wide is identical.
+- `test_receiver_marks.cpp`'s scenario (40 seeds, 10 dB): 1 extra event, as before. The detector
+  alone on 16-FSK payloads and tone ACKs: the same false chirps as before.
+- Noise alone (`sync_cost --noise-seconds 108000`, seeds 56601 wide and 56602 at 500 Hz): no
+  pair in 30 hours. Clusters at the threshold were 2.8 and 3.2 an hour wide, 3.2 and 3.1 at
+  500 Hz. A cluster can only last longer than before, so its count only falls.
+- `robust_fer`, the frames above (Good, Moderate, Poor -12 to -4 dB, AWGN -14 to -10): every
+  row identical, misses included.
+
+**What would close it (C).** The pair test, once the station's own waveforms are priced as the
+noise is: the tail law of the statistic over 16-FSK and tone ACKs (the family the station
+transmits), or, in a session, the peer's CFO known to a few Hz, which narrows the pair window,
+and every false-pair rate with it, by the ratio of the CFO ranges (100 Hz to a few). Then the
+gap to the ideal: summing a cluster's paths, which needs the noise law of a sum over the
+cluster's lags. A sweep faded into the noise is beyond any two-sweep rule: on Moderate seed 56611
+the down sweep's paths sat 19 and 16 dB under the mean and read S * TB 3.6 to 7.6 from -9 to
+-4 dB while the up sweep read 92 to 229; such a frame needs one sweep and a known CFO.
 
 ## The mark
 
@@ -753,7 +883,9 @@ the chirp alone in its order and at its start (whole or pushed in pieces), and a
 chirp; a chirp at +-100 Hz whose second sweep comes 48 samples early or late is found in its
 order; chains of 4 and 6 sweeps one spacing apart, rising or falling, pushed a sample at a time
 and never finished, report every chirp within `reportLag()` of its start (the old wait on rivals'
-rivals failed 11 of these checks), rising chains keeping their last pair and a falling one both; the earliest-path level on synthetic clusters, every chirp at -8 dB within 3 samples and
+rivals failed 11 of these checks), rising chains keeping their last pair and a falling one both; the earliest-path level on synthetic clusters, an arrival whose skirt runs ahead of its
+earliest path kept whole (two sweeps when its span counted from the first sample above the
+threshold), every chirp at -8 dB within 3 samples and
 0.3 Hz, and both sweeps' highest sidelobe at most 0.05; the SNR reading's spread its law at -12,
 0 and 20 dB. `test_clock_tracker.cpp`: 100 ppm from the third burst within 2 ppm (one burst
 never trusted); 0 ppm under 8-sample misreadings significant on under 0.5 % of 14,000 decisions,

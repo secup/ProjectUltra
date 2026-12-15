@@ -5,34 +5,30 @@
 #include "phy/robust.hpp"
 #include "sync/chirp.hpp"
 #include "tx/peak_control.hpp"
+#include "tx/robust_clip.hpp"
 
 namespace ultra::tx {
 
 // Peak control for each robust modulation. The band is the modem's specified passband (the
 // chirp's): the carriers' or tones' spectral tails inside it are ours, and keeping them lowers
-// what clipping has to remove. Each clip ratio clips as hard as keeps the in-band distortion about
-// 9 dB or more under the per-carrier SNR the rung works at near its floor, where it costs well
-// under a dB. Envelope PAPR plain -> controlled, and the distortion under the signal:
+// what clipping has to remove. The clip ratio is the modem's (robust_clip.hpp, the clip rule on
+// its descriptor; 1 for 16-FSK's constant envelope). Envelope PAPR plain -> controlled, and the
+// distortion under the signal:
 //   16-FSK, clip 1.0: 3.1 -> 0.85 dB, 34 dB. Its tone jumps are not narrowband, so its analytic
 //     envelope (the radio's) overshoots its level by up to 29 % at symbol boundaries.
-//   DBPSK, clip 1.1 (carrier SNR about 0 dB at its floor): 10.8 -> 3.1 dB, 10 dB.
-//   DQPSK, clip 1.3 (about +5 dB): 9.3 -> 3.8 dB, 13.6 dB.
-// Measured through the simulated transmitter (ALC + Rapp PA) on the PEP SNR scale, short frame,
-// 40 frames: DBPSK at -6 dB, 40 lost with the real samples' peak at PEP, 6 controlled (carrier
-// SNR -3.6 -> +0.4 dB); DQPSK at -2 dB, 40 -> 10. 16-FSK pays ~0.4 dB in the simulator, whose PA
-// soft-clips the raw spikes for free (at -12 dB 0 lost raw, 2 controlled); a real radio's PA
-// turns those spikes into splatter.
+//   DBPSK, clip 1.1: 10.8 -> 3.1 dB, 10 dB.
+//   DQPSK, clip 1.2: 9.8 -> 3.5 dB, 11.9 dB (mean of 64 frames; at its former 1.3, 3.8 dB and
+//     13.5 dB).
+// 16-FSK pays ~0.4 dB in the simulator, whose PA soft-clips the raw spikes for free (at -12 dB 0
+// lost raw, 2 controlled); a real radio's PA turns those spikes into splatter.
 namespace {
 constexpr int kPeakControlIterations = 4;
 }  // namespace
 
 PeakControl robustPeakControl(Modulation modulation) {
-    double clip_ratio = 1.0;
-    if (modulation == Modulation::Dbpsk) clip_ratio = 1.1;
-    if (modulation == Modulation::Dqpsk) clip_ratio = 1.3;
     return {.low_hz = sync::kWideChirp.low_hz,
             .high_hz = sync::kWideChirp.high_hz,
-            .clip_ratio = clip_ratio,
+            .clip_ratio = robustClip(modulation),
             .iterations = kPeakControlIterations};
 }
 

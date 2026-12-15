@@ -24,6 +24,7 @@
 #include "rx/acceptance.hpp"
 #include "rx/copy_combiner.hpp"
 #include "rx/ofdm_burst_reader.hpp"
+#include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
@@ -74,6 +75,19 @@ struct Expectation {
     // A matching chirp may head a control frame or an OFDM burst.
     // An accepted control frame cancels the provisional descriptor and all members.
     std::optional<OfdmBurstExpectation> ofdm_burst{};
+    // The station's time to read (rx.md, Read budget), robust frames and OFDM members alike;
+    // none: every read runs.
+    std::optional<ReadBudget> read_budget{};
+};
+
+// The robust decoding a push ran, what a station's time guard prices with its modem's decode
+// costs: each chain's first decode with the read it decodes (read_bound) and each later pass
+// (reread_bound: its reread and, unless the reread moved no soft bit, its decode), over every
+// shape tried, CFO reading, chain and join.
+struct DecodeWork {
+    std::size_t reads = 0;
+    std::size_t rereads = 0;
+    bool operator==(const DecodeWork&) const = default;
 };
 
 class RobustReceiver {
@@ -124,6 +138,9 @@ class RobustReceiver {
     // The stream has ended (a recording's last sample): decides every frame on what arrived, the
     // symbols that did not counting as no evidence.
     void finish(std::vector<RxEvent>& events);
+    // The robust decoding the last push or finish ran, every frame's (its events' or one still
+    // waiting for its longer shapes).
+    const DecodeWork& work() const { return work_; }
 
     // A new session, whose peer's frames start at or after stream sample `from` (the chirp of the
     // frame that made it): its peer's sound card is another, so the drift model starts again, and
@@ -139,13 +156,18 @@ class RobustReceiver {
 
     // The analytic samples held: at most two of the longest chirp-and-frame (or burst) spans.
     std::size_t bufferedSamples() const { return history_.size(); }
-    // Refused receptions held for later copies: every frame that decodes withdraws its own.
+    // Refused receptions held for later copies. A frame that decodes withdraws those its codeword
+    // proves its copies (provenSameCodeword); the rest wait for their epoch's capacity or their
+    // age.
     std::size_t heldReceptions() const { return combiner_.size(); }
     // The OFDM frames whose channel evidence the call's pool holds (prior_pool.hpp).
     // The latest path's.
     std::size_t channelEvidenceFrames() const {
         return prior_pools_[0] ? prior_pools_[0]->size() : 0;
     }
+    // The pass loop's workspace, each buffer's capacity in soft bits (robust_decode.cpp): reserved
+    // at construction for the largest frame whose passes run, so no decode allocates.
+    std::array<std::size_t, 5> demapCapacities() const;
 
    private:
     // The receiver decides at the end of every step of the stream, counted from its first sample,
@@ -223,7 +245,22 @@ class RobustReceiver {
     std::optional<RxEvent> join(const Candidate& candidate, std::size_t shape,
                                 const phy::SoftSymbols& symbols, std::span<const float> llrs,
                                 const RxEvent& refused);
-    fec::DecodeOutcome decodeBlock(std::size_t shape, std::span<std::uint8_t> info);
+    // One hypothesis's decodes (robust_decode.cpp): its known bits (none: free), its first
+    // decode, on llrs_, and the a-posteriori LLRs each decode leaves for the next pass.
+    struct DecodeChain {
+        fec::KnownBits known{};
+        fec::DecodeOutcome first{};
+        std::span<float> posterior;
+    };
+    void reserveDemapping();
+    std::size_t passesOf(std::size_t shape) const;
+    void startAllowance(const Candidate& candidate, std::size_t shape, std::size_t member);
+    SampleTime worstWork(std::size_t shape) const;
+    fec::DecodeOutcome decodeBlock(std::size_t shape, phy::Rereader& rereader,
+                                   std::span<std::uint8_t> info);
+    fec::DecodeOutcome decodeAgain(std::size_t shape, phy::Rereader& rereader,
+                                   const DecodeChain& chain, std::size_t passes,
+                                   std::span<std::uint8_t> info);
     FrameEvidence measure(const Candidate& candidate, const phy::FrameQuality& quality, double end,
                           double information);
     double frameFirst(const sync::ChirpDetection& chirp) const;                // in history_
@@ -243,7 +280,8 @@ class RobustReceiver {
     std::size_t next_epoch_ = 1;
     sync::ChirpDetector detector_;
     dsp::AnalyticFilter analytic_;
-    phy::RobustDemodulator demodulator_;
+    // Each shape's reader, from its modem's entry (phy::robustModem), in shapes_' order.
+    std::vector<std::unique_ptr<phy::RobustReader>> readers_;
     CopyCombiner combiner_;
     sync::ClockTracker clock_;
     SampleTime session_from_ = std::numeric_limits<SampleTime>::min();  // newSession's `from`
@@ -256,8 +294,20 @@ class RobustReceiver {
     std::vector<Occupied> occupied_;  // decoded frames a later chirp may still lie inside
     std::vector<sync::ChirpDetection> found_;
     std::vector<dsp::Complex> block_;
-    std::vector<float> llrs_;
+    std::vector<float> llrs_;  // the frame's soft bits as read: every decode's first pass
+    // The pass loop's workspace (robust_decode.cpp), air bits each: the a-posteriori LLRs of the
+    // free and the pinned chain, a pass's soft bits and the next's, and the passes on joined
+    // receptions. Reserved at construction (reserveDemapping).
+    std::vector<float> posterior_;
+    std::vector<float> pinned_posterior_;
+    std::vector<float> input_;
+    std::vector<float> next_input_;
+    phy::SymbolReread joined_reread_{0};
     phy::FrameQuality quality_{};  // the last frame demodulated (decodeAt)
+    DecodeWork work_{};            // the current push's or finish's (work())
+    // The frame being tried's decodes against its read budget (startAllowance), at these costs.
+    FrameAllowance allowance_;
+    RobustReadCosts costs_{};
 };
 
 }  // namespace ultra::rx

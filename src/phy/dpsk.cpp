@@ -92,6 +92,23 @@ void dpskModulate(Modulation modulation, std::span<const std::uint8_t> bits, dou
     }
 }
 
+void dpskMatchedRead(std::span<const float> audio, std::size_t symbols,
+                     std::span<dsp::Complex> cells) {
+    assert(audio.size() >= symbols * kRobustSymbolSamples &&
+           cells.size() == symbols * kDpskCarriers);
+    const dsp::Fft fft(kRobustSymbolSamples);
+    std::vector<dsp::Complex> spectrum(kRobustSymbolSamples);
+    for (std::size_t s = 0; s < symbols; ++s) {
+        const std::span<const float> symbol =
+            audio.subspan(s * kRobustSymbolSamples, kRobustSymbolSamples);
+        std::ranges::transform(symbol, spectrum.begin(),
+                               [](float sample) { return dsp::Complex(sample, 0.0F); });
+        fft.forward(spectrum);
+        for (std::size_t c = 0; c < kDpskCarriers; ++c)
+            cells[s * kDpskCarriers + c] = spectrum[binOf(c)];
+    }
+}
+
 namespace {
 
 // Each carrier's energy moments over the frame's measured symbols; none when a carrier has none.

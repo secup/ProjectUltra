@@ -93,7 +93,7 @@ std::optional<rate::OfdmController> ofdmController(
 
 DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me,
                            const rate::OfdmReducer* reducer, OfdmRateSetup ofdm,
-                           std::optional<rx::OfdmReadBudget> read_budget)
+                           std::optional<rx::ReadBudget> read_budget)
     : me_(me),
       peer_(setup.peer),
       control_key_(wire::pairKey(setup.peer, me)),
@@ -266,6 +266,7 @@ std::pair<std::optional<RungCode>, std::optional<RungCode>> DataReceiver::marks(
 
 rx::Expectation DataReceiver::expectation() const {
     rx::Expectation expected;
+    expected.read_budget = read_budget_;
     const std::uint32_t control = control_key_;
     const std::uint32_t data = data_key_;
     // A DATA block of any rung under the call's data key (an OFDM call's rung moves with its
@@ -290,8 +291,7 @@ rx::Expectation DataReceiver::expectation() const {
                 .to = me_,
                 .order = mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown,
                 .accepts = expected.accepts,
-                .reducer = reducer_,
-                .read_budget = read_budget_};
+                .reducer = reducer_};
         return expected;
     }
     if (const std::optional<RungCode> up = commander_.rungFor(false))

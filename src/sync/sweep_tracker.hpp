@@ -5,6 +5,7 @@
 // path, so both sweeps of a dual chirp time the same path whichever is strongest
 // (docs/design/sync.md, Multipath).
 
+#include <cstddef>
 #include <optional>
 #include <vector>
 
@@ -38,7 +39,8 @@ double pathLevel(double strongest);
 class SweepTracker {
    public:
     // max_spread: the longest delay spread one arrival may have. A cluster closes once the
-    // statistic has stayed below the threshold that long, or once it has spanned twice that.
+    // statistic has stayed below the threshold that long, once it has spanned twice that from
+    // its earliest path, or three times that from its first sample.
     SweepTracker(double threshold, SampleTime max_spread);
 
     // The statistic for the sweep starting at `position` (one call per position, in order).
@@ -46,6 +48,9 @@ class SweepTracker {
     std::optional<SweepPeak> step(SampleTime position, double strength);
 
    private:
+    void addPath(SampleTime position, double next);
+    SampleTime spanStart() const;
+    bool spent(SampleTime position) const;
     SweepPeak close() const;
 
     double threshold_;
@@ -54,6 +59,8 @@ class SweepTracker {
     SampleTime opened_ = 0;
     SampleTime last_above_ = 0;
     std::vector<SweepPeak> paths_;  // every local maximum above the threshold in the cluster
+    double strongest_ = 0.0;        // the strongest of them
+    std::size_t earliest_ = 0;      // the earliest at the strongest's path level
     double previous_ = 0.0;
     double previous2_ = 0.0;
 };

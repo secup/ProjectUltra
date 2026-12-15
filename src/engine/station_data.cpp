@@ -26,11 +26,24 @@ constexpr std::size_t kControlCfoKept = 8;
 
 }  // namespace
 
+rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station) {
+    return {.accepts = acceptanceFor(request.kind, station.me, request.peer),
+            .known = {},
+            .read_budget = station.budget};
+}
+
+void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
+                     const ReadingStation& station) {
+    receiver.setExpectation(callExpectation(request, station), request.from);
+    if (request.kind == session::Acceptance::FromPeer) receiver.newSession(request.from);
+}
+
 bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
-                  const ReceiverRequest& request, wire::StationHash me, SampleTime consumed) {
+                  const ReceiverRequest& request, const ReadingStation& station,
+                  SampleTime consumed) {
     switch (request.kind) {
         case ReceiverRequest::Kind::Acceptance:
-            applyAcceptance(receiver, request.acceptance, me);
+            applyAcceptance(receiver, request.acceptance, station);
             break;
         case ReceiverRequest::Kind::Expectation:
             receiver.setExpectation(request.expectation, request.from);
@@ -46,7 +59,8 @@ bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
 // The receiver side's half (the receiver thread's, or control's Inline): a window set tags the ACK
 // events after it; one set too late answers its turn with a miss.
 std::optional<RxItem> StationCore::Impl::receiverApply(const ReceiverRequest& request) {
-    const bool set = applyRequest(receiver, acks, request, me, rx_consumed);
+    const bool set = applyRequest(receiver, acks, request,
+                                  {.me = me, .budget = readBudget(settings)}, rx_consumed);
     if (request.kind != ReceiverRequest::Kind::AckWindow) return std::nullopt;
     if (set) {
         rx_ack_turn = request.turn;

@@ -52,11 +52,13 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
     for (const RobustShape& shape : shapes_) {
         assert(fec::isValid(shape.code));
         codecs_.emplace_back(shape.code);
+        readers_.push_back(phy::robustModem(shape.modulation).make_reader(shape.code.air_bits));
         related.push_back(
             relatedAgreement(codecs_.back().systematicAirBits(), shape.code.air_bits));
         longest = std::max(longest, frameSamples(shape));
     }
     combiner_ = CopyCombiner(std::move(related));
+    reserveDemapping();
     // A chirp is reported within the detector's lag of its start, and its frame follows it.
     detection_span_ = detector_.reportLag();
     keep_ = detection_span_ + longest + kStepSamples +
@@ -109,6 +111,7 @@ SampleTime RobustReceiver::decidedThrough() const {
 }
 
 void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& events) {
+    work_ = {};
     while (!audio.empty()) {
         const SampleTime end = historyEnd();
         const SampleTime to_step = kStepSamples - end % kStepSamples;
@@ -127,6 +130,7 @@ void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& ev
 }
 
 void RobustReceiver::finish(std::vector<RxEvent>& events) {
+    work_ = {};
     detector_.finish(found_);
     takeChirps();
     for (Candidate& candidate : candidates_)
@@ -277,18 +281,6 @@ void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) 
     }
 }
 
-// The block in llrs_: with the frame's known bits pinned first when it has some for this shape,
-// then free, for a frame that is not the expected one.
-fec::DecodeOutcome RobustReceiver::decodeBlock(std::size_t shape, std::span<std::uint8_t> info) {
-    if (known_ != nullptr) {
-        assert(known_->values.size() == info.size() && known_->mask.size() == info.size());
-        const fec::DecodeOutcome pinned = codecs_[shape].decode(
-            llrs_, check_, info, {.values = known_->values, .mask = known_->mask});
-        if (pinned.stop == fec::DecodeStop::Accepted) return pinned;
-    }
-    return codecs_[shape].decode(llrs_, check_, info);
-}
-
 // One of the candidate's frames (0: its chirp's own; k: its member k) as one shape.
 RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
                                  phy::ResidualCfo residual, std::size_t member) {
@@ -296,18 +288,18 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
     const RobustShape& expected = shapes_[shape];
     llrs_.assign(expected.code.air_bits, 0.0F);
     const double first = member == 0 ? frameFirst(chirp) : memberFirst(candidate, member);
+    phy::RobustReader& reader = *readers_[shape];
     const phy::FrameQuality quality =
-        demodulator_.demodulate({.modulation = expected.modulation,
-                                 .first = first,
-                                 .cfo_hz = chirp.cfo_hz,
-                                 .residual = residual,
-                                 .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples),
-                                                 candidate.clock_ratio)},
-                                history_, llrs_);
+        reader.read({.first = first,
+                     .cfo_hz = chirp.cfo_hz,
+                     .residual = residual,
+                     .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples),
+                                     candidate.clock_ratio)},
+                    history_, llrs_);
     quality_ = quality;
     const double information = phy::bitInformation(llrs_);
     std::vector<std::uint8_t> info(expected.code.info_bits / 8);
-    const fec::DecodeOutcome outcome = decodeBlock(shape, info);
+    const fec::DecodeOutcome outcome = decodeBlock(shape, reader, info);
     const bool decoded = outcome.stop == fec::DecodeStop::Accepted;
     if (!decoded) info.clear();
     const double end = first + heard(frameSamples(expected), candidate.clock_ratio);

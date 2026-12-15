@@ -34,16 +34,15 @@ Symbols are 1024 samples (46.875 baud). Every tone and carrier sits on a bin of 
   reference symbol carries Newman's phases pi c^2 / 8, a low crest. The carriers sum, so the peak
   is set by `tx`'s peak control, not here. There is no guard interval: ITU Poor's 2 ms is 9 % of a
   symbol, measured below.
-- `robustModulate(modulation, air, air_bits, amplitude, audio)` (`phy/robust.hpp`) is either, on
-  fec's codeword bytes: `tx`'s frame before its peak control, and `rx`'s copy of a decoded frame,
-  which times it for the drift model (docs/design/rx.md, Drift).
+- Each modem's entry's `modulate` (The robust-modem table, below; `robustModulate` is its
+  shorthand) takes fec's codeword bytes: `tx`'s frame before its peak control, and `rx`'s copy of
+  a decoded frame, which times it for the drift model (docs/design/rx.md, Drift).
 
 ### Demodulators
 
 Input: the frame's analytic signal (`dsp::AnalyticFilter`), the symbol grid (first sample and
-stride: the stride carries the sound-card drift, `RobustRead::stride`, 1024 at the session's clock
-ratio) and the CFO. Each symbol is
-mixed by -CFO and read by one FFT.
+stride: the stride carries the sound-card drift, `RobustFrameRead::stride`, 1024 at the session's
+clock ratio) and the CFO. Each symbol is mixed by -CFO and read by one FFT.
 
 - **Noise.** sigma^2 per bin is the mean energy of the noise bins (between tones or carriers, in
   the waveform's band): orthogonal, so no signal leaks into them.
@@ -80,11 +79,97 @@ mixed by -CFO and read by one FFT.
   carrier step the 2 or 4 steps'; `softBits` turns them into the bit LLRs. Two receptions of one
   frame, each with its own noise, combine by adding them: their likelihoods multiply (rx's joined
   receptions, docs/design/rx.md).
+- **Soft bits given a prior** (`softBits` and `marginalise` with a prior; an empty prior is none,
+  the same code): rx's iterative demapping (docs/design/rx.md, Decode). Each bit's extrinsic LLR:
+  its group's hypotheses weighed by the a priori log-probabilities of their labels' other bits,
+  never by the bit's own. Each other bit enters as its log-probability less the larger of its two,
+  min(L, 0) for a 0 and min(-L, 0) for a 1 (L = ln P(0) - ln P(1)). That weight is exact, not an
+  approximation: the subtracted constant is the same for every hypothesis and cancels in the ratio,
+  and it costs no exp or log (a hypothesis's weight is a sum of these minima). The marginalisation
+  over the hypotheses is unchanged: the same exact log-sum-exp as without a prior (the larger term
+  plus log1p(exp(-|a - b|)), one exp and one log1p per hypothesis and bit), log-MAP, not max-log or
+  min-sum. So the bit's own prior plus its extrinsic LLR is its exact posterior; a certain bit (L
+  infinite) weighs 0 or -inf, ruling out the hypotheses it contradicts with no inf - inf and no
+  clip; and a group of one bit reads the same under any prior (it has no other bits to learn
+  from). Shared by every robust modulation through `SoftSymbols`.
 - **Residual CFO (DPSK).** The chirp's phantom leaves up to 5.8 Hz (ITU Poor), which turns a
   symbol by 0.78 rad: DBPSK would lose 3 dB and DQPSK fail. Every step is a multiple of 2 pi / M
   from the first, so z^M (z = y_now conj(y_prev)) turns by M times the residual rotation whatever
   was sent (Viterbi and Viterbi, |z| weighting). The frame is measured again at the corrected CFO.
   Unambiguous within pi / M per symbol: 11.7 Hz DBPSK, 5.9 Hz DQPSK.
+
+### The robust-modem table
+
+One table holds the robust modems (`phy/robust.hpp`): `robustModems()`, one `RobustModem` entry
+per robust modulation (16-FSK, DBPSK, DQPSK), and `robustModem(modulation)`. rx and tx pick a
+modem by the frame's modulation and never branch on which one it is; a modulation's own branches
+stay inside its entry (`fsk16_modem.cpp`, `dpsk_modem.cpp`). An entry gives:
+
+- `air_bits(min_air_bits)`: the fewest whole symbols' air bits; `frame_samples(air_bits)`: the
+  frame's samples, whole robust symbols (DPSK's reference symbol included);
+- `modulate`: the frame's audio (Modulators, above);
+- `low_hz`, `high_hz`: its tones' or carriers' centres;
+- `shaped`: tx's clip rule's inputs (`ShapedEnvelope`), only for an envelope that is not
+  constant. 16-FSK has none. DBPSK and DQPSK give the matched read (`dpskMatchedRead`: each
+  symbol's carrier bins of the real frame, the reference first, linear: a carrier of amplitude A
+  reads A N / 2), each cell's carrier frequency, and the one-pass demapper's information per coded
+  bit against a cell's SINR on the matched read's scale (below);
+- `decode.rereads`: whether a later pass can move its soft bits (RobustDecodeShape);
+- `make_reader(air_bits)`: a `RobustReader` for frames of that size, built once and reused:
+  `read` (the frame's soft bits and `FrameQuality` at a `RobustFrameRead`: first sample, CFO,
+  residual rule, stride), `reread` (a later pass's soft bits from the decoder's a-posteriori LLRs;
+  false, the soft bits untouched, when the frame has no use for them) and `symbols` (the last
+  read's hypothesis metrics, for copy combining).
+
+16-FSK and DPSK reread their own symbols the same way (`SymbolReread`, a `Rereader`): each air
+bit's extrinsic LLR (its a-posteriori LLR less the soft bit the decoder read), times
+kExtrinsicScale (0.5, rx.md, Decode), is the prior of `softBits` (Soft bits given a prior, above).
+A group of one bit reads the same under any prior, so DBPSK's entry does not reread. rx rereads
+joined receptions (rx.md, Recovery) through a `SymbolReread` bound to their summed metrics. Each
+reread is reserved for its frame's air bits when it is built: no pass allocates.
+
+DPSK's information curve is measured, not derived: DATA frames (1920 air bits) of random bits on
+AWGN at each cell SINR from -10 to 15 dB by 1 dB, read by `DpskDemodulator` at the exact CFO (its
+noise and law estimated from the frame, as rx reads it), 40 frames a point (standard error under
+0.003), information 1 - E[log2(1 + e^(-sL))] per bit; `dpsk_modem.cpp` holds the table. Linear in
+dB between points, proportional to the SINR below them, the last point above: information is full
+by 11 dB (DBPSK) and 15 dB (DQPSK), measured on to 25 dB. At 0 dB, 0.42 and 0.22 bit.
+
+DPSK's decode thresholds are on the same scale (`tests/robust_awgn_thresholds.hpp`, beside OFDM's):
+the cell SINR where one pass's frame error rate crosses 50 %, for each frame tx keys on DPSK.
+DBPSK's are the control frames (`tx::controlCode`: 160 information bits in 648 air bits, 320 in
+1296); no session keys DBPSK yet (a caller opens on 16-FSK, an answer takes the call's modulation).
+DQPSK's is the rung-3 DATA frame (480 in 1920). Unclipped frames (no peak control, the clip rule's
+reference), read by `DpskDemodulator` at the exact CFO and timing as the curve's frames are
+(`tests/phy/dpsk_trial.hpp`, one helper for both), decoded once against the block sent. Seeds
+62601-63000 at every level, 0.05 dB steps over +-0.5 dB around a locator's point (100 seeds, 0.5 dB
+grid), linear interpolation between the two levels that straddle 50 % (logit agrees within 0.0001
+dB), 95 % intervals the central 95 % of 20,000 whole-seed bootstrap draws, build a36c1cfb:
+
+| frame | 50 % (dB) | 95 % interval | 10 % (dB) | information at 50 % | rate | gap |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| DBPSK control, 648 air bits | -1.1800 | -1.2412 to -1.1208 | above -0.75 | 0.312 | 0.247 | 0.81 dB |
+| DBPSK control, 1296 air bits | -1.2063 | -1.2475 to -1.1667 | -0.76 | 0.310 | 0.247 | 0.79 dB |
+| DQPSK DATA, 1920 air bits | 1.1244 | 1.0980 to 1.1488 | 1.52 | 0.307 | 0.250 | 0.77 dB |
+
+- The information is the curve's at the 50 % point, the gap the distance from the SINR where the
+  curve gives the code's rate: no frame decodes where the information is under the rate
+  (`eachDpskThresholdClearsItsRatesInformation`), and the same code family keeps the same gap on
+  both modulations.
+- The waterfalls are shallower than OFDM's: 50 % to 10 % in about 0.45 dB (DBPSK 1296, DQPSK), more
+  for the short frame.
+- The measuring build re-measures them (`theDpskThresholdsHoldOnTheirSeeds`, 24 s): on the same
+  seeds at least half the frames fail at an interval's low end (216-218 of 400) and at most half at
+  its high end (180-186), so a point that leaves its interval fails it (DQPSK's moved up 0.06 dB:
+  181 at its low end).
+- The raw outcomes (per level, one digit per seed) are kept off the repository with their SHA-256
+  (648: f10609a5..., 1296: aafcf02a..., DQPSK: 6fc4a82f...).
+
+The entry is the descriptor agreed for the spread modem (#241), less what no consumer reads yet:
+`RobustFrameRead`'s search spans and `RobustDecodeShape::read_scales_with_drift` come with the
+spread entry. tx's peak control does not read `low_hz`, `high_hz` or `shaped` yet (its clip ratios
+are unchanged). `robustAirBits`, `robustBitsPerSymbol`, `robustSymbols` and `robustModulate` are
+shorthands for an entry's sizes and modulator (tx's frames).
 
 ### Measured (16-FSK)
 
@@ -118,6 +203,17 @@ The frame's own SNR reading equals the Es/N0 within 0.05 dB. A CFO 5.5 Hz off is
 within 0.03 Hz at Es/N0 11 dB, and DQPSK still meets its error rate. DBPSK at Es/N0 10 dB: bit
 errors 0.040 on ITU Good, 0.048 Moderate, 0.068 Poor (Rayleigh's 1 / (2 (1 + Es/N0)) is 0.045;
 Poor adds its 9 % of inter-symbol interference), soft bits predicting 10-14 % fewer.
+
+Open, measured, not yet explained or fixed: DQPSK's soft bits are overconfident through the whole
+chain (tx's peak control at the 1.2 clip, then rx's reading). Over a burst of four DQPSK R1/4
+members at -8 to -4 dB AWGN (37 Hz dial), S / M against each decoded codeword (S = sum t,
+M = sum t^2, t = tanh(L / 2) signed by the codeword's bit) reads 0.89-0.98 across the members,
+one member 0.89-0.91 at every level, where calibrated soft bits give 1. Their information
+(`bitInformation`) over-reads with them: that member reads 0.389 bits a coded bit at -4 dB and is
+refused where another decodes at 0.361. It costs rx's copy proof its margin (S must clear
+f M + kMatchZ sqrt(M), docs/design/rx.md) and rate's decode odds, which read the information.
+The table above (no peak control) predicts within 10 %; the clip's distortion, which follows the
+symbol, is one candidate.
 
 ### Frame measurements
 
@@ -183,6 +279,29 @@ frame cut halfway by digital silence gives the whole frame's soft bits and carri
 heard half (within 10 %) and none after. The tone ACK (`tests/phy/test_ack_tone.cpp`): its sync is a
 Costas array (distinct tones, every displacement between two of its symbols distinct); an ACK is
 its sync's tones, then its bits exactly as `fsk16Modulate` sends them, `ackSamples` long.
+The table (`tests/phy/test_robust.cpp`): each robust modulation once; each frame the length its
+entry says, in its band; a reread that moves the soft bits exactly when the entry says it can
+(DBPSK refused, its soft bits untouched); a reread on its reserved size never allocates.
+`tests/phy/test_dpsk_shaped.cpp`: only DPSK declares `shaped`; a clean DBPSK frame's matched read
+gives every cell A N / 2 at its carrier's frequency and each carrier's step the bit it carries;
+the information curve is 0 without signal, rising, at most one bit; measured again on other
+frames at every fifth point it agrees within four standard errors and 0.008.
+`tests/phy/test_dpsk_thresholds.cpp`: each held threshold is one shaped frame, inside its interval,
+its information over its rate, and re-measured in the measuring build (above). Golden
+frames (`tests/phy/test_robust_golden.cpp`, written before the table): each modem's audio (16-FSK
+R1/4 and R1/2 sizes, DBPSK control, DQPSK R1/4) by its length and three sums (total, energy, and a
+fixed pseudorandom-signed total that a changed tone, phase or time shift moves) within 2^-23 of
+their magnitudes, and its soft bits on a fixed noisy frame by sums within 1e-5 of their
+magnitudes (float FFTs and the platform's exp and log). Not bit for bit: where DPSK's carriers
+cancel exactly (Newman's phases, every 64th sample) a float sample keeps the double sum's
+rounding residue, 1e-16 to 1e-15, the last bits of the platform's cos, which MSVC's differ in.
+Soft bits given a prior (`tests/phy/test_soft_bits_prior.cpp`, 16-FSK's labels, random metrics
+and priors): extrinsic plus own prior equals the brute-force posterior; a bit's own prior never
+moves its LLR while the others' do; no prior (zeros) reads as `marginalise` and a one-bit group
+exactly so under any prior; three certain bits leave the fourth the log ratio of the two tones they
+allow, finite; `softBits` gives each group its own priors. Ignoring the prior in `marginalise`
+fails the posterior, own-prior and certain-bit tests (Mac); giving every group the first group's
+priors fails the per-group one.
 
 ## Tone ACK (M3)
 

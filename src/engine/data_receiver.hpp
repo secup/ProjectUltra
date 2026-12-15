@@ -21,6 +21,7 @@
 #include "rate/robust_rate.hpp"
 #include "rx/data_reducer.hpp"
 #include "rx/ofdm_burst_reader.hpp"
+#include "rx/read_budget.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
@@ -76,10 +77,10 @@ class DataReceiver {
     // `setup`: the answerer's DataSetup; `me`: this station; `reducer`: the station's for the
     // data geometry, borrowed into every OFDM burst expected (null: no readings, and no
     // controller); `ofdm`: the OFDM rung command, on an OFDM call; `read_budget`: the station's
-    // (readBudget), on every OFDM burst expected (none: every read runs).
+    // (readBudget), on every expectation, robust or OFDM (none: every read runs).
     DataReceiver(const session::DataSetup& setup, wire::StationHash me,
                  const rate::OfdmReducer* reducer = nullptr, OfdmRateSetup ofdm = {},
-                 std::optional<rx::OfdmReadBudget> read_budget = std::nullopt);
+                 std::optional<rx::ReadBudget> read_budget = std::nullopt);
     // The commander's BurstLength reads this receiver: it stays where it was built.
     DataReceiver(const DataReceiver&) = delete;
     DataReceiver& operator=(const DataReceiver&) = delete;
@@ -133,7 +134,7 @@ class DataReceiver {
     // The OFDM rung command, on an OFDM call.
     std::optional<OfdmWishes> wishes_;
     const rate::OfdmReducer* reducer_;
-    std::optional<rx::OfdmReadBudget> read_budget_;
+    std::optional<rx::ReadBudget> read_budget_;
     bool closing_ = false;
     double burst_clock_ratio_ = 1.0;   // the closing burst's, read by the commander's BurstLength
     std::uint32_t bursts_closed_ = 0;  // the call trace's rx_burst

@@ -125,16 +125,17 @@ One object per received stream. Each `push`:
    nominal stride loses another 0.2304 sample per 1152-sample symbol. A certified clock
    estimate must enter the origin as well as the stride.
 3. **Demodulate**, as each expected shape, shortest on the air first, once that shape's last
-   symbol has arrived: `phy::RobustDemodulator` at the chirp's CFO. DPSK removes the residual CFO
-   its symbols show when it stands out of its noise (`ResidualCfo::Significant`,
-   docs/design/phy.md).
+   symbol has arrived: the shape's reader (`phy::RobustReader`, from its modem's entry in the
+   robust-modem table, phy.md) at the chirp's CFO. DPSK removes the residual CFO its symbols show
+   when it stands out of its noise (`ResidualCfo::Significant`, docs/design/phy.md).
 4. **Measure.** The carrier SNR is the frame's own (signal per used bin over its noise bins): its
    quality, the transmitter's distortion included. The channel SNR is the chirp's power
    (`sync::chirpPower`) over the channel's noise in 3 kHz, read in the chirp's silent gaps
    (`sync::chirpGapNoise`): one scale whatever the modulation, and blind to the frame's own
    distortion. An FFT bin of N samples holds N times one sample's noise variance.
-5. **Decode.** `fec::Codec::decode` with the caller's `InfoCheck`. The first shape it accepts
-   ends the candidate with `FrameDecoded`.
+5. **Decode.** `fec::Codec::decode` with the caller's `InfoCheck` on the soft bits as read; a
+   DATA frame it refuses is decoded again by iterative demapping (Decode: iterative demapping,
+   below). The first shape it accepts ends the candidate with `FrameDecoded`.
 6. **Recover.** Each hypothesis is bounded and stays only while its measured win rate pays its
    CPU (below), in this order:
    1. a refused DPSK frame is decoded once more at the other CFO: the chirp's own when the
@@ -293,6 +294,203 @@ trimmed in amortised blocks, so it holds at most twice that: about 12 s with 3.5
 
 **No absolute level.** Detection, demodulation and decoding are ratios; the test runs at -40 and
 +10 dB receive gain.
+
+## Decode: iterative demapping (DATA frames, M3)
+
+A robust DATA frame that both first decodes refuse (pinned, then free: Interface) is read again by
+iterative demapping (`decodeBlock`, `decodeAgain`, `rx/robust_decode.cpp`): the demapper and the
+turbo decoder trade extrinsic information over the frame's soft symbols. Receiver only: the
+transmitter, the code, the labelling and the wire are unchanged.
+
+- **One loop.** `decodeAgain` is the pass loop of every robust modem: each later pass is the
+  reader's `reread` on the chain's a-posteriori LLRs (phy.md, The robust-modem table), then a
+  decode. A modem's entry says whether a pass can move its soft bits (`decode.rereads`); the
+  joined receptions' chain rereads their summed metrics through the same interface. No modem has
+  a loop of its own.
+- **Why it gains [C].** A 16-FSK symbol's four bits share one tone. The bitwise demapper
+  (`phy::softBits`) marginalises each bit over the 16 tones alone and loses what they share: the
+  constellation-constrained limit read bitwise (BICM) is -13.10 dB at R1/4 and -10.96 dB at R1/2,
+  read by symbol (coded modulation) -14.64 and -12.19 dB, PEP over noise in 3 kHz (Monte Carlo of
+  noncoherent orthogonal 16-ary with the exact ln I0 law: the bottom-rung study, branch
+  v2-study-bottom-rung). Given the decoder's beliefs on a symbol's other three bits, the demapper
+  weighs the 16 tones by them (`phy::softBits` with a prior, phy.md): with all three known each bit
+  reads one pair of tones, binary orthogonal FSK at the symbol's whole energy. A group of one bit
+  (DBPSK's) has nothing to learn; Gray DQPSK's two bits little.
+- **Pass 1 is today's receiver, bit for bit [M].** The soft bits are the demodulator's as read
+  (`llrs_`), the decodes are the same in the same order (pinned, then free), and asking fec for its
+  a-posteriori output changes neither its decisions nor its outcome (fec's contract). A frame that
+  decodes as read reports that decode: later passes run only after both first decodes refuse, the
+  pinned hypothesis's chain first, each from its own posterior. A one-pass build gave rows
+  identical to the receiver before the change (decoded, iterations, SNR read) at AWGN -13.5 and
+  -13.25 dB and ITU Good -11 and -9 dB, 200 frames each. Rate's `bit_information` stays the first
+  read's.
+- **The exchange.** The decoder's extrinsic information on air bit a is its posterior there minus
+  its actual input there (pass 1: the soft bit as read; later: the demapper's last output), taken
+  before damping. The demapper's prior on a is that times kExtrinsicScale. The demapper weighs
+  each hypothesis by the a priori log-probabilities of its label's other bits, never the bit it
+  reads (phy.md, Soft bits given a prior: each other bit's weight taken relative to its likelier
+  value, exact and free of exp and log; the sum over the hypotheses stays the exact log-sum-exp),
+  so a bit's own prior does not come straight back. A certain bit (a pinned bit's posterior is
+  infinite) rules out the hypotheses it contradicts exactly: no clip is needed and none is
+  applied. A repeated slot's posterior holds every copy's reading; the subtraction removes this
+  copy's only, so the other copy's reading, from another symbol, reaches this one as the evidence
+  it is. Two copies of one slot in the same 16-FSK symbol bring a reading back to its own symbol:
+  2 such pairs among the R1/4 frame's 1920 air bits, none at R1/2 (a count of equal posteriors)
+  [M]; damped and inside the measured FER.
+- **Damping, 0.5 [M].** fec's decoder is max-log-MAP, which overstates its extrinsic information
+  (fec damps it by 0.75 between its constituents for that reason), and posterior minus input takes
+  a bit's reading out of the direct term only, not out of what it fed the other bits over the
+  iterations. Neither is a number to derive, so the scale is frozen at the measured optimum, not
+  copied from the study (which used 0.7 after reindexing tones by label). 16-FSK R1/4, 8 passes,
+  200 frames, seeds 56401-56600, decoded at AWGN -13.5 / -13.25 dB and ITU Good -11 / -9 dB:
+
+  | Damping | 0.25 | 0.375 | 0.5 | 0.625 | 0.75 |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | AWGN -13.5 dB | 106 | 140 | 150 | 149 | 133 |
+  | AWGN -13.25 dB | 172 | 188 | 189 | 188 | 184 |
+  | Good -11 dB | 144 | 148 | 147 | 147 | 147 |
+  | Good -9 dB | 182 | 184 | 184 | 184 | 183 |
+
+  A damping fitted per frame and pass instead (the maximum-likelihood scale of the extrinsic
+  against the next soft bits) gave 0.56 on AWGN and 0.21 on Good at the first pass, then grew to
+  8-12 at later passes, inflated by the correlations the iterations build; at 8 passes it decoded
+  140 and 186 (AWGN) and 146 and 184 (Good) at the points above, under the fixed 0.5. Rejected.
+  The damping and pass sweeps ran on robust_fer before #238's fix (random block content) and with
+  the demapper's prior as log-probabilities through softplus, the shipped form's values up to
+  rounding: the shipped code decoded the same frames there at those four points (150, 189, 147,
+  184).
+- **Passes, 8 [M].** Each pass gains less. AWGN -13.5 dB, 200 frames: 1, 23, 67, 93, 124 and 133
+  decoded at 1, 2, 3, 4, 6 and 8 passes (damping 0.75); at 0.5, 150 at 8 and 164 at 12, with ITU
+  Good -11 / -9 dB the same at 12 as at 8 (147, 184). Twelve buy about 0.06 dB on AWGN and nothing
+  on fading for half the worst decode work again (CPU, below).
+- **Stopping.** The check (wire's CRC) is asked on every turbo iteration of every pass and the
+  first acceptance ends the frame. Otherwise a chain ends after kDemapPasses = 8 passes (the first
+  included), on NoEnergy, when the reader has no use for the evidence, or when a reread moves no
+  soft bit (the next decode would repeat the last). A modem whose groups hold one bit (DBPSK's
+  entry: `decode.rereads` false) takes its first decode only. A refused frame costs at most 8 x 16
+  turbo iterations per hypothesis; the event's `outcome.iterations` sums its reported chain's
+  passes. Acceptance is the wire CRC only, as for any frame: no wrong acceptance in any run below.
+- **Work.** `RobustReceiver::work()` is all the robust decoding the last push (or finish) ran, in
+  the two units a station's decode costs price (read_bound and reread_bound, the descriptor of
+  #241): reads, each chain's first decode with the read it decodes, and rereads, each later pass,
+  over every shape tried, CFO reading, chain and join, whether or not the push ended a frame. Per
+  push, not per event: a push can decode a shorter shape while its frame waits for the longer
+  ones, and an event can follow decodes from earlier pushes. A frame refused as two DATA shapes
+  with known bits runs 4 reads and 28 rereads; its event reports one chain's iterations (test
+  below).
+- **Scope.** DATA shapes only (`kDataInfoBits`), the frame it was measured on; control frames
+  (Connect, ConnectAck, the descriptor) and the tone ACK keep their single decode until their own
+  gain is measured. Every DATA shape a candidate is tried as iterates, so a first frame refused as
+  every shape runs the passes on each of the station's three robust DATA shapes, and a DQPSK
+  shape's other-CFO read and a join (Recovery, below) each run their own chain.
+
+**CPU [M on this Mac; the Pi 5: Decode costs, below].** One refused 480/1920 decode (16 iterations, posterior
+asked) takes 0.78 ms and one prior-aware demap of the R1/4 frame's 480 16-FSK symbols 0.63 ms
+(median of 400 on one thread, Apple M4, Release): a pass costs 1.41 ms. Per frame, the longest
+single push, which holds a shape's decodes once that shape's span is in (the station's seven shapes,
+shortest first, under a named burst), in thread CPU time (robust_fer built with the thread's CPU
+clock in place of the wall clock, so other jobs' load drops out: the machine ran at load 12-28 on 12
+cores; the tool before #238's fix), seeds 56401, 200 frames (DQPSK after: 100); one pass on one
+thread, eight passes on two:
+
+| Point | One pass: mean / p99 / worst ms | 8 passes: mean / p99 / worst ms |
+| --- | --- | --- |
+| R1/4 AWGN -13.5 dB | 10.8 / 18.3 / 20.5 | 16.9 / 27.2 / 30.4 |
+| R1/4 AWGN -13.25 dB | 10.5 / 17.2 / 18.3 | 14.5 / 24.6 / 30.5 |
+| R1/4 AWGN -13 dB | 11.5 / 19.7 / 20.4 | 13.9 / 23.9 / 25.5 |
+| R1/4 AWGN -12 dB (every frame decodes) | 10.2 / 17.0 / 19.5 | 13.7 / 25.3 / 26.3 |
+| R1/4 ITU Good -11 dB | 10.5 / 17.4 / 20.8 | 15.2 / 26.1 / 30.2 |
+| R1/2 AWGN -11 dB | 10.4 / 15.4 / 20.0 | 12.9 / 29.0 / 30.0 |
+| R1/2 AWGN -10.75 dB | 9.1 / 15.1 / 15.3 | 11.2 / 24.7 / 26.0 |
+| DQPSK R1/4 AWGN -4 dB | 8.7 / 19.2 / 20.5 | 16.2 / 30.7 / 31.3 |
+
+The worst push of the whole after set was 35.7 ms (DQPSK -4.5 dB, its own and its other-CFO
+chain); the one-pass worst 20.8 ms: 1.7 times. At -12 dB, where every frame decodes in its first
+pass or two, the mean still rises 3.5 ms: the shorter DATA shapes (DQPSK R1/4, 16-FSK R1/2) are
+tried first and refused after all their passes.
+
+**Decode costs [M: Raspberry Pi 5].** robust_fer at ef5d4757 on a Pi 5 (GCC 14.2.0, Release), seeds
+56401, 50 frames a point, one thread per process; cold (one process, the Pi idle) and loaded (four
+identical processes at once, every core busy: 2.4 GHz, throttled 0x0, at most 75 C). Three builds:
+one pass (kDemapPasses = 1: the read alone), shipped, and shipped with each extra pass timed. The
+loaded worsts, in ms:
+
+| Point | Read: worst push | Shipped: worst push | A pass: worst |
+| --- | --- | --- | --- |
+| R1/4 AWGN -13.5 dB | 46.1 | 77.0 | 4.41 |
+| R1/4 AWGN -13.25 dB | 38.4 | 69.4 | 3.99 |
+| R1/4 AWGN -12 dB | 33.5 | 68.5 | 3.88 |
+| R1/4 ITU Good -11 dB | 37.8 | 71.4 | 4.27 |
+| R1/2 AWGN -11 dB | 41.1 | 70.6 | 4.16 |
+| DQPSK R1/4 AWGN -4.5 dB | 35.9 | 70.1 | 3.59 |
+
+Cold, the read's worst was 33.3 ms, the shipped build's 64.1 and a pass's 3.42: the loaded worsts are
+the costs. Each is taken at 1.6 times, the slowest station's clock factor (2.4 GHz measured, 1.5 GHz
+throttled; `kSlowestStationDecodeCosts`, engine.md), at 48 samples a ms, rounded up: the read 46.1 ms
+-> 3,541 samples, a pass 4.41 ms -> 339 samples. A frame's worst under the pass cap is the read and
+seven passes, 5,914 samples (123 ms; the shipped build's own worst, 77.0 ms, is the same 5,914); with
+a join chain in the same push (Recovery: joined receptions; at most a first decode and seven passes,
+each within a pass), 8,626 samples (180 ms). A pinned chain would add the same, but no DATA frame has
+known bits. Against the slowest station's decode bound, 18,144 samples, the worst fits 2.1 times
+over. The timed build's loaded Good -11 dB point read one push of 1.07-1.24 s in all four processes
+at once, which neither the shipped build at the same seeds (71.4 ms) nor any timed pass (4.27 ms)
+did: it is that build's own output, a line per pass from four processes at once, not decoding, and
+is left out. A robust candidate never carries an OFDM read: under an OFDM burst's chirp the receiver
+skips the robust DATA shapes (`candidate.ofdm`). The two costs join the slowest station's decode
+costs (engine), and the passes are capped by work as the OFDM re-read is (Read budget, below): the
+first reading always runs; the other CFO's reading (a read), a join's decode and every later pass
+(a pass each) run only while what the frame spent and their own cost fit B(m), from settings, never
+a clock, so Inline replays exactly. The one pass loop checks it (`RobustReceiver::decodeAgain`).
+
+**Memory.** The workspace (the free and pinned chains' posteriors, a pass's soft bits and the
+next's, and the joined receptions' reread) is reserved when the receiver is built, for the longest
+shape whose passes run, and each shape's reader reserves its own reread for its frame, so no
+decode allocates (`reserveDemapping`; test below).
+
+**Measured [M].** robust_fer (tools.md) as #238 left it: legal DATA frames (`wire::packData`,
+`wire::sealInfoBlock`), each judged on its first wire acceptance, a wrong acceptance counted (and
+the tool's exit 3). 200 frames a point, seeds 56401-56600, 7.3 Hz dial, PEP over noise in 3 kHz;
+before is this code built with kDemapPasses = 1 (pass 1 is the old receiver, above), after as
+shipped. 50 % and 10 % FER points by logit interpolation, with the SNRs where the 95 % Wilson
+bounds cross the same level:
+
+| Rung, channel | 50 % before | 50 % after | 10 % before | 10 % after |
+| --- | --- | --- | --- | --- |
+| 16-FSK R1/4, AWGN | -12.64 (-12.68, -12.60) | -13.66 (-13.70, -13.62) | -12.35 (-12.41, -12.27) | -13.36 (-13.41, -13.28) |
+| 16-FSK R1/4, ITU Good | -11.37 (-11.95, -10.88) | -12.29 (-12.81, -11.83) | -8.48 (-8.89, -7.82) | -9.23 (-9.73, -8.48) |
+| 16-FSK R1/2, AWGN | -10.77 (-10.83, -10.72) | -11.34 (-11.38, -11.29) | -10.44 (-10.50, -10.33) | -10.97 (-11.03, -10.89) |
+
+Grids: R1/4 AWGN -14 to -12 dB by 0.25, Good -14 to -4 by 1, R1/2 AWGN -11.75 to -10 by 0.25.
+Decoded of 200 at R1/4 AWGN -14, -13.75, -13.5, -13.25 and -13 dB: 0, 0, 0, 0, 15 before, 17, 71,
+149, 191, 199 after; at R1/2 -11.5, -11.25, -11 dB: 2, 17, 48 before, 53, 126, 175 after. 16-FSK
+R1/4 gains 1.0 dB on AWGN and 0.9 (50 %) and 0.75 (10 %) on ITU Good, and its AWGN 10 % point now
+lies under the bitwise limit (-13.10 dB), which only a receiver reading the symbol's bits together
+can pass; R1/2 gains 0.55 dB. No row had a wrong acceptance, before or after.
+
+The tool before #238's fix (random block content, any decoded event of another block counted)
+gave every crossing above within 0.13 dB: R1/4 AWGN -12.67 / -12.33 -> -13.68 / -13.34, Good
+-11.46 / -8.35 -> -12.32 / -9.29, R1/2 AWGN -10.79 / -10.41 -> -11.32 / -10.98, none falsely
+delivered. Its smoke rows, not re-run (100 frames; Moderate and Poor -12 to -9 dB by 1, DQPSK -5
+to -3 by 0.5):
+
+| Rung, channel | 50 % before | 50 % after | 10 % before | 10 % after |
+| --- | --- | --- | --- | --- |
+| 16-FSK R1/4, ITU Moderate | -11.54 (-11.86, -11.20) | under -12 (35 % there) | -9.13 (-9.76, past the grid) | -9.28 (-10.41, past the grid) |
+| 16-FSK R1/4, ITU Poor | -11.28 (-11.49, -11.09) | under -12 (41 % there) | -10.00 (-10.35, -9.51) | -11.18 (-11.44, -10.52) |
+| DQPSK R1/4, AWGN | -3.91 (-3.99, -3.82) | -3.98 (-4.06, -3.90) | -3.52 (-3.63, -3.33) | -3.60 (-3.71, -3.40) |
+
+DQPSK gains under 0.1 dB (Gray DQPSK's two bits share little). On Moderate from -10 dB and on Poor
+from -10 dB every frame whose chirp was found decodes: the losses left there are sync's (87 of 100
+and 98 of 100 chirps found).
+
+**Open (no fix in this change).**
+- rate's `kRobustCurves` (`src/rate/decode_odds.hpp`) were measured with the single decode, so
+  they now understate rungs 1-2, 16-FSK R1/4 and R1/2, by about the gains above (1.0 and 0.5 dB at
+  the AWGN 50 % point): rate reads those rungs' decode odds low and steps up to them later than it
+  could. Rung 3 (DQPSK R1/4) moves under 0.1 dB. They stay as measured until re-measured through
+  this receiver.
+- A known DATA block (none today) would run a pinned chain too, doubling the worst decode work.
+- The control frames' and the tone ACK's gain are not measured.
 
 ## Recovery: the chirp's CFO
 
@@ -1549,7 +1747,7 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   accepted only for frames == places.members; a short transfer repeats to W), so the last member
   is known whether or not the descriptor decoded. The primary always
   runs; the alternate and then the re-read each run only if what was spent plus its own cost is
-  within B(m) (`OfdmFrameReader::affords`); the re-read is charged after any alternate already
+  within B(m) (`FrameAllowance::trySpend`); the re-read is charged after any alternate already
   spent. Every member before the last has a member's airtime more, so on a slow station only the
   last member skips, and only after a refused primary: it is resent next round. Exposure (Codex,
   campaign (i) training cells, 16 profiles, 499,200 slots, the fixed window): 43 re-read rescues
@@ -1559,6 +1757,18 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   without a budget, or at zero costs, every read runs (the simulator's stations). A member's three
   reads must fit its own airtime (2 read + reread <= member samples, asserted in
   prepareOfdmBurst), so no read waits on the one before.
+- **The robust frame's budget** (`rx/read_budget.hpp`: one `ReadBudget` per station, on the
+  `Expectation`, with both modems' costs; `FrameAllowance`, the one affordability rule, which the
+  OFDM reader uses too). A robust burst fills its W places as an OFDM one does (link.md), so frame
+  m as a shape may spend decode_bound plus the air of the W - 1 - m frames of that shape after it;
+  a frame that heads no burst of the shape it is tried as (a control frame) has decode_bound alone
+  (`startAllowance`). Charged: the chirp's reading, always (`read`); the other CFO's reading
+  (`read`), a join's first decode and each later pass (`pass`), each only if it fits. A member's
+  worst decodes, two readings and 3 x passes - 2 passes, must fit its own air, so no member waits
+  on the one before (asserted). Tests (`test_robust_read_budget`): a lone refused frame runs the
+  passes its budget affords (3, 2, 0, all 7); a station with no time for passes loses the frames
+  they decode at -13.25 dB (at most 2 of 10, against 7 or more); in a burst of three under a decode
+  bound of one read only the last member runs no pass.
 - **Open.** The scale's calibration on common raw |L| bins ([0, 4), [4, 8), [8, inf) of |posterior -
   input|, shared by every arm); a map of |L| only if no single scale fits.
 
@@ -1772,6 +1982,29 @@ three times at -15 dB decodes only by joining receptions. A DBPSK frame at -8 dB
 frames that decode, decodes joined with its first copy (holding their misreadings fails it). One frame's channel SNR is checked within
 1.2 dB, against scale errors of several dB: 4 standard deviations of the reading from 0 dB up,
 2.5 at -10 dB (`sync::chirpSnrReadingSigma`, docs/design/sync.md).
+`tests/rx/test_iterative_demapping.cpp`: ten 16-FSK R1/4 DATA frames at -13.25 dB, 0.6 dB under
+the single decode's 50 % point, decode 7 or more and none falsely (10 here; with one pass it
+fails); a DATA frame decoded as read reports its first decode, one iteration (running the passes
+after an accepted decode fails it); a refused DATA frame takes more than one decode's iterations
+and at most the passes' (one pass fails it); a DBPSK DATA frame (one-bit groups) and a 16-FSK
+Connect are decoded once; a receiver of 16-FSK R1/2 and R1/4 DATA keeps every workspace buffer's
+capacity as built through a refused R1/2 frame, the first refused R1/4 frame and a second (without
+`reserveDemapping` it fails); a frame of a block the station knows a byte of, refused as the R1/2
+and R1/4 DATA shapes in one push, reports 4 reads and 28 rereads in that push and none in the
+finish after it, and a frame decoded as read one read.
+`tests/rx/test_receiver_golden.cpp` (written before the robust-modem table, phy.md): a station's
+receiver, all seven shapes, on fixed noisy frames of every robust modem (16-FSK R1/4 and R1/2 on
+AWGN, R1/4 on ITU Good, DQPSK R1/4 on two airs, DBPSK control, and a DATA block sent twice to a
+receiver that knows part of it: pinned and free chains and a join) gives its decoded blocks and
+copies exactly, its passes where they are stable, and its readings' soft-bit information and
+carrier SNR within 1e-4. A frame near its code's threshold decodes on another pass, or not at all,
+a rounding apart: a Debug and a Release build read the soft bits equal to 1e-8 and decoded 16-FSK
+frames a pass apart, and MSVC, on bit-identical 16-FSK audio, decoded a frame and a join a pass
+earlier each and decoded at pass 7 a frame the Mac refuses. So each scenario is also heard with
+every sample moved by 1e-5 relative (ten times a float FFT's rounding) and every hearing must give
+its pins: its seed is one whose decodes none of 64 such hearings moves, and a frame's passes are
+pinned only where none of the 64 moves them (picked on the Mac; the test re-checks four hearings
+on every platform, so a grossly fragile pin fails everywhere). Passes, not iterations.
 `tests/rx/test_receiver_expectation.cpp`: 20 frames sharing all but a ConnectAck's unknown bytes
 decode at -13 dB 18 or more with the known block, 6 or fewer free (without the pinned decode it
 fails); two frames of the known size whose known bits are neither's both decode (without the free
@@ -1857,11 +2090,18 @@ turn or, with a 6.9 s 16-FSK shape also held, ahead of the first's verdict (the 
 opening failed the read-ahead case); a DQPSK burst of four
 sent twice at -5 dB, under an UpDown or a
 DownUp chirp, alone or beside the other order's lone frame: every member the first burst lost
-joins its first copy and decodes, and only a frame decoded alone leaves its copy held (the
-members failed under 3 copies per shape);
-a first burst 14 dB under the second is refused and held, and the second's members, decoded
-alone, release it; with a new session between the two bursts (the acceptance unchanged), no member
-of the second joins the first's.
+joins its first copy and decodes (the members failed under 3 copies per shape), and what stays
+held is every copy the second burst refused and at most each joined member's first copy besides.
+Not exactly those: a refused DQPSK R1/4 reception proves itself by no stated margin. Refusal caps
+its M near 780 (the members refused there read 630-780), where the proof clears its need by at
+most (1 - f) sqrt(M) - kMatchZ, 3.3 of its spreads on calibrated soft bits and 1.4-3.0 on DQPSK's
+(phy.md); before the 1.2 clip one member passed by 0.1 of S, after it one missed by 5. The proof
+is the combiner's test. A first burst 21 dB under the second (-13 dB) is refused and held, and
+its copies stay held when the second's members decode alone: each bit's information
+1 - h((1 + |t|) / 2) is at least t^2 / (2 ln 2), so M is at most 2 ln 2 N I for the soft bits
+held (I the refused event's information), under the proof floor for every member there (checked
+per member). With a new session between the two bursts (the acceptance unchanged), no member of
+the second joins the first's.
 `tests/rx/test_receiver_bursts.cpp`: three DQPSK members decode in turn with their indices,
 the same for pushes of 777 samples; a lost middle member, and a lost first one, leave the others
 decoding at their places; with the long 16-FSK control shape in the list, a burst of two whose

@@ -16,7 +16,7 @@
 #include "engine/call_trace.hpp"
 #include "engine/ofdm_wishes.hpp"
 #include "rate/ofdm_controller.hpp"
-#include "rx/ofdm_burst_reader.hpp"
+#include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
 #include "wire/station.hpp"
 
@@ -33,16 +33,21 @@ enum class Threading : std::uint8_t {
 };
 
 // The most a station takes, in samples of real time, at worst: one OFDM read after a member's last
-// sample (a front end and a refused decode, per CFO hypothesis), and the re-read of a failed one.
+// sample (a front end and a refused decode, per CFO hypothesis), and the re-read of a failed one;
+// the robust DATA frame's read (every shape's first decode) and each further demapping pass.
 struct DecodeCosts {
     SampleTime read_bound = 0;
     SampleTime reread_bound = 0;
+    SampleTime robust_read_bound = 0;
+    SampleTime robust_pass_bound = 0;
 };
 
 // The slowest supported station's (a Pi 5), measured loaded and scaled to its throttled clock
 // (engine.md, Decode costs).
 inline constexpr DecodeCosts kSlowestStationDecodeCosts{.read_bound = 18'144,
-                                                        .reread_bound = 19'152};
+                                                        .reread_bound = 19'152,
+                                                        .robust_read_bound = 3'541,
+                                                        .robust_pass_bound = 339};
 
 struct StationSettings {
     wire::Callsign callsign;
@@ -142,14 +147,15 @@ SampleTime answerLateness(const StationSettings& settings, SampleTime period);
 bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
 
 // Whether `settings` can build a station: decode costs not negative, a decode bound that covers
-// one read (rx always runs a member's primary read, so a shorter bound answers late), scripted
-// wishes as validScriptedWishes accepts, and a policy the controller accepts. A tool checks before
-// constructing; StationCore asserts it.
+// one read of either kind (rx always runs an OFDM member's primary read and a robust frame's first
+// decode, so a shorter bound answers late), scripted wishes as validScriptedWishes accepts, and a
+// policy the controller accepts. A tool checks before constructing; StationCore asserts it.
 bool validStationSettings(const StationSettings& settings);
 
-// The read budget every OFDM burst this station expects carries (rx.md, Read budget): its decode
-// bound and its OFDM decode costs. The default station's costs nothing, so it reads everything.
-rx::OfdmReadBudget readBudget(const StationSettings& settings);
+// The read budget every data frame this station expects carries (rx.md, Read budget): its decode
+// bound and both modems' decode costs. The default station's costs nothing, so it reads
+// everything.
+rx::ReadBudget readBudget(const StationSettings& settings);
 
 class StationCore {
    public:
