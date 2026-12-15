@@ -27,6 +27,18 @@ enum class Threading : std::uint8_t {
     Threads,
 };
 
+// The most a station takes, in samples of real time, at worst: one OFDM read after a member's last
+// sample (a front end and a refused decode, per CFO hypothesis), and the re-read of a failed one.
+struct DecodeCosts {
+    SampleTime read_bound = 0;
+    SampleTime reread_bound = 0;
+};
+
+// The slowest supported station's (a Pi 5), measured loaded and scaled to its throttled clock
+// (engine.md, Decode costs).
+inline constexpr DecodeCosts kSlowestStationDecodeCosts{.read_bound = 18'144,
+                                                        .reread_bound = 19'152};
+
 struct StationSettings {
     wire::Callsign callsign;
     double peak = 0.5;  // the transmit analytic envelope's largest value, in full scale
@@ -41,6 +53,10 @@ struct StationSettings {
     // (data_geometry.hpp, framesRenderedAhead). The default is the slowest supported station's
     // (a Pi 5, ~3-4x the Windows desktop's 30-90 ms per frame), with margin.
     SampleTime frame_render_bound = 12'000;
+    // This platform's decode costs (docs/design/engine.md, Decode costs): rx runs a member's
+    // alternate CFO read and its re-read only while they fit its budget. The default costs
+    // nothing (the simulator's station, which reads everything); a real station sets its own.
+    DecodeCosts decode_costs{};
     bool take_calls = true;  // answer a Connect addressed to this station
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.

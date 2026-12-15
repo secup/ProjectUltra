@@ -23,6 +23,9 @@ void checkEnvelope(StationSettings station, const char* method, SampleTime key_u
     CHECK(answerLateness(station, kCardPeriod) == used);
     CHECK(spare >= 0);
     CHECK(withinAnswerEnvelope(station, kCardPeriod));
+    // The station reads its burst's last member at least once inside the envelope (its alternate
+    // and re-read may not fit).
+    CHECK(spare >= station.decode_costs.read_bound - station.decode_bound);
 
     // Spend the remaining time on decoding. The last sample is still inside the envelope.
     station.decode_bound += spare;
@@ -42,6 +45,7 @@ ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
     ptt.keying.output_latency = 9600;
     ptt.keying.command_latency = 24000;
     ptt.keying.tx_delay = 1440;
+    ptt.decode_costs = kSlowestStationDecodeCosts;
     checkEnvelope(ptt, "PTT", ptt.keying.command_latency + ptt.keying.tx_delay);
 
     // A 500 ms VOX attack plus the lead-in margin replaces the PTT key-up.
