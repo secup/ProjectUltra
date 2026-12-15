@@ -1,10 +1,14 @@
 // The slowest supported station's reply budget (docs/design/engine.md).
+#include <cstddef>
 #include <cstdio>
+#include <optional>
 
+#include "base/rung.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
 #include "engine/station_pair.hpp"
+#include "phy/robust_family.hpp"
 #include "rx/read_budget.hpp"
 #include "session/call_control.hpp"
 
@@ -40,19 +44,38 @@ ULTRA_TEST(decodeCostsAreCheckedAgainstTheDecodeBound) {
     StationSettings station = station_pair::settingsFor("W1AW", 1);
     CHECK(validStationSettings(station));  // the simulator's: costs nothing
     station.decode_costs = kSlowestStationDecodeCosts;
-    station.decode_bound = kSlowestStationDecodeCosts.read_bound - 1;
+    station.decode_bound = kSlowestStationDecodeCosts.ofdm.read - 1;
     CHECK(!validStationSettings(station));  // its last member's primary would answer late
     ++station.decode_bound;
     CHECK(validStationSettings(station));
-    station.decode_costs.reread_bound = -1;
+    station.decode_costs.ofdm.reread = -1;
     CHECK(!validStationSettings(station));
-    station.decode_costs = kSlowestStationDecodeCosts;
-    station.decode_costs.robust_pass_bound = -1;
+    // A negative cost in any modem's row is refused.
+    for (std::size_t row = 0; row < phy::kRobustModulations.size(); ++row) {
+        station.decode_costs = kSlowestStationDecodeCosts;
+        station.decode_costs.robust.at(row).pass = -1;
+        CHECK(!validStationSettings(station));
+    }
+}
+
+// Each robust modem's first read is a read the bound covers: the slowest one sets it when the
+// OFDM read costs nothing, whichever row it is in.
+ULTRA_TEST(theSlowestRobustReadSetsTheDecodeBound) {
+    StationSettings station = station_pair::settingsFor("W1AW", 1);
+    const std::optional<rx::RobustReadCosts> spread =
+        rx::robustCosts(kSlowestStationDecodeCosts.robust, Modulation::Spread);
+    CHECK(spread.has_value());
+    if (!spread) return;
+    station.decode_costs = DecodeCosts{.robust = kSlowestStationDecodeCosts.robust};
+    station.decode_bound = spread->read - 1;
+    CHECK(!validStationSettings(station));  // a spread frame's first decode would answer late
+    ++station.decode_bound;
+    CHECK(validStationSettings(station));
+    // The same read in another row sets the bound alike.
+    station.decode_costs = DecodeCosts{};
+    station.decode_costs.robust.front() = *spread;
+    station.decode_bound = spread->read - 1;
     CHECK(!validStationSettings(station));
-    // A robust read longer than the OFDM read sets the bound instead.
-    station.decode_costs = DecodeCosts{.robust_read_bound = 3'541};
-    station.decode_bound = 3'540;
-    CHECK(!validStationSettings(station));  // its robust frame's first decode would answer late
     ++station.decode_bound;
     CHECK(validStationSettings(station));
 }
@@ -64,14 +87,23 @@ ULTRA_TEST(aStationsReadBudgetIsItsDecodeBoundAndCosts) {
     const rx::ReadBudget free = readBudget(station);
     CHECK(free.decode_bound == station.decode_bound);
     CHECK(free.ofdm.read == 0 && free.ofdm.reread == 0);
-    CHECK(free.robust.read == 0 && free.robust.pass == 0);
+    for (const rx::RobustReadCosts& row : free.robust)
+        CHECK(row.read == 0 && row.pass == 0);
     station.decode_costs = kSlowestStationDecodeCosts;
-    station.decode_bound = kSlowestStationDecodeCosts.read_bound;
+    station.decode_bound = kSlowestStationDecodeCosts.ofdm.read;
     const rx::ReadBudget slow = readBudget(station);
     const DecodeCosts& c = kSlowestStationDecodeCosts;
-    CHECK(slow.decode_bound == c.read_bound);
-    CHECK(slow.ofdm.read == c.read_bound && slow.ofdm.reread == c.reread_bound);
-    CHECK(slow.robust.read == c.robust_read_bound && slow.robust.pass == c.robust_pass_bound);
+    CHECK(slow.decode_bound == c.ofdm.read);
+    CHECK(slow.ofdm.read == c.ofdm.read && slow.ofdm.reread == c.ofdm.reread);
+    // Every modem's own row, the measured ones by value (engine.md, Decode costs).
+    for (std::size_t row = 0; row < phy::kRobustModulations.size(); ++row)
+        CHECK(slow.robust.at(row).read == c.robust.at(row).read &&
+              slow.robust.at(row).pass == c.robust.at(row).pass);
+    const auto spread = rx::robustCosts(slow.robust, Modulation::Spread);
+    const auto fsk16 = rx::robustCosts(slow.robust, Modulation::Fsk16);
+    CHECK(spread && spread->read == 13'838 && spread->pass == 785);
+    CHECK(fsk16 && fsk16->read == 3'541 && fsk16->pass == 339);
+    CHECK(!rx::robustCosts(slow.robust, Modulation::Qpsk));  // an OFDM modulation has no row
 }
 
 ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
@@ -84,7 +116,7 @@ ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
     // It declares its decode costs, and a decode bound that covers one read of its last member
     // (its alternate and re-read do not fit; rx skips them there).
     ptt.decode_costs = kSlowestStationDecodeCosts;
-    ptt.decode_bound = kSlowestStationDecodeCosts.read_bound;
+    ptt.decode_bound = kSlowestStationDecodeCosts.ofdm.read;
     CHECK(validStationSettings(ptt));
     checkEnvelope(ptt, "PTT", ptt.keying.command_latency + ptt.keying.tx_delay);
 
