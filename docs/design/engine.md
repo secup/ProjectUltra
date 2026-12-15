@@ -310,14 +310,15 @@ What that costs:
    air, geometry, chirp order, peak, clip settings): cached by exactly those, rendered again on a
    rung or epoch change, never taken from join-modified samples.
 3. **After the ACK, only the join pass, and it is local** (built: `limitJoins`, tx.md Member
-   joins; 13 wideband members at rungs 4/5 in 0.03-0.07 s against 0.22-0.42 s, every one at the
-   PEP, no LTS sample cut, a tenth of the distortion). Each member meets the PEP alone, so only
-   the samples around each join (the previous member's last symbol and tail, the next one's LTS
-   precursor, the filter's support) can pass it. The excess is cut at its source, the previous
-   member's data, which the limiter may cut, never the reference it spills onto; and a run that
-   would change nothing stops the pass (built first). Today's pass never reaches the PEP at rungs
-   4 and 5, so the pin is properties, not equality (Mac): the PEP met, the references uncut, the
-   mask held, and the data's distortion no worse than the whole-burst pass's where that converges.
+   joins). Each member meets the PEP alone, so only the samples around each join (the previous
+   member's last symbol and tail, the next one's LTS precursor, the filter's support) can pass it;
+   a run that would change nothing stops the pass (built first). 13 wideband members at rungs 4/5:
+   0.04-0.05 s against 0.31-0.55 s, the LTS-to-data scale within 0.041 dB against 0.59, a tenth of
+   the distortion, the same LTS samples cut. The plan was to cut the excess at its source, never
+   the reference; measured, that costs the previous member's last symbol 1.4 dB (or 20 dB solved
+   for least energy), against -37 to -43 dB of the LTS cut where it is over, so the references keep
+   the final limit's rule. The PEP is still missed on most bursts at rungs 4/5 (to x1.0175,
+   `holdPeak` then 0.15 dB), so the pin is properties, not equality (Mac).
 4. **Rendering leaves the control thread.** Threaded, a render worker takes member jobs from
    control over an `SpscQueue` and returns audio; control only plans, assembles and submits.
    Inline renders in the step, as now.
@@ -348,9 +349,11 @@ collision, not our burst.
 - The descriptor head's audio is the same across a sliding base, a partial ACK, a padded last burst
   and a resend at one rung and epoch, and differs after a re-cut or an epoch move (Codex's
   DataSender regression asserts the descriptor's air and frame count).
-- The local join pass on the ensemble, every rung: the PEP met, the references uncut, the mask held,
-  the data's distortion no worse than the whole-burst pass where that converges; a 13-member burst
-  at rungs 4 and 5 reaches the PEP.
+- The local join pass: every sample beyond two of the filter's reach from a join is the members'
+  own; the LTS-to-data scale within the meter's spread (0.05 dB) and the second data symbol
+  untouched, 13 members at rungs 4/5 (built); the mask held (`aBurstsJoinsStayAtThePep`).
+  Decodes, paired against the whole-burst pass on identical members near threshold: a tests/rx
+  probe (Mac: decode, carrier SNR and bit information per member).
 - Inline: a station with `render_bound` R keys its burst R after the ACK's decision, not before;
   the goodput tests' expectations move by it, and that move is reported.
 - Threaded: the render worker's measured after-ACK time on the gate, against `render_bound`.

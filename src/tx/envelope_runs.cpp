@@ -32,7 +32,6 @@ struct RunLevels {
     double reference;
     double last_reference = 0.0;
     double last_reference_ratio = 0.0;
-    bool at_source = false;
 };
 
 // The references' next run level, after a run left their PEP `ratio` times the level. Their cut
@@ -71,18 +70,12 @@ bool markOver(std::span<const dsp::Complex> z, double level, std::vector<Sample>
     return marked;
 }
 
-// Each sample's kind, the references over the level in `analytic` marked, the stretch's ends fixed
-// (and every reference, cut at the source).
+// Each sample's kind, the references over the level in `analytic` marked, the stretch's ends fixed.
 std::vector<Sample> sampleKinds(const RunInput& in) {
     std::vector<Sample> kind(in.reference.size());
     std::transform(in.reference.begin(), in.reference.end(), kind.begin(),
                    [](bool r) { return r ? Sample::Reference : Sample::Data; });
     (void)markOver(in.analytic, in.level, kind);
-    if (in.at_source)
-        std::replace_if(
-            kind.begin(), kind.end(),
-            [](Sample k) { return k == Sample::Reference || k == Sample::ReferenceOver; },
-            Sample::Fixed);
     std::fill_n(kind.begin(), in.fixed_before, Sample::Fixed);
     std::fill_n(kind.end() - static_cast<std::ptrdiff_t>(in.fixed_after), in.fixed_after,
                 Sample::Fixed);
@@ -132,10 +125,7 @@ bool nextRun(RunRatios ratios, std::span<const dsp::Complex> run_analytic, doubl
              RunLevels& levels, std::vector<Sample>& kind) {
     const double data_level = levels.data;
     const double reference_level = levels.reference;
-    // Cut at the source, the references' excess is the data's to remove: their own samples hold.
-    const double data_ratio =
-        levels.at_source ? std::max(ratios.data, ratios.reference) : ratios.data;
-    if (data_ratio > 1.0 + kLimitTolerance) levels.data /= data_ratio;
+    if (ratios.data > 1.0 + kLimitTolerance) levels.data /= ratios.data;
     if (ratios.reference > 1.0 + kLimitTolerance) nextReferenceLevel(levels, ratios.reference);
     if (ratios.data <= 1.0 + kLimitTolerance && ratios.reference <= 1.0 + kLimitTolerance)
         return false;
@@ -162,7 +152,6 @@ RunResult limitRuns(const RunInput& in, std::span<float> audio) {
     std::vector<dsp::Complex> through;
     std::vector<dsp::Complex> run_analytic(size);
     RunLevels levels{.level = in.level, .data = in.level, .reference = in.level};
-    levels.at_source = in.at_source;
     std::vector<Sample> kind = sampleKinds(in);
     RunResult result{.outcome = {.runs = 0,
                                  .reached = false,

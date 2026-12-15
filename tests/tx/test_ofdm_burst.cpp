@@ -186,11 +186,28 @@ Joined thirteenMembers(const BurstCase& c, std::uint64_t seed) {
     return out;
 }
 
-// The join pass cuts a join's excess at its source (docs/design/tx.md, Member joins): the
-// whole-burst pass left 3 of these 6 bursts over the PEP (to x1.012, the burst then scaled down
-// whole) with 5-16 LTS samples cut; joined one join at a time, the LTS held and the previous
-// member's spill cut instead, every one reaches it with every reference intact.
-ULTRA_TEST(joinedMembersReachThePepWithEveryReferenceIntact) {
+// Each symbol's energy in the joined burst over the members' own, in dB.
+double energyChangeDb(const Joined& j, const OfdmMembers& joined, std::size_t from,
+                      std::size_t length) {
+    double before = 0.0;
+    double after = 0.0;
+    for (std::size_t n = from; n < from + length; ++n) {
+        before += static_cast<double>(j.summed[n]) * j.summed[n];
+        after += static_cast<double>(joined.samples[n]) * joined.samples[n];
+    }
+    return 10.0 * std::log10(after / before);
+}
+
+// The receiver estimates a member's channel on its LTS and its pilots together, and meters its SNR
+// on the LTS (Mac on da41880f): a join that moves the first data symbol's level against the LTS
+// steps the estimate there and biases the meter by the step. Corrected one join at a time, the
+// step stays inside the meter's own spread (0.05 dB) and the second data symbol is untouched; the
+// whole-burst pass it replaced stepped them 0.12-0.59 dB and moved every symbol. (Cutting the LTS's
+// excess at its source instead, in the previous member's data, was measured and dropped: clipped
+// it took that member's last symbol down 1.4 dB, solved for the least-energy data change +20 dB.)
+ULTRA_TEST(aJoinKeepsTheLtsToDataScale) {
+    constexpr double kMeterSpreadDb = 0.05;
+    const std::size_t symbol = phy::symbolSamples(phy::kWideOfdm);
     for (const int r : {4, 5}) {
         std::optional<BurstCase> made =
             burstCase(phy::kWideOfdm, RungCode{static_cast<std::uint8_t>(r)});
@@ -200,11 +217,23 @@ ULTRA_TEST(joinedMembersReachThePepWithEveryReferenceIntact) {
         for (const std::uint64_t seed : {7U, 11U, 23U}) {
             const Joined j = thirteenMembers(*made, seed);
             const OfdmMembers joined = assembleMembers(j.members, kPeak, made->taps);
-            std::printf("rung %d seed %llu: PEP %.4f x the peak, %d runs, %zu LTS samples cut\n", r,
-                        static_cast<unsigned long long>(seed), joined.join.peak_over_level,
-                        joined.join.runs, joined.join.reference_samples_cut);
-            CHECK(joined.join.reached);
-            CHECK(joined.join.reference_samples_cut == 0);
+            double step = 0.0;
+            double second = 0.0;
+            for (std::size_t k = 1; k < joined.frame_starts.size(); ++k) {
+                const std::size_t lts = joined.frame_starts[k];
+                const std::size_t data = lts + j.members[k].lts_samples;
+                step = std::max(step, std::abs(energyChangeDb(j, joined, data, symbol) -
+                                               energyChangeDb(j, joined, lts, data - lts)));
+                second =
+                    std::max(second, std::abs(energyChangeDb(j, joined, data + symbol, symbol)));
+            }
+            std::printf(
+                "rung %d seed %llu: LTS-to-data step %.4f dB, second symbol %.5f dB, "
+                "PEP %.4f x the peak, %zu LTS samples cut\n",
+                r, static_cast<unsigned long long>(seed), step, second, joined.join.peak_over_level,
+                joined.join.reference_samples_cut);
+            CHECK(step < kMeterSpreadDb);
+            CHECK(second < 1e-3);
         }
     }
 }

@@ -34,9 +34,7 @@ std::vector<bool> referenceMask(std::size_t samples, std::span<const SampleSpan>
 // to the stretch: the transform is linear, so a stretch's own would differ only by its edges),
 // its reference samples, and how many samples at each end take no correction. With every
 // correction at least the taps' half from either end, the stretch holds all of its corrections'
-// effect. `at_source`: the references are never corrected, and their excess over the level lowers
-// the data's run level instead (the join pass: a join's excess in a member's LTS is the previous
-// member's spill, so it is cut there).
+// effect.
 struct RunInput {
     std::span<const float> original;
     std::span<const dsp::Complex> analytic;
@@ -45,7 +43,6 @@ struct RunInput {
     std::size_t fixed_before;
     std::size_t fixed_after;
     double level;
-    bool at_source = false;
 };
 
 // The runs' outcome (its reference_cut_db unset: the caller's references' power sets it) and the

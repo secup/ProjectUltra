@@ -315,8 +315,7 @@ LimitOutcome limitJoins(std::vector<float>& audio, double level, std::span<const
              .reference = stretch_reference,
              .fixed_before = s.correctable_start - s.start,
              .fixed_after = s.end - s.correctable_end,
-             .level = level,
-             .at_source = true},
+             .level = level},
             std::span<float>(audio).subspan(s.start, length));
         outcome.runs = std::max(outcome.runs, result.outcome.runs);
         outcome.peak_over_level = std::max(outcome.peak_over_level, result.outcome.peak_over_level);
