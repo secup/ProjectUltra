@@ -6,7 +6,7 @@
 //
 //   robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 //              [--dial-hz 7.3] [--clock-ppm 0] [--frames 200] [--seed 1] [--jobs 1]
-//              [--require-fer F]
+//              [--require-fer F] [--outcomes FILE [--tx-label NAME]]
 //   robust_fer --self-test
 //
 // Rungs: 1 16-FSK R1/4, 2 16-FSK R1/2, 3 DQPSK R1/4 (base/rung.hpp). The SNR is the channel SNR,
@@ -19,6 +19,10 @@
 // whose chirp rx reported, and their channel SNR readings' mean power ratio in dB. After the table,
 // each rung's interpolated 50 % and 10 % FER points. Frame f of a point runs on seed + f, so a row
 // is the same whatever --jobs is.
+// --outcomes FILE: every frame's outcome appended to FILE in ofdm_fer's outcome format
+// (ofdm_fer/outcomes.hpp; geometry "robust", no IF filter, pilots, advance, lock error or prior,
+// noise "sim", tx NAME, default "station"), so two arms run on the same seeds pair frame by frame
+// in tools/ofdm_fer/paired_outcomes.py --by tx. The lines are the same frames the rows count.
 // Exits 3 when a row has a wrong acceptance, or (--require-fer F) a FER of F or more. A malformed
 // command line exits 2.
 
@@ -35,6 +39,8 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "ofdm_fer/measure.hpp"  // kFrameDecoded: the outcome line's bit
+#include "ofdm_fer/outcomes.hpp"
 #include "robust_fer/measure.hpp"
 #include "robust_fer/plan.hpp"
 #include "robust_fer/self_test.hpp"
@@ -113,8 +119,12 @@ void printCrossings(const Plan& plan, std::span<const Curve> curves) {
 
 // Every rung and SNR the plan asks for: whether any row had a wrong acceptance or a FER at
 // --require-fer.
-bool runPoints(const Plan& plan) {
+bool runPoints(const Plan& plan, ofdmfer::Outcomes& outcomes) {
     bool failed = false;
+    const std::string channel = plan.fading;
+    const std::string none = "none";
+    const std::string zero = "0";
+    const std::string dial = sweep::exact(plan.dial_hz);
     std::vector<Curve> curves;
     printHeader();
     for (const RungCode rung : plan.rungs) {
@@ -127,6 +137,23 @@ bool runPoints(const Plan& plan) {
         for (const double snr : plan.snrs) {
             setup.snr_db = snr;
             const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
+            const std::string snr_text = sweep::exact(snr);
+            std::vector<std::uint8_t> bits;
+            for (const bool decoded : point.decoded_frames)
+                bits.push_back(decoded ? ofdmfer::kFrameDecoded : 0);
+            outcomes.write({.rung = rung.value,
+                            .geometry = "robust",
+                            .channel = channel,
+                            .if_filter = none,
+                            .dial_hz = dial,
+                            .pilot_spacing = 0,
+                            .advance = zero,
+                            .lock_error = zero,
+                            .prior = "none",
+                            .noise = "sim",
+                            .tx = plan.tx_label,
+                            .snr_db = snr_text},
+                           bits, plan.seed);
             failed = printRow(plan, rung, snr, point) >= plan.require_fer ||
                      point.wrong_accepts != 0 || failed;
             curve.points.push_back(
@@ -151,7 +178,18 @@ int main(int argc, char** argv) {
                          "usage: robust_fer --rung 1[,2,3] --snr-db S[,S...] (see the source)\n");
             return 2;
         }
-        return ultra::robustfer::runPoints(*plan) ? 3 : 0;
+        ultra::ofdmfer::Outcomes outcomes(plan->outcomes);
+        if (!outcomes.ok()) {
+            std::fprintf(stderr, "robust_fer: cannot append to %s\n", plan->outcomes.c_str());
+            return 1;
+        }
+        const bool failed = ultra::robustfer::runPoints(*plan, outcomes);
+        outcomes.close();
+        if (!outcomes.ok()) {
+            std::fprintf(stderr, "robust_fer: writing to %s failed\n", plan->outcomes.c_str());
+            return 1;
+        }
+        return failed ? 3 : 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "robust_fer: %s\n", error.what());
         return 1;

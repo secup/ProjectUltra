@@ -377,13 +377,19 @@ set_tests_properties(transfer_sweep_rejects_unknown PROPERTIES WILL_FAIL TRUE)
 # The robust DATA frame's FER against the channel SNR through the production path, on the sweeps'
 # scale (docs/design/tools.md).
 add_executable(robust_fer robust_fer/frame.cpp robust_fer/main.cpp robust_fer/measure.cpp
-                          robust_fer/plan.cpp robust_fer/self_test.cpp)
+                          robust_fer/plan.cpp robust_fer/self_test.cpp ofdm_fer/outcomes.cpp)
 target_include_directories(robust_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(robust_fer PRIVATE sweep_common Threads::Threads)
 ultra_apply_standards(robust_fer)
 # The statistics and the judge on values built by hand, then frames end to end: DQPSK R1/4 at 0 dB
 # AWGN decodes, its chirp reading the plan's SNR, the same twice for one seed; -40 dB decodes none.
 add_test(NAME robust_fer_self_test COMMAND robust_fer --self-test)
+# --outcomes: each point's lines count what its row prints, and two arms pair frame by frame.
+add_test(NAME robust_fer_writes_its_outcomes
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/robust_fer/test_outcomes.py
+                 $<TARGET_FILE:robust_fer> ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
+                 ${CMAKE_CURRENT_BINARY_DIR}/robust_fer_outcomes)
+set_tests_properties(robust_fer_writes_its_outcomes PROPERTIES PROCESSORS 4 TIMEOUT 120)
 # Smoke: DQPSK R1/4 at 10 dB on AWGN decodes all 4 frames over two jobs.
 add_test(NAME robust_fer_smoke COMMAND robust_fer --rung 3 --snr-db 10 --frames 4 --jobs 2
                                        --require-fer 0.01)
@@ -405,3 +411,5 @@ robust_fer_refuses(a_clock_past_the_cards --rung 1 --snr-db -10 --clock-ppm 1990
 robust_fer_refuses(no_frames --rung 1 --snr-db -10 --frames 0)
 robust_fer_refuses(65_jobs --rung 1 --snr-db -10 --jobs 65)
 robust_fer_refuses(a_misspelled_option --rung 1 --snr-db -10 --frame 2)
+robust_fer_refuses(a_tx_label_without_outcomes --rung 1 --snr-db -10 --tx-label a)
+robust_fer_refuses(a_tx_label_with_a_comma --rung 1 --snr-db -10 --outcomes x.csv --tx-label a,b)

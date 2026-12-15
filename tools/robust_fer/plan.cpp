@@ -1,6 +1,7 @@
 #include "robust_fer/plan.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -91,7 +92,7 @@ bool readChannel(const sweep::Options& options, Plan& plan) {
 std::optional<Plan> planOf(std::span<const std::string> args) {
     const std::optional<sweep::Options> options =
         sweep::parseOptions(args, {"rung", "snr-db", "fading", "dial-hz", "clock-ppm", "frames",
-                                   "seed", "jobs", "require-fer"});
+                                   "seed", "jobs", "require-fer", "outcomes", "tx-label"});
     if (!options || !options->contains("rung") || !options->contains("snr-db")) return std::nullopt;
     Plan plan;
     const std::optional<std::vector<RungCode>> rungs = rungsOf(options->at("rung"));
@@ -100,6 +101,16 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
     plan.rungs = *rungs;
     plan.snrs = *snrs;
     if (!readCounts(*options, plan) || !readChannel(*options, plan)) return std::nullopt;
+    if (const auto found = options->find("outcomes"); found != options->end())
+        plan.outcomes = found->second;
+    if (const auto found = options->find("tx-label"); found != options->end()) {
+        // A CSV field and a paired_outcomes arm: letters, digits and dots, never empty.
+        const bool plain = !found->second.empty() && std::ranges::all_of(found->second, [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '.';
+        });
+        if (!plain || plan.outcomes.empty()) return std::nullopt;
+        plan.tx_label = found->second;
+    }
     return plan;
 }
 
