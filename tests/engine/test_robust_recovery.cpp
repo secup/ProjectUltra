@@ -1,0 +1,233 @@
+// A file through a fade on the robust ladder (docs/design/engine.md, The data path).
+// Both stations decide from the audio. Only the simulated propagation and noise change.
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "base/arq_limits.hpp"
+#include "base/design_channel.hpp"
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
+#include "check.hpp"
+#include "engine/call_trace.hpp"
+#include "engine/data_geometry.hpp"
+#include "engine/station_core.hpp"
+#include "engine/station_pair.hpp"
+#include "link/arq.hpp"
+#include "link/file_stream.hpp"
+#include "link/turns.hpp"
+#include "sim/path.hpp"
+#include "sim/random.hpp"
+#include "sim/transmitter.hpp"
+#include "sync/chirp.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/info_block.hpp"
+
+namespace ultra::engine {
+
+using namespace station_pair;  // NOLINT(google-build-using-namespace)
+
+namespace {
+
+using sync::ChirpOrder;
+constexpr RungCode kTop{3};
+constexpr RungCode kFloor{1};
+
+// Per turn, the burst, verdict and recut plus a member and acknowledgement per slot.
+constexpr std::size_t kRecords = kMaxSends * (3 + 2 * link::kMaxWindow);
+
+StationSettings robustSettings(const char* call, std::uint64_t seed) {
+    StationSettings s = settingsFor(call, seed);
+    s.data_rung = kTop;
+    s.trace_capacity = kRecords;
+    return s;
+}
+
+std::vector<CallTrace> records(Station& station) {
+    CHECK(!station.core.traceOverflowed());
+    std::vector<CallTrace> all(kRecords);
+    all.resize(station.core.takeTraces(all));
+    return all;
+}
+
+// Another radio at the same path gain, one 10 Hz tuning step high. Its chirp
+// arrives a path delay later (ITU Poor's separation), plus its own filter delay.
+// No stochastic taps on this path, so Random supplies no draws.
+std::vector<float> interferingChirp(ChirpOrder order) {
+    sim::Transmitter radio({});
+    sim::PathConfig config;
+    config.gain = kPathGain;
+    config.dial_offset_hz = 10.0;
+    sim::Path path(config, sim::Random(1));
+    std::vector<float> audio =
+        sync::dualChirp(sync::kWideChirp, radio.config().pep_amplitude, order);
+    for (float& sample : audio)
+        sample = path.step(radio.step(sample));
+    const auto delay = static_cast<std::size_t>(samplesFromSeconds(kItuPoor.delay_s));
+    audio.insert(audio.begin(), delay, 0.0F);
+    return audio;
+}
+
+// The wanted path falls into a null for the two sweeps. The other radio
+// overlaps them at B. Preserve the noise, B's monitor and A's payload, including
+// the payload filter's lead inside the closing gap.
+struct Collision {
+    int turn;
+    ChirpOrder heard;
+    std::vector<float> wanted;
+    std::vector<float> other;
+    SampleTime start = -1;
+    std::size_t pos = 0;
+    bool matches = true;
+
+    Collision(int burst, ChirpOrder order)
+        : turn(burst),
+          heard(order),
+          wanted(sync::dualChirp(
+              sync::kWideChirp, StationSettings{}.peak,
+              order == ChirpOrder::UpDown ? ChirpOrder::DownUp : ChirpOrder::UpDown)),
+          other(interferingChirp(order)) {
+        wanted.resize(static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp) +
+                                               sync::sweepSamples(sync::kWideChirp)));
+    }
+
+    void mix(const Station& a, Station& b, SampleTime at) {
+        // The Connect is A's first key-down. Its retry-free handshake leaves
+        // a.sent equal to the one-based DATA turn while that burst is playing.
+        if (a.sent != turn || pos == other.size()) return;
+        for (std::size_t i = 0; i < kPeriod && pos < other.size(); ++i) {
+            const SampleTime t = at - b.keying.input_latency + static_cast<SampleTime>(i);
+            const float sent = a.airAt(t);
+            if (pos == 0 && sent == 0.0F) continue;
+            if (pos == 0) start = t;
+            if (pos < wanted.size()) matches = matches && sent == wanted[pos];
+            const double lost = pos < wanted.size() ? kPathGain * sent : 0.0;
+            b.heard[i] += static_cast<float>(other[pos] - lost);
+            ++pos;
+        }
+    }
+
+    void check(const Station& b, const std::vector<CallTrace>& received) const {
+        CHECK(start >= 0 && pos == other.size() && matches);
+        const auto end = start + static_cast<SampleTime>(other.size());
+        CHECK(std::ranges::any_of(b.frames_heard, [&](const StationEvent& event) {
+            const auto t = event.evidence.start - b.keying.input_latency;
+            if (t < start || t >= end || event.evidence.chirp_order != heard) return false;
+            return std::ranges::any_of(received, [t](const CallTrace& r) {
+                return r.kind == TraceKind::Settled && r.chirp_at == t;
+            });
+        }));
+    }
+};
+
+// A complete traversal must happen on the air. A pending command in the
+// receiver or a move after the final member cannot establish it.
+void checkTravel(const std::vector<CallTrace>& sent) {
+    std::vector<RungCode> rungs;
+    for (const auto& r : sent)
+        if (r.kind == TraceKind::DataKeyDown) rungs.push_back(r.rung);
+    CHECK(!rungs.empty() && rungs.front() == kTop);
+    const auto bottom = std::ranges::find(rungs, kFloor);
+    CHECK(bottom != rungs.end() && std::find(bottom, rungs.end(), kTop) != rungs.end());
+    // Each frame spends at most one send per turn, even when it pads
+    // the burst. Bound the whole short transfer, across rung changes.
+    CHECK(rungs.size() < static_cast<std::size_t>(kMaxSends));
+}
+
+void checkCommand(const std::vector<CallTrace>& sent, const std::vector<CallTrace>& received,
+                  bool lost) {
+    const auto first = [](const CallTrace& r) { return r.kind == TraceKind::AckSent; };
+    const auto verdict = [](const CallTrace& r) { return r.kind == TraceKind::AckDisposition; };
+    const auto ack = std::ranges::find_if(received, first);
+    const auto answer = std::ranges::find_if(sent, verdict);
+    CHECK(ack != received.end() && ack->rx_burst == 1 && ack->word_set && ack->word.rung == kFloor);
+    if (lost)
+        CHECK(answer != sent.end() && answer->disposition == TraceDisposition::Missed);
+    else
+        CHECK(answer != sent.end() && answer->disposition == TraceDisposition::Applied &&
+              answer->word_set && answer->word.rung == kFloor);
+}
+
+void checkFile(Station& a, Station& b, const std::vector<std::uint8_t>& file,
+               const std::vector<CallTrace>& received) {
+    CHECK(a.failed_why.empty() && b.failed_why.empty());
+    CHECK(a.saw(StationEventKind::Disconnected) && b.saw(StationEventKind::Disconnected));
+    CHECK(a.core.settled() && b.core.settled());
+    CHECK(a.count(StationEventKind::FileSent) == 1);
+    CHECK(b.count(StationEventKind::FileReceived) == 1);
+    std::size_t next = 0;
+    for (const auto& r : received) {
+        if (r.kind != TraceKind::Covered) continue;
+        CHECK(r.offset == next && r.length > 0);
+        next += r.length;
+    }
+    CHECK(next == file.size() + link::kFileHeaderBytes);
+    std::vector<std::uint8_t> bytes;
+    CHECK(b.core.takeFile(bytes) && bytes == file);
+    CHECK(!b.core.takeFile(bytes));
+}
+
+// Station and file seeds 1, 2 and 5 keep the clean transfer's identity and data.
+// Air seeds 11 and 22 pair the fade alone with both collisions. The second
+// control (12 and 23) changes only the noise, as in the noisy transfer test.
+void transfer(std::uint64_t seed, int faded_turns, Collision* collision = nullptr) {
+    Station a(robustSettings("VE2ABC", 1));
+    Station b(robustSettings("W1AW", 2));
+    Air air{0, 11 + seed, 22 + seed};
+    // A full window at the top and one more at the middle leave data to
+    // transmit on the return climb, even if some members cross in the fade.
+    const auto slots = dataWindow(kTop) + dataWindow(RungCode{2});
+    const auto per_slot = wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(kTop)));
+    const auto file = fileOf(slots * per_slot - link::kFileHeaderBytes, 5);
+    CHECK(a.core.sendFile(file));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    while (!a.saw(StationEventKind::Connected) && air.at < kLinkLost)
+        step(a, b, air, kQuiet);
+    CHECK(a.sent == 1 && a.saw(StationEventKind::Connected) && b.saw(StationEventKind::Connected));
+    // Watchdog only. Allow a full link timeout for the exchange and one
+    // for a stranded peer. The trace bounds the sends independently.
+    const auto limit = air.at + 2 * kLinkLost;
+    while (air.at < limit && a.sent <= kMaxSends + 1 && a.failed_why.empty() &&
+           b.failed_why.empty()) {
+        if (a.saw(StationEventKind::Disconnected) && b.saw(StationEventKind::Disconnected) &&
+            a.core.settled() && b.core.settled())
+            break;
+        // A deep fade in shared SNR through the selected DATA key-downs.
+        // Cut just the path back to A for the first reply in the loss cases.
+        a.deaf_to_peer = collision != nullptr && !a.saw(StationEventKind::AckHeard);
+        const double rms = a.sent <= faded_turns ? kNoisy : kQuiet;
+        a.capture(b, air.at, air.noise_a, rms);
+        b.capture(a, air.at, air.noise_b, rms);
+        if (collision) collision->mix(a, b, air.at);
+        playCaptured(a, b, air);
+    }
+    const auto sent = records(a);
+    const auto received = records(b);
+    checkTravel(sent);
+    checkCommand(sent, received, collision != nullptr);
+    if (collision) collision->check(b, received);
+    checkFile(a, b, file, received);
+}
+}  // namespace
+
+ULTRA_TEST(aFileFollowsTheFadeAcrossTwoRobustRungs) {
+    const std::uint64_t seeds = test::kSanitizerSized ? 1 : 2;
+    for (std::uint64_t seed = 0; seed < seeds; ++seed)
+        transfer(seed, 1);
+}
+
+ULTRA_TEST(aLostCommandAndAFalseStepDown) {
+    Collision collision(2, ChirpOrder::DownUp);
+    // Keep both upper rungs in the fade for one unanswered run apiece.
+    transfer(0, 2 * link::kUnheardTurnsToStepDown, &collision);
+}
+
+ULTRA_TEST(aLostCommandAndAHiddenStepDown) {
+    Collision collision(3, ChirpOrder::UpDown);
+    // A hears the repeated command, then B misreads the first changed mark.
+    transfer(0, 2, &collision);
+}
+
+}  // namespace ultra::engine
