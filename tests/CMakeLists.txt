@@ -61,8 +61,10 @@ endfunction()
 # or sanitizer build.
 set(ULTRA_TEST_SHARDS_rx 8)
 set(ULTRA_TEST_SHARDS_engine 4)
-# Pending Linux ASan and TSan measurements. Use twice the slowest complete engine shard.
-set(ULTRA_SHARD_TIMEOUT_engine "")
+# Three times the longest measured: engine_3 took 1,290 s in the gcc Debug build on the Linux
+# builder, with the gate's ASan, TSan and lint jobs alongside. Four gates at once took TSan's
+# engine_1 to 2,178 s before the link-loss boundary tests.
+set(ULTRA_SHARD_TIMEOUT_engine 3900)
 set(ULTRA_TEST_SHARDS_phy 8)
 set(ULTRA_TEST_SHARDS_tx 8)
 # sync's cut-chirp grids stream every cut of both sweeps through a detector, both geometries.
