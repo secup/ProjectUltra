@@ -249,24 +249,24 @@ void StationCore::Impl::noteEvidence(SampleTime air) {
 
 // After session's jobs: the answerer's ACKs, then the sender's next burst, each when Playout would
 // key it (nextJob charges sends, so it is planned only then).
-void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::size_t lead_in) {
+void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
     if (!data_generation) return;
     // The call's generation as the loop began: an iteration that ended the call (its sender's
     // limits spent) keys nothing more.
     const std::uint32_t generation = *data_generation;
     while (data_generation == generation && playout.readyToKey(take_until - period_size)) {
         audio::KeyDown key_down{};
-        key_down.lead_in = lead_in;
         KeyedJob keyed_job{KeyedJob::Kind::Ack, generation};
         if (!acks_due.empty()) {
             const AckJob& ack = acks_due.front();
             keyed_job.word = ack.word;
             keyed_job.rx_burst = ack.rx_burst;
             if (!keysNow(ack.not_before, take_until)) return;
-            key_down.not_before = ack.not_before;
-            key_down.audio = tx::voxLeadIn(lead_in, settings.peak);
-            const std::vector<float> audio = tx::renderAck(ack.word, ack.key, settings.peak);
-            key_down.audio.insert(key_down.audio.end(), audio.begin(), audio.end());
+            key_down = keyDownAt(ack.not_before, take_until);
+            std::vector<float> audio = tx::voxLeadIn(key_down.lead_in, settings.peak);
+            const std::vector<float> ack_audio = tx::renderAck(ack.word, ack.key, settings.peak);
+            audio.insert(audio.end(), ack_audio.begin(), ack_audio.end());
+            key_down.audio = std::make_unique<audio::KeyDownAudio>(std::move(audio));
             acks_due.pop_front();
         } else if (data_tx) {
             if (senderEnded(from)) return;
@@ -277,8 +277,9 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::
                 (void)senderEnded(from);  // planning found a frame's sends spent
                 return;
             }
-            key_down.not_before = job->not_before;
-            key_down.audio = tx::renderJob(*job, lead_in, render_cache);
+            key_down = keyDownAt(job->not_before, take_until);
+            key_down.audio = std::make_unique<audio::KeyDownAudio>(
+                tx::renderJob(*job, key_down.lead_in, render_cache));
             keyed_job.kind = KeyedJob::Kind::Data;
         } else {
             return;

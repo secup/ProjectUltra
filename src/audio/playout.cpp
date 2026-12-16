@@ -2,15 +2,51 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <utility>
 
 namespace ultra::audio {
+
+bool KeyDownAudio::append(std::span<const float> samples) {
+    const std::size_t from =
+        published_.load(std::memory_order_relaxed);  // only this thread moves it
+    if (samples.size() > samples_.size() - from) return false;
+    std::copy(samples.begin(), samples.end(), samples_.begin() + static_cast<std::ptrdiff_t>(from));
+    published_.store(from + samples.size(), std::memory_order_release);
+    return true;
+}
+
+namespace {
+
+// Under PTT the command and the relay must reach the radio before the audio (both start at a
+// period's start; the audio is late by the card's output latency already).
+SampleTime keyLead(const KeyingTiming& timing) {
+    if (timing.method != KeyingMethod::Ptt) return 0;
+    return std::max<SampleTime>(0,
+                                timing.command_latency + timing.tx_delay - timing.output_latency);
+}
+
+}  // namespace
+
+SampleTime audioStart(const KeyingTiming& timing, SampleTime not_before, std::size_t lead_in,
+                      SampleTime frames_ready, SampleTime now) {
+    const auto lead_in_samples = static_cast<SampleTime>(lead_in);
+    return std::max({not_before - timing.output_latency - lead_in_samples, now + keyLead(timing),
+                     frames_ready - lead_in_samples});
+}
+
+std::size_t voxLeadFor(const KeyingTiming& timing, SampleTime not_before, std::size_t lead_in,
+                       SampleTime frames_ready, SampleTime now) {
+    const SampleTime start = audioStart(timing, not_before, lead_in, 0, now);
+    const SampleTime frames = std::max(start + static_cast<SampleTime>(lead_in), frames_ready);
+    return static_cast<std::size_t>(frames - start);
+}
 
 Playout::Playout(const KeyingTiming& timing, std::size_t queued)
     : timing_(timing), pending_(queued), reports_(queued) {}
 
 bool Playout::submit(KeyDown&& key_down) {
-    assert(key_down.lead_in < key_down.audio.size());
+    assert(key_down.audio && key_down.lead_in < key_down.audio->size());
     return pending_.tryPush(std::move(key_down));
 }
 
@@ -50,6 +86,8 @@ void Playout::startNext(SampleTime now, SampleTime end) {
         if (pending_.tryPop(current_)) {
             keyed_ = false;
             played_ = 0;
+            audio_ended_ = false;
+            report_ = KeyDownReport{};
         } else {
             active_.store(false, std::memory_order_release);
         }
@@ -59,38 +97,45 @@ void Playout::startNext(SampleTime now, SampleTime end) {
     if (!active_.load(std::memory_order_relaxed) || keyed_ ||
         now <= released_at_.load(std::memory_order_relaxed))
         return;
-    // Card position of the first frame sample if nothing else held it back.
-    const auto lead_in = static_cast<SampleTime>(current_.lead_in);
-    const SampleTime wanted = current_.not_before - timing_.output_latency - lead_in;
-    // The audio may follow the key by `lead`: under PTT, the command and the relay must reach the
-    // radio first (both start at a period's start; the audio is late by the card's output
-    // latency already). The radio keys in the last period that still lets the frames start on
-    // time, or at once when none does.
-    const SampleTime lead =
-        ptt() ? std::max<SampleTime>(
-                    0, timing_.command_latency + timing_.tx_delay - timing_.output_latency)
-              : 0;
-    if (end + lead <= wanted) return;
-    audio_start_ = std::max(wanted, now + lead);
+    // Card position of the audio's first sample if nothing else held it back. The radio keys in
+    // the last period that still lets the frames start on time, or at once when none does; the
+    // audio then waits for the key lead and for the frames' render (audioStart). Under PTT the
+    // line rises at the usual edge whatever the render, and zeros fill the wait.
+    const SampleTime wanted =
+        current_.not_before - timing_.output_latency - static_cast<SampleTime>(current_.lead_in);
+    if (end + keyLead(timing_) <= wanted) return;
+    audio_start_ =
+        audioStart(timing_, current_.not_before, current_.lead_in, current_.frames_ready, now);
     goDeaf(ptt() ? now + timing_.command_latency : audio_start_ + timing_.output_latency);
     keyed_ = true;
 }
 
 void Playout::playInto(SampleTime now, std::span<float> played) {
-    const auto lead_in = static_cast<SampleTime>(current_.lead_in);
-    for (std::size_t i = 0; i < played.size() && played_ < current_.audio.size(); ++i) {
+    // What the producer had published as the period began: a sample due past it is missing, and
+    // the key-down ends there. It never resumes across the gap.
+    const std::span<const float> ready = current_.audio->prefix();
+    const std::size_t samples = current_.audio->size();
+    for (std::size_t i = 0; i < played.size() && !audio_ended_; ++i) {
         const SampleTime t = now + static_cast<SampleTime>(i);
         if (t < audio_start_) continue;
-        played[i] = current_.audio[played_++];
-        if (played_ == current_.audio.size()) {
-            report_.frame_start = audio_start_ + lead_in + timing_.output_latency;
-            report_.frame_end = t + 1 + timing_.output_latency;
-            // The radio must stay keyed until the tail has passed its input: the audio gets
-            // there output_latency late, and the release command takes command_latency.
-            ptt_until_ =
-                t + 1 + timing_.output_latency + timing_.ptt_tail - timing_.command_latency;
+        if (played_ == ready.size()) {
+            report_.first_missing = played_;
+            endAudio(t);
+            return;
         }
+        played[i] = ready[played_++];
+        if (played_ == samples) endAudio(t + 1);
     }
+}
+
+void Playout::endAudio(SampleTime next_card) {
+    report_.frame_start =
+        audio_start_ + static_cast<SampleTime>(current_.lead_in) + timing_.output_latency;
+    report_.frame_end = next_card + timing_.output_latency;
+    // The radio must stay keyed until the tail has passed its input: the audio gets there
+    // output_latency late, and the release command takes command_latency.
+    ptt_until_ = next_card + timing_.output_latency + timing_.ptt_tail - timing_.command_latency;
+    audio_ended_ = true;
 }
 
 void Playout::finish(SampleTime released) {
@@ -126,7 +171,7 @@ bool Playout::line(SampleTime now, std::span<float> played) {
     startNext(now, end);
     if (!keyed_) return false;
     playInto(now, played);
-    if (played_ < current_.audio.size()) return ptt();
+    if (!audio_ended_) return ptt();
     if (!ptt()) {
         finish(report_.frame_end + timing_.vox_hang);
         return false;

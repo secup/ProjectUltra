@@ -19,7 +19,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "audio/spsc_queue.hpp"
@@ -46,22 +49,66 @@ struct KeyingTiming {
     SampleTime rx_recovery = 0;      // released -> the receiver hears again
 };
 
+// A key-down's audio, its length fixed before it is submitted (audio.md, Appending a key-down).
+// One producer appends in order and publishes each append (release); the callback plays only the
+// published prefix (acquire). Neither resizes it, so the producer may append while the callback
+// plays. Complete audio starts published whole.
+class KeyDownAudio {
+   public:
+    explicit KeyDownAudio(std::size_t samples) : samples_(samples) {}
+    explicit KeyDownAudio(std::vector<float> complete)
+        : samples_(std::move(complete)), published_(samples_.size()) {}
+
+    std::size_t size() const { return samples_.size(); }
+    std::size_t published() const { return published_.load(std::memory_order_acquire); }
+    // The producer: writes `samples` after the published prefix, then publishes them; false, and
+    // nothing written, when they would pass the end.
+    bool append(std::span<const float> samples);
+    // The callback: the published prefix, read once per period.
+    std::span<const float> prefix() const { return {samples_.data(), published()}; }
+
+   private:
+    std::vector<float> samples_;
+    std::atomic<std::size_t> published_{0};
+};
+
 struct KeyDown {
     // The first sample of its frames on the air may not come before this.
     SampleTime not_before = 0;
+    // The first card position its frames may play from: when their first prefix is published,
+    // rounded up to a callback start (engine.md, Turn timing). 0, a card's first position, holds
+    // nothing back.
+    SampleTime frames_ready = 0;
     // VOX: the samples of `audio` before the frames, which key the radio (tx::voxLeadIn).
     std::size_t lead_in = 0;
-    std::vector<float> audio;
+    // Owned here from submission to the report; never empty. The producer may keep appending
+    // through a pointer it kept until it is done, and frees nothing.
+    std::unique_ptr<KeyDownAudio> audio;
 };
 
 // What happened to one key-down, in air time on the station's clock.
 struct KeyDownReport {
-    SampleTime frame_start;    // the frames' first sample on the air
-    SampleTime frame_end;      // one past their last
-    SampleTime released;       // the transmitter is off the air
-    SampleTime hears_again;    // the receiver hears again: released + rx_recovery
-    std::vector<float> spent;  // the key-down's buffer, to free off the callback
+    SampleTime frame_start;  // the frames' first sample on the air
+    SampleTime frame_end;    // one past the last sample played
+    SampleTime released;     // the transmitter is off the air
+    SampleTime hears_again;  // the receiver hears again: released + rx_recovery
+    // A transmit fault: the sample of `spent` that was due on the card before it was published,
+    // where Playout ended the key-down (frame_end follows the audio actually sent). None on a
+    // whole key-down.
+    std::optional<std::size_t> first_missing;
+    std::unique_ptr<KeyDownAudio> spent;  // the key-down's buffer, to free off the callback
 };
+
+// The card position a key-down's audio starts at when Playout keys it in the period starting at
+// `now`: its frames' not_before less the output latency and the lead-in, the PTT command and relay
+// lead past `now`, and its frames' readiness less the lead-in, whichever is latest.
+SampleTime audioStart(const KeyingTiming& timing, SampleTime not_before, std::size_t lead_in,
+                      SampleTime frames_ready, SampleTime now);
+// VOX: the lead-in a key-down keyed in the period starting at `now` needs so that its frames start
+// at their readiness and not before `lead_in` (the attack and margin) ends: longer than `lead_in`
+// only while the render is the later (audio.md, Appending a key-down).
+std::size_t voxLeadFor(const KeyingTiming& timing, SampleTime not_before, std::size_t lead_in,
+                       SampleTime frames_ready, SampleTime now);
 
 // The longest a key-down's report can put between its frames' end on the air and the receiver
 // hearing again (hears_again - frame_end), for callbacks of `period` samples: what a station
@@ -114,6 +161,7 @@ class Playout {
     bool ptt() const { return timing_.method == KeyingMethod::Ptt; }
     void startNext(SampleTime now, SampleTime end);
     void playInto(SampleTime now, std::span<float> played);
+    void endAudio(SampleTime next_card);  // the key-down's last sample played was before this
     void finish(SampleTime released);
     bool line(SampleTime now, std::span<float> played);  // period()'s work
     void goDeaf(SampleTime from);
@@ -130,6 +178,7 @@ class Playout {
     bool reporting_ = false;                   // report_ waits for room in reports_
     SampleTime audio_start_ = 0;               // card position of current_.audio[0]
     std::size_t played_ = 0;                   // samples of current_ played
+    bool audio_ended_ = false;                 // every sample played, or a fault ended it
     SampleTime ptt_until_ = 0;                 // card position PTT may fall at
     std::atomic<SampleTime> released_at_{-1};  // card position PTT last fell at
     std::atomic<SampleTime> last_released_{-1};

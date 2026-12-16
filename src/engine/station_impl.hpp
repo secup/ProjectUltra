@@ -122,7 +122,7 @@ struct StationCore::Impl {
     void flushRequests();
     std::optional<RxItem> receiverApply(const ReceiverRequest& request);
     void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
-    void submitData(SampleTime from, SampleTime take_until, std::size_t lead_in);
+    void submitData(SampleTime from, SampleTime take_until);
     void renderAhead();
     void checkLinkLost(SampleTime decided_through);
     void linkLost(SampleTime at);
@@ -141,6 +141,7 @@ struct StationCore::Impl {
     void noteControlCfo(SampleTime air_start, double cfo_hz);
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
+    audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until) const;
     void emit(const StationEvent& event);
     // The call trace (station_trace.cpp): each records nothing with the trace off or finished.
     void trace(CallTrace record);
