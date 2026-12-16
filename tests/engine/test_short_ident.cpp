@@ -12,7 +12,9 @@
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "rx/rx_event.hpp"
+#include "session/call_control.hpp"
 #include "tx/control_tx.hpp"
+#include "tx/signature_tx.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/station.hpp"
@@ -120,10 +122,42 @@ void checkTurns(const Transfer& pair, int turns, int replies) {
     CHECK(pair.b.sent == 2 + replies);
 }
 
+// The events a sweep reads: what each control frame was and its code, the code each short frame
+// named, the callee's PeerIdentified before its first DATA ACK, and one setup at both ends.
+void checkEvents(const Transfer& pair) {
+    using session::ControlJob;
+    std::vector<ControlJob> a_sent;
+    a_sent.reserve(pair.a.controls_sent.size());
+    for (const StationEvent& event : pair.a.controls_sent)
+        a_sent.push_back(event.control);
+    CHECK((a_sent == std::vector{ControlJob::CallSignature, ControlJob::ShortConnect,
+                                 ControlJob::Ident, ControlJob::Disconnect}));
+    // The caller heard the answer signature name frame 3's code, and sent frame 3 at it.
+    const auto answer = std::ranges::find_if(pair.a.frames_heard, [](const StationEvent& event) {
+        return event.code == tx::signatureCode(wire::SignatureKind::Answer) &&
+               event.frame_kind == rx::RxEventKind::FrameDecoded;
+    });
+    CHECK(answer != pair.a.frames_heard.end() && answer->named.has_value());
+    if (answer != pair.a.frames_heard.end() && answer->named && pair.a.controls_sent.size() > 1)
+        CHECK(pair.a.controls_sent[1].short_code == answer->named);
+    // B: Answer and ShortConnectAck are control; its next key-down is the DATA ACK.
+    CHECK(pair.b.controls_sent.size() == 2 && pair.b.sent_at.size() >= 3);
+    CHECK(pair.b.identified_at.size() == 1);
+    if (pair.b.identified_at.size() == 1 && pair.b.sent_at.size() >= 3)
+        CHECK(pair.b.identified_at[0] < pair.b.sent_at[2]);
+    CHECK(pair.a.connected.size() == 1 && pair.b.connected.size() == 1);
+    if (pair.a.connected.size() != 1 || pair.b.connected.size() != 1) return;
+    const StationEvent& at_a = pair.a.connected[0];
+    const StationEvent& at_b = pair.b.connected[0];
+    CHECK(at_a.short_call && at_b.short_call && at_a.short_code == at_b.short_code);
+    CHECK(at_a.seq == at_b.seq && at_a.data_rung == at_b.data_rung);
+}
+
 Cut firstIdent() {
     Transfer clean;
     clean.runFile({}, {});
     checkTurns(clean, 1, 1);
+    checkEvents(clean);
     if (clean.a.sent_at.size() < 3) return {};
     const auto end = clean.a.sent_at[2];
     const auto length = static_cast<SampleTime>(staleIdent().size());

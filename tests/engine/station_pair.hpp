@@ -56,15 +56,18 @@ struct Station {
     std::vector<float> heard = std::vector<float>(kPeriod);
     std::vector<float> played = std::vector<float>(kPeriod);
     std::vector<StationEventKind> events;
-    std::vector<SampleTime> times;           // each event's `at`
-    std::vector<wire::StationHash> peers;    // each event's peer
-    int sent = 0;                            // key-downs that left the air (FrameSent)
-    std::vector<SampleTime> sent_at;         // each one's frames' end
-    int answered = 0;                        // AckHeard events whose word answered the burst
-    bool deaf_to_peer = false;               // the path from the peer is cut
-    std::vector<TransferEnd> failed_why;     // each TransferFailed's reason
-    int decoded = 0;                         // frames heard and decoded (FrameHeard)
-    std::vector<StationEvent> frames_heard;  // every FrameHeard, decoded or failed
+    std::vector<SampleTime> times;            // each event's `at`
+    std::vector<wire::StationHash> peers;     // each event's peer
+    int sent = 0;                             // key-downs that left the air (FrameSent)
+    std::vector<StationEvent> controls_sent;  // ControlSent, kept apart from `events`
+    std::vector<SampleTime> identified_at;    // PeerIdentified, kept apart from `events`
+    std::vector<StationEvent> connected;      // each Connected whole (its setup)
+    std::vector<SampleTime> sent_at;          // each one's frames' end
+    int answered = 0;                         // AckHeard events whose word answered the burst
+    bool deaf_to_peer = false;                // the path from the peer is cut
+    std::vector<TransferEnd> failed_why;      // each TransferFailed's reason
+    int decoded = 0;                          // frames heard and decoded (FrameHeard)
+    std::vector<StationEvent> frames_heard;   // every FrameHeard, decoded or failed
     std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
 
     // A VOX radio: it keys on the audio, swallows its attack and hangs (the simulator's keying).
@@ -117,10 +120,16 @@ struct Station {
             decoded += buffer[i].kind == StationEventKind::FrameHeard &&
                        buffer[i].frame_kind == rx::RxEventKind::FrameDecoded;
             if (buffer[i].kind == StationEventKind::FrameHeard) frames_heard.push_back(buffer[i]);
+            if (buffer[i].kind == StationEventKind::ControlSent) controls_sent.push_back(buffer[i]);
+            if (buffer[i].kind == StationEventKind::Connected) connected.push_back(buffer[i]);
+            if (buffer[i].kind == StationEventKind::PeerIdentified)
+                identified_at.push_back(buffer[i].at);
         }
         for (std::size_t i = 0; i < n; ++i)
             if (buffer[i].kind != StationEventKind::FrameHeard &&
-                buffer[i].kind != StationEventKind::FrameSent) {
+                buffer[i].kind != StationEventKind::FrameSent &&
+                buffer[i].kind != StationEventKind::ControlSent &&
+                buffer[i].kind != StationEventKind::PeerIdentified) {
                 events.push_back(buffer[i].kind);
                 times.push_back(buffer[i].at);
                 peers.push_back(buffer[i].peer);

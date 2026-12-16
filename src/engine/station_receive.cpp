@@ -39,6 +39,21 @@ wire::ControlCode namedCode(const rx::RxEvent& event) {
     return kCodes.at(rate::shortControlCode(reading, options));
 }
 
+// The code a decoded short-call frame names for the next one: an answer signature's reply
+// code, a ShortConnect's answer code. None for any other frame.
+std::optional<wire::ControlCode> namedBy(const rx::RxEvent& event) {
+    if (event.kind != rx::RxEventKind::FrameDecoded) return std::nullopt;
+    if (event.code == tx::signatureCode(wire::SignatureKind::Answer)) {
+        if (event.info.size() != wire::kSignatureInfoBytes) return std::nullopt;
+        const auto signature = wire::parseSignature(
+            std::span(event.info).first<wire::kSignatureInfoBytes>(), wire::SignatureKind::Answer);
+        return signature ? signature->reply_code : std::nullopt;
+    }
+    const std::optional<wire::ControlFrame> frame = decodedControl(event);
+    if (!frame || !std::holds_alternative<wire::ShortConnect>(frame->body)) return std::nullopt;
+    return std::get<wire::ShortConnect>(frame->body).answer_code;
+}
+
 }  // namespace
 
 std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event) {
@@ -62,6 +77,8 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     heard_event.frame_kind = event.kind;
     heard_event.modulation = event.modulation;
     heard_event.evidence = event.evidence;
+    heard_event.code = event.code;
+    heard_event.named = namedBy(event);
     emit(heard_event);
     if (data_rx && DataReceiver::isData(event)) {
         deliverData(event, at);
@@ -72,9 +89,17 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     if (!frame) return;
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
     if (closingHeard(*frame, airOf(event.evidence.start))) return;
+    const std::uint32_t identified = calls->identifications();
     calls->heard(session::Heard{*frame, airOf(event.evidence.start),
                                 tx::robustFrameSamples(event.modulation, event.code.air_bits),
                                 event.evidence.bit_information});
+    if (calls->identifications() != identified) {
+        StationEvent identified_event{};
+        identified_event.kind = StationEventKind::PeerIdentified;
+        identified_event.at = at;
+        identified_event.peer = calls->peer();
+        emit(identified_event);
+    }
     // A control session accepted from the peer (a Connect's retry the answer did not reach) is
     // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first. A
     // frame that ended the call under a live transfer ends the transfer too.

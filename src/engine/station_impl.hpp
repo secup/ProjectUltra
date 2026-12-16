@@ -90,6 +90,7 @@ struct KeyedJob {
     // An ACK's, for the call trace: the word keyed and the burst it answers.
     wire::AckWord word{};
     std::uint32_t rx_burst = 0;
+    std::optional<session::ControlJobInfo> control;  // a control job's kind and code
 };
 
 // Whether two acceptances are the same session's: the kind and peer, and while FromPeer the

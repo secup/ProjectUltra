@@ -244,9 +244,18 @@ void StationCore::Impl::takeReports(SampleTime from) {
         assert(!keyed.empty());
         const KeyedJob job = keyed.front();
         keyed.pop_front();
-        if (job.kind == KeyedJob::Kind::Control)
+        if (job.kind == KeyedJob::Kind::Control) {
             calls->sent(session::Sent{report.frame_end, report.hears_again});
-        else {
+            if (job.control) {
+                StationEvent control_event{};
+                control_event.kind = StationEventKind::ControlSent;
+                control_event.at = report.frame_end;
+                control_event.peer = calls->peer();
+                control_event.control = job.control->kind;
+                control_event.short_code = job.control->code;
+                emit(control_event);
+            }
+        } else {
             releaseTeardown(job, report);
             reportData(job, report, from);
             if (job.kind == KeyedJob::Kind::Ack) traceKeyDown(job, report);

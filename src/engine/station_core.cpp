@@ -177,6 +177,10 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
         event.kind = stationEventOf(call_event->kind);
         event.at = from;
         event.peer = call_event->peer;
+        event.seq = call_event->seq;
+        event.data_rung = call_event->first_rung;
+        event.short_code = call_event->short_code;
+        event.short_call = call_event->short_code.has_value();
         emit(event);
     }
 }
@@ -242,6 +246,7 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
     while (playout.readyToKey(take_until - period_size)) {
         const std::optional<SampleTime> due = calls->nextJobAt();
         if (!due || !keysNow(*due, take_until)) break;
+        const std::optional<session::ControlJobInfo> info = calls->nextJob();
         std::optional<tx::TxJob> job = calls->takeJob();
         if (!job) break;
         audio::KeyDown key_down = keyDownAt(job->not_before, take_until);
@@ -250,7 +255,7 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
         const bool queued = playout.submit(std::move(key_down));
         assert(queued);
         (void)queued;
-        keyed.push_back(KeyedJob{KeyedJob::Kind::Control, 0});
+        keyed.push_back(KeyedJob{.kind = KeyedJob::Kind::Control, .control = info});
     }
     submitData(take_until - period_size, take_until);
 }

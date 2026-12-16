@@ -98,6 +98,30 @@ enum class CallEventKind : std::uint8_t { Calling, Connected, CallFailed, Discon
 struct CallEvent {
     CallEventKind kind;
     wire::StationHash peer;
+    // Connected's: the call's setup, the same at both ends. Its Connect's seq, its first DATA
+    // rung, and a short call's frame 4 code (empty for the full Connect).
+    std::uint16_t seq = 0;
+    RungCode first_rung{1};
+    std::optional<wire::ControlCode> short_code;
+};
+
+// The control frames session keys, one job each.
+enum class ControlJob : std::uint8_t {
+    Connect,
+    ConnectAck,
+    Disconnect,
+    CallSignature,
+    AnswerSignature,
+    ShortConnect,
+    ShortConnectAck,
+    Ident,
+};
+
+// The next job to take (monitoring, sweeps): its kind, and the short code a ShortConnect or
+// ShortConnectAck goes at (empty for every other frame: a signature's code is its kind's).
+struct ControlJobInfo {
+    ControlJob kind;
+    std::optional<wire::ControlCode> code;
 };
 
 enum class CallRole : std::uint8_t { Caller, Answerer };
@@ -173,6 +197,9 @@ class CallControl {
     // Whether the exchange's peer has proven its callsign (its Connect, ConnectAck or Ident): a
     // received file is delivered only then (session.md, Identification).
     bool peerIdentified() const { return identified_; }
+    // How many times a peer proved its callsign in this station's exchanges: it moves once per
+    // exchange, when peerIdentified becomes true (an engine event; a re-keyed Ident adds none).
+    std::uint32_t identifications() const { return identifications_; }
     // The data path's ACK turns, for a short caller's Ident (session.md, Identification): the
     // callee keys no DATA ACK before it identified this station, so a heard one confirms the
     // Ident, and an unanswered turn before any keys the Ident again ahead of the next burst.
@@ -181,6 +208,7 @@ class CallControl {
     // The peer is deaf until `free_at` (learned outside session: a data turn's ACK, its sender's
     // announced deaf-after and the guard); a Disconnect waits for it (Codex on 90b2681a).
     void peerBusyUntil(SampleTime free_at) { peer_free_at_ = std::max(peer_free_at_, free_at); }
+    std::optional<ControlJobInfo> nextJob() const;  // the one takeJob gives next
     std::optional<tx::TxJob> takeJob();
     std::optional<CallEvent> takeEvent();
     std::optional<DataSetup> takeSetup();
@@ -207,26 +235,17 @@ class CallControl {
     std::uint16_t callSeq() const { return seq_; }
 
    private:
-    enum class JobKind : std::uint8_t {
-        Connect,
-        ConnectAck,
-        Disconnect,
-        CallSignature,
-        AnswerSignature,
-        ShortConnect,
-        ShortConnectAck,
-        Ident,
-    };
     // Where a short call stands (none: the full exchange, or no call).
     enum class ShortStep : std::uint8_t { None, Calling, Requesting, Answering, Accepting };
     struct Queued {
-        JobKind kind;
+        ControlJob kind;
         std::uint32_t exchange;
         tx::TxJob job;
+        std::optional<wire::ControlCode> code;
         wire::StationHash to;
     };
     struct Taken {
-        JobKind kind;
+        ControlJob kind;
         std::uint32_t exchange;
     };
 
@@ -243,22 +262,23 @@ class CallControl {
     void timeOut(SampleTime deadline, SampleTime decided_through);  // the deadline that ran out
     void emit(CallEventKind kind);
     void publishSetup(CallRole role);
-    void queue(JobKind kind, const wire::FrameBody& body, SampleTime not_before,
+    void queue(ControlJob kind, const wire::FrameBody& body, SampleTime not_before,
                std::optional<wire::ControlCode> code = std::nullopt);
     // The short call (call_short.cpp).
     void sendCallSignature(SampleTime not_before);
     void onCallSignature(const HeardSignature& heard);
     void onAnswerSignature(const HeardSignature& heard);
-    void queueSignature(JobKind kind, const wire::Signature& signature, SampleTime not_before);
+    void queueSignature(ControlJob kind, const wire::Signature& signature, SampleTime not_before);
     void onShortConnect(const Heard& heard);
     void onShortConnectAck(const Heard& heard);
     void endShort();
+    void identify();
     void drawSeq();
-    void shortSent(JobKind kind, const Sent& sent);
+    void shortSent(ControlJob kind, const Sent& sent);
     void shortTimeOut(SampleTime deadline, SampleTime decided_through);
     std::uint8_t deafClass() const;
     bool ackWaiting() const;
-    bool onAir(JobKind kind) const;  // a job of this exchange taken, not yet reported
+    bool onAir(ControlJob kind) const;  // a job of this exchange taken, not yet reported
     SampleTime exchangeSamples() const;
     static SampleTime longFrameSamples();  // the wire's longest control frame on the air
 
@@ -270,6 +290,7 @@ class CallControl {
     // The peer's callsign is proven: a long frame of the exchange carried it (wire refuses one
     // whose callsign does not hash to its sender), its Connect, ConnectAck or Ident.
     bool identified_ = false;
+    std::uint32_t identifications_ = 0;
     CallState state_ = CallState::Idle;
     std::uint32_t exchange_ = 0;  // a call or an answer; reports of earlier ones change nothing
     wire::StationHash peer_ = wire::kNoStation;
@@ -289,6 +310,7 @@ class CallControl {
     int short_attempt_ = 0;
     bool ident_unconfirmed_ = false;  // a short caller's Ident, until a DATA ACK is heard
     std::optional<wire::ControlCode> short_code_;  // the short frame awaited, at its code
+    std::optional<wire::ControlCode> setup_code_;  // a short call's frame 4 code, once named
     std::optional<AnswerWindow> answer_window_;
     RungCode first_rung_{1};   // the setup's: data_rung, or a short call's pick
     std::deque<Queued> jobs_;  // to take

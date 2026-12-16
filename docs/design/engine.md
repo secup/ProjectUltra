@@ -20,6 +20,15 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   `FrameSent`, and for a transfer `FileSent`, `FileReceived`, `TransferFailed` and `AckHeard`, each
   with its sample time, peer, and the frame's kind (decoded or failed), modulation and
   `rx::FrameEvidence`.
+  What a sweep reads of a call without the call trace:
+  - `ControlSent`: one per control frame on the air, with its `session::ControlJob` kind. Frames
+    3 and 4 carry the short code they went at. A retried Connect and a re-keyed Ident each get
+    their own.
+  - `PeerIdentified`: once per call, when the peer proves its callsign.
+  - `FrameHeard`: the code rx read the frame at. A decoded answer signature or ShortConnect also
+    carries the code it names for the next frame.
+  - `Connected`: the call's setup, the same at both ends: the Connect's seq, the first DATA rung,
+    and a short call's frame 4 code (`short_call` when there is one).
 - **`TransferEnd`:** `TransferFailed` says why, for its own end. `SendsSpent` (a frame sent
   `kMaxSends` times unacknowledged) and `NoProgress` (`kMaxBurstsWithoutProgress` answered bursts,
   no frame newly acknowledged) are the sender's. `LinkLost` (nothing from the peer for 180 s, by
