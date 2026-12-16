@@ -22,7 +22,7 @@ using test::Heard;
 using test::Transmission;
 
 // The DATA block on 16-FSK at R1/4 (480 bits in 1920: rung 1's frame before the spread modem, kept
-// here as the frame whose passes rx.md's Decode measured) and R1/2 (in 960, rung 2's).
+// here as the frame whose passes rx.md's Decode measured) and R1/2 (in 960, rung 2's before it).
 constexpr RobustShape kFskData{.modulation = Modulation::Fsk16,
                                .code = {.info_bits = kDataInfoBits, .air_bits = 4 * kDataInfoBits}};
 constexpr RobustShape kFskHalfData{
