@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -62,6 +63,40 @@ ULTRA_TEST(inverseFftUndoesForward) {
     for (std::size_t i = 0; i < data.size(); ++i) {
         CHECK_NEAR(std::abs(data[i] - original[i]), 0.0, kFftRoundOffBound);
     }
+}
+
+// The double transform is double underneath (tx's release bound certifies with it): at the
+// certified read's 65,536 points its round trip stays within double's round-off (epsilon 1.1e-16
+// times log2 N, a few 1e-15 of a unit signal; 1e-12 leaves room), where float's own is about
+// 1e-7, far over it.
+ULTRA_TEST(theDoubleFftRoundTripsAtDoublePrecision) {
+    constexpr std::size_t kLength = 65536;
+    const std::vector<Complex> signal = randomSignal(kLength, 13);
+    std::vector<DoubleFft::Value> wide(signal.begin(), signal.end());
+    std::vector<Complex> narrow = signal;
+    const DoubleFft wide_fft(kLength);
+    const Fft narrow_fft(kLength);
+    wide_fft.forward(wide);
+    wide_fft.inverse(wide);
+    narrow_fft.forward(narrow);
+    narrow_fft.inverse(narrow);
+    double wide_error = 0.0;
+    double narrow_error = 0.0;
+    for (std::size_t i = 0; i < kLength; ++i) {
+        wide_error = std::max(wide_error, std::abs(wide[i] - DoubleFft::Value(signal[i])));
+        narrow_error = std::max(narrow_error, static_cast<double>(std::abs(narrow[i] - signal[i])));
+    }
+    CHECK(wide_error < 1e-12);
+    CHECK(narrow_error > 1e-9);
+}
+
+ULTRA_TEST(theDoubleFftMatchesDirectDft) {
+    const std::vector<Complex> signal = randomSignal(64, 7);
+    const std::vector<Complex> rounded = directDft(signal);
+    std::vector<DoubleFft::Value> data(signal.begin(), signal.end());
+    DoubleFft(64).forward(data);
+    for (std::size_t k = 0; k < data.size(); ++k)
+        CHECK_NEAR(std::abs(data[k] - DoubleFft::Value(rounded[k])), 0.0, kFftRoundOffBound);
 }
 
 ULTRA_TEST(fftFirIsDelayedConvolution) {

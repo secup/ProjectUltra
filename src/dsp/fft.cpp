@@ -15,32 +15,44 @@ namespace ultra::dsp {
 
 namespace {
 
-// PocketFFT's complex type has std::complex<float>'s layout (two floats); its own c2c entry
-// point casts the same way.
-pocketfft::detail::cmplx<float>* asPocketFft(std::span<Complex> data) {
-    return reinterpret_cast<pocketfft::detail::cmplx<float>*>(data.data());
+// PocketFFT's complex type has std::complex<T>'s layout (two Ts); its own c2c entry point casts
+// the same way.
+template <typename T>
+pocketfft::detail::cmplx<T>* asPocketFft(std::span<std::complex<T>> data) {
+    return reinterpret_cast<pocketfft::detail::cmplx<T>*>(data.data());
 }
 
 }  // namespace
 
-struct Fft::Plan {
+template <typename T>
+struct BasicFft<T>::Plan {
     explicit Plan(std::size_t length) : plan(length) {}
-    pocketfft::detail::pocketfft_c<float> plan;
+    pocketfft::detail::pocketfft_c<T> plan;
 };
 
-Fft::Fft(std::size_t length) : length_(length), plan_(std::make_unique<Plan>(length)) {}
-Fft::~Fft() = default;
-Fft::Fft(Fft&&) noexcept = default;
-Fft& Fft::operator=(Fft&&) noexcept = default;
+template <typename T>
+BasicFft<T>::BasicFft(std::size_t length)
+    : length_(length), plan_(std::make_unique<Plan>(length)) {}
+template <typename T>
+BasicFft<T>::~BasicFft() = default;
+template <typename T>
+BasicFft<T>::BasicFft(BasicFft&&) noexcept = default;
+template <typename T>
+BasicFft<T>& BasicFft<T>::operator=(BasicFft&&) noexcept = default;
 
-void Fft::forward(std::span<Complex> data) const {
+template <typename T>
+void BasicFft<T>::forward(std::span<Value> data) const {
     assert(data.size() == length_);
-    plan_->plan.exec(asPocketFft(data), 1.0f, true);
+    plan_->plan.exec(asPocketFft(data), T{1}, true);
 }
 
-void Fft::inverse(std::span<Complex> data) const {
+template <typename T>
+void BasicFft<T>::inverse(std::span<Value> data) const {
     assert(data.size() == length_);
-    plan_->plan.exec(asPocketFft(data), 1.0f / static_cast<float>(length_), false);
+    plan_->plan.exec(asPocketFft(data), T{1} / static_cast<T>(length_), false);
 }
+
+template class BasicFft<float>;
+template class BasicFft<double>;
 
 }  // namespace ultra::dsp
