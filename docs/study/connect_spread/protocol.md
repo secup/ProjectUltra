@@ -93,11 +93,25 @@ grid. No second extension. A point still open holds the decision for review.
 
 ## Analysis
 
-Use the R1 analyzer at `6ec79d2f`. For each paired curve run `paired_outcomes.py` with
-`--arms fsk16 spread --by tx --shift --fer 0.1 --exact` and again at 0.5. For each
+Use the analyzer at `0243d1fa79a3b8fa85242d96c992cb0436b75791` for all calculations.
+Verify both files with LF line endings before collecting data.
+
+| File | SHA-256 |
+| --- | --- |
+| `tools/ofdm_fer/paired_outcomes.py` | `069a4ed899e972cde864559286df5fa350343699bc528907b06549d440ec09d5` |
+| `tools/sweep_common/sweep_statistics.py` | `814af4bbe356bde56d378fbc99c9fbccdf94bd9c1eafeb4a77645f7de1f08f68` |
+
+Hash the raw 18-column outcomes as written. For these control trials both reading fields
+(`bit_information` and `carrier_snr_db`) must be empty on every row. As a preflight check,
+feed the reader paired synthetic fixtures from both writers. Require the same pairs and
+exact S10 and S50 results for 16 columns and 18 columns with empty readings. Keep all
+columns in the study files.
+
+For each paired curve run `paired_outcomes.py` with
+`--arms fsk16 spread --by tx --state 68801 --shift --fer 0.1 --exact` and again at 0.5. For each
 stratum use `--joint` with Good, Moderate and Poor in that order in place of `--shift`.
-Each input to the joint analysis contains both arms of one complete curve. Verify that the
-paired files retain the 16-column header expected by this analyzer before starting.
+Each input to the joint analysis contains both arms of one complete curve. Keep the same
+state for the joint analysis.
 
 S10 and S50 are the first crossings in increasing SNR order of 10% and 50% frame error
 rate. Interpolate linearly in logit space with the half-frame hold at the endpoints.
