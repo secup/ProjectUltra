@@ -20,14 +20,12 @@ using test::Air;
 using test::Heard;
 using test::Transmission;
 
-constexpr fec::CodeSpec kControl{.info_bits = 160, .air_bits = 648};
-constexpr RobustShape kLone{.modulation = Modulation::Dbpsk, .code = kControl};
+constexpr auto kLone = test::kShortControl;
 constexpr RobustShape kMember{.modulation = Modulation::Dqpsk,
                               .code = {.info_bits = 480, .air_bits = 1296}};
-// 324 symbols, longer than a member's 82: a member refused as the burst's shape waits for it, and
+// 288 symbols, longer than a member's 82: a member refused as the burst's shape waits for it, and
 // the members after it are read ahead (RobustReceiver::readAhead).
-constexpr RobustShape kLong{.modulation = Modulation::Fsk16,
-                            .code = {.info_bits = 320, .air_bits = 1296}};
+constexpr auto kLong = test::kLongControl;
 constexpr std::array<RobustShape, 3> kShapes{{kLone, kMember, kLong}};
 constexpr std::size_t kWindow = 4;  // one place more than a burst sends: its last place is empty
 

@@ -235,9 +235,9 @@ ULTRA_TEST(aRefusedMemberIsReportedAsTheNamedBurstsShape) {
 
 namespace {
 
-constexpr fec::CodeSpec kControl{.info_bits = 160, .air_bits = 648};
+constexpr fec::CodeSpec kControl = test::kShortControl.code;
 
-// What comes between a data frame A and its retry: `frames` DBPSK control frames, or one-member
+// What comes between a data frame A and its retry: `frames` spread control frames, or one-member
 // bursts of other data blocks (`data`), all decoded.
 struct Between {
     std::size_t frames = 0;
@@ -264,13 +264,13 @@ std::vector<RxEvent> aAround(Between between) {
                                     {test::randomInfo(shape.code.info_bits / 8, 1000 + k)},
                                     sync::ChirpOrder::UpDown);
         else
-            test::appendFrame(sent, Modulation::Dbpsk, kControl, 1.0, 1000 + k);
+            test::appendFrame(sent, Modulation::Spread, kControl, 1.0, 1000 + k);
     }
     append_a();
     sent.audio.resize(sent.audio.size() + 4 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 5.0, .seed = 9});
     const std::vector<RobustShape> shapes{shape,
-                                          {.modulation = Modulation::Dbpsk, .code = kControl}};
+                                          {.modulation = Modulation::Spread, .code = kControl}};
     RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
                              .known = {},
@@ -311,7 +311,7 @@ namespace {
 
 // Two-member DQPSK bursts: [A, F0], `between` x [W_k, F_k], then [A, G]; each first member at
 // -5.5 dB (refused alone, held), each second clean (+5 dB), so every burst is proven by its second
-// member. With `long_shape` the receiver also reads a 16-FSK frame of 1296 bits (6.9 s, longer
+// member. With `long_shape` the receiver also reads a spread frame of 1344 bits (6.144 s, longer
 // than the two members): each first frame then waits for it, and the second member is read ahead
 // and decodes first. The DownUp burst of 8 only sizes the epoch (24 holds), so the refused first
 // members cannot push A out by capacity before age does. A's decode with two copies, if any.
@@ -339,9 +339,7 @@ bool aJoinsAfterLostFirsts(std::size_t between, bool long_shape) {
     sent.audio.resize(sent.audio.size() + 8 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 5.0, .seed = 11});
     std::vector<RobustShape> shapes{shape};
-    if (long_shape)
-        shapes.push_back(
-            {.modulation = Modulation::Fsk16, .code = {.info_bits = 320, .air_bits = 1296}});
+    if (long_shape) shapes.push_back(test::kLongControl);
     RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
                              .known = {},

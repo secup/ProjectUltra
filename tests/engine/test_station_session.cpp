@@ -1,9 +1,11 @@
 // A session opened by the acceptance: the receiver's drift model starts again for a new peer.
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <variant>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -20,6 +22,9 @@
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/robust_frame.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/info_block.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::engine {
 
@@ -132,6 +137,55 @@ ULTRA_TEST(anAckWindowIsSetUntilTheStreamPassesItsHistory) {
     ReceiverRequest acceptance{};
     acceptance.acceptance = {session::Acceptance::FirstContact, wire::kNoStation, last + 1};
     CHECK(applyRequest(receiver, acks, acceptance, {.me = kMe}, last + 1));
+}
+
+ULTRA_TEST(aConnectOnADataOnlyModulationIsIgnored) {
+    wire::Connect connect{};
+    connect.caller = wire::makeCallsign("VE2ABC").value_or(wire::Callsign{});
+    connect.waveform_mask = robustWaveformMask();
+    const auto from = wire::hashCallsign(connect.caller);
+    const wire::ControlFrame call{7, from, kMe, connect};
+    std::vector<std::uint8_t> content(wire::controlContentBytes(call.body));
+    wire::packControl(call, content);
+    rx::RxEvent event{};
+    event.kind = rx::RxEventKind::FrameDecoded;
+    event.info.resize(content.size() + wire::kCrcBytes);
+    wire::sealInfoBlock(content, wire::pairKey(from, kMe), event.info);
+    CHECK(wire::firstContactAccepts(event.info, &kMe));
+    event.modulation = Modulation::Dqpsk;
+    CHECK(!decodedControl(event));
+    event.modulation = Modulation::Spread;
+    const auto parsed = decodedControl(event);
+    CHECK(parsed && parsed->from == from && parsed->to == kMe && parsed->seq == call.seq);
+    event.kind = rx::RxEventKind::FrameFailed;
+    CHECK(!decodedControl(event));
+}
+
+ULTRA_TEST(aDisconnectRequiresTheShortSpreadShape) {
+    const wire::ControlFrame close{9, kPeer, kMe, wire::Disconnect{}};
+    std::array<std::uint8_t, wire::kShortContentBytes> content{};
+    wire::packControl(close, content);
+    const std::uint32_t key = wire::pairKey(kPeer, kMe);
+    rx::RxEvent event{};
+    event.kind = rx::RxEventKind::FrameDecoded;
+    event.modulation = Modulation::Spread;
+    CHECK(!decodedControl(event));
+    event.info.resize(content.size() + wire::kCrcBytes);
+    wire::sealInfoBlock(content, key, event.info);
+    CHECK(wire::infoBlockAccepts(event.info, &key));
+    const auto parsed = decodedControl(event);
+    CHECK(parsed && std::holds_alternative<wire::Disconnect>(parsed->body) &&
+          parsed->seq == close.seq);
+    event.modulation = Modulation::Dqpsk;
+    CHECK(!decodedControl(event));
+    // Same peer, same prefix, but a DATA-sized block with its own valid check.
+    event.modulation = Modulation::Spread;
+    std::array<std::uint8_t, wire::contentBytes(kMember.code.info_bits / 8)> data{};
+    wire::packControl(close, std::span(data).first(content.size()));
+    event.info.resize(data.size() + wire::kCrcBytes);
+    wire::sealInfoBlock(data, key, event.info);
+    CHECK(wire::infoBlockAccepts(event.info, &key));
+    CHECK(!decodedControl(event));
 }
 
 ULTRA_TEST(theCallsFramesAreReadWithinTheStationsBudget) {

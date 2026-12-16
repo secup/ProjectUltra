@@ -21,12 +21,10 @@ using test::Air;
 using test::Heard;
 using test::Transmission;
 
-constexpr fec::CodeSpec kControl{.info_bits = 160, .air_bits = 648};
+constexpr fec::CodeSpec kControl = test::kShortControl.code;
 constexpr fec::CodeSpec kData{.info_bits = 480, .air_bits = 1296};
 constexpr RobustShape kMember{.modulation = Modulation::Dqpsk, .code = kData};
-constexpr std::array<RobustShape, 3> kShapes{{{.modulation = Modulation::Fsk16, .code = kControl},
-                                              {.modulation = Modulation::Dbpsk, .code = kControl},
-                                              kMember}};
+constexpr std::array kShapes{test::kShortControl, kMember};
 
 std::vector<std::vector<std::uint8_t>> blocks(std::size_t count, std::size_t bytes,
                                               std::uint64_t seed) {
@@ -159,14 +157,13 @@ ULTRA_TEST(aLostMemberDoesNotEndTheBurst) {
 }
 
 // A lost first member behind a long control shape (Codex's case): two DQPSK members end 164
-// symbols after the chirp, a long 16-FSK control frame 324. Member 1 decodes ahead of the long
+// symbols after the chirp, a long spread control frame 288. Member 1 decodes ahead of the long
 // hypothesis, so by its last symbol plus the receiver's lags the first's hole and member 1 are
 // out, in order, and nothing follows. A real long control frame under the same expectation still
 // decodes alone, the members read inside it dropped with their holds.
 ULTRA_TEST(aLostFirstMemberDoesNotWaitForALongerShape) {
-    constexpr RobustShape kLong{.modulation = Modulation::Fsk16,
-                                .code = {.info_bits = 320, .air_bits = 1296}};
-    const std::array<RobustShape, 4> shapes{{kShapes[0], kShapes[1], kMember, kLong}};
+    constexpr auto kLong = test::kLongControl;
+    const std::array shapes{kShapes[0], kMember, kLong};
     const Expectation two = burstExpected(2);
     Transmission sent = burstOf(2, 800);
     std::ranges::fill(member(sent, 0, kMember), 0.0F);
@@ -190,7 +187,7 @@ ULTRA_TEST(aLostFirstMemberDoesNotWaitForALongerShape) {
     CHECK(events.size() == 2);
 
     Transmission control;
-    test::appendFrame(control, Modulation::Fsk16, kLong.code, 1.0, 801);
+    test::appendFrame(control, Modulation::Spread, kLong.code, 1.0, 801);
     control.audio.resize(control.audio.size() + 8 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
     const Heard long_heard = test::overTheAir(control.audio, Air{.snr_db = 10.0, .seed = 14});
     RobustReceiver alone(sync::kWideChirp, shapes, test::sentBlocks(control.infos));
@@ -216,9 +213,9 @@ ULTRA_TEST(anExpectationSetAfterItsChirpWasFoundJudgesItWhole) {
         sent.frame_starts[0] + heard.delay +
         static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
     const std::size_t found = (chirp_end / 480 + 100) * 480;  // a second on: found, none tried
-    const std::size_t tried = (chirp_end / 480 + 500) * 480;  // a 16-FSK control frame later
+    const std::size_t tried = (chirp_end / 480 + 500) * 480;  // past the short control frame
     const Expectation lone = burstExpected(1);
-    const Expectation other = burstExpected(3, kShapes[1]);
+    const Expectation other = burstExpected(3, kShapes[0]);
     const std::size_t never = heard.audio.size();
     struct Case {
         Expectation initial;
@@ -265,7 +262,7 @@ ULTRA_TEST(aShortBurstReportsItsEmptyPlace) {
 // A control frame under a burst expectation decodes as itself and stands alone: no members.
 ULTRA_TEST(aControlFrameUnderABurstExpectationStandsAlone) {
     Transmission sent;
-    test::appendFrame(sent, Modulation::Dbpsk, kControl, 1.0, 400);
+    test::appendFrame(sent, Modulation::Spread, kControl, 1.0, 400);
     sent.audio.resize(sent.audio.size() + 8 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 10});
     const std::vector<RxEvent> events = receive(heard.audio, sent, burstExpected(3));
@@ -273,25 +270,22 @@ ULTRA_TEST(aControlFrameUnderABurstExpectationStandsAlone) {
     if (events.size() == 1) CHECK(decodedAs(events[0], sent, 0));
 }
 
-// 16-FSK members at 10 dB: a strong 16-FSK payload passes the chirp detector now and then, and a
-// chirp inside a member still to be read waits for it, then lies inside it. Each burst gives
-// exactly its members.
-ULTRA_TEST(sixteenFskBurstsGiveExactlyTheirMembers) {
-    constexpr RobustShape kFskMember{.modulation = Modulation::Fsk16,
-                                     .code = {.info_bits = 320, .air_bits = 648}};
+// Each spread burst gives exactly its members, even beside a control shape of the same modem.
+ULTRA_TEST(spreadBurstsGiveExactlyTheirMembers) {
     const std::array<RobustShape, 2> shapes{
-        {{.modulation = Modulation::Dbpsk, .code = kControl}, kFskMember}};
+        {{.modulation = Modulation::Spread, .code = kControl}, test::kHalfSlot}};
     for (std::uint64_t seed = 1; seed <= 2; ++seed) {
         Transmission sent;
-        test::appendBurst(sent, Modulation::Fsk16, kFskMember.code, 1.0,
-                          blocks(3, kFskMember.code.info_bits / 8, 600 + 10 * seed));
+        test::appendBurst(sent, Modulation::Spread, test::kHalfSlot.code, 1.0,
+                          blocks(3, test::kHalfSlot.code.info_bits / 8, 600 + 10 * seed));
         sent.audio.resize(sent.audio.size() + 2 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
         const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = seed});
         RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
-        receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
-                                 .known = {},
-                                 .burst = BurstExpectation{.member = kFskMember, .members = 3}},
-                                0);
+        receiver.setExpectation(
+            {.accepts = test::sentBlocks(sent.infos),
+             .known = {},
+             .burst = BurstExpectation{.member = test::kHalfSlot, .members = 3}},
+            0);
         std::vector<RxEvent> events;
         receiver.push(heard.audio, events);
         CHECK(events.size() == 3);
@@ -301,27 +295,25 @@ ULTRA_TEST(sixteenFskBurstsGiveExactlyTheirMembers) {
 }
 
 // A chirp inside a member is that member's payload, never a frame: here a real chirp 10 dB under
-// a 16-FSK member, inside member 1. Its candidate decides only once its longest shape (the
+// a spread member, inside member 1. Its candidate decides only once its longest shape (the
 // member's) has arrived, after member 1 has decoded and marked its span, so it gives no event.
 ULTRA_TEST(aChirpInsideADecodedMemberGivesNoEvent) {
-    constexpr RobustShape kFskMember{.modulation = Modulation::Fsk16,
-                                     .code = {.info_bits = 320, .air_bits = 648}};
     const std::array<RobustShape, 2> shapes{
         {{.modulation = Modulation::Dqpsk, .code = {.info_bits = 160, .air_bits = 656}},
-         kFskMember}};
+         test::kHalfSlot}};
     Transmission sent;
-    test::appendBurst(sent, Modulation::Fsk16, kFskMember.code, 1.0,
-                      blocks(3, kFskMember.code.info_bits / 8, 700));
+    test::appendBurst(sent, Modulation::Spread, test::kHalfSlot.code, 1.0,
+                      blocks(3, test::kHalfSlot.code.info_bits / 8, 700));
     sent.audio.resize(sent.audio.size() + 2 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
     const std::vector<float> chirp = sync::dualChirp(sync::kWideChirp, test::kPeak * 0.316);
-    const std::span<float> inside = member(sent, 1, kFskMember).subspan(2000, chirp.size());
+    const std::span<float> inside = member(sent, 1, test::kHalfSlot).subspan(2000, chirp.size());
     for (std::size_t n = 0; n < chirp.size(); ++n)
         inside[n] += chirp[n];
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 12});
     RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos),
                              .known = {},
-                             .burst = BurstExpectation{.member = kFskMember, .members = 3}},
+                             .burst = BurstExpectation{.member = test::kHalfSlot, .members = 3}},
                             0);
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);

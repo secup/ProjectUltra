@@ -1,7 +1,6 @@
 #pragma once
 
-// 16-FSK, the robust waveform's bottom rung: one of 16 orthogonal tones per 1024-sample symbol,
-// a constant envelope at the transmitter's peak (docs/design/phy.md).
+// The tone ACK's bank of 16 orthogonal tones. Each lasts one 1024-sample symbol.
 
 #include <cstddef>
 #include <cstdint>
@@ -9,7 +8,6 @@
 #include <vector>
 
 #include "dsp/fft.hpp"
-#include "phy/robust.hpp"
 #include "phy/soft_bits.hpp"
 #include "phy/symbol_grid.hpp"
 
@@ -52,8 +50,5 @@ class Fsk16Demodulator {
     std::vector<double> energies_;  // kFsk16Tones per symbol
     SoftSymbols symbols_;
 };
-
-// 16-FSK's entry in the robust-modem table (fsk16_modem.cpp).
-RobustModem fsk16Modem();
 
 }  // namespace ultra::phy

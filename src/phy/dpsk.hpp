@@ -1,8 +1,7 @@
 #pragma once
 
-// Eight-carrier differential PSK, DBPSK or DQPSK: the robust waveform above 16-FSK and the
-// Connect's modulation. 1024-sample symbols, carriers on every sixth FFT bin; a frame's first
-// symbol is the phase reference (docs/design/phy.md).
+// Eight-carrier DQPSK on rung three. The first symbol provides the phase reference.
+// Carriers sit on every sixth FFT bin of a 1024-sample symbol (docs/design/phy.md).
 
 #include <complex>
 #include <cstddef>
@@ -26,13 +25,12 @@ inline constexpr std::size_t kDpskSpacingBins = 6;
 double dpskCarrierHz(std::size_t carrier);
 
 // Coded bits one data symbol carries: every carrier's.
-std::size_t dpskBitsPerSymbol(Modulation modulation);
+inline constexpr std::size_t kDpskBitsPerCarrier = bitsPerSymbol(Modulation::Dqpsk);
+inline constexpr std::size_t kDpskBitsPerSymbol = kDpskCarriers * kDpskBitsPerCarrier;
 
-// Appends the reference symbol, then one symbol per dpskBitsPerSymbol coded bits (one bit per
-// element; each carrier's bits MSB first, carriers in frequency order). modulation: Dbpsk or
-// Dqpsk; amplitude: each carrier's.
-void dpskModulate(Modulation modulation, std::span<const std::uint8_t> bits, double amplitude,
-                  std::vector<float>& audio);
+// Append the reference and one symbol per kDpskBitsPerSymbol bits, one bit per element.
+// Carriers are in frequency order with MSB first on each. The amplitude is per carrier.
+void dpskModulate(std::span<const std::uint8_t> bits, double amplitude, std::vector<float>& audio);
 
 // The matched read of `symbols` symbols of a real frame (its reference first): each carrier's bin
 // of each symbol's FFT, symbol by symbol, carriers in frequency order (cells.size() symbols x
@@ -42,10 +40,10 @@ void dpskMatchedRead(std::span<const float> audio, std::size_t symbols,
 
 class DpskDemodulator {
    public:
-    explicit DpskDemodulator(Modulation modulation);
+    DpskDemodulator();
 
     // Soft bits (positive: 0) for the data symbols on `grid`, whose first symbol is the
-    // reference: llrs.size() must be dpskBitsPerSymbol * (grid.count - 1). The frame is read
+    // reference: llrs.size() must be kDpskBitsPerSymbol * (grid.count - 1). The frame is read
     // after mixing by -cfo_hz, then by the residual CFO its own symbols show as `residual` says.
     FrameQuality demodulate(std::span<const dsp::Complex> analytic, const SymbolGrid& grid,
                             double cfo_hz, std::span<float> llrs,
@@ -63,7 +61,6 @@ class DpskDemodulator {
     };
     ResidualReading residualCfo(const SymbolGrid& grid) const;
 
-    Modulation modulation_;
     dsp::Fft fft_;
     std::vector<dsp::Complex> work_;
     std::vector<std::complex<double>> bins_;  // kDpskCarriers per symbol; 0 where unmeasured
@@ -71,7 +68,7 @@ class DpskDemodulator {
     SoftSymbols symbols_;
 };
 
-// DBPSK's or DQPSK's entry in the robust-modem table (dpsk_modem.cpp).
-RobustModem dpskModem(Modulation modulation);
+// DQPSK's entry in the robust-modem table (dpsk_modem.cpp).
+RobustModem dpskModem();
 
 }  // namespace ultra::phy

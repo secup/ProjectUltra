@@ -191,8 +191,7 @@ RobustClipChoice robustClipChoice(Modulation modulation,
 double robustClip(Modulation modulation) {
     if (!phy::robustModem(modulation).shaped) return 1.0;
     // The rule's picks, held (theRobustClipIsTheRulesPick re-derives them).
-    constexpr std::array<std::pair<Modulation, double>, 2> kHeld{
-        {{Modulation::Dbpsk, 1.1}, {Modulation::Dqpsk, 1.2}}};
+    constexpr std::array kHeld{std::pair{Modulation::Dqpsk, 1.2}};
     const auto held = std::ranges::find(kHeld, modulation, &std::pair<Modulation, double>::first);
     assert(held != kHeld.end());
     return held->second;

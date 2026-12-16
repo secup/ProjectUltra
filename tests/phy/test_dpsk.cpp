@@ -21,7 +21,7 @@ namespace {
 // noise of these tests.
 constexpr double kCarrierAmplitude = 0.002;
 constexpr std::size_t kLead = 4800;
-constexpr std::size_t kSymbols = 81;  // a short control frame in DBPSK: 648 air bits
+constexpr std::size_t kSymbols = 81;  // 1296 air bits in DQPSK
 
 struct Frame {
     std::vector<std::uint8_t> bits;
@@ -31,13 +31,13 @@ struct Frame {
 
 // A frame at a per-carrier Es/N0 through the simulated air. A carrier of amplitude A in a
 // 1024-sample symbol against real white noise of deviation sigma: Es/N0 = 256 A^2 / sigma^2.
-Frame receive(Modulation modulation, double es_n0_db, std::uint64_t seed) {
+Frame receive(double es_n0_db, std::uint64_t seed) {
     sim::Random random(seed);
     Frame frame;
-    for (std::size_t n = 0; n < dpskBitsPerSymbol(modulation) * kSymbols; ++n)
+    for (std::size_t n = 0; n < kDpskBitsPerSymbol * kSymbols; ++n)
         frame.bits.push_back(random.uniform() < 0.5 ? 0 : 1);
     std::vector<float> audio(kLead, 0.0f);
-    dpskModulate(modulation, frame.bits, kCarrierAmplitude, audio);
+    dpskModulate(frame.bits, kCarrierAmplitude, audio);
     audio.resize(audio.size() + kLead, 0.0f);
     const double sigma = 16.0 * kCarrierAmplitude / std::sqrt(powerRatioFromDb(es_n0_db));
     sim::PathConfig path_config;
@@ -56,15 +56,15 @@ struct Score {
     FrameQuality quality;   // the last frame's
 };
 
-Score score(Modulation modulation, double es_n0_db, int frames, double cfo_error_hz = 0.0,
+Score score(double es_n0_db, int frames, double cfo_error_hz = 0.0,
             ResidualCfo residual = ResidualCfo::Significant) {
     long errors = 0;
     long bits = 0;
     double predicted = 0.0;
     FrameQuality quality{};
-    DpskDemodulator demodulator(modulation);
+    DpskDemodulator demodulator;
     for (int seed = 1; seed <= frames; ++seed) {
-        const Frame frame = receive(modulation, es_n0_db, static_cast<std::uint64_t>(seed));
+        const Frame frame = receive(es_n0_db, static_cast<std::uint64_t>(seed));
         std::vector<float> llrs(frame.bits.size());
         quality =
             demodulator.demodulate(frame.analytic, frame.grid, 7.0 + cfo_error_hz, llrs, residual);
@@ -105,23 +105,12 @@ double dqpskBitErrorRate(double eb_n0) {
 ULTRA_TEST(dpskCarriersSitOnTheirBins) {
     CHECK_NEAR(dpskCarrierHz(0), 515.625, 1e-9);
     CHECK_NEAR(dpskCarrierHz(7), 2484.375, 1e-9);
-    CHECK(dpskBitsPerSymbol(Modulation::Dbpsk) == 8);
-    CHECK(dpskBitsPerSymbol(Modulation::Dqpsk) == 16);
-}
-
-ULTRA_TEST(dbpskMeetsTheory) {
-    const Score result = score(Modulation::Dbpsk, 4.0, 40);
-    // 25920 bits: about 3 standard deviations of the measured rate.
-    CHECK_NEAR(result.error_rate, 0.5 * std::exp(-powerRatioFromDb(4.0)), 0.008);
-    CHECK_NEAR(result.predicted_rate / result.error_rate, 1.0, 0.2);
-    // The frame measures its own Es/N0.
-    CHECK_NEAR(dbFromPowerRatio(result.quality.signal_per_bin / result.quality.noise_per_bin), 4.0,
-               0.5);
+    static_assert(kDpskBitsPerSymbol == 16);
 }
 
 ULTRA_TEST(dqpskMeetsTheory) {
     const double eb_n0_db = 6.0;
-    const Score result = score(Modulation::Dqpsk, eb_n0_db + dbFromPowerRatio(2.0), 10);
+    const Score result = score(eb_n0_db + dbFromPowerRatio(2.0), 10);
     CHECK_NEAR(result.error_rate, dqpskBitErrorRate(powerRatioFromDb(eb_n0_db)), 0.004);
     CHECK_NEAR(result.predicted_rate / result.error_rate, 1.0, 0.2);
 }
@@ -129,7 +118,7 @@ ULTRA_TEST(dqpskMeetsTheory) {
 // The chirp leaves up to the multipath phantom (5.8 Hz on ITU Poor); the frame removes the rest.
 ULTRA_TEST(dqpskRemovesTheResidualCfo) {
     for (const double error : {-5.5, 5.5}) {
-        const Score result = score(Modulation::Dqpsk, 11.0, 4, error);
+        const Score result = score(11.0, 4, error);
         CHECK_NEAR(result.quality.residual_cfo_hz, -error, 0.15);
         CHECK(result.error_rate < 0.01);
     }
@@ -140,9 +129,9 @@ ULTRA_TEST(dqpskRemovesTheResidualCfo) {
 ULTRA_TEST(aResidualWithinItsNoiseIsLeftAlone) {
     for (const double es_n0_db : {-2.0, 0.0, 2.0}) {
         int applied = 0;
-        DpskDemodulator demodulator(Modulation::Dqpsk);
+        DpskDemodulator demodulator;
         for (std::uint64_t seed = 1; seed <= 40; ++seed) {
-            const Frame frame = receive(Modulation::Dqpsk, es_n0_db, seed);
+            const Frame frame = receive(es_n0_db, seed);
             std::vector<float> llrs(frame.bits.size());
             applied +=
                 demodulator.demodulate(frame.analytic, frame.grid, 7.0, llrs).residual_cfo_hz != 0.0
@@ -157,18 +146,18 @@ ULTRA_TEST(aResidualWithinItsNoiseIsLeftAlone) {
 // and removed when asked (the CRC's second reading, docs/design/rx.md) it beats keeping to the
 // chirp. Measured, 200 frames: DQPSK 3 dB 4 Hz off BER 0.227 significant, 0.202 removed.
 ULTRA_TEST(aWeakResidualIsReadAndRemovedWhenAsked) {
-    const Score gated = score(Modulation::Dqpsk, 3.0, 40, 4.0);
-    const Score removed = score(Modulation::Dqpsk, 3.0, 40, 4.0, ResidualCfo::Remove);
+    const Score gated = score(3.0, 40, 4.0);
+    const Score removed = score(3.0, 40, 4.0, ResidualCfo::Remove);
     CHECK(removed.error_rate < gated.error_rate);
     CHECK(removed.quality.residual_cfo_hz != 0.0);
     CHECK(removed.quality.residual_estimate_hz == removed.quality.residual_cfo_hz);
 }
 
 ULTRA_TEST(dpskReadsNoAbsoluteLevel) {
-    Frame frame = receive(Modulation::Dqpsk, 8.0, 7);
+    Frame frame = receive(8.0, 7);
     std::vector<float> reference(frame.bits.size());
     std::vector<float> quiet(frame.bits.size());
-    DpskDemodulator demodulator(Modulation::Dqpsk);
+    DpskDemodulator demodulator;
     demodulator.demodulate(frame.analytic, frame.grid, 7.0, reference);
     for (dsp::Complex& sample : frame.analytic)
         sample *= 1e-4f;
@@ -178,11 +167,11 @@ ULTRA_TEST(dpskReadsNoAbsoluteLevel) {
 }
 
 ULTRA_TEST(dpskGivesNoEvidenceFromSilence) {
-    Frame frame = receive(Modulation::Dbpsk, 10.0, 8);
+    Frame frame = receive(10.0, 8);
     for (dsp::Complex& sample : frame.analytic)
         sample = 0.0f;
     std::vector<float> llrs(frame.bits.size(), 1.0f);
-    DpskDemodulator(Modulation::Dbpsk).demodulate(frame.analytic, frame.grid, 7.0, llrs);
+    DpskDemodulator().demodulate(frame.analytic, frame.grid, 7.0, llrs);
     for (const float llr : llrs)
         CHECK(llr == 0.0f);
 }
@@ -190,9 +179,9 @@ ULTRA_TEST(dpskGivesNoEvidenceFromSilence) {
 // A frame cut by digital silence reads as its heard part alone (as
 // fsk16ReadsACutFrameAsItsHeardPart).
 ULTRA_TEST(dpskReadsACutFrameAsItsHeardPart) {
-    Frame frame = receive(Modulation::Dbpsk, 8.0, 9);
+    Frame frame = receive(8.0, 9);
     std::vector<float> whole(frame.bits.size());
-    DpskDemodulator demodulator(Modulation::Dbpsk);
+    DpskDemodulator demodulator;
     const FrameQuality whole_quality =
         demodulator.demodulate(frame.analytic, frame.grid, 7.0, whole);
     const std::size_t cut = frame.grid.count / 2;
@@ -204,7 +193,7 @@ ULTRA_TEST(dpskReadsACutFrameAsItsHeardPart) {
     const FrameQuality heard_quality =
         demodulator.demodulate(frame.analytic, frame.grid, 7.0, heard);
     // Step k joins symbols k - 1 and k: the heard ones are the first cut - 1.
-    const std::size_t heard_bits = (cut - 1) * kDpskCarriers;
+    const std::size_t heard_bits = (cut - 1) * kDpskBitsPerSymbol;
     double whole_sum = 0.0;
     double heard_sum = 0.0;
     for (std::size_t n = 0; n < heard_bits; ++n) {

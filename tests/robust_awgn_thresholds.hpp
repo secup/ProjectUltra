@@ -4,8 +4,7 @@
 // the cell SINR (dB) where one pass's frame error rate crosses 50 %, on the shaped envelope's own
 // scale (phy/robust.hpp, ShapedEnvelope: the matched read's, a carrier's symbol bin over the
 // noise's, the scale bit_information is on), for each frame tx keys on a shaped modulation:
-// DBPSK's control frames, short and long (tx::controlCode: 160 information bits in 648 air bits,
-// 320 in 1296), and DQPSK's DATA frame (rx::robustDataShape, rung 3: 480 in 1920). Unclipped
+// DQPSK's DATA frame (rx::robustDataShape, rung 3: 480 in 1920). Unclipped
 // frames (no peak control, the clip rule's reference), the demodulator at the exact CFO and
 // timing, one decode against the block sent (tests/phy/dpsk_trial.hpp). One copy for every
 // module's tests that price a setting against these thresholds; it holds only what they read.
@@ -39,9 +38,7 @@ struct RobustAwgnThreshold {
     double high_db;
 };
 
-inline constexpr std::array<RobustAwgnThreshold, 3> kRobustAwgnThresholds = {{
-    {Modulation::Dbpsk, 160, 648, -1.1800, -1.2412, -1.1208},
-    {Modulation::Dbpsk, 320, 1296, -1.2063, -1.2475, -1.1667},
+inline constexpr std::array<RobustAwgnThreshold, 1> kRobustAwgnThresholds = {{
     {Modulation::Dqpsk, 480, 1920, 1.1244, 1.0980, 1.1488},
 }};
 

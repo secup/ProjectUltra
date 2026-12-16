@@ -18,7 +18,7 @@ namespace ultra::session {
 
 namespace {
 
-constexpr Modulation kControl = Modulation::Fsk16;
+constexpr Modulation kControl = tx::kControlModulation;
 constexpr wire::StationHash kMe{0xeffaa8};
 constexpr wire::StationHash kPeer{0xb4dc2c};
 // Two shorter rates carrying the same 16 bytes and CRC. They must never accept a Disconnect.

@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <variant>
 #include <vector>
 
@@ -23,7 +24,10 @@ fec::CodeSpec controlCode(Modulation modulation, std::size_t content_bytes) {
         content_bytes == wire::kLongContentBytes ? kLongControlAirBits : kShortControlAirBits;
     fec::CodeSpec spec{};
     spec.info_bits = (content_bytes + wire::kCrcBytes) * 8;
-    spec.air_bits = phy::robustAirBits(modulation, air);
+    // fec accepts whole bytes. Rounding only to spread's 14-bit blocks would leave
+    // 658 bits in the short frame. The LCM is the smallest step satisfying both.
+    const std::size_t step = std::lcm(phy::robustBitsPerSymbol(modulation), std::size_t{8});
+    spec.air_bits = phy::robustAirBits(modulation, (air + step - 1) / step * step);
     return spec;
 }
 

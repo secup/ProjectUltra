@@ -69,19 +69,19 @@ Spread spread(Modulation modulation, fec::CodeSpec code, double snr_db, int seed
 
 }  // namespace
 
-// At the robust rungs' floors (AWGN, 37 Hz dial) a decoded frame read 40 samples early is found
-// within a sample: 16-FSK at -10 dB, DQPSK at -2 dB.
+// In AWGN with a 37 Hz dial offset, time a clean replica 40 samples early to within a
+// sample at low SNR on both robust modems.
 ULTRA_TEST(aFrameIsTimedWithinASampleAtItsFloor) {
-    const Spread fsk = spread(Modulation::Fsk16, {.info_bits = 320, .air_bits = 648}, -10.0, 8);
-    CHECK(fsk.found == 8 && std::abs(fsk.mean) < 0.5 && fsk.rms < 1.0);
+    const Spread half = spread(test::kHalfSlot.modulation, test::kHalfSlot.code, -13.0, 8);
+    CHECK(half.found == 8 && std::abs(half.mean) < 0.5 && half.rms < 1.0);
     const Spread dqpsk = spread(Modulation::Dqpsk, {.info_bits = 480, .air_bits = 1296}, -2.0, 8);
     CHECK(dqpsk.found == 8 && std::abs(dqpsk.mean) < 0.5 && dqpsk.rms < 1.0);
 }
 
 // A span that holds no block over the whole search gives no timing.
 ULTRA_TEST(aFrameOutsideTheSpanIsNotTimed) {
-    const Received rx = receive(Modulation::Fsk16, {.info_bits = 320, .air_bits = 648},
-                                {.snr_db = 10.0, .seed = 1}, 1);
+    const Received rx =
+        receive(test::kHalfSlot.modulation, test::kHalfSlot.code, {.snr_db = 10.0, .seed = 1}, 1);
     CHECK(!measureFrame(std::span(rx.analytic).first(5000), rx.clean,
                         {.first = rx.first, .stride = 1024.0, .cfo_hz = 37.0, .reach = 100.0}));
 }

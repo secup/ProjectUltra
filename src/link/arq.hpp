@@ -34,7 +34,7 @@ inline constexpr std::size_t kMaxOpenEpochs = 4;
 inline constexpr unsigned kWindowBaseBits = 13;
 // Sends of one frame before the transfer fails: base's, which rx bounds its held copies by.
 using ultra::kMaxSends;
-// The robust waveform's data rungs (the catalog's 16-FSK and DPSK entries).
+// The robust waveform's data rungs (the catalog's spread and DQPSK entries).
 inline constexpr int kRobustDataRungs = static_cast<int>(std::count_if(
     kRungs.begin(), kRungs.end(), [](const Rung& r) { return r.waveform != Waveform::Ofdm; }));
 // Bursts in a row, across rung changes, with no frame newly acknowledged before the transfer fails

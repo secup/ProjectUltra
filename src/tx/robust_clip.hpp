@@ -67,8 +67,7 @@ struct RobustClipChoice {
 RobustClipChoice robustClipChoice(Modulation modulation,
                                   std::span<const RobustFrameThreshold> frames);
 
-// The held pick: the clip ratio a robust modulation's frames are controlled at (Fsk16, Dbpsk or
-// Dqpsk); 1 for a modem without a descriptor.
+// The held clip ratio, unity for a constant-envelope modem.
 double robustClip(Modulation modulation);
 
 }  // namespace ultra::tx

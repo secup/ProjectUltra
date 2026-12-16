@@ -5,7 +5,6 @@
 #include <cassert>
 
 #include "phy/dpsk.hpp"
-#include "phy/fsk16.hpp"
 #include "phy/spread.hpp"
 
 namespace ultra::phy {
@@ -46,8 +45,7 @@ bool SymbolReread::reread(std::span<const float> air_posterior, std::span<float>
 }
 
 std::span<const RobustModem> robustModems() {
-    static const std::array<RobustModem, 4> modems{fsk16Modem(), dpskModem(Modulation::Dbpsk),
-                                                   dpskModem(Modulation::Dqpsk), spreadModem()};
+    static const std::array modems{dpskModem(), spreadModem()};
     return modems;
 }
 

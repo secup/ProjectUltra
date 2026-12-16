@@ -125,13 +125,10 @@ last member skips (and is resent the next round).
 
   | Modem | read | pass | Measured |
   | --- | --- | --- | --- |
-  | 16-FSK | 3 541 | 339 | R1/4, AWGN -13.5 dB: read 46.1 ms, pass 4.41 ms, the loaded worsts over six points |
-  | DBPSK | 3 541 | 339 | inherited from 16-FSK, unmeasured; no v2 station sends DBPSK |
   | DQPSK | 2 816 | 963 | rung 3 itself, AWGN -5 and -4.5 dB, 250 ppm and ITU Good: read 36.66 ms (the deciding push, both CFO readings), pass 12.53 ms (one outlier in 7 684; p99 2.65 ms), the loaded worsts |
   | spread | 13 838 | 785 | rung 1 DATA, AWGN, 250 ppm and ITU Good: read 180 ms, pass 10.2 ms, the loaded worsts |
 
-  A 16-FSK frame's worst, the read and seven passes, is 5 914 samples, with a join chain 8 626;
-  both inside ofdm.read. A spread frame's read and seven passes is 13 838 + 7 x 785 = 19 333, over
+  A spread frame's read and seven passes is 13 838 + 7 x 785 = 19 333, over
   decode_bound: as a burst's last frame it runs five passes (17 763), the sixth (18 548) not. A
   refused DQPSK frame, both CFO readings and seven passes each, is 2 x 2 816 + 14 x 963 = 19 114,
   over the bound by its one worst pass: the second reading runs five of its seven (17 188; a sixth
@@ -173,8 +170,8 @@ then). Every period has the first one's size. One `period()`:
   revokes it until the key edge (`CallControl::nextJobAt`); it is rendered
   (`tx::renderJob`, a VOX lead-in of `vox_attack` + 10 ms) and submitted.
 
-The receiver is built with every control shape a call can carry: 16-FSK and DBPSK, 320/1296 and
-160/648; the acceptance decides what counts. `CallSettings::deaf_after` is
+The receiver is built with both spread control shapes, 320/1344 and 160/672.
+The acceptance decides what counts. `CallSettings::deaf_after` is
 `audio::deafAfterBound(keying, period)`. `reply_slack` is the protocol's answer envelope,
 `session::kMaxAnswerLateness` (1.5 s): a caller cannot know its peer's timing, so every station
 keeps its own worst answer lateness within it. `engine::answerLateness(settings, period)` sums
@@ -263,7 +260,7 @@ progress never decides it. Both receivers' events are published before the progr
    the only one), so every found burst of the call ends in exactly one `last` event, all members
    failed included, within `RobustReceiver::closureLag(expectation)` past the burst's last place,
    plus the engine's push cadence; that bound is counted in `answerLateness`. A chirp inside a
-   decoded frame (a 16-FSK phantom) ends with no event: no burst, no ACK. The engine never infers a
+   decoded frame ends with no event: no burst, no ACK. The engine never infers a
    burst from elapsed time; late evidence for a closed burst makes no second ACK or rate reading. A
    lone control frame is no burst.
 2. DATA members of the call (data key, this epoch) go to `ArqReceiver::receive`; a duplicate still

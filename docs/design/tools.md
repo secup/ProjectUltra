@@ -11,11 +11,10 @@ executable under `tools/`, built with the modules.
 Known robust frames over an analog path, real or simulated, without any protocol: both ends draw
 the same plan, so the reader knows every frame that was sent.
 
-- **The plan** (`tools/frame_probe/plan.hpp`): `--repeats` rounds of every robust frame a session
-  sends: the 16-FSK connect (320/1296), the 16-FSK control frame (160/648), the DBPSK connect
-  and fast connect (320/1296, 320/648), the DBPSK and the DQPSK control frames (160/648,
-  160/656). Each information block is drawn from its place in the plan; 2 s of silence lead and
-  trail, 1 s between frames. Five rounds take about 2.5 minutes.
+- **The plan** (`tools/frame_probe/plan.hpp`) sends the long spread frame (320/1344)
+  and the short one (160/672) in each round. Both ends must use the same plan version.
+  There are 2 s of silence at each end and 1 s between frames by default. Five rounds
+  take 71.293 s. Captures of the older six-shape plan need a reader from that build.
 - **`frame_probe make --out probe.wav`** writes it: 48 kHz, 16-bit, mono, every frame at `--peak`
   (0.5 of full scale) as a one-member `tx::robustBurst`, its chirp in `--order`: `up-down` (a
   Connect's, the default: the same audio as before the option), `down-up` (link's mark on a data
@@ -82,7 +81,7 @@ the same plan, so the reader knows every frame that was sent.
   keeps the recording (a WAV, or a raw `.f32` by its extension).
 - `--drive-db D` (sim) sets the sending radio's audio gain against the level where the probe's
   peak just reaches PEP, as an operator sets it: the truth stays the radio's PEP over the noise
-  (the dial), so the readings show what a mis-set level delivers. Measured (AWGN, 5 repeats,
+  (the dial), so the readings show what a mis-set level delivers. Measured with the retired six-shape plan (AWGN, 5 repeats,
   seed 5):
   - underdriven by 6 dB, every frame arrives 5.4-5.6 dB weaker (the PA compresses 0.5 dB at PEP)
     and reads so: a reading that low on a real path points at the level, not the channel;
@@ -105,11 +104,11 @@ Pi5 (player) -> IONOS channel simulator -> the recording laptop.
 2. Set the IONOS: AWGN, a dial SNR, offset 0. Start recording on the laptop at 48 kHz (any
    recorder that writes a WAV, or the Windows capture probe's raw `.f32`), then play the file on
    the Pi5 (`aplay -D <device> probe.wav`), and stop the recording after it ends.
-3. Read the IONOS's input level while the first frame plays. Every frame leaves at the same peak.
-   The first one, the 16-FSK connect, has a constant envelope from 2.0 to 10.1 s into the file, so
-   it reads like a sine at the peak:
-   - with firmware 2.06, `INPUT_MVPP_MAXHOLD` (`STATUS`);
-   - on older firmware, the front panel's `Lvl`, read by eye (write down that it was).
+3. Read the IONOS input peak V in mV p-p during the first long spread frame. With the
+   default lead, the frame starts at 2.000 s and ends at 9.365 s. The chirp has gaps
+   between sweeps. Use the peak reading over the frame.
+   - With firmware 2.06 use `INPUT_MVPP_MAXHOLD` (`STATUS`).
+   - With older firmware read the front panel's `Lvl` by eye and record that method.
 4. `frame_probe read --in capture.wav --ionos-dial-db D --ionos-input-mvpp V`.
 
 The IONOS's dial is the S:N of a 1000 mV p-p sine over its fixed noise floor, so the channel SNR
@@ -118,8 +117,9 @@ waveform; `read` prints its readings against that. Then `frame_probe sim --snr-d
 SNR gives the simulator's prediction: the decoded counts, the SNR and the CFO should agree, and
 where they do not, the simulator (or the reading) is what is wrong.
 
-Measured (2026-12-13, the IONOS on firmware it set itself: MPG 20, CCIR Good, two paths 0.5 ms apart;
-no serial control, so the level, not the dial, set the SNR):
+The 2026-12-13 measurements below used the retired six-shape plan. The IONOS selected
+MPG 20, CCIR Good, with two paths 0.5 ms apart. Without serial control, the measured
+level set the SNR.
 
 - The truth: a 16-tone multitone at peak 0.38 played for 4 minutes before the frames, its received
   power over the noise of the pre-roll, on our scale (PEP = peak^2 / 2, its PEP 6.77 dB over its
@@ -517,7 +517,7 @@ exits 2.
   a 20-frame one meeting both; the one-seed smoke verdicts: a clean call passes, a failed call, a
   missing direction, a frame without its reading, an invalid or out-of-bound CFO fail; and the
   parsing), three command lines that must be refused, the AWGN cell with its timeout set just
-  before its connection (16.7 s), which must not count, and the Good cell under
+  before two long spread frames can finish (14.5 s), which must not count, and the Good cell under
   `--require-judged 1`, which one seed cannot meet.
 
 The gate, seeds 1-20 per cell, each row one command:
@@ -572,7 +572,7 @@ naming what it refuses above the usage.
 - **The output.** One markdown row per SNR: delivered seeds; goodput median, min and max and the
   transfer's median and max seconds (delivered runs only); the connect time's median; A's
   key-downs (mean over every run: CONNECTs, bursts); B's frames decoded of found per robust modem
-  (16-FSK, DBPSK, DQPSK, spread: phy's robust-modem table, in its order), every run; B's TransferFailed count; A's ACK windows (answered,
+  (DQPSK then spread, in phy's table order), every run; B's TransferFailed count; A's ACK windows (answered,
   decoded, all), the share A heard no ACK in (unanswered windows) and the ACK faults (a window set
   too late to search, a decoded word that answered nothing: the call's logic, not the channel);
   and the seeds not delivered, each with its details on stderr. A failed seed's cause is the
@@ -606,10 +606,8 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
 - **The medians** are each column's upper middle of 20 (the 11th smallest), sorted on its own: the
   goodput's and the seconds' medians can come from different seeds (Good -8 dB: 8192 bits over
   276 s is 29.7 bps, not the 30.2 shown).
-- **Ceilings** (SPEC): the raw information rate of the robust data rungs, 4 bits per 1024-sample
-  16-FSK symbol (187.5 bps coded), is 46.9 bps at R1/4 (rung 1 then; the spread modem's rung-1
-  frame carries the same 480 bits in the same 10.24 s) and 93.75 bps at R1/2 (rung 2, the same
-  for its spread frame in 5.12 s); a row above 46.9 bps ran rung 2 for part of its transfer. Shannon's limit in 3 kHz at the
+- **Ceilings** (SPEC): the first two rungs carry 480 information bits in 10.24 and 5.12 s
+  respectively. Their rates before overhead are 46.875 and 93.75 bps. Shannon's limit in 3 kHz at the
   channel SNR (peak over noise, which a constant envelope's average power equals): 412 bps at
   -10 dB, 265 at -12, 970 at -6 and 637 at -8.
 - **v1** (its GUI gate, 2026-11-22, the same span: the sender's transfer; 1 KB at 7.3 Hz on its
@@ -756,21 +754,34 @@ robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor] [
            [--clock-ppm 0] [--frames 200] [--seed 1] [--jobs 1] [--require-fer F] [--outcomes FILE [--tx-label NAME]]
            [--read-budget BOUND:READ:PASS] [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
 robust_fer --self-test
+robust_fer --control connect|answer|disconnect --modem spread --seed N --frames N --snr-db S[,S...]
+           [--jobs N] [--fading awgn|good|moderate|poor] [--dial-hz HZ] [--clock-ppm PPM]
+           [--if-filter LOW,HIGH[,SKIRT[,TILT]]] [--outcomes FILE]
+robust_fer --control listen|peer --modem spread --seed N --frames N [--jobs N]
+robust_fer --control self-test
 ```
+
+The control sweep uses the station's shapes, wire acceptance and slowest-station
+read budget. Signal frames use seeds 72001 through 72500. Each listening trial
+covers one minute of noise, with first-contact acceptance for `listen` and the
+peer's key for `peer`. These trials use seeds 72501 through 74000. A run must
+fit within its seed range. The CSV records the live decision separately from
+work done on end of input. A wrong acceptance, including the right bytes on the
+wrong modem, or a first exact acceptance only at end of input gives exit 3.
+A missed frame alone is a measurement. For the original paired study and its two
+modems, use `67f2b434` and the protocol at `3fb0cbbc`.
 
 - **Rungs**: 1 spread R3/14, 2 spread R3/7, 3 DQPSK R1/4: a 480-bit block each, 10.24, 5.12 and
   2.58 s a frame after its 1.2 s chirp (rx.md, Data shapes), each the station's own DATA frame to
   a receiver holding the station's shapes. The row names the frame: its rung, its modem and its
-  code rate (`1 spread R3/14`). DBPSK carries control frames only, so it has no row here:
-  frame_probe reads them.
+  code rate (`1 spread R3/14`).
 - **The SNR is connect_sweep's and transfer_sweep's `--snr-db`.** The radios are theirs
   (`sweep::stationConfig`: each radio's PEP 0.5 through its ALC and PA, the modem's peak 0.5,
   each receiver's noise floor, PTT by CAT, the dials and the cards each off by half of `--dial-hz`
   and `--clock-ppm` in opposite directions), and the pair's SNR is the channel SNR: the sending
   radio's output PEP over the receiving radio's noise in 3 kHz (sim.md, The SNR scale). A row at
-  -12 dB AWGN is the M2 gate's -12 dB, one at -10 dB the M3 gate's. 16-FSK's and the spread
-  modem's constant envelopes sit at the PEP (16-FSK's Es/N0 is the SNR + 18.06 dB, 10 log10(3000 x
-  1024 / 48000)); DQPSK's eight carriers ride under their peak. Every row checks the scale: its last columns are the
+  -12 dB AWGN is the M2 gate's -12 dB, one at -10 dB the M3 gate's. The spread modem has constant envelope.
+  DQPSK's eight carriers ride under their peak. Every row checks the scale: its last columns are the
   receiver's own reading of each chirp (rx.md, Measure).
 - **The judge reads rx's events in the order rx produced them.** An acceptance is a FrameDecoded
   event whose block the wire accepts as a station's session would: a DATA-sized block sealed with
@@ -822,8 +833,8 @@ robust_fer --self-test
   on every shape rx tries on the frame's chirp (a station's rows differ by modem, rx.md, Decode
   costs per modem; the option prices them alike, so one run checks one modem's row). A frame
   is its burst's last, so its budget is BOUND: its first read is charged and always runs, the other
-  reading and each later pass run while what was spent and their cost fit (16-FSK's pair
-  3541:339 under 18144 affords all seven later passes, the spread modem's 13838:785 five). Every
+  reading and each later pass run while what was spent and their cost fit (at 13838:785 the
+  spread modem can afford five later passes under 18144). Every
   row (its last column) and every crossing line names the budget, or "no budget". A capped run
   and an uncapped one on the same seeds and SNR pair frame by frame through `--outcomes` under two
   `--tx-label` names (`paired_outcomes.py --by tx`); the budget is not in the outcomes' key, so the
@@ -836,8 +847,8 @@ robust_fer --self-test
   frame rides. None when absent: the audio passes as
   it arrives. #248's 2.4 kHz filter is `300,2700,150`, tilted `300,2700,150,-6` or `...,6`. The
   filter shapes the noise with the signal (sim.md, Receiver), so in-band SNR is unchanged and what a
-  row measures is the modem's band against the skirts and the tilt: 16-FSK's tones span
-  468.75-2578.125 Hz (bins 10-55 of 1024 at 48 kHz, every third), the spread modem's MSK chips
+  row measures is the modem's band against the skirts and the tilt: DQPSK's carrier centres
+  span 515.625-2484.375 Hz, the spread modem's MSK chips
   320-2680 Hz (99 % of their power, phy.md). Every row (its last column) and every crossing line names the
   filter, or "none".
 - **The output.** One markdown row per rung and SNR: frames decoded, the FER and its 95 % Wilson
@@ -890,7 +901,7 @@ robust_fer --self-test
   DQPSK R1/4 at 0 dB AWGN end to end: decoded, its chirp's reading within 4 of its law's standard
   deviations of the plan's SNR, connect_sweep's bound, and the same twice for one seed; nothing
   decoded at -40 dB), a smoke run (DQPSK R1/4 at 10 dB AWGN, 4 frames over two jobs, every one
-  decoded), the same for rung 1 (spread) at -10 dB, and thirteen command lines it must refuse.
+  decoded), the same for rung 1 (spread) at -10 dB, and command lines it must refuse. The control tests check all three spread frames end to end and reject the retired modem option.
 
 Measured (2026-12-15, v2 at e0bf78b7, macOS, Release; 200 frames a point, seeds 52001-52200, dial
 7.3 Hz, 0 ppm), when rungs 1 and 2 were 16-FSK R1/4 and R1/2 (the spread modem's rows: phy.md, R1

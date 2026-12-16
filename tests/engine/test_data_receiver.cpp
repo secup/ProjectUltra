@@ -182,7 +182,7 @@ ULTRA_TEST(theExpectationAcceptsEachFrameUnderItsKey) {
     wire::packControl(disconnect, control);
     std::vector<std::uint8_t> control_block(control.size() + wire::kCrcBytes);
     wire::sealInfoBlock(control, wire::pairKey(kA, kB), control_block);
-    const auto code = tx::controlCode(Modulation::Fsk16, control.size());
+    const auto code = tx::controlCode(tx::kControlModulation, control.size());
     CHECK(expected.accepts(control_block, code));
     CHECK(!expected.accepts(control_block, {.info_bits = code.info_bits, .air_bits = 224}));
     CHECK(!expected.accepts(control_block, {.info_bits = code.info_bits, .air_bits = 336}));
@@ -211,9 +211,12 @@ ULTRA_TEST(theFileIsAssembledFromTheDeliveredFrames) {
 }
 
 ULTRA_TEST(aControlFrameIsNotData) {
-    rx::RxEvent control{};
-    control.code = tx::controlCode(Modulation::Fsk16, wire::kShortContentBytes);
-    CHECK(!engine::DataReceiver::isData(control));
+    for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes}) {
+        rx::RxEvent control{};
+        control.modulation = tx::kControlModulation;
+        control.code = tx::controlCode(control.modulation, bytes);
+        CHECK(!engine::DataReceiver::isData(control));
+    }
     CHECK(engine::DataReceiver::isData(rung1Event(0, std::nullopt)));
 }
 

@@ -37,20 +37,20 @@ inline double dpskTrialSigma(double cell_sinr) {
 
 // The soft bits (positive: 0) the demodulator reads from a frame of `bits` (one per element) at
 // `cell_sinr`, the channel's noise drawn from `seed`.
-inline std::vector<float> dpskTrial(Modulation modulation, std::span<const std::uint8_t> bits,
-                                    double cell_sinr, std::uint64_t seed) {
+inline std::vector<float> dpskTrial(std::span<const std::uint8_t> bits, double cell_sinr,
+                                    std::uint64_t seed) {
     std::vector<float> audio(kDpskTrialLead, 0.0F);
-    dpskModulate(modulation, bits, kDpskTrialAmplitude, audio);
+    dpskModulate(bits, kDpskTrialAmplitude, audio);
     audio.resize(audio.size() + kDpskTrialLead, 0.0F);
     const Received received =
         throughChannel(audio, sim::PathConfig{}, dpskTrialSigma(cell_sinr), sim::Random(seed));
-    DpskDemodulator demodulator(modulation);
+    DpskDemodulator demodulator;
     std::vector<float> llrs(bits.size());
     const auto stride = static_cast<double>(kRobustSymbolSamples);
     demodulator.demodulate(received.analytic,
                            {.first = static_cast<double>(kDpskTrialLead) + received.delay,
                             .stride = stride,
-                            .count = bits.size() / dpskBitsPerSymbol(modulation) + 1},
+                            .count = bits.size() / kDpskBitsPerSymbol + 1},
                            0.0, llrs);
     return llrs;
 }
@@ -58,8 +58,7 @@ inline std::vector<float> dpskTrial(Modulation modulation, std::span<const std::
 // Whether one frame of `codec`'s code decodes in one pass at `cell_sinr`: an information block
 // drawn from `seed`, encoded, read as dpskTrial reads it (the channel's noise from `seed` too) and
 // decoded once against the block sent.
-inline bool dpskFrameDecodes(Modulation modulation, fec::Codec& codec, double cell_sinr,
-                             std::uint64_t seed) {
+inline bool dpskFrameDecodes(fec::Codec& codec, double cell_sinr, std::uint64_t seed) {
     const fec::CodeSpec& spec = codec.spec();
     sim::Random random = sim::Random(seed).child("information");
     std::vector<std::uint8_t> info(spec.info_bits / 8);
@@ -67,8 +66,7 @@ inline bool dpskFrameDecodes(Modulation modulation, fec::Codec& codec, double ce
         byte = static_cast<std::uint8_t>(random.next() >> 56U);
     std::vector<std::uint8_t> air((spec.air_bits + 7) / 8);
     codec.encode(info, air);
-    const std::vector<float> llrs =
-        dpskTrial(modulation, airBitsOf(air, spec.air_bits), cell_sinr, seed);
+    const std::vector<float> llrs = dpskTrial(airBitsOf(air, spec.air_bits), cell_sinr, seed);
     const fec::InfoCheck sent{.accepts =
                                   [](std::span<const std::uint8_t> decided, const void* context) {
                                       return std::ranges::equal(

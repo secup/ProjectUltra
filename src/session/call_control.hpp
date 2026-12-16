@@ -47,7 +47,6 @@ inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
 // A control frame the station decoded, parsed: its chirp's start on this station's clock.
 struct Heard {
     wire::ControlFrame frame;
-    Modulation modulation;
     SampleTime start;
 };
 
@@ -104,7 +103,7 @@ class CallControl {
     explicit CallControl(const CallSettings& settings);
 
     void takeCalls(bool on);
-    // Calls `peer` (Idle only), on 16-FSK.
+    // Calls `peer` (Idle only), on spread.
     void call(const wire::Callsign& peer);
     // Ends the call: a Disconnect once the peer hears again if it was connected; work not yet
     // taken is dropped.
@@ -194,7 +193,6 @@ class CallControl {
     std::uint32_t exchange_ = 0;  // a call or an answer; reports of earlier ones change nothing
     wire::StationHash peer_ = wire::kNoStation;
     std::uint16_t seq_ = 0;
-    Modulation modulation_ = Modulation::Fsk16;
     int attempt_ = 0;
     std::optional<SampleTime> deadline_;  // Calling: the ConnectAck's chirp starts by then
     std::optional<SampleTime> retry_at_;  // Calling: the back-off's retry, not yet queued
