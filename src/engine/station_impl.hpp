@@ -61,6 +61,8 @@ struct AcceptanceRequest {
     wire::StationHash peer = wire::kNoStation;
     SampleTime from = 0;         // the stream sample from which it holds
     std::uint16_t call_seq = 0;  // FromPeer: the call's seq, with the peer its identity
+    // The short call's frame awaited, at its code (session::CallControl::acceptanceCode).
+    std::optional<wire::ControlCode> short_code;
 };
 
 // Anything else control asks of the receiver side, applied in order before its next push: a call's

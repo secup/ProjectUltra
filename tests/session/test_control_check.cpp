@@ -46,8 +46,8 @@ wire::ControlFrame call() {
 }  // namespace
 
 ULTRA_TEST(theControlCheckRefusesAnotherCodeBeforeTheFrameIsAccepted) {
-    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer);
-    const ControlCheck first(Acceptance::FirstContact, kMe, wire::kNoStation);
+    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer, std::nullopt);
+    const ControlCheck first(Acceptance::FirstContact, kMe, wire::kNoStation, std::nullopt);
     const auto close = sealed({7, kPeer, kMe, wire::Disconnect{}});
     const auto connect = sealed(call());
     const auto short_code = tx::controlCode(kControl, wire::kShortContentBytes);
@@ -66,15 +66,15 @@ ULTRA_TEST(theControlCheckRefusesAnotherCodeBeforeTheFrameIsAccepted) {
     wire::sealInfoBlock(std::array<std::uint8_t, wire::kShortContentBytes>{}, key, malformed);
     CHECK(wire::infoBlockAccepts(malformed, &key));
     CHECK(!peer(malformed, short_code));
-    const ControlCheck reverse(Acceptance::FromPeer, kPeer, kMe);
+    const ControlCheck reverse(Acceptance::FromPeer, kPeer, kMe, std::nullopt);
     CHECK(!reverse(close, short_code));
-    const ControlCheck off(Acceptance::None, kMe, kPeer);
+    const ControlCheck off(Acceptance::None, kMe, kPeer, std::nullopt);
     CHECK(!off(connect, long_code));
 }
 
 ULTRA_TEST(theFullExchangeRefusesBothStudyKindsEvenWithTheRightKey) {
-    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer);
-    const ControlCheck first(Acceptance::FirstContact, kMe, wire::kNoStation);
+    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer, std::nullopt);
+    const ControlCheck first(Acceptance::FirstContact, kMe, wire::kNoStation, std::nullopt);
     const auto request = sealed(
         {7, kPeer, kMe,
          wire::ShortConnect{robustWaveformMask(), kNoRung, 0, 450, wire::ControlCode::Bits336}});
@@ -136,7 +136,7 @@ ULTRA_TEST(aStrongDisconnectWaitsForItsWholeCode) {
         {{kControl, kShorter}, {kControl, kOther}, {kControl, code}}};
     rx::test::Transmission sent;
     rx::test::appendBlock(sent, kControl, code, 1.0, sealed({7, kPeer, kMe, wire::Disconnect{}}));
-    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer);
+    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer, std::nullopt);
     for (const double gain : {-40.0, 0.0, 10.0}) {
         const auto heard = rx::test::overTheAir(sent.audio, {.snr_db = 30.0, .rx_gain_db = gain});
         std::array<bool, 3> tried{};
@@ -161,7 +161,7 @@ ULTRA_TEST(knownBitsApplyOnlyToTheirCode) {
     rx::test::Transmission sent;
     rx::test::appendBlock(sent, kControl, code, 1.0, sealed({7, kPeer, kMe, wire::Disconnect{}}));
     const auto heard = rx::test::overTheAir(sent.audio, {.snr_db = 30.0});
-    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer);
+    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer, std::nullopt);
     for (const auto mask_code : {kOther, code}) {
         rx::KnownBlock known{.code = mask_code,
                              .values = std::vector<std::uint8_t>(sent.infos[0].size()),
@@ -187,7 +187,7 @@ ULTRA_TEST(twoRefusedShortFramesLeaveTheNextFullCallIntact) {
     rx::test::appendBlock(sent, kControl, kOther, 1.0, close);
     rx::test::appendBlock(sent, kControl, full, 1.0, sealed(call()));
     const auto heard = rx::test::overTheAir(sent.audio, {.snr_db = 30.0});
-    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer);
+    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer, std::nullopt);
     rx::RobustReceiver receiver(sync::kWideChirp, shapes, peer);
     std::vector<rx::RxEvent> events;
     receiver.push(heard.audio, events);

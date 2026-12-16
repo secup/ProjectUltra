@@ -4,6 +4,7 @@
 // air bits as a receiver would - every control frame size tried with the pair key, accepted only
 // on the CRC - and parsed by wire; the stations' own timing is checked against each other's.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -15,6 +16,7 @@
 #include "tx/control_tx.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
+#include "wire/signature.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::session::harness {
@@ -46,9 +48,8 @@ struct OnAir {
 };
 
 // Tries one control frame size, as a receiver with the pair key would.
-inline std::optional<wire::ControlFrame> decodeAs(const tx::TxFrame& f, std::size_t content_bytes,
-                                                  std::uint32_t key) {
-    const fec::CodeSpec spec = tx::controlCode(f.modulation, content_bytes);
+inline std::optional<wire::ControlFrame> decodeAs(const tx::TxFrame& f, const fec::CodeSpec& spec,
+                                                  std::size_t content_bytes, std::uint32_t key) {
     if (spec.air_bits != f.air_bits) return std::nullopt;
     std::vector<fec::Llr> llrs(f.air_bits);
     for (std::size_t i = 0; i < f.air_bits; ++i)
@@ -66,7 +67,16 @@ inline OnAir airOf(const tx::TxJob& job, SampleTime start, std::uint32_t key) {
     const tx::TxFrame& f = job.frames.front();
     OnAir air;
     for (const std::size_t bytes : {wire::kLongContentBytes, wire::kShortContentBytes}) {
-        if (const std::optional<wire::ControlFrame> frame = decodeAs(f, bytes, key)) {
+        if (const auto frame = decodeAs(f, tx::controlCode(f.modulation, bytes), bytes, key)) {
+            air.decoded = true;
+            air.frame = *frame;
+        }
+    }
+    // The short call's frames 3 and 4, at either study code (a receiver is told which).
+    for (const wire::ControlCode code : {wire::ControlCode::Bits224, wire::ControlCode::Bits336}) {
+        const auto spec = tx::shortCallCode(code);
+        if (!spec) continue;
+        if (const auto frame = decodeAs(f, *spec, wire::kShortContentBytes, key)) {
             air.decoded = true;
             air.frame = *frame;
         }
@@ -104,6 +114,17 @@ inline Station stationOf(const char* callsign, std::uint64_t seed) {
 
 inline Heard heardOf(const OnAir& air) {
     return Heard{air.frame, air.start, air.end - air.start};
+}
+
+// A signature's info as its systematic code carries it: the first 28 or 32 air bits.
+inline HeardSignature signatureOf(const OnAir& air, wire::SignatureKind kind,
+                                  wire::ControlCode named) {
+    std::array<std::uint8_t, wire::kSignatureInfoBytes> info{};
+    for (std::size_t i = 0; i < info.size(); ++i)
+        info[i] = air.air[i];
+    if (kind == wire::SignatureKind::Call) info[3] &= 0xF0;  // RS(14, 7): the 8th nibble is parity
+    const auto signature = wire::parseSignature(info, kind);
+    return {signature.value_or(wire::Signature{}), air.start, air.end - air.start, named};
 }
 
 inline std::vector<CallEventKind> eventsOf(CallControl& control) {

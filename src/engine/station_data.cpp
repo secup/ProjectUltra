@@ -27,7 +27,8 @@ constexpr std::size_t kControlCfoKept = 8;
 }  // namespace
 
 rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station) {
-    return {.accepts = session::ControlCheck(request.kind, station.me, request.peer),
+    return {.accepts =
+                session::ControlCheck(request.kind, station.me, request.peer, request.short_code),
             .known = {},
             .read_budget = station.budget};
 }

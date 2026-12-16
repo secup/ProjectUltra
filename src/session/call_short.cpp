@@ -1,0 +1,175 @@
+// The short call (docs/design/session.md, A short call): the call signature, the answer
+// signature, then frames 3 (ShortConnect) and 4 (ShortConnectAck) at the codes the signatures
+// named. Any step that fails goes to the full Connect series (call_control.cpp).
+
+#include <algorithm>
+#include <cassert>
+#include <optional>
+#include <variant>
+
+#include "rate/short_answer.hpp"
+#include "session/call_control.hpp"
+#include "tx/control_tx.hpp"
+#include "tx/signature_tx.hpp"
+
+namespace ultra::session {
+
+namespace {
+
+constexpr SampleTime kSamplesPerMs = 48;
+
+SampleTime classSamples(std::uint8_t deaf_after_class) {
+    return SampleTime{wire::deafAfterClassMs(deaf_after_class)} * kSamplesPerMs;
+}
+
+}  // namespace
+
+std::uint8_t CallControl::deafClass() const {
+    return wire::deafAfterClass(static_cast<std::uint8_t>(announced_ / (10 * kSamplesPerMs)));
+}
+
+bool CallControl::takesSignatureCalls() const {
+    return settings_.short_attempts > 0 && taking_calls_ && state_ == CallState::Idle;
+}
+
+void CallControl::queueSignature(JobKind kind, const wire::Signature& signature,
+                                 SampleTime not_before) {
+    tx::TxJob job;
+    job.not_before = not_before;
+    job.frames.push_back(tx::signatureTxFrame(signature));
+    jobs_.push_back(Queued{kind, exchange_, std::move(job), peer_});
+}
+
+void CallControl::sendCallSignature(SampleTime not_before) {
+    short_ = ShortStep::Calling;
+    ++short_attempt_;
+    queueSignature(JobKind::CallSignature,
+                   {wire::SignatureKind::Call, peer_, deafClass(), std::nullopt}, not_before);
+}
+
+void CallControl::heardSignature(const HeardSignature& heard) {
+    if (heard.signature.kind == wire::SignatureKind::Call)
+        onCallSignature(heard);
+    else
+        onAnswerSignature(heard);
+}
+
+// The callee answers a call to it at once: the caller is unknown until frame 3.
+void CallControl::onCallSignature(const HeardSignature& heard) {
+    if (!takesSignatureCalls() || heard.signature.station != me_) return;
+    endExchange();
+    state_ = CallState::Answered;
+    short_ = ShortStep::Answering;
+    peer_ = wire::kNoStation;
+    last_peer_start_ = heard.start;
+    peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
+    peer_free_at_ = heard.start + heard.samples + peer_deaf_after_ + kReplyGuard;
+    short_code_ = heard.named;
+    queueSignature(JobKind::AnswerSignature,
+                   {wire::SignatureKind::Answer, me_, deafClass(), heard.named}, peer_free_at_);
+}
+
+void CallControl::onAnswerSignature(const HeardSignature& heard) {
+    if (short_ != ShortStep::Calling || !answer_window_) return;
+    const AnswerWindow window = *answer_window_;
+    if (heard.signature.station != window.callee || heard.start < window.from ||
+        heard.start > window.to || !heard.signature.reply_code)
+        return;
+    answer_window_.reset();
+    deadline_.reset();
+    last_peer_start_ = heard.start;
+    peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
+    peer_free_at_ = heard.start + heard.samples + peer_deaf_after_ + kReplyGuard;
+    short_ = ShortStep::Requesting;
+    short_code_ = heard.named;  // frame 4's
+    const wire::ShortConnect request{
+        .waveform_mask = robustWaveformMask(),
+        .forced_rung = kNoRung,
+        .forced_codewords = 0,
+        .deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs),
+        .answer_code = heard.named};
+    queue(JobKind::ShortConnect, request, peer_free_at_, heard.signature.reply_code);
+}
+
+// Frame 3: the caller names itself; the answer's DATA rung is picked from its reading.
+void CallControl::onShortConnect(const Heard& heard) {
+    if (short_ != ShortStep::Answering || !short_code_) return;
+    const wire::ControlFrame& frame = heard.frame;
+    const auto& request = std::get<wire::ShortConnect>(frame.body);
+    const std::optional<fec::CodeSpec> code = tx::shortCallCode(*short_code_);
+    assert(code.has_value());
+    peer_ = frame.from;
+    seq_ = frame.seq;
+    deadline_.reset();
+    notePeer(heard, request.deaf_after_ms);
+    first_rung_ = settings_.data_rung;
+    if (settings_.full_rate && code)
+        first_rung_ = rate::shortAnswerRung({.modulation = tx::kControlModulation,
+                                             .bit_information = heard.bit_information,
+                                             .air_bits = code->air_bits},
+                                            settings_.full_rate);
+    short_ = ShortStep::Accepting;
+    short_code_.reset();
+    wire::ShortConnectAck ack{};
+    ack.rung = first_rung_;
+    ack.deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs);
+    queue(JobKind::ShortConnectAck, ack, peer_free_at_, request.answer_code);
+}
+
+// Frame 4: connected at the answer's rung. The caller identifies itself in its first turn, ahead
+// of its first DATA burst: the answerer delivers nothing before it (session.md, Identification).
+void CallControl::onShortConnectAck(const Heard& heard) {
+    const wire::ControlFrame& frame = heard.frame;
+    if (short_ != ShortStep::Requesting || frame.from != peer_ || frame.seq != seq_) return;
+    const auto& ack = std::get<wire::ShortConnectAck>(frame.body);
+    endExchange();
+    notePeer(heard, ack.deaf_after_ms);
+    first_rung_ = ack.rung;
+    state_ = CallState::Connected;
+    publishSetup(CallRole::Caller);
+    emit(CallEventKind::Connected);
+    queue(JobKind::Ident, wire::Ident{settings_.me}, peer_free_at_);
+}
+
+// A short frame's report opens the wait for the peer's reply: it starts by the class (a
+// signature's) or the announced deaf-after (frame 3's) past our frame's end, 2 G + slack at most.
+void CallControl::shortSent(JobKind kind, const Sent& sent) {
+    const bool signature = kind == JobKind::CallSignature || kind == JobKind::AnswerSignature;
+    const SampleTime announced = signature ? classSamples(deafClass()) : announced_;
+    const SampleTime hears = std::max(sent.hears_again, sent.frame_end + announced);
+    const SampleTime deadline = hears + 2 * kReplyGuard + settings_.reply_slack;
+    if (kind == JobKind::CallSignature && short_ == ShortStep::Calling) {
+        answer_window_ = AnswerWindow{sent.frame_end + announced, deadline, peer_};
+        deadline_ = deadline;
+    }
+    if (kind == JobKind::AnswerSignature && short_ == ShortStep::Answering) deadline_ = deadline;
+    if (kind == JobKind::ShortConnect && short_ == ShortStep::Requesting) deadline_ = deadline;
+    if (kind == JobKind::ShortConnectAck && state_ == CallState::Answered) {
+        state_ = CallState::Connected;
+        emit(CallEventKind::Connected);
+    }
+}
+
+// A short step's deadline ran out. The callee gives up quietly; the caller tries again while its
+// short attempts allow, then the full Connect series - never before a reply it missed could have
+// ended and its sender heard again (the wire's longest frame and deaf-after stand in for them).
+void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) {
+    deadline_.reset();
+    answer_window_.reset();
+    if (short_ == ShortStep::Answering) {
+        endExchange();
+        state_ = CallState::Idle;
+        return;
+    }
+    const SampleTime after =
+        std::max(decided_through, deadline + longFrameSamples() + kMaxDeafAfter + kReplyGuard);
+    if (short_ == ShortStep::Calling && short_attempt_ < settings_.short_attempts) {
+        sendCallSignature(after);
+        return;
+    }
+    short_ = ShortStep::None;
+    short_code_.reset();
+    sendConnect(after);
+}
+
+}  // namespace ultra::session

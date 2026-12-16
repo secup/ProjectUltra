@@ -12,10 +12,12 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "rate/robust_rate.hpp"
 #include "session/control_check.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/reply_timing.hpp"
+#include "wire/signature.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::session {
@@ -38,6 +40,13 @@ struct CallSettings {
     // the same one. Rung 1 (kFirstDataRung, the catalog's most robust) by default; an OFDM rung
     // runs wideband, held for the whole call (M5 S1).
     RungCode data_rung{1};
+    // Short calls tried before the full Connect series (session.md, A short call): 0, full only,
+    // until the signature detector is gated; the target is 1, pending the owner. Any short step
+    // that fails goes straight to the full Connect.
+    int short_attempts = 0;
+    // The answerer's data rung for a short call: rate::shortAnswerRung at this full rate. Unset:
+    // data_rung.
+    rate::FullRate full_rate;
 };
 
 // The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.
@@ -53,6 +62,25 @@ struct Heard {
     wire::ControlFrame frame;
     SampleTime start;
     SampleTime samples;
+    double bit_information = 0.0;  // rx's FrameEvidence: the short call's rung pick reads it
+};
+
+// A short call's signature the station accepted (rx's event at a signature code, parsed by wire),
+// and the code this station names for the peer's next frame: frame 3's on a call, frame 4's on
+// an answer (rate's pick from the signature's reading; the engine's).
+struct HeardSignature {
+    wire::Signature signature;
+    SampleTime start;
+    SampleTime samples;
+    wire::ControlCode named;
+};
+
+// Where a short caller expects the answer signature: its chirp starting in [from, to], from the
+// callee (the receiver pins its hash).
+struct AnswerWindow {
+    SampleTime from;
+    SampleTime to;
+    wire::StationHash callee;
 };
 
 // A key-down that left the air (audio::KeyDownReport): its frames' last sample + 1, and when the
@@ -126,6 +154,9 @@ class CallControl {
     bool jobsBesidesDisconnect() const;
 
     void heard(const Heard& heard);
+    // A call addressed to this station (rx expects one while takesSignatureCalls()), or the
+    // answer inside answerWindow().
+    void heardSignature(const HeardSignature& heard);
     void sent(const Sent& sent);  // the report of the oldest job taken and not yet reported
     void advance(SampleTime decided_through);
 
@@ -156,6 +187,13 @@ class CallControl {
 
     CallState state() const { return state_; }
     Acceptance acceptance() const;
+    // The short call's frame awaited, at its code: frame 3 (with FirstContact) or frame 4 (with
+    // FromPeer). ControlCheck admits a short kind only at it.
+    std::optional<wire::ControlCode> acceptanceCode() const { return short_code_; }
+    // Whether rx should expect a call signature to this station (it pins this station's hash).
+    bool takesSignatureCalls() const;
+    // A short caller waiting for the answer signature.
+    std::optional<AnswerWindow> answerWindow() const { return answer_window_; }
     wire::StationHash peer() const { return peer_; }
     // The call's seq (meaningful while acceptance() is FromPeer): with the peer, the call's
     // identity. A renewed call (the peer called anew while connected) keeps the peer and the
@@ -163,7 +201,18 @@ class CallControl {
     std::uint16_t callSeq() const { return seq_; }
 
    private:
-    enum class JobKind : std::uint8_t { Connect, ConnectAck, Disconnect };
+    enum class JobKind : std::uint8_t {
+        Connect,
+        ConnectAck,
+        Disconnect,
+        CallSignature,
+        AnswerSignature,
+        ShortConnect,
+        ShortConnectAck,
+        Ident,
+    };
+    // Where a short call stands (none: the full exchange, or no call).
+    enum class ShortStep : std::uint8_t { None, Calling, Requesting, Answering, Accepting };
     struct Queued {
         JobKind kind;
         std::uint32_t exchange;
@@ -188,10 +237,22 @@ class CallControl {
     void timeOut(SampleTime deadline, SampleTime decided_through);  // the deadline that ran out
     void emit(CallEventKind kind);
     void publishSetup(CallRole role);
-    void queue(JobKind kind, const wire::FrameBody& body, SampleTime not_before);
+    void queue(JobKind kind, const wire::FrameBody& body, SampleTime not_before,
+               std::optional<wire::ControlCode> code = std::nullopt);
+    // The short call (call_short.cpp).
+    void sendCallSignature(SampleTime not_before);
+    void onCallSignature(const HeardSignature& heard);
+    void onAnswerSignature(const HeardSignature& heard);
+    void queueSignature(JobKind kind, const wire::Signature& signature, SampleTime not_before);
+    void onShortConnect(const Heard& heard);
+    void onShortConnectAck(const Heard& heard);
+    void shortSent(JobKind kind, const Sent& sent);
+    void shortTimeOut(SampleTime deadline, SampleTime decided_through);
+    std::uint8_t deafClass() const;
     bool ackWaiting() const;
     bool onAir(JobKind kind) const;  // a job of this exchange taken, not yet reported
     SampleTime exchangeSamples() const;
+    static SampleTime longFrameSamples();  // the wire's longest control frame on the air
 
     CallSettings settings_;
     wire::StationHash me_;
@@ -216,8 +277,13 @@ class CallControl {
     SampleTime peer_deaf_after_ = 0;         // as the peer's latest frame announced it
     bool setup_published_ = false;           // this exchange's DataSetup
     std::optional<SampleTime> connect_end_;  // Calling: our latest Connect's end on the air
-    std::deque<Queued> jobs_;                // to take
-    std::deque<Taken> taken_;                // taken, awaiting their report
+    ShortStep short_ = ShortStep::None;
+    int short_attempt_ = 0;
+    std::optional<wire::ControlCode> short_code_;  // the short frame awaited, at its code
+    std::optional<AnswerWindow> answer_window_;
+    RungCode first_rung_{1};   // the setup's: data_rung, or a short call's pick
+    std::deque<Queued> jobs_;  // to take
+    std::deque<Taken> taken_;  // taken, awaiting their report
     std::deque<CallEvent> events_;
     std::optional<DataSetup> setup_;  // published, not yet taken: a later one replaces it
 };
