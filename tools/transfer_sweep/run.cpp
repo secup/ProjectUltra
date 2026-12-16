@@ -48,7 +48,7 @@ struct End {
     int ack_late = 0;  // nothing decoded in a window set too late to search (start 0): a fault
     SampleTime last_answered_at = -1;
     int keydowns_since_answered = 0;
-    std::vector<SampleTime> unanswered;  // decoded words that answered nothing: their starts
+    std::vector<SampleTime> unanswered;        // decoded words that answered nothing: their starts
     std::vector<engine::StationEvent> events;  // every one, in poll order (the study's calls)
 
     void take(engine::StationCore& core, char station, std::vector<Record>* log) {
