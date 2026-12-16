@@ -56,6 +56,21 @@ def verdict_time(events, clock_ppm, sender_station):
     return max(sender, receiver)
 
 
+def check_delivery(events, call, summary, name):
+    file_bytes = int(summary["file_bytes"])
+    credit = int(call["delivered_bytes"])
+    require(file_bytes > 0 and credit in (0, file_bytes), name + " invalid delivery size")
+    # The logs do not say whether the received file matched the original.
+    if credit == 0:
+        return
+    sender = SENDERS[summary["direction"]]
+    peer = "B" if sender == "A" else "A"
+    seen = {(row["station"], row["event"]) for row in events}
+    require((sender, "file_sent") in seen and (peer, "file_received") in seen and
+            not any(kind in ("call_failed", "transfer_failed") for _, kind in seen),
+            name + " unconfirmed delivery")
+
+
 def check_pair(hold, commands):
     left = rows(hold / "summary.csv")
     right = rows(commands / "summary.csv")
@@ -88,6 +103,7 @@ def check_pair(hold, commands):
             name = f"{position}-{seed}.csv"
             require((hold / name).read_bytes() == (commands / name).read_bytes(), name)
             events = rows(hold / name)
+            check_delivery(events, call, a, name)
             end = verdict_time(events, clock_ppm, SENDERS[a["direction"]])
             elapsed_samples = float(call["elapsed_s"]) * 48000
             if end is None:
