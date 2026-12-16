@@ -67,7 +67,14 @@ The runner never chooses new constants or starts the next phase.
 ### Short-call outcomes
 
 `python3 -I -B tools/sweep_common/short_call.py --state N --manifest PLAN FILE...` reads one study phase at a
-time. Keep fit and validation separate. It prints the questions present, with an explicit
+time. The reader and runner use the same scoring code. For a registered validation
+the manifest's seed range selects the phase. The reader rejects mixed phases and
+file sizes inconsistent with the phase. In a message phase it scores question 4
+only when question 3 passes. A replay after a margin refit reports both question 4
+delivery and question 5 coverage, even if one fails. Use the same starting state
+as the original run to reproduce its intervals.
+
+Keep fit and validation separate. The report gives an explicit
 `PASS`, `FAIL` or `INCONCLUSIVE` for each. Exit 0 means a valid report, 1 invalid input and 2 bad
 usage. Save the starting state and stream map with it. Each interval takes the next state from N,
 in printed order (Q4 protocol cell order, primary, then channel in AWGN, Good, Moderate, Poor order).

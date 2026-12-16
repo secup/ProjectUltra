@@ -7,9 +7,6 @@ import short_call as study
 import short_manifest as manifest
 
 Block = namedtuple("Block", "file_bytes cell start count")
-# Four validation ranges, exclusive ends. A refit is a separate decision.
-MESSAGES = {"messages": (1_080_000, 1_082_000), "after_gap": (1_084_000, 1_086_000)}
-TRANSFERS = {"bursts": (1_086_000, 1_088_000), "after_margin": (1_089_000, 1_091_000)}
 
 
 def roster(blocks):
@@ -59,7 +56,7 @@ def count_named(rows, counts, named):
 
 def messages(phase):
     """Q4's fixed grid, then only the Q3 short arm while a direction needs 224s."""
-    first, stop = MESSAGES[phase]
+    first, stop = manifest.MESSAGES[phase]
     blocks = [Block(manifest.MESSAGE, cell, first + 20 * i, 20)
               for i, cell in enumerate(manifest.GRID)]
     rows = yield from checked(blocks)
@@ -84,7 +81,7 @@ def messages(phase):
 
 def transfers(phase):
     """Q5 round robin. Stop before the next seed's cell depends on an outstanding result."""
-    seed, stop = TRANSFERS[phase]
+    seed, stop = manifest.TRANSFERS[phase]
     counts = Counter()
     cells = manifest.CODE_CELLS
     cursor = 0

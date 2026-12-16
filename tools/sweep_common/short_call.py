@@ -339,17 +339,34 @@ def first_burst(cells, states):
     return verdict(results)
 
 
-def analyze(rows, state, plan):
-    manifest.check(plan, rows)
+def analyze(rows, state, plan, expected=None):
+    phase = manifest.check(plan, rows)
+    if expected is not None and phase != expected:
+        raise ValueError("manifest does not match the requested phase")
+    if phase and not manifest.bootstrap_fits(phase, state):
+        raise ValueError("insufficient bootstrap seeds in the registered range")
     states = itertools.count(state)
     messages = [r for r in rows if r.file_bytes == MESSAGE]
     transfer = [r for r in rows if r.file_bytes == TRANSFER]
     if messages:
         cells = paired([r for r in messages if not top_up(r)])
-        print("Q3", code_choice(messages))
-        print("Q4", delivery(cells, states))
+        result = code_choice(messages)
+        print("Q3", result)
+        if phase is None or result == PASS:
+            print("Q4", delivery(cells, states))
     if transfer:
-        print("Q5", first_burst(paired(transfer), states))
+        cells = paired(transfer)
+        if phase == "after_margin":
+            print("Q4 first message", first_message(cells))
+        print("Q5", first_burst(cells, states))
+
+
+def report(paths, state, roster, expected=None):
+    """Buffer both verdicts so a later error cannot publish a partial result."""
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        with open(roster, newline="", encoding="utf-8") as source:
+            analyze(read(paths), state, source, expected)
+    return output.getvalue()
 
 
 def main():
@@ -364,11 +381,7 @@ def main():
     if state is None:
         parser.error("invalid bootstrap state")
     try:
-        # Do not publish a partial verdict if a later pair or interval is invalid.
-        with contextlib.redirect_stdout(io.StringIO()) as report:
-            with open(args.manifest[0], newline="", encoding="utf-8") as plan:
-                analyze(read(args.files), state, plan)
-        print(report.getvalue(), end="")
+        print(report(args.files, state, args.manifest[0]), end="")
     except (OSError, ValueError, OverflowError) as error:
         print(f"short_call: {error}", file=sys.stderr)
         return 1

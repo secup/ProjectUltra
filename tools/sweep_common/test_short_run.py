@@ -72,6 +72,30 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(report, "Q3 FAIL\n")
             score.assert_not_called()
 
+    def test_replay_stops_on_failed_code_choice_after_refit(self):
+        files = runner.drive("after_gap", "fake", 4, self.root, self.fake)
+        first_short = self.root / "1084000-11.csv"
+        trials = study.read([first_short])
+        write_rows(first_short, [row._replace(f3_decoded=0) for row in trials])
+        runner_report = runner.analyze("after_gap", self.root, files, 1_093_000)
+        replay = study.report(files, 1_093_000, self.root / "manifest.csv")
+        self.assertEqual(replay, runner_report)
+        self.assertIn("Q3 FAIL", replay)
+        self.assertNotIn("Q4", replay)
+
+    def test_validation_size_and_bootstrap_boundaries(self):
+        for phase, size, seed, last in (("messages", 256, 1_080_000, 1_099_975),
+                                         ("after_gap", 256, 1_085_999, 1_099_975),
+                                         ("bursts", 4096, 1_086_000, 1_099_996),
+                                         ("after_margin", 4096, 1_090_999, 1_099_996)):
+            manifest = study.manifest
+            self.assertEqual(manifest.validation_phase(seed, size), phase)
+            with self.assertRaisesRegex(ValueError, "wrong file size"):
+                manifest.validation_phase(seed, 4096 if size == 256 else 256)
+            self.assertFalse(manifest.bootstrap_fits(phase, 1_092_999))
+            self.assertTrue(manifest.bootstrap_fits(phase, last))
+            self.assertFalse(manifest.bootstrap_fits(phase, last + 1))
+
     def test_failed_writer_stops_before_topup(self):
         def failed(argv, root, log):
             raise subprocess.CalledProcessError(4, argv)
@@ -100,6 +124,45 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("Q5 PASS", report)
         self.assertNotIn("mean_s", report)
         self.assertEqual(report.count("Q4 first_message "), 16)
+
+    def test_replay_keeps_failed_delivery_beside_passing_burst(self):
+        def observed(row):
+            short = study.arm(row) == (1, 1)
+            delivered = int(not (short and row.seed == 1_089_000))
+            return row._replace(delivered=delivered, short_done=int(short), fallback=0,
+                                same_setup=1, caller_identified=1, reached_intended=1,
+                                delivered_once=delivered, early_filesent=0, idle_60s=delivered,
+                                time_s=10 * delivered, false_filesent=0, unintended_bytes=0,
+                                burst1_rung=1, burst1_named=int(short), burst1_decoded=1)
+
+        blocks, rows = walk(plan.transfers("after_margin"), self.base, observed)
+        path = self.root / "trial.csv"
+        roster = self.root / "manifest.csv"
+        roster.write_text(plan.roster(blocks), encoding="utf-8")
+        write_rows(path, rows)
+        report = runner.analyze("after_margin", self.root, [path], 1_093_025)
+        self.assertIn("Q4 first_message pooled 400 1 0", report)
+        self.assertIn("Q4 first message FAIL", report)
+        self.assertIn("Q5 PASS", report)
+        replay = subprocess.run([sys.executable, "-I", "-B", study.__file__, "--state",
+                                 "1093025", "--manifest", roster, path],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(replay.stdout, report)
+        with self.assertRaisesRegex(ValueError, "phase"):
+            runner.analyze("bursts", self.root, [path], 1_093_025)
+
+    def test_replay_refuses_mixed_phases_before_any_verdict(self):
+        blocks = [plan.Block(4096, "awgn_0", seed, 1) for seed in (1_086_000, 1_089_000)]
+        path = self.root / "trial.csv"
+        roster = self.root / "manifest.csv"
+        roster.write_text(plan.roster(blocks), encoding="utf-8")
+        write_rows(path, results(blocks, self.base, lambda row: row))
+        replay = subprocess.run([sys.executable, "-I", "-B", study.__file__, "--state",
+                                 "1093025", "--manifest", roster, path],
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(replay.returncode, 1)
+        self.assertIn("phase", replay.stderr)
+        self.assertFalse(replay.stdout)
 
     def test_loss_is_not_offset_by_gain_and_either_arm_must_be_safe(self):
         _, rows = walk(plan.transfers("after_margin"), self.base,

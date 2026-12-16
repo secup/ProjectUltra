@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Generate the Q3/Q4 paired message grid or a Q5 transfer phase, one phase per invocation."""
 import argparse
-import contextlib
 import hashlib
-import io
 import json
 import os
 import re
@@ -50,7 +48,7 @@ def collect(blocks, tool, jobs, root, run):
 
 def drive(phase, tool, jobs, root, run=invoke):
     """Write each independent plan before its trials. Never append to an earlier run."""
-    generator = plan.messages(phase) if phase in plan.MESSAGES else plan.transfers(phase)
+    generator = plan.messages(phase) if phase in manifest.MESSAGES else plan.transfers(phase)
     blocks = next(generator)
     paths = []
     with (root / "manifest.csv").open("x", newline="", encoding="utf-8") as roster:
@@ -68,36 +66,20 @@ def drive(phase, tool, jobs, root, run=invoke):
 
 
 def analyze(phase, root, paths, state):
-    """Read back saved data and require the full manifest before printing a verdict."""
-    rows = study.read(paths)
-    with (root / "manifest.csv").open(encoding="utf-8", newline="") as roster:
-        manifest.check(roster, rows)
-    with contextlib.redirect_stdout(io.StringIO()) as output:
-        if phase in plan.MESSAGES:
-            result = study.code_choice(rows)
-            print("Q3", result)
-            if result == study.PASS:
-                paired = study.paired([r for r in rows if not study.top_up(r)])
-                print("Q4", study.delivery(paired, iter(range(state, state + 25))))
-        else:
-            paired = study.paired(rows)
-            if phase == "after_margin":
-                print("Q4 first message", study.first_message(paired))
-            print("Q5", study.first_burst(paired, iter(range(state, state + 4))))
-    return output.getvalue()
+    """Score the saved files through the same reader as a standalone replay."""
+    return study.report(paths, state, root / "manifest.csv", phase)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--phase", required=True, choices=[*plan.MESSAGES, *plan.TRANSFERS])
+    parser.add_argument("--phase", required=True, choices=[*manifest.MESSAGES, *manifest.TRANSFERS])
     parser.add_argument("--tool", type=Path, required=True, help="transfer_sweep binary")
     parser.add_argument("--out", type=Path, required=True, help="new output directory")
     parser.add_argument("--commit", required=True, help="full commit of this build")
     parser.add_argument("--state", type=int, required=True, help="next unused bootstrap seed")
     parser.add_argument("--jobs", type=int, default=1)
     args = parser.parse_args()
-    n = 25 if args.phase in plan.MESSAGES else 4
-    if not 1_093_000 <= args.state <= 1_100_000 - n:
+    if not manifest.bootstrap_fits(args.phase, args.state):
         parser.error("insufficient bootstrap seeds in the registered range")
     if not 1 <= args.jobs <= 64 or not re.fullmatch("[0-9a-f]{40}", args.commit):
         parser.error("expected 1 to 64 jobs and a full commit")
