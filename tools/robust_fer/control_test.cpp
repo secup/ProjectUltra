@@ -87,6 +87,36 @@ void checkPeer() {
             "peer parse after key");
 }
 
+void checkAnswer() {
+    const auto caller = wire::hashCallsign(stationCall(kSender));
+    const auto answerer = stationCall(kReceiver);
+    const auto peer = wire::hashCallsign(answerer);
+    const auto accepts = engine::acceptanceFor(session::Acceptance::FromPeer, caller, peer);
+    wire::ConnectAck answer{};
+    answer.answerer = answerer;
+    answer.rung = kNoRung;
+    answer.deaf_after_ms = 100;
+    const auto sent = decoded({7, peer, caller, answer});
+    // A valid answer in the other direction cannot be our peer's answer.
+    auto reverse = answer;
+    reverse.answerer = stationCall(kSender);
+    const auto echo = decoded({7, caller, peer, reverse});
+    Reception heard;
+    heard.events = {echo, sent};
+    heard.notePush({1440, 0.1, {2, 0}});
+    const auto good = judgeControl(heard, sent.info, accepts);
+    require(!accepts(echo.info) && good.decoded && good.accepted == 1 && good.rejected == 1 &&
+                good.wrong == 0 && good.connects == 0,
+            "only the answer addressed back to the caller is accepted");
+
+    // The sequence, addresses and kind are identical, but the peer announces a different turn.
+    answer.deaf_after_ms += 10;
+    heard.events = {decoded({7, peer, caller, answer}), sent};
+    const auto wrong = judgeControl(heard, sent.info, accepts);
+    require(!wrong.decoded && wrong.accepted == 2 && wrong.wrong == 1 && !wrong.finish_only,
+            "a second answer cannot repair the first answer's wrong contents");
+}
+
 void checkPushes() {
     Reception heard;
     heard.notePush({480, 0.01, {}});
@@ -134,6 +164,7 @@ void checkContact() {
 int controlSelfTest() {
     checkShapes();
     checkPeer();
+    checkAnswer();
     checkPushes();
     checkContact();
     std::puts("control self-test passed");
