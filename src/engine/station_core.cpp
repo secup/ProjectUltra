@@ -18,9 +18,11 @@
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
+#include "tx/signature_tx.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
+#include "wire/signature.hpp"
 
 namespace ultra::engine {
 

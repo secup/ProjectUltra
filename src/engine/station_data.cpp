@@ -16,7 +16,9 @@
 #include "engine/station_impl.hpp"
 #include "link/turn_timing.hpp"
 #include "tx/ack_tx.hpp"
+#include "tx/signature_tx.hpp"
 #include "tx/tx_job.hpp"
+#include "wire/signature.hpp"
 
 namespace ultra::engine {
 

@@ -67,7 +67,7 @@ std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulatio
     wire::sealInfoBlock(content, wire::pairKey(frame.from, frame.to), block);
     TxFrame out{};
     out.modulation = modulation;
-    out.air.resize((spec->air_bits + 7) / 8);
+    out.air.resize(fec::airBytes(*spec));
     out.air_bits = spec->air_bits;
     fec::Codec(*spec).encode(block, out.air);
     return out;
@@ -80,7 +80,7 @@ std::vector<std::uint8_t> ofdmDescriptorAir(const wire::ControlFrame& frame) {
     std::vector<std::uint8_t> block(wire::kShortContentBytes + wire::kCrcBytes);
     wire::sealInfoBlock(content, wire::pairKey(frame.from, frame.to), block);
     const fec::CodeSpec spec = ofdmDescriptorShape(phy::kWideOfdm).code;
-    std::vector<std::uint8_t> air((spec.air_bits + 7) / 8);
+    std::vector<std::uint8_t> air(fec::airBytes(spec));
     fec::Codec(spec).encode(block, air);
     return air;
 }
