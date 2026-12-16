@@ -484,6 +484,17 @@ frame, both readings and seven later passes each, is 2 x 2,816 + 14 x 963 = 19,1
 the bound by its one worst pass: the cap lets the second reading run five of its seven (17,188; a
 sixth would be 18,151); at the pass's p99 (204 samples) all fourteen would run.
 
+Rung 2's spread frame (R3/7, 80 blocks) pays the spread row, rung 1's. Its own costs, measured the
+same way: robust_fer --rung 2 on 1622b9b3 merged with this branch at 65d3e1da (before #256's
+chirp-detector fix), 40 frames a point (seeds 57001-57040): AWGN -13 and -12.5 dB, -12.5 dB at
+250 ppm, ITU Good -11 and -9 dB; four processes at once (loaded), never throttled (get_throttled 0,
+at most 74 C), no wrong acceptance. The read, the deciding push without passes: 149.7 ms loaded
+worst (cold 100.1), 11,498 samples. A pass: 5.90 ms loaded worst (2.2-2.5 mean, 3.79 p99; cold
+3.27), 453 samples. Its worst frame, read and seven passes, is 11,498 + 7 x 453 = 14,669 samples,
+under the bound: at its own costs all seven passes would run, where the spread row lets five
+(17,763). So the row overcharges a rung-2 frame by 2,340 samples a read and 332 a pass; R2's
+read-budget cross-check measures what that costs in frames.
+
 **The cap's cost, measured (the R1 comparison's cross-check, phy.md, R1 verdict).** Each arm at its
 own S10 and S50 (rounded to 0.05 dB) on every condition, 500 frames from seed 67801, free and capped
 (`robust_fer --read-budget`: spread 18144:13838:785, 16-FSK 18144:3541:339), paired frame by frame.
@@ -549,7 +560,8 @@ and 98 of 100 chirps found).
   - check what each row's deciding push held;
   - re-time every row on the Pi the same way.
   Until then the rows are conservative (never under). A row is a modem's, so rung 2's spread frames
-  pay rung 1's (a 10.24 s frame's read and passes for a 5.12 s one): conservative too.
+  pay rung 1's (a 10.24 s frame's read and passes for a 5.12 s one): conservative too, by 2,340
+  samples a read and 332 a pass (measured above).
 - A refused frame no burst names is reported as the shape it read with most carrier SNR, but each
   modem reads on its own scale: 16-FSK and the spread modem put the whole signal in one 1024-sample
   bin, DPSK one carrier of 8 (rate's carrier offsets, 16-FSK 17.2 and DQPSK 5.56 dB at 0 dB channel
