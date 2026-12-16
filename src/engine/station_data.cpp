@@ -265,6 +265,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
         sent_event.kind = StationEventKind::FrameSent;
         sent_event.at = report.frame_end;
         sent_event.data_frames = job.data_frames;
+        sent_event.data_rung = job.rung;
         emit(sent_event);
     }
 }
@@ -328,6 +329,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
                 tx::renderJob(*job, key_down.lead_in, render_cache));
             keyed_job.kind = KeyedJob::Kind::Data;
             keyed_job.data_frames = static_cast<std::uint32_t>(job->frames.size());
+            keyed_job.rung = job->rung;
         } else {
             return;
         }
