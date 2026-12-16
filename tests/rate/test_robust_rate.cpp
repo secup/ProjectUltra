@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -50,14 +51,18 @@ ULTRA_TEST(goodputIsTheFullRateTimesTheMeanOdds) {
 // shift.
 ULTRA_TEST(sixWidthsOverTheRungAbovesX50GiveItNearlyItsFullRate) {
     const double nearly = 1.0 / (1.0 + std::exp(-6.0));
-    const DecodeCurve two = robustCurves(RungCode{2})->information;
+    const std::optional<RobustCurves> curves_two = robustCurves(RungCode{2});
+    const std::optional<RobustCurves> curves_three = robustCurves(RungCode{3});
+    const std::optional<double> shift = carrierShiftDb(Modulation::Spread, Modulation::Dqpsk);
+    CHECK(curves_two.has_value() && curves_three.has_value() && shift.has_value());
+    if (!curves_two || !curves_three || !shift) return;
+    const DecodeCurve two = curves_two->information;
     RobustRate rate(RungCode{1}, fullRate);
     rate.burst(RungCode{1}, burstAt(1, two.x50 + 6.0 * two.width, kNone, true));
     CHECK_NEAR(rate.goodput(RungCode{2}), fullRate(RungCode{2}) * nearly, 1e-9);
-    const DecodeCurve three = robustCurves(RungCode{3})->carrier_snr_db;
-    const double shift = *carrierShiftDb(Modulation::Spread, Modulation::Dqpsk);
+    const DecodeCurve three = curves_three->carrier_snr_db;
     RobustRate upper(RungCode{2}, fullRate);
-    upper.burst(RungCode{2}, burstAt(2, 0.9, three.x50 + 6.0 * three.width - shift, true));
+    upper.burst(RungCode{2}, burstAt(2, 0.9, three.x50 + 6.0 * three.width - *shift, true));
     CHECK_NEAR(upper.goodput(RungCode{3}), fullRate(RungCode{3}) * nearly, 1e-9);
 }
 
