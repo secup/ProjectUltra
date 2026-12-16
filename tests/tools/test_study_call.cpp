@@ -60,10 +60,11 @@ void keyed(std::vector<StationEvent>& events, SampleTime at, ControlJob control,
     events.push_back(event(Kind::FrameSent, at));
 }
 
-StationEvent connected(SampleTime at, wire::StationHash peer, bool short_call) {
+StationEvent connected(SampleTime at, wire::StationHash peer, bool short_call,
+                       std::uint16_t seq = 7) {
     StationEvent made = event(Kind::Connected, at);
     made.peer = peer;
-    made.seq = 7;
+    made.seq = seq;
     made.data_rung = RungCode{1};
     made.short_code = short_call ? std::optional(ControlCode::Bits224) : std::nullopt;
     made.short_call = short_call;
@@ -74,8 +75,9 @@ fec::CodeSpec shortCode(ControlCode code) {
     return tx::shortCallCode(code).value_or(fec::CodeSpec{});
 }
 
-// A clean short call from A to B: B's first ACK at 5 s, the file acknowledged at 20 s, both ends
-// idle 5 s and 8 s later. `identified_s`: when B has A's proof.
+// A clean short call from A to B: A's first DATA key-down (one frame) ends at 4.9 s, B's first ACK
+// at 5 s, the file acknowledged at 20 s, both ends idle 5 s and 8 s later. `identified_s`: when B
+// has A's proof.
 struct CleanCall {
     std::vector<StationRun> stations;
     std::vector<std::uint8_t> file = std::vector<std::uint8_t>(256, 0x5A);
@@ -90,6 +92,9 @@ struct CleanCall {
         keyed(caller.events, 3 * kSecond, ControlJob::ShortConnect, ControlCode::Bits224);
         caller.events.push_back(heard(4 * kSecond, shortCode(ControlCode::Bits336), 0.90));
         caller.events.push_back(connected(4 * kSecond, b, true));
+        StationEvent burst = event(Kind::FrameSent, 4 * kSecond + 4 * kSecond / 5);
+        burst.data_frames = 1;
+        caller.events.push_back(burst);
         caller.events.push_back(event(Kind::FileSent, 20 * kSecond));
         caller.events.push_back(event(Kind::Disconnected, 25 * kSecond));
         StationRun callee{.hash = b, .short_attempts = 1, .played_s = 3.0};
@@ -102,8 +107,10 @@ struct CleanCall {
         StationEvent identified =
             event(Kind::PeerIdentified, static_cast<SampleTime>(identified_s * kSecond));
         identified.peer = a;
+        identified.seq = 7;
         callee.events.push_back(identified);
         StationEvent data = heard(5 * kSecond - 100, fec::CodeSpec{rx::kDataInfoBits, 960}, 0.8);
+        data.evidence.start = 4 * kSecond + kSecond / 2;  // on the air from 4.5 s
         callee.events.push_back(data);
         callee.events.push_back(event(Kind::FrameSent, 5 * kSecond));  // the first ACK
         callee.events.push_back(event(Kind::FileReceived, 19 * kSecond));
@@ -124,7 +131,8 @@ ULTRA_TEST(theSceneCallsignsHashApartButTheSharedOne) {
     CHECK(hashes.size() == kSceneCallsigns.size());
     CHECK(hashOf(kSharedHashCallsign) == hashOf(kSceneCallsigns[1]));
     const Scene shared = sceneOf(Contention::SharedHash, 0);
-    CHECK(shared.callsigns.size() == 3 && shared.calls.size() == 1);
+    CHECK(shared.callsigns.size() == 4 && shared.calls.size() == 2);
+    CHECK(hashOf(shared.callsigns[3]) == hashOf(shared.callsigns[1]));
     CHECK(sceneOf(Contention::TwoCalls, 0).calls.size() == 2);
     CHECK(contentionOf("two_callers") == Contention::TwoCallers && !contentionOf("two"));
 }
@@ -192,6 +200,41 @@ ULTRA_TEST(aFullConnectAfterAShortAttemptIsAFallback) {
     keyed(call.stations[0].events, 32 * kSecond, ControlJob::Ident);
     const StudyCall scored = call.score();
     CHECK(scored.fallback && scored.retries == 1 && scored.ident_rekeys == 1);
+}
+
+// Codex's case: A's first burst is missed whole, its retry at 15 s is heard: the retry is not the
+// first burst.
+ULTRA_TEST(aMissedFirstBurstIsNotCreditedToItsRetry) {
+    CleanCall call;
+    for (StationEvent& made : call.stations[1].events)
+        if (made.kind == Kind::FrameHeard && made.code.info_bits == rx::kDataInfoBits)
+            made.evidence.start = 15 * kSecond;
+    StationEvent retry = event(Kind::FrameSent, 15 * kSecond + kSecond / 2);
+    retry.data_frames = 1;
+    auto& caller = call.stations[0].events;
+    caller.insert(caller.end() - 2, retry);  // before A's FileSent and Disconnected
+    const StudyCall scored = call.score();
+    CHECK(scored.burst1_rung == RungCode{1} && scored.burst1_named && !scored.burst1_decoded);
+}
+
+// A short attempt whose frame 4 was lost, then the full Connect under a fresh seq: B connected
+// twice, and only the full call's setup is A's.
+ULTRA_TEST(aFallbackPairsTheSetupsBySeq) {
+    CleanCall call;
+    auto& caller = call.stations[0].events;
+    auto& callee = call.stations[1].events;
+    const auto renew = [](std::vector<StationEvent>& events, wire::StationHash peer) {
+        const auto up = std::ranges::find(events, Kind::Connected, &StationEvent::kind);
+        if (up != events.end()) *up = connected(up->at, peer, false, 9);
+    };
+    renew(caller, call.stations[1].hash);  // A's only Connected is the full call's, seq 9
+    const auto up = std::ranges::find(callee, Kind::Connected, &StationEvent::kind);
+    if (up == callee.end()) return;
+    callee.insert(up + 1, connected(up->at + 1, call.stations[0].hash, false, 9));
+    for (StationEvent& made : callee)
+        if (made.kind == Kind::PeerIdentified) made.seq = 9;  // the proof is the full call's
+    const StudyCall scored = call.score();
+    CHECK(scored.same_setup && !scored.short_done && scored.delivered);
 }
 
 ULTRA_TEST(aLateHangUpFailsTheIdleCheck) {

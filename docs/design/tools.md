@@ -606,7 +606,7 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
   - `crossed`: A and B call each other.
   - `two_callers`: A and C both call B.
   - `two_calls`: A calls B while C calls D.
-  - `shared_hash`: A calls B, and a third station C has B's 24-bit hash (`N15TJZU`, found by
+  - `shared_hash`: A calls B while C calls D, and D has B's 24-bit hash (`N15TJZU`, found by
     search; a test pins it).
   A and C send on the A-to-B path, B and D on the B-to-A path; every station hears every other,
   each pair its own path.
@@ -615,8 +615,9 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
   - The run: `run` (the run id), `file_bytes`, `cell` (`--cell`), `channel`, `snr_db`, `dial_hz`,
     `clock_ppm`, `keying` (ptt|vox), `caller_short`, `callee_short`, `contention`, `seed`, `call`
     (the scene's call index).
-  - Question 4's predicate: `delivered` (all the checks below, and the caller's FileSent);
-    `same_setup` (both ends' Connected agree on seq, first rung and short code);
+  - Question 4's predicate: `delivered` (all the checks below, and the caller's FileSent). The
+    call is the caller's last Connected to the callee (a fallback's full Connect renews it) and the
+    callee's Connected at its seq. `same_setup` (those two agree on first rung and short code);
     `caller_identified` (the callee's PeerIdentified for the caller at or before its first ACK,
     its first FrameSent after Connected that no ControlSent shares); `reached_intended` (the
     callee connected to the caller and no other station did); `delivered_once` (the callee took
@@ -632,14 +633,22 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
   - Question 3: `f3_*` and `f4_*`, the reading the code was named from (`%.6f` bits per coded
     bit: the callee's read of the call signature for frame 3, the caller's read of the answer for
     frame 4), the code named and sent (air bits) and the decode. Empty when the frame never went.
-  - Question 5: `burst1_rung` (the call's first rung, from Connected: frame 4 names it in a short
-    call, `rate::shortAnswerRung`; a full Connect's is the stations' configured rung),
-    `burst1_named` (a short exchange set it) and `burst1_decoded` (every data frame the callee
-    found before its first ACK decoded). Empty when it found none.
+  - Question 5, from the caller's record: its first key-down carrying DATA after its Connected
+    (`FrameSent::data_frames` > 0). `burst1_rung` (the call's first rung, from Connected: frame 4
+    names it in a short call, `rate::shortAnswerRung`; a full Connect's is the stations'
+    configured rung), `burst1_named` (a short exchange set it) and `burst1_decoded` (the callee
+    decoded as many DATA members as it carried, repeats included, counting those that started on
+    the air between the caller's Connected and that key-down's end: sync start less the card's
+    input latency, on its clock). Members, not distinct frames: rate's pick claims a frame's decode
+    probability at the rung, each member one draw of it, and a repeat that rescues a lost copy
+    would hide a pick too bold. A burst the callee never found is sent and not decoded. Empty when
+    the caller sent none.
 - **Tests.** `test_transfer_sweep` scores hand-made event logs: a clean short call passes every
-  check with frames 3 and 4 read as above; a proof after the first ACK, another station's copy or
-  Connected, a FileSent for a file never taken, a fallback's retries and re-keyed Idents, and a
-  hang-up past 60 s each fail what they should. The scene callsigns hash apart but the shared one.
+  check with frames 3 and 4 read as above; a full Connect's proof before Connected counts; a
+  proof after the first ACK, another station's copy or Connected, a FileSent for a file never
+  taken, a fallback's retries and re-keyed Idents, a first burst the callee never found and a
+  hang-up past 60 s each fail what they should; a fallback's renewed setup pairs by seq. The scene
+  callsigns hash apart but the shared one.
 
 Measured (2026-12-13, v2 at 9ac48ebf, macOS, Release; seeds 1-20 per row, 1024 bytes). The rows,
 in order, are these invocations:

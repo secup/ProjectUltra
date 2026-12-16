@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "engine/station_core.hpp"
 #include "transfer_sweep/scene.hpp"
 #include "wire/station.hpp"
@@ -25,6 +26,7 @@ struct StationRun {
     int short_attempts = 0;
     double clock_ppm = 0.0;  // its card's: its events' times on the air (airSeconds)
     double played_s = 0.0;   // its card's audio that was not silence
+    SampleTime input_latency = 0;  // air sample j reaches its input stream at j + this
     std::vector<engine::StationEvent> events{};      // in poll order
     std::vector<std::vector<std::uint8_t>> taken{};  // every file it took, in order
 };
@@ -60,8 +62,9 @@ struct StudyCall {
     double airtime_callee_s = 0.0;
     std::optional<NamedFrame> frame3;  // the caller's ShortConnect
     std::optional<NamedFrame> frame4;  // the callee's ShortConnectAck
-    // The first data burst: the call's first rung, whether a short answer named it, and whether
-    // every data frame the callee found before its first ACK decoded (none found: absent).
+    // The first data burst, the caller's first key-down carrying DATA after it connected: the
+    // call's first rung, whether a short exchange set it, and whether the callee decoded every
+    // DATA frame it carried (absent: the caller never sent one).
     std::optional<RungCode> burst1_rung;
     bool burst1_named = false;
     bool burst1_decoded = false;

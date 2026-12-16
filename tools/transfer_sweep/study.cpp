@@ -124,19 +124,32 @@ void addShortFrames(const StationRun& caller, const StationRun& callee, StudyCal
                             .decoded = decodedAt(caller, *code4, false) != nullptr};
 }
 
-// The first burst: every data frame the callee found from its Connected to its first ACK.
-void addFirstBurst(const StationRun& callee, std::size_t connected, StudyCall& out) {
-    std::size_t found = 0;
-    bool all = true;
-    for (std::size_t i = connected + 1; i < callee.events.size() && !linkKeyDown(callee, i); ++i) {
-        if (!dataFrame(callee.events[i])) continue;
-        ++found;
-        all = all && decoded(callee.events[i]);
+// When a frame the station heard started on the air: its sync start in the input stream, less
+// the card's input latency, on the card's clock.
+double heardAirS(const StationRun& station, const Event& event) {
+    return airSeconds(event.evidence.start - station.input_latency, station.clock_ppm);
+}
+
+// The first burst, from the caller's record: its first key-down carrying DATA after `connected`,
+// and the DATA frames the callee decoded that started on the air between the caller's Connected
+// and that key-down's end. A burst the callee never found is sent and not decoded.
+void addFirstBurst(const StationRun& caller, std::size_t connected, const StationRun& callee,
+                   StudyCall& out) {
+    const auto burst = firstFrom(caller, connected, [](const Event& event) {
+        return event.kind == Kind::FrameSent && event.data_frames > 0;
+    });
+    if (!burst) return;
+    const double from_s = airS(caller, connected);
+    const double to_s = airS(caller, *burst);
+    std::size_t decoded_frames = 0;
+    for (const Event& event : callee.events) {
+        if (!dataFrame(event) || !decoded(event)) continue;
+        const double start_s = heardAirS(callee, event);
+        decoded_frames += start_s >= from_s && start_s <= to_s ? 1 : 0;
     }
-    if (found == 0) return;
-    out.burst1_rung = callee.events[connected].data_rung;
-    out.burst1_named = callee.events[connected].short_call;
-    out.burst1_decoded = all;
+    out.burst1_rung = caller.events[connected].data_rung;
+    out.burst1_named = caller.events[connected].short_call;
+    out.burst1_decoded = decoded_frames == caller.events[*burst].data_frames;
 }
 
 std::size_t copiesOf(const StationRun& station, std::span<const std::uint8_t> file) {
@@ -150,52 +163,63 @@ std::optional<std::size_t> connectedTo(const StationRun& station, wire::StationH
     });
 }
 
+// The caller's call: its last Connected to the callee (a fallback's full Connect renews it).
+std::optional<std::size_t> lastConnectedTo(const StationRun& station, wire::StationHash peer) {
+    std::optional<std::size_t> found;
+    for (std::size_t i = 0; i < station.events.size(); ++i)
+        if (station.events[i].kind == Kind::Connected && station.events[i].peer == peer) found = i;
+    return found;
+}
+
+// The callee's Connected of the call the caller connected at `seq`.
+std::optional<std::size_t> connectedAt(const StationRun& station, wire::StationHash peer,
+                                       std::uint16_t seq) {
+    return first(station, [peer, seq](const Event& event) {
+        return event.kind == Kind::Connected && event.peer == peer && event.seq == seq;
+    });
+}
+
 bool sameSetup(const Event& one, const Event& other) {
     return one.seq == other.seq && one.data_rung == other.data_rung &&
            one.short_code == other.short_code;
 }
 
-// The callee's proof of the caller in this call, at or before its first link key-down after
-// `connected` (its time on the air: the key-down's report comes after it ends). The call's span at
-// the callee runs between the Disconnecteds around `connected`: a full Connect proves the caller
-// before Connected, a short call's Ident after.
+// The callee's proof of the caller in this call (its seq: a renewed call's proof can come ahead
+// of the old call's Disconnected), at or before its first link key-down after `connected` (on its
+// clock; the key-down's report comes after it ends).
 bool identifiedBeforeAck(const StationRun& callee, std::size_t connected,
                          wire::StationHash caller) {
-    std::size_t start = 0;
-    for (std::size_t i = 0; i < connected; ++i)
-        if (callee.events[i].kind == Kind::Disconnected) start = i + 1;
-    const std::size_t end = firstFrom(callee, connected, [](const Event& event) {
-                                return event.kind == Kind::Disconnected;
-                            }).value_or(callee.events.size());
+    const std::uint16_t seq = callee.events[connected].seq;
     std::optional<SampleTime> ack;
-    for (std::size_t i = connected + 1; !ack && i < end; ++i)
+    for (std::size_t i = connected + 1; !ack && i < callee.events.size(); ++i) {
+        if (callee.events[i].kind == Kind::Disconnected) break;
         if (linkKeyDown(callee, i)) ack = callee.events[i].at;
-    for (std::size_t i = start; i < end; ++i) {
-        const Event& event = callee.events[i];
-        if (event.kind == Kind::PeerIdentified && event.peer == caller &&
-            (!ack || event.at <= *ack))
-            return true;
     }
-    return false;
+    return std::ranges::any_of(callee.events, [&](const Event& event) {
+        return event.kind == Kind::PeerIdentified && event.peer == caller && event.seq == seq &&
+               (!ack || event.at <= *ack);
+    });
 }
 
-// The call's connection: both ends' setups, who connected to the caller, the callee's proof of it.
+// The call's connection: the two ends' Connected of one call (the callee's at the caller's
+// seq), who else connected to the caller, the callee's proof of it, the first burst.
 void addConnection(std::span<const StationRun> stations, const SceneCall& call, StudyCall& out) {
     const StationRun& caller = stations[call.caller];
     const StationRun& callee = stations[call.callee];
-    const auto caller_up = connectedTo(caller, callee.hash);
-    const auto callee_up = connectedTo(callee, caller.hash);
-    out.short_done = caller_up && caller.events[*caller_up].short_call;
-    out.same_setup =
-        caller_up && callee_up && sameSetup(caller.events[*caller_up], callee.events[*callee_up]);
+    const auto caller_up = lastConnectedTo(caller, callee.hash);
+    if (!caller_up) return;
+    const Event& setup = caller.events[*caller_up];
+    out.short_done = setup.short_call;
+    addFirstBurst(caller, *caller_up, callee, out);
+    const auto callee_up = connectedAt(callee, caller.hash, setup.seq);
+    if (!callee_up) return;
+    out.same_setup = sameSetup(setup, callee.events[*callee_up]);
     bool others_connected = false;
     for (std::size_t s = 0; s < stations.size(); ++s)
         if (s != call.caller && s != call.callee)
             others_connected = others_connected || connectedTo(stations[s], caller.hash);
-    out.reached_intended = callee_up && !others_connected;
-    if (!callee_up) return;
+    out.reached_intended = !others_connected;
     out.caller_identified = identifiedBeforeAck(callee, *callee_up, caller.hash);
-    addFirstBurst(callee, *callee_up, out);
 }
 
 // The station's first Disconnected from event `from` on, within kIdleWithinS of `sent_s`.

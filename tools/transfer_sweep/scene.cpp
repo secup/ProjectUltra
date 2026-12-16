@@ -43,8 +43,9 @@ Scene sceneOf(Contention contention, std::size_t sender) {
         case Contention::TwoCalls:
             return {.callsigns = first(4), .calls = {{0, 1}, {2, 3}}};
         case Contention::SharedHash:
-            return {.callsigns = {kSceneCallsigns[0], kSceneCallsigns[1], kSharedHashCallsign},
-                    .calls = {{0, 1}}};
+            return {.callsigns = {kSceneCallsigns[0], kSceneCallsigns[1], kSceneCallsigns[2],
+                                  kSharedHashCallsign},
+                    .calls = {{0, 1}, {2, 3}}};
         case Contention::None:
             break;
     }

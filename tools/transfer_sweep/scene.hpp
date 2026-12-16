@@ -19,15 +19,15 @@ enum class Contention : std::uint8_t {
     Crossed,     // A and B call each other at once
     TwoCallers,  // A and C both call B at once
     TwoCalls,    // A calls B while C calls D
-    SharedHash,  // A calls B, and C, a third station, has B's 24-bit hash
+    SharedHash,  // A calls B while C calls D, D with B's 24-bit hash
 };
 
 // As --contention spells them: none, crossed, two_callers, two_calls, shared_hash.
 std::optional<Contention> contentionOf(std::string_view name);
 const char* contentionName(Contention contention);
 
-// The stations' names in the records, A to D, and their callsigns. The shared-hash scene's C
-// has B's hash (found by search, pinned by test); the other scenes' C does not.
+// The stations' names in the records, A to D, and their callsigns. The shared-hash scene's D
+// has B's hash (found by search, pinned by test); the other scenes' D does not.
 inline constexpr std::array<char, 4> kSceneNames{'A', 'B', 'C', 'D'};
 inline constexpr std::array<const char*, 4> kSceneCallsigns{"VE2ABC", "W1AW", "K1TTT", "K7RA"};
 inline constexpr const char* kSharedHashCallsign = "N15TJZU";

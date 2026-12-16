@@ -286,6 +286,7 @@ std::vector<StationRun> stationRuns(SceneStations& scene, std::vector<End>& ends
                    .short_attempts = scene.settings[i].short_attempts,
                    .clock_ppm = configs[i].card.clock_ppm,
                    .played_s = secondsFromSamples(scene.stations[i]->played_samples),
+                   .input_latency = stationKeying(configs[i].keying, configs[i].card).input_latency,
                    .events = std::move(ends[i].events)};
         for (std::vector<std::uint8_t> taken; scene.stations[i]->core.takeFile(taken);)
             runs[i].taken.push_back(taken);
