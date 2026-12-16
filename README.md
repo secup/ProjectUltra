@@ -113,7 +113,12 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   bound, H, C_sr) follow only where the A/B shows they matter (Mac).
 - S6: the crossing between robust and OFDM, from the measured per-cell information; the connect
   pick from the Connect's own readings (rate.md, Open); the 500 Hz geometry (Mac, Windows).
-- S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1.
+- S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1. The sweep
+  optimises goodput under a PA duty cap: a station setting from the rig (key-down fraction over a
+  window and the longest single key-down), conservative until link.md's duty bound is measured on a
+  radio; the rest it owes counts in the goodput, and v1 runs at the same cap. Today a wideband
+  rung-5 burst keys about 18 s and rests about 2.1 s, about 90 % duty while a file moves (Windows,
+  Mac).
 - Chirp acquisition on fading: R1 found that from about -10 dB up both robust modems decode exactly
   the frames whose chirps were found, so acquisition is the robust floor's next limit. The pair
   test (each sweep 11.26, both 31.88; sync.md, Fading; branch `v2-sync-chirp-pair-rule`) halved
