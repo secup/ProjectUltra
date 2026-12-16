@@ -199,6 +199,42 @@ class WholeCalls(unittest.TestCase):
             update_rows(folder / "summary.csv", timeout_samples=961)
         self.check_pair(left, right, "timeout")
 
+    def check_credit(self, direction, credit, events, error=None):
+        # Both arms agree, even on a false claim. Keep the totals consistent
+        # and put the sender's verdict or the timeout at exactly 20 s.
+        left, right = self.copy_pair()
+        for folder in (left, right):
+            update_rows(folder / "summary.csv", direction=direction, file_bytes=1024,
+                        timeout_samples=20 * 48000, pooled_bps=8 * credit / 20,
+                        failures=0 if credit else 5, failed_s=0 if credit else 5 * 20)
+            update_rows(folder / "calls.csv", direction=direction, elapsed_s=20,
+                        delivered_bytes=credit)
+            for log in folder.glob("*-*.csv"):
+                log.write_text("sample,station,event,rung,epoch,file_begin,file_end\n" + events,
+                               encoding="utf-8")
+        self.check_pair(left, right, error)
+
+    def test_only_whole_files_can_count(self):
+        events = "864000,B,file_received,,,,\n960000,A,file_sent,,,,\n"
+        for credit in (1023, 1025):
+            with self.subTest(credit=credit):
+                self.check_credit("ab", credit, events, "invalid delivery size")
+        # Even with both verdicts the file contents might not have matched.
+        self.check_credit("ab", 0, events)
+
+    def test_delivery_requires_both_roles_and_no_failure(self):
+        for direction, sender, peer in (("ab", "A", "B"), ("ba", "B", "A")):
+            sent = f"960000,{sender},file_sent,,,,\n"
+            received = f"864000,{peer},file_received,,,,\n"
+            self.check_credit(direction, 1024, received + sent)
+            for events in (sent, received, f"960000,{sender},call_failed,,,,\n",
+                           f"864000,{peer},disconnected,,,,\n" + sent,
+                           f"864000,{sender},file_received,,,,\n960000,{peer},file_sent,,,,\n",
+                           received + sent + f"960000,{peer},transfer_failed,,,,\n",
+                           received + sent + f"960000,{sender},transfer_failed,,,,\n"):
+                with self.subTest(direction=direction, events=events):
+                    self.check_credit(direction, 1024, events, "unconfirmed delivery")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -669,8 +669,11 @@ Each worker owns a pair of stations.
 
 Run `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
 on the two outputs. It checks that the settings match and compares event
-logs byte for byte. Each card takes half the relative clock error, A slow
-and B fast for a positive offset. Convert each verdict to the air clock
+logs byte for byte. Credit either zero bytes or the whole file. A positive
+count requires `file_sent` at the sender and `file_received` at its peer,
+with no call or transfer failure. Both events can still earn zero bytes
+because the logs omit the file comparison. Each card takes half the relative
+clock error, A slow and B fast for a positive offset. Convert each verdict to the air clock
 before taking the later of the two. Check unfinished calls against the
 timeout, then the pooled rate and failed airtime against individual calls.
 
