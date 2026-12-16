@@ -50,9 +50,15 @@ std::vector<double> errorProfile(const phy::OfdmTables& tables, const Heard& hea
 // as soft symbols (--estimate resoft).
 enum class Redecode { None, Hard, Soft };
 
+// A frame's demapper and decoder share one air-bit count across both reads.
+struct FrameDecoder {
+    const phy::OfdmTables& tables;
+    fec::Codec& codec;
+};
+
 // The estimate, the soft cells and the decode, judged against `sent`; with a redecode, a frame
 // that fails is read once more and counts as decoded when either read passes.
-void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& heard,
+void decodeHeard(const FrameDecoder& decoder, const Heard& heard,
                  std::span<const std::uint8_t> sent, Redecode redecode, FrameResult& result);
 
 // resoft's reliability export: a bit's extrinsic LLR, scale x (posterior - input), each operand

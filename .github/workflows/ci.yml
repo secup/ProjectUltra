@@ -84,4 +84,4 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
       - name: Tidy
-        run: git ls-files 'src/*.cpp' 'tests/*.cpp' | xargs clang-tidy -p build --quiet
+        run: git ls-files 'src/*.cpp' 'tests/*.cpp' 'tools/*.cpp' | xargs clang-tidy -p build --quiet
