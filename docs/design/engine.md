@@ -27,7 +27,9 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - `PeerIdentified`: once per call, when the peer proves its callsign, with the call's seq (a
     renewed call emits it ahead of the old call's Disconnected: match by seq, not by order).
   - `FrameHeard`: the code rx read the frame at. A decoded answer signature or ShortConnect also
-    carries the code it names for the next frame.
+    carries the code it names for the next frame, and a decoded call or answer signature its
+    fields (`signature`: kind, station, deaf-after class, reply code), parsed once and shared with
+    session's delivery.
   - `FrameSent`: the DATA frames its key-down carried (0 for control and ACK key-downs), so a
     burst missed whole still counts as sent.
   - `Connected`: the call's setup, the same at both ends: the Connect's seq, the first DATA rung,

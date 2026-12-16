@@ -149,7 +149,8 @@ struct StationCore::Impl {
     void enterClosing();
     void endClosing();
     bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start);
-    bool deliverSignature(const rx::RxEvent& event);
+    bool deliverSignature(const rx::RxEvent& event,
+                          const std::optional<wire::Signature>& signature);
     bool closingHolds(SampleTime decided_through);
     bool jobsLeft() const;
     void takeCommands();

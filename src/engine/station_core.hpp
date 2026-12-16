@@ -22,6 +22,7 @@
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/signature.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::engine {
@@ -162,6 +163,9 @@ struct StationEvent {
     // FrameHeard's, a decoded short-call frame that names the next one's code: the answer
     // signature names frame 3's, frame 3 names frame 4's. Empty otherwise.
     std::optional<wire::ControlCode> named;
+    // FrameHeard's, a decoded call or answer signature: its fields (kind, station, deaf-after
+    // class, reply code), so a study can tell the wanted signature from one at the wrong fields.
+    std::optional<wire::Signature> signature;
     session::ControlJob control;  // ControlSent's
     // FrameSent's: the DATA frames the key-down carried, repeats in leftover slots included (0
     // for control and ACK key-downs), so a burst missed whole still counts its frames as sent.
