@@ -249,6 +249,9 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   less the soft bit given, so no cell's observation counts twice) as soft symbols, each cell's
   mean and variance over the constellation. The row's geometry column and the outcomes key (`/est-truth`, ...) name a
   non-default estimate, so its rows never pair with the receiver's as if only the noise differed.
+  With `--prior chosen`, each frame selects its prior before any residual noise reading.
+  Both reads use the same demapper tables and codec (`FrameDecoder`) for the frame's
+  air-bit count. The second estimate takes the first decode's hard or soft data cells.
 - `--extrinsic-scale A` (0 < A <= 4, `resoft` only) scales the extrinsic LLRs by A before they
   make the soft symbols (a max-log decoder's overconfidence). Every `resoft` row is followed by a
   `reliability` line: the scaled extrinsic on the failed first reads, by |L| bin, each bin's
@@ -432,11 +435,14 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   free) and tx's peak control; a decode is judged by the true bits; with `--noise truth`, rx's
   noise reading too.
 - `--require-fer F` exits 3 when a row's FER is F or more; a malformed command line exits 2.
-- **In CI**: QPSK R1/2 at 12 dB on Good decodes all 8 frames over two jobs, with the true noise
-  and with the frame's own reading; refused on the command line (the usage line, exit 2): a
-  robust rung, a pilot spacing of 1, an unknown noise, a reversed filter, a filter from 0 Hz, one
-  narrower than its skirts, one past the Nyquist frequency, an SNR of 500 dB; spacings 0, 2 and
-  32 run; a row reports the geometry's own d (8, 6) and an explicit one.
+- **CI checks**. QPSK R1/2 at 12 dB on Good decodes all 8 frames over two jobs, with the
+  true noise and with the frame's own reading. The parser prints usage and exits 2 for a
+  robust rung, a pilot spacing of 1, an unknown noise source, estimate or prior, a fractional
+  frame count, a repeated option or an SNR of 500 dB. It also refuses a reversed filter,
+  a filter from 0 Hz, one narrower than its skirts or one past the Nyquist frequency.
+  Spacings 0, 2 and 32 run. The row reports the geometry's own spacing (8 or 6) or the
+  explicit value. One combined case checks that the estimate, observation count, noise,
+  prior and spacing keep distinct labels.
 
 ## connect_sweep
 

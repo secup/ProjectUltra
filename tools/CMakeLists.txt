@@ -112,6 +112,14 @@ ofdm_fer_expect(resoft_names_another_scale 0 "estimate resoft, extrinsic x0.5 \\
 ofdm_fer_expect(refuses_pilot_spacing_1 2 ${usage} --rung 5 --snr-db 30 --frames 1
                 --pilot-spacing 1)
 ofdm_fer_expect(refuses_an_unknown_noise 2 ${usage} --rung 5 --snr-db 12 --noise measured)
+ofdm_fer_expect(refuses_an_unknown_estimate 2 ${usage} --rung 5 --snr-db 12 --estimate flat)
+ofdm_fer_expect(refuses_an_unknown_prior 2 ${usage} --rung 5 --snr-db 12 --prior truth)
+ofdm_fer_expect(refuses_fractional_frames 2 ${usage} --rung 5 --snr-db 12 --frames 1.5)
+ofdm_fer_expect(refuses_repeated_jobs 2 ${usage} --rung 5 --snr-db 12 --jobs 1 --jobs 2)
+ofdm_fer_expect(reads_the_estimator_options 0
+                "estimate oracle, 8 observations \\| good \\| none \\| flat \\| design \\| 2 \\|"
+                --rung 5 --snr-db 20 --frames 1 --estimate oracle --observations 8 --noise flat
+                --prior design --pilot-spacing 2)
 ofdm_fer_expect(refuses_short_cp 2 ${usage} --rung 5 --snr-db 30 --cp 95)
 ofdm_fer_expect(refuses_cp_longer_than_fft 2 ${usage} --rung 5 --snr-db 30 --cp 1025)
 ofdm_fer_expect(refuses_fractional_cp 2 ${usage} --rung 5 --snr-db 30 --cp 120.5)
