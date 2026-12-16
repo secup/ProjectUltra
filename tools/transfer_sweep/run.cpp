@@ -55,6 +55,9 @@ struct End {
         std::array<engine::StationEvent, 16> polled{};
         while (const std::size_t n = core.poll(polled)) {
             for (const engine::StationEvent& event : std::span(polled).first(n)) {
+                // The receiver's work is not a call observation: the trace and the study's
+                // events stay the call's.
+                if (event.kind == engine::StationEventKind::DecodeWork) continue;
                 if (log != nullptr) log->push_back(observe(event, station));
                 file(event);
                 events.push_back(event);

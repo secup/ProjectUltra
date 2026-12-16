@@ -53,6 +53,8 @@ struct RxItem {
     // The ACK event's: the turn of the window it answers (the window the receiver side held when
     // it came, or a window installed too late, as a miss).
     std::uint32_t ack_turn = 0;
+    // The progress item's: its push's decode work (rx::RobustReceiver::work).
+    rx::DecodeWork work{};
 };
 
 // What session accepts now, for the receiver thread to apply at its next push.
@@ -147,7 +149,8 @@ struct StationCore::Impl {
     void enterClosing();
     void endClosing();
     bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start);
-    bool deliverSignature(const rx::RxEvent& event);
+    bool deliverSignature(const rx::RxEvent& event,
+                          const std::optional<wire::Signature>& signature);
     bool closingHolds(SampleTime decided_through);
     bool jobsLeft() const;
     void takeCommands();

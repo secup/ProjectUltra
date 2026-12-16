@@ -166,6 +166,13 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
         if (!item.event && !item.ack) {
             calls->advance(item.decided_through);
             checkLinkLost(item.decided_through);
+            if (item.work != rx::DecodeWork{}) {
+                StationEvent event{};
+                event.kind = StationEventKind::DecodeWork;
+                event.at = item.at;
+                event.work = item.work;
+                emit(event);
+            }
         }
     }
     dropStaleData();
@@ -282,7 +289,9 @@ void StationCore::Impl::receiveInline(SampleTime at, std::span<const float> hear
         held.push_back(RxItem{std::nullopt, std::move(event), 0, release});
         held.back().ack_turn = rx_ack_turn;
     }
-    held.push_back(RxItem{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), release});
+    RxItem progress{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), release};
+    progress.work = receiver.work();
+    held.push_back(std::move(progress));
 }
 
 bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<float> played) {

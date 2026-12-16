@@ -94,8 +94,10 @@ void StationCore::Impl::receiverLoop() {
                 item.ack_turn = rx_ack_turn;
                 hand(std::move(item));
             }
-            hand(RxItem{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), 0,
-                        rx_consumed});
+            RxItem progress{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), 0,
+                            rx_consumed};
+            progress.work = receiver.work();
+            hand(std::move(progress));
             wakeControl();
         }
     }

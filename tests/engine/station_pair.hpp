@@ -69,6 +69,7 @@ struct Station {
     std::vector<TransferEnd> failed_why;          // each TransferFailed's reason
     int decoded = 0;                              // frames heard and decoded (FrameHeard)
     std::vector<StationEvent> frames_heard;       // every FrameHeard, decoded or failed
+    std::vector<StationEvent> work;               // DecodeWork, kept apart from `events`
     std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
 
     // A VOX radio: it keys on the audio, swallows its attack and hangs (the simulator's keying).
@@ -125,12 +126,14 @@ struct Station {
             if (buffer[i].kind == StationEventKind::ControlSent) controls_sent.push_back(buffer[i]);
             if (buffer[i].kind == StationEventKind::Connected) connected.push_back(buffer[i]);
             if (buffer[i].kind == StationEventKind::PeerIdentified) identified.push_back(buffer[i]);
+            if (buffer[i].kind == StationEventKind::DecodeWork) work.push_back(buffer[i]);
         }
         for (std::size_t i = 0; i < n; ++i)
             if (buffer[i].kind != StationEventKind::FrameHeard &&
                 buffer[i].kind != StationEventKind::FrameSent &&
                 buffer[i].kind != StationEventKind::ControlSent &&
-                buffer[i].kind != StationEventKind::PeerIdentified) {
+                buffer[i].kind != StationEventKind::PeerIdentified &&
+                buffer[i].kind != StationEventKind::DecodeWork) {
                 events.push_back(buffer[i].kind);
                 times.push_back(buffer[i].at);
                 peers.push_back(buffer[i].peer);
