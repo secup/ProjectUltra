@@ -2,9 +2,12 @@
 
 ## Purpose
 
-Forward error correction for every frame: one turbo codeword per frame, rate-matched to the frame's
-exact air-bit count. Control frames and data frames use the same code. A `Codec` encodes an information
-block into one frame's air bits and decodes soft air bits back.
+Forward error correction for every frame. Control and data frames, the short call's frames 3 and 4
+included, are one turbo codeword each, rate-matched to the frame's exact air-bit count, checked by
+wire's CRC. The one exception is the short call's two signatures: a ReedSolomon16 code each (The
+signatures' code), decoded only with the awaited station's hash known and checked by the code
+itself, with no CRC. A `Codec` encodes an information block into one frame's air bits and decodes
+soft air bits back, for either family.
 
 `fec` knows no frame types, no CRC and no whitening. Those are `wire`'s.
 
@@ -80,7 +83,7 @@ block into one frame's air bits and decodes soft air bits back.
 ## What v2 drops
 
 - **LDPC entirely:** control frames, data frames, the carrier interleaver that served them, and every
-  matrix. One code family serves every frame.
+  matrix. One code family serves every frame but the two signatures.
 - **Multi-seed CRC checks and seed solving inside the codec.** A key is `wire`'s: the hard
   decisions suffice. (v1's "air posterior" output was dropped too; it came back for a new
   consumer, data-aided channel re-estimation: Soft output on the coded bits.)
