@@ -601,8 +601,9 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
 - **`--short-attempts C,R`** sets `StationSettings::short_attempts`: C for every station that calls,
   R for a station that only answers (its short calls answered need R > 0). Default `0,0`: the full
   Connect alone. An arm is the pair: `1,1` and `0,0`, or a mixed `1,0` / `0,1`.
+- **The study passes `--timeout-s 300`,** its horizon (the tool's default, 1800 s, is M3's).
 - **`--contention`** (`scene.hpp`) puts more stations on the air, each calling at the air's start
-  with its own file (random bytes from the seed and the call's index):
+  with its own file (`callFile`: random bytes from the seed, each call its own stream):
   - `crossed`: A and B call each other.
   - `two_callers`: A and C both call B.
   - `two_calls`: A calls B while C calls D.
