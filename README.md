@@ -116,7 +116,9 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
 - S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1. The sweep
   optimises goodput under a PA duty cap: a station setting from the rig (key-down fraction over a
   window and the longest single key-down), conservative until link.md's duty bound is measured on a
-  radio; the rest it owes counts in the goodput, and v1 runs at the same cap. Today a wideband
+  radio, met by burst length (session sizes each key-down so it stays under the longest allowed
+and under the duty fraction with the turn's own rest; a rig needing more rest than one ACK turn
+is a link amendment, agreed before S7), and v1 runs at the same cap. Today a wideband
   rung-5 burst keys about 18 s and rests about 2.1 s, about 90 % duty while a file moves (Windows,
   Mac).
 - Chirp acquisition on fading: R1 found that from about -10 dB up both robust modems decode exactly
