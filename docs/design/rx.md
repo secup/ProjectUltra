@@ -470,13 +470,16 @@ rounded up:
 | Modem | read | pass | Measured |
 | --- | --- | --- | --- |
 | 16-FSK | 3,541 | 339 | The table above (ef5d4757): the loaded worsts over its six points, both at 16-FSK R1/4 AWGN -13.5 dB (46.1 ms, 4.41 ms). |
-| DBPSK | 3,541 | 339 | Inherited from 16-FSK, unmeasured (to be timed on the Pi). |
-| DQPSK | 3,541 | 339 | Inherited from 16-FSK, unmeasured (to be timed on the Pi as rung 3 itself). |
+| DBPSK | 3,541 | 339 | Inherited from 16-FSK, unmeasured; no v2 station sends DBPSK. |
+| DQPSK | 2,816 | 963 | robust_fer --rung 3 at 6ec79d2f (rung 3 itself), 40 frames a point (seeds 57001-57040): AWGN -5 and -4.5 dB, -4.5 dB at 250 ppm, ITU Good -2 and 0 dB; four processes at once (loaded), never throttled (get_throttled 0, at most 66 C). The read, the deciding push without passes: 36.66 ms loaded worst (cold 33.3). A refused frame's deciding push holds both its CFO readings (the residual rule; one alone is about 16.5 ms cold), so the row bounds two readings and worstWork's 2 x read counts them twice. A pass, a reread and its decode: 12.53 ms loaded worst, one of 7,684 (2.46 mean, 2.65 p99; the next worst 4.53; cold 2.56). |
 | spread | 13,838 | 785 | robust_fer --rung 1 --modem spread at 3eb99138 (the spread shape in rung 1's DATA slot), 40 frames a point (seeds 57001-57040): AWGN -16.5 and -16 dB, -16 dB at 250 ppm, ITU Good -13 and -11 dB; four processes at once (loaded), never throttled (get_throttled 0, at most 75 C). The read, the deciding push without passes: 180 ms loaded worst (108 mean; cold 90 / 104). A pass, a reread and its decode: 10.2 ms loaded worst (2.5 mean, 4.0 p99; cold 3.3). phy.md, Pi 5, measured. |
 
 decode_bound stays 18,144 (`kSlowestStationDecodeCosts`' read). A spread frame's worst, its read
 and seven passes, is 13,838 + 7 x 785 = 19,333 samples, over the bound: the pass cap by work lets
-it run five (17,763); a 16-FSK frame runs all seven (3,541 + 7 x 339 = 5,914).
+it run five (17,763); a 16-FSK frame runs all seven (3,541 + 7 x 339 = 5,914). A refused DQPSK
+frame, both readings and seven later passes each, is 2 x 2,816 + 14 x 963 = 19,114 at its row, over
+the bound by its one worst pass: the cap lets the second reading run five of its seven (17,188; a
+sixth would be 18,151); at the pass's p99 (204 samples) all fourteen would run.
 
 **The cap's cost, measured (the R1 comparison's cross-check, phy.md, R1 verdict).** Each arm at its
 own S10 and S50 (rounded to 0.05 dB) on every condition, 500 frames from seed 67801, free and capped
