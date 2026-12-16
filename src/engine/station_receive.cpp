@@ -124,7 +124,10 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     }
     // No ACK to a peer that has not proven its callsign: the ACK is its proof that its Ident was
     // heard (a short caller keys it again on an unanswered turn), and a file it completes waits.
-    if (outcome.ack && calls->peerIdentified()) {
+    // A Close proves nothing and ends the peer's transfer: it always goes (a hang-up has already
+    // ended the exchange whose identification it would wait for; Codex on cec34421).
+    const bool close = outcome.ack && outcome.ack->word.type == wire::AckType::Close;
+    if (outcome.ack && (close || calls->peerIdentified())) {
         acks_due.push_back(*outcome.ack);
         peer_ready = std::max(peer_ready, outcome.ack->not_before);
     }
