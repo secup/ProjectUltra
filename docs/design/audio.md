@@ -79,6 +79,44 @@ CAT and RTS/DTR PTT follow in M8; until then a real station keys by VOX.
   which costs nothing, since a station hears nothing of its own while it is transmitting.
 - **One key-down at a time, in submission order.** A station is half-duplex.
 
+### Appending a key-down (M5 S4 proposal)
+
+Control reserves a fixed-length audio buffer before submission. The layout fixes the
+total length, including lead-in and filter tail, before the frame samples exist.
+Only the producer writes the unfilled suffix. It publishes a growing sample count with
+release ordering after each contiguous append. The callback reads that count with
+acquire ordering and copies only the published prefix. Neither side resizes the buffer.
+A complete job starts fully published. A job identifier ties the writer, the key-down
+and the report together. Keep the allocation alive until the writer and callback have
+both finished. Return ownership through the report queue, including when it is full.
+Reclaim storage on control only.
+
+The frame's earliest card position is its air-time `not_before` less output latency.
+Also wait for the render deadline rounded up to a callback start (engine.md, Turn
+timing). The callback never waits for the producer.
+
+- With PTT, raise the line at the usual key edge. The first frame's card position
+  must also allow the command and relay delay less the output latency, floored at zero.
+  Pre-frame zeros during key-up carry no frame samples.
+- With VOX, start the lead at the key decision and keep the tone continuous to the
+  first frame. Compute the duration before starting. If the render deadline dominates,
+  lengthen only the 1500 Hz plateau. Preserve phase, both 5 ms ramps and at least
+  `vox_attack` plus 10 ms. The tone depends only on peak and duration. Prepare it off
+  the callback. With a 500 ms attack the normal lead is already 24,480 samples (510 ms).
+  On the slowest station the 27,488-sample budget leaves at most 3,008 additional
+  samples (62.67 ms) for the plateau. Test the full lead against the peer's ACK
+  receiver, chirp search and carrier sense (engine.md, Turn timing).
+- A hang-up before commitment revokes the pending job. After commitment, finish a
+  healthy key-down in order. If the first or a later prefix is missing when due, end
+  that key-down, observe the normal release and recovery times for audio actually sent
+  and report a transmit fault with the first missing sample. Do not resume across a
+  gap, announce a successful frame or arm an ACK window for a truncated transmission.
+  Idle output stays zero. Keep the fault visible even if the frontend event queue fills.
+
+Test both keying methods with the lead and a join inside a period, exact boundaries,
+an append one callback late, a full report queue and a new call after a fault. Verify
+the PTT falling edge and low period, VOX continuity and the reported deaf span.
+
 ## Invariants
 
 - **`period()` never allocates, frees, blocks or logs.** A spent buffer returns in its report.

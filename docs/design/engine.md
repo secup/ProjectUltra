@@ -349,7 +349,7 @@ limiter may cut, rather than the reference it spills onto.
 
 What that costs:
 - **The envelope.** `answerLateness` has no render term, and it must stay within
-  `kMaxAnswerLateness` (1.5 s; the slowest supported station's keying already takes ~1.2 s). A
+  `kMaxAnswerLateness` (1.5 s). The slowest station already spends about 1.46 s with PTT. A
   Pi rendering a wideband burst after the ACK starts its chirp 2-4 s late. The receiver hears it
   anyway (its burst expectation has no time window), so the cost is dead air: ~5-20 % of a turn.
 - **The simulator hides it.** Inline renders inside the period it keys, in zero modem time, so
@@ -404,25 +404,79 @@ What that costs:
    for least energy), against -37 to -43 dB of the LTS cut where it is over, so the references keep
    the final limit's rule. The PEP is still missed on most bursts at rungs 4/5 (to x1.0175,
    `holdPeak` then 0.15 dB), so the pin is properties, not equality (Mac).
-4. **Rendering leaves the control thread.** Threaded, a render worker takes member jobs from
-   control over an `SpscQueue` and returns audio; control only plans, assembles and submits.
-   Inline renders in the step, as now.
-5. **Inline models the render latency, as it does decode.** A settings bound `render_bound`
-   (beside `decode_bound`), sized from the slowest rung's measured worst case after the ACK, not a
-   mean. Inline gates a key-down's submission at its decision plus `render_bound`, a timestamp of
-   its own (Codex): `not_before` stays the protocol's, so `keysNow`'s key lead is not counted
-   twice. Threaded, the real-time gate checks every after-ACK render stays within it.
-   `answerLateness` gains `render_bound`, so the envelope assert covers it, and the peer's turn
-   timer (link) must exceed decision + `render_bound` + keying.
+4. **Key once and append the frames in order** (proposed, audio.md, Playout). A job stays
+   revocable until the existing `keysNow` decision. There control commits the job and starts
+   the key and the render together. The first playable prefix includes the effect of the
+   head's join to the first member. A change of rung can re-cut the bytes and epoch, so time
+   a new descriptor and first member from the actual ACK. Never send a speculative descriptor
+   or charge a send twice. Hold each later member's end until its join with the next is
+   final (tx.md, Streaming a join). The last member includes its filter tail.
+   - **Inline (S4a)** renders synchronously and models availability in card samples. The
+     bound covers dispatch through publication of the first safe prefix, including joins,
+     copies and checks. Use the same rule for DATA, control frames and tone ACKs. A complete
+     short job is one prefix. Once measured, use the provisional slowest-station R in
+     the gate stations alongside the decode costs. Reserve zero for unit tests that
+     explicitly pin immediate rendering. Report goodput changes against the zero-R trace.
+   - **Threaded (S4b)** hands the job to one render worker over a bounded `SpscQueue`.
+     It owns the cache, renders in playback order and hands immutable prefixes back to
+     control. Current audio takes precedence over speculation. Speculative work yields to
+     the receiver during an ACK window. Stop wakes both sides of a full or empty queue.
+     Join the worker before releasing its storage, including on a failed start. Discard
+     late completions from a previous call or job. Until this path lands the threaded
+     station still renders a whole job synchronously and cannot claim the overlap.
+5. **Model when the frames can play.** Keep the protocol's `not_before` in air time.
+   Separately record the decision at card time t and the render allowance R
+   (`StationSettings::render_bound`). The first frame must wait for both key-up and
+   t + R. It also respects `not_before` less the card's output latency. Playout needs a
+   prefix at the start of the callback that copies it. Round readiness up to a callback
+   boundary, charging the output period already in the envelope. Keep the original key
+   eligibility test and charge the decode delay once, before the decision.
 
-**The budget** (Codex). On the slowest supported station's settings, `answerLateness`'s common
-terms are 31,168 samples (buffers 19,200, receiver step 1,024, analytic bound 2,048, decode bound
-4,800, periods 4,096); PTT's key-up adds 25,440, VOX's 24,480. Against `kMaxAnswerLateness`
-(72,000), `render_bound` can be at most 15,392 samples (~321 ms) with PTT and 16,352 (~341 ms) with
-VOX. So the after-ACK work must fit in ~320 ms on that station, under ~100 ms on the Windows
-desktop at a 3-4x slower core: the local join pass is required, not a refinement (the whole-burst
-pass takes ~0.3 s here at rung 4, even with the stop), and so is the descriptor head rendered
-ahead.
+**The budget.** For a period P, the proposed `answerLateness` is the sum of input and
+output latencies, receiver step, analytic lag, decode bound, two periods and
+`max(R, key_up)`. One period covers the decision and one covers the output boundary.
+Any additional handoff delay belongs in R. Check the following at 48 kHz with
+`theSlowestSupportedStationAnswersWithinTheEnvelope`.
+
+| Term | Samples |
+| --- | ---: |
+| Two card latencies, receiver step, analytic lag | 19,200 + 1,024 + 2,048 |
+| Decode bound (one slowest OFDM read), two periods | 18,144 + 4,096 |
+| Common total | 44,512 |
+| PTT key-up (command and relay) | 25,440 |
+| VOX key-up (attack and lead-in margin) | 24,480 |
+| Available for the longer of rendering and key-up | 72,000 - 44,512 = 27,488 |
+
+Serial rendering leaves just 2,048 samples with PTT and 3,008 with VOX. Overlap gives
+either method up to 572.67 ms. Keep `replyNotBefore` and `replyWindow` unchanged.
+A reply starts after the peer's deaf time and one 480-sample guard. With up to one
+guard of end-reading error and at most 72,000 samples of lateness, its latest start
+is the peer's end plus its deaf time plus 72,960 samples. This bound also applies to
+a burst following an ACK even when its receiver has no timed search window.
+
+**Admission and measurement.** Reject negative R. Check the whole bound with the actual
+period before admitting a station. The existing one-argument `validStationSettings`
+does not know P. Give the period-aware check both arguments and retain
+`withinAnswerEnvelope` and the start assertion as cross-checks. Compare against the
+remaining allowance before adding a term so excessive settings cannot wrap.
+
+- Register paired seeds 75401 through 75600 before timing. Measure wideband rungs 1-13
+  at the station's window, and 500 Hz OFDM rungs 4-13 at two and four members. Four at
+  500 Hz is a transmitter stress case outside the normal turn length. Separate PTT and
+  a 500 ms VOX attack, an empty cache after a rung move, a repeat with that cache hot
+  and the direct robust path. Check the audio for every cold/hot pair.
+- Record whole job, first safe prefix and subsequent publication times, p99 by nearest
+  rank and maximum per case. Time Release on one desktop core. The provisional cost in
+  samples is the ceiling of the maximum first-prefix time in ms times 48, times the
+  largest matched loaded Pi 5 / desktop decode ratio, times 1.6 for throttling. Match
+  the original tools and stages in the Pi timing methods. Exclude the inherited DBPSK
+  row. The ratio includes compiler and host effects. Applying a decode ratio assumes
+  rendering scales like decoding. Re-time rendering on the Pi with
+  the next decode-cost calibration before claiming a supported hardware bound.
+- Every later prefix must be available before the callback that consumes its first
+  sample. Check cumulative deadlines and report the smallest slack in samples. A mean
+  rate faster than airtime can still starve one callback. If the measured first prefix
+  or a later deadline fails, stop for review. Keep the protocol envelope fixed.
 
 **Why it matters on the air** (Mac): beyond the dead air, a 2-4 s silence after the ACK on a shared
 frequency invites another station's carrier sense to take the channel, and the peer then hears a
@@ -439,9 +493,16 @@ collision, not our burst.
   untouched, 13 members at rungs 4/5 (built); the mask held (`aBurstsJoinsStayAtThePep`).
   Decodes, paired against the whole-burst pass on identical members near threshold: a tests/rx
   probe (Mac: decode, carrier SNR and bit information per member).
-- Inline: a station with `render_bound` R keys its burst R after the ACK's decision, not before;
-  the goodput tests' expectations move by it, and that move is reported.
-- Threaded: the render worker's measured after-ACK time on the gate, against `render_bound`.
+- Inline: test R below, equal to and above key-up, period boundaries, future
+  `not_before`, a cold rung move, cancellation and an ACK. Admit exactly 72,000 samples,
+  reject 72,001, and record each goodput change against the zero-bound trace.
+- In both directions, play the longest VOX lead into the peer waiting for a tone ACK
+  and into the peer waiting for a burst. Check that the tone alone yields no ACK word
+  or false chirp, carrier sense releases after the signal and the real following ACK
+  or burst is heard on time.
+- Threaded: compare audio and reports with Inline on identical jobs. Exercise a full
+  return queue, missing prefix, stale completion and stop while blocked. Run TSan and
+  log the first-prefix delay and the minimum later slack on the real-time gate.
 
 ## The DATA readings (M5 S5a)
 
