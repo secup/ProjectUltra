@@ -682,10 +682,16 @@ short shape is defined and admitted nowhere).
 - engine and link (mine): the sender's shape from its last burst's rung; `AckJob` carries the
   receiver's shape, none when unproven under a mixed table; the held teardown and `turnSamples`.
 - tools (Mac): `ack_probe --ack full|short`, through tx's shapes.
-- Tests still to add with the first admitted rung: unproven under a mixed table keys nothing; a
-  command across the length boundary lost, then ignored, then lost with the next descriptor; the
-  step-down paths (a lost multi-rung drop, a blocked recut, a usable ACK between misses, an
-  exhausted retry budget, recovery after a fade).
+- "Every rung shares one shape" is judged today over the whole catalog: exact under the identity
+  table. With the first admitted rung it narrows to the rungs this call may send (its expectation's
+  shapes: the named burst, the other bursts it may step to, OFDM if agreed), never to the waveform
+  of the shape rx read an unproven burst at: that is rx's guess, and a sender that stepped from
+  OFDM to robust would break it.
+- Tests: `tests/engine/test_ack_shape*.cpp` (Codex) pin the fixed table's lengths across rung
+  changes, a lost command, a blocked recut, a usable ACK between misses, a lost multi-rung drop and
+  a held teardown; the same tests run privately with a mixed table. Still to add with the first
+  admitted rung: unproven under a mixed table keys nothing; an exhausted retry budget; recovery
+  after a fade.
 
 **Measurements** (proportionate: the saving's ceiling is known, 0.64 s a round, 3-9 %, and the
 risk sits only where a short ACK runs thin at r and r - 1). Seeds 58001-61000 (Mac). The protocol
