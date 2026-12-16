@@ -7,6 +7,28 @@ Compare their first transmissions in isolation. The test covers acquisition, dec
 acceptances, noise-only listening and receiver time. Retries, a complete call, station
 identification, DATA and the ACK tones are outside this decision.
 
+Since batch 22 (`dd33d066`), DATA rungs 1 and 2 both use spread.
+These three control frames are the last 16-FSK and DBPSK use in the active ladder.
+The decision therefore also determines whether to retire 16-FSK entirely.
+Keep both arms and all gates below unchanged.
+
+A SWITCH recommendation sends one follow-up pull request directly to review under the
+usual gate. Move CONNECT, CONNECT_ACK and DISCONNECT together to spread.
+Remove the 16-FSK and DBPSK modems, their catalog and cost rows, and their modem-specific tests.
+
+### Scope and KEEP (Windows owner's notes)
+
+- The tone ACK stays, its peak control re-keyed from 16-FSK's to the ACK's own, derived
+  (`tx/ack_tx.cpp:26`).
+- `engine` controlShapes become spread's control shapes (`station_core.cpp:29`).
+- `session/call_control`'s opening modulation and reply timeout move to spread's control
+  lengths (`call_control.hpp:201`, `.cpp:77`, `.cpp:291`).
+- DBPSK's peak entry goes with it (`robust_clip.cpp:195`).
+
+Retain equivalent control coverage on spread. Rung 3 and its DQPSK modem stay unchanged.
+Keep both modems in the study build. A HOLD or an inconclusive result leaves them in place.
+The M2 and deadline checks below still apply before any product change.
+
 Freeze the study on the tested whole-byte control code before collecting data.
 The reference implementation is `e3bc7977` (the same tree as `08c53542`). Record its
 verified revision and the final study commit and tree, including the active DATA catalog,
