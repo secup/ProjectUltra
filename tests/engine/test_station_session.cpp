@@ -129,7 +129,8 @@ ULTRA_TEST(anAckWindowIsSetUntilTheStreamPassesItsHistory) {
         .from = 1000,
         .to = 2000,
         .cfo_hz = 0.0,
-        .accepts = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; }};
+        .accepts = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; },
+        .code = tx::ackShapeFor(kNoRung).code};
     const SampleTime last = 1000 + rx::AckReceiver::kIdleHistory;
     CHECK(applyRequest(receiver, acks, window, {.me = kMe}, last));
     CHECK(!applyRequest(receiver, acks, window, {.me = kMe}, last + 1));

@@ -231,8 +231,9 @@ the burst sender's report is in air time, rx's stream in capture positions (inpu
 ```
 w         = turns.sent(report.frame_end)
 from, to  = tx::ackSyncOfAudioStart(w.earliest) + I, tx::ackSyncOfAudioStart(w.latest) + I
-ack_end   = tx::ackEndOfSync(event.start - I)
-missed    = turns.missed(tx::renderedAckSamples())
+shape     = tx::ackShapeFor(the burst's rung)   (window.code = shape.code)
+ack_end   = event.start - I + shape.sync_to_end
+missed    = turns.missed(shape.rendered_samples)
 chirp_air = evidence.start - I
 ```
 Both receivers take the same deaf-masked stream from one origin, idle periods included.

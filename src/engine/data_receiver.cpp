@@ -90,8 +90,22 @@ std::optional<rate::OfdmController> ofdmController(
     return controller;
 }
 
-// The ACK shape a burst gets without proof of its rung: the one every rung shares, or none.
-const tx::AckShape* unprovenAckShape() {
+// The rung a closed burst proved: a decoded descriptor names it (sealed with the pair key, link.md:
+// the descriptor settles), else a decoded member's shape `read_at`; none without either.
+std::optional<RungCode> provenRung(const std::vector<rx::RxEvent>& events,
+                                   const std::vector<bool>& refused, RungCode read_at) {
+    if (events.front().kind == rx::RxEventKind::DescriptorDecoded && events.front().descriptor)
+        return events.front().descriptor->rung;
+    for (std::size_t i = 0; i < events.size(); ++i)
+        if (events[i].kind == rx::RxEventKind::FrameDecoded && !refused[i]) return read_at;
+    return std::nullopt;
+}
+
+// The ACK the burst's sender listens for: its own rung's shape. Without proof of that rung the
+// shape is known only while every rung shares one; otherwise none is keyed and the sender's
+// unheard windows step it down (link.md, The ACK's length follows the acknowledged burst).
+const tx::AckShape* ackShapeOf(std::optional<RungCode> proven) {
+    if (proven) return &tx::ackShapeFor(*proven);
     const tx::AckShape& any = tx::ackShapeFor(kNoRung);
     for (const Rung& rung : kRungs)
         if (tx::ackShapeFor(rung.code).code != any.code) return nullptr;
@@ -215,14 +229,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const std::optional<RungCode> read_at =
         rx::rungOfShape(first_member->modulation, first_member->code);
     if (!read_at) return std::nullopt;
-    bool decoded = false;
-    for (std::size_t i = 0; i < events.size(); ++i)
-        decoded = decoded || (events[i].kind == rx::RxEventKind::FrameDecoded && !refused[i]);
-    // The rung proven: a decoded descriptor names it (sealed with the pair key, link.md: the
-    // descriptor settles), else a decoded member's shape.
-    std::optional<RungCode> proven = decoded ? read_at : std::nullopt;
-    if (events.front().kind == rx::RxEventKind::DescriptorDecoded && events.front().descriptor)
-        proven = events.front().descriptor->rung;
+    const std::optional<RungCode> proven = provenRung(events, refused, *read_at);
     const rx::FrameEvidence& chirp = events.front().evidence;
     burst_clock_ratio_ = chirp.clock_ratio;
     const std::optional<SampleTime> end = commander_.burst(
@@ -231,10 +238,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     // a shape, which says nothing of the sender's rung; weighed, it could queue a command that a
     // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
     if (!end) return std::nullopt;
-    // The sender expects its own rung's ACK shape: with no proof of that rung, the shape is known
-    // only while every rung shares one; otherwise nothing is keyed and the sender's unheard
-    // windows step it down (link.md, The ACK's length).
-    const tx::AckShape* shape = proven ? &tx::ackShapeFor(*proven) : unprovenAckShape();
+    const tx::AckShape* shape = ackShapeOf(proven);
     wish(events, refused, *read_at, proven, outcome);
     if (shape == nullptr) return std::nullopt;
     link::AckPlan plan =

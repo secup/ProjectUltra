@@ -617,8 +617,8 @@ Measured on 200 ACKs a point, seeds 56801-57000:
 - The sender knows its own burst's rung, so it listens for exactly one length:
   `tx::ackShapeFor(rung)` (`ack_tx.hpp`), the `AckShape` {code, rendered samples, sync to end}. Its
   `rx::AckWindow` carries that shape's code, and `AckReceiver` times and decodes that code only. A
-  reply of the other length is no ACK (rx's test). So no ACK can be accepted at the wrong length,
-  by construction, and the seal stays as it is: no per-shape offsets, no wire change.
+  reply of the other length is no ACK (rx's test), up to the chance CRC pass the noise guardrail
+  measures; the seal stays as it is, with no per-shape offsets.
 - The receiver keys the shape of the rung it has proved for the burst, accumulated over the whole
   received burst: the descriptor, or any member decoded at that rung (`data_receiver.cpp`, the
   proven rung; never the tentative rung, the mark, or the closing member alone).
@@ -649,18 +649,26 @@ Measured on 200 ACKs a point, seeds 56801-57000:
 
 **The admission rule: measured, not a formula.** The first version's inequality,
 `p_short - p_full <= (1 - p_full) x Delta / T`, was right only for a fixed saving in every round.
-It is not. A lost short ACK waits as long as the longest word, so even in the toy case the
-short arm's mean round is `T - (1 - p_short) Delta`. Break-even is then
-`(1 - p_full)(1 - p_short) Delta / T`, and delayed decisions, the full fallback and the
-next keying's timing erode it further. Also, `turnSamples` (`data_geometry.cpp:85`) takes the
-burst plus `max(acker_ready, the window's latest decision)`, not burst + ACK + 0.5 s.
+With one shape per rung, a lost short ACK also costs less: the sender waits for its own rung's
+shape only, so on a short rung the window's latest decision and the missed wait (`peerFreeBound`)
+each shorten by 30,720 samples, and there is no full fallback. The saving is still not fixed: a
+loss repeats the burst, and the step-down's timing and the next keying's erode it. Also,
+`turnSamples` (`data_geometry.cpp`) takes the burst plus `max(acker_ready, the window's latest
+decision)`, not burst + ACK + 0.5 s.
 - The rule is therefore an outcome of paired calls, not a plug-in formula:
   - each arm's measured time to the next permitted burst;
   - each arm's delivered bytes, with failed calls and retries included.
 - Nominal and conservative timing are both reported, and no saving enters the rate forecast
   before it is observed.
 - The per-rung table is admitted from those measurements. It is pinned by a test, like tx's clip
-  table, and has no runtime switch. The full ACK stays admissible on every rung.
+  table, and has no runtime switch.
+- **Both ends must hold the same table** (Codex on e222f6ce): the one-shape premise is that the
+  receiver keys the length the sender listens for. So the first admitted rung is a protocol change:
+  `kWireVersion` is bumped with it, and a peer at another version is refused at connect, as today
+  (no shims; v2 is unreleased).
+- **One length searched is not a proof that no other length passes.** A reply of the other length
+  is read as noise by the window's code; it can still pass the CRC by chance, at the rate the noise
+  guardrail (Measurements item 1) measures per window, never assumed from the 2^-24 bound.
 
 **Built, by owner** (identity: every rung maps to the full ACK, so calls are byte-identical; the
 short shape is defined and admitted nowhere).
