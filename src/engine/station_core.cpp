@@ -40,8 +40,8 @@ std::vector<rx::RobustShape> shortCallShapes() {
     std::vector<rx::RobustShape> shapes{
         {tx::kControlModulation, tx::signatureCode(wire::SignatureKind::Call)},
         {tx::kControlModulation, tx::signatureCode(wire::SignatureKind::Answer)}};
-    for (const wire::ControlCode code : {wire::ControlCode::Bits224, wire::ControlCode::Bits336})
-        shapes.push_back({tx::kControlModulation, *tx::shortCallCode(code)});
+    for (const tx::ShortCallCode& code : tx::kShortCallCodes)
+        shapes.push_back({tx::kControlModulation, code.spec});
     return shapes;
 }
 

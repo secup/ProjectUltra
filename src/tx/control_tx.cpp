@@ -33,15 +33,8 @@ fec::CodeSpec controlCode(Modulation modulation, std::size_t content_bytes) {
 }
 
 std::optional<fec::CodeSpec> shortCallCode(wire::ControlCode choice) {
-    // Each spread block carries 14 bits. The study uses 16 or 24 whole blocks
-    // (both also whole bytes) for the same 16 content bytes and CRC.
-    constexpr std::size_t kInfo = (wire::kShortContentBytes + wire::kCrcBytes) * 8;
-    switch (choice) {
-        case wire::ControlCode::Bits224:
-            return fec::CodeSpec{kInfo, 224};
-        case wire::ControlCode::Bits336:
-            return fec::CodeSpec{kInfo, 336};
-    }
+    for (const ShortCallCode& code : kShortCallCodes)
+        if (code.choice == choice) return code.spec;
     return std::nullopt;
 }
 
