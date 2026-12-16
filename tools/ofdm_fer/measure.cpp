@@ -4,14 +4,12 @@
 #include <array>
 #include <atomic>
 #include <charconv>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <mutex>
 #include <string>
 #include <thread>
-#include <utility>
 #include <vector>
 
 #include "ofdm_fer/frame.hpp"
@@ -115,16 +113,6 @@ std::string exact(double value) {
     std::array<char, 32> text{};
     const auto result = std::to_chars(text.data(), text.data() + text.size(), value);
     return {text.data(), result.ptr};
-}
-
-std::pair<double, double> wilson(std::uint64_t k, std::uint64_t n) {
-    constexpr double kZ = 1.959964;
-    const double nn = static_cast<double>(n);
-    const double p = static_cast<double>(k) / nn;
-    const double centre = (p + kZ * kZ / (2.0 * nn)) / (1.0 + kZ * kZ / nn);
-    const double half =
-        kZ * std::sqrt(p * (1.0 - p) / nn + kZ * kZ / (4.0 * nn * nn)) / (1.0 + kZ * kZ / nn);
-    return {std::max(0.0, centre - half), std::min(1.0, centre + half)};
 }
 
 }  // namespace ultra::ofdmfer

@@ -6,6 +6,74 @@ Measurement harnesses on the modem's own modules: they transmit with `tx`, recei
 simulate with `sim`, and never hold a private copy of any of them (SPEC, tools). Each is one
 executable under `tools/`, built with the modules.
 
+## Statistics
+
+The short-call study uses one-sided limits from `tools/sweep_common/sweep_statistics.py`.
+`clopper_pearson_upper` bounds false key-downs (Q1) and deliveries lost with the short call (Q4).
+`clopper_pearson_lower` bounds decode rates at the chosen code (Q3) and on the first burst (Q5).
+Q2 uses `tango_paired_upper` for frame 3 success minus signature success on the same seeds.
+For Q4, pass one difference in capped delivery time per seed (short minus full) to
+`stratified_paired_interval`. It resamples within each cell and weights cells equally. Q4 requires
+the central 95 % interval's `high_975` below zero. The separate `upper_95` is one-sided.
+Compare all limits before rounding. `ack_probe` and `ofdm_fer` report two-sided Wilson limits
+from `sweep::wilson`.
+
+### Short-call outcomes
+
+`python3 -I -B tools/sweep_common/short_call.py --state N FILE...` reads one study phase at a
+time. Keep fit and validation separate. It prints the questions present, with an explicit
+`PASS`, `FAIL` or `INCONCLUSIVE` for each. Exit 0 means a valid report, 1 invalid input and 2 bad
+usage. Save the starting state and stream map with it. Each interval takes the next state from N,
+in printed order (alphabetic cell, primary, then channel in AWGN, Good, Moderate, Poor order).
+Within each cell, sort seeds numerically before resampling whole seeds. The report gives the
+paired mean and central 95 % interval, experimental minus full.
+
+The `transfer_sweep --outcomes FILE` contract is one CSV row per call per run, LF, append,
+a header on a new file and exit 4 on a foreign header. The header is:
+
+```csv
+run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_short,contention,seed,call,delivered,time_s,fallback,short_done,same_setup,caller_identified,reached_intended,delivered_once,early_filesent,idle_60s,unintended_bytes,false_filesent,ident_rekeys,retries,airtime_caller_s,airtime_callee_s,f3_reading,f3_named,f3_sent,f3_decoded,f4_reading,f4_named,f4_sent,f4_decoded,burst1_rung,burst1_named,burst1_decoded
+```
+
+Pair on `file_bytes` (256 for Q3/Q4, 4096 for Q5), cell, seed and call. Each seed belongs to
+one trial across files. Both arms share it, as do calls 0 and 1 in contention. Within each arm,
+the two calls must share a `run` ID because they used the same simulated air. The full and
+experimental arms may have different run IDs.
+The full arm uses 00. The experiment uses 11 except for `mixed10_awgn_0` and `mixed01_awgn_0`
+(caller then callee). The other primary cells
+are `awgn_{m12,m6,0,10}`, `good_{m8,0,10}`, `moderate_{0,10}`, `poor_10` and
+`{vox,dial}_{awgn,good}_0`. Dial means 7.3 Hz and 100 ppm. Keying is `ptt` except for `vox`.
+Contention is `none` or one of `crossed`, `two_callers`, `two_calls`, `shared_hash`. Its cells
+use the mode without underscores followed by `_{awgn,good}_0`.
+
+- **Q3** uses the first 60 named 224 frames per channel and direction (3 or 4), by seed then call,
+  from short exchanges outside contention. Each frame has a bit-information reading, named and
+  sent codes (224 or 336) and decode flag. Leave all four empty for an absent frame. A different
+  code sent counts as a miss. After the main runs, `topup_<cell>` feeds both directions for Q3
+  alone, up to 1,000 extra runs total. At least 59 must decode.
+  Once all eligible cells have 20 main runs each, the reader checks each extra seed in order.
+  Fill AWGN, Good, Moderate and Poor in that order. In the first channel still short, sum the
+  named 224 counts for the directions still below 60. Use the cell with the highest sum, taking
+  the first in Q4 protocol order on a tie. Only the original 20 short-arm runs per cell set
+  these counts, including runs with no frame. Reconsider the choice when a direction fills.
+  The reader refuses a wrong source or a surplus run. On a partial main grid, it reports only
+  the main observations and Q3 cannot pass.
+- **Q4** needs 20 paired seeds in every cell. `delivered` includes all the first-message checks
+  from setup through idle. `time_s` runs from call placement to the caller's FileSent on air,
+  empty on failure. Cap at 300 s and charge failures 300 s. The table gives losses against full,
+  unsafe outcomes (unintended bytes or false FileSent), fallback count and mean paired cost
+  in seconds on fallback. Each arm reports failures, total keyed seconds per station, retries and
+  Ident re-keys. Any loss or unsafe outcome fails. Judge each contention call separately, average
+  both times within seed and keep contention out of the primary interval over the 16 two-station
+  cells. Read times in whole milliseconds. Both time and goodput use exact fractions through
+  resampling and ranking. An upper limit of zero fails the speed test.
+- **Q5** needs 92 decodes in the first 100 eligible first bursts per channel, in seed order.
+  Only a completed short exchange without fallback at a named rung qualifies. Leave the three
+  burst fields empty for an absent burst. Both file sizes can report a burst, but only the
+  4,096-byte transfers enter Q5. Goodput includes every transfer (32,768 bits divided by elapsed
+  seconds from call start, zero on failure). Its paired difference weights each two-station cell
+  in the channel equally.
+
 ## frame_probe
 
 Known robust frames over an analog path, real or simulated, without any protocol: both ends draw

@@ -37,21 +37,11 @@
 #include "ack_probe/trial.hpp"
 #include "base/units.hpp"
 #include "phy/symbol_grid.hpp"
+#include "sweep_common/statistics.hpp"
 
 namespace ultra::ackprobe {
 
 namespace {
-
-// The 95 % Wilson score interval of k successes in n.
-std::pair<double, double> wilson(std::uint64_t k, std::uint64_t n) {
-    constexpr double kZ = 1.959964;
-    const double nn = static_cast<double>(n);
-    const double p = static_cast<double>(k) / nn;
-    const double centre = (p + kZ * kZ / (2.0 * nn)) / (1.0 + kZ * kZ / nn);
-    const double half =
-        kZ * std::sqrt(p * (1.0 - p) / nn + kZ * kZ / (4.0 * nn * nn)) / (1.0 + kZ * kZ / nn);
-    return {std::max(0.0, centre - half), std::min(1.0, centre + half)};
-}
 
 struct Tally {
     std::uint64_t decoded = 0;
@@ -82,7 +72,7 @@ double milliseconds(SampleTime samples) {
 
 void printRow(const Plan& plan, const Channel& channel, const Tally& row) {
     const std::uint64_t failed = plan.trials - row.decoded;
-    const auto [low, high] = wilson(failed, plan.trials);
+    const auto [low, high] = sweep::wilson(failed, plan.trials);
     const double rate = static_cast<double>(failed) / static_cast<double>(plan.trials);
     std::cout << std::fixed << std::setprecision(1) << "| " << channel.snr_db << " | "
               << plan.fading_name << " | " << channel.dial_hz << " | " << std::setprecision(2)

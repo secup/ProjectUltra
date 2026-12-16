@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "ofdm_fer/frame.hpp"
@@ -42,8 +41,5 @@ Point measure(const FrameSetup& setup, std::uint64_t frames, std::uint64_t seed,
 
 // The shortest text that reads back as the same double: a row's inputs given back exactly.
 std::string exact(double value);
-
-// The 95 % Wilson interval of k failures in n frames.
-std::pair<double, double> wilson(std::uint64_t k, std::uint64_t n);
 
 }  // namespace ultra::ofdmfer

@@ -96,6 +96,9 @@ set_tests_properties(ofdm_fer_pairs_its_outcomes PROPERTIES TIMEOUT 60)
 add_test(NAME paired_outcomes_self_test
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
                  --self-test)
+add_test(NAME short_call_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_call.py)
 set(usage "usage: ofdm_fer")
 ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
 # An extrinsic scale or a reliability file belongs to --estimate resoft alone, a scale of 1 too.
@@ -236,7 +239,7 @@ endforeach()
 add_executable(ack_probe ack_probe/main.cpp ack_probe/options.cpp ack_probe/self_test.cpp
                          ack_probe/study.cpp ack_probe/trial.cpp)
 target_include_directories(ack_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ack_probe PRIVATE ultra_rx ultra_sim ultra_tx ultra_wire)
+target_link_libraries(ack_probe PRIVATE sweep_common ultra_rx ultra_sim ultra_tx ultra_wire)
 ultra_apply_standards(ack_probe)
 # Smoke: four ACKs at 0 dB on Good all decode, over two jobs, and two at the window's first start;
 # the noise mode runs, alone and with another call's ACK; and a misspelled option, noise given an
