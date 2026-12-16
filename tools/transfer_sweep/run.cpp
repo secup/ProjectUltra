@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -12,6 +13,7 @@
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
 #include "engine/station_core.hpp"
+#include "phy/robust_family.hpp"
 #include "rx/rx_event.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
@@ -43,8 +45,7 @@ struct End {
     bool call_failed = false;
     engine::TransferEnd why = engine::TransferEnd::None;  // the first TransferFailed's
     int keydowns = 0;
-    std::array<int, 3> found{};  // 16-FSK, DQPSK, DBPSK
-    std::array<int, 3> decoded{};
+    std::array<FrameCount, phy::kRobustModulations.size()> frames{};  // a row per robust modem
     // The sender's ACK windows (AckHeard): every one, those with a word decoded, those answered.
     int ack_windows = 0;
     int ack_decoded = 0;
@@ -106,12 +107,10 @@ struct End {
     void count(const engine::StationEvent& event) {
         const bool decoded_frame = event.frame_kind == rx::RxEventKind::FrameDecoded;
         if (decoded_frame) last_decoded_at = event.at;
-        std::size_t index = 2;
-        if (event.modulation == Modulation::Fsk16) index = 0;
-        if (event.modulation == Modulation::Dqpsk) index = 1;
-        if (index == 2 && event.modulation != Modulation::Dbpsk) return;
-        ++found.at(index);
-        if (decoded_frame) ++decoded.at(index);
+        const std::optional<std::size_t> row = phy::robustModemRow(event.modulation);
+        if (!row) return;  // an OFDM frame
+        ++frames.at(*row).found;
+        if (decoded_frame) ++frames.at(*row).decoded;
     }
 
     void ack(const engine::StationEvent& event) {
@@ -177,12 +176,7 @@ TransferResult resultOf(const End& sender, const End& receiver, const std::array
         result.sender_unanswered_s.push_back(airSeconds(start, sender_ppm));
     result.sender_keydowns = sender.keydowns;
     result.receiver_keydowns = receiver.keydowns;
-    result.receiver_fsk_found = receiver.found[0];
-    result.receiver_fsk_decoded = receiver.decoded[0];
-    result.receiver_dqpsk_found = receiver.found[1];
-    result.receiver_dqpsk_decoded = receiver.decoded[1];
-    result.receiver_dbpsk_found = receiver.found[2];
-    result.receiver_dbpsk_decoded = receiver.decoded[2];
+    result.receiver_frames = receiver.frames;
     return result;
 }
 

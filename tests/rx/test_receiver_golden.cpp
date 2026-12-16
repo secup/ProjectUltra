@@ -214,14 +214,14 @@ Transmission frames(const RobustShape& shape, std::uint64_t first_seed, std::siz
 
 }  // namespace
 
-// 16-FSK R1/4 DATA frames at -13.25 dB AWGN, under the single decode's floor: each decodes after
-// two or more passes (the middle two's passes move under perturbation).
-ULTRA_TEST(goldenQuarterRateFskOnAwgn) {
+// Rung 1's DATA frames (the spread modem) at -16.25 dB AWGN, near its single decode's floor: each
+// decodes, one on its second pass and one on a pass that perturbation moves.
+ULTRA_TEST(goldenSpreadOnAwgn) {
     const Hearings actual =
-        receive(frames(dataShape(1), 7100, 4), Air{.snr_db = -13.25, .seed = 1});
-    checkGolden(actual, {.pins = {{true, 2, 1}, {true, {}, 1}, {true, {}, 1}, {true, 2, 1}},
-                         .information = 0.9918787308,
-                         .carrier_snr_db = 17.3451389750});
+        receive(frames(dataShape(1), 7100, 4), Air{.snr_db = -16.25, .seed = 4});
+    checkGolden(actual, {.pins = {{true, 2, 1}, {true, {}, 1}, {true, 1, 1}, {true, 1, 1}},
+                         .information = 1.0827895826,
+                         .carrier_snr_db = 3.0341541520});
 }
 
 // 16-FSK R1/2 DATA frames at -10.75 dB AWGN.
@@ -233,13 +233,14 @@ ULTRA_TEST(goldenHalfRateFskOnAwgn) {
                          .carrier_snr_db = 25.8120078758});
 }
 
-// 16-FSK R1/4 DATA frames on ITU Good at -12.5 dB.
-ULTRA_TEST(goldenQuarterRateFskOnGood) {
+// Rung 1's DATA frames (the spread modem) on ITU Good at -13.5 dB: three decode at once, the last
+// is refused after its eight passes.
+ULTRA_TEST(goldenSpreadOnGood) {
     const Hearings actual = receive(frames(dataShape(1), 7300, 4),
-                                    Air{.snr_db = -12.5, .fading = sim::kItuGood, .seed = 4});
-    checkGolden(actual, {.pins = {{true, 2, 1}, {true, 1, 1}, {false, 8, 1}, {true, 1, 1}},
-                         .information = 1.4671538586,
-                         .carrier_snr_db = -43.4228865316});
+                                    Air{.snr_db = -13.5, .fading = sim::kItuGood, .seed = 2});
+    checkGolden(actual, {.pins = {{true, 1, 1}, {true, 1, 1}, {true, 1, 1}, {false, 8, 1}},
+                         .information = 1.4738514580,
+                         .carrier_snr_db = -38.9019823716});
 }
 
 // DQPSK R1/4 DATA frames at -4.25 dB AWGN, the other CFO's reading on each refused one: on one air
@@ -248,12 +249,12 @@ ULTRA_TEST(goldenQuarterRateDqpskOnAwgn) {
     const Transmission sent = frames(dataShape(3), 7400, 4);
     checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 199}),
                 {.pins = {{true, 2, 1}, {false, 1, 1}, {true, 1, 1}, {false, 1, 1}},
-                 .information = 3.7500821715,
-                 .carrier_snr_db = 11.1479001936});
+                 .information = 3.7757284189,
+                 .carrier_snr_db = 6.4836592663});
     checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 193}),
                 {.pins = {{false, 1, 1}, {false, 3, 1}, {true, 1, 1}, {false, 7, 1}},
-                 .information = 5.0981637274,
-                 .carrier_snr_db = 18.5158902229});
+                 .information = 5.1699672915,
+                 .carrier_snr_db = -0.4841844917});
 }
 
 // DBPSK long control frames (a Connect's shape) at -6.75 dB AWGN: one decode each, unless the
@@ -263,14 +264,15 @@ ULTRA_TEST(goldenDbpskControlOnAwgn) {
                               .code = tx::controlCode(Modulation::Dbpsk, wire::kLongContentBytes)};
     const Hearings actual = receive(frames(control, 7500, 4), Air{.snr_db = -6.75, .seed = 5});
     checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 1}, {false, 1, 1}, {false, 1, 1}},
-                         .information = 4.0552341375,
-                         .carrier_snr_db = -4.4307191460});
+                         .information = 4.1256657055,
+                         .carrier_snr_db = -12.0565112630});
 }
 
-// One 16-FSK R1/4 DATA block sent twice at -15 dB AWGN to a receiver that knows its first eight
-// bytes: each DATA shape runs its pinned chain and its free chain, and the second copy, joined
-// with the first, decodes on its second pass.
-ULTRA_TEST(goldenPinnedAndJoinedFsk) {
+// One rung-1 DATA block (the spread modem) sent twice at -17.5 dB AWGN, under its floor, to a
+// receiver that knows its first eight bytes: each DATA shape runs its pinned chain and its free
+// chain, the first copy is refused after its eight passes, and the second, joined with it,
+// decodes on its first.
+ULTRA_TEST(goldenPinnedAndJoinedSpread) {
     const RobustShape shape = dataShape(1);
     Transmission sent;
     const std::vector<std::uint8_t> block = test::randomInfo(shape.code.info_bits / 8, 7600);
@@ -281,10 +283,10 @@ ULTRA_TEST(goldenPinnedAndJoinedFsk) {
                      .mask = std::vector<std::uint8_t>(block.size(), 0)};
     for (std::size_t b = 0; b < 8; ++b)
         known.mask[b] = 0xFF;
-    const Hearings actual = receive(sent, Air{.snr_db = -15.0, .seed = 6}, {known});
-    checkGolden(actual, {.pins = {{false, 8, 1}, {true, 2, 2}},
-                         .information = 0.6469142361,
-                         .carrier_snr_db = -56.0523974621});
+    const Hearings actual = receive(sent, Air{.snr_db = -17.5, .seed = 1}, {known});
+    checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 2}},
+                         .information = 0.6810232796,
+                         .carrier_snr_db = -45.2241338682});
 }
 
 }  // namespace ultra::rx

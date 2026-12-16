@@ -26,12 +26,15 @@
 #include <limits>
 #include <optional>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <variant>
 #include <vector>
 
+#include "phy/robust_family.hpp"
 #include "sweep_common/options.hpp"
+#include "sweep_common/robust_names.hpp"
 #include "sweep_common/stations.hpp"
 #include "transfer_sweep/calls.hpp"
 #include "transfer_sweep/cells.hpp"
@@ -133,11 +136,23 @@ double median(std::vector<double> values) {
 void printHeader() {
     std::cout << "| SNR dB | channel | dial Hz | ppm | keying | bytes | delivered | goodput bps "
                  "(median / min / max) | transfer s (median / max) | connect s (median) "
-                 "| A key-downs (mean) | B 16-FSK / DQPSK / DBPSK decoded of found "
+                 "| A key-downs (mean) | B 16-FSK / DBPSK / DQPSK / spread decoded of found "
                  "| B TransferFailed | A ACKs answered / decoded / windows | unanswered windows % "
                  "| ACK faults | failed seeds |\n"
               << "| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | "
                  "---: | ---: | ---: | ---: | ---: | --- |\n";
+}
+
+// Each robust modem's frames as decoded/found, in the table's order, `separator` before each but
+// the first (`named`: each with its modem's name, " 16-FSK 3/4 DBPSK 0/0 ...").
+std::string framesText(std::span<const FrameCount> frames, const char* separator, bool named) {
+    std::ostringstream text;
+    for (std::size_t row = 0; row < frames.size(); ++row) {
+        if (named || row > 0) text << separator;
+        if (named) text << sweep::kRobustModemNames.at(row) << " ";
+        text << frames[row].decoded << "/" << frames[row].found;
+    }
+    return text.str();
 }
 
 // One row; each failed seed's details go to stderr, for the bug report. Returns the delivered.
@@ -149,12 +164,11 @@ void reportFailure(std::uint64_t seed, double snr, const TransferResult& run) {
               << " failed at " << run.receiver_failed_s << " s (last decoded "
               << run.receiver_last_decoded_s << " s), file matches " << run.file_matches
               << ", connected at " << run.connected_s << " s, A key-downs " << run.sender_keydowns
-              << ", B decoded/found 16-FSK " << run.receiver_fsk_decoded << "/"
-              << run.receiver_fsk_found << " DQPSK " << run.receiver_dqpsk_decoded << "/"
-              << run.receiver_dqpsk_found << ", A ACKs answered/decoded/windows "
-              << run.sender_ack_answered << "/" << run.sender_ack_decoded << "/"
-              << run.sender_ack_windows << " (last answered " << run.sender_last_answered_s
-              << " s, key-downs since " << run.sender_keydowns_since_answered << ")\n";
+              << ", B decoded/found" << framesText(run.receiver_frames, " ", true)
+              << ", A ACKs answered/decoded/windows " << run.sender_ack_answered << "/"
+              << run.sender_ack_decoded << "/" << run.sender_ack_windows << " (last answered "
+              << run.sender_last_answered_s << " s, key-downs since "
+              << run.sender_keydowns_since_answered << ")\n";
 }
 
 // Every ACK fault in a run, delivered or not: a decoded word that answered nothing, or a window
@@ -174,7 +188,7 @@ struct Tally {
     std::vector<double> transfer;
     std::vector<double> connect;
     double keydowns = 0.0;
-    std::array<int, 6> receiver_frames{};  // 16-FSK, DQPSK, DBPSK: decoded, found
+    std::array<FrameCount, phy::kRobustModulations.size()> receiver_frames{};  // every run's
     int receiver_failures = 0;
     std::array<int, 4> acks{};  // the sender's ACK windows: answered, decoded, all, faults
     std::ostringstream failed;
@@ -186,11 +200,10 @@ struct Tally {
         acks[2] += run.sender_ack_windows;
         acks[3] += run.sender_ack_late + static_cast<int>(run.sender_unanswered_s.size());
         reportAckFaults(seed, snr, run);
-        const std::array<int, 6> frames{run.receiver_fsk_decoded,   run.receiver_fsk_found,
-                                        run.receiver_dqpsk_decoded, run.receiver_dqpsk_found,
-                                        run.receiver_dbpsk_decoded, run.receiver_dbpsk_found};
-        for (std::size_t k = 0; k < frames.size(); ++k)
-            receiver_frames.at(k) += frames.at(k);
+        for (std::size_t row = 0; row < receiver_frames.size(); ++row) {
+            receiver_frames.at(row).found += run.receiver_frames.at(row).found;
+            receiver_frames.at(row).decoded += run.receiver_frames.at(row).decoded;
+        }
         if (run.delivered) {
             goodput.push_back(goodputBps(run, plan.cell.file_bytes));
             transfer.push_back(run.sent_s - run.connected_s);
@@ -222,10 +235,9 @@ std::uint64_t printRow(const Plan& plan, double snr, const std::vector<TransferR
              << *std::max_element(tally.transfer.begin(), tally.transfer.end()) << " | "
              << median(tally.connect) << " | ";
     }
-    const std::array<int, 6>& f = tally.receiver_frames;
-    line << tally.keydowns / static_cast<double>(runs.size()) << " | " << f[0] << "/" << f[1]
-         << " / " << f[2] << "/" << f[3] << " / " << f[4] << "/" << f[5] << " | "
-         << tally.receiver_failures << " | ";
+    line << tally.keydowns / static_cast<double>(runs.size()) << " | "
+         << framesText(tally.receiver_frames, " / ", false) << " | " << tally.receiver_failures
+         << " | ";
     const std::array<int, 4>& acks = tally.acks;
     const double unanswered =
         acks[2] > 0 ? 100.0 * (1.0 - static_cast<double>(acks[0]) / acks[2]) : 0.0;

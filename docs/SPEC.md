@@ -29,7 +29,7 @@ v2 is a half-duplex HF data modem that runs over an SSB radio's audio. It moves 
 | --- | --- |
 | Audio | 48 kHz float samples, pull callbacks on the sound card's clock. PTT by CAT, RTS/DTR or VOX. |
 | Channels | 2.8 kHz wideband and 500 Hz narrowband, both centred at 1500 Hz. |
-| Robust waveform | Chirp-synchronised multi-tone. 16-FSK has a constant envelope and is the bottom rung. 8-carrier DBPSK/DQPSK sits above it. Works down to -12 dB AWGN. |
+| Robust waveform | Chirp-synchronised robust modems with a constant envelope at the bottom. MSK-DSSS (BPSK bits spread over MSK chips) is the bottom data rung; 16-FSK carries the control frames and the next rung; 8-carrier DQPSK sits above. Works down to -12 dB AWGN. |
 | Fast waveform | Coherent OFDM, QPSK to 64QAM, code rates R1/4 to R3/4. Wideband: FFT 1024, 59 carriers at 46.875 Hz, CP 128 samples (2.67 ms: the 2 ms design delay and a 16-sample guard each side for the transmit and receive filters' ringing). Narrowband: FFT 2048, 21 carriers, CP 192. The same code runs both geometries. |
 | Sync | A dual up/down chirp at connect gives timing and CFO (±100 Hz). An LTS pair heads every OFDM frame. A burst descriptor heads each group. |
 | FEC | One turbo codeword per frame, data and control alike: one code family. CRC seeded from both callsigns. |
@@ -158,7 +158,7 @@ Each row below cost v1 days or weeks to find, usually as a session-killing bug. 
 | --- | --- | --- |
 | Half-duplex and duty | Never pipeline across the ACK gap. Win by longer bursts, fewer turnarounds and lean ACKs. Respect PA duty and T/R time (5-30 ms). | A rig cannot transmit and receive at once; finals derate under continuous key-down. |
 | Ceilings | Every throughput claim states the Shannon limit and the rung's raw bit rate first. | A result above either is a bug, not a win. |
-| Peak-limited TX | Every burst leaves at the same peak, not the same average. PAPR is a cost. The lowest rung has a constant envelope. | On a real radio the DPSK payload rides 6-9 dB under its peak. 16-FSK R1/4 reaches -12 dB where clipped DBPSK needs -6. |
+| Peak-limited TX | Every burst leaves at the same peak, not the same average. PAPR is a cost. The lowest rung (MSK-DSSS) and the control frames (16-FSK) have a constant envelope. | On a real radio the DPSK payload rides 6-9 dB under its peak. 16-FSK R1/4 reaches -12 dB where clipped DBPSK needs -6. |
 | One SNR scale | Channel SNR = transmitter peak over noise in 3 kHz. Every estimator has a truth test. No consumer adds an offset. | v1 ran estimators on different scales with hand offsets for months. |
 | No absolute RX level | Decide only on ratios. Test every RX change at -40, 0 and +10 dB RX gain. | Nine fixed-level gates hid until the gain was varied; -30 dB input connected and moved no data. |
 | CFO acquisition | The chirp gives coarse CFO. Its multipath phantom bound is tau k / 2 at the design delay, tau 2 ms and k the sweep rate (4.8 Hz wideband, 0.5 Hz at 500 Hz). | A dominant-path switch between up and down chirps fakes up to ~2.4 Hz on ITU Moderate. |
@@ -187,7 +187,7 @@ None of the following is ported, even as an option. An agent who finds a reason 
   - the decision-directed channel tracker (the owner approved a data-aided successor on 2026-12-14, built
     as a refused member's soft re-read: phy.md, Data-aided estimate; rx.md, Soft re-read)
   - LDPC codes, for data and control frames alike: turbo leads by 0.05-0.75 dB at 1 % FER on every control frame (fec PR #42)
-  - single-carrier PSK
+  - v1's single-carrier PSK modem (the owner allowed one single-carrier modem after the R1 comparison: MSK-DSSS, a constant-envelope spread modem, as the bottom data rung; phy.md, Spread robust modem)
   - the OTFS/MFSK placeholders
 - **PING/PONG.** A bare chirp carries no address, so every idle station answered every PING and a third station could seize a call on another's PONG; v1 removed them on 2026-12-10.
 - **Retired link machinery:** stop-and-wait ARQ, the burst controller, GROUP_ACK/NACK and the variable-codeword data frame.
@@ -231,8 +231,8 @@ v2 is built in ten milestones. Measurement comes first, the robust link before t
 
 1. **M0 Foundations.** Set up the repository layout, CMake and CI on three OSes with sanitizers. Add clang-format and clang-tidy, plus a standards linter: file and function size, banned identifiers, no `getenv`, no wall clock in modem code. *Gate:* the modules build green everywhere, and the linter fails on a planted breach.
 2. **M1 Measurement first.** Build the channel models, the channel server, a virtual sound device on the sample clock, the TX/PA model and the truth harness. *Gate:* the channel models reproduce ITU-R F.1487 statistics (Doppler spectrum, path delays, levels) in tests.
-3. **M2 Robust connect.** Build chirp sync and CFO, the 16-FSK and DPSK modems, turbo control frames, `wire`, and CONNECT/CONNECT_ACK between two engines. *Gate:* connect at -12 dB AWGN and -8 dB Good on 20 of 20 seeds, with SNR and CFO truth tests inside their bounds.
-4. **M3 Robust data.** Add compact data frames, turbo, selective-repeat ARQ, the tone ACK and rung changes within the robust waveform. *Gate:* a 1 KB file at -10 dB AWGN on every seed, with goodput within 10 % of v1 or better.
+3. **M2 Robust connect.** Build chirp sync and CFO, the 16-FSK and DPSK modems (16-FSK carries the control frames), turbo control frames, `wire`, and CONNECT/CONNECT_ACK between two engines. *Gate:* connect at -12 dB AWGN and -8 dB Good on 20 of 20 seeds, with SNR and CFO truth tests inside their bounds.
+4. **M3 Robust data.** Add compact data frames, turbo, selective-repeat ARQ, the tone ACK and rung changes within the robust waveform (its bottom data rung on MSK-DSSS since the R1 comparison, phy.md). *Gate:* a 1 KB file at -10 dB AWGN on every seed, with goodput within 10 % of v1 or better.
 5. **M4 OFDM PHY.** Build geometry, modulator, demodulator, channel estimate, LLRs and the LTS meter. *Gate:* truth tests on every rung; bit error rate vs theory on AWGN; frame error rate on Good and Moderate at or below v1's measured anchors.
 6. **M5 OFDM link.** Add bursts, the descriptor, the rate controller and the waveform crossing between robust and fast. *Gate:* the wideband matrix at or above v1 in every cell.
 7. **M6 Narrowband.** Run the 500 Hz geometry as configuration of the same code, with no new paths. *Gate:* the 500 Hz matrix at or above v1, including behind a 500 Hz IF filter.
@@ -313,7 +313,7 @@ v2 replaces v1 when it meets every target below on the matrix (at least 5 seeds 
 
 | Case | v1 measured | v2 target |
 | --- | --- | --- |
-| Robust floor, AWGN (16-FSK R1/4, 1 KB) | -12 dB | -12 dB or lower |
+| Robust floor, AWGN (1 KB; v1 on 16-FSK R1/4, v2's bottom rung on MSK-DSSS) | -12 dB | -12 dB or lower |
 | Robust floor, ITU Good | -8 dB | -8 dB or lower |
 | OFDM QPSK R1/2, AWGN 3 dB | 550 bps | 550 bps or more |
 | OFDM, ITU Good 5 dB | ~600 bps | 600 bps or more |

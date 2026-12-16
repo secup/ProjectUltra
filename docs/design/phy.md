@@ -3,8 +3,8 @@
 ## Purpose
 
 The waveforms: geometry, modulator, demodulator, channel estimate, equaliser, soft bits and
-frame measurements. `fsk16` and `dpsk` (the robust waveform, M2), `ofdm` (M4), and `spread` (a
-candidate robust modem, not wired). It holds no session state and never decides what to send.
+frame measurements. `fsk16` and `dpsk` (the robust waveform, M2), `ofdm` (M4), and `spread`
+(MSK-DSSS, rung 1's DATA modem). It holds no session state and never decides what to send.
 
 ## Robust waveform (M2)
 
@@ -101,8 +101,9 @@ clock ratio) and the CFO. Each symbol is mixed by -CFO and read by one FFT.
 ### The robust-modem table
 
 One table holds the robust modems (`phy/robust.hpp`): `robustModems()`, one `RobustModem` entry
-per robust modulation (16-FSK, DBPSK, DQPSK, and the spread modem: a candidate no rung carries,
-Spread robust modem below), and `robustModem(modulation)`. rx and tx pick a modem by the frame's
+per robust modulation (16-FSK, DBPSK, DQPSK, and the spread modem: rung 1's DATA modem, Spread
+robust modem below), in `phy::kRobustModulations`' order (`phy/robust_family.hpp`: what a station
+keeps per modem, its read costs, is indexed by that row), and `robustModem(modulation)`. rx and tx pick a modem by the frame's
 modulation and never branch on which one it is; a modulation's own branches stay inside its entry
 (`fsk16_modem.cpp`, `dpsk_modem.cpp`, `spread_modem.cpp`). An entry gives:
 
@@ -299,11 +300,14 @@ the information curve is 0 without signal, rising, at most one bit; measured aga
 frames at every fifth point it agrees within four standard errors and 0.008.
 `tests/phy/test_dpsk_thresholds.cpp`: each held threshold is one shaped frame, inside its interval,
 its information over its rate, and re-measured in the measuring build (above). Golden
-frames (`tests/phy/test_robust_golden.cpp`, written before the table): each modem's audio (16-FSK
-R1/4 and R1/2 sizes, DBPSK control, DQPSK R1/4) by its length and three sums (total, energy, and a
+frames (`tests/phy/test_robust_golden.cpp`, written before the table): each robust rung's DATA
+frame (rung 1's on the spread modem, 16-FSK R1/2, DQPSK R1/4) and a DBPSK control frame, its audio
+by its length and three sums (total, energy, and a
 fixed pseudorandom-signed total that a changed tone, phase or time shift moves) within 2^-23 of
 their magnitudes, and its soft bits on a fixed noisy frame by sums within 1e-5 of their
-magnitudes (float FFTs and the platform's exp and log). Not bit for bit: where DPSK's carriers
+magnitudes (float FFTs and the platform's exp and log; the spread read's sums moved by under 4e-6
+over 16 hearings with every sample moved by 1e-5, so no choice in its search flips on a
+platform's rounding). Not bit for bit: where DPSK's carriers
 cancel exactly (Newman's phases, every 64th sample) a float sample keeps the double sum's
 rounding residue, 1e-16 to 1e-15, the last bits of the platform's cos, which MSVC's differ in.
 Soft bits given a prior (`tests/phy/test_soft_bits_prior.cpp`, 16-FSK's labels, random metrics
@@ -314,26 +318,88 @@ allow, finite; `softBits` gives each group its own priors. Ignoring the prior in
 fails the posterior, own-prior and certain-bit tests (Mac); giving every group the first group's
 priors fails the per-group one.
 
-## Spread robust modem (candidate: a table entry on its R1 branch, not on v2)
+## Spread robust modem (rung 1's DATA modem)
 
 `phy/spread.hpp`. MSK-DSSS: a coherent, constant-envelope robust modem. Each coded bit is BPSK
 spread over 8 MSK chips, and one slot in 8 is a known pilot. The receiver finds the paths, the
 residual CFO and the cards' drift on the pilots. It combines up to three paths on a smoothed
 channel estimate, then reads the frame again with the decoder's soft output as evidence.
 
-**Status.** One entry in the robust-modem table (`spread_modem.cpp`, `Modulation::Spread`), arm 2
-of the R1 comparison: rx reads it through the table alone, robust_fer sends rung 1's block on it
-(`--modem spread`), and no rung, wire word or tx path carries it. The comparison decides whether
-it stays, and the owner decides after that; until then it lives on its branch, not on v2.
+**Status.** Rung 1's DATA modem: `kRungs[0]` is `{1, Waveform::Spread, Modulation::Spread, R3/14}`
+(base/rung.hpp), the 480-bit block in 2240 air bits, 160 blocks in 10.24 s, 16-FSK R1/4's airtime.
+The owner switched rung 1 to it on the R1 comparison's verdict (R1 verdict, below). rx reads it
+through the table alone, tx keys it as any robust frame (the dual chirp, then the frame), a
+Connect's waveform mask carries its bit (`robustWaveformMask`), and a station's read costs have
+its row (rx.md, Decode costs per modem). 16-FSK's rung-1 DATA shape is gone. 16-FSK stays where it
+is used: every control frame a call sends (a caller opens on 16-FSK and an answer takes the
+call's modulation, session), rung 2's DATA frame (R1/2), and the tone ACK's tones
+(`phy/ack_tone`, rx's ACK receiver). DQPSK stays rung 3.
 
-**SPEC conflict.** SPEC, What v2 leaves behind, retires "single-carrier PSK". MSK-DSSS is a
-single-carrier offset-QPSK chip train. If it wins its confirmation, that SPEC line needs the
-owner's change: keep the retirement for v1's single-carrier PSK modem, and allow a spread
-constant-envelope modem. This section does not edit SPEC.
+**SPEC.** SPEC, What v2 leaves behind, retires v1's single-carrier PSK modem. MSK-DSSS is a
+single-carrier offset-QPSK chip train with a constant envelope; the owner's switch allows it, and
+SPEC says so (the same change).
 
 It is also not the retired decision-directed tracker. Its later passes take the turbo decoder's
 soft posterior (after the code, with CRC-checked acceptance only), the same evidence as the OFDM
 data-aided estimate (Channel estimate, Data-aided estimate), not hard symbol decisions.
+
+### R1 verdict: why rung 1 is the spread modem's
+
+The R1 comparison put 16-FSK R1/4 (rung 1 then) and the spread modem's 2240-bit frame through the
+same station on the same frames: `robust_fer` at ddcbb5d7 (the measurement; sha256 a4ee77b4...e6a9),
+`tools/ofdm_fer/paired_outcomes.py --arms fsk16 spread --by tx --fer F --exact` at 6ec79d2f (the
+analysis; fading also `--joint good,moderate,poor`). Seeds 67801-68300, 500 frames a point, the
+same seeds in both arms; the bootstrap 10,000 whole-seed draws from SplitMix64 state 68801, ranks
+250 and 9,750: each interval is nominal 95 %, selection-dependent and not simultaneous. S10 / S50
+are the channel SNRs (dB, PEP over noise in 3 kHz) where FER crosses 10 % / 50 % (logit crossing);
+Delta = 16-FSK - spread, positive where spread needs less SNR.
+
+Grids: AWGN, the IF tilts, the clocks and the dial -17 to -13 dB by 0.5 (the tilts and the clocks
+rescued upward to -12.5 to -11 dB, both arms); ITU Good -15 to -7 by 1; Moderate and Poor -14 to -2 by 1. A
+tilt is `--if-filter 300,2700,150,-6` or `...,6`. Stage 1 and those four upward rescues (the same
+seeds); no stage 2, since no stage-1 interval held a rule boundary.
+
+| Condition | 16-FSK S10 | spread S10 | Delta10 [95 %] | 16-FSK S50 | spread S50 | Delta50 [95 %] |
+| --- | ---: | ---: | --- | ---: | ---: | --- |
+| AWGN | -13.38 | -15.86 | +2.48 [2.41, 2.55] | -13.64 | -16.38 | +2.74 [2.69, 2.79] |
+| IF tilt -6 dB | -12.18 | -15.87 | +3.69 [3.61, 3.77] | -12.53 | -16.37 | +3.83 [3.79, 3.88] |
+| IF tilt +6 dB | -12.28 | -15.79 | +3.51 [3.42, 3.59] | -12.58 | -16.31 | +3.73 [3.68, 3.78] |
+| clock +250 ppm | -12.87 | -15.78 | +2.92 [2.84, 2.99] | -13.11 | -16.33 | +3.22 [3.18, 3.27] |
+| clock -250 ppm | -12.85 | -15.91 | +3.07 [2.99, 3.14] | -13.12 | -16.41 | +3.29 [3.24, 3.34] |
+| dial +60 Hz | -13.36 | -15.87 | +2.51 [2.44, 2.58] | -13.65 | -16.39 | +2.73 [2.69, 2.78] |
+| ITU Good | -9.42 | -10.46 | +1.04 [0.77, 1.32] | -12.34 | -13.92 | +1.58 [1.39, 1.77] |
+| ITU Moderate | -10.43 | -10.80 | +0.38 [0.17, 0.62] | -12.39 | -13.55 | +1.15 [1.00, 1.30] |
+| ITU Poor | -10.86 | -11.50 | +0.64 [0.43, 0.88] | -12.20 | -13.61 | +1.41 [1.30, 1.53] |
+| **Fading mean (Good, Moderate, Poor)** | | | **+0.69 [0.55, 0.83]** | | | **+1.38 [1.29, 1.47]** |
+
+(16-FSK's S50 behind the +6 dB tilt is spread's S50 plus Delta50.)
+
+**The rule, registered before the run:** switch when the fading mean's Delta10 interval lies above
+0, every condition's Delta10 lower bound is above -0.5 dB, and the spread arm accepts no wrong
+block. All three held: the fading mean's lower bound is +0.55, the lowest condition bound +0.17
+(Moderate), and no run had a wrong acceptance (18 stage-1, 8 rescue and 32 budget cross-check
+invocations). The owner switched rung 1 to the spread modem.
+
+What the rows show:
+- Either IF tilt costs 16-FSK about 1.2 dB at S10 (-13.38 to -12.18 / -12.28 dB); spread moves
+  0.06 dB at most. Cards 250 ppm apart cost 16-FSK about 0.5 dB, spread about 0.05; a 60 Hz dial
+  moves neither more than 0.03 dB.
+- On Moderate and Poor, from about -10 dB up, both arms decode exactly the frames whose chirp was
+  found: at S10 the chirp's fading floor, the same in both arms, sets the point, and spread's
+  payload gain shows below it (Delta50).
+- The read budget's cross-check at the slowest station's rows (rx.md, Decode costs per modem).
+
+The outcomes CSVs are kept off the repository; their sha256 digests: AWGN 782cd3ca... (rebuilt and
+checked against the original rows), tilt -6 eb1e38bb6722c81ff11da4a9f9de24f9891ed28f062a4c598503f206a84a0d7c,
+tilt +6 9c752c269eac7cc12d08c5f7c503de87c686e0135b5e07921f54fd1b3b47861d, +250 ppm
+2594aa6d9db834c25a200c7a64f4e971db1b4c50c752243925cbfd9736279ef8, -250 ppm
+15f379474be16f79d4b507c9fce29cce5a1b09061a127c6f069a808b33c91069, dial 60
+03b173aa505c602c8a1c5f33c0ebd936f8565b73110c0c8e4140280175ec0760, Good
+e6026a7993724b6f831b52934eb873a055bf471b2b819f2b72a18ef71d6fc992, Moderate
+a2307b661acd96a978dce87636d720c483706011a6fa0864fff03342c24b69fe, Poor
+c0576893058520eecd2e19dd6713612ef3d0a80d1ff0cef7710a8dff293408ee; the run inventories: stage 1
+7ca93a14...9bfb, rescue 32d85426b83bc411cd0990550e15444a3ee687ee1754b872221d6411a1333161, cross-checks
+ea6d1da4...a936. Three parties computed every figure from them independently, to the last digit.
 
 ### Geometry
 
@@ -735,8 +801,9 @@ const RobustModem& robustModem(Modulation modulation);
   whole robust symbols, so the chirp-to-frame distance and the burst's timing rules do not change.
 - engine's `DecodeCosts` gains a robust entry per modem: `rx::RobustCostTable`, a {read, pass}
   row per robust modem, measured on each platform as OFDM's are. rx runs a frame's later passes only while they fit its budget.
-- wire carries the spread rung as a rung or shape word. Its data frame is 2240 air bits for the
-  480-bit block (rate 3/14). That word is win dev's to assign.
+- wire carries the spread rung as rung code 1 (the catalog's), its data frame 2240 air bits for
+  the 480-bit block (rate 3/14), and a Connect's waveform mask a Spread bit (`robustWaveformMask`,
+  `kMaxWaveformMask` from `kWaveformCount`).
 
 ### Measured (phy level: truth-timed read, chirp-sized spans)
 
@@ -820,13 +887,14 @@ model) decoded the same frames as the fixed fit at AWGN -16 (22 %) and Good -11 
 The noise model (Channel estimate) moved the curves from 522fcdd4's: AWGN unchanged
 (-15.85 / -16.37 then), Good's 10 % point from -10.66 to -11.49 dB, Poor -14 dB from 46 % to 36 %.
 
-### Measured through rx (R1 arm 2: `robust_fer --modem spread`)
+### Measured through rx (R1 arm 2: `robust_fer --modem spread` at 3eb99138)
 
-The frames a station would send and receive: `robust_fer --rung 1 --modem spread` (tools.md), rung
+The frames a station would send and receive: `robust_fer --rung 1 --modem spread` (the arm swap
+that put the spread shape in rung 1's DATA slot, removed when rung 1 became the spread modem's), rung
 1's 480-bit block packed and sealed as a sender does, coded in 2240 air bits (rate 3/14, rung 1's
 10.24 s), tx's burst (the dual chirp, then the frame, at the station's peak; a constant envelope,
 so no clip), the sweeps' two radios on `sim::Air`, and `rx::RobustReceiver` with a station's
-shapes, this one in rung 1's DATA slot (tools.md, `--modem`): rx's chirp sync and CFO, the table's reader at the spans rx gives (a fresh
+shapes, this one in rung 1's DATA slot: rx's chirp sync and CFO, the table's reader at the spans rx gives (a fresh
 receiver: the whole 500 ppm drift span, 81 samples, 4.8 Hz), rx's passes (up to 8), wire's CRC
 under the call's key. The study's seeds (57001-57200), 200 frames a point, dial 7.3 Hz, PEP over
 noise in 3 kHz; FER with its 95 % Wilson interval, and the frames whose chirp rx found. No row had

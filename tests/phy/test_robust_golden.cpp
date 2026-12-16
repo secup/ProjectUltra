@@ -79,9 +79,10 @@ struct Frame {
     std::size_t air_bits;
 };
 
-// The frames pinned: 16-FSK's DATA frame at R1/4 and R1/2, a short DBPSK control frame and the
-// DQPSK DATA frame at R1/4.
-constexpr Frame kFrames[] = {{.modulation = Modulation::Fsk16, .air_bits = 1920},
+// The frames pinned: each robust rung's DATA frame (rung 1 on the spread modem, 2240 air bits;
+// 16-FSK R1/2; DQPSK R1/4) and a short DBPSK control frame. Rung 1 was 16-FSK R1/4 (1920) until
+// the spread modem took it.
+constexpr Frame kFrames[] = {{.modulation = Modulation::Spread, .air_bits = 2240},
                              {.modulation = Modulation::Fsk16, .air_bits = 960},
                              {.modulation = Modulation::Dbpsk, .air_bits = 648},
                              {.modulation = Modulation::Dqpsk, .air_bits = 1920}};
@@ -172,7 +173,7 @@ bool matches(const SoftPins& pins, const SoftPins& expected) {
 // Each frame's audio at a unit amplitude: its length, and its sums within the platforms' rounding.
 ULTRA_TEST(theRobustAudioIsPinned) {
     constexpr std::size_t kSamples[] = {491520, 245760, 83968, 123904};
-    constexpr AudioSums kSums[] = {{0.0, 245759.99921703016, -228.15187519788742},
+    constexpr AudioSums kSums[] = {{5.361666666203746e-10, 245759.99475757213, -178.46829694483759},
                                    {0.0, 122879.99961563318, 368.89754166454077},
                                    {0.0, 335871.99999376776, -696.38639949438402},
                                    {0.0, 495615.99982171954, 53.070167651845622}};
@@ -185,11 +186,16 @@ ULTRA_TEST(theRobustAudioIsPinned) {
     }
 }
 
-// Each frame's soft bits near its code's floor (Es/N0 per carrier), read 0.6 Hz off the dial.
+// Each frame's soft bits near its code's floor (Es/N0 per carrier; the spread modem's per 1024
+// samples at its amplitude, 2 dB: -16.1 dB channel SNR in 3 kHz, its 50 % point on AWGN), read
+// 0.6 Hz off the dial. The spread read makes no choice a rounding can flip here: over 16 hearings
+// with every sample moved by 1e-5, ten times the platforms' rounding, each soft sum moved by under
+// 2e-6 of its scale, the noise and signal per bin by under 4e-6 of themselves, the residual by
+// under 1e-7 Hz.
 ULTRA_TEST(theRobustSoftBitsArePinned) {
-    constexpr double kEsN0Db[] = {4.0, 6.0, 0.0, 3.0};
+    constexpr double kEsN0Db[] = {2.0, 6.0, 0.0, 3.0};
     constexpr SoftPins kPins[] = {
-        {-50.46705828, 2040.98523, -315.4930735, 1.672794236, 3.888208632, 0.0},
+        {38.5489266, 3950.081656, -71.38082718, 2.473700395, 6.730385302, -0.6038801899},
         {-20.05595802, 1875.900771, 239.1022216, 1.054468844, 3.646253995, 0.0},
         {132.3068529, 1294.773642, 658.3656747, 4.11742288, 3.899611321, -0.8681104866},
         {-7.204105591, 4350.230133, 265.1590832, 2.114713599, 4.245893528, 0.108842102}};

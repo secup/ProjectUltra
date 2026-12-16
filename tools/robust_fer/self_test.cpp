@@ -111,7 +111,6 @@ void checkFirstAcceptance(const CallKeys& keys) {
 // seed; nothing decodes at -40 dB.
 void checkFrames() {
     const FrameSetup setup{.rung = RungCode{3},
-                           .modem = Modulation::Dqpsk,
                            .fading = std::nullopt,
                            .snr_db = 0.0,
                            .dial_hz = 7.3,
@@ -128,7 +127,6 @@ void checkFrames() {
               again.snr_read_db == first.snr_read_db,
           "a frame is its seed's alone");
     const FrameRunner deaf(FrameSetup{.rung = RungCode{3},
-                                      .modem = Modulation::Dqpsk,
                                       .fading = std::nullopt,
                                       .snr_db = -40.0,
                                       .dial_hz = 7.3,
@@ -136,36 +134,16 @@ void checkFrames() {
     check(!deaf.run(1).decoded, "nothing decodes at -40 dB");
 }
 
-// The spread modem takes rung 1's DATA slot: the station's shapes in its order, only that one
-// changed; rung 1 on its own modem leaves the station's shapes as they are.
-void checkSlotSwap() {
-    const std::vector<rx::RobustShape> station = engine::stationShapes();
-    const RungCode rung{1};
-    const rx::RobustShape own = rx::robustDataShape(*rungOfCode(rung));
-    const rx::RobustShape spread = dataShapeOn(rung, Modulation::Spread);
-    const auto is_own = [&own](const rx::RobustShape& s) { return rx::sameShape(s, own); };
-    check(std::ranges::count_if(station, is_own) == 1, "a station holds rung 1's DATA slot once");
-    const std::vector<rx::RobustShape> swapped = receiverShapes(rung, spread);
-    std::size_t changed = 0;
-    for (std::size_t s = 0; s < station.size() && s < swapped.size(); ++s) {
-        changed += rx::sameShape(swapped[s], is_own(station[s]) ? spread : station[s]) ? 0 : 1;
-    }
-    check(swapped.size() == station.size() && changed == 0, "the spread modem takes rung 1's slot");
-    const std::vector<rx::RobustShape> same = receiverShapes(rung, own);
-    check(std::ranges::equal(same, station, rx::sameShape), "rung 1 on 16-FSK keeps the station's");
-}
-
-// --read-budget reaches rx's pass cap (rx.md, Read budget), at the station's 16-FSK costs. A rung-1
-// frame far under its floor (-16 dB AWGN) is refused after every pass unbudgeted; a budget of its
-// read alone runs no later pass, and the integer rule's edge holds: R + 7 P affords the seven later
-// passes (the unbudgeted frame exactly), R + 7 P - 1 six.
+// --read-budget reaches rx's pass cap (rx.md, Read budget), at the station's 16-FSK costs. A rung-2
+// (16-FSK R1/2) frame far under its floor (-15 dB AWGN) is refused after every pass unbudgeted; a
+// budget of its read alone runs no later pass, and the integer rule's edge holds: R + 7 P affords
+// the seven later passes (the unbudgeted frame exactly), R + 7 P - 1 six.
 void checkReadBudget() {
     constexpr SampleTime kRead = 3541;
     constexpr SampleTime kPass = 339;
-    FrameSetup setup{.rung = RungCode{1},
-                     .modem = Modulation::Fsk16,
+    FrameSetup setup{.rung = RungCode{2},
                      .fading = std::nullopt,
-                     .snr_db = -16.0,
+                     .snr_db = -15.0,
                      .dial_hz = 7.3,
                      .clock_ppm = 0.0};
     const FrameResult unbudgeted = FrameRunner(setup).run(1);
@@ -178,7 +156,7 @@ void checkReadBudget() {
     const FrameResult seven = budgeted(kRead + 7 * kPass);
     const FrameResult six = budgeted(kRead + 7 * kPass - 1);
     check(unbudgeted.found && !unbudgeted.decoded,
-          "a 16-FSK frame refused at -16 dB, its chirp found");
+          "a 16-FSK frame refused at -15 dB, its chirp found");
     check(seven.decoded == unbudgeted.decoded && seven.iterations == unbudgeted.iterations,
           "a budget of the read and seven passes runs the unbudgeted frame");
     check(six.iterations < seven.iterations, "one sample less runs one pass less");
@@ -189,7 +167,7 @@ void checkReadBudget() {
 // --if-filter (sweep::parseIfFilter): #248's 2.4 kHz filter tilted -6 dB parses whole, named as
 // rows and outcomes name it, its skirt and tilt at their defaults when not given; a fifth field is
 // refused. It is the receiving station's (stationConfigs), the sender's radio unfiltered, and a
-// 16-FSK rung-1 frame at -10 dB AWGN decodes through it. (A filter's stopband cannot show itself
+// rung-1 (spread) frame at -10 dB AWGN decodes through it. (A filter's stopband cannot show itself
 // here: it takes the noise down with the signal, and rx reads no absolute level.)
 void checkIfFilter() {
     const std::optional<sim::IfFilter> ssb = sweep::parseIfFilter("300,2700,150,-6");
@@ -203,7 +181,6 @@ void checkIfFilter() {
           "the edges alone, at the default skirt and no tilt");
     check(!sweep::parseIfFilter("300,2700,150,-6,1"), "a fifth field is refused");
     const FrameSetup setup{.rung = RungCode{1},
-                           .modem = Modulation::Fsk16,
                            .fading = std::nullopt,
                            .snr_db = -10.0,
                            .dial_hz = 7.3,
@@ -223,7 +200,6 @@ int selfTest() {
     checkRefusedBlocks(callKeys());
     checkFirstAcceptance(callKeys());
     checkFrames();
-    checkSlotSwap();
     checkReadBudget();
     checkIfFilter();
     std::printf("self-test passed\n");

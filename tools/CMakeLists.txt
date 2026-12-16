@@ -471,18 +471,16 @@ add_test(NAME robust_fer_writes_its_outcomes
                  $<TARGET_FILE:robust_fer> ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
                  ${CMAKE_CURRENT_BINARY_DIR}/robust_fer_outcomes)
 set_tests_properties(robust_fer_writes_its_outcomes PROPERTIES PROCESSORS 4 TIMEOUT 120)
-# Smoke: DQPSK R1/4 at 10 dB on AWGN decodes all 4 frames over two jobs; rung 1's block on the
-# spread modem (--modem) at -10 dB the same.
+# Smoke: DQPSK R1/4 at 10 dB on AWGN decodes all 4 frames over two jobs; rung 1 (spread) at -10 dB
+# the same.
 add_test(NAME robust_fer_smoke COMMAND robust_fer --rung 3 --snr-db 10 --frames 4 --jobs 2
                                        --require-fer 0.01)
-add_test(NAME robust_fer_smoke_spread COMMAND robust_fer --rung 1 --modem spread --snr-db -10
-                                              --frames 4 --jobs 2 --require-fer 0.01)
+add_test(NAME robust_fer_smoke_rung_1 COMMAND robust_fer --rung 1 --snr-db -10 --frames 4 --jobs 2
+                                              --require-fer 0.01)
 # A command line it must refuse (exit 2 with the usage line): an OFDM rung, a rung or an SNR given
 # twice, a dial past the chirp's +-100 Hz, a clock the cards cannot run, no frames, 65 jobs, a
-# misspelled option, a tx label without --outcomes or with a comma, a modem not in the table, a
-# modem whose frame in the rung's airtime fec cannot code (rung 3's 2.58 s holds 121 16-FSK
-# symbols, 484 air bits: not whole bytes), a read budget of two fields or of a fraction, a
-# reversed IF filter.
+# misspelled option, a tx label without --outcomes or with a comma, a read budget of two fields or
+# of a fraction, a reversed IF filter.
 function(robust_fer_refuses name)
   string(JOIN "|" args ${ARGN})
   add_test(NAME robust_fer_refuses_${name}
@@ -500,8 +498,6 @@ robust_fer_refuses(65_jobs --rung 1 --snr-db -10 --jobs 65)
 robust_fer_refuses(a_misspelled_option --rung 1 --snr-db -10 --frame 2)
 robust_fer_refuses(a_tx_label_without_outcomes --rung 1 --snr-db -10 --tx-label a)
 robust_fer_refuses(a_tx_label_with_a_comma --rung 1 --snr-db -10 --outcomes x.csv --tx-label a,b)
-robust_fer_refuses(a_modem_not_in_the_table --rung 1 --modem ofdm --snr-db -10)
-robust_fer_refuses(a_frame_fec_cannot_code --rung 3 --modem fsk16 --snr-db -10)
 robust_fer_refuses(a_read_budget_of_two_fields --rung 1 --snr-db -10 --read-budget 18144:3541)
 robust_fer_refuses(a_read_budget_of_a_fraction --rung 1 --snr-db -10 --read-budget 18144:3541.5:339)
 robust_fer_refuses(a_reversed_filter --rung 1 --snr-db -10 --if-filter 2700,300)

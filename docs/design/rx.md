@@ -159,8 +159,10 @@ One object per received stream. Each `push`:
    burst it carries the attempt at the burst's member shape: link expects that shape there, and
    rate counts every refused frame at the marked rung (Codex on the rate branch). The shape a
    frame most resembles tells modulations apart (DQPSK and 16-FSK each reported as itself down to
-   -15 dB) but not two rungs of one modulation: 16-FSK R1/4 and R1/2 read alike, so it named
-   either, and rate dropped a random share of the failures. Otherwise it carries the attempt whose
+   -15 dB) but not two shapes of one modulation: 16-FSK R1/4 and R1/2 (rungs 1 and 2 before
+   rung 1 became the spread modem's) read alike, so it named either, and rate dropped a random
+   share of the failures (`tests/rx/test_burst_joins.cpp`: a rung-2 burst refused at -17 dB beside
+   the long 16-FSK control shape, each member reported as rung 2). Otherwise it carries the attempt whose
    used bins stood highest over its noise bins: the modulation the frame most resembles. A false chirp
    costs one decode per shape and never a false frame. A chirp's own failed frame also carries
    every shape's reading (`tried`, shortest on the air first; only those tried before its verdict
@@ -197,7 +199,7 @@ cost 1.2 s of a 3.46 s 16-FSK frame, 26 % of the air. link names the burst in th
   holds and read again. A first frame nothing decodes leaves the named burst: its members at its
   places, every event at its shape, the end link keys its ACK from. Trying each listed shape's
   places for the members too was weighed and left out: the burst's last event could then come
-  only after the longest layout (16-FSK R1/4, 10.5 s a member), long past the named burst's end
+  only after the longest layout (rung 1's, 10.5 s a member), long past the named burst's end
   where link answers; on link's model (#137) the first decoded frame settling the shape kept every
   run live. Tests `aBurstOpensAtTheShapeItsFirstFrameDecodes`,
   `membersReadAheadAtTheNamedPlacesAreDroppedForTheDecodedShape`.
@@ -238,13 +240,15 @@ code rate (`robustDataShape`), so a frame cut for one rung is resent at any othe
 
 | Rung | Modulation, rate | Shape {info, air} | Symbols | Frame |
 | --- | --- | --- | --- | --- |
-| 1 | 16-FSK R1/4 | {480, 1920} | 480 | 10.24 s |
+| 1 | spread R3/14 | {480, 2240} | 160 blocks of 14 bits, 3072 samples each | 10.24 s |
 | 2 | 16-FSK R1/2 | {480, 960} | 240 | 5.12 s |
 | 3 | DQPSK R1/4 | {480, 1920} | 121 (8 carriers x 2 bits, and the reference) | 2.58 s |
 
-Member FER through this receiver (bursts of three; rung 1 alone, one member fits 19 s), 30 to 60
-seeds per point, channel SNR, a 37 Hz dial, measured 2026-12-12 with a scratch probe over the
-tests' air (`tests/rx/air.hpp`):
+Rung 1 was 16-FSK R1/4 {480, 1920} (480 symbols, the same 10.24 s) until the R1 comparison
+(phy.md, R1 verdict); the spread modem's FER through this receiver is phy.md's (Measured through
+rx). Member FER through this receiver (bursts of three; rung 1 alone, one member fits 19 s), 30
+to 60 seeds per point, channel SNR, a 37 Hz dial, measured 2026-12-12 with a scratch probe over
+the tests' air (`tests/rx/air.hpp`), rung 1 then 16-FSK R1/4:
 
 | Rung | AWGN | ITU Good |
 | --- | --- | --- |
@@ -466,13 +470,25 @@ rounded up:
 | Modem | read | pass | Measured |
 | --- | --- | --- | --- |
 | 16-FSK | 3,541 | 339 | The table above (ef5d4757): the loaded worsts over its six points, both at 16-FSK R1/4 AWGN -13.5 dB (46.1 ms, 4.41 ms). |
-| DBPSK | 3,541 | 339 | Inherited from 16-FSK, unmeasured (to be timed on the Pi). |
-| DQPSK | 3,541 | 339 | Inherited from 16-FSK, unmeasured (to be timed on the Pi as rung 3 itself). |
+| DBPSK | 3,541 | 339 | Inherited from 16-FSK, unmeasured; no v2 station sends DBPSK. |
+| DQPSK | 2,816 | 963 | robust_fer --rung 3 at 6ec79d2f (rung 3 itself), 40 frames a point (seeds 57001-57040): AWGN -5 and -4.5 dB, -4.5 dB at 250 ppm, ITU Good -2 and 0 dB; four processes at once (loaded), never throttled (get_throttled 0, at most 66 C). The read, the deciding push without passes: 36.66 ms loaded worst (cold 33.3). A refused frame's deciding push holds both its CFO readings (the residual rule; one alone is about 16.5 ms cold), so the row bounds two readings and worstWork's 2 x read counts them twice. A pass, a reread and its decode: 12.53 ms loaded worst, one of 7,684 (2.46 mean, 2.65 p99; the next worst 4.53; cold 2.56). |
 | spread | 13,838 | 785 | robust_fer --rung 1 --modem spread at 3eb99138 (the spread shape in rung 1's DATA slot), 40 frames a point (seeds 57001-57040): AWGN -16.5 and -16 dB, -16 dB at 250 ppm, ITU Good -13 and -11 dB; four processes at once (loaded), never throttled (get_throttled 0, at most 75 C). The read, the deciding push without passes: 180 ms loaded worst (108 mean; cold 90 / 104). A pass, a reread and its decode: 10.2 ms loaded worst (2.5 mean, 4.0 p99; cold 3.3). phy.md, Pi 5, measured. |
 
 decode_bound stays 18,144 (`kSlowestStationDecodeCosts`' read). A spread frame's worst, its read
 and seven passes, is 13,838 + 7 x 785 = 19,333 samples, over the bound: the pass cap by work lets
-it run five (17,763); a 16-FSK frame runs all seven (3,541 + 7 x 339 = 5,914).
+it run five (17,763); a 16-FSK frame runs all seven (3,541 + 7 x 339 = 5,914). A refused DQPSK
+frame, both readings and seven later passes each, is 2 x 2,816 + 14 x 963 = 19,114 at its row, over
+the bound by its one worst pass: the cap lets the second reading run five of its seven (17,188; a
+sixth would be 18,151); at the pass's p99 (204 samples) all fourteen would run.
+
+**The cap's cost, measured (the R1 comparison's cross-check, phy.md, R1 verdict).** Each arm at its
+own S10 and S50 (rounded to 0.05 dB) on every condition, 500 frames from seed 67801, free and capped
+(`robust_fer --read-budget`: spread 18144:13838:785, 16-FSK 18144:3541:339), paired frame by frame.
+16-FSK: no frame differs anywhere. Spread: the capped run never decodes a frame the free one did
+not; it loses, at S10 / S50, AWGN 3 / 4 frames, Good 0 / 2, Moderate 1 / 0, Poor 0 / 1. The most,
+0.80 points of FER at AWGN S50 (the paired tool's interval [+0.02, +1.58]; a whole-seed bootstrap
+[0.20, 1.60]; nominal 95 %, not simultaneous), is about 0.01 dB on that slope. A decodability
+diagnostic, not part of the switch rule.
 
 **Memory.** The workspace (the free and pinned chains' posteriors, a pass's soft bits and the
 next's, and the joined receptions' reread) is reserved when the receiver is built, for the longest
@@ -517,10 +533,9 @@ and 98 of 100 chirps found).
 
 **Open (no fix in this change).**
 - rate's `kRobustCurves` (`src/rate/decode_odds.hpp`) were measured with the single decode, so
-  they now understate rungs 1-2, 16-FSK R1/4 and R1/2, by about the gains above (1.0 and 0.5 dB at
-  the AWGN 50 % point): rate reads those rungs' decode odds low and steps up to them later than it
-  could. Rung 3 (DQPSK R1/4) moves under 0.1 dB. They stay as measured until re-measured through
-  this receiver.
+  rung 2's (16-FSK R1/2) understates it by about the gain above (0.5 dB at the AWGN 50 % point):
+  rate reads its decode odds low and steps up to it later than it could. Rung 3 (DQPSK R1/4) moves
+  under 0.1 dB. Rung 1's curves are the spread modem's (rate.md).
 - A known DATA block (none today) would run a pinned chain too, doubling the worst decode work.
 - The control frames' and the tone ACK's gain are not measured.
 
@@ -2033,9 +2048,10 @@ closureLag; a fresh receiver decodes rung 1's block on the spread modem (10.24 s
 250 ppm fast and slow (its read searches the whole plausible pair); three spread receptions at
 -16 dB, none decoding alone, decode joined.
 `tests/rx/test_receiver_golden.cpp` (written before the robust-modem table, phy.md): a station's
-receiver, all seven shapes, on fixed noisy frames of every robust modem (16-FSK R1/4 and R1/2 on
-AWGN, R1/4 on ITU Good, DQPSK R1/4 on two airs, DBPSK control, and a DATA block sent twice to a
-receiver that knows part of it: pinned and free chains and a join) gives its decoded blocks and
+receiver, all seven shapes, on fixed noisy frames of every robust modem (rung 1's on the spread
+modem on AWGN and ITU Good, 16-FSK R1/2 on AWGN, DQPSK R1/4 on two airs, DBPSK control, and a rung-1
+DATA block sent twice to a receiver that knows part of it: pinned and free chains and a join) gives
+its decoded blocks and
 copies exactly, its passes where they are stable, and its readings' soft-bit information and
 carrier SNR within 1e-4. A frame near its code's threshold decodes on another pass, or not at all,
 a rounding apart: a Debug and a Release build read the soft bits equal to 1e-8 and decoded 16-FSK
@@ -2114,13 +2130,14 @@ bursts; an erased rung-1 burst of one member (and, slow, rung 2 of three) placed
 sample its last place needs falls 4 samples past a decision step, its event then a whole step
 later: one refused event marked `last`, decided by E + closureLag, nothing after (the slow card
 failed by 9-10 samples before the chirp's stretch was in the lag).
-`tests/rx/test_burst_shapes.cpp`: a one-member 16-FSK R1/4 and a DQPSK burst whose data never
+`tests/rx/test_burst_shapes.cpp`: a one-member rung-1 (spread) and a DQPSK burst whose data never
 reached the air each end in one refused event marked `last`, at the named shape: not before the
-longest shape's frame has arrived, by the last place plus closureLag(), nothing after (R1/4's lag
-is decisionLag() + 31: the chirp's stretch and the rounding). A DQPSK burst under a mark naming 16-FSK R1/2 decodes every
-member at DQPSK when other_bursts lists it, and only its first frame without; a 16-FSK R1/4 burst
-under a mark naming DQPSK decodes both members at R1/4 after the members read ahead at DQPSK's
-places are dropped, nothing left held.
+longest shape's frame has arrived, by the last place plus closureLag(), nothing after (rung 1's lag
+is decisionLag() + 31 + 1182: the chirp's stretch, the rounding and the spread read's tail at the
+widest spans, 24.6 ms). A DQPSK burst under a mark naming 16-FSK R1/2 decodes every member at DQPSK
+when other_bursts lists it, and only its first frame without; a rung-1 burst under a mark naming
+DQPSK decodes both members at rung 1 after the members read ahead at DQPSK's places are dropped,
+nothing left held.
 `tests/rx/test_burst_joins.cpp`: a data frame refused at -5.5 dB still joins its retry after nine
 decoded control frames or nine decoded one-member data bursts between them, and not after ten
 (the old count aged it on every chirp and failed the control frames' case); two-member DQPSK
