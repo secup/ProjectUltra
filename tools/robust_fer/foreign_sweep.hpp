@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <iosfwd>
 #include <optional>
+#include <span>
 #include <string>
 
 #include "robust_fer/foreign.hpp"
@@ -43,5 +44,6 @@ struct ForeignTables {
 };
 
 void checkForeignSweep();
+int foreignSweep(std::span<const std::string> args);
 
 }  // namespace ultra::robustfer

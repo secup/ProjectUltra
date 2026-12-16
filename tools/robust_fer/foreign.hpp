@@ -45,6 +45,7 @@ StationReply listenTo(const Listening& listener, std::span<const Transmission> s
 // Whole seconds of receiver input after the card's startup silence.
 StationReply listenToNoise(std::uint64_t seed, std::uint32_t seconds);
 
+void checkStationReports();
 int foreignSelfTest();
 
 }  // namespace ultra::robustfer

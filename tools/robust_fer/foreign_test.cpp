@@ -50,6 +50,17 @@ void check(bool window, Role role, const char* address, bool expected) {
     require(reply.heard == 1, "each control must reach the station once");
     require(reply.accepted == (expected ? 1U : 0U), "unexpected signature acceptance");
     require(reply.keyed == (expected ? 1U : 0U), "unexpected reply on the air");
+    require(reply.work.chirps && reply.work.candidates && reply.work.reads,
+            "missing station decoder work");
+    require(reply.first.has_value() == expected, "wrong first live acceptance");
+    if (reply.first) {
+        const auto& first = *reply.first;
+        const auto code = window ? std::optional(wire::ControlCode::Bits224) : std::nullopt;
+        require(first.kind == role && first.station == wire::hashCallsign(stationCall(address)) &&
+                    first.deaf_after_class == 3 && first.reply_code == code,
+                "wrong decoded signature");
+        require(!reply.work.signatures.empty(), "no signature reading for a decoded signature");
+    }
 }
 
 // The two simulated callers send to the same third party. An idle listener
@@ -69,6 +80,7 @@ void checkSimultaneous() {
 }  // namespace
 
 int foreignSelfTest() {
+    checkStationReports();
     checkForeignSweep();
     checkTraffic();
     checkSimultaneous();

@@ -934,6 +934,18 @@ the separate CPU hold and transmitter turn. A decision at recording end earns no
 
 ### Foreign traffic listener
 
+```text
+robust_fer --foreign KIND --seed N --frames N --cell NAME --outcomes FILE
+           [--jobs N] [--margins FILE]
+```
+
+Choose `mixture`, `opposite`, `one_bit`, `classes`, `near_far`, `two_callers`,
+`legacy` or `noise`. Use an explicit slice of that case's range in the short-call
+study. Each frame is a trial, one simultaneous pair for `two_callers` and one
+simulated hour for `noise`. Supply a separate `--margins` file for noise only.
+Keep each output file to one writer at a time. Workers return observations
+in seed order. An invalid plan returns 2 and a refused output header returns 4.
+
 `robust_fer --foreign self-test` drives a short-call station over the simulated air, at
 10 dB. The idle station listens for a call. In the timed case it first keys a call signature
 to a silent peer. The test places the incoming chirp halfway through that peer's answer

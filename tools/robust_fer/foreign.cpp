@@ -14,6 +14,7 @@
 #include "base/sample_time.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
+#include "engine/station_impl.hpp"
 #include "robust_fer/frame.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
@@ -97,19 +98,82 @@ SampleTime callEnd(sim::Air& air, sweep::Station& listener, const wire::Callsign
     throw std::runtime_error("listener never keyed the call signature");
 }
 
-void observe(StationReply& out, const Event& event, bool window) {
+struct Arrival {
+    SampleTime start;
+    SampleTime period;
+    SampleTime hold;
+};
+
+bool timely(const Event& event, const Arrival& signal, wire::SignatureKind role) {
+    const auto end = signal.start + tx::signatureSamples(role);
+    const auto due = end + engine::kReceiverStep + engine::kAnalyticDelayBound + signal.period;
+    const auto error = static_cast<double>(event.evidence.start - signal.start);
+    // Inline releases a frame at push end plus the station's CPU hold.
+    return std::abs(error) <= kFoundToleranceSamples && event.at - signal.hold <= due;
+}
+
+void observe(StationReply& out, const Event& event, bool window,
+             const std::optional<Arrival>& signal = std::nullopt) {
+    if (event.kind == Kind::DecodeWork) {
+        const auto& work = event.work;
+        out.work.reads += work.reads;
+        out.work.rereads += work.rereads;
+        out.work.chirps += work.chirps;
+        out.work.candidates += work.candidates;
+        out.work.signatures.insert(out.work.signatures.end(), work.signatures.begin(),
+                                   work.signatures.end());
+    }
     if (event.kind == Kind::FrameHeard) {
         ++out.heard;
+        if (event.frame_kind != rx::RxEventKind::FrameDecoded) return;
+        ++out.decoded;
         const auto role = window ? wire::SignatureKind::Answer : wire::SignatureKind::Call;
-        if (event.frame_kind == rx::RxEventKind::FrameDecoded &&
-            event.code == tx::signatureCode(role))
-            ++out.accepted;
+        if (event.code != tx::signatureCode(role)) return;
+        ++out.accepted;
+        if (out.decoded == 1 && signal && timely(event, *signal, role)) out.first = event.signature;
     }
     const auto reply = window ? Job::ShortConnect : Job::AnswerSignature;
     if (event.kind == Kind::ControlSent && event.control == reply) ++out.keyed;
 }
 
 }  // namespace
+
+void checkStationReports() {
+    constexpr auto kRole = wire::SignatureKind::Call;
+    constexpr Arrival kSignal{10'000, 480, 720};
+    Event event{};
+    event.kind = Kind::DecodeWork;
+    event.work.reads = 2;
+    event.work.rereads = 1;
+    event.work.chirps = 1;
+    event.work.candidates = 3;
+    StationReply out;
+    observe(out, event, false);
+    if (out.heard || out.work != event.work)
+        throw std::runtime_error("lost work on push without verdict");
+
+    event.kind = Kind::FrameHeard;
+    event.frame_kind = rx::RxEventKind::FrameDecoded;
+    event.code = tx::signatureCode(kRole);
+    event.signature = wire::Signature{kRole, {0xABCDEF}, 3, std::nullopt};
+    event.evidence.start = kSignal.start;
+    event.at = kSignal.start + tx::signatureSamples(kRole) + engine::kReceiverStep +
+               engine::kAnalyticDelayBound + kSignal.period + kSignal.hold;
+    observe(out, event, false, kSignal);
+    if (!out.first || out.work != event.work)
+        throw std::runtime_error("lost timely signature or charged work twice");
+    StationReply late;
+    ++event.at;
+    observe(late, event, false, kSignal);
+    if (late.first || late.decoded != 1) throw std::runtime_error("accepted late signature");
+    --event.at;
+    observe(late, event, false, kSignal);
+    if (late.first) throw std::runtime_error("replaced the first acceptance");
+    StationReply shifted;
+    event.evidence.start += 1 + static_cast<SampleTime>(kFoundToleranceSamples);
+    observe(shifted, event, false, kSignal);
+    if (shifted.first) throw std::runtime_error("credited a different chirp");
+}
 
 StationReply listenTo(const Listening& listener, std::span<const Transmission> signals,
                       std::uint64_t seed) {
@@ -149,13 +213,14 @@ StationReply listenTo(const Listening& listener, std::span<const Transmission> s
     // Even the longest single DATA read and the latest possible signature reply
     // (including the maximum deaf class) fit inside one maximum burst from onset.
     const SampleTime until = at + engine::kMaxBurstSamples;
+    const Arrival arrival{start + offset, period, settings.decode_bound};
     StationReply out;
     std::array<Event, 16> events{};
     while (air.now() < until) {
         air.run(period);
         while (const auto n = station.core.poll(events))
             for (const auto& event : std::span(events).first(n))
-                observe(out, event, window);
+                observe(out, event, window, arrival);
     }
     return out;
 }

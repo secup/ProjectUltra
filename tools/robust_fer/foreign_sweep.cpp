@@ -2,17 +2,22 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdio>
+#include <fstream>
 #include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "fec/rs16.hpp"
 #include "robust_fer/frame.hpp"
+#include "robust_fer/measure_frames.hpp"
 #include "robust_fer/plan.hpp"
 #include "sweep_common/options.hpp"
+#include "sweep_common/outcomes.hpp"
 
 namespace ultra::robustfer {
 namespace {
@@ -96,12 +101,55 @@ void checkWanted() {
     if (render(wrong) != miss) throw std::runtime_error("wrong reply code credited");
 }
 
+class ForeignRunner {
+   public:
+    explicit ForeignRunner(const ForeignPlan& plan) : kind_(plan.kind) {}
+
+    ForeignResult run(std::uint64_t seed) const {
+        if (!kind_) return {std::nullopt, listenToNoise(seed, 3600)};
+        const auto point = drawForeign(*kind_, seed);
+        const auto first = trafficAudio(point.traffic);
+        const auto second =
+            point.other ? trafficAudio(point.other->signature) : std::vector<float>{};
+        std::vector<Transmission> signals{{first, point.snr_db}};
+        if (point.other) signals.push_back({second, point.other->snr_db});
+        return {point, listenTo(point.listener, signals, seed)};
+    }
+
+   private:
+    std::optional<ForeignKind> kind_;
+};
+
+// Two off-map opportunities through the same workers and row writer used by
+// the command. Keep the observations in memory and impose no study verdict.
+void checkWorkers() {
+    const ForeignPlan plan{ForeignKind::TwoCallers, "two_callers", "test", "", "", 1, 2, 2};
+    const auto rows = measureFrames<ForeignRunner>(plan, plan.frames, plan.first, plan.jobs);
+    std::ostringstream main;
+    std::ostringstream side;
+    const ForeignTables tables{main, side, "r"};
+    auto seed = plan.first;
+    for (const auto& row : rows) {
+        if (!row.sent || !row.sent->other || row.sent->other->wanted)
+            throw std::runtime_error("missing simultaneous caller");
+        const auto expected = drawForeign(ForeignKind::TwoCallers, seed);
+        const auto& first = std::get<wire::Signature>(row.sent->traffic);
+        if (first.station != std::get<wire::Signature>(expected.traffic).station)
+            throw std::runtime_error("worker order changed the stream");
+        tables.write(plan, seed++, row);
+    }
+    if (!main.str().starts_with("r,test,1,two_callers,call,") ||
+        main.str().find("\nr,test,2,two_callers,call,") == std::string::npos || !side.str().empty())
+        throw std::runtime_error("wrong simultaneous caller rows");
+}
+
 }  // namespace
 
 // Exercise the public schemas with constructed observations, without running
 // a registered trial or creating an outcomes file.
 void checkForeignSweep() {
     checkWanted();
+    checkWorkers();
     std::vector<std::string> args{"--foreign", "two_callers", "--seed", "1052499",    "--frames",
                                   "1",         "--cell",      "test",   "--outcomes", "unused"};
     if (!foreignPlan(args)) throw std::runtime_error("last simultaneous trial refused");
@@ -131,6 +179,35 @@ void checkForeignSweep() {
         throw std::runtime_error("noise table or margin mismatch");
     args[5] = "2";
     if (foreignPlan(args)) throw std::runtime_error("past the noise range");
+}
+
+int foreignSweep(std::span<const std::string> args) {
+    if (args.size() == 2 && args.back() == "self-test") return foreignSelfTest();
+    const auto plan = foreignPlan(args);
+    if (!plan) {
+        std::fputs(
+            "usage: robust_fer --foreign mixture|opposite|one_bit|classes|near_far|"
+            "two_callers|legacy|noise --seed N --frames N [--jobs N] --outcomes FILE "
+            "--cell NAME [--margins FILE for noise]\n",
+            stderr);
+        return 2;
+    }
+    std::ofstream out;
+    std::ofstream margins;
+    if (sweep::openAppend(plan->outcomes, kForeignHeader, out) ||
+        (!plan->kind && sweep::openAppend(plan->margins, kMarginHeader, margins))) {
+        std::fputs("robust_fer: cannot append foreign outcomes\n", stderr);
+        return 4;
+    }
+    const ForeignTables tables{out, margins, sweep::runId()};
+    const auto rows = measureFrames<ForeignRunner>(*plan, plan->frames, plan->first, plan->jobs);
+    auto seed = plan->first;
+    for (const auto& row : rows)
+        tables.write(*plan, seed++, row);
+    if (!plan->kind) margins.close();
+    out.close();
+    if (!out || !margins) throw std::runtime_error("writing foreign outcomes failed");
+    return 0;
 }
 
 }  // namespace ultra::robustfer
