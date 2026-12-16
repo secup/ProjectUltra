@@ -15,6 +15,9 @@ from fractions import Fraction
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sweep_statistics as stats  # noqa: E402
+import short_manifest as manifest  # noqa: E402
+from short_manifest import (CHANNELS, CODE_CELLS, FULL, GRID, MESSAGE, PRIMARY,  # noqa: E402
+                            SHORT, TRANSFER, unsigned as integer)
 
 HEADER = (
     "run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_short,"
@@ -26,10 +29,6 @@ HEADER = (
 Row = namedtuple("Row", HEADER)
 Score = namedtuple("Score", "result decoded counted lower95")
 Cell = namedtuple("Cell", "differences losses unsafe")
-CHANNELS = {"awgn": (-12, -6, 0, 10), "good": (-8, 0, 10), "moderate": (0, 10), "poor": (10,)}
-CONTENTION = ("crossed", "two_callers", "two_calls", "shared_hash")
-MESSAGE, TRANSFER = 256, 4096
-FULL, SHORT = (0, 0), (1, 1)
 PASS, FAIL, SHORTFALL = "PASS", "FAIL", "INCONCLUSIVE"
 
 
@@ -38,12 +37,6 @@ def number(text):
     if not math.isfinite(value) or "_" in text:
         raise ValueError("invalid measurement")
     return value
-
-
-def integer(text):
-    if not text.isascii() or not text.isdecimal():
-        raise ValueError(f"expected unsigned integer, got {text!r}")
-    return int(text)
 
 
 def seconds(text):
@@ -132,40 +125,13 @@ def read(paths):
     return [rows[key] for key in sorted(rows)]
 
 
-def grid():
-    """Cell label to physical settings and experimental arm, in the study's vocabulary."""
-    points = {}
-    for ch, levels in CHANNELS.items():
-        for snr in levels:
-            name = f"{ch}_{snr}".replace("-", "m")
-            points[name] = (ch, snr, 0, 0, "ptt", "none", SHORT)
-    for ch in ("awgn", "good"):
-        points[f"vox_{ch}_0"] = (ch, 0, 0, 0, "vox", "none", SHORT)
-        points[f"dial_{ch}_0"] = (ch, 0, 7.3, 100, "ptt", "none", SHORT)
-        for mode in CONTENTION:
-            name = mode.replace("_", "")
-            points[f"{name}_{ch}_0"] = (ch, 0, 0, 0, "ptt", mode, SHORT)
-    for x, y in ((1, 0), (0, 1)):
-        points[f"mixed{x}{y}_awgn_0"] = ("awgn", 0, 0, 0, "ptt", "none", (x, y))
-    return points
-
-
-GRID = grid()
-PRIMARY = {name for name, setting in GRID.items() if setting[-2] == "none"}
-CODE_CELLS = tuple(c for c in GRID if c in PRIMARY and GRID[c][-1] == SHORT)
-
-
 def validate(r):
     cell = r.cell.removeprefix("topup_")
-    setting = GRID.get(cell)
-    if not setting or point(r) != setting[:-1] or arm(r) not in (FULL, setting[-1]):
-        raise ValueError(f"{r.cell}: unknown cell, settings or arm")
-    if r.contention == "none" and r.call != 0:
-        raise ValueError("a two-station run has only call 0")
-    if r.file_bytes == TRANSFER and cell not in PRIMARY:
-        raise ValueError("unexpected transfer cell")
-    if top_up(r) and (r.file_bytes != MESSAGE or cell not in PRIMARY or setting[-1] != SHORT):
-        raise ValueError("unexpected top-up cell")
+    arms, calls = manifest.layout(r.file_bytes, r.cell)
+    if point(r) != GRID[cell][:-1] or arm(r) not in arms:
+        raise ValueError(f"{r.cell}: unexpected settings or arm")
+    if r.call >= calls:
+        raise ValueError(f"{r.cell}: unexpected call")
 
 
 def top_up(r):
@@ -194,7 +160,7 @@ def paired(rows):
             # Each arm's two calls were on the same simulated air in one run.
             if needed == 2 and any(a.run != b.run for a, b in zip(calls[0], calls[1])):
                 raise ValueError(f"{cell} seed {seed}: contention calls from different runs")
-    return cells
+    return {cell: cells[cell] for cell in GRID if cell in cells}
 
 
 def coverage(outcomes, size, target):
@@ -345,12 +311,13 @@ def first_burst(cells, states):
             interval(diffs, states)
         else:
             print("- - - -")
-    if cells.keys() != PRIMARY:
+    if cells.keys() != set(CODE_CELLS):
         results.append(SHORTFALL)
     return verdict(results)
 
 
-def analyze(rows, state):
+def analyze(rows, state, plan):
+    manifest.check(plan, rows)
     states = itertools.count(state)
     messages = [r for r in rows if r.file_bytes == MESSAGE]
     transfer = [r for r in rows if r.file_bytes == TRANSFER]
@@ -365,15 +332,19 @@ def analyze(rows, state):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--state", required=True, action="append", help="first bootstrap state")
+    parser.add_argument("--manifest", required=True, action="append", help="planned trial CSV")
     parser.add_argument("files", nargs="+", help="outcomes from one study phase")
     args = parser.parse_args()
     state = stats.state_of(args.state[0]) if len(args.state) == 1 else None
+    if len(args.manifest) != 1:
+        parser.error("expected one manifest")
     if state is None:
         parser.error("invalid bootstrap state")
     try:
         # Do not publish a partial verdict if a later pair or interval is invalid.
         with contextlib.redirect_stdout(io.StringIO()) as report:
-            analyze(read(args.files), state)
+            with open(args.manifest[0], newline="", encoding="utf-8") as plan:
+                analyze(read(args.files), state, plan)
         print(report.getvalue(), end="")
     except (OSError, ValueError, OverflowError) as error:
         print(f"short_call: {error}", file=sys.stderr)

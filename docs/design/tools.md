@@ -20,13 +20,30 @@ from `sweep::wilson`.
 
 ### Short-call outcomes
 
-`python3 -I -B tools/sweep_common/short_call.py --state N FILE...` reads one study phase at a
+`python3 -I -B tools/sweep_common/short_call.py --state N --manifest PLAN FILE...` reads one study phase at a
 time. Keep fit and validation separate. It prints the questions present, with an explicit
 `PASS`, `FAIL` or `INCONCLUSIVE` for each. Exit 0 means a valid report, 1 invalid input and 2 bad
 usage. Save the starting state and stream map with it. Each interval takes the next state from N,
-in printed order (alphabetic cell, primary, then channel in AWGN, Good, Moderate, Poor order).
+in printed order (Q4 protocol cell order, primary, then channel in AWGN, Good, Moderate, Poor order).
 Within each cell, sort seeds numerically before resampling whole seeds. The report gives the
 paired mean and central 95 % interval, experimental minus full.
+
+Write PLAN from the planned runs before launching them. Each line assigns consecutive
+seeds to one cell. A main run needs both arms (`00+11`, `00+10` or `00+01`), a Q3
+top-up only `11`. Contention needs calls 0 and 1. Other trials have just call 0.
+Use one row per seed when the cell changes between seeds. For example, this synthetic
+plan covers three ordinary trials, one contention trial and one extra Q3 trial.
+
+```csv
+file_bytes,cell,start,count,arms,calls
+256,awgn_0,3,3,00+11,1
+256,twocalls_awgn_0,6,1,00+11,2
+256,topup_awgn_0,8,1,11,1
+```
+
+Each seed occurs in one range only. Before any verdict the reader matches every planned
+arm and call exactly once and refuses unplanned outcomes. Preserve the original plan even
+if a worker fails. Regenerating it from the results would hide missing trials.
 
 The `transfer_sweep --outcomes FILE` contract is one CSV row per call per run, LF, append,
 a header on a new file and exit 4 on a foreign header. The header is:
@@ -72,7 +89,8 @@ use the mode without underscores followed by `_{awgn,good}_0`.
   burst fields empty for an absent burst. Both file sizes can report a burst, but only the
   4,096-byte transfers enter Q5. Goodput includes every transfer (32,768 bits divided by elapsed
   seconds from call start, zero on failure). Its paired difference weights each two-station cell
-  in the channel equally.
+  in the channel equally. Both stations must try short calls in the experimental
+  arm. The two mixed cells are excluded from Q5.
 
 ## frame_probe
 

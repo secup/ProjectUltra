@@ -19,9 +19,29 @@ import short_call as study  # noqa: E402
 CASES = os.path.join(HERE, "short_call_cases.csv")
 
 
+def fixture_plan(rows):
+    """Supply a plan for existing score fixtures. Roster tests use independent files."""
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(study.manifest.HEADER)
+    for size, cell, seed in sorted({(r.file_bytes, r.cell, r.seed) for r in rows}):
+        arms, calls = study.manifest.layout(size, cell)
+        writer.writerow((size, cell, seed, 1, "+".join(f"{a}{b}" for a, b in arms), calls))
+    out.seek(0)
+    return out
+
+
+def run_reader(work, path, rows, state=12):
+    plan = os.path.join(work, "plan.csv")
+    with open(plan, "w", encoding="utf-8", newline="") as file:
+        file.write(fixture_plan(rows).read())
+    return subprocess.run([sys.executable, "-I", "-B", study.__file__, "--state", str(state),
+                           "--manifest", plan, path], text=True, capture_output=True)
+
+
 def report(rows):
     with contextlib.redirect_stdout(io.StringIO()) as out:
-        study.analyze(rows, 12)
+        study.analyze(rows, 12, fixture_plan(rows))
     return out.getvalue().splitlines()
 
 
@@ -57,6 +77,8 @@ def write_rows(path, rows):
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(study.HEADER)
         for row in rows:
+            if not row.delivered and row.time_s == 0:
+                row = row._replace(time_s=None)
             writer.writerow(f"{float(x):.3f}" if isinstance(x, Fraction) else x for x in row)
 
 
@@ -74,7 +96,7 @@ def complete_sample(base, short):
     # The two Moderate cells have different sizes and opposite shifts. Weighting by trial
     # instead of cell would report a positive mean. File delivery here measures 4096 bytes.
     for r in list(rows):
-        if r.seed % 20 or study.arm(r) == study.FULL or r.contention != "none" or study.top_up(r):
+        if r.seed % 20 or study.arm(r) != study.SHORT or r.contention != "none" or study.top_up(r):
             continue
         count = 100 if r.cell in ("poor_10", "moderate_0", "good_0", "awgn_0") else 1
         for _ in range(count):
@@ -148,8 +170,7 @@ class OutcomeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = os.path.join(work, "grid.csv")
             write_rows(path, reversed(rows))
-            result = subprocess.run([sys.executable, "-I", "-B", study.__file__, "--state", "12",
-                                     path], text=True, capture_output=True)
+            result = run_reader(work, path, rows)
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
         for q in ("Q3", "Q4", "Q5"):
@@ -280,8 +301,7 @@ class OutcomeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = os.path.join(work, "wrong.csv")
             write_rows(path, rows)
-            result = subprocess.run([sys.executable, "-I", "-B", study.__file__, "--state", "12",
-                                     path], text=True, capture_output=True)
+            result = run_reader(work, path, rows)
         self.assertEqual(result.returncode, 1)
         self.assertIn("expected topup_moderate_0", result.stderr)
         self.assertEqual(result.stdout, "")
@@ -334,8 +354,8 @@ class OutcomeTests(unittest.TestCase):
 
     def test_refuse_partial_output_and_state_overflow(self):
         # A later interval runs out of states after at least one table has been calculated.
-        result = subprocess.run([sys.executable, "-I", "-B", study.__file__, "--state",
-                                 str(study.stats.MASK_64), CASES], text=True, capture_output=True)
+        with tempfile.TemporaryDirectory() as work:
+            result = run_reader(work, CASES, self.rows, study.stats.MASK_64)
         self.assertEqual(result.returncode, 1)
         self.assertIn("state overflow", result.stderr)
         self.assertEqual(result.stdout, "")
