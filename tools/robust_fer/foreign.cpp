@@ -1,0 +1,148 @@
+#include "robust_fer/foreign.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <vector>
+
+#include "audio/playout.hpp"
+#include "base/sample_time.hpp"
+#include "engine/data_geometry.hpp"
+#include "engine/station_core.hpp"
+#include "rx/rx_event.hpp"
+#include "session/call_control.hpp"
+#include "sim/air.hpp"
+#include "sim/card.hpp"
+#include "sim/random.hpp"
+#include "sweep_common/stations.hpp"
+#include "tx/signature_tx.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/signature.hpp"
+
+namespace ultra::robustfer {
+namespace {
+
+using Event = engine::StationEvent;
+using Kind = engine::StationEventKind;
+using Job = session::ControlJob;
+
+// A PTT source as in the single-frame sweeps. The start is set only once the listener
+// is ready. The independent card plays silence until then.
+class Source : public sim::CardClient {
+   public:
+    explicit Source(std::span<const float> audio) : audio_(audio) {}
+
+    void schedule(SampleTime start) { start_ = start; }
+
+    bool period(std::span<const float> /*heard*/, std::span<float> played) override {
+        const SampleTime first = next_;
+        const auto length = static_cast<SampleTime>(audio_.size());
+        for (float& sample : played) {
+            const SampleTime k = next_++ - start_;
+            sample =
+                start_ >= 0 && k >= 0 && k < length ? audio_[static_cast<std::size_t>(k)] : 0.0F;
+        }
+        return start_ >= 0 && first < start_ + length + sweep::kPttTail;
+    }
+
+   private:
+    std::span<const float> audio_;
+    SampleTime next_ = 0;
+    SampleTime start_ = -1;
+};
+
+// The station announces whole 10 ms ticks rounded up, then a signature class.
+// Schedule the interfering chirp at the middle of session's actual reply window.
+SampleTime windowCentre(const engine::StationSettings& settings, SampleTime end,
+                        SampleTime period) {
+    constexpr SampleTime kTick = 480;
+    const SampleTime bound = audio::deafAfterBound(settings.keying, period);
+    const auto ticks = static_cast<std::uint8_t>((bound + kTick - 1) / kTick);
+    const auto ms = wire::deafAfterClassMs(wire::deafAfterClass(ticks));
+    return end + sweep::samplesOf(static_cast<double>(ms) / 1000.0) + session::kReplyGuard +
+           session::kMaxAnswerLateness / 2;
+}
+
+// Wait for the listener's real transmission. Its own call never contributes a reply.
+SampleTime callEnd(sim::Air& air, sweep::Station& listener, const wire::Callsign& peer,
+                   SampleTime period) {
+    if (!listener.core.call(peer)) throw std::runtime_error("listener refused the call");
+    std::array<Event, 16> events{};
+    while (air.now() < engine::kMaxBurstSamples) {
+        air.run(period);
+        for (const auto& event : std::span(events).first(listener.core.poll(events)))
+            if (event.kind == Kind::ControlSent && event.control == Job::CallSignature)
+                return event.at;
+    }
+    throw std::runtime_error("listener never keyed the call signature");
+}
+
+void observe(StationReply& out, const Event& event, bool window) {
+    if (event.kind == Kind::FrameHeard) {
+        ++out.heard;
+        const auto role = window ? wire::SignatureKind::Answer : wire::SignatureKind::Call;
+        if (event.frame_kind == rx::RxEventKind::FrameDecoded &&
+            event.code == tx::signatureCode(role))
+            ++out.accepted;
+    }
+    const auto reply = window ? Job::ShortConnect : Job::AnswerSignature;
+    if (event.kind == Kind::ControlSent && event.control == reply) ++out.keyed;
+}
+
+}  // namespace
+
+StationReply listenTo(const Listening& listener, std::span<const Transmission> signals,
+                      std::uint64_t seed) {
+    if (signals.empty() || signals.size() > 2)
+        throw std::invalid_argument("expected one or two signals");
+    const auto config = sweep::stationConfig({}, 0.0);
+    const auto period = static_cast<SampleTime>(config.card.period_samples);
+    const sim::Random stream(seed);
+    auto settings =
+        sweep::stationSettings(listener.callsign, config, stream.child("listener").next());
+    settings.short_attempts = 1;
+    sweep::Station station(settings);
+    std::vector<Source> sources;
+    sources.reserve(signals.size());
+    std::vector<sim::StationConfig> radios(signals.size() + 1, config);
+    std::vector<sim::CardClient*> clients{&station};
+    std::vector<sim::PairConfig> paths;
+    for (const auto& signal : signals) {
+        if (signal.audio.empty()) throw std::invalid_argument("empty transmission");
+        clients.push_back(&sources.emplace_back(signal.audio));
+        paths.push_back(
+            {.from = sources.size(), .to = 0, .snr_db = signal.snr_db, .fading = listener.fading});
+    }
+    sim::Air air(radios, paths, clients, stream.child("air").next());
+    const bool window = listener.peer.has_value();
+    const SampleTime at =
+        window ? windowCentre(settings, callEnd(air, station, *listener.peer, period), period)
+               : session::kMaxAnswerLateness / 2;
+    // Equal clocks and cards: all paths have the same delay. Place the signal on
+    // the caller's air clock, accounting for transmitter and receiver filter delay.
+    const auto offset = static_cast<SampleTime>(std::llround(air.truth(1, 0).offset_samples));
+    const SampleTime start = at + settings.keying.input_latency - offset;
+    if (start < air.now() + settings.keying.command_latency + settings.keying.tx_delay + period)
+        throw std::runtime_error("not enough time to key the test signal");
+    for (auto& source : sources)
+        source.schedule(start);
+    // Even the longest single DATA read and the latest possible signature reply
+    // (including the maximum deaf class) fit inside one maximum burst from onset.
+    const SampleTime until = at + engine::kMaxBurstSamples;
+    StationReply out;
+    std::array<Event, 16> events{};
+    while (air.now() < until) {
+        air.run(period);
+        while (const auto n = station.core.poll(events))
+            for (const auto& event : std::span(events).first(n))
+                observe(out, event, window);
+    }
+    return out;
+}
+
+}  // namespace ultra::robustfer

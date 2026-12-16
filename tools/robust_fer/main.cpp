@@ -51,6 +51,7 @@
 #include "base/rung.hpp"
 #include "fec/codec.hpp"
 #include "robust_fer/control_sweep.hpp"
+#include "robust_fer/foreign.hpp"
 #include "robust_fer/frame.hpp"
 #include "robust_fer/measure.hpp"
 #include "robust_fer/plan.hpp"
@@ -206,6 +207,8 @@ bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
 int main(int argc, char** argv) {
     try {
         const std::vector<std::string> args(argv + 1, argv + argc);
+        if (args == std::vector<std::string>{"--foreign", "self-test"})
+            return ultra::robustfer::foreignSelfTest();
         if (!args.empty() && args.front() == "--control")
             return ultra::robustfer::controlSweep(args);
         if (args.size() == 1 && args.front() == "--self-test") return ultra::robustfer::selfTest();

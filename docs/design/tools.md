@@ -870,6 +870,20 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
 
 ## robust_fer
 
+### Foreign traffic listener
+
+`robust_fer --foreign self-test` drives a short-call station over the simulated air, at
+10 dB. The idle station listens for a call. In the timed case it first keys a call signature
+to a silent peer. The test places the incoming chirp halfway through that peer's answer
+window using the actual outgoing frame end, the announced deaf-after class, the reply guard
+and the simulator's path delay. Both modes count replies on `ControlSent` (AnswerSignature
+and ShortConnect respectively). The listener sees only the received audio.
+
+A valid signature and an unrelated station with the same hash must each provoke a reply.
+An unrelated hash and the opposite role at the expected hash must each reach the receiver
+without provoking one. These controls exercise the counter separately from registered trials.
+A final FrameHeard event alone does not measure the decoder's work.
+
 The robust DATA frame's frame error rate against the channel SNR through a station's own path
 (`tools/robust_fer`): a full DATA frame of random payload at a random seq, stream offset, epoch and
 rebase flag, packed and sealed as engine's DataSender does (`wire::packData`, then

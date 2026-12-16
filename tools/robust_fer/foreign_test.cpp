@@ -1,0 +1,71 @@
+// Real on-air controls for question 1. A hash twin is indistinguishable in a signature.
+// It must trigger a reply even though the transmission was meant for someone else.
+#include "robust_fer/foreign.hpp"
+
+#include <array>
+#include <cstdio>
+#include <optional>
+#include <stdexcept>
+
+#include "robust_fer/frame.hpp"
+#include "sweep_common/stations.hpp"
+#include "tx/signature_tx.hpp"
+#include "tx/tx_job.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/signature.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::robustfer {
+
+namespace {
+
+using Role = wire::SignatureKind;
+constexpr const char* kTwin = "N15TJZU";  // W1AW's 24-bit twin (test_station_twin.cpp)
+
+void require(bool ok, const char* error) {
+    if (!ok) throw std::runtime_error(error);
+}
+
+StationReply trial(bool window, Role role, const char* address) {
+    const auto awaited = stationCall(kReceiver);
+    Listening listening{
+        .callsign = window ? kSender : kReceiver, .peer = std::nullopt, .fading = std::nullopt};
+    if (window) listening.peer = awaited;
+    const auto code =
+        role == Role::Answer ? std::optional(wire::ControlCode::Bits224) : std::nullopt;
+    const auto frame =
+        tx::signatureTxFrame({role, wire::hashCallsign(stationCall(address)), 3, code});
+    if (!frame) throw std::runtime_error("invalid control signature");
+    tx::TxJob job{};
+    job.frames.push_back(*frame);
+    const auto audio = tx::renderJob(job, sweep::kPeak, 0);
+    const std::array signals{Transmission{audio, 10.0}};
+    return listenTo(listening, signals, 1);
+}
+
+void check(bool window, Role role, const char* address, bool expected) {
+    const auto reply = trial(window, role, address);
+    require(reply.heard == 1, "each control must reach the station once");
+    require(reply.accepted == (expected ? 1U : 0U), "unexpected signature acceptance");
+    require(reply.keyed == (expected ? 1U : 0U), "unexpected reply on the air");
+}
+
+}  // namespace
+
+int foreignSelfTest() {
+    const auto twin = stationCall(kTwin);
+    const auto wanted = stationCall(kReceiver);
+    require(twin != wanted && wire::hashCallsign(twin) == wire::hashCallsign(wanted),
+            "control must be a distinct station sharing the awaited hash");
+    for (const bool window : {false, true}) {
+        const Role role = window ? Role::Answer : Role::Call;
+        check(window, role, kReceiver, true);
+        check(window, role, kTwin, true);
+        check(window, role, "K1ABC", false);
+        check(window, window ? Role::Call : Role::Answer, kReceiver, false);
+    }
+    std::puts("foreign self-test passed");
+    return 0;
+}
+
+}  // namespace ultra::robustfer
