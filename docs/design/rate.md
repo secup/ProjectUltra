@@ -412,13 +412,17 @@ next short-call frame: an answer names frame 3's, a caller (in frame 3) names fr
 from the signature it just heard. The options are wire's ControlCode table as numbers (rate sees
 neither wire nor fec): today 160/224 and 160/336. Every spread air bit carries the same energy
 (phy's one spreading factor), so the signature's bit information reads the next frame's coded bits.
-The rule: the shortest option whose rate plus `kShortCodeGap` the reading's lower bound
-(`lowerBitInformation`, the proposed margin above) reaches, the most robust option otherwise.
-The gap, 0.18, is a turbo code's finite-length distance from its rate: both codes decode 99 % of
-frames at bit information 0.18 above their rate on calibrated BPSK LLRs (160/224 at 0.895, about
-+2.7 dB per air bit; 160/336 at 0.65, about -0.9 dB; fec's `test_rs16.cpp` compares the
-signature on the same model). With a 196-bit signature, 224 is named from a lower reading of 0.954
-(about +4.4 dB). Refitted on the spread modem, with fading, in the short call's study.
+The rule: the shortest option whose rate plus `kShortCodeGap` the reading reaches, the most
+robust option otherwise. The gap, 0.24, has two parts:
+- 0.18, a turbo code's finite-length distance from its rate. Both codes decode 99 % of frames at
+  bit information 0.18 above their rate on calibrated BPSK LLRs: 160/224 at 0.895, about +2.7 dB
+  per air bit; 160/336 at 0.65, about -0.9 dB. fec's `test_rs16.cpp` compares the signature on
+  the same model.
+- 0.06, the 196-bit reading's spread: 1.645 / (2 sqrt(196)).
+
+So 224 is named from a reading of 0.954, about +4.4 dB. The gap is the code pick's one
+parameter. It does not use `kMarginZ`, which is the answer's rung's alone, so the study fits each
+decision without moving the other (docs/study/short_call).
 
 ## Tests
 
