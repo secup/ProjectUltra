@@ -29,7 +29,8 @@ that, and `tx` makes it audio.
 - **`tx/peak_control.hpp`:** `controlPeak(audio, control, peak)` and `envelopePaprDb`.
 - **`tx/control_tx.hpp`:** the one place that says how a control frame goes on the air.
   - `controlCode(modulation, content_bytes)`: a short frame's 160-bit block in 648 air bits, a long
-    frame's 320 in 1296, rounded up to whole symbols (DQPSK short: 656).
+    frame's 320 in 1296, rounded up to the fewest whole symbols (spread: blocks) that are whole
+    bytes (DQPSK short: 656; spread: 672 and 1344).
   - `controlTxFrame(frame, modulation)`: packed, sealed with `wire::pairKey(from, to)`, encoded.
   - `robustFrameSamples(modulation, air_bits)`: the frame's length on the air (chirp, symbols,
     peak control's tail), equal to `robustFrame`'s size. session times exchanges with it.
@@ -125,8 +126,10 @@ transition is not narrowed below 100 Hz.
   lost raw, 2 controlled), because the simulated PA soft-clips its raw spikes at no cost; on a
   real radio those spikes are splatter. The rig probe should send both and settle it.
 - **Frames are sized in whole symbols:** N = symbols x air bits per symbol, the fewest symbols that
-  hold the frame. Nothing is padded; the turbo code is rate-matched to N, which `fec` accepts at any
-  multiple of 8. DQPSK's 16 bits per symbol is why: 648 bits would be 40.5 symbols.
+  hold the frame and make N a multiple of 8, as `fec` takes it: the step is lcm(air bits per symbol,
+  8). Nothing is padded; the turbo code is rate-matched to N. DQPSK's 16 bits per symbol is why 648
+  becomes 656 (40.5 symbols). Spread's 14-bit block (3 symbols) makes the step 56: 648 becomes 672
+  (48 blocks, 144 symbols) and 1296 becomes 1344, 11 % less air than 16-FSK's control frames.
 - **Air bits arrive packed MSB-first,** as `fec::Codec::encode` writes them. `tx` unpacks them for
   the modulators.
 - **`tx` runs off the audio callback.** It builds a job's samples on the control thread, so it may
