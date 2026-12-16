@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "engine/station_impl.hpp"
+#include "rate/short_answer.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
 #include "wire/control_frame.hpp"
@@ -21,10 +23,20 @@ namespace ultra::engine {
 
 namespace {
 
-// The code a signature names for the peer's next frame. PROVISIONAL until rate's
-// shortControlCode lands (Mac, v2-rate-short-code): the most robust of the short call's codes.
-wire::ControlCode namedCode(const rx::RxEvent& /*event*/) {
-    return wire::ControlCode::Bits336;
+// The code a signature names for the peer's next frame: the shortest of the short call's codes
+// its reading assures (rate::shortControlCode), the most robust when none does.
+wire::ControlCode namedCode(const rx::RxEvent& event) {
+    constexpr std::array kCodes{wire::ControlCode::Bits224, wire::ControlCode::Bits336};
+    std::array<rate::CodeOption, kCodes.size()> options{};
+    for (std::size_t i = 0; i < kCodes.size(); ++i) {
+        const std::optional<fec::CodeSpec> spec = tx::shortCallCode(kCodes[i]);
+        assert(spec.has_value());
+        options[i] = {.info_bits = spec->info_bits, .air_bits = spec->air_bits};
+    }
+    const rate::CallReading reading{.modulation = event.modulation,
+                                    .bit_information = event.evidence.bit_information,
+                                    .air_bits = event.code.air_bits};
+    return kCodes.at(rate::shortControlCode(reading, options));
 }
 
 }  // namespace
