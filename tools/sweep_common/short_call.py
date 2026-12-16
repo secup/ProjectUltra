@@ -152,6 +152,7 @@ def grid():
 
 GRID = grid()
 PRIMARY = {name for name, setting in GRID.items() if setting[-2] == "none"}
+CODE_CELLS = tuple(c for c in GRID if c in PRIMARY and GRID[c][-1] == SHORT)
 
 
 def validate(r):
@@ -211,20 +212,42 @@ def verdict(results):
     return SHORTFALL if SHORTFALL in results else PASS
 
 
+def next_topup(counts, named):
+    """Rank on the 20 main runs per cell. The first maximum wins in Q4 protocol order."""
+    for channel in CHANNELS:
+        pending = [frame for frame in (3, 4) if len(counts[channel, frame]) < 60]
+        if pending:
+            cells = (c for c in CODE_CELLS if GRID[c][0] == channel)
+            best = max(cells, key=lambda c: sum(named[c, f] for f in pending))
+            return "topup_" + best
+    return None
+
+
 def code_choice(rows):
     counts = defaultdict(list)
+    named = Counter()
     main = Counter(r.cell for r in rows if arm(r) == SHORT and not top_up(r))
+    complete = all(main[c] == 20 for c in CODE_CELLS)
     extra = {r.seed for r in rows if top_up(r)}
     if len(extra) > 1000:
         raise ValueError("too many top-up seeds")
     for r in sorted(rows, key=lambda r: (top_up(r), r.seed, r.call)):
         if arm(r) != SHORT or r.contention != "none":
             continue
-        if r.f3_named == 224:
-            counts[r.channel, 3].append(r.f3_sent == 224 and r.f3_decoded)
-        if r.f4_named == 224:
-            counts[r.channel, 4].append(r.f4_sent == 224 and r.f4_decoded)
-    complete = all(main[c] == 20 for c in PRIMARY if GRID[c][-1] == SHORT)
+        if top_up(r):
+            if not complete:
+                break  # Main rows sort first. A partial grid cannot rank the extras.
+            expected = next_topup(counts, named)
+            if not expected:
+                raise ValueError(f"{r.cell} seed {r.seed}: all strata full")
+            if r.cell != expected:
+                raise ValueError(f"{r.cell} seed {r.seed}: expected {expected}")
+        for frame, code, sent, decoded in ((3, r.f3_named, r.f3_sent, r.f3_decoded),
+                                           (4, r.f4_named, r.f4_sent, r.f4_decoded)):
+            if code == 224:
+                if not top_up(r):
+                    named[r.cell, frame] += 1
+                counts[r.channel, frame].append(sent == 224 and decoded)
     results = [] if complete else [SHORTFALL]
     print("Q3 channel frame result decoded counted lower95")
     for channel in CHANNELS:

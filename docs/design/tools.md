@@ -51,6 +51,13 @@ use the mode without underscores followed by `_{awgn,good}_0`.
   sent codes (224 or 336) and decode flag. Leave all four empty for an absent frame. A different
   code sent counts as a miss. After the main runs, `topup_<cell>` feeds both directions for Q3
   alone, up to 1,000 extra runs total. At least 59 must decode.
+  Once all eligible cells have 20 main runs each, the reader checks each extra seed in order.
+  Fill AWGN, Good, Moderate and Poor in that order. In the first channel still short, sum the
+  named 224 counts for the directions still below 60. Use the cell with the highest sum, taking
+  the first in Q4 protocol order on a tie. Only the original 20 short-arm runs per cell set
+  these counts, including runs with no frame. Reconsider the choice when a direction fills.
+  The reader refuses a wrong source or a surplus run. On a partial main grid, it reports only
+  the main observations and Q3 cannot pass.
 - **Q4** needs 20 paired seeds in every cell. `delivered` includes all the first-message checks
   from setup through idle. `time_s` runs from call placement to the caller's FileSent on air,
   empty on failure. Cap at 300 s and charge failures 300 s. The table gives losses against full,
