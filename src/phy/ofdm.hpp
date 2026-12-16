@@ -172,4 +172,24 @@ OfdmTables ofdmTables(const OfdmShape& shape);
 void ofdmModulate(const OfdmTables& tables, std::span<const std::uint8_t> air, double rms,
                   std::vector<float>& audio);
 
+// Weighted overlap-add at each OFDM join. The transition occupies the preceding body's
+// last 'before' samples and the new prefix's first 'after' samples.
+struct OfdmTaper {
+    std::size_t before = 0;
+    std::size_t after = 0;
+};
+
+// Padded keeps the entire overlap for a separately rendered member. Trimmed keeps
+// only samples inside the nominal symbol train.
+enum class OfdmEnds { Padded, Trimmed };
+
+// Apply once to whole CP + body symbols (including training) after peak control and
+// before filtering. Padded takes [before scratch][symbols][after scratch], overwriting
+// both margins. Trimmed takes just [symbols]. Silence outside the train. No allocation
+// or change of stride. A zero taper leaves every sample bit-exact. Returns false without
+// writing for a geometry outside canModulate, invalid ends, an empty or partial train,
+// or a transition longer than a prefix. Delay and timing guard are the caller's budget.
+bool taperOfdmEdges(const OfdmGeometry& geometry, OfdmTaper taper, std::span<float> samples,
+                    OfdmEnds ends = OfdmEnds::Padded);
+
 }  // namespace ultra::phy

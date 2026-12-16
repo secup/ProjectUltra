@@ -2395,6 +2395,61 @@ and so do the sanitizer gates' test times.
 IFFT per symbol, prepends the CP and writes the real part. Every geometry leaves at the same mean
 power (v1's 500 Hz level once sat 9 dB off). tx sets the peak.
 
+### Weighted overlap-add at symbol joins
+
+A rectangular cut joins two unrelated periodic waveforms. Their step spreads energy across
+the band edge, so the transmit filter carries one symbol into the next. `taperOfdmEdges`
+trades part of the guard for a smooth join. Its input is the train of whole symbols after
+peak control has restored the prefixes, before filtering. Include both LTS symbols. Use
+silence outside a train. A burst can be rendered together or assembled from cached members.
+
+Let the new CP start at sample 0, with body length N and prefix length C. For
+`OfdmTaper{L, R}` the overlap has length β = L + R. At each integer t in [−L, R) blend
+the old and new periodic continuations with new weight
+`sin²(π (t + L + ½) / (2 β))` and old weight one minus that. The half sample centres the
+symmetric raised cosine on the sample grid. Complementary weights preserve a common
+waveform. The interpolating window has zero slope at both ends. At β = 0 do nothing.
+
+For t < 0 read the new continuation at t + N, otherwise read the old one at t − N.
+The other source is the sample in place. With β ≤ C ≤ N these reads never reach another
+write. In symbol coordinates the writes are [0, R) and [N + C − L, N + C), and the
+extension sources [N − L, N) and [C, C + R) both lie between them. The prefix may be as
+long as N in offline comparisons. The symbol stride and nominal frame length stay fixed.
+
+The default `OfdmEnds::Padded` writes L extra samples ahead of the first CP and R after
+the last body. The margins are scratch space whose initial values are ignored. Taper each
+cached piece in a separate padded buffer with the same L and R. Align its sample L to
+its nominal CP start and sum the overlapping contributions before the common filter
+and peak scaling. `OfdmEnds::Trimmed` takes only the nominal train and discards both
+exterior contributions. Use the padded form for every piece with a neighbour.
+
+In a burst the descriptor begins the OFDM train (tx.md, The OFDM burst). Its join to
+member 1 is internal, with no gap. At 500 Hz member 1 starts 47,040 samples after the
+descriptor starts, with or without an anchor. Only the descriptor's lead can occupy
+the anchor's closing gap. Reserve that lead explicitly for a chirpless burst. Count
+any retained trailing samples once in the rendered key-down duration.
+
+Each side's product rounds to a float before the two are summed. Overlap-adding cached
+members therefore gives the same sample bits as a continuous render before filtering.
+Linear filtering distributes over the sum in exact arithmetic if all tails are retained.
+A nonlinear limiter or separate member gains require a check on the assembled waveform.
+
+For an FFT advanced by a samples, timing error E (positive late) and paths at delays
+0 through D, the first required sample in symbol coordinates is C − a + E − D and the
+last is C + N − a + E − 1. Both avoid the overlap exactly when
+`a + D + R − C ≤ E ≤ a − L`. At E = 0 this leaves L ≤ a and R ≤ C − D − a. A CP that
+just spans D leaves no room at all. This bound covers an ideal finite channel only.
+Band filtering, the analytic receiver, sample clock drift and acquisition error call for
+paired frame measurements before choosing a nonzero taper.
+
+The receiver must advance by at least L. Allow both the default advance A and a future
+midpoint (C − τ)/2 for any correctly estimated delay span τ ≤ D. Both margins at the
+midpoint are at least (C − D)/2. Candidates must satisfy
+`L ≤ min(A, (C − D)/2)` and `R ≤ min(C − D − A, (C − D)/2)`. At D = 96 this permits
+only zero with C = 96, A = 0. For C = 128, A = 24 the maxima are 16 and 8, and at
+500 Hz (C = 192, A = 48) they are 48 and 48. A 24-sample left overlap would intrude
+on the 16-sample midpoint at C = 128.
+
 ### Tests (the M4 gate)
 
 - **Unit.**
