@@ -198,7 +198,9 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
             ready = std::max(ready, data_rx->openBurstAnswerBound(settings.keying.input_latency));
         calls->peerBusyUntil(ready);
     }
-    if (hold) held_teardown = HeldTeardown{*data_generation, data_tx->timing()};
+    if (hold)
+        held_teardown =
+            HeldTeardown{*data_generation, data_tx->timing(), data_tx->ackShape().rendered_samples};
     if (own_call || operator_command) calls->hangUp();
     // The burst on the air ends we know not when: its report sets the Disconnect's time.
     if (hold) calls->retimeDisconnect(kHeldJob);
@@ -234,7 +236,7 @@ void StationCore::Impl::releaseTeardown(const KeyedJob& job, const audio::KeyDow
         return;
     const link::ReplyWindow window =
         link::replyWindow(report.frame_end, held_teardown->timing.my_deaf_after);
-    calls->retimeDisconnect(link::replyNotBefore(window.latest + tx::renderedAckSamples(),
+    calls->retimeDisconnect(link::replyNotBefore(window.latest + held_teardown->ack_samples,
                                                  held_teardown->timing.peer_deaf_after));
     held_teardown.reset();
 }
@@ -266,7 +268,8 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             if (!keysNow(ack.not_before, take_until)) return;
             key_down = keyDownAt(ack.not_before, take_until);
             std::vector<float> audio = tx::voxLeadIn(key_down.lead_in, settings.peak);
-            const std::vector<float> ack_audio = tx::renderAck(ack.word, ack.key, settings.peak);
+            const std::vector<float> ack_audio =
+                tx::renderAck(ack.word, ack.key, *ack.shape, settings.peak);
             audio.insert(audio.end(), ack_audio.begin(), ack_audio.end());
             key_down.audio = std::make_unique<audio::KeyDownAudio>(std::move(audio));
             acks_due.pop_front();

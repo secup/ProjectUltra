@@ -33,7 +33,7 @@ ULTRA_TEST(aFullExchangeIdentifiesEachPeerByItsOwnFrame) {
 // The peer is free after the frame it was actually heard sending, not a frame assumed from its
 // kind: a shorter frame frees it as much sooner.
 ULTRA_TEST(thePeerIsFreeAfterTheFrameHeardNotAnAssumedOne) {
-    const auto freeAfter = [](SampleTime samples) {
+    const auto free_after = [](SampleTime samples) {
         Station a = stationOf("VE2ABC", 1);
         Station b = stationOf("W1AW", 2);
         b.control.takeCalls(true);
@@ -43,7 +43,7 @@ ULTRA_TEST(thePeerIsFreeAfterTheFrameHeardNotAnAssumedOne) {
         b.control.heard(connect);
         return b.control.peerFreeAt();
     };
-    CHECK(freeAfter(353'536) - freeAfter(107'776) == 353'536 - 107'776);
+    CHECK(free_after(353'536) - free_after(107'776) == 353'536 - 107'776);
 }
 
 }  // namespace ultra::session

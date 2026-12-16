@@ -203,6 +203,7 @@ struct StationCore::Impl {
     struct HeldTeardown {
         std::uint32_t generation;
         link::PeerTiming timing;
+        SampleTime ack_samples;  // the held burst's ACK, as rendered (its rung's shape)
     };
     std::optional<HeldTeardown> held_teardown;
     // The receiver hung up: session's call is over and its Disconnect held, but the data receiver
