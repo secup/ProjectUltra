@@ -1,0 +1,14 @@
+run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_short,contention,seed,call,delivered,time_s,fallback,short_done,same_setup,caller_identified,reached_intended,delivered_once,early_filesent,idle_60s,unintended_bytes,false_filesent,ident_rekeys,retries,airtime_caller_s,airtime_callee_s,f3_reading,f3_named,f3_sent,f3_decoded,f4_reading,f4_named,f4_sent,f4_decoded,burst1_rung,burst1_named,burst1_decoded
+short,256,awgn_0,awgn,0,0,0,ptt,1,1,none,3,0,1,6,0,1,1,1,1,1,0,1,0,0,1,0,2.5,0.75,0.623045,224,224,1,0.792034,224,224,1,,,
+short,256,awgn_0,awgn,0,0,0,ptt,1,1,none,4,0,1,18,1,0,1,1,1,1,0,1,0,0,1,1,2.5,0.75,0.623045,224,224,1,0.792034,224,224,1,,,
+short,256,awgn_0,awgn,0,0,0,ptt,1,1,none,5,0,0,,0,1,1,1,1,0,0,1,0,0,1,0,2.5,0.75,0.623045,224,224,1,0.792034,224,224,1,,,
+short,256,twocalls_awgn_0,awgn,0,0,0,ptt,1,1,two_calls,6,0,1,13,0,1,1,1,1,1,0,1,0,0,1,0,2.5,0.75,0.623045,224,224,1,0.792034,224,224,1,,,
+short,256,twocalls_awgn_0,awgn,0,0,0,ptt,1,1,two_calls,6,1,1,13,0,1,1,1,1,1,0,1,0,0,1,0,2.5,0.75,0.623045,224,224,1,0.792034,224,224,1,,,
+short,4096,awgn_0,awgn,0,0,0,ptt,1,1,none,7,0,1,32,0,1,1,1,1,1,0,1,0,0,1,0,2.5,0.75,0.623045,224,224,1,0.792034,224,224,1,4,1,1
+full,256,awgn_0,awgn,0,0,0,ptt,0,0,none,3,0,1,9,0,0,1,1,1,1,0,1,0,0,0,0,2.5,0.75,,,,,,,,,,,
+full,256,awgn_0,awgn,0,0,0,ptt,0,0,none,4,0,1,12,0,0,1,1,1,1,0,1,0,0,0,0,2.5,0.75,,,,,,,,,,,
+full,256,awgn_0,awgn,0,0,0,ptt,0,0,none,5,0,0,,0,0,1,1,1,0,0,1,0,0,0,0,2.5,0.75,,,,,,,,,,,
+full,256,twocalls_awgn_0,awgn,0,0,0,ptt,0,0,two_calls,6,0,1,17,0,0,1,1,1,1,0,1,0,0,0,0,2.5,0.75,,,,,,,,,,,
+full,256,twocalls_awgn_0,awgn,0,0,0,ptt,0,0,two_calls,6,1,1,17,0,0,1,1,1,1,0,1,0,0,0,0,2.5,0.75,,,,,,,,,,,
+full,4096,awgn_0,awgn,0,0,0,ptt,0,0,none,7,0,1,64,0,0,1,1,1,1,0,1,0,0,0,0,2.5,0.75,,,,,,,,,4,0,1
+short,256,topup_awgn_0,awgn,0,0,0,ptt,1,1,none,8,0,1,32,0,1,1,1,1,1,0,1,0,0,1,0,2.5,0.75,0.623045,224,224,1,0.792034,224,224,1,,,

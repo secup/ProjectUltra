@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""Short-call outcomes for code choice, paired message time and first-burst coverage.
+See docs/design/tools.md for the CSV, pairing rules and the order of the bootstrap states."""
+import argparse
+import contextlib
+import csv
+import io
+import itertools
+import math
+import os
+import sys
+from collections import Counter, defaultdict, namedtuple
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sweep_statistics as stats  # noqa: E402
+
+HEADER = (
+    "run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_short,"
+    "contention,seed,call,delivered,time_s,fallback,short_done,same_setup,caller_identified,"
+    "reached_intended,delivered_once,early_filesent,idle_60s,unintended_bytes,false_filesent,"
+    "ident_rekeys,retries,airtime_caller_s,airtime_callee_s,f3_reading,f3_named,f3_sent,"
+    "f3_decoded,f4_reading,f4_named,f4_sent,f4_decoded,burst1_rung,burst1_named,burst1_decoded"
+).split(",")
+Row = namedtuple("Row", HEADER)
+Score = namedtuple("Score", "result decoded counted lower95")
+Cell = namedtuple("Cell", "differences losses unsafe")
+CHANNELS = {"awgn": (-12, -6, 0, 10), "good": (-8, 0, 10), "moderate": (0, 10), "poor": (10,)}
+CONTENTION = ("crossed", "two_callers", "two_calls", "shared_hash")
+MESSAGE, TRANSFER = 256, 4096
+FULL, SHORT = (0, 0), (1, 1)
+PASS, FAIL, SHORTFALL = "PASS", "FAIL", "INCONCLUSIVE"
+
+
+def number(text):
+    value = float(text)
+    if not math.isfinite(value) or "_" in text:
+        raise ValueError("invalid measurement")
+    return value
+
+
+def integer(text):
+    if not text.isascii() or not text.isdecimal():
+        raise ValueError(f"expected unsigned integer, got {text!r}")
+    return int(text)
+
+
+def flag(text):
+    if text not in ("0", "1"):
+        raise ValueError(f"expected 0 or 1, got {text!r}")
+    return int(text)
+
+
+def frame(fields):
+    if fields == [""] * 4:
+        return [None] * 4
+    reading, named, sent, decoded = fields
+    if named not in ("224", "336") or sent not in ("224", "336"):
+        raise ValueError("incomplete frame or unknown code")
+    return [number(reading), int(named), int(sent), flag(decoded)]
+
+
+def parse(fields):
+    if len(fields) != len(HEADER):
+        raise ValueError("wrong column count")
+    row = Row(*fields)
+    if not row.run.strip():
+        raise ValueError("missing run")
+    size = integer(row.file_bytes)
+    if size not in (MESSAGE, TRANSFER):
+        raise ValueError("expected a 256-byte message or a 4096-byte transfer")
+    if flag(row.delivered) != bool(row.time_s):
+        raise ValueError("time_s is required exactly when delivered")
+    burst = [None] * 3
+    if any(fields[37:]):
+        if size != TRANSFER:
+            raise ValueError("unexpected burst fields")
+        burst = [integer(row.burst1_rung), flag(row.burst1_named), flag(row.burst1_decoded)]
+    r = Row(row.run, size, row.cell, row.channel, *map(number, fields[4:7]), row.keying,
+            flag(row.caller_short), flag(row.callee_short), row.contention, integer(row.seed),
+            flag(row.call), flag(row.delivered), number(row.time_s or "0"),
+            *map(flag, fields[15:23]),
+            integer(row.unintended_bytes), flag(row.false_filesent), integer(row.ident_rekeys),
+            integer(row.retries), number(row.airtime_caller_s), number(row.airtime_callee_s),
+            *frame(fields[29:33]), *frame(fields[33:37]), *burst)
+    if min(r.time_s, r.airtime_caller_s, r.airtime_callee_s) < 0 or (r.delivered and not r.time_s):
+        raise ValueError("invalid time")
+    required = r.same_setup, r.caller_identified, r.reached_intended, r.delivered_once, r.idle_60s
+    if r.delivered and (not all(required) or r.early_filesent):
+        raise ValueError("delivered contradicts the call checks")
+    return r
+
+
+def arm(r):
+    return r.caller_short, r.callee_short
+
+
+def point(r):
+    return r.channel, r.snr_db, r.dial_hz, r.clock_ppm, r.keying, r.contention
+
+
+def read(paths):
+    """A seed belongs to just one trial across files. Arms and both calls share that trial."""
+    seeds, rows = {}, {}
+    for path in paths:
+        with open(path, newline="", encoding="utf-8") as file:
+            reader = csv.reader(file, strict=True)
+            try:
+                if next(reader, None) != HEADER:
+                    raise ValueError("wrong header")
+                for fields in reader:
+                    r = parse(fields)
+                    validate(r)
+                    cell = r.file_bytes, r.cell
+                    if seeds.setdefault(r.seed, cell) != cell:
+                        raise ValueError("seed reused across trials")
+                    key = r.file_bytes, r.cell, r.seed, r.call, arm(r)
+                    if key in rows:
+                        raise ValueError("duplicate arm")
+                    rows[key] = r
+            except (ValueError, csv.Error) as error:
+                raise ValueError(f"{path}:{reader.line_num}: {error}") from error
+    if not rows:
+        raise ValueError("no outcomes")
+    return [rows[key] for key in sorted(rows)]
+
+
+def grid():
+    """Cell label to physical settings and experimental arm, in the study's vocabulary."""
+    points = {}
+    for ch, levels in CHANNELS.items():
+        for snr in levels:
+            name = f"{ch}_{snr}".replace("-", "m")
+            points[name] = (ch, snr, 0, 0, "ptt", "none", SHORT)
+    for ch in ("awgn", "good"):
+        points[f"vox_{ch}_0"] = (ch, 0, 0, 0, "vox", "none", SHORT)
+        points[f"dial_{ch}_0"] = (ch, 0, 7.3, 100, "ptt", "none", SHORT)
+        for mode in CONTENTION:
+            name = mode.replace("_", "")
+            points[f"{name}_{ch}_0"] = (ch, 0, 0, 0, "ptt", mode, SHORT)
+    for x, y in ((1, 0), (0, 1)):
+        points[f"mixed{x}{y}_awgn_0"] = ("awgn", 0, 0, 0, "ptt", "none", (x, y))
+    return points
+
+
+GRID = grid()
+PRIMARY = {name for name, setting in GRID.items() if setting[-2] == "none"}
+
+
+def validate(r):
+    cell = r.cell.removeprefix("topup_")
+    setting = GRID.get(cell)
+    if not setting or point(r) != setting[:-1] or arm(r) not in (FULL, setting[-1]):
+        raise ValueError(f"{r.cell}: unknown cell, settings or arm")
+    if r.contention == "none" and r.call != 0:
+        raise ValueError("a two-station run has only call 0")
+    if r.file_bytes == TRANSFER and cell not in PRIMARY:
+        raise ValueError("unexpected transfer cell")
+    if top_up(r) and (r.file_bytes != MESSAGE or cell not in PRIMARY or setting[-1] != SHORT):
+        raise ValueError("unexpected top-up cell")
+
+
+def top_up(r):
+    return r.cell.startswith("topup_")
+
+
+def paired(rows):
+    """Group by cell then whole seed, retaining each call's full and experimental arms."""
+    groups = defaultdict(dict)
+    for r in rows:
+        groups[r.cell, r.seed, r.call][arm(r)] = r
+    cells = {}
+    for (cell, seed, call), pair in groups.items():
+        other = GRID[cell][-1]
+        if pair.keys() != {FULL, other}:
+            raise ValueError(f"{cell} seed {seed} call {call}: expected full and experiment")
+        calls = cells.setdefault(cell, {}).setdefault(seed, [])
+        if call != len(calls):
+            raise ValueError(f"{cell} seed {seed}: missing first call")
+        calls.append((pair[FULL], pair[other]))
+    for cell, runs in cells.items():
+        for seed, calls in runs.items():
+            needed = 1 if calls[0][0].contention == "none" else 2
+            if len(calls) != needed:
+                raise ValueError(f"{cell} seed {seed}: expected {needed} calls")
+    return cells
+
+
+def coverage(outcomes, size, target):
+    """Stop at the fixed sample size. Missing observations cannot earn a pass."""
+    first = outcomes[:size]
+    k, n = sum(first), len(first)
+    low = stats.clopper_pearson_lower(k, n) if n else 0
+    result = SHORTFALL if n < size else PASS if low >= target else FAIL
+    return Score(result, k, n, f"{low:.6f}" if n else "-")
+
+
+def verdict(results):
+    if FAIL in results:
+        return FAIL
+    return SHORTFALL if SHORTFALL in results else PASS
+
+
+def code_choice(rows):
+    counts = defaultdict(list)
+    main = Counter(r.cell for r in rows if arm(r) == SHORT and not top_up(r))
+    extra = {r.seed for r in rows if top_up(r)}
+    if len(extra) > 1000:
+        raise ValueError("too many top-up seeds")
+    for r in sorted(rows, key=lambda r: (top_up(r), r.seed, r.call)):
+        if arm(r) != SHORT or r.contention != "none":
+            continue
+        if r.f3_named == 224:
+            counts[r.channel, 3].append(r.f3_sent == 224 and r.f3_decoded)
+        if r.f4_named == 224:
+            counts[r.channel, 4].append(r.f4_sent == 224 and r.f4_decoded)
+    complete = all(main[c] == 20 for c in PRIMARY if GRID[c][-1] == SHORT)
+    results = [] if complete else [SHORTFALL]
+    print("Q3 channel frame result decoded counted lower95")
+    for channel in CHANNELS:
+        for frame_id in (3, 4):
+            score = coverage(counts[channel, frame_id], 60, 0.90)
+            results.append(score.result)
+            print("Q3", channel, frame_id, *score)
+    return verdict(results)
+
+
+def capped(row):
+    return min(row.time_s, 300.0) if row.delivered else 300.0
+
+
+def interval(cells, states):
+    state = next(states)
+    if state > stats.MASK_64:
+        raise ValueError("bootstrap state overflow")
+    result = stats.stratified_paired_interval(cells, state)
+    print(f"{result.estimate:.6g} {result.low_025:.6g} {result.high_975:.6g} {state}")
+    return result
+
+
+def totals(rows):
+    """Failures and total keyed seconds, retries and Ident re-keys over this arm."""
+    return (sum(not r.delivered for r in rows), math.fsum(r.airtime_caller_s for r in rows),
+            math.fsum(r.airtime_callee_s for r in rows), sum(r.retries for r in rows),
+            sum(r.ident_rekeys for r in rows))
+
+
+def cell_report(cell, runs, states):
+    # Keep both contention calls together when resampling. A loss on either counts in its own
+    # right, even if another call on the same seed gained a delivery.
+    pairs = [pair for calls in runs.values() for pair in calls]
+    full, short = zip(*pairs)
+    losses = sum(a.delivered and not b.delivered for a, b in pairs)
+    unsafe = sum(bool(r.unintended_bytes or r.false_filesent) for r in full + short)
+    fallback = [capped(b) - capped(a) for a, b in pairs if b.fallback]
+    cost = f"{math.fsum(fallback) / len(fallback):.6g}" if fallback else "-"
+    diffs = [math.fsum(capped(b) - capped(a) for a, b in calls) / len(calls)
+             for calls in runs.values()]
+    print("Q4", cell, short[0].contention, len(pairs), losses, unsafe, len(fallback), cost,
+          *totals(full), *totals(short), end=" ")
+    interval([diffs], states)
+    return Cell(diffs, losses, unsafe)
+
+
+def delivery(cells, states):
+    primary = []
+    losses = violations = 0
+    print("Q4 cell contention calls lost unsafe fallbacks cost_s",
+          "full_fail caller_s callee_s retries rekeys short_fail caller_s callee_s retries rekeys",
+          "mean_s low025 high975 state")
+    for cell, runs in cells.items():
+        if len(runs) > 20:
+            raise ValueError(f"{cell}: more than 20 seeds")
+        record = cell_report(cell, runs, states)
+        violations += record.losses + record.unsafe
+        if cell in PRIMARY:
+            primary.append(record.differences)
+            losses += record.losses
+    total = sum(map(len, primary))
+    if total:
+        print("Q4 primary lost", losses, "of", total, "upper95",
+              f"{stats.clopper_pearson_upper(losses, total):.8g}")
+    if cells.keys() != GRID.keys() or any(len(runs) != 20 for runs in cells.values()):
+        return FAIL if violations else SHORTFALL
+    print("Q4 primary mean_s low025 high975 state", end=" ")
+    result = interval(primary, states)
+    return PASS if not violations and result.high_975 < 0 else FAIL
+
+
+def goodput(r):
+    rate = 8 * r.file_bytes / r.time_s if r.delivered else 0.0
+    if not math.isfinite(rate):
+        raise ValueError("unrepresentable goodput")
+    return rate
+
+
+def first_burst(cells, states):
+    bursts, shifts = defaultdict(list), defaultdict(list)
+    for cell, runs in cells.items():
+        diffs = []
+        for seed, calls in runs.items():
+            a, b = calls[0]
+            diffs.append(goodput(b) - goodput(a))
+            if arm(b) == SHORT and b.burst1_named and b.short_done and not b.fallback:
+                bursts[b.channel].append((seed, b.burst1_decoded))
+        shifts[GRID[cell][0]].append(diffs)
+    print("Q5 channel result decoded counted lower95 pairs mean_bps low025 high975 state")
+    results = []
+    for channel in CHANNELS:
+        score = coverage([bit for _, bit in sorted(bursts[channel])], 100, 0.85)
+        results.append(score.result)
+        diffs = shifts[channel]
+        print("Q5", channel, *score, sum(map(len, diffs)), end=" ")
+        if diffs:
+            interval(diffs, states)
+        else:
+            print("- - - -")
+    if cells.keys() != PRIMARY:
+        results.append(SHORTFALL)
+    return verdict(results)
+
+
+def analyze(rows, state):
+    states = itertools.count(state)
+    messages = [r for r in rows if r.file_bytes == MESSAGE]
+    transfer = [r for r in rows if r.file_bytes == TRANSFER]
+    if messages:
+        cells = paired([r for r in messages if not top_up(r)])
+        print("Q3", code_choice(messages))
+        print("Q4", delivery(cells, states))
+    if transfer:
+        print("Q5", first_burst(paired(transfer), states))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--state", required=True, action="append", help="first bootstrap state")
+    parser.add_argument("files", nargs="+", help="outcomes from one study phase")
+    args = parser.parse_args()
+    state = stats.state_of(args.state[0]) if len(args.state) == 1 else None
+    if state is None:
+        parser.error("invalid bootstrap state")
+    try:
+        # Do not publish a partial verdict if a later pair or interval is invalid.
+        with contextlib.redirect_stdout(io.StringIO()) as report:
+            analyze(read(args.files), state)
+        print(report.getvalue(), end="")
+    except (OSError, ValueError, OverflowError) as error:
+        print(f"short_call: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
