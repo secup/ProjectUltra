@@ -62,7 +62,7 @@ struct AcceptanceRequest {
     SampleTime from = 0;         // the stream sample from which it holds
     std::uint16_t call_seq = 0;  // FromPeer: the call's seq, with the peer its identity
     // The short call's frame awaited, at its code (session::CallControl::acceptanceCode).
-    std::optional<wire::ControlCode> short_code;
+    std::optional<wire::ControlCode> short_code = std::nullopt;
     // The short call's signatures awaited (session::SignatureCheck): a call to this station, and
     // the callee whose answer is awaited (kNoStation: none).
     bool signature_calls = false;

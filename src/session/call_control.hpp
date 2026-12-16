@@ -47,7 +47,7 @@ struct CallSettings {
     // The answerer's data rung for a short call: rate::shortAnswerRung at this full rate of a
     // rung, given the caller's deaf-after (frame 3 announces it; the engine's turn arithmetic).
     // Unset: data_rung.
-    std::function<double(RungCode, SampleTime caller_deaf_after)> full_rate;
+    std::function<double(RungCode, SampleTime caller_deaf_after)> full_rate = nullptr;
 };
 
 // The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.
