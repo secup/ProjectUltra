@@ -389,10 +389,18 @@ caller's coded control frame (frame 3, a 160/224 or 160/336 spread frame; frames
 signatures, not coded). Its soft bits' information per coded bit reads the rungs of its own
 modulation through their measured curves: phy has one spreading factor, so a control frame's coded
 bit carries the energy of a DATA bit (only the pilot share differs, as on rung 2). The pick is the
-controller's own rule, the most expected goodput (`FullRate` times `decodeOdds`), on the reading's
-one-sided 95 % lower bound. Each coded bit's information lies in [0, 1], so its variance is at most
-1/4 and the bound is I - 1.645 / (2 sqrt(N)): 0.055 below the reading for 224 bits, 0.045 for 336,
-with no fitted constant. It names a rung of the call's modulation only (1 or 2): DQPSK would read
+controller's own rule, the most expected goodput (`FullRate` times `decodeOdds`), on the reading
+less a proposed margin, 1.645 / (2 sqrt(N)): 0.055 for 224 bits, 0.045 for 336. Each coded bit's
+information lies in [0, 1], so a mean of N INDEPENDENT bits errs by at most 1 / (2 sqrt(N)) in
+standard deviation, and the margin would then be a one-sided 95 % bound. A frame's bits are not
+independent: the spread demodulator's channel track spans slots, and a fade moves many bits
+together. With blocks of 14 equal bits, each block one fair draw (true mean 0.5), the reading less
+the margin still clears 0.5 in 40.2 % of frames at 224 bits and 27.1 % at 336 (Codex, on the
+first version). So the margin is a proposal, and what it must cover is the first DATA burst's
+channel, not the frame's mean: on slow fading the frame is one draw of a channel that moves before
+the burst. Its coverage is measured in the short call's study: per length and channel, on
+independent channel realisations, the first burst's decode at the named rung given frame 3
+decoded, with each channel's misses and their interval. It names a rung of the call's modulation only (1 or 2): DQPSK would read
 through the carrier-SNR shift, whose spread reading scatters 1.4-2.5 dB (Open), and the controller
 climbs to rung 3 on the call's DATA readings. It always names a rung, the most robust when none
 does better; the wire refuses `kNoRung` in the answer.

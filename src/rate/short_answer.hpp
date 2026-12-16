@@ -5,7 +5,7 @@
 // channel before the first burst: its soft bits' information per coded bit reads every rung of
 // its own modulation through the measured curves (a coded bit carries the same energy on every
 // spread frame, phy's one spreading factor). The pick is the controller's rule, most expected
-// goodput, taken on that reading's lower confidence bound; the controller climbs from there on the
+// goodput, taken on that reading less a proposed margin; the controller climbs from there on the
 // call's own DATA readings.
 
 #include <cstddef>
@@ -23,12 +23,15 @@ struct CallReading {
     std::size_t air_bits;
 };
 
-// The one-sided 95 % lower bound: the standard normal's 0.95 quantile.
-inline constexpr double kLowerBoundZ = 1.6448536269514722;
+// The margin's scale, the standard normal's 0.95 quantile. A proposed margin, not a confidence
+// bound: it would be a one-sided 95 % bound only for independent bits, and a frame's are not (the
+// spread demodulator's channel track spans slots, so a fade moves many bits at once). Its coverage
+// of the first DATA burst is measured in the short call's study (rate.md).
+inline constexpr double kMarginZ = 1.6448536269514722;
 
-// The frame's bit information at its lower bound, never below 0. Each coded bit's information lies
-// in [0, 1], so its variance is at most 1/4 and the mean of N bits errs by at most 1 / (2 sqrt(N))
-// in standard deviation: no fitted constant (224 bits: 0.055 below the reading; 336: 0.045).
+// The frame's bit information less the proposed margin, never below 0: kMarginZ times
+// 1 / (2 sqrt(N)), the most a mean of N independent values in [0, 1] errs by in standard
+// deviation (224 bits: 0.055 below the reading; 336: 0.045).
 double lowerBitInformation(const CallReading& call);
 
 // Among the robust rungs of the call's modulation, the one of most expected goodput

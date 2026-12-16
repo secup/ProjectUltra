@@ -34,7 +34,8 @@ struct AckWindow {
     Acceptance accepts;
     // The ACK's one shape: its block's info bits and coded bits (air_bits whole 16-FSK symbols),
     // link's for the acknowledged burst's rung. The search and the decode take only this length.
-    fec::CodeSpec code{.info_bits = 0, .air_bits = 0};
+    // No default, as the fields above: a window must name its code.
+    fec::CodeSpec code;
 };
 
 // The window's outcome: the block, or the best timing the search found and what it read there.

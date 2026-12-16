@@ -12,7 +12,7 @@ namespace ultra::rate {
 double lowerBitInformation(const CallReading& call) {
     assert(call.air_bits > 0);
     const double spread = 0.5 / std::sqrt(static_cast<double>(call.air_bits));
-    return std::max(call.bit_information - kLowerBoundZ * spread, 0.0);
+    return std::max(call.bit_information - kMarginZ * spread, 0.0);
 }
 
 RungCode shortAnswerRung(const CallReading& call, const FullRate& full_rate) {

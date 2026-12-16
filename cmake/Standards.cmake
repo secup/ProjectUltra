@@ -7,6 +7,12 @@ option(ULTRA_TSAN "Build with ThreadSanitizer" OFF)
 # either sanitizer; on its own, it runs those lengths without one, to measure or debug them.
 option(ULTRA_SANITIZER_SIZED "Run the long tests at their sanitizer length" OFF)
 
+# A designated initializer names every field that has no default (clang 19 and later): a field
+# left out is silently zero, as an ACK window's code once was in a test (an invalid code, caught
+# only by an assert). gcc and older clang do not know the warning; the Mac builds carry it.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-Wmissing-designated-field-initializers ULTRA_HAS_DESIGNATED_FIELD_CHECK)
+
 function(ultra_apply_standards target)
   get_target_property(kind ${target} TYPE)
   if(kind STREQUAL "INTERFACE_LIBRARY")
@@ -17,6 +23,9 @@ function(ultra_apply_standards target)
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion
                                              -Werror)
+    if(ULTRA_HAS_DESIGNATED_FIELD_CHECK)
+      target_compile_options(${target} PRIVATE -Wmissing-designated-field-initializers)
+    endif()
   endif()
   if(ULTRA_SANITIZE AND NOT MSVC)
     target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer
