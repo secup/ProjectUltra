@@ -77,7 +77,7 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 | Connect on the spread modem | Codex's study: protocol and tool on `v2-codex-connect-spread` (`docs/study/connect_spread/protocol.md`; analyzer pinned to 0243d1fa at `--state 68801`; the measurement build merges the switch first). Running on the Windows desktop since 2026-12-16: draft #266 (head 67f2b434 on v2 dd33d066, protocol sha256 e31dd177, seeds 72001-74000, 58 runs). With it: the control code's byte rule (e3bc7977, the same tree as 08c53542), session sending spread control (`call_control.cpp`) and `controlShapes` reading it. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Windows, Mac |
 | The short call | RS(13,7) d=7 kept; confirmation on the Windows desktop (paused for R2, about 8 h of tables left) (`v2-study-short-call-detect`, `docs/study/short_call/`). Next: the answer (a short fresh lead after the call, same estimator) | Windows, Codex |
 | A shorter fast-mode ACK | User approved; the length keyed to the acknowledged rung. Next: the design note, Codex's review, then the build. Adopted only if no channel loses more than 1 % goodput and the pooled lower bound is above 0 | Windows |
-| Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug after every merge; fix forward | Mac |
+| Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug after every merge, and the hosted CI run's conclusion read; fix forward, and a red v2 holds the next merge (SPEC, Pull requests) | Mac |
 
 ### M5 OFDM link
 
