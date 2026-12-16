@@ -131,7 +131,14 @@ decodes bits. M2 builds the dual chirp.
   early; now the chirp, in its order, within 0.1 sample). `reportLag()` bounds how long after a chirp's start
   it is reported (the correlator's block plus that decision delay: 2.7 s wide, 5.8 s narrow):
   rx waits that long before it trusts that no chirp is still to come, and `finish()` decides what
-  is pending when a recording ends.
+  is pending when a recording ends. A caller that must hear a chirp sooner (a reply that starts
+  within the answer-lateness bound after a short call ends) gives the detector a `max_report_lag`:
+  the matched filters then take the shortest FFT blocks it needs, and
+  `ChirpDetector::reportLagWithin` says beforehand what lag that gives, or that the sweep's taps
+  cannot meet it (wide 2.74 -> 2.05 s at 32,768 points, narrow 5.82 -> 4.45 s at 65,536; the
+  shortest each sweep's taps hold, for 2.2 times the matched filters' work per sample). The chirps
+  found are the same to the filters' rounding: the statistic's rounding floor follows the FFT's
+  length and the blocks it spans, by its derivation, and moves only beside digital silence.
 - **A cross-response is no sweep.** An up sweep read with the down template (or the reverse)
   correlates where their frequencies cross: the product of the two turns at pi (s / L_c)^2, L_c =
   fs / sqrt(2k) the coherent length (490 samples wide, 1518 at 500 Hz). Content of amplitude a in

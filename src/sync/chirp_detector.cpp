@@ -35,13 +35,27 @@ SampleTime pairWindow(const ChirpGeometry& geometry, SampleTime max_spread) {
            static_cast<SampleTime>(std::ceil(ClockTracker::kMaxPlausibleSlope * spacing));
 }
 
+namespace {
+
+// How long after the correlator's statistic a pair is reported: its second sweep one spacing on,
+// that sweep's own partner window after it and the trackers' closing (one delay spread each).
+SampleTime pairingDelay(const ChirpGeometry& geometry) {
+    const SampleTime max_spread = samplesFromSeconds(kMaxDelaySpreadS);
+    return 2 * (sweepSpacingSamples(geometry) + pairWindow(geometry, max_spread) + max_spread) + 1;
+}
+
+}  // namespace
+
 ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour)
     : ChirpDetector(geometry, false_alarms_per_hour, {}) {}
 
 ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour,
-                             std::span<ChirpEvidence> slots)
+                             std::span<ChirpEvidence> slots,
+                             std::optional<SampleTime> max_report_lag)
     : geometry_(geometry),
-      correlator_(geometry),
+      correlator_(geometry, max_report_lag ? std::optional<SampleTime>(*max_report_lag -
+                                                                       pairingDelay(geometry))
+                                           : std::nullopt),
       threshold_(sweepThreshold(false_alarms_per_hour, correlator_.noiseBandwidthHz())),
       max_spread_(samplesFromSeconds(kMaxDelaySpreadS)),
       window_(pairWindow(geometry, max_spread_)),
@@ -49,6 +63,7 @@ ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_
       down_tracker_(threshold_, max_spread_),
       leakage_(geometry, correlator_, max_spread_),
       slots_(slots) {
+    assert(!max_report_lag || reportLag() <= *max_report_lag);
     if (!slots.empty()) {
         capacity_ =
             static_cast<std::size_t>(reportLag() - correlator_.lag() + 2 * kChirpMargin + 1);
@@ -56,8 +71,15 @@ ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_
     }
 }
 
+std::optional<SampleTime> ChirpDetector::reportLagWithin(const ChirpGeometry& geometry,
+                                                         SampleTime max_report_lag) {
+    const SampleTime pairing = pairingDelay(geometry);
+    const SampleTime lag = ChirpCorrelator(geometry, max_report_lag - pairing).lag() + pairing;
+    return lag <= max_report_lag ? std::optional(lag) : std::nullopt;
+}
+
 SampleTime ChirpDetector::reportLag() const {
-    return correlator_.lag() + 2 * (sweepSpacingSamples(geometry_) + window_ + max_spread_) + 1;
+    return correlator_.lag() + pairingDelay(geometry_);
 }
 
 // Every sweep may end a pair and begin another, and a stray sweep one spacing before a chirp
