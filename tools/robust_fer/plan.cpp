@@ -10,6 +10,7 @@
 #include <string>
 
 #include "base/sample_time.hpp"
+#include "robust_fer/frame.hpp"
 #include "sweep_common/if_filter.hpp"
 #include "sweep_common/options.hpp"
 #include "sweep_common/stations.hpp"
@@ -119,26 +120,42 @@ bool readBudget(const sweep::Options& options, Plan& plan) {
 
 }  // namespace
 
+bool readSweep(const sweep::Options& options, Plan& plan) {
+    if (options.contains("snr-db")) {
+        const auto snrs = snrsOf(options.at("snr-db"));
+        if (!snrs) return false;
+        plan.snrs = *snrs;
+    }
+    if (!readCounts(options, plan) || !readChannel(options, plan)) return false;
+    if (const auto found = options.find("if-filter"); found != options.end()) {
+        plan.if_filter = sweep::parseIfFilter(found->second);
+        if (!plan.if_filter) return false;
+    }
+    if (const auto found = options.find("outcomes"); found != options.end())
+        plan.outcomes = found->second;
+    return true;
+}
+
+// A rung's frames as the plan runs them, at 0 dB until a point sets its SNR.
+FrameSetup setupOf(const Plan& plan, RungCode rung) {
+    return {.rung = rung,
+            .fading = plan.profile,
+            .snr_db = 0.0,
+            .dial_hz = plan.dial_hz,
+            .clock_ppm = plan.clock_ppm,
+            .read_budget = plan.read_budget,
+            .if_filter = plan.if_filter};
+}
+
 std::optional<Plan> planOf(std::span<const std::string> args) {
     const std::optional<sweep::Options> options = sweep::parseOptions(
-        args, {"rung", "snr-db", "fading", "dial-hz", "clock-ppm", "frames", "seed",
-               "jobs", "require-fer", "outcomes", "tx-label", "read-budget", "if-filter"});
+        args, {"rung", "snr-db", "fading", "dial-hz", "clock-ppm", "frames", "seed", "jobs",
+               "require-fer", "outcomes", "tx-label", "read-budget", "if-filter"});
     if (!options || !options->contains("rung") || !options->contains("snr-db")) return std::nullopt;
     Plan plan;
     const std::optional<std::vector<RungCode>> rungs = rungsOf(options->at("rung"));
-    const std::optional<std::vector<double>> snrs = snrsOf(options->at("snr-db"));
-    if (!rungs || !snrs) return std::nullopt;
+    if (!rungs || !readSweep(*options, plan) || !readBudget(*options, plan)) return std::nullopt;
     plan.rungs = *rungs;
-    plan.snrs = *snrs;
-    if (!readCounts(*options, plan) || !readChannel(*options, plan) ||
-        !readBudget(*options, plan))
-        return std::nullopt;
-    if (const auto found = options->find("if-filter"); found != options->end()) {
-        plan.if_filter = sweep::parseIfFilter(found->second);
-        if (!plan.if_filter) return std::nullopt;
-    }
-    if (const auto found = options->find("outcomes"); found != options->end())
-        plan.outcomes = found->second;
     if (const auto found = options->find("tx-label"); found != options->end()) {
         // A CSV field and a paired_outcomes arm: letters, digits and dots, never empty.
         const bool plain = !found->second.empty() && std::ranges::all_of(found->second, [](char c) {

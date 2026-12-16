@@ -455,9 +455,11 @@ set_tests_properties(transfer_sweep_whole_calls PROPERTIES PROCESSORS 2 TIMEOUT 
 add_test(NAME transfer_sweep_paired_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
 
-# The robust DATA frame's FER against the channel SNR through the production path, on the sweeps'
+# Robust DATA and call frames against the channel SNR through the production path, on the sweeps'
 # scale (docs/design/tools.md).
-add_executable(robust_fer robust_fer/frame.cpp robust_fer/main.cpp robust_fer/measure.cpp
+add_executable(robust_fer robust_fer/control.cpp robust_fer/control_sweep.cpp
+                          robust_fer/control_test.cpp robust_fer/frame.cpp
+                          robust_fer/main.cpp robust_fer/measure.cpp
                           robust_fer/plan.cpp robust_fer/self_test.cpp)
 target_include_directories(robust_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(robust_fer PRIVATE sweep_common Threads::Threads)
@@ -465,6 +467,7 @@ ultra_apply_standards(robust_fer)
 # The statistics and the judge on values built by hand, then frames end to end: DQPSK R1/4 at 0 dB
 # AWGN decodes, its chirp reading the plan's SNR, the same twice for one seed; -40 dB decodes none.
 add_test(NAME robust_fer_self_test COMMAND robust_fer --self-test)
+add_test(NAME robust_fer_control_self_test COMMAND robust_fer --control self-test)
 # --outcomes: each point's lines count what its row prints, and two arms pair frame by frame.
 add_test(NAME robust_fer_writes_its_outcomes
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/robust_fer/test_outcomes.py
@@ -501,3 +504,10 @@ robust_fer_refuses(a_tx_label_with_a_comma --rung 1 --snr-db -10 --outcomes x.cs
 robust_fer_refuses(a_read_budget_of_two_fields --rung 1 --snr-db -10 --read-budget 18144:3541)
 robust_fer_refuses(a_read_budget_of_a_fraction --rung 1 --snr-db -10 --read-budget 18144:3541.5:339)
 robust_fer_refuses(a_reversed_filter --rung 1 --snr-db -10 --if-filter 2700,300)
+robust_fer_refuses(mixed_modes --control connect --modem spread --frames 1 --seed 72001
+                   --snr-db -13 --rung 1)
+robust_fer_refuses(noise_with_signal --control listen --modem fsk16 --frames 1 --seed 72501
+                   --snr-db -13)
+robust_fer_refuses(crossing_panels --control answer --modem spread --frames 2 --seed 72500
+                   --snr-db -13)
+robust_fer_refuses(an_unknown_arm --control peer --modem unknown --frames 1 --seed 72501)

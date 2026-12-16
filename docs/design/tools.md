@@ -735,7 +735,32 @@ robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor] [
            [--clock-ppm 0] [--frames 200] [--seed 1] [--jobs 1] [--require-fer F] [--outcomes FILE [--tx-label NAME]]
            [--read-budget BOUND:READ:PASS] [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
 robust_fer --self-test
+robust_fer --control connect|answer|disconnect --modem fsk16|spread --seed N --frames N
+           --snr-db S[,S...] [--jobs N] [--fading PROFILE] [--dial-hz HZ] [--clock-ppm PPM]
+           [--if-filter LOW,HIGH[,SKIRT[,TILT]]] [--outcomes FILE]
+robust_fer --control listen|peer --modem fsk16|spread --seed N --frames N [--jobs N]
+robust_fer --control self-test
 ```
+
+- **Call frames** use the same cards, channel, peak and seed order. Each trial starts a fresh
+  receiver. Only the two call shapes change modem. DBPSK and every DATA shape stay in the
+  station search, ordered by duration. The production `tx::controlCode` determines airtime.
+  Spread needs 144 or 288 payload symbols, compared with 162 or 324 on 16-FSK. Both arms use
+  the slowest station's read costs and bound. CONNECT uses first contact, CONNECT_ACK
+  (`answer`) reverses the stations, and DISCONNECT comes from the caller. Peer frames must
+  pass the pair key and wire parse. No payload bits are supplied to the receiver.
+- **Paired panel** uses seeds 72001 through 72500 for signals. Only the first wire acceptance
+  can succeed. It must match the whole sent block during live playback. The optional outcomes
+  file uses rung zero, call kind and clock in the geometry, and modem in `tx`. The disjoint
+  seeds 72501 through 74000 each give one minute of unkeyed noise, listening for first contact
+  (`listen`) or a known peer (`peer`). Each acceptance there is wrong.
+- **Control CSV** on stdout keeps one row per trial. It counts chirp events, failed reads,
+  parse rejects, all acceptances including those at finish, wrong blocks and CONNECTs.
+  A wrong acceptance anywhere or a success only at finish gives exit 3 after all points.
+  Live and finish work and wall times are separate. Decision columns describe the first
+  live acceptance's entire push, with latency from the last symbol in receiver samples.
+  They stay empty when no live acceptance occurs. The control self-test uses manufactured
+  events to check ordering, timing, shape selection and false calls.
 
 - **Rungs**: 1 spread R3/14, 2 16-FSK R1/2, 3 DQPSK R1/4: a 480-bit block each, 10.24, 5.12 and
   2.58 s a frame after its 1.2 s chirp (rx.md, Data shapes), each the station's own DATA frame to

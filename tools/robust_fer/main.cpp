@@ -50,6 +50,7 @@
 
 #include "base/rung.hpp"
 #include "fec/codec.hpp"
+#include "robust_fer/control_sweep.hpp"
 #include "robust_fer/frame.hpp"
 #include "robust_fer/measure.hpp"
 #include "robust_fer/plan.hpp"
@@ -155,17 +156,6 @@ void printCrossings(const Plan& plan, std::span<const Curve> curves) {
                     crossingText(sweep::crossingDb(curve.points, 0.1), plan).c_str());
 }
 
-// A rung's frames as the plan runs them, at 0 dB until a point sets its SNR.
-FrameSetup setupOf(const Plan& plan, RungCode rung) {
-    return {.rung = rung,
-            .fading = plan.profile,
-            .snr_db = 0.0,
-            .dial_hz = plan.dial_hz,
-            .clock_ppm = plan.clock_ppm,
-            .read_budget = plan.read_budget,
-            .if_filter = plan.if_filter};
-}
-
 // Every rung and SNR the plan asks for: whether any row had a wrong acceptance or a FER at
 // --require-fer.
 bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
@@ -220,6 +210,8 @@ bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
 int main(int argc, char** argv) {
     try {
         const std::vector<std::string> args(argv + 1, argv + argc);
+        if (!args.empty() && args.front() == "--control")
+            return ultra::robustfer::controlSweep(args);
         if (args.size() == 1 && args.front() == "--self-test") return ultra::robustfer::selfTest();
         const std::optional<ultra::robustfer::Plan> plan = ultra::robustfer::planOf(args);
         if (!plan) {
