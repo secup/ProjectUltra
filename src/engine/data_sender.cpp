@@ -186,9 +186,9 @@ rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, d
         .from = tx::ackSyncOfAudioStart(window.earliest) + input_latency,
         .to = tx::ackSyncOfAudioStart(window.latest) + input_latency,
         .cfo_hz = cfo_hz,
-        .accepts = [key](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
-            return wire::ackAccepts(info, &key);
-        }};
+        .accepts = [key](std::span<const std::uint8_t> info,
+                         const fec::CodeSpec&) { return wire::ackAccepts(info, &key); },
+        .code = tx::kAckCode};
 }
 
 bool DataSender::closedBy(const rx::AckEvent& event) {

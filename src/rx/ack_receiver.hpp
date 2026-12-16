@@ -32,6 +32,9 @@ struct AckWindow {
     // The block's check: wire::ackAccepts under the call's ACK key, wire::ackKey(pairKey(the ACK's
     // sender, the burst's sender), the call's seq). Under the bare pair key every ACK fails.
     Acceptance accepts;
+    // The ACK's one shape: its block's info bits and coded bits (air_bits whole 16-FSK symbols),
+    // link's for the acknowledged burst's rung. The search and the decode take only this length.
+    fec::CodeSpec code{.info_bits = 0, .air_bits = 0};
 };
 
 // The window's outcome: the block, or the best timing the search found and what it read there.
@@ -48,8 +51,8 @@ struct AckEvent {
 
 class AckReceiver {
    public:
-    // code: the ACK block's info bits and its coded bits (air_bits whole 16-FSK symbols).
-    explicit AckReceiver(fec::CodeSpec code);
+    // Each window brings its ACK's shape (AckWindow::code).
+    AckReceiver();
 
     // The history kept with no window pending: a window may open this far back.
     static constexpr SampleTime kIdleHistory = 96'000;
@@ -94,6 +97,7 @@ class AckReceiver {
         std::size_t attempts = 0;
     };
 
+    void takeShape(fec::CodeSpec code);
     SampleTime startOf(std::size_t start) const;
     void readArrived();
     std::optional<AckEvent> advance(const AckWindow& window);
@@ -110,13 +114,15 @@ class AckReceiver {
     std::size_t indexOf(SampleTime stream_sample) const;  // in history_
     void trimHistory();
 
-    fec::CodeSpec code_;
-    std::size_t word_symbols_;  // the sync's and the coded bits'
-    std::size_t word_span_;     // search positions past a start: its word's last symbol
-    ToneWordLaw sync_law_;      // the sync's energy on noise alone
-    ToneWordLaw word_law_;      // the word's
+    // The current window's shape (takeShape): its code, word and the word's noise law.
+    fec::CodeSpec code_{.info_bits = 0, .air_bits = 0};
+    std::size_t word_symbols_ = 0;  // the sync's and the coded bits'
+    std::size_t word_span_ = 0;     // search positions past a start: its word's last symbol
+    ToneWordLaw sync_law_;          // the sync's energy on noise alone
+    ToneWordLaw word_law_;          // the word's
     std::array<int, phy::kAckSyncSymbols> sync_tones_;
-    fec::Codec codec_;
+    std::vector<fec::Codec> codecs_;  // a decoder per shape met (a call meets one or two)
+    std::size_t codec_ = 0;           // the current window's
     dsp::AnalyticFilter analytic_;
     dsp::Fft fft_;
     phy::Fsk16Demodulator demodulator_;

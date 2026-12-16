@@ -74,12 +74,13 @@ struct Listened {
 };
 
 Listened listen(const Heard& heard, const Channel& channel, rx::Acceptance accepts) {
-    rx::AckReceiver receiver(kAckCode);
+    rx::AckReceiver receiver;
     const SampleTime from = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(heard.delay);
     receiver.expect({.from = from,
                      .to = from + static_cast<SampleTime>(windowSamples(channel)),
                      .cfo_hz = channel.dial_hz + channel.cfo_error_hz,
-                     .accepts = std::move(accepts)});
+                     .accepts = std::move(accepts),
+                     .code = kAckCode});
     Listened listened;
     const std::span<const float> audio(heard.audio);
     for (std::size_t at = 0; at < audio.size() && listened.events.empty(); at += kPeriod) {

@@ -74,7 +74,7 @@ ULTRA_TEST(aRateChangeKeepsChannelEvidenceButARedialDropsIt) {
     rx::RobustReceiver receiver(
         sync::kWideChirp, shapes,
         session::ControlCheck(session::Acceptance::FirstContact, kAnswerer, kCaller));
-    rx::AckReceiver acks(tx::kAckCode);
+    rx::AckReceiver acks;
     ReceiverRequest call{};
     call.acceptance = {session::Acceptance::FromPeer, kCaller, 0, kSeq};
     CHECK(applyRequest(receiver, acks, call, {.me = kAnswerer}, 0));

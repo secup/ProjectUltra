@@ -1856,7 +1856,11 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
 
 `rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives
 the window (`AckWindow`: the first and last sample the ACK may start at, 1.5 s apart; the
-session's CFO; the block's acceptance). `AckReceiver` keeps the analytic stream for the window,
+session's CFO; the block's acceptance; the ACK's one shape, its code, which link takes from the
+acknowledged burst's rung). The window's code sets the word's length, the word's noise law and the
+decoder, rebuilt only when a window brings another code: a window tries that one length alone, so
+an ACK of another length reads as no ACK (the sender always knows its burst's rung; link.md, the
+ACK's length). `AckReceiver` keeps the analytic stream for the window,
 searches it as the stream arrives, times the ACK on its whole word, and decides at the end of a
 word whose sync clears what noise alone reaches in the window, plus `decisionLag()`, when its
 block checks; otherwise once the latest ACK the window allows has ended, plus `decisionLag()`.
