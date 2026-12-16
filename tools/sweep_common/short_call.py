@@ -82,8 +82,6 @@ def parse(fields):
         raise ValueError("time_s is required exactly when delivered")
     burst = [None] * 3
     if any(fields[37:]):
-        if size != TRANSFER:
-            raise ValueError("unexpected burst fields")
         burst = [integer(row.burst1_rung), flag(row.burst1_named), flag(row.burst1_decoded)]
     elapsed = seconds(row.time_s or "0")
     if row.delivered == "1" and elapsed <= 0:

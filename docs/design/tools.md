@@ -60,9 +60,10 @@ use the mode without underscores followed by `_{awgn,good}_0`.
   resampling and ranking. An upper limit of zero fails the speed test.
 - **Q5** needs 92 decodes in the first 100 eligible first bursts per channel, in seed order.
   Only a completed short exchange without fallback at a named rung qualifies. Leave the three
-  burst fields empty for an absent burst and for the 256-byte message. Goodput includes every
-  transfer (32,768 bits divided by elapsed seconds from call start, zero on failure). Its paired
-  difference weights each two-station cell in the channel equally.
+  burst fields empty for an absent burst. Both file sizes can report a burst, but only the
+  4,096-byte transfers enter Q5. Goodput includes every transfer (32,768 bits divided by elapsed
+  seconds from call start, zero on failure). Its paired difference weights each two-station cell
+  in the channel equally.
 
 ## frame_probe
 

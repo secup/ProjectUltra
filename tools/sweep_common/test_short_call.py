@@ -103,6 +103,19 @@ class OutcomeTests(unittest.TestCase):
         self.assertIn("Q4 awgn_0 none 3 0 0 1 6 1 7.5 2.25 0 0 1 7.5 2.25 1 3 1 -3 6 12", lines)
         self.assertIn("Q5 awgn INCONCLUSIVE 1 1 0.050000 1 512 512 512 14", lines)
 
+    def test_message_burst_is_recorded_but_not_scored_as_a_transfer(self):
+        full = self.full._replace(burst1_rung=1, burst1_named=0, burst1_decoded=1)
+        short = self.short._replace(burst1_rung=2, burst1_named=1, burst1_decoded=1)
+        with tempfile.TemporaryDirectory() as work:
+            path = os.path.join(work, "message.csv")
+            write_rows(path, [short, full])
+            rows = study.read([path])
+            self.assertEqual([r.burst1_rung for r in rows], [1, 2])
+            self.assertFalse(any(line.startswith("Q5") for line in report(rows)))
+            write_rows(path, [full, short._replace(burst1_named=None)])
+            with self.assertRaises(ValueError):
+                study.read([path])
+
     def test_whole_report(self):
         rows = complete_sample(self.full, self.short)
         with tempfile.TemporaryDirectory() as work:
