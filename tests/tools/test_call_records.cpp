@@ -41,6 +41,45 @@ ULTRA_TEST(theTraceKeepsLostTurnsAndUniqueByteTimes) {
     CHECK(!writeRecords(short_file, records, 4));
 }
 
+ULTRA_TEST(theTraceCountsDataKeyDownsAndKeepsTheTwoRungsIndependent) {
+    using Kind = engine::StationEventKind;
+    engine::StationEvent event{};
+    event.kind = Kind::Connected;
+    event.data_rung = RungCode{4};
+    const auto setup = observe(event, 'A');
+    event.kind = Kind::FrameSent;
+    event.at = 1;
+    event.data_rung = kNoRung;
+    const auto control = observe(event, 'A');
+    event.at = 2;
+    event.data_frames = 3;
+    event.data_rung = RungCode{5};
+    const auto burst = observe(event, 'A');
+    event.kind = Kind::FrameHeard;
+    event.data_frames = 0;
+    event.at = 3;
+    event.frame_kind = rx::RxEventKind::DescriptorDecoded;
+    event.data_rung = RungCode{6};
+    const auto descriptor = observe(event, 'B');
+    event.at = 4;
+    event.frame_kind = rx::RxEventKind::DescriptorLost;
+    event.data_rung = kNoRung;
+    const Record records[]{setup, control, burst, descriptor, observe(event, 'B')};
+    CHECK(rungHistogram(records) == "5=1");
+    std::ostringstream out;
+    CHECK(writeRecords(out, records, 5));
+    CHECK(out.str() ==
+          "sample,station,event,rung,epoch,file_begin,file_end\n"
+          "0,A,connected,,,,\n1,A,sent,,,,\n2,A,data_sent,5,,,\n"
+          "3,B,descriptor,6,,,\n4,B,descriptor_lost,,,,\n");
+
+    // One burst of unknown rate invalidates the whole count, even after a known one.
+    event.kind = Kind::FrameSent;
+    event.data_frames = 1;
+    const Record incomplete[]{burst, observe(event, 'A')};
+    CHECK(rungHistogram(incomplete).empty());
+}
+
 ULTRA_TEST(theStationVerdictDoesNotInventAMissingRung) {
     engine::StationEvent event{};
     event.kind = engine::StationEventKind::AckHeard;
