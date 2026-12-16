@@ -21,8 +21,25 @@ namespace ultra::test {
 // The processors ctest reserves for the module's isolated job.
 inline constexpr std::size_t kTestWorkers = ULTRA_TEST_WORKERS;
 
-// Runs job(i) for every i in [0, count) on at most kTestWorkers threads (and no more than the
-// machine has), each taking the next index; returns once all are done.
+// Joins every started thread when it leaves scope, an exception included (std::thread, not
+// jthread: Apple's libc++ has no jthread).
+class Joined {
+   public:
+    explicit Joined(std::vector<std::thread>& pool) : pool_(pool) {}
+    Joined(const Joined&) = delete;
+    Joined& operator=(const Joined&) = delete;
+    ~Joined() {
+        for (std::thread& t : pool_)
+            t.join();
+    }
+
+   private:
+    std::vector<std::thread>& pool_;
+};
+
+// Runs job(i) for every i in [0, count) on at most kTestWorkers threads, the caller's among them
+// (and no more than the machine has), each taking the next index; returns once all are done. A
+// thread that fails to start leaves the started ones to finish the jobs, joined, then throws.
 template <typename Job>
 void parallelFor(std::size_t count, Job job) {
     const std::size_t cores = std::max<std::size_t>(std::thread::hardware_concurrency(), 1);
@@ -32,14 +49,12 @@ void parallelFor(std::size_t count, Job job) {
         for (std::size_t i = next.fetch_add(1); i < count; i = next.fetch_add(1))
             job(i);
     };
-    if (workers <= 1) {
-        work();
-        return;
-    }
-    std::vector<std::jthread> pool;
-    pool.reserve(workers);
-    for (std::size_t w = 0; w < workers; ++w)
+    std::vector<std::thread> pool;
+    pool.reserve(workers > 1 ? workers - 1 : 0);
+    const Joined joined(pool);
+    for (std::size_t w = 1; w < workers; ++w)
         pool.emplace_back(work);
+    work();
 }
 
 }  // namespace ultra::test
