@@ -16,7 +16,8 @@ constexpr std::size_t kSignatureCodeBits = 56;
 
 // PROVISIONAL until fec's RS16 encoder lands (Mac) and tx renders it (Codex): the info in the
 // first 32 bits, the parity zero. Only session's timing depends on it.
-TxFrame signatureTxFrame(const wire::Signature& signature) {
+std::optional<TxFrame> signatureTxFrame(const wire::Signature& signature) {
+    if (!wire::validSignature(signature)) return std::nullopt;
     TxFrame frame{.modulation = Modulation::Spread,
                   .air = {},
                   .air_bits = phy::spreadAirBits(kSignatureCodeBits)};

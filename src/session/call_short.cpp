@@ -36,7 +36,10 @@ void CallControl::queueSignature(JobKind kind, const wire::Signature& signature,
                                  SampleTime not_before) {
     tx::TxJob job;
     job.not_before = not_before;
-    job.frames.push_back(tx::signatureTxFrame(signature));
+    std::optional<tx::TxFrame> frame = tx::signatureTxFrame(signature);
+    assert(frame.has_value());  // session's own fields: a valid signature
+    if (!frame) return;
+    job.frames.push_back(std::move(*frame));
     jobs_.push_back(Queued{kind, exchange_, std::move(job), peer_});
 }
 

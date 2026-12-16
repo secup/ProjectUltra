@@ -35,8 +35,11 @@ constexpr std::uint16_t deafAfterClassMs(std::uint8_t deaf_after_class) {
     return static_cast<std::uint16_t>(deaf_after_class * 170);
 }
 
-// The info a signature carries. A caller error (asserted): a reserved station, a class past 15, a
-// call with a reply code or an answer without one.
+// Whether a sender could key it: a known kind, a unicast station (1 to 0xFFFFFE), a class of 0
+// to 15, and a reply code on an answer only, an assigned one (1 or 2).
+bool validSignature(const Signature& signature);
+
+// The info a signature carries. Only for a valid one (asserted).
 std::array<std::uint8_t, kSignatureInfoBytes> packSignature(const Signature& signature);
 
 // A signature from its decoded info; empty when the station is reserved, a call's unsent nibble is

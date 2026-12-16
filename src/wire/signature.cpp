@@ -7,7 +7,7 @@ namespace ultra::wire {
 namespace {
 
 bool unicast(StationHash station) {
-    return station != kNoStation && station != kEveryStation;
+    return station != kNoStation && station.value < kEveryStation.value;
 }
 
 bool assigned(std::uint8_t code) {
@@ -17,10 +17,20 @@ bool assigned(std::uint8_t code) {
 
 }  // namespace
 
+bool validSignature(const Signature& signature) {
+    if (!unicast(signature.station) || signature.deaf_after_class > 0xF) return false;
+    switch (signature.kind) {
+        case SignatureKind::Call:
+            return !signature.reply_code;
+        case SignatureKind::Answer:
+            return signature.reply_code &&
+                   assigned(static_cast<std::uint8_t>(*signature.reply_code));
+    }
+    return false;  // an unassigned kind
+}
+
 std::array<std::uint8_t, kSignatureInfoBytes> packSignature(const Signature& signature) {
-    assert(unicast(signature.station) && signature.station.value <= 0xFFFFFFU);
-    assert(signature.deaf_after_class <= 0xF);
-    assert((signature.kind == SignatureKind::Answer) == signature.reply_code.has_value());
+    assert(validSignature(signature));
     const std::uint32_t code =
         signature.reply_code ? static_cast<std::uint32_t>(*signature.reply_code) : 0U;
     const std::uint32_t word =

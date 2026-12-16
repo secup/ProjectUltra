@@ -4,13 +4,16 @@
 // signature code for its kind, as one spread frame behind the chirp, sent as a control job is
 // (RobustFrames, UpDown).
 
+#include <optional>
+
 #include "base/sample_time.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/signature.hpp"
 
 namespace ultra::tx {
 
-TxFrame signatureTxFrame(const wire::Signature& signature);
+// None for a signature no sender could key (wire::validSignature).
+std::optional<TxFrame> signatureTxFrame(const wire::Signature& signature);
 
 // A signature's length on the air, its chirp and tail included.
 SampleTime signatureSamples(wire::SignatureKind kind);

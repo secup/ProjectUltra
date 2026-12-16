@@ -51,6 +51,21 @@ ULTRA_TEST(aSignatureRefusesWhatNoSenderCouldKey) {
         !parseSignature(std::array<std::uint8_t, 4>{0xFF, 0xFF, 0xFF, 0x70}, SignatureKind::Call));
 }
 
+// What a sender may key, as tx checks it before rendering.
+ULTRA_TEST(aSignatureIsValidOnlyAsASenderCouldKeyIt) {
+    CHECK(validSignature({SignatureKind::Call, kHash, 15, std::nullopt}));
+    CHECK(validSignature({SignatureKind::Answer, kHash, 0, ControlCode::Bits224}));
+    CHECK(!validSignature({SignatureKind::Call, kHash, 7, ControlCode::Bits224}));
+    CHECK(!validSignature({SignatureKind::Answer, kHash, 7, std::nullopt}));
+    CHECK(!validSignature({SignatureKind::Answer, kHash, 7, static_cast<ControlCode>(3)}));
+    CHECK(!validSignature({SignatureKind::Call, kHash, 16, std::nullopt}));
+    CHECK(!validSignature({SignatureKind::Call, kNoStation, 7, std::nullopt}));
+    CHECK(!validSignature({SignatureKind::Call, kEveryStation, 7, std::nullopt}));
+    CHECK(!validSignature({SignatureKind::Call, StationHash{0x1000000}, 7, std::nullopt}));
+    CHECK(!validSignature({static_cast<SignatureKind>(2), kHash, 7, std::nullopt}));
+    CHECK(validSignature({SignatureKind::Call, StationHash{0xFFFFFE}, 7, std::nullopt}));
+}
+
 // A class covers its deaf-after: the class's bound is never below the deaf-after it encodes.
 ULTRA_TEST(aDeafAfterClassNeverPromisesAnEarlierReply) {
     for (int ticks = 0; ticks <= 255; ++ticks) {
