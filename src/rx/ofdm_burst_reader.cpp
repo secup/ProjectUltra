@@ -105,7 +105,7 @@ struct OfdmBurstDecoder {
 
     std::optional<wire::Descriptor> parse(std::span<const std::uint8_t> info) const {
         const auto key = wire::pairKey(expected.from, expected.to);
-        if (info.size() != expected.descriptor_code.info_bits / 8 ||
+        if (info.size() != fec::infoBytes(expected.descriptor_code) ||
             !wire::infoBlockAccepts(info, &key))
             return std::nullopt;
         std::array<std::uint8_t, wire::kShortContentBytes> content{};

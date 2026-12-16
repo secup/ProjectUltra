@@ -242,6 +242,40 @@ event, so the engine compares the generation after every step and drops what it 
 older one (Codex on #143). A take is the irrevocable hand-off to the transmitter: exactly one
 report follows it, in order; nothing revokes a taken job.
 
+## A short call
+
+Off until its detector is gated (`CallSettings::short_attempts`, 0); the target is one short
+attempt, then the full Connect series.
+
+1. **Call signature** (caller): one spread frame behind the chirp, an RS(14, 7) code over GF(16)
+   with each symbol sent as a 14-bit simplex word: 196 air bits, 101,632 samples. Its info is
+   the callee's hash and the caller's deaf-after class (170 ms steps). No callsign, seq or CRC:
+   the code and the pinned hash are the check (rx's KnownBlock).
+2. **Answer signature** (callee): the same frame at RS(14, 8), with the callee's own hash, its
+   class, and the code frame 3 must use (rate's pick on the call's reading). Calls and answers
+   are disjoint codes (fec's cosets: any call differs from any answer in at least 6 symbols).
+3. **ShortConnect** (caller): a control frame at the named code, CRC under the pair key, naming
+   frame 4's code from the answer's reading.
+4. **ShortConnectAck** (callee): at frame 4's code, naming the first DATA rung
+   (`rate::shortAnswerRung` on frame 3's reading). Both are connected.
+
+The callee waits for frame 3 from any caller, and still takes a full Connect. Any failed step
+sends the caller to the full Connect series once a missed reply could have ended; a callee
+without frame 3 goes back to Idle quietly.
+
+### Identification
+
+No callsign rides the short frames. The caller keys an Ident after frame 4, ahead of its first
+DATA burst, and a received file is delivered only once the peer has proven its callsign (Connect,
+ConnectAck or Ident). The callee keys **no DATA ACK** before that: the ACK is the caller's proof
+that its Ident was heard. A caller whose data turn goes unanswered before any ACK keys the Ident
+again ahead of the next burst (once per turn); the first heard ACK confirms it. A lost Ident
+therefore costs one turn, never a file reported sent and held unidentified at the other end
+(Codex on 6f27f098); a caller whose Ident never gets through ends on its data limits, a failure
+it reports.
+
+Not built yet: the answerer's Ident at Disconnect, and an Ident after an unanswered series.
+
 ## Open
 
 - A hang-up while the answer is on the air (Codex on #143): the Disconnect waits only for the peer's

@@ -16,7 +16,9 @@
 #include "engine/station_impl.hpp"
 #include "link/turn_timing.hpp"
 #include "tx/ack_tx.hpp"
+#include "tx/signature_tx.hpp"
 #include "tx/tx_job.hpp"
+#include "wire/signature.hpp"
 
 namespace ultra::engine {
 
@@ -26,10 +28,37 @@ constexpr std::size_t kControlCfoKept = 8;
 
 }  // namespace
 
+namespace {
+
+// A signature's block with the awaited station pinned: its hash, the info's first 3 bytes.
+rx::KnownBlock signatureKnown(wire::SignatureKind kind, wire::StationHash station) {
+    const std::optional<wire::ControlCode> code = kind == wire::SignatureKind::Answer
+                                                      ? std::optional(wire::ControlCode::Bits224)
+                                                      : std::nullopt;
+    const auto info = wire::packSignature({kind, station, 0, code});
+    return {.code = tx::signatureCode(kind),
+            .values = {info[0], info[1], info[2], 0},
+            .mask = {0xFF, 0xFF, 0xFF, 0}};
+}
+
+}  // namespace
+
 rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station) {
-    return {.accepts = session::ControlCheck(request.kind, station.me, request.peer),
-            .known = {},
-            .read_budget = station.budget};
+    const session::ControlCheck control(request.kind, station.me, request.peer, request.short_code);
+    const session::SignatureCheck signatures(station.me, request.signature_calls,
+                                             request.answer_from);
+    rx::Expectation expectation{.accepts = control, .known = {}, .read_budget = station.budget};
+    if (!signatures.awaitsAny()) return expectation;
+    expectation.accepts = [control, signatures](std::span<const std::uint8_t> info,
+                                                const fec::CodeSpec& code) {
+        return signatures(info, code) || control(info, code);
+    };
+    if (request.signature_calls)
+        expectation.known.push_back(signatureKnown(wire::SignatureKind::Call, station.me));
+    if (request.answer_from != wire::kNoStation)
+        expectation.known.push_back(
+            signatureKnown(wire::SignatureKind::Answer, request.answer_from));
+    return expectation;
 }
 
 void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
@@ -145,6 +174,7 @@ void StationCore::Impl::dropStaleData() {
     data_rx.reset();
     acks_due.clear();
     data_generation.reset();
+    file_unidentified.reset();  // its failure was reported (peerEndedTransfer)
     open_turn.reset();
 }
 

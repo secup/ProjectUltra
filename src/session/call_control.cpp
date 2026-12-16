@@ -19,12 +19,6 @@ constexpr SampleTime kSamplesPerMs = 48;
 constexpr std::uint64_t kBackoffSlots = 2;
 constexpr std::uint64_t kGolden = 0x9E3779B97F4A7C15ULL;
 
-SampleTime longFrameSamples() {
-    constexpr Modulation kModulation = tx::kControlModulation;
-    return tx::robustFrameSamples(kModulation,
-                                  tx::controlCode(kModulation, wire::kLongContentBytes).air_bits);
-}
-
 // A deaf-after as a frame carries it: whole 10 ms, rounded up.
 std::uint16_t deafMs(SampleTime samples) {
     const SampleTime tens = (samples + 10 * kSamplesPerMs - 1) / (10 * kSamplesPerMs);
@@ -33,11 +27,18 @@ std::uint16_t deafMs(SampleTime samples) {
 
 }  // namespace
 
+SampleTime CallControl::longFrameSamples() {
+    constexpr Modulation kModulation = tx::kControlModulation;
+    return tx::robustFrameSamples(kModulation,
+                                  tx::controlCode(kModulation, wire::kLongContentBytes).air_bits);
+}
+
 CallControl::CallControl(const CallSettings& settings)
     : settings_(settings),
       me_(wire::hashCallsign(settings.me)),
       announced_(SampleTime{deafMs(settings.deaf_after)} * kSamplesPerMs),
-      rng_(settings.seed ^ (std::uint64_t{me_.value} * kGolden)) {
+      rng_(settings.seed ^ (std::uint64_t{me_.value} * kGolden)),
+      first_rung_(settings.data_rung) {
     assert(settings.attempts >= 1);
     assert(settings.deaf_after >= 0 && settings.deaf_after <= kMaxDeafAfter);
 }
@@ -47,7 +48,8 @@ void CallControl::takeCalls(bool on) {
 }
 
 Acceptance CallControl::acceptance() const {
-    if (state_ == CallState::Idle)
+    // A callee answering a short call: frame 3 comes from a caller it cannot name yet.
+    if (state_ == CallState::Idle || short_ == ShortStep::Answering)
         return taking_calls_ ? Acceptance::FirstContact : Acceptance::None;
     return Acceptance::FromPeer;
 }
@@ -60,6 +62,7 @@ void CallControl::endExchange() {
     deadline_.reset();
     retry_at_.reset();
     connect_end_.reset();
+    endShort();
     last_peer_start_ = -1;
     identified_ = false;
     setup_published_ = false;
@@ -71,26 +74,35 @@ void CallControl::call(const wire::Callsign& peer) {
     endExchange();
     state_ = CallState::Calling;
     peer_ = wire::hashCallsign(peer);
-    // A new call takes a new seq, never the last exchange's: a late answer to it opens nothing.
-    const std::uint16_t previous = seq_;
-    do {
-        seq_ = static_cast<std::uint16_t>(splitmix64Next(rng_));
-    } while (seq_ == previous);
+    drawSeq();
     attempt_ = 0;
+    short_attempt_ = 0;
     emit(CallEventKind::Calling);
-    sendConnect(0);
+    if (settings_.short_attempts > 0)
+        sendCallSignature(0);
+    else
+        sendConnect(0);
 }
 
 void CallControl::hangUp() {
     if (state_ == CallState::Idle) return;
     // An answer already on the air will connect the caller: it gets a Disconnect, as a call that
     // is up does. An answer not yet taken dies with the exchange, unsent.
-    const bool answer_on_air = state_ == CallState::Answered && onAir(JobKind::ConnectAck);
+    const bool answer_on_air = state_ == CallState::Answered &&
+                               (onAir(JobKind::ConnectAck) || onAir(JobKind::ShortConnectAck));
     const bool connected = state_ == CallState::Connected || answer_on_air;
     endExchange();
     if (connected) queue(JobKind::Disconnect, wire::Disconnect{}, peer_free_at_);
     emit(CallEventKind::Disconnected);
     state_ = CallState::Idle;
+}
+
+// A new call takes a new seq, never the last exchange's: a late answer to it opens nothing.
+void CallControl::drawSeq() {
+    const std::uint16_t previous = seq_;
+    do {
+        seq_ = static_cast<std::uint16_t>(splitmix64Next(rng_));
+    } while (seq_ == previous);
 }
 
 void CallControl::sendConnect(SampleTime not_before) {
@@ -103,7 +115,8 @@ void CallControl::sendConnect(SampleTime not_before) {
     queue(JobKind::Connect, connect, not_before);
 }
 
-void CallControl::queue(JobKind kind, const wire::FrameBody& body, SampleTime not_before) {
+void CallControl::queue(JobKind kind, const wire::FrameBody& body, SampleTime not_before,
+                        std::optional<wire::ControlCode> code) {
     wire::ControlFrame frame{};
     frame.seq = seq_;
     frame.from = me_;
@@ -111,7 +124,7 @@ void CallControl::queue(JobKind kind, const wire::FrameBody& body, SampleTime no
     frame.body = body;
     tx::TxJob job;
     job.not_before = peer_ == deaf_peer_ ? std::max(not_before, deaf_peer_until_) : not_before;
-    auto encoded = tx::controlTxFrame(frame, tx::kControlModulation, std::nullopt);
+    auto encoded = tx::controlTxFrame(frame, tx::kControlModulation, code);
     assert(encoded.has_value());
     if (!encoded) return;
     job.frames.push_back(std::move(*encoded));
@@ -125,6 +138,8 @@ void CallControl::heard(const Heard& heard) {
     if (std::holds_alternative<wire::ConnectAck>(frame.body)) onConnectAck(heard);
     if (std::holds_alternative<wire::Disconnect>(frame.body)) onDisconnect(heard);
     if (std::holds_alternative<wire::Ident>(frame.body)) onIdent(heard);
+    if (std::holds_alternative<wire::ShortConnect>(frame.body)) onShortConnect(heard);
+    if (std::holds_alternative<wire::ShortConnectAck>(frame.body)) onShortConnectAck(heard);
 }
 
 // The peer's Ident within its exchange: its callsign hashes to its address (wire's parse).
@@ -147,7 +162,9 @@ void CallControl::onConnect(const Heard& heard) {
         answerAgain(heard);
         return;
     }
-    const bool idle_call = state_ == CallState::Idle && taking_calls_;
+    // A callee still waiting for a short call's frame 3 takes the full Connect that replaces it.
+    const bool idle_call =
+        (state_ == CallState::Idle || short_ == ShortStep::Answering) && taking_calls_;
     // Both called each other: the lower hash answers, the higher waits for that answer.
     const bool calling_peer = state_ == CallState::Calling && from_peer;
     const bool crossed = calling_peer && me_.value < peer_.value;
@@ -250,6 +267,7 @@ void CallControl::sent(const Sent& sent) {
     const Taken taken = taken_.front();
     taken_.pop_front();
     if (taken.exchange != exchange_) return;  // an ended exchange's: only the order is kept
+    shortSent(taken.kind, sent);
     if (taken.kind == JobKind::Connect && state_ == CallState::Calling) {
         // The peer waits for the deaf-after the Connect announced, which may exceed the actual.
         // Its reading of the Connect's end is off by up to the guard either way, so its answer
@@ -266,6 +284,10 @@ void CallControl::sent(const Sent& sent) {
 }
 
 void CallControl::advance(SampleTime decided_through) {
+    if (short_ != ShortStep::None && short_ != ShortStep::Accepting) {
+        if (deadline_ && decided_through > *deadline_) shortTimeOut(*deadline_, decided_through);
+        return;
+    }
     if (state_ != CallState::Calling) return;
     if (deadline_ && decided_through > *deadline_) timeOut(*deadline_, decided_through);
     if (retry_at_ && decided_through >= *retry_at_) {
@@ -333,8 +355,9 @@ std::optional<tx::TxJob> CallControl::takeJob() {
     jobs_.pop_front();
     taken_.push_back(Taken{queued.kind, queued.exchange});
     // Taken is on the air: the caller may key DATA as soon as it ends.
-    if (queued.kind == JobKind::ConnectAck && queued.exchange == exchange_)
-        publishSetup(CallRole::Answerer);
+    const bool answer =
+        queued.kind == JobKind::ConnectAck || queued.kind == JobKind::ShortConnectAck;
+    if (answer && queued.exchange == exchange_) publishSetup(CallRole::Answerer);
     return std::move(queued.job);
 }
 
@@ -356,7 +379,7 @@ void CallControl::publishSetup(CallRole role) {
                        .peer = peer_,
                        .seq = seq_,
                        .generation = exchange_,
-                       .first_rung = settings_.data_rung,
+                       .first_rung = first_rung_,
                        .deaf_after = announced_,
                        .peer_deaf_after = peer_deaf_after_,
                        .peer_free_at = peer_free_at_,

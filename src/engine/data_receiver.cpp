@@ -119,7 +119,7 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
                            std::optional<rx::ReadBudget> read_budget)
     : me_(me),
       peer_(setup.peer),
-      control_(session::Acceptance::FromPeer, me, setup.peer),
+      control_(session::Acceptance::FromPeer, me, setup.peer, std::nullopt),
       data_key_(wire::dataKey(wire::pairKey(setup.peer, me), setup.seq)),
       ack_key_(wire::ackKey(wire::pairKey(me, setup.peer), setup.seq)),
       timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},

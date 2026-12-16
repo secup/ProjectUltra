@@ -171,10 +171,9 @@ tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
         .seq = seq, .offset = piece.offset, .epoch_rebase = false, .move_epoch = arq_.epoch()};
     wire::packData(header, piece.bytes, content);
     wire::sealInfoBlock(content, data_key_, block);
-    const std::size_t air_bits = codec.spec().air_bits;
     tx::TxFrame frame{.modulation = rung.modulation,
-                      .air = std::vector<std::uint8_t>((air_bits + 7) / 8),
-                      .air_bits = air_bits};
+                      .air = std::vector<std::uint8_t>(fec::airBytes(codec.spec())),
+                      .air_bits = codec.spec().air_bits};
     codec.encode(block, frame.air);
     return frame;
 }

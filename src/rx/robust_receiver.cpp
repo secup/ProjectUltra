@@ -25,16 +25,26 @@ constexpr double kFalseSweepsPerHour = 1.0;
 // end; its timing errs by the paths' spread and filter tails, which kGapGuardSamples bounds.
 constexpr auto kNextChirpSlack = static_cast<SampleTime>(sync::kGapGuardSamples);
 
+// Whether a frame of `code` can decode under `expected`: a code that cannot decode with nothing
+// known (a signature's, fec/rs16.hpp) only while the expectation knows some of its bits. Outside
+// the short call's windows its shapes are never read, so they cost no decode time.
+bool decodable(const Expectation& expected, const fec::CodeSpec& code) {
+    return fec::decodesWithoutKnownBits(code) ||
+           std::ranges::any_of(expected.known,
+                               [&code](const KnownBlock& known) { return known.code == code; });
+}
+
 }  // namespace
 
 RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
-                               std::span<const RobustShape> shapes, Acceptance accepts)
+                               std::span<const RobustShape> shapes, Acceptance accepts,
+                               std::optional<SampleTime> max_report_lag)
     : geometry_(geometry),
       shapes_(shapes.begin(), shapes.end()),
       acceptances_{{.from = std::numeric_limits<SampleTime>::min(),
                     .expected = {.accepts = std::move(accepts), .known = {}},
                     .epoch = 0}},
-      detector_(geometry, kFalseSweepsPerHour),
+      detector_(geometry, kFalseSweepsPerHour, {}, max_report_lag),
       analytic_(kReceiverAnalytic, kSampleRateHz),
       keep_(0),
       detection_span_(0) {
@@ -209,7 +219,8 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
         const RobustShape& shape = shapes_[candidate.next_shape];
         // Fixed-rung OFDM replaces robust DATA only. A Connect retry or Disconnect
         // can have the very same chirp and order as the expected burst.
-        if (candidate.ofdm && shape.code.info_bits == kDataInfoBits) {
+        const bool replaced = candidate.ofdm && shape.code.info_bits == kDataInfoBits;
+        if (replaced || !decodable(candidate.expected, shape.code)) {
             ++candidate.next_shape;
             continue;
         }
@@ -286,7 +297,7 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
     const phy::FrameQuality quality = reader.read(read, history_, llrs_);
     quality_ = quality;
     const double information = phy::bitInformation(llrs_);
-    std::vector<std::uint8_t> info(expected.code.info_bits / 8);
+    std::vector<std::uint8_t> info(fec::infoBytes(expected.code));
     const fec::DecodeOutcome outcome = decodeBlock(shape, reader, info);
     const bool decoded = outcome.stop == fec::DecodeStop::Accepted;
     if (!decoded) info.clear();

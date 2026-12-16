@@ -61,6 +61,12 @@ struct AcceptanceRequest {
     wire::StationHash peer = wire::kNoStation;
     SampleTime from = 0;         // the stream sample from which it holds
     std::uint16_t call_seq = 0;  // FromPeer: the call's seq, with the peer its identity
+    // The short call's frame awaited, at its code (session::CallControl::acceptanceCode).
+    std::optional<wire::ControlCode> short_code = std::nullopt;
+    // The short call's signatures awaited (session::SignatureCheck): a call to this station, and
+    // the callee whose answer is awaited (kNoStation: none).
+    bool signature_calls = false;
+    wire::StationHash answer_from = wire::kNoStation;
 };
 
 // Anything else control asks of the receiver side, applied in order before its next push: a call's
@@ -138,6 +144,7 @@ struct StationCore::Impl {
     void enterClosing();
     void endClosing();
     bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start);
+    bool deliverSignature(const rx::RxEvent& event);
     bool closingHolds(SampleTime decided_through);
     bool jobsLeft() const;
     void takeCommands();
@@ -264,7 +271,11 @@ struct StationCore::Impl {
     std::thread control_thread;
 };
 
+// The most a short-call station's chirp detector may lag a signature (session::maxReportLag of
+// the call's length): rx's bound, none while short calls are off (it costs the detector work).
+std::optional<SampleTime> shortCallReportLag(const StationSettings& settings);
 std::vector<rx::RobustShape> controlShapes();
+std::vector<rx::RobustShape> shortCallShapes();
 std::vector<rx::RobustShape> stationShapes();
 // Only a control decode on the call waveform can reach closing or session state.
 std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event);

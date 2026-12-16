@@ -188,7 +188,7 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     std::vector<float> llrs(tables.shape.air_bits);
     phy::ofdmLlrs(tables, soft, llrs);
     fec::Codec& codec = *candidates_[candidate].codec;
-    std::vector<std::uint8_t> info(codec.spec().info_bits / 8);
+    std::vector<std::uint8_t> info(fec::infoBytes(codec.spec()));
     ++decision_.fec_attempts;
     // The named DATA member's primary keeps its decoder's posterior for a soft re-read.
     std::vector<float> posterior(rereadable(candidate, which) ? llrs.size() : 0);
@@ -266,7 +266,7 @@ bool OfdmFrameReader::reread() {
     phy::ofdmSoftCells(tables, cells, estimate, {.per_carrier = named_noise_}, soft);
     std::vector<float> llrs(tables.shape.air_bits);
     phy::ofdmLlrs(tables, soft, llrs);
-    std::vector<std::uint8_t> info(frame.codec->spec().info_bits / 8);
+    std::vector<std::uint8_t> info(fec::infoBytes(frame.codec->spec()));
     ++decision_.fec_attempts;
     const fec::DecodeOutcome outcome =
         CheckedDecoder{*frame.codec, accepts_}.decode(llrs, info, frame.known);

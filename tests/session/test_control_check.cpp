@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -14,8 +15,10 @@
 #include "session/control_check.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/robust_frame.hpp"
+#include "tx/signature_tx.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
+#include "wire/signature.hpp"
 
 namespace ultra::session {
 
@@ -46,8 +49,8 @@ wire::ControlFrame call() {
 }  // namespace
 
 ULTRA_TEST(theControlCheckRefusesAnotherCodeBeforeTheFrameIsAccepted) {
-    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer);
-    const ControlCheck first(Acceptance::FirstContact, kMe, wire::kNoStation);
+    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer, std::nullopt);
+    const ControlCheck first(Acceptance::FirstContact, kMe, wire::kNoStation, std::nullopt);
     const auto close = sealed({7, kPeer, kMe, wire::Disconnect{}});
     const auto connect = sealed(call());
     const auto short_code = tx::controlCode(kControl, wire::kShortContentBytes);
@@ -66,15 +69,15 @@ ULTRA_TEST(theControlCheckRefusesAnotherCodeBeforeTheFrameIsAccepted) {
     wire::sealInfoBlock(std::array<std::uint8_t, wire::kShortContentBytes>{}, key, malformed);
     CHECK(wire::infoBlockAccepts(malformed, &key));
     CHECK(!peer(malformed, short_code));
-    const ControlCheck reverse(Acceptance::FromPeer, kPeer, kMe);
+    const ControlCheck reverse(Acceptance::FromPeer, kPeer, kMe, std::nullopt);
     CHECK(!reverse(close, short_code));
-    const ControlCheck off(Acceptance::None, kMe, kPeer);
+    const ControlCheck off(Acceptance::None, kMe, kPeer, std::nullopt);
     CHECK(!off(connect, long_code));
 }
 
 ULTRA_TEST(theFullExchangeRefusesBothStudyKindsEvenWithTheRightKey) {
-    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer);
-    const ControlCheck first(Acceptance::FirstContact, kMe, wire::kNoStation);
+    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer, std::nullopt);
+    const ControlCheck first(Acceptance::FirstContact, kMe, wire::kNoStation, std::nullopt);
     const auto request = sealed(
         {7, kPeer, kMe,
          wire::ShortConnect{robustWaveformMask(), kNoRung, 0, 450, wire::ControlCode::Bits336}});
@@ -136,7 +139,7 @@ ULTRA_TEST(aStrongDisconnectWaitsForItsWholeCode) {
         {{kControl, kShorter}, {kControl, kOther}, {kControl, code}}};
     rx::test::Transmission sent;
     rx::test::appendBlock(sent, kControl, code, 1.0, sealed({7, kPeer, kMe, wire::Disconnect{}}));
-    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer);
+    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer, std::nullopt);
     for (const double gain : {-40.0, 0.0, 10.0}) {
         const auto heard = rx::test::overTheAir(sent.audio, {.snr_db = 30.0, .rx_gain_db = gain});
         std::array<bool, 3> tried{};
@@ -161,7 +164,7 @@ ULTRA_TEST(knownBitsApplyOnlyToTheirCode) {
     rx::test::Transmission sent;
     rx::test::appendBlock(sent, kControl, code, 1.0, sealed({7, kPeer, kMe, wire::Disconnect{}}));
     const auto heard = rx::test::overTheAir(sent.audio, {.snr_db = 30.0});
-    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer);
+    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer, std::nullopt);
     for (const auto mask_code : {kOther, code}) {
         rx::KnownBlock known{.code = mask_code,
                              .values = std::vector<std::uint8_t>(sent.infos[0].size()),
@@ -187,7 +190,7 @@ ULTRA_TEST(twoRefusedShortFramesLeaveTheNextFullCallIntact) {
     rx::test::appendBlock(sent, kControl, kOther, 1.0, close);
     rx::test::appendBlock(sent, kControl, full, 1.0, sealed(call()));
     const auto heard = rx::test::overTheAir(sent.audio, {.snr_db = 30.0});
-    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer);
+    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer, std::nullopt);
     rx::RobustReceiver receiver(sync::kWideChirp, shapes, peer);
     std::vector<rx::RxEvent> events;
     receiver.push(heard.audio, events);
@@ -198,6 +201,26 @@ ULTRA_TEST(twoRefusedShortFramesLeaveTheNextFullCallIntact) {
     // Each failure retains one reading per shape, including the two full-length attempts.
     // A fresh Connect withdraws its own shorter readings and proves neither failure a copy.
     CHECK(receiver.heldReceptions() == 2 * shapes.size());
+}
+
+// A signature passes only at its kind's code, for the station awaited: a call to this station
+// while it takes them, the callee's answer while its window is open.
+ULTRA_TEST(aSignaturePassesOnlyForTheAwaitedStation) {
+    const wire::StationHash me{0x123456};
+    const wire::StationHash callee{0xABCDEF};
+    const auto call = wire::packSignature({wire::SignatureKind::Call, me, 7, std::nullopt});
+    const auto answer =
+        wire::packSignature({wire::SignatureKind::Answer, callee, 7, wire::ControlCode::Bits336});
+    const fec::CodeSpec call_code = tx::signatureCode(wire::SignatureKind::Call);
+    const fec::CodeSpec answer_code = tx::signatureCode(wire::SignatureKind::Answer);
+    const SignatureCheck both(me, true, callee);
+    CHECK(both(call, call_code) && both(answer, answer_code));
+    CHECK(!both(call, answer_code) && !both(answer, call_code));
+    CHECK(!SignatureCheck(me, false, callee)(call, call_code));
+    CHECK(!SignatureCheck(me, true, wire::kNoStation)(answer, answer_code));
+    CHECK(!SignatureCheck(callee, true, me)(call, call_code));  // a call to another station
+    CHECK(!SignatureCheck(me, true, me)(answer, answer_code));  // another callee's answer
+    CHECK(!SignatureCheck(me, false, wire::kNoStation).awaitsAny());
 }
 
 }  // namespace ultra::session

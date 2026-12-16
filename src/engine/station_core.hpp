@@ -81,6 +81,9 @@ struct StationSettings {
     // The calls' data rung until a connect-time pick exists (session::CallSettings::data_rung, M5
     // S1-S3): both stations must be given the same one.
     RungCode data_rung{1};
+    // Short calls tried before the full Connect series (session::CallSettings::short_attempts):
+    // 0 until the signature detector is gated.
+    int short_attempts = 0;
     // The OFDM rung command at the receiver (docs/design/engine.md, The OFDM rung command): the
     // controller's measured H, C_sr and bound. Absent (the default), an OFDM call holds its first
     // rung. No value exists in src: the app's is set from the campaigns (rate.md).

@@ -54,7 +54,8 @@ rx::RxEvent decoded(const wire::ControlFrame& frame) {
 void checkPeer() {
     const auto me = wire::hashCallsign(stationCall(kReceiver));
     const auto peer = wire::hashCallsign(stationCall(kSender));
-    const auto accepts = session::ControlCheck(session::Acceptance::FromPeer, me, peer);
+    const auto accepts =
+        session::ControlCheck(session::Acceptance::FromPeer, me, peer, std::nullopt);
     const auto sent = decoded({7, peer, me, wire::Disconnect{}});
     const auto stale = decoded({6, peer, me, wire::Disconnect{}});
     Reception heard;
@@ -90,7 +91,8 @@ void checkAnswer() {
     const auto caller = wire::hashCallsign(stationCall(kSender));
     const auto answerer = stationCall(kReceiver);
     const auto peer = wire::hashCallsign(answerer);
-    const auto accepts = session::ControlCheck(session::Acceptance::FromPeer, caller, peer);
+    const auto accepts =
+        session::ControlCheck(session::Acceptance::FromPeer, caller, peer, std::nullopt);
     wire::ConnectAck answer{};
     answer.answerer = answerer;
     answer.rung = kNoRung;
@@ -151,8 +153,8 @@ void checkContact() {
     const auto caller = stationCall(kSender);
     const auto from = wire::hashCallsign(caller);
     const auto me = wire::hashCallsign(stationCall(kReceiver));
-    const auto accepts =
-        session::ControlCheck(session::Acceptance::FirstContact, me, wire::kNoStation);
+    const auto accepts = session::ControlCheck(session::Acceptance::FirstContact, me,
+                                               wire::kNoStation, std::nullopt);
     wire::Connect call{};
     call.caller = caller;
     call.waveform_mask = robustWaveformMask();

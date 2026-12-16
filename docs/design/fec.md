@@ -2,9 +2,12 @@
 
 ## Purpose
 
-Forward error correction for every frame: one turbo codeword per frame, rate-matched to the frame's
-exact air-bit count. Control frames and data frames use the same code. A `Codec` encodes an information
-block into one frame's air bits and decodes soft air bits back.
+Forward error correction for every frame. Control and data frames, the short call's frames 3 and 4
+included, are one turbo codeword each, rate-matched to the frame's exact air-bit count, checked by
+wire's CRC. The one exception is the short call's two signatures: a ReedSolomon16 code each (The
+signatures' code), decoded only with the awaited station's hash known and checked by the code
+itself, with no CRC. A `Codec` encodes an information block into one frame's air bits and decodes
+soft air bits back, for either family.
 
 `fec` knows no frame types, no CRC and no whitening. Those are `wire`'s.
 
@@ -12,8 +15,9 @@ block into one frame's air bits and decodes soft air bits back.
 
 - `fec/llr.hpp`: `Llr` (float, positive = bit 0) and `hardBit`.
 - `fec/codec.hpp`:
-  - `CodeSpec {info_bits, air_bits}` and `isValid`. Equality compares the entire code, including both lengths.
-  - `Codec`: built once per session configuration from a valid spec. `encode(info, air)` and
+  - `CodeSpec {info_bits, air_bits, family}` and `isValid`. Equality compares the entire code: both lengths and the family.
+  - `Codec`: built once per session configuration from a valid spec; every call goes to its
+    family's code, `TurboCode` (turbo.hpp) or `Rs16Code` (rs16.hpp). `encode(info, air)` and
     `decode(air_llrs, check, info, known = {}, air_posterior = {}) -> DecodeOutcome`.
   - `air_posterior`: the decoder's final a-posteriori LLR of every air bit, for data-aided
     channel re-estimation (rx/phy). See Soft output on the coded bits.
@@ -79,7 +83,7 @@ block into one frame's air bits and decodes soft air bits back.
 ## What v2 drops
 
 - **LDPC entirely:** control frames, data frames, the carrier interleaver that served them, and every
-  matrix. One code family serves every frame.
+  matrix. One code family serves every frame but the two signatures.
 - **Multi-seed CRC checks and seed solving inside the codec.** A key is `wire`'s: the hard
   decisions suffice. (v1's "air posterior" output was dropped too; it came back for a new
   consumer, data-aided channel re-estimation: Soft output on the coded bits.)
@@ -155,6 +159,53 @@ only if the soft candidate wins the measurements.
   constituent-1 pass.
 - **Owed to the consumer:** calibration curves of |L| against error rate on AWGN and fading
   (rx/phy's).
+
+## The signatures' code
+
+`fec/rs16.hpp`. The short call's first two frames are signatures, not coded control frames: a
+call (`kCallSignatureCode`, 28 info bits: the callee's hash and its deaf-after class) and an
+answer (`kAnswerSignatureCode`, 32: the answerer's hash, its class and frame 3's code; layouts in
+wire/signature.hpp). `CodeSpec::family` selects the code (`CodeFamily::ReedSolomon16`), so a
+signature rides the receiver's one path: a spread frame behind a chirp, its soft bits decoded by
+`Codec` like every other frame. `infoBytes` and `airBytes` size their blocks (28 and 196 bits are
+not whole bytes).
+
+- **The code.** Reed-Solomon over GF(16) (x^4 + x + 1, alpha = 2): a call RS(14, 7), distance 8,
+  an answer RS(14, 8), distance 7, both the (15, k) code shortened, generator roots alpha^1 ..
+  alpha^(n - k), systematic. The codes nest (the call's inside the answer's), so every call word
+  was an answer word (Codex): every word is offset by the coset g(n - k - 1), the generator one
+  degree down, which touches the parity only. A call word and an answer word then differ by a
+  nonzero word of the (14, 9) code: in at least 6 symbols, the most any coset gives (the covering
+  radius of the answer's code is n - k = 6).
+- **The inner code.** Each symbol is sent as a 14-bit word of the simplex code without its last
+  column (bit j of nibble v: the parity of v & (j + 1)), two words 7 bits apart: 196 air bits,
+  14 spread blocks, 101,632 samples. The length is forced by the reply: the chirp detector reports
+  a chirp no sooner than 98,585 samples after it (sync.md), and a frame shorter than 13 blocks
+  cannot be answered on time; 14 blocks leave 5,043 samples. The 56-bit word without the inner
+  code fails the lag by 25,662 samples, and its detection, +5 dB per air bit, would make it the
+  weakest frame of the exchange.
+- **The decode needs the hash.** A receiver knows the station hash it expects (its own for a
+  call, the callee's for an answer): at most 8 information bits are free (16 call candidates; 32
+  answers once wire's parse refuses the reserved codes). Every candidate the check accepts is scored
+  by its word's log-likelihood; the best is accepted when no other word of either code can score
+  within T = ln(candidates / 1e-4) nats of it. Any other word differs from it in at least 6
+  symbols (the guard), so none scores above the best plus the sum of its 6 largest per-symbol gaps
+  (a symbol's best other value less its own), and every positive gap beyond: a codeword r sent
+  passes for c only if p(y | c) / p(y | r) >= e^T, which has probability at most e^-T under r. So
+  another station's signature, or the other kind of this station's, is accepted at most 1e-4 of
+  the time on calibrated LLRs, and a signature faded in 6 symbols is refused (undecidable at that
+  distance). Without known bits the decode refuses: 2^28 is not a search.
+- **1e-4 is the operator's number.** A false call keys the callee's transmitter uninvited. A
+  station taking calls beside a busy QSO hears a chirp about every 10 s (360 an hour), and each is
+  read as a signature. At most one uninvited key-down a day is 1 / (24 x 360) = 1.2e-4 a decode.
+  The bound covers signatures only: the first 196 bits after another frame's chirp (a control, a
+  data member) are no codeword, and their rate is measured (docs/study/short_call, question 1).
+  The soft bits' calibration is measured there too.
+- **Measured** (calibrated BPSK LLRs, 400 trials, `test_rs16.cpp`): a call is detected 400/400 at
+  -2 dB Es/N0 per air bit and 242/400 at -4 (294 at 1e-3's threshold). Frame 3 decodes 99 % at
+  about +2.7 dB (160/224) and -0.9 dB (160/336) on the same model, every spread air bit carrying
+  the same energy. 0 of 4,000 foreign calls accepted from -2 to 10 dB. The spread modem's and
+  fading's numbers are the study's (docs/study/short_call).
 
 ## Tests
 
