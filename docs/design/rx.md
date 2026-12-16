@@ -538,6 +538,14 @@ and 98 of 100 chirps found).
   under 0.1 dB. Rung 1's curves are the spread modem's (rate.md).
 - A known DATA block (none today) would run a pinned chain too, doubling the worst decode work.
 - The control frames' and the tone ACK's gain are not measured.
+- The cost rows (Decode costs per modem) take "read" as the deciding push, and worstWork charges
+  2 x read for a frame's two readings. DQPSK's push holds both of a refused frame's readings,
+  so its row counts them twice. 16-FSK and the spread modem take one reading (their entries'
+  `decode.residual_rule` is false); what else their pushes held is not checked. Follow-up:
+  - define read as one reading in every row;
+  - check what each row's deciding push held;
+  - re-time every row on the Pi the same way.
+  Until then the rows are conservative (never under).
 
 ## Recovery: the chirp's CFO
 
