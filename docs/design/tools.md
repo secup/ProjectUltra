@@ -554,8 +554,8 @@ naming what it refuses above the usage.
   Each end's events are on its own card's clock, converted to the air's (`airSeconds`).
 - **The output.** One markdown row per SNR: delivered seeds; goodput median, min and max and the
   transfer's median and max seconds (delivered runs only); the connect time's median; A's
-  key-downs (mean over every run: CONNECTs, bursts); B's frames decoded of found per modulation
-  (16-FSK, DQPSK, DBPSK), every run; B's TransferFailed count; A's ACK windows (answered,
+  key-downs (mean over every run: CONNECTs, bursts); B's frames decoded of found per robust modem
+  (16-FSK, DBPSK, DQPSK, spread: phy's robust-modem table, in its order), every run; B's TransferFailed count; A's ACK windows (answered,
   decoded, all), the share A heard no ACK in (unanswered windows) and the ACK faults (a window set
   too late to search, a decoded word that answered nothing: the call's logic, not the channel);
   and the seeds not delivered, each with its details on stderr. A failed seed's cause is the
@@ -590,7 +590,8 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
   goodput's and the seconds' medians can come from different seeds (Good -8 dB: 8192 bits over
   276 s is 29.7 bps, not the 30.2 shown).
 - **Ceilings** (SPEC): the raw information rate of the robust data rungs, 4 bits per 1024-sample
-  16-FSK symbol (187.5 bps coded), is 46.9 bps at R1/4 (rung 1) and 93.75 bps at R1/2 (rung 2);
+  16-FSK symbol (187.5 bps coded), is 46.9 bps at R1/4 (rung 1 then; the spread modem's rung-1
+  frame carries the same 480 bits in the same 10.24 s) and 93.75 bps at R1/2 (rung 2);
   a row above 46.9 bps ran rung 2 for part of its transfer. Shannon's limit in 3 kHz at the
   channel SNR (peak over noise, which a constant envelope's average power equals): 412 bps at
   -10 dB, 265 at -12, 970 at -6 and 637 at -8.
@@ -730,8 +731,8 @@ accepts. Frame f of a point runs on seed + f (its content, the noise and the fad
 `--jobs` (threads).
 
 ```
-robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3] [--clock-ppm 0] [--frames 200]
-           [--seed 1] [--jobs 1] [--require-fer F] [--outcomes FILE [--tx-label NAME]]
+robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
+           [--clock-ppm 0] [--frames 200] [--seed 1] [--jobs 1] [--require-fer F] [--outcomes FILE [--tx-label NAME]]
            [--read-budget BOUND:READ:PASS] [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
 robust_fer --self-test
 ```
@@ -831,19 +832,20 @@ robust_fer --self-test
     every shape a station tries before the frame's (their decodes are its CPU) and the CRC's
     acceptance.
 - **In CI**: `--self-test` (the Wilson interval on hand-made counts; the IF filter's parse, name and refusal of a
-  fifth field, the receiving station's filter alone, and a 16-FSK frame decoded through #248's
-  2.4 kHz filter tilted -6 dB at -10 dB; the judge on
+  fifth field, the receiving station's filter alone, and a rung-1 (spread) frame decoded through
+  #248's 2.4 kHz filter tilted -6 dB at -10 dB; the judge on
   events built by hand from blocks packed and sealed by wire: blocks under another key or with a
   reserved bit set are no acceptance, another block accepted first fails the frame even when the
   block sent follows, one accepted after the block sent is a wrong acceptance of a decoded frame;
   DQPSK R1/4 at 0 dB AWGN end to end: decoded, its chirp's reading within 4 of its law's standard
   deviations of the plan's SNR, connect_sweep's bound, and the same twice for one seed; nothing
   decoded at -40 dB), a smoke run (DQPSK R1/4 at 10 dB AWGN, 4 frames over two jobs, every one
-  decoded), the same for rung 1 on the spread modem at -10 dB, and fifteen command lines it must
-  refuse.
+  decoded), the same for rung 1 (spread) at -10 dB, and thirteen command lines it must refuse.
 
 Measured (2026-12-15, v2 at e0bf78b7, macOS, Release; 200 frames a point, seeds 52001-52200, dial
-7.3 Hz, 0 ppm). The rows are these invocations, each with `--frames 200 --seed 52001 --jobs 3`:
+7.3 Hz, 0 ppm), when rung 1 was 16-FSK R1/4 (the spread modem's rung-1 rows: phy.md, R1 verdict
+and Measured through rx). The rows are these invocations, each with `--frames 200 --seed 52001
+--jobs 3`:
 
 ```
 robust_fer --rung 1 --snr-db -16,-15,-14,-13,-12.75,-12.5,-12.25,-12,-11,-10,-9,-8 --fading awgn
