@@ -29,7 +29,7 @@ TSan builds, and lints: `tools/check_standards.py`, clang-format and clang-tidy.
 
 ## Status
 
-Updated 2026-12-15. Every PR that finishes an M5 slice or passes a milestone gate updates this
+Updated 2026-12-16. Every PR that finishes an M5 slice or passes a milestone gate updates this
 section in the same PR. The gates are SPEC's (Build order); each result is in the design note named.
 
 | Milestone | State | Gate result |
@@ -59,6 +59,91 @@ M5 is built in slices, each a working link that the next one extends:
 
 Speed is reported only from the M5 gate: S1's figures are a fixed rung's, without the descriptor
 or the rate controller.
+
+## Left to do
+
+The list of everything left, for whoever carries on: the Mac session, the Windows session, or Codex
+alone. Every PR that finishes, starts or changes an item updates it in the same PR; a study puts its
+protocol on its PR (a comment or a file on its branch) before it runs, never only on one machine.
+Owners as in Owners below; "user" marks a decision only the user makes.
+
+### In flight
+
+| Item | State and next step | Owner |
+| --- | --- | --- |
+| Rung 1 DATA on the spread modem (MSK-DSSS) | User decision 2026-12-15, from study R1 (phy.md: fading +0.69 dB, every guard passed, no wrong block). One batch on `v2-integ-switch`: #257, the engine's per-modem decode costs, rate's pooled curves. Next: M3 at -10 dB on that SHA (20 seeds from 68802, at or above #165's 53.0 bps within noise), the fast gate, Codex's sign-off on rate, merge; close #241 and #250 | Mac |
+| Rung 2 DATA on the spread modem (R3/7, #258, stacked on #257) | Study R2: R1's rule, protocol on #258. Next: arms pushed (`v2-r2-arm-spread`), the run on the Windows desktop (~1.5 h), the verdict; if it wins, rate re-fits rung 2's curves and M3 runs again | Mac |
+| Connect on the spread modem | Codex's study, protocol agreed; tool `v2-codex-connect-spread`. Runs after R2. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Mac |
+| The short call | RS(13,7) d=7 kept; confirmation running on the Windows desktop (`v2-study-short-call-detect`, `docs/study/short_call/`). Next: the answer (a short fresh lead after the call, same estimator) | Windows, Codex |
+| A shorter fast-mode ACK | User approved; the length keyed to the acknowledged rung. Next: the design note, Codex's review, then the build. Adopted only if no channel loses more than 1 % goodput and the pooled lower bound is above 0 | Windows |
+| The control code's byte rule | 08c53542, on the Windows gate | Windows |
+| Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug after every merge; fix forward | Mac |
+
+### M5 OFDM link
+
+Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence required for S5").
+
+- S4: the render worker and Inline's render bound (Windows).
+- S5: the controller is built (#233, #237). Left: its evidence, S5a against a fixed rung, then S5b's
+  trials and the two-engine A/B (rate.md). The meter reads +0.26 dB optimistic on white low rungs;
+  the candidate fix `v2-phy-fit-regression` waits on Codex's meter study, and rate's calibration
+  waits on the meter (Mac).
+- S6: the crossing between robust and OFDM, from the measured per-cell information; the connect
+  pick from the Connect's own readings (rate.md, Open); the 500 Hz geometry (Mac, Windows).
+- S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1.
+- Chirp acquisition on fading: R1 found that from about -10 dB up both robust modems decode exactly
+  the frames whose chirps were found, so acquisition is the robust floor's next limit (Mac, sync).
+- First arrival on multipath (the split lock): a resolution-aware channel-response model and a
+  session CFO reference, then a fresh pre-registered run on seeds 54201-55400 (sync.md, Open; Mac).
+- The live sync report lags the call by about 657 ms (Codex's timing finding): sync's latency (Mac).
+- link.md, Open: the step-down count (2 against 3) measured on whole calls; the link-lost timer
+  in an engine test; turn hand-over after a file; the PA duty bound measured on a radio (Windows).
+- The adaptive OFDM carrier mask for IF filters narrower than 2.8 kHz: designed and measured before
+  it is built (link.md, Open).
+
+### M6 Narrowband (500 Hz)
+
+Gate: the 500 Hz matrix at or above v1, behind a 500 Hz IF filter too. The 500 Hz geometry as
+configuration of the same code; the narrow robust modulation is not built; the narrow chirp is 2.2 s
+(session.md, Open).
+
+### M7 Session features
+
+Gate: a three-station monitor test; file transfers with 500 ms VOX. Station ID, monitor mode, VOX
+handling, carrier sense, manual accept (the operator keeps it). From session.md, Open: a hang-up
+while the answer is on the air; the connect time against SPEC's 11.0 s (user decides whether the
+target changes; the spread Connect study moves it); `C_max` measured on a Pi 5; the VOX attack bound
+in `K_max`.
+
+### M8 Frontends
+
+Gate: the TNC compatibility suite and a GUI smoke run. GUI, TNC API and CLI on `engine` only; the
+operator's setup note on the radio's IF filter (link.md, Open).
+
+### M9 Parity and cut-over
+
+Gate: SPEC's Definition of done. The full matrix (at least 5 seeds a cell); v1's on-air recordings
+replayed; the hardware check (any radio, IONOS or Pi audio work needs the user's OK); then on the
+air.
+
+### Follow-ups (no milestone waits on them)
+
+- The sweep tools' stations decode on a free budget; price them at the slowest station's costs
+  (Mac).
+- One definition of a "read" for every decode-cost row, then every row re-timed on the Pi 5 (Mac).
+- The spread modem's carrier-SNR reading scatters (sd 1.4-2.5 dB on fading against 0.2-0.7 for the
+  others) and its information curve does not collapse across channels (rate.md, Open; Mac).
+- rate.md, Open: the offsets from tx's own levels; the curves' probe as a tool; calibrated DPSK LLRs
+  on fading.
+- dsp: an allocation-free FFT before the real-time receive path uses PocketFFT.
+- #199 (overlap-add) waits for M5's timing residual.
+- `tools/ofdm_fer/plan.cpp` readOption and readNumber exceed 50 lines; the lint does not check
+  `tools/`.
+
+### Seeds
+
+Each study registers its seed block on its PR before it runs; no seed is used twice. Used through
+75101; 54201-55400 are reserved for the first-arrival run; the next free block starts at 75201.
 
 ## Owners
 
