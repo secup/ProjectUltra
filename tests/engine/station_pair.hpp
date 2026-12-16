@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -14,8 +15,10 @@
 #include "audio/playout.hpp"
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
+#include "sim/keying.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::engine::station_pair {
@@ -64,7 +67,17 @@ struct Station {
     std::vector<StationEvent> frames_heard;  // every FrameHeard, decoded or failed
     std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
 
-    explicit Station(const StationSettings& settings) : core(settings), keying(settings.keying) {}
+    // A VOX radio: it keys on the audio, swallows its attack and hangs (the simulator's keying).
+    std::optional<sim::Keying> vox;
+
+    explicit Station(const StationSettings& settings) : core(settings), keying(settings.keying) {
+        if (keying.method == audio::KeyingMethod::Vox)
+            vox.emplace(sim::KeyingConfig{
+                .mode = sim::KeyingMode::Vox,
+                .vox_attack_s = static_cast<double>(keying.vox_attack) / kSampleRateHz,
+                .vox_hang_s = static_cast<double>(keying.vox_hang) / kSampleRateHz,
+                .rx_recovery_s = static_cast<double>(keying.rx_recovery) / kSampleRateHz});
+    }
 
     float airAt(SampleTime t) const {
         const auto u = static_cast<std::size_t>(t);
@@ -84,8 +97,10 @@ struct Station {
     void transmit(SampleTime at, bool ptt) {
         const auto from = static_cast<std::size_t>(at + keying.output_latency);
         air.resize(std::max(air.size(), from + kPeriod), 0.0F);
-        for (std::size_t i = 0; i < kPeriod; ++i)
-            air[from + i] = ptt ? played[i] : 0.0F;
+        for (std::size_t i = 0; i < kPeriod; ++i) {
+            const bool on_air = vox ? vox->step(played[i], false).on_air : ptt;
+            air[from + i] = on_air ? played[i] : 0.0F;
+        }
     }
 
     void poll() {

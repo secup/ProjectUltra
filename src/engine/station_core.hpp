@@ -60,6 +60,12 @@ struct StationSettings {
     // (data_geometry.hpp, framesRenderedAhead). The default is the slowest supported station's
     // (a Pi 5, ~3-4x the Windows desktop's 30-90 ms per frame), with margin.
     SampleTime frame_render_bound = 12'000;
+    // R: the longest this station takes from a key-down's decision to the first prefix of its
+    // frames that can play, in samples of real time, at worst (engine.md, Turn timing). Inline
+    // holds every key-down's frames that long after its decision, rounded up to a callback start,
+    // as it holds the receiver's events decode_bound; a VOX lead-in grows to fill the wait.
+    // answerLateness charges the longer of R and the key-up. 0, the default, renders at once.
+    SampleTime render_bound = 0;
     // The call trace's room (call_trace.hpp): 0, off, records nothing. A tool sizes it for what it
     // drains between takeTraces calls; a record that finds it full is lost and latches
     // traceOverflowed.
@@ -134,20 +140,29 @@ struct StationEvent {
 // How late after its not_before this station's answer can start its chirp on the air, at worst,
 // for a card period of `period` samples: the chirp reaches the card input_latency late, the
 // receiver decides it a step and the analytic delay after its end, control sees it decode_bound
-// and up to a period later; Playout keys in the next period, the radio needs its PTT lead or the
-// VOX its lead-in, and the audio its output latency. A station must keep it within
-// session::kMaxAnswerLateness, the protocol's envelope: check it when settings are chosen.
+// and up to a period later; Playout keys in the next period, the frames wait for the longer of the
+// radio's key-up (its PTT lead or the VOX lead-in) and their render (render_bound), and the audio
+// its output latency. A station must keep it within session::kMaxAnswerLateness, the protocol's
+// envelope: check it when settings are chosen (validStationSettings with the period). The plain
+// sum, for settings whose terms are each within the envelope.
 SampleTime answerLateness(const StationSettings& settings, SampleTime period);
 
 // Whether a station with these settings and card period answers within the protocol's envelope:
-// a frontend checks it before it builds the station.
+// no term negative and the sum within it, each term compared with what is left before it is
+// added, so settings far beyond it cannot wrap. A frontend checks it before it builds the station.
 bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
 
 // Whether `settings` can build a station: decode costs not negative, a decode bound that covers
 // one read of either kind (rx always runs an OFDM member's primary read and a robust frame's first
 // decode, so a shorter bound answers late), scripted wishes as validScriptedWishes accepts, and a
-// policy the controller accepts. A tool checks before constructing; StationCore asserts it.
+// policy the controller accepts, a render bound not negative and a frame render bound positive. A
+// tool checks before
+// constructing; StationCore asserts it.
 bool validStationSettings(const StationSettings& settings);
+// Those, an answer within the protocol's envelope for card periods of `period` samples
+// (withinAnswerEnvelope), no keying span negative, and a deaf-after (audio::deafAfterBound) a
+// frame can announce (session::kMaxDeafAfter): what a station must hold before it starts.
+bool validStationSettings(const StationSettings& settings, SampleTime period);
 
 // The read budget every data frame this station expects carries (rx.md, Read budget): its decode
 // bound and both modems' decode costs. The default station's costs nothing, so it reads

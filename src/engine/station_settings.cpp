@@ -1,17 +1,21 @@
 // What a station's settings must hold before it is built (station_core.hpp, validStationSettings),
-// and the read budget they give its OFDM bursts.
+// how late they let it answer (answerLateness), and the read budget they give its OFDM bursts.
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
+#include "audio/playout.hpp"
 #include "base/sample_time.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_reducers.hpp"
 #include "engine/ofdm_wishes.hpp"
 #include "engine/station_core.hpp"
+#include "engine/station_impl.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "rate/ofdm_controller.hpp"
 #include "rx/read_budget.hpp"
+#include "session/call_control.hpp"
 
 namespace ultra::engine {
 
@@ -24,7 +28,9 @@ bool validStationSettings(const StationSettings& settings) {
         costs_valid = costs_valid && row.read >= 0 && row.pass >= 0;
         first_read = std::max(first_read, row.read);
     }
-    if (!costs_valid || settings.decode_bound < first_read) return false;
+    if (!costs_valid || settings.decode_bound < first_read || settings.render_bound < 0 ||
+        settings.frame_render_bound <= 0)
+        return false;
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
     if (!settings.ofdm_rate) return true;
     // rate's own check, on inputs otherwise valid: the engine keeps no copy of its rules.
@@ -37,6 +43,81 @@ bool validStationSettings(const StationSettings& settings) {
                                                  .full_rate = full_rate,
                                                  .policy = *settings.ofdm_rate})
         .has_value();
+}
+
+namespace {
+
+// answerLateness's terms, each a span of the answer's path (station_core.hpp). The key-up's own two
+// terms are given apart, so validStationSettings bounds both before it adds them.
+struct AnswerTerms {
+    std::array<SampleTime, 7> path;
+    std::array<SampleTime, 2> key_up;
+};
+
+AnswerTerms answerTerms(const StationSettings& settings, SampleTime period) {
+    const audio::KeyingTiming& k = settings.keying;
+    const bool vox = k.method == audio::KeyingMethod::Vox;
+    // Until the chirp: the PTT command and the T/R switch, or the lead-in the VOX swallows.
+    const std::array<SampleTime, 2> key_up =
+        vox ? std::array<SampleTime, 2>{k.vox_attack, kVoxLeadInMargin}
+            : std::array<SampleTime, 2>{k.command_latency, k.tx_delay};
+    return {.path = {k.input_latency, kReceiverStep, kAnalyticDelayBound, settings.decode_bound,
+                     period, period, k.output_latency},
+            .key_up = key_up};
+}
+
+// answerLateness, or nothing when a term is negative or the total passes the protocol's envelope.
+// Each term is compared with what is left before it is spent, so no sum can wrap.
+std::optional<SampleTime> checkedLateness(const StationSettings& settings, SampleTime period) {
+    // A negative render bound would hide behind the key-up in the max below.
+    if (period <= 0 || settings.render_bound < 0) return std::nullopt;
+    const AnswerTerms terms = answerTerms(settings, period);
+    SampleTime left = session::kMaxAnswerLateness;
+    const auto spend = [&left](SampleTime term) {
+        if (term < 0 || term > left) return false;
+        left -= term;
+        return true;
+    };
+    for (const SampleTime term : terms.path)
+        if (!spend(term)) return std::nullopt;
+    // The longer of the render and the key-up, which must itself fit what is left.
+    for (const SampleTime part : terms.key_up)
+        if (part < 0 || part > left) return std::nullopt;
+    if (!spend(std::max(settings.render_bound, terms.key_up[0] + terms.key_up[1])))
+        return std::nullopt;
+    return session::kMaxAnswerLateness - left;
+}
+
+// Whether the radio's timing is a radio's: no span negative, and the deaf-after audio derives from
+// it (audio::deafAfterBound) no longer than a frame can announce. Each span is bounded first, so
+// the bound's sum cannot wrap.
+bool validKeying(const audio::KeyingTiming& k, SampleTime period) {
+    for (const SampleTime span : {k.output_latency, k.input_latency, k.command_latency, k.tx_delay,
+                                  k.ptt_tail, k.vox_attack, k.vox_hang, k.rx_recovery})
+        if (span < 0) return false;
+    for (const SampleTime span : {k.ptt_tail, k.vox_hang, k.rx_recovery})
+        if (span > session::kMaxDeafAfter) return false;
+    return audio::deafAfterBound(k, period) <= session::kMaxDeafAfter;
+}
+
+}  // namespace
+
+SampleTime answerLateness(const StationSettings& settings, SampleTime period) {
+    const AnswerTerms terms = answerTerms(settings, period);
+    SampleTime late = std::max(settings.render_bound, terms.key_up[0] + terms.key_up[1]);
+    for (const SampleTime term : terms.path)
+        late += term;
+    return late;
+}
+
+bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period) {
+    return checkedLateness(settings, period).has_value();
+}
+
+bool validStationSettings(const StationSettings& settings, SampleTime period) {
+    // The envelope first: it bounds the period and the latencies the deaf-after reads.
+    return withinAnswerEnvelope(settings, period) && validKeying(settings.keying, period) &&
+           validStationSettings(settings);
 }
 
 rx::ReadBudget readBudget(const StationSettings& settings) {
