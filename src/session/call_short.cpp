@@ -132,6 +132,22 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     publishSetup(CallRole::Caller);
     emit(CallEventKind::Connected);
     queue(JobKind::Ident, wire::Ident{settings_.me}, peer_free_at_);
+    ident_unconfirmed_ = true;
+}
+
+void CallControl::dataUnanswered() {
+    if (!ident_unconfirmed_ || state_ != CallState::Connected) return;
+    const bool queued =
+        std::ranges::any_of(jobs_, [](const Queued& q) { return q.kind == JobKind::Ident; });
+    if (!queued) queue(JobKind::Ident, wire::Ident{settings_.me}, peer_free_at_);
+}
+
+void CallControl::endShort() {
+    short_ = ShortStep::None;
+    short_code_.reset();
+    answer_window_.reset();
+    first_rung_ = settings_.data_rung;
+    ident_unconfirmed_ = false;
 }
 
 // A short frame's report opens the wait for the peer's reply: it starts by the class (a

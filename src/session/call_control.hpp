@@ -172,6 +172,11 @@ class CallControl {
     // Whether the exchange's peer has proven its callsign (its Connect, ConnectAck or Ident): a
     // received file is delivered only then (session.md, Identification).
     bool peerIdentified() const { return identified_; }
+    // The data path's ACK turns, for a short caller's Ident (session.md, Identification): the
+    // callee keys no DATA ACK before it identified this station, so a heard one confirms the
+    // Ident, and an unanswered turn before any keys the Ident again ahead of the next burst.
+    void dataAnswered() { ident_unconfirmed_ = false; }
+    void dataUnanswered();
     // The peer is deaf until `free_at` (learned outside session: a data turn's ACK, its sender's
     // announced deaf-after and the guard); a Disconnect waits for it (Codex on 90b2681a).
     void peerBusyUntil(SampleTime free_at) { peer_free_at_ = std::max(peer_free_at_, free_at); }
@@ -246,6 +251,7 @@ class CallControl {
     void queueSignature(JobKind kind, const wire::Signature& signature, SampleTime not_before);
     void onShortConnect(const Heard& heard);
     void onShortConnectAck(const Heard& heard);
+    void endShort();
     void shortSent(JobKind kind, const Sent& sent);
     void shortTimeOut(SampleTime deadline, SampleTime decided_through);
     std::uint8_t deafClass() const;
@@ -279,6 +285,7 @@ class CallControl {
     std::optional<SampleTime> connect_end_;  // Calling: our latest Connect's end on the air
     ShortStep short_ = ShortStep::None;
     int short_attempt_ = 0;
+    bool ident_unconfirmed_ = false;  // a short caller's Ident, until a DATA ACK is heard
     std::optional<wire::ControlCode> short_code_;  // the short frame awaited, at its code
     std::optional<AnswerWindow> answer_window_;
     RungCode first_rung_{1};   // the setup's: data_rung, or a short call's pick

@@ -120,7 +120,9 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
         noteEvidence(air);
         data_heard = true;
     }
-    if (outcome.ack) {
+    // No ACK to a peer that has not proven its callsign: the ACK is its proof that its Ident was
+    // heard (a short caller keys it again on an unanswered turn), and a file it completes waits.
+    if (outcome.ack && calls->peerIdentified()) {
         acks_due.push_back(*outcome.ack);
         peer_ready = std::max(peer_ready, outcome.ack->not_before);
     }

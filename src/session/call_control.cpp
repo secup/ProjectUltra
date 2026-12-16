@@ -62,10 +62,7 @@ void CallControl::endExchange() {
     deadline_.reset();
     retry_at_.reset();
     connect_end_.reset();
-    short_ = ShortStep::None;
-    short_code_.reset();
-    answer_window_.reset();
-    first_rung_ = settings_.data_rung;
+    endShort();
     last_peer_start_ = -1;
     identified_ = false;
     setup_published_ = false;

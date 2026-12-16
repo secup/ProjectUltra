@@ -41,6 +41,12 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
         return;
     }
     heard.ack_answered = data_tx->answered(event, settings.keying.input_latency);
+    // An ACK proves the peer identified this station; an unanswered turn before one keys a short
+    // caller's Ident again ahead of the next burst.
+    if (heard.ack_answered)
+        calls->dataAnswered();
+    else
+        calls->dataUnanswered();
     traceAnswer(turn, at, data_tx->lastDisposition(), event);
     emit(heard);
     if (heard.ack_answered) noteEvidence(airOf(event.start));

@@ -159,4 +159,40 @@ ULTRA_TEST(aCalleeWithoutFrame3GoesBackToIdle) {
     CHECK(eventsOf(b.control).empty());
 }
 
+// A lost Ident is keyed again on the first unanswered data turn, once; a heard DATA ACK confirms
+// it, and no turn after keys another.
+ULTRA_TEST(aLostIdentIsKeyedAgainUntilADataAckConfirmsIt) {
+    Station a = shortStation("VE2ABC", 1);
+    Station b = shortStation("W1AW", 2);
+    const Exchange x = runShortCall(a, b);
+    const OnAir lost = a.transmit(x.accept.end, b.hash).value_or(OnAir{});
+    CHECK(std::holds_alternative<wire::Ident>(lost.frame.body));
+    a.control.dataUnanswered();
+    a.control.dataUnanswered();  // one Ident queued, however many turns go unanswered
+    const OnAir again = a.transmit(lost.end, b.hash).value_or(OnAir{});
+    CHECK(again.decoded && std::holds_alternative<wire::Ident>(again.frame.body));
+    CHECK(!a.control.takeJob());
+    b.control.heard(heardOf(again));
+    CHECK(b.control.peerIdentified());
+    a.control.dataAnswered();
+    a.control.dataUnanswered();
+    CHECK(!a.control.takeJob());
+}
+
+// A full Connect carries the callsign: an unanswered data turn keys no Ident.
+ULTRA_TEST(aFullConnectCallerKeysNoIdent) {
+    Station b = shortStation("W1AW", 2);
+    const CallSettings settings = settingsFor("VE2ABC", 1);
+    Station full{CallControl(settings), wire::hashCallsign(settings.me)};
+    b.control.takeCalls(true);
+    full.control.call(callsignOf("W1AW"));
+    const OnAir connect = full.transmit(0, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(connect));
+    const OnAir ack = b.transmit(connect.end, full.hash).value_or(OnAir{});
+    full.control.heard(heardOf(ack));
+    CHECK(full.control.state() == CallState::Connected);
+    full.control.dataUnanswered();
+    CHECK(!full.control.takeJob());
+}
+
 }  // namespace ultra::session
