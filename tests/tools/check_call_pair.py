@@ -81,7 +81,11 @@ def check_pair(hold, commands):
     index = 0
     for position, (a, b) in enumerate(zip(left, right)):
         require(a.pop("arm") == "hold" and b.pop("arm") == "commands", "wrong arms")
-        require(a == b and a["policy"] == "no_receiver_commands", "different summaries")
+        # The arms differ in the receiver's commands alone (calls.hpp); a pair whose calls are
+        # identical is one where the controller never acted (the no-data fixture).
+        require(a.pop("policy") == "no_receiver_commands" and b.pop("policy") == "provisional",
+                "wrong policies")
+        require(a == b, "different summaries")
         require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples",
                  *CELL} <= a.keys(), "missing radio or cell settings, rerun both arms")
         require(a["direction"] in SENDERS, "unknown direction")
