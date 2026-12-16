@@ -28,6 +28,15 @@ struct DecodeWork {
     std::size_t candidates = 0;  // shapes tried on the first frame of a chirp
     std::vector<SignatureReading> signatures{};
     bool operator==(const DecodeWork&) const = default;
+    // Two pushes' work as one: the counts summed, the readings in order.
+    DecodeWork& operator+=(const DecodeWork& other) {
+        reads += other.reads;
+        rereads += other.rereads;
+        chirps += other.chirps;
+        candidates += other.candidates;
+        signatures.insert(signatures.end(), other.signatures.begin(), other.signatures.end());
+        return *this;
+    }
 
     void clear() {
         reads = rereads = chirps = candidates = 0;

@@ -115,13 +115,7 @@ bool timely(const Event& event, const Arrival& signal, wire::SignatureKind role)
 void observe(StationReply& out, const Event& event, bool window,
              const std::optional<Arrival>& signal = std::nullopt) {
     if (event.kind == Kind::DecodeWork) {
-        const auto& work = event.work;
-        out.work.reads += work.reads;
-        out.work.rereads += work.rereads;
-        out.work.chirps += work.chirps;
-        out.work.candidates += work.candidates;
-        out.work.signatures.insert(out.work.signatures.end(), work.signatures.begin(),
-                                   work.signatures.end());
+        out.work += event.work;
     }
     if (event.kind == Kind::FrameHeard) {
         ++out.heard;
