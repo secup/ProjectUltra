@@ -8,6 +8,7 @@ MESSAGE, TRANSFER = 256, 4096
 FULL, SHORT = (0, 0), (1, 1)
 HEADER = "file_bytes,cell,start,count,arms,calls".split(",")
 MAX_SEED = (1 << 64) - 1
+TIMEOUT = 300
 # Four validation ranges, exclusive ends. A refit is a separate decision.
 MESSAGES = {"messages": (1_080_000, 1_082_000), "after_gap": (1_084_000, 1_086_000)}
 TRANSFERS = {"bursts": (1_086_000, 1_088_000), "after_margin": (1_089_000, 1_091_000)}
@@ -99,22 +100,30 @@ def paired(rows):
 
 
 def validation_phase(seed, size):
-    """Match the planned stream before scoring. Fixtures outside the study have no phase."""
+    """Only registered validation streams can be scored."""
     for ranges, required in ((MESSAGES, MESSAGE), (TRANSFERS, TRANSFER)):
         for phase, (start, stop) in ranges.items():
             if start <= seed < stop:
                 if size != required:
                     raise ValueError(f"seed {seed}: wrong file size for phase {phase}")
                 return phase
-    if 1_000_000 <= seed < 1_100_000:
-        raise ValueError(f"seed {seed}: not a Q3 to Q5 validation stream")
-    return None
+    raise ValueError(f"seed {seed}: not a Q3 to Q5 validation stream")
 
 
-def bootstrap_fits(phase, state):
-    # Q4 uses one interval per grid cell plus the primary. Q5 uses one per channel.
-    n = len(GRID) + 1 if phase in MESSAGES else len(CHANNELS)
-    return 1_093_000 <= state <= 1_100_000 - n
+def bootstrap_state(phase):
+    """Reserve each phase's intervals in protocol order, even when a refit is skipped."""
+    state = 1_093_000
+    for name in (*MESSAGES, *TRANSFERS):
+        if name == phase:
+            return state
+        state += len(GRID) + 1 if name in MESSAGES else len(CHANNELS)
+    raise ValueError("unknown phase")
+
+
+def check_state(phase, state):
+    first = bootstrap_state(phase)
+    if state != first:
+        raise ValueError(f"{phase} requires bootstrap state {first}")
 
 
 def unsigned(text):
@@ -124,7 +133,7 @@ def unsigned(text):
 
 
 def check(source, rows):
-    """Check all planned keys, then return their validation phase if registered."""
+    """Check all planned keys against the supplied outcomes."""
     pending = {(r.file_bytes, r.cell, r.seed, (r.caller_short, r.callee_short), r.call)
                for r in rows}
     if len(pending) != len(rows):
@@ -134,7 +143,6 @@ def check(source, rows):
         if next(reader, None) != HEADER:
             raise ValueError("wrong header")
         seeds = set()
-        phases = set()
         for fields in reader:
             if len(fields) != len(HEADER):
                 raise ValueError("wrong column count")
@@ -149,7 +157,6 @@ def check(source, rows):
                 if seed in seeds:
                     raise ValueError(f"overlapping seed {seed}")
                 seeds.add(seed)
-                phases.add(validation_phase(seed, size))
                 for arm in arms:
                     for call in range(n):
                         key = size, cell, seed, arm, call
@@ -161,8 +168,5 @@ def check(source, rows):
         if pending:
             _, cell, seed, arm, call = min(pending)
             raise ValueError(f"unplanned {cell} seed {seed} arm {arm} call {call}")
-        if len(phases) != 1:
-            raise ValueError("mixed validation phases")
-        return phases.pop()
     except (ValueError, csv.Error) as error:
         raise ValueError(f"manifest line {reader.line_num}: {error}") from error

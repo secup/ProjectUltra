@@ -2,12 +2,14 @@
 """Short-call analysis on constructed outcomes only."""
 import contextlib
 import csv
+import itertools
 import io
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter, defaultdict
 from fractions import Fraction
 from unittest.mock import patch
 
@@ -15,6 +17,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
 import short_call as study  # noqa: E402
+import short_plan as plan  # noqa: E402
+from short_manifest import FULL, SHORT  # noqa: E402
 
 CASES = os.path.join(HERE, "short_call_cases.csv")
 
@@ -39,9 +43,24 @@ def run_reader(work, path, rows, state=12):
                            "--manifest", plan, path], text=True, capture_output=True)
 
 
+def observations(rows):
+    counts, named = defaultdict(list), Counter()
+    plan.count_named(rows, counts, named)
+    return counts, named
+
+
 def report(rows):
+    """Exercise individual decisions with incomplete, deliberately unregistered data."""
+    messages = [r for r in rows if r.file_bytes == study.MESSAGE]
+    transfers = [r for r in rows if r.file_bytes == study.TRANSFER]
+    states = itertools.count(12)
     with contextlib.redirect_stdout(io.StringIO()) as out:
-        study.analyze(rows, 12, fixture_plan(rows))
+        if messages:
+            print("Q3", study.code_choice(observations(messages)[0]))
+            primary = [r for r in messages if not study.top_up(r)]
+            print("Q4", study.delivery(study.paired(primary), states))
+        if transfers:
+            print("Q5", study.first_burst(study.paired(transfers), states))
     return out.getvalue().splitlines()
 
 
@@ -68,7 +87,9 @@ def grid_rows(base):
                                     clock_ppm=clock, keying=keying, contention=mode,
                                     seed=i * 20 + j, call=call)
                 rows.extend([row, row._replace(caller_short=arm[0], callee_short=arm[1],
-                                               time_s=6, short_done=int(arm == (1, 1)))])
+                                               time_s=6, short_done=int(arm == (1, 1)),
+                                               burst1_rung=1, burst1_named=int(arm == (1, 1)),
+                                               burst1_decoded=1)])
     return rows
 
 
@@ -86,7 +107,7 @@ def complete_sample(base, short):
     rows = grid_rows(base)
     # Moderate and Poor need top-ups. Contention traffic cannot fill those shortfalls.
     for i, r in enumerate(rows):
-        if study.arm(r) == study.SHORT and r.contention == "none":
+        if study.arm(r) == SHORT and r.contention == "none":
             rows[i] = r._replace(f3_reading=0.5, f3_named=224, f3_sent=224, f3_decoded=1,
                                  f4_reading=0.5, f4_named=224, f4_sent=224, f4_decoded=1)
     for ch, snr, count in (("moderate", 0, 20), ("poor", 10, 40)):
@@ -96,7 +117,7 @@ def complete_sample(base, short):
     # The two Moderate cells have different sizes and opposite shifts. Weighting by trial
     # instead of cell would report a positive mean. File delivery here measures 4096 bytes.
     for r in list(rows):
-        if r.seed % 20 or study.arm(r) != study.SHORT or r.contention != "none" or study.top_up(r):
+        if r.seed % 20 or study.arm(r) != SHORT or r.contention != "none" or study.top_up(r):
             continue
         count = 100 if r.cell in ("poor_10", "moderate_0", "good_0", "awgn_0") else 1
         for _ in range(count):
@@ -115,7 +136,7 @@ def topup_main(full, short, channel, offers):
     """Twenty trials in each eligible cell. Offers give each direction's named-224 count."""
     rows = []
     for r in grid_rows(full):
-        if study.arm(r) != study.SHORT or r.contention != "none":
+        if study.arm(r) != SHORT or r.contention != "none":
             continue
         if r.channel == channel:
             a, b = offers.get(r.cell, (0, 0))
@@ -133,7 +154,7 @@ def topup_main(full, short, channel, offers):
 
 def choice(rows):
     with contextlib.redirect_stdout(io.StringIO()) as out:
-        study.code_choice(rows)
+        study.code_choice(observations(rows)[0])
     return out.getvalue()
 
 
@@ -147,8 +168,8 @@ class OutcomeTests(unittest.TestCase):
         lines = report(self.rows)
         for q in ("Q3", "Q4", "Q5"):
             self.assertIn(q + " INCONCLUSIVE", lines)
-        # The fixture includes an extra seed. Its source cannot be ranked on a partial grid.
-        self.assertIn("Q3 awgn 3 INCONCLUSIVE 3 3 0.368403", lines)
+        # Three ordinary calls, both calls on a shared seed and the extra trial.
+        self.assertIn("Q3 awgn 3 INCONCLUSIVE 6 6 0.606962", lines)
         self.assertIn("Q4 awgn_0 none 3 0 0 1 6 1 7.5 2.25 0 0 1 7.5 2.25 1 3 1 -3 6 12", lines)
         self.assertIn("Q5 awgn INCONCLUSIVE 1 1 0.050000 1 512 512 512 14", lines)
 
@@ -170,9 +191,7 @@ class OutcomeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = os.path.join(work, "grid.csv")
             write_rows(path, reversed(rows))
-            result = run_reader(work, path, rows)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        lines = result.stdout.splitlines()
+            lines = report(study.read([path]))
         for q in ("Q3", "Q4", "Q5"):
             self.assertIn(q + " PASS", lines)
         self.assertIn("Q5 moderate PASS 100 100 0.970487 101 0 0 0 39", lines)
@@ -216,7 +235,7 @@ class OutcomeTests(unittest.TestCase):
             write_rows(second, other)
             paired = study.paired(study.read([second, first]))
             self.assertEqual(len(paired["twocalls_awgn_0"][6]), 2)
-            for arm in (study.FULL, study.SHORT):
+            for arm in (FULL, SHORT):
                 with self.subTest(arm=arm):
                     write_rows(second, [r._replace(run="retry") if study.arm(r) == arm else r
                                         for r in other])
@@ -236,12 +255,16 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(study.coverage([1] * 59, 60, 0.90).result, "INCONCLUSIVE")
         self.assertEqual(study.coverage([0] * 2 + [1] * 59, 60, 0.90).result, "FAIL")
 
-    def test_unranked_topups_cannot_fill_a_direction(self):
+    def test_contention_can_fill_the_last_sample_before_a_topup(self):
         offers = {"awgn_m12": (20, 20), "awgn_m6": (20, 20), "awgn_0": (19, 19)}
         rows = topup_main(self.full, self.short, "awgn", offers)
-        rows.pop()  # Missing one eligible primary run.
-        rows.append(self.short._replace(cell="topup_awgn_m12", snr_db=-12, seed=2000))
-        self.assertIn("Q3 awgn 3 INCONCLUSIVE 59 59", choice(rows))
+        shared = self.short._replace(cell="twocalls_awgn_0", contention="two_calls", seed=1000)
+        rows.extend([shared, shared._replace(call=1, f3_decoded=0),
+                     self.short._replace(cell="topup_awgn_0", seed=2000, f3_decoded=0)])
+        self.assertIn("Q3 awgn 3 PASS 60 60", choice(rows[::-1]))
+        counts, named = observations(rows)
+        self.assertEqual(len(counts["awgn", 3]), 62)
+        self.assertNotIn((shared.cell, 3), named)
 
     def test_topup_uses_protocol_order_for_ties(self):
         # At equal counts -12 dB precedes 0 dB in the protocol, even with reversed input.
@@ -249,23 +272,20 @@ class OutcomeTests(unittest.TestCase):
         rows = topup_main(self.full, self.short, "awgn", offers)
         extra = self.short._replace(cell="topup_awgn_m12", snr_db=-12, seed=2000)
         self.assertIn("Q3 awgn 3 INCONCLUSIVE 41 41", choice([extra] + rows[::-1]))
-        with self.assertRaisesRegex(ValueError, "expected topup_awgn_m12"):
-            choice(rows + [extra._replace(cell="topup_awgn_0", snr_db=0)])
+        self.assertEqual(plan.next_topup(*observations(rows[::-1])), "topup_awgn_m12")
 
     def test_topup_uses_both_counts_and_includes_missing_frames(self):
         offers = {"moderate_0": (20, 1), "moderate_10": (13, 14)}
         rows = topup_main(self.full, self.short, "moderate", offers)
-        extra = self.short._replace(cell="topup_moderate_0", channel="moderate", seed=2000)
         # A single direction favours 0. The sum favours 10, even with six no-frame runs.
-        with self.assertRaisesRegex(ValueError, "expected topup_moderate_10"):
-            choice(rows + [extra])
+        self.assertEqual(plan.next_topup(*observations(rows)), "topup_moderate_10")
+        extra = self.short._replace(cell="topup_moderate_0", channel="moderate", seed=2000)
         high = extra._replace(cell="topup_moderate_10", snr_db=10)
         self.assertIn("Q3 moderate 4 INCONCLUSIVE 16 16", choice(rows + [high]))
         # All three observed runs at 0 named 224. The other 17 still count in the rate.
         offers = {"moderate_0": (3, 3), "moderate_10": (20, 1)}
         rows = topup_main(self.full, self.short, "moderate", offers)
-        with self.assertRaisesRegex(ValueError, "expected topup_moderate_10"):
-            choice(rows + [extra])
+        self.assertEqual(plan.next_topup(*observations(rows)), "topup_moderate_10")
 
     def test_topup_switches_only_when_a_direction_fills(self):
         # Frame 3 starts at 32 and frame 4 at 19. Both together favour 0 by 26 to 25.
@@ -277,34 +297,24 @@ class OutcomeTests(unittest.TestCase):
         high = low._replace(cell="topup_moderate_10", snr_db=10)
         first = [low._replace(seed=2000 + i) for i in range(28)]
         last = [high._replace(seed=2100 + i) for i in range(13)]
-        with self.assertRaisesRegex(ValueError, "expected topup_moderate_0"):
-            choice(rows + first[:-1] + last)
-        with self.assertRaisesRegex(ValueError, "expected topup_moderate_10"):
-            choice(rows + first + [low._replace(seed=2100)])
+        self.assertEqual(plan.next_topup(*observations(rows + first[:-1])), "topup_moderate_0")
+        self.assertEqual(plan.next_topup(*observations(rows + first)), "topup_moderate_10")
         lines = choice(last[::-1] + first[::-1] + rows)
         for frame in (3, 4):
             self.assertIn(f"Q3 moderate {frame} PASS 60 60", lines)
-        with self.assertRaisesRegex(ValueError, "expected topup_poor_10"):
-            choice(rows + first + last + [high._replace(seed=2200)])
+        self.assertEqual(plan.next_topup(*observations(rows + first + last)), "topup_poor_10")
 
     def test_no_topup_after_all_directions_fill(self):
         rows = [r for r in complete_sample(self.full, self.short) if r.file_bytes == 256]
-        rows.append(self.short._replace(cell="topup_poor_10", channel="poor", snr_db=10,
-                                        seed=3000))
-        with self.assertRaisesRegex(ValueError, "all strata full"):
-            choice(rows)
+        self.assertIsNone(plan.next_topup(*observations(rows)))
 
-    def test_cli_refuses_wrong_topup_without_printing_verdict(self):
-        rows = complete_sample(self.full, self.short)
-        rows = [r._replace(cell="topup_moderate_10", snr_db=10)
-                if r.cell == "topup_moderate_0" else r for r in rows]
+    def test_unregistered_plan_has_no_verdict(self):
         with tempfile.TemporaryDirectory() as work:
-            path = os.path.join(work, "wrong.csv")
-            write_rows(path, rows)
-            result = run_reader(work, path, rows)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("expected topup_moderate_0", result.stderr)
-        self.assertEqual(result.stdout, "")
+            for state in (12, 1_093_000):
+                result = run_reader(work, CASES, self.rows, state)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("validation stream", result.stderr)
+                self.assertFalse(result.stdout)
 
     def test_delivery_gate(self):
         rows = grid_rows(self.full)
@@ -336,7 +346,7 @@ class OutcomeTests(unittest.TestCase):
                  "awgn_10": ("12.800", "12.000")}
         rows = []
         for r in grid_rows(self.full):
-            seconds = times.get(r.cell, ("12", "12"))[study.arm(r) != study.FULL]
+            seconds = times.get(r.cell, ("12", "12"))[study.arm(r) != FULL]
             rows.append(r._replace(time_s=seconds))
         with tempfile.TemporaryDirectory() as work:
             path = os.path.join(work, "balanced.csv")
@@ -352,29 +362,32 @@ class OutcomeTests(unittest.TestCase):
         with patch.object(study.stats, "stratified_paired_interval", return_value=boundary):
             self.assertIn("Q4 FAIL", report(rows))
 
-    def test_refuse_partial_output_and_state_overflow(self):
-        # A later interval runs out of states after at least one table has been calculated.
+    def test_delivery_boundary_and_short_burst_evidence(self):
         with tempfile.TemporaryDirectory() as work:
-            result = run_reader(work, CASES, self.rows, study.stats.MASK_64)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("state overflow", result.stderr)
-        self.assertEqual(result.stdout, "")
+            path = os.path.join(work, "short.csv")
+            for size in (256, 4096):
+                good = self.short._replace(file_bytes=size, time_s="300.000")
+                write_rows(path, [good])
+                self.assertEqual(study.read([path])[0].time_s, 300)
+                for change in (dict(time_s="300.001"), dict(time_s="0.000"),
+                               dict(burst1_named=0), dict(burst1_rung=0), dict(burst1_rung=32),
+                               dict(burst1_rung=None, burst1_named=None, burst1_decoded=None)):
+                    write_rows(path, [good._replace(**change)])
+                    with self.assertRaises(ValueError):
+                        study.read([path])
 
-    def test_contention_and_timeout(self):
-        calls = [r for r in self.rows if r.seed == 6]
-        calls[1] = calls[1]._replace(delivered=0, time_s=0)
-        self.assertIn("Q4 FAIL", report(calls))
-        calls[0] = calls[0]._replace(delivered=0, unintended_bytes=1)
-        self.assertIn("Q4 FAIL", report(calls))
-        calls[0] = calls[0]._replace(unintended_bytes=0, false_filesent=1)
-        self.assertIn("Q4 FAIL", report(calls))
-        self.assertEqual(study.capped(self.short._replace(time_s=315)), 300)
-        self.assertEqual(study.capped(self.short._replace(delivered=0, time_s=1)), 300)
-
-    def test_topup_budget(self):
-        rows = [self.short._replace(cell="topup_awgn_0", seed=i) for i in range(1001)]
-        with self.assertRaisesRegex(ValueError, "too many top-up"):
-            study.code_choice(rows)
+    def test_contention_loss_is_reported_and_only_safety_is_scored(self):
+        calls = grid_rows(self.full)
+        i = next(i for i, r in enumerate(calls) if r.contention != "none" and study.arm(r) == SHORT)
+        calls[i] = calls[i]._replace(delivered=0, time_s=0)
+        lines = report(calls)
+        self.assertIn("Q4 PASS", lines)
+        self.assertTrue(any(line.startswith(f"Q4 {calls[i].cell} crossed 40 1 0 ") for line in lines))
+        for change in (dict(unintended_bytes=1), dict(false_filesent=1)):
+            unsafe = calls.copy()
+            unsafe[i - 1] = calls[i - 1]._replace(**change)
+            self.assertIn("Q4 FAIL", report(unsafe))
+        self.assertEqual(study.capped(calls[i]), 300)
 
     def test_first_named_bursts(self):
         a, b = [r for r in self.rows if r.seed == 7]
@@ -383,7 +396,7 @@ class OutcomeTests(unittest.TestCase):
             row = b._replace(seed=i, burst1_decoded=int(i >= 10), burst1_named=int(i != 0),
                              fallback=int(i == 1), short_done=int(i != 1))
             pairs.extend((a._replace(seed=i), row))
-        pairs[1] = pairs[1]._replace(burst1_rung=None, burst1_named=None, burst1_decoded=None)
+        pairs[1] = pairs[1]._replace(burst1_named=0)
         self.assertTrue(any(line.startswith("Q5 awgn PASS 92 100 ") for line in report(pairs)))
         pairs[21] = pairs[21]._replace(burst1_decoded=0)
         self.assertTrue(any(line.startswith("Q5 awgn FAIL 91 100 ") for line in report(pairs)))

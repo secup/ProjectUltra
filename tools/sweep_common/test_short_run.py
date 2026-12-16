@@ -17,7 +17,7 @@ sys.path.insert(0, os.fspath(HERE))
 import short_run as runner  # noqa: E402
 import short_call as study  # noqa: E402
 import short_plan as plan  # noqa: E402
-from test_short_call import write_rows  # noqa: E402
+from test_short_call import fixture_plan, write_rows  # noqa: E402
 from test_short_plan import results, walk  # noqa: E402
 
 
@@ -64,6 +64,16 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             runner.drive("messages", "fake", 4, self.root, self.fake)
 
+    def test_wrong_topup_or_incomplete_grid_stops_before_scoring(self):
+        files = runner.drive("messages", "fake", 4, self.root, self.fake)
+        changed = [row._replace(cell="topup_moderate_10", snr_db=10)
+                   if row.cell == "topup_moderate_0" else row for row in study.read(files)]
+        for rows in (changed, changed[2:]):
+            output = io.StringIO()
+            with self.assertRaisesRegex(ValueError, "missing"), contextlib.redirect_stdout(output):
+                study.analyze(rows, 1_093_000, fixture_plan(rows))
+            self.assertFalse(output.getvalue())
+
     def test_failed_code_choice_stops_message_verdict(self):
         files = runner.drive("messages", "fake", 4, self.root, self.fake)
         with patch.object(study, "code_choice", return_value=study.FAIL), \
@@ -77,24 +87,30 @@ class RunnerTests(unittest.TestCase):
         first_short = self.root / "1084000-11.csv"
         trials = study.read([first_short])
         write_rows(first_short, [row._replace(f3_decoded=0) for row in trials])
-        runner_report = runner.analyze("after_gap", self.root, files, 1_093_000)
-        replay = study.report(files, 1_093_000, self.root / "manifest.csv")
+        runner_report = runner.analyze("after_gap", self.root, files, 1_093_025)
+        replay = study.report(files, 1_093_025, self.root / "manifest.csv")
         self.assertEqual(replay, runner_report)
         self.assertIn("Q3 FAIL", replay)
         self.assertNotIn("Q4", replay)
 
-    def test_validation_size_and_bootstrap_boundaries(self):
-        for phase, size, seed, last in (("messages", 256, 1_080_000, 1_099_975),
-                                         ("after_gap", 256, 1_085_999, 1_099_975),
-                                         ("bursts", 4096, 1_086_000, 1_099_996),
-                                         ("after_margin", 4096, 1_090_999, 1_099_996)):
+    def test_validation_size_and_fixed_bootstrap_states(self):
+        for phase, size, seed, first in (("messages", 256, 1_080_000, 1_093_000),
+                                          ("after_gap", 256, 1_085_999, 1_093_025),
+                                          ("bursts", 4096, 1_086_000, 1_093_050),
+                                          ("after_margin", 4096, 1_090_999, 1_093_054)):
             manifest = study.manifest
             self.assertEqual(manifest.validation_phase(seed, size), phase)
             with self.assertRaisesRegex(ValueError, "wrong file size"):
                 manifest.validation_phase(seed, 4096 if size == 256 else 256)
-            self.assertFalse(manifest.bootstrap_fits(phase, 1_092_999))
-            self.assertTrue(manifest.bootstrap_fits(phase, last))
-            self.assertFalse(manifest.bootstrap_fits(phase, last + 1))
+            self.assertEqual(manifest.bootstrap_state(phase), first)
+            for other in (first - 1, first + 1, 1_099_999):
+                with self.assertRaisesRegex(ValueError, "bootstrap state"):
+                    manifest.check_state(phase, other)
+
+    def test_replay_cannot_pick_another_bootstrap_state(self):
+        files = runner.drive("messages", "fake", 4, self.root, self.fake)
+        with self.assertRaisesRegex(ValueError, "1093000"):
+            study.report(files, 1_093_001, self.root / "manifest.csv")
 
     def test_failed_writer_stops_before_topup(self):
         def failed(argv, root, log):
@@ -118,7 +134,7 @@ class RunnerTests(unittest.TestCase):
         (self.root / "manifest.csv").write_text(plan.roster(blocks), encoding="utf-8")
         write_rows(path, rows)
         with patch.object(study, "interval", side_effect=lambda diffs, states: next(states)):
-            report = runner.analyze("after_margin", self.root, [path], 1_093_025)
+            report = runner.analyze("after_margin", self.root, [path], 1_093_054)
         self.assertIn("Q4 first_message pooled 400 0 0", report)
         self.assertIn("Q4 first message PASS", report)
         self.assertIn("Q5 PASS", report)
@@ -140,16 +156,16 @@ class RunnerTests(unittest.TestCase):
         roster = self.root / "manifest.csv"
         roster.write_text(plan.roster(blocks), encoding="utf-8")
         write_rows(path, rows)
-        report = runner.analyze("after_margin", self.root, [path], 1_093_025)
+        report = runner.analyze("after_margin", self.root, [path], 1_093_054)
         self.assertIn("Q4 first_message pooled 400 1 0", report)
         self.assertIn("Q4 first message FAIL", report)
         self.assertIn("Q5 PASS", report)
         replay = subprocess.run([sys.executable, "-I", "-B", study.__file__, "--state",
-                                 "1093025", "--manifest", roster, path],
+                                 "1093054", "--manifest", roster, path],
                                 capture_output=True, text=True, check=True)
         self.assertEqual(replay.stdout, report)
         with self.assertRaisesRegex(ValueError, "phase"):
-            runner.analyze("bursts", self.root, [path], 1_093_025)
+            runner.analyze("bursts", self.root, [path], 1_093_054)
 
     def test_replay_checks_the_plan_even_when_the_tables_match(self):
         def burst(row):
@@ -169,7 +185,7 @@ class RunnerTests(unittest.TestCase):
                 rows = list(results(changed, self.base, burst))
                 output = io.StringIO()
                 with self.assertRaisesRegex(ValueError, reason), contextlib.redirect_stdout(output):
-                    study.analyze(rows, 1_093_000, io.StringIO(plan.roster(changed)))
+                    study.analyze(rows, 1_093_050, io.StringIO(plan.roster(changed)))
                 self.assertFalse(output.getvalue())
 
     def test_exhausted_burst_range_is_a_valid_shortfall(self):
@@ -178,7 +194,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(blocks), 2000)
         # Table order and manifest line grouping do not choose the schedule.
         with patch.object(study, "interval"), contextlib.redirect_stdout(io.StringIO()) as report:
-            study.analyze(rows[::-1], 1_093_000, io.StringIO(plan.roster(blocks[::-1])))
+            study.analyze(rows[::-1], 1_093_050, io.StringIO(plan.roster(blocks[::-1])))
         self.assertIn("Q5 INCONCLUSIVE", report.getvalue())
 
     def test_replay_requires_the_last_planned_topup(self):
@@ -217,10 +233,12 @@ class RunnerTests(unittest.TestCase):
     def test_bootstrap_range_and_no_overwrite(self):
         command = [sys.executable, "-I", "-B", runner.__file__, "--phase", "messages",
                    "--tool", sys.executable, "--out", str(self.root), "--commit", "a" * 40]
-        for state, code in [("1099999", 2), ("1093000", 1)]:
+        for state, code in [("1099999", 2), ("1093001", 2), ("1093000", 1)]:
             proc = subprocess.run(command + ["--state", state], capture_output=True, check=False)
             self.assertEqual(proc.returncode, code)
             self.assertFalse(proc.stdout)
+        duplicate = command + ["--state", "1093000", "--state", "1093000"]
+        self.assertEqual(subprocess.run(duplicate, capture_output=True).returncode, 2)
         self.assertFalse(list(self.root.iterdir()))
 
 

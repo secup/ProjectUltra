@@ -29,18 +29,18 @@ python3 -I -B tools/sweep_common/short_run.py --phase PHASE --tool BINARY
     --out NEW_DIRECTORY --commit FULL_GIT_SHA --state FIRST_BOOTSTRAP_SEED [--jobs N]
 ```
 
-| Phase | First stream | What runs |
-| --- | ---: | --- |
-| `messages` | 1080000 | Q3 and Q4 with the current constants |
-| `after_gap` | 1084000 | The same questions after a code-gap refit |
-| `bursts` | 1086000 | Q5 with the selected code gap |
-| `after_margin` | 1089000 | Q5 and Q4 delivery after a rung-margin refit |
+| Phase | First stream | Required `--state` | What runs |
+| --- | ---: | ---: | --- |
+| `messages` | 1080000 | 1093000 | Q3 and Q4 with the current constants |
+| `after_gap` | 1084000 | 1093025 | The same questions after a code-gap refit |
+| `bursts` | 1086000 | 1093050 | Q5 with the selected code gap |
+| `after_margin` | 1089000 | 1093054 | Q5 and Q4 delivery after a rung-margin refit |
 
 Each invocation uses a new directory. Save the full commit used for the build.
 The runner records that identifier, the binary's SHA-256, the phase, the worker
-limit and the first bootstrap seed in `build.json`. Keep the next unused seed
-from the bootstrap range for the next invocation. Allow 25 consecutive seeds
-for a message phase and four for a burst phase.
+limit and the first bootstrap seed in `build.json`. Both commands require the value
+in the table. Reserve 25 consecutive seeds per message phase and four per burst
+phase even if an earlier phase is skipped.
 
 - For the 256-byte message, take 20 seeds per cell in protocol order and
   both arms on each seed. Draw the extra short-only trials for question 3 in
@@ -67,12 +67,11 @@ The runner never chooses new constants or starts the next phase.
 ### Short-call outcomes
 
 `python3 -I -B tools/sweep_common/short_call.py --state N --manifest PLAN FILE...` reads one study phase at a
-time. The reader and runner use the same scoring code. For a registered validation
-the manifest's seed range selects the phase. The reader rejects mixed phases and
-file sizes inconsistent with the phase. It rejects streams reserved for fitting
-or other questions. For a registered phase it also replays the planner with
-the saved observations. The cells, seeds and stopping point must agree even
-when the supplied manifest and tables agree with each other.
+time. Both commands use the same scoring code. The manifest's seeds determine
+the phase. The reader rejects unregistered seeds, mixed phases and file sizes
+inconsistent with the phase. It replays the planner from the saved observations.
+The cells, seeds and stopping point must agree with the plan even when the supplied
+manifest and tables agree with each other.
 In a message phase it scores question 4
 only when question 3 passes. A replay after a margin refit reports both question 4
 delivery and question 5 coverage, even if one fails. Use the same starting state
@@ -120,31 +119,34 @@ are `awgn_{m12,m6,0,10}`, `good_{m8,0,10}`, `moderate_{0,10}`, `poor_10` and
 Contention is `none` or one of `crossed`, `two_callers`, `two_calls`, `shared_hash`. Its cells
 use the mode without underscores followed by `_{awgn,good}_0`.
 
-- **Q3** uses the first 60 named 224 frames per channel and direction (3 or 4), by seed then call,
-  from short exchanges outside contention. Each frame has a bit-information reading, named and
-  sent codes (224 or 336) and decode flag. Leave all four empty for an absent frame. A different
+- **Q3** takes the first 60 named 224 frames per channel and direction (3 or 4) in Q4
+  table order, then seed and call order. Include both short calls in contention cells.
+  Record bit information, named and sent codes (224 or 336) and the decode flag for each
+  frame. Leave all four empty for an absent frame. A different
   code sent counts as a miss. After the main runs, `topup_<cell>` feeds both directions for Q3
   alone, up to 1,000 extra runs total. At least 59 must decode.
   Once all eligible cells have 20 main runs each, the reader checks each extra seed in order.
   Fill AWGN, Good, Moderate and Poor in that order. In the first channel still short, sum the
   named 224 counts for the directions still below 60. Use the cell with the highest sum, taking
-  the first in Q4 protocol order on a tie. Only the original 20 short-arm runs per cell set
-  these counts, including runs with no frame. Reconsider the choice when a direction fills.
-  The reader refuses a wrong source or a surplus run. On a partial main grid, it reports only
-  the main observations and Q3 cannot pass.
+  the first in Q4 protocol order on a tie. Rank only two-station cells with both ends
+  trying short calls. Use their original 20 short-arm runs, including runs with no frame.
+  Reconsider the choice when a direction fills. The reader refuses an incomplete main
+  grid, a wrong source or a surplus run.
 - **Q4** needs 20 paired seeds in every cell. `delivered` includes all the first-message checks
   from setup through idle. `time_s` runs from call placement to the caller's FileSent on air,
-  empty on failure. Cap at 300 s and charge failures 300 s. The table gives losses against full,
+  empty on failure. Reject deliveries after 300 s. Charge failures 300 s. Report losses against full,
   unsafe outcomes (unintended bytes or false FileSent), fallback count and mean paired cost
   in seconds on fallback. Each arm reports failures, total keyed seconds per station, retries and
-  Ident re-keys. Any loss or unsafe outcome fails. Judge each contention call separately, average
-  both times within seed and keep contention out of the primary interval over the 16 two-station
-  cells. Read times in whole milliseconds. Both time and goodput use exact fractions through
-  resampling and ranking. An upper limit of zero fails the speed test.
+  Ident re-keys. Unsafe outcomes fail in every cell. Only losses in the 16 two-station
+  cells fail. Report each contention call separately, average both times within seed and
+  exclude contention from the primary interval. Read times in whole milliseconds. Time
+  and goodput use exact fractions through resampling and ranking. An upper limit of zero
+  fails the speed test.
 - **Q5** needs 92 decodes in the first 100 eligible first bursts per channel, in seed order.
   Only a completed short exchange without fallback at a named rung qualifies. Leave the three
-  burst fields empty for an absent burst. Both file sizes can report a burst, but only the
-  4,096-byte transfers enter Q5. Goodput includes every transfer (32,768 bits divided by elapsed
+  burst fields empty for an absent burst. A delivered file after a completed short exchange
+  requires all three fields for either file size. When present, the rung must be in 1 to 31
+  and `burst1_named` must match `short_done`. Only 4,096-byte transfers enter Q5. Goodput includes every transfer (32,768 bits divided by elapsed
   seconds from call start, zero on failure). Its paired difference weights each two-station cell
   in the channel equally. Both stations must try short calls in the experimental
   arm. The two mixed cells are excluded from Q5.

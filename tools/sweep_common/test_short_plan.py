@@ -85,20 +85,20 @@ class PlanTests(unittest.TestCase):
         counts, named = defaultdict(list), Counter()
         seen = 0
         for row in rows:
-            if study.arm(row) != (1, 1) or row.contention != "none":
+            if study.arm(row) != (1, 1):
                 continue
             if study.top_up(row):
                 self.assertEqual(row.seed, 1_084_480 + seen)
-                self.assertEqual(row.cell, study.next_topup(counts, named))
+                self.assertEqual(row.cell, plan.next_topup(counts, named))
                 seen += 1
             for frame, code in ((3, row.f3_named), (4, row.f4_named)):
                 if code == 224:
                     counts[row.channel, frame].append(1)
-                    if not study.top_up(row):
+                    if row.cell in manifest.CODE_CELLS:
                         named[row.cell, frame] += 1
         self.assertGreater(seen, 0)
         self.assertLess(len(blocks) - 24, seen)
-        self.assertTrue(seen == 1000 or study.next_topup(counts, named) is None)
+        self.assertTrue(seen == 1000 or plan.next_topup(counts, named) is None)
 
     def test_topup_cap(self):
         blocks, _ = walk(plan.messages("messages"), self.base,

@@ -47,8 +47,14 @@ class ManifestTests(unittest.TestCase):
                            b._replace(seed=seed, burst1_decoded=int(seed >= 109))))
         plan = "4096,awgn_0,100,101,00+11,1\n"
         result = self.run_plan(trials, plan)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Q5 awgn FAIL 91 100", result.stdout)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("validation stream", result.stderr)
+        self.assertFalse(result.stdout)
+        # Score the cutoff separately. These synthetic seeds must never pass the CLI.
+        self.assertEqual(study.coverage([r.burst1_decoded for r in trials[1::2]], 100, 0.85).result,
+                         study.FAIL)
+        self.assertEqual(study.coverage([r.burst1_decoded for r in trials[3::2]], 100, 0.85).result,
+                         study.PASS)
         # Removing the first failed pair would promote a later success to 92/100.
         result = self.run_plan(trials[2:], plan)
         self.assertEqual(result.returncode, 1)
@@ -56,7 +62,7 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse(result.stdout)
 
     def test_full_only_topup_is_always_invalid(self):
-        full = next(r for r in self.rows if r.seed == 3 and study.arm(r) == study.FULL)
+        full = next(r for r in self.rows if r.seed == 3 and study.arm(r) == study.manifest.FULL)
         orphan = full._replace(cell="topup_awgn_0", seed=9)
         for extra in ("", "256,topup_awgn_0,9,1,00,1\n"):
             result = self.run_plan([*self.rows, orphan], PLAN + extra)

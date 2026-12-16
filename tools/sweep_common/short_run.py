@@ -76,11 +76,12 @@ def main():
     parser.add_argument("--tool", type=Path, required=True, help="transfer_sweep binary")
     parser.add_argument("--out", type=Path, required=True, help="new output directory")
     parser.add_argument("--commit", required=True, help="full commit of this build")
-    parser.add_argument("--state", type=int, required=True, help="next unused bootstrap seed")
     parser.add_argument("--jobs", type=int, default=1)
-    args = parser.parse_args()
-    if not manifest.bootstrap_fits(args.phase, args.state):
-        parser.error("insufficient bootstrap seeds in the registered range")
+    args = study.parse_args(parser)
+    try:
+        manifest.check_state(args.phase, args.state)
+    except ValueError as error:
+        parser.error(str(error))
     if not 1 <= args.jobs <= 64 or not re.fullmatch("[0-9a-f]{40}", args.commit):
         parser.error("expected 1 to 64 jobs and a full commit")
     try:

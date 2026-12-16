@@ -26,12 +26,12 @@ def replay(phase, rows):
                 batch.extend(remaining.pop(seed, ()))
         try:
             blocks = generator.send(batch)
-        except StopIteration:
-            break
+        except StopIteration as done:
+            if remaining:
+                raise ValueError(f"seed {min(remaining)}: outcome after the planned stop")
+            return done.value
         except ValueError as error:
             raise ValueError(f"{phase} schedule disagrees with outcomes: {error}") from error
-    if remaining:
-        raise ValueError(f"seed {min(remaining)}: outcome after the planned stop")
 
 
 def roster(blocks):
@@ -53,7 +53,7 @@ def command(block, arm, jobs, path):
     channel, snr, dial, ppm, keying, scene, _ = manifest.GRID[cell]
     return ["--cell", block.cell, "--snr-db", str(snr), "--fading", channel,
             "--dial-hz", str(dial), "--clock-ppm", str(ppm), "--vox", str(int(keying == "vox")),
-            "--file-bytes", str(block.file_bytes), "--timeout-s", "300", "--contention", scene,
+            "--file-bytes", str(block.file_bytes), "--timeout-s", str(manifest.TIMEOUT), "--contention", scene,
             "--short-attempts", f"{arm[0]},{arm[1]}", "--seed", str(block.start),
             "--seeds", str(block.count), "--jobs", str(jobs), "--outcomes", str(path)]
 
@@ -69,13 +69,15 @@ def checked(blocks):
 
 
 def count_named(rows, counts, named):
-    for row in rows:
-        if manifest.arm(row) != manifest.SHORT or row.contention != "none":
+    """Every short call contributes in table order, including both calls on a shared seed."""
+    for row in sorted(rows, key=lambda r: (r.seed, r.call)):
+        if manifest.arm(row) != manifest.SHORT:
             continue
-        for frame, code in ((3, row.f3_named), (4, row.f4_named)):
+        for frame, code, sent, decoded in ((3, row.f3_named, row.f3_sent, row.f3_decoded),
+                                           (4, row.f4_named, row.f4_sent, row.f4_decoded)):
             if code == 224:
-                counts[row.channel, frame].append(row.seed)
-                if not manifest.top_up(row):
+                counts[row.channel, frame].append(int(sent == 224 and decoded))
+                if row.cell in manifest.CODE_CELLS:
                     named[row.cell, frame] += 1
 
 
@@ -104,7 +106,7 @@ def messages(phase):
     while seed < limit:
         cell = next_topup(counts, named)
         if cell is None:
-            return
+            break
         channel = manifest.GRID[cell.removeprefix("topup_")][0]
         # One trial can supply at most one 224 per direction. No earlier seed
         # in this batch can change the winning cell, even if every trial qualifies.
@@ -113,6 +115,12 @@ def messages(phase):
         rows = yield from checked([Block(manifest.MESSAGE, cell, seed, n)])
         count_named(rows, counts, named)
         seed += n
+    return counts
+
+
+def qualifying_burst(row):
+    return (manifest.arm(row) == manifest.SHORT and row.burst1_named and row.short_done
+            and not row.fallback)
 
 
 def transfers(phase):
@@ -137,6 +145,5 @@ def transfers(phase):
         rows = yield from checked(blocks)
         manifest.paired(rows)
         for row in rows:
-            if (manifest.arm(row) == manifest.SHORT and row.burst1_named and row.short_done
-                    and not row.fallback):
+            if qualifying_burst(row):
                 counts[row.channel] += 1

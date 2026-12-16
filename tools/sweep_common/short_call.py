@@ -9,16 +9,16 @@ import itertools
 import math
 import os
 import sys
-from collections import Counter, defaultdict, namedtuple
+from collections import defaultdict, namedtuple
 from fractions import Fraction
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sweep_statistics as stats  # noqa: E402
 import short_manifest as manifest  # noqa: E402
-from short_manifest import (CHANNELS, CODE_CELLS, FULL, GRID, MESSAGE, PRIMARY,  # noqa: E402
-                            SHORT, TRANSFER, arm, paired, top_up, unsigned as integer, validate)
-from short_plan import next_topup, replay  # noqa: E402
+from short_manifest import (CHANNELS, CODE_CELLS, GRID, MESSAGE, PRIMARY,  # noqa: E402
+                            TRANSFER, arm, paired, top_up, unsigned as integer, validate)
+from short_plan import qualifying_burst, replay  # noqa: E402
 
 HEADER = (
     "run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_short,"
@@ -78,14 +78,21 @@ def parse(fields):
     if any(fields[37:]):
         burst = [integer(row.burst1_rung), flag(row.burst1_named), flag(row.burst1_decoded)]
     elapsed = seconds(row.time_s or "0")
-    if row.delivered == "1" and elapsed <= 0:
-        raise ValueError("nonpositive delivery time")
+    if row.delivered == "1":
+        if not 0 < elapsed <= manifest.TIMEOUT:
+            raise ValueError("delivery outside the study timeout")
+        if row.short_done == "1" and burst[0] is None:
+            raise ValueError("missing first burst on delivered short exchange")
     r = Row(row.run, size, row.cell, row.channel, *map(number, fields[4:7]), row.keying,
             flag(row.caller_short), flag(row.callee_short), row.contention, integer(row.seed),
             flag(row.call), flag(row.delivered), elapsed, *map(flag, fields[15:23]),
             integer(row.unintended_bytes), flag(row.false_filesent), integer(row.ident_rekeys),
             integer(row.retries), seconds(row.airtime_caller_s), seconds(row.airtime_callee_s),
             *frame(fields[29:33]), *frame(fields[33:37]), *burst)
+    if r.burst1_rung is not None:
+        # The writer takes both flags from the same Connected event.
+        if r.burst1_named != r.short_done or not 1 <= r.burst1_rung <= 31:
+            raise ValueError("invalid first burst for this exchange")
     required = r.same_setup, r.caller_identified, r.reached_intended, r.delivered_once, r.idle_60s
     if r.delivered and (not all(required) or r.early_filesent):
         raise ValueError("delivered contradicts the call checks")
@@ -133,32 +140,9 @@ def verdict(results):
     return SHORTFALL if SHORTFALL in results else PASS
 
 
-def code_choice(rows):
-    counts = defaultdict(list)
-    named = Counter()
-    main = Counter(r.cell for r in rows if arm(r) == SHORT and not top_up(r))
-    complete = all(main[c] == 20 for c in CODE_CELLS)
-    extra = {r.seed for r in rows if top_up(r)}
-    if len(extra) > 1000:
-        raise ValueError("too many top-up seeds")
-    for r in sorted(rows, key=lambda r: (top_up(r), r.seed, r.call)):
-        if arm(r) != SHORT or r.contention != "none":
-            continue
-        if top_up(r):
-            if not complete:
-                break  # Main rows sort first. A partial grid cannot rank the extras.
-            expected = next_topup(counts, named)
-            if not expected:
-                raise ValueError(f"{r.cell} seed {r.seed}: all strata full")
-            if r.cell != expected:
-                raise ValueError(f"{r.cell} seed {r.seed}: expected {expected}")
-        for frame, code, sent, decoded in ((3, r.f3_named, r.f3_sent, r.f3_decoded),
-                                           (4, r.f4_named, r.f4_sent, r.f4_decoded)):
-            if code == 224:
-                if not top_up(r):
-                    named[r.cell, frame] += 1
-                counts[r.channel, frame].append(sent == 224 and decoded)
-    results = [] if complete else [SHORTFALL]
+def code_choice(counts):
+    """Use the very observations that determined the planner's stop."""
+    results = []
     print("Q3 channel frame result decoded counted lower95")
     for channel in CHANNELS:
         for frame_id in (3, 4):
@@ -169,7 +153,7 @@ def code_choice(rows):
 
 
 def capped(row):
-    return min(row.time_s, 300) if row.delivered else 300
+    return row.time_s if row.delivered else manifest.TIMEOUT
 
 
 def interval(cells, states):
@@ -215,7 +199,7 @@ def delivery(cells, states):
         if len(runs) > 20:
             raise ValueError(f"{cell}: more than 20 seeds")
         record = cell_report(cell, runs, states)
-        violations += record.losses + record.unsafe
+        violations += record.unsafe
         if cell in PRIMARY:
             primary.append(record.differences)
             losses += record.losses
@@ -224,10 +208,10 @@ def delivery(cells, states):
         print("Q4 primary lost", losses, "of", total, "upper95",
               f"{stats.clopper_pearson_upper(losses, total):.8g}")
     if cells.keys() != GRID.keys() or any(len(runs) != 20 for runs in cells.values()):
-        return FAIL if violations else SHORTFALL
+        return FAIL if violations or losses else SHORTFALL
     print("Q4 primary mean_s low025 high975 state", end=" ")
     result = interval(primary, states)
-    return PASS if not violations and result.high_975 < 0 else FAIL
+    return PASS if not violations and not losses and result.high_975 < 0 else FAIL
 
 
 def goodput(r):
@@ -264,7 +248,7 @@ def first_burst(cells, states):
         for seed, calls in runs.items():
             a, b = calls[0]
             diffs.append(goodput(b) - goodput(a))
-            if arm(b) == SHORT and b.burst1_named and b.short_done and not b.fallback:
+            if qualifying_burst(b):
                 bursts[b.channel].append((seed, b.burst1_decoded))
         shifts[GRID[cell][0]].append(diffs)
     print("Q5 channel result decoded counted lower95 pairs mean_bps low025 high975 state")
@@ -284,24 +268,24 @@ def first_burst(cells, states):
 
 
 def analyze(rows, state, plan, expected=None):
-    phase = manifest.check(plan, rows)
+    manifest.check(plan, rows)
+    phases = {manifest.validation_phase(r.seed, r.file_bytes) for r in rows}
+    if len(phases) != 1:
+        raise ValueError("mixed validation phases")
+    phase = phases.pop()
     if expected is not None and phase != expected:
         raise ValueError("manifest does not match the requested phase")
-    if phase:
-        if not manifest.bootstrap_fits(phase, state):
-            raise ValueError("insufficient bootstrap seeds in the registered range")
-        replay(phase, rows)
+    manifest.check_state(phase, state)
+    counts = replay(phase, rows)
     states = itertools.count(state)
-    messages = [r for r in rows if r.file_bytes == MESSAGE]
-    transfer = [r for r in rows if r.file_bytes == TRANSFER]
-    if messages:
-        cells = paired([r for r in messages if not top_up(r)])
-        result = code_choice(messages)
+    if phase in manifest.MESSAGES:
+        result = code_choice(counts)
         print("Q3", result)
-        if phase is None or result == PASS:
+        if result == PASS:
+            cells = paired([r for r in rows if not top_up(r)])
             print("Q4", delivery(cells, states))
-    if transfer:
-        cells = paired(transfer)
+    else:
+        cells = paired(rows)
         if phase == "after_margin":
             print("Q4 first message", first_message(cells))
         print("Q5", first_burst(cells, states))
@@ -315,19 +299,25 @@ def report(paths, state, roster, expected=None):
     return output.getvalue()
 
 
+def parse_args(parser):
+    parser.add_argument("--state", required=True, action="append",
+                        help="registered first bootstrap state for this phase")
+    args = parser.parse_args()
+    args.state = stats.state_of(args.state[0]) if len(args.state) == 1 else None
+    if args.state is None:
+        parser.error("invalid bootstrap state")
+    return args
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--state", required=True, action="append", help="first bootstrap state")
     parser.add_argument("--manifest", required=True, action="append", help="planned trial CSV")
     parser.add_argument("files", nargs="+", help="outcomes from one study phase")
-    args = parser.parse_args()
-    state = stats.state_of(args.state[0]) if len(args.state) == 1 else None
+    args = parse_args(parser)
     if len(args.manifest) != 1:
         parser.error("expected one manifest")
-    if state is None:
-        parser.error("invalid bootstrap state")
     try:
-        print(report(args.files, state, args.manifest[0]), end="")
+        print(report(args.files, args.state, args.manifest[0]), end="")
     except (OSError, ValueError, OverflowError) as error:
         print(f"short_call: {error}", file=sys.stderr)
         return 1

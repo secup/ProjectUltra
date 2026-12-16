@@ -298,9 +298,19 @@ run_id,cell,seed,index,role,margin
 ```
 
 **Questions 3 to 5.** Save a run manifest with the start, count, cells, arms and calls.
-Before scoring, the reader itself checks the complete roster. Each planned seed, arm and
+Before scoring, the reader checks the complete roster and replays the schedule. Every
+seed must belong to the same registered validation phase. Each planned seed, arm and
 call must occur exactly once, with no extra rows. Reject even a whole missing pair or
-a full-only orphan in the top-up.
+a full-only orphan in the top-up. A delivery at 300 s counts. A later delivery invalidates
+the row. A delivery after a completed short exchange must report all three first-burst
+fields, for either file size.
+
+- For question 3 take the first 60 named 224 frames per channel and direction from all
+  short exchanges in question 4, including both calls in each contention trial. Use
+  table order, then seed order, then call order. Only the two-station cells where both
+  ends try short calls compete to supply top-ups.
+- For question 4 report losses in contention cells. Only safety determines their verdict.
+  Apply the pooled no-loss requirement to the 16 two-station cells.
 
 - For question 5 use the two-station cells in which both ends try short calls.
   Exclude both mixed cells. In each round visit the eligible cells in question 4's
@@ -317,7 +327,9 @@ a full-only orphan in the top-up.
   a second time interval from the transfers.
 - Use one bootstrap seed per interval in report order. Print it beside its interval.
   Take question 4's cells in table order, then its primary interval, then question 5's
-  goodput by channel.
+  goodput by channel. Fix the starting states at 1,093,000 for `messages`, 1,093,025
+  for `after_gap`, 1,093,050 for `bursts` and 1,093,054 for `after_margin`. Reserve
+  each phase's slots even when it is skipped. Refuse any other starting state.
 
 ## Seeds
 
