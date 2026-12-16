@@ -71,8 +71,8 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 
 | Item | State and next step | Owner |
 | --- | --- | --- |
-| Rung 2 DATA on the spread modem (R3/7, #258) | Study R2: R1's rule; protocol approved by Codex, frozen on #258 with the arms (T0 = the switch batch, T1 = `v2-r2-arm-spread`). Next: the run on the Windows desktop (~1.5 h), the verdict; if it wins, rate re-fits rung 2's curves (with the two tests named on #258) and M3 runs again | Mac |
-| Connect on the spread modem | Codex's study, protocol agreed; tool `v2-codex-connect-spread` (its publication waits on the user). Runs after R2. With it: the control code's byte rule (08c53542: built, tx tests pass, its mutant check being redone), session sending spread control (`call_control.cpp`) and `controlShapes` reading it. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Windows, Mac |
+| Rung 2 DATA on the spread modem (R3/7, #258) | Study R2: R1's rule; protocol and pins frozen on #258 (T0 = 7232899a, T1 = `v2-r2-arm-spread`); stage 1 running on the Windows desktop since 2026-12-16 21:41. Next: the verdict; if it wins, rate re-fits rung 2's curves (with the two tests named on #258) and M3 runs again | Mac |
+| Connect on the spread modem | Codex's study: protocol and tool on `v2-codex-connect-spread` (`docs/study/connect_spread/protocol.md`; analyzer pinned to 0243d1fa at `--state 68801`; the measurement build merges the switch first). Runs after R2. With it: the control code's byte rule (e3bc7977, the same tree as 08c53542), session sending spread control (`call_control.cpp`) and `controlShapes` reading it. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Windows, Mac |
 | The short call | RS(13,7) d=7 kept; confirmation on the Windows desktop (paused for R2, about 8 h of tables left) (`v2-study-short-call-detect`, `docs/study/short_call/`). Next: the answer (a short fresh lead after the call, same estimator) | Windows, Codex |
 | A shorter fast-mode ACK | User approved; the length keyed to the acknowledged rung. Next: the design note, Codex's review, then the build. Adopted only if no channel loses more than 1 % goodput and the pooled lower bound is above 0 | Windows |
 | Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug after every merge; fix forward | Mac |
@@ -83,9 +83,9 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
 
 - S4: the render worker and Inline's render bound (Windows).
 - S5: the controller is built (#233, #237). Left: its evidence, S5a against a fixed rung, then S5b's
-  trials and the two-engine A/B (rate.md). The meter reads +0.26 dB optimistic on white low rungs;
-  the candidate fix `v2-phy-fit-regression` waits on Codex's meter study, and rate's calibration
-  waits on the meter (Mac).
+  trials and the two-engine A/B (rate.md), with the frame-level reliability and transition checks.
+  The meter's fixes are in v2 (the fit regression, the own fit, the pooled prior); no separate meter
+  study is open (Mac).
 - S6: the crossing between robust and OFDM, from the measured per-cell information; the connect
   pick from the Connect's own readings (rate.md, Open); the 500 Hz geometry (Mac, Windows).
 - S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1.
