@@ -474,7 +474,8 @@ add_executable(robust_fer robust_fer/control.cpp robust_fer/control_sweep.cpp
                           robust_fer/control_test.cpp robust_fer/frame.cpp
                           robust_fer/foreign.cpp robust_fer/foreign_test.cpp
                           robust_fer/main.cpp robust_fer/measure.cpp
-                          robust_fer/plan.cpp robust_fer/self_test.cpp)
+                          robust_fer/plan.cpp robust_fer/self_test.cpp
+                          robust_fer/short_pair.cpp robust_fer/short_pair_test.cpp)
 target_include_directories(robust_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(robust_fer PRIVATE sweep_common Threads::Threads)
 ultra_apply_standards(robust_fer)

@@ -12,6 +12,7 @@
 #include "robust_fer/control_sweep.hpp"
 #include "robust_fer/frame.hpp"
 #include "robust_fer/reception.hpp"
+#include "robust_fer/short_pair.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/rx_event.hpp"
 #include "session/control_check.hpp"
@@ -182,6 +183,7 @@ int controlSelfTest() {
     checkAnswer();
     checkPushes();
     checkContact();
+    checkShortPair();
     std::puts("control self-test passed");
     return 0;
 }

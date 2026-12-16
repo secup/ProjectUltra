@@ -870,6 +870,21 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
 
 ## robust_fer
 
+### Short-call paired trials
+
+The pilot reads frame 3 alone. A comparison reads it and a call or answer signature
+on separate copies of the same channel draw. Each copy starts both cards, the path and
+the noise at the same sample and seed. The signature class and ShortConnect fields use
+independent streams. Both receivers use the station's bounded detector and read budget.
+Only the awaited signature's hash is pinned. The callee knows the frame 3 code it named
+and verifies the frame under its own callsign key.
+
+The first accepted frame must match the sent modulation, code and information at its
+own chirp. Its live input count must be at most the true frame end plus one receiver
+step, the analytic allowance and one card period. This measures the receive side before
+the separate CPU hold and transmitter turn. A decision at recording end earns no credit.
+`robust_fer --control self-test` checks the two roles at each code and the deadline.
+
 ### Foreign traffic listener
 
 `robust_fer --foreign self-test` drives a short-call station over the simulated air, at
@@ -883,6 +898,8 @@ A valid signature and an unrelated station with the same hash must each provoke 
 An unrelated hash and the opposite role at the expected hash must each reach the receiver
 without provoking one. These controls exercise the counter separately from registered trials.
 A final FrameHeard event alone does not measure the decoder's work.
+
+### DATA and control sweeps
 
 The robust DATA frame's frame error rate against the channel SNR through a station's own path
 (`tools/robust_fer`): a full DATA frame of random payload at a random seq, stream offset, epoch and
