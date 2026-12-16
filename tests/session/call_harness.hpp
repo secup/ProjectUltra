@@ -96,8 +96,8 @@ inline OnAir airOf(const tx::TxJob& job, SampleTime start, std::uint32_t key) {
 struct Station {
     CallControl control;
     wire::StationHash hash;
-    SampleTime deaf_after = kDeafAfter;  // the actual one, which the announced one bounds
-    SampleTime ready = 0;                // the transmitter is free from here
+    SampleTime deaf_after = kDeafAfter;    // the actual one, which the announced one bounds
+    SampleTime ready = 0;                  // the transmitter is free from here
     std::vector<std::uint32_t> callees{};  // every call's callee key this station has keyed under
 
     // Takes the next job and puts it on the air no earlier than `now`, then reports it. The air is

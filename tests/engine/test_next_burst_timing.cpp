@@ -65,9 +65,14 @@ SampleTime lastDecision(const Station& a) {
     return last + samples + rx::AckReceiver().decisionLag();
 }
 
-void checkTiming(const Station& a, const Station& b, const StationEvent& ack,
-                 const StationSettings& caller, Signal signal) {
-    const auto sync = ack.evidence.start - a.keying.input_latency;
+struct AckTiming {
+    SampleTime start;
+    SampleTime at;
+};
+
+void checkTiming(const Station& a, const Station& b, AckTiming ack, const StationSettings& caller,
+                 Signal signal) {
+    const auto sync = ack.start - a.keying.input_latency;
     const auto end = sync + tx::ackShapeFor(kNoRung).sync_to_end;
     CHECK(std::abs(end - b.sent_at[1]) <= wire::kReplyGuard);
     const auto due = link::replyNotBefore(end, announced(b));
@@ -127,7 +132,8 @@ void checkTurn(const StationSettings& caller, Signal signal) {
     });
     CHECK(heard != a.buffer.end());
     if (heard == a.buffer.end()) return;
-    const StationEvent ack = *heard;
+    // runUntil can grow the event buffer. Save both times before advancing the air.
+    const AckTiming ack{heard->evidence.start, heard->at};
     CHECK(runUntil(a, b, air, 200.0, [&] {
               return a.saw(StationEventKind::FileSent) && b.saw(StationEventKind::Disconnected);
           }) > 0.0);

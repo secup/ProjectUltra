@@ -38,6 +38,9 @@ Observation kindOf(const engine::StationEvent& event) {
             if (event.frame_kind == Frame::DescriptorLost) return Observation::LostDescriptor;
             return event.frame_kind == Frame::FrameDecoded ? Observation::Decoded
                                                            : Observation::Failed;
+        case Kind::DecodeWork:
+            // The sweep filters receiver work before recording call observations.
+            throw std::logic_error("receiver work in call trace");
         case Kind::ControlSent:
             return Observation::ControlSent;
         case Kind::PeerIdentified:
