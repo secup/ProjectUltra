@@ -535,9 +535,10 @@ from -10 dB every frame whose chirp was found decodes: the losses left there are
 and 98 of 100 chirps found).
 
 **Open (no fix in this change).**
-- rate's `kRobustCurves` (`src/rate/decode_odds.hpp`) hold rung 2's as 16-FSK R1/2's until rate
-  fits it on the spread modem (R3/7, the same modulation as rung 1: rate.md's bit-information path).
-  Rung 3 (DQPSK R1/4) moves under 0.1 dB with the passes. Rung 1's curves are the spread modem's.
+- rate's `kRobustCurves` (`src/rate/decode_odds.hpp`) were measured with the single decode, so
+  rung 2's (16-FSK R1/2) understates it by about the gain above (0.5 dB at the AWGN 50 % point):
+  rate reads its decode odds low and steps up to it later than it could. Rung 3 (DQPSK R1/4) moves
+  under 0.1 dB. Rung 1's curves are the spread modem's (rate.md).
 - A known DATA block (none today) would run a pinned chain too, doubling the worst decode work.
 - The control frames' and the tone ACK's gain are not measured.
 - The cost rows (Decode costs per modem) take "read" as the deciding push, and worstWork charges
@@ -557,6 +558,9 @@ and 98 of 100 chirps found).
   1.69 against 1.64 dB, reported as rung 2's shape), and DBPSK's short control frame takes most
   refused DQPSK frames. Every session data burst is named, so this reaches only frames no
   expectation names. Follow-up: compare the shapes on one scale.
+- Rung 2 is the spread modem's (R3/7), and rate's rung-2 curve is still 16-FSK R1/2's: rate fits
+  it on the spread modem, the same modulation as rung 1, so 1 to 2 reads the frame's bit
+  information (rate.md).
 
 ## Recovery: the chirp's CFO
 
