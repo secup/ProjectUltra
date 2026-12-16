@@ -126,9 +126,9 @@ air.
 
 ### Follow-ups (no milestone waits on them)
 
-- The sweep tools' stations decode on a free budget; Codex's fix `v2-codex-sweep-budget` prices them
-  at the slowest station's costs (M3 then 55.2 bps median, 20 of 20), for review after the batch
-  (Mac).
+- The sweep stations use the slowest station's decode costs. M3 still delivers 20/20 at
+  55.2 bps median on Windows. Compare the per-seed logs to explain changes in timing and modem
+  choice before integration (Mac).
 - One definition of a "read" for every decode-cost row, then every row re-timed on the Pi 5 (Mac).
 - The spread modem's carrier-SNR reading scatters (sd 1.4-2.5 dB on fading against 0.2-0.7 for the
   others) and its information curve does not collapse across channels (rate.md, Open; Mac).

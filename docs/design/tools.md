@@ -464,8 +464,12 @@ exits 2.
   radio's dial is off by half of `--dial-hz` and each card's clock by half of `--clock-ppm`, in
   opposite directions. Keying is PTT by CAT (50 ms command, 15 ms T/R, 20 ms recovery) or VOX
   (30 ms attack, 500 ms hang). Each station is told its radio's keying in samples and its card's
-  input latency (`VirtualCard::inputLatencySamples`); the card plays position k at air sample k. The
-  decode bound is 100 ms until C_max is measured.
+  input latency (`VirtualCard::inputLatencySamples`). The card plays position k at air sample k.
+  Both ends of `connect_sweep` and `transfer_sweep` use `engine::kSlowestStationDecodeCosts`.
+  The OFDM first read sets the event delay (18,144 samples at 48 kHz, 378 ms). It covers a
+  first read of every modem. The receiver charges each robust modem its own read and pass
+  costs, and OFDM its read and re-read costs, within the station's budget (engine.md, Decode
+  costs). The row self-test checks the delay and every cost on CAT and VOX stations.
 - **The truth** (SPEC's "SNR and CFO truth tests inside their bounds"). Every frame either end
   heard, decoded or not, has its `FrameEvidence` read against its path's truth (`sim::Air::truth`):
   the channel SNR against the pair's SNR, the CFO against the dials' difference. At +100 ppm
@@ -535,8 +539,8 @@ Moderate and Poor at 0 and 10 dB at the first.
 ## transfer_sweep
 
 The M3 gate (SPEC, M3): a 1 KB file at -10 dB AWGN on every seed, goodput within 10 % of v1 or
-better. The same two whole stations as connect_sweep (`tools/sweep_common`: one station builder
-for both sweeps, so their radios, cards and keying cannot drift apart): A has a file queued
+better. Both sweeps build the same stations in `tools/sweep_common`, with the same radios,
+cards, keying and decode budgets. A has a file queued
 (`StationCore::sendFile`, random bytes from the seed) and calls B (whole calls may swap them:
 Paths, below). A run counts **only when it is
 delivered**: B took a file equal to A's (`takeFile`), A had it acknowledged (`FileSent`), and
