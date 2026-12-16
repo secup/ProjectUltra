@@ -109,6 +109,19 @@ ULTRA_TEST(aCallToAnotherStationIsNotAnswered) {
     CHECK(b.control.state() == CallState::Idle && !b.control.takeJob());
 }
 
+ULTRA_TEST(aMissingOrTruncatedSignatureIsNotHeard) {
+    Station a = shortStation("VE2ABC", 1);
+    const auto station = wire::hashCallsign(callsignOf("W1AW"));
+    constexpr auto kCall = wire::SignatureKind::Call;
+    CHECK(!signatureOf({}, kCall, station, kFrame3));
+    a.control.call(callsignOf("W1AW"));
+    OnAir call = a.transmit(0, station).value_or(OnAir{});
+    CHECK(signatureOf(call, kCall, station, kFrame3).has_value());
+    if (call.air.empty()) return;
+    call.air.pop_back();
+    CHECK(!signatureOf(call, kCall, station, kFrame3));
+}
+
 // An unanswered call goes to the full Connect, once a missed answer could have ended.
 ULTRA_TEST(anUnansweredShortCallFallsBackToTheFullConnect) {
     Station a = shortStation("VE2ABC", 1);

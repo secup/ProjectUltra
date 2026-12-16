@@ -44,6 +44,17 @@ that, and `tx` makes it audio.
   - `robustBurstSamples(modulation, air_bits, members)`: a robust burst's length (one chirp, every
     member's symbols with its own reference, one tail), equal to `robustBurst`'s size. link sizes
     its window with it.
+- **`tx/signature_tx.hpp`** sends each of the first two short-call frames as a single
+  UpDown control frame. `signatureTxFrame` rejects invalid fields before packing.
+  The call names its callee. The answer names its sender and selects the code for
+  the next frame. Each uses its own Reed-Solomon code and parity offset, so a call
+  cannot also be a valid answer. Each of 14 symbols occupies one spread block.
+  The 196 air bits use 25 bytes with the final low nibble unused.
+  `signatureSamples` derives the length from the same code as the transmitter.
+  At 48 kHz the chirp takes 57,600 samples, the blocks take 43,008 and the tail
+  takes 1,024, for 101,632 in all. The transmitter test checks independent words
+  and reads the rendered audio through the spread modem at 25 dB with known
+  timing and carrier.
 - **`tx/ack_tx.hpp`:** the tone ACK as the air carries it.
   - `ackShapeFor(acknowledged)` takes the rung of the burst being answered. The sender knows
     that rung before it hears the ACK. The command in the word affects the next burst.
