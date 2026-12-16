@@ -2,7 +2,7 @@
 
 #include <cassert>
 #include <cmath>
-#include <limits>
+#include <cstddef>
 
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
@@ -32,15 +32,10 @@ std::optional<RobustCurves> robustCurves(RungCode rung) {
     return std::nullopt;
 }
 
-double carrierOverChannelDb(Modulation modulation) {
-    switch (modulation) {
-        case Modulation::Fsk16:
-            return 17.2;
-        case Modulation::Dqpsk:
-            return 5.56;
-        default:
-            return std::numeric_limits<double>::quiet_NaN();
-    }
+std::optional<double> carrierOverChannelDb(Modulation modulation) {
+    const std::optional<std::size_t> row = phy::robustModemRow(modulation);
+    if (!row) return std::nullopt;
+    return kCarrierOverChannelDb[*row];
 }
 
 double decodeOdds(const FrameReading& frame, RungCode target) {
@@ -54,11 +49,11 @@ double decodeOdds(const FrameReading& frame, RungCode target) {
     assert(source != nullptr && aim != nullptr);  // every robust rung is in the catalog
     if (source == nullptr || aim == nullptr) return 0.0;
     if (source->modulation == aim->modulation) return curves->information.at(frame.bit_information);
-    const double carrier = frame.carrier_snr_db - carrierOverChannelDb(source->modulation) +
-                           carrierOverChannelDb(aim->modulation);
-    // No carrier SNR (no payload symbol heard), or a modulation with no offset: no odds.
-    if (!std::isfinite(carrier)) return 0.0;
-    return curves->carrier_snr_db.at(carrier);
+    const std::optional<double> from = carrierOverChannelDb(source->modulation);
+    const std::optional<double> to = carrierOverChannelDb(aim->modulation);
+    // A modulation with no offset, or no carrier SNR (no payload symbol heard): no odds.
+    if (!from || !to || !std::isfinite(frame.carrier_snr_db)) return 0.0;
+    return curves->carrier_snr_db.at(frame.carrier_snr_db - *from + *to);
 }
 
 }  // namespace ultra::rate
