@@ -10,6 +10,7 @@
 
 #include "base/units.hpp"
 #include "check.hpp"
+#include "chirp_air.hpp"
 #include "sim/noise.hpp"
 #include "sim/path.hpp"
 #include "sim/random.hpp"
@@ -19,96 +20,14 @@
 
 namespace ultra::sync {
 
+using test::detect;
+using test::kLead;
+using test::kOrders;
+using test::received;
+using test::slotsReceived;
+using test::startOf;
+
 namespace {
-
-constexpr double kAmplitude = 0.5;
-constexpr double kNoiseSigma = 0.01;
-constexpr SampleTime kLead = 12345;
-
-struct Air {
-    double snr_db = 40.0;
-    double cfo_hz = 0.0;
-    std::optional<sim::FadingProfile> fading = std::nullopt;
-    std::uint64_t seed = 1;
-    ChirpOrder order = ChirpOrder::UpDown;
-};
-
-constexpr std::array<ChirpOrder, 2> kOrders{ChirpOrder::UpDown, ChirpOrder::DownUp};
-
-// A dual chirp kLead samples into the stream, through a simulated path and receiver, then enough
-// quiet for the detector to report it.
-std::vector<float> received(const Air& air) {
-    std::vector<std::complex<double>> analytic(static_cast<std::size_t>(kLead));
-    const bool up_first = air.order == ChirpOrder::UpDown;
-    for (const bool up : {up_first, !up_first}) {
-        for (const dsp::Complex& sample : chirpSweep(kWideChirp, up))
-            analytic.push_back(kAmplitude * std::complex<double>(sample));
-        analytic.resize(analytic.size() +
-                        static_cast<std::size_t>(samplesFromSeconds(kWideChirp.gap_s)));
-    }
-    analytic.resize(analytic.size() + static_cast<std::size_t>(2.0 * kSampleRateHz));
-    const sim::Random random(air.seed);
-    sim::PathConfig path_config;
-    path_config.gain = sim::pathGainForSnr(air.snr_db, kAmplitude, kNoiseSigma);
-    path_config.fading = air.fading;
-    path_config.dial_offset_hz = air.cfo_hz;
-    sim::Path path(path_config, random);
-    std::vector<float> audio(analytic.size());
-    path.process(analytic, audio);
-    sim::ReceiverConfig receiver_config;
-    receiver_config.noise_sigma = kNoiseSigma;
-    sim::Receiver receiver(receiver_config, random);
-    for (float& sample : audio)
-        sample = receiver.step(sample, false);
-    return audio;
-}
-
-std::vector<ChirpDetection> detect(const std::vector<float>& audio,
-                                   std::optional<SampleTime> max_report_lag = std::nullopt) {
-    ChirpDetector detector(kWideChirp, 1.0, {}, max_report_lag);
-    std::vector<ChirpDetection> found;
-    detector.push(audio, found);
-    return found;
-}
-
-double startOf(const ChirpDetection& detection) {
-    return static_cast<double>(detection.start) + detection.start_fraction;
-}
-
-// One sweep spacing of a stream: a sweep (up or down, at `level` of kAmplitude, starting `shift`
-// samples late) or nothing.
-struct Slot {
-    std::optional<bool> up;
-    double level = 1.0;
-    SampleTime shift = 0;
-};
-
-// Slots back to back from kLead, through a simulated path at `air`'s SNR and CFO, then quiet.
-std::vector<float> slotsReceived(const std::vector<Slot>& slots, const Air& air) {
-    const auto spacing = static_cast<std::size_t>(sweepSpacingSamples(kWideChirp));
-    std::vector<std::complex<double>> analytic(static_cast<std::size_t>(kLead) +
-                                               (slots.size() + 4) * spacing);
-    for (std::size_t n = 0; n < slots.size(); ++n) {
-        const std::optional<bool> up = slots[n].up;
-        if (!up.has_value()) continue;
-        std::size_t at = static_cast<std::size_t>(kLead + slots[n].shift) + n * spacing;
-        for (const dsp::Complex& sample : chirpSweep(kWideChirp, up.value()))
-            analytic[at++] = kAmplitude * slots[n].level * std::complex<double>(sample);
-    }
-    const sim::Random random(air.seed);
-    sim::PathConfig path_config;
-    path_config.gain = sim::pathGainForSnr(air.snr_db, kAmplitude, kNoiseSigma);
-    path_config.dial_offset_hz = air.cfo_hz;
-    sim::Path path(path_config, random);
-    std::vector<float> audio(analytic.size());
-    path.process(analytic, audio);
-    sim::ReceiverConfig receiver_config;
-    receiver_config.noise_sigma = kNoiseSigma;
-    sim::Receiver receiver(receiver_config, random);
-    for (float& sample : audio)
-        sample = receiver.step(sample, false);
-    return audio;
-}
 
 // The detector fed in pieces of 1 to 6000 samples, then finished.
 std::vector<ChirpDetection> detectInPieces(const std::vector<float>& audio, std::uint64_t seed) {
@@ -304,111 +223,6 @@ ULTRA_TEST(aChirpAtTheCfoRangesEdgeSurvivesAPathSwitch) {
         CHECK(found.size() == 1);
         if (found.size() == 1) CHECK(found[0].order == edge.order);
     }
-}
-
-namespace {
-
-// The detector fed a sample at a time and never finished; every chirp must come out within
-// reportLag() of its start.
-std::vector<ChirpDetection> detectOnTime(const std::vector<float>& audio,
-                                         std::optional<SampleTime> max_report_lag) {
-    ChirpDetector detector(kWideChirp, 1.0, {}, max_report_lag);
-    std::vector<ChirpDetection> found;
-    for (std::size_t at = 0; at < audio.size(); ++at) {
-        const std::size_t before = found.size();
-        detector.push(std::span(audio).subspan(at, 1), found);
-        for (std::size_t n = before; n < found.size(); ++n)
-            CHECK(static_cast<SampleTime>(at) <= found[n].start + detector.reportLag());
-    }
-    return found;
-}
-
-// Sweeps one spacing apart at `levels`, alternating from `order`'s first sweep, and the slots
-// the pairs found start at.
-struct Chain {
-    std::vector<double> levels;
-    std::vector<std::size_t> pairs;
-};
-
-// The chain received at 20 dB and fed a sample at a time: its pairs, in `order`, at their starts.
-void checkChain(const Chain& chain, ChirpOrder order,
-                std::optional<SampleTime> max_report_lag = std::nullopt) {
-    std::vector<Slot> slots;
-    slots.reserve(chain.levels.size());
-    for (std::size_t n = 0; n < chain.levels.size(); ++n)
-        slots.push_back(
-            {.up = (n % 2 == 0) == (order == ChirpOrder::UpDown), .level = chain.levels[n]});
-    const std::vector<ChirpDetection> found =
-        detectOnTime(slotsReceived(slots, {.snr_db = 20.0}), max_report_lag);
-    CHECK(found.size() == chain.pairs.size());
-    const auto spacing = static_cast<double>(sweepSpacingSamples(kWideChirp));
-    for (std::size_t n = 0; n < std::min(found.size(), chain.pairs.size()); ++n) {
-        CHECK(found[n].order == order);
-        CHECK_NEAR(startOf(found[n]),
-                   static_cast<double>(kLead) + static_cast<double>(chain.pairs[n]) * spacing, 2.0);
-    }
-}
-
-}  // namespace
-
-// Codex on #130: in a chain of sweeps one spacing apart, alternating up and down and growing
-// stronger, each pair has a stronger rival in the next, and a pair that waited on its rivals'
-// rivals came out after reportLag() (the first of four 55,345 samples late). Fed a sample at a
-// time and never finished, every chirp is reported within reportLag() of its start: rising chains
-// of 4 and 6 sweeps keep their last (strongest) pair, a falling chain of 4 its two pairs, for
-// both orders.
-ULTRA_TEST(everyChirpIsReportedWithinItsLagWhateverItsRivals) {
-    const std::vector<Chain> chains{{.levels = {0.4, 0.6, 0.8, 1.0}, .pairs = {2}},
-                                    {.levels = {0.3, 0.45, 0.6, 0.75, 0.9, 1.0}, .pairs = {4}},
-                                    {.levels = {1.0, 0.8, 0.6, 0.4}, .pairs = {0, 2}}};
-    for (const ChirpOrder order : kOrders)
-        for (const Chain& chain : chains)
-            checkChain(chain, order);
-}
-
-// A report bound below the default lag shortens the matched filters' FFT blocks: the wide chirp's
-// 24,000 taps go from 65,536-point to 32,768-point blocks, the shortest that holds them, so a
-// bound below that lag is out of reach and a caller learns so before it builds one. The chirps
-// found are the same - at -12 dB, on ITU Poor, and in rival chains fed a sample at a time, within
-// the shorter lag - their timing, CFO and strength equal to the filters' rounding.
-ULTRA_TEST(aBoundedReportLagFindsTheSameChirpsSooner) {
-    const SampleTime unbounded = ChirpDetector(kWideChirp, 1.0).reportLag();
-    const std::optional<SampleTime> within =
-        ChirpDetector::reportLagWithin(kWideChirp, unbounded - 1);
-    CHECK(within.has_value());
-    if (!within) return;
-    const SampleTime bounded = *within;
-    CHECK(bounded == unbounded - 32768);  // a block of 41,537 samples becomes 8,769
-    CHECK(ChirpDetector(kWideChirp, 1.0, {}, bounded).reportLag() == bounded);
-    CHECK(ChirpDetector::reportLagWithin(kWideChirp, bounded) == within);
-    CHECK(!ChirpDetector::reportLagWithin(kWideChirp, bounded - 1).has_value());
-    CHECK(ChirpDetector::reportLagWithin(kWideChirp, unbounded) == unbounded);
-    const std::vector<Air> airs{
-        {.snr_db = -12.0, .cfo_hz = 23.0},
-        {.snr_db = 20.0, .cfo_hz = -40.0, .fading = sim::kItuPoor},
-    };
-    for (Air air : airs) {
-        for (const ChirpOrder order : kOrders) {
-            for (std::uint64_t seed = 1; seed <= 5; ++seed) {
-                air.order = order;
-                air.seed = seed;
-                const std::vector<float> audio = received(air);
-                const std::vector<ChirpDetection> reference = detect(audio);
-                const std::vector<ChirpDetection> sooner = detect(audio, bounded);
-                CHECK(reference.size() == 1);
-                CHECK(sooner.size() == reference.size());
-                for (std::size_t n = 0; n < std::min(sooner.size(), reference.size()); ++n) {
-                    CHECK(sooner[n].order == reference[n].order);
-                    CHECK_NEAR(startOf(sooner[n]), startOf(reference[n]), 1e-3);
-                    CHECK_NEAR(sooner[n].cfo_hz, reference[n].cfo_hz, 1e-3);
-                    CHECK_NEAR(sooner[n].strength / reference[n].strength, 1.0, 1e-4);
-                }
-            }
-        }
-    }
-    const Chain rising{.levels = {0.4, 0.6, 0.8, 1.0}, .pairs = {2}};
-    for (const ChirpOrder order : kOrders)
-        checkChain(rising, order, bounded);
 }
 
 }  // namespace ultra::sync

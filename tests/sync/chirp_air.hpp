@@ -1,0 +1,111 @@
+#pragma once
+
+// The detector's tests hear dual chirps and lone sweeps through a simulated path and receiver.
+
+#include <array>
+#include <complex>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "base/units.hpp"
+#include "sim/noise.hpp"
+#include "sim/path.hpp"
+#include "sim/random.hpp"
+#include "sim/receiver.hpp"
+#include "sync/chirp.hpp"
+#include "sync/chirp_detector.hpp"
+
+namespace ultra::sync::test {
+
+inline constexpr double kAmplitude = 0.5;
+inline constexpr double kNoiseSigma = 0.01;
+inline constexpr SampleTime kLead = 12345;
+
+struct Air {
+    double snr_db = 40.0;
+    double cfo_hz = 0.0;
+    std::optional<sim::FadingProfile> fading = std::nullopt;
+    std::uint64_t seed = 1;
+    ChirpOrder order = ChirpOrder::UpDown;
+};
+
+inline constexpr std::array<ChirpOrder, 2> kOrders{ChirpOrder::UpDown, ChirpOrder::DownUp};
+
+// A dual chirp kLead samples into the stream, through a simulated path and receiver, then enough
+// quiet for the detector to report it.
+inline std::vector<float> received(const Air& air) {
+    std::vector<std::complex<double>> analytic(static_cast<std::size_t>(kLead));
+    const bool up_first = air.order == ChirpOrder::UpDown;
+    for (const bool up : {up_first, !up_first}) {
+        for (const dsp::Complex& sample : chirpSweep(kWideChirp, up))
+            analytic.push_back(kAmplitude * std::complex<double>(sample));
+        analytic.resize(analytic.size() +
+                        static_cast<std::size_t>(samplesFromSeconds(kWideChirp.gap_s)));
+    }
+    analytic.resize(analytic.size() + static_cast<std::size_t>(2.0 * kSampleRateHz));
+    const sim::Random random(air.seed);
+    sim::PathConfig path_config;
+    path_config.gain = sim::pathGainForSnr(air.snr_db, kAmplitude, kNoiseSigma);
+    path_config.fading = air.fading;
+    path_config.dial_offset_hz = air.cfo_hz;
+    sim::Path path(path_config, random);
+    std::vector<float> audio(analytic.size());
+    path.process(analytic, audio);
+    sim::ReceiverConfig receiver_config;
+    receiver_config.noise_sigma = kNoiseSigma;
+    sim::Receiver receiver(receiver_config, random);
+    for (float& sample : audio)
+        sample = receiver.step(sample, false);
+    return audio;
+}
+
+inline std::vector<ChirpDetection> detect(const std::vector<float>& audio,
+                                          std::optional<SampleTime> max_report_lag = std::nullopt) {
+    ChirpDetector detector(kWideChirp, 1.0, {}, max_report_lag);
+    std::vector<ChirpDetection> found;
+    detector.push(audio, found);
+    return found;
+}
+
+inline double startOf(const ChirpDetection& detection) {
+    return static_cast<double>(detection.start) + detection.start_fraction;
+}
+
+// One sweep spacing of a stream: a sweep (up or down, at `level` of kAmplitude, starting `shift`
+// samples late) or nothing.
+struct Slot {
+    std::optional<bool> up;
+    double level = 1.0;
+    SampleTime shift = 0;
+};
+
+// Slots back to back from kLead, through a simulated path at `air`'s SNR and CFO, then quiet.
+inline std::vector<float> slotsReceived(const std::vector<Slot>& slots, const Air& air) {
+    const auto spacing = static_cast<std::size_t>(sweepSpacingSamples(kWideChirp));
+    std::vector<std::complex<double>> analytic(static_cast<std::size_t>(kLead) +
+                                               (slots.size() + 4) * spacing);
+    for (std::size_t n = 0; n < slots.size(); ++n) {
+        const std::optional<bool> up = slots[n].up;
+        if (!up.has_value()) continue;
+        std::size_t at = static_cast<std::size_t>(kLead + slots[n].shift) + n * spacing;
+        for (const dsp::Complex& sample : chirpSweep(kWideChirp, up.value()))
+            analytic[at++] = kAmplitude * slots[n].level * std::complex<double>(sample);
+    }
+    const sim::Random random(air.seed);
+    sim::PathConfig path_config;
+    path_config.gain = sim::pathGainForSnr(air.snr_db, kAmplitude, kNoiseSigma);
+    path_config.dial_offset_hz = air.cfo_hz;
+    sim::Path path(path_config, random);
+    std::vector<float> audio(analytic.size());
+    path.process(analytic, audio);
+    sim::ReceiverConfig receiver_config;
+    receiver_config.noise_sigma = kNoiseSigma;
+    sim::Receiver receiver(receiver_config, random);
+    for (float& sample : audio)
+        sample = receiver.step(sample, false);
+    return audio;
+}
+
+}  // namespace ultra::sync::test
