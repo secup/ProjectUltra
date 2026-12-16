@@ -3,14 +3,22 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <complex>
 #include <limits>
 #include <numbers>
+#include <vector>
 
+#include "tx/envelope_detail.hpp"
 #include "tx/ofdm_air.hpp"
 
 namespace ultra::tx {
 
 namespace {
+
+// The analytic read's zero padding past its audio (analyticAtRate: a power of two at least 64
+// over it).
+constexpr std::size_t kAnalyticPadding = 64;
+constexpr double kDoubleRoundoff = std::numeric_limits<double>::epsilon() / 2.0;
 
 // D_N(d) = 1/(pi d) - cot(pi d/N)/N: the difference of the length-N kernel's quadrature part from
 // the infinite kernel's, at distance d (0 < d < N; its limit at zero is 0).
@@ -19,19 +27,39 @@ double kernelDifference(double n, double d) {
     return 1.0 / (std::numbers::pi * d) - 1.0 / (n * std::tan(std::numbers::pi * d / n));
 }
 
+// The certified read's transform length (analyticAtRate's over a core and its guards).
+std::size_t certifiedLength() {
+    std::size_t length = 1;
+    while (length < kCertifiedCore + 2 * kCertifiedGuard + kAnalyticPadding)
+        length *= 2;
+    return length;
+}
+
 }  // namespace
 
-double distantAudioFactor(const ReadGeometry& g) {
-    assert(g.burst_samples < g.full_length && g.guard_samples > 0);
-    assert(g.core_samples + g.guard_samples < g.local_length);
-    const auto full = static_cast<double>(g.full_length);
-    const auto local = static_cast<double>(g.local_length);
+double localReadFactor(std::size_t local_length, std::size_t core, std::size_t guard) {
+    assert(guard > 0 && core + 2 * guard <= local_length);
+    const auto local = static_cast<double>(local_length);
+    const auto g = static_cast<double>(guard);
+    return 1.0 / local + 2.0 * kernelDifference(local, static_cast<double>(core) + g) +
+           2.0 / (std::numbers::pi * g);
+}
+
+double finiteTransformFactor(std::size_t full_length, std::size_t burst_samples) {
+    assert(burst_samples < full_length);
+    const auto full = static_cast<double>(full_length);
     // The full transform's wrap sits mid-padding: every read is within (N + M)/2 of every sample.
-    const double reach = (full + static_cast<double>(g.burst_samples)) / 2.0;
-    const auto guard = static_cast<double>(g.guard_samples);
-    const double span = static_cast<double>(g.core_samples) + guard;
-    return 1.0 / full + 2.0 * kernelDifference(full, reach) + 1.0 / local +
-           2.0 * kernelDifference(local, span) + 2.0 / (std::numbers::pi * guard);
+    const double reach = (full + static_cast<double>(burst_samples)) / 2.0;
+    return 1.0 / full + 2.0 * kernelDifference(full, reach);
+}
+
+double spreadDesign(const phy::OfdmGeometry& geometry) {
+    return geometry == phy::kNarrowOfdm ? 12.0 : 45.0;
+}
+
+double releaseReserve(const phy::OfdmGeometry& geometry) {
+    return spreadDesign(geometry) *
+           localReadFactor(certifiedLength(), kCertifiedCore, kCertifiedGuard);
 }
 
 double transformErrorBound(std::size_t length, double energy, double unit_roundoff) {
@@ -97,6 +125,37 @@ double ReleaseBound::spread() const {
 
 double ReleaseBound::allowance() const {
     return allowance_;
+}
+
+Certificate certifyBurst(std::span<const float> audio, double level) {
+    const double factor = localReadFactor(certifiedLength(), kCertifiedCore, kCertifiedGuard);
+    ReleaseBound bound(level);
+    Certificate out{.certified = false, .worst_core_peak = 0.0, .spread = 0.0};
+    std::vector<float> read(kCertifiedGuard + kCertifiedCore + kCertifiedGuard);
+    std::vector<bool> guard(read.size(), true);
+    for (std::size_t start = 0; start < audio.size(); start += kCertifiedCore) {
+        const std::size_t core = std::min(kCertifiedCore, audio.size() - start);
+        double energy = 0.0;
+        for (std::size_t n = 0; n < read.size(); ++n) {
+            const std::size_t at = start + n;
+            const bool inside = at >= kCertifiedGuard && at - kCertifiedGuard < audio.size();
+            read[n] = inside ? audio[at - kCertifiedGuard] : 0.0F;
+            const double x = static_cast<double>(read[n]) / level;
+            energy += x * x;
+            guard[n] = n < kCertifiedGuard || n >= kCertifiedGuard + core;
+        }
+        const std::vector<std::complex<double>> z = detail::analyticAtRate<double>(read);
+        const double peak =
+            detail::localPeakRead(std::span<const std::complex<double>>(z), guard).peak / level;
+        out.worst_core_peak = std::max(out.worst_core_peak, peak);
+        bound.noteCore(peak, factor,
+                       transformErrorBound(certifiedLength(), energy, kDoubleRoundoff));
+    }
+    ReleaseBound whole(level);
+    (void)whole.append(audio);
+    out.spread = whole.spread();
+    out.certified = out.spread <= bound.allowance();
+    return out;
 }
 
 }  // namespace ultra::tx

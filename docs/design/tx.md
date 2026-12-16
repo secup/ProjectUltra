@@ -615,15 +615,34 @@ per checked core; `distantAudioFactor` is C and `transformErrorBound` the two tr
 reads two joined wideband bursts (795,500 samples, rungs 4 and 5) whole and in 16,384-sample cores
 with 16,384 of guard: B 43.7-44.0, B times C 0.0035, the largest |full - local| measured 0.00035 (the
 bound holds with a factor of ten to spare), and the single-precision rounding bounds 0.006 (full
-transform) and 0.0012 (local). Two consequences, open with Mac before the stream is built:
+transform) and 0.0012 (local). Two consequences, settled with Mac:
 
-- The join pass stops at 1.0043-1.0050 of the PEP, inside kLimitTolerance on its local read; that
-  leaves no room for B times C (0.0035). A core can certify only if its local read stops at
-  1 + kLimitTolerance - B_max C - its rounding: about 1.0003 here. That costs average power (a
-  fraction of a percent) and B_max must be known before the burst streams (B grows with length).
-- dsp::Fft is single precision, and the certified local read's rounding bound (0.0012) is a quarter
-  of the tolerance by itself. A double transform for the certified read (dsp's) takes it to 1e-12.
-  The 2-norm bound is loose (the measured |full - local| sits under it), but it is the bound.
+- The join pass stopped at 1.0043-1.0050 of the PEP, inside kLimitTolerance on its own read: no room
+  for B times C. The burst is now limited to a level lowered by the reserve below (about 0.03 dB
+  of average power), and a core certifies against the burst's own B (no global B_max: B follows
+  the band, not the length, and a burst past the design value stops, never releases).
+- The certified read is double (`dsp::DoubleFft`, `analyticAtRate<double>`, the double
+  `localPeakRead`): its rounding bound is about 1e-11, so the certificate is B times C alone. The
+  air path stays float.
+
+Measured (`aBurstLimitedToItsLevelCertifiesEveryCore`, thirteen members, seed 7): wideband rungs 4
+and 5 reserve 0.0033, worst core 1.0017, B 43.6-43.9, production PEP 1.0016; 500 Hz rung 4 reserve
+0.0009, worst core 1.0031, B 11.9, PEP 1.0032. Every core certifies within 1 + kLimitTolerance.
+
+**The reserve (release_bound.hpp).** A burst is limited to the PEP times (1 - `releaseReserve`),
+`releaseReserve = spreadDesign x C`, C the certified read's factor against the radio's true envelope
+(the infinite kernel: `1/J + 2 D_J(L + G) + 2/(pi G)`, J = 65,536, L = G = 16,384; no burst-length
+term, which only a finite whole-burst read adds, `finiteTransformFactor`). `spreadDesign` is 45
+wideband and 12 at 500 Hz: **a measured maximum rounded up, not a bound.** Measured on
+thirteen-member bursts over every OFDM rung of each geometry (wideband 4-13, 500 Hz 4-13), seeds 7,
+11, 23 and 31: B at most 44.1 wideband and 11.9 at 500 Hz (the 500 Hz bursts are 4.4 million
+samples: B follows the band's low edge, not the length). Neither is the band's analytic value
+either (the accumulator's gain at the low edge, 1/(2 sin(pi 140/48000)), about 55 per unit
+amplitude, bounds no peak). It is safe only because the certificate does not rest on it: a core
+certifies against the burst's own B, and an append that would take B past the allowance is
+refused, so a burst whose B exceeds the design stops streaming (the safe stop) and never releases
+an uncertified sample. spreadDesign sets how often a burst stops, never whether the PEP holds; do
+not read 45 as a safety bound or derive one from it.
 
 **Before enabling streaming**, establish that stop and the numerical allowance.
 Test the chirp and descriptor head against the first DATA member, narrowband with

@@ -16,6 +16,7 @@
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
 #include "tx/ofdm_air.hpp"
+#include "tx/release_bound.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
 
@@ -82,11 +83,17 @@ double holdPeak(std::vector<float>& audio, double peak) {
 
 namespace {
 
+// The level a burst is limited to: the PEP less the certified read's reserve (release_bound.hpp),
+// so each core its own read takes within kLimitTolerance of it certifies within it of the PEP.
+double limitLevel(const phy::OfdmGeometry& geometry, double peak) {
+    return peak * (1.0 - releaseReserve(geometry));
+}
+
 // A frame's settings at `rung`'s held clip and limit on the geometry.
 OfdmAirSettings settingsAt(const phy::OfdmGeometry& geometry, RungCode rung, double peak) {
     const std::optional<OfdmClip> clip = ofdmClip(geometry, rung);
     if (!clip) throw std::invalid_argument("tx::ofdmBurst: not an OFDM rung of the geometry");
-    return {.peak = peak,
+    return {.peak = limitLevel(geometry, peak),
             .control = {.clip_ratio = clip->clip_ratio,
                         .iterations = kClipPasses,
                         .unit_data_gain = true},
@@ -119,8 +126,9 @@ OfdmFrameOnAir ofdmBurstMember(const phy::OfdmTables& tables, RungCode rung,
 OfdmBurst assembleBurst(const phy::OfdmShape& member, std::span<const OfdmFrameOnAir> frames,
                         std::size_t members, bool descriptor, double peak) {
     assert(frames.size() == members + (descriptor ? 1 : 0));
-    OfdmMembers joined = assembleMembers(frames, peak, heldTaps(member.geometry));
-    if (!joined.join.reached) (void)holdPeak(joined.samples, peak);
+    const double level = limitLevel(member.geometry, peak);
+    OfdmMembers joined = assembleMembers(frames, level, heldTaps(member.geometry));
+    if (!joined.join.reached) (void)holdPeak(joined.samples, level);
     return {.samples = std::move(joined.samples),
             .layout = ofdmBurstLayout(member, members, descriptor)};
 }

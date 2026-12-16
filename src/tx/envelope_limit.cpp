@@ -26,21 +26,25 @@ constexpr std::size_t kOversample = kEnvelopeOversample;
 
 // The analytic signal of real audio at the sample rate: one transform pair (zero-padded; DC and the
 // negative frequencies out).
-std::vector<dsp::Complex> analyticAtRate(std::span<const float> audio) {
+template <typename T>
+std::vector<std::complex<T>> analyticAtRate(std::span<const float> audio) {
     std::size_t length = 1;
     while (length < audio.size() + 64)
         length *= 2;
-    std::vector<dsp::Complex> z(length);
+    std::vector<std::complex<T>> z(length);
     std::copy(audio.begin(), audio.end(), z.begin());
-    const dsp::Fft fft(length);
+    const dsp::BasicFft<T> fft(length);
     fft.forward(z);
     z[0] = {};
     for (std::size_t k = 1; k < length; ++k)
-        z[k] = k < length / 2 ? 2.0F * z[k] : dsp::Complex{};
+        z[k] = k < length / 2 ? T{2} * z[k] : std::complex<T>{};
     fft.inverse(z);
     z.resize(audio.size());
     return z;
 }
+
+template std::vector<std::complex<float>> analyticAtRate<float>(std::span<const float>);
+template std::vector<std::complex<double>> analyticAtRate<double>(std::span<const float>);
 
 // The local peak read (limitEnvelope's runs): the analytic envelope's largest value, kOversample
 // times oversampled, read only near the samples within kPeakDip of the largest sample. Between two
@@ -88,7 +92,8 @@ const std::vector<std::vector<double>>& interpolationTaps() {
 }
 
 // The analytic signal between samples base and base + 1, at one fraction's interpolation taps.
-double interpolatedMagnitude(std::span<const dsp::Complex> z, std::ptrdiff_t base,
+template <typename T>
+double interpolatedMagnitude(std::span<const std::complex<T>> z, std::ptrdiff_t base,
                              const std::vector<double>& row) {
     const auto size = static_cast<std::ptrdiff_t>(z.size());
     std::complex<double> value{};
@@ -108,7 +113,10 @@ double localPeakOf(std::span<const dsp::Complex> z, const std::vector<bool>& ski
     return localPeakRead(z, skip).peak;
 }
 
-PeakRead localPeakRead(std::span<const dsp::Complex> z, const std::vector<bool>& skip) {
+namespace {
+
+template <typename T>
+PeakRead peakRead(std::span<const std::complex<T>> z, const std::vector<bool>& skip) {
     const auto skipped = [&](std::ptrdiff_t n) {
         return !skip.empty() && skip[static_cast<std::size_t>(n)];
     };
@@ -128,7 +136,7 @@ PeakRead localPeakRead(std::span<const dsp::Complex> z, const std::vector<bool>&
         for (const std::ptrdiff_t base : {n - 1, n}) {
             if (base < 0 || base + 1 >= size) continue;
             for (const std::vector<double>& row : taps)
-                here = std::max(here, interpolatedMagnitude(z, base, row));
+                here = std::max(here, interpolatedMagnitude<T>(z, base, row));
         }
         if (here > read.peak || (here == read.peak && magnitude > std::abs(z[read.at]))) {
             read.peak = here;
@@ -136,6 +144,16 @@ PeakRead localPeakRead(std::span<const dsp::Complex> z, const std::vector<bool>&
         }
     }
     return read;
+}
+
+}  // namespace
+
+PeakRead localPeakRead(std::span<const std::complex<float>> z, const std::vector<bool>& skip) {
+    return peakRead(z, skip);
+}
+
+PeakRead localPeakRead(std::span<const std::complex<double>> z, const std::vector<bool>& skip) {
+    return peakRead(z, skip);
 }
 
 namespace {

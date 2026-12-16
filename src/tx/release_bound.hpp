@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <span>
 
+#include "phy/ofdm.hpp"
+
 // The streamed burst's release invariant (docs/design/tx.md, What a local read can certify and
 // Release invariant). A core's peak is read on a local transform; the audio outside that read moves
 // the full burst's peak at it by at most B times C. B is the sum of the ranges of the burst's
@@ -13,21 +15,43 @@
 
 namespace ultra::tx {
 
-// The transform geometry a core was read on: the full burst's transform (length `full_length`,
-// over a burst of `burst_samples`) and the core's own (length `local_length`, the core of
-// `core_samples` with `guard_samples` of real audio, or zeros past the burst, either side).
-struct ReadGeometry {
-    std::size_t full_length;
-    std::size_t burst_samples;
-    std::size_t local_length;
-    std::size_t core_samples;
-    std::size_t guard_samples;
-};
+// The certified read: each core of kCertifiedCore samples read with kCertifiedGuard of the burst
+// (zeros past its ends) either side, in double (tx.md, Release invariant).
+inline constexpr std::size_t kCertifiedCore = 16'384;
+inline constexpr std::size_t kCertifiedGuard = 16'384;
 
-// C: the bound on how far audio outside a core's local read moves its full-transform peak, per
-// unit of B (tx.md: the full and local kernels' differences from the infinite kernel and the
-// omitted tails past the guard).
-double distantAudioFactor(const ReadGeometry& geometry);
+// C for the radio's envelope (the infinite kernel): how far audio outside a core's local read, of
+// transform length `local_length` over the core and `guard` samples either side, moves the true
+// analytic signal at the core, per unit of B (tx.md: the local kernel's difference from the
+// infinite one and the omitted tails past the guard).
+double localReadFactor(std::size_t local_length, std::size_t core, std::size_t guard);
+
+// The further term for comparing with a finite transform of `full_length` over `burst_samples`
+// (a production whole-burst read) instead of the true envelope: its kernel's difference from the
+// infinite one, the wrap mid-padding.
+double finiteTransformFactor(std::size_t full_length, std::size_t burst_samples);
+
+// The burst's B the reserve is designed for, per geometry: a MEASURED maximum rounded up, not a
+// bound (every OFDM rung, seeds 7/11/23/31, thirteen-member bursts: wideband 44.1, 500 Hz 11.9;
+// tx.md, The reserve). Safe only because the certificate rests on the burst's own B: a burst
+// whose B exceeds this stops streaming (ReleaseBound refuses), so it sets how often a stream stops,
+// never whether the PEP holds. Do not read it as a safety bound.
+double spreadDesign(const phy::OfdmGeometry& geometry);
+
+// The level reserve the certified read needs: spreadDesign times the certified read's C. The
+// burst's limit level is the PEP times (1 - this), so a core its own read takes to within
+// kLimitTolerance of that certifies within kLimitTolerance of the PEP.
+double releaseReserve(const phy::OfdmGeometry& geometry);
+
+// The certified read of a whole burst, offline (the stream's reference): every core read in double
+// and noted, then the burst's samples appended. Whether every core certifies its envelope within
+// 1 + kLimitTolerance of `level`, the largest core peak and B.
+struct Certificate {
+    bool certified;
+    double worst_core_peak;  // over the level
+    double spread;           // B
+};
+Certificate certifyBurst(std::span<const float> audio, double level);
 
 // The bound on the analytic transform's own rounding at one sample, in units of the PEP, for a
 // transform of `length` (a power of two) over audio of `energy` (sum of squares in PEP units) in

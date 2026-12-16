@@ -3,6 +3,7 @@
 // The final limit's machinery (envelope_limit.cpp, envelope_runs.cpp): shared by the whole-signal
 // limit (limitEnvelope) and the join pass (limitJoins), not part of tx's interface.
 
+#include <complex>
 #include <cstddef>
 #include <span>
 #include <vector>
@@ -13,8 +14,12 @@
 namespace ultra::tx::detail {
 
 // The analytic signal of real audio at the sample rate (zero-padded; DC and the negative
-// frequencies out).
-std::vector<dsp::Complex> analyticAtRate(std::span<const float> audio);
+// frequencies out), in T's arithmetic: float on the air path, double for a read that certifies a
+// bound (tx.md, Release invariant).
+template <typename T = float>
+std::vector<std::complex<T>> analyticAtRate(std::span<const float> audio);
+extern template std::vector<std::complex<float>> analyticAtRate<float>(std::span<const float>);
+extern template std::vector<std::complex<double>> analyticAtRate<double>(std::span<const float>);
 
 // The envelope's peak between samples, read near the largest; with `skip` (as long as z), of the
 // samples it leaves.
@@ -26,7 +31,9 @@ struct PeakRead {
     double peak;
     std::size_t at;
 };
-PeakRead localPeakRead(std::span<const dsp::Complex> z, const std::vector<bool>& skip = {});
+PeakRead localPeakRead(std::span<const std::complex<float>> z, const std::vector<bool>& skip = {});
+// The same read in double, for a certified read's analytic signal.
+PeakRead localPeakRead(std::span<const std::complex<double>> z, const std::vector<bool>& skip = {});
 
 // The intersample read's interpolation half-length: a read between two samples takes this many on
 // each side of them.
