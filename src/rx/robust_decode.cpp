@@ -83,12 +83,19 @@ SampleTime RobustReceiver::worstWork(std::size_t shape) const {
 }
 
 // The workspace at its largest before the first frame: every buffer as many soft bits as the
-// longest frame whose passes run, so a decode never allocates (input_ and next_input_ trade buffers
+// longest frame whose passes run, so a pass never allocates (input_ and next_input_ trade buffers
 // each pass, both reserved).
 void RobustReceiver::reserveDemapping() {
     std::size_t air_bits = 0;
-    for (std::size_t shape = 0; shape < shapes_.size(); ++shape)
-        if (passesOf(shape) > 1) air_bits = std::max(air_bits, shapes_[shape].code.air_bits);
+    std::size_t signatures = 0;
+    for (std::size_t shape = 0; shape < shapes_.size(); ++shape) {
+        const auto& spec = shapes_[shape];
+        if (passesOf(shape) > 1) air_bits = std::max(air_bits, spec.code.air_bits);
+        // One chirp: primary and joined, plus the other CFO if the modem tries it.
+        if (spec.code.family == fec::CodeFamily::ReedSolomon16)
+            signatures += phy::robustModem(spec.modulation).decode.residual_rule ? 3U : 2U;
+    }
+    work_.signatures.reserve(signatures);
     for (std::vector<float>* buffer : {&posterior_, &pinned_posterior_, &input_, &next_input_})
         buffer->reserve(air_bits);
     joined_reread_ = phy::SymbolReread(air_bits);
@@ -116,6 +123,11 @@ fec::DecodeOutcome RobustReceiver::decodeBlock(std::size_t shape, phy::Rereader&
         pinned.known = {.values = known_->values, .mask = known_->mask};
         pinned.first = decoder.decode(llrs_, info, pinned.known, pinned.posterior);
         ++work_.reads;
+        // A following free read has no pinned hash and cannot score a signature.
+        // Preserve the pinned search even when a later shape wins the chirp.
+        const auto& code = shapes_[shape].code;
+        if (code.family == fec::CodeFamily::ReedSolomon16)
+            work_.signatures.push_back({code, pinned.first.margin});
         if (accepted(pinned.first)) return pinned.first;
     }
     const DecodeChain free{.first = decoder.decode(llrs_, info, {}, posterior_),
