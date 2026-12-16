@@ -361,16 +361,16 @@ seeds); no stage 2, since no stage-1 interval held a rule boundary.
 
 | Condition | 16-FSK S10 | spread S10 | Delta10 [95 %] | 16-FSK S50 | spread S50 | Delta50 [95 %] |
 | --- | ---: | ---: | --- | ---: | ---: | --- |
-| AWGN | -13.38 | -15.86 | +2.48 [2.41, 2.55] | -13.64 | -16.38 | +2.74 [2.69, 2.79] |
+| AWGN | -13.38 | -15.85 | +2.48 [2.41, 2.55] | -13.64 | -16.38 | +2.74 [2.69, 2.79] |
 | IF tilt -6 dB | -12.18 | -15.87 | +3.69 [3.61, 3.77] | -12.53 | -16.37 | +3.83 [3.79, 3.88] |
 | IF tilt +6 dB | -12.28 | -15.79 | +3.51 [3.42, 3.59] | -12.58 | -16.31 | +3.73 [3.68, 3.78] |
-| clock +250 ppm | -12.87 | -15.78 | +2.92 [2.84, 2.99] | -13.11 | -16.33 | +3.22 [3.18, 3.27] |
+| clock +250 ppm | -12.87 | -15.78 | +2.92 [2.84, 2.99] | -13.11 | -16.33 | +3.22 [3.17, 3.27] |
 | clock -250 ppm | -12.85 | -15.91 | +3.07 [2.99, 3.14] | -13.12 | -16.41 | +3.29 [3.24, 3.34] |
-| dial +60 Hz | -13.36 | -15.87 | +2.51 [2.44, 2.58] | -13.65 | -16.39 | +2.73 [2.69, 2.78] |
+| dial +60 Hz | -13.36 | -15.86 | +2.51 [2.43, 2.58] | -13.65 | -16.39 | +2.73 [2.69, 2.78] |
 | ITU Good | -9.42 | -10.46 | +1.04 [0.77, 1.32] | -12.34 | -13.92 | +1.58 [1.39, 1.77] |
 | ITU Moderate | -10.43 | -10.80 | +0.38 [0.17, 0.62] | -12.39 | -13.55 | +1.15 [1.00, 1.30] |
-| ITU Poor | -10.86 | -11.50 | +0.64 [0.43, 0.88] | -12.20 | -13.61 | +1.41 [1.30, 1.53] |
-| **Fading mean (Good, Moderate, Poor)** | | | **+0.69 [0.55, 0.83]** | | | **+1.38 [1.29, 1.47]** |
+| ITU Poor | -10.85 | -11.50 | +0.64 [0.43, 0.88] | -12.20 | -13.61 | +1.41 [1.30, 1.53] |
+| **Fading mean (Good, Moderate, Poor)** | | | **+0.69 [0.55, 0.82]** | | | **+1.38 [1.29, 1.47]** |
 
 (16-FSK's S50 behind the +6 dB tilt is spread's S50 plus Delta50.)
 
@@ -389,8 +389,9 @@ What the rows show:
   payload gain shows below it (Delta50).
 - The read budget's cross-check at the slowest station's rows (rx.md, Decode costs per modem).
 
-The outcomes CSVs are kept off the repository; their sha256 digests: AWGN 782cd3ca... (rebuilt and
-checked against the original rows), tilt -6 eb1e38bb6722c81ff11da4a9f9de24f9891ed28f062a4c598503f206a84a0d7c,
+The outcomes CSVs are kept off the repository; their sha256 digests: AWGN
+782cd3ca2df4684b0305cf4fc2b3843691824a9d4813ffac93d42ebcc75fc668 (rebuilt and checked against the
+original rows), tilt -6 eb1e38bb6722c81ff11da4a9f9de24f9891ed28f062a4c598503f206a84a0d7c,
 tilt +6 9c752c269eac7cc12d08c5f7c503de87c686e0135b5e07921f54fd1b3b47861d, +250 ppm
 2594aa6d9db834c25a200c7a64f4e971db1b4c50c752243925cbfd9736279ef8, -250 ppm
 15f379474be16f79d4b507c9fce29cce5a1b09061a127c6f069a808b33c91069, dial 60
