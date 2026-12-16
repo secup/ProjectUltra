@@ -30,8 +30,8 @@ wire::ControlCode namedCode(const rx::RxEvent& event) {
     std::array<rate::CodeOption, kCodes.size()> options{};
     for (std::size_t i = 0; i < kCodes.size(); ++i) {
         const std::optional<fec::CodeSpec> spec = tx::shortCallCode(kCodes[i]);
-        assert(spec.has_value());
-        options[i] = {.info_bits = spec->info_bits, .air_bits = spec->air_bits};
+        assert(spec.has_value());  // both are assigned codes
+        if (spec) options[i] = {.info_bits = spec->info_bits, .air_bits = spec->air_bits};
     }
     const rate::CallReading reading{.modulation = event.modulation,
                                     .bit_information = event.evidence.bit_information,
