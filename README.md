@@ -83,9 +83,13 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 
 Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence required for S5").
 
-- S4: time the first playable prefix and the remaining joins, then check Inline's render
-  bound and streamed playout (Codex and Windows). The threaded worker follows. Re-time
-  rendering on the Pi with the decode costs. See [Turn timing](docs/design/engine.md#turn-timing-m5-s4-to-agree-before-it-is-built).
+- S4: S4a's mechanism is built (`v2-s4a-render-bound`): Playout's appended key-down, Inline's
+  render gate at the decision plus R (`StationSettings::render_bound`), the period-aware settings
+  check, and `render_bound`'s registered timing (seeds 75401-75600). Known gap: the gate stations
+  keep R = 0, so the simulator doesn't charge render until S4a-2, the streamed join in tx sized by
+  the probe's cold rows (a rung move renders every member after the ACK); R is set, one number,
+  when it lands. Then S4b, the render worker (Codex and Windows), and rendering re-timed on the Pi
+  with the decode costs. See [Turn timing](docs/design/engine.md#turn-timing-m5-s4-to-agree-before-it-is-built).
 - S5: the controller is built (#233, #237). Left: its evidence, S5a against a fixed rung, then S5b's
   trials and the two-engine A/B (rate.md), with the frame-level reliability and transition checks.
   The meter's fixes are in v2 (the fit regression, the own fit, the pooled prior); no separate meter

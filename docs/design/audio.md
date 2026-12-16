@@ -79,7 +79,7 @@ CAT and RTS/DTR PTT follow in M8; until then a real station keys by VOX.
   which costs nothing, since a station hears nothing of its own while it is transmitting.
 - **One key-down at a time, in submission order.** A station is half-duplex.
 
-### Appending a key-down (M5 S4 proposal)
+### Appending a key-down (M5 S4a)
 
 Control reserves a fixed-length audio buffer before submission. The layout fixes the
 total length, including lead-in and filter tail, before the frame samples exist.
@@ -116,6 +116,14 @@ timing). The callback never waits for the producer.
 Test both keying methods with the lead and a join inside a period, exact boundaries,
 an append one callback late, a full report queue and a new call after a fault. Verify
 the PTT falling edge and low period, VOX continuity and the reported deaf span.
+
+**Built in S4a** (`audio::KeyDownAudio`, `KeyDown::frames_ready`, `audioStart`, `voxLeadFor`,
+`KeyDownReport::first_missing`; tests in `test_playout_stream.cpp`): the fixed buffer and its
+published count, the frames' readiness under both keying methods (PTT keys at its edge and zeros
+fill the wait; the VOX tone lasts until the frames), the missing-prefix fault with the normal
+release, and the full report queue. Every producer still publishes a job whole, so no station can
+fault yet: what the call does after a fault, and keeping it visible past a full event queue, come
+with S4b's streaming worker.
 
 ## Invariants
 

@@ -516,3 +516,15 @@ robust_fer_refuses(a_tx_label_with_a_comma --rung 1 --snr-db -10 --outcomes x.cs
 robust_fer_refuses(a_read_budget_of_two_fields --rung 1 --snr-db -10 --read-budget 18144:3541)
 robust_fer_refuses(a_read_budget_of_a_fraction --rung 1 --snr-db -10 --read-budget 18144:3541.5:339)
 robust_fer_refuses(a_reversed_filter --rung 1 --snr-db -10 --if-filter 2700,300)
+
+# render_bound: S4a's render time from a key-down's decision to its audio published (engine.md,
+# Turn timing). The smoke run is one seed of rung 4's cases, both geometries, under PTT.
+add_executable(render_bound render_bound/jobs.cpp render_bound/main.cpp)
+target_include_directories(render_bound PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(render_bound PRIVATE ultra_audio ultra_engine ultra_rx ultra_tx)
+ultra_apply_standards(render_bound)
+add_test(NAME render_bound_smoke COMMAND render_bound --seeds 1 --rung 4 --keying ptt)
+add_test(NAME render_bound_refuses_an_odd_option COMMAND render_bound --seeds)
+add_test(NAME render_bound_refuses_a_rung_not_in_the_catalog COMMAND render_bound --rung 14)
+set_tests_properties(render_bound_refuses_an_odd_option render_bound_refuses_a_rung_not_in_the_catalog
+                     PROPERTIES WILL_FAIL TRUE)
