@@ -95,6 +95,7 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
         identified_event.kind = StationEventKind::PeerIdentified;
         identified_event.at = at;
         identified_event.peer = calls->peer();
+        identified_event.seq = calls->callSeq();
         emit(identified_event);
     }
     // A control session accepted from the peer (a Connect's retry the answer did not reach) is

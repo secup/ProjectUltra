@@ -60,14 +60,15 @@ struct Station {
     std::vector<wire::StationHash> peers;     // each event's peer
     int sent = 0;                             // key-downs that left the air (FrameSent)
     std::vector<StationEvent> controls_sent;  // ControlSent, kept apart from `events`
-    std::vector<SampleTime> identified_at;    // PeerIdentified, kept apart from `events`
+    std::vector<StationEvent> identified;     // PeerIdentified, kept apart from `events`
     std::vector<StationEvent> connected;      // each Connected whole (its setup)
-    std::vector<SampleTime> sent_at;          // each one's frames' end
-    int answered = 0;                         // AckHeard events whose word answered the burst
-    bool deaf_to_peer = false;                // the path from the peer is cut
-    std::vector<TransferEnd> failed_why;      // each TransferFailed's reason
-    int decoded = 0;                          // frames heard and decoded (FrameHeard)
-    std::vector<StationEvent> frames_heard;   // every FrameHeard, decoded or failed
+    std::vector<SampleTime> sent_at;
+    std::vector<std::uint32_t> data_frames_sent;  // each key-down's DATA frames, repeats included
+    int answered = 0;                             // AckHeard events whose word answered the burst
+    bool deaf_to_peer = false;                    // the path from the peer is cut
+    std::vector<TransferEnd> failed_why;          // each TransferFailed's reason
+    int decoded = 0;                              // frames heard and decoded (FrameHeard)
+    std::vector<StationEvent> frames_heard;       // every FrameHeard, decoded or failed
     std::vector<StationEvent> buffer = std::vector<StationEvent>(64);
 
     // A VOX radio: it keys on the audio, swallows its attack and hangs (the simulator's keying).
@@ -112,6 +113,7 @@ struct Station {
             if (buffer[i].kind == StationEventKind::FrameSent) {
                 ++sent;
                 sent_at.push_back(buffer[i].at);
+                data_frames_sent.push_back(buffer[i].data_frames);
             }
         for (std::size_t i = 0; i < n; ++i) {
             answered += buffer[i].kind == StationEventKind::AckHeard && buffer[i].ack_answered;
@@ -122,8 +124,7 @@ struct Station {
             if (buffer[i].kind == StationEventKind::FrameHeard) frames_heard.push_back(buffer[i]);
             if (buffer[i].kind == StationEventKind::ControlSent) controls_sent.push_back(buffer[i]);
             if (buffer[i].kind == StationEventKind::Connected) connected.push_back(buffer[i]);
-            if (buffer[i].kind == StationEventKind::PeerIdentified)
-                identified_at.push_back(buffer[i].at);
+            if (buffer[i].kind == StationEventKind::PeerIdentified) identified.push_back(buffer[i]);
         }
         for (std::size_t i = 0; i < n; ++i)
             if (buffer[i].kind != StationEventKind::FrameHeard &&

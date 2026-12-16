@@ -9,6 +9,8 @@
 #include "check.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "session/call_control.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::engine {
 
@@ -40,6 +42,25 @@ ULTRA_TEST(anOperatorHangUpMidTransferWaitsForTheAckersRecovery) {
     checkDisconnectWaitsForB(a, b, audio::deafAfterBound(b.keying, kPeriod));
 }
 
+namespace {
+
+// The old Disconnect remains committed when the next call starts in the same control step.
+void checkRedialControls(const Station& a, std::size_t first, wire::StationHash next) {
+    CHECK(a.controls_sent.size() >= first + 2);
+    if (a.controls_sent.size() < first + 2) return;
+    const auto& disconnect = a.controls_sent[first];
+    CHECK(disconnect.control == session::ControlJob::Disconnect);
+    CHECK(disconnect.peer == wire::hashCallsign(callsignOf("W1AW")));
+    for (std::size_t i = first + 1; i < a.controls_sent.size(); ++i) {
+        const auto& connect = a.controls_sent[i];
+        CHECK(connect.control == session::ControlJob::Connect);
+        CHECK(connect.peer == next);
+        CHECK(disconnect.at < connect.at);
+    }
+}
+
+}  // namespace
+
 ULTRA_TEST(aHangUpAndRedialInTheFinalAcksStepLeaveTheNewCallAlone) {
     // Codex on 90b2681a: the final ACK's result is due in the step that also carries a hang-up and
     // a call to C. The same transfer run twice, identically: the first finds the period.
@@ -67,6 +88,7 @@ ULTRA_TEST(aHangUpAndRedialInTheFinalAcksStepLeaveTheNewCallAlone) {
     CHECK(air.at == decided && !a.saw(StationEventKind::FileSent));
     const int sent_before = a.sent;
     const std::size_t events_before = a.events.size();
+    const std::size_t controls_before = a.controls_sent.size();
     CHECK(a.core.hangUp());
     CHECK(a.core.call(callsignOf("K1ABC")));
     (void)runUntil(a, b, air, 30.0, [] { return false; });
@@ -76,6 +98,7 @@ ULTRA_TEST(aHangUpAndRedialInTheFinalAcksStepLeaveTheNewCallAlone) {
     CHECK(a.count(StationEventKind::Calling) == 2 && a.count(StationEventKind::Disconnected) == 1);
     CHECK(a.events.back() == StationEventKind::Calling && a.peers.back() == c);
     CHECK(a.sent >= sent_before + 2);  // B's Disconnect, then C's Connect, on the air
+    checkRedialControls(a, controls_before, c);
     // Nothing of B's transfer from the commands on, the same step's events included (Codex on
     // bfeac66b: from the last Calling on, the range was empty).
     const auto from = a.events.begin() + static_cast<std::ptrdiff_t>(events_before);

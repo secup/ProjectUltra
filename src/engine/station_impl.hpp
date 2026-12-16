@@ -92,6 +92,7 @@ struct KeyedJob {
     wire::AckWord word{};
     std::uint32_t rx_burst = 0;
     std::optional<session::ControlJobInfo> control = std::nullopt;  // a control job's kind, code
+    std::uint32_t data_frames = 0;  // a data job's DATA frames (its descriptor apart)
 };
 
 // Whether two acceptances are the same session's: the kind and peer, and while FromPeer the

@@ -9,7 +9,8 @@ namespace ultra::session {
 
 std::optional<ControlJobInfo> CallControl::nextJob() const {
     if (jobs_.empty()) return std::nullopt;
-    return ControlJobInfo{jobs_.front().kind, jobs_.front().code};
+    const Queued& next = jobs_.front();
+    return ControlJobInfo{next.kind, next.to, next.code};
 }
 
 std::optional<tx::TxJob> CallControl::takeJob() {

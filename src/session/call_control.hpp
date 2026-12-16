@@ -117,10 +117,12 @@ enum class ControlJob : std::uint8_t {
     Ident,
 };
 
-// The next job to take (monitoring, sweeps): its kind, and the short code a ShortConnect or
+// The next job to take (monitoring, sweeps): its kind, the station it goes to (the call's when it
+// was queued; an answer signature's is none), and the short code a ShortConnect or
 // ShortConnectAck goes at (empty for every other frame: a signature's code is its kind's).
 struct ControlJobInfo {
     ControlJob kind;
+    wire::StationHash to;
     std::optional<wire::ControlCode> code;
 };
 
