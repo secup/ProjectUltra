@@ -16,11 +16,23 @@ std::size_t overlapSaveLength(std::size_t taps) {
     return length;
 }
 
+// Halved while its block, length - taps + 1, exceeds max_block and half still holds the taps: the
+// longest such length is the cheapest per sample.
+std::size_t boundedLength(std::size_t taps, std::size_t max_block) {
+    std::size_t length = overlapSaveLength(taps);
+    while (length - taps + 1 > max_block && length / 2 >= taps)
+        length /= 2;
+    return length;
+}
+
 }  // namespace
 
-FftFir::FftFir(std::span<const Complex> taps)
+// A block never exceeds its FFT, so this bound keeps the default length.
+FftFir::FftFir(std::span<const Complex> taps) : FftFir(taps, overlapSaveLength(taps.size())) {}
+
+FftFir::FftFir(std::span<const Complex> taps, std::size_t max_block)
     : taps_(taps.size()),
-      fft_(overlapSaveLength(taps.size())),
+      fft_(boundedLength(taps.size(), max_block)),
       block_(fft_.length() - taps.size() + 1),
       taps_spectrum_(fft_.length()),
       window_(fft_.length()),

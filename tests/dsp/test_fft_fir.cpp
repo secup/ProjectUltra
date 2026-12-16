@@ -98,4 +98,36 @@ ULTRA_TEST(fftFirIgnoresChunking) {
     }
 }
 
+// A bounded block is the same convolution at the shorter delay: 101 taps take a 256-point FFT
+// (block 156) unbounded, a 128-point one (block 28) under a 40-sample bound, and no shorter FFT
+// holds them, so a bound below 28 still gets 28.
+ULTRA_TEST(aBoundedFftFirIsTheSameConvolutionAtItsShorterDelay) {
+    const std::vector<Complex> taps = randomSignal(101, 19);
+    const std::vector<Complex> input = randomSignal(3000, 23);
+    CHECK(FftFir(taps).blockSamples() == 156U);
+    CHECK(FftFir(taps, 156).blockSamples() == 156U);
+    CHECK(FftFir(taps, 155).blockSamples() == 28U);
+    CHECK(FftFir(taps, 1).blockSamples() == 28U);
+    FftFir fir(taps, 40);
+    std::vector<Complex> output(input.size());
+    fir.process(input, output);
+    const std::size_t delay = fir.blockSamples();
+    for (std::size_t n = 0; n < input.size(); ++n) {
+        std::complex<double> expected = 0.0;
+        for (std::size_t k = 0; k < taps.size() && k + delay <= n; ++k) {
+            expected += std::complex<double>(taps[k]) * std::complex<double>(input[n - k - delay]);
+        }
+        CHECK_NEAR(std::abs(std::complex<double>(output[n]) - expected), 0.0,
+                   kFftRoundOffBound * 30.0);  // 101 rounded terms per sample
+    }
+    std::vector<Complex> chunked(input.size());
+    FftFir again(taps, 40);
+    for (std::size_t start = 0; start < input.size(); start += 7) {
+        const std::size_t count = std::min<std::size_t>(7, input.size() - start);
+        again.process(std::span(input).subspan(start, count),
+                      std::span(chunked).subspan(start, count));
+    }
+    CHECK(chunked == output);  // bit for bit
+}
+
 }  // namespace ultra::dsp

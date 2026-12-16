@@ -14,8 +14,12 @@ namespace ultra::dsp {
 
 class FftFir {
    public:
-    // taps must not be empty.
+    // taps must not be empty. The FFT is the smallest power of two at least twice the filter.
     explicit FftFir(std::span<const Complex> taps);
+    // The same filter with its delay, one block, at most max_block samples where the taps allow:
+    // the cheapest FFT whose block fits, never shorter than the taps (blockSamples() says what it
+    // got). A shorter FFT costs more work per sample; a latency bound pays for it.
+    FftFir(std::span<const Complex> taps, std::size_t max_block);
 
     // Output sample n is sum_k taps[k] * input[n - k - blockSamples()]: the convolution, late by
     // one block, which is the delay that lets every sample leave as soon as it enters.
