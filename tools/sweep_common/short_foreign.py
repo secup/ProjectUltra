@@ -9,7 +9,7 @@ from collections import Counter, defaultdict, namedtuple
 
 HEADER = ("run_id,cell,seed,kind,type,channel,snr_db,mode,station_hash,deaf_class,answer_bits,"
           "wanted_snr_db,foreign_tx,chirps,candidates,decode_reads,decode_rereads,wrong_accepts,"
-          "keyed,wanted_missed,noise_s,min_margin,signature_readings").split(",")
+          "keyed,raw_keyed,wanted_missed,noise_s,min_margin,signature_readings").split(",")
 SIDE = "run_id,cell,seed,index,role,margin".split(",")
 Trial = namedtuple("Trial", HEADER)
 Reading = namedtuple("Reading", SIDE)
@@ -94,7 +94,10 @@ def check_trial(row, seed):
         if (row.snr_db != "20" or row.wanted_missed not in ("0", "1")
                 or row.wanted_snr_db not in {str(i) for i in range(-10, 11, 2)}):
             raise ValueError("missing near/far outcome or invalid level")
-    elif row.wanted_snr_db or row.wanted_missed:
+        invited = number(row.raw_keyed) - number(row.keyed)
+        if invited < 0 or invited > int(row.wanted_missed == "0"):
+            raise ValueError("inconsistent near/far transmission count")
+    elif row.wanted_snr_db or row.wanted_missed or row.raw_keyed:
         raise ValueError("unexpected wanted signal")
     if row.kind == "noise":
         block = (seed - BLOCKS["noise"][0]) // 24
@@ -157,20 +160,18 @@ def read(paths, sides):
             if not number(row.signature_readings) and minimum is not None:
                 raise ValueError("margin without a reading")
             counts = {key: number(getattr(row, key)) for key in COUNTS}
-            invited = int(row.wanted_missed == "0")
-            if counts["keyed"] > counts["wrong_accepts"] + invited:
-                raise ValueError("reply without a decoded frame")
         except ValueError as error:
             raise ValueError(f"seed {seed}: {error}") from error
         counts.update(trials=1, missed=int(row.wanted_missed or "0"))
         if row.kind == "noise":
             noise[seed] = row
         elif row.kind == "near_far":
+            counts["raw_keyed"] = number(row.raw_keyed)
             totals[int(row.wanted_snr_db)].update(counts)
         if row.kind in ("mixture", "noise"):
             totals[row.kind, row.channel].update(counts)
         totals[row.kind].update(counts)
-        if counts["wrong_accepts"]:
+        if counts["wrong_accepts"] or counts["keyed"]:
             incidents.append((seed, row.kind, row.min_margin))
     if pending:
         raise ValueError(f"missing seed {min(pending)} ({len(pending)} absent)")
@@ -180,9 +181,9 @@ def read(paths, sides):
 
 def summary(label, counts):
     # The rule of three applies to independent opportunities. A simultaneous pair
-    # shares a draw. Near/far can also have a legitimate reply to the wanted signal.
+    # shares a draw. Only uninvited key-downs enter the table.
     trials = counts["trials"]
-    events = counts["wrong_accepts"] if label == "near_far" else counts["keyed"]
+    events = counts["keyed"]
     upper = f"{3 / trials:.8g}" if trials and not events else "-"
     return " ".join(map(str, ("Q1", label, trials, *(counts[k] for k in COUNTS), upper)))
 
@@ -197,9 +198,10 @@ def report(paths, sides):
     for kind in BLOCKS:
         if kind not in ("mixture", "noise"):
             lines.append(summary(kind, totals[kind]))
-    lines.append("Q1 wanted_snr_db wanted_trials wanted_missed")
+    lines.append("Q1 wanted_snr_db wanted_trials wanted_missed raw_keyed")
     for db in range(-10, 11, 2):
-        lines.append(f'Q1 {db} {totals[db]["trials"]} {totals[db]["missed"]}')
+        level = totals[db]
+        lines.append(f'Q1 {db} {level["trials"]} {level["missed"]} {level["raw_keyed"]}')
     lines.append("Q1 Noise labels allocate hours. Fading has no effect without a signal.")
     lines.append("Q1 channel hours chirps candidates reads rereads accepts keyed "
                  "zero_accept_bound_per_hour readings scored")

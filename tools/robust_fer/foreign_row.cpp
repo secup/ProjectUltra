@@ -105,15 +105,19 @@ void ForeignTables::write(const ForeignPlan& plan, std::uint64_t seed,
     } else {
         if (reply.noise_s != 3600) throw std::runtime_error("incomplete noise stream");
         // No signal traverses a fading path. The label assigns the exposure only.
-        constexpr std::array kNames{"awgn", "good", "moderate", "poor"};
-        out << "noise," << kNames.at((seed - 1'060'000) / 24) << ",,idle,,,,,0";
+        out << "noise," << noiseChannel(seed) << ",,idle,,,,,0";
     }
     const wire::Signature* wanted = nullptr;
     if (point && point->other && point->other->wanted) wanted = &point->other->signature;
     const bool hit = wanted && wantedHit(reply, *wanted);
     if (hit && !reply.decoded) throw std::runtime_error("missing decoded frame");
+    const bool invited = hit && reply.replied;
+    if (invited && !reply.keyed) throw std::runtime_error("missing invited key-down");
     out << ',' << work.chirps << ',' << work.candidates << ',' << work.reads << ',' << work.rereads
-        << ',' << reply.decoded - static_cast<std::size_t>(hit) << ',' << reply.keyed << ',';
+        << ',' << reply.decoded - static_cast<std::size_t>(hit) << ','
+        << reply.keyed - static_cast<std::size_t>(invited) << ',';
+    if (wanted) out << reply.keyed;
+    out << ',';
     if (wanted) out << static_cast<int>(!hit);
     out << ',';
     if (!point) out << reply.noise_s;

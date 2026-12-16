@@ -90,10 +90,16 @@ void checkWanted() {
         return out.str();
     };
     const std::string prefix = "r,test,1,near_far,call,awgn,20,window,123456,2,,-10,1,0,0,0,0,";
-    if (render(sent) != prefix + "0,1,0,,,0\n") throw std::runtime_error("wanted frame miscounted");
+    if (render(sent) != prefix + "0,1,1,0,,,0\n")
+        throw std::runtime_error("wanted frame miscounted");
+    row.reply.replied = true;
+    if (render(sent) != prefix + "0,0,1,0,,,0\n") throw std::runtime_error("charged invited reply");
+    row.reply.keyed = 2;
+    if (render(sent) != prefix + "0,1,2,0,,,0\n") throw std::runtime_error("lost extra key-down");
+    row.reply.keyed = 1;
     auto wrong = sent;
     ++wrong.deaf_after_class;
-    const auto miss = prefix + "1,1,1,,,0\n";
+    const auto miss = prefix + "1,1,1,1,,,0\n";
     if (render(wrong) != miss || render(std::nullopt) != miss)
         throw std::runtime_error("wrong class or late hit");
     wrong = sent;
@@ -145,6 +151,15 @@ void checkWorkers() {
 
 }  // namespace
 
+const char* noiseChannel(std::uint64_t seed) {
+    constexpr auto kNoise = kRanges.back();
+    constexpr std::array kNames{"awgn", "good", "moderate", "poor"};
+    static_assert(!kNoise.kind && kNoise.count % kNames.size() == 0);
+    if (seed < kNoise.first || seed - kNoise.first >= kNoise.count)
+        throw std::out_of_range("not a noise seed");
+    return kNames.at((seed - kNoise.first) / (kNoise.count / kNames.size()));
+}
+
 // Exercise the public schemas with constructed observations, without running
 // a registered trial or creating an outcomes file.
 void checkForeignSweep() {
@@ -174,7 +189,7 @@ void checkForeignSweep() {
     std::ostringstream out;
     std::ostringstream side;
     ForeignTables{out, side, "r"}.write(*plan, plan->first, row);
-    if (out.str() != "r,test,1060095,noise,noise,poor,,idle,,,,,0,2,2,4,0,0,0,,3600,-4.5,2\n" ||
+    if (out.str() != "r,test,1060095,noise,noise,poor,,idle,,,,,0,2,2,4,0,0,0,,,3600,-4.5,2\n" ||
         side.str() != "r,test,1060095,0,call,-4.5\nr,test,1060095,1,call,\n")
         throw std::runtime_error("noise table or margin mismatch");
     args[5] = "2";

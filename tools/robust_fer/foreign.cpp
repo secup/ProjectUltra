@@ -91,9 +91,10 @@ SampleTime callEnd(sim::Air& air, sweep::Station& listener, const wire::Callsign
     std::array<Event, 16> events{};
     while (air.now() < engine::kMaxBurstSamples) {
         air.run(period);
-        for (const auto& event : std::span(events).first(listener.core.poll(events)))
-            if (event.kind == Kind::ControlSent && event.control == Job::CallSignature)
-                return event.at;
+        // Consume the key-down itself, even if ControlSent filled the previous poll.
+        while (const auto n = listener.core.poll(events))
+            for (const auto& event : std::span(events).first(n))
+                if (event.kind == Kind::FrameSent) return event.at;
     }
     throw std::runtime_error("listener never keyed the call signature");
 }
@@ -124,16 +125,15 @@ void observe(StationReply& out, const Event& event, bool window,
                                    work.signatures.end());
     }
     if (event.kind == Kind::FrameHeard) {
-        ++out.heard;
         if (event.frame_kind != rx::RxEventKind::FrameDecoded) return;
         ++out.decoded;
         const auto role = window ? wire::SignatureKind::Answer : wire::SignatureKind::Call;
         if (event.code != tx::signatureCode(role)) return;
-        ++out.accepted;
         if (out.decoded == 1 && signal && timely(event, *signal, role)) out.first = event.signature;
     }
     const auto reply = window ? Job::ShortConnect : Job::AnswerSignature;
-    if (event.kind == Kind::ControlSent && event.control == reply) ++out.keyed;
+    if (event.kind == Kind::ControlSent && event.control == reply && out.first) out.replied = true;
+    if (event.kind == Kind::FrameSent) ++out.keyed;
 }
 
 }  // namespace
@@ -149,7 +149,7 @@ void checkStationReports() {
     event.work.candidates = 3;
     StationReply out;
     observe(out, event, false);
-    if (out.heard || out.work != event.work)
+    if (out.decoded || out.work != event.work)
         throw std::runtime_error("lost work on push without verdict");
 
     event.kind = Kind::FrameHeard;
@@ -162,6 +162,15 @@ void checkStationReports() {
     observe(out, event, false, kSignal);
     if (!out.first || out.work != event.work)
         throw std::runtime_error("lost timely signature or charged work twice");
+    // A control and its FrameSent are one key-down. A second, unlabelled one counts too.
+    Event sent{};
+    sent.kind = Kind::ControlSent;
+    sent.control = Job::AnswerSignature;
+    observe(out, sent, false);
+    sent.kind = Kind::FrameSent;
+    observe(out, sent, false);
+    observe(out, sent, false);
+    if (out.keyed != 2 || !out.replied) throw std::runtime_error("wrong key-down count");
     StationReply late;
     ++event.at;
     observe(late, event, false, kSignal);
