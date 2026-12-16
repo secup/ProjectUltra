@@ -16,8 +16,8 @@ enum class Waveform : std::uint8_t { Fsk16, Dpsk, Ofdm, Spread };
 inline constexpr std::size_t kWaveformCount = static_cast<std::size_t>(Waveform::Spread) + 1;
 
 // Every modulation a frame uses. Dbpsk carries the robust waveform's control frames (the Connect)
-// and is no data rung. Spread is the spread robust modem's, rung 1's data modem (phy.md, The
-// spread robust modem).
+// and is no data rung. Spread is the spread robust modem's, rungs 1 and 2's data modem (phy.md,
+// The spread robust modem).
 enum class Modulation : std::uint8_t {
     Fsk16,
     Dbpsk,
@@ -74,12 +74,13 @@ struct Rung {
     CodeRate rate;
 };
 
-// Codes are grouped by waveform, slowest first within one. Rung 1 is the spread modem's: its
-// 480-bit block in 2240 air bits (rate 3/14), 160 spread blocks, the airtime of 16-FSK R1/4's
-// 480 symbols (phy.md, The spread robust modem).
+// Codes are grouped by waveform, slowest first within one. Rungs 1 and 2 are the spread modem's,
+// its 480-bit block in the spread blocks of a 10.24 s and a 5.12 s slot (16-FSK R1/4's and R1/2's
+// airtime): 160 blocks of 14 air bits, 2240 (rate 3/14), and 80, 1120 (rate 3/7). One modem at one
+// spreading factor, so a soft bit reads alike on either rung (phy.md, Rung 2 on the spread modem).
 inline constexpr std::array<Rung, 13> kRungs = {{
     {{1}, Waveform::Spread, Modulation::Spread, {3, 14}},
-    {{2}, Waveform::Fsk16, Modulation::Fsk16, {1, 2}},
+    {{2}, Waveform::Spread, Modulation::Spread, {3, 7}},
     {{3}, Waveform::Dpsk, Modulation::Dqpsk, {1, 4}},
     {{4}, Waveform::Ofdm, Modulation::Qpsk, {1, 4}},
     {{5}, Waveform::Ofdm, Modulation::Qpsk, {1, 2}},
