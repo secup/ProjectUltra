@@ -6,6 +6,18 @@ Measurement harnesses on the modem's own modules: they transmit with `tx`, recei
 simulate with `sim`, and never hold a private copy of any of them (SPEC, tools). Each is one
 executable under `tools/`, built with the modules.
 
+## Statistics
+
+The short-call study uses one-sided limits from `tools/sweep_common/sweep_statistics.py`.
+`clopper_pearson_upper` bounds false key-downs (Q1) and deliveries lost with the short call (Q4).
+`clopper_pearson_lower` bounds decode rates at the chosen code (Q3) and on the first burst (Q5).
+Q2 uses `tango_paired_upper` for frame 3 success minus signature success on the same seeds.
+For Q4, pass one difference in capped delivery time per seed (short minus full) to
+`stratified_paired_interval`. It resamples within each cell and weights cells equally. Q4 requires
+the central 95 % interval's `high_975` below zero. The separate `upper_95` is one-sided.
+Compare all limits before rounding. `ack_probe` and `ofdm_fer` report two-sided Wilson limits
+from `sweep::wilson`.
+
 ## frame_probe
 
 Known robust frames over an analog path, real or simulated, without any protocol: both ends draw
