@@ -603,6 +603,8 @@ Measured on 200 ACKs a point, seeds 56801-57000:
 
 - The short ACK carries 2.3 dB less energy. Its 10 % point is about 1.5 dB worse on AWGN and about
   3.6 dB worse on Good. At fast-mode SNRs it keeps 10-20 dB of margin.
+- The short row's timing was not given; Measurements item 1 re-measures it on the production
+  receiver with the timing searched (`ack_probe fer --ack short`).
 - 0/200 bounds a loss rate only at 1.9 % (95 %). The rule below needs loss differences resolved to
   about a percent, so these numbers are a starting point, not evidence for the table.
 - **The saving is 0.640 s of key-down a round.** A round is the burst, the ACK, and about 0.5 s of
@@ -681,6 +683,10 @@ and the seed split go on the PR before any data.
 1. Per-shape ACK loss on the fixed production receiver (`ack_probe`, cheap): the four design
    channels at each rung's r and r - 1, and the forward / return asymmetry. These admit or refuse
    each rung's short ACK; every point keeps its own guardrail.
+   Beside them, false acceptance on noise per window for each shape (`ack_probe noise --ack
+   short`), which must stay at the full ACK's level: the short word is 42 symbols, not 72, so the
+   window's noise law, its early-decision threshold and the rate at which blocks reach the check
+   all differ, and the 2^-24 bound per block does not settle the rate per window.
 2. One paired `transfer_sweep` A/B, the table against full only, 16 KB, the four channels at r,
    r - 1 and the falling ramp through the step-down region (condition c), plus one asymmetric
    forward / return check. Whole seeds paired; call-weighted goodput (useful verified bits over
