@@ -28,14 +28,6 @@ namespace {
 
 constexpr SampleTime kChunk = 4800;  // the air runs this long between looks at the events
 
-std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
-    std::vector<std::uint8_t> file(bytes);
-    std::uint64_t state = 0xF11E ^ seed;
-    for (std::uint8_t& byte : file)
-        byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
-    return file;
-}
-
 // One end's view of the transfer, from its events, on its own card's clock.
 struct End {
     SampleTime connected_at = -1;
@@ -202,6 +194,18 @@ double elapsedS(const TransferResult& result, const End& sender, const End& rece
 
 }  // namespace
 
+std::vector<std::uint8_t> callFile(std::size_t bytes, std::uint64_t seed, std::size_t call) {
+    std::uint64_t state = 0xF11E ^ seed;
+    if (call > 0) {
+        std::uint64_t tag = (std::uint64_t{0xCA11} << 48) ^ call;
+        state ^= splitmix64Next(tag);  // the call's own stream, apart from every seed's call 0
+    }
+    std::vector<std::uint8_t> file(bytes);
+    for (std::uint8_t& byte : file)
+        byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
+    return file;
+}
+
 double goodputBps(const TransferResult& result, std::size_t file_bytes) {
     const double span = result.sent_s - result.connected_s;
     if (!result.delivered || !(span > 0.0)) return 0.0;
@@ -305,7 +309,7 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
     std::vector<std::vector<std::uint8_t>> files;
     for (std::size_t k = 0; k < scene.calls.size(); ++k) {
         const SceneCall& call = scene.calls[k];
-        files.push_back(fileOf(cell.file_bytes, seed + k));
+        files.push_back(callFile(cell.file_bytes, seed, k));
         Station& caller = *on_air.stations[call.caller];
         if (!caller.core.sendFile(files.back()) ||
             !caller.core.call(on_air.settings[call.callee].callsign))

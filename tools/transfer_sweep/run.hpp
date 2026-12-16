@@ -101,6 +101,11 @@ struct TransferResult {
     std::vector<StudyCall> calls;
 };
 
+// The file call `call` of the trial on `seed` sends: random bytes, call 0's from the seed as
+// before, every other call's from its own stream of the same seed, so no call of any trial sends
+// another's file (a trial's call 1 on seed + 1 was the next trial's call 0, Codex on fe211762).
+std::vector<std::uint8_t> callFile(std::size_t bytes, std::uint64_t seed, std::size_t call);
+
 // The file's bits over the sender's Connected to its FileSent: the sender's whole transfer, every
 // resend and turnaround in it (v1's gate reported the same span). 0 unless delivered.
 double goodputBps(const TransferResult& result, std::size_t file_bytes);

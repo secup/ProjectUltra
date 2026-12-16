@@ -12,6 +12,7 @@
 #include "fec/rs16.hpp"
 #include "phy/robust_family.hpp"
 #include "rx/data_shape.hpp"
+#include "transfer_sweep/run.hpp"
 #include "transfer_sweep/scene.hpp"
 #include "transfer_sweep/study.hpp"
 #include "tx/control_tx.hpp"
@@ -135,6 +136,15 @@ ULTRA_TEST(theSceneCallsignsHashApartButTheSharedOne) {
     CHECK(hashOf(shared.callsigns[3]) == hashOf(shared.callsigns[1]));
     CHECK(sceneOf(Contention::TwoCalls, 0).calls.size() == 2);
     CHECK(contentionOf("two_callers") == Contention::TwoCallers && !contentionOf("two"));
+}
+
+// Codex's case: 20 consecutive two-call trials gave 21 distinct files of 40.
+ULTRA_TEST(everyCallOfEveryTrialSendsItsOwnFile) {
+    std::set<std::vector<std::uint8_t>> files;
+    for (std::uint64_t seed = 1000; seed < 1020; ++seed)
+        for (std::size_t call = 0; call < 2; ++call)
+            files.insert(callFile(256, seed, call));
+    CHECK(files.size() == 40);
 }
 
 ULTRA_TEST(aCleanShortCallPassesEveryCheck) {
