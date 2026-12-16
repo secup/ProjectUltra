@@ -11,7 +11,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import short_call as study  # noqa: E402
-from test_short_call import CASES, write_rows  # noqa: E402
+from short_fixtures import CASES, write_rows  # noqa: E402
 
 HEADER = "file_bytes,cell,start,count,arms,calls\n"
 PLAN = ("256,awgn_0,3,3,00+11,1\n256,twocalls_awgn_0,6,1,00+11,2\n"

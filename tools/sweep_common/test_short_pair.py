@@ -20,6 +20,23 @@ def write(path, rows):
         writer.writerows(rows)
 
 
+def paired_rows():
+    """At the AWGN limit, one extra discordant pair changes the verdict."""
+    rows = []
+    for j, channel in enumerate(("awgn", "good", "moderate", "poor")):
+        for k, role in enumerate(("call", "answer")):
+            start = 1070000 + 2000 * j + 1000 * k
+            for i in range(1000):
+                if j == 0:
+                    n = 72 + k
+                    third, sig = i < n, n <= i < 2 * n
+                else:
+                    third, sig = k == 0, k == 1
+                rows.append(["v", "test", start + i, role, channel, -10 if j else -14,
+                             336, int(sig), int(third)])
+    return rows
+
+
 class PairTests(unittest.TestCase):
     def test_sustained_crossing_and_rounding(self):
         # The crossings are -9.75, -9.25 and -9.70. The last must round up.
@@ -72,18 +89,7 @@ class PairTests(unittest.TestCase):
             plan = study.report([fit], None)
             self.assertIn("Q2 awgn -14 at_or_below 1070000 1071000", plan)
             self.assertIn("Q2 poor -10 at_or_below 1076000 1077000", plan)
-            rows = []
-            for j, channel in enumerate(("awgn", "good", "moderate", "poor")):
-                for k, role in enumerate(("call", "answer")):
-                    start = 1070000 + 2000 * j + 1000 * k
-                    for i in range(1000):
-                        if j == 0:
-                            n = 72 + k
-                            third, sig = i < n, n <= i < 2 * n
-                        else:
-                            third, sig = k == 0, k == 1
-                        rows.append(["v", "test", start + i, role, channel, -10 if j else -14,
-                                     336, int(sig), int(third)])
+            rows = paired_rows()
             write(paired, reversed(rows))
             lines = study.report([fit], [paired])
             self.assertEqual([line.split()[-1] for line in lines[-9:-5]],

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Short-call planning against constructed outcomes, independent of the simulation."""
-import io
 import os
 import sys
 import unittest
@@ -13,42 +12,30 @@ sys.path.insert(0, os.fspath(HERE))
 import short_plan as plan  # noqa: E402
 import short_call as study  # noqa: E402
 import short_manifest as manifest  # noqa: E402
+from short_fixtures import CASES, results, walk  # noqa: E402
 
 
-def results(blocks, base, change):
-    for size, cell, start, count in blocks:
-        key = cell.removeprefix("topup_")
-        channel, snr, dial, ppm, mode, scene, _ = manifest.GRID[key]
-        arms, calls = manifest.layout(size, cell)
-        for seed in range(start, start + count):
-            for a, b in arms:
-                for call in range(calls):
-                    row = base._replace(file_bytes=size, cell=cell, seed=seed, call=call,
-                                        channel=channel, snr_db=snr, dial_hz=dial, clock_ppm=ppm,
-                                        keying=mode, contention=scene, caller_short=a,
-                                        callee_short=b)
-                    yield change(row)
-
-
-def walk(generator, base, change):
-    all_blocks, rows = [], []
-    blocks = next(generator)
-    while True:
-        all_blocks.extend(blocks)
-        batch = list(results(blocks, base, change))
-        rows.extend(batch)
-        try:
-            blocks = generator.send(batch)
-        except StopIteration:
-            break
-    manifest.check(io.StringIO(plan.roster(all_blocks)), rows)
-    return all_blocks, rows
+def expected_transfers(first, stop, never):
+    """Reference the protocol's single-trial round robin independently of batching."""
+    counts = Counter()
+    expected = []
+    seed = first
+    while seed < stop and any(counts[c] < 100 for c in manifest.CHANNELS):
+        for cell in manifest.CODE_CELLS:
+            ch = manifest.GRID[cell][0]
+            if counts[ch] >= 100 or seed >= stop:
+                continue
+            expected.append((4096, cell, seed, 1))
+            if not never and seed % 3 and seed % 5 and seed % 7:
+                counts[ch] += 1
+            seed += 1
+    return expected, counts
 
 
 class PlanTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.base = study.read([HERE / "short_call_cases.csv"])[0]
+        cls.base = study.read([CASES])[0]
 
     def test_grid_and_arms(self):
         first = next(plan.messages("messages"))
@@ -125,17 +112,7 @@ class PlanTests(unittest.TestCase):
                                       burst1_named=int(not never and r.seed % 3 != 0))
 
                 actual, _ = walk(plan.transfers(phase), self.base, change)
-                counts = Counter()
-                expected = []
-                seed = first
-                while seed < stop and any(counts[c] < 100 for c in manifest.CHANNELS):
-                    for cell in manifest.CODE_CELLS:
-                        ch = manifest.GRID[cell][0]
-                        if counts[ch] < 100 and seed < stop:
-                            expected.append((4096, cell, seed, 1))
-                            if not never and seed % 3 and seed % 5 and seed % 7:
-                                counts[ch] += 1
-                            seed += 1
+                expected, counts = expected_transfers(first, stop, never)
                 self.assertEqual(actual, expected)
                 if never:
                     self.assertEqual(len(actual), 2000)

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Short-call analysis on constructed outcomes only."""
 import contextlib
-import csv
 import itertools
 import io
 import os
@@ -19,20 +18,7 @@ sys.path.insert(0, HERE)
 import short_call as study  # noqa: E402
 import short_plan as plan  # noqa: E402
 from short_manifest import FULL, SHORT  # noqa: E402
-
-CASES = os.path.join(HERE, "short_call_cases.csv")
-
-
-def fixture_plan(rows):
-    """Supply a plan for existing score fixtures. Roster tests use independent files."""
-    out = io.StringIO()
-    writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(study.manifest.HEADER)
-    for size, cell, seed in sorted({(r.file_bytes, r.cell, r.seed) for r in rows}):
-        arms, calls = study.manifest.layout(size, cell)
-        writer.writerow((size, cell, seed, 1, "+".join(f"{a}{b}" for a, b in arms), calls))
-    out.seek(0)
-    return out
+from short_fixtures import CASES, fixture_plan, write_rows  # noqa: E402
 
 
 def run_reader(work, path, rows, state=12):
@@ -91,16 +77,6 @@ def grid_rows(base):
                                                burst1_rung=1, burst1_named=int(arm == (1, 1)),
                                                burst1_decoded=1)])
     return rows
-
-
-def write_rows(path, rows):
-    with open(path, "w", encoding="utf-8", newline="") as file:
-        writer = csv.writer(file, lineterminator="\n")
-        writer.writerow(study.HEADER)
-        for row in rows:
-            if not row.delivered and row.time_s == 0:
-                row = row._replace(time_s=None)
-            writer.writerow(f"{float(x):.3f}" if isinstance(x, Fraction) else x for x in row)
 
 
 def complete_sample(base, short):

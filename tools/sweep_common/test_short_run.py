@@ -17,14 +17,13 @@ sys.path.insert(0, os.fspath(HERE))
 import short_run as runner  # noqa: E402
 import short_call as study  # noqa: E402
 import short_plan as plan  # noqa: E402
-from test_short_call import fixture_plan, write_rows  # noqa: E402
-from test_short_plan import results, walk  # noqa: E402
+from short_fixtures import CASES, fixture_plan, results, walk, write_rows  # noqa: E402
 
 
 class RunnerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.base = study.read([HERE / "short_call_cases.csv"])[0]
+        cls.base = study.read([CASES])[0]
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
