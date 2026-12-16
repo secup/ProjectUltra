@@ -81,7 +81,7 @@ ULTRA_TEST(aStrongDisconnectWaitsForItsWholeCode) {
         std::array<bool, 3> tried{};
         const auto check = [&](std::span<const std::uint8_t> info, const fec::CodeSpec& read) {
             for (std::size_t i = 0; i < shapes.size(); ++i)
-                if (rx::sameCode(shapes[i].code, read)) tried[i] = true;
+                if (shapes[i].code == read) tried[i] = true;
             return peer(info, read);
         };
         rx::RobustReceiver receiver(sync::kWideChirp, shapes, check);
@@ -112,7 +112,7 @@ ULTRA_TEST(knownBitsApplyOnlyToTheirCode) {
         std::vector<rx::RxEvent> events;
         receiver.push(heard.audio, events);
         CHECK(events.size() == 1 && events[0].info == sent.infos[0]);
-        CHECK(receiver.work().reads == (rx::sameCode(mask_code, code) ? 2U : 1U));
+        CHECK(receiver.work().reads == (mask_code == code ? 2U : 1U));
     }
 }
 

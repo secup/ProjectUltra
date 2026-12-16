@@ -15,7 +15,7 @@ bool ControlCheck::operator()(std::span<const std::uint8_t> info, const fec::Cod
     if (kind_ == Acceptance::None) return false;
     if (kind_ == Acceptance::FirstContact)
         return wire::firstContactAccepts(info, &me_) &&
-               rx::sameCode(code, tx::controlCode(tx::kControlModulation, wire::kLongContentBytes));
+               code == tx::controlCode(tx::kControlModulation, wire::kLongContentBytes);
 
     if (info.size() != wire::kShortContentBytes + wire::kCrcBytes &&
         info.size() != wire::kLongContentBytes + wire::kCrcBytes)
@@ -25,8 +25,8 @@ bool ControlCheck::operator()(std::span<const std::uint8_t> info, const fec::Cod
     const auto content = std::span(buffer).first(wire::contentBytes(info.size()));
     wire::openInfoBlock(info, content);
     const auto frame = wire::parseControl(content);
-    return frame && rx::sameCode(code, tx::controlCode(tx::kControlModulation,
-                                                       wire::controlContentBytes(frame->body)));
+    return frame &&
+           code == tx::controlCode(tx::kControlModulation, wire::controlContentBytes(frame->body));
 }
 
 }  // namespace ultra::session

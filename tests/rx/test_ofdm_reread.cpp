@@ -49,7 +49,7 @@ struct Sent {
                                 .chirp_cfo_hz = 7.3,
                                 .phantom_bound_hz = 10.0};
         const auto accepts = [&](std::span<const std::uint8_t> info, const fec::CodeSpec& code) {
-            CHECK(sameCode(code, codec.spec()));
+            CHECK(code == codec.spec());
             return !refuse_all && std::ranges::equal(info, air.info);
         };
         OfdmFrameReader reader(front, std::span(&candidate, 1), origin, accepts, options);
