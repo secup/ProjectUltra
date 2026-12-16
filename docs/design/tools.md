@@ -104,11 +104,11 @@ Pi5 (player) -> IONOS channel simulator -> the recording laptop.
 2. Set the IONOS: AWGN, a dial SNR, offset 0. Start recording on the laptop at 48 kHz (any
    recorder that writes a WAV, or the Windows capture probe's raw `.f32`), then play the file on
    the Pi5 (`aplay -D <device> probe.wav`), and stop the recording after it ends.
-3. Read the IONOS's input level while the first frame plays. Every frame leaves at the same peak.
-   The first one, the 16-FSK connect, has a constant envelope from 2.0 to 10.1 s into the file, so
-   it reads like a sine at the peak:
-   - with firmware 2.06, `INPUT_MVPP_MAXHOLD` (`STATUS`);
-   - on older firmware, the front panel's `Lvl`, read by eye (write down that it was).
+3. Read the IONOS input peak V in mV p-p during the first long spread frame. With the
+   default lead, the frame starts at 2.000 s and ends at 9.365 s. The chirp has gaps
+   between sweeps. Use the peak reading over the frame.
+   - With firmware 2.06 use `INPUT_MVPP_MAXHOLD` (`STATUS`).
+   - With older firmware read the front panel's `Lvl` by eye and record that method.
 4. `frame_probe read --in capture.wav --ionos-dial-db D --ionos-input-mvpp V`.
 
 The IONOS's dial is the S:N of a 1000 mV p-p sine over its fixed noise floor, so the channel SNR
@@ -117,8 +117,9 @@ waveform; `read` prints its readings against that. Then `frame_probe sim --snr-d
 SNR gives the simulator's prediction: the decoded counts, the SNR and the CFO should agree, and
 where they do not, the simulator (or the reading) is what is wrong.
 
-Measured (2026-12-13, the IONOS on firmware it set itself: MPG 20, CCIR Good, two paths 0.5 ms apart;
-no serial control, so the level, not the dial, set the SNR):
+The 2026-12-13 measurements below used the retired six-shape plan. The IONOS selected
+MPG 20, CCIR Good, with two paths 0.5 ms apart. Without serial control, the measured
+level set the SNR.
 
 - The truth: a 16-tone multitone at peak 0.38 played for 4 minutes before the frames, its received
   power over the noise of the pre-roll, on our scale (PEP = peak^2 / 2, its PEP 6.77 dB over its
