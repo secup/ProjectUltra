@@ -7,6 +7,7 @@
 // modulations its carrier SNR does, through the two waveforms' carrier SNRs at one channel SNR.
 
 #include <array>
+#include <cstddef>
 #include <optional>
 
 #include "base/rung.hpp"
@@ -52,25 +53,33 @@ struct RobustCurves {
 inline constexpr std::array<RobustCurves, 3> kRobustCurves = {{
     {{1}, {0.260, 0.024}, {2.83, 0.75}},  // spread R3/14
     {{2}, {0.500, 0.022}, {8.27, 0.24}},  // 16-FSK R1/2
-    {{3}, {0.336, 0.016}, {3.00, 0.26}},  // DQPSK R1/4
+    {{3}, {0.335, 0.016}, {3.00, 0.26}},  // DQPSK R1/4
 }};
 
 // The curves of a robust rung; nullopt for any other code.
 std::optional<RobustCurves> robustCurves(RungCode rung);
 
-// The carrier SNR each robust modem's DATA frames read at 0 dB channel SNR on AWGN (the chirp's
-// PEP over the noise in 3 kHz), one row per robust modem in phy::kRobustModulations' order: 16-FSK,
-// DBPSK, DQPSK, spread. Measured with the curves, the mean over each modem's AWGN frames
-// (docs/design/rate.md, The curves). 16-FSK and the spread modem read on 16-FSK's bin (1024
-// samples), whose ideal is 18.06 dB (10 log10(3000 x 1024 / 48000)), under it by their peak
-// control; DQPSK splits its peak over 8 carriers and averages under it. DBPSK has none: it carries
-// control frames only, so rate weighs no DBPSK reading (the connect pick, Open, measures its own).
-inline constexpr std::array<std::optional<double>, phy::kRobustModulations.size()>
-    kCarrierOverChannelDb{17.41, std::nullopt, 5.88, 17.42};
+// The dB added to a frame's carrier SNR read at one robust modem to read it on another's scale:
+// row the frame's modem, column the target's, both in phy::kRobustModulations' order (16-FSK,
+// DBPSK, DQPSK, spread). Measured on the curves' frames by rate_curves.py's shift (docs/design/
+// rate.md, Open: Spread's multipath gain): on AWGN the target's carrier SNR over the channel SNR
+// less the source's; on each fading channel the target's own reading less the source's on frames of
+// one seed, where the target's decodes are uncertain. Each pair's is the lowest of the four
+// channels, the one where the source reads highest against the target, so a reading carried over is
+// safe on every channel, as the worst channel's curve is. None on the diagonal (a frame's own
+// modulation reads its bit information) and for DBPSK, which carries control frames only.
+inline constexpr std::size_t kRobustModems = phy::kRobustModulations.size();
+inline constexpr std::array<std::array<std::optional<double>, kRobustModems>, kRobustModems>
+    kCarrierShiftDb{{
+        {{std::nullopt, std::nullopt, -12.03, -0.49}},  // from 16-FSK: DQPSK Good, spread Good
+        {{std::nullopt, std::nullopt, std::nullopt, std::nullopt}},  // from DBPSK
+        {{11.53, std::nullopt, std::nullopt, 10.87}},   // from DQPSK: 16-FSK AWGN, spread Good
+        {{-0.97, std::nullopt, -14.23, std::nullopt}},  // from spread: 16-FSK Poor, DQPSK Good
+    }};
 
-// `modulation`'s row of kCarrierOverChannelDb; none for a modulation without one (DBPSK, and
-// every OFDM modulation, which has no robust row).
-std::optional<double> carrierOverChannelDb(Modulation modulation);
+// kCarrierShiftDb's entry from `source` to `target`; none for a pair without one, and for any
+// modulation with no robust row (every OFDM one).
+std::optional<double> carrierShiftDb(Modulation source, Modulation target);
 
 // The chance `frame` would have decoded at `target`: from its bit information on a rung of its
 // own modulation, from its carrier SNR on another (0 when it has none). Both rungs must be robust
