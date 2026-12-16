@@ -381,6 +381,22 @@ seed (mean and its 95 % t interval over the 10 seeds): it pairs the seeds the me
   second sends the receiver down, to the best rung below. A deep fade shorter than a burst costs
   no rung.
 
+## The short call's rung
+
+`rate/short_answer.hpp`: `shortAnswerRung(CallReading, FullRate)` names the data rung a short
+call's answer (frame 4) carries, before any DATA. The answerer's one reading of the channel is the
+caller's coded control frame (frame 3, a 160/224 or 160/336 spread frame; frames 1 and 2 are
+signatures, not coded). Its soft bits' information per coded bit reads the rungs of its own
+modulation through their measured curves: phy has one spreading factor, so a control frame's coded
+bit carries the energy of a DATA bit (only the pilot share differs, as on rung 2). The pick is the
+controller's own rule, the most expected goodput (`FullRate` times `decodeOdds`), on the reading's
+one-sided 95 % lower bound. Each coded bit's information lies in [0, 1], so its variance is at most
+1/4 and the bound is I - 1.645 / (2 sqrt(N)): 0.055 below the reading for 224 bits, 0.045 for 336,
+with no fitted constant. It names a rung of the call's modulation only (1 or 2): DQPSK would read
+through the carrier-SNR shift, whose spread reading scatters 1.4-2.5 dB (Open), and the controller
+climbs to rung 3 on the call's DATA readings. It always names a rung, the most robust when none
+does better; the wire refuses `kNoRung` in the answer.
+
 ## Tests
 
 - `tests/phy/test_bit_information.cpp`: certain bits read 1 bit, erased bits 0, and huge LLRs do
