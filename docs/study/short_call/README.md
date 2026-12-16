@@ -2,125 +2,209 @@
 
 Registered before any data. This study decides one setting: whether a station's default
 `short_attempts` goes from 0 to 1, so that a call first tries the short exchange and falls back to
-the full spread Connect. The default stays a user decision: this study supplies the data for it.
-Along the way it refits the two provisional constants the exchange runs on:
-- rate's `kShortCodeGap`, which names frame 3's and frame 4's code;
-- rate's `kMarginZ`, which names the answer's first rung.
+the full spread Connect. The default stays 0 until the user decides on this study's data.
+Along the way it fits each of the exchange's two provisional constants on its own:
+- `kShortCodeGap` names frame 3's and frame 4's code.
+- `kMarginZ` names the answer's first rung.
+
+The code pick does not use `kMarginZ` (rate.md, The short call's codes), so a fit of one never
+moves the other's decision.
 
 ## What is under test
 
-- **The exchange** (session.md, A short call): a call signature, an answer signature naming frame
-  3's code, frame 3 naming frame 4's, then frame 4 at the named rung, and the caller's Ident ahead
-  of data.
-  - One short attempt, then the full Connect with its own attempts, under a fresh seq.
-  - The callee keys no DATA ACK until the caller is identified.
+- **The exchange** (session.md, A short call):
+  - a call signature;
+  - an answer signature naming frame 3's code;
+  - frame 3 naming frame 4's code;
+  - frame 4 at the named rung;
+  - the caller's Ident ahead of data.
+
+  One short attempt is made, then the full Connect under a fresh seq. The callee keys no DATA ACK
+  until the caller is identified.
 - **The signatures** (fec.md, The signatures' code): RS(14,7) and RS(14,8) over GF(16), each
-  symbol a 14-bit inner word, 196 air bits, 101,632 samples.
-  - Each decodes only against the awaited station's hash. Its false-acceptance bound, 1e-4 per
-    decode (fec.md), holds only for calibrated soft bits and only for signatures.
+  symbol a 14-bit inner word, 196 air bits, 101,632 samples. Each decodes only against the
+  awaited station's hash. Its false-acceptance bound, 1e-4 a decode, holds only for calibrated
+  soft bits and only for signatures.
 - **The bounded detector:** a station with short calls on reports a chirp within
-  `session::maxReportLag`, at 2.2 times the matched filters' work.
+  `session::maxReportLag`, at 2.2 times the matched filters' work. It runs both while idle
+  listening and in the timed answer window.
+
+## Trials, streams and refits (every question)
+
+- **One trial, one stream.** Every trial draws its content, noise and fading from its own seed,
+  and no seed serves two trials. A point of a sweep takes a disjoint range: the tools give up
+  `seed + f` reused across SNR points, and no trial replays another's fading trace.
+- **The stream map** (below) gives each question, role, channel and point its own range, tagged
+  fit or validation. It is saved beside every table, with the bootstrap seeds.
+- **A refit fits on fit streams and is judged on untouched validation streams.** If the
+  validation fails, the question stops and the data goes to the user; there is no second refit.
+- **A late, finish-only or wrong-field decode is a failure.**
 
 ## Questions, in order (each gates the next)
 
-1. **Does a station taking calls stay within one uninvited key-down a day?**
+1. **Does a station stay within one uninvited key-down a day?**
    - **The unit is the operator's.** A false call keys the callee's transmitter. The target is at
-     most one a day beside a busy QSO: one chirp every 10 s, 360 an hour, each read as a
-     signature while calls are taken. That is 1.2e-4 a decode, the design value 1e-4 (fec.md).
-   - **Four foreign populations,** each read against our expectation with its KnownBlock armed:
-     - other stations' signatures (wrong hash), both kinds;
-     - the other role's words: answers read against a call expectation, calls against an answer
-       expectation (the coset, on real soft bits);
-     - other pairs' spread control frames (Connect, its answer, Disconnect, Ident);
-     - other pairs' data-burst members at rungs 1-3 (spread and DQPSK).
-   - **The sample size certifies the target.** 30,000 decodes per population, pooled over AWGN,
-     Good, Moderate and Poor (7,500 each, -10 to +20 dB). None accepted bounds the rate at
-     1.0e-4 a decode (one-sided 95 %: 3 / 30,000), so at 360 chirps an hour about one a day.
-     Each channel's count is reported. Any accept is a finding: its seed, its soft bits'
-     calibration and its margin are investigated before anything else.
-   - **Noise alone**, through the bounded detector, 24 hours per channel class. None accepted
-     bounds it only at 3 / 24 = 0.125 an hour, and that is all the run proves. By construction
-     the rate is the false chirps' (1 an hour, rx's kFalseSweepsPerHour) times the decode's 1e-4.
-   - **Passes if** no population accepts any frame, and noise accepts none.
+     most one a day beside a busy QSO: one foreign transmission every 10 s, 360 an hour. That is
+     1.2e-4 per foreign transmission, and the design value is 1e-4 (fec.md).
+   - **An opportunity is a foreign transmission on the air,** counted before any detection or
+     decoding. Each table reports:
+     - foreign transmissions;
+     - chirps detected;
+     - candidates tried;
+     - decoder calls;
+     - wrong accepts;
+     - false answers actually keyed;
+     - wanted signatures missed amid the traffic.
+   - **One primary claim, on a declared mixture:**
+     - by type: 70 % data-burst members at rungs 1-3, 20 % spread control frames, 10 % other
+       stations' signatures (both kinds);
+     - channels: AWGN, Good, Moderate and Poor in equal shares;
+     - SNR: uniform over -10 to +20 dB in 2 dB steps;
+     - listening mode: idle listening and the timed answer window, half each.
+     30,000 transmissions. None keyed bounds the rate at 1.0e-4 (one-sided 95 %: 3 / 30,000).
+     This is a single claim, so no multiplicity correction applies.
+   - **Hard strata, reported apart** (each with its own count and bound, none pooled into the
+     claim), 5,000 transmissions each:
+     - the same hash in the opposite role, wire's 0xABCDEF class 3 case;
+     - hashes one bit away;
+     - every answer code and every class;
+     - a strong foreign frame over a weak wanted signature (near and far);
+     - two callers to the same callee at once;
+     - a legacy peer that only calls in full.
+   - **A true 24-bit hash collision** cannot be told apart in a signature. Its on-air
+     consequence (two stations answering) is scored in question 4's three-station cells, not here.
+   - **Noise alone,** through the bounded detector, 24 hours per channel class. None accepted
+     bounds it only at 3 / 24 = 0.125 an hour, and that is all the run proves. By construction the
+     rate is the false chirps' (1 an hour, rx's kFalseSweepsPerHour) times the decode's 1e-4.
+   - **Passes if** the mixture keys no false answer and noise accepts none.
    - **A fail stops the study:** the fix is calibration (phy) or the threshold derived again,
-     never a looser target.
+     never a looser target. Any accept in a stratum is investigated (its seed, its soft bits'
+     calibration, its margin) before question 2.
 2. **Is the signature never the exchange's weakest frame?**
-   - Detection probability of the call and answer signatures with their hash known, and the
-     frame error rate of frames 3/4 at 224 and 336 air bits, on the same channel points.
-   - Grid: AWGN -14 to 0 dB, Good, Moderate and Poor -10 to +10 dB in 2 dB steps; 200 frames per
-     point.
-   - A frame f of a point runs on seed + f for every frame type, so the signature and frame 3 see
-     the same noise and fading draw. The comparison is paired.
-   - **Passes if**, at each channel's 90 % point of frame 3 at 336 bits, the signature is not
-     worse. b counts draws where frame 3 decodes and the signature misses, c the reverse. It
-     fails if the one-sided exact binomial test on b of b + c (p = 0.5) rejects at 5 %. The
-     difference in rates is reported with its 95 % interval.
-3. **Does the code pick hold?**
-   - From the connect runs of question 4: every short exchange's answer reading, the code it
-     named, and whether frame 3 decoded at it.
-   - **Passes if**, on every channel, frame 3 decodes at least 95 % of the time when the answer
-     names 224 bits.
-   - If not, `kShortCodeGap` is refitted on these pairs (the smallest gap that meets 95 % on
-     every channel) and question 4 is re-run on fresh seeds.
-4. **Does the short call connect sooner, and never less often?**
-   - A paired `connect_sweep` A/B on whole seeds: `short_attempts` 1 against 0. 20 seeds per
-     cell:
-     - AWGN at -12, -6, 0 and 10 dB;
-     - Good at -8, 0 and 10;
-     - Moderate at 0 and 10;
-     - Poor at 10;
-     - one VOX cell (500 ms) and one dial/clock cell (7.3 Hz, 100 ppm) at AWGN 0 and Good 0;
-     - two three-station cells (AWGN 0, Good 0): C calls D on the same air while A calls B, so
-       each callee hears the other call's signatures and answers. Only these cells exercise the
-       crossed-call and foreign-answer protections.
-   - The timeout is 300 s per call (connect_sweep's), the pass rule's denominator.
-   - **Passes if** no cell has a seed that connects under 0 and fails under 1 within the timeout,
-     and the pooled median connect time improves where the short exchange succeeds.
-   - The fallback's cost is reported per cell: time to Connected when the short attempt fails,
-     against the full arm. So is how often the caller re-keys its Ident (a lost Ident costs a
-     turn).
-   - Each cell's paired difference in connect time is reported with its bootstrap 95 % interval
-     (whole seeds resampled).
+   - **Points, chosen on a pilot (fit streams):** frame 3 at 336 bits, 200 frames a point, AWGN
+     -14 to 0 dB and Good, Moderate and Poor -10 to +10 dB in 2 dB steps.
+     - Each channel's point is where the pilot crosses 90 %, by linear interpolation between grid
+       points, rounded to 0.5 dB.
+     - With no crossing in the grid, the grid point nearest 90 % is taken and reported as such.
+   - **The comparison, on validation streams:** at each channel's point, for each role (the call
+     signature, the answer signature), 1,000 paired trials. The signature and frame 3 are read on
+     the same draw.
+   - **Passes if**, for every role and channel, the one-sided 95 % upper limit of (frame 3's
+     decode rate minus the signature's) is at most 2 percentage points (the noninferiority
+     margin; a paired, exact interval).
+3. **Does the code pick hold, in both directions?**
+   - From question 4's runs, each short exchange logs:
+     - the callee's reading of the call, the code it named for frame 3, the code transmitted and
+       frame 3's outcome;
+     - the caller's reading of the answer, the code it named for frame 4, the code transmitted
+       and frame 4's outcome.
+   - **Passes if**, for each direction and channel, frames at a named 224 decode with a one-sided
+     95 % lower limit of at least 90 %.
+     - That needs at least 29 observations, all decoded; each stratum runs to 60. Cells where 224
+       is named get extra seeds from the question's range.
+     - A stratum that cannot reach 60 is reported inconclusive, never passed.
+     - Also reported: how often 336 was named where 224 would have decoded (speed given away).
+   - If a stratum fails, `kShortCodeGap` is refitted on fit streams. The fit takes the smallest
+     gap that meets the rule in every stratum. Questions 3 and 4 are then re-run together on
+     validation streams with the gap frozen.
+4. **Does the short call reach a usable connection sooner, and never less often?**
+   - A paired `connect_sweep` A/B on whole seeds: `short_attempts` 1 against 0, 20 seeds per cell.
+     - AWGN at -12, -6, 0 and 10 dB.
+     - Good at -8, 0 and 10.
+     - Moderate at 0 and 10.
+     - Poor at 10.
+     - VOX (500 ms) at AWGN 0 and Good 0.
+     - A 7.3 Hz dial and 100 ppm clock at AWGN 0 and Good 0.
+     - Mixed peers at AWGN 0: caller 1 with callee 0, and caller 0 with callee 1.
+     - Two three-station cells (AWGN 0, Good 0): C calls D on the same air while A calls B, so
+       each callee hears the other call's signatures and answers. A third cell gives D the same
+       hash as B: the collision's consequence.
+   - **A run is followed through its first confirmed message** (a 256-byte file). It must have:
+     - both ends on the same setup (rung, code, seq);
+     - each identified to the other;
+     - the payload delivered exactly once;
+     - no FileSent before delivery;
+     - the hang-up completed within 60 s.
+     A run that connects but misses any of these fails.
+   - **The time is to the delivered message,** capped at the timeout (300 s per run). A failure
+     counts as 300 s and is also counted on its own.
+   - **Passes if:**
+     - no seed delivers under 0 and fails under 1. Pooled over the 16 two-station cells (320
+       seeds), that bounds the loss at 0.94 % (one-sided 95 %); each cell's count is reported;
+     - and the pooled paired mean of the capped time improves, its bootstrap 95 % interval below 0
+       (whole seeds resampled).
+   - **Reported per cell:**
+     - the paired time difference with its interval;
+     - the fallback's cost when the short attempt fails;
+     - airtime keyed by each station;
+     - retries;
+     - how often the caller re-keys its Ident.
 5. **Is the first burst at the named rung covered?**
-   - Paired `transfer_sweep` runs, 4 KB, the cells of question 4: the first data burst's outcome
-     at the rung the answer named, against `kMarginZ`'s intended one-sided miss rate.
-   - The bits a frame's bit information is read from are correlated, so the margin is proposed,
-     not a bound (rate.md).
-   - **Passes if** the first burst decodes at least 90 % of the time on every channel.
-   - If not, `kMarginZ` is refitted on these runs and question 5 re-run on fresh seeds.
-   - Delivered goodput over the whole call (connect included) is reported against the full arm,
+   - `transfer_sweep` runs, 4 KB, on question 4's two-station cells: the first data burst's
+     outcome at the rung the answer named.
+   - **Passes if**, on every channel, the first burst decodes with a one-sided 95 % lower limit of
+     at least 85 %, from at least 100 bursts each.
+   - Also reported: delivered goodput over the whole call (connect included) against the full arm,
      with its bootstrap interval.
-6. **Does the bounded detector fit the Pi?**
-   - `sync_cost` with and without the bound on the Pi 5 (wide geometry), real-time factor per
-     pushed second.
-   - **Passes if** the receive path stays within the Pi's budget (pi_timing).
+   - If a channel fails, `kMarginZ` is refitted on fit streams. Question 5, and question 4's
+     first-message outcomes (which ride the first rung), are re-run on validation streams with
+     both constants frozen. The code pick is untouched.
+6. **Does the Pi reply on time?**
+   - On the Pi 5, wide geometry, against the station's own deadlines:
+     - the read budget (`engine::kSlowestStationDecodeCosts`);
+     - the answer's reply deadline (`session::maxReportLag`'s envelope).
+   - Measured idle, and loaded with an ordinary call decoded while listening:
+     - the bounded detector's sustained cost;
+     - real signature decodes, invalid candidates included;
+     - audio callback overruns;
+     - each timed answer's reply slack.
+   - **Passes if**, over at least 1,000 timed answers in each condition:
+     - the worst reply slack is at least 0;
+     - no callback overruns;
+     - the p99 CPU per pushed second stays within the read budget.
 
 ## Tools needed first (Mac, before any data)
 
 - `robust_fer --control call-signature|answer-signature`: the hash pinned as a station pins it.
-  `--foreign signature|role|control|data` reads each question 1 population against our
-  expectation.
-- `robust_fer --control short3|short4 --code 224|336`: frames 3/4.
-- `connect_sweep` and `transfer_sweep --short-attempts N`, and `connect_sweep --pairs 2` (two
-  calls on one air) for the three-station cells.
-  - Each short exchange's answer reading, named code and frame 3 outcome go to stderr as one line
-    per call (questions 3 and 5).
-- `sync_cost --report-lag-bound`.
-- Each with a self-test. Nothing runs before the join (`v2-short-call-engine`) is on v2.
+  - `--foreign` reads question 1's mixture and its strata against our expectation, in either
+    listening mode.
+  - `--control short3|short4 --code 224|336` reads frames 3/4.
+  - Each trial takes its stream from an explicit range, never `seed + f` reused across points.
+- `connect_sweep` and `transfer_sweep`:
+  - `--short-attempts N`, per station for the mixed peers;
+  - `--pairs 2` (two calls on one air) and a shared-hash option, for the three-station cells;
+  - a first-message check;
+  - per call, both directions' code readings, named and transmitted codes, and outcomes (one
+    line each, for question 3).
+- `sync_cost --report-lag-bound`, and a reply-slack probe on the Pi.
+
+Each comes with a self-test. Nothing runs before the join (`v2-short-call-engine`) is on v2.
 
 ## Seeds
 
-75801-77800, registered here:
-- 75801-76100: question 1 (foreign signatures; noise runs use 76001-76100 as their noise seeds).
-- 76101-76500: question 2.
-- 76501-77300: questions 3-4.
-- 77301-77700: question 5.
-- 77701-77800: refits, used only if a pass rule sends us there.
+This study's streams are 1,000,000-1,099,999, registered in README. A seed serves one trial.
 
-A re-run after a refit takes seeds from 77701-77800, never a block already used.
+| Range | Use | Tag |
+| --- | --- | --- |
+| 1,000,000-1,029,999 | Q1 mixture | validation |
+| 1,030,000-1,059,999 | Q1 strata, 5,000 each | validation |
+| 1,060,000-1,060,099 | Q1 noise runs | validation |
+| 1,061,000-1,069,999 | Q2 pilot | fit |
+| 1,070,000-1,077,999 | Q2 paired comparison | validation |
+| 1,080,000-1,081,999 | Q3-Q4 runs (current constants) | validation |
+| 1,082,000-1,083,999 | Q3 refit | fit |
+| 1,084,000-1,085,999 | Q3-Q4 re-run after a refit | validation |
+| 1,086,000-1,086,999 | Q5 runs | validation |
+| 1,087,000-1,087,999 | Q5 refit | fit |
+| 1,088,000-1,088,999 | Q5 and Q4's first message, re-run | validation |
+| 1,089,000-1,089,999 | Q6 | validation |
+| 1,090,000-1,099,999 | bootstrap seeds, one per interval | - |
 
 ## Where it runs
 
-The robust_fer and connect grids run on the builder (Linux Release), not the Mac laptop. The Pi
-run is question 6 only. Raw outcomes stay off GitHub. Each question's table, its command lines
-and the commit it ran at go to this folder on the study's PR.
+The robust_fer and sweep grids run on the builder (Linux Release), not the Mac laptop. The Pi
+runs question 6. Raw outcomes stay off GitHub. Each question's table goes to this folder on the
+study's PR, with:
+- its command lines;
+- its stream map;
+- the commit it ran at.
