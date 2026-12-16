@@ -15,14 +15,18 @@
 
 namespace ultra::tx {
 
+// The CONNECT exchange and DISCONNECT share a waveform and a receiver shape per length.
+inline constexpr Modulation kControlModulation = Modulation::Spread;
+
 // Air bits of a short control frame's block (160 bits) and of a long one's (320), before the
-// modulation rounds them up to whole symbols.
+// modulation rounds them up to whole symbols and whole bytes.
 inline constexpr std::size_t kShortControlAirBits = 648;
 inline constexpr std::size_t kLongControlAirBits = 1296;
 
 // The code of a control frame of `content_bytes` (wire::kShortContentBytes or kLongContentBytes)
-// on a robust modulation (Fsk16, Dbpsk, Dqpsk): the block in kShort/kLongControlAirBits, rounded
-// up to whole symbols (DQPSK's short frame: 656).
+// on a robust modulation (DQPSK or spread): the block in kShort/kLongControlAirBits,
+// rounded up to the fewest whole symbols (spread: blocks) that are also whole bytes, as fec takes
+// them (DQPSK's short frame: 656; spread's 672 and 1344).
 fec::CodeSpec controlCode(Modulation modulation, std::size_t content_bytes);
 
 // A control frame ready to key: packed, sealed with pairKey(from, to), encoded.

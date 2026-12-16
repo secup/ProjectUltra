@@ -89,7 +89,7 @@ ULTRA_TEST(aShapeNeedsACoherentModulationAPilotSpacingOfTwoAndABit) {
     other.geometry.carriers = 41;
     CHECK(!isValid(other));
     // The robust waveform's modulations are not OFDM's; every coherent one is.
-    for (const Modulation m : {Modulation::Fsk16, Modulation::Dbpsk, Modulation::Dqpsk}) {
+    for (const Modulation m : {Modulation::Spread, Modulation::Dqpsk}) {
         OfdmShape robust = shape(8, 2592);
         robust.modulation = m;
         CHECK(!isValid(robust));

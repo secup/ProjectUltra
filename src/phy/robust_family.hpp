@@ -13,8 +13,7 @@
 namespace ultra::phy {
 
 // Every robust modulation, in the table's order (robustModems() is built in it).
-inline constexpr std::array<Modulation, 4> kRobustModulations{
-    Modulation::Fsk16, Modulation::Dbpsk, Modulation::Dqpsk, Modulation::Spread};
+inline constexpr std::array kRobustModulations{Modulation::Dqpsk, Modulation::Spread};
 
 // `modulation`'s row; none for a modulation no robust modem has (every OFDM one).
 constexpr std::optional<std::size_t> robustModemRow(Modulation modulation) {

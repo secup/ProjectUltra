@@ -10,36 +10,21 @@
 
 namespace ultra {
 
-// Spread (MSK-DSSS: BPSK bits over MSK chips, phy/spread.hpp) is the last, so kWaveformCount
-// counts every waveform.
-enum class Waveform : std::uint8_t { Fsk16, Dpsk, Ofdm, Spread };
-inline constexpr std::size_t kWaveformCount = static_cast<std::size_t>(Waveform::Spread) + 1;
+// The CONNECT mask uses these bit positions on the air. Bit zero is retired.
+enum class Waveform : std::uint8_t { Dpsk = 1, Ofdm = 2, Spread = 3 };
+inline constexpr std::size_t kWaveformMaskBits = static_cast<std::size_t>(Waveform::Spread) + 1;
 
-// Every modulation a frame uses. Dbpsk carries the robust waveform's control frames (the Connect)
-// and is no data rung. Spread is the spread robust modem's, rungs 1 and 2's data modem (phy.md,
-// The spread robust modem).
-enum class Modulation : std::uint8_t {
-    Fsk16,
-    Dbpsk,
-    Dqpsk,
-    Qpsk,
-    Psk8,
-    Qam16,
-    Qam32,
-    Qam64,
-    Spread
-};
+// Spread carries call control and the first two data rungs. DQPSK carries rung three.
+enum class Modulation : std::uint8_t { Dqpsk, Qpsk, Psk8, Qam16, Qam32, Qam64, Spread };
 
 // Coded bits each modulation symbol carries (per carrier for the multi-carrier waveforms).
 constexpr int bitsPerSymbol(Modulation modulation) {
     switch (modulation) {
-        case Modulation::Fsk16:
         case Modulation::Qam16:
             return 4;
         case Modulation::Dqpsk:
         case Modulation::Qpsk:
             return 2;
-        case Modulation::Dbpsk:
         case Modulation::Spread:
             return 1;
         case Modulation::Psk8:

@@ -45,11 +45,8 @@ ULTRA_TEST(aFileCrossesACleanChannel) {
 }
 
 ULTRA_TEST(aFileCrossesANoisyChannel) {
-    // Delivery under noise (Codex on 0ae149fa: elapsed time is no proxy for the rung, so none is
-    // claimed here): at this level the rate stays on 16-FSK and an occasional frame is lost, the
-    // file goes over many turns, arrives whole, and both calls end cleanly. Seeds 1-6 passed at
-    // this level when it was chosen; at 1.5x it the handshake itself fails. Sanitizer-sized: one
-    // seed, the same states (several turns, each asserted below).
+    // Exercise several turns under noise and verify delivery byte for byte and both calls'
+    // clean teardown. Elapsed time alone cannot tell which rung carried a given frame.
     const std::uint64_t seeds = test::kSanitizerSized ? 1 : 3;
     for (std::uint64_t seed = 1; seed <= seeds; ++seed) {
         Station a(settingsFor("VE2ABC", seed));

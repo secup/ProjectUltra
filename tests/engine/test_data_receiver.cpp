@@ -207,9 +207,12 @@ ULTRA_TEST(theFileIsAssembledFromTheDeliveredFrames) {
 }
 
 ULTRA_TEST(aControlFrameIsNotData) {
-    rx::RxEvent control{};
-    control.code = tx::controlCode(Modulation::Fsk16, wire::kShortContentBytes);
-    CHECK(!engine::DataReceiver::isData(control));
+    for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes}) {
+        rx::RxEvent control{};
+        control.modulation = tx::kControlModulation;
+        control.code = tx::controlCode(control.modulation, bytes);
+        CHECK(!engine::DataReceiver::isData(control));
+    }
     CHECK(engine::DataReceiver::isData(rung1Event(0, std::nullopt)));
 }
 

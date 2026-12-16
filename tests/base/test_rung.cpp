@@ -26,7 +26,9 @@ constexpr bool slowestFirstWithinWaveform() {
 }
 static_assert(slowestFirstWithinWaveform());
 
-static_assert(bitsPerSymbol(Modulation::Dbpsk) == 1);
+static_assert(bitsPerSymbol(Modulation::Spread) == 1);
+// Bit zero remains reserved. Removing a modem must not renumber the CONNECT offer.
+static_assert(robustWaveformMask() == 0x0A);
 
 // The robust waveform mask against the catalog, from both sides: every robust rung's waveform has
 // its bit, and every bit set is some robust rung's waveform (no OFDM bit, none past the last
@@ -51,7 +53,7 @@ constexpr bool everyBitIsARobustRungs() {
 }
 static_assert(everyRobustRungHasItsBit());
 static_assert(everyBitIsARobustRungs());
-static_assert(robustWaveformMask() < (1U << kWaveformCount));
+static_assert(robustWaveformMask() < (1U << kWaveformMaskBits));
 static_assert((robustWaveformMask() & (1U << static_cast<unsigned>(Waveform::Ofdm))) == 0);
 
 // 64QAM R3/4 carries 4.5 information bits per symbol; QPSK R1/4 carries 0.5.

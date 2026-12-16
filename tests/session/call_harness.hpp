@@ -39,7 +39,7 @@ inline CallSettings settingsFor(const char* callsign, std::uint64_t seed) {
 struct OnAir {
     bool decoded = false;
     wire::ControlFrame frame{};
-    Modulation modulation = Modulation::Fsk16;
+    Modulation modulation = tx::kControlModulation;
     SampleTime start = 0;
     SampleTime end = 0;
     std::vector<std::uint8_t> air;
@@ -103,7 +103,7 @@ inline Station stationOf(const char* callsign, std::uint64_t seed) {
 }
 
 inline Heard heardOf(const OnAir& air) {
-    return Heard{air.frame, air.modulation, air.start};
+    return Heard{air.frame, air.start};
 }
 
 inline std::vector<CallEventKind> eventsOf(CallControl& control) {

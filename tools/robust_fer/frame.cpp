@@ -6,11 +6,13 @@
 #include <cmath>
 #include <cstdint>
 #include <span>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "base/sample_time.hpp"
 #include "engine/station_impl.hpp"
+#include "robust_fer/reception.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "sim/air.hpp"
@@ -33,9 +35,7 @@ namespace {
 constexpr SampleTime kLeadSamples = 48000;
 // Air after the burst: the transmitter's and both cards' latencies and rx's decision lag fit in it.
 constexpr SampleTime kTrailSamples = 48000;
-// The call the frames belong to: the sweeps' callsigns, its first call.
-constexpr const char* kSender = "VE2ABC";
-constexpr const char* kReceiver = "W1AW";
+// DATA belongs to the pair's first call.
 constexpr std::uint16_t kCallSeq = 1;
 
 // The receiver's expectation in a data session sending `shape`, as engine's DataReceiver sets it:
@@ -85,7 +85,8 @@ class Player : public sim::CardClient {
             const bool inside = k >= 0 && k < static_cast<SampleTime>(audio_.size());
             sample = inside ? audio_[static_cast<std::size_t>(k)] : 0.0F;
         }
-        return next_ - kLeadSamples < static_cast<SampleTime>(audio_.size()) + sweep::kPttTail;
+        return !audio_.empty() &&
+               next_ - kLeadSamples < static_cast<SampleTime>(audio_.size()) + sweep::kPttTail;
     }
 
    private:
@@ -98,37 +99,67 @@ class Player : public sim::CardClient {
 class Listener : public sim::CardClient {
    public:
     explicit Listener(rx::RobustReceiver& receiver) : receiver_(receiver) {}
+    // Begin on the first whole period past the virtual card's silent input buffer. At zero
+    // clock error a minute of air must supply exactly a minute of live receiver audio.
+    void listenForMinute(sim::Air& air, std::size_t period_samples) {
+        const auto latency = air.card(1).inputLatencySamples();
+        const auto periods = (latency + period_samples - 1) / period_samples;
+        priming_ = true;
+        air.run(static_cast<SampleTime>(periods * period_samples));
+        priming_ = false;
+        const SampleTime minute = samplesFromSeconds(60.0);
+        air.run(minute);
+        if (consumed_ != minute) throw std::runtime_error("incomplete noise window");
+    }
     bool period(std::span<const float> heard, std::span<float> played) override {
-        timed([&] { receiver_.push(heard, events); });
         std::ranges::fill(played, 0.0F);
+        if (priming_) return false;
+        const double elapsed = timed([&] { receiver_.push(heard, result.events); });
+        consumed_ += static_cast<SampleTime>(heard.size());
+        result.notePush({consumed_, elapsed, receiver_.work()});
         return false;
     }
     void finish() {
-        timed([&] { receiver_.finish(events); });
+        result.finish_s = timed([&] { receiver_.finish(result.events); });
+        result.finish_work = receiver_.work();
     }
-    std::vector<rx::RxEvent> events;
-    double rx_s = 0.0;
-    double longest_push_s = 0.0;
+    Reception result;
 
    private:
     template <typename Call>
-    void timed(const Call& call) {
+    double timed(const Call& call) {
         const auto begin = std::chrono::steady_clock::now();
         call();
         const std::chrono::duration<double> took = std::chrono::steady_clock::now() - begin;
-        rx_s += took.count();
-        longest_push_s = std::max(longest_push_s, took.count());
+        result.rx_s += took.count();
+        return took.count();
     }
 
     rx::RobustReceiver& receiver_;
+    SampleTime consumed_ = 0;
+    bool priming_ = false;
 };
 
 }  // namespace
 
+// A refused short shape can cost a read long before the last shape yields a verdict.
+// Conversely, one push can announce several events. Time and count that push only once.
+void Reception::notePush(const LiveReport& report) {
+    longest_push_s = std::max(longest_push_s, report.push_s);
+    live_work.reads += report.work.reads;
+    live_work.rereads += report.work.rereads;
+    if (report.work != rx::DecodeWork{}) work_pushes.push_back(report);
+    if (events.size() > live.size()) live.resize(events.size(), report);
+}
+
+wire::Callsign stationCall(const char* text) {
+    const auto call = wire::makeCallsign(text);
+    if (!call) throw std::runtime_error("invalid station callsign");
+    return *call;
+}
+
 CallKeys callKeys() {
-    const auto hash = [](const char* call) {
-        return wire::hashCallsign(wire::makeCallsign(call).value_or(wire::Callsign{}));
-    };
+    const auto hash = [](const char* call) { return wire::hashCallsign(stationCall(call)); };
     const std::uint32_t pair = wire::pairKey(hash(kSender), hash(kReceiver));
     return {.control = pair, .data = wire::dataKey(pair, kCallSeq)};
 }
@@ -202,29 +233,37 @@ std::array<sim::StationConfig, 2> stationConfigs(const FrameSetup& setup) {
     return configs;
 }
 
-FrameResult FrameRunner::run(std::uint64_t seed) const {
-    const CallKeys keys = callKeys();
-    const std::vector<std::uint8_t> block = drawBlock(seed, keys.data);
-    const std::vector<float> audio = burstAudio(block);
-    const std::array<sim::StationConfig, 2> configs = stationConfigs(setup_);
+Reception throughAir(const FrameSetup& setup, std::uint64_t seed, std::span<const float> audio,
+                     rx::RobustReceiver& receiver) {
+    const auto configs = stationConfigs(setup);
     const std::array<sim::PairConfig, 1> pairs{
-        {{.from = 0, .to = 1, .snr_db = setup_.snr_db, .fading = setup_.fading}}};
-    const rx::Expectation expected = expectationOf(shape_, keys, setup_.read_budget);
-    rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts);
-    receiver.setExpectation(expected, 0);
+        {{.from = 0, .to = 1, .snr_db = setup.snr_db, .fading = setup.fading}}};
     Player player(audio);
     Listener listener(receiver);
     const std::array<sim::CardClient*, 2> clients{&player, &listener};
     sim::Air air(configs, pairs, clients, seed);
-    air.run(kLeadSamples + static_cast<SampleTime>(audio.size()) + kTrailSamples);
+    if (audio.empty())
+        listener.listenForMinute(air, configs[1].card.period_samples);
+    else
+        air.run(kLeadSamples + static_cast<SampleTime>(audio.size()) + kTrailSamples);
     listener.finish();
-    // The sender's software sample k is heard at clock_ratio k + offset_samples.
     const sim::LinkTruth truth = air.truth(0, 1);
-    const double chirp_start =
+    listener.result.chirp_start =
         truth.clock_ratio * static_cast<double>(kLeadSamples) + truth.offset_samples;
-    FrameResult result = judge(listener.events, block, chirp_start, keys, shape_);
-    result.rx_s = listener.rx_s;
-    result.longest_push_s = listener.longest_push_s;
+    return std::move(listener.result);
+}
+
+FrameResult FrameRunner::run(std::uint64_t seed) const {
+    const CallKeys keys = callKeys();
+    const std::vector<std::uint8_t> block = drawBlock(seed, keys.data);
+    const std::vector<float> audio = burstAudio(block);
+    const rx::Expectation expected = expectationOf(shape_, keys, setup_.read_budget);
+    rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts);
+    receiver.setExpectation(expected, 0);
+    const Reception heard = throughAir(setup_, seed, audio, receiver);
+    FrameResult result = judge(heard.events, block, heard.chirp_start, keys, shape_);
+    result.rx_s = heard.rx_s;
+    result.longest_push_s = std::max(heard.longest_push_s, heard.finish_s);
     return result;
 }
 

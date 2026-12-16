@@ -52,9 +52,7 @@ inline phy::OfdmShape descriptorShape(const phy::OfdmGeometry& geometry) {
 }
 
 inline constexpr std::uint16_t kCall = 11;
-inline constexpr std::array<RobustShape, 1> kShapes{{
-    {.modulation = Modulation::Dbpsk, .code = {.info_bits = 160, .air_bits = 648}},
-}};
+inline constexpr std::array kShapes{test::kShortControl};
 
 inline std::uint32_t keyFor(std::uint16_t seq) {
     return wire::dataKey(wire::pairKey({1}, {2}), seq);

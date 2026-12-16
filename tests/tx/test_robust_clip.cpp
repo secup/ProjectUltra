@@ -7,6 +7,7 @@
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "phy/robust.hpp"
+#include "phy/robust_family.hpp"
 #include "robust_awgn_thresholds.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
@@ -22,7 +23,6 @@ namespace {
 std::vector<RobustFrameThreshold> framesOf(Modulation modulation) {
     std::vector<RobustFrameThreshold> frames;
     const std::optional<phy::ShapedEnvelope>& shaped = phy::robustModem(modulation).shaped;
-    CHECK(shaped.has_value());
     if (!shaped) return frames;
     for (const test::RobustAwgnThreshold& row : test::kRobustAwgnThresholds)
         if (row.modulation == modulation)
@@ -40,7 +40,7 @@ void measureEveryEffect() {
         double clip_ratio;
     };
     std::vector<Key> keys;
-    for (const Modulation modulation : {Modulation::Dbpsk, Modulation::Dqpsk})
+    for (const Modulation modulation : phy::kRobustModulations)
         for (const RobustFrameThreshold& frame : framesOf(modulation))
             for (const double clip_ratio : kRobustClipRatios)
                 keys.push_back({modulation, frame.air_bits, clip_ratio});
@@ -56,7 +56,8 @@ void measureEveryEffect() {
 // re-derived needs are printed.
 ULTRA_ISOLATED_TEST(theRobustClipIsTheRulesPick) {
     measureEveryEffect();
-    for (const Modulation modulation : {Modulation::Dbpsk, Modulation::Dqpsk}) {
+    for (const Modulation modulation : phy::kRobustModulations) {
+        if (!phy::robustModem(modulation).shaped) continue;
         const std::vector<RobustFrameThreshold> frames = framesOf(modulation);
         CHECK(!frames.empty());
         const RobustClipChoice choice = robustClipChoice(modulation, frames);
@@ -80,7 +81,7 @@ ULTRA_ISOLATED_TEST(theRobustClipIsTheRulesPick) {
 // (the mask is far from binding: the shaped symbols' spectrum is the band's).
 ULTRA_ISOLATED_TEST(everyRobustClipKeepsTheMask) {
     measureEveryEffect();
-    for (const Modulation modulation : {Modulation::Dbpsk, Modulation::Dqpsk})
+    for (const Modulation modulation : phy::kRobustModulations)
         for (const RobustFrameThreshold& frame : framesOf(modulation))
             for (const double clip_ratio : kRobustClipRatios)
                 CHECK(robustClipEffect(modulation, frame.air_bits, clip_ratio).mask_dbc <=
@@ -89,8 +90,8 @@ ULTRA_ISOLATED_TEST(everyRobustClipKeepsTheMask) {
 
 // A constant envelope has nothing above its RMS to clip.
 ULTRA_TEST(aConstantEnvelopeClipsAtOne) {
-    CHECK(!phy::robustModem(Modulation::Fsk16).shaped);
-    CHECK(robustClip(Modulation::Fsk16) == 1.0);
+    CHECK(!phy::robustModem(Modulation::Spread).shaped);
+    CHECK(robustClip(Modulation::Spread) == 1.0);
 }
 
 }  // namespace ultra::tx

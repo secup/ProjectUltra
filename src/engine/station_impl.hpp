@@ -134,7 +134,7 @@ struct StationCore::Impl {
     // A receiver's hang-up (station_close.cpp, docs/design/link.md Close).
     void enterClosing();
     void endClosing();
-    bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start, Modulation modulation);
+    bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start);
     bool closingHolds(SampleTime decided_through);
     bool jobsLeft() const;
     void takeCommands();
@@ -259,6 +259,8 @@ struct StationCore::Impl {
 
 std::vector<rx::RobustShape> controlShapes();
 std::vector<rx::RobustShape> stationShapes();
+// Only a control decode on the call waveform can reach closing or session state.
+std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event);
 rx::Acceptance acceptanceFor(session::Acceptance kind, wire::StationHash me,
                              wire::StationHash peer);
 // The station whose receiver applies a request: who it is, and its time to read (readBudget; rx.md,

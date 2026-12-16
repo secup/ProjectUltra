@@ -3,8 +3,9 @@
 ## Purpose
 
 The waveforms: geometry, modulator, demodulator, channel estimate, equaliser, soft bits and
-frame measurements. `fsk16` and `dpsk` (the robust waveform, M2), `ofdm` (M4), and `spread`
-(MSK-DSSS, rung 1's DATA modem). It holds no session state and never decides what to send.
+frame measurements. MSK-DSSS (`spread`) carries call control and DATA rungs 1 and 2.
+Eight-carrier DQPSK (`dpsk`) carries rung 3. Higher rungs use `ofdm`. The 16 orthogonal
+tones in `fsk16` serve the tone ACK alone. It holds no session state and never decides what to send.
 
 ## Robust waveform (M2)
 
@@ -16,7 +17,7 @@ are no training symbols. DPSK's first data symbol is its phase reference.
 Symbols are 1024 samples (46.875 baud). Every tone and carrier sits on a bin of the symbol's
 1024-point FFT, so one FFT per symbol reads them all, and the bins between them read the noise:
 
-- **16-FSK:** tone i on bin 10 + 3i (468.75 + 140.625 i Hz, i = 0..15; 469-2578 Hz). Spacing 3
+- **Tone ACK (16-FSK):** tone i on bin 10 + 3i (468.75 + 140.625 i Hz, i = 0..15; 469-2578 Hz). Spacing 3
   bins: orthogonal for any phase, and two noise bins between neighbours. (v1 spaced them 2.84
   bins, so neighbours leaked into each other.)
 - **DPSK:** carrier c on bin 11 + 6c (515.6 + 281.25 c Hz, c = 0..7; centred on 1500 Hz).
@@ -24,12 +25,12 @@ Symbols are 1024 samples (46.875 baud). Every tone and carrier sits on a bin of 
 
 ### Modulators
 
-- 16-FSK (`fsk16Modulate`) sends 4 coded bits per symbol (MSB first, Gray-mapped onto the tone
+- The ACK tone bank (`fsk16Modulate`) sends 4 coded bits per symbol (MSB first, Gray-mapped onto the tone
   index), one tone at a time at a constant envelope at the transmitter's peak: the full PEP
   carries data. Every tone completes whole cycles in a symbol, so the phase is continuous with no
   state.
-- DPSK (`dpskModulate`) sends 1 (DBPSK) or 2 (DQPSK) coded bits per carrier per symbol as
-  phase steps over the previous symbol: DBPSK steps 0 or pi; DQPSK steps at odd multiples of
+- DQPSK (`dpskModulate`) sends 2 coded bits per carrier per symbol as phase steps
+  over the previous symbol. The steps are odd multiples of
   pi/4, Gray-labelled (first bit: the sign of the step's sine; second: of its cosine). The
   reference symbol carries Newman's phases pi c^2 / 8, a low crest. The carriers sum, so the peak
   is set by `tx`'s peak control, not here. There is no guard interval: ITU Poor's 2 ms is 9 % of a
@@ -75,8 +76,8 @@ clock ratio) and the CFO. Each symbol is mixed by -CFO and read by one FFT.
   classic differential detector; for DQPSK it handles the four non-orthogonal steps exactly. Bit
   LLRs marginalise the steps. Per carrier, so a carrier in a fade weighs less.
 - **Soft symbols** (`phy::SoftSymbols`). Each demodulator keeps its last frame's hypothesis
-  metrics before they are marginalised (`symbols()`): per 16-FSK symbol the 16 tones', per DPSK
-  carrier step the 2 or 4 steps'; `softBits` turns them into the bit LLRs. Two receptions of one
+  metrics before they are marginalised (`symbols()`): per 16-FSK symbol the 16 tones', per DQPSK
+  carrier step the four steps'; `softBits` turns them into the bit LLRs. Two receptions of one
   frame, each with its own noise, combine by adding them: their likelihoods multiply (rx's joined
   receptions, docs/design/rx.md).
 - **Soft bits given a prior** (`softBits` and `marginalise` with a prior; an empty prior is none,
@@ -93,19 +94,19 @@ clock ratio) and the CFO. Each symbol is mixed by -CFO and read by one FFT.
   clip; and a group of one bit reads the same under any prior (it has no other bits to learn
   from). Shared by every robust modulation through `SoftSymbols`.
 - **Residual CFO (DPSK).** The chirp's phantom leaves up to 5.8 Hz (ITU Poor), which turns a
-  symbol by 0.78 rad: DBPSK would lose 3 dB and DQPSK fail. Every step is a multiple of 2 pi / M
+  symbol by 0.78 rad, enough to cross a DQPSK decision boundary in noise. Every step is a multiple of 2 pi / M
   from the first, so z^M (z = y_now conj(y_prev)) turns by M times the residual rotation whatever
   was sent (Viterbi and Viterbi, |z| weighting). The frame is measured again at the corrected CFO.
-  Unambiguous within pi / M per symbol: 11.7 Hz DBPSK, 5.9 Hz DQPSK.
+  Unambiguous within pi / M per symbol: 5.9 Hz for DQPSK.
 
 ### The robust-modem table
 
 One table holds the robust modems (`phy/robust.hpp`): `robustModems()`, one `RobustModem` entry
-per robust modulation (16-FSK, DBPSK, DQPSK, and the spread modem: rung 1's DATA modem, Spread
-robust modem below), in `phy::kRobustModulations`' order (`phy/robust_family.hpp`: what a station
-keeps per modem, its read costs, is indexed by that row), and `robustModem(modulation)`. rx and tx pick a modem by the frame's
-modulation and never branch on which one it is; a modulation's own branches stay inside its entry
-(`fsk16_modem.cpp`, `dpsk_modem.cpp`, `spread_modem.cpp`). An entry gives:
+per robust modulation, DQPSK then spread, in `phy::kRobustModulations` order. This is
+also the order of the station's read costs. The wire's waveform mask uses separate,
+fixed bit numbers. DQPSK uses bit 1, OFDM bit 2 and spread bit 3. Bit 0 remains reserved.
+The robust offer is 0x0A. The modem implementations live in `dpsk_modem.cpp` and
+`spread_modem.cpp`. Each entry supplies the following operations and parameters.
 
 - `air_bits(min_air_bits)`: the fewest whole symbols' air bits; `frame_samples(air_bits)`: the
   frame's samples, whole robust symbols (DPSK's reference symbol included);
@@ -113,14 +114,13 @@ modulation and never branch on which one it is; a modulation's own branches stay
 - `low_hz`, `high_hz`: its tones' or carriers' centres, or for a single carrier its 99 % power
   band (the spread modem's MSK chips: 1.18 x 2000 chips/s about 1500 Hz, 320-2680 Hz);
 - `shaped`: tx's clip rule's inputs (`ShapedEnvelope`), only for an envelope that is not
-  constant. 16-FSK has none. DBPSK and DQPSK give the matched read (`dpskMatchedRead`: each
+  constant. Spread has none. DQPSK gives the matched read (`dpskMatchedRead`: each
   symbol's carrier bins of the real frame, the reference first, linear: a carrier of amplitude A
   reads A N / 2), each cell's carrier frequency, and the one-pass demapper's information per coded
   bit against a cell's SINR on the matched read's scale (below);
 - `decode` (`RobustDecodeShape`): `rereads`, whether a later pass can move its soft bits, and
   `residual_rule`, whether its read takes `ResidualCfo` (DPSK: rx reads a refused frame once more
-  at the other CFO, rx.md, Recovery: the chirp's CFO; 16-FSK and the spread modem have no such
-  choice, the spread read searches its residual itself);
+  at the other CFO, rx.md, Recovery: the chirp's CFO; spread searches its residual internally);
 - `make_reader(air_bits)`: a `RobustReader` for frames of that size, built once and reused:
   `read` (the frame's soft bits and `FrameQuality` at a `RobustFrameRead`: first sample, CFO,
   residual rule, stride, and the spans a read that searches may search: the chirp's timing lock
@@ -128,14 +128,14 @@ modulation and never branch on which one it is; a modulation's own branches stay
   a-posteriori LLRs and the soft bits it decoded; false, the soft bits untouched, when the frame
   has no use for them; a function of those inputs and the frame's read alone, whatever pass came
   between), `symbols` (the last read's hypothesis metrics, for copy combining) and `tailSamples`
-  (how far past the frame's last sample a read at those spans reaches: 0 for 16-FSK and DPSK, the
+  (how far past the frame's last sample a read at those spans reaches: 0 for DQPSK, the
   spread search's reach for it; rx reads only once the tail has arrived, so a read never depends
   on how the audio came).
 
-16-FSK and DPSK reread their own symbols the same way (`SymbolReread`, a `Rereader`): each air
+DQPSK rereads its own symbols (`SymbolReread`, a `Rereader`): each air
 bit's extrinsic LLR (its a-posteriori LLR less the soft bit the decoder read), times
 kExtrinsicScale (0.5, rx.md, Decode), is the prior of `softBits` (Soft bits given a prior, above).
-A group of one bit reads the same under any prior, so DBPSK's entry does not reread. rx rereads
+A group of one bit reads the same under any prior. rx rereads
 joined receptions (rx.md, Recovery) through a `SymbolReread` bound to their summed metrics. Each
 reread is reserved for its frame's air bits when it is built: no pass allocates.
 
@@ -144,13 +144,12 @@ AWGN at each cell SINR from -10 to 15 dB by 1 dB, read by `DpskDemodulator` at t
 noise and law estimated from the frame, as rx reads it), 40 frames a point (standard error under
 0.003), information 1 - E[log2(1 + e^(-sL))] per bit; `dpsk_modem.cpp` holds the table. Linear in
 dB between points, proportional to the SINR below them, the last point above: information is full
-by 11 dB (DBPSK) and 15 dB (DQPSK), measured on to 25 dB. At 0 dB, 0.42 and 0.22 bit.
+by 15 dB, measured on to 25 dB. At 0 dB, 0.22 bit.
 
 DPSK's decode thresholds are on the same scale (`tests/robust_awgn_thresholds.hpp`, beside OFDM's):
 the cell SINR where one pass's frame error rate crosses 50 %, for each frame tx keys on DPSK.
-DBPSK's are the control frames (`tx::controlCode`: 160 information bits in 648 air bits, 320 in
-1296); no session keys DBPSK yet (a caller opens on 16-FSK, an answer takes the call's modulation).
-DQPSK's is the rung-3 DATA frame (480 in 1920). Unclipped frames (no peak control, the clip rule's
+Only the DQPSK row is active. The DBPSK rows below record earlier control experiments.
+The current DQPSK shape is the rung-3 DATA frame (480 in 1920). Unclipped frames (no peak control, the clip rule's
 reference), read by `DpskDemodulator` at the exact CFO and timing as the curve's frames are
 (`tests/phy/dpsk_trial.hpp`, one helper for both), decoded once against the block sent. Seeds
 62601-63000 at every level, 0.05 dB steps over +-0.5 dB around a locator's point (100 seeds, 0.5 dB
@@ -281,10 +280,8 @@ measured above.
 
 ### Tests (M2)
 
-Bit error rate against theory on AWGN for 16-FSK (noncoherent orthogonal) and DBPSK/DQPSK
-(differential); LLR calibration (the mean of tanh(L/2) against the observed bit agreement, DBPSK
-over 40 frames: over 10 it read 1.19 against its 1.2 bound before this change, sampling); SNR
-truth from -12 to 30 dB; residual CFO within its bound; on a frame the chirp read exactly no
+Bit error rate against theory on AWGN for the ACK tones (noncoherent orthogonal)
+and DQPSK (differential), LLR calibration and SNR truth from -12 to 30 dB; residual CFO within its bound; on a frame the chirp read exactly no
 residual applied at -2 to 2 dB (at most 1 of 40 per point); a weak 4 Hz residual at 3 dB read and,
 removed when asked, beating the significant reading's BER; chunk-free (frame-level) determinism; a
 frame cut halfway by digital silence gives the whole frame's soft bits and carrier ratio on its
@@ -318,7 +315,7 @@ allow, finite; `softBits` gives each group its own priors. Ignoring the prior in
 fails the posterior, own-prior and certain-bit tests (Mac); giving every group the first group's
 priors fails the per-group one.
 
-## Spread robust modem (rungs 1 and 2's DATA modem)
+## Spread robust modem (call control and DATA rungs 1 and 2)
 
 `phy/spread.hpp`. MSK-DSSS: a coherent, constant-envelope robust modem. Each coded bit is BPSK
 spread over 8 MSK chips, and one slot in 8 is a known pilot. The receiver finds the paths, the
@@ -333,9 +330,9 @@ Connect's waveform mask carries its bit (`robustWaveformMask`), and a station's 
 its row (rx.md, Decode costs per modem). Rung 2's too: `kRungs[1]` is
 `{2, Waveform::Spread, Modulation::Spread, R3/7}`, the block in 1120 air bits, 80 blocks in 5.12 s,
 16-FSK R1/2's airtime (Rung 2 on the spread modem, below; it merges on the R2 comparison's
-verdict). 16-FSK's DATA shapes are gone. 16-FSK stays where it is used: every control frame a call
-sends (a caller opens on 16-FSK and an answer takes the call's modulation, session) and the tone
-ACK's tones (`phy/ack_tone`, rx's ACK receiver). DQPSK stays rung 3.
+verdict). The same modem carries CONNECT and CONNECT_ACK in 96 blocks each
+and DISCONNECT in 48 blocks (session.md). The ACK tone bank is independent of this table.
+Rung 3 remains DQPSK.
 
 **SPEC.** SPEC, What v2 leaves behind, retires v1's single-carrier PSK modem. MSK-DSSS is a
 single-carrier offset-QPSK chip train with a constant envelope; the owner's switch allows it, and

@@ -89,7 +89,7 @@ struct TransferResult {
     int sender_keydowns = 0;    // the sender's: CONNECTs, bursts, its Disconnect
     int receiver_keydowns = 0;  // the receiver's: CONNECT_ACKs and ACKs
     // The robust frames the receiver found and decoded, one row per robust modem
-    // (phy::kRobustModulations' order: 16-FSK, DBPSK, DQPSK, spread).
+    // (phy::kRobustModulations' order: DQPSK, spread).
     std::array<FrameCount, phy::kRobustModulations.size()> receiver_frames{};
 };
 

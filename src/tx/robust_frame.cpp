@@ -9,27 +9,20 @@
 
 namespace ultra::tx {
 
-// Peak control for each robust modulation. The band is the modem's specified passband (the
-// chirp's): the carriers' or tones' spectral tails inside it are ours, and keeping them lowers
-// what clipping has to remove. The clip ratio is the modem's (robust_clip.hpp, the clip rule on
-// its descriptor; 1 for 16-FSK's constant envelope). Envelope PAPR plain -> controlled, and the
-// distortion under the signal:
-//   16-FSK, clip 1.0: 3.1 -> 0.85 dB, 34 dB. Its tone jumps are not narrowband, so its analytic
-//     envelope (the radio's) overshoots its level by up to 29 % at symbol boundaries.
-//   DBPSK, clip 1.1: 10.8 -> 3.1 dB, 10 dB.
-//   DQPSK, clip 1.2: 9.8 -> 3.5 dB, 11.9 dB (mean of 64 frames; at its former 1.3, 3.8 dB and
-//     13.5 dB).
-// 16-FSK pays ~0.4 dB in the simulator, whose PA soft-clips the raw spikes for free (at -12 dB 0
-// lost raw, 2 controlled); a real radio's PA turns those spikes into splatter.
-namespace {
-constexpr int kPeakControlIterations = 4;
-}  // namespace
-
-PeakControl robustPeakControl(Modulation modulation) {
+// Use the chirp's band for robust frames and tone ACKs. A constant envelope has peak
+// equal to its RMS. The band filter can regrow peaks at tone boundaries.
+PeakControl constantEnvelopeControl() {
+    constexpr int kPeakControlIterations = 4;
     return {.low_hz = sync::kWideChirp.low_hz,
             .high_hz = sync::kWideChirp.high_hz,
-            .clip_ratio = robustClip(modulation),
+            .clip_ratio = 1.0,
             .iterations = kPeakControlIterations};
+}
+
+PeakControl robustPeakControl(Modulation modulation) {
+    PeakControl control = constantEnvelopeControl();
+    control.clip_ratio = robustClip(modulation);
+    return control;
 }
 
 std::vector<float> robustFrame(Modulation modulation, std::span<const std::uint8_t> air,

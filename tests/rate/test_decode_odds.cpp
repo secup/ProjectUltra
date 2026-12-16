@@ -101,7 +101,7 @@ ULTRA_TEST(anotherModulationReadsTheCarrierSnrThroughThePairsShift) {
 // A shift is keyed by modulation, as rate_curves.py pools a modulation's frames: every ordered pair
 // of robust rungs of two modulations has one (spread R3/14 and R3/7 share theirs with DQPSK R1/4),
 // a pair of one modulation none (bit information carries it), and each entry is such a pair's,
-// once: no modulation without a robust rung (16-FSK, DBPSK, an OFDM one, whose reading carried to
+// once: no modulation without a robust rung (an OFDM one, whose reading carried to
 // a robust rung would read on a robust modem's scale: OFDM QPSK at 0 dB as 17.4 dB on spread's).
 ULTRA_TEST(theShiftsAreThePairsOfTheRobustRungsModulations) {
     const auto modulation = [](const RobustCurves& curves) {

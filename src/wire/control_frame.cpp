@@ -20,7 +20,7 @@ namespace {
 constexpr std::size_t kFieldsAt = 9;
 constexpr std::size_t kLongFieldsAt = kFieldsAt + kCallsignBytes;
 // One bit per Waveform: a bit past the last waveform names none.
-constexpr auto kMaxWaveformMask = static_cast<std::uint8_t>((1U << kWaveformCount) - 1);
+constexpr auto kMaxWaveformMask = static_cast<std::uint8_t>((1U << kWaveformMaskBits) - 1);
 constexpr std::uint8_t kMaxDescriptorFrames = 16;
 constexpr std::uint16_t kWindowBaseMask = 0x1FFF;
 constexpr unsigned kEpochShift = 13;

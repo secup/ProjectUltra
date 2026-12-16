@@ -22,8 +22,14 @@
 #include "sim/if_filter.hpp"
 #include "sim/path.hpp"
 #include "sweep_common/outcomes.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::robustfer {
+
+// The sweeps' two stations, caller and answerer.
+inline constexpr const char* kSender = "VE2ABC";
+inline constexpr const char* kReceiver = "W1AW";
+wire::Callsign stationCall(const char* text);
 
 // The call the frames belong to: its pair's key (every frame but DATA) and its DATA key.
 struct CallKeys {

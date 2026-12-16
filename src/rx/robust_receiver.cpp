@@ -160,8 +160,7 @@ void RobustReceiver::takeChirps() {
 }
 
 // A decoded frame or burst member holds the channel for its span: a chirp found inside it is its
-// own payload (a strong 16-FSK payload passes the detector's noise threshold now and then: its
-// statistic is not noise's), never a frame. Such a candidate ends without an event. It is still
+// own payload, never a frame. Such a candidate ends without an event. It is still
 // pending when its host decodes, since no frame outlasts the longest shape, and a burst's shape is
 // one of the shapes.
 bool RobustReceiver::insideDecodedFrame(SampleTime start) const {
@@ -198,12 +197,9 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
 // Tries each shape whose frame has arrived (every shape once the stream has ended); true once the
 // chirp's own frame has its event. A frame no shape decodes is reported as the member shape of
 // the burst its chirp names, if any: link expects that shape there, and rate counts every refused
-// frame at the marked rung (Codex on the rate branch). The shape it most resembles tells
-// modulations apart (measured: DQPSK and 16-FSK each reported as itself down to -15 dB), but not
-// two shapes of one modulation (a station's 16-FSK control frames and rung 2): 16-FSK R1/4 and
-// R1/2 data frames read alike, so it named either, and rate, reading only the marked shape,
-// dropped a random share of the failures (an optimistic window). Otherwise as the shape whose used
-// bins stood highest over its noise bins.
+// frame at the marked rung (Codex on the rate branch). A carrier reading cannot distinguish the two
+// spread rungs reliably. Dropping failures attributed to the other rung would bias the
+// window. Outside a named burst report the strongest carrier reading.
 bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
     if (insideDecodedFrame(candidate.chirp.start)) {
         combiner_.forget(candidate.held);

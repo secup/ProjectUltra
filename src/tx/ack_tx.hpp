@@ -33,9 +33,8 @@ constexpr SampleTime ackSyncOfAudioStart(SampleTime audio_start) {
 }
 
 // The ACK's audio: `word` sealed under `key` (wire::ackKey for the call), coded, then the sync and
-// its 16-FSK symbols peak-controlled as a robust 16-FSK frame is (one rule per modulation: the
-// tones' analytic envelope overshoots by up to 29 % at symbol boundaries, which a real PA turns
-// into splatter). Its analytic envelope's peak is `peak`.
+// its tone symbols. Their constant envelope sets a unity clip ratio. Peak control removes
+// the analytic overshoot at the tone boundaries and scales the result to the requested peak.
 std::vector<float> renderAck(const wire::AckWord& word, std::uint32_t key, double peak);
 
 // Samples renderAck puts on the air: the lead-in, the sync and symbols, the tail. The ACK

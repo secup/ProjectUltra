@@ -13,8 +13,11 @@
 #include "rx/read_budget.hpp"
 #include "sim/if_filter.hpp"
 #include "sim/path.hpp"
+#include "sweep_common/options.hpp"
 
 namespace ultra::robustfer {
+
+struct FrameSetup;
 
 struct Plan {
     std::vector<RungCode> rungs;  // robust data rungs (1-3), in the order given
@@ -44,5 +47,9 @@ struct Plan {
 // The plan of `args` (argv after the program name); none when an option is unknown or repeated, a
 // value does not parse whole or lies outside its range.
 std::optional<Plan> planOf(std::span<const std::string> args);
+
+// The same channel, counts and output path for DATA and call frames. No SNR for listening.
+bool readSweep(const sweep::Options& options, Plan& plan);
+FrameSetup setupOf(const Plan& plan, RungCode rung);
 
 }  // namespace ultra::robustfer
