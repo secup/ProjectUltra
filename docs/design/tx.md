@@ -484,6 +484,117 @@ At a peak-limited transmitter both buy coherent power per data cell at one PEP a
   filtered sweep overshoots 2.6 % at its ramps. Pinned in `test_ofdm_air.cpp`; it is well inside
   one reading's 0.3 dB.
 
+## Streaming a join (M5 S4 proposal)
+
+A whole-burst `holdPeak` cannot change samples already sent. A different gain on each
+member would step the level seen by the receiver. Keep the cache unmodified. Work on a
+copy around each overlap and release only samples whose last possible correction is done.
+
+**Six fixed wideband checks.** Use the 13 members of `aJoinKeepsTheLtsToDataScale`,
+both rungs 4 and 5, seeds 7, 11 and 23. These cover 72 joins between DATA members.
+There is no descriptor in these fixtures. Measure each full output with the production
+fourfold `envelopePeak` and both adjacent channels. The table gives the worst of each
+column before any whole-burst gain.
+
+| Treatment | Peak / PEP | Adjacent dBc | Last symbol change, dB | Last data EVM | LTS to data step, dB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Overlap alone | 1.196164 | -51.516 | 0 | 0 | 0 |
+| Earlier source clip | 1.004978 | -51.513 | -1.428 | 18.879% | 0.34751 |
+| Current join pass | 1.017515 | -51.516 | -0.637 | 10.529% | 0.04110 |
+| Same pass with a local read | 1.017530 | -51.516 | -0.637 | 10.527% | 0.04105 |
+| Local read and phase correction | 1.000088 | -51.516 | -0.638 | 10.528% | 0.04087 |
+
+The earlier clip repeats the source pass at `da41880f`. It can also move the following
+data. For EVM take the last symbol's FFT starting 24 samples before the body and
+compare only its 12 payload cells with the untouched sum, excluding pilots and spare
+cells. The RMS error divided by the RMS reference gives an equivalent error SNR
+of 14.48 dB for the earlier clip and 19.55 dB for both the current pass and the
+proposal at their worst joins. This is an incremental distortion measurement.
+It cannot establish a decoding margin in fading. The phase correction left the second
+data symbol within 0.000003 dB. All six proposed bursts cleared -50 dBc. The ensemble
+mask and near-threshold paired decodes still need their own checks.
+
+**Source-only solve.** Allow a complex perturbation on each payload cell of the
+preceding symbol, copy its CP and apply the same band filter. At every originally
+over-limit LTS sample, ask the resulting analytic change to put that sample exactly
+on the circle at its original phase. Solve the real and imaginary equations for the
+minimum Euclidean norm by SVD. This equality problem was ill-conditioned (up to
+1.39 x 10^10) and the largest change was about +102 dB relative to the payload cells.
+It caused large peaks elsewhere. This does not reproduce the historical +20 dB figure,
+whose constraints were not preserved. It is **not** a lower bound for keeping samples
+anywhere inside the circle.
+
+**Phase correction to test.** On wideband the overlap spans 886 samples either side
+of the boundary. The analytic taps reach 1,772 samples. Correct within 886 + 1,772
+samples and reserve a further 1,772 for the correction's response. Read the local
+pass on 24,576 samples to each side, which fits inside each neighbouring member here.
+Then find the largest remaining peak at fourfold resolution in the affected stretch.
+For an over-limit reference use only a centre sample found over the PEP. At that centre
+the two real correction shapes are the real and negative imaginary parts of the band's
+analytic taps. Solve the two real equations for their gains so the complex response
+at the peak removes just the radial excess. Add the real correction, re-read and check
+for regrowth. The six checks needed at most two corrections per join. Bound the extra
+work by the existing `kLimitRuns` (16 projections and one final read per join).
+Budget that full path. Stop earlier on success or no progress. An unavailable centre,
+a singular correction or exhaustion with a failed check refuses release. No independent
+member gain is needed.
+
+**What a local read can certify.** The band's finite taps bound where a correction
+writes. The analytic transform also sees distant audio. For the real burst in units
+of the PEP let B be the sum of the ranges of its ordinary and alternating prefix
+sums, both including zero. Every contiguous sum of either sequence is bounded by
+the corresponding range. For transform length N and distance d from an input sample
+to a read, the exact positive-frequency kernel (DC and Nyquist removed) is
+
+```
+E = exp(i pi d)
+K_N(d) = -(1 + E)/N + i (1 - E) cot(pi d/N)/N
+D_N(d) = 1/(pi d) - cot(pi d/N)/N
+```
+
+Use the continuous limits at zero. As the input index steps, E alternates sign.
+For |d| < N the odd function D_N increases, since |sin x| <= |x|. Summation by
+parts on each side of zero therefore bounds the difference from the infinite
+kernel by B times `1/N + 2 D_N(d_max)`. This includes the removed bins. Each
+omitted tail starting at distance G contributes at most B divided by pi G by
+the same argument with the decreasing reciprocal.
+
+For a burst of M samples put the wrap in the middle of the zero padding, so
+`d_max = (N + M)/2` covers every read. Measure a core of L samples with G real
+samples of guard on each side (zeros beyond the burst) in a transform of length J.
+The full peak is at most the largest local core peak plus B times
+
+```
+C = 1/N + 2 D_N((N + M)/2) + 1/J + 2 D_J(L + G) + 2/(pi G).
+```
+
+Include one zero core at each end. Farther into the padding the tail bound alone
+suffices with the full transform term. Here M = 795,500, N = 1,048,576, L = G =
+16,384 and J = 65,536. Across six bursts B stayed below 44.0, C was under
+0.000080 and the largest computed upper bound was 1.003740. These are offline,
+double-precision checks of the inequality on the rendered samples.
+
+**Release invariant.** A core needs its complete right guard, including any joins
+that can still change it. Track two sums starting at zero and both extrema of each.
+Add each final sample once, preserving index parity across appends. B is the sum of
+the two max-minus-min differences and cannot decrease. For each checked core of peak p
+update the allowance to the smaller of its old value and
+`(1 + kLimitTolerance - p - numerical_error) / C`. Include a bound on transform and
+accumulation error. Before every append, check the proposed sums against the tightest
+allowance so far. Keep the next guard immutable. Never append if B exceeds the
+allowance. No later success can undo a violation. A complete burst satisfying these
+checks meets every earlier core's bound. A truncated burst has a different transform
+length and endpoint. It needs a separately checked safe stop at each release boundary.
+
+**Before enabling streaming**, establish that stop and the numerical allowance.
+Test the chirp and descriptor head against the first DATA member, narrowband with
+its own filter support, all rungs, repeats and resends with changed neighbours, cold
+re-cuts, final tails and length changes across FFT sizes. Derive the read size per
+geometry. Merge intersecting correction regions before release. Compare full peaks,
+mask, carrier errors and paired near-threshold decodes. Force the last iteration,
+exhaustion, a sum-limit failure and a late append. Charge look-ahead, guards and checks
+to the first prefix and every subsequent deadline.
+
 ## The powers rate reads (M5 S5, agreed with Mac 2026-12-14)
 
 `ofdmRungPowers(geometry, rung)`: each OFDM rung's per-carrier powers at its held (C, L) and the
