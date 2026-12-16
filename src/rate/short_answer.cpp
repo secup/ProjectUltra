@@ -18,7 +18,7 @@ double lowerBitInformation(const CallReading& call) {
 RungCode shortAnswerRung(const CallReading& call, const FullRate& full_rate) {
     const double lower = lowerBitInformation(call);
     RungCode best = kNoRung;
-    double best_goodput = -1.0;  // every goodput is >= 0: the first rung is taken
+    double best_goodput = -1.0;        // every goodput is >= 0: the first rung is taken
     for (const Rung& rung : kRungs) {  // slowest first: a tie keeps the more robust
         if (rung.modulation != call.modulation || !robustCurves(rung.code)) continue;
         const FrameReading reading{.rung = rung.code,
