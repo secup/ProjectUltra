@@ -35,4 +35,21 @@ RungCode shortAnswerRung(const CallReading& call, const FullRate& full_rate) {
     return best;
 }
 
+std::size_t shortControlCode(const CallReading& heard, std::span<const CodeOption> options) {
+    assert(!options.empty());
+    const double lower = lowerBitInformation(heard);
+    const auto rate = [](const CodeOption& option) {
+        return static_cast<double>(option.info_bits) / static_cast<double>(option.air_bits);
+    };
+    std::size_t robust = 0;
+    std::size_t chosen = options.size();  // none assured yet
+    for (std::size_t i = 0; i < options.size(); ++i) {
+        if (rate(options[i]) < rate(options[robust])) robust = i;
+        const bool assured = lower >= rate(options[i]) + kShortCodeGap;
+        if (assured && (chosen == options.size() || options[i].air_bits < options[chosen].air_bits))
+            chosen = i;
+    }
+    return chosen == options.size() ? robust : chosen;
+}
+
 }  // namespace ultra::rate

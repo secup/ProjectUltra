@@ -1,3 +1,4 @@
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -65,6 +66,24 @@ ULTRA_TEST(aWeakCallNamesTheMostRobustRung) {
 ULTRA_TEST(theAnswerNamesOnlyTheCallsOwnModulation) {
     const FullRate dqpsk_fastest = [](RungCode rung) { return rung == RungCode{3} ? 1e9 : 1.0; };
     CHECK(shortAnswerRung(spreadCall(0.99, 336), dqpsk_fastest) != RungCode{3});
+}
+
+// The short call's codes: 224 when the signature's lower reading reaches 0.714 + 0.18, else 336;
+// whatever the options' order.
+ULTRA_TEST(theNextFramesCodeIsTheShortestTheReadingAssures) {
+    const std::array<CodeOption, 2> codes{CodeOption{.info_bits = 160, .air_bits = 224},
+                                          CodeOption{.info_bits = 160, .air_bits = 336}};
+    const std::array<CodeOption, 2> reversed{codes[1], codes[0]};
+    const auto heard = [](double information) {
+        return CallReading{
+            .modulation = Modulation::Spread, .bit_information = information, .air_bits = 196};
+    };
+    const double margin = kMarginZ * 0.5 / std::sqrt(196.0);
+    const double fast = 160.0 / 224.0 + kShortCodeGap + margin;
+    CHECK(shortControlCode(heard(fast + 0.001), codes) == 0);
+    CHECK(shortControlCode(heard(fast + 0.001), reversed) == 1);
+    CHECK(shortControlCode(heard(fast - 0.001), codes) == 1);
+    CHECK(shortControlCode(heard(0.0), reversed) == 0);  // none assured: the most robust
 }
 
 }  // namespace ultra::rate
