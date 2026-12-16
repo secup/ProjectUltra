@@ -38,8 +38,10 @@ inline constexpr SampleTime kAnalyticDelayBound = 2048;
 inline constexpr SampleTime kLinkLostSamples = SampleTime{180} * 48000;
 
 // A receiver result for control: a frame's event, or the receiver's progress after a push (air
-// time) and the stream it has consumed. `at` is when control may see it: Inline, the decode bound
-// after the period.
+// time) and the stream it has consumed. `at` is when control may see it, in period-END
+// coordinates: Inline stamps it the decode bound after its period's end, and the callback that
+// starts at t (its input period [t, t + P) already buffered, the card's contract) delivers what
+// is stamped at or before t + P. Control then decides at that callback's start, t.
 struct RxItem {
     std::optional<rx::RxEvent> event;
     std::optional<rx::AckEvent> ack;  // an ACK window's outcome
@@ -123,7 +125,7 @@ struct StationCore::Impl {
     void flushRequests();
     std::optional<RxItem> receiverApply(const ReceiverRequest& request);
     void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
-    void submitData(SampleTime from, SampleTime take_until, std::size_t lead_in);
+    void submitData(SampleTime from, SampleTime take_until);
     void renderAhead();
     void checkLinkLost(SampleTime decided_through);
     void linkLost(SampleTime at);
@@ -142,6 +144,7 @@ struct StationCore::Impl {
     void noteControlCfo(SampleTime air_start, double cfo_hz);
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
+    audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until) const;
     void emit(const StationEvent& event);
     // The call trace (station_trace.cpp): each records nothing with the trace off or finished.
     void trace(CallTrace record);

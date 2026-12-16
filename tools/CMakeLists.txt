@@ -534,3 +534,16 @@ robust_fer_refuses(crossing_panels --control answer --modem spread --frames 2 --
                    --snr-db -13)
 robust_fer_refuses(retired_modem --control peer --modem fsk16 --frames 1 --seed 72501)
 robust_fer_refuses(an_unknown_arm --control peer --modem unknown --frames 1 --seed 72501)
+
+# render_bound: S4a's render time from a key-down's decision to its audio published (engine.md,
+# Turn timing). The smoke run is one seed of rung 4's cases, both geometries, under PTT.
+add_executable(render_bound render_bound/jobs.cpp render_bound/main.cpp)
+target_include_directories(render_bound PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(render_bound PRIVATE ultra_audio ultra_engine ultra_rx ultra_tx)
+ultra_apply_standards(render_bound)
+add_test(NAME render_bound_smoke COMMAND render_bound --seeds 1 --rung 4 --keying ptt)
+add_test(NAME render_bound_refuses_an_odd_option COMMAND render_bound --seeds)
+add_test(NAME render_bound_refuses_a_rung_not_in_the_catalog COMMAND render_bound --rung 14)
+add_test(NAME render_bound_refuses_an_empty_selection COMMAND render_bound --geometry narrow --rung 1)
+set_tests_properties(render_bound_refuses_an_odd_option render_bound_refuses_a_rung_not_in_the_catalog
+                     render_bound_refuses_an_empty_selection PROPERTIES WILL_FAIL TRUE)

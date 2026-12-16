@@ -1141,3 +1141,36 @@ controls the threshold. The operational budget is one false pair per hour per
 geometry. Report up and down clusters separately. For zero pairs in t hours the
 one-sided 95% Poisson upper rate is −ln(0.05)/t. This stationary noise model
 excludes interference and impulsive noise.
+
+## render_bound
+
+S4a's measurement of T (engine.md, Turn timing): how long after a key-down's decision its frames
+are ready to play, from dispatch until Playout holds the audio (the render, the key-down's buffer
+and `submit`). In S4a a job renders whole, so its first safe prefix is the whole job and nothing
+is published later. It times the render on a quiet desktop; it does not by itself bound a station's
+render, which the Pi scaling below stands in for until the Pi is timed.
+
+```
+render_bound [--first-seed 75401] [--seeds 200] [--geometry both|wide|narrow]
+             [--keying both|ptt|vox] [--rung N]
+```
+
+- **Cases.** Wideband OFDM rungs 4-13 at the call's window (`engine::dataWindow`), 500 Hz rungs
+  4-13 at two and four members (four is a transmitter stress case), robust rungs 1-3 at the call's
+  window by the direct path. Each under PTT and under a 500 ms VOX attack (its lead-in rendered
+  in front, as StationCore does), and in both chirp orders (a burst's mark).
+- **Cache.** Each OFDM job is timed from an empty cache (what a rung move leaves) and with its head
+  and members rendered ahead as `renderAhead` does; the two audios must match sample for sample.
+- **Jobs.** A call's DATA bursts, encoded as `DataSender` encodes them: each member a file's bytes
+  (uniform, as a compressed file's are) behind its header, sealed under the call's key and
+  through the rung's code; the descriptor as the sender builds it. The file depends on the seed,
+  geometry, rung and member count, so a seed's arms (keying, order, cache) render the same frames.
+- **Output.** One markdown row per case and cache: mean in ms, p99 by nearest rank and maximum in
+  integer ns over the seeds, and the R its maximum gives under #274's provisional rule,
+  `R = ceil(T x 911808/5375) + 759` (the largest matched Pi 5 / desktop decode mean ratio, x1.6
+  for throttling, x48 samples per ms, plus the Pi's pass jitter), against the 27,488 samples the
+  slowest station's envelope leaves. Then the worst hot and the worst cold case with their R.
+- **Exit.** 1 if any cold/hot pair played differently, 2 on bad options or a selection with no
+  case (`--geometry narrow --rung 1`).
+- **Running it.** One thread, Release, on a quiet machine: its times are wall-clock. The
+  registered run is seeds 75401-75600 (`--seeds 200`), protocol on the S4a PR before it ran.
