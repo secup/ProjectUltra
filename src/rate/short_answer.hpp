@@ -9,6 +9,7 @@
 // call's own DATA readings.
 
 #include <cstddef>
+#include <span>
 
 #include "base/rung.hpp"
 #include "rate/robust_rate.hpp"
@@ -38,5 +39,25 @@ double lowerBitInformation(const CallReading& call);
 // (full_rate times decodeOdds) at lowerBitInformation; the most robust of them when none does
 // better. Always one of those rungs, never kNoRung: the modulation must carry a robust rung.
 RungCode shortAnswerRung(const CallReading& call, const FullRate& full_rate);
+
+// A code the short call's next frame may take (wire's ControlCode table, as numbers: rate sees
+// neither wire nor fec).
+struct CodeOption {
+    std::size_t info_bits;
+    std::size_t air_bits;
+};
+
+// What a turbo code's bit information must exceed its rate by to decode: 0.18, measured at 99 %
+// on calibrated BPSK LLRs for both short-call control codes, 160/224 (0.895) and 160/336 (0.65)
+// (docs/design/rate.md, The short call's codes). A finite-length gap, refitted on the spread
+// modem in the short call's study.
+inline constexpr double kShortCodeGap = 0.18;
+
+// The code a station names for its peer's next short-call frame (an answer names frame 3's; a
+// caller, in frame 3, names frame 4's), read from the frame it just heard (the signature): the
+// index of the shortest option whose rate plus kShortCodeGap the reading's lowerBitInformation
+// reaches; the most robust option (the lowest rate) when none does. Every spread air bit carries
+// the same energy, so the signature's reading is the next frame's.
+std::size_t shortControlCode(const CallReading& heard, std::span<const CodeOption> options);
 
 }  // namespace ultra::rate
