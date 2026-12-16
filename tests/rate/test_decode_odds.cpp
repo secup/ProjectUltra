@@ -67,7 +67,10 @@ ULTRA_TEST(anotherModulationReadsTheCarrierSnrThroughThePairsShift) {
             const Modulation source = rungOfCode(from.rung)->modulation;
             const Modulation aim = rungOfCode(to.rung)->modulation;
             if (source == aim) continue;
-            const double carrier = to.carrier_snr_db.x50 - *carrierShiftDb(source, aim);
+            const std::optional<double> shift = carrierShiftDb(source, aim);
+            CHECK(shift.has_value());
+            if (!shift) continue;
+            const double carrier = to.carrier_snr_db.x50 - *shift;
             CHECK_NEAR(decodeOdds(readAt(from.rung.value, 0.9, carrier), to.rung), 0.5, 1e-9);
             CHECK(decodeOdds(readAt(from.rung.value, 0.9, kNone), to.rung) == 0.0);
         }
