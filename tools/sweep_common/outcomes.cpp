@@ -12,15 +12,6 @@ namespace ultra::sweep {
 
 namespace {
 
-std::string runId() {
-    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::system_clock::now().time_since_epoch())
-                        .count();
-    std::vector<char> text(24, '\0');
-    std::snprintf(text.data(), text.size(), "%llx", static_cast<unsigned long long>(ns));
-    return text.data();
-}
-
 // Whether the file's first line is the header, ended by its newline. A file is read, closed, then
 // opened again to append: one stream never reads and then writes, which C allows only with a
 // reposition between them (C11 7.21.5.3; MSVC's runtime drops such writes).
@@ -43,6 +34,15 @@ std::string readingColumns(const std::optional<FrameReading>& reading) {
 }
 
 }  // namespace
+
+std::string runId() {
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::system_clock::now().time_since_epoch())
+                        .count();
+    std::vector<char> text(24, '\0');
+    std::snprintf(text.data(), text.size(), "%llx", static_cast<unsigned long long>(ns));
+    return text.data();
+}
 
 bool openAppend(const std::string& path, const char* header, std::ofstream& file) {
     std::error_code error;

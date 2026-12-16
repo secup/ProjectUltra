@@ -554,7 +554,8 @@ Paths, below). A run counts **only when it is
 delivered**: B took a file equal to A's (`takeFile`), A had it acknowledged (`FileSent`), and
 neither end reported `TransferFailed` (nor A `CallFailed`), by the timeout. A handshake failure
 ends the run. After connection, wait for A's FileSent or failure and B's FileReceived, failure
-or disconnect, bounded by the timeout. Use StationCore's public API,
+or disconnect, then for both ends to hang up (at most `kIdleWithinS`, 60 s, after those verdicts),
+bounded by the timeout. The verdicts' times, not the run's end, make every reported time. Use StationCore's public API,
 `sendFile`, `takeFile`, `call`, `period` (through `sim::Air`) and `poll`.
 
 ```
@@ -587,6 +588,58 @@ naming what it refuses above the usage.
   N.
 - **In CI.** 150 bytes at 10 dB AWGN, one seed, delivered; and a misspelled option refused.
   The whole calls' path options (below) have their own.
+
+### The short call study
+
+`docs/study/short_call` runs its questions 3 to 5 here:
+
+```
+transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers|two_calls|shared_hash]
+               [--cell NAME] [--outcomes FILE]
+```
+
+- **`--short-attempts C,R`** sets `StationSettings::short_attempts`: C for every station that calls,
+  R for a station that only answers (its short calls answered need R > 0). Default `0,0`: the full
+  Connect alone. An arm is the pair: `1,1` and `0,0`, or a mixed `1,0` / `0,1`.
+- **`--contention`** (`scene.hpp`) puts more stations on the air, each calling at the air's start
+  with its own file (random bytes from the seed and the call's index):
+  - `crossed`: A and B call each other.
+  - `two_callers`: A and C both call B.
+  - `two_calls`: A calls B while C calls D.
+  - `shared_hash`: A calls B, and a third station C has B's 24-bit hash (`N15TJZU`, found by
+    search; a test pins it).
+  A and C send on the A-to-B path, B and D on the B-to-A path; every station hears every other,
+  each pair its own path.
+- **`--outcomes FILE`** appends one CSV line per call per seed (`study.hpp`, `kStudyHeader`; a
+  header starts a new file, a file of another header is refused and exits 4). The columns:
+  - The run: `run` (the run id), `file_bytes`, `cell` (`--cell`), `channel`, `snr_db`, `dial_hz`,
+    `clock_ppm`, `keying` (ptt|vox), `caller_short`, `callee_short`, `contention`, `seed`, `call`
+    (the scene's call index).
+  - Question 4's predicate: `delivered` (all the checks below, and the caller's FileSent);
+    `same_setup` (both ends' Connected agree on seq, first rung and short code);
+    `caller_identified` (the callee's PeerIdentified for the caller at or before its first ACK,
+    its first FrameSent after Connected that no ControlSent shares); `reached_intended` (the
+    callee connected to the caller and no other station did); `delivered_once` (the callee took
+    the file exactly once); `early_filesent` (the caller's FileSent before the callee's
+    FileReceived, on the air); `idle_60s` (both ends' next Disconnected within 60 s of the caller's
+    FileSent); `unintended_bytes` (the file's bytes as any other station took them);
+    `false_filesent` (FileSent for a file the callee never took).
+  - `time_s`: the caller's FileSent on the air, when delivered (`%.3f`, whole milliseconds).
+  - `fallback` (a short attempt was set and a full Connect went out), `short_done` (the caller
+    connected through the short exchange), `ident_rekeys` (Idents past the first), `retries`
+    (call key-downs past the first), each station's `airtime_*_s` (its card's audio that was not
+    silence).
+  - Question 3: `f3_*` and `f4_*`, the reading the code was named from (`%.6f` bits per coded
+    bit: the callee's read of the call signature for frame 3, the caller's read of the answer for
+    frame 4), the code named and sent (air bits) and the decode. Empty when the frame never went.
+  - Question 5: `burst1_rung` (the call's first rung, from Connected: frame 4 names it in a short
+    call, `rate::shortAnswerRung`; a full Connect's is the stations' configured rung),
+    `burst1_named` (a short exchange set it) and `burst1_decoded` (every data frame the callee
+    found before its first ACK decoded). Empty when it found none.
+- **Tests.** `test_transfer_sweep` scores hand-made event logs: a clean short call passes every
+  check with frames 3 and 4 read as above; a proof after the first ACK, another station's copy or
+  Connected, a FileSent for a file never taken, a fallback's retries and re-keyed Idents, and a
+  hang-up past 60 s each fail what they should. The scene callsigns hash apart but the shared one.
 
 Measured (2026-12-13, v2 at 9ac48ebf, macOS, Release; seeds 1-20 per row, 1024 bytes). The rows,
 in order, are these invocations:

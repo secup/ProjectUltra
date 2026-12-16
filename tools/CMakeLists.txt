@@ -397,6 +397,7 @@ peak_probe_expect(refuses_a_clip_under_half 2 "usage" --trials 1 --clip 0.49)
 find_package(Threads REQUIRED)
 add_library(transfer_sweep_calls STATIC transfer_sweep/accounting.cpp transfer_sweep/calls.cpp
                                         transfer_sweep/cells.cpp transfer_sweep/run.cpp
+                                        transfer_sweep/scene.cpp transfer_sweep/study.cpp
                                         transfer_sweep/trace.cpp)
 target_include_directories(transfer_sweep_calls PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(transfer_sweep_calls PUBLIC sweep_common ultra_link ultra_phy
@@ -445,6 +446,7 @@ endforeach()
 # simulated air; and, isolated with ctest's default timeout, one whole call from B to A.
 add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_accounting.cpp
                                    ../tests/tools/test_jobs.cpp ../tests/tools/test_call_records.cpp
+                                   ../tests/tools/test_study_call.cpp
                                    ../tests/tools/test_sweep_paths.cpp)
 target_include_directories(test_transfer_sweep PRIVATE ${CMAKE_SOURCE_DIR}/tests)
 target_link_libraries(test_transfer_sweep PRIVATE transfer_sweep_calls)

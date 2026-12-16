@@ -47,6 +47,9 @@ struct OutcomePoint {
     const std::string& snr_db;
 };
 
+// A run's id: its start time in nanoseconds, in hex (a run's files all carry it).
+std::string runId();
+
 // `path` opened to append, `header` written to an empty file: whether that failed (a file holding
 // another header is refused, never mixed).
 bool openAppend(const std::string& path, const char* header, std::ofstream& file);

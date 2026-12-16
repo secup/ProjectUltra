@@ -4,6 +4,7 @@
 // a StationCore behind its own sim::VirtualCard and radio, told its radio's keying and its card's
 // latency. Shared by connect_sweep and transfer_sweep, so both run the same stations.
 
+#include <algorithm>
 #include <optional>
 #include <span>
 #include <string>
@@ -62,9 +63,13 @@ class Station : public sim::CardClient {
    public:
     explicit Station(const engine::StationSettings& settings) : core(settings) {}
     bool period(std::span<const float> heard, std::span<float> played) override {
-        return core.period(heard, played);
+        const bool more = core.period(heard, played);
+        played_samples +=
+            std::ranges::count_if(played, [](float sample) { return sample != 0.0F; });
+        return more;
     }
     engine::StationCore core;
+    SampleTime played_samples = 0;  // the card's output that was not silence: its time keyed
 };
 
 }  // namespace ultra::sweep
