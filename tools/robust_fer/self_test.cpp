@@ -56,6 +56,11 @@ rx::RxEvent event(rx::RxEventKind kind, std::vector<std::uint8_t> info, SampleTi
     return out;
 }
 
+// Rung `code`'s DATA frame shape.
+rx::RobustShape dataShape(std::uint8_t code) {
+    return rx::robustDataShape(*rungOfCode(RungCode{code}));
+}
+
 // A DATA block of the call, its payload all `fill`: sealed with `key`, its flags byte `flags`
 // (0 is legal; a reserved bit makes a block whose CRC passes and whose content the wire refuses).
 std::vector<std::uint8_t> dataBlock(std::uint8_t fill, std::uint32_t key, std::uint8_t flags = 0) {
@@ -79,7 +84,7 @@ void checkRefusedBlocks(const CallKeys& keys) {
         event(Kind::FrameDecoded, dataBlock(1, keys.data + 1), 10'003, 0),
         event(Kind::FrameDecoded, dataBlock(1, keys.data, 0x01), 10'004, 0),
         event(Kind::FrameDecoded, sent, 10'042, 0)};
-    const FrameResult result = judge(events, sent, 10'000.0, keys);
+    const FrameResult result = judge(events, sent, 10'000.0, keys, dataShape(2));
     check(result.decoded && result.wrong_accepts == 0 && result.iterations == 42 &&
               result.snr_read_db == 10.042,
           "refused blocks are no acceptance; the block sent decodes the frame");
@@ -92,18 +97,40 @@ void checkFirstAcceptance(const CallKeys& keys) {
     const std::vector<std::uint8_t> sent = dataBlock(1, keys.data);
     const rx::RxEvent other = event(Kind::FrameDecoded, dataBlock(2, keys.data), 10'003, 0);
     const rx::RxEvent own = event(Kind::FrameDecoded, sent, 10'042, 0);
-    const FrameResult late = judge(std::vector<rx::RxEvent>{other, own, own}, sent, 10'000.0, keys);
+    const FrameResult late =
+        judge(std::vector<rx::RxEvent>{other, own, own}, sent, 10'000.0, keys, dataShape(2));
     check(!late.decoded && late.wrong_accepts == 1 && late.found && late.iterations == 3,
           "another block accepted first fails the frame; its first event at the chirp is its own");
-    const FrameResult early = judge(std::vector<rx::RxEvent>{own, other}, sent, 10'000.0, keys);
+    const FrameResult early =
+        judge(std::vector<rx::RxEvent>{own, other}, sent, 10'000.0, keys, dataShape(2));
     check(early.decoded && early.wrong_accepts == 1 && early.iterations == 42,
           "a block accepted after the one sent is a wrong acceptance of a decoded frame");
     const std::vector<rx::RxEvent> failed{event(Kind::FrameFailed, {}, 10'010, 0),
                                           event(Kind::FrameFailed, {}, 20'000, 0)};
-    const FrameResult near = judge(failed, sent, 10'000.0, keys);
+    const FrameResult near = judge(failed, sent, 10'000.0, keys, dataShape(2));
     check(!near.decoded && near.found && near.iterations == 10, "a failed event at the chirp");
-    const FrameResult far = judge(std::span(failed).last(1), sent, 10'000.0, keys);
+    const FrameResult far = judge(std::span(failed).last(1), sent, 10'000.0, keys, dataShape(2));
     check(!far.found && far.iterations == 0, "an event a tenth of a second off is another chirp's");
+}
+
+// The frame's reading is its event's evidence at the frame's own shape: a failed event at the chirp
+// read as rung 2's shape gives its information and carrier SNR; judged as rung 3's frame, none (a
+// reading on another modem's scale); no event at the chirp, none.
+void checkReading(const CallKeys& keys) {
+    const rx::RobustShape fsk = dataShape(2);
+    rx::RxEvent failed = event(rx::RxEventKind::FrameFailed, {}, 10'010, 0);
+    failed.modulation = fsk.modulation;
+    failed.code = fsk.code;
+    failed.evidence.bit_information = 0.42;
+    failed.evidence.carrier_snr_db = 7.5;
+    const std::vector<std::uint8_t> sent = dataBlock(1, keys.data);
+    const std::span<const rx::RxEvent> one(&failed, 1);
+    const FrameResult own = judge(one, sent, 10'000.0, keys, fsk);
+    check(own.reading && own.reading->bit_information == 0.42 && own.reading->carrier_snr_db == 7.5,
+          "an event at the frame's shape gives its reading");
+    check(!judge(one, sent, 10'000.0, keys, dataShape(3)).reading,
+          "an event at another shape gives none");
+    check(!judge(one.subspan(1), sent, 10'000.0, keys, fsk).reading, "no event, no reading");
 }
 
 // Frames end to end: DQPSK R1/4 at 0 dB AWGN decodes, its chirp's SNR reading within 4 of its
@@ -120,6 +147,9 @@ void checkFrames() {
     const double sigma = sync::chirpSnrReadingSigma(sync::kWideChirp, 1.0);
     check(first.decoded && first.found && first.iterations > 0 && first.wrong_accepts == 0,
           "a frame at 0 dB decodes");
+    check(first.reading && first.reading->bit_information > 0.0 &&
+              std::isfinite(first.reading->carrier_snr_db),
+          "a decoded frame has its reading");
     check(std::abs(std::pow(10.0, first.snr_read_db / 10.0) - 1.0) <= 4.0 * sigma,
           "the chirp reads the plan's SNR");
     const FrameResult again = runner.run(1);
@@ -199,6 +229,7 @@ int selfTest() {
     checkWilson();
     checkRefusedBlocks(callKeys());
     checkFirstAcceptance(callKeys());
+    checkReading(callKeys());
     checkFrames();
     checkReadBudget();
     checkIfFilter();

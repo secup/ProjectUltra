@@ -1,6 +1,8 @@
 #include "sweep_common/outcomes.hpp"
 
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <system_error>
@@ -28,6 +30,18 @@ bool holdsHeader(const std::string& path, const char* header) {
     return in && std::getline(in, first) && !in.eof() && first == header;
 }
 
+// A reading's two columns, ",I,C": both empty without a reading, C empty without a carrier SNR.
+std::string readingColumns(const std::optional<FrameReading>& reading) {
+    if (!reading) return ",,";
+    std::array<char, 64> text{};
+    if (std::isfinite(reading->carrier_snr_db))
+        std::snprintf(text.data(), text.size(), ",%.5f,%.4f", reading->bit_information,
+                      reading->carrier_snr_db);
+    else
+        std::snprintf(text.data(), text.size(), ",%.5f,", reading->bit_information);
+    return text.data();
+}
+
 }  // namespace
 
 bool openAppend(const std::string& path, const char* header, std::ofstream& file) {
@@ -45,18 +59,21 @@ OutcomeFile::OutcomeFile(const std::string& path) : run_(runId()) {
 }
 
 void OutcomeFile::write(const OutcomePoint& point, std::span<const std::uint8_t> frames,
-                        std::uint64_t first_seed) {
+                        std::uint64_t first_seed,
+                        std::span<const std::optional<FrameReading>> readings) {
     if (!file_.is_open() || failed_) return;
     std::vector<char> line(512, '\0');
     for (std::size_t f = 0; f < frames.size(); ++f) {
+        const std::string reading =
+            readingColumns(f < readings.size() ? readings[f] : std::nullopt);
         const int length = std::snprintf(
-            line.data(), line.size(), "%s,%u,%s,%s,%s,%s,%zu,%s,%s,%s,%s,%s,%s,%llu,%d,%d\n",
+            line.data(), line.size(), "%s,%u,%s,%s,%s,%s,%zu,%s,%s,%s,%s,%s,%s,%llu,%d,%d%s\n",
             run_.c_str(), point.rung, point.geometry, point.channel.c_str(),
             point.if_filter.c_str(), point.dial_hz.c_str(), point.pilot_spacing,
             point.advance.c_str(), point.lock_error.c_str(), point.prior, point.noise,
             point.tx.c_str(), point.snr_db.c_str(), static_cast<unsigned long long>(first_seed + f),
-            (frames[f] & kFrameDecoded) != 0 ? 1 : 0,
-            (frames[f] & kFrameResidualRead) != 0 ? 1 : 0);
+            (frames[f] & kFrameDecoded) != 0 ? 1 : 0, (frames[f] & kFrameResidualRead) != 0 ? 1 : 0,
+            reading.c_str());
         if (length < 0 || static_cast<std::size_t>(length) >= line.size()) {
             failed_ = true;  // a line the buffer cannot hold is refused, never cut
             return;

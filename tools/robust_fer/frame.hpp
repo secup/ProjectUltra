@@ -21,6 +21,7 @@
 #include "sim/air.hpp"
 #include "sim/if_filter.hpp"
 #include "sim/path.hpp"
+#include "sweep_common/outcomes.hpp"
 
 namespace ultra::robustfer {
 
@@ -60,6 +61,9 @@ struct FrameResult {
     bool found = false;        // decoded, or an event at the frame's chirp
     int iterations = 0;        // the turbo iterations of the frame's event (0: none)
     double snr_read_db = 0.0;  // its chirp's channel SNR reading, when found
+    // Its event's reading (rx::FrameEvidence), when that event is at the frame's own shape: an
+    // event at another shape measures another modem (rate::readingOf takes none of it either).
+    std::optional<sweep::FrameReading> reading{};
     // The receiver's wall time on the frame: all its pushes and finish, and the longest one (the
     // frame's decision: a push that ends a shape's span demodulates and decodes it).
     double rx_s = 0.0;
@@ -76,9 +80,10 @@ inline constexpr double kFoundToleranceSamples = 4800.0;
 // the first of them is `block`, every other accepted block a wrong acceptance (a later copy of
 // `block` is none); found when it decoded or an event at member 0 starts within the tolerance of
 // `chirp_start` (receiver stream samples). The frame's event (the decoded one, else the first
-// found) gives the iterations and the SNR reading.
+// found) gives the iterations and the SNR reading, and its reading when it is at `shape`, the
+// frame's.
 FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint8_t> block,
-                  double chirp_start, const CallKeys& keys);
+                  double chirp_start, const CallKeys& keys, const rx::RobustShape& shape);
 
 // Runs frames of one setup; one per worker thread (fec's codec is not reentrant).
 class FrameRunner {

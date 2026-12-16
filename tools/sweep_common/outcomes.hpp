@@ -4,10 +4,13 @@
 // can be paired frame by frame (tools/ofdm_fer/paired_outcomes.py): every input that makes a
 // frame (rung, geometry, channel, IF filter, dial, pilot spacing, the window's advance as read
 // and the lock error, prior, TX, SNR, seed) is a column, and each run's lines carry a run id. A
-// file holding another header is refused, never mixed. ofdm_fer and robust_fer write it.
+// file holding another header is refused, never mixed. ofdm_fer and robust_fer write it. The last
+// two columns are the frame's reading through rx, what rate's decode curves are fitted on
+// (tools/robust_fer/rate_curves.py): empty where there is none (ofdm_fer reads none).
 
 #include <cstdint>
 #include <fstream>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -15,11 +18,18 @@ namespace ultra::sweep {
 
 inline constexpr const char* kOutcomesHeader =
     "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,"
-    "snr_db,seed,decoded,residual_read";
+    "snr_db,seed,decoded,residual_read,bit_information,carrier_snr_db";
 
 // A frame's outcome bits.
 inline constexpr std::uint8_t kFrameDecoded = 1;
 inline constexpr std::uint8_t kFrameResidualRead = 2;
+
+// A frame's reading as rx reports it (rx::FrameEvidence), at the frame's own shape: its soft bits'
+// information per coded bit as first read, and its carrier SNR (-inf: none, written empty).
+struct FrameReading {
+    double bit_information;
+    double carrier_snr_db;
+};
 
 // One point's columns before its frames: every input but the seed, as the row prints them.
 struct OutcomePoint {
@@ -52,9 +62,10 @@ class OutcomeFile {
     const std::string& run() const { return run_; }
 
     // One line a frame: frame f is seed first_seed + f, its bits kFrameDecoded |
-    // kFrameResidualRead.
+    // kFrameResidualRead, its reading readings[f] (none past the span's end, or without a value).
     void write(const OutcomePoint& point, std::span<const std::uint8_t> frames,
-               std::uint64_t first_seed);
+               std::uint64_t first_seed,
+               std::span<const std::optional<FrameReading>> readings = {});
 
     // Flushes and closes; ok() afterwards says whether everything reached the file.
     void close();

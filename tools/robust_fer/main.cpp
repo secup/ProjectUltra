@@ -187,10 +187,6 @@ bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
             setup.snr_db = snr;
             const Point point = measure(setup, plan.frames, plan.seed, plan.jobs);
             const std::string snr_text = sweep::exact(snr);
-            std::vector<std::uint8_t> bits;
-            bits.reserve(point.decoded_frames.size());
-            for (const bool decoded : point.decoded_frames)
-                bits.push_back(decoded ? sweep::kFrameDecoded : 0);
             outcomes.write({.rung = rung.value,
                             .geometry = geometry.c_str(),
                             .channel = channel,
@@ -203,7 +199,7 @@ bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
                             .noise = "sim",
                             .tx = plan.tx_label,
                             .snr_db = snr_text},
-                           bits, plan.seed);
+                           point.frame_bits, plan.seed, point.readings);
             failed = printRow(plan, rung, snr, point) >= plan.require_fer ||
                      point.wrong_accepts != 0 || failed;
             curve.points.push_back(
