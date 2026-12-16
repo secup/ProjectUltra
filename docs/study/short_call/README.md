@@ -63,6 +63,10 @@ moves the other's decision.
      - listening mode: idle listening and the timed answer window, half each.
      30,000 transmissions. None keyed bounds the rate at 1.0e-4 (one-sided 95 %: 3 / 30,000).
      This is a single claim, so no multiplicity correction applies.
+   - **What the claim covers:** the expected rate under this mixture, from independent draws. It
+     is not a cap on any one day. It says nothing about a band that is all Poor: one channel's
+     7,500 bound it only at 4.0e-4. Each channel's count is reported, and the hard strata below
+     stand apart.
    - **Hard strata, reported apart** (each with its own count and bound, none pooled into the
      claim), 5,000 transmissions each:
      - the same hash in the opposite role, wire's 0xABCDEF class 3 case;
@@ -74,8 +78,11 @@ moves the other's decision.
    - **A true 24-bit hash collision** cannot be told apart in a signature. Its on-air
      consequence (two stations answering) is scored in question 4's three-station cells, not here.
    - **Noise alone,** through the bounded detector, 24 hours per channel class. None accepted
-     bounds it only at 3 / 24 = 0.125 an hour, and that is all the run proves. By construction the
-     rate is the false chirps' (1 an hour, rx's kFalseSweepsPerHour) times the decode's 1e-4.
+     bounds it only at 3 / 24 = 0.125 an hour, and that is all the run proves. The false chirps'
+     rate (1 an hour, rx's kFalseSweepsPerHour) times the decode's 1e-4 is an assumption, not a
+     result: a false chirp is a selected outlier, and the bound may not hold on the frames it
+     selects. The run also counts the decodes it opens and each one's margin to the threshold,
+     so the assumption can be checked.
    - **Passes if** the mixture keys no false answer and noise accepts none.
    - **A fail stops the study:** the fix is calibration (phy) or the threshold derived again,
      never a looser target. Any accept in a stratum is investigated (its seed, its soft bits'
@@ -116,9 +123,13 @@ moves the other's decision.
      - VOX (500 ms) at AWGN 0 and Good 0.
      - A 7.3 Hz dial and 100 ppm clock at AWGN 0 and Good 0.
      - Mixed peers at AWGN 0: caller 1 with callee 0, and caller 0 with callee 1.
-     - Two three-station cells (AWGN 0, Good 0): C calls D on the same air while A calls B, so
-       each callee hears the other call's signatures and answers. A third cell gives D the same
-       hash as B: the collision's consequence.
+     - Contention, at AWGN 0 and Good 0:
+       - crossed calls: A calls B while B calls A;
+       - two callers to one callee: A and C call B at once (the foreign answer: each caller hears
+         an answer meant for the other);
+       - two independent calls on one air: A calls B while C calls D, so each callee hears the
+         other call's signatures;
+       - a shared hash: as the last, with D's hash equal to B's, the collision's consequence.
    - **A run is followed through its first confirmed message** (a 256-byte file). It must have:
      - both ends on the same setup (rung, code, seq);
      - each identified to the other;
@@ -129,8 +140,9 @@ moves the other's decision.
    - **The time is to the delivered message,** capped at the timeout (300 s per run). A failure
      counts as 300 s and is also counted on its own.
    - **Passes if:**
-     - no seed delivers under 0 and fails under 1. Pooled over the 16 two-station cells (320
-       seeds), that bounds the loss at 0.94 % (one-sided 95 %); each cell's count is reported;
+     - no seed delivers under 0 and fails under 1. Pooled over the 16 two-station
+       cells (320 seeds), that bounds the loss at 0.94 % (one-sided 95 %). Each cell's count is
+       reported, the contention cells' apart; there, each call is judged on its own;
      - and the pooled paired mean of the capped time improves, its bootstrap 95 % interval below 0
        (whole seeds resampled).
    - **Reported per cell:**
@@ -172,7 +184,8 @@ moves the other's decision.
   - Each trial takes its stream from an explicit range, never `seed + f` reused across points.
 - `connect_sweep` and `transfer_sweep`:
   - `--short-attempts N`, per station for the mixed peers;
-  - `--pairs 2` (two calls on one air) and a shared-hash option, for the three-station cells;
+  - for the contention cells: `--pairs 2` (two calls on one air), crossed calls, two callers to
+    one callee, and a shared-hash option;
   - a first-message check;
   - per call, both directions' code readings, named and transmitted codes, and outcomes (one
     line each, for question 3).
