@@ -33,6 +33,7 @@ namespace ultra::engine {
 namespace {
 constexpr wire::StationHash kSender{0x1234};
 constexpr wire::StationHash kPeer{0x5678};
+constexpr session::CallKeys kKeys{0x5EA1ED01U, 0x5EA1ED01U};
 constexpr std::uint16_t kSeq = 77;
 constexpr SampleTime kLatency = 300;
 constexpr SampleTime kSenderDeaf = 4800;
@@ -50,7 +51,8 @@ session::DataSetup setupFor(RungCode rung, session::CallRole role) {
             .deaf_after = sender ? kSenderDeaf : kPeerDeaf,
             .peer_deaf_after = sender ? kPeerDeaf : kSenderDeaf,
             .peer_free_at = 0,
-            .peer_frame_start = 0};
+            .peer_frame_start = 0,
+            .keys = kKeys};
 }
 
 enum class Proof : std::uint8_t { Descriptor, FirstMember, None };
@@ -62,7 +64,7 @@ std::vector<std::uint8_t> memberBlock(RungCode rung) {
     constexpr std::array<std::uint8_t, 1> kPayload{0x42};
     wire::packData({.seq = 1, .offset = 1, .epoch_rebase = false, .move_epoch = 0}, kPayload,
                    content);
-    wire::sealInfoBlock(content, wire::dataKey(wire::pairKey(kSender, kPeer), kSeq), block);
+    wire::sealInfoBlock(content, wire::dataKey(wire::callPairKey(kSender, kPeer, kKeys.callee), kSeq), block);
     return block;
 }
 
@@ -262,7 +264,7 @@ void answer(DataSender& sender, RungCode sent, const wire::AckWord& word) {
     const auto window = sender.sent(end, kLatency, 0.0);
     const auto& shape = tx::ackShapeFor(sent);
     CHECK(window.code == shape.code);
-    const auto block = wire::sealAck(word, wire::ackKey(wire::pairKey(kPeer, kSender), kSeq));
+    const auto block = wire::sealAck(word, wire::ackKey(wire::callPairKey(kPeer, kSender, kKeys.callee), kSeq));
     rx::AckEvent event{};
     event.decoded = true;
     event.info.assign(block.begin(), block.end());

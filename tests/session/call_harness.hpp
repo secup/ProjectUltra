@@ -98,7 +98,7 @@ struct Station {
     wire::StationHash hash;
     SampleTime deaf_after = kDeafAfter;  // the actual one, which the announced one bounds
     SampleTime ready = 0;                // the transmitter is free from here
-    std::vector<std::uint32_t> callees;  // every call's callee key this station has keyed under
+    std::vector<std::uint32_t> callees{};  // every call's callee key this station has keyed under
 
     // Takes the next job and puts it on the air no earlier than `now`, then reports it. The air is
     // read as an observer would: under each key a frame of this station's could be sealed with
