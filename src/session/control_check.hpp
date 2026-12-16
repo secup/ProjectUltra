@@ -6,6 +6,7 @@
 
 #include "rx/acceptance.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/signature.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::session {
@@ -30,6 +31,21 @@ class ControlCheck {
     wire::StationHash me_;
     std::uint32_t key_;
     std::optional<wire::ControlCode> short_code_;
+};
+
+// The short call's signatures this station awaits (session.md, A short call): a call to it while
+// it takes signature calls, the answer of `answer_from` while its answer window is open. rx
+// pins the awaited station's hash; this check refuses any other parse.
+class SignatureCheck {
+   public:
+    SignatureCheck(wire::StationHash me, bool calls, wire::StationHash answer_from);
+    bool operator()(std::span<const std::uint8_t> info, const fec::CodeSpec& code) const;
+    bool awaitsAny() const { return calls_ || answer_from_ != wire::kNoStation; }
+
+   private:
+    wire::StationHash me_;
+    bool calls_;
+    wire::StationHash answer_from_;
 };
 
 }  // namespace ultra::session

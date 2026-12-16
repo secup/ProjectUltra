@@ -5,6 +5,7 @@
 #include <variant>
 
 #include "tx/control_tx.hpp"
+#include "tx/signature_tx.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
 
@@ -63,6 +64,23 @@ bool ControlCheck::shortFirstContact(std::span<const std::uint8_t> info,
     if (!wire::infoBlockAccepts(info, &key)) return false;
     const auto expected = expectedCode(frame->body, short_code_);
     return expected && code == *expected;
+}
+
+SignatureCheck::SignatureCheck(wire::StationHash me, bool calls, wire::StationHash answer_from)
+    : me_(me), calls_(calls), answer_from_(answer_from) {}
+
+bool SignatureCheck::operator()(std::span<const std::uint8_t> info,
+                                const fec::CodeSpec& code) const {
+    for (const wire::SignatureKind kind :
+         {wire::SignatureKind::Call, wire::SignatureKind::Answer}) {
+        if (code != tx::signatureCode(kind)) continue;
+        const wire::StationHash awaited =
+            kind == wire::SignatureKind::Call ? (calls_ ? me_ : wire::kNoStation) : answer_from_;
+        if (awaited == wire::kNoStation || info.size() != wire::kSignatureInfoBytes) return false;
+        const auto signature = wire::parseSignature(info.first<wire::kSignatureInfoBytes>(), kind);
+        return signature && signature->station == awaited;
+    }
+    return false;
 }
 
 }  // namespace ultra::session

@@ -11,11 +11,33 @@
 #include <vector>
 
 #include "engine/station_impl.hpp"
+#include "rate/short_answer.hpp"
 #include "tx/control_tx.hpp"
+#include "tx/signature_tx.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
+#include "wire/signature.hpp"
 
 namespace ultra::engine {
+
+namespace {
+
+// The code a signature names for the peer's next frame: the shortest of the short call's codes
+// its reading assures (rate::shortControlCode), the most robust when none does.
+wire::ControlCode namedCode(const rx::RxEvent& event) {
+    constexpr std::array kCodes{wire::ControlCode::Bits224, wire::ControlCode::Bits336};
+    std::array<rate::CodeOption, kCodes.size()> options{};
+    for (std::size_t i = 0; i < kCodes.size(); ++i) {
+        const fec::CodeSpec spec = *tx::shortCallCode(kCodes[i]);
+        options[i] = {.info_bits = spec.info_bits, .air_bits = spec.air_bits};
+    }
+    const rate::CallReading reading{.modulation = event.modulation,
+                                    .bit_information = event.evidence.bit_information,
+                                    .air_bits = event.code.air_bits};
+    return kCodes.at(rate::shortControlCode(reading, options));
+}
+
+}  // namespace
 
 std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event) {
     if (event.kind != rx::RxEventKind::FrameDecoded || event.modulation != tx::kControlModulation)
@@ -43,12 +65,14 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
         deliverData(event, at);
         return;
     }
+    if (deliverSignature(event)) return;
     const auto frame = decodedControl(event);
     if (!frame) return;
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
     if (closingHeard(*frame, airOf(event.evidence.start))) return;
     calls->heard(session::Heard{*frame, airOf(event.evidence.start),
-                                tx::robustFrameSamples(event.modulation, event.code.air_bits)});
+                                tx::robustFrameSamples(event.modulation, event.code.air_bits),
+                                event.evidence.bit_information});
     // A control session accepted from the peer (a Connect's retry the answer did not reach) is
     // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first. A
     // frame that ended the call under a live transfer ends the transfer too.
@@ -56,6 +80,27 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     peerEndedTransfer(at);
     dropStaleData();
     if (data_generation) noteEvidence(calls->lastPeerStart());
+}
+
+// A short call's signature (rx accepted it at its code under SignatureCheck): session hears it
+// with the code it names for the peer's next frame, rate's pick from the signature's reading.
+bool StationCore::Impl::deliverSignature(const rx::RxEvent& event) {
+    if (event.kind != rx::RxEventKind::FrameDecoded || event.modulation != tx::kControlModulation)
+        return false;
+    for (const wire::SignatureKind kind :
+         {wire::SignatureKind::Call, wire::SignatureKind::Answer}) {
+        if (event.code != tx::signatureCode(kind)) continue;
+        if (event.info.size() != wire::kSignatureInfoBytes) return true;
+        const auto signature =
+            wire::parseSignature(std::span(event.info).first<wire::kSignatureInfoBytes>(), kind);
+        if (!signature) return true;
+        noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
+        calls->heardSignature({*signature, airOf(event.evidence.start),
+                               tx::robustFrameSamples(event.modulation, event.code.air_bits),
+                               namedCode(event)});
+        return true;
+    }
+    return false;
 }
 
 void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {

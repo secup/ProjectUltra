@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -31,16 +32,28 @@ std::vector<rx::RobustShape> controlShapes() {
     return shapes;
 }
 
+// The short call's two signatures, each one spread frame at its RS16 code.
+std::vector<rx::RobustShape> signatureShapes() {
+    return {{tx::kControlModulation, tx::signatureCode(wire::SignatureKind::Call)},
+            {tx::kControlModulation, tx::signatureCode(wire::SignatureKind::Answer)}};
+}
+
 // Those, then a call's data frame on every robust rung (a burst expectation's member is one of
 // the receiver's shapes).
 std::vector<rx::RobustShape> stationShapes() {
     std::vector<rx::RobustShape> shapes = controlShapes();
+    std::ranges::copy(signatureShapes(), std::back_inserter(shapes));
     for (const RungCode rung : robustDataRungs())
         shapes.push_back(rx::robustDataShape(*rungOfCode(rung)));
     return shapes;
 }
 
 namespace {
+
+wire::StationHash answerFrom(const session::CallControl& calls) {
+    const auto window = calls.answerWindow();
+    return window ? window->callee : wire::kNoStation;
+}
 
 StationEventKind stationEventOf(session::CallEventKind kind) {
     switch (kind) {
@@ -72,7 +85,9 @@ StationCore::Impl::Impl(const StationSettings& s)
 }
 
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
-    if (a.kind != b.kind || a.peer != b.peer || a.short_code != b.short_code) return false;
+    if (a.kind != b.kind || a.peer != b.peer || a.short_code != b.short_code ||
+        a.signature_calls != b.signature_calls || a.answer_from != b.answer_from)
+        return false;
     return a.kind != session::Acceptance::FromPeer || a.call_seq == b.call_seq;
 }
 
@@ -162,7 +177,9 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
                                        .peer = calls->peer(),
                                        .from = from,
                                        .call_seq = calls->callSeq(),
-                                       .short_code = calls->acceptanceCode()};
+                                       .short_code = calls->acceptanceCode(),
+                                       .signature_calls = calls->takesSignatureCalls(),
+                                       .answer_from = answerFrom(*calls)};
     if (sameAcceptance(acceptance, applied) && !reapply_acceptance) return;
     ReceiverRequest next{};
     next.kind = ReceiverRequest::Kind::Acceptance;

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -14,8 +15,10 @@
 #include "session/control_check.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/robust_frame.hpp"
+#include "tx/signature_tx.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
+#include "wire/signature.hpp"
 
 namespace ultra::session {
 
@@ -198,6 +201,26 @@ ULTRA_TEST(twoRefusedShortFramesLeaveTheNextFullCallIntact) {
     // Each failure retains one reading per shape, including the two full-length attempts.
     // A fresh Connect withdraws its own shorter readings and proves neither failure a copy.
     CHECK(receiver.heldReceptions() == 2 * shapes.size());
+}
+
+// A signature passes only at its kind's code, for the station awaited: a call to this station
+// while it takes them, the callee's answer while its window is open.
+ULTRA_TEST(aSignaturePassesOnlyForTheAwaitedStation) {
+    const wire::StationHash me{0x123456};
+    const wire::StationHash callee{0xABCDEF};
+    const auto call = wire::packSignature({wire::SignatureKind::Call, me, 7, std::nullopt});
+    const auto answer =
+        wire::packSignature({wire::SignatureKind::Answer, callee, 7, wire::ControlCode::Bits336});
+    const fec::CodeSpec call_code = tx::signatureCode(wire::SignatureKind::Call);
+    const fec::CodeSpec answer_code = tx::signatureCode(wire::SignatureKind::Answer);
+    const SignatureCheck both(me, true, callee);
+    CHECK(both(call, call_code) && both(answer, answer_code));
+    CHECK(!both(call, answer_code) && !both(answer, call_code));
+    CHECK(!SignatureCheck(me, false, callee)(call, call_code));
+    CHECK(!SignatureCheck(me, true, wire::kNoStation)(answer, answer_code));
+    CHECK(!SignatureCheck(callee, true, me)(call, call_code));  // a call to another station
+    CHECK(!SignatureCheck(me, true, me)(answer, answer_code));  // another callee's answer
+    CHECK(!SignatureCheck(me, false, wire::kNoStation).awaitsAny());
 }
 
 }  // namespace ultra::session

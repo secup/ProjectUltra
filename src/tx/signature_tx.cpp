@@ -28,6 +28,12 @@ std::optional<TxFrame> signatureTxFrame(const wire::Signature& signature) {
     return frame;
 }
 
+// PROVISIONAL: fec::kCallSignatureCode / kAnswerSignatureCode once fec's RS16 lands.
+fec::CodeSpec signatureCode(wire::SignatureKind kind) {
+    return {.info_bits = kind == wire::SignatureKind::Call ? 28U : 32U,
+            .air_bits = kSignatureCodeBits};
+}
+
 SampleTime signatureSamples(wire::SignatureKind /*kind*/) {
     return robustFrameSamples(Modulation::Spread, phy::spreadAirBits(kSignatureCodeBits));
 }
