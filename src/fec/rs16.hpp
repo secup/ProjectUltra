@@ -40,7 +40,10 @@ inline constexpr std::size_t kRs16MaxFreeBits = 8;
 // The most a decode accepts a signature that is not one of its candidates (another station's,
 // or another of the candidates themselves), union over the candidates it tried, when the soft
 // bits are log-likelihood ratios in nats. The decision's threshold follows from it (decode).
-inline constexpr double kRs16FalseAcceptance = 1e-3;
+// The operator's target sets it. A false call keys the callee's transmitter uninvited: at most one
+// a day for a station taking calls beside a busy QSO, one chirp every 10 s (360 an hour, each read
+// as a signature), is 1 / (24 x 360) = 1.2e-4 a decode.
+inline constexpr double kRs16FalseAcceptance = 1e-4;
 
 // The short call's signatures (wire/signature.hpp): a call, RS(14, 7), the callee's hash and its
 // deaf-after class; an answer, RS(14, 8), the answerer's hash, its class and frame 3's code.

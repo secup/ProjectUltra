@@ -185,15 +185,21 @@ not whole bytes).
   call, the callee's for an answer): at most 8 information bits are free (16 call candidates; 32
   answers once wire's parse refuses the reserved codes). Every candidate the check accepts is scored
   by its word's log-likelihood; the best is accepted when no other word of either code can score
-  within T = ln(candidates / 1e-3) nats of it. Any other word differs from it in at least 6
+  within T = ln(candidates / 1e-4) nats of it. Any other word differs from it in at least 6
   symbols (the guard), so none scores above the best plus the sum of its 6 largest per-symbol gaps
   (a symbol's best other value less its own), and every positive gap beyond: a codeword r sent
   passes for c only if p(y | c) / p(y | r) >= e^T, which has probability at most e^-T under r. So
-  another station's signature, or the other kind of this station's, is accepted at most 1e-3 of
+  another station's signature, or the other kind of this station's, is accepted at most 1e-4 of
   the time on calibrated LLRs, and a signature faded in 6 symbols is refused (undecidable at that
   distance). Without known bits the decode refuses: 2^28 is not a search.
+- **1e-4 is the operator's number.** A false call keys the callee's transmitter uninvited. A
+  station taking calls beside a busy QSO hears a chirp about every 10 s (360 an hour), and each is
+  read as a signature. At most one uninvited key-down a day is 1 / (24 x 360) = 1.2e-4 a decode.
+  The bound covers signatures only: the first 196 bits after another frame's chirp (a control, a
+  data member) are no codeword, and their rate is measured (docs/study/short_call, question 1).
+  The soft bits' calibration is measured there too.
 - **Measured** (calibrated BPSK LLRs, 400 trials, `test_rs16.cpp`): a call is detected 400/400 at
-  -2 dB Es/N0 per air bit, 294/400 at -4; frame 3 decodes 99 % at about +2.7 dB (160/224) and
+  -2 dB Es/N0 per air bit, 242/400 at -4 (at the 1e-4 threshold; 294 at 1e-3); frame 3 decodes 99 % at about +2.7 dB (160/224) and
   -0.9 dB (160/336) on the same model, every spread air bit carrying the same energy. 0 of 4,000
   foreign calls accepted from -2 to 10 dB. The spread modem's and fading's numbers are the
   connect sweep's.
