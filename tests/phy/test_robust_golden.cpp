@@ -2,7 +2,7 @@
 // pinned to literal values by sums that hold within each one's rounding on any platform. The audio
 // is a double sum of cosines rounded once to float a sample, and the platform's cos is not
 // correctly rounded: where DPSK's carriers cancel exactly (Newman's phases at every 64th sample:
-// 298 samples of the DBPSK frame, 216 of the DQPSK) the float keeps the sum's rounding residue,
+// 216 samples of the DQPSK frame) the float keeps the sum's rounding residue,
 // 1e-16 to 1e-15, made of the cosines' last bits (MSVC's differ from the Mac's there), so no
 // sample's bits are pinned. The soft bits run through float FFTs and the platform's exp and log:
 // they are pinned by sums that match within kSoftTolerance.
@@ -37,7 +37,7 @@ std::vector<std::uint8_t> airBytes(std::size_t air_bits, std::uint64_t seed) {
 
 // A frame's audio by sums: its total, its energy, and its samples each signed by a fixed
 // pseudorandom sign (a tone, phase or place changed anywhere moves it by about the root of that
-// symbol's energy; 16-FSK's whole tones hold their total and energy whatever they are).
+// symbol's energy).
 struct AudioSums {
     double total;
     double energy;
@@ -77,16 +77,12 @@ bool audioMatches(std::span<const float> audio, const AudioSums& expected) {
 struct Frame {
     Modulation modulation;
     std::size_t air_bits;
+    std::uint64_t seed_offset;
 };
 
-// The frames pinned: each robust modem's reader on a frame of its own (the spread modem's 2240 air
-// bits, rung 1's DATA frame; rung 2's 1120 is the same reader on half the blocks; 16-FSK's 960,
-// rung 2's DATA frame until the spread modem took it, the reader 16-FSK's control frames use; DQPSK
-// R1/4, rung 3's) and a short DBPSK control frame. Rung 1 was 16-FSK R1/4 (1920) before.
-constexpr Frame kFrames[] = {{.modulation = Modulation::Spread, .air_bits = 2240},
-                             {.modulation = Modulation::Fsk16, .air_bits = 960},
-                             {.modulation = Modulation::Dbpsk, .air_bits = 648},
-                             {.modulation = Modulation::Dqpsk, .air_bits = 1920}};
+// Retain each reader's original audio and channel seeds when the modem table changes.
+constexpr Frame kFrames[] = {{.modulation = Modulation::Spread, .air_bits = 2240, .seed_offset = 0},
+                             {.modulation = Modulation::Dqpsk, .air_bits = 1920, .seed_offset = 3}};
 
 // The soft bits' sums: their total, their magnitudes', and a weighted total whose weights change
 // with the bit's place (a moved or a flipped soft bit changes it); the frame's noise and signal
@@ -173,14 +169,13 @@ bool matches(const SoftPins& pins, const SoftPins& expected) {
 
 // Each frame's audio at a unit amplitude: its length, and its sums within the platforms' rounding.
 ULTRA_TEST(theRobustAudioIsPinned) {
-    constexpr std::size_t kSamples[] = {491520, 245760, 83968, 123904};
+    constexpr std::size_t kSamples[] = {491520, 123904};
     constexpr AudioSums kSums[] = {{5.361666666203746e-10, 245759.99475757213, -178.46829694483759},
-                                   {0.0, 122879.99961563318, 368.89754166454077},
-                                   {0.0, 335871.99999376776, -696.38639949438402},
                                    {0.0, 495615.99982171954, 53.070167651845622}};
     for (std::size_t f = 0; f < std::size(kFrames); ++f) {
         std::vector<float> audio;
-        robustModulate(kFrames[f].modulation, airBytes(kFrames[f].air_bits, 8000 + f),
+        robustModulate(kFrames[f].modulation,
+                       airBytes(kFrames[f].air_bits, 8000 + kFrames[f].seed_offset),
                        kFrames[f].air_bits, 1.0, audio);
         CHECK(audio.size() == kSamples[f]);
         CHECK(audioMatches(audio, kSums[f]));
@@ -194,14 +189,12 @@ ULTRA_TEST(theRobustAudioIsPinned) {
 // 2e-6 of its scale, the noise and signal per bin by under 4e-6 of themselves, the residual by
 // under 1e-7 Hz.
 ULTRA_TEST(theRobustSoftBitsArePinned) {
-    constexpr double kEsN0Db[] = {2.0, 6.0, 0.0, 3.0};
+    constexpr double kEsN0Db[] = {2.0, 3.0};
     constexpr SoftPins kPins[] = {
         {38.5489266, 3950.081656, -71.38082718, 2.473700395, 6.730385302, -0.6038801899},
-        {-20.05595802, 1875.900771, 239.1022216, 1.054468844, 3.646253995, 0.0},
-        {132.3068529, 1294.773642, 658.3656747, 4.11742288, 3.899611321, -0.8681104866},
         {-7.204105591, 4350.230133, 265.1590832, 2.114713599, 4.245893528, 0.108842102}};
     for (std::size_t f = 0; f < std::size(kFrames); ++f) {
-        CHECK(matches(softPins(kFrames[f], kEsN0Db[f], 8100 + f), kPins[f]));
+        CHECK(matches(softPins(kFrames[f], kEsN0Db[f], 8100 + kFrames[f].seed_offset), kPins[f]));
     }
 }
 

@@ -21,6 +21,7 @@ namespace ultra::engine {
 namespace {
 
 constexpr std::size_t kPeriod = 480;
+constexpr SampleTime kLongFrame = 353536;  // dual chirp, 96 spread blocks and tail
 constexpr double kPathGain = 0.2;
 constexpr double kNoise = 0.002;
 constexpr double kMonitorGain = 0.5;  // the station's own transmission, back through its monitor
@@ -197,12 +198,11 @@ ULTRA_TEST(twoStationsConnect) {
     const Outcome outcome = run(a, b, 25.0, Then::StopWhenConnected);
     CHECK((outcome.a == std::vector{StationEventKind::Calling, StationEventKind::Connected}));
     CHECK((outcome.b == std::vector{StationEventKind::Connected}));
-    // Each decoded the other's one frame: B the Connect (8.13 s on 16-FSK), A the ConnectAck. B
+    // Each decoded the other's one frame: B the Connect (7.37 s on spread), A the ConnectAck. B
     // is connected once its answer is on the air, A once it decoded it: after both frames.
     CHECK(outcome.a_decoded == 1 && outcome.b_decoded == 1);
     CHECK(!heardItself(a, outcome.a_heard) && !heardItself(b, outcome.b_heard));
-    CHECK(outcome.b_connected > 2 * SampleTime{390400} &&
-          outcome.a_connected >= outcome.b_connected);
+    CHECK(outcome.b_connected > 2 * kLongFrame && outcome.a_connected >= outcome.b_connected);
 }
 
 ULTRA_TEST(stationsOfUnequalDelaysConnectFirstTime) {
@@ -239,7 +239,7 @@ ULTRA_TEST(aStationNotTakingCallsStaysSilent) {
 
 ULTRA_TEST(aHangUpReachesThePeer) {
     // The short Disconnect goes through render, the air and B's receiver: B must decode it among
-    // the four control shapes, after it hears again, and both stations end the call.
+    // the two control shapes, after it hears again, and both stations end the call.
     OnAir a(settingsFor("VE2ABC", 1));
     OnAir b(settingsFor("W1AW", 2));
     CHECK(a.core.call(callsignOf("W1AW")));
@@ -278,18 +278,21 @@ ULTRA_TEST(anAnswerStartsOnTheAirWhenTheCallerHearsAgain) {
     // A's chirp follows its VOX lead-in (attack + 10 ms); a chirp's first sample may be zero.
     const SampleTime connect = firstOwn(a, 0) + 240 + 480;
     const SampleTime answer = firstOwn(b, 0);
-    const SampleTime due = connect + 390400 + 24960 + 480;
+    const SampleTime due = connect + kLongFrame + 24960 + 480;
     CHECK(firstOwn(a, 0) >= 0 && answer > due - 64 && answer < due + 64);
 }
 
 ULTRA_TEST(aHangUpInTheLastPeriodBeforeKeyingStillWins) {
-    // From Codex's review: the cutoff is the key edge. B's answer to A's slow VOX is due on the air
-    // at 416560 (see above); B's PTT (720-sample lead) goes up in the period ending at 416160. A
-    // hang-up after the period ending at 415680, one period before, must still stop it.
+    // The answer is due after the VOX lead, CONNECT, the announced deaf time and guard.
+    // PTT leads it by 720 samples. A hang-up just before the period containing that edge
+    // must still stop it, one just after the period cannot.
+    constexpr SampleTime kDue = 720 + kLongFrame + 24960 + 480;
+    constexpr SampleTime kPeriodSamples = static_cast<SampleTime>(kPeriod);
+    constexpr SampleTime kKeyPeriodEnd = ((kDue - 720) / kPeriodSamples + 1) * kPeriodSamples;
     OnAir a(slowVox("VE2ABC", 1));
     OnAir b(settingsFor("W1AW", 2));
     CHECK(a.core.call(callsignOf("W1AW")));
-    const Outcome outcome = run(a, b, 14.0, Then::BHangsUpAt, 415680);
+    const Outcome outcome = run(a, b, 14.0, Then::BHangsUpAt, kKeyPeriodEnd - kPeriodSamples);
     CHECK(outcome.b_decoded == 1);
     CHECK(!b.ptt_ever && !b.keyed_ever);
     CHECK((outcome.a == std::vector{StationEventKind::Calling}));
@@ -297,7 +300,7 @@ ULTRA_TEST(aHangUpInTheLastPeriodBeforeKeyingStillWins) {
     OnAir a2(slowVox("VE2ABC", 1));
     OnAir b2(settingsFor("W1AW", 2));
     CHECK(a2.core.call(callsignOf("W1AW")));
-    (void)run(a2, b2, 14.0, Then::BHangsUpAt, 416160);
+    (void)run(a2, b2, 14.0, Then::BHangsUpAt, kKeyPeriodEnd);
     CHECK(b2.ptt_ever && b2.keyed_ever);
 }
 

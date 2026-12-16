@@ -18,26 +18,23 @@
 namespace ultra::phy {
 
 ULTRA_TEST(robustFramesAreSizedInWholeSymbols) {
-    CHECK(robustAirBits(Modulation::Fsk16, 648) == 648);  // 162 symbols
-    CHECK(robustAirBits(Modulation::Dbpsk, 648) == 648);  // 81 symbols
-    CHECK(robustAirBits(Modulation::Dqpsk, 648) == 656);  // 41 symbols, not 40.5
+    CHECK(robustAirBits(Modulation::Spread, 648) == 658);  // 47 blocks before byte alignment
+    CHECK(robustAirBits(Modulation::Dqpsk, 648) == 656);   // 41 symbols, not 40.5
     CHECK(robustAirBits(Modulation::Dqpsk, 1944) == 1952);
-    for (const Modulation m : {Modulation::Fsk16, Modulation::Dbpsk, Modulation::Dqpsk})
+    for (const Modulation m : {Modulation::Spread, Modulation::Dqpsk})
         CHECK(robustAirBits(m, 1296) % robustBitsPerSymbol(m) == 0);
 }
 
 // DPSK sends its reference symbol before the data.
 ULTRA_TEST(robustSymbolsCountTheReference) {
-    CHECK(robustSymbols(Modulation::Fsk16, 648) == 162);
-    CHECK(robustSymbols(Modulation::Dbpsk, 648) == 82);
+    CHECK(robustSymbols(Modulation::Spread, 672) == 144);  // 48 blocks of 3072 samples
     CHECK(robustSymbols(Modulation::Dqpsk, 656) == 42);
 }
 
 // The table holds each robust modulation once, and finds it by its modulation.
 ULTRA_TEST(theTableHoldsEachRobustModulationOnce) {
-    CHECK(robustModems().size() == 4);
-    for (const Modulation m :
-         {Modulation::Fsk16, Modulation::Dbpsk, Modulation::Dqpsk, Modulation::Spread}) {
+    CHECK(robustModems().size() == 2);
+    for (const Modulation m : {Modulation::Dqpsk, Modulation::Spread}) {
         CHECK(std::ranges::count(robustModems(), m, &RobustModem::modulation) == 1);
         CHECK(robustModem(m).modulation == m);
     }
@@ -54,12 +51,8 @@ ULTRA_TEST(aModemsFrameIsTheLengthItsEntrySays) {
         CHECK(audio.size() == 5 + modem.frame_samples(air_bits));
         CHECK(modem.frame_samples(air_bits) % kRobustSymbolSamples == 0);
     }
-    CHECK_NEAR(robustModem(Modulation::Fsk16).low_hz, 468.75, 1e-9);
-    CHECK_NEAR(robustModem(Modulation::Fsk16).high_hz, 2578.125, 1e-9);
-    for (const Modulation m : {Modulation::Dbpsk, Modulation::Dqpsk}) {
-        CHECK_NEAR(robustModem(m).low_hz, 515.625, 1e-9);
-        CHECK_NEAR(robustModem(m).high_hz, 2484.375, 1e-9);
-    }
+    CHECK_NEAR(robustModem(Modulation::Dqpsk).low_hz, 515.625, 1e-9);
+    CHECK_NEAR(robustModem(Modulation::Dqpsk).high_hz, 2484.375, 1e-9);
     CHECK_NEAR(robustModem(Modulation::Spread).low_hz, 320.0, 1e-9);
     CHECK_NEAR(robustModem(Modulation::Spread).high_hz, 2680.0, 1e-9);
 }
@@ -145,8 +138,7 @@ ULTRA_TEST(aRereadDependsOnItsInputsAlone) {
 }
 
 // A modem rereads exactly when its entry says so: after a read, a pass on a posterior that differs
-// from every soft bit moves them when decode.rereads (16-FSK's four bits a symbol, DQPSK's two a
-// carrier step), and is refused, its soft bits untouched, when a group holds one bit (DBPSK).
+// from every soft bit moves them when decode.rereads, otherwise the soft bits are untouched.
 ULTRA_TEST(aModemRereadsExactlyWhenItsEntrySays) {
     constexpr double kAmplitude = 0.002;
     constexpr std::size_t kLead = 4800;
@@ -171,11 +163,26 @@ ULTRA_TEST(aModemRereadsExactlyWhenItsEntrySays) {
     }
 }
 
+// No other bit shares a one-bit hypothesis. Its own prior must never count as new evidence.
+ULTRA_TEST(aOneBitGroupCannotFeedItself) {
+    constexpr std::size_t kLabels[] = {0, 1};
+    SoftSymbols symbols;
+    symbols.reset(kLabels, 1, 2);
+    symbols.metric = {1.0, 0.0, 0.0, 2.0};
+    SymbolReread reread(2);
+    reread.bind(symbols);
+    const std::vector<float> posterior{9.0F, -12.0F};
+    std::vector<float> soft{1.0F, -2.0F};
+    const auto first = soft;
+    CHECK(!reread.reread(posterior, soft));
+    CHECK(soft == first);
+}
+
 // A reread on as many soft bits as reserved never allocates: each reader reserves its frame's
 // air bits, rx its joined receptions' at the longest frame whose passes run.
 ULTRA_TEST(aRereadOfItsReservedSizeNeverAllocates) {
-    constexpr std::size_t kAirBits = 648;
-    const RobustModem& modem = robustModem(Modulation::Fsk16);
+    constexpr std::size_t kAirBits = 656;
+    const RobustModem& modem = robustModem(Modulation::Dqpsk);
     std::vector<float> audio(4800, 0.0F);
     modem.modulate(std::vector<std::uint8_t>(kAirBits / 8, 0x5A), kAirBits, 0.002, audio);
     audio.resize(audio.size() + 4800, 0.0F);

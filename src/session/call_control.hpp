@@ -48,7 +48,6 @@ inline constexpr SampleTime kMaxDeafAfter = SampleTime{2550} * 48;
 // A control frame the station decoded, parsed: its chirp's start on this station's clock.
 struct Heard {
     wire::ControlFrame frame;
-    Modulation modulation;
     SampleTime start;
 };
 
@@ -70,7 +69,7 @@ struct CallEvent {
 
 // What rx should accept: nothing, a Connect to this station from anyone
 // (wire::firstContactAccepts), or the peer's frames (wire::infoBlockAccepts with pairKey(peer,
-// me)). Robust long control frames, 16-FSK and DBPSK, in every case.
+// me)). The long control frames use spread.
 enum class Acceptance : std::uint8_t { None, FirstContact, FromPeer };
 
 enum class CallRole : std::uint8_t { Caller, Answerer };
@@ -110,7 +109,7 @@ class CallControl {
     explicit CallControl(const CallSettings& settings);
 
     void takeCalls(bool on);
-    // Calls `peer` (Idle only), on 16-FSK.
+    // Calls `peer` (Idle only), on spread.
     void call(const wire::Callsign& peer);
     // Ends the call: a Disconnect once the peer hears again if it was connected; work not yet
     // taken is dropped.
@@ -200,7 +199,6 @@ class CallControl {
     std::uint32_t exchange_ = 0;  // a call or an answer; reports of earlier ones change nothing
     wire::StationHash peer_ = wire::kNoStation;
     std::uint16_t seq_ = 0;
-    Modulation modulation_ = Modulation::Fsk16;
     int attempt_ = 0;
     std::optional<SampleTime> deadline_;  // Calling: the ConnectAck's chirp starts by then
     std::optional<SampleTime> retry_at_;  // Calling: the back-off's retry, not yet queued

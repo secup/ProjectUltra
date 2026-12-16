@@ -39,7 +39,7 @@ section in the same PR. The gates are SPEC's (Build order); each result is in th
 | --- | --- | --- |
 | M0 Foundations | done | builds green on Linux, macOS and Windows; the linter fails a planted breach |
 | M1 Measurement first | done | channel models reproduce ITU-R F.1487 (`docs/design/sim.md`) |
-| M2 Robust connect | done | connect on 20 of 20 seeds at -12 dB AWGN and -8 dB Good (`docs/design/tools.md`, the M2 sign-off) |
+| M2 Robust connect | done | The original 16-FSK exchange connected on 20 of 20 seeds at -12 dB AWGN and -8 dB Good (`docs/design/tools.md`, M2 sign-off). Repeat the same four cells for spread control. |
 | M3 Robust data | done | 1 KB at -10 dB AWGN on 20 of 20 seeds: 53.0 bps median with 16-FSK at rungs 1 and 2 (#165, about 2.6x v1). With both on the spread modem (R1 and R2 verdicts, `docs/design/phy.md`, #258) and the sweep at the slowest station's decode costs: 55.2 bps on every seed (148.5 s), against 55.2 / 42.1 / 55.2 with 16-FSK at rung 2 (batch 22, #264) |
 | M4 OFDM PHY | done | every rung decodes at or below v1's measured anchors (`docs/design/phy.md`, the M4 gate) |
 | M5 OFDM link | **in progress** | the wideband matrix at or above v1 in every cell: not yet run |
@@ -74,10 +74,26 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 
 | Item | State and next step | Owner |
 | --- | --- | --- |
-| Connect on the spread modem | The study (#266: 58 runs, seeds 72001-74000, analyzer 0243d1fa at state 68801) scored HOLD: CONNECT +0.70 dB [+0.52, +0.90] and CONNECT_ACK +0.73 [+0.55, +0.92] for spread, but DISCONNECT +0.05 [-0.14, +0.24], -0.31 on Moderate; every acceptance on the transmitted modem, no phantom CONNECT in 6,000 noise windows. The owner switched anyway (2026-12-16): one robust modem. Next, one PR (Codex): CONNECT, CONNECT_ACK and DISCONNECT on spread, with the control code's byte rule (`tx::controlCode`, 672/1344 for spread); the 16-FSK and DBPSK modems, their catalog and cost rows and modem-specific tests removed. KEEP: the tone ACK (its peak control re-keyed to its own, derived), DQPSK and rung 3. The session's opening modulation, reply timeout and `controlShapes` move to spread. Gate: the fast set, M3 at 20 seeds, the connect sweep | Codex, Windows |
-| The short call | RS(13,7) d=7 kept. Its design (`v2-session-short-call`) chose a tone signature pending the bottom-rung study and priced frames 3 and 4 on 16-FSK/DBPSK. With call setup on spread, the owner decided (2026-12-16) that the call rides the same waveform, as commercial modems do, without a comparison study. After the switch PR: the signature on spread, derived (code distance, threshold from the noise law), frames 3 and 4 on spread, proven by the normal gates (detection and false calls in the connect sweep, M3); then the answer (a short fresh lead after the call, same estimator). The tone confirmation (`v2-study-short-call-detect`) stopped at 180 of 245 and is abandoned | Codex, Windows |
+| The short call | The full spread exchange remains the fallback. The proposed short exchange uses an RS(13,7) spread call signature of distance seven, a spread answer and two spread controls. Review both attempts against the reply deadline. Derive the control rate from a lower confidence bound and check the noise estimate from the lead before the answer. Check detection and false calls in the connect sweep and confirm M3. The earlier tone study (`v2-study-short-call-detect`) stopped after 180 of 245 runs. | Codex, Windows |
 | A shorter fast-mode ACK | User approved; the length keyed to the acknowledged rung. Next: the design note, Codex's review, then the build. Adopted only if no channel loses more than 1 % goodput and the pooled lower bound is above 0 | Windows |
 | Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug after every merge, and the hosted CI run's conclusion read; fix forward, and a red v2 holds the next merge (SPEC, Pull requests) | Mac |
+
+Connect on the spread modem is done ([#277](https://github.com/secup/ProjectUltra/pull/277), gated
+at `16ab4524`): CONNECT and CONNECT_ACK use 1,344 air bits each and DISCONNECT 672, all three
+MSK-DSSS; the DATA tone ACK and rung 3 DQPSK are unchanged. **Upgrade both ends together:** earlier
+v2 builds call on 16-FSK and cannot connect to it. Platform checks green on macOS, Linux and
+Windows (233/233 each). M2: the four connect_sweep cells (-12 dB AWGN; -12 dB at +7.3 Hz, +100 ppm,
+VOX; -8 dB Good; -8 dB Good at -50 Hz, -100 ppm, VOX) each connected 20/20 with the truth checks
+within, connect median 15.8 s (Good max 54.3 / 55.6 s, at most 2 attempts). M3: a 1,024-byte file
+at -10 dB AWGN on all 20 seeds, 55.2 bps from Connected to FileSent, 148.5 s, no ACK fault.
+
+The owner chose spread for call control on 2026-12-16 to use the same modem as DATA rungs 1 and 2.
+The [paired study](https://github.com/secup/ProjectUltra/pull/266) recorded **HOLD**. At 10% frame
+error on fading channels, CONNECT gained 0.70 dB [0.52, 0.90] and CONNECT_ACK gained 0.73 dB
+[0.55, 0.92]. DISCONNECT gained 0.05 dB [-0.14, 0.24] on average and lost 0.31 dB on Moderate.
+Every accepted frame matched the transmitted modem. No phantom CONNECT appeared in 6,000 noise
+windows. The 58 runs used seeds 72001-74000 and analyzer `0243d1fa` at state 68801. Recover the
+paired tool at `67f2b434`. The current control sweep measures spread only.
 
 ### M5 OFDM link
 

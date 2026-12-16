@@ -13,7 +13,7 @@
 namespace ultra::sweep {
 
 inline constexpr std::array<std::string_view, phy::kRobustModulations.size()> kRobustModemNames{
-    "16-FSK", "DBPSK", "DQPSK", "spread"};
+    "DQPSK", "spread"};
 
 // `modulation`'s name; none for a modulation with no robust modem.
 constexpr std::optional<std::string_view> robustModemName(Modulation modulation) {

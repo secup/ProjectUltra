@@ -19,7 +19,7 @@
 namespace ultra::phy {
 
 // Where a frame lies: its first symbol in the analytic span, the CFO to mix it down by, how DPSK
-// treats the residual its own symbols show (16-FSK has none), and the symbol stride in the
+// treats the residual its own symbols show, and the symbol stride in the
 // receiver's samples: the sender's 1024 at the session's clock ratio. Then how far each may be
 // off, each a bound to search within: the frame's first path from `first` (the chirp's lock error,
 // and the drift over a burst's earlier members), the CFO from cfo_hz (the chirp's phantom bound)
@@ -60,7 +60,7 @@ class RobustReader : public Rereader {
 
 // A pass on hypothesis metrics (iterative demapping): every air bit's extrinsic information, its
 // a-posteriori LLR less the soft bit the decoder read, damped by kExtrinsicScale, weighs each
-// group's hypotheses (softBits with a prior). How 16-FSK and DPSK reread their own symbols, and
+// group's hypotheses (softBits with a prior). How DQPSK rereads its own symbols, and
 // how rx rereads joined receptions. A group of one bit reads the same under any prior: such
 // metrics have no use for a pass.
 class SymbolReread final : public Rereader {
@@ -125,7 +125,7 @@ struct RobustModem {
 // modem's modulator sends.
 std::vector<std::uint8_t> airBitsOf(std::span<const std::uint8_t> air, std::size_t air_bits);
 
-// The family, one entry per robust modulation: Fsk16, Dbpsk, Dqpsk, Spread.
+// The family, one entry per robust modulation: DQPSK and spread.
 std::span<const RobustModem> robustModems();
 // `modulation`'s entry; it must be one of the family's.
 const RobustModem& robustModem(Modulation modulation);

@@ -20,8 +20,7 @@ namespace ultra::rx {
 
 namespace {
 
-constexpr fec::CodeSpec kShort{.info_bits = 160, .air_bits = 648};
-constexpr std::array<RobustShape, 1> kShapes{{{.modulation = Modulation::Dbpsk, .code = kShort}}};
+constexpr std::array kShapes{test::kShortControl};
 
 // What of the frame's chirp never reaches the air: sweep `sweep` but its first (head) or last
 // share of `percent`.

@@ -1,15 +1,60 @@
-// The data path's receiving side (docs/design/engine.md, The data path): rx's DATA events through
-// DataReceiver, the ACKs they leave to key, and the file handed to the frontend.
+// Dispatch rx's events to the call or its data path (docs/design/engine.md), queue the ACKs
+// they leave to key and hand a received file to the frontend.
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "engine/station_impl.hpp"
+#include "tx/control_tx.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/info_block.hpp"
 
 namespace ultra::engine {
+
+std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event) {
+    if (event.kind != rx::RxEventKind::FrameDecoded || event.modulation != tx::kControlModulation)
+        return std::nullopt;
+    // A DATA block on spread can also pass the peer's key. Only open control lengths here.
+    const std::size_t n = event.info.size();
+    if (n != wire::kShortContentBytes + wire::kCrcBytes &&
+        n != wire::kLongContentBytes + wire::kCrcBytes)
+        return std::nullopt;
+    std::array<std::uint8_t, wire::kLongContentBytes> buffer{};
+    const auto content = std::span(buffer).first(wire::contentBytes(n));
+    wire::openInfoBlock(event.info, content);
+    return wire::parseControl(content);
+}
+
+void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
+    StationEvent heard_event{};
+    heard_event.kind = StationEventKind::FrameHeard;
+    heard_event.at = at;
+    heard_event.frame_kind = event.kind;
+    heard_event.modulation = event.modulation;
+    heard_event.evidence = event.evidence;
+    emit(heard_event);
+    if (data_rx && DataReceiver::isData(event)) {
+        deliverData(event, at);
+        return;
+    }
+    const auto frame = decodedControl(event);
+    if (!frame) return;
+    noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
+    if (closingHeard(*frame, airOf(event.evidence.start))) return;
+    calls->heard(session::Heard{*frame, airOf(event.evidence.start)});
+    // A control session accepted from the peer (a Connect's retry the answer did not reach) is
+    // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first. A
+    // frame that ended the call under a live transfer ends the transfer too.
+    peerEndedTransfer(at);
+    dropStaleData();
+    if (data_generation) noteEvidence(calls->lastPeerStart());
+}
 
 void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     // Past the deadline it is no evidence and has no effect: an earlier burst rx has not yet

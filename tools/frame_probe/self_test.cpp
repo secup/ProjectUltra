@@ -237,7 +237,9 @@ void unknownRateLimits(const std::vector<PlannedFrame>& plan) {
 // the clock and places all four. A slope beyond any sound card's (1 %) is not fitted: the frame it
 // leaves near no place is counted the alignment's, never lost silently.
 void clockDrift() {
-    const std::vector<PlannedFrame> plan = probePlan(1);
+    // Four distinct decoded anchors and up to six predicted places (predictionLimits).
+    // Each round supplies the two spread lengths with fresh blocks.
+    const std::vector<PlannedFrame> plan = probePlan(3);
     const std::vector<double> times{2.0, 8.0, 14.0, 1502.0};
     check(plan.size() >= times.size(), "the plan has a frame for each time");
     if (plan.size() < times.size()) return;

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -22,13 +23,11 @@
 
 namespace ultra::engine {
 
-// Every frame a station may hear from a robust chirp: the long and short control frames on 16-FSK
-// and DBPSK. The acceptance picks what counts in each call state.
+// Both control lengths use the session's opening modulation.
 std::vector<rx::RobustShape> controlShapes() {
     std::vector<rx::RobustShape> shapes;
-    for (const Modulation m : {Modulation::Fsk16, Modulation::Dbpsk})
-        for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
-            shapes.push_back(rx::RobustShape{m, tx::controlCode(m, bytes)});
+    for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
+        shapes.push_back({tx::kControlModulation, tx::controlCode(tx::kControlModulation, bytes)});
     return shapes;
 }
 
@@ -115,35 +114,6 @@ void StationCore::Impl::startSession(SampleTime period) {
 void StationCore::Impl::emit(const StationEvent& event) {
     // A frontend that never polls loses the newest.
     (void)events_out.pushSome(std::span<const StationEvent>(&event, 1));
-}
-
-void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
-    StationEvent heard_event{};
-    heard_event.kind = StationEventKind::FrameHeard;
-    heard_event.at = at;
-    heard_event.frame_kind = event.kind;
-    heard_event.modulation = event.modulation;
-    heard_event.evidence = event.evidence;
-    emit(heard_event);
-    if (data_rx && DataReceiver::isData(event)) {
-        deliverData(event, at);
-        return;
-    }
-    if (event.kind != rx::RxEventKind::FrameDecoded) return;
-    // The block passed the acceptance: open and parse it.
-    std::vector<std::uint8_t> content(wire::contentBytes(event.info.size()));
-    wire::openInfoBlock(event.info, content);
-    const std::optional<wire::ControlFrame> frame = wire::parseControl(content);
-    if (!frame) return;
-    noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
-    if (closingHeard(*frame, airOf(event.evidence.start), event.modulation)) return;
-    calls->heard(session::Heard{*frame, event.modulation, airOf(event.evidence.start)});
-    // A control session accepted from the peer (a Connect's retry the answer did not reach) is
-    // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first. A
-    // frame that ended the call under a live transfer ends the transfer too.
-    peerEndedTransfer(at);
-    dropStaleData();
-    if (data_generation) noteEvidence(calls->lastPeerStart());
 }
 
 // The operator's commands, in their order.

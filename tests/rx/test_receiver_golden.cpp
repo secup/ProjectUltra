@@ -15,7 +15,9 @@
 // kPerturbations times. Its seeds and pass pins were picked on the Mac over 64 hearings: a pin
 // none of 64 moves moves in under 3/64 of hearings (95 %), while a pass count near the threshold
 // moves in 1 to 70 % of them, and four hearings passed pins that 64 then moved. Each seed is one
-// whose decodes none of the 64 moves. Passes, not iterations (a pass's iterations move first);
+// whose decodes none of the 64 moves. The spread control shapes' sums and refused events were
+// replayed on the same audio with both station lists at cde692b5, then over 64 perturbations
+// on MSVC. Passes, not iterations (a pass's iterations move first);
 // the soft bits' sums match within kSoftTolerance.
 
 #include <algorithm>
@@ -51,14 +53,12 @@ RobustShape dataShape(std::uint8_t rung) {
     return robustDataShape(*rungOfCode(RungCode{rung}));
 }
 
-// Every shape a station's receiver expects: the control frames on 16-FSK and DBPSK, short and
-// long, then the DATA frame on the three robust rungs (engine's stationShapes, which rx does not
-// link).
+// Station order, control first and the three robust data rungs (rx cannot link engine).
 std::vector<RobustShape> stationShapes() {
     std::vector<RobustShape> shapes;
-    for (const Modulation m : {Modulation::Fsk16, Modulation::Dbpsk})
-        for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
-            shapes.push_back({.modulation = m, .code = tx::controlCode(m, bytes)});
+    for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
+        shapes.push_back({.modulation = tx::kControlModulation,
+                          .code = tx::controlCode(tx::kControlModulation, bytes)});
     for (const std::uint8_t rung : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{3}})
         shapes.push_back(dataShape(rung));
     return shapes;
@@ -229,8 +229,8 @@ ULTRA_TEST(goldenSpreadOnAwgn) {
 ULTRA_TEST(goldenHalfSlotSpreadOnAwgn) {
     const Hearings actual = receive(frames(dataShape(2), 7200, 4), Air{.snr_db = -13.0, .seed = 1});
     checkGolden(actual, {.pins = {{false, 8, 1}, {false, 8, 1}, {true, 1, 1}, {true, 2, 1}},
-                         .information = 3.2110854151,
-                         .carrier_snr_db = -92.4586816910});
+                         .information = 4.8066044912,
+                         .carrier_snr_db = 1.6635631088});
 }
 
 // Rung 1's DATA frames (the spread modem) on ITU Good at -13.5 dB: three decode at once, the last
@@ -239,36 +239,24 @@ ULTRA_TEST(goldenSpreadOnGood) {
     const Hearings actual = receive(frames(dataShape(1), 7300, 4),
                                     Air{.snr_db = -13.5, .fading = sim::kItuGood, .seed = 2});
     checkGolden(actual, {.pins = {{true, 1, 1}, {true, 1, 1}, {true, 1, 1}, {false, 8, 1}},
-                         .information = 1.7918321552,
-                         .carrier_snr_db = -32.8919778782});
+                         .information = 2.1095431272,
+                         .carrier_snr_db = 9.9019056153});
 }
 
 // DQPSK R1/4 DATA frames at -4.25 dB AWGN, the other CFO's reading on each refused one: on one air
-// a frame decodes on its second pass, on another two are refused when their passes stop early. A
-// refused frame no burst names is reported as the shape it read with most carrier SNR, each on its
-// own modem's scale (rx.md, Open): here DBPSK's short control frame, and on the second air rung 2's
-// spread shape (1.69 dB against DQPSK's own 1.64).
+// the strongest carrier reading of both refusals is the DQPSK DATA shape (eight passes).
+// On the other it is the short spread control (one pass) on all three refusals. That choice
+// sets the reported pass count outside a named burst (rx.md, Open).
 ULTRA_TEST(goldenQuarterRateDqpskOnAwgn) {
     const Transmission sent = frames(dataShape(3), 7400, 4);
     checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 199}),
-                {.pins = {{true, 2, 1}, {false, 1, 1}, {true, 1, 1}, {false, 1, 1}},
-                 .information = 3.8802403815,
-                 .carrier_snr_db = 0.7868714941});
+                {.pins = {{true, 2, 1}, {false, 8, 1}, {true, 1, 1}, {false, 8, 1}},
+                 .information = 2.2073213106,
+                 .carrier_snr_db = -11.3254888329});
     checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 193}),
-                {.pins = {{false, 8, 1}, {false, 3, 1}, {true, 1, 1}, {false, 7, 1}},
-                 .information = 4.8899442470,
-                 .carrier_snr_db = 2.4812670959});
-}
-
-// DBPSK long control frames (a Connect's shape) at -6.75 dB AWGN: one decode each, unless the
-// frame is refused and reported as a DATA shape.
-ULTRA_TEST(goldenDbpskControlOnAwgn) {
-    const RobustShape control{.modulation = Modulation::Dbpsk,
-                              .code = tx::controlCode(Modulation::Dbpsk, wire::kLongContentBytes)};
-    const Hearings actual = receive(frames(control, 7500, 4), Air{.snr_db = -6.75, .seed = 5});
-    checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 1}, {false, 1, 1}, {false, 1, 1}},
-                         .information = 4.1912949592,
-                         .carrier_snr_db = -25.2942669269});
+                {.pins = {{false, 1, 1}, {false, 1, 1}, {true, 1, 1}, {false, 1, 1}},
+                 .information = 2.2500597849,
+                 .carrier_snr_db = 1.7201505358});
 }
 
 // One rung-1 DATA block (the spread modem) sent twice at -17.5 dB AWGN, under its floor, to a
@@ -288,8 +276,8 @@ ULTRA_TEST(goldenPinnedAndJoinedSpread) {
         known.mask[b] = 0xFF;
     const Hearings actual = receive(sent, Air{.snr_db = -17.5, .seed = 1}, {known});
     checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 2}},
-                         .information = 0.8132430414,
-                         .carrier_snr_db = -43.5200811735});
+                         .information = 1.1071636153,
+                         .carrier_snr_db = -24.3412870697});
 }
 
 }  // namespace ultra::rx

@@ -18,9 +18,10 @@ constexpr SampleTime kSamplesPerMs = 48;
 constexpr std::uint64_t kBackoffSlots = 2;
 constexpr std::uint64_t kGolden = 0x9E3779B97F4A7C15ULL;
 
-SampleTime longFrameSamples(Modulation modulation) {
-    return tx::robustFrameSamples(modulation,
-                                  tx::controlCode(modulation, wire::kLongContentBytes).air_bits);
+SampleTime longFrameSamples() {
+    constexpr Modulation kModulation = tx::kControlModulation;
+    return tx::robustFrameSamples(kModulation,
+                                  tx::controlCode(kModulation, wire::kLongContentBytes).air_bits);
 }
 
 // A deaf-after as a frame carries it: whole 10 ms, rounded up.
@@ -73,7 +74,6 @@ void CallControl::call(const wire::Callsign& peer) {
     do {
         seq_ = static_cast<std::uint16_t>(splitmix64Next(rng_));
     } while (seq_ == previous);
-    modulation_ = Modulation::Fsk16;
     attempt_ = 0;
     emit(CallEventKind::Calling);
     sendConnect(0);
@@ -109,7 +109,7 @@ void CallControl::queue(JobKind kind, const wire::FrameBody& body, SampleTime no
     frame.body = body;
     tx::TxJob job;
     job.not_before = peer_ == deaf_peer_ ? std::max(not_before, deaf_peer_until_) : not_before;
-    job.frames.push_back(tx::controlTxFrame(frame, modulation_));
+    job.frames.push_back(tx::controlTxFrame(frame, tx::kControlModulation));
     jobs_.push_back(Queued{kind, exchange_, std::move(job), peer_});
 }
 
@@ -124,8 +124,7 @@ void CallControl::heard(const Heard& heard) {
 void CallControl::notePeer(const Heard& heard, std::uint16_t deaf_after_ms) {
     last_peer_start_ = std::max(last_peer_start_, heard.start);
     peer_deaf_after_ = SampleTime{deaf_after_ms} * kSamplesPerMs;
-    peer_free_at_ =
-        heard.start + longFrameSamples(heard.modulation) + peer_deaf_after_ + kReplyGuard;
+    peer_free_at_ = heard.start + longFrameSamples() + peer_deaf_after_ + kReplyGuard;
 }
 
 void CallControl::onConnect(const Heard& heard) {
@@ -154,7 +153,6 @@ void CallControl::onConnect(const Heard& heard) {
     state_ = CallState::Answered;
     peer_ = frame.from;
     seq_ = frame.seq;
-    modulation_ = heard.modulation;
     notePeer(heard, std::get<wire::Connect>(frame.body).deaf_after_ms);
     queueAck();
 }
@@ -163,8 +161,6 @@ void CallControl::answerAgain(const Heard& heard) {
     // The caller's retry: our ConnectAck was missed. One reception of one chirp is answered once,
     // and an answer still waiting to be taken covers it.
     if (heard.start <= last_peer_start_ || ackWaiting()) return;
-    // The answer takes the retry's modulation: a caller that tried DBPSK first retries in 16-FSK.
-    modulation_ = heard.modulation;
     notePeer(heard, std::get<wire::Connect>(heard.frame.body).deaf_after_ms);
     queueAck();
 }
@@ -204,8 +200,7 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
     }
     const bool could_have_heard =
         connect_end_ && heard.start <= *connect_end_ + kReplyGuard + settings_.reply_slack;
-    deadline_ =
-        heard.start + longFrameSamples(heard.modulation) + kReplyGuard + settings_.reply_slack;
+    deadline_ = heard.start + longFrameSamples() + kReplyGuard + settings_.reply_slack;
     if (could_have_heard || attempt_ >= settings_.attempts) return;
     deadline_.reset();
     sendConnect(peer_free_at_);
@@ -282,13 +277,12 @@ void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
     // slots stay a whole exchange apart, so two callers on different slots never overlap.
     const auto slot = static_cast<SampleTime>(splitmix64Next(rng_) % kBackoffSlots);
     const SampleTime answerer_hears =
-        deadline + longFrameSamples(modulation_) + kMaxDeafAfter + kReplyGuard;
+        deadline + longFrameSamples() + kMaxDeafAfter + kReplyGuard;
     retry_at_ = std::max(decided_through, answerer_hears) + slot * exchangeSamples();
 }
 
 SampleTime CallControl::exchangeSamples() const {
-    return 2 * longFrameSamples(Modulation::Fsk16) + 2 * announced_ + 2 * kReplyGuard +
-           settings_.reply_slack;
+    return 2 * longFrameSamples() + 2 * announced_ + 2 * kReplyGuard + settings_.reply_slack;
 }
 
 void CallControl::retimeDisconnect(SampleTime not_before) {

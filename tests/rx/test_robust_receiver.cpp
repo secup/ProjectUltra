@@ -22,19 +22,12 @@ using test::Air;
 using test::Heard;
 using test::Transmission;
 
-constexpr fec::CodeSpec kShort{.info_bits = 160, .air_bits = 648};
+constexpr auto kShort = test::kShortControl.code;
 constexpr fec::CodeSpec kShortDqpsk{.info_bits = 160, .air_bits = 656};
-
-constexpr std::array<RobustShape, 3> kShapes{
-    {{.modulation = Modulation::Fsk16, .code = kShort},
-     {.modulation = Modulation::Dbpsk, .code = kShort},
-     {.modulation = Modulation::Dqpsk, .code = kShortDqpsk}}};
-
-// The two long Connect shapes (docs/design/session.md): what an idle station listens for.
-constexpr fec::CodeSpec kLong{.info_bits = 320, .air_bits = 1296};
-constexpr std::array<RobustShape, 2> kConnectShapes{
-    {{.modulation = Modulation::Fsk16, .code = kLong},
-     {.modulation = Modulation::Dbpsk, .code = kLong}}};
+constexpr std::array kShapes{test::kShortControl,
+                             RobustShape{.modulation = Modulation::Dqpsk, .code = kShortDqpsk}};
+constexpr auto kLong = test::kLongControl.code;
+constexpr std::array kConnectShapes{test::kLongControl};
 
 // A frame's channel SNR reading spreads by its noise reading's: 4 blocks of 51 bins in the chirp's
 // gaps, 204 complex degrees of freedom, 1 / sqrt(204) = 7 %, 0.3 dB (docs/design/sync.md). One
@@ -107,7 +100,7 @@ ULTRA_TEST(readsTheTruthOfTheConnectShapes) {
 // counts as a quiet channel.
 ULTRA_TEST(aFrameCutBySilenceReadsItsHeardPart) {
     Transmission sent;
-    test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 30);
+    test::appendFrame(sent, Modulation::Dqpsk, kShortDqpsk, 1.0, 30);
     const Heard heard = test::overTheAir(sent.audio, Air{});
     Heard cut = heard;
     const std::size_t payload =
@@ -125,7 +118,7 @@ ULTRA_TEST(aFrameCutBySilenceReadsItsHeardPart) {
 // the frame is reported failed with no carrier (-inf, never 0 / 0) and the chirp's channel SNR.
 ULTRA_TEST(aSilentPayloadReadsNoCarrier) {
     Transmission sent;
-    test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 31);
+    test::appendFrame(sent, Modulation::Dqpsk, kShortDqpsk, 1.0, 31);
     Heard heard = test::overTheAir(sent.audio, Air{});
     const std::size_t payload =
         sent.frame_starts[0] + heard.delay + sync::dualChirp(sync::kWideChirp, 1.0).size();
@@ -140,13 +133,16 @@ ULTRA_TEST(aSilentPayloadReadsNoCarrier) {
     }
 }
 
-// A strong 16-FSK payload passes the chirp detector's noise threshold now and then (its statistic
-// is not noise's): these two frames at 10 dB hold one such chirp, inside the first. A chirp inside
-// a decoded frame is its payload and gives no event.
+// A chirp inside a decoded frame belongs to its payload. Put one 10 dB below the first
+// frame so this test does not rely on an accidental correlation.
 ULTRA_TEST(aChirpInsideADecodedFrameIsItsPayload) {
     Transmission sent;
-    test::appendFrame(sent, Modulation::Fsk16, kShort, 1.0, 50);
-    test::appendFrame(sent, Modulation::Fsk16, kShort, 1.0, 51);
+    test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 50);
+    test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 51);
+    const auto chirp = sync::dualChirp(sync::kWideChirp, test::kPeak * 0.316);
+    const std::size_t inside = sent.frame_starts[0] + chirp.size() + 2000;
+    for (std::size_t n = 0; n < chirp.size(); ++n)
+        sent.audio[inside + n] += chirp[n];
     sent.audio.resize(sent.audio.size() + samples(2.0), 0.0F);
     const Heard heard = test::overTheAir(sent.audio, Air{});
     const std::vector<RxEvent> events = receive(sent, heard, 4096);
@@ -158,8 +154,8 @@ ULTRA_TEST(aChirpInsideADecodedFrameIsItsPayload) {
 // A job's frames go back to back: the second chirp starts where the first frame ends.
 ULTRA_TEST(framesBackToBackBothDecode) {
     Transmission sent;
-    test::appendFrame(sent, Modulation::Fsk16, kShort, 1.0, 52);
-    test::appendFrame(sent, Modulation::Dbpsk, kShort, 0.0, 53);
+    test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 52);
+    test::appendFrame(sent, Modulation::Dqpsk, kShortDqpsk, 0.0, 53);
     sent.audio.resize(sent.audio.size() + samples(2.0), 0.0F);
     const Heard heard = test::overTheAir(sent.audio, Air{});
     const std::vector<RxEvent> events = receive(sent, heard, 4096);
@@ -214,13 +210,11 @@ ULTRA_TEST(aDpskFrameRefusedAtItsResidualIsReadAtTheChirpsCfo) {
     CHECK(decoded >= 8);
 }
 
-// One 16-FSK frame sent three times unchanged at -15 dB, under its single-reception floor: the
+// One spread frame sent three times unchanged at -16.5 dB, under its single-reception floor: the
 // refused receptions join, and the frame decodes from more than one.
 ULTRA_TEST(refusedReceptionsOfOneFrameJoin) {
-    Transmission sent;
-    for (int copy = 0; copy < 3; ++copy)
-        test::appendFrame(sent, Modulation::Fsk16, kShort, 1.0, 77);
-    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -15.0, .seed = 6});
+    const auto sent = test::controlRetries(test::kShortControl, 3);
+    const auto heard = test::overTheAir(sent.audio, test::kWeakShortAir);
     std::size_t alone = 0;
     std::size_t joined = 0;
     for (const RxEvent& event : receive(sent, heard, 4096)) {
@@ -233,13 +227,12 @@ ULTRA_TEST(refusedReceptionsOfOneFrameJoin) {
 
 // A chirp's own frame that no shape decodes reports each shape's reading, once each. A DQPSK frame
 // at 10 dB, which the acceptance refuses, so every shape is tried on a clean reading: its own
-// shape's soft bits carry nearly a bit each, the others' far less (measured 0.997, against 0.60 as
-// DBPSK, whose carrier SNR reads as high on the same carriers, and 0.27 as 16-FSK). A decoded
-// frame reports none.
+// shape's soft bits carry nearly a bit each, the other shape's far less. A decoded frame
+// reports none.
 ULTRA_TEST(aFailedFrameCarriesEveryShapesReading) {
     Transmission sent;
     test::appendFrame(sent, Modulation::Dqpsk, kShortDqpsk, 1.0, 41);
-    test::appendFrame(sent, Modulation::Fsk16, kShort, 1.0, 42);
+    test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 42);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 3});
     const std::vector<std::vector<std::uint8_t>> accepted{sent.infos[1]};
     RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(accepted));
@@ -271,18 +264,23 @@ ULTRA_TEST(aFailedFrameCarriesEveryShapesReading) {
 }
 
 // A frame that decodes leaves none of its other shapes' misreadings among the held receptions. A
-// DBPSK control frame at -8 dB, refused alone, is sent again after three long 16-FSK frames that
-// decode: each was first tried as short DBPSK and refused, and held, those three misreadings would
-// push the first copy out. The second copy decodes joined with the first.
+// short control frame refused alone is sent again after three long spread frames that decode.
+// Each was first tried as short. If held, those three misreadings would push the first copy out.
+// The second copy decodes joined with the first.
 ULTRA_TEST(aDecodedFrameHoldsNoMisreadings) {
-    const std::array<RobustShape, 2> shapes{{{.modulation = Modulation::Dbpsk, .code = kShort},
-                                             {.modulation = Modulation::Fsk16, .code = kLong}}};
-    Transmission sent;
-    test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 90);
+    const auto& shapes = test::kControlShapes;
+    // Keep both weak receptions identical to the adjacent pair. Insert a separate
+    // recording in the quiet gap so only the receiver's history changes.
+    auto sent = test::controlRetries(test::kShortControl, 2);
+    auto heard = test::overTheAir(sent.audio, test::kWeakShortAir);
+    Transmission middle;
     for (std::uint64_t i = 0; i < 3; ++i)
-        test::appendFrame(sent, Modulation::Fsk16, kLong, 1.0, 91 + i);
-    test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 90);
-    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -8.0, .seed = 1});
+        test::appendFrame(middle, Modulation::Spread, kLong, 1.0, 91 + i);
+    const auto strong = test::overTheAir(middle.audio, Air{.snr_db = -10.5, .seed = 1});
+    const auto gap = sent.frame_starts.back() - samples(0.5);
+    heard.audio.insert(heard.audio.begin() + static_cast<std::ptrdiff_t>(gap), strong.audio.begin(),
+                       strong.audio.end());
+    sent.infos.insert(sent.infos.end(), middle.infos.begin(), middle.infos.end());
     RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
@@ -331,7 +329,7 @@ ULTRA_TEST(hearsAnyLevel) {
 ULTRA_TEST(aRecordingThatStopsDecidesItsLastFrame) {
     const Transmission sent = everyModulation();
     Heard heard = test::overTheAir(sent.audio, Air{});
-    // The dual chirp and the DQPSK frame (2.1 s) arrive; DBPSK's 1.75 s frame would end later.
+    // The dual chirp and the DQPSK frame (2.1 s) arrive; the 4.29 s spread frame ends later.
     heard.audio.resize(sent.frame_starts.back() + heard.delay + samples(2.4));
     const std::vector<RxEvent> events = receive(sent, heard, 4096);
     CHECK(events.size() == kShapes.size());

@@ -20,7 +20,7 @@ namespace {
 constexpr double kAmplitude = 0.5;
 constexpr double kNoiseSigma = 0.01;
 constexpr std::size_t kLead = 4800;
-constexpr std::size_t kSymbols = 162;  // a short control frame: 648 air bits
+constexpr std::size_t kSymbols = 162;  // 648 bits for the ACK tone bank's statistics
 
 struct Frame {
     std::vector<std::uint8_t> bits;

@@ -9,11 +9,11 @@
 #include "check.hpp"
 #include "dsp/analytic.hpp"
 #include "fec/codec.hpp"
-#include "phy/dpsk.hpp"
-#include "phy/fsk16.hpp"
 #include "phy/robust.hpp"
+#include "phy/robust_family.hpp"
 #include "phy/symbol_grid.hpp"
 #include "sync/chirp.hpp"
+#include "tx/control_tx.hpp"
 #include "tx/peak_control.hpp"
 #include "tx/robust_frame.hpp"
 
@@ -22,7 +22,6 @@ namespace ultra::tx {
 namespace {
 
 constexpr double kPeak = 0.5;
-constexpr Modulation kRobust[] = {Modulation::Fsk16, Modulation::Dbpsk, Modulation::Dqpsk};
 
 std::size_t chirpSamples() {
     return sync::dualChirp(sync::kWideChirp, kPeak).size();
@@ -40,15 +39,10 @@ std::vector<float> demodulate(Modulation modulation, std::vector<float> audio,
     audio.resize(audio.size() + filter.delaySamples(), 0.0F);
     std::vector<dsp::Complex> analytic(audio.size());
     filter.process(audio, analytic);
-    const phy::SymbolGrid grid{.first = static_cast<double>(chirpSamples() + filter.delaySamples()),
-                               .stride = static_cast<double>(phy::kRobustSymbolSamples),
-                               .count = phy::robustSymbols(modulation, air_bits)};
+    const phy::RobustFrameRead read{
+        .first = static_cast<double>(chirpSamples() + filter.delaySamples())};
     std::vector<float> llrs(air_bits);
-    if (modulation == Modulation::Fsk16) {
-        phy::Fsk16Demodulator().demodulate(analytic, grid, 0.0, llrs);
-    } else {
-        phy::DpskDemodulator(modulation).demodulate(analytic, grid, 0.0, llrs);
-    }
+    phy::robustModem(modulation).make_reader(air_bits)->read(read, analytic, llrs);
     return llrs;
 }
 
@@ -66,8 +60,8 @@ double largestEnvelope(std::vector<float> audio) {
 }  // namespace
 
 ULTRA_TEST(aFrameIsTheChirpThenItsSymbols) {
-    for (const Modulation m : kRobust) {
-        const std::size_t air_bits = phy::robustAirBits(m, 648);
+    for (const Modulation m : phy::kRobustModulations) {
+        const std::size_t air_bits = controlCode(m, wire::kShortContentBytes).air_bits;
         const std::vector<std::uint8_t> air(air_bits / 8, 0x6C);
         const std::vector<float> audio = robustFrame(m, air, air_bits, kPeak);
         // The band-limited payload's faded tail follows the last symbol; its lead-in lies on the
@@ -102,11 +96,11 @@ ULTRA_TEST(aMarkedBurstLeadsWithTheReversedChirp) {
 }
 
 ULTRA_TEST(everyModulationLeavesAtThePeak) {
-    // The radio's PEP is the analytic envelope's: the chirp's, 16-FSK's and DPSK's largest is the
+    // The radio's PEP is the analytic envelope's: the chirp's and each modem's largest is the
     // peak, within the analytic filter's ripple.
     std::uint64_t state = 3;
-    for (const Modulation m : kRobust) {
-        const std::size_t air_bits = phy::robustAirBits(m, 1296);
+    for (const Modulation m : phy::kRobustModulations) {
+        const std::size_t air_bits = controlCode(m, wire::kLongContentBytes).air_bits;
         std::vector<std::uint8_t> air(air_bits / 8);
         for (auto& b : air)
             b = static_cast<std::uint8_t>(splitmix64Next(state));
@@ -118,8 +112,8 @@ ULTRA_TEST(aCodedFrameDecodesThroughTheDemodulators) {
     // Codec -> frame -> analytic signal -> phy demodulator -> Codec, noiseless, for the short
     // control frame's 160-bit block on every robust modulation.
     std::uint64_t state = 9;
-    for (const Modulation m : kRobust) {
-        const fec::CodeSpec spec{160, phy::robustAirBits(m, 648)};
+    for (const Modulation m : phy::kRobustModulations) {
+        const fec::CodeSpec spec = controlCode(m, wire::kShortContentBytes);
         fec::Codec codec(spec);
         std::vector<std::uint8_t> block(spec.info_bits / 8);
         for (auto& b : block)

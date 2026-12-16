@@ -1,28 +1,24 @@
 # session
 
-The CONNECT exchange's timing in samples, and what `rx` listens for in each call state. Drafted by
-rx's owner, taken over by session's. Nothing here is built yet.
+The CONNECT exchange's timing in samples, and what `rx` listens for in each call state. The session owns the exchange and the receiver reports when it has decided each frame.
 
 All times are air times on the acting station's clock (docs/design/engine.md): when a sample is on
 the air at its radio, never when a callback handled it.
 
 ## Airtimes (wideband)
 
-A robust frame is the dual chirp (57,600 samples: two 0.5 s sweeps, each followed by a 0.1 s
-gap), then its symbols of 1024 samples, then peak control's faded tail (1024 samples).
+The dual chirp lasts 57,600 samples. Each spread block adds 3,072 samples and
+peak control adds one 1,024-sample tail. The payload contains whole 14-bit blocks
+and whole bytes. The smallest common unit is 56 bits.
 
-| Frame | Symbols | Samples | Seconds |
-| --- | --- | --- | --- |
-| 16-FSK connect, 320/1296 | 324 | 390,400 | 8.133 |
-| DBPSK connect, 320/1296 | 163 | 225,536 | 4.699 |
-| DBPSK fast connect, 320/648 | 82 | 142,592 | 2.971 |
-| 16-FSK short control, 160/648 | 162 | 224,512 | 4.677 |
-| DBPSK short control, 160/648 | 82 | 142,592 | 2.971 |
-| DQPSK short control, 160/656 | 42 | 101,632 | 2.117 |
+| Frame | Info bits | Air bits | Blocks | Samples | Seconds |
+| --- | --- | --- | --- | --- | --- |
+| CONNECT or CONNECT_ACK | 320 | 1,344 | 96 | 353,536 | 7.3653 |
+| DISCONNECT | 160 | 672 | 48 | 206,080 | 4.2933 |
 
-These are checked against `frame_probe make`: five rounds of the six frames, plus 4 s of lead and
-tail and 29 s of gaps, make 160.84 s. One function should give a shape's length, so `session`
-never recomputes it: `tx`'s, since `tx` makes the frame.
+`tx::controlCode` supplies the code and `tx::robustFrameSamples` the air time.
+Five rounds of both shapes in `frame_probe make` with the default gaps should
+last 71.2933 s (4 s lead and tail combined, nine 1 s gaps).
 
 ## The exchange
 
@@ -93,6 +89,20 @@ A ConnectAck carries its Connect's seq: A accepts only the answer to its current
 
 ## The first Connect's modulation
 
+CONNECT, CONNECT_ACK, their retries and DISCONNECT all use spread. A repeated
+answer preserves its codeword so that the caller can combine copies. The tone ACK
+for a data burst remains separate. A control frame received on a different
+modulation cannot start, change or close a call.
+
+On 2026-12-16 the owner chose one call waveform after the paired study in #266.
+The study's decision remains HOLD. On fading paths the average gains at 10 % frame
+error were 0.701 dB for CONNECT and 0.729 dB for CONNECT_ACK. DISCONNECT gained
+0.047 dB on average but lost 0.310 dB on Moderate. The lower bounds for both
+DISCONNECT checks missed the registered limits. The original two-modem experiment
+remains at `67f2b434` with the protocol at `3fb0cbbc`.
+
+### Earlier first-call experiments (retired)
+
 There is no PING, so the caller has no reading of the channel before its first frame.
 
 - **Expected time.** A DBPSK exchange that succeeds saves `S` against 16-FSK first; one that
@@ -113,7 +123,7 @@ There is no PING, so the caller has no reading of the channel before its first f
   | Good 0 dB | 10/10 | 10/10 |
 
   The on-air paths this modem was first used on read -12 to -16 dB.
-- **Decision (session):**
+- **Earlier selection proposal**
   - Send 16-FSK first.
   - Send DBPSK first only on a recent reading of the target's own signal, that is the channel
     SNR of a decoded frame from it, at or above the DBPSK connect's floor plus a margin. The margin
@@ -138,20 +148,17 @@ There is no PING, so the caller has no reading of the channel before its first f
 
 ## What rx listens for
 
-`rx::RobustReceiver` tries every shape it is given on every chirp it finds, so each extra shape
-costs one demodulation and one decode per chirp. The shapes and the `InfoCheck` change with the
-state:
+The receiver knows both spread control lengths. The state determines which
+frames it can accept and which key it uses.
 
 | State | Shapes | InfoCheck |
 | --- | --- | --- |
-| Idle, taking calls | Connect: 16-FSK and DBPSK 320/1296 | `wire::firstContactAccepts` (context: my hash) |
-| Connected | the peer's control frames, 320/1296 and 160/648 (Disconnect) | `pairKey(peer, me)` |
+| Idle, taking calls | Connect on spread, 320/1344 | `wire::firstContactAccepts` (context: my hash) |
+| Connected | the peer's control frames, 320/1344 and 160/672 (Disconnect) | `pairKey(peer, me)` |
 | Idle, not taking calls | none (rx only listens) | — |
-| Calling B | ConnectAck and Connect (a collision) from B, both modulations, 320/1296 | `pairKey(B, me)` |
+| Calling B | ConnectAck and Connect (a collision) from B, 320/1344 | `pairKey(B, me)` |
 | Answered A (ConnectAck sent) | A's Connect again (its retry: answer again), then A's first session frame | `pairKey(A, me)` |
 | Monitor | every shape | `keyOfBlock(block) == pairKey(from, to)` for the `from` and `to` it carries |
-
-The DBPSK fast connect (320/648) is in no list: nothing sends it without a PING's reading.
 
 ## The state machine
 
@@ -159,7 +166,7 @@ The DBPSK fast connect (320/648) is in no list: nothing sends it without a PING'
 engine's control step feeds it and carries out what it asks.
 
 - **In:** `call(peer)`, `hangUp()`, `takeCalls(bool)` from the operator; `heard(Heard)`, each
-  decoded control frame parsed, with its modulation and chirp start; `sent(Sent)`, each
+  decoded control frame parsed by the engine, with its chirp start; `sent(Sent)`, each
   `audio::KeyDownReport` as its frame end and hears-again (session may not depend on audio); and
   `advance(decided_through)`, `rx`'s `decidedThrough()`, the only clock it reads.
 - **Settings:** the station's callsign, the back-off seed, the attempts per call (6), its own
@@ -167,9 +174,8 @@ engine's control step feeds it and carries out what it asks.
   (`kMaxAnswerLateness`, from the engine).
 - **Out:** `tx::TxJob`s to submit, each a `tx::controlTxFrame` with its `not_before`;
   `acceptance()`, what `rx` should accept (none, first contact, or the peer's pair key);
-  `CallEvent`s for the operator. The engine gives `rx` all four control shapes (16-FSK and DBPSK,
-  320/1296 and 160/648) and lets the acceptance decide, so a short Disconnect is heard in every
-  state.
+  `CallEvent`s for the operator. The engine gives `rx` both spread control shapes and lets
+  the acceptance decide, so a short Disconnect can be heard in every state.
 - **Deterministic:** the back-off slot comes from a `SplitMix64` seeded by the station, so a
   simulated run replays exactly.
 
@@ -218,8 +224,8 @@ the ConnectAck's report, a period or more after the audio, while A may key its f
 as the ConnectAck ends and B hears again. So the setup is published once per call: by the answerer
 when it takes its first ConnectAck (taken is on the air; a repeated answer publishes nothing new),
 by the caller when it accepts the ConnectAck. It carries the role, the peer, the seq and the
-exchange's generation (a renewed call has a new one), the first data rung (`kFirstDataRung`, 16-FSK
-R1/4, until a connect-time pick: the ConnectAck's rung word is `kNoRung`), both announced
+exchange's generation (a renewed call has a new one), the first data rung (`kFirstDataRung`, spread
+R3/14, until a connect-time pick: the ConnectAck's rung word is `kNoRung`), both announced
 deaf-afters, `peerFreeAt()` and the air start of the peer frame it rests on (the engine attaches
 the CFO rx measured on that frame, `evidence.cfo_hz`): the accepted ConnectAck at the caller, at
 the answerer the Connect its first committed answer replied to (a later retry does not move it). A
@@ -237,14 +243,9 @@ report follows it, in order; nothing revokes a taken job.
   Disconnect (with link) would end it sooner. To settle with the M3 engine test that queues data
   before the ConnectAck and hangs up after the answer is taken.
 
-- Connect time against SPEC: the SPEC's wideband target is 11.0 s (v1's figure, from a
-  DBPSK-first handshake). Two 16-FSK frames take 16.3 s before any turnaround, so the 16-FSK-first
-  decision above misses it by construction, and 16-FSK first stays. The DBPSK-first path on a
-  reading of the target is not built (`call` always starts 16-FSK). The measured A/B above is the
-  evidence on both sides: 233 of 440 calls 6.9 s faster, against a tail of 2-3x the 16-FSK time
-  near the gate. The owner decides whether the target
-  applies only where that path would be taken, or changes. Any gate would first be judged on new
-  seeds with unequal directions and stale readings.
+- Two long spread frames alone take 14.731 s, before turnaround and processing.
+  An 11 s exchange requires a shorter call procedure. The full exchange remains
+  the fallback for any future short call.
 - `C_max` measured on a Pi 5 (until then the simulator's `decode_bound` is a placeholder).
 - The VOX attack bound in `K_max`.
 - 500 Hz: the narrow chirp is 2.2 s, and the narrow robust modulation is not built yet.

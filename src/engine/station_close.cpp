@@ -60,8 +60,7 @@ void StationCore::Impl::endClosing() {
 // under a new seq is a new call: the closing one ends, the held Disconnect goes, and session takes
 // the Connect as any (Codex on 144d6ee4). Anything else from the peer, of an earlier call or this
 // one, is swallowed while it closes.
-bool StationCore::Impl::closingHeard(const wire::ControlFrame& frame, SampleTime air_start,
-                                     Modulation modulation) {
+bool StationCore::Impl::closingHeard(const wire::ControlFrame& frame, SampleTime air_start) {
     if (!closing || frame.from != data_peer || frame.to != me) return false;
     const bool connect = std::holds_alternative<wire::Connect>(frame.body);
     if (connect && frame.seq != closing_seq) {
@@ -71,10 +70,11 @@ bool StationCore::Impl::closingHeard(const wire::ControlFrame& frame, SampleTime
     }
     if (!std::holds_alternative<wire::Disconnect>(frame.body) || frame.seq != closing_seq)
         return true;
-    // Its air bits as sent: a short frame, coded for the modulation it came on.
+    // A confirming Disconnect uses the short spread frame, even after a faster DATA burst.
+    constexpr Modulation kModulation = tx::kControlModulation;
     const std::size_t air_bits =
-        tx::controlCode(modulation, wire::controlContentBytes(frame.body)).air_bits;
-    const SampleTime heard_end = air_start + tx::robustFrameSamples(modulation, air_bits);
+        tx::controlCode(kModulation, wire::controlContentBytes(frame.body)).air_bits;
+    const SampleTime heard_end = air_start + tx::robustFrameSamples(kModulation, air_bits);
     calls->dropDisconnect();
     calls->holdJobsUntil(data_peer,
                          link::replyNotBefore(heard_end, data_rx->timing().peer_deaf_after));

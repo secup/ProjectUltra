@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <vector>
 
-#include "base/rung.hpp"
 #include "fec/codec.hpp"
 #include "phy/ack_tone.hpp"
 #include "tx/peak_control.hpp"
@@ -23,7 +22,7 @@ std::vector<float> renderAck(const wire::AckWord& word, std::uint32_t key, doubl
         bits[i] = static_cast<std::uint8_t>((air[i / 8] >> (7 - i % 8)) & 1U);
     std::vector<float> tones;
     phy::ackModulate(bits, 1.0, tones);
-    return controlPeak(tones, robustPeakControl(Modulation::Fsk16), peak).samples;
+    return controlPeak(tones, constantEnvelopeControl(), peak).samples;
 }
 
 SampleTime ackEndOfSync(SampleTime sync_start) {

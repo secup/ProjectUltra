@@ -20,14 +20,7 @@ constexpr double kPi = std::numbers::pi;
 // Each carrier's phase step per data symbol, indexed by its bits (MSB first). DQPSK's steps sit
 // at odd multiples of pi/4, Gray-labelled: its first bit is the sign of the step's sine, its
 // second the sign of its cosine.
-constexpr std::array<double, 2> kDbpskSteps{0.0, kPi};
 constexpr std::array<double, 4> kDqpskSteps{kPi / 4, 3 * kPi / 4, -kPi / 4, -3 * kPi / 4};
-
-std::span<const double> stepsOf(Modulation modulation) {
-    assert(modulation == Modulation::Dbpsk || modulation == Modulation::Dqpsk);
-    return modulation == Modulation::Dqpsk ? std::span<const double>(kDqpskSteps)
-                                           : std::span<const double>(kDbpskSteps);
-}
 
 std::size_t binOf(std::size_t carrier) {
     return kDpskFirstBin + kDpskSpacingBins * carrier;
@@ -66,15 +59,9 @@ double dpskCarrierHz(std::size_t carrier) {
            static_cast<double>(kRobustSymbolSamples);
 }
 
-std::size_t dpskBitsPerSymbol(Modulation modulation) {
-    return kDpskCarriers * static_cast<std::size_t>(bitsPerSymbol(modulation));
-}
-
-void dpskModulate(Modulation modulation, std::span<const std::uint8_t> bits, double amplitude,
-                  std::vector<float>& audio) {
-    const std::span<const double> steps = stepsOf(modulation);
-    const auto per_carrier = static_cast<std::size_t>(bitsPerSymbol(modulation));
-    const std::size_t per_symbol = dpskBitsPerSymbol(modulation);
+void dpskModulate(std::span<const std::uint8_t> bits, double amplitude, std::vector<float>& audio) {
+    const auto per_carrier = kDpskBitsPerCarrier;
+    const std::size_t per_symbol = kDpskBitsPerSymbol;
     assert(bits.size() % per_symbol == 0);
     // The reference: Newman's phases pi c^2 / N, the carriers' sum at a low crest.
     std::array<double, kDpskCarriers> phases{};
@@ -86,7 +73,7 @@ void dpskModulate(Modulation modulation, std::span<const std::uint8_t> bits, dou
             std::size_t value = 0;
             for (std::size_t b = 0; b < per_carrier; ++b)
                 value = (value << 1) | (bits[first + c * per_carrier + b] & 1U);
-            phases[c] = std::remainder(phases[c] + steps[value], 2.0 * kPi);
+            phases[c] = std::remainder(phases[c] + kDqpskSteps[value], 2.0 * kPi);
         }
         appendSymbol(phases, amplitude, audio);
     }
@@ -136,18 +123,15 @@ std::optional<std::array<EnergyMoments, kDpskCarriers>> carrierMoments(
 
 }  // namespace
 
-DpskDemodulator::DpskDemodulator(Modulation modulation)
-    : modulation_(modulation), fft_(kRobustSymbolSamples), work_(kRobustSymbolSamples) {}
+DpskDemodulator::DpskDemodulator() : fft_(kRobustSymbolSamples), work_(kRobustSymbolSamples) {}
 
 FrameQuality DpskDemodulator::demodulate(std::span<const dsp::Complex> analytic,
                                          const SymbolGrid& grid, double cfo_hz,
                                          std::span<float> llrs, ResidualCfo residual) {
-    assert(grid.count >= 1 && llrs.size() == dpskBitsPerSymbol(modulation_) * (grid.count - 1));
+    assert(grid.count >= 1 && llrs.size() == kDpskBitsPerSymbol * (grid.count - 1));
     std::ranges::fill(llrs, 0.0f);
-    const std::span<const double> steps = stepsOf(modulation_);
-    const auto per_carrier = static_cast<std::size_t>(bitsPerSymbol(modulation_));
-    symbols_.reset(std::span(kStepLabels).first(steps.size()), per_carrier,
-                   (grid.count - 1) * kDpskCarriers);
+    const auto per_carrier = kDpskBitsPerCarrier;
+    symbols_.reset(kStepLabels, per_carrier, (grid.count - 1) * kDpskCarriers);
     measure(analytic, grid, cfo_hz);
     const ResidualReading reading = residualCfo(grid);
     const bool remove = residual == ResidualCfo::Remove ||
@@ -173,9 +157,9 @@ FrameQuality DpskDemodulator::demodulate(std::span<const dsp::Complex> analytic,
             const std::complex<double> now = bins_[k * kDpskCarriers + c];
             if (previous == 0.0 || now == 0.0) continue;
             const std::size_t group = (k - 1) * kDpskCarriers + c;
-            for (std::size_t h = 0; h < steps.size(); ++h) {
-                symbols_.metric[group * steps.size() + h] =
-                    stepMetric(previous, now, steps[h], laws[c], noise_);
+            for (std::size_t h = 0; h < kDqpskSteps.size(); ++h) {
+                symbols_.metric[group * kDqpskSteps.size() + h] =
+                    stepMetric(previous, now, kDqpskSteps[h], laws[c], noise_);
             }
         }
     }
@@ -232,10 +216,9 @@ void DpskDemodulator::measure(std::span<const dsp::Complex> analytic, const Symb
 
 // Every step is a multiple of 2 pi / M from the first, so z^M = (y_now conj(y_prev))^M turns by M
 // times the residual CFO's rotation per symbol whatever was sent (Viterbi and Viterbi; |z| weights
-// each carrier by its strength). Unambiguous within pi / M per symbol: 11.7 Hz DBPSK, 5.9 Hz DQPSK.
+// each carrier by its strength). Unambiguous within pi / M per symbol: 5.9 Hz for DQPSK.
 DpskDemodulator::ResidualReading DpskDemodulator::residualCfo(const SymbolGrid& grid) const {
-    const std::span<const double> steps = stepsOf(modulation_);
-    const auto order = static_cast<double>(steps.size());
+    const auto order = static_cast<double>(kDqpskSteps.size());
     std::complex<double> sum = 0.0;
     double weight2 = 0.0;              // sum of w^2
     std::complex<double> double2 = 0;  // sum of w^2 e^(2ja)
@@ -245,7 +228,7 @@ DpskDemodulator::ResidualReading DpskDemodulator::residualCfo(const SymbolGrid& 
                 bins_[k * kDpskCarriers + c] * std::conj(bins_[(k - 1) * kDpskCarriers + c]);
             if (z == 0.0) continue;
             const double w = std::abs(z);
-            const double a = order * (std::arg(z) - steps[0]);
+            const double a = order * (std::arg(z) - kDqpskSteps[0]);
             sum += w * std::polar(1.0, a);
             weight2 += w * w;
             double2 += w * w * std::polar(1.0, 2.0 * a);

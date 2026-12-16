@@ -6,20 +6,23 @@
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "phy/robust.hpp"
+#include "tx/control_tx.hpp"
 #include "tx/robust_frame.hpp"
 #include "tx/tx_job.hpp"
 
 namespace ultra::tx {
 
 ULTRA_TEST(aJobIsItsFramesBackToBack) {
-    const std::size_t fsk_bits = phy::robustAirBits(Modulation::Fsk16, 648);
+    const std::size_t spread_bits =
+        controlCode(Modulation::Spread, wire::kShortContentBytes).air_bits;
     const std::size_t dpsk_bits = phy::robustAirBits(Modulation::Dqpsk, 648);
     TxJob job;
     job.frames.push_back(
-        {Modulation::Fsk16, std::vector<std::uint8_t>(fsk_bits / 8, 0x3C), fsk_bits});
+        {Modulation::Spread, std::vector<std::uint8_t>(spread_bits / 8, 0x3C), spread_bits});
     job.frames.push_back(
         {Modulation::Dqpsk, std::vector<std::uint8_t>(dpsk_bits / 8, 0xA5), dpsk_bits});
-    std::vector<float> expected = robustFrame(Modulation::Fsk16, job.frames[0].air, fsk_bits, 0.5);
+    std::vector<float> expected =
+        robustFrame(Modulation::Spread, job.frames[0].air, spread_bits, 0.5);
     const std::vector<float> second =
         robustFrame(Modulation::Dqpsk, job.frames[1].air, dpsk_bits, 0.5);
     expected.insert(expected.end(), second.begin(), second.end());
