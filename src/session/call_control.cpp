@@ -276,8 +276,7 @@ void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
     // time, not decision progress, which jumps as the receiver's pending chirps resolve. The
     // slots stay a whole exchange apart, so two callers on different slots never overlap.
     const auto slot = static_cast<SampleTime>(splitmix64Next(rng_) % kBackoffSlots);
-    const SampleTime answerer_hears =
-        deadline + longFrameSamples() + kMaxDeafAfter + kReplyGuard;
+    const SampleTime answerer_hears = deadline + longFrameSamples() + kMaxDeafAfter + kReplyGuard;
     retry_at_ = std::max(decided_through, answerer_hears) + slot * exchangeSamples();
 }
 
