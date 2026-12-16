@@ -8,11 +8,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <optional>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
-#include "rate/robust_rate.hpp"
 #include "session/control_check.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
@@ -44,9 +44,10 @@ struct CallSettings {
     // until the signature detector is gated; the target is 1, pending the owner. Any short step
     // that fails goes straight to the full Connect.
     int short_attempts = 0;
-    // The answerer's data rung for a short call: rate::shortAnswerRung at this full rate. Unset:
-    // data_rung.
-    rate::FullRate full_rate;
+    // The answerer's data rung for a short call: rate::shortAnswerRung at this full rate of a
+    // rung, given the caller's deaf-after (frame 3 announces it; the engine's turn arithmetic).
+    // Unset: data_rung.
+    std::function<double(RungCode, SampleTime caller_deaf_after)> full_rate;
 };
 
 // The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.

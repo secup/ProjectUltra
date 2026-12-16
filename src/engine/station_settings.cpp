@@ -29,7 +29,7 @@ bool validStationSettings(const StationSettings& settings) {
         first_read = std::max(first_read, row.read);
     }
     if (!costs_valid || settings.decode_bound < first_read || settings.render_bound < 0 ||
-        settings.frame_render_bound <= 0)
+        settings.frame_render_bound <= 0 || settings.short_attempts < 0)
         return false;
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
     if (!settings.ofdm_rate) return true;
