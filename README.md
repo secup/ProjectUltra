@@ -79,6 +79,10 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 | The control code's byte rule | 08c53542, on the Windows gate | Windows |
 | Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug after every merge; fix forward | Mac |
 
+The [Connect study protocol](docs/study/connect_spread/protocol.md) covers all three call frames.
+After R2, verify the production lengths and catalog, run the paired study and check Pi 5 timing.
+Removing a modem also requires the DATA result, M2 and the call deadlines.
+
 ### M5 OFDM link
 
 Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence required for S5").
