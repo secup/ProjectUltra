@@ -236,7 +236,7 @@ endforeach()
 add_executable(ack_probe ack_probe/main.cpp ack_probe/options.cpp ack_probe/self_test.cpp
                          ack_probe/study.cpp ack_probe/trial.cpp)
 target_include_directories(ack_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ack_probe PRIVATE ultra_rx ultra_sim ultra_wire)
+target_link_libraries(ack_probe PRIVATE ultra_rx ultra_sim ultra_tx ultra_wire)
 ultra_apply_standards(ack_probe)
 # Smoke: four ACKs at 0 dB on Good all decode, over two jobs, and two at the window's first start;
 # the noise mode runs, alone and with another call's ACK; and a misspelled option, noise given an

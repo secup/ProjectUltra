@@ -170,12 +170,14 @@ level set the SNR.
 The tone ACK measured through the modem's own receiver (`tools/ack_probe`): phy's tones, sim's
 transmitter (peak-limited), path and receiver, and `rx::AckReceiver` under a window link would
 give. Trial t runs on seed + t, whatever `--jobs` (threads), so a cell is reproducible from its
-command line.
+command line. `--ack` picks the ACK's shape from tx's table: `full` (the default) is every rung's
+today, `short` tx's study shape (`tx::shortAckShape`, admitted on no rung); the rows give its coded
+bits.
 
 ```
 ack_probe fer --snr-db -13[,-12,...] [--fading awgn|good|moderate|poor] [--dial-hz 37]
-              [--cfo-error-hz 0] [--window-s 1.5] [--place-s S] [--trials 400] [--seed 1]
-              [--jobs 1] [--require-all 0|1] [--misses 0|1]
+              [--cfo-error-hz 0] [--window-s 1.5] [--place-s S] [--ack full|short]
+              [--trials 400] [--seed 1] [--jobs 1] [--require-all 0|1] [--misses 0|1]
 ack_probe noise [--trials 20000] [--mismatched-ack-db S] [same channel options] [--seed 1]
                 [--jobs 1]
 ack_probe self-test

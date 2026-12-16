@@ -1,8 +1,8 @@
 // ack_probe: the tone ACK measured through the modem's own receiver (docs/design/tools.md).
 //
 //   ack_probe fer --snr-db -13[,-12,...] [--fading awgn|good|moderate|poor] [--dial-hz 37]
-//                 [--cfo-error-hz 0] [--window-s 1.5] [--place-s S] [--trials 400] [--seed 1]
-//                 [--jobs 1] [--require-all 0|1] [--misses 0|1]
+//                 [--cfo-error-hz 0] [--window-s 1.5] [--place-s S] [--ack full|short]
+//                 [--trials 400] [--seed 1] [--jobs 1] [--require-all 0|1] [--misses 0|1]
 //   ack_probe noise [--trials 20000] [--mismatched-ack-db S] [same channel options] [--seed 1]
 //                   [--jobs 1]
 //   ack_probe self-test
@@ -86,9 +86,10 @@ void printRow(const Plan& plan, const Channel& channel, const Tally& row) {
     const double rate = static_cast<double>(failed) / static_cast<double>(plan.trials);
     std::cout << std::fixed << std::setprecision(1) << "| " << channel.snr_db << " | "
               << plan.fading_name << " | " << channel.dial_hz << " | " << std::setprecision(2)
-              << channel.cfo_error_hz << " | " << channel.window_s << " | " << row.decoded << "/"
-              << plan.trials << " | " << std::setprecision(1) << 100.0 * rate << " (" << 100.0 * low
-              << "-" << 100.0 * high << ") | " << row.worst << " | ";
+              << channel.cfo_error_hz << " | " << channel.window_s << " | " << channel.ack.air_bits
+              << " | " << row.decoded << "/" << plan.trials << " | " << std::setprecision(1)
+              << 100.0 * rate << " (" << 100.0 * low << "-" << 100.0 * high << ") | " << row.worst
+              << " | ";
     if (row.decoded > 0)
         std::cout << 100.0 * static_cast<double>(row.early) / static_cast<double>(row.decoded)
                   << " | " << std::setprecision(0)
@@ -120,9 +121,10 @@ void printMisses(const Plan& plan, double snr, const std::vector<AckTrial>& tria
 
 int fer(const Plan& plan) {
     std::cout
-        << "| SNR dB | channel | dial Hz | CFO err Hz | window s | decoded | FER % (95 %) "
-           "| worst start err | early % | latency ms median / max | decodes per window "
-           "|\n| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n";
+        << "| SNR dB | channel | dial Hz | CFO err Hz | window s | ACK bits | decoded | FER % (95 "
+           "%) "
+           "| worst start err | early % | latency ms median / max | decodes per window |\n"
+           "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n";
     bool all = true;
     for (const double snr : plan.snrs) {
         Channel channel = plan.channel;
@@ -206,6 +208,7 @@ int noise(const Plan& plan) {
     const std::vector<NoiseTrial> windows =
         runTrials(plan, [&](std::uint64_t seed) { return noiseTrial(channel, seed, mismatched); });
     const NoiseStudy study = studyNoise(windows);
+    std::cout << "ACK of " << channel.ack.air_bits << " coded bits; ";
     printChecks(study);
     printCandidates(windows);
     if (study.with_candidates > 0) return 0;

@@ -6,7 +6,9 @@
 #include <map>
 #include <set>
 
+#include "base/rung.hpp"
 #include "sim/path.hpp"
+#include "tx/ack_tx.hpp"
 
 namespace ultra::ackprobe {
 
@@ -47,8 +49,8 @@ std::optional<std::vector<double>> numbers(const std::string& list) {
 }
 
 std::optional<Options> pairs(std::span<const std::string> args, bool noise) {
-    std::set<std::string> known{"fading",  "dial-hz", "cfo-error-hz", "window-s",
-                                "place-s", "trials",  "seed",         "jobs"};
+    std::set<std::string> known{"fading", "dial-hz", "cfo-error-hz", "window-s", "place-s",
+                                "ack",    "trials",  "seed",         "jobs"};
     if (noise)
         known.insert("mismatched-ack-db");
     else
@@ -126,6 +128,11 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
     }
     if (const auto f = options->find("fading"); f != options->end()) plan.fading_name = f->second;
     const auto fading = fadingOf(plan.fading_name);
+    if (const auto a = options->find("ack"); a != options->end()) {
+        if (a->second != "full" && a->second != "short") return std::nullopt;
+        plan.channel.ack =
+            (a->second == "short" ? tx::shortAckShape() : tx::ackShapeFor(kNoRung)).code;
+    }
     if (!fading || !read(*options, plan)) return std::nullopt;
     plan.channel.fading = *fading;
     if (plan.trials == 0 || plan.jobs == 0 || plan.jobs > 64 || plan.channel.window_s <= 0.0 ||
