@@ -24,8 +24,8 @@ namespace ultra::sweep {
 struct StationRun {
     wire::StationHash hash;
     int short_attempts = 0;
-    double clock_ppm = 0.0;  // its card's: its events' times on the air (airSeconds)
-    double played_s = 0.0;   // its card's audio that was not silence
+    double clock_ppm = 0.0;        // its card's: its events' times on the air (airSeconds)
+    double played_s = 0.0;         // its card's audio that was not silence
     SampleTime input_latency = 0;  // air sample j reaches its input stream at j + this
     std::vector<engine::StationEvent> events{};      // in poll order
     std::vector<std::vector<std::uint8_t>> taken{};  // every file it took, in order

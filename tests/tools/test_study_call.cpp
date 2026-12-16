@@ -140,11 +140,15 @@ ULTRA_TEST(theSceneCallsignsHashApartButTheSharedOne) {
 
 // Codex's case: 20 consecutive two-call trials gave 21 distinct files of 40.
 ULTRA_TEST(everyCallOfEveryTrialSendsItsOwnFile) {
-    std::set<std::vector<std::uint8_t>> files;
+    std::vector<std::vector<std::uint8_t>> files;
     for (std::uint64_t seed = 1000; seed < 1020; ++seed)
         for (std::size_t call = 0; call < 2; ++call)
-            files.insert(callFile(256, seed, call));
-    CHECK(files.size() == 40);
+            files.push_back(callFile(256, seed, call));
+    std::size_t repeats = 0;
+    for (std::size_t i = 0; i < files.size(); ++i)
+        for (std::size_t j = i + 1; j < files.size(); ++j)
+            repeats += std::ranges::equal(files[i], files[j]) ? 1U : 0U;
+    CHECK(repeats == 0);
 }
 
 ULTRA_TEST(aCleanShortCallPassesEveryCheck) {
