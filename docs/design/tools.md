@@ -787,17 +787,21 @@ robust_fer --self-test
   the AWGN frames' carrier SNR over their channel SNR, with each mean per SNR so a reading that
   leaves the line shows. Intervals are whole-seed bootstraps: the first 1000 draws of the pinned
   resampler (`sweep_statistics.py`), a draw whose decodes are separable counted and left out.
-  `shift FILE...` gives every ordered pair of curves its carrier shift (rate's `kCarrierShiftDb`,
-  rate.md, Carrying a reading over): per fading channel on paired frames, on AWGN through the
-  offsets, and their mean. `predict --by information|carrier --from RUNG/ARM --to RUNG/ARM --fit
+  `shift FILE...` gives every ordered pair of modems of one arm its carrier shift (rate's
+  `kCarrierShiftDb`, rate.md, Carrying a reading over), keyed as rate keys it: every curve of a
+  modem pooled (`MODEMS`, each rung's modem); per fading channel on paired frames, on AWGN through
+  the offsets, and their mean. `predict --by information|carrier --from RUNG/ARM --to RUNG/ARM --fit
   FILES FILE...` reads every frame of one curve at another through the curves and shift fitted on
   `--fit` (rate's `decodeOdds`: its bit information on the target's information curve, or its
-  carrier SNR plus the pair's shift on the target's carrier curve) and sets the mean against the
-  target's frames on the same seeds, per channel and SNR, marking a prediction outside the decoded
-  share's 95 % Wilson interval `over` or `under`, then per channel the error's range and the points
-  marked. `rate_curves_self_test` fits a curve and an offset of known truth back inside their
-  intervals, checks that a channel's frame count does not move a pooled curve and that a pair's
-  shift is its channels' mean, and predicts one curve from another through an exact shift.
+  carrier SNR plus the modems' shift on the target's carrier curve, odds 0 without a carrier SNR;
+  a frame with no reading is one rate never sees) and sets the mean against the target's frames
+  on the same seeds, per channel and SNR, marking a prediction outside the decoded share's 95 %
+  Wilson interval `over` or `under`, then per channel the error's range and the points marked.
+  `rate_curves_self_test` (`test_rate_curves.py`) fits a curve and an offset of known truth back
+  inside their intervals, checks that a channel's frame count does not move a pooled curve and
+  that a pair's shift is its channels' mean, predicts one curve from another through an exact
+  shift, counts a frame without a carrier SNR at odds 0, pools two curves of one modem into one
+  shift, and checks `MODEMS` against the modem robust_fer's rows name for each rung.
 - **Read budget (`--read-budget BOUND:READ:PASS`).** Unbudgeted by default: the receiver's
   expectation carries no `rx::ReadBudget`, and every read and pass runs. With the option it carries
   one, decode_bound BOUND and every robust modem's row at READ and PASS (whole samples at 48 kHz),

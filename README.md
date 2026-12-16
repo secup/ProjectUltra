@@ -145,7 +145,8 @@ air.
 ### Seeds
 
 Each study registers its seed block on its PR before it runs; no seed is used twice. Used through
-75101; 54201-55400 are reserved for the first-arrival run; the next free block starts at 75201.
+75390 (rate's rung-2 curves: fit 75201-75290, held-out 75301-75390); 54201-55400 are reserved for
+the first-arrival run; the next free block starts at 75401.
 
 ## Owners
 
