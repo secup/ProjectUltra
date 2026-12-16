@@ -68,14 +68,15 @@ void checkPeer() {
     heard.live = {{1050, 0.1, {1, 0}}};
     const auto good = judgeControl(heard, sent.info, accepts);
     require(good.decoded && !good.finish_only && good.accepted == 3 && good.wrong == 1 &&
-                good.at_finish == 2 && good.latency_samples == 50 && good.decision.work.reads == 1,
+                good.at_finish == 2 && good.decision && good.decision->latency_samples == 50 &&
+                good.decision->push.work.reads == 1,
             "a later wrong acceptance counts, a duplicate is harmless");
     heard.events = {stale, sent};
     require(!judgeControl(heard, sent.info, accepts).decoded, "wrong first acceptance");
     heard.live.clear();
     heard.events = {sent};
     const auto late = judgeControl(heard, sent.info, accepts);
-    require(!late.decoded && late.finish_only && !late.latency_samples, "finish cannot rescue");
+    require(!late.decoded && late.finish_only && !late.decision, "finish cannot rescue");
     const auto noise = judgeControl(heard, {}, accepts);
     require(!noise.decoded && !noise.found && noise.wrong == 1, "peer window at finish");
 
@@ -96,25 +97,33 @@ void checkAnswer() {
     answer.answerer = answerer;
     answer.rung = kNoRung;
     answer.deaf_after_ms = 100;
-    const auto sent = decoded({7, peer, caller, answer});
+    auto sent = decoded({7, peer, caller, answer});
+    sent.modulation = Modulation::Dbpsk;
     // A valid answer in the other direction cannot be our peer's answer.
     auto reverse = answer;
     reverse.answerer = stationCall(kSender);
-    const auto echo = decoded({7, caller, peer, reverse});
+    auto echo = decoded({7, caller, peer, reverse});
+    echo.modulation = Modulation::Spread;
     Reception heard;
     heard.events = {echo, sent};
-    heard.notePush({1440, 0.1, {2, 0}});
+    heard.notePush({sent.evidence.end, 0.1, {2, 0}});
     const auto good = judgeControl(heard, sent.info, accepts);
     require(!accepts(echo.info) && good.decoded && good.accepted == 1 && good.rejected == 1 &&
                 good.wrong == 0 && good.connects == 0,
             "only the answer addressed back to the caller is accepted");
+    require(good.decision && good.decision->modem == Modulation::Dbpsk &&
+                good.decision->latency_samples == 0 && good.decision->push.work.reads == 2,
+            "the accepted event names the modem, even on a shared push with zero latency");
 
     // The sequence, addresses and kind are identical, but the peer announces a different turn.
     answer.deaf_after_ms += 10;
     heard.events = {decoded({7, peer, caller, answer}), sent};
+    heard.events.front().modulation = Modulation::Spread;
     const auto wrong = judgeControl(heard, sent.info, accepts);
     require(!wrong.decoded && wrong.accepted == 2 && wrong.wrong == 1 && !wrong.finish_only,
             "a second answer cannot repair the first answer's wrong contents");
+    require(wrong.decision && wrong.decision->modem == Modulation::Spread,
+            "a later exact answer cannot replace the first acceptance's modem");
 }
 
 void checkPushes() {
@@ -127,6 +136,7 @@ void checkPushes() {
     heard.events.emplace_back();
     heard.finish_work = {3, 0};
     const auto result = judgeControl(heard, {}, [](auto) { return false; });
+    require(!result.decision, "work without acceptance has no decision");
     require(heard.live.size() == 2 && heard.live[0].at == 1440 && heard.live[1].at == 1440,
             "two events share a push, finish stays separate");
     require(result.work_pushes.size() == 2 && result.work_pushes[0].at == 960 &&

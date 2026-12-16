@@ -76,8 +76,9 @@ void countAcceptance(ControlResult& result, const Reception& heard, std::size_t 
         result.decoded = live && exact;
         result.finish_only = !live && exact;
         if (live) {
-            result.decision = heard.live[index];
-            result.latency_samples = result.decision.at - heard.events[index].evidence.end;
+            const auto& event = heard.events[index];
+            const auto& push = heard.live[index];
+            result.decision = ControlDecision{push.at - event.evidence.end, push, event.modulation};
         }
     }
     ++result.accepted;

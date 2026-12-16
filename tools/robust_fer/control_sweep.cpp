@@ -19,6 +19,7 @@
 #include "sweep_common/if_filter.hpp"
 #include "sweep_common/options.hpp"
 #include "sweep_common/outcomes.hpp"
+#include "sweep_common/robust_names.hpp"
 #include "sweep_common/statistics.hpp"
 
 namespace ultra::robustfer {
@@ -108,10 +109,10 @@ void printFrame(const std::string& point, std::uint64_t seed, const ControlResul
               << row.finish_work.reads << ',' << row.finish_work.rereads << ','
               << sweep::exact(row.rx_s) << ',' << sweep::exact(row.longest_push_s) << ','
               << sweep::exact(row.finish_s) << ',';
-    if (row.latency_samples) {
-        std::cout << *row.latency_samples << ',' << sweep::exact(row.decision.push_s) << ','
-                  << row.decision.work.reads << ',' << row.decision.work.rereads << ','
-                  << row.decision.at;
+    if (row.decision) {
+        const auto& push = row.decision->push;
+        std::cout << row.decision->latency_samples << ',' << sweep::exact(push.push_s) << ','
+                  << push.work.reads << ',' << push.work.rereads << ',' << push.at;
     } else {
         std::cout << ",,,,";
     }
@@ -122,6 +123,8 @@ void printFrame(const std::string& point, std::uint64_t seed, const ControlResul
                   << '/' << sweep::exact(push.push_s);
         separator = " ";
     }
+    std::cout << ',';
+    if (row.decision) std::cout << sweep::robustModemName(row.decision->modem).value_or("unknown");
     std::cout << '\n';
 }
 
@@ -163,7 +166,7 @@ int controlSweep(std::span<const std::string> args) {
                  "finish_only,found,chirps,failures,rejected,accepted,at_finish,wrong,connects,"
                  "live_reads,live_rereads,finish_reads,finish_rereads,live_s,longest_push_s,"
                  "finish_s,latency_samples,decision_s,decision_reads,decision_rereads,"
-                 "decision_at,work_pushes\n";
+                 "decision_at,work_pushes,decision_modem\n";
     bool unsafe = false;
     if (listening(control->kind)) unsafe = runPoint(*control, 0.0, outcomes);
     for (const double snr : control->sweep.snrs)

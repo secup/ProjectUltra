@@ -30,6 +30,12 @@ struct ControlSetup {
     CallCase kind;
 };
 
+struct ControlDecision {
+    SampleTime latency_samples;  // from the accepted frame's last symbol
+    LiveReport push;
+    Modulation modem;
+};
+
 struct ControlResult {
     bool decoded = false;  // first wire acceptance is live and exactly the block sent
     bool finish_only = false;
@@ -41,8 +47,7 @@ struct ControlResult {
     std::size_t at_finish = 0;  // subset of accepted
     std::size_t wrong = 0;
     std::size_t connects = 0;
-    std::optional<SampleTime> latency_samples;  // first live acceptance, from its last symbol
-    LiveReport decision{};
+    std::optional<ControlDecision> decision;  // first live wire acceptance, even if wrong
     std::vector<LiveReport> work_pushes;
     double rx_s = 0.0;
     double longest_push_s = 0.0;
