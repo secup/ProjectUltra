@@ -61,6 +61,7 @@ void CallControl::endExchange() {
     retry_at_.reset();
     connect_end_.reset();
     last_peer_start_ = -1;
+    identified_ = false;
     setup_published_ = false;
     setup_.reset();  // a setup not yet taken belongs to the exchange that ended
 }
@@ -120,12 +121,19 @@ void CallControl::heard(const Heard& heard) {
     if (std::holds_alternative<wire::Connect>(frame.body)) onConnect(heard);
     if (std::holds_alternative<wire::ConnectAck>(frame.body)) onConnectAck(heard);
     if (std::holds_alternative<wire::Disconnect>(frame.body)) onDisconnect(heard);
+    if (std::holds_alternative<wire::Ident>(frame.body)) onIdent(heard);
+}
+
+// The peer's Ident within its exchange: its callsign hashes to its address (wire's parse).
+void CallControl::onIdent(const Heard& heard) {
+    const bool in_call = state_ == CallState::Answered || state_ == CallState::Connected;
+    if (in_call && heard.frame.from == peer_ && heard.frame.seq == seq_) identified_ = true;
 }
 
 void CallControl::notePeer(const Heard& heard, std::uint16_t deaf_after_ms) {
     last_peer_start_ = std::max(last_peer_start_, heard.start);
     peer_deaf_after_ = SampleTime{deaf_after_ms} * kSamplesPerMs;
-    peer_free_at_ = heard.start + longFrameSamples() + peer_deaf_after_ + kReplyGuard;
+    peer_free_at_ = heard.start + heard.samples + peer_deaf_after_ + kReplyGuard;
 }
 
 void CallControl::onConnect(const Heard& heard) {
@@ -155,6 +163,7 @@ void CallControl::onConnect(const Heard& heard) {
     peer_ = frame.from;
     seq_ = frame.seq;
     notePeer(heard, std::get<wire::Connect>(frame.body).deaf_after_ms);
+    identified_ = true;  // a Connect carries the caller's callsign
     queueAck();
 }
 
@@ -201,7 +210,7 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
     }
     const bool could_have_heard =
         connect_end_ && heard.start <= *connect_end_ + kReplyGuard + settings_.reply_slack;
-    deadline_ = heard.start + longFrameSamples() + kReplyGuard + settings_.reply_slack;
+    deadline_ = heard.start + heard.samples + kReplyGuard + settings_.reply_slack;
     if (could_have_heard || attempt_ >= settings_.attempts) return;
     deadline_.reset();
     sendConnect(peer_free_at_);
@@ -219,6 +228,7 @@ void CallControl::onConnectAck(const Heard& heard) {
     // The call is answered: a retry waiting for its slot, or queued, is dropped.
     endExchange();
     notePeer(heard, std::get<wire::ConnectAck>(frame.body).deaf_after_ms);
+    identified_ = true;  // a ConnectAck carries the answerer's callsign
     state_ = CallState::Connected;
     publishSetup(CallRole::Caller);
     emit(CallEventKind::Connected);

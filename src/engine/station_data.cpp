@@ -108,6 +108,7 @@ void StationCore::Impl::installSetups(SampleTime from) {
         data_generation = setup->generation;
         data_peer = setup->peer;
         file_received = false;
+        file_unidentified.reset();
         data_heard = false;
         peer_ready = setup->peer_free_at;
         // Heard (and noted) in this step or an earlier one; a control step sees far fewer than
@@ -156,7 +157,8 @@ void StationCore::Impl::peerEndedTransfer(SampleTime at) {
     if (!data_tx && !(data_rx && data_heard && !file_received)) return;
     StationEvent event{};
     event.kind = StationEventKind::TransferFailed;
-    event.transfer_end = TransferEnd::PeerClosed;
+    event.transfer_end =
+        file_unidentified ? TransferEnd::PeerUnidentified : TransferEnd::PeerClosed;
     event.at = at;
     event.peer = data_peer;
     emit(event);
@@ -304,7 +306,8 @@ void StationCore::Impl::checkLinkLost(SampleTime decided_through) {
 // the answerer cannot tell from the handshake whether a file was meant).
 void StationCore::Impl::linkLost(SampleTime at) {
     if (data_tx || (data_rx && data_heard && !file_received)) {
-        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::LinkLost);
+        endTransfer(StationEventKind::TransferFailed, at,
+                    file_unidentified ? TransferEnd::PeerUnidentified : TransferEnd::LinkLost);
         return;
     }
     hangUpCall(false);

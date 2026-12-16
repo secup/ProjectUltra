@@ -47,10 +47,12 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     if (!frame) return;
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
     if (closingHeard(*frame, airOf(event.evidence.start))) return;
-    calls->heard(session::Heard{*frame, airOf(event.evidence.start)});
+    calls->heard(session::Heard{*frame, airOf(event.evidence.start),
+                                tx::robustFrameSamples(event.modulation, event.code.air_bits)});
     // A control session accepted from the peer (a Connect's retry the answer did not reach) is
     // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first. A
     // frame that ended the call under a live transfer ends the transfer too.
+    deliverIdentified(at);
     peerEndedTransfer(at);
     dropStaleData();
     if (data_generation) noteEvidence(calls->lastPeerStart());
@@ -87,14 +89,23 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     const link::FileAssembler::Status status = data_rx->status();
     if (status == before || closing) return;  // a closed call delivers and fails nothing
     if (status == link::FileAssembler::Status::Complete) {
-        // Kept until the frontend's queue has room: FileReceived means takeFile() has it.
         const std::span<const std::uint8_t> file = data_rx->file();
-        files_waiting.emplace_back(data_peer, std::vector<std::uint8_t>(file.begin(), file.end()));
-        file_received = true;
-        flushFiles(at);
+        file_unidentified.emplace(file.begin(), file.end());
+        deliverIdentified(at);
     } else if (status == link::FileAssembler::Status::Corrupt) {
         endTransfer(StationEventKind::TransferFailed, at, TransferEnd::FileCorrupt);
     }
+}
+
+// A whole file goes to the operator only from a peer that proved its callsign; until then it is
+// held, and the transfer stays under way (a call that ends first fails it as PeerUnidentified).
+void StationCore::Impl::deliverIdentified(SampleTime at) {
+    if (!file_unidentified || !calls->peerIdentified()) return;
+    // Kept until the frontend's queue has room: FileReceived means takeFile() has it.
+    files_waiting.emplace_back(data_peer, std::move(*file_unidentified));
+    file_unidentified.reset();
+    file_received = true;
+    flushFiles(at);
 }
 
 void StationCore::Impl::flushFiles(SampleTime at) {

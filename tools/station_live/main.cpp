@@ -74,6 +74,8 @@ const char* endName(engine::TransferEnd end) {
             return "file corrupt";
         case engine::TransferEnd::PeerClosed:
             return "peer closed";
+        case engine::TransferEnd::PeerUnidentified:
+            return "peer unidentified";
     }
     return "?";
 }

@@ -113,9 +113,11 @@ enum class TransferEnd : std::uint8_t {
     SendsSpent,  // the sender: a frame went kMaxSends times unacknowledged (link's ArqSender)
     NoProgress,  // the sender: kMaxBurstsWithoutProgress answered bursts, no frame newly acked
     LinkLost,    // either end: nothing from the peer for kLinkLostSamples (signal starts, strict >)
-    FileCorrupt,  // the receiver: the assembled file failed its check
-    PeerClosed,   // the peer ended the call: a Close answer (its operator hung up), or its
-                  // Disconnect or new Connect heard mid-transfer (either end)
+    FileCorrupt,       // the receiver: the assembled file failed its check
+    PeerClosed,        // the peer ended the call: a Close answer (its operator hung up), or its
+                       // Disconnect or new Connect heard mid-transfer (either end)
+    PeerUnidentified,  // the receiver: the file arrived whole, but the call ended before the
+                       // peer proved its callsign (session::CallControl::peerIdentified)
 };
 
 struct StationEvent {
