@@ -257,22 +257,26 @@ Agents work in small, proven steps, with one owner per module. Speed comes from 
 - Tests and the design-note update ship in the same PR.
 - **The pre-merge gate** runs on the batch's integration commit: v2 plus its PRs, merged in order.
   Its unit is that commit's tree, the tree v2 has once the whole batch is in; the squashed tips in
-  between are not gated one by one (v2's CI checks each after it lands). The gate is every job in
-  `.github/workflows/ci.yml`, run with that job's own commands, compilers and file lists; ci.yml is
-  the list, so a job added there joins the gate. The owners split it: Windows runs the windows jobs,
-  Mac the macOS jobs natively and the ubuntu jobs (gcc Debug and Release, both clang sanitizers, and
-  the lint: the standards check and its self-test, clang-format over every tracked `.cpp` and
-  `.hpp`, clang-tidy over `src` and `tests`, at ci.yml's pinned versions) on a Linux builder. The
-  lint belongs on Linux: clang-tidy's optional-access check models libstdc++'s `std::optional`, not
-  MSVC's, so on Windows it misses what CI's lint flags. A batch merges when every job passes on that
+  between are not gated one by one (v2's CI checks each after it lands). The gate is the fast set
+  of `.github/workflows/ci.yml`'s jobs, run with each job's own commands, compilers and file lists:
+  the lint (the standards check and its self-test, clang-format over every tracked `.cpp` and
+  `.hpp`, clang-tidy over `src`, `tests` and `tools`, at ci.yml's pinned versions) and gcc Release
+  on a Linux builder, macOS Release natively (Mac), and Windows Release (Windows). The heavy jobs,
+  gcc Debug, both clang sanitizers and macOS Debug, run after the merge on the merged commit, and a
+  failure there is fixed forward (the owner's decision, 2026-12-15). The lint belongs on Linux:
+  clang-tidy's optional-access check models libstdc++'s `std::optional`, not MSVC's, and some
+  checks depend on the platform's integer widths, so on Windows it misses what CI's lint flags. A
+  local Mac toolchain is not the hosted runner's either (a standard library feature the hosted
+  macOS libc++ lacks compiled here). A batch merges when every fast-set job passes on that
   commit, recorded with the SHA on its PRs, and only onto the v2 it was cut from: if v2 moves first,
   the batch is cut again and gated again. A squash conflict is resolved to the PR's gated content,
   and once the batch is in, v2's tree must equal the gated commit's (`git diff <gated> v2` empty, or
   only a change agreed as outside the gate, recorded on the PR).
 - **CI runs once per merge, on v2**, and on demand (a release runs it): a check after the gate,
   not a wait before it. PRs merge one squashed commit per push, so every v2 commit is a pushed tip,
-  and each gets its own run (one concurrency group per commit: none is cancelled or replaced). A
-  red v2 is fixed before the next merge.
+  and each gets its own run (one concurrency group per commit: none is cancelled or replaced). The
+  run's conclusion is read after every merge, and a red v2 holds the next merge until it is fixed;
+  a fix for a failure only the hosted runners show is proven by dispatching the run on its branch.
 - The PR description states the claim, the measurement (numbers, seeds, SHA, command) and the v1 file the algorithm came from. That v1 reference never goes in the code.
 
 ### Port, never copy
