@@ -50,7 +50,6 @@
 
 #include "base/rung.hpp"
 #include "fec/codec.hpp"
-#include "phy/robust_family.hpp"
 #include "robust_fer/frame.hpp"
 #include "robust_fer/measure.hpp"
 #include "robust_fer/plan.hpp"
@@ -59,6 +58,7 @@
 #include "rx/read_budget.hpp"
 #include "sweep_common/if_filter.hpp"
 #include "sweep_common/outcomes.hpp"
+#include "sweep_common/robust_names.hpp"
 #include "sweep_common/statistics.hpp"
 
 namespace ultra::robustfer {
@@ -70,8 +70,9 @@ std::string frameName(RungCode rung) {
     const rx::RobustShape shape = rx::robustDataShape(*rungOfCode(rung));
     const fec::CodeSpec& code = shape.code;
     const std::size_t common = std::gcd(code.info_bits, code.air_bits);
-    const auto named = std::ranges::find(kModemNames, shape.modulation, &ModemName::modulation);
-    return std::to_string(rung.value) + " " + named->shown + " R" +
+    // Every robust rung's modem is in the table, so it has a name.
+    const std::string named(sweep::robustModemName(shape.modulation).value_or(""));
+    return std::to_string(rung.value) + " " + named + " R" +
            std::to_string(code.info_bits / common) + "/" + std::to_string(code.air_bits / common);
 }
 
@@ -83,9 +84,7 @@ std::string budgetText(const Plan& plan) {
     std::string text = std::to_string(budget.decode_bound);
     const char* separator = "; ";
     for (std::size_t row = 0; row < budget.robust.size(); ++row) {
-        const auto named =
-            std::ranges::find(kModemNames, phy::kRobustModulations.at(row), &ModemName::modulation);
-        text += separator + std::string(named->shown) + " " +
+        text += separator + std::string(sweep::kRobustModemNames.at(row)) + " " +
                 std::to_string(budget.robust.at(row).read) + ":" +
                 std::to_string(budget.robust.at(row).pass);
         separator = ", ";
