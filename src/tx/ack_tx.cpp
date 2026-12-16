@@ -1,5 +1,6 @@
 #include "tx/ack_tx.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -7,31 +8,49 @@
 
 #include "fec/codec.hpp"
 #include "phy/ack_tone.hpp"
+#include "phy/robust.hpp"
 #include "tx/peak_control.hpp"
 #include "tx/robust_frame.hpp"
 #include "wire/ack_word.hpp"
 
 namespace ultra::tx {
 
-std::vector<float> renderAck(const wire::AckWord& word, std::uint32_t key, double peak) {
+namespace {
+
+// Only rungs with measured return-path margin belong here. The full code covers all others.
+constexpr std::array<RungCode, 0> kShortAckRungs{};
+
+AckShape makeAckShape(std::size_t air_bits) {
+    const auto tones = static_cast<SampleTime>(phy::ackSamples(air_bits));
+    const SampleTime sync_to_end = tones + static_cast<SampleTime>(kPeakControlTailSamples);
+    return {.code = {.info_bits = wire::kAckBlockBytes * 8, .air_bits = air_bits},
+            .rendered_samples = static_cast<SampleTime>(kAckLeadSamples) + sync_to_end,
+            .sync_to_end = sync_to_end};
+}
+
+}  // namespace
+
+const AckShape& ackShapeFor(RungCode acknowledged) {
+    static const AckShape full = makeAckShape(phy::kAckAirBits);
+    if (std::ranges::find(kShortAckRungs, acknowledged) != kShortAckRungs.end())
+        return shortAckShape();
+    return full;
+}
+
+const AckShape& shortAckShape() {
+    // Half the coded symbols at four bits per tone. The sync and the sealed word stay whole.
+    static const AckShape shape = makeAckShape(phy::kAckAirBits / 2);
+    return shape;
+}
+
+std::vector<float> renderAck(const wire::AckWord& word, std::uint32_t key, const AckShape& shape,
+                             double peak) {
     const std::array<std::uint8_t, wire::kAckBlockBytes> block = wire::sealAck(word, key);
-    std::vector<std::uint8_t> air(kAckCode.air_bits / 8);
-    fec::Codec(kAckCode).encode(block, air);
-    std::vector<std::uint8_t> bits(kAckCode.air_bits);  // one bit per element, MSB-first
-    for (std::size_t i = 0; i < bits.size(); ++i)
-        bits[i] = static_cast<std::uint8_t>((air[i / 8] >> (7 - i % 8)) & 1U);
+    std::vector<std::uint8_t> air(shape.code.air_bits / 8);
+    fec::Codec(shape.code).encode(block, air);
     std::vector<float> tones;
-    phy::ackModulate(bits, 1.0, tones);
+    phy::ackModulate(phy::airBitsOf(air, shape.code.air_bits), 1.0, tones);
     return controlPeak(tones, constantEnvelopeControl(), peak).samples;
-}
-
-SampleTime ackEndOfSync(SampleTime sync_start) {
-    return sync_start + renderedAckSamples() - static_cast<SampleTime>(kAckLeadSamples);
-}
-
-SampleTime renderedAckSamples() {
-    return static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits)) +
-           2 * static_cast<SampleTime>(kPeakControlTailSamples);
 }
 
 }  // namespace ultra::tx

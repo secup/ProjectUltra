@@ -38,20 +38,23 @@ that, and `tx` makes it audio.
     member's symbols with its own reference, one tail), equal to `robustBurst`'s size. link sizes
     its window with it.
 - **`tx/ack_tx.hpp`:** the tone ACK as the air carries it.
-  - `kAckCode`: wire's sealed 56-bit block in phy's 240 air bits (rate 7/30); rx's `AckReceiver`
-    takes the same spec.
-  - `renderAck(word, key, peak)`: `wire::sealAck` under the call's ACK key, encoded, then
+  - `ackShapeFor(acknowledged)` takes the rung of the burst being answered. The sender knows
+    that rung before it hears the ACK. The command in the word affects the next burst.
+    Both stations use one `AckShape` per rung. Every rung and `kNoRung` take the full ACK.
+  - Both shapes carry the same sealed 56 bits. The full code uses 240 air bits (7/30).
+    The study's `shortAckShape()` uses 120 (7/15). It keeps the 12 sync symbols and halves
+    the 60 coded 16-FSK symbols. No rung takes it without measured return-path evidence.
+  - `renderAck(word, key, shape, peak)`: `wire::sealAck` under the call's ACK key, encoded, then
     `phy::ackModulate`'s sync and symbols peak-controlled with `constantEnvelopeControl()`.
     The tones have constant envelope, so peak equals RMS and the clip ratio is one.
     Band limiting can regrow peaks at tone boundaries. The same four iterations
     in the 300-2700 Hz band apply independently of the data modem table. The sync starts `kAckLeadSamples` (the lead-in) into
     the audio: keyed at its not_before, nothing reaches the air earlier.
-  - `renderedAckSamples()`: lead-in, 72 symbols, tail (75,776). The ACK sender's key-down and the
-    burst sender's wait after a missed ACK use it.
-  - Two start samples (Codex on #131): link bounds the audio's start, rx's `AckReceiver` times the
-    sync and refines only a quarter symbol past its window. `ackSyncOfAudioStart` moves both ends
-    of link's window into rx's; `ackEndOfSync(sync)` is the ACK's end on the air (sync + 74,752),
-    not the sync plus the whole rendered length.
+  - `rendered_samples` counts the lead, sync, coded symbols and tail for key-down and the
+    wait after a missed ACK. `ackSyncOfAudioStart` adds the 1024-sample lead to both bounds
+    of the reply window. Adding `sync_to_end` to the detected sync then counts the remaining
+    samples through the tail. The full lengths are 75,776 and 74,752 samples respectively.
+    The short lengths are 45,056 and 44,032. Each saves 30 symbols of 1024 samples.
 
 - `OfdmRenderCache` (M5 S4, engine.md Turn timing): a burst's frames rendered alone and kept.
   `burst(tables, rung, airs, order)` is `ofdmBurst`'s burst sample for sample, from kept frames
@@ -634,6 +637,8 @@ the data's.
 
 `tests/tx/`:
 
+- tone ACK selection across rung codes, full audio against the reference samples, and both
+  lengths through peak control, tone demodulation and the keyed decoder.
 - whole-symbol sizes for each modulation;
 - frame length = chirp + symbols (+ DPSK's reference);
 - every modulation's largest analytic envelope equals the peak;
