@@ -102,7 +102,10 @@ timing). The callback never waits for the producer.
   first frame. Compute the duration before starting. If the render deadline dominates,
   lengthen only the 1500 Hz plateau. Preserve phase, both 5 ms ramps and at least
   `vox_attack` plus 10 ms. The tone depends only on peak and duration. Prepare it off
-  the callback. Verify the longest lead against the radio's attack and channel limits.
+  the callback. With a 500 ms attack the normal lead is already 24,480 samples (510 ms).
+  On the slowest station the 27,488-sample budget leaves at most 3,008 additional
+  samples (62.67 ms) for the plateau. Test the full lead against the peer's ACK
+  receiver, chirp search and carrier sense (engine.md, Turn timing).
 - A hang-up before commitment revokes the pending job. After commitment, finish a
   healthy key-down in order. If the first or a later prefix is missing when due, end
   that key-down, observe the normal release and recovery times for audio actually sent

@@ -83,7 +83,9 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 
 Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence required for S5").
 
-- S4: the render worker and Inline's render bound (Windows).
+- S4: time the first playable prefix and the remaining joins, then check Inline's render
+  bound and streamed playout (Codex and Windows). The threaded worker follows. Re-time
+  rendering on the Pi with the decode costs. See [Turn timing](docs/design/engine.md#turn-timing-m5-s4-to-agree-before-it-is-built).
 - S5: the controller is built (#233, #237). Left: its evidence, S5a against a fixed rung, then S5b's
   trials and the two-engine A/B (rate.md), with the frame-level reliability and transition checks.
   The meter's fixes are in v2 (the fit regression, the own fit, the pooled prior); no separate meter
@@ -148,7 +150,8 @@ air.
 
 Each study registers its seed block on its PR before it runs; no seed is used twice. Used through
 75390 (rate's rung-2 curves: fit 75201-75290, held-out 75301-75390); 54201-55400 are reserved for
-the first-arrival run; 72001-74000 are the Connect study's (#266); the next free block starts at 75401.
+the first-arrival run and 72001-74000 are the Connect study's (#266).
+S4 reserves 75401-75600 for paired render timings. The next free block starts at 75601.
 
 ## Owners
 

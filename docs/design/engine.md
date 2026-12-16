@@ -414,7 +414,9 @@ What that costs:
    - **Inline (S4a)** renders synchronously and models availability in card samples. The
      bound covers dispatch through publication of the first safe prefix, including joins,
      copies and checks. Use the same rule for DATA, control frames and tone ACKs. A complete
-     short job is one prefix. A zero bound retains the simulator's immediate render.
+     short job is one prefix. Once measured, use the provisional slowest-station R in
+     the gate stations alongside the decode costs. Reserve zero for unit tests that
+     explicitly pin immediate rendering. Report goodput changes against the zero-R trace.
    - **Threaded (S4b)** hands the job to one render worker over a bounded `SpscQueue`.
      It owns the cache, renders in playback order and hands immutable prefixes back to
      control. Current audio takes precedence over speculation. Speculative work yields to
@@ -468,7 +470,8 @@ remaining allowance before adding a term so excessive settings cannot wrap.
   samples is the ceiling of the maximum first-prefix time in ms times 48, times the
   largest matched loaded Pi 5 / desktop decode ratio, times 1.6 for throttling. Match
   the original tools and stages in the Pi timing methods. Exclude the inherited DBPSK
-  row. The ratio includes compiler and host effects. Re-time rendering on the Pi with
+  row. The ratio includes compiler and host effects. Applying a decode ratio assumes
+  rendering scales like decoding. Re-time rendering on the Pi with
   the next decode-cost calibration before claiming a supported hardware bound.
 - Every later prefix must be available before the callback that consumes its first
   sample. Check cumulative deadlines and report the smallest slack in samples. A mean
@@ -493,6 +496,10 @@ collision, not our burst.
 - Inline: test R below, equal to and above key-up, period boundaries, future
   `not_before`, a cold rung move, cancellation and an ACK. Admit exactly 72,000 samples,
   reject 72,001, and record each goodput change against the zero-bound trace.
+- In both directions, play the longest VOX lead into the peer waiting for a tone ACK
+  and into the peer waiting for a burst. Check that the tone alone yields no ACK word
+  or false chirp, carrier sense releases after the signal and the real following ACK
+  or burst is heard on time.
 - Threaded: compare audio and reports with Inline on identical jobs. Exercise a full
   return queue, missing prefix, stale completion and stop while blocked. Run TSan and
   log the first-prefix delay and the minimum later slack on the real-time gate.
