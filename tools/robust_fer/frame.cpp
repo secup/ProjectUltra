@@ -146,8 +146,7 @@ class Listener : public sim::CardClient {
 // Conversely, one push can announce several events. Time and count that push only once.
 void Reception::notePush(const LiveReport& report) {
     longest_push_s = std::max(longest_push_s, report.push_s);
-    live_work.reads += report.work.reads;
-    live_work.rereads += report.work.rereads;
+    live_work += report.work;
     if (report.work != rx::DecodeWork{}) work_pushes.push_back(report);
     if (events.size() > live.size()) live.resize(events.size(), report);
 }
