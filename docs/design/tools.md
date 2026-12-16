@@ -787,7 +787,7 @@ effect must come from the call trace.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
   connect time when known, confirmed file bytes and the transmitted rung
   counts when available, then the cell's direction, B-to-A SNR, level
-  scripts and geometry (Paths, below). Each file counts once on whole delivery. Count
+  scripts, geometry and level trace (Paths, below). Each file counts once on whole delivery. Count
   through both verdicts on the air clock or charge the timeout. A handshake
   failure ends the call at the caller's failure. A peer that never accepted
   DATA can disconnect without a transfer verdict. Count that disconnect as
@@ -874,8 +874,8 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
   the order of the grid, worker count, arm or wish list preserves the draw.
   Only the simulated path and offline scorer receive the levels.
   Both CSV tables identify the profile in `level_ab` and `level_ba` as
-  `slow-fade 3:60` for the primary comparison. Only these runs append
-  `level_trace` to `calls.csv`, the actual `T:DB` points separated by spaces.
+  `slow-fade 3:60` for the primary comparison. The `level_trace` column of
+  `calls.csv` records the actual `T:DB` points separated by spaces.
   The cell's Shannon ceiling uses the highest scheduled data-path SNR
   across all knots and seeds, including unsuccessful calls.
 - **The grid.** Every `--snr-db` with every `--snr-ba-db` and every `--direction`, in that order
@@ -885,10 +885,14 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
 - **Geometry.** Wideband only: the engine runs no 500 Hz call yet (`engine::kDataOfdmGeometry`,
   M5 S6), so `--geometry` takes `wide` alone and every record says so; a static assert names the
   geometry again when the engine's changes.
-- **Records.** `calls.csv` appends `direction,snr_ba_db,level_ab,level_ba,geometry` (a script's id
-  is its points, `T:DB` joined by spaces, or `none`) and `summary.csv` the first four; the
-  earlier columns keep their places. `check_call_pair.py` reads each cell's sender from its
-  direction and matches each call's cell to its row.
+- **Records.** Every `calls.csv` ends with
+  `direction,snr_ba_db,level_ab,level_ba,geometry,level_trace`.
+  The last four columns of `summary.csv` are the first four of these.
+  A level script's id is its points joined by spaces, or `none` for a
+  constant level. Both scripts and constant levels use `none` in
+  `level_trace`. Both comparison tools require the column and share the
+  CSV reader so that even a long fade fits. `check_call_pair.py` reads
+  the sender from the direction and matches each call's cell to its row.
 - **Tests.** `test_transfer_sweep` builds each cell's air as the tool does (`airOf`): both
   scripts at their air times on both paths, in the level and in the gain; each direction's SNR
   in its truth and in the gains' ratio; two arms on one seed and script, one quiet and one keying

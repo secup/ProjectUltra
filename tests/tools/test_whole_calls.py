@@ -120,6 +120,7 @@ class SweepPlan(unittest.TestCase):
             self.assertEqual({key: record[key] for key in cell}, cell)
             self.assertEqual((float(record["snr_db"]), float(record["snr_ba_db"])), (3, -2))
         self.assertEqual({call["geometry"] for call in calls}, {"wide"})
+        self.assertEqual({call["level_trace"] for call in calls}, {"none"})
 
 
 class WholeCalls(unittest.TestCase):
@@ -153,6 +154,7 @@ class WholeCalls(unittest.TestCase):
             calls = list(csv.DictReader(stream))
         self.assertEqual(len(calls), 10)
         for call in calls:
+            self.assertEqual(call["level_trace"], "none")
             self.assertEqual(call["connect_s"], "")
             self.assertEqual(float(call["elapsed_s"]), 0.02)
             self.assertEqual(int(call["delivered_bytes"]), 0)
@@ -178,6 +180,24 @@ class WholeCalls(unittest.TestCase):
         previous = (left / "summary.csv").read_bytes()
         run_arm(left, 2, arm="commands")
         self.assertEqual((left / "summary.csv").read_bytes(), previous)
+
+    def test_identical_calls_accept_a_two_hour_slow_fade(self):
+        left, right = self.copy_pair()
+        seconds = 7200
+        trace = " ".join(f"{i}:0.1234567890123456" for i in range(seconds + 1))
+        self.assertGreater(len(trace), 131072)  # CPython's default field limit
+        levels = {"level_ab": "slow-fade 3:60", "level_ba": "slow-fade 3:60"}
+        for folder in (left, right):
+            update_rows(folder / "summary.csv", timeout_samples=48000 * seconds,
+                        failed_s=5 * seconds, **levels)
+            update_rows(folder / "calls.csv", elapsed_s=seconds, level_trace=trace, **levels)
+        self.check_pair(left, right)
+
+    def test_identical_static_calls_still_require_the_trace_marker(self):
+        left, right = self.copy_pair()
+        for folder in (left, right):
+            update_rows(folder / "calls.csv", level_trace="")
+        self.check_pair(left, right, "level_trace")
 
     def test_the_pair_check_rejects_idle_time_even_if_both_reports_agree(self):
         left, right = self.copy_pair()

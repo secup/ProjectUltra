@@ -76,7 +76,7 @@ struct CellResult {
 
 struct CallDetail {
     std::string histogram;
-    std::string level;
+    std::string level = "none";
     double shannon_bps = 0.0;
 };
 
@@ -91,9 +91,7 @@ void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
         if (sample.connect_s) detail << *sample.connect_s;
         detail << ',' << sample.delivered_bytes << ',' << details[i].histogram << ',';
         writeCellColumns(detail, cell);
-        detail << ',' << kGeometry;
-        if (cell.slow_fade) detail << ',' << details[i].level;
-        detail << '\n';
+        detail << ',' << kGeometry << ',' << details[i].level << '\n';
     }
 }
 
@@ -224,7 +222,7 @@ int measureCalls(const Plan& plan) {
     std::ofstream detail(plan.output / "calls.csv");
     if (!detail) return 2;
     detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs," << kCellColumns
-           << ",geometry" << (plan.cell.slow_fade ? ",level_trace" : "") << '\n'
+           << ",geometry,level_trace\n"
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.cells.size(); ++i) {

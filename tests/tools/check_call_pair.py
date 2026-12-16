@@ -5,10 +5,13 @@ the same radio settings. Recompute the terminal time independently of
 the tool's timer, including the deadline for an unfinished call.
 """
 
-import csv
 import math
 from pathlib import Path
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from paired_calls import CELL, rows as read_rows, trace_of  # noqa: E402
 
 
 def require(condition, reason):
@@ -17,13 +20,9 @@ def require(condition, reason):
 
 
 def rows(path):
-    with path.open(newline="", encoding="utf-8") as stream:
-        return list(csv.DictReader(stream))
+    return list(read_rows(path))
 
 
-# A cell beyond its A-to-B SNR, in summary.csv and calls.csv alike: who sends, the B-to-A SNR
-# and each way's level script.
-CELL = ("direction", "snr_ba_db", "level_ab", "level_ba")
 SENDERS = {"ab": "A", "ba": "B"}
 
 
@@ -104,6 +103,7 @@ def check_pair(hold, commands):
             require(int(call["cell"]) == position and int(call["seed"]) == seed and
                     all(call[key] == a[key] for key in ("snr_db", *CELL, "geometry")),
                     "call order, seed or cell mismatch")
+            trace_of(call, a)
             name = f"{position}-{seed}.csv"
             require((hold / name).read_bytes() == (commands / name).read_bytes(), name)
             events = rows(hold / name)

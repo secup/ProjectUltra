@@ -41,7 +41,7 @@ def fixture(root, arm, cells=((3, "ab"), (12, "ab"))):
             if (snr, direction) == cells[0] and arm == "hold":
                 seconds = 10  # All A calls in this cell fail.
             calls.append(dict(cell=index, seed=seed, geometry="wide", elapsed_s=seconds,
-                              delivered_bytes=0 if seconds == 10 else 16, **cell))
+                              delivered_bytes=0 if seconds == 10 else 16, level_trace="none", **cell))
     write(root / "summary.csv", summary)
     write(root / "calls.csv", calls if arm == "hold" else calls[::-1])
 
@@ -111,6 +111,18 @@ class PairedCalls(unittest.TestCase):
                                 ({"seed": 1200}, "unexpected seed")):
             write(path, [dict(data[0], **changes)] + data[1:])
             self.compare(reason)
+
+    def test_script_or_constant_needs_an_explicit_none_trace(self):
+        path = self.b / "calls.csv"
+        data = read(path)
+        for value in (None, "", "0:0 1:2"):
+            with self.subTest(value=value):
+                changed = [dict(row, level_trace=value) for row in data]
+                if value is None:
+                    for row in changed:
+                        del row["level_trace"]
+                write(path, changed)
+                self.compare("level_trace")
 
     def test_per_seed_traces_must_match_and_cover_the_timeout(self):
         for arm in (self.a, self.b):

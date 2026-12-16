@@ -44,12 +44,12 @@ def cell_of(row):
 
 
 def trace_of(call, summary):
-    trace = call.get("level_trace", "")
+    trace = call["level_trace"]
     ab, ba = call["level_ab"], call["level_ba"]
     if not any(level.startswith("slow-fade ") for level in (ab, ba)):
-        require(not trace, "unexpected slow-fade trace")
-        return ""
-    require(ab == ba and trace, "missing or nonreciprocal slow-fade trace")
+        require(trace == "none", "expected level_trace=none without slow fading")
+        return trace
+    require(ab == ba and trace and trace != "none", "missing or nonreciprocal slow-fade trace")
     points = trace.split()
     timeout = int(summary["timeout_samples"])
     require(len(points) == 1 + (timeout + 47999) // 48000, "wrong slow-fade duration")
