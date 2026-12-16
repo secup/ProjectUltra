@@ -175,6 +175,9 @@ struct StationEvent {
     // the short exchange).
     // ControlSent's short_code: the code a ShortConnect or ShortConnectAck went at.
     std::uint16_t seq;
+    // A DATA rung: Connected's the call's first; FrameSent's the data burst's (kNoRung for control
+    // and ACK key-downs); FrameHeard's the rung a decoded descriptor announces (kNoRung for any
+    // other frame).
     RungCode data_rung;
     std::optional<wire::ControlCode> short_code;
     bool short_call;

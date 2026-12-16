@@ -64,6 +64,7 @@ struct Station {
     std::vector<StationEvent> connected;      // each Connected whole (its setup)
     std::vector<SampleTime> sent_at;
     std::vector<std::uint32_t> data_frames_sent;  // each key-down's DATA frames, repeats included
+    std::vector<RungCode> rungs_sent;             // each FrameSent's burst rung (kNoRung: no data)
     int answered = 0;                             // AckHeard events whose word answered the burst
     bool deaf_to_peer = false;                    // the path from the peer is cut
     std::vector<TransferEnd> failed_why;          // each TransferFailed's reason
@@ -115,6 +116,7 @@ struct Station {
                 ++sent;
                 sent_at.push_back(buffer[i].at);
                 data_frames_sent.push_back(buffer[i].data_frames);
+                rungs_sent.push_back(buffer[i].data_rung);
             }
         for (std::size_t i = 0; i < n; ++i) {
             answered += buffer[i].kind == StationEventKind::AckHeard && buffer[i].ack_answered;

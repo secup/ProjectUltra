@@ -29,9 +29,11 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - `FrameHeard`: the code rx read the frame at. A decoded answer signature or ShortConnect also
     carries the code it names for the next frame, and a decoded call or answer signature its
     fields (`signature`: kind, station, deaf-after class, reply code), parsed once and shared with
-    session's delivery.
+    session's delivery. A decoded descriptor carries the rung it announces (`data_rung`; kNoRung
+    on every other frame), so a study reads the rung heard without joining the call trace.
   - `FrameSent`: the DATA frames its key-down carried (0 for control and ACK key-downs), so a
-    burst missed whole still counts as sent.
+    burst missed whole still counts as sent, and the burst's rung (`data_rung`, kNoRung for control
+    and ACK key-downs).
   - `Connected`: the call's setup, the same at both ends: the Connect's seq, the first DATA rung,
     and a short call's frame 4 code (`short_call` when there is one).
   - `DecodeWork`: what one receiver push decoded (`rx::DecodeWork`, the receiver's `work()`), one
