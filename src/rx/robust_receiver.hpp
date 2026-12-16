@@ -40,8 +40,8 @@ namespace ultra::rx {
 // or a stale one: the receiver drops it, and decodes such a frame free.
 struct KnownBlock {
     fec::CodeSpec code{};
-    std::vector<std::uint8_t> values;  // info_bits / 8 bytes
-    std::vector<std::uint8_t> mask;    // info_bits / 8 bytes
+    std::vector<std::uint8_t> values;  // fec::infoBytes(code) bytes
+    std::vector<std::uint8_t> mask;    // fec::infoBytes(code) bytes
 };
 
 // A frame the receiver may meet after a chirp: its modulation and code.
@@ -93,9 +93,16 @@ struct DecodeWork {
 class RobustReceiver {
    public:
     // shapes: every frame a chirp may carry (codes isValid, air bits whole symbols). accepts: the
-    // acceptance of every frame until setAcceptance says otherwise.
+    // acceptance of every frame until setAcceptance says otherwise. max_report_lag: a station that
+    // answers a short call reports a chirp within it (session::maxReportLag over the shortest
+    // call, which the engine computes), at 2.2 times the matched filters' work per sample
+    // (sync.md); it must be reachable (sync::ChirpDetector::reportLagWithin). Without it, the
+    // detector keeps its default lag.
     RobustReceiver(const sync::ChirpGeometry& geometry, std::span<const RobustShape> shapes,
-                   Acceptance accepts);
+                   Acceptance accepts, std::optional<SampleTime> max_report_lag = std::nullopt);
+
+    // How long after a chirp's start the detector reports it: within max_report_lag, if given.
+    SampleTime chirpReportLag() const { return detection_span_; }
 
     // Frames whose chirp starts at or after stream sample `from` are judged by `expected`. A frame
     // whose first shape was already tried keeps the expectation it was tried with: set it before

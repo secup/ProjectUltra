@@ -6,6 +6,8 @@
 #include <cmath>
 #include <vector>
 
+#include "fec/bits.hpp"
+#include "fec/rs16.hpp"
 #include "fec/siso.hpp"
 #include "fec/trellis.hpp"
 #include "fec/turbo_tables.hpp"
@@ -29,15 +31,6 @@ constexpr float kExtrinsicScale = 0.75F;
 constexpr int kStillIterations = 2;
 constexpr int kFirstConvergedIteration = 3;
 
-int bitOf(std::span<const std::uint8_t> bytes, std::size_t i) {
-    return (bytes[i / 8] >> (7 - i % 8)) & 1;
-}
-
-void setBit(std::span<std::uint8_t> bytes, std::size_t i, int bit) {
-    const auto mask = static_cast<std::uint8_t>(0x80U >> (i % 8));
-    bytes[i / 8] = static_cast<std::uint8_t>(bit != 0 ? bytes[i / 8] | mask : bytes[i / 8] & ~mask);
-}
-
 // Encodes `bits` (read through `order` when given) into `parity`; writes the 3 terminating
 // steps' systematic and parity bits into `tail` at tail[2i], tail[2i + 1].
 void encodeConstituent(std::span<const std::uint8_t> bits, std::span<const std::uint32_t> order,
@@ -58,7 +51,12 @@ void encodeConstituent(std::span<const std::uint8_t> bits, std::span<const std::
 
 }  // namespace
 
+bool decodesWithoutKnownBits(const CodeSpec& spec) {
+    return spec.family != CodeFamily::ReedSolomon16 || spec.info_bits <= kRs16MaxFreeBits;
+}
+
 bool isValid(const CodeSpec& spec) {
+    if (spec.family == CodeFamily::ReedSolomon16) return isValidRs16(spec);
     const std::size_t k = spec.info_bits;
     const std::size_t n = spec.air_bits;
     return k > 0 && k % 8 == 0 && n % 8 == 0 && n >= k + kTailBits && n <= 6 * k + kTailBits;
@@ -106,24 +104,34 @@ struct Codec::State {
     void writePosterior(std::span<Llr> air_posterior);
 };
 
-Codec::Codec(const CodeSpec& spec) : state_(std::make_unique<State>(spec)) {
+Codec::Codec(const CodeSpec& spec) {
     assert(isValid(spec));
+    if (spec.family == CodeFamily::ReedSolomon16)
+        rs16_ = std::make_unique<Rs16Code>(spec);
+    else
+        state_ = std::make_unique<State>(spec);
 }
 Codec::~Codec() = default;
 Codec::Codec(Codec&&) noexcept = default;
 Codec& Codec::operator=(Codec&&) noexcept = default;
 
 const CodeSpec& Codec::spec() const {
-    return state_->spec;
+    return rs16_ ? rs16_->spec() : state_->spec;
 }
 
 std::size_t Codec::systematicAirBits() const {
+    // A signature's information symbols' inner words: its other words follow from them.
+    if (rs16_) return rs16_->spec().info_bits / kRs16SymbolBits * kRs16SymbolAirBits;
     const std::size_t k = state_->spec.info_bits;
     return static_cast<std::size_t>(std::ranges::count_if(
         state_->tables.air_slot, [k](std::uint32_t slot) { return slot < k; }));
 }
 
 void Codec::encode(std::span<const std::uint8_t> info, std::span<std::uint8_t> air) const {
+    if (rs16_) {
+        rs16_->encode(info, air);
+        return;
+    }
     const std::size_t k = state_->spec.info_bits;
     const std::span<std::uint8_t> bits(state_->code_bits);
     for (std::size_t i = 0; i < k; ++i)
@@ -142,16 +150,14 @@ void Codec::encode(std::span<const std::uint8_t> info, std::span<std::uint8_t> a
 DecodeOutcome Codec::decode(std::span<const Llr> air_llrs, InfoCheck check,
                             std::span<std::uint8_t> info, KnownBits known,
                             std::span<Llr> air_posterior) {
+    if (rs16_) return rs16_->decode(air_llrs, check, info, known, air_posterior);
     State& st = *state_;
     assert(air_posterior.empty() || air_posterior.size() == st.spec.air_bits);
-    std::fill(info.begin(), info.end(), std::uint8_t{0});
     std::fill(air_posterior.begin(), air_posterior.end(), 0.0F);
     st.coded_wanted = !air_posterior.empty();
     assert(known.mask.empty() ||
            (known.mask.size() == info.size() && known.values.size() == info.size()));
-    for (std::size_t i = 0; i < known.mask.size() * 8; ++i) {
-        if (bitOf(known.mask, i) != 0) setBit(info, i, bitOf(known.values, i));
-    }
+    startFromKnown(info, known);
     DecodeOutcome outcome{DecodeStop::NoEnergy, 0, 0.5F};
     if (!st.gatherSlots(air_llrs)) return outcome;
     st.prepare(known);

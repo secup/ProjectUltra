@@ -310,7 +310,7 @@ AckEvent AckReceiver::decodeAt(const AckWindow& window, SampleTime start, Sample
         .count = code_.air_bits / static_cast<std::size_t>(phy::kFsk16BitsPerSymbol)};
     const phy::FrameQuality quality = demodulator_.demodulate(history_, grid, window.cfo_hz, llrs_);
     event.carrier_snr_db = carrierSnrDb(quality);
-    std::vector<std::uint8_t> info(code_.info_bits / 8);
+    std::vector<std::uint8_t> info(fec::infoBytes(code_));
     event.outcome = CheckedDecoder{codecs_[codec_], window.accepts}.decode(llrs_, info);
     event.decoded = event.outcome.stop == fec::DecodeStop::Accepted;
     if (event.decoded) event.info = std::move(info);
