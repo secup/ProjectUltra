@@ -9,6 +9,7 @@
 
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "rx/rx_event.hpp"
@@ -142,15 +143,25 @@ void checkEvents(const Transfer& pair) {
         CHECK(pair.a.controls_sent[1].short_code == answer->named);
     // B: Answer and ShortConnectAck are control; its next key-down is the DATA ACK.
     CHECK(pair.b.controls_sent.size() == 2 && pair.b.sent_at.size() >= 3);
-    CHECK(pair.b.identified_at.size() == 1);
-    if (pair.b.identified_at.size() == 1 && pair.b.sent_at.size() >= 3)
-        CHECK(pair.b.identified_at[0] < pair.b.sent_at[2]);
+    CHECK(pair.b.identified.size() == 1);
+    if (pair.b.identified.size() == 1 && pair.b.sent_at.size() >= 3)
+        CHECK(pair.b.identified[0].at < pair.b.sent_at[2]);
+    // Each key-down's DATA frames: A's one DATA burst fills the first rung's window, the 16-byte
+    // file's one frame and its repeats in the leftover slots (link::ArqSender::nextBurst).
+    CHECK(pair.a.connected.size() == 1);
+    if (pair.a.connected.size() == 1) {
+        const auto window = static_cast<std::uint32_t>(dataWindow(pair.a.connected[0].data_rung));
+        CHECK(window > 1);  // a rung with repeats: the count is the key-down's, not the file's
+        CHECK((pair.a.data_frames_sent == std::vector<std::uint32_t>{0, 0, 0, window, 0}));
+    }
+    CHECK(std::ranges::all_of(pair.b.data_frames_sent, [](std::uint32_t n) { return n == 0; }));
     CHECK(pair.a.connected.size() == 1 && pair.b.connected.size() == 1);
     if (pair.a.connected.size() != 1 || pair.b.connected.size() != 1) return;
     const StationEvent& at_a = pair.a.connected[0];
     const StationEvent& at_b = pair.b.connected[0];
     CHECK(at_a.short_call && at_b.short_call && at_a.short_code == at_b.short_code);
     CHECK(at_a.seq == at_b.seq && at_a.data_rung == at_b.data_rung);
+    if (pair.b.identified.size() == 1) CHECK(pair.b.identified[0].seq == at_b.seq);
 }
 
 Cut firstIdent() {

@@ -250,7 +250,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
                 StationEvent control_event{};
                 control_event.kind = StationEventKind::ControlSent;
                 control_event.at = report.frame_end;
-                control_event.peer = calls->peer();
+                control_event.peer = job.control->to;
                 control_event.control = job.control->kind;
                 control_event.short_code = job.control->code;
                 emit(control_event);
@@ -263,6 +263,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
         StationEvent sent_event{};
         sent_event.kind = StationEventKind::FrameSent;
         sent_event.at = report.frame_end;
+        sent_event.data_frames = job.data_frames;
         emit(sent_event);
     }
 }
@@ -325,6 +326,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             key_down.audio = std::make_unique<audio::KeyDownAudio>(
                 tx::renderJob(*job, key_down.lead_in, render_cache));
             keyed_job.kind = KeyedJob::Kind::Data;
+            keyed_job.data_frames = static_cast<std::uint32_t>(job->frames.size());
         } else {
             return;
         }

@@ -116,12 +116,15 @@ enum class StationEventKind : std::uint8_t {
     // window set too late to search, a local fault, no RF reading), carrier_snr_db and
     // chirp_strength (the sync's tone energy over the noise); the rest unset. No modulation.
     AckHeard,
-    // A control frame left the air (`at` is its end): its kind (`control`) and code (`code`), one
-    // per frame; FrameSent follows for the same key-down. Signatures, frames 3 and 4, Connects,
-    // Idents (a re-keyed one included) and Disconnects: a sweep counts retries and re-keys here.
+    // A control frame left the air (`at` is its end): its kind (`control`), the station it went to
+    // (`peer`, as queued: a Disconnect still on its way after a redial names the old call's), and
+    // for frames 3 and 4 the code it went at (`short_code`); one per frame, FrameSent following for
+    // the same key-down. A sweep counts retries and re-keys here.
     ControlSent,
     // The call's peer proved its callsign (its Connect, ConnectAck or Ident), once per call: a
     // short call's callee hears its caller's Ident, which must come before its first DATA ACK.
+    // `seq` names the call: on a renewed call it is emitted at the decode, ahead of the old
+    // call's Disconnected and the new one's Connected, so match it by seq, not by order.
     PeerIdentified,
 };
 
@@ -155,8 +158,12 @@ struct StationEvent {
     // signature names frame 3's, frame 3 names frame 4's. Empty otherwise.
     std::optional<wire::ControlCode> named;
     session::ControlJob control;  // ControlSent's
-    // Connected's: the call's setup, the same at both ends. The Connect's seq, the first DATA
-    // rung, and a short call's frame 4 code (short_call: it came up through the short exchange).
+    // FrameSent's: the DATA frames the key-down carried, repeats in leftover slots included (0
+    // for control and ACK key-downs), so a burst missed whole still counts its frames as sent.
+    std::uint32_t data_frames;
+    // Connected's and PeerIdentified's call seq. With it, Connected's setup, the same at both
+    // ends: the first DATA rung and a short call's frame 4 code (short_call: it came up through
+    // the short exchange).
     // ControlSent's short_code: the code a ShortConnect or ShortConnectAck went at.
     std::uint16_t seq;
     RungCode data_rung;
