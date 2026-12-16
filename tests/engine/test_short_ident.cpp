@@ -58,7 +58,8 @@ std::vector<float> staleIdent() {
                                    .from = wire::hashCallsign(caller),
                                    .to = wire::hashCallsign(callsignOf("W1AW")),
                                    .body = wire::Ident{caller}};
-    const auto frame = tx::controlTxFrame(ident, tx::kControlModulation, std::nullopt);
+    const auto frame = tx::controlTxFrame(ident, tx::kControlModulation, std::nullopt,
+                                          wire::callsignKey(callsignOf("W1AW")));
     CHECK(frame.has_value());
     if (!frame) return {};
     tx::TxJob job{};

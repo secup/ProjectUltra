@@ -36,6 +36,8 @@ SampleTime CallControl::longFrameSamples() {
 CallControl::CallControl(const CallSettings& settings)
     : settings_(settings),
       me_(wire::hashCallsign(settings.me)),
+      own_key_(wire::callsignKey(settings.me)),
+      callee_key_(own_key_),
       announced_(SampleTime{deafMs(settings.deaf_after)} * kSamplesPerMs),
       rng_(settings.seed ^ (std::uint64_t{me_.value} * kGolden)),
       first_rung_(settings.data_rung) {
@@ -74,6 +76,8 @@ void CallControl::call(const wire::Callsign& peer) {
     endExchange();
     state_ = CallState::Calling;
     peer_ = wire::hashCallsign(peer);
+    called_ = peer;
+    callee_key_ = wire::callsignKey(peer);
     drawSeq();
     attempt_ = 0;
     short_attempt_ = 0;
@@ -125,7 +129,7 @@ void CallControl::queue(ControlJob kind, const wire::FrameBody& body, SampleTime
     frame.body = body;
     tx::TxJob job;
     job.not_before = peer_ == deaf_peer_ ? std::max(not_before, deaf_peer_until_) : not_before;
-    auto encoded = tx::controlTxFrame(frame, tx::kControlModulation, code);
+    auto encoded = tx::controlTxFrame(frame, tx::kControlModulation, code, callee_key_);
     assert(encoded.has_value());
     if (!encoded) return;
     job.frames.push_back(std::move(*encoded));
@@ -180,12 +184,19 @@ void CallControl::onConnect(const Heard& heard) {
     // A renewed call ends the session the operator saw open.
     if (renewed && state_ == CallState::Connected) emit(CallEventKind::Disconnected);
     endExchange();
-    state_ = CallState::Answered;
+    becomeAnswerer();
     peer_ = frame.from;
     seq_ = frame.seq;
     notePeer(heard, std::get<wire::Connect>(frame.body).deaf_after_ms);
     identify();  // a Connect carries the caller's callsign
     queueAck();
+}
+
+// This station answers a call to it: the call's frames are sealed to its own callsign.
+void CallControl::becomeAnswerer() {
+    state_ = CallState::Answered;
+    called_.reset();
+    callee_key_ = own_key_;
 }
 
 void CallControl::answerAgain(const Heard& heard) {
@@ -246,6 +257,8 @@ bool CallControl::onAir(ControlJob kind) const {
 void CallControl::onConnectAck(const Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
     if (state_ != CallState::Calling || frame.from != peer_ || frame.seq != seq_) return;
+    // The station called answers, by its callsign (the frame's key already bound it).
+    if (std::get<wire::ConnectAck>(frame.body).answerer != called_) return;
     // The call is answered: a retry waiting for its slot, or queued, is dropped.
     endExchange();
     notePeer(heard, std::get<wire::ConnectAck>(frame.body).deaf_after_ms);
@@ -361,7 +374,8 @@ void CallControl::publishSetup(CallRole role) {
                        .deaf_after = announced_,
                        .peer_deaf_after = peer_deaf_after_,
                        .peer_free_at = peer_free_at_,
-                       .peer_frame_start = last_peer_start_};
+                       .peer_frame_start = last_peer_start_,
+                       .keys = keys()};
 }
 
 std::optional<CallEvent> CallControl::takeEvent() {

@@ -96,6 +96,11 @@ struct Outcome {
     bool closed_later = false;    // exactly one PeerClosed by the end
 };
 
+// The call's callee is W1AW: its ACKs are sealed to its callsign (wire::callPairKey).
+std::uint32_t w1awKey() {
+    return wire::callsignKey(callsignOf("W1AW"));
+}
+
 // Runs the call to B's first Close, which A hears as a Close sealed under `key_override` (the
 // call's own key when none) rendered from `origin`, then on until A's transfer ends.
 Outcome closeHeardUnder(SampleTime origin, std::optional<std::uint32_t> key_override) {
@@ -106,7 +111,7 @@ Outcome closeHeardUnder(SampleTime origin, std::optional<std::uint32_t> key_over
     const wire::StationHash ha = wire::hashCallsign(callsignOf("VE2ABC"));
     const wire::StationHash hb = wire::hashCallsign(callsignOf("W1AW"));
     const std::uint32_t key =
-        key_override.value_or(wire::ackKey(wire::pairKey(hb, ha), firstCallSeq(ha)));
+        key_override.value_or(wire::ackKey(wire::callPairKey(hb, ha, w1awKey()), firstCallSeq(ha)));
     const wire::AckWord close{wire::AckType::Close, 0, 0, kNoRung, wire::DriveAdvice::Hold, 0};
     const std::vector<float> audio =
         tx::renderAck(close, key, tx::ackShapeFor(kNoRung), settingsFor("W1AW", kSeedB).peak);
@@ -148,8 +153,8 @@ ULTRA_TEST(aCloseUnderAnotherCallsKeyIsNoise) {
     const wire::StationHash ha = wire::hashCallsign(callsignOf("VE2ABC"));
     const wire::StationHash hb = wire::hashCallsign(callsignOf("W1AW"));
     const auto other_seq = static_cast<std::uint16_t>(firstCallSeq(ha) + 1);
-    const Outcome outcome =
-        closeHeardUnder(firstCloseOrigin(), wire::ackKey(wire::pairKey(hb, ha), other_seq));
+    const Outcome outcome = closeHeardUnder(
+        firstCloseOrigin(), wire::ackKey(wire::callPairKey(hb, ha, w1awKey()), other_seq));
     CHECK(!outcome.closed_at_once && outcome.closed_later);
 }
 

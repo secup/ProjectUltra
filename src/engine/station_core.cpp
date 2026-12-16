@@ -84,7 +84,8 @@ StationCore::Impl::Impl(const StationSettings& s)
       playout(s.keying, kQueuedKeyDowns),
       shapes(stationShapes()),
       receiver(sync::kWideChirp, shapes,
-               session::ControlCheck(session::Acceptance::None, me, me, std::nullopt),
+               session::ControlCheck(session::Acceptance::None, me, me, std::nullopt,
+                                     session::CallKeys{}),
                shortCallReportLag(s)),
       render_cache(s.peak) {
     assert(validStationSettings(s));
@@ -94,7 +95,8 @@ StationCore::Impl::Impl(const StationSettings& s)
 
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
     if (a.kind != b.kind || a.peer != b.peer || a.short_code != b.short_code ||
-        a.signature_calls != b.signature_calls || a.answer_from != b.answer_from)
+        a.signature_calls != b.signature_calls || a.answer_from != b.answer_from ||
+        a.keys != b.keys)
         return false;
     return a.kind != session::Acceptance::FromPeer || a.call_seq == b.call_seq;
 }
@@ -196,7 +198,8 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
                                        .call_seq = calls->callSeq(),
                                        .short_code = calls->acceptanceCode(),
                                        .signature_calls = calls->takesSignatureCalls(),
-                                       .answer_from = answerFrom(*calls)};
+                                       .answer_from = answerFrom(*calls),
+                                       .keys = calls->keys()};
     if (sameAcceptance(acceptance, applied) && !reapply_acceptance) return;
     ReceiverRequest next{};
     next.kind = ReceiverRequest::Kind::Acceptance;

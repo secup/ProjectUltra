@@ -116,9 +116,10 @@ std::optional<Callsign> unpackCallsign(std::span<const std::uint8_t, kCallsignBy
     return callsign;
 }
 
-StationHash hashCallsign(const Callsign& callsign) {
-    // FNV-1a over the characters (the padding included, so the length counts) and the SSID,
-    // then the SplitMix64 finaliser to spread it; the top 24 bits, off the two reserved values.
+namespace {
+
+// FNV-1a over the characters (the padding included, so the length counts) and the SSID.
+std::uint64_t callsignFnv(const Callsign& callsign) {
     std::uint64_t fnv = kFnvOffset;
     for (const char c : callsign.chars) {
         fnv ^= static_cast<std::uint8_t>(c);
@@ -126,7 +127,19 @@ StationHash hashCallsign(const Callsign& callsign) {
     }
     fnv ^= callsign.ssid;
     fnv *= kFnvPrime;
-    const auto hash = static_cast<std::uint32_t>(splitmix64Next(fnv) >> 40) & kHashMask;
+    return fnv;
+}
+
+// Tags the callsign key's finaliser input apart from the hash's: the two are distinct SplitMix64
+// outputs of one FNV state, so equal hashes say nothing of the keys.
+constexpr std::uint64_t kCallsignKeyTag = 0x43414C4C45454B59ULL;
+
+}  // namespace
+
+StationHash hashCallsign(const Callsign& callsign) {
+    // The SplitMix64 finaliser over the FNV state; the top 24 bits, off the two reserved values.
+    std::uint64_t state = callsignFnv(callsign);
+    const auto hash = static_cast<std::uint32_t>(splitmix64Next(state) >> 40) & kHashMask;
     if (hash == kNoStation.value) return {1};
     if (hash == kEveryStation.value) return {kHashMask - 1};
     return {hash};
@@ -135,6 +148,16 @@ StationHash hashCallsign(const Callsign& callsign) {
 std::uint32_t callKey(std::uint32_t pair_key, std::uint16_t call_seq, std::uint16_t domain) {
     std::uint64_t state =
         (std::uint64_t{domain} << 48) | (std::uint64_t{pair_key} << 16) | std::uint64_t{call_seq};
+    return static_cast<std::uint32_t>(splitmix64Next(state));
+}
+
+std::uint32_t callsignKey(const Callsign& callsign) {
+    std::uint64_t state = callsignFnv(callsign) ^ kCallsignKeyTag;
+    return static_cast<std::uint32_t>(splitmix64Next(state));
+}
+
+std::uint32_t callPairKey(StationHash from, StationHash to, std::uint32_t callee_key) {
+    std::uint64_t state = (std::uint64_t{pairKey(from, to)} << 32) | std::uint64_t{callee_key};
     return static_cast<std::uint32_t>(splitmix64Next(state));
 }
 

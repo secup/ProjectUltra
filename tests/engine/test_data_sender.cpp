@@ -28,6 +28,8 @@ namespace {
 constexpr wire::StationHash kA{0x1234};
 constexpr wire::StationHash kB{0x5678};
 constexpr std::uint16_t kSeq = 77;
+// The call's keys: the callee's callsign key, arbitrary here (the test seals both ends itself).
+constexpr session::CallKeys kKeys{0x5EA1ED01U, 0x5EA1ED01U};
 constexpr SampleTime kFreeAt = 600000;
 
 session::DataSetup callerSetup() {
@@ -39,7 +41,8 @@ session::DataSetup callerSetup() {
                               .deaf_after = 4800,
                               .peer_deaf_after = 9600,
                               .peer_free_at = kFreeAt,
-                              .peer_frame_start = 100000};
+                              .peer_frame_start = 100000,
+                              .keys = kKeys};
 }
 
 std::vector<std::uint8_t> fileOf(std::size_t bytes) {
@@ -68,7 +71,7 @@ std::optional<std::vector<std::uint8_t>> decodeFrame(const tx::TxFrame& frame, s
 // B's ACK of what it holds, as rx would report it decoded, its sync at `sync_start`.
 rx::AckEvent ackEventOf(const wire::AckWord& word, SampleTime sync_start) {
     const std::array<std::uint8_t, wire::kAckBlockBytes> block =
-        wire::sealAck(word, wire::ackKey(wire::pairKey(kB, kA), kSeq));
+        wire::sealAck(word, wire::ackKey(wire::callPairKey(kB, kA, kKeys.callee), kSeq));
     rx::AckEvent event{};
     event.decoded = true;
     event.info.assign(block.begin(), block.end());
@@ -92,9 +95,9 @@ ULTRA_TEST(aBurstIsTheCallsDataSealedAtItsRung) {
     // the file).
     CHECK(job->shape == tx::TxShape::RobustBurst && job->order == sync::ChirpOrder::UpDown);
     CHECK(job->not_before == kFreeAt && job->frames.size() == 1);
-    CHECK(!decodeFrame(job->frames[0], wire::pairKey(kA, kB)));  // not under the control key
+    CHECK(!decodeFrame(job->frames[0], wire::callPairKey(kA, kB, kKeys.callee)));  // control key
     const std::optional<std::vector<std::uint8_t>> content =
-        decodeFrame(job->frames[0], wire::dataKey(wire::pairKey(kA, kB), kSeq));
+        decodeFrame(job->frames[0], wire::dataKey(wire::callPairKey(kA, kB, kKeys.callee), kSeq));
     CHECK(content.has_value());
     if (!content) return;
     const std::optional<wire::DataFrame> frame = wire::parseData(*content);
@@ -124,7 +127,7 @@ ULTRA_TEST(theAckWindowIsWhereRxFindsTheSync) {
                                     .rung = kNoRung,
                                     .drive = wire::DriveAdvice::Hold,
                                     .move_epoch = 0},
-                      wire::ackKey(wire::pairKey(kB, kA), kSeq));
+                      wire::ackKey(wire::callPairKey(kB, kA, kKeys.callee), kSeq));
     CHECK(window.accepts(ours, tx::ackShapeFor(kNoRung).code));
     const std::array<std::uint8_t, wire::kAckBlockBytes> reversed =
         wire::sealAck(wire::AckWord{.type = wire::AckType::Ack,
@@ -133,7 +136,7 @@ ULTRA_TEST(theAckWindowIsWhereRxFindsTheSync) {
                                     .rung = kNoRung,
                                     .drive = wire::DriveAdvice::Hold,
                                     .move_epoch = 0},
-                      wire::ackKey(wire::pairKey(kA, kB), kSeq));
+                      wire::ackKey(wire::callPairKey(kA, kB, kKeys.callee), kSeq));
     CHECK(
         !window.accepts(reversed, tx::ackShapeFor(kNoRung).code));  // an ACK in the other direction
 }

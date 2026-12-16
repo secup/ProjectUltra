@@ -59,8 +59,8 @@ std::size_t capacityOf(RungCode rung) {
 DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
                        std::span<const std::uint8_t> file)
     : arq_(1),
-      data_key_(wire::dataKey(wire::pairKey(me, setup.peer), setup.seq)),
-      ack_key_(wire::ackKey(wire::pairKey(setup.peer, me), setup.seq)),
+      data_key_(wire::dataKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
+      ack_key_(wire::ackKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       me_(me),
       peer_(setup.peer),
       ofdm_call_(isOfdm(setup.first_rung)) {

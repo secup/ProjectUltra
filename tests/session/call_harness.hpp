@@ -4,6 +4,7 @@
 // air bits as a receiver would - every control frame size tried with the pair key, accepted only
 // on the CRC - and parsed by wire; the stations' own timing is checked against each other's.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -51,7 +52,7 @@ struct OnAir {
     std::vector<std::uint8_t> air;
 };
 
-// Tries one control frame size, as a receiver with the pair key would.
+// Tries one control frame size, as a receiver with the frame's key would.
 inline std::optional<wire::ControlFrame> decodeAs(const tx::TxFrame& f, const fec::CodeSpec& spec,
                                                   std::size_t content_bytes, std::uint32_t key) {
     if (spec.air_bits != f.air_bits) return std::nullopt;
@@ -97,14 +98,22 @@ struct Station {
     wire::StationHash hash;
     SampleTime deaf_after = kDeafAfter;  // the actual one, which the announced one bounds
     SampleTime ready = 0;                // the transmitter is free from here
+    std::vector<std::uint32_t> callees;  // every call's callee key this station has keyed under
 
-    // Takes the next job and puts it on the air no earlier than `now`, then reports it.
+    // Takes the next job and puts it on the air no earlier than `now`, then reports it. The air is
+    // read as an observer would: under each key a frame of this station's could be sealed with
+    // (wire::callPairKey), its own callsign's and every call's callee's. A job queued for one call
+    // and taken after the next began (a redial's Disconnect) keeps the earlier call's key.
     std::optional<OnAir> transmit(SampleTime now, wire::StationHash to) {
+        const std::uint32_t callee = control.keys().callee;
+        if (std::ranges::find(callees, callee) == callees.end()) callees.push_back(callee);
         const std::optional<tx::TxJob> job = control.takeJob();
         if (!job) return std::nullopt;
         SampleTime start = job->not_before > now ? job->not_before : now;
         start = start > ready ? start : ready;
-        OnAir air = airOf(*job, start, wire::pairKey(hash, to));
+        OnAir air = airOf(*job, start, wire::callPairKey(hash, to, control.keys().own));
+        for (auto it = callees.rbegin(); !air.decoded && it != callees.rend(); ++it)
+            air = airOf(*job, start, wire::callPairKey(hash, to, *it));
         ready = air.end + deaf_after;
         control.sent(Sent{air.end, air.end + deaf_after});
         return air;

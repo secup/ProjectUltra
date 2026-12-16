@@ -131,8 +131,10 @@ configuration of the same code; the narrow robust modulation is not built; the n
 
 ### M7 Session features
 
-Gate: a three-station monitor test; file transfers with 500 ms VOX. Station ID, monitor mode, VOX
-handling, carrier sense, manual accept (the operator keeps it). From session.md, Open: a hang-up
+Gate: a three-station monitor test; file transfers with 500 ms VOX. Station ID, monitor mode (a
+call's DATA and ACKs are sealed to the callee's full callsign, wire.md: a monitor reads a full call
+from its Connect and ConnectAck, but a short call carries only hashes, so the monitor needs the
+callee's callsign from elsewhere), VOX handling, carrier sense, manual accept (the operator keeps it). From session.md, Open: a hang-up
 while the answer is on the air; the connect time against SPEC's 11.0 s (user decides whether the
 target changes; the spread Connect study moves it); `C_max` measured on a Pi 5; the VOX attack bound
 in `K_max`.

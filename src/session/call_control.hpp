@@ -152,6 +152,8 @@ struct DataSetup {
     // answer replied to (a later retry does not move it).
     SampleTime peer_free_at;
     SampleTime peer_frame_start;
+    // The call's keys (CallControl::keys): its DATA and ACKs are sealed to the callee's callsign.
+    CallKeys keys;
 };
 
 // Reports arrive in the order jobs were taken, exactly once each (audio::Playout's order). A report
@@ -229,6 +231,9 @@ class CallControl {
     // A short caller waiting for the answer signature.
     std::optional<AnswerWindow> answerWindow() const { return answer_window_; }
     wire::StationHash peer() const { return peer_; }
+    // The keys its checks seal and read under: this station's callsign key, and the call's
+    // callee's (this station's own when it answered, the called station's when it called).
+    CallKeys keys() const { return {own_key_, callee_key_}; }
     // The call's seq (meaningful while acceptance() is FromPeer): with the peer, the call's
     // identity. A renewed call (the peer called anew while connected) keeps the peer and the
     // FromPeer acceptance but not the seq.
@@ -272,6 +277,7 @@ class CallControl {
     void onShortConnect(const Heard& heard);
     void onShortConnectAck(const Heard& heard);
     void endShort();
+    void becomeAnswerer();
     void identify();
     void drawSeq();
     void shortSent(ControlJob kind, const Sent& sent);
@@ -284,7 +290,10 @@ class CallControl {
 
     CallSettings settings_;
     wire::StationHash me_;
-    SampleTime announced_;  // the deaf-after as the frames carry it (whole 10 ms)
+    std::uint32_t own_key_;                 // callsignKey(settings.me)
+    std::uint32_t callee_key_;              // the call's callee: set by call() and by every answer
+    std::optional<wire::Callsign> called_;  // the callsign this station called, while it calls
+    SampleTime announced_;                  // the deaf-after as the frames carry it (whole 10 ms)
     std::uint64_t rng_;
     bool taking_calls_ = false;
     // The peer's callsign is proven: a long frame of the exchange carried it (wire refuses one

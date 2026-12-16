@@ -254,7 +254,8 @@ progress never decides it. Both receivers' events are published before the progr
 **The sender's turn** (the caller), one job outstanding:
 1. `SenderTurns::next(now)` gives the `BurstPlan`; it charges sends, so the plan is kept until
    Playout takes its job (or the transfer is cancelled).
-2. Each payload: `wire::packData`, sealed with `dataKey(pairKey(A, B), seq)`, coded at the rung's
+2. Each payload: `wire::packData`, sealed with `dataKey(callPairKey(A, B, callee), seq)` (the
+   setup's `keys.callee`), coded at the rung's
    shape; the job is `TxShape::RobustBurst` with `order` from the mark (#138). The file is cut once
    (`link::cutFile`, 53 payload bytes a frame).
 3. Reports are tagged by job kind, call generation and turn: only control reports go to
@@ -281,7 +282,7 @@ progress never decides it. Both receivers' events are published before the progr
    decoded; `RobustRate::burst(rung, readings)`, its answer to `want`. The next expectation is
    snapshotted now.
 5. With an end: `link::planAck(arq, e, timing, commander.ackRung(), drive)`, sealed with
-   `ackKey(pairKey(B, A), seq)` and rendered once by `tx::renderAck` (with the VOX lead-in, as any
+   `ackKey(callPairKey(B, A, callee), seq)` and rendered once by `tx::renderAck` (with the VOX lead-in, as any
    job). Delivered payloads, in order, go to `link::FileAssembler`; length and CRC decide Complete.
 
 **Activity is not progress** (Codex on #141). Link lost (180 s with nothing from the peer) ends a

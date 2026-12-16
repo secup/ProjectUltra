@@ -57,6 +57,10 @@ struct ControlResult {
 
 // The expected block is for scoring alone. The listener knows only its station acceptance.
 std::vector<std::uint8_t> controlBlock(const wire::ControlFrame& frame);
+
+// The trials' call is kSender's to kReceiver: every frame of it, the answer included, is sealed to
+// the callee's callsign (wire::callPairKey).
+std::uint32_t calleeKey();
 ControlResult judgeControl(const Reception& heard, std::span<const std::uint8_t> sent,
                            const rx::Acceptance& accepts);
 
