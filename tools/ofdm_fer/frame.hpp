@@ -40,7 +40,7 @@ const char* noiseName(NoiseSource source);
 // estimate (oracle); the receiver's, and on a failure again with the failed decode's own hard
 // decisions as known data cells (redecode) or its bits' extrinsic information as soft symbols
 // (resoft).
-enum class EstimateSource { Read, Truth, Oracle, Redecode, Resoft };
+enum class EstimateSource : std::uint8_t { Read, Truth, Oracle, Redecode, Resoft };
 const char* estimateName(EstimateSource source);
 
 // phy's production frame: phy::kOfdmMemberCells data cells (rx::ofdmDataCode).

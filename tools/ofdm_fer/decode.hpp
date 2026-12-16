@@ -48,7 +48,7 @@ std::vector<double> errorProfile(const phy::OfdmTables& tables, const Heard& hea
 // A frame that fails read once more with its own decode as the data cells: not at all, its hard
 // decisions re-encoded as known cells (--estimate redecode), or its bits' extrinsic information
 // as soft symbols (--estimate resoft).
-enum class Redecode { None, Hard, Soft };
+enum class Redecode : std::uint8_t { None, Hard, Soft };
 
 // A frame's demapper and decoder share one air-bit count across both reads.
 struct FrameDecoder {
