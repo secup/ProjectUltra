@@ -72,6 +72,7 @@
 #include "ofdm_fer/plan.hpp"
 #include "ofdm_fer/recording.hpp"
 #include "sweep_common/if_filter.hpp"
+#include "sweep_common/statistics.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -243,7 +244,7 @@ double printRow(const Plan& plan, const FrameSetup& setup, const Point& point, c
     const Rung& rung = setup.rung;
     const std::uint64_t failures = plan.frames - point.decoded;
     const double fer = static_cast<double>(failures) / static_cast<double>(plan.frames);
-    const auto [low, high] = wilson(failures, plan.frames);
+    const auto [low, high] = sweep::wilson(failures, plan.frames);
     std::printf(
         "| %u %s R%u/%u | %s | %s | %s | %s | %s | %zu | %s | %llu/%llu | %.3f | "
         "%.3f-%.3f | %.1f | %s | %s | %llu | %s | %s | %s | %s |\n",
