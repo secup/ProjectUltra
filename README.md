@@ -114,10 +114,20 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   pick from the Connect's own readings (rate.md, Open); the 500 Hz geometry (Mac, Windows).
 - S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1.
 - Chirp acquisition on fading: R1 found that from about -10 dB up both robust modems decode exactly
-  the frames whose chirps were found, so acquisition is the robust floor's next limit (Mac, sync).
+  the frames whose chirps were found, so acquisition is the robust floor's next limit. The pair
+  test (each sweep 11.26, both 31.88; sync.md, Fading; branch `v2-sync-chirp-pair-rule`) halved
+  16-FSK's fading misses but was held for false chirps on 16-FSK frames, which are gone: a probe
+  on chirpless payloads (2026-12-16) found no false pair under either rule on spread rungs 1-2 and
+  DQPSK at 0-30 dB (10,264 / 5,144 / 2,605 s). Left: on tone ACKs it gives 5.0-10.6 false pairs
+  per 100 at 10-30 dB against 1.4-3.2 today; what such a chirp does at the station hearing the
+  ACK (rx reads it, link sees a failed event); then the port to v2 and robust_fer on the spread
+  rung, both rules, fading -12 to -4 dB (Mac, sync).
 - First arrival on multipath (the split lock): a resolution-aware channel-response model and a
   session CFO reference, then a fresh pre-registered run on seeds 54201-55400 (sync.md, Open; Mac).
-- The live sync report lags the call by about 657 ms (Codex's timing finding): sync's latency (Mac).
+- The live sync report lagged a short call's end by about 657 ms (Codex's timing finding, derived at
+  `fc2bc3c2`): a short-call station's detector is now bounded to the call's end plus
+  `kAnalyticDelayBound` (#282, `session::maxReportLag`). Left: Codex's pinning test through the
+  engine's push path at 480 and 1,024-sample pushes (Codex, Mac reviews).
 - link.md, Open: the step-down count (2 against 3) measured on whole calls; the link-lost timer
   in an engine test; turn hand-over after a file; the PA duty bound measured on a radio (Windows).
 - The adaptive OFDM carrier mask for IF filters narrower than 2.8 kHz: designed and measured before
