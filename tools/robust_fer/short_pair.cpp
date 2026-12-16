@@ -14,6 +14,7 @@
 #include "engine/station_impl.hpp"
 #include "robust_fer/control.hpp"
 #include "robust_fer/frame.hpp"
+#include "robust_fer/traffic.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
 #include "session/control_check.hpp"
@@ -44,19 +45,21 @@ std::vector<float> render(std::optional<tx::TxFrame> frame) {
     return tx::renderJob(job, sweep::kPeak, 0);
 }
 
-Sent signature(Role role, wire::ControlCode code, const sim::Random& trial) {
-    const auto callee = wire::hashCallsign(stationCall(kReceiver));
+Sent signature(Role role, wire::ControlCode code, const sim::Random& trial,
+               const TrialStations& stations) {
+    const auto callee = wire::hashCallsign(stations.callee);
+    const auto callee_key = wire::callsignKey(stations.callee);
     const auto deaf = static_cast<std::uint8_t>(trial.child("signature class").next() >> 60U);
     const bool answer = role == Role::Answer;
     const wire::Signature word{role, callee, deaf, answer ? std::optional(code) : std::nullopt};
     const auto info = wire::packSignature(word);
-    const auto own = answer ? wire::callsignKey(stationCall(kSender)) : calleeKey();
+    const auto own = answer ? wire::callsignKey(stations.caller) : callee_key;
     return {.request = {.kind = answer ? session::Acceptance::FromPeer
                                        : session::Acceptance::FirstContact,
                         .peer = answer ? callee : wire::kNoStation,
                         .signature_calls = !answer,
                         .answer_from = answer ? callee : wire::kNoStation,
-                        .keys = {own, calleeKey()}},
+                        .keys = {own, callee_key}},
             .code = tx::signatureCode(role),
             .info = {info.begin(), info.end()},
             .audio = render(tx::signatureTxFrame(word))};
@@ -64,8 +67,9 @@ Sent signature(Role role, wire::ControlCode code, const sim::Random& trial) {
 
 // Frame 3 is heard at first contact, before the caller has been identified.
 // The receiver knows only the code the answer signature selected, never the seq.
-Sent third(wire::ControlCode code, const sim::Random& trial) {
+Sent third(wire::ControlCode code, const sim::Random& trial, const TrialStations& stations) {
     const auto spec = tx::shortCallCode(code);
+    const auto callee_key = wire::callsignKey(stations.callee);
     if (!spec) throw std::invalid_argument("unassigned frame 3 code");
     auto fields = trial.child("short connect fields");
     const auto seq = static_cast<std::uint16_t>(fields.next() >> 48U);
@@ -76,20 +80,22 @@ Sent third(wire::ControlCode code, const sim::Random& trial) {
         .deaf_after_ms = static_cast<std::uint16_t>(10 * (fields.next() >> 56U)),
         .answer_code =
             (fields.next() >> 63U) != 0 ? wire::ControlCode::Bits224 : wire::ControlCode::Bits336};
-    const wire::ControlFrame frame{seq, wire::hashCallsign(stationCall(kSender)),
-                                   wire::hashCallsign(stationCall(kReceiver)), body};
+    const wire::ControlFrame frame{seq, wire::hashCallsign(stations.caller),
+                                   wire::hashCallsign(stations.callee), body};
     return {.request = {.kind = session::Acceptance::FirstContact,
                         .short_code = code,
-                        .keys = {calleeKey(), calleeKey()}},
+                        .keys = {callee_key, callee_key}},
             .code = *spec,
-            .info = controlBlock(frame),
-            .audio = render(tx::controlTxFrame(frame, tx::kControlModulation, code, calleeKey()))};
+            .info = controlBlock(frame, callee_key),
+            .audio = render(tx::controlTxFrame(frame, tx::kControlModulation, code, callee_key))};
 }
 
-bool readOne(const Sent& sent, const FrameSetup& channel, std::uint64_t seed) {
+bool readOne(const Sent& sent, const TrialStations& stations, const FrameSetup& channel,
+             std::uint64_t seed) {
     const auto config = stationConfigs(channel)[1];
     const bool at_caller = sent.request.answer_from != wire::kNoStation;
     auto settings = sweep::stationSettings(at_caller ? kSender : kReceiver, config, seed);
+    settings.callsign = at_caller ? stations.caller : stations.callee;
     settings.short_attempts = 1;
     const engine::ReadingStation station{wire::hashCallsign(settings.callsign),
                                          engine::readBudget(settings)};
@@ -123,16 +129,19 @@ bool shortDecoded(const Reception& heard, const fec::CodeSpec& code,
 
 ShortResult ShortRunner::run(std::uint64_t seed) const {
     const sim::Random trial(seed);
+    const auto stations = drawStations(seed);
     FrameSetup channel{};
     channel.fading = point_.fading;
     channel.snr_db = point_.snr_db;
     // Recreate both cards and the path from the same seed at the same sample.
     // A longer frame consumes more of that draw but cannot shift the next trial.
     const auto air = trial.child("air").next();
-    ShortResult result{.signature = std::nullopt,
-                       .frame3 = readOne(third(point_.code, trial), channel, air)};
+    ShortResult result{
+        .signature = std::nullopt,
+        .frame3 = readOne(third(point_.code, trial, stations), stations, channel, air)};
     if (point_.role)
-        result.signature = readOne(signature(*point_.role, point_.code, trial), channel, air);
+        result.signature =
+            readOne(signature(*point_.role, point_.code, trial, stations), stations, channel, air);
     return result;
 }
 

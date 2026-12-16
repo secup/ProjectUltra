@@ -875,7 +875,8 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
 The pilot reads frame 3 alone. A comparison reads it and a call or answer signature
 on separate copies of the same channel draw. Each copy starts both cards, the path and
 the noise at the same sample and seed. The signature class and ShortConnect fields use
-independent streams. Both receivers use the station's bounded detector and read budget.
+independent streams. The trial draws one fresh caller and callee for both frames.
+Both receivers use the station's bounded detector and read budget.
 Only the awaited signature's hash is pinned. The callee knows the frame 3 code it named
 and verifies the frame under its own callsign key.
 
@@ -898,6 +899,14 @@ A valid signature and an unrelated station with the same hash must each provoke 
 An unrelated hash and the opposite role at the expected hash must each reach the receiver
 without provoking one. These controls exercise the counter separately from registered trials.
 A final FrameHeard event alone does not measure the decoder's work.
+
+The mixture draws the transmission before the listener runs. Of 60 equally likely
+tickets, 14 go to each DATA rung from 1 to 3, and three each to Connect, ConnectAck,
+Disconnect, Ident and each signature role. The caller and callee use fresh synthetic
+callsigns. Their hashes differ from one another and from both the listener and its
+silent peer. The DATA member and full controls use that call's callee-bound keys.
+Independent draws choose the listening mode, channel, SNR, signature class and answer
+code. The test checks repeatable audio for all nine kinds without scoring any trials.
 
 ### DATA and control sweeps
 

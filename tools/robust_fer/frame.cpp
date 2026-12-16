@@ -211,6 +211,10 @@ FrameRunner::FrameRunner(const FrameSetup& setup)
       codec_(shape_.code),
       shapes_(engine::stationShapes()) {}
 
+std::vector<float> FrameRunner::dataAudio(std::uint64_t seed, std::uint32_t key) const {
+    return burstAudio(drawBlock(seed, key));
+}
+
 // The burst a station keys for one DATA frame (tx::renderJob, a RobustBurst under PTT: no lead-in),
 // its chirp UpDown (link's mark before any rung change), at the stations' peak.
 std::vector<float> FrameRunner::burstAudio(std::span<const std::uint8_t> block) const {

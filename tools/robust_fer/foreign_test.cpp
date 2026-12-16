@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "robust_fer/frame.hpp"
+#include "robust_fer/traffic.hpp"
 #include "sweep_common/stations.hpp"
 #include "tx/signature_tx.hpp"
 #include "tx/tx_job.hpp"
@@ -53,6 +54,7 @@ void check(bool window, Role role, const char* address, bool expected) {
 }  // namespace
 
 int foreignSelfTest() {
+    checkTraffic();
     const auto twin = stationCall(kTwin);
     const auto wanted = stationCall(kReceiver);
     require(twin != wanted && wire::hashCallsign(twin) == wire::hashCallsign(wanted),
