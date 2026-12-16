@@ -42,12 +42,12 @@ struct DecodeCosts {
 
 // The slowest supported station's (a Pi 5), measured loaded and scaled to its throttled clock
 // (engine.md, Decode costs). Robust rows in phy::kRobustModulations' order: 16-FSK, DBPSK, DQPSK,
-// spread; DBPSK's and DQPSK's are 16-FSK's until they are timed.
+// spread; DBPSK's is 16-FSK's, unmeasured (no v2 station sends DBPSK).
 inline constexpr DecodeCosts kSlowestStationDecodeCosts{
     .ofdm = {.read = 18'144, .reread = 19'152},
     .robust = {{{.read = 3'541, .pass = 339},
                 {.read = 3'541, .pass = 339},
-                {.read = 3'541, .pass = 339},
+                {.read = 2'816, .pass = 963},
                 {.read = 13'838, .pass = 785}}}};
 
 struct StationSettings {
