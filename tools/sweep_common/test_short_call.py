@@ -178,7 +178,7 @@ class OutcomeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = os.path.join(work, "bad.csv")
             write_rows(path, [self.full, self.short._replace(file_bytes=4096)])
-            with self.assertRaisesRegex(ValueError, "seed reused"):
+            with self.assertRaisesRegex(ValueError, r"bad\.csv:3: seed reused"):
                 study.read([path])
             for bad in (first, header, header + first + first, header + "partial\n",
                         header.replace("file_bytes", "tool") + first,
@@ -192,6 +192,15 @@ class OutcomeTests(unittest.TestCase):
                     file.write(bad)
                 with self.assertRaises(ValueError):
                     study.read([path])
+
+    def test_later_file_reports_its_own_line_number(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = os.path.join(work, "later.csv")
+            write_rows(path, [self.full._replace(seed=600)])
+            with open(path, "a", encoding="utf-8") as file:
+                file.write('"unfinished\n')
+            with self.assertRaisesRegex(ValueError, r"later\.csv:3:"):
+                study.read([CASES, path])
 
     def test_missing_pair_or_call(self):
         with self.assertRaises(ValueError):

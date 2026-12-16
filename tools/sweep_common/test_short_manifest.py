@@ -58,7 +58,7 @@ class ManifestTests(unittest.TestCase):
         # Removing the first failed pair would promote a later success to 92/100.
         result = self.run_plan(trials[2:], plan)
         self.assertEqual(result.returncode, 1)
-        self.assertIn("missing awgn_0 seed 100", result.stderr)
+        self.assertIn("manifest line 2: missing awgn_0 seed 100", result.stderr)
         self.assertFalse(result.stdout)
 
     def test_full_only_topup_is_always_invalid(self):

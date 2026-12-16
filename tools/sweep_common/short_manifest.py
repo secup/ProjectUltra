@@ -1,6 +1,7 @@
 """The short-call plan. Compare every planned arm and call with the recorded outcomes."""
 import csv
 from collections import defaultdict
+from itertools import product
 
 CHANNELS = {"awgn": (-12, -6, 0, 10), "good": (-8, 0, 10), "moderate": (0, 10), "poor": (10,)}
 CONTENTION = ("crossed", "two_callers", "two_calls", "shared_hash")
@@ -132,6 +133,28 @@ def unsigned(text):
     return int(text)
 
 
+def check_block(fields, seeds, pending):
+    """Consume every planned outcome for one contiguous seed range."""
+    if len(fields) != len(HEADER):
+        raise ValueError("wrong column count")
+    size, cell, start, count, labels, calls = fields
+    size, start, count = map(unsigned, (size, start, count))
+    arms, n = layout(size, cell)
+    if labels != "+".join(f"{a}{b}" for a, b in arms) or calls != str(n):
+        raise ValueError(f"{cell}: wrong arms or calls")
+    if not count or start + count - 1 > MAX_SEED:
+        raise ValueError("invalid seed range")
+    for seed in range(start, start + count):
+        if seed in seeds:
+            raise ValueError(f"overlapping seed {seed}")
+        seeds.add(seed)
+        for arm, call in product(arms, range(n)):
+            key = size, cell, seed, arm, call
+            if key not in pending:
+                raise ValueError(f"missing {cell} seed {seed} arm {arm} call {call}")
+            pending.remove(key)
+
+
 def check(source, rows):
     """Check all planned keys against the supplied outcomes."""
     pending = {(r.file_bytes, r.cell, r.seed, (r.caller_short, r.callee_short), r.call)
@@ -144,25 +167,7 @@ def check(source, rows):
             raise ValueError("wrong header")
         seeds = set()
         for fields in reader:
-            if len(fields) != len(HEADER):
-                raise ValueError("wrong column count")
-            size, cell, start, count, labels, calls = fields
-            size, start, count = map(unsigned, (size, start, count))
-            arms, n = layout(size, cell)
-            if labels != "+".join(f"{a}{b}" for a, b in arms) or calls != str(n):
-                raise ValueError(f"{cell}: wrong arms or calls")
-            if not count or start + count - 1 > MAX_SEED:
-                raise ValueError("invalid seed range")
-            for seed in range(start, start + count):
-                if seed in seeds:
-                    raise ValueError(f"overlapping seed {seed}")
-                seeds.add(seed)
-                for arm in arms:
-                    for call in range(n):
-                        key = size, cell, seed, arm, call
-                        if key not in pending:
-                            raise ValueError(f"missing {cell} seed {seed} arm {arm} call {call}")
-                        pending.remove(key)
+            check_block(fields, seeds, pending)
         if not seeds:
             raise ValueError("empty plan")
         if pending:

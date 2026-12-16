@@ -65,6 +65,11 @@ class ForeignTests(unittest.TestCase):
                          study.Reading("r", "test", "1060000", "1", "call", "")]
         write(self.side, study.SIDE, self.readings)
 
+    def test_reading_field_count_reports_the_source(self):
+        write(self.side, study.SIDE, [self.readings[0], self.readings[1][:-1]])
+        with self.assertRaisesRegex(ValueError, r"margins\.csv:3: wrong field count"):
+            list(study.records([self.side], study.SIDE, study.Reading))
+
     def test_full_roster(self):
         rows = (example(kind, seed) for kind, (start, n) in study.BLOCKS.items()
                 for seed in range(start, start + n))

@@ -3,7 +3,6 @@
 See docs/design/tools.md for the CSV, pairing rules and the order of the bootstrap states."""
 import argparse
 import contextlib
-import csv
 import io
 import itertools
 import math
@@ -15,6 +14,7 @@ from fractions import Fraction
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sweep_statistics as stats  # noqa: E402
+from short_csv import table  # noqa: E402
 import short_manifest as manifest  # noqa: E402
 from short_manifest import (CHANNELS, CODE_CELLS, GRID, MESSAGE, PRIMARY,  # noqa: E402
                             TRANSFER, arm, paired, top_up, unsigned as integer, validate)
@@ -103,23 +103,17 @@ def read(paths):
     """A seed belongs to just one trial across files. Arms and both calls share that trial."""
     seeds, rows = {}, {}
     for path in paths:
-        with open(path, newline="", encoding="utf-8") as file:
-            reader = csv.reader(file, strict=True)
-            try:
-                if next(reader, None) != HEADER:
-                    raise ValueError("wrong header")
-                for fields in reader:
-                    r = parse(fields)
-                    validate(r)
-                    cell = r.file_bytes, r.cell
-                    if seeds.setdefault(r.seed, cell) != cell:
-                        raise ValueError("seed reused across trials")
-                    key = r.file_bytes, r.cell, r.seed, r.call, arm(r)
-                    if key in rows:
-                        raise ValueError("duplicate arm")
-                    rows[key] = r
-            except (ValueError, csv.Error) as error:
-                raise ValueError(f"{path}:{reader.line_num}: {error}") from error
+        with table(path, HEADER) as reader:
+            for fields in reader:
+                r = parse(fields)
+                validate(r)
+                cell = r.file_bytes, r.cell
+                if seeds.setdefault(r.seed, cell) != cell:
+                    raise ValueError("seed reused across trials")
+                key = r.file_bytes, r.cell, r.seed, r.call, arm(r)
+                if key in rows:
+                    raise ValueError("duplicate arm")
+                rows[key] = r
     if not rows:
         raise ValueError("no outcomes")
     return [rows[key] for key in sorted(rows)]

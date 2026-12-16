@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Question 1. Audit the complete station trials before reporting unsolicited replies."""
 import argparse
-import csv
 import math
+import os
 import re
 import sys
 from collections import Counter, defaultdict, namedtuple
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from short_csv import table  # noqa: E402
 
 HEADER = ("run_id,cell,seed,kind,type,channel,snr_db,mode,station_hash,deaf_class,answer_bits,"
           "wanted_snr_db,foreign_tx,chirps,candidates,decode_reads,decode_rereads,wrong_accepts,"
@@ -46,17 +50,11 @@ def margin(field):
 
 def records(paths, header, row_type):
     for path in paths:
-        with open(path, newline="", encoding="utf-8") as file:
-            reader = csv.reader(file, strict=True)
-            try:
-                if next(reader, None) != header:
-                    raise ValueError("wrong header")
-                for fields in reader:
-                    if len(fields) != len(header):
-                        raise ValueError("wrong field count")
-                    yield row_type(*fields)
-            except (csv.Error, ValueError) as error:
-                raise ValueError(f"{path}:{reader.line_num}: {error}") from error
+        with table(path, header) as reader:
+            for fields in reader:
+                if len(fields) != len(header):
+                    raise ValueError("wrong field count")
+                yield row_type(*fields)
 
 
 def check_address(row, seed):

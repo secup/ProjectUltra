@@ -67,7 +67,7 @@ class PairTests(unittest.TestCase):
                 row = good.copy()
                 row[i] = value
                 write(path, [row])
-                with self.subTest(index=i), self.assertRaises(ValueError):
+                with self.subTest(index=i), self.assertRaisesRegex(ValueError, r"test\.csv:2:"):
                     study.read([path], [point])
 
     def test_complete_map_and_tango_direction(self):

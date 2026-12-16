@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Question 2. Pick four pilot points, then check all eight paired comparisons."""
 import argparse
-import csv
 import os
 import re
 import sys
@@ -11,6 +10,7 @@ from fractions import Fraction
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sweep_statistics as stats  # noqa: E402
+from short_csv import table  # noqa: E402
 
 HEADER = "run_id,cell,seed,role,channel,snr_db,code,sig_decoded,f3_decoded".split(",")
 Block = namedtuple("Block", "role channel db first count")
@@ -55,30 +55,24 @@ def read(paths, blocks):
     pending = {seed: b for b in blocks for seed in range(b.first, b.first + b.count)}
     counts = {b: Counter() for b in blocks}
     for path in paths:
-        with open(path, newline="", encoding="utf-8") as file:
-            reader = csv.reader(file, strict=True)
-            try:
-                if next(reader, None) != HEADER:
-                    raise ValueError("wrong header")
-                for fields in reader:
-                    run, cell, seed, role, channel, db, code, sig, third = fields
-                    if not run or not re.fullmatch(r"[A-Za-z0-9_-]+", cell):
-                        raise ValueError("invalid run or cell")
-                    if not seed.isascii() or not seed.isdecimal():
-                        raise ValueError("invalid seed")
-                    point = pending.pop(int(seed), None)
-                    if point is None:
-                        raise ValueError(f"duplicate or unplanned seed {seed}")
-                    if ((role, channel, code) != (point.role, point.channel, "336")
-                            or not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", db)
-                            or Fraction(db) != point.db):
-                        raise ValueError(f"wrong point or code for seed {seed}")
-                    allowed = ("",) if role == "pilot" else ("0", "1")
-                    if sig not in allowed or third not in ("0", "1"):
-                        raise ValueError("invalid or missing verdict")
-                    counts[point][third == "1", sig == "1"] += 1
-            except (ValueError, csv.Error) as error:
-                raise ValueError(f"{path}:{reader.line_num}: {error}") from error
+        with table(path, HEADER) as reader:
+            for fields in reader:
+                run, cell, seed, role, channel, db, code, sig, third = fields
+                if not run or not re.fullmatch(r"[A-Za-z0-9_-]+", cell):
+                    raise ValueError("invalid run or cell")
+                if not seed.isascii() or not seed.isdecimal():
+                    raise ValueError("invalid seed")
+                point = pending.pop(int(seed), None)
+                if point is None:
+                    raise ValueError(f"duplicate or unplanned seed {seed}")
+                if ((role, channel, code) != (point.role, point.channel, "336")
+                        or not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", db)
+                        or Fraction(db) != point.db):
+                    raise ValueError(f"wrong point or code for seed {seed}")
+                allowed = ("",) if role == "pilot" else ("0", "1")
+                if sig not in allowed or third not in ("0", "1"):
+                    raise ValueError("invalid or missing verdict")
+                counts[point][third == "1", sig == "1"] += 1
     if pending:
         raise ValueError(f"missing seed {min(pending)} ({len(pending)} absent)")
     return counts
