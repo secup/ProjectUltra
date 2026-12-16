@@ -31,7 +31,14 @@ that, and `tx` makes it audio.
   - `controlCode(modulation, content_bytes)`: start at 648 air bits for 160 information bits or
     1296 for 320. Round up to the first multiple of both the modem's unit and 8.
     Spread uses 672 and 1344 bits. The short DQPSK test shape uses 656.
-  - `controlTxFrame(frame, modulation)`: packed, sealed with `wire::pairKey(from, to)`, encoded.
+  - `shortCallCode(choice)` maps the study's two assigned labels to 160 information
+    bits in 16 or 24 spread blocks of 14 bits. Either length gives whole bytes.
+  - `controlCode(modulation, body, selection)` determines the code of an actual frame.
+    Only ShortConnect and ShortConnectAck take a selection. Both require one on spread.
+    The preceding turn selects the code, so a request's answer code affects only its reply.
+    Invalid combinations return no code.
+  - `controlTxFrame(frame, modulation, selection)` uses that same check before packing,
+    sealing with `wire::pairKey(from, to)` and encoding. A refused frame never enters a job.
   - `robustFrameSamples(modulation, air_bits)`: the frame's length on the air (chirp, symbols,
     peak control's tail), equal to `robustFrame`'s size. session times exchanges with it.
   - `robustBurstSamples(modulation, air_bits, members)`: a robust burst's length (one chirp, every

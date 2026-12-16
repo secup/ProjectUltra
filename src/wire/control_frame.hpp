@@ -1,8 +1,9 @@
 #pragma once
 
 // Every control frame, as typed fields: nothing outside wire reads or writes a frame's bytes. A
-// control frame's content is 16 bytes (with its CRC, a 160-bit turbo block in 648 air bits) or,
-// for the three kinds that carry a callsign, 36 bytes (a 320-bit block in 648 or 1296 air bits).
+// control frame's content is 16 bytes (with its CRC, a 160-bit block) or, for the three
+// kinds carrying a callsign, 36 bytes (320 bits). On spread the full exchange uses 672
+// and 1344 air bits respectively. The two short-call kinds require a separate code.
 // Byte layouts are in docs/design/wire.md.
 
 #include <cstddef>
@@ -79,8 +80,40 @@ struct Descriptor {
     std::uint8_t move_epoch;    // 0..3
 };
 
-using FrameBody = std::variant<Connect, ConnectAck, Ident, ConnectNak, ModeChange, Disconnect,
-                               TurnOver, TurnRequest, FileCancel, Descriptor>;
+// The answer signature selects the code for ShortConnect. Its answer_code selects
+// the code for ShortConnectAck. These choices are independent of the DATA rung.
+enum class ControlCode : std::uint8_t { Bits224 = 1, Bits336 = 2 };
+
+// The 256 values in 10 ms units fit 16 classes when each nonzero class spans
+// 17 ticks. Round up so the class never promises an earlier reply.
+constexpr std::uint8_t deafAfterClass(std::uint8_t ticks) {
+    return static_cast<std::uint8_t>((ticks + 16) / 17);
+}
+
+struct ShortConnect {
+    std::uint8_t waveform_mask;
+    RungCode forced_rung;
+    std::uint8_t forced_codewords;
+    std::uint16_t deaf_after_ms;
+    ControlCode answer_code;  // the reply's code
+};
+
+struct ShortConnectAck {
+    RungCode rung;  // a DATA rung from the catalog
+    std::uint8_t codewords;
+    float selection_snr_db;
+    ChannelVerdict channel;
+    std::uint16_t deaf_after_ms;
+};
+
+using FrameBody =
+    std::variant<Connect, ConnectAck, Ident, ConnectNak, ModeChange, Disconnect, TurnOver,
+                 TurnRequest, FileCancel, Descriptor, ShortConnect, ShortConnectAck>;
+
+inline bool isShortCall(const FrameBody& body) {
+    return std::holds_alternative<ShortConnect>(body) ||
+           std::holds_alternative<ShortConnectAck>(body);
+}
 
 struct ControlFrame {
     std::uint16_t seq;
@@ -88,6 +121,10 @@ struct ControlFrame {
     StationHash to;
     FrameBody body;
 };
+
+// The two short-call study kinds require distinct unicast stations and assigned
+// choices. Both the parser and the transmitter check these fields.
+bool validShortCall(const ControlFrame& frame);
 
 // kShortContentBytes or kLongContentBytes: the content size of a frame with this body.
 std::size_t controlContentBytes(const FrameBody& body);

@@ -13,10 +13,6 @@ namespace ultra::rx {
 using Acceptance =
     std::function<bool(std::span<const std::uint8_t> info, const fec::CodeSpec& code)>;
 
-constexpr bool sameCode(const fec::CodeSpec& a, const fec::CodeSpec& b) {
-    return a.info_bits == b.info_bits && a.air_bits == b.air_bits;
-}
-
 // The codec owns its code. Bind it to the judge for the duration of this synchronous decode,
 // including every iteration, without copying the function or retaining a pointer to a candidate.
 struct CheckedDecoder {

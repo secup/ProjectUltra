@@ -18,6 +18,7 @@ namespace ultra::fec {
 struct CodeSpec {
     std::size_t info_bits;
     std::size_t air_bits;
+    bool operator==(const CodeSpec&) const = default;
 };
 
 // Whether a candidate information block (MSB-first bytes) is the one that was sent. The decoder

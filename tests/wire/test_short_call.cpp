@@ -1,0 +1,189 @@
+// Short-call study. Independent sealed vectors use
+// the nine-byte whitening head and a bit-at-a-time reflected CRC-32C.
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <variant>
+
+#include "base/splitmix64.hpp"
+#include "check.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/info_block.hpp"
+#include "wire/known_block.hpp"
+
+namespace ultra::wire {
+
+namespace {
+
+using Content = std::array<std::uint8_t, kShortContentBytes>;
+using Block = std::array<std::uint8_t, kShortContentBytes + kCrcBytes>;
+
+constexpr StationHash kCaller{0xb4dc2c};
+constexpr StationHash kAnswerer{0xeffaa8};
+constexpr std::uint16_t kSeq = 0x0102;
+
+constexpr ControlFrame kCall{kSeq, kCaller, kAnswerer,
+                             ShortConnect{0x0a, kNoRung, 0, 450, ControlCode::Bits224}};
+constexpr ControlFrame kAnswer{
+    kSeq, kAnswerer, kCaller,
+    ShortConnectAck{RungCode{1}, 1, 0.0F, ChannelVerdict::Unmeasured, 170}};
+
+Content packed(const ControlFrame& frame) {
+    Content out{};
+    packControl(frame, out);
+    return out;
+}
+
+void checkVector(const ControlFrame& frame, std::uint32_t expected_key, const Content& content,
+                 const Block& expected) {
+    CHECK(packed(frame) == content);
+    const auto read = parseControl(content);
+    CHECK(read && read->body.index() == frame.body.index() && packed(*read) == content);
+    Block block{};
+    const auto key = pairKey(frame.from, frame.to);
+    CHECK(key == expected_key);
+    const auto other = pairKey(frame.to, frame.from);
+    sealInfoBlock(content, key, block);
+    CHECK(block == expected);
+    CHECK(infoBlockAccepts(block, &key) && !infoBlockAccepts(block, &other));
+    CHECK(!firstContactAccepts(block, &frame.to));
+}
+
+bool acceptedWith(Content content, std::size_t at, std::uint8_t value) {
+    content[at] = value;
+    return parseControl(content).has_value();
+}
+
+bool agrees(const KnownBits& known, const ControlFrame& frame) {
+    Block block{};
+    sealInfoBlock(packed(frame), pairKey(frame.from, frame.to), block);
+    if (known.mask.size() != block.size() || known.values.size() != block.size()) return false;
+    for (std::size_t i = 0; i < block.size(); ++i)
+        if ((block[i] & known.mask[i]) != known.values[i]) return false;
+    return true;
+}
+
+}  // namespace
+
+ULTRA_TEST(theShortCallAndAnswerMatchThePinnedBytes) {
+    checkVector(kCall, 0x034f7875U,
+                {0x0a, 0x01, 0x02, 0xb4, 0xdc, 0x2c, 0xef, 0xfa, 0xa8, 0x0a, 0x00, 0x00, 0x2d, 0x01,
+                 0x00, 0x00},
+                {0x59, 0xc3, 0xbc, 0x38, 0x9d, 0x6c, 0xa3, 0x0e, 0x75, 0xe2,
+                 0x50, 0xbf, 0xbb, 0x5a, 0xc7, 0xce, 0xb3, 0xd0, 0x08, 0x37});
+    checkVector(kAnswer, 0x77e4d5b8U,
+                {0x0b, 0x01, 0x02, 0xef, 0xfa, 0xa8, 0xb4, 0xdc, 0x2c, 0x01, 0x01, 0x50, 0x00, 0x11,
+                 0x00, 0x00},
+                {0x58, 0xc3, 0xbc, 0x63, 0xbb, 0xe8, 0xf8, 0x28, 0xf1, 0xed,
+                 0x08, 0x9b, 0x9a, 0x23, 0xc0, 0xb7, 0x1a, 0xbe, 0x7f, 0x30});
+}
+
+ULTRA_TEST(aShortCallRequiresAnAssignedCodeAndTheAnswerNamesARealRung) {
+    const Content call = packed(kCall);
+    const Content answer = packed(kAnswer);
+    for (unsigned i = 0; i < 256; ++i) {
+        const auto byte = static_cast<std::uint8_t>(i);
+        CHECK(acceptedWith(call, 9, byte) == ((i & 0xf1U) == 0));
+        CHECK(acceptedWith(call, 10, byte) == (i <= kMaxRungCode));
+        CHECK(acceptedWith(call, 13, byte) == (i == 1 || i == 2));
+        CHECK(acceptedWith(answer, 9, byte) == (rungOfCode(RungCode{byte}) != nullptr));
+        CHECK(acceptedWith(answer, 12, byte) == (i <= 3));
+    }
+    for (const auto& content : {call, answer}) {
+        CHECK(!acceptedWith(content, 14, 1) && !acceptedWith(content, 15, 1));
+        Content crossed = content;
+        std::copy_n(content.begin() + 3, 3, crossed.begin() + 6);
+        CHECK(!parseControl(crossed));
+        std::fill(crossed.begin() + 6, crossed.begin() + 9, std::uint8_t{0xff});
+        CHECK(!parseControl(crossed));
+        std::fill(crossed.begin() + 6, crossed.begin() + 9, std::uint8_t{0});
+        CHECK(!parseControl(crossed));
+        Content silent = content;
+        std::fill(silent.begin() + 3, silent.begin() + 6, std::uint8_t{0});
+        CHECK(!parseControl(silent));
+    }
+}
+
+ULTRA_TEST(theDeafTimeUsesTheWholeByteAndRoundsUpToTheFirstSafeClass) {
+    for (unsigned i = 0; i < 256; ++i) {
+        const auto value = static_cast<std::uint8_t>(i);
+        const unsigned group = deafAfterClass(value);
+        CHECK(group <= 15 && group * 17 >= i);
+        CHECK(group == 0 ? i == 0 : (group - 1) * 17 < i);
+        auto call = kCall;
+        auto answer = kAnswer;
+        const auto ms = static_cast<std::uint16_t>(i == 0 ? 0 : 10 * i - 9);
+        std::get<ShortConnect>(call.body).deaf_after_ms = ms;
+        std::get<ShortConnectAck>(answer.body).deaf_after_ms = ms;
+        const Content third = packed(call);
+        const Content fourth = packed(answer);
+        CHECK(third[12] == value && fourth[13] == value);
+        const auto a = parseControl(third);
+        const auto b = parseControl(fourth);
+        CHECK(a && std::get<ShortConnect>(a->body).deaf_after_ms == i * 10);
+        CHECK(b && std::get<ShortConnectAck>(b->body).deaf_after_ms == i * 10);
+    }
+}
+
+// The kind and destination survive an unknown whitening seed. Even the two
+// padding bytes have to stay free without the sender and sequence.
+ULTRA_TEST(aShortRequestPinsOnlyThirtyTwoBits) {
+    Content mask{};
+    mask[0] = mask[6] = mask[7] = mask[8] = mask[14] = mask[15] = 0xff;
+    const KnownBits known = knownBlock(packed(kCall), mask, pairKey(kCaller, kAnswerer));
+    const Block expected{0xff, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff};
+    const Block values{0x59, 0, 0, 0, 0, 0, 0xa3, 0x0e, 0x75};
+    CHECK(std::ranges::equal(known.mask, expected));
+    CHECK(std::ranges::equal(known.values, values));
+    std::uint64_t seed = 1;
+    for (unsigned i = 0; i < 256; ++i) {
+        ControlFrame call = kCall;
+        call.from = StationHash{1U + i};
+        call.seq = static_cast<std::uint16_t>(splitmix64Next(seed));
+        auto& fields = std::get<ShortConnect>(call.body);
+        fields.forced_codewords = static_cast<std::uint8_t>(splitmix64Next(seed));
+        fields.deaf_after_ms = static_cast<std::uint16_t>(10 * i);
+        fields.answer_code = i % 2 == 0 ? ControlCode::Bits224 : ControlCode::Bits336;
+        CHECK(agrees(known, call));
+    }
+    auto other = kCall;
+    other.to = StationHash{1};
+    CHECK(!agrees(known, other));
+    CHECK(!agrees(known, kAnswer));
+}
+
+// The caller knows the entire reply header, so its padding is predictable too.
+// The four CRC bytes stay free in both directions.
+ULTRA_TEST(aShortReplyPinsOnlyEightyEightBits) {
+    Content mask{};
+    std::fill_n(mask.begin(), 9, std::uint8_t{0xff});
+    mask[14] = mask[15] = 0xff;
+    const KnownBits known = knownBlock(packed(kAnswer), mask, pairKey(kAnswerer, kCaller));
+    Block expected{};
+    std::copy(mask.begin(), mask.end(), expected.begin());
+    const Block values{0x58, 0xc3, 0xbc, 0x63, 0xbb, 0xe8, 0xf8, 0x28,
+                       0xf1, 0,    0,    0,    0,    0,    0xc0, 0xb7};
+    CHECK(std::ranges::equal(known.mask, expected));
+    CHECK(std::ranges::equal(known.values, values));
+    std::uint64_t seed = 2;
+    for (unsigned i = 0; i < 256; ++i) {
+        auto answer = kAnswer;
+        auto& fields = std::get<ShortConnectAck>(answer.body);
+        fields.rung = kRungs[i % kRungs.size()].code;
+        fields.codewords = static_cast<std::uint8_t>(splitmix64Next(seed));
+        fields.selection_snr_db = kMinFrameSnrDb + static_cast<float>(i) * 0.25F;
+        fields.channel = static_cast<ChannelVerdict>(i % 4);
+        fields.deaf_after_ms = static_cast<std::uint16_t>(splitmix64Next(seed) % 2551);
+        CHECK(agrees(known, answer));
+    }
+    auto stale = kAnswer;
+    ++stale.seq;
+    CHECK(!agrees(known, stale));
+    auto echo = kAnswer;
+    std::swap(echo.from, echo.to);
+    CHECK(!agrees(known, echo));
+}
+
+}  // namespace ultra::wire

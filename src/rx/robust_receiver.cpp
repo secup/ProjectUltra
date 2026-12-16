@@ -271,7 +271,7 @@ void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) 
     accepts_ = &candidate.expected.accepts;
     known_ = nullptr;
     for (const KnownBlock& known : candidate.expected.known) {
-        if (sameCode(known.code, shapes_[shape].code)) known_ = &known;
+        if (known.code == shapes_[shape].code) known_ = &known;
     }
 }
 

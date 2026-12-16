@@ -18,7 +18,7 @@ std::optional<RungCode> rungOfShape(Modulation modulation, const fec::CodeSpec& 
     for (const Rung& rung : kRungs) {
         if (rung.waveform != Waveform::Ofdm || rung.modulation != modulation) continue;
         const fec::CodeSpec ofdm = ofdmDataCode(rung);
-        if (ofdm.info_bits == code.info_bits && ofdm.air_bits == code.air_bits) return rung.code;
+        if (ofdm == code) return rung.code;
     }
     return std::nullopt;
 }

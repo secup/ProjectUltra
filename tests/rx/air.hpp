@@ -222,9 +222,7 @@ inline Score score(const Transmission& sent, std::size_t delay, std::span<const 
                std::abs(static_cast<double>(event.evidence.start) - start) <=
                    0.5 * static_cast<double>(phy::kRobustSymbolSamples) &&
                event.modulation == sent.shapes[frame].modulation &&
-               event.code.info_bits == sent.shapes[frame].code.info_bits &&
-               event.code.air_bits == sent.shapes[frame].code.air_bits &&
-               event.info == sent.infos[frame];
+               event.code == sent.shapes[frame].code && event.info == sent.infos[frame];
     };
     for (const RxEvent& event : events) {
         if (event.kind != RxEventKind::FrameDecoded) continue;

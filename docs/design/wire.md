@@ -25,7 +25,7 @@ outside `wire` reads or writes frame bytes.
 - **`wire/control_frame.hpp`:**
   - `ControlFrame {seq, from, to, body}`;
   - `FrameBody`, a variant of one struct per kind: Connect, ConnectAck, Ident, ConnectNak, ModeChange,
-    Disconnect, TurnOver, TurnRequest, FileCancel, Descriptor;
+    Disconnect, TurnOver, TurnRequest, FileCancel, Descriptor, ShortConnect and ShortConnectAck.
   - `controlContentBytes`, `packControl`, `parseControl`.
 - **`wire/known_block.hpp`:** `KnownBits {values, mask}`, `knownBlock(content, content_mask, key)`
   and `knownConnectAck(seq, answerer, caller)` (see Known bits).
@@ -58,9 +58,10 @@ Multi-byte fields are big-endian. A frame's content is whitened, then followed b
 
 The tests pin these against an independent implementation.
 
-**Control frames.** A short frame is 16 bytes: with its CRC, a 160-bit turbo block in 648 air bits.
-Connect, ConnectAck and Ident are long frames of 36 bytes: a 320-bit block in 1296 air bits on the
-robust connect, or 648 on the fast one.
+**Control frames.** Short frames carry 16 content bytes and a CRC in a 160-bit block.
+Connect, ConnectAck and Ident carry 36 content bytes and a CRC in a 320-bit block.
+On spread, Disconnect uses 672 air bits and the full call uses 1344 per long frame.
+The OFDM descriptor keeps its 648 air bits. The short-call study has separate codes.
 
 | Bytes | Field |
 | --- | --- |
@@ -85,11 +86,31 @@ Kind fields, in order, one byte each unless noted:
   (2: bits 0-12, 13-14).
 - **Disconnect, TurnOver, TurnRequest and FileCancel:** none.
 
+**Short-call study.** These two kinds use the nine-byte header, whitening and directional
+pair key above. They require distinct unicast stations. Neither is a first contact.
+The live session does not select these codes.
+
+| Byte | ShortConnect (kind 10) | ShortConnectAck (kind 11) |
+| --- | --- | --- |
+| 9 | Waveform mask, bit zero reserved | DATA rung from the catalog |
+| 10 | Forced rung | Codewords |
+| 11 | Forced codewords | Selection SNR |
+| 12 | Caller deaf time | Channel verdict |
+| 13 | Code for the reply, high four bits zero | Answerer deaf time, all eight bits |
+| 14–15 | Zero | Zero |
+
+The request uses the answer signature's choice. Its own `ControlCode` selects the
+reply. Only labels 1 and 2 are assigned in the study, for 224 and 336 air bits.
+They are independent of the DATA rung. The response must name a real rung.
+Field encodings follow Connect and ConnectAck. `deafAfterClass` rounds the byte
+of 10 ms ticks up to the next multiple of 17 ticks, then divides by 17.
+Zero stays zero. The fifteen other classes cover the remaining 255 values.
+
 Unused bytes are zero, and a parse rejects any that aren't. Data acknowledgements are the tone
 ACK's; a control frame that needs acknowledging gets its kind with the `link` flow that needs it.
 
 A parse also rejects:
-- a sender of 0 or 0xFFFFFF, and a destination of 0 (0xFFFFFF, every station, is a destination);
+- a sender of 0 or 0xFFFFFF, or a destination of 0. Only the two study kinds also reject a broadcast destination or a self-addressed frame.
 - a long frame whose callsign does not hash to its sender: the callsign is always the sender's;
 - a short kind in a long frame and the reverse.
 
@@ -130,6 +151,11 @@ could only return the template, accepted on any waveform with any evidence.
   codewords, SNR, verdict, deaf-after) and so the CRC are not. Tests seal 2000 answers with random
   fields and check every known bit, and check that another seq, answerer or destination breaks
   them.
+- **Short-call study.** For ShortConnect only the kind and destination are known
+  (32 bits). Unknown header bits leave the body whitening unknown, including padding.
+  For ShortConnectAck the entire header and two padding bytes are known (88 bits).
+  The tests check the masks against independently sealed examples, then vary the
+  sender, sequence and body fields that remain free.
 - **A Connect retry** repeats the first: every content bit (`knownBlock` with a full mask), the
   CRC left to the decode.
 

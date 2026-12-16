@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <variant>
 
 #include "base/rung.hpp"
@@ -111,7 +112,10 @@ void CallControl::queue(JobKind kind, const wire::FrameBody& body, SampleTime no
     frame.body = body;
     tx::TxJob job;
     job.not_before = peer_ == deaf_peer_ ? std::max(not_before, deaf_peer_until_) : not_before;
-    job.frames.push_back(tx::controlTxFrame(frame, tx::kControlModulation));
+    auto encoded = tx::controlTxFrame(frame, tx::kControlModulation, std::nullopt);
+    assert(encoded.has_value());
+    if (!encoded) return;
+    job.frames.push_back(std::move(*encoded));
     jobs_.push_back(Queued{kind, exchange_, std::move(job), peer_});
 }
 
