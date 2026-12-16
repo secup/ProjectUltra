@@ -37,7 +37,7 @@ section in the same PR. The gates are SPEC's (Build order); each result is in th
 | M0 Foundations | done | builds green on Linux, macOS and Windows; the linter fails a planted breach |
 | M1 Measurement first | done | channel models reproduce ITU-R F.1487 (`docs/design/sim.md`) |
 | M2 Robust connect | done | connect on 20 of 20 seeds at -12 dB AWGN and -8 dB Good (`docs/design/tools.md`, the M2 sign-off) |
-| M3 Robust data | done | 1 KB at -10 dB AWGN on 20 of 20 seeds: 53.0 bps median with 16-FSK R1/4 at rung 1 (#165, about 2.6x v1); re-run with rung 1 on the spread modem (MSK-DSSS R3/14, the R1 verdict in `docs/design/phy.md`) and rate's pooled curves: 56.9 bps median, 43.6 minimum, 20 of 20 (seeds 68802-68821, the switch batch) |
+| M3 Robust data | done | 1 KB at -10 dB AWGN on 20 of 20 seeds: 53.0 bps median with 16-FSK at rungs 1 and 2 (#165, about 2.6x v1). With both on the spread modem (R1 and R2 verdicts, `docs/design/phy.md`, #258) and the sweep at the slowest station's decode costs: 55.2 bps on every seed (148.5 s), against 55.2 / 42.1 / 55.2 with 16-FSK at rung 2 (batch 22, #264) |
 | M4 OFDM PHY | done | every rung decodes at or below v1's measured anchors (`docs/design/phy.md`, the M4 gate) |
 | M5 OFDM link | **in progress** | the wideband matrix at or above v1 in every cell: not yet run |
 | M6 Narrowband (500 Hz) | to do | |
@@ -71,8 +71,7 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 
 | Item | State and next step | Owner |
 | --- | --- | --- |
-| M3 with both spread rungs | Batch 22: rung 2 on the spread modem (R2: SWITCH, #258; fading Δ10 +1.92 dB [1.73, 2.09]), rate's rung-2 refit, the sweep stations at the slowest station's decode costs (#262). Next: M3 on the batch SHA at those costs, against #262's 55.2 bps; the result goes in Status | Mac |
-| Connect on the spread modem | Codex's study: protocol and tool on `v2-codex-connect-spread` (`docs/study/connect_spread/protocol.md`; analyzer pinned to 0243d1fa at `--state 68801`; the measurement build merges the switch first). Runs after R2. With it: the control code's byte rule (e3bc7977, the same tree as 08c53542), session sending spread control (`call_control.cpp`) and `controlShapes` reading it. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Windows, Mac |
+| Connect on the spread modem | Codex's study: protocol and tool on `v2-codex-connect-spread` (`docs/study/connect_spread/protocol.md`; analyzer pinned to 0243d1fa at `--state 68801`; the measurement build merges the switch first). Repins on v2 dd33d066 (both data rungs spread), then runs on the Windows desktop. With it: the control code's byte rule (e3bc7977, the same tree as 08c53542), session sending spread control (`call_control.cpp`) and `controlShapes` reading it. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Windows, Mac |
 | The short call | RS(13,7) d=7 kept; confirmation on the Windows desktop (paused for R2, about 8 h of tables left) (`v2-study-short-call-detect`, `docs/study/short_call/`). Next: the answer (a short fresh lead after the call, same estimator) | Windows, Codex |
 | A shorter fast-mode ACK | User approved; the length keyed to the acknowledged rung. Next: the design note, Codex's review, then the build. Adopted only if no channel loses more than 1 % goodput and the pooled lower bound is above 0 | Windows |
 | Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug after every merge; fix forward | Mac |
