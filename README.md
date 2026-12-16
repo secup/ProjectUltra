@@ -37,7 +37,7 @@ section in the same PR. The gates are SPEC's (Build order); each result is in th
 | M0 Foundations | done | builds green on Linux, macOS and Windows; the linter fails a planted breach |
 | M1 Measurement first | done | channel models reproduce ITU-R F.1487 (`docs/design/sim.md`) |
 | M2 Robust connect | done | connect on 20 of 20 seeds at -12 dB AWGN and -8 dB Good (`docs/design/tools.md`, the M2 sign-off) |
-| M3 Robust data | done; re-run pending | 1 KB at -10 dB AWGN on 20 of 20 seeds, about 2.6x v1's goodput (#165, 16-FSK R1/4 at rung 1). Rung 1 is now the spread modem's (MSK-DSSS, R3/14; the R1 verdict, `docs/design/phy.md`): the gate is re-run on it once rate has its curves |
+| M3 Robust data | done; re-run pending | 1 KB at -10 dB AWGN on 20 of 20 seeds, about 2.6x v1's goodput (#165, 16-FSK R1/4 at rung 1). Rung 1 is now the spread modem's (MSK-DSSS, R3/14; the R1 verdict, `docs/design/phy.md`), and rung 2 is to be (R3/7, on the R2 comparison's verdict): the gate is re-run on them once rate has their curves |
 | M4 OFDM PHY | done | every rung decodes at or below v1's measured anchors (`docs/design/phy.md`, the M4 gate) |
 | M5 OFDM link | **in progress** | the wideband matrix at or above v1 in every cell: not yet run |
 | M6 Narrowband (500 Hz) | to do | |
