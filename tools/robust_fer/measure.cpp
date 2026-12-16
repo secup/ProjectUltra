@@ -31,10 +31,13 @@ Point total(const std::vector<FrameResult>& results) {
     Point point;
     point.frames = results.size();
     point.push_p99_ms = longestPushQuantileMs(results, 0.99);
+    point.frame_bits.reserve(results.size());
+    point.readings.reserve(results.size());
     double read_sum = 0.0;
     for (const FrameResult& result : results) {
         point.decoded += result.decoded ? 1 : 0;
-        point.decoded_frames.push_back(result.decoded);
+        point.frame_bits.push_back(result.decoded ? sweep::kFrameDecoded : 0);
+        point.readings.push_back(result.reading);
         point.wrong_accepts += static_cast<std::uint64_t>(result.wrong_accepts);
         point.found += result.found ? 1 : 0;
         point.iterations += static_cast<std::uint64_t>(result.iterations);

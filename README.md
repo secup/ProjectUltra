@@ -37,7 +37,7 @@ section in the same PR. The gates are SPEC's (Build order); each result is in th
 | M0 Foundations | done | builds green on Linux, macOS and Windows; the linter fails a planted breach |
 | M1 Measurement first | done | channel models reproduce ITU-R F.1487 (`docs/design/sim.md`) |
 | M2 Robust connect | done | connect on 20 of 20 seeds at -12 dB AWGN and -8 dB Good (`docs/design/tools.md`, the M2 sign-off) |
-| M3 Robust data | done; re-run pending | 1 KB at -10 dB AWGN on 20 of 20 seeds, about 2.6x v1's goodput (#165, 16-FSK R1/4 at rung 1). Rung 1 is now the spread modem's (MSK-DSSS, R3/14; the R1 verdict, `docs/design/phy.md`): the gate is re-run on it once rate has its curves |
+| M3 Robust data | done | 1 KB at -10 dB AWGN on 20 of 20 seeds: 53.0 bps median with 16-FSK R1/4 at rung 1 (#165, about 2.6x v1); re-run with rung 1 on the spread modem (MSK-DSSS R3/14, the R1 verdict in `docs/design/phy.md`) and rate's pooled curves: 56.9 bps median, 43.6 minimum, 20 of 20 (seeds 68802-68821, the switch batch) |
 | M4 OFDM PHY | done | every rung decodes at or below v1's measured anchors (`docs/design/phy.md`, the M4 gate) |
 | M5 OFDM link | **in progress** | the wideband matrix at or above v1 in every cell: not yet run |
 | M6 Narrowband (500 Hz) | to do | |
@@ -71,18 +71,11 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 
 | Item | State and next step | Owner |
 | --- | --- | --- |
-| Rung 1 DATA on the spread modem (MSK-DSSS) | User decision 2026-12-15, from study R1 (phy.md: fading +0.69 dB, every guard passed, no wrong block). One batch on `v2-integ-switch`: #257, the engine's per-modem decode costs, rate's pooled curves. Next: M3 at -10 dB on that SHA (20 seeds from 68802, at or above #165's 53.0 bps within noise), the fast gate, Codex's sign-off on rate, merge; close #241 and #250 | Mac |
-| Rung 2 DATA on the spread modem (R3/7, #258, stacked on #257) | Study R2: R1's rule, protocol on #258. Next: arms pushed (`v2-r2-arm-spread`), the run on the Windows desktop (~1.5 h), the verdict; if it wins, rate re-fits rung 2's curves and M3 runs again | Mac |
-| Connect on the spread modem | Codex's study, protocol agreed; tool `v2-codex-connect-spread`. Runs after R2. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Mac |
-| The short call | RS(13,7) d=7 kept; confirmation running on the Windows desktop (`v2-study-short-call-detect`, `docs/study/short_call/`). Next: the answer (a short fresh lead after the call, same estimator) | Windows, Codex |
+| Rung 2 DATA on the spread modem (R3/7, #258) | Study R2: R1's rule; protocol and pins frozen on #258 (T0 = 7232899a, T1 = `v2-r2-arm-spread`); stage 1 running on the Windows desktop since 2026-12-16 21:41. Next: the verdict; if it wins, rate re-fits rung 2's curves (with the two tests named on #258) and M3 runs again | Mac |
+| Connect on the spread modem | Codex's study: protocol and tool on `v2-codex-connect-spread` (`docs/study/connect_spread/protocol.md`; analyzer pinned to 0243d1fa at `--state 68801`; the measurement build merges the switch first). Runs after R2. With it: the control code's byte rule (e3bc7977, the same tree as 08c53542), session sending spread control (`call_control.cpp`) and `controlShapes` reading it. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Windows, Mac |
+| The short call | RS(13,7) d=7 kept; confirmation on the Windows desktop (paused for R2, about 8 h of tables left) (`v2-study-short-call-detect`, `docs/study/short_call/`). Next: the answer (a short fresh lead after the call, same estimator) | Windows, Codex |
 | A shorter fast-mode ACK | User approved; the length keyed to the acknowledged rung. Next: the design note, Codex's review, then the build. Adopted only if no channel loses more than 1 % goodput and the pooled lower bound is above 0 | Windows |
-| The control code's byte rule | Windows TX tests pass on the tree of e3bc7977. Restoring symbol-only rounding fails both length and validity checks. Include e3bc7977 in the Connect batch. | Windows |
 | Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug after every merge; fix forward | Mac |
-
-The [Connect study protocol](docs/study/connect_spread/protocol.md) covers all three call frames.
-After R2, verify the production lengths, catalog and raw 18-column files with the pinned reader,
-run the paired study and check Pi 5 timing.
-Removing a modem also requires the DATA result, M2 and the call deadlines.
 
 ### M5 OFDM link
 
@@ -90,9 +83,9 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
 
 - S4: the render worker and Inline's render bound (Windows).
 - S5: the controller is built (#233, #237). Left: its evidence, S5a against a fixed rung, then S5b's
-  trials and the two-engine A/B (rate.md). The meter reads +0.26 dB optimistic on white low rungs;
-  the candidate fix `v2-phy-fit-regression` waits on Codex's meter study, and rate's calibration
-  waits on the meter (Mac).
+  trials and the two-engine A/B (rate.md), with the frame-level reliability and transition checks.
+  The meter's fixes are in v2 (the fit regression, the own fit, the pooled prior); no separate meter
+  study is open (Mac).
 - S6: the crossing between robust and OFDM, from the measured per-cell information; the connect
   pick from the Connect's own readings (rate.md, Open); the 500 Hz geometry (Mac, Windows).
 - S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1.
@@ -133,12 +126,16 @@ air.
 
 ### Follow-ups (no milestone waits on them)
 
-- The sweep tools' stations decode on a free budget; price them at the slowest station's costs
+- The sweep tools' stations decode on a free budget; Codex's fix `v2-codex-sweep-budget` prices them
+  at the slowest station's costs (M3 then 55.2 bps median, 20 of 20), for review after the batch
   (Mac).
 - One definition of a "read" for every decode-cost row, then every row re-timed on the Pi 5 (Mac).
 - The spread modem's carrier-SNR reading scatters (sd 1.4-2.5 dB on fading against 0.2-0.7 for the
   others) and its information curve does not collapse across channels (rate.md, Open; Mac).
 - rate.md, Open: the offsets from tx's own levels; the curves' probe as a tool; calibrated DPSK LLRs
+- rate's pooled curves (#257): the held-out set misses by up to -0.65 on AWGN and +0.50 on Poor at
+  one point, and Poor's shift rests on 2-3 SNR points; the call's own evidence is the fix (rate.md;
+  Mac).
   on fading.
 - dsp: an allocation-free FFT before the real-time receive path uses PocketFFT.
 - #199 (overlap-add) waits for M5's timing residual.

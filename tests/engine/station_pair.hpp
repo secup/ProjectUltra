@@ -167,10 +167,8 @@ struct Air {
     double level = kQuiet;  // runUntil's noise RMS at each capture, the peer heard at kPathGain
 };
 
-// One period on both stations.
-inline void step(Station& a, Station& b, Air& air, double level) {
-    a.capture(b, air.at, air.noise_a, level);
-    b.capture(a, air.at, air.noise_b, level);
+// Play the captured period after any channel impairments, then advance both stations together.
+inline void playCaptured(Station& a, Station& b, Air& air) {
     a.transmit(air.at, a.core.period(a.heard, a.played));
     b.transmit(air.at, b.core.period(b.heard, b.played));
     // Both cores took this period: the air moves on before any return (Codex on 2af05a14).
@@ -178,6 +176,13 @@ inline void step(Station& a, Station& b, Air& air, double level) {
     a.poll();
     b.poll();
     CHECK(air.at == a.core.now() && air.at == b.core.now());
+}
+
+// One period on both stations.
+inline void step(Station& a, Station& b, Air& air, double level) {
+    a.capture(b, air.at, air.noise_a, level);
+    b.capture(a, air.at, air.noise_b, level);
+    playCaptured(a, b, air);
 }
 
 // After A connects: its first burst's first audible sample, the layout's sample 0 (its precursor).

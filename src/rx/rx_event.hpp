@@ -47,7 +47,7 @@ struct FrameEvidence {
 
 // A chirp's own frame read as one of the receiver's shapes and refused: the measurements a
 // session weighs which frame it was (a Connect retry or a burst's first frame) by. Carrier SNRs of
-// two modulations are on their own scales (rate::carrierOverChannelDb converts them).
+// two modulations are on their own scales (rate::carrierShiftDb carries one onto another).
 struct ShapeReading {
     Modulation modulation;
     fec::CodeSpec code;

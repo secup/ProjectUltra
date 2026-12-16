@@ -5,6 +5,8 @@
 // row is the same for any --jobs.
 
 #include <cstdint>
+#include <optional>
+#include <vector>
 
 #include "robust_fer/frame.hpp"
 
@@ -25,7 +27,10 @@ struct Point {
     double push_ms = 0.0;
     double push_p99_ms = 0.0;
     double push_max_ms = 0.0;
-    std::vector<bool> decoded_frames;  // frame f (seed + f) decoded: what --outcomes writes
+    // Frame f's (seed + f) outcome bits (sweep::kFrameDecoded) and reading: what --outcomes
+    // writes.
+    std::vector<std::uint8_t> frame_bits;
+    std::vector<std::optional<sweep::FrameReading>> readings;
 };
 
 // The point's totals over `frames` frames on `jobs` threads; a frame that throws stops the others

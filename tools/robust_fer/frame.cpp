@@ -175,7 +175,7 @@ bool wireAccepts(std::span<const std::uint8_t> info, const CallKeys& keys) {
 }
 
 FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint8_t> block,
-                  double chirp_start, const CallKeys& keys) {
+                  double chirp_start, const CallKeys& keys, const rx::RobustShape& shape) {
     const auto at_chirp = [chirp_start](const rx::RxEvent& event) {
         return event.member == 0 && std::abs(static_cast<double>(event.evidence.start) -
                                              chirp_start) <= kFoundToleranceSamples;
@@ -199,6 +199,9 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
     result.found = true;
     result.iterations = own->outcome.iterations;
     result.snr_read_db = own->evidence.channel_snr_db;
+    if (rx::sameShape({.modulation = own->modulation, .code = own->code}, shape))
+        result.reading = sweep::FrameReading{.bit_information = own->evidence.bit_information,
+                                             .carrier_snr_db = own->evidence.carrier_snr_db};
     return result;
 }
 
@@ -258,7 +261,7 @@ FrameResult FrameRunner::run(std::uint64_t seed) const {
     rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts);
     receiver.setExpectation(expected, 0);
     const Reception heard = throughAir(setup_, seed, audio, receiver);
-    FrameResult result = judge(heard.events, block, heard.chirp_start, keys);
+    FrameResult result = judge(heard.events, block, heard.chirp_start, keys, shape_);
     result.rx_s = heard.rx_s;
     result.longest_push_s = std::max(heard.longest_push_s, heard.finish_s);
     return result;

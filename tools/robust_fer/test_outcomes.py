@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """robust_fer --outcomes against its own rows: two arms on the same seeds (DQPSK R1/4 on AWGN at a
 point between none and all decoded, and a point that decodes all), each point's lines in the file
-counting what its row prints, frame f at seed + f, and tools/ofdm_fer/paired_outcomes.py pairing
-the two arms frame by frame; two arms at different card clocks are two settings, never paired.
+counting what its row prints, frame f at seed + f, each decoded frame with its reading (bit
+information in [0, 1] and a carrier SNR that follows the channel's: 7 dB more at 3 dB than at -4
+dB, within 1), and tools/ofdm_fer/paired_outcomes.py pairing the two arms frame by frame; two arms
+at different card clocks are two settings, never paired.
 
 Usage: test_outcomes.py ROBUST_FER PAIRED_OUTCOMES WORK_DIR"""
 import csv
@@ -17,6 +19,21 @@ FRAMES, SEED = 12, 900001
 def fail(message):
     print(f"test_outcomes: {message}", file=sys.stderr)
     sys.exit(1)
+
+
+def check_readings(rows):
+    """Every decoded frame has its reading, in range; the carrier SNR follows the channel's."""
+    carriers = {snr: [] for snr in SNRS}
+    for r in rows:
+        if r["decoded"] == "1" and "" in (r["bit_information"], r["carrier_snr_db"]):
+            fail(f"a decoded frame without its reading: {r}")
+        if r["bit_information"] and not 0.0 <= float(r["bit_information"]) <= 1.0:
+            fail(f"bit information {r['bit_information']} outside [0, 1]")
+        if r["carrier_snr_db"]:
+            carriers[r["snr_db"]].append(float(r["carrier_snr_db"]))
+    low, high = (sum(c) / len(c) for c in (carriers[SNRS[0]], carriers[SNRS[1]]))
+    if abs(high - low - 7.0) > 1.0:
+        fail(f"carrier SNR {low:.2f} dB at {SNRS[0]} dB and {high:.2f} at {SNRS[1]}: not 7 dB apart")
 
 
 def main():
@@ -47,6 +64,7 @@ def main():
             fail(f"arm {arm} at {snr} dB: seeds are not seed + f")
     if len(printed) != 2 * len(SNRS) or len(rows) != 2 * len(SNRS) * FRAMES:
         fail(f"{len(printed)} rows printed, {len(rows)} lines")
+    check_readings(rows)
     pair = subprocess.run([sys.executable, "-I", "-B", paired, "--arms", "a", "b", "--by", "tx",
                            "--shift", path], capture_output=True, text=True)
     if pair.returncode != 0:
