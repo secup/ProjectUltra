@@ -59,6 +59,8 @@ set(ULTRA_TEST_SHARDS_rx 8)
 set(ULTRA_TEST_SHARDS_engine 4)
 set(ULTRA_TEST_SHARDS_phy 8)
 set(ULTRA_TEST_SHARDS_tx 8)
+# sync's cut-chirp grids stream every cut of both sweeps through a detector, both geometries.
+set(ULTRA_TEST_SHARDS_sync 4)
 
 # Each module's isolated tests, by name; a module not listed has none. Named here, not scanned from
 # the sources: a scan of the sources misses a test registered from a header, an indented one or one

@@ -85,6 +85,7 @@ ChirpCorrelator::ChirpCorrelator(const ChirpGeometry& geometry, const Filters& f
                             static_cast<SampleTime>(band_.blockSamples());
     lag_ = static_cast<SampleTime>(sweep_samples_) + static_cast<SampleTime>(up_.blockSamples()) -
            1 + band_delay;
+    band_lead_ = lag_ - band_delay;
     // A float FFT convolution of length L errs by about eps^2 log2(L) of its input's energy
     // times the template's. Counted as noise, scaled so that error alone reads S * TB <= 1.
     const auto fft_length = static_cast<double>(up_.tapCount() + up_.blockSamples() - 1);
@@ -101,7 +102,10 @@ ChirpStatistic ChirpCorrelator::step(float sample, ChirpCorrelations* matched) {
     const double down = std::norm(std::complex<double>(outputs.down));
     const double energy = energies.window + arithmetic_floor_ * energies.span;
     const double scale = energy > 0.0 ? time_bandwidth_ / (energy * template_energy_) : 0.0;
-    return {.position = now_++ - lag_, .up = up * scale, .down = down * scale};
+    return {.position = now_++ - lag_,
+            .up = up * scale,
+            .down = down * scale,
+            .band_energy = energies.band};
 }
 
 // The energy of the band outputs the matched filters read this step (they trail the band by the
@@ -127,7 +131,7 @@ ChirpCorrelator::Energies ChirpCorrelator::updateEnergies(dsp::Complex band) {
         since_recount_ = 0;
     }
     energy_head_ = (energy_head_ + 1) % size;
-    return {.window = window_sum_, .span = span_sum_};
+    return {.window = window_sum_, .span = span_sum_, .band = energy};
 }
 
 }  // namespace ultra::sync
