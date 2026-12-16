@@ -644,6 +644,35 @@ refused, so a burst whose B exceeds the design stops streaming (the safe stop) a
 an uncertified sample. spreadDesign sets how often a burst stops, never whether the PEP holds; do
 not read 45 as a safety bound or derive one from it.
 
+**The safe stop (stop_tail.hpp, agreed with Mac).** A streamed burst can end after any released
+core: its next core refused (B past the allowance, or its own read past the tolerance) or its
+render late (the same tail, one path; Playout's underrun becomes a counted fault that should never
+fire). A hard cut is not safe: at a truncation point the analytic signal has a logarithmic
+singularity, the envelope overshoots and the step splatters. The stop fades the burst out as a
+correction through the band filter, the join pass's form: `tail = x + h * c`, `c = (w - 1) x`
+from `s + D` (D the taps' half), w a raised cosine over the taps' length K (one function of the
+geometry, never a per-rung value). h * c is zero before s, so the released prefix is exact; the
+change is in band by construction. Past the fade's reach the output is x - Hx whatever K is, the
+burst's residue outside the filter (the final limit's products after it): up to 0.013 of the level
+wideband and 0.03 at 500 Hz, so a cut there is a step (it cost the 500 Hz mask 20 dB) and no
+longer fade removes it. That residue is already in the whole burst's emission, so the same fade
+takes it to zero over the tail's last K samples: 2 D + 2 K samples, no step anywhere.
+
+Measured (`aBurstStoppedAtAnyBoundaryCertifiesAndKeepsTheMask`, every OFDM rung of both
+geometries, seeds 7, 11, 23, 31 and 43, each burst stopped at its loudest boundary and at its
+largest residue): every stopped burst certifies (worst core 1.0039 of the level), neighbours at
+least 10.0 dB under the mask wideband and 48.4 dB at 500 Hz. The wideband low is not the stop's:
+a stopped burst is a short burst, and short bursts read their own margin (a single member alone,
+not stopped, sits at 10.1-15.3 dB wideband over the same rungs and seeds; its head weighs more
+in a shorter span). The cut at
+rung 7's first boundary leaves a residue of 0.0008.
+
+No new wire: the receiver treats the members after the stop as lost, as on a fade, and ARQ
+resends them. The sender's ACK window and turn stay on the announced end (the descriptor's N, or
+the steady N when chirpless), never on its own earlier key-down end, which would make it look early
+and miss the ACK. On the air, the silent gap from the stop to the announced end can let a third
+station's carrier sense find the channel idle: rare and short, the exposure of a deep fade.
+
 **Before enabling streaming**, establish that stop and the numerical allowance.
 Test the chirp and descriptor head against the first DATA member, narrowband with
 its own filter support, all rungs, repeats and resends with changed neighbours, cold
