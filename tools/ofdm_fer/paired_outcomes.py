@@ -58,9 +58,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir,
                                 "sweep_common"))
 import sweep_statistics  # noqa: E402
-from sweep_statistics import (RESAMPLES, SPLITMIX_STATE, Curve, interval_95,  # noqa: E402
-                              nearest_rank, open_ends, paired_interval, seed_blocks, shift_range,
-                              state_of)
+from sweep_statistics import (RESAMPLES, Curve, interval_95, nearest_rank,  # noqa: E402
+                              open_ends, paired_interval, seed_blocks, shift_range, state_of)
 
 HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,"
           "noise,tx,snr_db,seed,decoded,residual_read").split(",")
@@ -189,7 +188,7 @@ def seeds_of(curve, outcomes):
     return seeds, snrs
 
 
-def print_shifts(a, b, columns, arms, fer, max_penalty=None, exact=False, state=SPLITMIX_STATE):
+def print_shifts(a, b, columns, arms, fer, state, max_penalty=None, exact=False):
     print()
     print(f"| {' | '.join(columns[:-1])} | {arms[0]} {level(fer)} dB | {arms[1]} {level(fer)} dB | "
           f"{arms[1]} - {arms[0]} dB | {arms[0]} - {arms[1]} dB (+: {arms[1]} better) | "
@@ -231,7 +230,7 @@ def joint_curve(path, arms, by):
     return name, seeds, outcomes, snrs
 
 
-def print_joint(paths, arms, by, fer, exact=False, state=SPLITMIX_STATE):
+def print_joint(paths, arms, by, fer, state, exact=False):
     parts = [joint_curve(path, arms, by) for path in paths]
     if any(seeds != parts[0][1] for _, seeds, _, _ in parts) or len(parts[0][1]) < 2:
         fail("--joint: the files must hold the same seeds, two or more")
@@ -258,7 +257,7 @@ def print_joint(paths, arms, by, fer, exact=False, state=SPLITMIX_STATE):
     print(NOMINAL.format(state=state))
 
 
-def print_tables(a, b, columns, pool_columns, arms, state=SPLITMIX_STATE):
+def print_tables(a, b, columns, pool_columns, arms, state):
     """Per setting: both, A only, B only, neither; per pool, the decode-rate difference."""
     settings = collections.defaultdict(lambda: [0, 0, 0, 0])  # both, A only, B only, neither
     pools = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
@@ -326,7 +325,7 @@ def usage():
 def parse(args):
     """The options and the files, or None for a usage error."""
     options = {"by": "noise", "shift": False, "exact": False, "max_penalty": None, "fer": None,
-               "joint": None, "state": SPLITMIX_STATE}
+               "joint": None, "state": sweep_statistics.SPLITMIX_STATE}
     while args and args[0] in ("--by", "--shift", "--exact", "--max-penalty", "--fer", "--joint",
                                "--state"):
         if args[0] in ("--shift", "--exact"):
@@ -341,8 +340,6 @@ def parse(args):
             options["by"] = value
         elif key == "--state":
             options["state"] = state_of(value)
-            if options["state"] is None:
-                return None
         elif key == "--joint":
             options["joint"] = value.split(",")
             if len(options["joint"]) < 2 or "" in options["joint"]:
@@ -359,7 +356,7 @@ def parse(args):
         return None
     if options["exact"] and not (options["shift"] or joint):
         return None
-    if bool(joint) == bool(args) or (joint and options["shift"]):
+    if options["state"] is None or bool(joint) == bool(args) or (joint and options["shift"]):
         return None
     return options, args
 
@@ -374,7 +371,7 @@ def main(argv):
     if parsed is None:
         return usage()
     options, paths = parsed
-    by = options["by"]
+    by, state = options["by"], options["state"]
     fer = 0.5 if options["fer"] is None else options["fer"]
     if by == "tx" and "phy" in arms:
         # Codex on 2601e25b: phy's SNR is per-carrier Es/N0, a rendered TX's is PEP over the noise
@@ -382,9 +379,8 @@ def main(argv):
         print("phy and a rendered TX (plain, clipC) run on different SNR scales: never paired",
               file=sys.stderr)
         return 2
-    state = options["state"]
     if options["joint"]:
-        print_joint(options["joint"], arms, by, fer, options["exact"], state)
+        print_joint(options["joint"], arms, by, fer, state, options["exact"])
         return 0
     columns = setting_of(by)
     a, b = read(paths, arms, by, columns)
@@ -392,7 +388,7 @@ def main(argv):
         fail(f"no frame of {arms[0]} or {arms[1]}")
     print_tables(a, b, columns, pool_of(by), arms, state)
     if options["shift"]:
-        print_shifts(a, b, columns, arms, fer, options["max_penalty"], options["exact"], state)
+        print_shifts(a, b, columns, arms, fer, state, options["max_penalty"], options["exact"])
     return 0
 
 
