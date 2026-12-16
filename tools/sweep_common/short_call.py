@@ -17,7 +17,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sweep_statistics as stats  # noqa: E402
 import short_manifest as manifest  # noqa: E402
 from short_manifest import (CHANNELS, CODE_CELLS, FULL, GRID, MESSAGE, PRIMARY,  # noqa: E402
-                            SHORT, TRANSFER, unsigned as integer)
+                            SHORT, TRANSFER, arm, paired, top_up, unsigned as integer, validate)
+from short_plan import next_topup, replay  # noqa: E402
 
 HEADER = (
     "run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_short,"
@@ -91,14 +92,6 @@ def parse(fields):
     return r
 
 
-def arm(r):
-    return r.caller_short, r.callee_short
-
-
-def point(r):
-    return r.channel, r.snr_db, r.dial_hz, r.clock_ppm, r.keying, r.contention
-
-
 def read(paths):
     """A seed belongs to just one trial across files. Arms and both calls share that trial."""
     seeds, rows = {}, {}
@@ -125,44 +118,6 @@ def read(paths):
     return [rows[key] for key in sorted(rows)]
 
 
-def validate(r):
-    cell = r.cell.removeprefix("topup_")
-    arms, calls = manifest.layout(r.file_bytes, r.cell)
-    if point(r) != GRID[cell][:-1] or arm(r) not in arms:
-        raise ValueError(f"{r.cell}: unexpected settings or arm")
-    if r.call >= calls:
-        raise ValueError(f"{r.cell}: unexpected call")
-
-
-def top_up(r):
-    return r.cell.startswith("topup_")
-
-
-def paired(rows):
-    """Group by cell then whole seed, retaining each call's full and experimental arms."""
-    groups = defaultdict(dict)
-    for r in rows:
-        groups[r.cell, r.seed, r.call][arm(r)] = r
-    cells = {}
-    for (cell, seed, call), pair in groups.items():
-        other = GRID[cell][-1]
-        if pair.keys() != {FULL, other}:
-            raise ValueError(f"{cell} seed {seed} call {call}: expected full and experiment")
-        calls = cells.setdefault(cell, {}).setdefault(seed, [])
-        if call != len(calls):
-            raise ValueError(f"{cell} seed {seed}: missing first call")
-        calls.append((pair[FULL], pair[other]))
-    for cell, runs in cells.items():
-        for seed, calls in runs.items():
-            needed = 1 if calls[0][0].contention == "none" else 2
-            if len(calls) != needed:
-                raise ValueError(f"{cell} seed {seed}: expected {needed} calls")
-            # Each arm's two calls were on the same simulated air in one run.
-            if needed == 2 and any(a.run != b.run for a, b in zip(calls[0], calls[1])):
-                raise ValueError(f"{cell} seed {seed}: contention calls from different runs")
-    return {cell: cells[cell] for cell in GRID if cell in cells}
-
-
 def coverage(outcomes, size, target):
     """Stop at the fixed sample size. Missing observations cannot earn a pass."""
     first = outcomes[:size]
@@ -176,17 +131,6 @@ def verdict(results):
     if FAIL in results:
         return FAIL
     return SHORTFALL if SHORTFALL in results else PASS
-
-
-def next_topup(counts, named):
-    """Rank on the 20 main runs per cell. The first maximum wins in Q4 protocol order."""
-    for channel in CHANNELS:
-        pending = [frame for frame in (3, 4) if len(counts[channel, frame]) < 60]
-        if pending:
-            cells = (c for c in CODE_CELLS if GRID[c][0] == channel)
-            best = max(cells, key=lambda c: sum(named[c, f] for f in pending))
-            return "topup_" + best
-    return None
 
 
 def code_choice(rows):
@@ -343,8 +287,10 @@ def analyze(rows, state, plan, expected=None):
     phase = manifest.check(plan, rows)
     if expected is not None and phase != expected:
         raise ValueError("manifest does not match the requested phase")
-    if phase and not manifest.bootstrap_fits(phase, state):
-        raise ValueError("insufficient bootstrap seeds in the registered range")
+    if phase:
+        if not manifest.bootstrap_fits(phase, state):
+            raise ValueError("insufficient bootstrap seeds in the registered range")
+        replay(phase, rows)
     states = itertools.count(state)
     messages = [r for r in rows if r.file_bytes == MESSAGE]
     transfer = [r for r in rows if r.file_bytes == TRANSFER]

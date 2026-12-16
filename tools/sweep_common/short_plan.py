@@ -3,10 +3,35 @@ import csv
 import io
 from collections import Counter, defaultdict, namedtuple
 
-import short_call as study
 import short_manifest as manifest
 
 Block = namedtuple("Block", "file_bytes cell start count")
+
+
+def schedule(phase):
+    return messages(phase) if phase in manifest.MESSAGES else transfers(phase)
+
+
+def replay(phase, rows):
+    """Drive the original planner with saved observations, independent of the supplied manifest."""
+    remaining = defaultdict(list)
+    for row in rows:
+        remaining[row.seed].append(row)
+    generator = schedule(phase)
+    blocks = next(generator)
+    while True:
+        batch = []
+        for block in blocks:
+            for seed in range(block.start, block.start + block.count):
+                batch.extend(remaining.pop(seed, ()))
+        try:
+            blocks = generator.send(batch)
+        except StopIteration:
+            break
+        except ValueError as error:
+            raise ValueError(f"{phase} schedule disagrees with outcomes: {error}") from error
+    if remaining:
+        raise ValueError(f"seed {min(remaining)}: outcome after the planned stop")
 
 
 def roster(blocks):
@@ -39,19 +64,30 @@ def checked(blocks):
     rows = yield tuple(blocks)
     manifest.check(io.StringIO(plan), rows)
     for row in rows:
-        study.validate(row)
+        manifest.validate(row)
     return rows
 
 
 def count_named(rows, counts, named):
     for row in rows:
-        if study.arm(row) != manifest.SHORT or row.contention != "none":
+        if manifest.arm(row) != manifest.SHORT or row.contention != "none":
             continue
         for frame, code in ((3, row.f3_named), (4, row.f4_named)):
             if code == 224:
                 counts[row.channel, frame].append(row.seed)
-                if not study.top_up(row):
+                if not manifest.top_up(row):
                     named[row.cell, frame] += 1
+
+
+def next_topup(counts, named):
+    """Rank on the 20 main runs per cell. The first maximum wins in Q4 protocol order."""
+    for channel in manifest.CHANNELS:
+        pending = [frame for frame in (3, 4) if len(counts[channel, frame]) < 60]
+        if pending:
+            cells = (c for c in manifest.CODE_CELLS if manifest.GRID[c][0] == channel)
+            best = max(cells, key=lambda c: sum(named[c, f] for f in pending))
+            return "topup_" + best
+    return None
 
 
 def messages(phase):
@@ -60,13 +96,13 @@ def messages(phase):
     blocks = [Block(manifest.MESSAGE, cell, first + 20 * i, 20)
               for i, cell in enumerate(manifest.GRID)]
     rows = yield from checked(blocks)
-    study.paired(rows)
+    manifest.paired(rows)
     counts, named = defaultdict(list), Counter()
     count_named(rows, counts, named)
     seed = first + len(blocks) * 20
     limit = min(seed + 1000, stop)
     while seed < limit:
-        cell = study.next_topup(counts, named)
+        cell = next_topup(counts, named)
         if cell is None:
             return
         channel = manifest.GRID[cell.removeprefix("topup_")][0]
@@ -99,8 +135,8 @@ def transfers(phase):
                 seed += 1
             cursor = (cursor + 1) % len(cells)
         rows = yield from checked(blocks)
-        study.paired(rows)
+        manifest.paired(rows)
         for row in rows:
-            if (study.arm(row) == manifest.SHORT and row.burst1_named and row.short_done
+            if (manifest.arm(row) == manifest.SHORT and row.burst1_named and row.short_done
                     and not row.fallback):
                 counts[row.channel] += 1

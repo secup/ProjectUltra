@@ -1,5 +1,6 @@
 """The short-call plan. Compare every planned arm and call with the recorded outcomes."""
 import csv
+from collections import defaultdict
 
 CHANNELS = {"awgn": (-12, -6, 0, 10), "good": (-8, 0, 10), "moderate": (0, 10), "poor": (10,)}
 CONTENTION = ("crossed", "two_callers", "two_calls", "shared_hash")
@@ -51,14 +52,62 @@ def layout(size, cell):
     return (FULL, GRID[name][-1]), 1 if name in PRIMARY else 2
 
 
+def arm(r):
+    return r.caller_short, r.callee_short
+
+
+def point(r):
+    return r.channel, r.snr_db, r.dial_hz, r.clock_ppm, r.keying, r.contention
+
+
+def validate(r):
+    cell = r.cell.removeprefix("topup_")
+    arms, calls = layout(r.file_bytes, r.cell)
+    if point(r) != GRID[cell][:-1] or arm(r) not in arms:
+        raise ValueError(f"{r.cell}: unexpected settings or arm")
+    if r.call >= calls:
+        raise ValueError(f"{r.cell}: unexpected call")
+
+
+def top_up(r):
+    return r.cell.startswith("topup_")
+
+
+def paired(rows):
+    """Group by cell then whole seed, retaining each call's full and experimental arms."""
+    groups = defaultdict(dict)
+    for r in rows:
+        groups[r.cell, r.seed, r.call][arm(r)] = r
+    cells = {}
+    for (cell, seed, call), pair in groups.items():
+        other = GRID[cell][-1]
+        if pair.keys() != {FULL, other}:
+            raise ValueError(f"{cell} seed {seed} call {call}: expected full and experiment")
+        calls = cells.setdefault(cell, {}).setdefault(seed, [])
+        if call != len(calls):
+            raise ValueError(f"{cell} seed {seed}: missing first call")
+        calls.append((pair[FULL], pair[other]))
+    for cell, runs in cells.items():
+        for seed, calls in runs.items():
+            needed = 1 if calls[0][0].contention == "none" else 2
+            if len(calls) != needed:
+                raise ValueError(f"{cell} seed {seed}: expected {needed} calls")
+            # Each arm's two calls were on the same simulated air in one run.
+            if needed == 2 and any(a.run != b.run for a, b in zip(calls[0], calls[1])):
+                raise ValueError(f"{cell} seed {seed}: contention calls from different runs")
+    return {cell: cells[cell] for cell in GRID if cell in cells}
+
+
 def validation_phase(seed, size):
-    """Match the planned stream before scoring. Fixtures outside validation have no phase."""
+    """Match the planned stream before scoring. Fixtures outside the study have no phase."""
     for ranges, required in ((MESSAGES, MESSAGE), (TRANSFERS, TRANSFER)):
         for phase, (start, stop) in ranges.items():
             if start <= seed < stop:
                 if size != required:
                     raise ValueError(f"seed {seed}: wrong file size for phase {phase}")
                 return phase
+    if 1_000_000 <= seed < 1_100_000:
+        raise ValueError(f"seed {seed}: not a Q3 to Q5 validation stream")
     return None
 
 

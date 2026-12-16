@@ -48,7 +48,7 @@ def collect(blocks, tool, jobs, root, run):
 
 def drive(phase, tool, jobs, root, run=invoke):
     """Write each independent plan before its trials. Never append to an earlier run."""
-    generator = plan.messages(phase) if phase in manifest.MESSAGES else plan.transfers(phase)
+    generator = plan.schedule(phase)
     blocks = next(generator)
     paths = []
     with (root / "manifest.csv").open("x", newline="", encoding="utf-8") as roster:

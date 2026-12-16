@@ -151,6 +151,44 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "phase"):
             runner.analyze("bursts", self.root, [path], 1_093_025)
 
+    def test_replay_checks_the_plan_even_when_the_tables_match(self):
+        def burst(row):
+            return row._replace(short_done=1, fallback=0, burst1_named=1, burst1_decoded=1)
+
+        blocks, _ = walk(plan.transfers("bursts"), self.base, burst)
+        self.assertEqual(len(blocks), 400)
+        first, second = blocks[:2]
+        swapped = [first._replace(cell=second.cell), second._replace(cell=first.cell), *blocks[2:]]
+        extra = blocks + [first._replace(start=blocks[-1].start + 1)]
+        for name, changed, reason in (
+                ("fit", [b._replace(start=b.start + 2000) for b in blocks], "validation stream"),
+                ("shifted", [b._replace(start=b.start + 1) for b in blocks], "missing"),
+                ("swapped", swapped, "missing"), ("early stop", blocks[:-1], "missing"),
+                ("late stop", extra, "after the planned stop")):
+            with self.subTest(name=name):
+                rows = list(results(changed, self.base, burst))
+                output = io.StringIO()
+                with self.assertRaisesRegex(ValueError, reason), contextlib.redirect_stdout(output):
+                    study.analyze(rows, 1_093_000, io.StringIO(plan.roster(changed)))
+                self.assertFalse(output.getvalue())
+
+    def test_exhausted_burst_range_is_a_valid_shortfall(self):
+        blocks, rows = walk(plan.transfers("bursts"), self.base,
+                            lambda row: row._replace(burst1_named=0))
+        self.assertEqual(len(blocks), 2000)
+        # Table order and manifest line grouping do not choose the schedule.
+        with patch.object(study, "interval"), contextlib.redirect_stdout(io.StringIO()) as report:
+            study.analyze(rows[::-1], 1_093_000, io.StringIO(plan.roster(blocks[::-1])))
+        self.assertIn("Q5 INCONCLUSIVE", report.getvalue())
+
+    def test_replay_requires_the_last_planned_topup(self):
+        files = runner.drive("messages", "fake", 4, self.root, self.fake)
+        roster = self.root / "manifest.csv"
+        lines = roster.read_text(encoding="utf-8").splitlines()
+        roster.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "missing"):
+            study.report(files[:-1], 1_093_000, roster)
+
     def test_replay_refuses_mixed_phases_before_any_verdict(self):
         blocks = [plan.Block(4096, "awgn_0", seed, 1) for seed in (1_086_000, 1_089_000)]
         path = self.root / "trial.csv"

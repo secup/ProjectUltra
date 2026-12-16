@@ -69,7 +69,11 @@ The runner never chooses new constants or starts the next phase.
 `python3 -I -B tools/sweep_common/short_call.py --state N --manifest PLAN FILE...` reads one study phase at a
 time. The reader and runner use the same scoring code. For a registered validation
 the manifest's seed range selects the phase. The reader rejects mixed phases and
-file sizes inconsistent with the phase. In a message phase it scores question 4
+file sizes inconsistent with the phase. It rejects streams reserved for fitting
+or other questions. For a registered phase it also replays the planner with
+the saved observations. The cells, seeds and stopping point must agree even
+when the supplied manifest and tables agree with each other.
+In a message phase it scores question 4
 only when question 3 passes. A replay after a margin refit reports both question 4
 delivery and question 5 coverage, even if one fails. Use the same starting state
 as the original run to reproduce its intervals.
