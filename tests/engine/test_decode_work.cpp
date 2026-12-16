@@ -9,6 +9,7 @@
 #include "check.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "rx/robust_receiver.hpp"
 
 namespace ultra::engine {
 
@@ -16,7 +17,8 @@ using namespace station_pair;  // NOLINT(google-build-using-namespace)
 
 // Two quiet seconds bring no work: the receiver read nothing. Then A calls B: B's receiver reads
 // A's Connect, so B reports work before it reports the call, each event a different push (at
-// most one a period) and none empty.
+// most one a period) and none empty. A push may find a chirp and read nothing; the Connect's
+// reads are in the events' sum.
 ULTRA_TEST(aCallHeardIsReadWorkAndSilenceIsNone) {
     Station a{settingsFor("VE2ABC", 1)};
     Station b{settingsFor("W1AW", 2)};
@@ -32,10 +34,13 @@ ULTRA_TEST(aCallHeardIsReadWorkAndSilenceIsNone) {
     CHECK(!b.work.empty());
     const SampleTime connected = b.timeOf(StationEventKind::Connected);
     CHECK(!b.work.empty() && b.work.front().at <= connected);
+    std::size_t reads = 0;
     for (std::size_t i = 0; i < b.work.size(); ++i) {
-        CHECK(b.work[i].work.reads + b.work[i].work.rereads > 0);
+        CHECK(b.work[i].work != rx::DecodeWork{});
+        reads += b.work[i].work.reads;
         if (i > 0) CHECK(b.work[i].at > b.work[i - 1].at);
     }
+    CHECK(reads > 0);
 }
 
 }  // namespace ultra::engine
