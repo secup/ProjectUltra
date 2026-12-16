@@ -36,16 +36,26 @@ wire::ControlCode namedCode(const rx::RxEvent& event) {
     return tx::kShortCallCodes.at(rate::shortControlCode(reading, options)).choice;
 }
 
+// A decoded call or answer signature (rx accepted it at the kind's code): its fields, or none for
+// any other frame or one wire refuses.
+std::optional<wire::Signature> decodedSignature(const rx::RxEvent& event) {
+    if (event.kind != rx::RxEventKind::FrameDecoded || event.modulation != tx::kControlModulation)
+        return std::nullopt;
+    for (const wire::SignatureKind kind :
+         {wire::SignatureKind::Call, wire::SignatureKind::Answer}) {
+        if (event.code != tx::signatureCode(kind)) continue;
+        if (event.info.size() != wire::kSignatureInfoBytes) return std::nullopt;
+        return wire::parseSignature(std::span(event.info).first<wire::kSignatureInfoBytes>(), kind);
+    }
+    return std::nullopt;
+}
+
 // The code a decoded short-call frame names for the next one: an answer signature's reply
 // code, a ShortConnect's answer code. None for any other frame.
-std::optional<wire::ControlCode> namedBy(const rx::RxEvent& event) {
+std::optional<wire::ControlCode> namedBy(const rx::RxEvent& event,
+                                         const std::optional<wire::Signature>& signature) {
     if (event.kind != rx::RxEventKind::FrameDecoded) return std::nullopt;
-    if (event.code == tx::signatureCode(wire::SignatureKind::Answer)) {
-        if (event.info.size() != wire::kSignatureInfoBytes) return std::nullopt;
-        const auto signature = wire::parseSignature(
-            std::span(event.info).first<wire::kSignatureInfoBytes>(), wire::SignatureKind::Answer);
-        return signature ? signature->reply_code : std::nullopt;
-    }
+    if (signature) return signature->reply_code;
     const std::optional<wire::ControlFrame> frame = decodedControl(event);
     if (!frame || !std::holds_alternative<wire::ShortConnect>(frame->body)) return std::nullopt;
     return std::get<wire::ShortConnect>(frame->body).answer_code;
@@ -75,13 +85,15 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     heard_event.modulation = event.modulation;
     heard_event.evidence = event.evidence;
     heard_event.code = event.code;
-    heard_event.named = namedBy(event);
+    heard_event.signature = decodedSignature(event);
+    heard_event.named = namedBy(event, heard_event.signature);
+    if (event.descriptor) heard_event.data_rung = event.descriptor->rung;
     emit(heard_event);
     if (data_rx && DataReceiver::isData(event)) {
         deliverData(event, at);
         return;
     }
-    if (deliverSignature(event)) return;
+    if (deliverSignature(event, heard_event.signature)) return;
     const auto frame = decodedControl(event);
     if (!frame) return;
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
@@ -109,23 +121,19 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
 
 // A short call's signature (rx accepted it at its code under SignatureCheck): session hears it
 // with the code it names for the peer's next frame, rate's pick from the signature's reading.
-bool StationCore::Impl::deliverSignature(const rx::RxEvent& event) {
+bool StationCore::Impl::deliverSignature(const rx::RxEvent& event,
+                                         const std::optional<wire::Signature>& signature) {
     if (event.kind != rx::RxEventKind::FrameDecoded || event.modulation != tx::kControlModulation)
         return false;
-    for (const wire::SignatureKind kind :
-         {wire::SignatureKind::Call, wire::SignatureKind::Answer}) {
-        if (event.code != tx::signatureCode(kind)) continue;
-        if (event.info.size() != wire::kSignatureInfoBytes) return true;
-        const auto signature =
-            wire::parseSignature(std::span(event.info).first<wire::kSignatureInfoBytes>(), kind);
-        if (!signature) return true;
-        noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
-        calls->heardSignature({*signature, airOf(event.evidence.start),
-                               tx::robustFrameSamples(event.modulation, event.code.air_bits),
-                               namedCode(event)});
-        return true;
-    }
-    return false;
+    const bool at_a_signature_code = event.code == tx::signatureCode(wire::SignatureKind::Call) ||
+                                     event.code == tx::signatureCode(wire::SignatureKind::Answer);
+    if (!at_a_signature_code) return false;
+    if (!signature) return true;  // a signature's code, but wire refuses its fields
+    noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
+    calls->heardSignature({*signature, airOf(event.evidence.start),
+                           tx::robustFrameSamples(event.modulation, event.code.air_bits),
+                           namedCode(event)});
+    return true;
 }
 
 void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {

@@ -106,6 +106,8 @@ const char* kindName(engine::StationEventKind kind) {
             return "ControlSent";
         case engine::StationEventKind::PeerIdentified:
             return "PeerIdentified";
+        case engine::StationEventKind::DecodeWork:
+            return "DecodeWork";
     }
     return "?";
 }
@@ -132,6 +134,8 @@ struct Watch {
         }
         if (event.kind == Kind::TransferFailed)
             std::cout << " (" << endName(event.transfer_end) << ")";
+        if (event.kind == Kind::DecodeWork)
+            std::cout << ": " << event.work.reads << " reads, " << event.work.rereads << " rereads";
         std::cout << "\n" << std::flush;
         connected =
             event.kind == Kind::Connected || (connected && event.kind != Kind::Disconnected);
