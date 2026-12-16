@@ -199,10 +199,10 @@ not whole bytes).
   data member) are no codeword, and their rate is measured (docs/study/short_call, question 1).
   The soft bits' calibration is measured there too.
 - **Measured** (calibrated BPSK LLRs, 400 trials, `test_rs16.cpp`): a call is detected 400/400 at
-  -2 dB Es/N0 per air bit, 242/400 at -4 (at the 1e-4 threshold; 294 at 1e-3); frame 3 decodes 99 % at about +2.7 dB (160/224) and
-  -0.9 dB (160/336) on the same model, every spread air bit carrying the same energy. 0 of 4,000
-  foreign calls accepted from -2 to 10 dB. The spread modem's and fading's numbers are the
-  connect sweep's.
+  -2 dB Es/N0 per air bit and 242/400 at -4 (294 at 1e-3's threshold). Frame 3 decodes 99 % at
+  about +2.7 dB (160/224) and -0.9 dB (160/336) on the same model, every spread air bit carrying
+  the same energy. 0 of 4,000 foreign calls accepted from -2 to 10 dB. The spread modem's and
+  fading's numbers are the study's (docs/study/short_call).
 
 ## Tests
 
