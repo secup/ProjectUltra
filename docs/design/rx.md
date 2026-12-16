@@ -543,13 +543,10 @@ to -3 by 0.5):
 
 DQPSK gains under 0.1 dB (Gray DQPSK's two bits share little). On Moderate from -10 dB and on Poor
 from -10 dB every frame whose chirp was found decodes: the losses left there are sync's (87 of 100
-and 98 of 100 chirps found).
+and 98 of 100 chirps found). rate's decode curves are measured with the passes (rate.md, The
+curves: 16-FSK R1/2's AWGN carrier x50 0.57 dB under the single decode's, DQPSK R1/4's 0.06 dB).
 
 **Open (no fix in this change).**
-- rate's `kRobustCurves` (`src/rate/decode_odds.hpp`) were measured with the single decode, so
-  rung 2's (16-FSK R1/2) understates it by about the gain above (0.5 dB at the AWGN 50 % point):
-  rate reads its decode odds low and steps up to it later than it could. Rung 3 (DQPSK R1/4) moves
-  under 0.1 dB. Rung 1's curves are the spread modem's (rate.md).
 - A known DATA block (none today) would run a pinned chain too, doubling the worst decode work.
 - The control frames' and the tone ACK's gain are not measured.
 - The cost rows (Decode costs per modem) take "read" as the deciding push, and worstWork charges

@@ -471,6 +471,11 @@ add_test(NAME robust_fer_writes_its_outcomes
                  $<TARGET_FILE:robust_fer> ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
                  ${CMAKE_CURRENT_BINARY_DIR}/robust_fer_outcomes)
 set_tests_properties(robust_fer_writes_its_outcomes PROPERTIES PROCESSORS 4 TIMEOUT 120)
+# rate's decode curves from those outcomes (rate.md, The curves): a curve and an offset of known
+# truth come back inside their whole-seed intervals; one curve predicts another through two offsets.
+add_test(NAME rate_curves_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/robust_fer/rate_curves.py
+                 --self-test ${CMAKE_CURRENT_BINARY_DIR}/rate_curves)
 # Smoke: DQPSK R1/4 at 10 dB on AWGN decodes all 4 frames over two jobs; rung 1 (spread) at -10 dB
 # the same.
 add_test(NAME robust_fer_smoke COMMAND robust_fer --rung 3 --snr-db 10 --frames 4 --jobs 2

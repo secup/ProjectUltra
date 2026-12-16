@@ -94,6 +94,19 @@ lines(unmatched "r1,${setting},a,phy,10,1,1,0" "r1,${setting},a,phy,10,2,1,0" "r
 expect(1 unmatched --arms a b ${DIR}/unmatched.csv)
 file(WRITE ${DIR}/old.csv "rung,geometry,channel,if_filter,noise,snr_db,seed,decoded\n")
 expect(1 old_header --arms a b ${DIR}/old.csv)
+# The header with the frames' readings (robust_fer's, ofdm_fer's empty) pairs as the one without:
+# the same rows as good.csv; a line of the shorter width under it is refused.
+set(plain_header "${header}")
+set(header "${header},bit_information,carrier_snr_db")
+lines(readings "r1,${setting},a,phy,10,1,1,0,0.41,6.5" "r1,${setting},a,phy,10,2,1,0,," "r1,${setting},a,phy,12,1,1,0,0.52,"
+      "r1,${setting},a,phy,12,2,1,0,0.6,9" "r2,${setting},b,phy,10,1,1,0,0.4,6" "r2,${setting},b,phy,10,2,0,0,,"
+      "r2,${setting},b,phy,12,1,1,0,0.5,8" "r2,${setting},b,phy,12,2,1,0,0.7,9")
+expect(0 readings --arms a b ${DIR}/readings.csv)
+expect_rows(readings "| 5 | wide/cp96 | good | none | 7.3 | 8 | 0 | 0 | design | phy | 10 | 2 | 1 | 1 | 0 | 0 |"
+            "| 5 | wide/cp96 | good | none | 7.3 | 8 | 0 | 0 | design | phy | 12 | 2 | 2 | 0 | 0 | 0 |")
+lines(readings_short "r1,${setting},a,phy,10,1,1,0" "r2,${setting},b,phy,10,1,1,0,0.4,6")
+expect(1 readings_short_line --arms a b ${DIR}/readings_short.csv)
+set(header "${plain_header}")
 lines(short "r1,${setting},a,phy,10,1,1")
 expect(1 short_line --arms a b ${DIR}/short.csv)
 expect(2 no_arms ${DIR}/good.csv)

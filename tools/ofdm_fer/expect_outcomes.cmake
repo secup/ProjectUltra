@@ -1,11 +1,11 @@
-# ofdm_fer --outcomes: the header once, then one line a frame. Two runs of the same settings
+# ofdm_fer --outcomes: the header once, then one line a frame, its reading columns empty. Two runs of the same settings
 # append the same seeds in order under two run ids, each run's decoded total is the row's; a run
 # at another dial differs in its dial column alone; a long file is appended to, its bytes kept as
 # the prefix; a file with another header, or one that cannot be opened, is refused (exit 4)
 # before any frame is run.
 #   cmake -DTOOL=<ofdm_fer> -DFILE=<path> -P this
 set(header
-    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,snr_db,seed,decoded,residual_read")
+    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,snr_db,seed,decoded,residual_read,bit_information,carrier_snr_db")
 file(REMOVE ${FILE})
 set(decoded_rows "")
 foreach(dial 7.3 7.3 -20)
@@ -42,6 +42,9 @@ foreach(r 0 1 2)
     list(GET cells 13 seed)
     list(GET cells 14 frame_decoded)
     math(EXPR want "1 + ${f}")
+    if(NOT line MATCHES ",,$")
+      message(FATAL_ERROR "run ${r} frame ${f}: a reading, but ofdm_fer reads none: ${line}")
+    endif()
     if(NOT seed EQUAL want)
       message(FATAL_ERROR "run ${r} frame ${f}: seed ${seed}, expected ${want}")
     endif()
@@ -102,7 +105,7 @@ endif()
 # stay the file's prefix, the header stays single, and the new run's seeds appear once each.
 set(text "${header}\n")
 foreach(seed RANGE 1 3000)
-  string(APPEND text "r0,5,wide,good,none,7.3,8,0,0,design,read,phy,30,${seed},1,0\n")
+  string(APPEND text "r0,5,wide,good,none,7.3,8,0,0,design,read,phy,30,${seed},1,0,,\n")
 endforeach()
 write_lf(${FILE} "${text}")
 string(LENGTH "${text}" prefix_length)
