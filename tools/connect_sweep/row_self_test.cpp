@@ -10,6 +10,8 @@
 
 #include "connect_sweep/row.hpp"
 #include "connect_sweep/run.hpp"
+#include "engine/station_core.hpp"
+#include "sweep_common/stations.hpp"
 
 namespace ultra::sweep {
 
@@ -197,6 +199,27 @@ void smoke() {
     expect(!meets(one(far), kSmoke), "a CFO past Good's bound");
 }
 
+// Both sweeps use the same station. Its event delay and the work the receiver can
+// fit before that deadline must agree with the slowest supported station.
+void stationBudget() {
+    const auto& costs = engine::kSlowestStationDecodeCosts;
+    for (const bool vox : {false, true}) {
+        const auto config = stationConfig({.vox = vox}, vox ? 1.0 : -1.0);
+        const auto settings = stationSettings(vox ? "W1AW" : "VE2ABC", config, 1);
+        expect(engine::validStationSettings(settings), "station budget covers every first read");
+        const auto budget = engine::readBudget(settings);
+        expect(budget.decode_bound == costs.ofdm.read, "slowest station event delay");
+        expect(budget.ofdm.read == costs.ofdm.read && budget.ofdm.reread == costs.ofdm.reread,
+               "slowest station OFDM read and re-read");
+        for (std::size_t row = 0; row < costs.robust.size(); ++row) {
+            const auto& actual = budget.robust.at(row);
+            const auto& expected = costs.robust.at(row);
+            expect(actual.read == expected.read && actual.pass == expected.pass,
+                   "slowest station robust read and pass per modem");
+        }
+    }
+}
+
 void parsing() {
     expect(!parseNumbers(""), "an empty SNR list");
     expect(!parseNumbers("-12,"), "a trailing comma");
@@ -233,6 +256,7 @@ int selfTest() {
     truth();
     coverage();
     smoke();
+    stationBudget();
     parsing();
     std::cout << (failures == 0 ? "self-test passed\n" : "self-test FAILED\n");
     return failures;

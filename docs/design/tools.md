@@ -326,7 +326,7 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   Only the recording is padded. Key-down duration for goodput stays the transmitter's.
   TX outcome geometry ends in `/preN/postM` with those two margins in samples, so a run
   with different margins or an older untagged run cannot pair with it.
-- `tools/ofdm_fer/paired_outcomes.py --arms A B [--by noise|tx] [--shift [--fer F] [--max-penalty L] [--exact]] FILE...`
+- `tools/ofdm_fer/paired_outcomes.py --arms A B [--by noise|tx] [--state S] [--shift [--fer F] [--max-penalty L] [--exact]] FILE...`
   (or `--fer F [--exact] --joint FILE,FILE[,...]`): two arms of those files
   paired frame by frame, the arms values of the noise column (the default) or of tx (a frame is
   its setting, the other of the two columns, the advance and the lock error included, and its
@@ -335,8 +335,10 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   - **Resampling** (`tools/sweep_common/sweep_statistics.py`): 10000 draws of a pool's or a
     curve's n seeds with replacement, whole seeds (a seed's frames share bits, channel and noise
     across a run's SNRs and rungs). Each index is a SplitMix64 output mod n, the generator started
-    at state 68801 and read draw by draw, so every pool, curve and file of n seeds is resampled by
-    one index matrix. Two-sided bounds are the nearest ranks 250 and 9750 of the sorted draws.
+    at state S and read draw by draw, so every pool, curve and file of n seeds is resampled by one
+    index matrix. S is `--state` (a decimal integer below 2^64), registered by a campaign before
+    it runs; the default 68801 is the R1 comparison's (phy.md), and the output names the state.
+    Two-sided bounds are the nearest ranks 250 and 9750 of the sorted draws.
   - **Per setting:** both, A only, B only, neither. **Per pool** (geometry, channel, IF filter,
     dial, advance, lock error, prior): the difference in decode rate with a 95 % interval as
     independent pairs and one by seed blocks. An SNR has one spelling (0 and -0, 10 and 10.0 are
@@ -370,8 +372,9 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
     minima summed and their maxima summed, over the files. A file of two curves or other seeds is refused
     (exit 1); `--joint` with files or `--shift` given too is a usage error.
   - Every interval is nominal 95 %, selection-dependent and not simultaneous; the output says so
-    under each table. `--self-test` checks SplitMix64 against its published outputs from state 0
-    and the pinned stream's first three, a draw's indices, the ranks, a draw's range, open draws on
+    under each table, with the resampler's state. `--self-test` checks SplitMix64 against its
+    published outputs from state 0 and the pinned stream's first three, a draw's indices, another
+    state's draws (75101), a state's spelling, the ranks, a draw's range, open draws on
     each side (rank 250 of the minima keeps -2 over 200 draws at -inf, rank 9750 of the maxima is
     +inf over 300 open draws), the crossing cases, the one-sided bound's convention, `--exact`'s
     spelling and an open point printed as unresolved. Each check was made to fail once (the open
@@ -461,8 +464,12 @@ exits 2.
   radio's dial is off by half of `--dial-hz` and each card's clock by half of `--clock-ppm`, in
   opposite directions. Keying is PTT by CAT (50 ms command, 15 ms T/R, 20 ms recovery) or VOX
   (30 ms attack, 500 ms hang). Each station is told its radio's keying in samples and its card's
-  input latency (`VirtualCard::inputLatencySamples`); the card plays position k at air sample k. The
-  decode bound is 100 ms until C_max is measured.
+  input latency (`VirtualCard::inputLatencySamples`). The card plays position k at air sample k.
+  Both ends of `connect_sweep` and `transfer_sweep` use `engine::kSlowestStationDecodeCosts`.
+  The OFDM first read sets the event delay (18,144 samples at 48 kHz, 378 ms). It covers a
+  first read of every modem. The receiver charges each robust modem its own read and pass
+  costs, and OFDM its read and re-read costs, within the station's budget (engine.md, Decode
+  costs). The row self-test checks the delay and every cost on CAT and VOX stations.
 - **The truth** (SPEC's "SNR and CFO truth tests inside their bounds"). Every frame either end
   heard, decoded or not, has its `FrameEvidence` read against its path's truth (`sim::Air::truth`):
   the channel SNR against the pair's SNR, the CFO against the dials' difference. At +100 ppm
@@ -532,8 +539,8 @@ Moderate and Poor at 0 and 10 dB at the first.
 ## transfer_sweep
 
 The M3 gate (SPEC, M3): a 1 KB file at -10 dB AWGN on every seed, goodput within 10 % of v1 or
-better. The same two whole stations as connect_sweep (`tools/sweep_common`: one station builder
-for both sweeps, so their radios, cards and keying cannot drift apart): A has a file queued
+better. Both sweeps build the same stations in `tools/sweep_common`, with the same radios,
+cards, keying and decode budgets. A has a file queued
 (`StationCore::sendFile`, random bytes from the seed) and calls B (whole calls may swap them:
 Paths, below). A run counts **only when it is
 delivered**: B took a file equal to A's (`takeFile`), A had it acknowledged (`FileSent`), and
@@ -595,8 +602,8 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
   276 s is 29.7 bps, not the 30.2 shown).
 - **Ceilings** (SPEC): the raw information rate of the robust data rungs, 4 bits per 1024-sample
   16-FSK symbol (187.5 bps coded), is 46.9 bps at R1/4 (rung 1 then; the spread modem's rung-1
-  frame carries the same 480 bits in the same 10.24 s) and 93.75 bps at R1/2 (rung 2);
-  a row above 46.9 bps ran rung 2 for part of its transfer. Shannon's limit in 3 kHz at the
+  frame carries the same 480 bits in the same 10.24 s) and 93.75 bps at R1/2 (rung 2, the same
+  for its spread frame in 5.12 s); a row above 46.9 bps ran rung 2 for part of its transfer. Shannon's limit in 3 kHz at the
   channel SNR (peak over noise, which a constant envelope's average power equals): 412 bps at
   -10 dB, 265 at -12, 970 at -6 and 637 at -8.
 - **v1** (its GUI gate, 2026-11-22, the same span: the sender's transfer; 1 KB at 7.3 Hz on its
@@ -741,7 +748,7 @@ robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor] [
 robust_fer --self-test
 ```
 
-- **Rungs**: 1 spread R3/14, 2 16-FSK R1/2, 3 DQPSK R1/4: a 480-bit block each, 10.24, 5.12 and
+- **Rungs**: 1 spread R3/14, 2 spread R3/7, 3 DQPSK R1/4: a 480-bit block each, 10.24, 5.12 and
   2.58 s a frame after its 1.2 s chirp (rx.md, Data shapes), each the station's own DATA frame to
   a receiver holding the station's shapes. The row names the frame: its rung, its modem and its
   code rate (`1 spread R3/14`). DBPSK carries control frames only, so it has no row here:
@@ -784,17 +791,21 @@ robust_fer --self-test
   the AWGN frames' carrier SNR over their channel SNR, with each mean per SNR so a reading that
   leaves the line shows. Intervals are whole-seed bootstraps: the first 1000 draws of the pinned
   resampler (`sweep_statistics.py`), a draw whose decodes are separable counted and left out.
-  `shift FILE...` gives every ordered pair of curves its carrier shift (rate's `kCarrierShiftDb`,
-  rate.md, Carrying a reading over): per fading channel on paired frames, on AWGN through the
-  offsets, and their mean. `predict --by information|carrier --from RUNG/ARM --to RUNG/ARM --fit
+  `shift FILE...` gives every ordered pair of modems of one arm its carrier shift (rate's
+  `kCarrierShiftDb`, rate.md, Carrying a reading over), keyed as rate keys it: every curve of a
+  modem pooled (`MODEMS`, each rung's modem); per fading channel on paired frames, on AWGN through
+  the offsets, and their mean. `predict --by information|carrier --from RUNG/ARM --to RUNG/ARM --fit
   FILES FILE...` reads every frame of one curve at another through the curves and shift fitted on
   `--fit` (rate's `decodeOdds`: its bit information on the target's information curve, or its
-  carrier SNR plus the pair's shift on the target's carrier curve) and sets the mean against the
-  target's frames on the same seeds, per channel and SNR, marking a prediction outside the decoded
-  share's 95 % Wilson interval `over` or `under`, then per channel the error's range and the points
-  marked. `rate_curves_self_test` fits a curve and an offset of known truth back inside their
-  intervals, checks that a channel's frame count does not move a pooled curve and that a pair's
-  shift is its channels' mean, and predicts one curve from another through an exact shift.
+  carrier SNR plus the modems' shift on the target's carrier curve, odds 0 without a carrier SNR;
+  a frame with no reading is one rate never sees) and sets the mean against the target's frames
+  on the same seeds, per channel and SNR, marking a prediction outside the decoded share's 95 %
+  Wilson interval `over` or `under`, then per channel the error's range and the points marked.
+  `rate_curves_self_test` (`test_rate_curves.py`) fits a curve and an offset of known truth back
+  inside their intervals, checks that a channel's frame count does not move a pooled curve and
+  that a pair's shift is its channels' mean, predicts one curve from another through an exact
+  shift, counts a frame without a carrier SNR at odds 0, pools two curves of one modem into one
+  shift, and checks `MODEMS` against the modem robust_fer's rows name for each rung.
 - **Read budget (`--read-budget BOUND:READ:PASS`).** Unbudgeted by default: the receiver's
   expectation carries no `rx::ReadBudget`, and every read and pass runs. With the option it carries
   one, decode_bound BOUND and every robust modem's row at READ and PASS (whole samples at 48 kHz),
@@ -806,9 +817,9 @@ robust_fer --self-test
   row (its last column) and every crossing line names the budget, or "no budget". A capped run
   and an uncapped one on the same seeds and SNR pair frame by frame through `--outcomes` under two
   `--tx-label` names (`paired_outcomes.py --by tx`); the budget is not in the outcomes' key, so the
-  two arms are one setting. The self-test runs a 16-FSK rung-2 frame refused at -15 dB under
-  16-FSK's row: its read alone runs no later pass, R + 7 P runs all seven (the unbudgeted frame
-  exactly), R + 7 P - 1 six.
+  two arms are one setting. The self-test runs a rung-2 (spread R3/7) frame refused at -15 dB
+  under the spread modem's row: its read alone runs no later pass, R + 7 P runs all seven (the
+  unbudgeted frame exactly), R + 7 P - 1 six.
 - **IF filter (`--if-filter LOW,HIGH[,SKIRT[,TILT]]`).** ofdm_fer's option and parser
   (`sweep::parseIfFilter`): the receiving radio's IF filter (`sim::ReceiverConfig::if_filter` of
   station B, `stationConfigs`), the sender's radio unfiltered, the same filter whichever rung the
@@ -872,9 +883,9 @@ robust_fer --self-test
   decoded), the same for rung 1 (spread) at -10 dB, and thirteen command lines it must refuse.
 
 Measured (2026-12-15, v2 at e0bf78b7, macOS, Release; 200 frames a point, seeds 52001-52200, dial
-7.3 Hz, 0 ppm), when rung 1 was 16-FSK R1/4 (the spread modem's rung-1 rows: phy.md, R1 verdict
-and Measured through rx). The rows are these invocations, each with `--frames 200 --seed 52001
---jobs 3`:
+7.3 Hz, 0 ppm), when rungs 1 and 2 were 16-FSK R1/4 and R1/2 (the spread modem's rows: phy.md, R1
+verdict, Rung 2 on the spread modem and Measured through rx). The rows are these invocations, each
+with `--frames 200 --seed 52001 --jobs 3`:
 
 ```
 robust_fer --rung 1 --snr-db -16,-15,-14,-13,-12.75,-12.5,-12.25,-12,-11,-10,-9,-8 --fading awgn

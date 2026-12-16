@@ -4,8 +4,8 @@
 
 The rate controller (SPEC, Rate control): the receiver picks the rung from its own frames and
 commands it in its ACK (link's `RungCommander`). This first part covers the robust rungs inside a
-call: the spread modem R3/14 (code 1), 16-FSK R1/2 (2) and DQPSK R1/4 (3). The connect pick and the crossing
-to OFDM (M5) come later (Open).
+call: the spread modem R3/14 (code 1) and R3/7 (2), and DQPSK R1/4 (3). The connect pick and the
+crossing to OFDM (M5) come later (Open).
 
 ## Interface
 
@@ -19,7 +19,7 @@ to OFDM (M5) come later (Open).
   - `FrameReading {rung, bit_information, carrier_snr_db, decoded}` and `readingOf(event, rung)`:
     a reading only of an event read as `rung`'s data shape. The engine passes the robust rung of
     the burst's settled shape, the shape its events carry (`DataReceiver::close`, engine.md, the
-    receiver's turn), not the rung the chirp's mark names: a burst marked for 16-FSK whose members
+    receiver's turn), not the rung the chirp's mark names: a burst marked for rung 2 whose members
     decode as DQPSK is read, and weighed, at the DQPSK rung. The mark keeps its part in timing and
     recovery (the burst's end, the ACK's place). Another shape's event, a control frame or a frame
     read at another modulation, gives none: its measurements are not the rung's, and its decode
@@ -31,11 +31,11 @@ to OFDM (M5) come later (Open).
     to 16-FSK through no offset read as all but certain).
   - `kRobustCurves`: each robust rung's decode curve in bit information and in carrier SNR, the
     channels pooled (The curves).
-  - `carrierShiftDb(source, target)`: the entry of `kCarrierShiftDb`, a table keyed by phy's
-    robust-modem rows (`phy::kRobustModulations`, `robustModemRow`), source row by target column
-    (Carrying a reading over), or none: the diagonal (a frame's own modulation reads its bit
-    information), DBPSK (control frames only, no data rung) and every OFDM modulation (no robust
-    row) have none, never a default, and a pair without one has odds 0.
+  - `carrierShiftDb(source, target)`: the entry of `kCarrierShiftDb`, one per ordered pair of the
+    robust rungs' modulations (spread and DQPSK: Carrying a reading over), or none: a pair of one
+    modulation (its frames read each other's bit information) and any modulation with no robust
+    rung (16-FSK, DBPSK, every OFDM one) have none, never a default, and a pair without one has
+    odds 0.
 - The engine's receiver turn (engine.md) feeds each closed burst through `readingOf` once, at its
   settled shape's rung, a member wire refused passed as not decoded, and gives `RobustRate`'s
   answer to `RungCommander::want`; a burst with no end (no mark named one and no DATA decoded)
@@ -54,10 +54,11 @@ bit (the channel coding theorem). With calibrated soft bits a decoder's threshol
 value of their mean information whatever the channel: the information folds the SNR, the fading
 and the modulation's detection loss into the one quantity the code sees. So a frame read at one
 rung tells, from its bit information, whether it would have decoded at any rung of its own
-modulation. No two robust rungs share one (spread, 16-FSK, DQPSK), so the information reads a
-frame's own rung only. Across modulations, the soft bits of one say nothing about the other's
+modulation. Rungs 1 and 2 share the spread modem, whose coded bit carries the same energy on
+either (phy.md, Rung 2 on the spread modem), so a spread frame's information reads both; a DQPSK
+frame's reads rung 3 only. Across modulations, the soft bits of one say nothing about the other's
 detector. The frame's carrier SNR (rx's, per used FFT bin) carries it over, moved onto the
-target's scale by the pair's measured shift (Carrying a reading over).
+target's scale by the two modulations' measured shift (Carrying a reading over).
 
 The odds are calibrated, not safe: the chance of a decode over the channels the curves were
 measured on, each weighted alike (a uniform prior over AWGN, Good, Moderate and Poor; the receiver
@@ -84,41 +85,40 @@ intervals are whole-seed bootstraps (95 %).
 | Rung | Bit information x50 / width (pooled) | Per channel: AWGN, Good, Moderate, Poor | Carrier SNR x50 / width (pooled) | Per channel: AWGN, Good, Moderate, Poor |
 | --- | --- | --- | --- | --- |
 | 1, spread R3/14 | 0.264 (0.258-0.271) / 0.024 | 0.273, 0.252, 0.236, 0.197 | 1.54 (1.16-1.86) / 1.54 dB | 1.30, 1.86, 2.83, 2.37 |
-| 2, 16-FSK R1/2 | 0.496 (0.489-0.503) / 0.023 | 0.475, 0.504, 0.519, 0.505 | 7.02 (6.93-7.13) / 0.64 dB | 6.16, 7.50, 8.25, 8.27 |
-| 3, DQPSK R1/4 | 0.335 (0.329-0.340) / 0.016 | 0.333, 0.336, 0.334, 0.341 | 2.10 (2.01-2.20) / 0.42 dB | 1.66, 2.27, 2.70, 3.00 |
+| 2, spread R3/7 | 0.464 (0.455-0.472) / 0.033 | 0.478, 0.470, 0.421, 0.413 | 4.82 (4.58-5.04) / 1.07 dB | 4.48, 4.85, 5.68, 6.02 |
+| 3, DQPSK R1/4 | 0.334 (0.329-0.338) / 0.015 | 0.333, 0.335, 0.335, 0.335 | 2.07 (1.99-2.16) / 0.40 dB | 1.66, 2.23, 2.73, 2.86 |
 
-- **Bit information collapses the channels for 16-FSK and DQPSK** (within 0.044 and 0.008 of each
-  other), **not for spread** (0.197-0.273): its frames decode on fading with less information as
-  read (Open). In carrier SNR no rung's channels agree: fading moves a frame's threshold by up to
-  2.1 dB (16-FSK, AWGN to Poor), so the pooled carrier curve is wider than any one channel's and
-  reads AWGN low and fading high (Validation). Its fit also leans on the grid within a channel
-  (the logistic is not the four channels' mixture): DQPSK's x50 is 2.22 dB on the first grid alone,
-  2.10 with the pairs' fading points from -18 dB.
+- **Bit information collapses the channels for DQPSK** (within 0.002), **not for spread** (R3/14
+  0.197-0.273, R3/7 0.413-0.478): its frames decode on fading with less information as read
+  (Open). In carrier SNR no rung's channels agree: fading moves a frame's threshold by up to
+  1.5 dB (spread, AWGN to Moderate or Poor; DQPSK 1.2), so the pooled carrier curve is wider
+  than any one channel's and reads AWGN low and fading high (Validation). Its fit also leans on
+  the grid within a channel (the logistic is not the four channels' mixture): DQPSK's x50 is
+  2.22 dB on the first grid alone, 2.10 with the pairs' fading points from -18 dB, 2.07 with rung
+  2's pairs' too.
 - **No x50 is held above its code's rate.** The information is the reported read's, before
   decoding, and a station's passes (rx.md, Decode: iterative demapping) decode on more than that
-  read carries: 16-FSK R1/2 decodes half its frames at 0.496 bits (0.475 on AWGN), spread's Poor
-  frames at 0.197 against its rate 3/14. With no pass the coding theorem's order holds
-  (Calibration).
+  read carries: spread's Poor frames decode half the time at 0.197 bits (R3/14) and 0.413 (R3/7),
+  under the rates 0.214 and 0.429. With no pass the coding theorem's order holds (Calibration,
+  on 16-FSK R1/2).
 - **Carrier over channel SNR, AWGN** (the mean of every AWGN frame's carrier SNR less its channel
   SNR, each pair's AWGN shift: Carrying a reading over; the mean at each SNR stays within 0.01 dB
-  of it for 16-FSK and
-  DQPSK, and within 0.1 dB for spread from -17.5 dB up, 0.24 dB high at -18 dB where 68 of 90
-  chirps were found):
-  - 16-FSK: 17.41 dB (17.32-17.49), from rung 2's frames. One tone holds the whole peak power in
-    one bin, whose ideal is 18.06 dB (10 log10(3000 x 1024 / 48000)); peak control keeps it 0.65
-    dB under.
-  - Spread: 17.42 dB (16.99-17.81). Constant envelope at the PEP, read on 16-FSK's bin: 16-FSK's
-    level within 0.01 dB. Its carrier SNR scatters from frame to frame on AWGN (a standard
-    deviation of 1.4-2.5 dB from -18 to -15 dB, against 0.2-0.7 for 16-FSK and DQPSK), hence the
-    wide interval and its AWGN carrier curve's width (2.45 dB; 0.75-1.03 on fading, where the fade
-    and not the reading sets the spread; Open).
+  of it for DQPSK, within 0.05 dB for spread R3/7, and within 0.1 dB for R3/14 from -17.5 dB up,
+  0.24 dB high at -18 dB where 68 of 90 chirps were found):
+  - Spread: 17.42 dB (16.99-17.81) on rung 1's frames, 17.38 (17.10-17.65) on rung 2's: one
+    modem. Constant envelope at the PEP, read in one bin as a 16-FSK tone is, whose ideal is
+    18.06 dB (10 log10(3000 x 1024 / 48000)); peak control keeps it about 0.65 dB under (16-FSK
+    R1/2's frames read 17.41 when it was rung 2). Its carrier SNR scatters from frame to frame
+    on AWGN (a standard deviation of 1.4-2.5 dB from -18 to -15 dB on rung 1, against 0.2-0.7
+    for 16-FSK and DQPSK), hence the wide interval and rung 1's AWGN carrier curve's width (2.45
+    dB; 0.75-1.03 on fading, where the fade and not the reading sets the spread; Open).
   - DQPSK: 5.88 dB (5.84-5.93), at its clip 1.2 (tx.md). Its peak is split over 8 carriers, and its
     average sits under the peak.
   - DBPSK: none. It carries control frames only; the connect pick (Open) measures its own.
   - These hold at one TX model (`sim::Air`'s peak control). A different peak control moves them,
     so tx should derive them from its own levels (Open).
-- **Measured** on `robust_fer` built from origin/v2-engine-robust-cost-table 0d69ac42 with
-  v2-rung1-spread's a2ae9645 and 4bf2a79b and this change's readings (macOS, Release), seeds
+- **Measured**, rungs 1 and 3, on `robust_fer` built from origin/v2-engine-robust-cost-table
+  0d69ac42 with v2-rung1-spread's a2ae9645 and 4bf2a79b and the readings (macOS, Release), seeds
   69101-69190, each job:
 
   ```
@@ -127,11 +127,18 @@ intervals are whole-seed bootstraps (95 %).
   rate_curves.py fit station_r*.csv
   ```
 
-  GRID: spread AWGN -18 to -15 by 0.5, fading -18 to -6 by 2; 16-FSK R1/2 AWGN -14 to -8 by 1,
-  fading -14 to 0 by 2; DQPSK R1/4 AWGN -6 to -1 by 1, fading -6 to 6 by 2; then, on the same
-  seeds, the pairs' fading points, so every modem has fading -18 to 6 dB by 2 (spread -4 to 6,
-  16-FSK -18, -16 and 2 to 6, DQPSK -18 to -8). READ:PASS is rung R's modem's row (16-FSK and
+  GRID: spread AWGN -18 to -15 by 0.5, fading -18 to -6 by 2; 16-FSK R1/2 (rung 2 then) AWGN -14
+  to -8 by 1, fading -14 to 0 by 2; DQPSK R1/4 AWGN -6 to -1 by 1, fading -6 to 6 by 2; then, on
+  the same seeds, the pairs' fading points, so every modem has fading -18 to 6 dB by 2 (spread -4
+  to 6, 16-FSK -18, -16 and 2 to 6, DQPSK -18 to -8). READ:PASS is rung R's modem's row (16-FSK and
   DQPSK 3541:339, spread 13838:785), applied alike to every shape rx tries on a frame in that run.
+- **Measured**, rung 2, on `robust_fer` built from this branch's base (5077fb0d: #258's 84b572b2
+  merged with v2 062e77eb; macOS, Release, sha256 21d8bab5...447a), seeds 75201-75290 (the
+  16-FSK R1/2 frames' seeds are not reused): spread R3/7 on AWGN -15 to -11 by 0.5 and fading -18
+  to 6 by 2 at the spread row (13838:785), and DQPSK R1/4 on the same seeds at fading -18 to 6 by
+  2 (3541:339), for the pairs. The table is `rate_curves.py fit` over both fits' files: rung 1's
+  curves are the first fit's, DQPSK's take in its frames on both seed sets (the second moves it
+  0.03 dB and 0.001 bits).
 - **DQPSK's row since.** The engine now times DQPSK on the Pi at 2816:963 (origin/v2-engine-robust-
   cost-table 14f6997f), which cuts some of its passes. DQPSK reads the same with no pass as with
   all of them (on the first grid, pooled: 0.338 against 0.335 bits, 2.26 against 2.22 dB), so its
@@ -139,35 +146,41 @@ intervals are whole-seed bootstraps (95 %).
 
 ### Carrying a reading over
 
-A frame read at one robust modem predicts a decode at another through its carrier SNR moved onto
-the target's scale, x = carrier SNR + shift(source, target), read on the target's carrier curve
-(`kCarrierShiftDb`). The window keeps two bursts' frames across a rung change, so rate weighs all
-six ordered pairs among rungs 1 to 3.
+A frame read at one robust rung predicts a decode at a rung of another modulation through its
+carrier SNR moved onto the target's scale, x = carrier SNR + shift(source, target), read on the
+target's carrier curve (`kCarrierShiftDb`); between the spread modem's two rungs its bit
+information carries it (Prediction). The window keeps two bursts' frames across a rung change,
+so rate weighs every ordered pair among rungs 1 to 3: four through a shift, two entries.
 
 - **On AWGN** a reading is its channel SNR plus its modem's offset (The curves), so the shift is
   the target's offset less the source's.
 - **On fading** the modems read one channel differently: spread's receiver gathers the paths'
-  power that one 16-FSK tone does not, and on Good DQPSK's eight carriers read the fade otherwise
-  again. On paired frames (one channel, SNR and seed: the same chirp and fading), the shift is the
-  target's own reading less the source's, each SNR's mean weighted by s (1 - s), s the share of
-  those frames the target decoded (where its odds decide; weighing each frame by its own reading
-  would select the target's noise).
+  power, and DQPSK's eight carriers read the fade otherwise. On paired frames (one channel, SNR
+  and seed: the same chirp and fading), the shift is the target's own reading less the source's,
+  each SNR's mean weighted by s (1 - s), s the share of those frames the target decoded (where
+  its odds decide; weighing each frame by its own reading would select the target's noise).
 - **The pair's shift is the mean of the four channels**, the curves' uniform prior.
+- **Keyed by modulation, every frame of a modulation pooled**: rung 1's and rung 2's frames
+  together as a source, and as a target each rung's SNR points weighted at its own decisions, so
+  `rate_curves.py` fits exactly the pairs `kCarrierShiftDb` holds (`test_rate_curves.py` checks
+  its rung-to-modem map against robust_fer's rows, which print the catalog's). The two spread
+  rungs do read a fading channel apart against DQPSK, a frame's carrier SNR being its own span's
+  (rung 1's 10.24 s, rung 2's and DQPSK's 5.12 s): Good 1.41 dB, Moderate 0.55, Poor 0.43, AWGN
+  0.04 on these frames. A shift per rung, fitted on them, predicts the held-out seeds no better:
+  mean absolute error over each pair's held-out points 0.027 against 0.031 (rung 1 to 3), 0.063
+  against 0.064 (2 to 3), 0.097 against 0.096 (3 to 1) and 0.077 against 0.074 (3 to 2), per
+  rung against pooled.
 
 | From, to | AWGN | Good | Moderate | Poor | Shift (mean) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| spread, 16-FSK | -0.01 | -0.36 | -0.55 | -0.97 | -0.47 |
-| spread, DQPSK | -11.54 | -14.23 | -13.64 | -13.70 | -13.27 |
-| 16-FSK, spread | +0.01 | -0.49 | -0.46 | -0.22 | -0.29 |
-| 16-FSK, DQPSK | -11.53 | -12.03 | -11.67 | -11.50 | -11.68 |
-| DQPSK, spread | +11.54 | +10.87 | +11.07 | +11.14 | +11.15 |
-| DQPSK, 16-FSK | +11.53 | +11.94 | +11.74 | +11.59 | +11.70 |
+| spread, DQPSK | -11.52 | -13.50 | -13.34 | -13.48 | -12.96 |
+| DQPSK, spread | +11.52 | +11.14 | +11.21 | +11.59 | +11.37 |
 
-- Fit seeds 69101-69190 alone, 1009 to 1045 paired frames per fading channel and pair (every
-  modem on fading -18 to 6 dB by 2: The curves, Measured), `rate_curves.py shift FILES`.
-- A pair's two directions need not cancel (spread and 16-FSK sum to -0.76 dB): each is weighed
-  where its own target decides, and the modems' difference moves with the SNR (Poor, spread over
-  16-FSK: 1.0-1.1 dB from -12 to -8 dB, 3.2 at 0 dB).
+- `rate_curves.py shift FILES` over every fit file: rung 1 and DQPSK on seeds 69101-69190, rung 2
+  and DQPSK on 75201-75290 (every rung on fading -18 to 6 dB by 2: The curves, Measured); 2016 to
+  2083 paired frames per fading channel and direction.
+- A pair's two directions need not cancel (they sum to -1.59 dB): each is weighed where its own
+  target decides, and the modems' difference moves with the SNR.
 
 ### Calibration of the tool
 
@@ -188,84 +201,100 @@ six ordered pairs among rungs 1 to 3.
 
 ### Validation: predicting one rung from another
 
-On held-out seeds 69201-69290 (the curves' are 69101-69190), the same binary and budgets: spread
-on AWGN -18 to -15 by 0.5 and -14 to -1 by 1, on fading -18 to 6 by 2; 16-FSK R1/2 on AWGN -14 to
--8 and -6 to -1 by 1, fading -14 to 6 by 2; DQPSK R1/4 on AWGN -18 to -15 by 0.5 and -6 to -1 by
-1, fading -18 to 6 by 2:
+On held-out seeds 75301-75390 (the curves' are 69101-69190 and 75201-75290), on the rung-2 fit's
+binary and budgets: spread R3/14 on AWGN -17 to -14 by 1, -13.5 to -12 by 0.5 and -11, fading -16
+to -2 by 2; spread R3/7 on the same AWGN points and -5 to -2 by 1, fading -16 to 4 by 2; DQPSK
+R1/4 on AWGN -14 to -11 as those and -5 to -2, fading -16 to 4 by 2:
 
 ```
-rate_curves.py predict --by carrier --from 1/station --to 2/station --fit FIT_FILES HELD_OUT_FILES
+rate_curves.py predict --by carrier --from 2/station --to 3/station --fit FIT_FILES HELD_OUT_FILES
 ```
 
-At each channel and SNR, the mean odds rate gives the source's frames that have a reading, against
-the target's decoded share on the same seeds (the same chirp and fading from the burst's start, the
-target's frame over its own span). Each cell is predicted / decoded; "over" and "under" mark a
-prediction outside the decoded share's 95 % Wilson interval (the sampling error: about 0.04 wide
-at 0 or 1 and 0.10 each side at one half, for 90 frames).
+At each channel and SNR, the mean odds rate gives the source's frames against the target's decoded
+share on the same seeds (the same chirp and fading from the burst's start, the target's frame over
+its own span), read through the table as it ships (`kRobustCurves`, `kCarrierShiftDb`; the tool's
+unrounded fit gives the same cells to 0.01). The mean is over every frame with a reading, the
+frames rate sees, a frame read by carrier with no carrier SNR at odds 0 as `decodeOdds` counts it:
+7 of spread R3/7's 3859 held-out readings have none (all failed, 4 at points DQPSK shares), none
+of R3/14's or DQPSK's, and conditional on a finite carrier SNR every cell is the same to two
+decimals. Each cell is predicted / decoded; "over" and "under" mark a prediction outside the
+decoded share's 95 % Wilson interval (about 0.04 wide at 0 or 1 and 0.10 each side at one half,
+for 90 frames).
 
-Spread's frames predicting 16-FSK R1/2 (1 to 2, the climb):
-
-| SNR dB | AWGN | Good | Moderate | Poor |
-| ---: | --- | --- | --- | --- |
-| -14 | 0.01 / 0.00 | 0.03 / 0.03 | 0.03 / 0.00 | 0.04 / 0.00 |
-| -12 | 0.08 / 0.01 over | 0.12 / 0.12 | 0.13 / 0.03 over | 0.15 / 0.01 over |
-| -11 | 0.22 / 0.87 under | | | |
-| -10 | 0.49 / 1.00 under | 0.41 / 0.28 over | 0.50 / 0.26 over | 0.61 / 0.11 over |
-| -9 | 0.79 / 1.00 under | | | |
-| -8 | 0.94 / 1.00 under | 0.66 / 0.69 | 0.87 / 0.67 over | 0.94 / 0.67 over |
-| -6 | 1.00 / 1.00 | 0.88 / 0.84 | 0.99 / 0.96 over | 1.00 / 0.99 |
-
-16-FSK's frames predicting DQPSK R1/4 (2 to 3):
+Spread R3/14's frames predicting R3/7 by bit information (1 to 2, the climb):
 
 | SNR dB | AWGN | Good | Moderate | Poor |
 | ---: | --- | --- | --- | --- |
-| -6 | 0.00 / 0.00 | 0.07 / 0.09 | 0.03 / 0.06 | 0.00 / 0.00 |
-| -4 | 0.30 / 0.69 under | 0.28 / 0.31 | 0.31 / 0.17 over | 0.17 / 0.12 |
-| -3 | 0.81 / 1.00 under | | | |
-| -2 | 0.98 / 1.00 | 0.61 / 0.60 | 0.74 / 0.49 over | 0.73 / 0.56 over |
-| 0 | | 0.83 / 0.81 | 0.96 / 0.84 over | 0.98 / 0.86 over |
+| -16 | 0.01 / 0.00 | 0.02 / 0.09 under | 0.00 / 0.00 | 0.00 / 0.00 |
+| -14 | 0.22 / 0.03 over | 0.13 / 0.16 | 0.01 / 0.05 under | 0.01 / 0.02 |
+| -13.5 | 0.42 / 0.21 over | | | |
+| -13 | 0.67 / 0.72 | | | |
+| -12.5 | 0.85 / 0.98 under | | | |
+| -12 | 0.95 / 1.00 under | 0.33 / 0.34 | 0.18 / 0.32 under | 0.15 / 0.29 under |
+| -10 | | 0.64 / 0.56 | 0.72 / 0.70 | 0.72 / 0.83 under |
+| -8 | | 0.88 / 0.81 | 0.98 / 0.90 over | 0.98 / 0.99 |
 
-DQPSK's frames predicting spread (3 to 1, the deep fade):
+Spread R3/7's frames predicting DQPSK R1/4 by carrier SNR (2 to 3):
 
 | SNR dB | AWGN | Good | Moderate | Poor |
 | ---: | --- | --- | --- | --- |
-| -18 | 0.29 / 0.00 over | 0.35 / 0.09 over | 0.26 / 0.00 over | 0.30 / 0.00 over |
-| -17 | 0.35 / 0.07 over | | | |
-| -16 | 0.44 / 0.76 under | 0.46 / 0.23 over | 0.39 / 0.10 over | 0.42 / 0.00 over |
-| -15 | 0.56 / 1.00 under | | | |
-| -14 | | 0.64 / 0.47 over | 0.61 / 0.57 | 0.61 / 0.72 |
-| -12 | | 0.78 / 0.77 | 0.79 / 0.92 under | 0.80 / 0.99 under |
-| -10 | | 0.88 / 0.95 under | 0.91 / 1.00 under | 0.93 / 1.00 under |
+| -6 | | 0.10 / 0.10 | 0.05 / 0.02 | 0.02 / 0.00 |
+| -5 | 0.01 / 0.00 | | | |
+| -4 | 0.05 / 0.61 under | 0.26 / 0.30 | 0.26 / 0.19 | 0.24 / 0.09 over |
+| -3 | 0.20 / 0.99 under | | | |
+| -2 | 0.55 / 1.00 under | 0.45 / 0.49 | 0.64 / 0.52 over | 0.69 / 0.49 over |
+| 0 | | 0.74 / 0.77 | 0.95 / 0.83 over | 0.96 / 0.94 |
+| 2 | | 0.88 / 0.91 | 1.00 / 0.99 over | 1.00 / 1.00 |
 
-- **Calibrated over the four channels, not on each.** A pooled curve reads AWGN low and fading
-  high, by as much as the channels' thresholds differ: 1 to 2 under on AWGN by up to 0.65 (-11
-  dB), over on Poor by up to 0.50 (-10 dB). Averaged over the four channels at one SNR, as the
-  prior weighs them, 1 to 2 reads 0.12 / 0.04, 0.50 / 0.41, 0.85 / 0.76 at -12, -10 and -8 dB
-  (0.09 high), 2 to 3 0.27 / 0.32 and 0.77 / 0.66 at -4 and -2 dB, 2 to 1 within 0.07.
-- **3 to 1 over-predicts at spread's floor** (0.26-0.35 at -18 dB, where spread decodes 0-9 %):
-  spread's pooled carrier curve is wide (1.54 dB, its readings scatter, Open) and DQPSK's readings
-  scatter far under DQPSK's own floor. `RobustRate::burst` compares every rung below the current
-  one, so the over-read can weigh in a drop from rung 3; its effect on the measured floor is
-  negligible.
-- **The other pairs**: 2 to 1 reads low by up to 0.27 (AWGN -14 dB), over once (Good -14 dB, 0.18);
-  1 to 3 and 3 to 2 follow 1 to 2 and 2 to 3 (fading over by up to 0.39 at Poor -10 dB, AWGN under).
-- **A rung's own odds** (`--by information`): 16-FSK R1/2 and DQPSK R1/4 within 0.12 at every point
-  but 16-FSK on AWGN at -11 dB (0.28 low). Spread's pooled information curve reads AWGN high at its
-  floor (0.08-0.25 over from -18 to -16.5 dB) and Poor low at -14 dB (0.33): its channels disagree
-  (Open).
-- **The climb from rung 1 on AWGN** (a climb pays when rung 2's odds pass one half: it doubles
-  the rate). Rung 2 decodes 87 % of its frames at -11 dB and all from -10. Through 876d6740's
-  offsets and worst-channel curves rate climbed above -9.1 dB (a reading at its mean; the held-out
-  mean odds cross 0.5 at about -9.2 dB); the worst channel's shift per pair would climb above -8.2
-  (held-out -8.25); the pooled curves above -9.9 (held-out 0.49 at -10 dB). Before the switch rung
-  1 was 16-FSK R1/4 and read rung 2 by bit information, climbing near -10.7 dB.
+DQPSK's frames predicting the spread rungs by carrier SNR (3 to 2 and 3 to 1, the drops):
+
+| SNR dB | 3 to 2: AWGN | Good | Moderate | Poor | 3 to 1: AWGN | Good | Moderate | Poor |
+| ---: | --- | --- | --- | --- | --- | --- | --- | --- |
+| -16 | | 0.13 / 0.09 | 0.11 / 0.00 over | 0.08 / 0.00 | | 0.49 / 0.24 over | 0.53 / 0.05 over | 0.45 / 0.10 over |
+| -14 | 0.23 / 0.03 over | 0.26 / 0.16 over | 0.26 / 0.05 over | 0.18 / 0.02 over | 0.74 / 1.00 under | 0.63 / 0.44 over | 0.67 / 0.52 over | 0.65 / 0.61 |
+| -13 | 0.39 / 0.72 under | | | | 0.84 / 1.00 under | | | |
+| -12 | 0.58 / 1.00 under | 0.45 / 0.34 | 0.48 / 0.32 over | 0.45 / 0.29 over | 0.91 / 1.00 under | 0.78 / 0.82 | 0.83 / 0.90 | 0.84 / 1.00 under |
+| -11 | 0.77 / 1.00 under | | | | 0.95 / 1.00 under | | | |
+| -10 | | 0.63 / 0.56 | 0.74 / 0.70 | 0.76 / 0.83 | | 0.89 / 0.92 | 0.93 / 1.00 under | 0.95 / 1.00 under |
+| -8 | | 0.82 / 0.81 | 0.91 / 0.90 | 0.94 / 0.99 | | 0.95 / 0.98 | 0.98 / 1.00 | 0.98 / 1.00 |
+
+- **Calibrated over the four channels, not on each.** Averaged over the four channels at one
+  SNR, as the prior weighs them: 1 to 2 reads 0.09 / 0.06 and 0.40 / 0.49 at -14 and -12 dB, 2 to
+  3 0.20 / 0.30 and 0.58 / 0.62 at -4 and -2 dB, 3 to 2 0.23 / 0.06 and 0.49 / 0.49 at -14 and -12
+  dB, 3 to 1 0.67 / 0.64 and 0.84 / 0.93. Each channel apart, a pooled curve or shift reads AWGN
+  low and fading high, by as much as the channels differ.
+- **2 to 3 on AWGN reads late**: 0.20 / 0.99 at -3 dB, its odds crossing one half near -2.1 dB
+  where DQPSK decodes half its frames near -4.2. The spread-to-DQPSK shift is -11.52 dB on AWGN
+  and -13.34 to -13.50 on fading; their mean reads an AWGN spread frame 1.4 dB low on DQPSK's
+  scale, and DQPSK's pooled curve sits 0.41 dB over its AWGN one. On AWGN the climb from rung 2
+  waits about 2 dB longer than it pays (Open).
+- **The drops over-read at the spread floors on fading** (3 to 1 0.45-0.53 at -16 dB, where R3/14
+  decodes 5-24 %; 3 to 2 0.18-0.26 at -14, where R3/7 decodes 2-16 %) and under-read AWGN (3 to 2
+  0.39-0.77 from -13 to -11 dB, where R3/7 decodes 72-100 %): DQPSK's readings scatter far under
+  its own floor. `RobustRate::burst` compares every rung below the current one, so the over-read
+  can weigh in a drop from rung 3.
+- **The climb from rung 1 on AWGN** (it pays when rung 2's odds pass one half: they double the
+  rate): the held-out mean odds cross one half at about -13.3 dB (0.42 at -13.5, 0.67 at -13), as
+  does a reading at its mean (0.452 and 0.490 bits there), where R3/7 decodes half its frames at
+  about -13.2: the climb comes about 0.1 dB early. On fading 1 to 2 holds within 0.14.
+- **2 to 1 reads low on fading** (Poor 0.20 / 0.61 at -14 dB and 0.59 / 1.00 at -12, Moderate 0.62
+  / 0.90 at -12): R3/14's pooled information curve already reads Poor low (1 to 1: 0.34 / 0.61 at
+  -14 dB), and R3/7's frames read less information than R3/14's on one channel: 0.008-0.011 bits
+  on AWGN from -14 dB up, up to 0.030 on Moderate and 0.063 on Poor (-12 dB). R3/7's frame has
+  half the pilots, a likely cause, not isolated (Open). The drop to rung 1 comes late on fading.
+- **A rung's own odds** (`--by information`): DQPSK within 0.04 at every point; R3/7 within 0.10
+  on Good and Moderate, Poor up to 0.25 low (0.58 / 0.83 at -10 dB) and AWGN 0.19 over at -14 dB
+  and 0.21 under at -12.5: its channels disagree (The curves).
+- **The shifts keyed per rung** (fitted on the same frames, Carrying a reading over) give the
+  held-out the same errors: the pooled entries cost nothing measured.
 
 ### The link A/B
 
-Which rule for decodeOdds, measured where it decides: whole calls in `transfer_sweep` (1 KB, 0 Hz,
-0 ppm, PTT; seeds 69301-69310 in every cell, paired across arms; `--jobs 2`; macOS, Release). Its
-stations run a free decode budget (decode costs zero, the decode bound unused), in every arm, as
-#165's did. Each arm is its own build:
+Which rule for decodeOdds, measured where it decides, with 16-FSK R1/2 at rung 2 (before rung 2
+went to the spread modem; the rule, pooled curves and mean shifts, carried over): whole calls in
+`transfer_sweep` (1 KB, 0 Hz, 0 ppm, PTT; seeds 69301-69310 in every cell, paired across arms;
+`--jobs 2`; macOS, Release). Its stations run a free decode budget (decode costs zero, the decode
+bound unused), in every arm, as #165's did. Each arm is its own build:
 
 - **0**: v2 cd5268c9, before the switch (16-FSK R1/4 at rung 1).
 - **C**: 1622b9b3, the switched catalog with 876d6740's rate: AWGN offsets, worst-channel curves.
@@ -349,27 +378,43 @@ seed (mean and its 95 % t interval over the 10 seeds): it pairs the seeds the me
   more than they carry.
 - `tests/rate/test_decode_odds.cpp`:
   - A reading is its event's evidence at the marked shape, decoded or not; another rung's shape
-    or a control code gives none.
-  - A frame's own rung reads the information curve, whatever the carrier SNR: spread at 0.264
-    bits and 16-FSK R1/2 at 0.496 decode half the time. Every other robust rung reads the carrier
-    SNR through the pair's shift, every ordered pair, and none without a carrier reading.
-  - Every pair of robust rungs of two modulations has a shift; the diagonal, DBPSK and every OFDM
-    modulation have none.
+    (rung 2's under rung 1's mark too) or a control code gives none.
+  - A frame reads a rung of its own modulation through the information curve, whatever the
+    carrier SNR: spread R3/14 at 0.264 bits and R3/7 at 0.464 decode half the time. Rungs 1 and 2
+    read each other at one half at the other's x50 with no carrier reading (Codex on #258). A rung
+    of another modulation reads the carrier SNR through the pair's shift, every such ordered pair,
+    and none without a carrier reading.
+  - The shifts are keyed by modulation: every ordered pair of robust rungs of two modulations has
+    one (both spread rungs share theirs with DQPSK), a pair of one modulation none, and each entry
+    is such a pair's, once.
   - Every curve rises from under 1 % to over 99 % within 5 widths. Only the robust rungs have
-    curves. No x50 is held above its code's rate: the information is the reported read's, and a
+    curves. No x50 is held to its code's rate: the information is the reported read's, and a
     station's passes decode on more (The curves).
 - `tests/rate/test_robust_rate.cpp`:
-  - Goodput is the full rate times the mean odds: spread frames at 12 dB carrier give 16-FSK
-    R1/2 its full rate.
+  - Goodput is the full rate times the mean odds: spread frames at AWGN -5 dB (12.28 dB carrier,
+    0.977 bits, measured) give spread R3/7 its full rate.
+  - Frames that read the rung above six widths over its x50 give it 1 / (1 + e^-6) of its full
+    rate: rung 2 from rung-1 frames by bit information with no carrier reading, rung 3 from
+    rung-2 frames through the modulations' shift (Codex on #258).
   - A strong channel climbs one rung a burst and stays on top.
-  - A long clean run of spread frames on AWGN at -8 dB (the readings measured there) wants rung
-    2 on its first burst (0.95) and holds it for 20 bursts; DQPSK is dead there.
+  - A long clean run of spread frames on AWGN at -11 dB (the readings measured there: rung 2 at
+    0.996) wants rung 2 on its first burst and holds it for 20 bursts; DQPSK is dead there.
   - No up step without a carried frame. An empty burst keeps the rung.
   - A failing channel goes down on its second look.
-  - A deep fade that leaves only rung 1 usable (DQPSK frames at -7.5 dB carrier, -13.4 dB on
-    AWGN: spread R3/14 0.80, 16-FSK R1/2 0.012) goes from rung 3 to rung 1 at once.
+  - A deep fade that leaves only rung 1 usable (DQPSK frames at -12 dB carrier: spread R3/14
+    0.20, R3/7 0.6 %) goes from rung 3 to rung 1 at once.
   - An overrated rung is tried less and less often: under 1 in 7 of 400 bursts, with the gaps
     between tries never shrinking until the wait is 16.
+- `tools/robust_fer/test_rate_curves.py` (CTest `rate_curves_self_test`): `rate_curves.py` on
+  curves of known truth (tools.md), and the two ways it must read as rate does: a frame with a
+  reading and no carrier SNR counts at odds 0, and a shift pools every curve of a modem, its
+  rung-to-modem map the one robust_fer's rows print from the catalog.
+- Each test new with rung 2's curves fails once on a planted fault (macOS, Release): the carrier
+  SNR checked before the information path fails the half-odds crossing and the six-widths test;
+  every pair through the carrier path fails both and five more; a 16-FSK entry, a missing DQPSK
+  entry or an entry twice fails the shift-keys test (the missing one three more); the tool's old
+  denominator (a frame without a carrier SNR dropped) fails its odds-0 check, a shift per curve
+  its pooling check, and rung 2 mapped to 16-FSK both the pooling and the robust_fer check.
 
 ## OFDM member estimates
 
@@ -436,25 +481,32 @@ within-carrier fades, erasures, censoring and invalid inputs.
 
 ## Open
 
-- **The AWGN shifts from tx.** `kCarrierShiftDb`'s AWGN entries (each modem's carrier SNR over the
+- **The AWGN shifts from tx.** `kCarrierShiftDb`'s AWGN terms (each modem's carrier SNR over the
   channel SNR) should come from tx's own levels (PEP, peak control, carriers) rather than a
   measurement at one TX model.
 - **The connect pick.** The rung a call starts at, from the Connect's own readings: the same
   curves read at the Connect's modulation.
 - **Curves per pair or per channel.** The pooled curves read AWGN low and fading high (Validation:
-  up to 0.65 and 0.50). A curve per ordered pair fitted on paired seeds (the target's decodes
-  against the source's reading, which also carries the source reading's scatter) would narrow it
-  across modulations; a channel class the receiver could measure, per channel. R2 (rung 2 on the
-  spread modem) makes 1 and 2 one modulation, read by bit information; 2 and 3 stay two.
+  2 to 3 up to 0.79 low on AWGN, the drops up to 0.48 high at the spread floors on fading). On
+  AWGN the climb from rung 2 to DQPSK waits about 2 dB past where it pays: the spread-to-DQPSK
+  shift is 1.9 dB larger on fading than on AWGN. A curve per ordered pair fitted on paired seeds
+  (the target's decodes against the source's reading, which also carries the source reading's
+  scatter) would narrow it across modulations; a channel class the receiver could measure, per
+  channel. Rungs 1 and 2 are one modulation now, read by bit information; 2 and 3 stay two.
+- **Rung 2's frames read less information than rung 1's** on one channel: 0.008-0.011 bits on
+  AWGN at rung 2's transition, up to 0.030 on Moderate and 0.063 on Poor at rung 1's (Validation),
+  so 2 to 1 reads low on fading and the drop to rung 1 comes late there. R3/7's frame carries half
+  R3/14's pilots; whether its channel estimate is the cause is not measured.
 - **Spread's carrier-SNR scatter.** On AWGN a spread frame's carrier SNR scatters with a standard
-  deviation of 1.4-2.5 dB from -18 to -15 dB, against 0.2-0.7 dB for 16-FSK and DQPSK. It widens
-  spread's carrier curves (AWGN 2.45 dB, pooled 1.54) and makes one frame a weak witness: a
+  deviation of 1.4-2.5 dB from -18 to -15 dB on rung 1 (1.1-2.8 on rung 2's held-out frames from
+  -17 to -11 dB), against 0.2-0.7 dB for 16-FSK and DQPSK. It widens spread's carrier curves (rung
+  1: AWGN 2.45 dB, pooled 1.54) and makes one frame a weak witness: a
   receiver-side estimator question (rx).
 - **Spread's information across channels.** The spread modem's frames decode with less bit
-  information as read on fading than on AWGN (x50 0.273 on AWGN, 0.252, 0.236 and 0.197 on Good,
-  Moderate and Poor, under the code's rate 3/14 there; pooled 0.264), so its pooled curve misreads
-  rung 1's own odds by channel (Validation). An information read that the decoder's own gain does
-  not outrun would collapse the channels again.
+  information as read on fading than on AWGN (rung 1: x50 0.273 on AWGN, 0.252, 0.236 and 0.197
+  on Good, Moderate and Poor, under the code's rate 3/14 there; rung 2: 0.478, 0.470, 0.421 and
+  0.413, rate 3/7), so its pooled curves misread a rung's own odds by channel (Validation). An
+  information read that the decoder's own gain does not outrun would collapse the channels again.
 - **DPSK's evidence is the decoding read's.** A DPSK frame that its first CFO reading refuses and
   its other reading decodes reports the other reading's carrier SNR and information (Interface).
   The curves are fitted on the evidence as rx reports it, so they hold for rate as it reads; how

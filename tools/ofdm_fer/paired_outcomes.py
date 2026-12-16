@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Two arms of ofdm_fer --outcomes, paired frame by frame.
 
-Usage: paired_outcomes.py --arms A B [--by noise|tx] [--shift [--fer F] [--max-penalty L] [--exact]]
-                          FILE...
-       paired_outcomes.py --arms A B [--by noise|tx] [--fer F] [--exact] --joint FILE,FILE[,FILE...]
+Usage: paired_outcomes.py --arms A B [--by noise|tx] [--state S] [--shift [--fer F]
+                          [--max-penalty L] [--exact]] FILE...
+       paired_outcomes.py --arms A B [--by noise|tx] [--state S] [--fer F] [--exact]
+                          --joint FILE,FILE[,FILE...]
        paired_outcomes.py --self-test
 
 The arms are two values of one column: the noise (the default) or the TX (ofdm_fer --tx-clip's
@@ -12,16 +13,14 @@ filter, dial, pilot spacing, the window's advance and lock error, prior, the oth
 SNR) and its seed: arms read at another advance or lock error are other frames, never paired. For
 each setting: the frames, and how many both arms decode, A alone, B alone, neither.
 For each pool (geometry, channel, IF filter, dial, advance, lock error, prior, the other of noise
-and TX: its rungs, spacings and SNRs together):
-the difference in decode rate, A - B, with two 95 % intervals:
+and TX: its rungs, spacings and SNRs together): the decode-rate difference A - B, 95 % intervals:
 - independent pairs, as if every frame were its own draw;
-- seed blocks: a run holds every point on the same seeds, so a seed's frames share their bits,
-  channel and noise across SNRs and rungs. Whole seeds are resampled together across the pool's
-  settings, the ratio of the sums each time.
+- seed blocks: a run's frames of one seed share bits, channel and noise across SNRs and rungs, so
+  whole seeds are resampled together across the pool's settings, the ratio of the sums each time.
 Resampling: RESAMPLES (10000) draws of n seeds with replacement, n the seeds of the pool or curve,
-each index a SplitMix64 output mod n, the generator started at state 68801 and read draw by draw:
-one index matrix for every pool, curve and file of n seeds. Two-sided bounds are the nearest ranks
-250 and 9750 of the sorted draws.
+each index a SplitMix64 output mod n, the generator started at --state S (default 68801, R1's;
+the output names it) and read draw by draw: one index matrix for every pool, curve and file of n
+seeds. Two-sided bounds are the nearest ranks 250 and 9750 of the sorted draws.
 --shift: for each curve (a setting without its SNR), each arm's F point (--fer F, 0 < F < 1,
 default 0.5) over every SNR the files hold for it, and the shift: B - A, the SNR B needs beyond A,
 and A - B, positive when B needs less. The F point is sweep::crossingDb's (statistics.hpp): the
@@ -60,7 +59,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.p
                                 "sweep_common"))
 import sweep_statistics  # noqa: E402
 from sweep_statistics import (RESAMPLES, Curve, interval_95, nearest_rank,  # noqa: E402
-                              open_ends, paired_interval, seed_blocks, shift_range)
+                              open_ends, paired_interval, seed_blocks, shift_range, state_of)
 
 HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,"
           "noise,tx,snr_db,seed,decoded,residual_read").split(",")
@@ -169,7 +168,7 @@ def within(upper, max_penalty):
 
 NOMINAL = ("Intervals: nominal 95 %, selection-dependent; not simultaneous. A draw's shift is the "
            "range its open crossings allow: the lower bound ranks the draws' minima, the upper their "
-           "maxima.")
+           "maxima. Whole seeds resampled from SplitMix64 state {state}.")
 
 
 def level(fer):
@@ -193,7 +192,7 @@ def seeds_of(curve, outcomes):
     return seeds, snrs
 
 
-def print_shifts(a, b, columns, arms, fer, max_penalty=None, exact=False):
+def print_shifts(a, b, columns, arms, fer, state, max_penalty=None, exact=False):
     print()
     print(f"| {' | '.join(columns[:-1])} | {arms[0]} {level(fer)} dB | {arms[1]} {level(fer)} dB | "
           f"{arms[1]} - {arms[0]} dB | {arms[0]} - {arms[1]} dB (+: {arms[1]} better) | "
@@ -208,7 +207,7 @@ def print_shifts(a, b, columns, arms, fer, max_penalty=None, exact=False):
             print(f"| {' | '.join(name)} | one seed: none | - | - | - | - | - |"
                   + ("" if max_penalty is None else " - |") + " 0 |")
             continue
-        curve = Curve(seeds, curves[name], snrs, fer)
+        curve = Curve(seeds, curves[name], snrs, fer, state)
         ends = curve.ends
         ranges = [shift_range(draw) for draw in curve.draws]
         # The one-sided bound on B - A by the same rule on its side: rank 9500 of B - A's maxima.
@@ -221,7 +220,7 @@ def print_shifts(a, b, columns, arms, fer, max_penalty=None, exact=False):
               f"{point(*shift, exact)} | {db(low, exact)} to {db(high, exact)} | {db(upper, exact)} |"
               f"{verdict} {sum(open_ends(draw) for draw in curve.draws)} |")
     print()
-    print(NOMINAL.format(b=arms[1]))
+    print(NOMINAL.format(state=state))
 
 
 def joint_curve(path, arms, by):
@@ -235,11 +234,11 @@ def joint_curve(path, arms, by):
     return name, seeds, outcomes, snrs
 
 
-def print_joint(paths, arms, by, fer, exact=False):
+def print_joint(paths, arms, by, fer, state, exact=False):
     parts = [joint_curve(path, arms, by) for path in paths]
     if any(seeds != parts[0][1] for _, seeds, _, _ in parts) or len(parts[0][1]) < 2:
         fail("--joint: the files must hold the same seeds, two or more")
-    curves = [Curve(seeds, outcomes, snrs, fer) for _, seeds, outcomes, snrs in parts]
+    curves = [Curve(seeds, outcomes, snrs, fer, state) for _, seeds, outcomes, snrs in parts]
     print(f"| file | curve | {arms[0]} {level(fer)} dB | {arms[1]} {level(fer)} dB | "
           f"{arms[0]} - {arms[1]} dB (+: {arms[1]} better) | nominal 95 % | draws not bracketed |")
     print("|" + " --- |" * 7)
@@ -259,10 +258,10 @@ def print_joint(paths, arms, by, fer, exact=False):
     print(f"| mean of {k} | - | - | - | {point(*whole, exact)} | {db(low, exact)} to "
           f"{db(high, exact)} | {unbracketed} |")
     print()
-    print(NOMINAL.format(b=arms[1]))
+    print(NOMINAL.format(state=state))
 
 
-def print_tables(a, b, columns, pool_columns, arms):
+def print_tables(a, b, columns, pool_columns, arms, state):
     """Per setting: both, A only, B only, neither; per pool, the decode-rate difference."""
     settings = collections.defaultdict(lambda: [0, 0, 0, 0])  # both, A only, B only, neither
     pools = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
@@ -296,7 +295,7 @@ def print_tables(a, b, columns, pool_columns, arms):
         # Codex on 79a7413d: one seed resamples itself; there is no spread between seeds to show.
         blocked = "one seed: none"
         if len(blocks) >= 2:
-            block_low, block_high = seed_blocks({s: tuple(v) for s, v in blocks.items()})
+            block_low, block_high = seed_blocks({s: tuple(v) for s, v in blocks.items()}, state)
             blocked = f"{100 * block_low:+.2f} to {100 * block_high:+.2f}"
         print(f"| {' | '.join(pool)} | {n} | {len(blocks)} | {cells[0]} | {cells[1]} | "
               f"{100 * (cells[0] - cells[1]) / n:+.2f} pp | {100 * low:+.2f} to {100 * high:+.2f} | "
@@ -330,8 +329,9 @@ def usage():
 def parse(args):
     """The options and the files, or None for a usage error."""
     options = {"by": "noise", "shift": False, "exact": False, "max_penalty": None, "fer": None,
-               "joint": None}
-    while args and args[0] in ("--by", "--shift", "--exact", "--max-penalty", "--fer", "--joint"):
+               "joint": None, "state": sweep_statistics.SPLITMIX_STATE}
+    while args and args[0] in ("--by", "--shift", "--exact", "--max-penalty", "--fer", "--joint",
+                               "--state"):
         if args[0] in ("--shift", "--exact"):
             options[args[0][2:]], args = True, args[1:]
             continue
@@ -342,6 +342,8 @@ def parse(args):
             if value not in ARM_COLUMNS:
                 return None
             options["by"] = value
+        elif key == "--state":
+            options["state"] = state_of(value)
         elif key == "--joint":
             options["joint"] = value.split(",")
             if len(options["joint"]) < 2 or "" in options["joint"]:
@@ -358,7 +360,7 @@ def parse(args):
         return None
     if options["exact"] and not (options["shift"] or joint):
         return None
-    if bool(joint) == bool(args) or (joint and options["shift"]):
+    if options["state"] is None or bool(joint) == bool(args) or (joint and options["shift"]):
         return None
     return options, args
 
@@ -373,7 +375,7 @@ def main(argv):
     if parsed is None:
         return usage()
     options, paths = parsed
-    by = options["by"]
+    by, state = options["by"], options["state"]
     fer = 0.5 if options["fer"] is None else options["fer"]
     if by == "tx" and "phy" in arms:
         # Codex on 2601e25b: phy's SNR is per-carrier Es/N0, a rendered TX's is PEP over the noise
@@ -382,15 +384,15 @@ def main(argv):
               file=sys.stderr)
         return 2
     if options["joint"]:
-        print_joint(options["joint"], arms, by, fer, options["exact"])
+        print_joint(options["joint"], arms, by, fer, state, options["exact"])
         return 0
     columns = setting_of(by)
     a, b = read(paths, arms, by, columns)
     if not a:
         fail(f"no frame of {arms[0]} or {arms[1]}")
-    print_tables(a, b, columns, pool_of(by), arms)
+    print_tables(a, b, columns, pool_of(by), arms, state)
     if options["shift"]:
-        print_shifts(a, b, columns, arms, fer, options["max_penalty"], options["exact"])
+        print_shifts(a, b, columns, arms, fer, state, options["max_penalty"], options["exact"])
     return 0
 
 

@@ -2,7 +2,6 @@
 
 #include <cassert>
 #include <cmath>
-#include <cstddef>
 
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
@@ -33,10 +32,10 @@ std::optional<RobustCurves> robustCurves(RungCode rung) {
 }
 
 std::optional<double> carrierShiftDb(Modulation source, Modulation target) {
-    const std::optional<std::size_t> from = phy::robustModemRow(source);
-    const std::optional<std::size_t> to = phy::robustModemRow(target);
-    if (!from || !to) return std::nullopt;
-    return kCarrierShiftDb[*from][*to];
+    for (const CarrierShift& shift : kCarrierShiftDb) {
+        if (shift.source == source && shift.target == target) return shift.db;
+    }
+    return std::nullopt;
 }
 
 double decodeOdds(const FrameReading& frame, RungCode target) {

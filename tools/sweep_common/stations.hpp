@@ -18,10 +18,9 @@
 
 namespace ultra::sweep {
 
-inline constexpr double kPeak = 0.5;              // both radios' PEP, and the modem's transmit peak
-inline constexpr double kNoiseSigma = 0.01;       // each receiver's floor; the SNR sets the signal
-inline constexpr SampleTime kDecodeBound = 4800;  // C_max until measured on the slowest host
-inline constexpr SampleTime kPttTail = 480;       // the modem holds PTT 10 ms past its audio
+inline constexpr double kPeak = 0.5;         // both radios' PEP, and the modem's transmit peak
+inline constexpr double kNoiseSigma = 0.01;  // each receiver's floor; the SNR sets the signal
+inline constexpr SampleTime kPttTail = 480;  // the modem holds PTT 10 ms past its audio
 
 // The radios at both ends: B's dial above A's and B's card clock against A's, each off by half in
 // opposite directions; VOX with a 500 ms hang, or PTT by CAT.
@@ -54,6 +53,7 @@ audio::KeyingTiming stationKeying(const sim::KeyingConfig& radio, const sim::Car
 // Station A (sign -1) or B (+1) on the air.
 sim::StationConfig stationConfig(const Radios& radios, double sign);
 
+// Both ends use the slowest supported station's read costs and event delay.
 engine::StationSettings stationSettings(const char* callsign, const sim::StationConfig& config,
                                         std::uint64_t seed);
 

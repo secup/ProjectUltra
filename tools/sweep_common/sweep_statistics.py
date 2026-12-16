@@ -8,7 +8,7 @@ import math
 import os
 
 RESAMPLES = 10000
-SPLITMIX_STATE = 68801  # the R1 campaign's pinned start (its seeds run 67801-68800)
+SPLITMIX_STATE = 68801  # the default start, the R1 campaign's (its seeds run 67801-68800)
 MASK_64 = (1 << 64) - 1
 CASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "crossing_cases.csv")
 
@@ -23,11 +23,18 @@ def splitmix64(state):
         yield z ^ (z >> 31)
 
 
+def state_of(text):
+    """A SplitMix64 state written as a decimal integer (0 to 2^64 - 1), else None."""
+    if not text.isdecimal() or int(text) > MASK_64:
+        return None
+    return int(text)
+
+
 @functools.cache
-def resample_indices(n):
+def resample_indices(n, state=SPLITMIX_STATE):
     """RESAMPLES draws of n seed indices, each an output mod n, read draw by draw from SplitMix64
-    at SPLITMIX_STATE: one matrix for every pool, curve and file of n seeds."""
-    outputs = splitmix64(SPLITMIX_STATE)
+    at `state`: one matrix for every pool, curve and file of n seeds."""
+    outputs = splitmix64(state)
     return [array.array("I", (next(outputs) % n for _ in range(n))) for _ in range(RESAMPLES)]
 
 
@@ -49,12 +56,12 @@ def paired_interval(only_a, only_b, n):
     return diff - 1.96 * se, diff + 1.96 * se
 
 
-def seed_blocks(blocks):
+def seed_blocks(blocks, state=SPLITMIX_STATE):
     """{seed: (A only minus B only, frames)}: the decode-rate difference's two-sided bounds over the
-    pinned draws of whole seeds, the ratio of the sums each time."""
+    draws of whole seeds from `state`, the ratio of the sums each time."""
     seeds = sorted(blocks)
     diffs = []
-    for row in resample_indices(len(seeds)):
+    for row in resample_indices(len(seeds), state):
         d = n = 0
         for index in row:
             bd, bn = blocks[seeds[index]]
@@ -141,12 +148,12 @@ def open_ends(ends):
 class Curve:
     """One curve's two arms: the whole sample and every draw."""
 
-    def __init__(self, seeds, outcomes, snrs, fer):
+    def __init__(self, seeds, outcomes, snrs, fer, state=SPLITMIX_STATE):
         per_seed, patterns = curve_patterns(seeds, outcomes, snrs)
         n = len(seeds)
         self.ends = arm_ends(collections.Counter(per_seed), patterns, snrs, fer, n)
         self.draws = [arm_ends(collections.Counter(map(per_seed.__getitem__, row)), patterns, snrs,
-                               fer, n) for row in resample_indices(n)]
+                               fer, n) for row in resample_indices(n, state)]
 
 
 def read_cases(path=CASES):
@@ -177,6 +184,7 @@ def checks():
     pinned = splitmix64(SPLITMIX_STATE)
     row = resample_indices(500)[0]
     stream = splitmix64(SPLITMIX_STATE)
+    other = splitmix64(75101)
     finite = [0.001 * i for i in range(9600)]
     return [
         # SplitMix64's published outputs from state 0, then the pinned stream's first three.
@@ -186,7 +194,13 @@ def checks():
                                               5464644026540396892], "SplitMix64 from 68801"),
         (len(resample_indices(500)) == RESAMPLES and len(row) == 500
          and list(row[:3]) == [next(stream) % 500 for _ in range(3)], "a draw's indices"),
+        # Another start reads its own stream: the R2 campaign's state, 75101.
+        (list(resample_indices(500, 75101)[0][:3]) == [next(other) % 500 for _ in range(3)]
+         and resample_indices(500, 75101)[0] != row, "another state's draws"),
         (nominal_95(list(range(10000))) == (249, 9749), "ranks 250 and 9750"),
+        (state_of("75101") == 75101 and state_of(str(MASK_64)) == MASK_64
+         and all(state_of(t) is None for t in ("-1", "1.5", "x", "", str(MASK_64 + 1))),
+         "a state's spelling"),
         # A draw's shift as the range its open crossings allow: B never down to F against A at 10
         # is (-inf, -2], A above its highest (12) against B at 8 is [4, +inf).
         (shift_range([(10.0, 10.0), (12.0, math.inf)]) == (-math.inf, -2.0)

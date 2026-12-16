@@ -5,29 +5,31 @@ Usage: rate_curves.py fit FILE...
        rate_curves.py shift FILE...
        rate_curves.py predict --by information|carrier --from RUNG/ARM --to RUNG/ARM
                               --fit FILE[,FILE...] FILE...
-       rate_curves.py --self-test WORK_DIR
 
 A curve is the frames of one rung and arm (robust_fer's --tx-label), RUNG/ARM: "2/station"; a
-frame counts if it has a reading. fit: P = 1 / (1 + e^(-(x - x50) / width)) by maximum likelihood
-on the decodes, in bit information and in carrier SNR, the channels pooled under a uniform prior
-(each channel's frames weighted to one total, whatever its grid), each channel's own beside; and
-the AWGN frames' mean carrier SNR less their channel SNR (the offset). Intervals: the first DRAWS
+frame counts if it has a reading (its bit information: an event at the frame's own shape, the only
+frames rate reads). fit: P = 1 / (1 + e^(-(x - x50) / width)) by maximum likelihood on the
+decodes, in bit information and in carrier SNR, the channels pooled under a uniform prior (each
+channel's frames weighted to one total, whatever its grid), each channel's own beside; and the
+AWGN frames' mean carrier SNR less their channel SNR (the offset). Intervals: the first DRAWS
 rows of the pinned whole-seed resampler (sweep_statistics: a seed's frames share bits, channel and
 noise), nearest ranks 2.5 % and 97.5 % of the draws with a curve (separable ones counted, left out).
 
-shift: for each ordered pair of curves (FROM, TO), the dB added to FROM's carrier SNR to read it
-on TO's scale (rate's kCarrierShiftDb). On each fading channel, the mean of TO's own reading less
-FROM's over their paired frames (one channel, SNR and seed, both read), each SNR's mean weighted
-by s (1 - s), s the share of its pairs TO decoded (where TO's odds decide; weighing each frame by
-its own reading would select TO's noise); on AWGN, where a reading is its channel SNR plus the
-modem's offset, TO's offset less FROM's. The pair's shift is the mean over the channels, the
-curves' uniform prior.
+shift: for each ordered pair of modems (FROM, TO) of one arm, the dB added to FROM's carrier SNR
+to read it on TO's scale (rate's kCarrierShiftDb, keyed as it is: by modem, every curve of a modem
+pooled; MODEMS). On each fading channel, the mean of TO's own reading less FROM's over their
+paired frames (one channel, SNR and seed, both read), each TO curve's SNR's mean weighted by
+s (1 - s), s the share of its pairs TO decoded (where TO's odds decide; weighing each frame by its
+own reading would select TO's noise); on AWGN, where a reading is its channel SNR plus the modem's
+offset, TO's offset less FROM's. The pair's shift is the mean over the channels, the curves'
+uniform prior.
 
 predict: each frame of FROM in the files read at TO as rate reads it (--by information: its bit
 information on TO's information curve; --by carrier: its carrier SNR plus the pair's shift on TO's
-carrier curve; both from --fit), per channel and SNR the mean odds over FROM's frames with a
-reading against TO's decoded share on the same seeds (a seed TO lacks is refused), marked "over" or
-"under" outside that share's 95 % Wilson interval; each channel's line sums them.
+carrier curve, odds 0 without a carrier SNR; both from --fit), per channel and SNR the mean odds
+over FROM's frames with a reading against TO's decoded share on the same seeds (a seed TO lacks
+is refused), marked "over" or "under" outside that share's 95 % Wilson interval; each channel's
+line sums them.
 
 Exit 1: a file of another header or a line of another width, a frame given twice, a curve that is
 one setting no more (two geometries, filters or dials), a TO frame missing.
@@ -43,12 +45,15 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir,
                                 "sweep_common"))
-from sweep_statistics import nearest_rank, resample_indices, splitmix64, wilson  # noqa: E402
+from sweep_statistics import nearest_rank, resample_indices, wilson  # noqa: E402
 
 HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,"
           "noise,tx,snr_db,seed,decoded,residual_read,bit_information,carrier_snr_db").split(",")
 SETTING = ("geometry", "if_filter", "dial_hz")  # one value per curve
 CHANNELS = ("awgn", "good", "moderate", "poor")
+# Each robust rung's modem, robust_fer's name for it (base/rung.hpp's catalog; test_rate_curves.py
+# checks it against robust_fer's rows): rate keys its carrier shifts by modem.
+MODEMS = {"1": "spread", "2": "spread", "3": "DQPSK"}
 DRAWS = 1000  # bootstrap draws: nearest ranks 2.5 % and 97.5 % bound the 95 % interval
 
 
@@ -214,45 +219,70 @@ def at(curve, x):
     return 1.0 / (1.0 + math.exp(-min(max((x - x50) / width, -700.0), 700.0)))
 
 
-def shift(frames_from, frames_to):
-    """({channel: (dB, pairs)}, their mean): FROM's carrier SNR onto TO's scale (shift, in the
-    module's notes); AWGN's pairs are None (the offsets')."""
-    own = {(f.channel, f.snr, f.seed): f for f in frames_to
-           if f.channel != "awgn" and f.carrier is not None}
-    points = collections.defaultdict(list)
-    for f in frames_from:
-        to = own.get((f.channel, f.snr, f.seed))
-        if f.carrier is not None and to:
-            points[f.channel, f.snr].append((to.carrier - f.carrier, to.decoded))
+def modem(name):
+    """(modem, arm) of curve RUNG/ARM: the key rate's carrier shifts have."""
+    rung, arm = name.split("/", 1)
+    if rung not in MODEMS:
+        raise Refused(f"{name}: rung {rung} has no robust modem")
+    return MODEMS[rung], arm
+
+
+def pooled(curves, key):
+    """Every curve of one (modem, arm), as one shift pools them: [[Frame], ...]."""
+    return [frames for name, frames in sorted(curves.items()) if modem(name) == key]
+
+
+def shift(sources, targets):
+    """({channel: (dB, pairs)}, their mean): FROM's curves' carrier SNR onto TO's scale (shift, in
+    the module's notes); AWGN's pairs are None (the offsets')."""
     sums = collections.defaultdict(lambda: [0.0, 0.0, 0])
-    for (channel, _), pairs in points.items():
-        share = sum(d for _, d in pairs) / len(pairs)
-        weight = share * (1.0 - share)
-        for k, v in enumerate((weight * sum(x for x, _ in pairs) / len(pairs), weight, len(pairs))):
-            sums[channel][k] += v
+    for frames_to in targets:
+        own = {(f.channel, f.snr, f.seed): f for f in frames_to
+               if f.channel != "awgn" and f.carrier is not None}
+        points = collections.defaultdict(list)
+        for f in itertools.chain.from_iterable(sources):
+            to = own.get((f.channel, f.snr, f.seed))
+            if f.carrier is not None and to:
+                points[f.channel, f.snr].append((to.carrier - f.carrier, to.decoded))
+        for (channel, _), pairs in points.items():
+            share = sum(d for _, d in pairs) / len(pairs)
+            weight = share * (1.0 - share)
+            for k, v in enumerate((weight * sum(x for x, _ in pairs) / len(pairs), weight,
+                                   len(pairs))):
+                sums[channel][k] += v
     channels = {c: (t[0] / t[1], t[2]) for c, t in sums.items() if t[1] > 0.0}
-    offset_from, offset_to = offset(frames_from), offset(frames_to)
+    offset_from, offset_to = (offset(list(itertools.chain.from_iterable(c)))
+                              for c in (sources, targets))
     if offset_from and offset_to:
         channels["awgn"] = (offset_to[0] - offset_from[0], None)
     return (channels, sum(v[0] for v in channels.values()) / len(channels)) if channels else None
 
 
+def pair_shift(curves, source, target):
+    """The shift rate reads curve SOURCE at TARGET through: its modem's to TARGET's modem's."""
+    return shift(pooled(curves, modem(source)), pooled(curves, modem(target)))
+
+
 def print_shifts(curves):
-    for source in sorted(curves):
-        for target in sorted(curves):
-            found = source != target and shift(curves[source], curves[target])
-            if found:
-                channels, mean = found
-                print(f"- {source} to {target}: {mean:+.2f} dB (mean of {len(channels)}); "
-                      + ", ".join(f"{c} {channels[c][0]:+.2f} ({channels[c][1] or 'offsets'})"
-                                  for c in CHANNELS if c in channels))
+    keys = sorted({modem(name) for name in curves})
+    for source, target in itertools.permutations(keys, 2):
+        found = source[0] != target[0] and shift(pooled(curves, source), pooled(curves, target))
+        if found:
+            channels, mean = found
+            print(f"- {'/'.join(source)} to {'/'.join(target)}: {mean:+.2f} dB (mean of "
+                  f"{len(channels)}); " + ", ".join(
+                      f"{c} {channels[c][0]:+.2f} ({channels[c][1] or 'offsets'})"
+                      for c in CHANNELS if c in channels))
 
 
 def odds(fitted_to, by, frame, carrier_shift):
-    """FROM's frame read at TO, as rate::decodeOdds reads it; None without the reading."""
-    x = frame.information if by == "information" else (
-        None if frame.carrier is None else frame.carrier + carrier_shift)
-    return None if x is None else at(fitted_to[by][0], x)
+    """FROM's frame read at TO, as rate::decodeOdds reads it: None without a reading (rate never
+    sees the frame), 0 by carrier without a carrier SNR (no payload symbol heard)."""
+    if frame.information is None:
+        return None
+    if by == "information":
+        return at(fitted_to[by][0], frame.information)
+    return 0.0 if frame.carrier is None else at(fitted_to[by][0], frame.carrier + carrier_shift)
 
 
 def predictions(curves, fits, by, source, target, carrier_shift=None):
@@ -315,7 +345,7 @@ def run(args):
     if len(fits) < (1 if options["--from"] == options["--to"] else 2):
         raise Refused("--fit holds no frames of --from or --to")
     source, target, by = options["--from"], options["--to"], options["--by"]
-    found = by == "carrier" and shift(fit_curves[source], fit_curves[target])
+    found = by == "carrier" and pair_shift(fit_curves, source, target)
     if by == "carrier" and not found:
         raise Refused(f"--fit gives no shift from {source} to {target}")
     carrier_shift = found[1] if found else None
@@ -324,73 +354,9 @@ def run(args):
     return 0
 
 
-def synthetic(path, rung, seeds, shifts, x50s=None):
-    """A curve of known truth on each channel of `shifts`: carrier SNR = SNR + its shift +
-    N(0, 0.5), decoded with probability logistic(carrier; the channel's x50 in `x50s`, else 3,
-    0.4), information = carrier / 20 + 0.1."""
-    stream = splitmix64(rung)
-    with open(path, "w", newline="") as file:
-        file.write(",".join(HEADER) + "\n")
-        for (channel, offset), snr in itertools.product(shifts.items(), range(-6, 0)):
-            for seed in range(seeds):
-                u = [(next(stream) >> 11) / 2.0 ** 53 for _ in range(3)]
-                carrier = snr + offset + 0.5 * math.sqrt(-2 * math.log(u[0] or 1e-300)) * math.cos(
-                    2 * math.pi * u[1])
-                decoded = u[2] < at(((x50s or {}).get(channel, 3.0), 0.4), carrier)
-                file.write(f"r,{rung},robust,{channel},none,7.3,0,0,0,none,sim,s,{snr},{seed},"
-                           f"{int(decoded)},0,{carrier / 20 + 0.1:.5f},{carrier:.4f}\n")
-
-
-def self_test(work):
-    """A known curve and offset come back inside their intervals; a channel's frame count does
-    not move a pooled curve; each pair's shift is its channels' mean, AWGN's through the offsets;
-    a curve read through its shift predicts another where that shift is exact; a line of another
-    width is refused."""
-    os.makedirs(work, exist_ok=True)
-    one, two = os.path.join(work, "one.csv"), os.path.join(work, "two.csv")
-    synthetic(one, 1, 400, {"awgn": 8.0, "poor": 8.0})
-    synthetic(two, 2, 400, {"awgn": 6.0, "poor": 5.0})
-    fitted = curves_of(read([one])["1/s"])
-    (x50, width), (x_low, x_high), (w_low, w_high), _ = fitted["carrier"]
-    mean, (low, high), _ = fitted["offset"]
-    checks = [(x_low <= 3.0 <= x_high and w_low <= 0.4 <= w_high, "the carrier curve"),
-              (low <= 8.0 <= high and abs(mean - 8.0) < 0.1, "the offset"),
-              (abs(fitted["information"][0][0] - 0.25) < 0.01, "the information curve")]
-    curves, pairs = read([one, two]), (("1/s", "2/s"), ("2/s", "1/s"))
-    fits = {n: curves_of(f) for n, f in curves.items()}
-    (down, down_mean), (up, up_mean) = (shift(curves[a], curves[b]) for a, b in pairs)
-    checks += [(abs(down["poor"][0] + 3.0) < 0.1 and abs(up["awgn"][0] - 2.0) < 0.1,
-                "the channels' shifts"),
-               (abs(down_mean + 2.5) < 0.1 and abs(up_mean - 2.5) < 0.1, "the pooled shifts")]
-    three = os.path.join(work, "three.csv")
-    synthetic(three, 3, 400, {"awgn": 8.0, "good": 8.0}, {"good": 5.0})
-    frames = read([three])["3/s"]
-    thinned = [f for f in frames if f.channel == "awgn" or f.seed < 100]
-    pooled = [logistic(f, lambda f: f.carrier, False)[0] for f in (frames, thinned)]
-    checks.append((abs(pooled[0] - pooled[1]) < 0.15, "a uniform prior over the channels"))
-    rows = [r for r in predictions(curves, fits, "carrier", "1/s", "2/s", down["poor"][0])
-            if r[0] == "poor"]
-    expected = sum(d for *_, d in rows) / sum(n for _, _, n, _, _ in rows)
-    predicted = sum(p * n for _, _, n, p, _ in rows) / sum(n for _, _, n, _, _ in rows)
-    checks.append((abs(predicted - expected) < 0.03, "a prediction through its shift"))
-    with open(one, "a") as file:
-        file.write("r,1,robust,awgn\n")
-    try:
-        read([one])
-        checks.append((False, "a short line is refused"))
-    except Refused:
-        pass
-    failed = [what for ok, what in checks if not ok]
-    print("rate_curves self-test: " + ("failed: " + ", ".join(failed) if failed else "passed"))
-    return 1 if failed else 0
-
-
 def main():
-    args = sys.argv[1:]
     try:
-        if args[:1] == ["--self-test"] and len(args) == 2:
-            return self_test(args[1])
-        return run(args)
+        return run(sys.argv[1:])
     except Refused as error:
         print(f"rate_curves: {error}", file=sys.stderr)
         return 1

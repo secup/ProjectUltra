@@ -318,7 +318,7 @@ allow, finite; `softBits` gives each group its own priors. Ignoring the prior in
 fails the posterior, own-prior and certain-bit tests (Mac); giving every group the first group's
 priors fails the per-group one.
 
-## Spread robust modem (rung 1's DATA modem)
+## Spread robust modem (rungs 1 and 2's DATA modem)
 
 `phy/spread.hpp`. MSK-DSSS: a coherent, constant-envelope robust modem. Each coded bit is BPSK
 spread over 8 MSK chips, and one slot in 8 is a known pilot. The receiver finds the paths, the
@@ -330,10 +330,12 @@ channel estimate, then reads the frame again with the decoder's soft output as e
 The owner switched rung 1 to it on the R1 comparison's verdict (R1 verdict, below). rx reads it
 through the table alone, tx keys it as any robust frame (the dual chirp, then the frame), a
 Connect's waveform mask carries its bit (`robustWaveformMask`), and a station's read costs have
-its row (rx.md, Decode costs per modem). 16-FSK's rung-1 DATA shape is gone. 16-FSK stays where it
-is used: every control frame a call sends (a caller opens on 16-FSK and an answer takes the
-call's modulation, session), rung 2's DATA frame (R1/2), and the tone ACK's tones
-(`phy/ack_tone`, rx's ACK receiver). DQPSK stays rung 3.
+its row (rx.md, Decode costs per modem). Rung 2's too: `kRungs[1]` is
+`{2, Waveform::Spread, Modulation::Spread, R3/7}`, the block in 1120 air bits, 80 blocks in 5.12 s,
+16-FSK R1/2's airtime (Rung 2 on the spread modem, below; it merges on the R2 comparison's
+verdict). 16-FSK's DATA shapes are gone. 16-FSK stays where it is used: every control frame a call
+sends (a caller opens on 16-FSK and an answer takes the call's modulation, session) and the tone
+ACK's tones (`phy/ack_tone`, rx's ACK receiver). DQPSK stays rung 3.
 
 **SPEC.** SPEC, What v2 leaves behind, retires v1's single-carrier PSK modem. MSK-DSSS is a
 single-carrier offset-QPSK chip train with a constant envelope; the owner's switch allows it, and
@@ -402,6 +404,59 @@ c0576893058520eecd2e19dd6713612ef3d0a80d1ff0cef7710a8dff293408ee; the run invent
 7ca93a14...9bfb, rescue 32d85426b83bc411cd0990550e15444a3ee687ee1754b872221d6411a1333161, cross-checks
 ea6d1da4...a936. Three parties computed every figure from them independently, to the last digit.
 
+### Rung 2 on the spread modem
+
+Rung 2 carries the block in 16-FSK R1/2's 5.12 s. With the same chips, band and pilot share (one
+slot in 8), the slot holds two frames:
+
+| | 4 chips a coded bit, rate 3/14 | 8 chips a coded bit, rate 3/7 (`kRungs[1]`) |
+| --- | --- | --- |
+| Air bits, slots | 2240 in 2560 slots of 2 ms | 1120 in 1280 slots of 4 ms |
+| The code | rung 1's: the rate-1/3 mother code's 1452 bits once, 788 twice | another rate-matching of the same mother code: 480 systematic, 314 + 314 parity and the 12 tails sent, 332 parity omitted |
+| Pilots a frame | 320 of 2 ms | 160 of 4 ms (rung 1: 320 of 4 ms) |
+| BI-AWGN limit (channel SNR, pilots included) [C] | -14.29 dB | -14.01 dB |
+| AWGN S50 / S10 [M] | -13.36 / -12.91 dB | -13.15 / -12.70 dB |
+| ITU Poor S50 / S10 [M] | -11.79 / -9.77 dB | -11.37 / -9.77 dB |
+| A coded bit's energy on a given channel | half a rung-1 bit's | a rung-1 bit's |
+| Modem code | a second spreading factor | none |
+
+[M]: robust_fer, 100 frames a point on the same frames (seeds 74001-74100), a design probe, not the
+comparison; the 4-chip frame was a scratch build (`kSpreadSlotChips` 4, blocks of 32 slots).
+16-FSK R1/2 on the same seeds: AWGN -11.41 / -10.98 dB, Poor -8.79 / -7.28 dB. [C]: BPSK capacity
+over the frame's bits at their energies.
+
+Why 8 chips:
+- The 4-chip frame's edge is the rate-matching the 8-chip frame needs (332 parity bits of the
+  1452 omitted): 0.28 dB at the limit, 0.21 dB measured on AWGN, 0.42 dB at Poor's S50 and none at
+  its S10. The rate-matching and the channel permutation follow the air length
+  (`fec::buildTurboTables(K, N)`), so a rung-2 air position carries no fixed rung-1 decoder slot:
+  rung 2 is not a shortened rung-1 frame.
+- Tracking, path search, the reference and the clip do not choose. Both keep the chips (band, path
+  resolution, constant envelope) and the pilots' energy per second, so the channel estimate over
+  ITU Poor's coherence time is the same. A 4-chip slot despreads the other paths' energy at a
+  processing gain of 4 (6 dB) against 8 (9 dB), both far under the noise at these SNRs (a chip's
+  SNR is about -11 dB there).
+- One modem at one spreading factor: a rung-2 coded bit carries a rung-1 coded bit's energy, so
+  rate reads both rungs on its same-modulation path, by bit information (rate.md). A 4-chip bit
+  carries half the energy: rate would read it through a second modulation and a carrier-SNR shift,
+  the cross-modulation prediction the M3 preview's rung-1-to-2 losses came from. The 4-chip frame
+  would also need the spreading factor per table row (geometry, blocks, pilot blocks, search,
+  tracker) and a cost row of its own.
+- The same energy a bit is not the same statistics. The frame is half rung 1's length, 160 pilots
+  against 320, and the noise estimate, the drift search (`spread_search.cpp`: `stepsOf`, the
+  `noise_readings`), the smoothing and the fading a frame samples all depend on length: a risk the
+  R2 comparison measures, not a property assumed. On the probe (seeds 74001-74100 on both rungs,
+  paired by seed: each seed's noise and fading draw, over frames of different lengths), the mean
+  bit information of the frames with a reading, rung 2 minus rung 1, was -0.009 and -0.008 at AWGN
+  -13 and -12.5 dB (100 of 100 frames read on each), -0.016 and +0.001 at ITU Poor -11 and -10 dB
+  (94 and 98 read); the mean carrier SNRs were within 0.015 dB on AWGN and 0.21 / 0.14 dB apart on
+  Poor. Whether rung 1's curve carries to rung 2, and whether M3 recovers, are empirical: if R2
+  says switch, rate re-fits rung 2's curves and M3 is re-run before either is claimed.
+- The 8-chip frame reads half rung 1's samples and runs its passes over half the slots.
+
+The R2 comparison against 16-FSK R1/2, registered before it runs (R1's form and rule, rung 2's
+grids, seeds 74101-75100, bootstrap state 75101), decides whether this merges.
+
 ### Geometry
 
 | Quantity | Value | Why |
@@ -412,7 +467,7 @@ ea6d1da4...a936. Three parties computed every figure from them independently, to
 | Slot | 8 chips = 192 samples = 4 ms (one coded bit) | 2560 slots in 10.24 s. The rate-1/3 turbo mother code sends each bit once and repeats 788, so longer slots would trade repeats for nothing on AWGN. Shorter ones would pass the code's 6x limit. 4 ms is 1/80 of ITU Poor's coherence time, so the gain is constant within a slot. |
 | Pilots | slot k with k mod 8 = 0, sent +1 | 0.58 dB of the energy. At the AWGN floor the acquisition statistic stands ~10 standard deviations over noise; 1 in 16 halves its per-block SNR. After the first pass the data slots join as evidence, so pilots only need to start the estimate. |
 | Block | 16 slots = 3072 samples = 3 robust symbols, 14 air bits | A frame is always whole robust symbols, so rx's frame spans stay in its unit. |
-| Data frame | 2240 air bits, 2560 slots, 491 520 samples = 10.24 s = 480 robust symbols | the airtime of 16-FSK's 480-symbol frame (1920 air bits). 480 info bits gives rate 3/14 here, against 1/4 there. |
+| Data frame | rung 1: 2240 air bits, 2560 slots, 491 520 samples = 10.24 s = 480 robust symbols; rung 2: 1120, 1280, 245 760 = 5.12 s = 240 | the airtimes of 16-FSK's 480- and 240-symbol frames (1920 and 960 air bits). 480 info bits gives rates 3/14 and 3/7 here, against 1/4 and 1/2 there. |
 | Spreading code | m-sequence x^15 + x + 1, from all ones | period 32 767 chips, longer than a frame's 20 480, so no two slots share a pattern. |
 | Wrap | cyclic chip train | The last chip's falling half lies under the first chip's rising half, so the envelope holds from the first sample to the last. It also makes the frame exactly periodic (a whole number of carrier cycles), which lets a test read its exact spectrum from one transform. |
 
