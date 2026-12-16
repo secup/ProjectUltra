@@ -102,6 +102,9 @@ add_test(NAME short_call_self_test
 add_test(NAME short_manifest_self_test
          COMMAND ${Python3_EXECUTABLE} -I -B
                  ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_manifest.py)
+add_test(NAME short_pair_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_pair.py)
 set(usage "usage: ofdm_fer")
 ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
 # An extrinsic scale or a reliability file belongs to --estimate resoft alone, a scale of 1 too.
@@ -479,7 +482,8 @@ add_executable(robust_fer robust_fer/control.cpp robust_fer/control_sweep.cpp
                           robust_fer/main.cpp robust_fer/measure.cpp
                           robust_fer/plan.cpp robust_fer/self_test.cpp
                           robust_fer/short_pair.cpp robust_fer/short_pair_test.cpp
-                          robust_fer/traffic.cpp robust_fer/traffic_test.cpp)
+                          robust_fer/short_sweep.cpp robust_fer/traffic.cpp
+                          robust_fer/traffic_test.cpp)
 target_include_directories(robust_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(robust_fer PRIVATE sweep_common Threads::Threads)
 ultra_apply_standards(robust_fer)

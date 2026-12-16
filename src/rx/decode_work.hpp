@@ -16,7 +16,8 @@ struct SignatureReading {
     bool operator==(const SignatureReading&) const = default;
 };
 
-// The robust decoding a push ran, what a station's time guard prices with its modem's decode
+// The robust decoding a push ran. The time guard prices only reads and rereads.
+// Chirps, candidates and signatures are diagnostic. The guard uses the modem's decode
 // costs (its RobustCostTable row): each chain's first decode with the read it decodes (read) and
 // each later pass (pass: its reread and, unless the reread moved no soft bit, its decode), over
 // every shape tried, CFO reading, chain and join.

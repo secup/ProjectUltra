@@ -253,6 +253,17 @@ signature and frame 3. Judge each frame's first live acceptance against its own 
 fields and chirp. The inclusive deadline is its rendered end on the receive clock plus
 `engine::kReceiverStep`, `engine::kAnalyticDelayBound` and one receive card period.
 
+The study uses 336 bits throughout question 2. Exercise 224 only in self-tests.
+Allocate 200 seeds per pilot point in increasing SNR order, first AWGN (8 points),
+then Good, Moderate and Poor (11 each). These 41 blocks begin at 1,061,000. Leave
+the final 800 fit seeds unused. Starting at 1,070,000, in the same channel order,
+allocate 1,000 validation seeds to the call and then 1,000 to the answer per channel.
+
+Interpolate the first crossing linearly in the observed decode rates. Round to the
+nearest half dB. At an exact tie take the lower SNR (for example, -6.25 goes to -6.5).
+With no crossing use the grid point closest to 90 %, again taking the lower SNR on a
+tie. Report that the nearest point was used.
+
 The trial tables and the noise readings use the following columns, in that order.
 Leave a field empty when it does not apply. The pilot has no signature verdict.
 

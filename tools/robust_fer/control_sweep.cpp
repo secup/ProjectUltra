@@ -149,6 +149,9 @@ bool runPoint(const ControlPlan& control, double snr, sweep::OutcomeFile& outcom
 
 int controlSweep(std::span<const std::string> args) {
     if (args.size() == 2 && args.back() == "self-test") return controlSelfTest();
+    if (args.size() >= 2 &&
+        (args[1] == "short3" || args[1] == "call-signature" || args[1] == "answer-signature"))
+        return shortSweep(args);
     const auto control = controlPlan(args);
     if (!control) {
         std::fputs(

@@ -890,6 +890,34 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
 
 ### Short-call paired trials
 
+For each point the command takes one SNR and one range of seeds.
+
+```
+robust_fer --control short3|call-signature|answer-signature --code 336
+           --fading awgn|good|moderate|poor --snr-db S --cell NAME
+           --seed FIRST --frames COUNT [--jobs N] --outcomes FILE
+```
+
+Only the self-test exercises 224. In channel order AWGN, Good, Moderate, Poor, the pilot
+(`short3`) allocates 200 seeds per point from 1,061,000 in increasing 2 dB steps.
+AWGN runs from -14 through 0 dB, the others from -10 through +10. The last 800 fit
+seeds stay unused. In the same channel order allocate 1,000 validation seeds to the
+call then 1,000 to the answer, starting at 1,070,000. A job may take part of one
+point. Its seeds must stay within that block. The validation SNR must be on the
+half-dB grid. Keep the clocks and dials aligned.
+
+The tool appends the question 2 header and rows defined in the study protocol.
+Use letters, digits, underscores and hyphens in the cell name. Workers write rows
+in seed order through one writer. A header mismatch exits 4. A missing pilot
+signature field stays blank and a signature failure is 0.
+
+Run `python3 -I -B tools/sweep_common/short_pair.py --pilot FIT...` to select
+the points and list both starting seeds per channel. Add `--paired VALIDATION...`
+to score the eight comparisons against those same points. The reader requires
+each planned seed exactly once at its assigned role, channel, SNR and code.
+A valid report exits 0 even if a comparison fails. The verdict compares the
+unrounded one-sided Tango upper limit for frame 3 minus signature to 0.02.
+
 The pilot reads frame 3 alone. A comparison reads it and a call or answer signature
 on separate copies of the same channel draw. Each copy starts both cards, the path and
 the noise at the same sample and seed. The signature class and ShortConnect fields use

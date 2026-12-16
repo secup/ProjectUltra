@@ -183,6 +183,7 @@ int controlSelfTest() {
     checkAnswer();
     checkPushes();
     checkContact();
+    checkShortSweep();
     checkShortPair();
     std::puts("control self-test passed");
     return 0;
