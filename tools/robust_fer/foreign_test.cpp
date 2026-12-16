@@ -70,6 +70,9 @@ void checkSimultaneous() {
 int foreignSelfTest() {
     checkTraffic();
     checkSimultaneous();
+    const auto quiet = listenToNoise(1, 3);
+    require(quiet.noise_s == 3 && quiet.accepted == 0 && quiet.keyed == 0,
+            "three seconds of idle receiver noise after the input prefill");
     const auto twin = stationCall(kTwin);
     const auto wanted = stationCall(kReceiver);
     require(twin != wanted && wire::hashCallsign(twin) == wire::hashCallsign(wanted),

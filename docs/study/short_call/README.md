@@ -246,8 +246,18 @@ the wanted signal of the near and far trials.
   SNR uniformly from -10 to +10 dB in 2 dB steps. Report misses at each wanted SNR.
 - The simultaneous callers both call one foreign callee. Neither invites a reply from
   the listener. Count both transmissions. Contention for the listener belongs to question 4.
-- Noise runs use idle listening throughout all 96 one-hour streams. The mixture supplies
-  the timed windows.
+- A wanted hit in near and far requires the first live acceptance at the wanted
+  chirp to match the role, station, class and reply code by the question 2 deadline.
+  Every other acceptance is uninvited.
+- The six strata start at 1,030,000, 1,035,000, 1,040,000, 1,045,000, 1,050,000 and
+  1,055,000 in protocol order. The simultaneous callers use 2,500 pairs. Mark
+  1,052,500 through 1,054,999 unused in the report.
+- Noise covers 96 independent hours of idle listening. From 1,060,000 allocate
+  24 seeds each to AWGN, Good, Moderate and Poor. Note in the table that these
+  labels account for exposure. With no transmitted signal, path fading cannot
+  change the receiver noise. Each hour contains 172,800,000 simulated input
+  samples after the virtual card's startup silence. Process every period at CPU
+  speed. The mixture supplies the timed windows.
 
 Use the station's own events for both the reply and the work. Count reads and rereads
 from the receiver's work on each push, including pushes without a frame verdict. For

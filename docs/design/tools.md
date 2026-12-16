@@ -962,6 +962,11 @@ wanted signature to one +20 dB transmission. Two simultaneous callers send to th
 same foreign station with independently drawn classes. A legacy caller sends a
 full Connect.
 
+A noise trial drives one idle station with no path to another transmitter.
+The tool waits out the input prefill and runs every virtual card period. It
+drains the station's decode hold and counts reports from exactly the requested
+sample interval. The self-test uses three simulated seconds.
+
 ### DATA and control sweeps
 
 The robust DATA frame's frame error rate against the channel SNR through a station's own path

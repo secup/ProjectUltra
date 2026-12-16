@@ -14,6 +14,7 @@
 #include "base/sample_time.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
+#include "robust_fer/frame.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "sim/air.hpp"
@@ -54,6 +55,20 @@ class Source : public sim::CardClient {
     std::span<const float> audio_;
     SampleTime next_ = 0;
     SampleTime start_ = -1;
+};
+
+// Like the minute noise control, drop the card's input prefill before starting
+// the receiver clock. No period after that is skipped or resampled by the tool.
+class NoiseStation final : public sweep::Station {
+   public:
+    using sweep::Station::Station;
+    bool priming = true;
+
+    bool period(std::span<const float> heard, std::span<float> played) override {
+        if (!priming) return sweep::Station::period(heard, played);
+        std::ranges::fill(played, 0.0F);
+        return false;
+    }
 };
 
 // The station announces whole 10 ms ticks rounded up, then a signature class.
@@ -142,6 +157,38 @@ StationReply listenTo(const Listening& listener, std::span<const Transmission> s
             for (const auto& event : std::span(events).first(n))
                 observe(out, event, window);
     }
+    return out;
+}
+
+StationReply listenToNoise(std::uint64_t seed, std::uint32_t seconds) {
+    if (seconds == 0 || seconds > 3600) throw std::invalid_argument("invalid noise duration");
+    const auto config = sweep::stationConfig({}, 0.0);
+    const auto period = static_cast<SampleTime>(config.card.period_samples);
+    const sim::Random stream(seed);
+    auto settings = sweep::stationSettings(kReceiver, config, stream.child("listener").next());
+    settings.short_attempts = 1;
+    NoiseStation station(settings);
+    const std::array<sim::CardClient*, 1> clients{&station};
+    sim::Air air(std::span(&config, 1), {}, clients, stream.child("air").next());
+    const auto latency = static_cast<SampleTime>(air.card(0).inputLatencySamples());
+    air.run(((latency + period - 1) / period) * period);
+    station.priming = false;
+    const auto duration = sweep::samplesOf(static_cast<double>(seconds));
+    const auto release = duration + settings.decode_bound;
+    StationReply out;
+    std::array<Event, 16> events{};
+    // Inline holds each push until its end plus decode_bound. Drain that hold,
+    // charging only reports originating in the requested live input interval.
+    const auto stop = ((release + period - 1) / period) * period;
+    for (SampleTime elapsed = 0; elapsed < stop; elapsed += period) {
+        air.run(period);
+        while (const auto n = station.core.poll(events))
+            for (const auto& event : std::span(events).first(n))
+                if (event.at <= release) observe(out, event, false);
+    }
+    if (duration % period != 0 || station.core.now() != stop || station.core.droppedSamples() != 0)
+        throw std::runtime_error("incomplete noise exposure");
+    out.noise_s = seconds;
     return out;
 }
 
