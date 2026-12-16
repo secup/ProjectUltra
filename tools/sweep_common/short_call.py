@@ -10,6 +10,7 @@ import math
 import os
 import sys
 from collections import Counter, defaultdict, namedtuple
+from fractions import Fraction
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -45,6 +46,14 @@ def integer(text):
     return int(text)
 
 
+def seconds(text):
+    """Read the writer's whole milliseconds as an exact number of seconds."""
+    whole, dot, part = text.partition(".")
+    if dot and (not part or part[3:].strip("0")):
+        raise ValueError("expected whole milliseconds")
+    return Fraction(integer(whole) * 1000 + integer(part[:3].ljust(3, "0")), 1000)
+
+
 def flag(text):
     if text not in ("0", "1"):
         raise ValueError(f"expected 0 or 1, got {text!r}")
@@ -76,15 +85,15 @@ def parse(fields):
         if size != TRANSFER:
             raise ValueError("unexpected burst fields")
         burst = [integer(row.burst1_rung), flag(row.burst1_named), flag(row.burst1_decoded)]
+    elapsed = seconds(row.time_s or "0")
+    if row.delivered == "1" and elapsed <= 0:
+        raise ValueError("nonpositive delivery time")
     r = Row(row.run, size, row.cell, row.channel, *map(number, fields[4:7]), row.keying,
             flag(row.caller_short), flag(row.callee_short), row.contention, integer(row.seed),
-            flag(row.call), flag(row.delivered), number(row.time_s or "0"),
-            *map(flag, fields[15:23]),
+            flag(row.call), flag(row.delivered), elapsed, *map(flag, fields[15:23]),
             integer(row.unintended_bytes), flag(row.false_filesent), integer(row.ident_rekeys),
-            integer(row.retries), number(row.airtime_caller_s), number(row.airtime_callee_s),
+            integer(row.retries), seconds(row.airtime_caller_s), seconds(row.airtime_callee_s),
             *frame(fields[29:33]), *frame(fields[33:37]), *burst)
-    if min(r.time_s, r.airtime_caller_s, r.airtime_callee_s) < 0 or (r.delivered and not r.time_s):
-        raise ValueError("invalid time")
     required = r.same_setup, r.caller_identified, r.reached_intended, r.delivered_once, r.idle_60s
     if r.delivered and (not all(required) or r.early_filesent):
         raise ValueError("delivered contradicts the call checks")
@@ -226,7 +235,7 @@ def code_choice(rows):
 
 
 def capped(row):
-    return min(row.time_s, 300.0) if row.delivered else 300.0
+    return min(row.time_s, 300) if row.delivered else 300
 
 
 def interval(cells, states):
@@ -234,14 +243,14 @@ def interval(cells, states):
     if state > stats.MASK_64:
         raise ValueError("bootstrap state overflow")
     result = stats.stratified_paired_interval(cells, state)
-    print(f"{result.estimate:.6g} {result.low_025:.6g} {result.high_975:.6g} {state}")
+    print(*(f"{float(x):.6g}" for x in (result.estimate, result.low_025, result.high_975)), state)
     return result
 
 
 def totals(rows):
     """Failures and total keyed seconds, retries and Ident re-keys over this arm."""
-    return (sum(not r.delivered for r in rows), math.fsum(r.airtime_caller_s for r in rows),
-            math.fsum(r.airtime_callee_s for r in rows), sum(r.retries for r in rows),
+    return (sum(not r.delivered for r in rows), float(sum(r.airtime_caller_s for r in rows)),
+            float(sum(r.airtime_callee_s for r in rows)), sum(r.retries for r in rows),
             sum(r.ident_rekeys for r in rows))
 
 
@@ -253,8 +262,8 @@ def cell_report(cell, runs, states):
     losses = sum(a.delivered and not b.delivered for a, b in pairs)
     unsafe = sum(bool(r.unintended_bytes or r.false_filesent) for r in full + short)
     fallback = [capped(b) - capped(a) for a, b in pairs if b.fallback]
-    cost = f"{math.fsum(fallback) / len(fallback):.6g}" if fallback else "-"
-    diffs = [math.fsum(capped(b) - capped(a) for a, b in calls) / len(calls)
+    cost = f"{float(sum(fallback) / len(fallback)):.6g}" if fallback else "-"
+    diffs = [Fraction(sum(capped(b) - capped(a) for a, b in calls), len(calls))
              for calls in runs.values()]
     print("Q4", cell, short[0].contention, len(pairs), losses, unsafe, len(fallback), cost,
           *totals(full), *totals(short), end=" ")
@@ -288,10 +297,7 @@ def delivery(cells, states):
 
 
 def goodput(r):
-    rate = 8 * r.file_bytes / r.time_s if r.delivered else 0.0
-    if not math.isfinite(rate):
-        raise ValueError("unrepresentable goodput")
-    return rate
+    return Fraction(8 * r.file_bytes, r.time_s) if r.delivered else Fraction(0)
 
 
 def first_burst(cells, states):

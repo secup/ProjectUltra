@@ -56,7 +56,8 @@ use the mode without underscores followed by `_{awgn,good}_0`.
   in seconds on fallback. Each arm reports failures, total keyed seconds per station, retries and
   Ident re-keys. Any loss or unsafe outcome fails. Judge each contention call separately, average
   both times within seed and keep contention out of the primary interval over the 16 two-station
-  cells.
+  cells. Read times in whole milliseconds. Both time and goodput use exact fractions through
+  resampling and ranking. An upper limit of zero fails the speed test.
 - **Q5** needs 92 decodes in the first 100 eligible first bursts per channel, in seed order.
   Only a completed short exchange without fallback at a named rung qualifies. Leave the three
   burst fields empty for an absent burst and for the 256-byte message. Goodput includes every

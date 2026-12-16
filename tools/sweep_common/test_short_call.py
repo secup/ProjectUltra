@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from fractions import Fraction
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -55,7 +56,8 @@ def write_rows(path, rows):
     with open(path, "w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(study.HEADER)
-        writer.writerows(rows)
+        for row in rows:
+            writer.writerow(f"{float(x):.3f}" if isinstance(x, Fraction) else x for x in row)
 
 
 def complete_sample(base, short):
@@ -125,10 +127,10 @@ class OutcomeTests(unittest.TestCase):
             for bad in (first, header, header + first + first, header + "partial\n",
                         header.replace("file_bytes", "tool") + first,
                         header + first.replace(",256,", ",512,"),
-                        header + first.replace(",1,6,", ",1,,"),
+                        header + first.replace(",1,6.000,", ",1,,"),
                         header + first.replace(",224,224,", ",224,,"),
                         header + first.replace("awgn_0", "good_0"),
-                        header + first.replace("2.5", "nan"), header + first.replace("ptt", "x"),
+                        header + first.replace("2.500", "nan"), header + first.replace("ptt", "x"),
                         header + first + first.replace("awgn_0", "other")):
                 with open(path, "w", encoding="utf-8") as file:
                     file.write(bad)
@@ -166,6 +168,32 @@ class OutcomeTests(unittest.TestCase):
         # A single lost message fails even when the paired times get faster on average.
         rows[1] = rows[1]._replace(delivered=0, time_s=1)
         self.assertIn("Q4 FAIL", report(rows))
+
+    def test_exact_goodput_and_unequal_cells(self):
+        r = self.short._replace(file_bytes=4096, time_s=study.seconds("17.103"))
+        self.assertEqual(study.goodput(r), Fraction(32768000, 17103))
+        self.assertEqual(study.goodput(r._replace(delivered=0)), 0)
+        third = Fraction(1, 3)
+        cells = [[third] * 7, [third * 2] * 3, [Fraction(-1)]]
+        self.assertEqual(study.stats.stratified_paired_interval(cells, 0, 30), (0,) * 4)
+        with self.assertRaises(ValueError):
+            study.seconds("17.1031")
+
+    def test_exact_tie_in_printed_seconds(self):
+        # All draws are equal. Both binary subtraction and summing rounded cell means
+        # can turn zero into a tiny negative number and incorrectly pass the speed gate.
+        times = {"awgn_m6": ("12.000", "12.100"), "awgn_0": ("12.000", "12.700"),
+                 "awgn_10": ("12.800", "12.000")}
+        rows = []
+        for r in grid_rows(self.full):
+            seconds = times.get(r.cell, ("12", "12"))[study.arm(r) != study.FULL]
+            rows.append(r._replace(time_s=seconds))
+        with tempfile.TemporaryDirectory() as work:
+            path = os.path.join(work, "balanced.csv")
+            write_rows(path, rows)
+            lines = report(study.read([path]))
+        self.assertIn("Q4 FAIL", lines)
+        self.assertIn("Q4 primary mean_s low025 high975 state 0 0 0 36", lines)
 
     def test_central_interval_must_be_strictly_below_zero(self):
         rows = grid_rows(self.full)
