@@ -9,8 +9,8 @@ namespace ultra::tx {
 
 namespace {
 
-// 14 GF(16) symbols, 4 bits each, for both kinds.
-constexpr std::size_t kSignatureCodeBits = 56;
+// 14 GF(16) symbols, each sent as its 14-bit inner simplex word, for both kinds: 14 spread blocks.
+constexpr std::size_t kSignatureCodeBits = 14 * 14;
 
 }  // namespace
 
@@ -21,7 +21,7 @@ std::optional<TxFrame> signatureTxFrame(const wire::Signature& signature) {
     TxFrame frame{.modulation = Modulation::Spread,
                   .air = {},
                   .air_bits = phy::spreadAirBits(kSignatureCodeBits)};
-    frame.air.assign(frame.air_bits / 8, 0);
+    frame.air.assign((frame.air_bits + 7) / 8, 0);
     const auto info = wire::packSignature(signature);
     for (std::size_t i = 0; i < info.size(); ++i)
         frame.air[i] = info[i];
