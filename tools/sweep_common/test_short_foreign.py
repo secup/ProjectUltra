@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Q1 analysis on synthetic tables. No modem process or study draw."""
+"""Q1 synthetic tables and the station self-test. No registered study draws."""
 import csv
 import os
 import subprocess
@@ -16,7 +16,7 @@ import short_foreign as study  # noqa: E402
 
 def example(kind, seed):
     row = study.Trial("r", "test", str(seed), kind, "data1", "awgn", "0", "idle", "", "", "",
-                      "", "1", "1", "3", "4", "0", "0", "0", "", "", "", "0")
+                      "", "1", "1", "3", "4", "0", "0", "0", "", "", "", "", "0")
     mode = ("idle", "window")[seed % 2]
     if kind == "noise":
         channel = study.CHANNELS[(seed - 1_060_000) // 24]
@@ -28,7 +28,7 @@ def example(kind, seed):
     if kind == "legacy":
         return row._replace(type="connect", mode=mode)
     if kind == "near_far":
-        return row._replace(snr_db="20", wanted_snr_db="-6", wanted_missed="0", keyed="1")
+        return row._replace(snr_db="20", wanted_snr_db="-6", wanted_missed="0", raw_keyed="1")
     call = row._replace(type="call", station_hash="123456", deaf_class="3")
     if kind == "two_callers":
         return call._replace(foreign_tx="2")
@@ -36,7 +36,7 @@ def example(kind, seed):
         call = call._replace(station_hash="ABCDEF")
         answer = mode == "idle"
     elif kind == "one_bit":
-        target = (0xEFFAA8, 0xB4DC2C)[seed % 2]
+        target = study.TARGETS[mode]
         call = call._replace(station_hash=f"{target ^ (1 << (seed // 2 % 24)):06X}")
         answer = mode == "window"
     else:
@@ -75,9 +75,17 @@ class ForeignTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Q1 mixture 30000 30000 ", result.stdout)
         self.assertIn("Q1 two_callers 2500 5000 ", result.stdout)
-        self.assertIn("Q1 -6 5000 0", result.stdout)
+        self.assertIn("Q1 -6 5000 0 5000", result.stdout)
         self.assertIn("Q1 awgn 24 24 72 96 0 0 0 0.125 2 1", result.stdout)
         self.assertEqual(result.stdout.splitlines()[-1], "Q1 PASS")
+
+    def test_only_one_timely_wanted_reply_is_exempt(self):
+        hit = example("near_far", 1_045_000)
+        study.check_trial(hit._replace(keyed="2", raw_keyed="3"), 1_045_000)
+        for row in (hit._replace(raw_keyed="2"), hit._replace(wanted_missed="1"),
+                    hit._replace(raw_keyed=""), hit._replace(keyed="2")):
+            with self.assertRaises(ValueError):
+                study.check_trial(row, 1_045_000)
 
     def test_incomplete_or_wrong_trial(self):
         row = example("classes", 1_040_000)
@@ -85,7 +93,7 @@ class ForeignTests(unittest.TestCase):
             for rows in ([], [row, row], [row._replace(kind="one_bit")],
                          [row._replace(seed="1052500")], [row._replace(deaf_class="9")],
                          [row._replace(decode_reads="")], [row._replace(keyed="-1")],
-                         [row._replace(keyed="1")], [row._replace(min_margin="-2")],
+                         [row._replace(keyed="1.5")], [row._replace(min_margin="-2")],
                          [row._replace(min_margin="nan")], [row._replace(answer_bits="224")]):
                 write(self.out, study.HEADER, rows)
                 with self.assertRaises(ValueError):
@@ -118,6 +126,14 @@ class ForeignTests(unittest.TestCase):
         self.assertEqual(totals["noise", "awgn"]["scored"], 1)
         self.assertEqual(incidents, [])
 
+    @patch.object(study, "BLOCKS", {"mixture": (1_000_000, 1)})
+    def test_key_downs_are_independent_of_decode_count(self):
+        trial = example("mixture", 1_000_000)._replace(keyed="2")
+        write(self.out, study.HEADER, [trial])
+        totals, incidents = study.read([self.out], [])
+        self.assertEqual(totals["mixture"]["keyed"], 2)
+        self.assertEqual(incidents, [(1_000_000, "mixture", "")])
+
     def test_separate_gates(self):
         blocks = {kind: (first, n if kind == "noise" else 1)
                   for kind, (first, n) in study.BLOCKS.items()}
@@ -134,5 +150,17 @@ class ForeignTests(unittest.TestCase):
                 self.assertIn("Q1 inspect " + kind, result[-2])
 
 
+def check_station(tool):
+    result = subprocess.run([tool, "--foreign", "self-test"], check=True,
+                            stdout=subprocess.PIPE, text=True)
+    hashes = [line.split()[1:] for line in result.stdout.splitlines() if line.startswith("targets ")]
+    expected = [f"{study.TARGETS[mode]:06X}" for mode in ("idle", "window")]
+    if hashes != [expected]:
+        raise ValueError(f"station target hashes {hashes} disagree with reader {expected}")
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--station":
+        check_station(sys.argv[2])
+    else:
+        unittest.main()

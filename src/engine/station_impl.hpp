@@ -17,6 +17,7 @@
 
 #include "audio/playout.hpp"
 #include "audio/spsc_queue.hpp"
+#include "base/rung.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_reducers.hpp"
 #include "engine/data_sender.hpp"
@@ -95,6 +96,7 @@ struct KeyedJob {
     std::uint32_t rx_burst = 0;
     std::optional<session::ControlJobInfo> control = std::nullopt;  // a control job's kind, code
     std::uint32_t data_frames = 0;  // a data job's DATA frames (its descriptor apart)
+    RungCode rung = kNoRung;        // a data job's rung
 };
 
 // Whether two acceptances are the same session's: the kind and peer, and while FromPeer the
@@ -158,7 +160,7 @@ struct StationCore::Impl {
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
     audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until) const;
-    void emit(const StationEvent& event);
+    void emit(StationEvent event);
     // The call trace (station_trace.cpp): each records nothing with the trace off or finished.
     void trace(CallTrace record);
     void traceKeyDown(const KeyedJob& job, const audio::KeyDownReport& report);

@@ -971,7 +971,9 @@ in seed order through one writer. A header mismatch exits 4. A missing pilot
 signature field stays blank and a signature failure is 0.
 
 Run `python3 -I -B tools/sweep_common/short_pair.py --pilot FIT...` to select
-the points and list both starting seeds per channel. Add `--paired VALIDATION...`
+the points and list both starting seeds per channel. The pilot crossing must
+hold at every higher grid point. A wholly passing grid gives an upper bound at
+its lowest point. A failed top point makes the pilot inconclusive. Add `--paired VALIDATION...`
 to score the eight comparisons against those same points. The reader requires
 each planned seed exactly once at its assigned role, channel, SNR and code.
 A valid report exits 0 even if a comparison fails. The verdict compares the
@@ -1009,8 +1011,9 @@ in seed order. An invalid plan returns 2 and a refused output header returns 4.
 10 dB. The idle station listens for a call. In the timed case it first keys a call signature
 to a silent peer. The test places the incoming chirp halfway through that peer's answer
 window using the actual outgoing frame end, the announced deaf-after class, the reply guard
-and the simulator's path delay. Both modes count replies on `ControlSent` (AnswerSignature
-and ShortConnect respectively). The listener sees only the received audio.
+and the simulator's path delay. Count each `FrameSent` after the listener's own
+call once, including key-downs without an associated control or decode.
+The listener sees only the received audio.
 
 A valid signature and an unrelated station with the same hash must each provoke a reply.
 An unrelated hash and the opposite role at the expected hash must each reach the receiver
@@ -1041,6 +1044,9 @@ sample interval. The self-test uses three simulated seconds.
 The trial table separates actual key-downs from unintended accepts. In near and
 far, credit only a first, timely signature matching the wanted role, address,
 class and code at its own chirp. A later acceptance cannot repair the first one.
+Exclude only the actual reply to that wanted hit from `keyed`. Near and far
+also report `raw_keyed` including the invited reply, without scoring it. The station
+self-test checks both listening hashes against the Python reader.
 The noise table uses a zero-based reading index within each trial. Keep a row
 even for an unscored search, with an empty margin. The summary gives the minimum
 signed margin among scored searches or an empty field when none had a score.

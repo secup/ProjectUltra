@@ -21,6 +21,7 @@
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/ofdm_burst.hpp"
@@ -195,6 +196,22 @@ void checkFirstAnswer(const Station& a, const Station& b, const FirstWindow& win
           link::replyNotBefore(end, announced));
 }
 
+// Every key-down reports its rung: the data bursts the settled one, the rest none. Every decoded
+// descriptor reports the rung it announces, every other frame none (a run whose descriptor is
+// erased decodes none).
+void checkReportedRungs(const Station& a, const Station& b, bool descriptor_heard) {
+    CHECK(a.rungs_sent.size() == a.data_frames_sent.size());
+    for (std::size_t k = 0; k < a.rungs_sent.size(); ++k)
+        CHECK(a.rungs_sent[k] == (a.data_frames_sent[k] > 0 ? kSettled : kNoRung));
+    std::size_t descriptors = 0;
+    for (const StationEvent& heard : b.frames_heard) {
+        const bool descriptor = heard.frame_kind == rx::RxEventKind::DescriptorDecoded;
+        descriptors += descriptor ? 1 : 0;
+        CHECK(heard.data_rung == (descriptor ? kSettled : kNoRung));
+    }
+    CHECK((descriptors > 0) == descriptor_heard);
+}
+
 struct Seeds {
     std::uint64_t caller, answerer, noise_a, noise_b, file;
 };
@@ -244,6 +261,7 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23}) {
     CHECK(b.count(StationEventKind::FileReceived) == 1);
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
+    checkReportedRungs(a, b, loss != FirstBurst::LoseDescriptor);
 }
 
 }  // namespace

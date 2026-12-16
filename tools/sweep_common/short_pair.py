@@ -36,21 +36,17 @@ def paired_blocks(points):
 
 
 def choose(counts):
-    """Lowest crossing of the raw rates. Round to 0.5 dB, lower on an exact tie."""
+    """Interpolate the upward crossing that holds through the highest pilot point."""
     grid = sorted(counts)
-    for i, db in enumerate(grid):
-        high = counts[db] - TARGET
-        if high == 0:
-            return db, "crossing"
-        if i == 0:
-            continue
-        prev = grid[i - 1]
-        low = counts[prev] - TARGET
-        if low * high < 0:
-            exact = prev + Fraction(-low * (db - prev), high - low)
-            steps, rest = divmod(2 * exact, 1)
-            return (steps + (rest > Fraction(1, 2))) / 2, "crossing"
-    return min(grid, key=lambda db: (abs(counts[db] - TARGET), db)), "nearest"
+    last = max((i for i, db in enumerate(grid) if counts[db] < TARGET), default=-1)
+    if last == -1:
+        return grid[0], "at_or_below"
+    if last + 1 == len(grid):
+        return None, "inconclusive"
+    low, high = grid[last:last + 2]
+    exact = low + Fraction((TARGET - counts[low]) * (high - low), counts[high] - counts[low])
+    steps, rest = divmod(2 * exact, 1)
+    return (steps + (rest > Fraction(1, 2))) / 2, "crossing"
 
 
 def read(paths, blocks):
@@ -93,6 +89,9 @@ def report(fit, validation):
     points = {ch: choose({b.db: counts[True, False] for b, counts in pilots.items()
                           if b.channel == ch}) for ch in CHANNELS}
     lines = ["Q2 channel snr_db method call_start answer_start"]
+    missing = [ch for ch, (db, _) in points.items() if db is None]
+    if missing:
+        return [f"Q2 {ch} INCONCLUSIVE" for ch in missing] + ["Q2 INCONCLUSIVE"]
     pairs = list(paired_blocks(points))
     for call, answer in zip(pairs[::2], pairs[1::2]):
         method = points[call.channel][1]

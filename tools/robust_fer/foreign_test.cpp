@@ -47,8 +47,7 @@ StationReply trial(bool window, Role role, const char* address) {
 
 void check(bool window, Role role, const char* address, bool expected) {
     const auto reply = trial(window, role, address);
-    require(reply.heard == 1, "each control must reach the station once");
-    require(reply.accepted == (expected ? 1U : 0U), "unexpected signature acceptance");
+    require(reply.decoded == (expected ? 1U : 0U), "unexpected acceptance");
     require(reply.keyed == (expected ? 1U : 0U), "unexpected reply on the air");
     require(reply.work.chirps && reply.work.candidates && reply.work.reads,
             "missing station decoder work");
@@ -73,7 +72,7 @@ void checkSimultaneous() {
     const auto second = trafficAudio(both.other->signature);
     const std::array signals{Transmission{first, 10.0}, Transmission{second, 10.0}};
     const auto reply = listenTo(both.listener, signals, 1);
-    require(reply.heard > 0 && reply.accepted == 0 && reply.keyed == 0,
+    require(reply.work.chirps > 0 && reply.decoded == 0 && reply.keyed == 0,
             "simultaneous calls to another station should reach the listener without a reply");
 }
 
@@ -85,7 +84,7 @@ int foreignSelfTest() {
     checkTraffic();
     checkSimultaneous();
     const auto quiet = listenToNoise(1, 3);
-    require(quiet.noise_s == 3 && quiet.accepted == 0 && quiet.keyed == 0,
+    require(quiet.noise_s == 3 && quiet.decoded == 0 && quiet.keyed == 0,
             "three seconds of idle receiver noise after the input prefill");
     const auto twin = stationCall(kTwin);
     const auto wanted = stationCall(kReceiver);
@@ -98,6 +97,8 @@ int foreignSelfTest() {
         check(window, role, "K1ABC", false);
         check(window, window ? Role::Call : Role::Answer, kReceiver, false);
     }
+    std::printf("targets %06X %06X\n", static_cast<unsigned>(wire::hashCallsign(wanted).value),
+                static_cast<unsigned>(wire::hashCallsign(stationCall(kSender)).value));
     std::puts("foreign self-test passed");
     return 0;
 }

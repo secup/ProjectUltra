@@ -21,16 +21,18 @@ def write(path, rows):
 
 
 class PairTests(unittest.TestCase):
-    def test_first_crossing_and_rounding(self):
+    def test_sustained_crossing_and_rounding(self):
         # The crossings are -9.75, -9.25 and -9.70. The last must round up.
         self.assertEqual(study.choose({-10: 178, -8: 194}), (-10, "crossing"))
         self.assertEqual(study.choose({-10: 177, -8: 185}), (-9.5, "crossing"))
         self.assertEqual(study.choose({-10: 177, -8: 197}), (-9.5, "crossing"))
-        self.assertEqual(study.choose({2: 176, 0: 184, -2: 176}), (-1, "crossing"))
-        self.assertEqual(study.choose({-2: 190, 0: 170, 2: 180}), (-1, "crossing"))
-        self.assertEqual(study.choose({0: 180, 2: 180}), (0, "crossing"))
-        self.assertEqual(study.choose({0: 179, 2: 177, -2: 179}), (-2, "nearest"))
-        self.assertEqual(study.choose({0: 189, 2: 184}), (2, "nearest"))
+        self.assertEqual(study.choose({2: 176, 0: 184, -2: 176}), (None, "inconclusive"))
+        self.assertEqual(study.choose({-2: 190, 0: 170, 2: 180}), (2, "crossing"))
+        self.assertEqual(study.choose({-4: 178, -2: 181, 0: 177, 2: 185}), (0.5, "crossing"))
+        self.assertEqual(study.choose({-4: 180, -2: 179, 0: 181, 2: 180}), (-1, "crossing"))
+        self.assertEqual(study.choose({0: 180, 2: 180}), (0, "at_or_below"))
+        self.assertEqual(study.choose({0: 179, 2: 177, -2: 179}), (None, "inconclusive"))
+        self.assertEqual(study.choose({0: 189, 2: 184}), (0, "at_or_below"))
 
     def test_wrong_stream_and_incomplete_block(self):
         point = study.Block("answer", "poor", -0.5, 5, 1)
@@ -58,12 +60,18 @@ class PairTests(unittest.TestCase):
             self.assertEqual(len(blocks), 41)
             self.assertEqual([b.first for b in blocks if b.db == 0],
                              [1062400, 1063600, 1065800, 1068000])
-            # Every point is below the target. Ties pick the channel's lowest point.
+            # A failed top point leaves no SNR to validate, even with paired data.
             write(fit, (["f", "fit", b.first + i, "pilot", b.channel, b.db, 336, "", 0]
                         for b in blocks for i in range(200)))
+            for validation in (None, [paired]):
+                result = study.report([fit], validation)
+                self.assertIn("Q2 poor INCONCLUSIVE", result)
+                self.assertEqual(result[-1], "Q2 INCONCLUSIVE")
+            write(fit, (["f", "fit", b.first + i, "pilot", b.channel, b.db, 336, "", 1]
+                        for b in blocks for i in range(200)))
             plan = study.report([fit], None)
-            self.assertIn("Q2 awgn -14 nearest 1070000 1071000", plan)
-            self.assertIn("Q2 poor -10 nearest 1076000 1077000", plan)
+            self.assertIn("Q2 awgn -14 at_or_below 1070000 1071000", plan)
+            self.assertIn("Q2 poor -10 at_or_below 1076000 1077000", plan)
             rows = []
             for j, channel in enumerate(("awgn", "good", "moderate", "poor")):
                 for k, role in enumerate(("call", "answer")):

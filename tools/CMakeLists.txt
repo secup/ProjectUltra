@@ -501,7 +501,10 @@ ultra_apply_standards(robust_fer)
 # AWGN decodes, its chirp reading the plan's SNR, the same twice for one seed; -40 dB decodes none.
 add_test(NAME robust_fer_self_test COMMAND robust_fer --self-test)
 add_test(NAME robust_fer_control_self_test COMMAND robust_fer --control self-test)
-add_test(NAME robust_fer_foreign_self_test COMMAND robust_fer --foreign self-test)
+add_test(NAME robust_fer_foreign_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_foreign.py --station
+                 $<TARGET_FILE:robust_fer>)
 foreach(kind connect answer disconnect)
   string(JOIN "|" args --control ${kind} --modem spread --frames 1 --seed 72001 --snr-db 10)
   add_test(NAME robust_fer_control_${kind}
