@@ -1,6 +1,7 @@
 #include "session/control_check.hpp"
 
 #include <array>
+#include <optional>
 
 #include "tx/control_tx.hpp"
 #include "wire/control_frame.hpp"
@@ -25,8 +26,9 @@ bool ControlCheck::operator()(std::span<const std::uint8_t> info, const fec::Cod
     const auto content = std::span(buffer).first(wire::contentBytes(info.size()));
     wire::openInfoBlock(info, content);
     const auto frame = wire::parseControl(content);
-    return frame &&
-           code == tx::controlCode(tx::kControlModulation, wire::controlContentBytes(frame->body));
+    if (!frame) return false;
+    const auto expected = tx::controlCode(tx::kControlModulation, frame->body, std::nullopt);
+    return expected && code == *expected;
 }
 
 }  // namespace ultra::session

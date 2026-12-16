@@ -101,22 +101,40 @@ std::uint8_t rungByte(RungCode rung) {
     return rung.value;
 }
 
-void packFields(const Connect& f, Writer& w) {
+// The full and short calls share their field encodings, including deaf time.
+void packRequest(const auto& f, Writer& w) {
     assert(f.waveform_mask <= kMaxWaveformMask);
-    w.callsign(f.caller);
     w.byte(f.waveform_mask);
     w.byte(rungByte(f.forced_rung));
     w.byte(f.forced_codewords);
     w.byte(deafByte(f.deaf_after_ms));
 }
 
-void packFields(const ConnectAck& f, Writer& w) {
-    w.callsign(f.answerer);
+void packAnswer(const auto& f, Writer& w) {
     w.byte(rungByte(f.rung));
     w.byte(f.codewords);
     w.byte(snrByte(f.selection_snr_db));
     w.byte(static_cast<std::uint8_t>(f.channel));
     w.byte(deafByte(f.deaf_after_ms));
+}
+
+void packFields(const Connect& f, Writer& w) {
+    w.callsign(f.caller);
+    packRequest(f, w);
+}
+
+void packFields(const ConnectAck& f, Writer& w) {
+    w.callsign(f.answerer);
+    packAnswer(f, w);
+}
+
+void packFields(const ShortConnect& f, Writer& w) {
+    packRequest(f, w);
+    w.byte(static_cast<std::uint8_t>(f.answer_code));
+}
+
+void packFields(const ShortConnectAck& f, Writer& w) {
+    packAnswer(f, w);
 }
 
 void packFields(const Ident& f, Writer& w) {
@@ -163,32 +181,54 @@ std::optional<Enum> readEnum(Reader& r, Enum last) {
     return static_cast<Enum>(value);
 }
 
-std::optional<FrameBody> parseConnect(Reader& r) {
-    const std::optional<Callsign> caller = r.callsign();
-    Connect f{};
+bool readRequest(Reader& r, auto& f) {
     f.waveform_mask = r.byte();
-    const std::optional<RungCode> rung = readRung(r);
+    const auto rung = readRung(r);
     f.forced_codewords = r.byte();
     f.deaf_after_ms = deafMs(r.byte());
-    if (!caller || !rung || f.waveform_mask > kMaxWaveformMask || f.deaf_after_ms > kMaxDeafMs)
-        return std::nullopt;
-    f.caller = *caller;
+    if (!rung || f.waveform_mask > kMaxWaveformMask) return false;
     f.forced_rung = *rung;
+    return true;
+}
+
+bool readAnswer(Reader& r, auto& f) {
+    const auto rung = readRung(r);
+    f.codewords = r.byte();
+    f.selection_snr_db = snrDb(r.byte());
+    const auto channel = readEnum(r, ChannelVerdict::FastFading);
+    f.deaf_after_ms = deafMs(r.byte());
+    if (!rung || !channel) return false;
+    f.rung = *rung;
+    f.channel = *channel;
+    return true;
+}
+
+std::optional<FrameBody> parseConnect(Reader& r) {
+    const auto caller = r.callsign();
+    Connect f{};
+    if (!caller || !readRequest(r, f)) return std::nullopt;
+    f.caller = *caller;
     return f;
 }
 
 std::optional<FrameBody> parseConnectAck(Reader& r) {
-    const std::optional<Callsign> answerer = r.callsign();
+    const auto answerer = r.callsign();
     ConnectAck f{};
-    const std::optional<RungCode> rung = readRung(r);
-    f.codewords = r.byte();
-    f.selection_snr_db = snrDb(r.byte());
-    const std::optional<ChannelVerdict> channel = readEnum(r, ChannelVerdict::FastFading);
-    f.deaf_after_ms = deafMs(r.byte());
-    if (!answerer || !rung || !channel || f.deaf_after_ms > kMaxDeafMs) return std::nullopt;
+    if (!answerer || !readAnswer(r, f)) return std::nullopt;
     f.answerer = *answerer;
-    f.rung = *rung;
-    f.channel = *channel;
+    return f;
+}
+
+std::optional<FrameBody> parseShortConnect(Reader& r) {
+    ShortConnect f;  // readRequest supplies the common fields, the next byte supplies the code.
+    if (!readRequest(r, f)) return std::nullopt;
+    f.answer_code = static_cast<ControlCode>(r.byte());
+    return f;
+}
+
+std::optional<FrameBody> parseShortConnectAck(Reader& r) {
+    ShortConnectAck f{};
+    if (!readAnswer(r, f)) return std::nullopt;
     return f;
 }
 
@@ -255,6 +295,10 @@ std::optional<FrameBody> parseFields(std::size_t kind, Reader& r) {
             return FrameBody{FileCancel{}};
         case 9:
             return parseDescriptor(r);
+        case 10:
+            return parseShortConnect(r);
+        case 11:
+            return parseShortConnectAck(r);
         default:
             return std::nullopt;
     }
@@ -268,13 +312,29 @@ const Callsign* senderCallsign(const FrameBody& body) {
     return nullptr;
 }
 
-static_assert(std::variant_size_v<FrameBody> == 10, "parseFields reads every kind");
+static_assert(std::variant_size_v<FrameBody> == 12, "parseFields reads every kind");
 
 // Connect, ConnectAck and Ident, the long kinds, are the first three.
 constexpr std::uint8_t kLastLongKind = 2;
 static_assert(std::is_same_v<std::variant_alternative_t<kLastLongKind, FrameBody>, Ident>);
 
 }  // namespace
+
+bool validShortCall(const ControlFrame& frame) {
+    const auto unicast = [](StationHash id) {
+        return id != kNoStation && id.value < kEveryStation.value;
+    };
+    if (!unicast(frame.from) || !unicast(frame.to) || frame.from == frame.to) return false;
+    if (const auto* f = std::get_if<ShortConnect>(&frame.body)) {
+        // The waveform mask's low bit is reserved (base/rung.hpp).
+        return f->waveform_mask <= kMaxWaveformMask && (f->waveform_mask & 1U) == 0 &&
+               f->forced_rung.value <= kMaxRungCode && f->deaf_after_ms <= kMaxDeafMs &&
+               (f->answer_code == ControlCode::Bits224 || f->answer_code == ControlCode::Bits336);
+    }
+    const auto* f = std::get_if<ShortConnectAck>(&frame.body);
+    return f && rungOfCode(f->rung) != nullptr && !std::isnan(f->selection_snr_db) &&
+           f->channel <= ChannelVerdict::FastFading && f->deaf_after_ms <= kMaxDeafMs;
+}
 
 std::size_t controlContentBytes(const FrameBody& body) {
     const bool long_frame = std::holds_alternative<Connect>(body) ||
@@ -285,6 +345,7 @@ std::size_t controlContentBytes(const FrameBody& body) {
 
 void packControl(const ControlFrame& frame, std::span<std::uint8_t> out) {
     assert(out.size() == controlContentBytes(frame.body));
+    assert(!isShortCall(frame.body) || validShortCall(frame));
     // A descriptor's header is known to its receiver, seq 0 included (docs/design/wire.md).
     assert(!std::holds_alternative<Descriptor>(frame.body) || frame.seq == 0);
     std::fill(out.begin(), out.end(), std::uint8_t{0});
@@ -315,6 +376,7 @@ std::optional<ControlFrame> parseControl(std::span<const std::uint8_t> in) {
     const Callsign* callsign = senderCallsign(*body);
     if (callsign != nullptr && hashCallsign(*callsign) != frame.from) return std::nullopt;
     frame.body = *body;
+    if (isShortCall(frame.body) && !validShortCall(frame)) return std::nullopt;
     return frame;
 }
 

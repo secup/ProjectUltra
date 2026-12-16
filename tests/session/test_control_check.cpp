@@ -5,12 +5,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
+#include "base/units.hpp"
 #include "check.hpp"
 #include "rx/air.hpp"
 #include "session/control_check.hpp"
 #include "tx/control_tx.hpp"
+#include "tx/robust_frame.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
 
@@ -67,6 +70,64 @@ ULTRA_TEST(theControlCheckRefusesAnotherCodeBeforeTheFrameIsAccepted) {
     CHECK(!reverse(close, short_code));
     const ControlCheck off(Acceptance::None, kMe, kPeer);
     CHECK(!off(connect, long_code));
+}
+
+ULTRA_TEST(theFullExchangeRefusesBothStudyKindsEvenWithTheRightKey) {
+    const ControlCheck peer(Acceptance::FromPeer, kMe, kPeer);
+    const ControlCheck first(Acceptance::FirstContact, kMe, wire::kNoStation);
+    const auto request = sealed(
+        {7, kPeer, kMe,
+         wire::ShortConnect{robustWaveformMask(), kNoRung, 0, 450, wire::ControlCode::Bits336}});
+    const auto reply = sealed(
+        {7, kPeer, kMe,
+         wire::ShortConnectAck{RungCode{1}, 1, 0.0F, wire::ChannelVerdict::Unmeasured, 170}});
+    const auto key = wire::pairKey(kPeer, kMe);
+    const auto ordinary = tx::controlCode(kControl, wire::kShortContentBytes);
+    for (const auto& block : {request, reply}) {
+        CHECK(wire::infoBlockAccepts(block, &key));
+        for (const auto code : {kShorter, kOther, ordinary}) {
+            CHECK(!peer(block, code));
+            CHECK(!first(block, code));
+        }
+    }
+}
+
+// Isolate the two coded turns from session timing. Read the transmitter's actual
+// waveform with both shapes in the search, under just the selected code and pair key.
+ULTRA_TEST(bothShortFramesDecodeOnEitherSelectedCode) {
+    const wire::ControlFrame request{
+        7, kPeer, kMe,
+        wire::ShortConnect{robustWaveformMask(), kNoRung, 0, 450, wire::ControlCode::Bits336}};
+    const wire::ControlFrame reply{
+        7, kMe, kPeer,
+        wire::ShortConnectAck{RungCode{1}, 1, 0.0F, wire::ChannelVerdict::Unmeasured, 170}};
+    const std::array<rx::RobustShape, 2> shapes{{{kControl, kShorter}, {kControl, kOther}}};
+    for (const auto& frame : {request, reply}) {
+        const auto key = wire::pairKey(frame.from, frame.to);
+        for (const auto choice : {wire::ControlCode::Bits224, wire::ControlCode::Bits336}) {
+            const auto selected = tx::shortCallCode(choice);
+            const auto encoded = tx::controlTxFrame(frame, kControl, choice);
+            CHECK(selected && encoded);
+            if (!selected || !encoded) continue;
+            const auto signal =
+                tx::robustFrame(kControl, encoded->air, encoded->air_bits, rx::test::kPeak);
+            std::vector<float> audio(static_cast<std::size_t>(kSampleRateHz), 0.0F);
+            audio.insert(audio.end(), signal.begin(), signal.end());
+            const auto heard = rx::test::overTheAir(std::move(audio), {.snr_db = 30.0});
+            const auto check = [key, code = *selected](std::span<const std::uint8_t> info,
+                                                       const fec::CodeSpec& read) {
+                return code == read && wire::infoBlockAccepts(info, &key);
+            };
+            rx::RobustReceiver receiver(sync::kWideChirp, shapes, check);
+            std::vector<rx::RxEvent> events;
+            receiver.push(heard.audio, events);
+            CHECK(events.size() == 1);
+            if (events.empty()) continue;
+            CHECK(events.front().kind == rx::RxEventKind::FrameDecoded);
+            CHECK(events.front().code == *selected);
+            CHECK(events.front().info == sealed(frame));
+        }
+    }
 }
 
 ULTRA_TEST(aStrongDisconnectWaitsForItsWholeCode) {

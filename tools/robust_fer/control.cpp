@@ -7,6 +7,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -51,7 +52,9 @@ wire::FrameBody bodyOf(CallCase kind, const wire::Callsign& sender) {
 std::vector<float> callAudio(const wire::ControlFrame& frame) {
     constexpr Modulation kModem = tx::kControlModulation;
     tx::TxJob job;
-    job.frames.push_back(tx::controlTxFrame(frame, kModem));
+    auto encoded = tx::controlTxFrame(frame, kModem, std::nullopt);
+    if (!encoded) throw std::runtime_error("control frame has no code");
+    job.frames.push_back(std::move(*encoded));
     const SampleTime length = tx::robustFrameSamples(kModem, job.frames.front().air_bits);
     auto audio = tx::renderJob(job, sweep::kPeak, 0);
     if (audio.empty() || static_cast<SampleTime>(audio.size()) != length)

@@ -152,6 +152,8 @@ There is no PING, so the caller has no reading of the channel before its first f
 Connect to this station on its full code. From a peer, the directional pair key must pass
 and the control must parse. In both cases the information length and transmitted length
 must agree with `tx::controlCode` for that kind. The same rule applies during DATA.
+The live session passes no short-call selection to the transmitter or receiver. This
+keeps the two study kinds outside the full exchange, even under the right pair key.
 
 The receiver knows both spread control lengths. The state determines which
 frames it can accept and which key it uses.

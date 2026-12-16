@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -29,8 +30,17 @@ inline constexpr std::size_t kLongControlAirBits = 1296;
 // them (DQPSK's short frame: 656; spread's 672 and 1344).
 fec::CodeSpec controlCode(Modulation modulation, std::size_t content_bytes);
 
-// A control frame ready to key: packed, sealed with pairKey(from, to), encoded.
-TxFrame controlTxFrame(const wire::ControlFrame& frame, Modulation modulation);
+// The short-call study codes on spread. An unassigned label has no code.
+std::optional<fec::CodeSpec> shortCallCode(wire::ControlCode choice);
+
+// For an actual frame. Only ShortConnect and ShortConnectAck take a choice, and both
+// require it. The exchange chooses this frame's code before the frame is read.
+std::optional<fec::CodeSpec> controlCode(Modulation modulation, const wire::FrameBody& body,
+                                         std::optional<wire::ControlCode> selection);
+
+// Packed, sealed with pairKey(from, to), encoded. No frame for an invalid choice.
+std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulation modulation,
+                                      std::optional<wire::ControlCode> selection);
 
 // An OFDM burst's descriptor ready for TxJob::descriptor_air: `frame` (a Descriptor body, seq 0)
 // packed, sealed with pairKey(from, to) and encoded with ofdmDescriptorShape's code, the same on
