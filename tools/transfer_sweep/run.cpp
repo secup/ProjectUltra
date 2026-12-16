@@ -198,7 +198,8 @@ std::vector<std::uint8_t> callFile(std::size_t bytes, std::uint64_t seed, std::s
     std::uint64_t state = 0xF11E ^ seed;
     if (call > 0) {
         std::uint64_t tag = (std::uint64_t{0xCA11} << 48) ^ call;
-        state ^= splitmix64Next(tag);  // the call's own stream (run.hpp: which seeds it stays apart)
+        state ^=
+            splitmix64Next(tag);  // the call's own stream (run.hpp: which seeds it stays apart)
     }
     std::vector<std::uint8_t> file(bytes);
     for (std::uint8_t& byte : file)
