@@ -83,6 +83,25 @@ ULTRA_TEST(everyChirpIsReportedWithinItsLagWhateverItsRivals) {
             checkChain(chain, order);
 }
 
+namespace {
+
+// The one chirp in `audio`, found alike by the default detector and one bounded to `bounded`:
+// timing, CFO and strength equal to the filters' rounding.
+void checkSameChirps(const std::vector<float>& audio, SampleTime bounded) {
+    const std::vector<ChirpDetection> reference = detect(audio);
+    const std::vector<ChirpDetection> sooner = detect(audio, bounded);
+    CHECK(reference.size() == 1);
+    CHECK(sooner.size() == reference.size());
+    for (std::size_t n = 0; n < std::min(sooner.size(), reference.size()); ++n) {
+        CHECK(sooner[n].order == reference[n].order);
+        CHECK_NEAR(startOf(sooner[n]), startOf(reference[n]), 1e-3);
+        CHECK_NEAR(sooner[n].cfo_hz, reference[n].cfo_hz, 1e-3);
+        CHECK_NEAR(sooner[n].strength / reference[n].strength, 1.0, 1e-4);
+    }
+}
+
+}  // namespace
+
 // A report bound below the default lag shortens the matched filters' FFT blocks: the wide chirp's
 // 24,000 taps go from 65,536-point to 32,768-point blocks, the shortest that holds them, so a
 // bound below that lag is out of reach and a caller learns so before it builds one. The chirps
@@ -109,17 +128,7 @@ ULTRA_TEST(aBoundedReportLagFindsTheSameChirpsSooner) {
             for (std::uint64_t seed = 1; seed <= 5; ++seed) {
                 air.order = order;
                 air.seed = seed;
-                const std::vector<float> audio = received(air);
-                const std::vector<ChirpDetection> reference = detect(audio);
-                const std::vector<ChirpDetection> sooner = detect(audio, bounded);
-                CHECK(reference.size() == 1);
-                CHECK(sooner.size() == reference.size());
-                for (std::size_t n = 0; n < std::min(sooner.size(), reference.size()); ++n) {
-                    CHECK(sooner[n].order == reference[n].order);
-                    CHECK_NEAR(startOf(sooner[n]), startOf(reference[n]), 1e-3);
-                    CHECK_NEAR(sooner[n].cfo_hz, reference[n].cfo_hz, 1e-3);
-                    CHECK_NEAR(sooner[n].strength / reference[n].strength, 1.0, 1e-4);
-                }
+                checkSameChirps(received(air), bounded);
             }
         }
     }
