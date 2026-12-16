@@ -47,6 +47,7 @@ ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_
       window_(pairWindow(geometry, max_spread_)),
       up_tracker_(threshold_, max_spread_),
       down_tracker_(threshold_, max_spread_),
+      leakage_(geometry, correlator_, max_spread_),
       slots_(slots) {
     if (!slots.empty()) {
         capacity_ =
@@ -66,6 +67,7 @@ SampleTime ChirpDetector::reportLag() const {
 void ChirpDetector::push(std::span<const float> audio, std::vector<ChirpDetection>& found) {
     for (const float sample : audio) {
         const ChirpStatistic statistic = slots_.empty() ? correlator_.step(sample) : record(sample);
+        leakage_.add(statistic.position + correlator_.bandLead(), statistic.band_energy);
         if (auto up = up_tracker_.step(statistic.position, statistic.up))
             sweep(*up, ChirpOrder::UpDown);
         if (auto down = down_tracker_.step(statistic.position, statistic.down))
@@ -121,8 +123,10 @@ void ChirpDetector::finish(std::vector<ChirpDetection>& found) {
 }
 
 // The pairs this sweep ends, with every recent sweep of the other kind its spacing allows; then
-// it waits to begin its own. A sweep whose partner would have closed by now begins none.
+// it waits to begin its own. A sweep whose partner would have closed by now begins none. A
+// cross-response of a stronger opposite sweep is no sweep (crossResponse).
 void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
+    if (crossResponse({.peak = peak, .begins = begins})) return;
     const auto spacing = static_cast<double>(sweepSpacingSamples(geometry_));
     const double at = static_cast<double>(peak.position) + peak.fraction;
     const SampleTime due = peak.position + sweepSpacingSamples(geometry_) + window_ +
@@ -144,6 +148,44 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
     std::erase_if(sweeps_,
                   [&](const Sweep& old) { return old.peak.position + reach < peak.position; });
     sweeps_.push_back({.peak = peak, .begins = begins});
+}
+
+// Whether `heard` is a cross-response of a stronger opposite sweep heard before it; if not, every
+// weaker opposite sweep it explains is forgotten. Both happen before any pair of theirs is due:
+// the later of two sweeps within reach closes before a pair ending in the earlier is decided
+// (reach N + shift + 3 spreads < spacing + window + 2 spreads, the gap being longer than a spread).
+bool ChirpDetector::crossResponse(const Sweep& heard) {
+    const SampleTime oldest = heard.peak.position - leakage_.reach() - 3 * max_spread_;
+    std::erase_if(heard_, [&](const Sweep& old) { return old.peak.position < oldest; });
+    const auto apart = [&](const Sweep& other) {
+        return other.begins != heard.begins &&
+               std::abs(other.peak.position - heard.peak.position) < leakage_.reach();
+    };
+    for (const Sweep& other : heard_) {
+        if (apart(other) && other.peak.strength > heard.peak.strength &&
+            leakage_.explains(other.peak.position, heard.peak.position, heard.peak.strength))
+            return true;
+    }
+    std::erase_if(heard_, [&](const Sweep& other) {
+        const bool explained =
+            apart(other) && other.peak.strength < heard.peak.strength &&
+            leakage_.explains(heard.peak.position, other.peak.position, other.peak.strength);
+        if (explained) forget(other);
+        return explained;
+    });
+    heard_.push_back(heard);
+    return false;
+}
+
+// A sweep found a cross-response: it begins no pair, and ends none.
+void ChirpDetector::forget(const Sweep& gone) {
+    const bool up = gone.begins == ChirpOrder::UpDown;
+    std::erase_if(sweeps_, [&](const Sweep& s) {
+        return s.begins == gone.begins && s.peak.position == gone.peak.position;
+    });
+    std::erase_if(pending_, [&](const Pairing& p) {
+        return (up ? p.up_position : p.down_position) == gone.peak.position;
+    });
 }
 
 // Whether `pairing` is taken when the pairs known now are taken strongest first, each unless it

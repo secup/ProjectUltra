@@ -106,6 +106,9 @@ struct Air {
     double dial_offset_hz = 37.0;
     double rx_gain_db = 0.0;
     std::uint64_t seed = 1;
+    // Sent samples [first, second) never reach the air: the radio unkeyed (a VOX attack) or the
+    // path gone (a hard fade), after every filter of the transmitter.
+    std::optional<std::pair<std::size_t, std::size_t>> unkeyed = std::nullopt;
 };
 
 // What the receiving sound card records, and how late a sent sample arrives in it.
@@ -121,6 +124,11 @@ inline Heard overTheAir(std::vector<float> audio, const Air& air) {
     sim::Transmitter transmitter(radio);
     std::vector<std::complex<double>> sent(audio.size());
     transmitter.process(audio, sent);
+    if (air.unkeyed) {
+        const std::size_t latency = transmitter.latencySamples();
+        std::fill(sent.begin() + static_cast<std::ptrdiff_t>(air.unkeyed->first + latency),
+                  sent.begin() + static_cast<std::ptrdiff_t>(air.unkeyed->second + latency), 0.0);
+    }
     const sim::Random random(air.seed);
     sim::Path path(
         {.gain = sim::pathGainForSnr(air.snr_db, transmitter.outputPepAmplitude(), kNoiseSigma),
