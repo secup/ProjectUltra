@@ -19,8 +19,8 @@ using test::Heard;
 using test::Transmission;
 
 // The DATA block on 16-FSK at R1/4 (480 bits in 1920: rung 1's frame before the spread modem, the
-// iterative receiver's measured case, rx.md, Decode) and R1/2 (in 960, rung 2's), and the same
-// block on DBPSK, whose groups carry one bit each; a 16-FSK Connect, a control frame.
+// iterative receiver's measured case, rx.md, Decode) and R1/2 (in 960, rung 2's before it), and the
+// same block on DBPSK, whose groups carry one bit each; a 16-FSK Connect, a control frame.
 constexpr RobustShape kFskData{.modulation = Modulation::Fsk16,
                                .code = {.info_bits = kDataInfoBits, .air_bits = 4 * kDataInfoBits}};
 constexpr RobustShape kFskHalfData{

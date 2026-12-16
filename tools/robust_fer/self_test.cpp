@@ -164,13 +164,13 @@ void checkFrames() {
     check(!deaf.run(1).decoded, "nothing decodes at -40 dB");
 }
 
-// --read-budget reaches rx's pass cap (rx.md, Read budget), at the station's 16-FSK costs. A rung-2
-// (16-FSK R1/2) frame far under its floor (-15 dB AWGN) is refused after every pass unbudgeted; a
+// --read-budget reaches rx's pass cap (rx.md, Read budget), at the station's spread costs. A rung-2
+// (spread R3/7) frame under its floor (-15 dB AWGN) is refused after every pass unbudgeted; a
 // budget of its read alone runs no later pass, and the integer rule's edge holds: R + 7 P affords
 // the seven later passes (the unbudgeted frame exactly), R + 7 P - 1 six.
 void checkReadBudget() {
-    constexpr SampleTime kRead = 3541;
-    constexpr SampleTime kPass = 339;
+    constexpr SampleTime kRead = 13838;
+    constexpr SampleTime kPass = 785;
     FrameSetup setup{.rung = RungCode{2},
                      .fading = std::nullopt,
                      .snr_db = -15.0,
@@ -186,7 +186,7 @@ void checkReadBudget() {
     const FrameResult seven = budgeted(kRead + 7 * kPass);
     const FrameResult six = budgeted(kRead + 7 * kPass - 1);
     check(unbudgeted.found && !unbudgeted.decoded,
-          "a 16-FSK frame refused at -15 dB, its chirp found");
+          "a spread frame refused at -15 dB, its chirp found");
     check(seven.decoded == unbudgeted.decoded && seven.iterations == unbudgeted.iterations,
           "a budget of the read and seven passes runs the unbudgeted frame");
     check(six.iterations < seven.iterations, "one sample less runs one pass less");

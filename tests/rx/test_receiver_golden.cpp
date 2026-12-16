@@ -224,13 +224,13 @@ ULTRA_TEST(goldenSpreadOnAwgn) {
                          .carrier_snr_db = 3.0341541520});
 }
 
-// 16-FSK R1/2 DATA frames at -10.75 dB AWGN.
-ULTRA_TEST(goldenHalfRateFskOnAwgn) {
-    const Hearings actual =
-        receive(frames(dataShape(2), 7200, 4), Air{.snr_db = -10.75, .seed = 7});
-    checkGolden(actual, {.pins = {{true, 1, 1}, {true, 1, 1}, {true, 2, 1}, {true, 2, 1}},
-                         .information = 2.1761152989,
-                         .carrier_snr_db = 25.8120078758});
+// Rung 2's DATA frames (the spread modem, R3/7) at -13 dB AWGN, near its single decode's floor:
+// two refused after their eight passes, one decoded at once and one on its second pass.
+ULTRA_TEST(goldenHalfSlotSpreadOnAwgn) {
+    const Hearings actual = receive(frames(dataShape(2), 7200, 4), Air{.snr_db = -13.0, .seed = 1});
+    checkGolden(actual, {.pins = {{false, 8, 1}, {false, 8, 1}, {true, 1, 1}, {true, 2, 1}},
+                         .information = 3.2110854151,
+                         .carrier_snr_db = -92.4586816910});
 }
 
 // Rung 1's DATA frames (the spread modem) on ITU Good at -13.5 dB: three decode at once, the last
@@ -239,22 +239,25 @@ ULTRA_TEST(goldenSpreadOnGood) {
     const Hearings actual = receive(frames(dataShape(1), 7300, 4),
                                     Air{.snr_db = -13.5, .fading = sim::kItuGood, .seed = 2});
     checkGolden(actual, {.pins = {{true, 1, 1}, {true, 1, 1}, {true, 1, 1}, {false, 8, 1}},
-                         .information = 1.4738514580,
-                         .carrier_snr_db = -38.9019823716});
+                         .information = 1.7918321552,
+                         .carrier_snr_db = -32.8919778782});
 }
 
 // DQPSK R1/4 DATA frames at -4.25 dB AWGN, the other CFO's reading on each refused one: on one air
-// a frame decodes on its second pass, on another two are refused when their passes stop early.
+// a frame decodes on its second pass, on another two are refused when their passes stop early. A
+// refused frame no burst names is reported as the shape it read with most carrier SNR, each on its
+// own modem's scale (rx.md, Open): here DBPSK's short control frame, and on the second air rung 2's
+// spread shape (1.69 dB against DQPSK's own 1.64).
 ULTRA_TEST(goldenQuarterRateDqpskOnAwgn) {
     const Transmission sent = frames(dataShape(3), 7400, 4);
     checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 199}),
                 {.pins = {{true, 2, 1}, {false, 1, 1}, {true, 1, 1}, {false, 1, 1}},
-                 .information = 3.7757284189,
-                 .carrier_snr_db = 6.4836592663});
+                 .information = 3.8802403815,
+                 .carrier_snr_db = 0.7868714941});
     checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 193}),
-                {.pins = {{false, 1, 1}, {false, 3, 1}, {true, 1, 1}, {false, 7, 1}},
-                 .information = 5.1699672915,
-                 .carrier_snr_db = -0.4841844917});
+                {.pins = {{false, 8, 1}, {false, 3, 1}, {true, 1, 1}, {false, 7, 1}},
+                 .information = 4.8899442470,
+                 .carrier_snr_db = 2.4812670959});
 }
 
 // DBPSK long control frames (a Connect's shape) at -6.75 dB AWGN: one decode each, unless the
@@ -264,8 +267,8 @@ ULTRA_TEST(goldenDbpskControlOnAwgn) {
                               .code = tx::controlCode(Modulation::Dbpsk, wire::kLongContentBytes)};
     const Hearings actual = receive(frames(control, 7500, 4), Air{.snr_db = -6.75, .seed = 5});
     checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 1}, {false, 1, 1}, {false, 1, 1}},
-                         .information = 4.1256657055,
-                         .carrier_snr_db = -12.0565112630});
+                         .information = 4.1912949592,
+                         .carrier_snr_db = -25.2942669269});
 }
 
 // One rung-1 DATA block (the spread modem) sent twice at -17.5 dB AWGN, under its floor, to a
@@ -285,8 +288,8 @@ ULTRA_TEST(goldenPinnedAndJoinedSpread) {
         known.mask[b] = 0xFF;
     const Hearings actual = receive(sent, Air{.snr_db = -17.5, .seed = 1}, {known});
     checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 2}},
-                         .information = 0.6810232796,
-                         .carrier_snr_db = -45.2241338682});
+                         .information = 0.8132430414,
+                         .carrier_snr_db = -43.5200811735});
 }
 
 }  // namespace ultra::rx

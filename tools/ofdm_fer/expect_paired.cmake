@@ -1,8 +1,8 @@
 # paired_outcomes.py on crafted outcomes: two arms over two seeds at two SNRs pair into their
 # settings and one pool, each row checked whole and literally; the arms reversed swap the one-arm
 # columns and the sign; a frame given twice, a frame one arm lacks, another header and a binary
-# field other than 0 or 1 are refused (exit 1, naming the file and line); a bad command line is a
-# usage error (exit 2).
+# field other than 0 or 1 are refused (exit 1, naming the file and line); the output names the
+# resampler's state (--state, default 68801); a bad command line is a usage error (exit 2).
 #   cmake -DPYTHON=<python3> -DSCRIPT=<paired_outcomes.py> -DDIR=<scratch dir> -P this
 set(header
     "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,snr_db,seed,decoded,residual_read")
@@ -214,6 +214,20 @@ string(FIND "${output}" "Intervals: nominal 95 %, selection-dependent; not simul
 if(stated EQUAL -1)
   message(FATAL_ERROR "joint: the intervals' statement is missing:\n${output}")
 endif()
+string(FIND "${output}" "Whole seeds resampled from SplitMix64 state 68801." pinned)
+if(pinned EQUAL -1)
+  message(FATAL_ERROR "joint: the default state (68801) is not named:\n${output}")
+endif()
+# --state S: a campaign's own registered start, named in the output; the mean (no draw) unchanged.
+expect(0 state --arms plain clip1.3 --by tx --state 75101 --joint ${DIR}/joint_five.csv,${DIR}/joint_seven.csv)
+expect_prefixes(state "| mean of 2 | - | - | - | +1.00 | ")
+string(FIND "${output}" "Whole seeds resampled from SplitMix64 state 75101." named)
+if(named EQUAL -1)
+  message(FATAL_ERROR "state: the state is not named:\n${output}")
+endif()
+foreach(bad -1 1.5 x 18446744073709551616)
+  expect(2 "state ${bad}" --arms plain clip1.3 --by tx --state ${bad} --joint ${DIR}/joint_five.csv,${DIR}/joint_seven.csv)
+endforeach()
 expect(1 joint_two_curves --arms plain clip1.3 --by tx --joint ${DIR}/shift.csv,${DIR}/joint_seven.csv)
 set(joint_fewer ${joint_seven})
 list(FILTER joint_fewer EXCLUDE REGEX ",4,[01],0$")
