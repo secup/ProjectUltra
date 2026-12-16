@@ -76,7 +76,7 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 | Connect on the spread modem | Codex's study, protocol agreed; tool `v2-codex-connect-spread`. Runs after R2. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Mac |
 | The short call | RS(13,7) d=7 kept; confirmation running on the Windows desktop (`v2-study-short-call-detect`, `docs/study/short_call/`). Next: the answer (a short fresh lead after the call, same estimator) | Windows, Codex |
 | A shorter fast-mode ACK | User approved; the length keyed to the acknowledged rung. Next: the design note, Codex's review, then the build. Adopted only if no channel loses more than 1 % goodput and the pooled lower bound is above 0 | Windows |
-| The control code's byte rule | 08c53542, on the Windows gate | Windows |
+| The control code's byte rule | Windows TX tests pass on 08c53542 (same tree as e3bc7977). Verify the regression test on the old code before the Connect batch. | Windows |
 | Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug after every merge; fix forward | Mac |
 
 The [Connect study protocol](docs/study/connect_spread/protocol.md) covers all three call frames.

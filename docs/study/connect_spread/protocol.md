@@ -8,7 +8,7 @@ acceptances, noise-only listening and receiver time. Retries, a complete call, s
 identification, DATA and the ACK tones are outside this decision.
 
 Freeze the study on the tested whole-byte control code before collecting data.
-The reference implementation of that rule is `08c53542`. Record its
+The reference implementation is `e3bc7977` (the same tree as `08c53542`). Record its
 verified revision and the final study commit and tree, including the active DATA catalog,
 decoder cost table and waveform mask. Merge subsequent agreed changes before that record.
 The desktop campaign follows the rung-two study. Run the Pi gate separately.
