@@ -132,8 +132,10 @@ air.
   55.2 bps median on Windows. Compare the per-seed logs to explain changes in timing and modem
   choice before integration (Mac).
 - One definition of a "read" for every decode-cost row, then every row re-timed on the Pi 5 (Mac).
-- The spread modem's carrier-SNR reading scatters (sd 1.4-2.5 dB on fading against 0.2-0.7 for the
-  others) and its information curve does not collapse across channels (rate.md, Open; Mac).
+- The spread modem's carrier-SNR reading scatters (sd 1.4-2.5 dB on AWGN at rung 1 from -18 to -15
+  dB, against 0.2-0.7 for the others) and its information curve does not collapse across channels;
+  the 2-to-3 climb reads about 2 dB late on AWGN because one shift pools the channels, which a
+  per-rung shift does not fix (rate.md, Validation and Open; Mac).
 - rate.md, Open: the offsets from tx's own levels; the curves' probe as a tool; calibrated DPSK LLRs
 - rate's pooled curves (#257): the held-out set misses by up to -0.65 on AWGN and +0.50 on Poor at
   one point, and Poor's shift rests on 2-3 SNR points; the call's own evidence is the fix (rate.md;
