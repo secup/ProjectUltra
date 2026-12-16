@@ -83,6 +83,46 @@ Traffic drawTraffic(const sim::Random& trial, const TrialStations& stations) {
     return wire::Signature{wire::SignatureKind::Answer, to, deaf, code};
 }
 
+using Role = wire::SignatureKind;
+using Code = wire::ControlCode;
+
+wire::Signature word(Role role, wire::StationHash address, sim::Random stream) {
+    const auto deaf = static_cast<std::uint8_t>(stream.next() >> 60U);
+    const auto code = (stream.next() >> 63U) != 0 ? Code::Bits224 : Code::Bits336;
+    return {role, address, deaf, role == Role::Answer ? std::optional(code) : std::nullopt};
+}
+
+void oppositeRole(Opportunity& point, const sim::Random& signal) {
+    auto& listener = point.listener;
+    const bool window = listener.peer.has_value();
+    // A real synthetic callsign giving wire's 0xABCDEF. Keep the station's
+    // own address check in force in both directions.
+    constexpr auto kFixture = "K0GTVDU";
+    if (window)
+        listener.peer = stationCall(kFixture);
+    else
+        listener.callsign = kFixture;
+    auto other =
+        word(window ? Role::Call : Role::Answer, wire::hashCallsign(stationCall(kFixture)), signal);
+    other.deaf_after_class = 3;
+    point.traffic = other;
+}
+
+// Preassigned equal shares over a complete 48-seed cycle. Both roles carry
+// every class, and the answer has two choices of code for each class.
+void coverClasses(Opportunity& point, wire::StationHash address, std::uint64_t seed) {
+    const auto which = seed % 3;
+    const auto deaf = static_cast<std::uint8_t>((seed / 3) % 16);
+    if (which == 0) {
+        point.listener.peer.reset();
+        point.traffic = wire::Signature{Role::Call, address, deaf, std::nullopt};
+        return;
+    }
+    point.listener.peer = stationCall(kSender);
+    const auto code = which == 1 ? Code::Bits224 : Code::Bits336;
+    point.traffic = wire::Signature{Role::Answer, address, deaf, code};
+}
+
 std::optional<tx::TxFrame> encode(const Traffic& traffic) {
     if (const auto* full = std::get_if<FullControl>(&traffic))
         return tx::controlTxFrame(full->frame, tx::kControlModulation, std::nullopt,
@@ -107,6 +147,58 @@ Opportunity drawMixture(std::uint64_t seed) {
     Listening listener{kReceiver, std::nullopt, kChannels[channel]};
     if ((trial.child("mode").next() >> 63U) != 0) listener.peer = stationCall(kSender);
     return {listener, snr, drawTraffic(trial, drawStations(seed))};
+}
+
+Opportunity drawForeign(ForeignKind kind, std::uint64_t seed) {
+    auto point = drawMixture(seed);
+    if (kind == ForeignKind::Mixture) return point;
+    const sim::Random trial(seed);
+    auto& listener = point.listener;
+    if (kind == ForeignKind::OneBit || kind == ForeignKind::Opposite ||
+        kind == ForeignKind::Legacy) {
+        listener.peer.reset();
+        if (seed % 2 != 0) listener.peer = stationCall(kSender);
+    }
+    const bool window = listener.peer.has_value();
+    const auto role = window ? Role::Answer : Role::Call;
+    const auto target = wire::hashCallsign(listener.peer.value_or(stationCall(listener.callsign)));
+    const auto [caller, callee] = drawStations(seed);
+    const auto foreign = wire::hashCallsign(callee);
+    const auto signal = trial.child("stratum signal");
+    switch (kind) {
+        case ForeignKind::Mixture:
+            break;
+        case ForeignKind::Opposite:
+            oppositeRole(point, signal);
+            break;
+        case ForeignKind::OneBit: {
+            const auto bit = static_cast<unsigned>((seed / 2) % 24);
+            point.traffic = word(role, {target.value ^ (1U << bit)}, signal);
+            break;
+        }
+        case ForeignKind::Classes:
+            coverClasses(point, foreign, seed);
+            break;
+        case ForeignKind::NearFar: {
+            auto level = trial.child("wanted level");
+            const double wanted = -10.0 + 2.0 * below(level, 11);
+            point.snr_db = 20.0;
+            point.other = Overlap{word(role, target, signal), wanted, true};
+            break;
+        }
+        case ForeignKind::TwoCallers:
+            listener.peer.reset();
+            point.traffic = word(Role::Call, foreign, signal);
+            point.other = Overlap{word(Role::Call, foreign, trial.child("second caller")),
+                                  point.snr_db, false};
+            break;
+        case ForeignKind::Legacy: {
+            const auto seq = static_cast<std::uint16_t>(trial.child("call sequence").next() >> 48U);
+            point.traffic = control(0, caller, callee, seq);
+            break;
+        }
+    }
+    return point;
 }
 
 std::vector<float> trafficAudio(const Traffic& traffic) {

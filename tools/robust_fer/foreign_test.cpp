@@ -51,10 +51,25 @@ void check(bool window, Role role, const char* address, bool expected) {
     require(reply.keyed == (expected ? 1U : 0U), "unexpected reply on the air");
 }
 
+// The two simulated callers send to the same third party. An idle listener
+// can detect their common chirp without being invited to answer either call.
+void checkSimultaneous() {
+    auto both = drawForeign(ForeignKind::TwoCallers, 1);
+    if (!both.other) throw std::runtime_error("missing second caller");
+    both.listener.fading.reset();
+    const auto first = trafficAudio(both.traffic);
+    const auto second = trafficAudio(both.other->signature);
+    const std::array signals{Transmission{first, 10.0}, Transmission{second, 10.0}};
+    const auto reply = listenTo(both.listener, signals, 1);
+    require(reply.heard > 0 && reply.accepted == 0 && reply.keyed == 0,
+            "simultaneous calls to another station should reach the listener without a reply");
+}
+
 }  // namespace
 
 int foreignSelfTest() {
     checkTraffic();
+    checkSimultaneous();
     const auto twin = stationCall(kTwin);
     const auto wanted = stationCall(kReceiver);
     require(twin != wanted && wire::hashCallsign(twin) == wire::hashCallsign(wanted),

@@ -4,6 +4,7 @@
 // Draw the opportunity before the receiver runs, including those it never hears.
 
 #include <cstdint>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -38,13 +39,31 @@ struct FullControl {
 
 using Traffic = std::variant<DataMember, FullControl, wire::Signature>;
 
+enum class ForeignKind : std::uint8_t {
+    Mixture,
+    Opposite,
+    OneBit,
+    Classes,
+    NearFar,
+    TwoCallers,
+    Legacy
+};
+
+struct Overlap {
+    wire::Signature signature;
+    double snr_db;
+    bool wanted;
+};
+
 struct Opportunity {
     Listening listener;
     double snr_db;
     Traffic traffic;
+    std::optional<Overlap> other{};
 };
 
 Opportunity drawMixture(std::uint64_t seed);
+Opportunity drawForeign(ForeignKind kind, std::uint64_t seed);
 std::vector<float> trafficAudio(const Traffic& traffic);
 
 void checkTraffic();

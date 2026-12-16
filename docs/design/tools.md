@@ -954,6 +954,14 @@ silent peer. The DATA member and full controls use that call's callee-bound keys
 Independent draws choose the listening mode, channel, SNR, signature class and answer
 code. The test checks repeatable audio for all nine kinds without scoring any trials.
 
+The six harder cases stay separate from the mixture. For the opposite role the
+synthetic callsign `K0GTVDU` hashes to wire's `0xABCDEF`. Use it as the idle station
+or as the peer expected by a caller. Test each bit of the awaited hash separately,
+and both answer codes across all sixteen classes. The near and far trial adds a
+wanted signature to one +20 dB transmission. Two simultaneous callers send to the
+same foreign station with independently drawn classes. A legacy caller sends a
+full Connect.
+
 ### DATA and control sweeps
 
 The robust DATA frame's frame error rate against the channel SNR through a station's own path

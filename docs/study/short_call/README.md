@@ -234,6 +234,14 @@ hash and that of the silent peer it calls. In the timed window an answer from th
 is wanted and the resulting frame 3 is invited. The peer supplies no answer except for
 the wanted signal of the near and far trials.
 
+- Send the opposite role in both listening modes at hash `0xABCDEF`, class 3.
+  In the one-bit trials change each of the 24 bits in the awaited hash for each
+  role. Alternate modes and advance the bit every two seeds.
+- Cover all 48 class cases as evenly as 5,000 trials allow. For each class send
+  a call in idle mode, then answers naming 224 and 336 in the timed window.
+  Cycle by seed through those cases. Each occurs 104 or 105 times.
+- A legacy station sends a full Connect to a foreign callee. Alternate idle and
+  timed listening. Neither invites a reply.
 - In near and far, send the foreign frame at +20 dB and draw the wanted signature's
   SNR uniformly from -10 to +10 dB in 2 dB steps. Report misses at each wanted SNR.
 - The simultaneous callers both call one foreign callee. Neither invites a reply from
