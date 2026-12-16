@@ -118,8 +118,9 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
 - First arrival on multipath (the split lock): a resolution-aware channel-response model and a
   session CFO reference, then a fresh pre-registered run on seeds 54201-55400 (sync.md, Open; Mac).
 - The live sync report lags the call by about 657 ms (Codex's timing finding): sync's latency (Mac).
-- link.md, Open: the step-down count (2 against 3) measured on whole calls; the link-lost timer
-  in an engine test; turn hand-over after a file; the PA duty bound measured on a radio (Windows).
+- link.md, Open: the step-down count (2 against 3) measured on whole calls; turn hand-over after
+  a file; the PA duty bound measured on a radio (Windows). (The link-lost timer across real bursts
+  is pinned: tests/engine/test_burst_link_lost.cpp.)
 - The adaptive OFDM carrier mask for IF filters narrower than 2.8 kHz: designed and measured before
   it is built (link.md, Open).
 
