@@ -759,7 +759,11 @@ robust_fer --control self-test
   A wrong acceptance anywhere or a success only at finish gives exit 3 after all points.
   Live and finish work and wall times are separate. Decision columns describe the first
   live acceptance's entire push, with latency from the last symbol in receiver samples.
-  They stay empty when no live acceptance occurs. The control self-test uses manufactured
+  They stay empty when no live acceptance occurs. `work_pushes` records each live push
+  doing decode work once, including refusals before a verdict. Each space-separated entry
+  gives `end_sample/reads/rereads/seconds`. Match `decision_at` to that sample count.
+  Timing covers the whole push. A push with several reads cannot time one read in isolation.
+  The control self-test uses manufactured
   events to check ordering, timing, shape selection and false calls.
 
 - **Rungs**: 1 spread R3/14, 2 16-FSK R1/2, 3 DQPSK R1/4: a 480-bit block each, 10.24, 5.12 and

@@ -87,6 +87,25 @@ void checkPeer() {
             "peer parse after key");
 }
 
+void checkPushes() {
+    Reception heard;
+    heard.notePush({480, 0.01, {}});
+    heard.notePush({960, 0.15, {1, 0}});
+    require(heard.live.empty(), "refused shape produces no early verdict");
+    heard.events.resize(2);
+    heard.notePush({1440, 0.10, {2, 1}});
+    heard.events.emplace_back();
+    heard.finish_work = {3, 0};
+    const auto result = judgeControl(heard, {}, [](auto) { return false; });
+    require(heard.live.size() == 2 && heard.live[0].at == 1440 && heard.live[1].at == 1440,
+            "two events share a push, finish stays separate");
+    require(result.work_pushes.size() == 2 && result.work_pushes[0].at == 960 &&
+                result.work_pushes[1].at == 1440 && result.longest_push_s == 0.15,
+            "record work without events and omit idle pushes");
+    require(result.live_work == rx::DecodeWork{3, 1} && result.finish_work == rx::DecodeWork{3, 0},
+            "count work once per push");
+}
+
 void checkContact() {
     const auto caller = stationCall(kSender);
     const auto from = wire::hashCallsign(caller);
@@ -115,6 +134,7 @@ void checkContact() {
 int controlSelfTest() {
     checkShapes();
     checkPeer();
+    checkPushes();
     checkContact();
     std::puts("control self-test passed");
     return 0;

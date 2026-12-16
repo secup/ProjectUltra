@@ -110,9 +110,17 @@ void printFrame(const std::string& point, std::uint64_t seed, const ControlResul
               << sweep::exact(row.finish_s) << ',';
     if (row.latency_samples) {
         std::cout << *row.latency_samples << ',' << sweep::exact(row.decision.push_s) << ','
-                  << row.decision.work.reads << ',' << row.decision.work.rereads;
+                  << row.decision.work.reads << ',' << row.decision.work.rereads << ','
+                  << row.decision.at;
     } else {
-        std::cout << ",,,";
+        std::cout << ",,,,";
+    }
+    std::cout << ',';
+    const char* separator = "";
+    for (const auto& push : row.work_pushes) {
+        std::cout << separator << push.at << '/' << push.work.reads << '/' << push.work.rereads
+                  << '/' << sweep::exact(push.push_s);
+        separator = " ";
     }
     std::cout << '\n';
 }
@@ -154,7 +162,8 @@ int controlSweep(std::span<const std::string> args) {
     std::cout << "run,control,tx,channel,if_filter,dial_hz,clock_ppm,snr_db,seed,decoded,"
                  "finish_only,found,chirps,failures,rejected,accepted,at_finish,wrong,connects,"
                  "live_reads,live_rereads,finish_reads,finish_rereads,live_s,longest_push_s,"
-                 "finish_s,latency_samples,decision_s,decision_reads,decision_rereads\n";
+                 "finish_s,latency_samples,decision_s,decision_reads,decision_rereads,"
+                 "decision_at,work_pushes\n";
     bool unsafe = false;
     if (listening(control->kind)) unsafe = runPoint(*control, 0.0, outcomes);
     for (const double snr : control->sweep.snrs)

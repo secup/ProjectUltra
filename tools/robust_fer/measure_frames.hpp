@@ -44,9 +44,9 @@ auto measureFrames(const Setup& setup, std::uint64_t frames, std::uint64_t seed,
         try {
             const Runner runner(setup);
             for (std::uint64_t f = next++; f < frames; f = next++) {
-                const Result result = runner.run(seed + f);
+                Result result = runner.run(seed + f);
                 const std::scoped_lock lock(mutex);
-                results[f] = result;
+                results[f] = std::move(result);
             }
         } catch (...) {
             const std::scoped_lock lock(mutex);

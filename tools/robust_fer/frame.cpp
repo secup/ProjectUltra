@@ -115,12 +115,8 @@ class Listener : public sim::CardClient {
         std::ranges::fill(played, 0.0F);
         if (priming_) return false;
         const double elapsed = timed([&] { receiver_.push(heard, result.events); });
-        result.longest_push_s = std::max(result.longest_push_s, elapsed);
-        result.live_work.reads += receiver_.work().reads;
-        result.live_work.rereads += receiver_.work().rereads;
         consumed_ += static_cast<SampleTime>(heard.size());
-        if (result.events.size() > result.live.size())
-            result.live.resize(result.events.size(), {consumed_, elapsed, receiver_.work()});
+        result.notePush({consumed_, elapsed, receiver_.work()});
         return false;
     }
     void finish() {
@@ -145,6 +141,16 @@ class Listener : public sim::CardClient {
 };
 
 }  // namespace
+
+// A refused short shape can cost a read long before the last shape yields a verdict.
+// Conversely, one push can announce several events. Time and count that push only once.
+void Reception::notePush(const LiveReport& report) {
+    longest_push_s = std::max(longest_push_s, report.push_s);
+    live_work.reads += report.work.reads;
+    live_work.rereads += report.work.rereads;
+    if (report.work != rx::DecodeWork{}) work_pushes.push_back(report);
+    if (events.size() > live.size()) live.resize(events.size(), report);
+}
 
 wire::Callsign stationCall(const char* text) {
     const auto call = wire::makeCallsign(text);

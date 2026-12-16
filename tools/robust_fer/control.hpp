@@ -43,6 +43,7 @@ struct ControlResult {
     std::size_t connects = 0;
     std::optional<SampleTime> latency_samples;  // first live acceptance, from its last symbol
     LiveReport decision{};
+    std::vector<LiveReport> work_pushes;
     double rx_s = 0.0;
     double longest_push_s = 0.0;
     double finish_s = 0.0;

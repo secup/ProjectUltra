@@ -119,6 +119,7 @@ ControlResult judgeControl(const Reception& heard, std::span<const std::uint8_t>
     result.longest_push_s = heard.longest_push_s;
     result.finish_s = heard.finish_s;
     result.live_work = heard.live_work;
+    result.work_pushes = heard.work_pushes;
     result.finish_work = heard.finish_work;
     for (std::size_t i = 0; i < heard.events.size(); ++i) {
         const rx::RxEvent& event = heard.events[i];
