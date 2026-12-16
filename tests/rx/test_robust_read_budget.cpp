@@ -25,7 +25,7 @@ using test::Transmission;
 constexpr int kDecodeIterations = 16;
 constexpr std::size_t kPasses = 8;
 
-// Far under every shape's floor and far over the chirp's: every frame found, none decoded.
+// Below the full slot's floor for the single-frame recording at seed 70.
 constexpr double kHopelessSnrDb = -18.5;
 
 std::vector<RxEvent> receive(const Heard& heard, std::span<const RobustShape> shapes,
@@ -117,7 +117,9 @@ ULTRA_TEST(aBurstMemberMaySpendTheAirOfTheMembersAfterIt) {
     Transmission sent;
     test::appendBurst(sent, test::kHalfSlot.modulation, test::kHalfSlot.code, 1.0, infos);
     sent.audio.resize(sent.audio.size() + 2 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
-    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = kHopelessSnrDb, .seed = 71});
+    // The half slot's floor is near -13 dB. At -16 the chirp still locks, so the
+    // test charges all three members. A missed chirp would spend no reads at all.
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -16.0, .seed = 71});
     constexpr SampleTime kRead = 1000;
     const SampleTime pass = (frameSamples(test::kHalfSlot) - 2 * kRead) / 22;
     Expectation expected{.accepts = test::sentBlocks(sent.infos),
@@ -149,7 +151,9 @@ ULTRA_TEST(theOtherReadingAndAJoinRunOnlyWithinTheBudget) {
     Transmission sent;
     for (int copy = 0; copy < 2; ++copy)
         test::appendFrame(sent, kDqpsk.modulation, kDqpsk.code, 1.0, 500);
-    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -3.0, .seed = 1});
+    // One copy 1.5 dB below the quarter-rate DQPSK operating point (-4.25 dB),
+    // the pair about as far above it with a 3 dB gain.
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -5.75, .seed = 1});
     const Acceptance accepts = test::sentBlocks(sent.infos);
     constexpr RobustReadCosts kCosts{.read = 1, .pass = 1};
     struct Arm {

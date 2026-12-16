@@ -166,7 +166,7 @@ frames it can accept and which key it uses.
 engine's control step feeds it and carries out what it asks.
 
 - **In:** `call(peer)`, `hangUp()`, `takeCalls(bool)` from the operator; `heard(Heard)`, each
-  decoded control frame parsed, with its modulation and chirp start; `sent(Sent)`, each
+  decoded control frame parsed by the engine, with its chirp start; `sent(Sent)`, each
   `audio::KeyDownReport` as its frame end and hears-again (session may not depend on audio); and
   `advance(decided_through)`, `rx`'s `decidedThrough()`, the only clock it reads.
 - **Settings:** the station's callsign, the back-off seed, the attempts per call (6), its own

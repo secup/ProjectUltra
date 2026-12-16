@@ -46,7 +46,6 @@ inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
 // A control frame the station decoded, parsed: its chirp's start on this station's clock.
 struct Heard {
     wire::ControlFrame frame;
-    Modulation modulation;
     SampleTime start;
 };
 

@@ -71,10 +71,10 @@ bool StationCore::Impl::closingHeard(const wire::ControlFrame& frame, SampleTime
     if (!std::holds_alternative<wire::Disconnect>(frame.body) || frame.seq != closing_seq)
         return true;
     // A confirming Disconnect uses the short spread frame, even after a faster DATA burst.
-    constexpr Modulation modulation = tx::kControlModulation;
+    constexpr Modulation kModulation = tx::kControlModulation;
     const std::size_t air_bits =
-        tx::controlCode(modulation, wire::controlContentBytes(frame.body)).air_bits;
-    const SampleTime heard_end = air_start + tx::robustFrameSamples(modulation, air_bits);
+        tx::controlCode(kModulation, wire::controlContentBytes(frame.body)).air_bits;
+    const SampleTime heard_end = air_start + tx::robustFrameSamples(kModulation, air_bits);
     calls->dropDisconnect();
     calls->holdJobsUntil(data_peer,
                          link::replyNotBefore(heard_end, data_rx->timing().peer_deaf_after));

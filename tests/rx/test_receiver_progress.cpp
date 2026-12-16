@@ -10,6 +10,7 @@
 #include "base/units.hpp"
 #include "check.hpp"
 #include "phy/symbol_grid.hpp"
+#include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sim/random.hpp"
@@ -23,9 +24,9 @@ using test::Air;
 using test::Heard;
 using test::Transmission;
 
-constexpr std::array kShapes{
-    test::kShortControl,
-    RobustShape{.modulation = Modulation::Dqpsk, .code = {.info_bits = 160, .air_bits = 656}}};
+// Both of the station's modems. The first trial must follow the late acceptance change
+// (two chirps plus 4096 samples) below. A synthetic 160-bit DQPSK shape would end before it.
+constexpr std::array kShapes{test::kShortControl, robustDataShape(*rungOfCode(RungCode{3}))};
 
 // Two spread frames, A then B, a second apart.
 Transmission twoFrames() {
@@ -117,8 +118,8 @@ ULTRA_TEST(decidedThroughNeverPromisesAFrameThatComesLater) {
     }
 }
 
-// A frame's event has come by the push that takes the stream to its last symbol's end plus
-// decisionLag(), for frames ending at different offsets within a decision step.
+// An accepted frame's event must arrive by the end of its symbols, the read's search tail
+// and decisionLag(), for frames ending at different offsets within a decision step.
 ULTRA_TEST(decisionLagBoundsWhenAFrameIsDecided) {
     for (const RobustShape& shape : kShapes) {
         for (const double gap_s : {1.0, 1.013}) {
@@ -135,7 +136,8 @@ ULTRA_TEST(decisionLagBoundsWhenAFrameIsDecided) {
             const Heard heard = test::overTheAir(sent.audio, Air{});
             RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
             const auto by = static_cast<std::size_t>(
-                static_cast<SampleTime>(frame_end + heard.delay) + receiver.decisionLag());
+                static_cast<SampleTime>(frame_end + heard.delay + test::firstReadTail(shape)) +
+                receiver.decisionLag());
             std::vector<RxEvent> events;
             receiver.push(std::span(heard.audio).first(by), events);
             CHECK(decoded(events) == sent.infos);
@@ -144,7 +146,7 @@ ULTRA_TEST(decisionLagBoundsWhenAFrameIsDecided) {
 }
 
 // A refused short frame must wait for the long spread candidate (48 more blocks).
-// Its failure must arrive by that candidate's end plus decisionLag().
+// Its failure must arrive by the end of that read plus decisionLag().
 ULTRA_TEST(aRefusedFrameWaitsForItsLongestShape) {
     Transmission sent;
     test::appendFrame(sent, test::kShortControl.modulation, test::kShortControl.code, 1.0, 71);
@@ -153,7 +155,8 @@ ULTRA_TEST(aRefusedFrameWaitsForItsLongestShape) {
     const std::size_t longest_end =
         sent.frame_starts[0] + heard.delay +
         2 * static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp)) +
-        static_cast<std::size_t>(frameSamples(test::kLongControl));
+        static_cast<std::size_t>(frameSamples(test::kLongControl)) +
+        test::firstReadTail(test::kLongControl);
     const Acceptance refuses = [](std::span<const std::uint8_t>) { return false; };
     for (const bool complete : {false, true}) {
         RobustReceiver receiver(sync::kWideChirp, test::kControlShapes, refuses);
@@ -177,10 +180,8 @@ ULTRA_TEST(aRefusedFrameWaitsForItsLongestShape) {
 // whenever the acceptance is set: before the stream, while the first copy is still pending, or at
 // the second copy's chirp.
 ULTRA_TEST(aNewAcceptanceKeepsEarlierRefusalsApart) {
-    Transmission sent;
-    for (int copy = 0; copy < 3; ++copy)
-        test::appendFrame(sent, Modulation::Spread, kShapes[0].code, 1.0, 77);
-    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -16.5, .seed = 6});
+    const auto sent = test::controlRetries(test::kShortControl, 3);
+    const auto heard = test::overTheAir(sent.audio, test::kWeakShortAir);
     const std::size_t first = sent.frame_starts[0] + heard.delay;
     const std::size_t second = sent.frame_starts[1] + heard.delay;
     const std::size_t third = sent.frame_starts[2] + heard.delay;

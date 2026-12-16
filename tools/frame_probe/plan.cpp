@@ -20,12 +20,12 @@ constexpr std::uint64_t kPlanSeed = 0x5052'4F42'4500'0001ULL;
 }  // namespace
 
 std::span<const ProbeShape> probeShapes() {
-    constexpr auto modem = tx::kControlModulation;
+    constexpr auto kModem = tx::kControlModulation;
     static const std::array<ProbeShape, 2> shapes{{
         {.name = "spread connect",
-         .shape = {modem, tx::controlCode(modem, wire::kLongContentBytes)}},
+         .shape = {kModem, tx::controlCode(kModem, wire::kLongContentBytes)}},
         {.name = "spread control",
-         .shape = {modem, tx::controlCode(modem, wire::kShortContentBytes)}},
+         .shape = {kModem, tx::controlCode(kModem, wire::kShortContentBytes)}},
     }};
     return shapes;
 }

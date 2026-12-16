@@ -39,7 +39,7 @@ KnownBlock knownOf(const std::vector<std::uint8_t>& block) {
     return known;
 }
 
-// `count` long 16-FSK frames that share every byte but kUnknownBytes (one pair's ConnectAcks,
+// `count` long spread frames that share every byte but kUnknownBytes (one pair's ConnectAcks,
 // their fields and CRC differing).
 Transmission expectedFrames(std::size_t count) {
     Transmission sent;
@@ -74,9 +74,9 @@ std::vector<const RxEvent*> decodes(const std::vector<RxEvent>& events) {
 // The alternate DQPSK hypothesis has the same information size as CONNECT but a shorter
 // span. Even knowing the entire template must not make that earlier reading acceptable.
 void checkFullTemplate(double snr_db, std::uint8_t changed) {
-    constexpr RobustShape alternate{.modulation = Modulation::Dqpsk,
-                                    .code = {.info_bits = 320, .air_bits = 1296}};
-    constexpr std::array shapes{test::kShortControl, test::kLongControl, alternate};
+    constexpr RobustShape kAlternate{.modulation = Modulation::Dqpsk,
+                                     .code = {.info_bits = 320, .air_bits = 1296}};
+    constexpr std::array kWithAlternate{test::kShortControl, test::kLongControl, kAlternate};
     Transmission sent;
     test::appendFrame(sent, Modulation::Spread, kLong, 1.0, 500);
     std::vector<std::vector<std::uint8_t>> sealed = sent.infos;
@@ -86,13 +86,13 @@ void checkFullTemplate(double snr_db, std::uint8_t changed) {
                           .values = sealed.back(),
                           .mask = std::vector<std::uint8_t>(kLong.info_bits / 8, 0xFF)};
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = snr_db});
-    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sealed));
+    RobustReceiver receiver(sync::kWideChirp, kWithAlternate, test::sentBlocks(sealed));
     receiver.setExpectation({.accepts = test::sentBlocks(sealed), .known = {full}}, 0);
     // A second past the shorter hypothesis, still inside the spread frame.
     const std::size_t early =
         sent.frame_starts[0] + heard.delay +
         2 * static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp)) +
-        phy::robustSymbols(alternate.modulation, alternate.code.air_bits) *
+        phy::robustSymbols(kAlternate.modulation, kAlternate.code.air_bits) *
             phy::kRobustSymbolSamples +
         static_cast<std::size_t>(receiver.decisionLag()) + static_cast<std::size_t>(kSampleRateHz);
     std::vector<RxEvent> events;
@@ -119,7 +119,10 @@ ULTRA_TEST(aBlockKnownInFullDecodesNothingEarly) {
 // five field bytes and the CRC) must gain from the known bits near the spread decoder's floor.
 ULTRA_TEST(knownBitsDecodeTheExpectedFrameBelowItsFloor) {
     const Transmission sent = expectedFrames(20);
-    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -16.0, .seed = 11});
+    // The call gate's 7.3 Hz dial error. At -16 dB on AWGN the free long spread
+    // frame decoded 113 of 500 times in the control comparison (67f2b434).
+    const Heard heard =
+        test::overTheAir(sent.audio, Air{.snr_db = -16.0, .dial_offset_hz = 7.3, .seed = 11});
     const Acceptance accepts = test::sentBlocks(sent.infos);
     const test::Score free = received(sent, heard, {.accepts = accepts, .known = {}});
     const test::Score known =

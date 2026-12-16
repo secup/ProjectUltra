@@ -165,9 +165,9 @@ ULTRA_TEST(aModemRereadsExactlyWhenItsEntrySays) {
 
 // No other bit shares a one-bit hypothesis. Its own prior must never count as new evidence.
 ULTRA_TEST(aOneBitGroupCannotFeedItself) {
-    constexpr std::size_t labels[] = {0, 1};
+    constexpr std::size_t kLabels[] = {0, 1};
     SoftSymbols symbols;
-    symbols.reset(labels, 1, 2);
+    symbols.reset(kLabels, 1, 2);
     symbols.metric = {1.0, 0.0, 0.0, 2.0};
     SymbolReread reread(2);
     reread.bind(symbols);

@@ -20,9 +20,9 @@ constexpr std::uint64_t kBackoffSlots = 2;
 constexpr std::uint64_t kGolden = 0x9E3779B97F4A7C15ULL;
 
 SampleTime longFrameSamples() {
-    constexpr Modulation modulation = tx::kControlModulation;
-    return tx::robustFrameSamples(modulation,
-                                  tx::controlCode(modulation, wire::kLongContentBytes).air_bits);
+    constexpr Modulation kModulation = tx::kControlModulation;
+    return tx::robustFrameSamples(kModulation,
+                                  tx::controlCode(kModulation, wire::kLongContentBytes).air_bits);
 }
 
 // A deaf-after as a frame carries it: whole 10 ms, rounded up.
@@ -116,7 +116,7 @@ void CallControl::queue(JobKind kind, const wire::FrameBody& body, SampleTime no
 
 void CallControl::heard(const Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
-    if (frame.to != me_ || heard.modulation != tx::kControlModulation) return;
+    if (frame.to != me_) return;
     if (std::holds_alternative<wire::Connect>(frame.body)) onConnect(heard);
     if (std::holds_alternative<wire::ConnectAck>(frame.body)) onConnectAck(heard);
     if (std::holds_alternative<wire::Disconnect>(frame.body)) onDisconnect(heard);

@@ -259,6 +259,8 @@ struct StationCore::Impl {
 
 std::vector<rx::RobustShape> controlShapes();
 std::vector<rx::RobustShape> stationShapes();
+// Only a control decode on the call waveform can reach closing or session state.
+std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event);
 rx::Acceptance acceptanceFor(session::Acceptance kind, wire::StationHash me,
                              wire::StationHash peer);
 // The station whose receiver applies a request: who it is, and its time to read (readBudget; rx.md,

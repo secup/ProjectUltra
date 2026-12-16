@@ -80,50 +80,32 @@ ULTRA_TEST(aMissedAnswerIsRepeatedIdentically) {
     CHECK((eventsOf(b.control) == std::vector{CallEventKind::Connected}));  // once
 }
 
-ULTRA_TEST(aConnectOnADataOnlyModulationIsIgnored) {
-    Station a = stationOf("VE2ABC", 1);
-    Station b = stationOf("W1AW", 2);
-    b.control.takeCalls(true);
-    a.control.call(callsignOf("W1AW"));
-    const OnAir sent = a.transmit(0, b.hash).value_or(OnAir{});
-    OnAir wrong = sent;
-    wrong.modulation = Modulation::Dqpsk;
-    b.control.heard(heardOf(wrong));
-    CHECK(b.control.state() == CallState::Idle && !b.control.takeJob());
-
-    b.control.heard(heardOf(sent));
-    const OnAir ack = b.transmit(sent.end, a.hash).value_or(OnAir{});
-    CHECK(ack.decoded && ack.modulation == Modulation::Spread);
-    a.control.heard(heardOf(ack));
-    CHECK(a.control.state() == CallState::Connected);
-}
-
 // A missed answer may occupy the entire long frame and leave its sender deaf for
 // another 2550 ms. Both retry slots start only after that window plus the guard.
 ULTRA_TEST(aRetryWaitsForTheFullSpreadAnswer) {
-    constexpr SampleTime frame = 353536;
-    constexpr SampleTime deadline = frame + kDeafAfter + 2 * kReplyGuard + kReplySlack;
-    constexpr SampleTime first = deadline + frame + 2550 * 48 + kReplyGuard;
-    constexpr SampleTime slot = 2 * frame + 2 * kDeafAfter + 2 * kReplyGuard + kReplySlack;
+    constexpr SampleTime kFrame = 353536;
+    constexpr SampleTime kDeadline = kFrame + kDeafAfter + 2 * kReplyGuard + kReplySlack;
+    constexpr SampleTime kFirst = kDeadline + kFrame + SampleTime{2550} * 48 + kReplyGuard;
+    constexpr SampleTime kSlot = 2 * kFrame + 2 * kDeafAfter + 2 * kReplyGuard + kReplySlack;
     std::set<SampleTime> starts;
     for (std::uint64_t seed = 1; seed <= 16; ++seed) {
         Station a = stationOf("VE2ABC", seed);
         const auto peer = callsignOf("W1AW");
         a.control.call(peer);
         const auto sent = a.transmit(0, wire::hashCallsign(peer));
-        CHECK(sent && sent->end == frame);
-        a.control.advance(deadline + 1);
-        a.control.advance(first - 1);
+        CHECK(sent && sent->end == kFrame);
+        a.control.advance(kDeadline + 1);
+        a.control.advance(kFirst - 1);
         CHECK(!a.control.nextJobAt());
-        a.control.advance(first);
+        a.control.advance(kFirst);
         if (!a.control.nextJobAt()) {
-            a.control.advance(first + slot - 1);
+            a.control.advance(kFirst + kSlot - 1);
             CHECK(!a.control.nextJobAt());
-            a.control.advance(first + slot);
+            a.control.advance(kFirst + kSlot);
         }
         starts.insert(a.control.nextJobAt().value_or(-1));
     }
-    CHECK((starts == std::set<SampleTime>{first, first + slot}));
+    CHECK((starts == std::set<SampleTime>{kFirst, kFirst + kSlot}));
 }
 
 ULTRA_TEST(aCallFailsAfterItsAttempts) {

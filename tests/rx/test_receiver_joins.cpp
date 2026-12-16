@@ -22,7 +22,6 @@ namespace {
 
 constexpr auto kShort = test::kShortControl.code;
 constexpr auto kLong = test::kLongControl.code;
-constexpr std::array kShortOnly{test::kShortControl};
 
 // Put the longest data hypothesis first. Its 160 blocks outlast even two close
 // short frames, so waiting for it before offering a refused copy would lose a join.
@@ -52,16 +51,19 @@ std::vector<Outcome> outcomes(const test::Heard& heard, std::span<const RobustSh
     return seen;
 }
 
-// Whether a decode joining `copies` receptions has come by the push that takes the stream to the
-// last symbol's end of the frame starting at `start` plus decisionLag(): the receiver's promise for
+// Whether a decode joining every copy has come by the push that takes the stream to the
+// last symbol's end, the read's search tail and decisionLag(): the receiver's promise for
 // a frame it accepts, a joined copy's included.
 bool joinedBy(const test::Heard& heard, std::span<const RobustShape> shapes,
-              const Acceptance& accepts, std::size_t start, std::size_t copies) {
-    RobustReceiver receiver(sync::kWideChirp, shapes, accepts);
+              const test::Transmission& sent) {
+    RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
+    const std::size_t start = sent.frame_starts.back();
+    const std::size_t copies = sent.frame_starts.size();
+    const auto& shape = sent.shapes.back();
     const std::size_t end =
         start + heard.delay +
         2 * static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp)) +
-        phy::robustSymbols(Modulation::Spread, kShort.air_bits) * phy::kRobustSymbolSamples;
+        static_cast<std::size_t>(frameSamples(shape)) + test::firstReadTail(shape);
     const auto by = static_cast<std::size_t>(static_cast<SampleTime>(end) + receiver.decisionLag());
     std::vector<RxEvent> events;
     receiver.push(std::span(heard.audio).first(std::min(by, heard.audio.size())), events);
@@ -72,18 +74,21 @@ bool joinedBy(const test::Heard& heard, std::span<const RobustShape> shapes,
 
 }  // namespace
 
-// Two and three weak short copies must join by the last copy's decision deadline,
+// Two weak short copies and three weak long copies must join by the last copy's deadline,
 // even when longer hypotheses are still pending.
 ULTRA_TEST(closeCopiesJoinWhateverShapesAreExpected) {
-    for (const auto& [copies, snr_db] : {std::pair{2, -16.5}, std::pair{3, -17.5}}) {
-        test::Transmission sent;
-        for (int copy = 0; copy < copies; ++copy)
-            test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 500);
-        const test::Heard heard =
-            test::overTheAir(sent.audio, test::Air{.snr_db = snr_db, .seed = 1});
+    struct Case {
+        RobustShape shape;
+        std::size_t copies;
+        test::Air air;
+    };
+    for (const auto& [shape, count, air] :
+         {Case{test::kShortControl, 2, test::kWeakShortAir},
+          Case{test::kLongControl, 3, {.snr_db = -17.5, .seed = 1}}}) {
+        const auto sent = test::controlRetries(shape, count);
+        const auto heard = test::overTheAir(sent.audio, air);
         const Acceptance accepts = test::sentBlocks(sent.infos);
-        const std::vector<Outcome> alone = outcomes(heard, kShortOnly, accepts);
-        const auto count = static_cast<std::size_t>(copies);
+        const auto alone = outcomes(heard, std::span(&shape, 1), accepts);
         CHECK(alone.size() == count);
         if (alone.size() != count) continue;
         CHECK(alone.back().kind == RxEventKind::FrameDecoded && alone.back().copies == count);
@@ -91,7 +96,7 @@ ULTRA_TEST(closeCopiesJoinWhateverShapesAreExpected) {
              {std::span<const RobustShape>(test::kControlShapes),
               std::span<const RobustShape>(kMixedShapes)}) {
             CHECK(outcomes(heard, shapes, accepts) == alone);
-            CHECK(joinedBy(heard, shapes, accepts, sent.frame_starts.back(), count));
+            CHECK(joinedBy(heard, shapes, sent));
         }
     }
 }
@@ -134,11 +139,10 @@ void checkControlRetry(const test::Transmission& sent, const test::Heard& heard,
 // rules out a control retry. Exercise both sides of the burst boundary at each gain.
 ULTRA_TEST(weakControlCopiesJoinAcrossAnUnprovenBurst) {
     for (const double gain_db : {-40.0, 0.0, 10.0}) {
-        test::Transmission sent;
-        for (int copy = 0; copy < 2; ++copy)
-            test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 500);
-        auto heard =
-            test::overTheAir(sent.audio, {.snr_db = -16.5, .rx_gain_db = gain_db, .seed = 1});
+        auto sent = test::controlRetries(test::kShortControl, 2);
+        auto air = test::kWeakShortAir;
+        air.rx_gain_db = gain_db;
+        auto heard = test::overTheAir(sent.audio, air);
         // Extend only the quiet gap beyond the longest control attempt so both recordings
         // retain the exact noise of the close pair above.
         const auto pause = static_cast<std::size_t>(frameSamples(test::kControlShapes.back()));

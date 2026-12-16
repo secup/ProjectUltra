@@ -15,7 +15,9 @@
 // kPerturbations times. Its seeds and pass pins were picked on the Mac over 64 hearings: a pin
 // none of 64 moves moves in under 3/64 of hearings (95 %), while a pass count near the threshold
 // moves in 1 to 70 % of them, and four hearings passed pins that 64 then moved. Each seed is one
-// whose decodes none of the 64 moves. Passes, not iterations (a pass's iterations move first);
+// whose decodes none of the 64 moves. The spread control shapes' sums and refused events were
+// replayed on the same audio with both station lists at cde692b5, then over 64 perturbations
+// on MSVC. Passes, not iterations (a pass's iterations move first);
 // the soft bits' sums match within kSoftTolerance.
 
 #include <algorithm>
@@ -227,8 +229,8 @@ ULTRA_TEST(goldenSpreadOnAwgn) {
 ULTRA_TEST(goldenHalfSlotSpreadOnAwgn) {
     const Hearings actual = receive(frames(dataShape(2), 7200, 4), Air{.snr_db = -13.0, .seed = 1});
     checkGolden(actual, {.pins = {{false, 8, 1}, {false, 8, 1}, {true, 1, 1}, {true, 2, 1}},
-                         .information = 3.2110854151,
-                         .carrier_snr_db = -92.4586816910});
+                         .information = 4.8066044912,
+                         .carrier_snr_db = 1.6635631088});
 }
 
 // Rung 1's DATA frames (the spread modem) on ITU Good at -13.5 dB: three decode at once, the last
@@ -237,24 +239,24 @@ ULTRA_TEST(goldenSpreadOnGood) {
     const Hearings actual = receive(frames(dataShape(1), 7300, 4),
                                     Air{.snr_db = -13.5, .fading = sim::kItuGood, .seed = 2});
     checkGolden(actual, {.pins = {{true, 1, 1}, {true, 1, 1}, {true, 1, 1}, {false, 8, 1}},
-                         .information = 1.7918321552,
-                         .carrier_snr_db = -32.8919778782});
+                         .information = 2.1095431272,
+                         .carrier_snr_db = 9.9019056153});
 }
 
 // DQPSK R1/4 DATA frames at -4.25 dB AWGN, the other CFO's reading on each refused one: on one air
-// a frame decodes on its second pass, on another two are refused when their passes stop early. A
-// refused frame no burst names is reported as the shape it read with most carrier SNR, each on its
-// own modem's scale (rx.md, Open).
+// the strongest carrier reading of both refusals is the DQPSK DATA shape (eight passes).
+// On the other it is the short spread control (one pass) on all three refusals. That choice
+// sets the reported pass count outside a named burst (rx.md, Open).
 ULTRA_TEST(goldenQuarterRateDqpskOnAwgn) {
     const Transmission sent = frames(dataShape(3), 7400, 4);
     checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 199}),
-                {.pins = {{true, 2, 1}, {false, 1, 1}, {true, 1, 1}, {false, 1, 1}},
-                 .information = 3.8802403815,
-                 .carrier_snr_db = 0.7868714941});
+                {.pins = {{true, 2, 1}, {false, 8, 1}, {true, 1, 1}, {false, 8, 1}},
+                 .information = 2.2073213106,
+                 .carrier_snr_db = -11.3254888329});
     checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 193}),
-                {.pins = {{false, 8, 1}, {false, 3, 1}, {true, 1, 1}, {false, 7, 1}},
-                 .information = 4.8899442470,
-                 .carrier_snr_db = 2.4812670959});
+                {.pins = {{false, 1, 1}, {false, 1, 1}, {true, 1, 1}, {false, 1, 1}},
+                 .information = 2.2500597849,
+                 .carrier_snr_db = 1.7201505358});
 }
 
 // One rung-1 DATA block (the spread modem) sent twice at -17.5 dB AWGN, under its floor, to a
@@ -274,8 +276,8 @@ ULTRA_TEST(goldenPinnedAndJoinedSpread) {
         known.mask[b] = 0xFF;
     const Hearings actual = receive(sent, Air{.snr_db = -17.5, .seed = 1}, {known});
     checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 2}},
-                         .information = 0.8132430414,
-                         .carrier_snr_db = -43.5200811735});
+                         .information = 1.1071636153,
+                         .carrier_snr_db = -24.3412870697});
 }
 
 }  // namespace ultra::rx

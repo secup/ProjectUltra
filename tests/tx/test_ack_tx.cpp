@@ -70,9 +70,28 @@ ULTRA_TEST(theToneAckKeepsItsBandAndUnityClip) {
     fec::Codec(kAckCode).encode(block, air);
     std::vector<float> tones;
     phy::ackModulate(phy::airBitsOf(air, kAckCode.air_bits), 1.0, tones);
-    constexpr PeakControl control{
+    constexpr PeakControl kControl{
         .low_hz = 300.0, .high_hz = 2700.0, .clip_ratio = 1.0, .iterations = 4};
-    CHECK(renderAck(kWord, kKey, kPeak) == controlPeak(tones, control, kPeak).samples);
+    CHECK(renderAck(kWord, kKey, kPeak) == controlPeak(tones, kControl, kPeak).samples);
+}
+
+// Samples of renderAck at cde692b5 (MSVC Release), across the lead, sync, word and tail.
+// Allow the float FFT's platform rounding, as for robust PHY soft bits.
+ULTRA_TEST(theToneAckKeepsItsRecordedSamples) {
+    const auto audio = renderAck(kWord, kKey, kPeak);
+    CHECK(audio.size() == 75776);
+    if (audio.size() != 75776) return;
+    constexpr double kTolerance = 1e-5;
+    CHECK_NEAR(audio[943], -0.01278324239, kTolerance);
+    CHECK_NEAR(audio[1131], -0.2286414206, kTolerance);
+    CHECK_NEAR(audio[5439], 0.2911602259, kTolerance);
+    CHECK_NEAR(audio[13312], 0.4196759164, kTolerance);
+    CHECK_NEAR(audio[13731], -0.07794265449, kTolerance);
+    CHECK_NEAR(audio[32105], 0.4747509658, kTolerance);
+    CHECK_NEAR(audio[58411], 0.1496473104, kTolerance);
+    CHECK_NEAR(audio[74613], 0.01007645577, kTolerance);
+    CHECK_NEAR(audio[74752], 0.2181555033, kTolerance);
+    CHECK_NEAR(audio[75147], -0.0006986862281, kTolerance);
 }
 
 ULTRA_TEST(anAcksLengthIsItsLeadInSymbolsAndTail) {

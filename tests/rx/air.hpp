@@ -19,6 +19,7 @@
 #include "base/units.hpp"
 #include "dsp/resampler.hpp"
 #include "fec/codec.hpp"
+#include "phy/robust.hpp"
 #include "phy/symbol_grid.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sim/noise.hpp"
@@ -27,6 +28,7 @@
 #include "sim/receiver.hpp"
 #include "sim/transmitter.hpp"
 #include "sync/chirp.hpp"
+#include "sync/clock_tracker.hpp"
 #include "tx/robust_frame.hpp"
 
 namespace ultra::rx::test {
@@ -45,6 +47,18 @@ inline constexpr RobustShape kFullSlot{.modulation = Modulation::Spread,
                                        .code = {.info_bits = 480, .air_bits = 2240}};
 inline constexpr RobustShape kHalfSlot{.modulation = Modulation::Spread,
                                        .code = {.info_bits = 480, .air_bits = 1120}};
+
+// A lone frame on the wide chirp with independent, nominal clocks. Before the first clock
+// measurement the search covers three lock sigmas and the entire drift range. The samples it
+// needs past the last symbol precede decisionLag() (robust_receiver.hpp).
+inline std::size_t firstReadTail(const RobustShape& shape) {
+    const phy::RobustFrameRead read{
+        .timing_span_samples = 3.0 * sync::kWideChirp.lock_spread_samples,
+        .cfo_span_hz = sync::phantomBoundHz(sync::kWideChirp),
+        .drift_span_ppm = sync::ClockTracker::kMaxPlausibleSlope * 1e6};
+    const auto reader = phy::robustModem(shape.modulation).make_reader(shape.code.air_bits);
+    return static_cast<std::size_t>(std::ceil(reader->tailSamples(read)));
+}
 
 // An information block of random bytes, the same for the same seed.
 inline std::vector<std::uint8_t> randomInfo(std::size_t bytes, std::uint64_t seed) {
@@ -124,6 +138,18 @@ struct Air {
     // path gone (a hard fade), after every filter of the transmitter.
     std::optional<std::pair<std::size_t, std::size_t>> unkeyed = std::nullopt;
 };
+
+// The same refused control copies across the join, epoch and withdrawal tests. At -16.5 dB
+// the first short copy pairs with either later copy but stays below the release proof floor
+// (M = 177, floor 202). At -17.5 dB the long frame needs all three receptions.
+inline Transmission controlRetries(const RobustShape& shape, std::size_t copies) {
+    Transmission sent;
+    for (std::size_t copy = 0; copy < copies; ++copy)
+        appendFrame(sent, shape.modulation, shape.code, 1.0, 500);
+    return sent;
+}
+
+inline constexpr Air kWeakShortAir{.snr_db = -16.5, .seed = 1};
 
 // What the receiving sound card records, and how late a sent sample arrives in it.
 struct Heard {

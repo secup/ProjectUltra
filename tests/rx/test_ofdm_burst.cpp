@@ -263,17 +263,20 @@ ULTRA_TEST(aStartedOfdmBurstKeepsItsAcceptanceToTheLastSlot) {
     receiver.push(audio.first(before), events);
     CHECK(events.empty());
     receiver.setExpectation(expected, static_cast<SampleTime>(sent.anchor));
-    // The first member cannot be released before both chirp acquisition and
-    // the competing control shape have been decided.
+    // The competing short spread read finishes after the second member but before
+    // the third. Its decision releases the descriptor and both completed members.
     const auto report = sent.anchor + static_cast<std::size_t>(
                                           sync::ChirpDetector(sync::ofdmChirp(g), 1.0).reportLag());
-    const auto control = sent.descriptor + static_cast<std::size_t>(frameSamples(kShapes.front()));
-    const auto after = std::max({report, control, sent.boundaries[1]}) + heard.delay +
-                       static_cast<std::size_t>(receiver.decisionLag());
-    CHECK(after < sent.boundaries[2] + heard.delay);
+    const auto control = sent.descriptor + static_cast<std::size_t>(frameSamples(kShapes.front())) +
+                         test::firstReadTail(kShapes.front());
+    CHECK(sent.boundaries[2] < control);
+    const auto after =
+        std::max(report, control) + heard.delay + static_cast<std::size_t>(receiver.decisionLag());
+    CHECK(after < sent.boundaries[3] + heard.delay);
     receiver.push(audio.subspan(before, after - before), events);
-    CHECK(events.size() == 2);
-    if (events.size() != 2) return;
+    CHECK(events.size() == 3);
+    if (events.size() != 3) return;
+    CHECK(events[1].info == sent.blocks[0] && events[2].info == sent.blocks[1]);
     const auto saved = events[1].evidence.data_evidence;
     // A later call cannot replace the acceptance of the in-flight members.
     receiver.setExpectation(expect(g, order, sent.blocks.size(), kCall + 1), 0);

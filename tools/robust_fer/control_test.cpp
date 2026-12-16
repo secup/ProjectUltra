@@ -30,10 +30,10 @@ void require(bool ok, const char* reason) {
 
 void checkShapes() {
     const auto station = engine::stationShapes();
-    constexpr auto modem = Modulation::Spread;
-    require(tx::kControlModulation == modem, "station control modulation");
+    constexpr auto kModem = Modulation::Spread;
+    require(tx::kControlModulation == kModem, "station control modulation");
     for (const auto bytes : {wire::kShortContentBytes, wire::kLongContentBytes}) {
-        const rx::RobustShape control{modem, tx::controlCode(modem, bytes)};
+        const rx::RobustShape control{kModem, tx::controlCode(kModem, bytes)};
         const auto matches = [&control](const rx::RobustShape& shape) {
             return rx::sameShape(shape, control);
         };

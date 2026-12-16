@@ -213,10 +213,8 @@ ULTRA_TEST(aDpskFrameRefusedAtItsResidualIsReadAtTheChirpsCfo) {
 // One spread frame sent three times unchanged at -16.5 dB, under its single-reception floor: the
 // refused receptions join, and the frame decodes from more than one.
 ULTRA_TEST(refusedReceptionsOfOneFrameJoin) {
-    Transmission sent;
-    for (int copy = 0; copy < 3; ++copy)
-        test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 77);
-    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -16.5, .seed = 6});
+    const auto sent = test::controlRetries(test::kShortControl, 3);
+    const auto heard = test::overTheAir(sent.audio, test::kWeakShortAir);
     std::size_t alone = 0;
     std::size_t joined = 0;
     for (const RxEvent& event : receive(sent, heard, 4096)) {
@@ -271,19 +269,18 @@ ULTRA_TEST(aFailedFrameCarriesEveryShapesReading) {
 // The second copy decodes joined with the first.
 ULTRA_TEST(aDecodedFrameHoldsNoMisreadings) {
     const auto& shapes = test::kControlShapes;
-    Transmission sent;
-    const auto weak_copy = [&] {
-        const auto from = sent.audio.size();
-        test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 90);
-        // Half amplitude puts the copies 6 dB below the intervening frames without driving the ALC.
-        for (std::size_t n = from; n < sent.audio.size(); ++n)
-            sent.audio[n] *= 0.5F;
-    };
-    weak_copy();
+    // Keep both weak receptions identical to the adjacent pair. Insert a separate
+    // recording in the quiet gap so only the receiver's history changes.
+    auto sent = test::controlRetries(test::kShortControl, 2);
+    auto heard = test::overTheAir(sent.audio, test::kWeakShortAir);
+    Transmission middle;
     for (std::uint64_t i = 0; i < 3; ++i)
-        test::appendFrame(sent, Modulation::Spread, kLong, 1.0, 91 + i);
-    weak_copy();
-    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -10.5, .seed = 1});
+        test::appendFrame(middle, Modulation::Spread, kLong, 1.0, 91 + i);
+    const auto strong = test::overTheAir(middle.audio, Air{.snr_db = -10.5, .seed = 1});
+    const auto gap = sent.frame_starts.back() - samples(0.5);
+    heard.audio.insert(heard.audio.begin() + static_cast<std::ptrdiff_t>(gap), strong.audio.begin(),
+                       strong.audio.end());
+    sent.infos.insert(sent.infos.end(), middle.infos.begin(), middle.infos.end());
     RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);

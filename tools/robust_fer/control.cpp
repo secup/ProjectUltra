@@ -49,10 +49,10 @@ wire::FrameBody bodyOf(CallCase kind, const wire::Callsign& sender) {
 }
 
 std::vector<float> callAudio(const wire::ControlFrame& frame) {
-    constexpr Modulation modem = tx::kControlModulation;
+    constexpr Modulation kModem = tx::kControlModulation;
     tx::TxJob job;
-    job.frames.push_back(tx::controlTxFrame(frame, modem));
-    const SampleTime length = tx::robustFrameSamples(modem, job.frames.front().air_bits);
+    job.frames.push_back(tx::controlTxFrame(frame, kModem));
+    const SampleTime length = tx::robustFrameSamples(kModem, job.frames.front().air_bits);
     auto audio = tx::renderJob(job, sweep::kPeak, 0);
     if (audio.empty() || static_cast<SampleTime>(audio.size()) != length)
         throw std::runtime_error("control audio length disagrees with the station");

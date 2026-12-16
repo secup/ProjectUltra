@@ -286,13 +286,13 @@ ULTRA_TEST(aHangUpInTheLastPeriodBeforeKeyingStillWins) {
     // The answer is due after the VOX lead, CONNECT, the announced deaf time and guard.
     // PTT leads it by 720 samples. A hang-up just before the period containing that edge
     // must still stop it, one just after the period cannot.
-    constexpr SampleTime due = 720 + kLongFrame + 24960 + 480;
-    constexpr SampleTime period = static_cast<SampleTime>(kPeriod);
-    constexpr SampleTime key_period_end = ((due - 720) / period + 1) * period;
+    constexpr SampleTime kDue = 720 + kLongFrame + 24960 + 480;
+    constexpr SampleTime kPeriodSamples = static_cast<SampleTime>(kPeriod);
+    constexpr SampleTime kKeyPeriodEnd = ((kDue - 720) / kPeriodSamples + 1) * kPeriodSamples;
     OnAir a(slowVox("VE2ABC", 1));
     OnAir b(settingsFor("W1AW", 2));
     CHECK(a.core.call(callsignOf("W1AW")));
-    const Outcome outcome = run(a, b, 14.0, Then::BHangsUpAt, key_period_end - period);
+    const Outcome outcome = run(a, b, 14.0, Then::BHangsUpAt, kKeyPeriodEnd - kPeriodSamples);
     CHECK(outcome.b_decoded == 1);
     CHECK(!b.ptt_ever && !b.keyed_ever);
     CHECK((outcome.a == std::vector{StationEventKind::Calling}));
@@ -300,7 +300,7 @@ ULTRA_TEST(aHangUpInTheLastPeriodBeforeKeyingStillWins) {
     OnAir a2(slowVox("VE2ABC", 1));
     OnAir b2(settingsFor("W1AW", 2));
     CHECK(a2.core.call(callsignOf("W1AW")));
-    (void)run(a2, b2, 14.0, Then::BHangsUpAt, key_period_end);
+    (void)run(a2, b2, 14.0, Then::BHangsUpAt, kKeyPeriodEnd);
     CHECK(b2.ptt_ever && b2.keyed_ever);
 }
 

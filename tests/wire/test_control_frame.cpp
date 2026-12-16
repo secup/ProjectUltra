@@ -187,10 +187,10 @@ ULTRA_TEST(fieldsKeepTheirValues) {
     const auto back = parseControl(packed(call));
     CHECK(back && std::get<Connect>(back->body).deaf_after_ms == 460);
     // The decoder accepts the original four-bit range, including the retired low bit.
-    constexpr std::uint8_t all_waveforms = 0x0F;
-    std::get<Connect>(call.body).waveform_mask = all_waveforms;
+    constexpr std::uint8_t kAllWaveforms = 0x0F;
+    std::get<Connect>(call.body).waveform_mask = kAllWaveforms;
     const auto every = parseControl(packed(call));
-    CHECK(every && std::get<Connect>(every->body).waveform_mask == all_waveforms);
+    CHECK(every && std::get<Connect>(every->body).waveform_mask == kAllWaveforms);
 }
 
 ULTRA_TEST(outOfRangeFieldsAreRefused) {
