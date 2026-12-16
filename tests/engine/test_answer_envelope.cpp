@@ -103,6 +103,8 @@ ULTRA_TEST(aStationsReadBudgetIsItsDecodeBoundAndCosts) {
     const auto fsk16 = rx::robustCosts(slow.robust, Modulation::Fsk16);
     CHECK(spread && spread->read == 13'838 && spread->pass == 785);
     CHECK(fsk16 && fsk16->read == 3'541 && fsk16->pass == 339);
+    const auto dqpsk = rx::robustCosts(slow.robust, Modulation::Dqpsk);
+    CHECK(dqpsk && dqpsk->read == 2'816 && dqpsk->pass == 963);
     CHECK(!rx::robustCosts(slow.robust, Modulation::Qpsk));  // an OFDM modulation has no row
 }
 

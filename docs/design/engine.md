@@ -127,12 +127,16 @@ last member skips (and is resent the next round).
   | --- | --- | --- | --- |
   | 16-FSK | 3 541 | 339 | R1/4, AWGN -13.5 dB: read 46.1 ms, pass 4.41 ms, the loaded worsts over six points |
   | DBPSK | 3 541 | 339 | inherited from 16-FSK, unmeasured; no v2 station sends DBPSK |
-  | DQPSK | 3 541 | 339 | inherited from 16-FSK, unmeasured (DQPSK's own point read 35.9 ms) |
+  | DQPSK | 2 816 | 963 | rung 3 itself, AWGN -5 and -4.5 dB, 250 ppm and ITU Good: read 36.66 ms (the deciding push, both CFO readings), pass 12.53 ms (one outlier in 7 684; p99 2.65 ms), the loaded worsts |
   | spread | 13 838 | 785 | rung 1 DATA, AWGN, 250 ppm and ITU Good: read 180 ms, pass 10.2 ms, the loaded worsts |
 
   A 16-FSK frame's worst, the read and seven passes, is 5 914 samples, with a join chain 8 626;
   both inside ofdm.read. A spread frame's read and seven passes is 13 838 + 7 x 785 = 19 333, over
-  decode_bound: as a burst's last frame it runs five passes (17 763), the sixth (18 548) not.
+  decode_bound: as a burst's last frame it runs five passes (17 763), the sixth (18 548) not. A
+  refused DQPSK frame, both CFO readings and seven passes each, is 2 x 2 816 + 14 x 963 = 19 114,
+  over the bound by its one worst pass: the second reading runs five of its seven (17 188; a sixth
+  would be 18 151). The row bounds two readings, so worstWork's 2 x read counts them twice: never
+  under (rx.md, Decode costs per modem).
 - **Checks.** A member's worst chain, 2 x ofdm.read + ofdm.reread (1.155 s at the slowest), fits
   within one member's air (1.272 s), so reads never queue (asserted by rx on its expectation).
   A station's decode bound covers one first read of every kind (the OFDM read and every robust
