@@ -64,7 +64,8 @@ std::vector<std::uint8_t> memberBlock(RungCode rung) {
     constexpr std::array<std::uint8_t, 1> kPayload{0x42};
     wire::packData({.seq = 1, .offset = 1, .epoch_rebase = false, .move_epoch = 0}, kPayload,
                    content);
-    wire::sealInfoBlock(content, wire::dataKey(wire::callPairKey(kSender, kPeer, kKeys.callee), kSeq), block);
+    wire::sealInfoBlock(
+        content, wire::dataKey(wire::callPairKey(kSender, kPeer, kKeys.callee), kSeq), block);
     return block;
 }
 
@@ -264,7 +265,8 @@ void answer(DataSender& sender, RungCode sent, const wire::AckWord& word) {
     const auto window = sender.sent(end, kLatency, 0.0);
     const auto& shape = tx::ackShapeFor(sent);
     CHECK(window.code == shape.code);
-    const auto block = wire::sealAck(word, wire::ackKey(wire::callPairKey(kPeer, kSender, kKeys.callee), kSeq));
+    const auto block =
+        wire::sealAck(word, wire::ackKey(wire::callPairKey(kPeer, kSender, kKeys.callee), kSeq));
     rx::AckEvent event{};
     event.decoded = true;
     event.info.assign(block.begin(), block.end());
