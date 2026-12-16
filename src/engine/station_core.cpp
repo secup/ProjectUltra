@@ -32,17 +32,22 @@ std::vector<rx::RobustShape> controlShapes() {
     return shapes;
 }
 
-// The short call's two signatures, each one spread frame at its RS16 code.
-std::vector<rx::RobustShape> signatureShapes() {
-    return {{tx::kControlModulation, tx::signatureCode(wire::SignatureKind::Call)},
-            {tx::kControlModulation, tx::signatureCode(wire::SignatureKind::Answer)}};
+// The short call's frames: its two signatures, each one spread frame at its RS16 code, then
+// frames 3 and 4 at every code a signature may name.
+std::vector<rx::RobustShape> shortCallShapes() {
+    std::vector<rx::RobustShape> shapes{
+        {tx::kControlModulation, tx::signatureCode(wire::SignatureKind::Call)},
+        {tx::kControlModulation, tx::signatureCode(wire::SignatureKind::Answer)}};
+    for (const wire::ControlCode code : {wire::ControlCode::Bits224, wire::ControlCode::Bits336})
+        shapes.push_back({tx::kControlModulation, *tx::shortCallCode(code)});
+    return shapes;
 }
 
 // Those, then a call's data frame on every robust rung (a burst expectation's member is one of
 // the receiver's shapes).
 std::vector<rx::RobustShape> stationShapes() {
     std::vector<rx::RobustShape> shapes = controlShapes();
-    std::ranges::copy(signatureShapes(), std::back_inserter(shapes));
+    std::ranges::copy(shortCallShapes(), std::back_inserter(shapes));
     for (const RungCode rung : robustDataRungs())
         shapes.push_back(rx::robustDataShape(*rungOfCode(rung)));
     return shapes;

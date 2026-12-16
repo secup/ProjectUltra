@@ -272,7 +272,7 @@ struct StationCore::Impl {
 };
 
 std::vector<rx::RobustShape> controlShapes();
-std::vector<rx::RobustShape> signatureShapes();
+std::vector<rx::RobustShape> shortCallShapes();
 std::vector<rx::RobustShape> stationShapes();
 // Only a control decode on the call waveform can reach closing or session state.
 std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event);
