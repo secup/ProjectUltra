@@ -143,6 +143,20 @@ ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
     CHECK(ack.decoded && std::holds_alternative<wire::ConnectAck>(ack.frame.body));
     a.control.heard(heardOf(ack));
     CHECK(a.control.state() == CallState::Connected && b.control.state() == CallState::Connected);
+    // B renewed the call: the caller is identified and both hold the full call's setup.
+    CHECK(next->frame.seq != request.frame.seq);
+    CHECK(b.control.peerIdentified());
+    std::optional<DataSetup> at_a;
+    std::optional<DataSetup> at_b;
+    while (const auto s = a.control.takeSetup())
+        at_a = s;
+    while (const auto s = b.control.takeSetup())
+        at_b = s;
+    CHECK(at_a && at_b && at_a->first_rung == at_b->first_rung && at_a->seq == at_b->seq);
+    // A late frame 4 of the short exchange opens nothing, and the full caller keys no Ident.
+    a.control.heard(heardOf(lost));
+    a.control.dataUnanswered();
+    CHECK(!a.control.takeJob());
 }
 
 // A callee whose frame 3 never comes gives up quietly and takes calls again.

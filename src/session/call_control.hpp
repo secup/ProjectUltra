@@ -253,6 +253,7 @@ class CallControl {
     void onShortConnect(const Heard& heard);
     void onShortConnectAck(const Heard& heard);
     void endShort();
+    void drawSeq();
     void shortSent(JobKind kind, const Sent& sent);
     void shortTimeOut(SampleTime deadline, SampleTime decided_through);
     std::uint8_t deafClass() const;

@@ -74,11 +74,7 @@ void CallControl::call(const wire::Callsign& peer) {
     endExchange();
     state_ = CallState::Calling;
     peer_ = wire::hashCallsign(peer);
-    // A new call takes a new seq, never the last exchange's: a late answer to it opens nothing.
-    const std::uint16_t previous = seq_;
-    do {
-        seq_ = static_cast<std::uint16_t>(splitmix64Next(rng_));
-    } while (seq_ == previous);
+    drawSeq();
     attempt_ = 0;
     short_attempt_ = 0;
     emit(CallEventKind::Calling);
@@ -99,6 +95,14 @@ void CallControl::hangUp() {
     if (connected) queue(JobKind::Disconnect, wire::Disconnect{}, peer_free_at_);
     emit(CallEventKind::Disconnected);
     state_ = CallState::Idle;
+}
+
+// A new call takes a new seq, never the last exchange's: a late answer to it opens nothing.
+void CallControl::drawSeq() {
+    const std::uint16_t previous = seq_;
+    do {
+        seq_ = static_cast<std::uint16_t>(splitmix64Next(rng_));
+    } while (seq_ == previous);
 }
 
 void CallControl::sendConnect(SampleTime not_before) {

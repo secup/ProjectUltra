@@ -187,8 +187,11 @@ void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) 
         sendCallSignature(after);
         return;
     }
-    short_ = ShortStep::None;
-    short_code_.reset();
+    // The full series is a new exchange under a new seq: a callee that sent frame 4 (lost here)
+    // takes it as a renewed call, identifying this station and publishing the full setup, never
+    // as a retry of the short one; and a late frame 4 opens nothing.
+    endShort();
+    drawSeq();
     sendConnect(after);
 }
 
