@@ -105,6 +105,9 @@ add_test(NAME short_manifest_self_test
 add_test(NAME short_pair_self_test
          COMMAND ${Python3_EXECUTABLE} -I -B
                  ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_pair.py)
+add_test(NAME short_foreign_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_foreign.py)
 set(usage "usage: ofdm_fer")
 ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
 # An extrinsic scale or a reliability file belongs to --estimate resoft alone, a scale of 1 too.

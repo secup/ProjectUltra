@@ -974,6 +974,22 @@ The noise table uses a zero-based reading index within each trial. Keep a row
 even for an unscored search, with an empty margin. The summary gives the minimum
 signed margin among scored searches or an empty field when none had a score.
 
+Run `python -I -B tools/sweep_common/short_foreign.py --outcomes FILE ... --margins FILE ...`
+on the complete set of question 1 tables. The reader rejects missing, duplicated,
+misassigned or unused streams and checks each noise minimum against the reading
+table. The count includes unscored readings. Even a missing last row that leaves
+the minimum unchanged invalidates that hour. Keep the reading file even when
+it contains only the header. The six hard cases stay separate. Count each
+simultaneous pair as two transmissions and one independent opportunity.
+
+When there are no events, report the study's one-sided 95 % approximation of
+three divided by the number of trials. The event is an actual reply, except in
+near and far where the wanted signature can legitimately elicit one. There and
+in the noise hours count unintended acceptances. The mixture and noise decide
+the primary pass. An uninvited acceptance in a hard case requires investigation
+before the next question. Report its seed and the minimum margin of the trial
+to locate the original data. The minimum need not belong to that acceptance.
+
 ### DATA and control sweeps
 
 The robust DATA frame's frame error rate against the channel SNR through a station's own path

@@ -31,7 +31,7 @@ struct ForeignResult {
 inline constexpr auto kForeignHeader =
     "run_id,cell,seed,kind,type,channel,snr_db,mode,station_hash,deaf_class,answer_bits,"
     "wanted_snr_db,foreign_tx,chirps,candidates,decode_reads,decode_rereads,wrong_accepts,"
-    "keyed,wanted_missed,noise_s,min_margin";
+    "keyed,wanted_missed,noise_s,min_margin,signature_readings";
 inline constexpr auto kMarginHeader = "run_id,cell,seed,index,role,margin";
 
 struct ForeignTables {

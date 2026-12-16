@@ -120,7 +120,7 @@ void ForeignTables::write(const ForeignPlan& plan, std::uint64_t seed,
     out << ',';
     const auto minimum = writeMargins(work, id, point ? nullptr : &margins);
     if (minimum) out << sweep::exact(*minimum);
-    out << '\n';
+    out << ',' << work.signatures.size() << '\n';
 }
 
 }  // namespace ultra::robustfer

@@ -265,6 +265,12 @@ each scored signature reading record the signed score minus its acceptance thres
 in nats, on the same path that makes the decision. Keep every noise reading in a
 separate table. A summary margin alone cannot show the distribution.
 
+The last field of each question 1 outcome, `signature_readings`, counts the
+station's signature searches, including those without a score. For each noise
+hour require exactly that many reading rows with the same run, cell and seed.
+Require indices from zero without gaps or repeats. The minimum must agree with
+the scored readings and stays empty when all readings are unscored.
+
 **Question 2.** Draw the stations' hashes from fresh callsigns and the deaf-after class
 uniformly. Recreate the same channel, noise and card clocks at the same sample for the
 signature and frame 3. Judge each frame's first live acceptance against its own sent
@@ -286,7 +292,7 @@ The trial tables and the noise readings use the following columns, in that order
 Leave a field empty when it does not apply. The pilot has no signature verdict.
 
 ```text
-run_id,cell,seed,kind,type,channel,snr_db,mode,station_hash,deaf_class,answer_bits,wanted_snr_db,foreign_tx,chirps,candidates,decode_reads,decode_rereads,wrong_accepts,keyed,wanted_missed,noise_s,min_margin
+run_id,cell,seed,kind,type,channel,snr_db,mode,station_hash,deaf_class,answer_bits,wanted_snr_db,foreign_tx,chirps,candidates,decode_reads,decode_rereads,wrong_accepts,keyed,wanted_missed,noise_s,min_margin,signature_readings
 run_id,cell,seed,role,channel,snr_db,code,sig_decoded,f3_decoded
 run_id,cell,seed,index,role,margin
 ```
