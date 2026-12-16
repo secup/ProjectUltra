@@ -50,7 +50,11 @@ robust receiver; OFDM members (M4) join the same steps.
   - `setExpectation({accepts, known}, from)`: `setAcceptance` with what the station knows of the
     frame it awaits: `KnownBlock {code, values, mask}` per code, the block as fec
     decodes it (whitened content, then the CRC; MSB-first; mask 1 = known), built by
-    `wire::knownBlock`. `CodeSpec` equality requires both lengths to match. Decode first with the
+    `wire::knownBlock`. `CodeSpec` equality requires both lengths and the family to match. A
+    shape whose code cannot decode with nothing known (`fec::decodesWithoutKnownBits`: a short
+    call's signature, fec.md) is read only while the expectation carries a block for its code.
+    Outside those windows the receiver never demodulates it, and every other session's decode time
+    and report lag stay as they were. Decode first with the
     known bits pinned, then free, so another frame of that code (a crossed Connect where a ConnectAck is awaited)
     still decodes; a joined decode is tried the same way. Pinned bits are certain, so the
     acceptance tests only the free ones and its check (wire's CRC) must lie among them; a block

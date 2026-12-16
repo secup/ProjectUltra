@@ -156,6 +156,47 @@ only if the soft candidate wins the measurements.
 - **Owed to the consumer:** calibration curves of |L| against error rate on AWGN and fading
   (rx/phy's).
 
+## The signatures' code
+
+`fec/rs16.hpp`. The short call's first two frames are signatures, not coded control frames: a
+call (`kCallSignatureCode`, 28 info bits: the callee's hash and its deaf-after class) and an
+answer (`kAnswerSignatureCode`, 32: the answerer's hash, its class and frame 3's code; layouts in
+wire/signature.hpp). `CodeSpec::family` selects the code (`CodeFamily::ReedSolomon16`), so a
+signature rides the receiver's one path: a spread frame behind a chirp, its soft bits decoded by
+`Codec` like every other frame. `infoBytes` and `airBytes` size their blocks (28 and 196 bits are
+not whole bytes).
+
+- **The code.** Reed-Solomon over GF(16) (x^4 + x + 1, alpha = 2): a call RS(14, 7), distance 8,
+  an answer RS(14, 8), distance 7, both the (15, k) code shortened, generator roots alpha^1 ..
+  alpha^(n - k), systematic. The codes nest (the call's inside the answer's), so every call word
+  was an answer word (Codex): every word is offset by the coset g(n - k - 1), the generator one
+  degree down, which touches the parity only. A call word and an answer word then differ by a
+  nonzero word of the (14, 9) code: in at least 6 symbols, the most any coset gives (the covering
+  radius of the answer's code is n - k = 6).
+- **The inner code.** Each symbol is sent as a 14-bit word of the simplex code without its last
+  column (bit j of nibble v: the parity of v & (j + 1)), two words 7 bits apart: 196 air bits,
+  14 spread blocks, 101,632 samples. The length is forced by the reply: the chirp detector reports
+  a chirp no sooner than 98,585 samples after it (sync.md), and a frame shorter than 13 blocks
+  cannot be answered on time; 14 blocks leave 5,043 samples. The 56-bit word without the inner
+  code fails the lag by 25,662 samples, and its detection, +5 dB per air bit, would make it the
+  weakest frame of the exchange.
+- **The decode needs the hash.** A receiver knows the station hash it expects (its own for a
+  call, the callee's for an answer): at most 8 information bits are free (16 call candidates; 32
+  answers once wire's parse refuses the reserved codes). Every candidate the check accepts is scored
+  by its word's log-likelihood; the best is accepted when no other word of either code can score
+  within T = ln(candidates / 1e-3) nats of it. Any other word differs from it in at least 6
+  symbols (the guard), so none scores above the best plus the sum of its 6 largest per-symbol gaps
+  (a symbol's best other value less its own), and every positive gap beyond: a codeword r sent
+  passes for c only if p(y | c) / p(y | r) >= e^T, which has probability at most e^-T under r. So
+  another station's signature, or the other kind of this station's, is accepted at most 1e-3 of
+  the time on calibrated LLRs, and a signature faded in 6 symbols is refused (undecidable at that
+  distance). Without known bits the decode refuses: 2^28 is not a search.
+- **Measured** (calibrated BPSK LLRs, 400 trials, `test_rs16.cpp`): a call is detected 400/400 at
+  -2 dB Es/N0 per air bit, 294/400 at -4; frame 3 decodes 99 % at about +2.7 dB (160/224) and
+  -0.9 dB (160/336) on the same model, every spread air bit carrying the same energy. 0 of 4,000
+  foreign calls accepted from -2 to 10 dB. The spread modem's and fading's numbers are the
+  connect sweep's.
+
 ## Tests
 
 `tests/fec/`:
