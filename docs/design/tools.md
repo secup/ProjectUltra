@@ -770,27 +770,31 @@ robust_fer --self-test
   the same seeds pair frame by frame in `ofdm_fer/paired_outcomes.py --by tx` (its whole-seed
   bootstrap and its one-sided bound on the 50 % point's shift); `robust_fer_writes_its_outcomes`
   checks the lines against the rows. The last two columns are the frame's reading as rx reports it
-  (`rx::FrameEvidence`): its soft bits' information per coded bit as first read
-  (`bit_information`) and its carrier SNR (`carrier_snr_db`), from the frame's event when that
+  (`rx::FrameEvidence`): the reported read's soft-bit information per coded bit before decoding
+  (`bit_information`; a DPSK frame its other CFO reading decoded reports that reading's) and its
+  carrier SNR (`carrier_snr_db`), from the frame's event when that
   event is at the frame's own shape (`rate::readingOf` takes no other either); both empty for a
   frame with no such event, the carrier SNR empty when rx heard no payload symbol. ofdm_fer
   leaves them empty, and `paired_outcomes.py` reads files with and without them alike.
 - **Rate's decode curves (`robust_fer/rate_curves.py`, python3 -I, stdlib).** `fit FILE...` fits
   each curve of the files (one rung and `--tx-label` arm, one setting) as rate.md's The curves
   describe: the logistic P = 1 / (1 + e^(-(x - x50) / width)) by maximum likelihood on every frame
-  with a reading, in bit information over every channel together and in carrier SNR per channel
-  (the worst channel's, the highest x50, is rate's), and the AWGN frames' carrier SNR over their
-  channel SNR (rate's `carrierOverChannelDb`), with each mean per SNR so a reading that leaves the
-  line shows. Intervals are whole-seed bootstraps: the first 1000 draws of the pinned resampler
-  (`sweep_statistics.py`), a draw whose decodes are separable counted and left out. `predict --by
-  information|carrier --from RUNG/ARM --to RUNG/ARM --fit FILES FILE...` reads every frame of one
-  curve at another through the curves fitted on `--fit` (rate's `decodeOdds`: its bit information
-  on the target's information curve, or its carrier SNR through both offsets on the target's
-  worst-channel curve) and sets the mean against the target's frames on the same seeds, per
-  channel and SNR, marking a prediction above the decoded share and its 95 % Wilson interval as
-  `over`, then per channel the error's range and the points over.
-  `rate_curves_self_test` fits a curve and an offset of known truth back inside their intervals and
-  predicts one curve from another through two offsets.
+  with a reading, in bit information and in carrier SNR, the channels pooled under a uniform prior
+  (each channel's frames weighted to one total) with each channel's own x50 and width beside, and
+  the AWGN frames' carrier SNR over their channel SNR, with each mean per SNR so a reading that
+  leaves the line shows. Intervals are whole-seed bootstraps: the first 1000 draws of the pinned
+  resampler (`sweep_statistics.py`), a draw whose decodes are separable counted and left out.
+  `shift FILE...` gives every ordered pair of curves its carrier shift (rate's `kCarrierShiftDb`,
+  rate.md, Carrying a reading over): per fading channel on paired frames, on AWGN through the
+  offsets, and their mean. `predict --by information|carrier --from RUNG/ARM --to RUNG/ARM --fit
+  FILES FILE...` reads every frame of one curve at another through the curves and shift fitted on
+  `--fit` (rate's `decodeOdds`: its bit information on the target's information curve, or its
+  carrier SNR plus the pair's shift on the target's carrier curve) and sets the mean against the
+  target's frames on the same seeds, per channel and SNR, marking a prediction outside the decoded
+  share's 95 % Wilson interval `over` or `under`, then per channel the error's range and the points
+  marked. `rate_curves_self_test` fits a curve and an offset of known truth back inside their
+  intervals, checks that a channel's frame count does not move a pooled curve and that a pair's
+  shift is its channels' mean, and predicts one curve from another through an exact shift.
 - **Read budget (`--read-budget BOUND:READ:PASS`).** Unbudgeted by default: the receiver's
   expectation carries no `rx::ReadBudget`, and every read and pass runs. With the option it carries
   one, decode_bound BOUND and every robust modem's row at READ and PASS (whole samples at 48 kHz),
