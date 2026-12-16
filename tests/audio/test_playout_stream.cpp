@@ -205,4 +205,58 @@ ULTRA_TEST(aFullReportQueueKeepsTheBufferAndTheNextKeyDown) {
     CHECK(playout.takeReport(report) && report.spent && report.spent->size() == 300);
 }
 
+ULTRA_TEST(aPrefixMissingAtAPeriodStartReleasesAsAWholeJobWould) {
+    // From Codex's review: 480 of 960 samples published, the audio from 960 (a period start).
+    // The first missing sample falls at the next period start, 1440: PTT falls there, as it does
+    // for a whole 480-sample key-down, never a period later, and the deaf-after stays within the
+    // announced bound.
+    for (const bool whole : {true, false}) {
+        // The whole job is the 480 samples; the faulting one is 960 long with 480 published.
+        auto audio = std::make_unique<KeyDownAudio>(std::size_t{whole ? 480U : 960U});
+        CHECK(audio->append(std::vector<float>(480, 1.0F)));
+        Playout playout(kCat, 2);
+        CHECK(playout.submit({.not_before = 960, .lead_in = 0, .audio = std::move(audio)}));
+        const Run run = play(playout, 20, [&](SampleTime now) {
+            if (now == 4800) CHECK(playout.submit(ones(7000, 100)));  // the next key-down
+        });
+        CHECK(run.ptt[1439] && !run.ptt[1440] && !run.ptt[1919]);
+        KeyDownReport report{};
+        CHECK(playout.takeReport(report));
+        CHECK(report.first_missing ==
+              (whole ? std::optional<std::size_t>{} : std::optional<std::size_t>{480}));
+        CHECK(report.frame_end == 1440);
+        CHECK(report.released == 1440 + kCat.command_latency);
+        CHECK(report.hears_again - report.frame_end <= deafAfterBound(kCat, kPeriod));
+        CHECK(playout.deaf(report.hears_again - 1) && !playout.deaf(report.hears_again));
+        KeyDownReport next{};
+        CHECK(playout.takeReport(next) && !next.first_missing && next.frame_start == 7000);
+    }
+}
+
+ULTRA_TEST(aFaultInsideTheVoxLeadInSendsNoFrame) {
+    // 100 of a 500-sample lead-in published: no frame sample went out, so the frames' span is
+    // empty, and the radio hangs from the last tone sample it was given.
+    const KeyingTiming vox{.method = KeyingMethod::Vox,
+                           .output_latency = 0,
+                           .input_latency = 0,
+                           .command_latency = 0,
+                           .tx_delay = 0,
+                           .ptt_tail = 0,
+                           .vox_attack = 300,
+                           .vox_hang = 2400,
+                           .rx_recovery = 960};
+    auto audio = std::make_unique<KeyDownAudio>(std::size_t{1300});
+    KeyDownAudio* writer = audio.get();
+    CHECK(writer->append(std::vector<float>(100, 0.25F)));
+    Playout playout(vox, 2);
+    CHECK(playout.submit({.not_before = 1200, .lead_in = 500, .audio = std::move(audio)}));
+    const Run run = play(playout, 12);
+    CHECK(firstNonZero(run.air) == 700 && run.air[799] == 0.25F && run.air[800] == 0.0F);
+    KeyDownReport report{};
+    CHECK(playout.takeReport(report));
+    CHECK(report.first_missing == std::optional<std::size_t>{100});
+    CHECK(report.frame_start == 1200 && report.frame_end == 1200);
+    CHECK(report.released == 800 + 2400 && report.hears_again == 800 + 2400 + 960);
+}
+
 }  // namespace ultra::audio

@@ -15,7 +15,6 @@ namespace ultra::session {
 namespace {
 
 constexpr SampleTime kSamplesPerMs = 48;
-constexpr SampleTime kMaxDeafAfterMs = 2550;
 constexpr std::uint64_t kBackoffSlots = 2;
 constexpr std::uint64_t kGolden = 0x9E3779B97F4A7C15ULL;
 
@@ -38,7 +37,7 @@ CallControl::CallControl(const CallSettings& settings)
       announced_(SampleTime{deafMs(settings.deaf_after)} * kSamplesPerMs),
       rng_(settings.seed ^ (std::uint64_t{me_.value} * kGolden)) {
     assert(settings.attempts >= 1);
-    assert(settings.deaf_after >= 0 && settings.deaf_after <= kMaxDeafAfterMs * kSamplesPerMs);
+    assert(settings.deaf_after >= 0 && settings.deaf_after <= kMaxDeafAfter);
 }
 
 void CallControl::takeCalls(bool on) {
@@ -283,7 +282,7 @@ void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
     // slots stay a whole exchange apart, so two callers on different slots never overlap.
     const auto slot = static_cast<SampleTime>(splitmix64Next(rng_) % kBackoffSlots);
     const SampleTime answerer_hears =
-        deadline + longFrameSamples(modulation_) + kMaxDeafAfterMs * kSamplesPerMs + kReplyGuard;
+        deadline + longFrameSamples(modulation_) + kMaxDeafAfter + kReplyGuard;
     retry_at_ = std::max(decided_through, answerer_hears) + slot * exchangeSamples();
 }
 

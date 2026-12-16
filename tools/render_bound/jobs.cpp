@@ -16,11 +16,17 @@
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
+#include "fec/codec.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/data_shape.hpp"
+#include "tx/control_tx.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "tx/ofdm_render_cache.hpp"
 #include "tx/tx_job.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/info_block.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::renderbound {
 
@@ -31,13 +37,58 @@ constexpr double kPeak = engine::StationSettings{}.peak;
 constexpr std::size_t kVoxLeadIn = 24000 + static_cast<std::size_t>(engine::kVoxLeadInMargin);
 constexpr std::size_t kNarrowMembers[] = {2, 4};
 
-// Coded air is the code's output on a scrambled block: uniform bits, drawn here per seed.
-std::vector<std::uint8_t> airBits(std::size_t bits, std::uint64_t& state) {
-    std::vector<std::uint8_t> air((bits + 7) / 8);
-    for (std::uint8_t& byte : air)
+constexpr std::size_t kCodewordAirBits = 648;
+
+wire::StationHash hashOf(const char* callsign) {
+    const std::optional<wire::Callsign> parsed = wire::makeCallsign(callsign);
+    if (!parsed) throw std::logic_error("not a callsign");
+    return wire::hashCallsign(*parsed);
+}
+
+// The call the jobs belong to: its two stations and the key its data frames are sealed with.
+struct Call {
+    wire::StationHash from = hashOf("W1AW");
+    wire::StationHash to = hashOf("K1JT");
+    std::uint32_t data_key;
+};
+
+// DATA frame `seq` as DataSender::frameOf builds it: a file's bytes after the header (uniform,
+// as a compressed file's are), sealed under the call's key, through the rung's code.
+tx::TxFrame dataFrame(const fec::Codec& codec, Modulation modulation, std::uint16_t seq,
+                      const Call& call, std::uint64_t& state) {
+    const fec::CodeSpec& code = codec.spec();
+    std::vector<std::uint8_t> content(wire::contentBytes(code.info_bits / 8));
+    std::vector<std::uint8_t> file(wire::dataCapacityBytes(content.size()));
+    for (std::uint8_t& byte : file)
         byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
-    if (bits % 8 != 0) air.back() &= static_cast<std::uint8_t>(0xFF << (8 - bits % 8));
-    return air;
+    const wire::DataHeader header{.seq = seq,
+                                  .offset = static_cast<std::uint32_t>(seq * file.size()),
+                                  .epoch_rebase = false,
+                                  .move_epoch = 0};
+    wire::packData(header, file, content);
+    std::vector<std::uint8_t> block(code.info_bits / 8);
+    wire::sealInfoBlock(content, call.data_key, block);
+    tx::TxFrame frame{.modulation = modulation,
+                      .air = std::vector<std::uint8_t>((code.air_bits + 7) / 8),
+                      .air_bits = code.air_bits};
+    codec.encode(block, frame.air);
+    return frame;
+}
+
+// The burst's descriptor as DataSender::descriptorOf builds it, encoded.
+std::vector<std::uint8_t> descriptorAir(const Call& call, RungCode rung, std::size_t members,
+                                        const fec::CodeSpec& code) {
+    return tx::ofdmDescriptorAir(
+        {.seq = 0,
+         .from = call.from,
+         .to = call.to,
+         .body = wire::Descriptor{
+             .frames = static_cast<std::uint8_t>(members),
+             .codewords = static_cast<std::uint8_t>(code.air_bits / kCodewordAirBits),
+             .rung = rung,
+             .full_anchor = true,
+             .window_base = 0,
+             .move_epoch = 0}});
 }
 
 const phy::OfdmGeometry& geometryOf(Geometry geometry) {
@@ -52,38 +103,52 @@ rx::OfdmDataShape ofdmShapeOf(const Case& c) {
     return *shape;
 }
 
-// The case's job on `seed`: its air depends on the seed, geometry, rung and members only.
+// The case's job on `seed`: its file depends on the seed, geometry, rung and members only, so
+// every keying, order and cache of a case renders the same frames.
 tx::TxJob jobFor(const Case& c, std::uint64_t seed) {
     std::uint64_t state = seed * 0x100000001B3ULL + std::uint64_t{c.rung.value} * 64U +
                           std::uint64_t{c.members} * 4U + static_cast<std::uint64_t>(c.geometry);
+    const Call call{.data_key = wire::dataKey(wire::pairKey(hashOf("W1AW"), hashOf("K1JT")),
+                                              static_cast<std::uint16_t>(seed))};
     const Rung& rung = *rungOfCode(c.rung);
+    const bool robust = c.geometry == Geometry::Robust;
+    const fec::CodeSpec code = robust ? rx::robustDataShape(rung).code : ofdmShapeOf(c).code;
+    const fec::Codec codec(code);
     tx::TxJob job{};
-    if (c.geometry == Geometry::Robust) {
-        const rx::RobustShape shape = rx::robustDataShape(rung);
-        job.shape = tx::TxShape::RobustBurst;
-        for (std::size_t m = 0; m < c.members; ++m)
-            job.frames.push_back(
-                {shape.modulation, airBits(shape.code.air_bits, state), shape.code.air_bits});
-        return job;
+    job.order = c.order;
+    job.shape = robust ? tx::TxShape::RobustBurst : tx::TxShape::OfdmBurst;
+    if (!robust) {
+        job.geometry = &geometryOf(c.geometry);
+        job.rung = c.rung;
+        job.descriptor_air = descriptorAir(call, c.rung, c.members, code);
     }
-    const rx::OfdmDataShape shape = ofdmShapeOf(c);
-    job.shape = tx::TxShape::OfdmBurst;
-    job.geometry = &geometryOf(c.geometry);
-    job.rung = c.rung;
-    job.descriptor_air = airBits(tx::kDescriptorAirBits, state);
+    const Modulation modulation = robust ? rx::robustDataShape(rung).modulation : rung.modulation;
     for (std::size_t m = 0; m < c.members; ++m)
         job.frames.push_back(
-            {rung.modulation, airBits(shape.code.air_bits, state), shape.code.air_bits});
+            dataFrame(codec, modulation, static_cast<std::uint16_t>(m), call, state));
     return job;
 }
 
-// From dispatch to the audio published to Playout: what Inline charges R for.
+// From dispatch until Playout holds the audio: the render, the key-down's audio and the submit,
+// what Inline charges R for.
 template <typename Render>
-double timed(std::unique_ptr<audio::KeyDownAudio>& audio, Render render) {
+std::int64_t timed(std::unique_ptr<audio::KeyDownAudio>& kept, bool vox, std::size_t lead_in,
+                   Render render) {
+    audio::KeyingTiming keying{};
+    keying.method = vox ? audio::KeyingMethod::Vox : audio::KeyingMethod::Ptt;
+    audio::Playout playout(keying, 1);
     const auto start = std::chrono::steady_clock::now();
-    audio = std::make_unique<audio::KeyDownAudio>(render());
+    audio::KeyDown key_down{.not_before = 0,
+                            .frames_ready = 0,
+                            .lead_in = lead_in,
+                            .audio = std::make_unique<audio::KeyDownAudio>(render())};
+    const audio::KeyDownAudio* audio = key_down.audio.get();
+    const bool queued = playout.submit(std::move(key_down));
     const auto end = std::chrono::steady_clock::now();
-    return std::chrono::duration<double, std::milli>(end - start).count();
+    if (!queued) throw std::logic_error("Playout refused a key-down");
+    kept = std::make_unique<audio::KeyDownAudio>(
+        std::vector<float>(audio->prefix().begin(), audio->prefix().end()));
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
 }
 
 }  // namespace
@@ -94,14 +159,16 @@ std::vector<Case> casesFor(bool wide, bool narrow, bool ptt, bool vox) {
     if (ptt) keyings.push_back(false);
     if (vox) keyings.push_back(true);
     for (const bool keying : keyings) {
-        for (const Rung& rung : kRungs) {
-            const bool ofdm = rung.waveform == Waveform::Ofdm;
-            if (wide)
-                cases.push_back({ofdm ? Geometry::Wide : Geometry::Robust, rung.code,
-                                 engine::dataWindow(rung.code), keying});
-            if (narrow && ofdm)
-                for (const std::size_t members : kNarrowMembers)
-                    cases.push_back({Geometry::Narrow, rung.code, members, keying});
+        for (const sync::ChirpOrder order : {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
+            for (const Rung& rung : kRungs) {
+                const bool ofdm = rung.waveform == Waveform::Ofdm;
+                if (wide)
+                    cases.push_back({ofdm ? Geometry::Wide : Geometry::Robust, rung.code,
+                                     engine::dataWindow(rung.code), keying, order});
+                if (narrow && ofdm)
+                    for (const std::size_t members : kNarrowMembers)
+                        cases.push_back({Geometry::Narrow, rung.code, members, keying, order});
+            }
         }
     }
     return cases;
@@ -112,11 +179,13 @@ Timed timeCase(const Case& c, std::uint64_t seed) {
     const std::size_t lead_in = c.vox ? kVoxLeadIn : 0;
     std::unique_ptr<audio::KeyDownAudio> cold;
     if (c.geometry == Geometry::Robust) {
-        const double ms = timed(cold, [&] { return tx::renderJob(job, kPeak, lead_in); });
-        return {.cold_ms = ms, .hot_ms = 0.0, .same_audio = true};
+        const std::int64_t ns =
+            timed(cold, c.vox, lead_in, [&] { return tx::renderJob(job, kPeak, lead_in); });
+        return {.cold_ns = ns, .hot_ns = 0, .same_audio = true};
     }
     tx::OfdmRenderCache empty(kPeak);
-    const double cold_ms = timed(cold, [&] { return tx::renderJob(job, lead_in, empty); });
+    const std::int64_t cold_ns =
+        timed(cold, c.vox, lead_in, [&] { return tx::renderJob(job, lead_in, empty); });
     // Rendered ahead as StationCore's renderAhead does: the head, then every member.
     tx::OfdmRenderCache ahead(kPeak);
     const phy::OfdmTables tables = phy::ofdmTables(ofdmShapeOf(c).shape);
@@ -124,11 +193,12 @@ Timed timeCase(const Case& c, std::uint64_t seed) {
     for (const tx::TxFrame& frame : job.frames)
         ahead.prepare(tables, c.rung, frame.air);
     std::unique_ptr<audio::KeyDownAudio> hot;
-    const double hot_ms = timed(hot, [&] { return tx::renderJob(job, lead_in, ahead); });
+    const std::int64_t hot_ns =
+        timed(hot, c.vox, lead_in, [&] { return tx::renderJob(job, lead_in, ahead); });
     const std::span<const float> a = cold->prefix();
     const std::span<const float> b = hot->prefix();
-    return {.cold_ms = cold_ms,
-            .hot_ms = hot_ms,
+    return {.cold_ns = cold_ns,
+            .hot_ns = hot_ns,
             .same_audio = std::equal(a.begin(), a.end(), b.begin(), b.end())};
 }
 

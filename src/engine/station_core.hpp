@@ -147,22 +147,25 @@ struct StationEvent {
 // and up to a period later; Playout keys in the next period, the frames wait for the longer of the
 // radio's key-up (its PTT lead or the VOX lead-in) and their render (render_bound), and the audio
 // its output latency. A station must keep it within session::kMaxAnswerLateness, the protocol's
-// envelope: check it when settings are chosen (validStationSettings with the period).
+// envelope: check it when settings are chosen (validStationSettings with the period). The plain
+// sum, for settings whose terms are each within the envelope.
 SampleTime answerLateness(const StationSettings& settings, SampleTime period);
 
 // Whether a station with these settings and card period answers within the protocol's envelope:
-// a frontend checks it before it builds the station.
+// no term negative and the sum within it, each term compared with what is left before it is
+// added, so settings far beyond it cannot wrap. A frontend checks it before it builds the station.
 bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
 
 // Whether `settings` can build a station: decode costs not negative, a decode bound that covers
 // one read of either kind (rx always runs an OFDM member's primary read and a robust frame's first
 // decode, so a shorter bound answers late), scripted wishes as validScriptedWishes accepts, and a
-// policy the controller accepts, and a render bound not negative. A tool checks before
+// policy the controller accepts, a render bound not negative and a frame render bound positive. A
+// tool checks before
 // constructing; StationCore asserts it.
 bool validStationSettings(const StationSettings& settings);
-// Those, and an answer within the protocol's envelope for card periods of `period` samples
-// (answerLateness): what a station must hold before it starts. Each term is compared with what is
-// left of the envelope before it is added, so settings far beyond it cannot wrap the sum.
+// Those, an answer within the protocol's envelope for card periods of `period` samples
+// (withinAnswerEnvelope), no keying span negative, and a deaf-after (audio::deafAfterBound) a
+// frame can announce (session::kMaxDeafAfter): what a station must hold before it starts.
 bool validStationSettings(const StationSettings& settings, SampleTime period);
 
 // The read budget every data frame this station expects carries (rx.md, Read budget): its decode

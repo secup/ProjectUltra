@@ -42,6 +42,8 @@ struct CallSettings {
 // The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.
 inline constexpr SampleTime kReplyGuard = wire::kReplyGuard;
 inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
+// The longest deaf-after a frame can announce (wire::ControlFrame's deaf_after_ms): 2550 ms.
+inline constexpr SampleTime kMaxDeafAfter = SampleTime{2550} * 48;
 
 // A control frame the station decoded, parsed: its chirp's start on this station's clock.
 struct Heard {

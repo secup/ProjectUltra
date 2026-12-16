@@ -121,7 +121,9 @@ the PTT falling edge and low period, VOX continuity and the reported deaf span.
 `KeyDownReport::first_missing`; tests in `test_playout_stream.cpp`): the fixed buffer and its
 published count, the frames' readiness under both keying methods (PTT keys at its edge and zeros
 fill the wait; the VOX tone lasts until the frames), the missing-prefix fault with the normal
-release, and the full report queue. Every producer still publishes a job whole, so no station can
+release (a prefix missing at a period start drops PTT in that period, as a whole job ending
+there would; a fault inside a VOX lead-in reports an empty frame span and hangs from the last
+tone sample), and the full report queue. Every producer still publishes a job whole, so no station can
 fault yet: what the call does after a fault, and keeping it visible past a full event queue, come
 with S4b's streaming worker.
 

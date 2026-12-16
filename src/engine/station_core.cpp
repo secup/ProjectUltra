@@ -97,6 +97,8 @@ bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
 }
 
 void StationCore::Impl::startSession(SampleTime period) {
+    // Checked before any timing arithmetic reads the settings.
+    assert(validStationSettings(settings, period));
     period_size = period;
     session::CallSettings call{};
     call.me = settings.callsign;
@@ -105,7 +107,6 @@ void StationCore::Impl::startSession(SampleTime period) {
     // The caller cannot know its peer's timing: both keep to the protocol's envelope.
     call.reply_slack = session::kMaxAnswerLateness;
     call.data_rung = settings.data_rung;
-    assert(answerLateness(settings, period) <= session::kMaxAnswerLateness);
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.take_calls);
     followAcceptance(0);
@@ -232,8 +233,9 @@ bool StationCore::Impl::keysNow(SampleTime not_before, SampleTime end) const {
     return end + key_lead > wanted;
 }
 
-// A key-down for frames due at `not_before`, keyed in the period ending at `take_until` (its
-// decision). Inline models the render as it models decoding (engine.md, Turn timing): the frames
+// A key-down for frames due at `not_before`, keyed in the period ending at `take_until`. The
+// decision is that period's callback start, take_until - period (RxItem's `at` is an end
+// coordinate). Inline models the render as it models decoding (engine.md, Turn timing): the frames
 // wait for the decision plus render_bound, rounded up to the callback that copies them, and a VOX
 // lead-in grows to fill the wait. Threaded, the render is real.
 audio::KeyDown StationCore::Impl::keyDownAt(SampleTime not_before, SampleTime take_until) const {

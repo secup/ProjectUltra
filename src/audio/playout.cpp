@@ -131,7 +131,9 @@ void Playout::playInto(SampleTime now, std::span<float> played) {
 void Playout::endAudio(SampleTime next_card) {
     report_.frame_start =
         audio_start_ + static_cast<SampleTime>(current_.lead_in) + timing_.output_latency;
-    report_.frame_end = next_card + timing_.output_latency;
+    // A fault inside a VOX lead-in sent no frame sample: the frames' span is empty.
+    report_.frame_end = std::max(report_.frame_start, next_card + timing_.output_latency);
+    audio_end_ = next_card;
     // The radio must stay keyed until the tail has passed its input: the audio gets there
     // output_latency late, and the release command takes command_latency.
     ptt_until_ = next_card + timing_.output_latency + timing_.ptt_tail - timing_.command_latency;
@@ -173,11 +175,19 @@ bool Playout::line(SampleTime now, std::span<float> played) {
     playInto(now, played);
     if (!audio_ended_) return ptt();
     if (!ptt()) {
-        finish(report_.frame_end + timing_.vox_hang);
+        // The radio hangs from the last sample it was given, lead-in included.
+        finish(audio_end_ + timing_.output_latency + timing_.vox_hang);
         return false;
     }
-    // PTT falls at the first period start at or after the tail's end; the radio follows when
-    // the command reaches it.
+    // PTT falls at the first period start at or after the tail's end, and never in a period that
+    // played audio; the radio follows when the command reaches it. A key-down whose audio ended
+    // at this period's start (a prefix missing there) falls now, as a whole one ending there
+    // would have.
+    if (audio_end_ <= now && now >= ptt_until_) {
+        released_at_.store(now, std::memory_order_release);
+        finish(now + timing_.command_latency);
+        return false;
+    }
     if (end >= ptt_until_) {
         released_at_.store(end, std::memory_order_release);
         finish(end + timing_.command_latency);

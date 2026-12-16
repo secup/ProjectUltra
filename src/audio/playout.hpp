@@ -179,6 +179,7 @@ class Playout {
     SampleTime audio_start_ = 0;               // card position of current_.audio[0]
     std::size_t played_ = 0;                   // samples of current_ played
     bool audio_ended_ = false;                 // every sample played, or a fault ended it
+    SampleTime audio_end_ = 0;                 // card position after the last sample played
     SampleTime ptt_until_ = 0;                 // card position PTT may fall at
     std::atomic<SampleTime> released_at_{-1};  // card position PTT last fell at
     std::atomic<SampleTime> last_released_{-1};

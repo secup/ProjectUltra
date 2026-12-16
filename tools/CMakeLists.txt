@@ -526,5 +526,6 @@ ultra_apply_standards(render_bound)
 add_test(NAME render_bound_smoke COMMAND render_bound --seeds 1 --rung 4 --keying ptt)
 add_test(NAME render_bound_refuses_an_odd_option COMMAND render_bound --seeds)
 add_test(NAME render_bound_refuses_a_rung_not_in_the_catalog COMMAND render_bound --rung 14)
+add_test(NAME render_bound_refuses_an_empty_selection COMMAND render_bound --geometry narrow --rung 1)
 set_tests_properties(render_bound_refuses_an_odd_option render_bound_refuses_a_rung_not_in_the_catalog
-                     PROPERTIES WILL_FAIL TRUE)
+                     render_bound_refuses_an_empty_selection PROPERTIES WILL_FAIL TRUE)

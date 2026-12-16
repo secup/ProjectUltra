@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "audio/playout.hpp"
@@ -15,6 +16,8 @@
 #include "engine/station_pair.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
+#include "tx/control_tx.hpp"
+#include "wire/control_frame.hpp"
 
 namespace ultra::engine {
 
@@ -83,6 +86,44 @@ ULTRA_TEST(aRenderBoundDelaysTheAnswerByItsExcessOverTheKeyUp) {
         const Answer late = answerWith(audio::KeyingMethod::Ptt, render);
         CHECK(late.keyed - base.keyed == excess(render, kKeyLead));
         CHECK(late.frame_end - base.frame_end == excess(render, kKeyLead));
+    }
+}
+
+// The absolute boundary (one card clock): the Connect's capture period starts at s, control
+// decides at the first callback start t >= s + D, and the answer's frames start at t + ceil(R/P)P.
+// Rounding D and R apart is what the fractional pair pins: ceil((D + R)/P)P would give 5760.
+ULTRA_TEST(theAnswerStartsAtTheDecodeAndTheRenderEachRoundedToACallback) {
+    struct Edge {
+        SampleTime decode;
+        SampleTime render;
+        SampleTime frames_from_capture;
+    };
+    std::optional<SampleTime> origin;
+    for (const Edge edge : {Edge{4800, 960, 5760}, Edge{4801, 481, 6240}}) {
+        Station a(station_pair::settingsFor("VE2ABC", 1));
+        StationSettings answerer =
+            withKeying(station_pair::settingsFor("W1AW", 2), audio::KeyingMethod::Ptt, edge.render);
+        answerer.decode_bound = edge.decode;
+        Station b(answerer);
+        CHECK(a.core.call(callsignOf("W1AW")));
+        Air air{0, 11, 22};
+        CHECK(station_pair::runUntil(a, b, air, 40.0,
+                                     [&] { return a.saw(StationEventKind::Connected); }) > 0.0);
+        const auto decoded = std::find_if(
+            b.frames_heard.begin(), b.frames_heard.end(),
+            [](const StationEvent& e) { return e.frame_kind == rx::RxEventKind::FrameDecoded; });
+        CHECK(decoded != b.frames_heard.end() && !b.sent_at.empty());
+        if (decoded == b.frames_heard.end() || b.sent_at.empty()) continue;
+        const SampleTime period = static_cast<SampleTime>(kPeriod);
+        // The release is stamped the decode bound after the capture period's end.
+        const SampleTime capture = decoded->at - edge.decode - period;
+        CHECK(capture % period == 0);
+        if (origin) CHECK(capture == *origin);
+        origin = capture;
+        const SampleTime length = tx::robustFrameSamples(
+            decoded->modulation,
+            tx::controlCode(decoded->modulation, wire::kLongContentBytes).air_bits);
+        CHECK(b.sent_at.front() - length - capture == edge.frames_from_capture);
     }
 }
 

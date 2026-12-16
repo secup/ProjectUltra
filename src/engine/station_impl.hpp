@@ -38,8 +38,10 @@ inline constexpr SampleTime kAnalyticDelayBound = 2048;
 inline constexpr SampleTime kLinkLostSamples = SampleTime{180} * 48000;
 
 // A receiver result for control: a frame's event, or the receiver's progress after a push (air
-// time) and the stream it has consumed. `at` is when control may see it: Inline, the decode bound
-// after the period.
+// time) and the stream it has consumed. `at` is when control may see it, in period-END
+// coordinates: Inline stamps it the decode bound after its period's end, and the callback that
+// starts at t (its input period [t, t + P) already buffered, the card's contract) delivers what
+// is stamped at or before t + P. Control then decides at that callback's start, t.
 struct RxItem {
     std::optional<rx::RxEvent> event;
     std::optional<rx::AckEvent> ack;  // an ACK window's outcome

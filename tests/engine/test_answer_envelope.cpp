@@ -188,6 +188,40 @@ ULTRA_TEST(thePeriodAwareCheckRefusesWhatCannotBeTimed) {
         CHECK(!validStationSettings(huge, kCardPeriod));
     }
     CHECK(!validStationSettings(station, std::numeric_limits<SampleTime>::max()));
+    // The frontend's check is the same checked sum: it neither wraps nor admits a negative term.
+    for (const SampleTime render : {std::numeric_limits<SampleTime>::max(), SampleTime{-1}}) {
+        StationSettings odd = station;
+        odd.render_bound = render;
+        CHECK(!withinAnswerEnvelope(odd, kCardPeriod));
+    }
+    // frame_render_bound divides what rendering ahead may spend.
+    station.frame_render_bound = 0;
+    CHECK(!validStationSettings(station));
+}
+
+// The deaf-after a station announces must be one a frame can carry, from spans a radio has.
+ULTRA_TEST(thePeriodAwareCheckRefusesADeafAfterNoFrameCanAnnounce) {
+    StationSettings vox = station_pair::settingsFor("W1AW", 1);
+    vox.keying.method = audio::KeyingMethod::Vox;
+    vox.keying.vox_hang = session::kMaxDeafAfter - vox.keying.rx_recovery;
+    CHECK(validStationSettings(vox, kCardPeriod));
+    vox.keying.rx_recovery += 1;
+    CHECK(!validStationSettings(vox, kCardPeriod));
+    vox.keying.vox_hang = std::numeric_limits<SampleTime>::max();
+    CHECK(!validStationSettings(vox, kCardPeriod));
+
+    StationSettings ptt = station_pair::settingsFor("W1AW", 1);
+    ptt.keying.ptt_tail = session::kMaxDeafAfter - (kCardPeriod - 1) - ptt.keying.rx_recovery;
+    CHECK(validStationSettings(ptt, kCardPeriod));
+    ptt.keying.ptt_tail += 1;
+    CHECK(!validStationSettings(ptt, kCardPeriod));
+    for (const auto member :
+         {&audio::KeyingTiming::ptt_tail, &audio::KeyingTiming::vox_hang,
+          &audio::KeyingTiming::rx_recovery, &audio::KeyingTiming::vox_attack}) {
+        StationSettings negative = station_pair::settingsFor("W1AW", 1);
+        negative.keying.*member = -1;
+        CHECK(!validStationSettings(negative, kCardPeriod));
+    }
 }
 
 }  // namespace ultra::engine
