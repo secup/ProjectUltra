@@ -84,12 +84,14 @@ struct CallDetail {
 void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
                 const std::vector<CallSample>& samples, const std::vector<CallDetail>& details) {
     const TransferCell& cell = plan.cells[row];
+    const auto policy = policyOf(plan.cell);
     for (std::size_t i = 0; i < samples.size(); ++i) {
         const auto& sample = samples[i];
         detail << row << ',' << cell.paths[0].snr_db << ',' << plan.first_seed + i << ','
                << sample.elapsed_s << ',';
         if (sample.connect_s) detail << *sample.connect_s;
-        detail << ',' << sample.delivered_bytes << ',' << details[i].histogram << ',';
+        detail << ',' << sample.delivered_bytes << ',' << details[i].histogram << ',' << plan.arm
+               << ',' << policy << ',';
         writeCellColumns(detail, cell);
         detail << ',' << kGeometry << ',' << details[i].level << '\n';
     }
@@ -221,8 +223,8 @@ int measureCalls(const Plan& plan) {
     std::vector<CellResult> rows;
     std::ofstream detail(plan.output / "calls.csv");
     if (!detail) return 2;
-    detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs," << kCellColumns
-           << ",geometry,level_trace\n"
+    detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs,arm,policy,"
+           << kCellColumns << ",geometry,level_trace\n"
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.cells.size(); ++i) {

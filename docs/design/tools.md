@@ -786,8 +786,13 @@ effect must come from the call trace.
   A public ACK verdict alone cannot establish a command or a byte range.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
   connect time when known, confirmed file bytes and the transmitted rung
-  counts when available, then the cell's direction, B-to-A SNR, level
-  scripts, geometry and level trace (Paths, below). Each file counts once on whole delivery. Count
+  counts when available. Next come `arm` and `policy`, followed by the cell's
+  direction, B-to-A SNR, level scripts, geometry and level trace (Paths, below).
+  Both comparison tools require each call's arm and policy to match its own
+  `summary.csv` row, including the full script for a scripted hold. Older
+  tables missing either label cannot be paired. A delivery requires a connection
+  time. When present it must lie between zero and elapsed time, inclusive.
+  Each file counts once on whole delivery. Count
   through both verdicts on the air clock or charge the timeout. A handshake
   failure ends the call at the caller's failure. A peer that never accepted
   DATA can disconnect without a transfer verdict. Count that disconnect as
@@ -812,8 +817,8 @@ effect must come from the call trace.
 
 For the no-data fixture, run
 `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
-on the two outputs. It checks that the settings match and compares event
-logs byte for byte. Credit either zero bytes or the whole file. A positive
+on the two outputs. It verifies both sets of labels, requires all other call
+fields to match and compares event logs byte for byte. Credit either zero bytes or the whole file. A positive
 count requires `file_sent` at the sender and `file_received` at its peer,
 with no call or transfer failure. Both events can still earn zero bytes
 because the logs omit the file comparison. Each card takes half the relative
