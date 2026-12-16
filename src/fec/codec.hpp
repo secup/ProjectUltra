@@ -81,8 +81,6 @@ bool isValid(const CodeSpec& spec);
 // read a frame of a code that cannot, unless it knows some of its bits.
 bool decodesWithoutKnownBits(const CodeSpec& spec);
 
-class Rs16Code;
-
 // One code's tables and workspaces, built once per session configuration, for either family (the
 // calls below are the family's: rs16.hpp gives the signatures' decode). encode and decode
 // allocate nothing, so they run on the receiver's real-time path. Each has its own workspace: one
@@ -121,9 +119,8 @@ class Codec {
                          std::span<Llr> air_posterior = {});
 
    private:
-    struct State;
-    std::unique_ptr<State> state_;    // Turbo
-    std::unique_ptr<Rs16Code> rs16_;  // ReedSolomon16
+    struct Impl;  // the family's code: TurboCode (turbo.hpp) or Rs16Code (rs16.hpp)
+    std::unique_ptr<Impl> impl_;
 };
 
 }  // namespace ultra::fec

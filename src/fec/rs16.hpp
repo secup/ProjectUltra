@@ -62,6 +62,8 @@ class Rs16Code {
     // The least number of symbols a word of this code differs in from any other word of any code
     // of the family: distance(), or n - kRs16MaxInfoSymbols across codes (the coset's).
     std::size_t guardDistance() const;
+    // The information symbols' inner words (codec.hpp): the rest follow from them.
+    std::size_t systematicAirBits() const { return k_ * kRs16SymbolAirBits; }
 
     // info: infoBytes(spec) bytes, MSB-first (bits past info_bits ignored). air: airBytes(spec)
     // bytes, MSB-first, the symbols' inner words in order.
