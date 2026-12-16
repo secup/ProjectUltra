@@ -290,6 +290,29 @@ def goodput(r):
     return Fraction(8 * r.file_bytes, r.time_s) if r.delivered else Fraction(0)
 
 
+def first_message(cells):
+    """After a rung refit, score the paired 4 KB deliveries once, without a time claim."""
+    if cells.keys() - set(CODE_CELLS):
+        raise ValueError("unexpected first-message cell")
+    print("Q4 first_message cell pairs lost unsafe")
+    total = lost = unsafe = 0
+    for cell, runs in cells.items():
+        pairs = [calls[0] for calls in runs.values()]
+        if any(r.file_bytes != TRANSFER for pair in pairs for r in pair):
+            raise ValueError("expected 4096-byte paired transfers")
+        losses = sum(a.delivered and not b.delivered for a, b in pairs)
+        violations = sum(bool(r.unintended_bytes or r.false_filesent)
+                         for pair in pairs for r in pair)
+        print("Q4 first_message", cell, len(pairs), losses, violations)
+        lost += losses
+        unsafe += violations
+        total += len(pairs)
+    print("Q4 first_message pooled", total, lost, unsafe)
+    if lost or unsafe:
+        return FAIL
+    return PASS if cells.keys() == set(CODE_CELLS) else SHORTFALL
+
+
 def first_burst(cells, states):
     bursts, shifts = defaultdict(list), defaultdict(list)
     for cell, runs in cells.items():

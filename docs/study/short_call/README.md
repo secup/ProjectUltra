@@ -309,6 +309,12 @@ a full-only orphan in the top-up.
   short is inconclusive.
 - After a rung refit, the range 1,089,000-1,090,999 supplies one set of transfers.
   Score both the burst and the first-message outcome from each transfer.
+  Use the 14 eligible cells. A rung-margin change cannot affect a mixed pair
+  that falls back to a full Connect. Check all the first-message conditions
+  on the 4096-byte file. In every cell and over all the pairs, require zero
+  seeds delivered under 0 and lost under 1, and zero unsafe deliveries.
+  The speed comparison remains the original 256-byte trial. Do not calculate
+  a second time interval from the transfers.
 - Use one bootstrap seed per interval in report order. Print it beside its interval.
   Take question 4's cells in table order, then its primary interval, then question 5's
   goodput by channel.

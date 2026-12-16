@@ -18,6 +18,52 @@ the central 95 % interval's `high_975` below zero. The separate `upper_95` is on
 Compare all limits before rounding. `ack_probe` and `ofdm_fer` report two-sided Wilson limits
 from `sweep::wilson`.
 
+### Running the short-call validation
+
+Use one phase at a time on the study host after the preceding questions pass.
+The runner executes the supplied `transfer_sweep` binary. Its self-tests use
+constructed rows and launch no simulator.
+
+```text
+python3 -I -B tools/sweep_common/short_run.py --phase PHASE --tool BINARY
+    --out NEW_DIRECTORY --commit FULL_GIT_SHA --state FIRST_BOOTSTRAP_SEED [--jobs N]
+```
+
+| Phase | First stream | What runs |
+| --- | ---: | --- |
+| `messages` | 1080000 | Q3 and Q4 with the current constants |
+| `after_gap` | 1084000 | The same questions after a code-gap refit |
+| `bursts` | 1086000 | Q5 with the selected code gap |
+| `after_margin` | 1089000 | Q5 and Q4 delivery after a rung-margin refit |
+
+Each invocation uses a new directory. Save the full commit used for the build.
+The runner records that identifier, the binary's SHA-256, the phase, the worker
+limit and the first bootstrap seed in `build.json`. Keep the next unused seed
+from the bootstrap range for the next invocation. Allow 25 consecutive seeds
+for a message phase and four for a burst phase.
+
+- For the 256-byte message, take 20 seeds per cell in protocol order and
+  both arms on each seed. Draw the extra short-only trials for question 3 in
+  batches no larger than the smallest outstanding count in the selected
+  channel. Even if every trial supplies a 224, the choice of cell cannot
+  change before the last trial in that batch. Score question 4 on the
+  original grid only after question 3 passes.
+- For 4096 bytes, visit the eligible cells repeatedly in table order.
+  A pending pair may supply one qualifying burst. Stop scheduling when
+  assigning the next seed would depend on the outcome of any pending pair.
+  Count eligible bursts even when they fail to decode. After a margin refit
+  the same pairs also supply the delivery checks, without a new speed test.
+
+Before each batch, append the plan to `manifest.csv` and the argument lists
+to `commands.jsonl`. Each command owns one output CSV and log. The job limit
+covers concurrent commands and their internal workers together. Check the
+batch against the plan before using its results to choose another seed.
+After the last batch, reread all the tables and check the whole manifest
+before saving `report.txt`. A failed command or an incomplete table prevents
+the report. Preserve the partial directory for investigation. Exit 0 means
+the report is valid. Read each question's verdict before proceeding.
+The runner never chooses new constants or starts the next phase.
+
 ### Short-call outcomes
 
 `python3 -I -B tools/sweep_common/short_call.py --state N --manifest PLAN FILE...` reads one study phase at a
