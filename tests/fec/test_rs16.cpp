@@ -38,7 +38,7 @@ std::vector<std::uint8_t> wordOf(const CodeSpec& spec, std::vector<std::uint8_t>
 }
 
 // Noise-free soft bits of `air`, 16 nats each: one clean symbol alone clears the threshold
-// (ln(16 / 1e-3) = 9.7 nats).
+// (ln(16 / 1e-4) = 12.0 nats).
 std::vector<Llr> clean(std::span<const std::uint8_t> air) {
     std::vector<Llr> llrs(kCall.air_bits);
     for (std::size_t a = 0; a < llrs.size(); ++a)
@@ -136,7 +136,7 @@ ULTRA_TEST(aSignatureFadedInTheGuardsSymbolsIsRefused) {
 }
 
 // Another station's call, heard at any SNR, is never taken for ours: 0 of 4,000 under the
-// 1e-3 bound (calibrated BPSK LLRs, Eb/N0 -2 .. 10 dB per information bit).
+// 1e-4 bound (calibrated BPSK LLRs, Eb/N0 -2 .. 10 dB per information bit).
 ULTRA_TEST(aCallToAnotherStationIsRefused) {
     Gaussian noise(16102);
     const std::array<std::uint8_t, 3> ours{0x12, 0x34, 0x56};
