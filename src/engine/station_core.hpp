@@ -116,9 +116,10 @@ enum class StationEventKind : std::uint8_t {
     // window set too late to search, a local fault, no RF reading), carrier_snr_db and
     // chirp_strength (the sync's tone energy over the noise); the rest unset. No modulation.
     AckHeard,
-    // A control frame left the air (`at` is its end): its kind (`control`) and code (`code`), one
-    // per frame; FrameSent follows for the same key-down. Signatures, frames 3 and 4, Connects,
-    // Idents (a re-keyed one included) and Disconnects: a sweep counts retries and re-keys here.
+    // A control frame left the air (`at` is its end): its kind (`control`), the station it went to
+    // (`peer`, as queued: a Disconnect still on its way after a redial names the old call's), and
+    // for frames 3 and 4 the code it went at (`short_code`); one per frame, FrameSent following for
+    // the same key-down. A sweep counts retries and re-keys here.
     ControlSent,
     // The call's peer proved its callsign (its Connect, ConnectAck or Ident), once per call: a
     // short call's callee hears its caller's Ident, which must come before its first DATA ACK.

@@ -250,7 +250,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
                 StationEvent control_event{};
                 control_event.kind = StationEventKind::ControlSent;
                 control_event.at = report.frame_end;
-                control_event.peer = calls->peer();
+                control_event.peer = job.control->to;
                 control_event.control = job.control->kind;
                 control_event.short_code = job.control->code;
                 emit(control_event);
