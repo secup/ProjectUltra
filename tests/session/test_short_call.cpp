@@ -35,10 +35,10 @@ Exchange runShortCall(Station& a, Station& b) {
     b.control.takeCalls(true);
     a.control.call(callsignOf("W1AW"));
     x.call = a.transmit(0, b.hash).value_or(OnAir{});
-    b.control.heardSignature(signatureOf(x.call, wire::SignatureKind::Call, kFrame3));
+    CHECK(hearSignature(b.control, x.call, wire::SignatureKind::Call, b.hash, kFrame3));
     x.answer = b.transmit(x.call.end, wire::kNoStation).value_or(OnAir{});
     a.control.advance(x.answer.start);
-    a.control.heardSignature(signatureOf(x.answer, wire::SignatureKind::Answer, kFrame4));
+    CHECK(hearSignature(a.control, x.answer, wire::SignatureKind::Answer, b.hash, kFrame4));
     x.request = a.transmit(x.answer.end, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(x.request));
     x.accept = b.transmit(x.request.end, a.hash).value_or(OnAir{});
@@ -52,7 +52,7 @@ ULTRA_TEST(aShortCallConnectsInFourFrames) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
     const Exchange x = runShortCall(a, b);
-    // Each signature is one 56-bit spread frame; each reply waits for the other to hear again.
+    // Each signature is one 196-bit spread frame; each reply waits for the other to hear again.
     CHECK(x.call.end - x.call.start == tx::signatureSamples(wire::SignatureKind::Call));
     CHECK(x.answer.start >= x.call.end + kDeafAfter);
     CHECK(x.request.decoded && std::holds_alternative<wire::ShortConnect>(x.request.frame.body));
@@ -92,7 +92,7 @@ ULTRA_TEST(aCalleeWaitsForFrame3AtItsCode) {
     CHECK(b.control.takesSignatureCalls());
     a.control.call(callsignOf("W1AW"));
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
-    b.control.heardSignature(signatureOf(call, wire::SignatureKind::Call, kFrame3));
+    CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3));
     CHECK(b.control.acceptance() == Acceptance::FirstContact);
     CHECK(b.control.acceptanceCode() == kFrame3);
     CHECK(!b.control.takesSignatureCalls());
@@ -105,7 +105,7 @@ ULTRA_TEST(aCallToAnotherStationIsNotAnswered) {
     b.control.takeCalls(true);
     a.control.call(callsignOf("K1JT"));
     const OnAir call = a.transmit(0, wire::kNoStation).value_or(OnAir{});
-    b.control.heardSignature(signatureOf(call, wire::SignatureKind::Call, kFrame3));
+    CHECK(!hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3));
     CHECK(b.control.state() == CallState::Idle && !b.control.takeJob());
 }
 
@@ -129,9 +129,9 @@ ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
     b.control.takeCalls(true);
     a.control.call(callsignOf("W1AW"));
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
-    b.control.heardSignature(signatureOf(call, wire::SignatureKind::Call, kFrame3));
+    CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3));
     const OnAir answer = b.transmit(call.end, wire::kNoStation).value_or(OnAir{});
-    a.control.heardSignature(signatureOf(answer, wire::SignatureKind::Answer, kFrame4));
+    CHECK(hearSignature(a.control, answer, wire::SignatureKind::Answer, b.hash, kFrame4));
     const OnAir request = a.transmit(answer.end, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(request));
     const OnAir lost = b.transmit(request.end, a.hash).value_or(OnAir{});  // never heard by A
@@ -166,7 +166,7 @@ ULTRA_TEST(aCalleeWithoutFrame3GoesBackToIdle) {
     b.control.takeCalls(true);
     a.control.call(callsignOf("W1AW"));
     const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
-    b.control.heardSignature(signatureOf(call, wire::SignatureKind::Call, kFrame3));
+    CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3));
     const OnAir answer = b.transmit(call.end, wire::kNoStation).value_or(OnAir{});
     b.control.advance(answer.end + 400 * kReplySlack);
     CHECK(b.control.state() == CallState::Idle && b.control.takesSignatureCalls());

@@ -8,12 +8,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <utility>
 #include <vector>
 
 #include "fec/codec.hpp"
 #include "fec/llr.hpp"
 #include "session/call_control.hpp"
+#include "session/control_check.hpp"
 #include "tx/control_tx.hpp"
+#include "tx/signature_tx.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
 #include "wire/signature.hpp"
@@ -116,15 +120,46 @@ inline Heard heardOf(const OnAir& air) {
     return Heard{air.frame, air.start, air.end - air.start};
 }
 
-// A signature's info as its systematic code carries it: the first 28 or 32 air bits.
-inline HeardSignature signatureOf(const OnAir& air, wire::SignatureKind kind,
-                                  wire::ControlCode named) {
+// A signature as rx reads it on a clean channel: its air bits decoded at its kind's code with the
+// awaited station's hash pinned (session::SignatureCheck). None when it does not decode: another
+// station's, the other kind, or nothing on the air.
+inline std::optional<HeardSignature> signatureOf(const OnAir& air, wire::SignatureKind kind,
+                                                 wire::StationHash awaited,
+                                                 wire::ControlCode named) {
+    const fec::CodeSpec spec = tx::signatureCode(kind);
+    if (air.air.size() != fec::airBytes(spec)) return std::nullopt;
+    std::vector<fec::Llr> llrs(spec.air_bits);
+    for (std::size_t i = 0; i < llrs.size(); ++i)
+        llrs[i] = ((air.air[i / 8] >> (7 - i % 8)) & 1U) != 0 ? -8.0F : 8.0F;
+    const bool calls = kind == wire::SignatureKind::Call;
+    const SignatureCheck check(awaited, calls, calls ? wire::kNoStation : awaited);
+    const auto accepts = [](std::span<const std::uint8_t> info, const void* context) {
+        const auto& [c, s] =
+            *static_cast<const std::pair<const SignatureCheck*, fec::CodeSpec>*>(context);
+        return (*c)(info, s);
+    };
+    const std::pair<const SignatureCheck*, fec::CodeSpec> context{&check, spec};
+    const auto pinned = wire::packSignature(
+        {kind, awaited, 0, calls ? std::nullopt : std::optional(wire::ControlCode::Bits224)});
+    const std::array<std::uint8_t, wire::kSignatureInfoBytes> values{pinned[0], pinned[1],
+                                                                     pinned[2], 0};
+    const std::array<std::uint8_t, wire::kSignatureInfoBytes> mask{0xFF, 0xFF, 0xFF, 0};
     std::array<std::uint8_t, wire::kSignatureInfoBytes> info{};
-    for (std::size_t i = 0; i < info.size(); ++i)
-        info[i] = air.air[i];
-    if (kind == wire::SignatureKind::Call) info[3] &= 0xF0;  // RS(14, 7): the 8th nibble is parity
+    fec::Codec codec(spec);
+    const fec::DecodeOutcome outcome =
+        codec.decode(llrs, {.accepts = accepts, .context = &context}, info, {values, mask});
+    if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
     const auto signature = wire::parseSignature(info, kind);
-    return {signature.value_or(wire::Signature{}), air.start, air.end - air.start, named};
+    if (!signature) return std::nullopt;
+    return HeardSignature{*signature, air.start, air.end - air.start, named};
+}
+
+// The station hears a signature it awaits, as the engine hands rx's event to session.
+inline bool hearSignature(CallControl& control, const OnAir& air, wire::SignatureKind kind,
+                          wire::StationHash awaited, wire::ControlCode named) {
+    const std::optional<HeardSignature> heard = signatureOf(air, kind, awaited, named);
+    if (heard) control.heardSignature(*heard);
+    return heard.has_value();
 }
 
 inline std::vector<CallEventKind> eventsOf(CallControl& control) {
