@@ -158,11 +158,12 @@ struct StationEvent {
     // signature names frame 3's, frame 3 names frame 4's. Empty otherwise.
     std::optional<wire::ControlCode> named;
     session::ControlJob control;  // ControlSent's
-    // FrameSent's: the DATA frames the key-down carried (0 for control and ACK key-downs), so a
-    // burst missed whole - no sync found - still counts its frames as sent.
+    // FrameSent's: the DATA frames the key-down carried, repeats in leftover slots included (0
+    // for control and ACK key-downs), so a burst missed whole still counts its frames as sent.
     std::uint32_t data_frames;
-    // Connected's and PeerIdentified's call seq; with it, Connected's setup, the same at both ends. The Connect's seq, the first DATA
-    // rung, and a short call's frame 4 code (short_call: it came up through the short exchange).
+    // Connected's and PeerIdentified's call seq. With it, Connected's setup, the same at both
+    // ends: the first DATA rung and a short call's frame 4 code (short_call: it came up through
+    // the short exchange).
     // ControlSent's short_code: the code a ShortConnect or ShortConnectAck went at.
     std::uint16_t seq;
     RungCode data_rung;
