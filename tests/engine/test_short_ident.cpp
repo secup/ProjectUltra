@@ -145,6 +145,9 @@ void checkEvents(const Transfer& pair) {
     CHECK(pair.b.identified_at.size() == 1);
     if (pair.b.identified_at.size() == 1 && pair.b.sent_at.size() >= 3)
         CHECK(pair.b.identified_at[0] < pair.b.sent_at[2]);
+    // Each key-down's DATA frames: A's one DATA burst carries the 16-byte file's one frame.
+    CHECK((pair.a.data_frames_sent == std::vector<std::uint32_t>{0, 0, 0, 1, 0}));
+    CHECK(std::ranges::all_of(pair.b.data_frames_sent, [](std::uint32_t n) { return n == 0; }));
     CHECK(pair.a.connected.size() == 1 && pair.b.connected.size() == 1);
     if (pair.a.connected.size() != 1 || pair.b.connected.size() != 1) return;
     const StationEvent& at_a = pair.a.connected[0];

@@ -123,6 +123,8 @@ enum class StationEventKind : std::uint8_t {
     ControlSent,
     // The call's peer proved its callsign (its Connect, ConnectAck or Ident), once per call: a
     // short call's callee hears its caller's Ident, which must come before its first DATA ACK.
+    // `seq` names the call: on a renewed call it is emitted at the decode, ahead of the old
+    // call's Disconnected and the new one's Connected, so match it by seq, not by order.
     PeerIdentified,
 };
 
@@ -156,7 +158,10 @@ struct StationEvent {
     // signature names frame 3's, frame 3 names frame 4's. Empty otherwise.
     std::optional<wire::ControlCode> named;
     session::ControlJob control;  // ControlSent's
-    // Connected's: the call's setup, the same at both ends. The Connect's seq, the first DATA
+    // FrameSent's: the DATA frames the key-down carried (0 for control and ACK key-downs), so a
+    // burst missed whole - no sync found - still counts its frames as sent.
+    std::uint32_t data_frames;
+    // Connected's and PeerIdentified's call seq; with it, Connected's setup, the same at both ends. The Connect's seq, the first DATA
     // rung, and a short call's frame 4 code (short_call: it came up through the short exchange).
     // ControlSent's short_code: the code a ShortConnect or ShortConnectAck went at.
     std::uint16_t seq;
