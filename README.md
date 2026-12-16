@@ -185,7 +185,7 @@ Each study registers its seed block on its PR before it runs; no seed is used tw
 75390 (rate's rung-2 curves: fit 75201-75290, held-out 75301-75390); 54201-55400 are reserved for
 the first-arrival run and 72001-74000 are the Connect study's (#266).
 S4 reserves 75401-75600 for paired render timings (the desktop run) and 75601-75800 for the same
-timings on the Pi 5. 75801-76000 is spent (a one-seed smoke used 75903). S5a reserves
+timings on the Pi 5. 75801-75805 are S4a-2's stream A/B (Windows), 75903 a one-seed smoke; 75806-76000 are unused. S5a reserves
 76001-76100 for smoke and tuning and 76101-78000 for its acceptance A/B. The next free block
 starts at 78001. The short call study's per-trial streams
 are 1,000,000-1,099,999 (docs/study/short_call, one seed a trial, tagged fit or validation).
