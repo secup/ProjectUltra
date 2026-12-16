@@ -65,6 +65,15 @@ def seed_blocks(blocks):
     return nominal_95(diffs)
 
 
+def wilson(k, n):
+    """The 95 % Wilson score interval of k in n (n > 0): sweep::wilson (statistics.hpp)."""
+    z = 1.959964  # the standard normal's two-sided 95 % point
+    p = k / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
 def held_logit(failures, frames):
     """A point's FER held half a frame inside 0 and 1, as a log-odds (sweep::crossingDb's)."""
     held = min(max(failures / frames, 0.5 / frames), 1.0 - 0.5 / frames)

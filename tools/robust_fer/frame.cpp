@@ -144,7 +144,7 @@ bool wireAccepts(std::span<const std::uint8_t> info, const CallKeys& keys) {
 }
 
 FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint8_t> block,
-                  double chirp_start, const CallKeys& keys) {
+                  double chirp_start, const CallKeys& keys, const rx::RobustShape& shape) {
     const auto at_chirp = [chirp_start](const rx::RxEvent& event) {
         return event.member == 0 && std::abs(static_cast<double>(event.evidence.start) -
                                              chirp_start) <= kFoundToleranceSamples;
@@ -168,6 +168,9 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
     result.found = true;
     result.iterations = own->outcome.iterations;
     result.snr_read_db = own->evidence.channel_snr_db;
+    if (rx::sameShape({.modulation = own->modulation, .code = own->code}, shape))
+        result.reading = sweep::FrameReading{.bit_information = own->evidence.bit_information,
+                                             .carrier_snr_db = own->evidence.carrier_snr_db};
     return result;
 }
 
@@ -219,7 +222,7 @@ FrameResult FrameRunner::run(std::uint64_t seed) const {
     const sim::LinkTruth truth = air.truth(0, 1);
     const double chirp_start =
         truth.clock_ratio * static_cast<double>(kLeadSamples) + truth.offset_samples;
-    FrameResult result = judge(listener.events, block, chirp_start, keys);
+    FrameResult result = judge(listener.events, block, chirp_start, keys, shape_);
     result.rx_s = listener.rx_s;
     result.longest_push_s = listener.longest_push_s;
     return result;
