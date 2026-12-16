@@ -222,7 +222,7 @@ Arm Runner::read(std::span<const dsp::Complex> stream, const Truth& truth,
     if (locks.empty()) return score(truth, locks, {});
     const double start = cpuSeconds();
     const rx::OfdmCandidate candidate{&tables_, &codec_};
-    const auto crc = [key = checkKey()](std::span<const std::uint8_t> info) {
+    const auto crc = [key = checkKey()](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
         return wire::infoBlockAccepts(info, &key);
     };
     rx::OfdmFrameReader reader(front_, std::span(&candidate, 1), locks.front().origin, crc);

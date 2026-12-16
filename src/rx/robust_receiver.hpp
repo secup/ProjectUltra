@@ -32,14 +32,14 @@
 
 namespace ultra::rx {
 
-// Bits a station knows of an expected frame before decoding it, for one block size: the block as
+// Bits a station knows of an expected frame before decoding it, for one code: the block as
 // fec decodes it (whitened content, then the CRC), MSB-first; a mask bit of 1 marks a known bit.
 // A caller awaiting its ConnectAck knows 248 of its 320 bits. Pinned bits are certain, so the
 // acceptance tests only the free ones: its check (wire's CRC) must lie among them. A block known
 // in full leaves it nothing to refuse, and would pass any frame of its size, of either modulation
 // or a stale one: the receiver drops it, and decodes such a frame free.
 struct KnownBlock {
-    std::size_t info_bits = 0;
+    fec::CodeSpec code{};
     std::vector<std::uint8_t> values;  // info_bits / 8 bytes
     std::vector<std::uint8_t> mask;    // info_bits / 8 bytes
 };
@@ -59,7 +59,7 @@ struct BurstExpectation {
 };
 
 // What a station expects from a frame: the acceptance it must pass, what it knows of it (at most
-// one KnownBlock per block size), and whether a chirp may head a burst.
+// one KnownBlock per code), and whether a chirp may head a burst.
 struct Expectation {
     Acceptance accepts;
     std::vector<KnownBlock> known;
@@ -99,9 +99,9 @@ class RobustReceiver {
 
     // Frames whose chirp starts at or after stream sample `from` are judged by `expected`. A frame
     // whose first shape was already tried keeps the expectation it was tried with: set it before
-    // the frame can arrive (a station sets its reply's when it sends). A shape of a known block's
-    // size is decoded with those bits pinned first, then free: the frame may be another one of
-    // that size (a crossed Connect where a ConnectAck is awaited). Under a burst expectation, a
+    // the frame can arrive (a station sets its reply's when it sends). A shape with a known block's
+    // code is decoded with those bits pinned first, then free: the frame may be another one with
+    // that code (a crossed Connect where a ConnectAck is awaited). Under a burst expectation, a
     // chirp whose frame decodes as the burst's shape, or as no shape (a lost first member), is
     // followed by its later members, each read as the burst's shape at its place and reported in
     // turn with its index; one that decodes as another shape (a control frame) has none.
@@ -281,7 +281,7 @@ class RobustReceiver {
     std::array<std::shared_ptr<PriorPool>, 2> prior_pools_{};
     std::vector<RobustShape> shapes_;               // shortest on the air first
     std::vector<fec::Codec> codecs_;                // one per shape
-    fec::InfoCheck check_;                          // the candidate being tried's acceptance
+    const Acceptance* accepts_ = nullptr;           // the candidate being tried's acceptance
     const KnownBlock* known_ = nullptr;             // and what it knows of the shape tried
     std::vector<ScheduledAcceptance> acceptances_;  // ascending from, the first from the start
     std::size_t next_epoch_ = 1;

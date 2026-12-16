@@ -36,7 +36,7 @@ Transmission twoFrames() {
 }
 
 Acceptance only(const std::vector<std::uint8_t>& block) {
-    return [&block](std::span<const std::uint8_t> info) {
+    return [&block](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
         return std::equal(info.begin(), info.end(), block.begin(), block.end());
     };
 }
@@ -160,7 +160,9 @@ ULTRA_TEST(aRefusedFrameWaitsForItsLongestShape) {
         sent.frame_starts[0] + heard.delay +
         2 * static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp)) +
         phy::robustSymbols(Modulation::Fsk16, 1296) * phy::kRobustSymbolSamples;
-    const Acceptance refuses = [](std::span<const std::uint8_t>) { return false; };
+    const Acceptance refuses = [](std::span<const std::uint8_t>, const fec::CodeSpec&) {
+        return false;
+    };
     for (const bool complete : {false, true}) {
         RobustReceiver receiver(sync::kWideChirp, kEngineShapes, refuses);
         const auto by = complete ? static_cast<std::size_t>(static_cast<SampleTime>(longest_end) +

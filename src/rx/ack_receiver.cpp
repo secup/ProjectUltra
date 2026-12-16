@@ -51,10 +51,6 @@ bool oneTiming(std::size_t a, std::size_t b) {
     return (a > b ? a - b : b - a) <= kRefineSteps;
 }
 
-bool callAcceptance(std::span<const std::uint8_t> info, const void* context) {
-    return (*static_cast<const Acceptance*>(context))(info);
-}
-
 // The chance that noise alone, anywhere in a window, clears a level: the sync's, which then decodes
 // early, at most twice where it decoded once, so the check's false accepts on noise rise by at
 // most this share; the word's, which then sets the timing (AckReceiver::timing).
@@ -306,8 +302,7 @@ AckEvent AckReceiver::decodeAt(const AckWindow& window, SampleTime start, Sample
     const phy::FrameQuality quality = demodulator_.demodulate(history_, grid, window.cfo_hz, llrs_);
     event.carrier_snr_db = carrierSnrDb(quality);
     std::vector<std::uint8_t> info(code_.info_bits / 8);
-    event.outcome =
-        codec_.decode(llrs_, {.accepts = callAcceptance, .context = &window.accepts}, info);
+    event.outcome = CheckedDecoder{codec_, window.accepts}.decode(llrs_, info);
     event.decoded = event.outcome.stop == fec::DecodeStop::Accepted;
     if (event.decoded) event.info = std::move(info);
     return event;

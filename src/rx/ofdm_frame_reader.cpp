@@ -16,10 +16,6 @@ namespace {
 // seeds by the predeclared calibration (ofdm_fer --extrinsic-scale; phy.md, The choice).
 constexpr double kRereadExtrinsicScale = 1.0;
 
-bool acceptsBlock(std::span<const std::uint8_t> info, const void* context) {
-    return (*static_cast<const Acceptance*>(context))(info);
-}
-
 // The candidates' indices, shortest first (ties in the caller's order): the airtime order.
 std::vector<std::size_t> airtimeOrder(std::span<const OfdmCandidate> candidates) {
     std::vector<std::size_t> order(candidates.size());
@@ -197,8 +193,7 @@ bool OfdmFrameReader::decodeAt(Grid& grid, std::size_t candidate, OfdmDecode whi
     // The named DATA member's primary keeps its decoder's posterior for a soft re-read.
     std::vector<float> posterior(rereadable(candidate, which) ? llrs.size() : 0);
     const fec::DecodeOutcome outcome =
-        codec.decode(llrs, {.accepts = acceptsBlock, .context = &accepts_}, info,
-                     candidates_[candidate].known, posterior);
+        CheckedDecoder{codec, accepts_}.decode(llrs, info, candidates_[candidate].known, posterior);
     if (!posterior.empty()) {
         named_llrs_ = llrs;
         named_posterior_ = std::move(posterior);
@@ -273,8 +268,8 @@ bool OfdmFrameReader::reread() {
     phy::ofdmLlrs(tables, soft, llrs);
     std::vector<std::uint8_t> info(frame.codec->spec().info_bits / 8);
     ++decision_.fec_attempts;
-    const fec::DecodeOutcome outcome = frame.codec->decode(
-        llrs, {.accepts = acceptsBlock, .context = &accepts_}, info, frame.known);
+    const fec::DecodeOutcome outcome =
+        CheckedDecoder{*frame.codec, accepts_}.decode(llrs, info, frame.known);
     if (outcome.stop != fec::DecodeStop::Accepted) return false;
     decision_.reread_accepted = true;
     decision_.accepted = index_[named_];

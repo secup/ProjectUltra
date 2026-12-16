@@ -73,7 +73,7 @@ ULTRA_TEST(aRateChangeKeepsChannelEvidenceButARedialDropsIt) {
     const auto shapes = stationShapes();
     rx::RobustReceiver receiver(
         sync::kWideChirp, shapes,
-        acceptanceFor(session::Acceptance::FirstContact, kAnswerer, kCaller));
+        session::ControlCheck(session::Acceptance::FirstContact, kAnswerer, kCaller));
     rx::AckReceiver acks(tx::kAckCode);
     ReceiverRequest call{};
     call.acceptance = {session::Acceptance::FromPeer, kCaller, 0, kSeq};

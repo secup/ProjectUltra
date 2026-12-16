@@ -209,7 +209,8 @@ void OfdmBurstReader::startFrame() {
             OfdmReaderOptions{.pooled = pooled, .budget = readBudget(), .costs = costs});
     } else {
         candidate.known = {.values = decoder_->head.values, .mask = decoder_->head.mask};
-        const auto accepts = [burst = decoder_.get()](std::span<const std::uint8_t> info) {
+        const auto accepts = [burst = decoder_.get()](std::span<const std::uint8_t> info,
+                                                      const fec::CodeSpec&) {
             return burst->parse(info).has_value();
         };
         reader_.emplace(

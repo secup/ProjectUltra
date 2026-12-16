@@ -80,7 +80,7 @@ std::optional<wire::AckWord> readAck(std::span<const float> audio, std::uint32_t
     reader.expect({.from = sync,
                    .to = sync,
                    .cfo_hz = 0.0,
-                   .accepts = [key](std::span<const std::uint8_t> block) {
+                   .accepts = [key](std::span<const std::uint8_t> block, const fec::CodeSpec&) {
                        return wire::ackAccepts(block, &key);
                    }});
     std::vector<rx::AckEvent> heard;

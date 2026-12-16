@@ -96,7 +96,7 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
                            std::optional<rx::ReadBudget> read_budget)
     : me_(me),
       peer_(setup.peer),
-      control_key_(wire::pairKey(setup.peer, me)),
+      control_(session::Acceptance::FromPeer, me, setup.peer),
       data_key_(wire::dataKey(wire::pairKey(setup.peer, me), setup.seq)),
       ack_key_(wire::ackKey(wire::pairKey(me, setup.peer), setup.seq)),
       timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},
@@ -267,13 +267,12 @@ std::pair<std::optional<RungCode>, std::optional<RungCode>> DataReceiver::marks(
 rx::Expectation DataReceiver::expectation() const {
     rx::Expectation expected;
     expected.read_budget = read_budget_;
-    const std::uint32_t control = control_key_;
     const std::uint32_t data = data_key_;
     // A DATA block of any rung under the call's data key (an OFDM call's rung moves with its
-    // descriptor), anything else under the pair's control key.
-    expected.accepts = [control, data](std::span<const std::uint8_t> info) {
-        return isDataBlock(info.size()) ? wire::infoBlockAccepts(info, &data)
-                                        : wire::infoBlockAccepts(info, &control);
+    // descriptor). A control frame still needs the code for its kind.
+    expected.accepts = [control = control_, data](std::span<const std::uint8_t> info,
+                                                  const fec::CodeSpec& code) {
+        return isDataBlock(info.size()) ? wire::infoBlockAccepts(info, &data) : control(info, code);
     };
     // An OFDM call: a burst headed by the anchor in the order the commander's mark names, its
     // descriptor naming the rung, the commander's rung read on its loss. The sender keeps to the

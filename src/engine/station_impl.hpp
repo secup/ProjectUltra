@@ -259,8 +259,6 @@ struct StationCore::Impl {
 
 std::vector<rx::RobustShape> controlShapes();
 std::vector<rx::RobustShape> stationShapes();
-rx::Acceptance acceptanceFor(session::Acceptance kind, wire::StationHash me,
-                             wire::StationHash peer);
 // The station whose receiver applies a request: who it is, and its time to read (readBudget; rx.md,
 // Read budget).
 struct ReadingStation {

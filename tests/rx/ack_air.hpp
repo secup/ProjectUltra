@@ -53,7 +53,9 @@ inline SentAck ackAt(std::size_t offset, std::uint64_t seed) {
 
 // wire's check under `key`, the key held by value (the acceptance outlives the caller's frame).
 inline Acceptance ackUnder(std::uint32_t key) {
-    return [key](std::span<const std::uint8_t> block) { return wire::ackAccepts(block, &key); };
+    return [key](std::span<const std::uint8_t> block, const fec::CodeSpec&) {
+        return wire::ackAccepts(block, &key);
+    };
 }
 
 // The window's events under `accepts`, the audio pushed `chunk` samples at a time (0: at once),

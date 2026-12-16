@@ -12,6 +12,7 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "session/control_check.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/reply_timing.hpp"
@@ -65,11 +66,6 @@ struct CallEvent {
     CallEventKind kind;
     wire::StationHash peer;
 };
-
-// What rx should accept: nothing, a Connect to this station from anyone
-// (wire::firstContactAccepts), or the peer's frames (wire::infoBlockAccepts with pairKey(peer,
-// me)). Robust long control frames, 16-FSK and DBPSK, in every case.
-enum class Acceptance : std::uint8_t { None, FirstContact, FromPeer };
 
 enum class CallRole : std::uint8_t { Caller, Answerer };
 

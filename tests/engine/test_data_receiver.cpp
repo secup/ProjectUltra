@@ -167,21 +167,25 @@ ULTRA_TEST(theExpectationAcceptsEachFrameUnderItsKey) {
     const engine::DataReceiver receiver(answererSetup(), kB);
     const rx::Expectation expected = receiver.expectation();
     const std::vector<std::uint8_t> payload(10, 1);
-    CHECK(expected.accepts(dataBlock(3, payload)));
+    const auto data = rx::robustDataShape(*rungOfCode(session::kFirstDataRung)).code;
+    CHECK(expected.accepts(dataBlock(3, payload), data));
     // A data block under the control key, or a control block under the data key, fails.
     std::vector<std::uint8_t> content(wire::contentBytes(rx::kDataInfoBits / 8));
     wire::packData({.seq = 3, .offset = 0, .epoch_rebase = false, .move_epoch = 0}, payload,
                    content);
     std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
     wire::sealInfoBlock(content, wire::pairKey(kA, kB), block);
-    CHECK(!expected.accepts(block));
+    CHECK(!expected.accepts(block, data));
     const wire::ControlFrame disconnect{
         .seq = kSeq, .from = kA, .to = kB, .body = wire::Disconnect{}};
     std::vector<std::uint8_t> control(wire::controlContentBytes(disconnect.body));
     wire::packControl(disconnect, control);
     std::vector<std::uint8_t> control_block(control.size() + wire::kCrcBytes);
     wire::sealInfoBlock(control, wire::pairKey(kA, kB), control_block);
-    CHECK(expected.accepts(control_block));
+    const auto code = tx::controlCode(Modulation::Fsk16, control.size());
+    CHECK(expected.accepts(control_block, code));
+    CHECK(!expected.accepts(control_block, {.info_bits = code.info_bits, .air_bits = 224}));
+    CHECK(!expected.accepts(control_block, {.info_bits = code.info_bits, .air_bits = 336}));
     // Rung 1 on mark 0, nothing yet on mark 1, and every robust shape for a step-down.
     CHECK(expected.burst.has_value() && expected.burst->members == 1);
     CHECK(!expected.down_up_burst.has_value());

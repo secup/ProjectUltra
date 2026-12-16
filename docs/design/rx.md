@@ -33,8 +33,10 @@ robust receiver; OFDM members (M4) join the same steps.
 - `rx/data_shape.hpp`: `robustDataShape(rung)`, a data frame's shape on a robust rung
   (`kDataInfoBits` = 480 at the rung's rate; Data shapes, below).
 - `rx/robust_receiver.hpp`: `RobustShape {modulation, code}`, a frame the receiver may meet after
-  a chirp; `Acceptance`, what a decoded block must pass (a value: wire's key check, or the
-  first-contact check, captured with its key); `RobustReceiver(geometry, shapes, accepts)`;
+  a chirp. `Acceptance(info, code)` judges the block with the decoding codec's own
+  `CodeSpec`. This applies to every iteration, including known bits, retries, joins and
+  soft rereads. Refusal leaves longer shapes in the search. The receiver exposes
+  `RobustReceiver(geometry, shapes, accepts)`;
   `push(audio, events)`; `finish(events)` when a recording ends; `bufferedSamples()`;
   - `setAcceptance(accepts, from)`: frames whose chirp starts at or after stream sample `from` are
     judged by `accepts`. Each frame takes the acceptance in force at its chirp's start when
@@ -46,10 +48,10 @@ robust receiver; OFDM members (M4) join the same steps.
     station sets its reply's acceptance when it sends. Each call opens an epoch: refused
     receptions join only within theirs (below).
   - `setExpectation({accepts, known}, from)`: `setAcceptance` with what the station knows of the
-    frame it awaits: `KnownBlock {info_bits, values, mask}` per block size, the block as fec
+    frame it awaits: `KnownBlock {code, values, mask}` per code, the block as fec
     decodes it (whitened content, then the CRC; MSB-first; mask 1 = known), built by
-    `wire::knownBlock`. A shape of a known block's size is decoded with those bits pinned first,
-    then free, so another frame of that size (a crossed Connect where a ConnectAck is awaited)
+    `wire::knownBlock`. Both information bits and air bits must match. Decode first with the
+    known bits pinned, then free, so another frame of that code (a crossed Connect where a ConnectAck is awaited)
     still decodes; a joined decode is tried the same way. Pinned bits are certain, so the
     acceptance tests only the free ones and its check (wire's CRC) must lie among them; a block
     known in full would pass any frame of its size (the long DBPSK attempt took a long 16-FSK

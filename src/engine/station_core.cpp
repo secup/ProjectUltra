@@ -41,25 +41,6 @@ std::vector<rx::RobustShape> stationShapes() {
     return shapes;
 }
 
-rx::Acceptance acceptanceFor(session::Acceptance kind, wire::StationHash me,
-                             wire::StationHash peer) {
-    switch (kind) {
-        case session::Acceptance::FirstContact:
-            return [me](std::span<const std::uint8_t> info) {
-                return wire::firstContactAccepts(info, &me);
-            };
-        case session::Acceptance::FromPeer: {
-            const std::uint32_t key = wire::pairKey(peer, me);
-            return [key](std::span<const std::uint8_t> info) {
-                return wire::infoBlockAccepts(info, &key);
-            };
-        }
-        case session::Acceptance::None:
-            break;
-    }
-    return [](std::span<const std::uint8_t> /*info*/) { return false; };
-}
-
 namespace {
 
 StationEventKind stationEventOf(session::CallEventKind kind) {
@@ -83,7 +64,7 @@ StationCore::Impl::Impl(const StationSettings& s)
       me(wire::hashCallsign(s.callsign)),
       playout(s.keying, kQueuedKeyDowns),
       shapes(stationShapes()),
-      receiver(sync::kWideChirp, shapes, acceptanceFor(session::Acceptance::None, me, me)),
+      receiver(sync::kWideChirp, shapes, session::ControlCheck(session::Acceptance::None, me, me)),
       acks(tx::kAckCode),
       render_cache(s.peak) {
     assert(validStationSettings(s));

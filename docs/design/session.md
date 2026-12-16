@@ -138,6 +138,11 @@ There is no PING, so the caller has no reading of the channel before its first f
 
 ## What rx listens for
 
+`ControlCheck` checks the candidate during decoding. First contact requires a valid
+Connect to this station on its full code. From a peer, the directional pair key must pass
+and the control must parse. In both cases the information length and transmitted length
+must agree with `tx::controlCode` for that kind. The same rule applies during DATA.
+
 `rx::RobustReceiver` tries every shape it is given on every chirp it finds, so each extra shape
 costs one demodulation and one decode per chirp. The shapes and the `InfoCheck` change with the
 state:

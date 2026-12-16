@@ -161,8 +161,9 @@ then). Every period has the first one's size. One `period()`:
 - each `KeyDownReport` becomes a `Sent`; commands (`call`, `hangUp`) run in the order given; the
   held `decidedThrough()` values become `advance()`;
 - a change of `CallControl::acceptance()` becomes `RobustReceiver::setAcceptance` from the stream's
-  next unconsumed sample: `wire::firstContactAccepts` with the station's hash,
-  `wire::infoBlockAccepts` with `pairKey(peer, me)`, or nothing. A chirp found before keeps the
+  next unconsumed sample. The call and the DATA receiver use `session::ControlCheck`
+  for control frames, including their code and pair key. DATA keeps the key derived
+  from the call sequence. A chirp found before keeps the
   acceptance it was found under. A change to a peer's frames (a call begun or answered, or a
   renewed call: the same peer, another call seq, `CallControl::callSeq`) opens a session:
   `RobustReceiver::newSession` from the same sample, so the drift model starts again for the

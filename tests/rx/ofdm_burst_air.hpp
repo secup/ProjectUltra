@@ -76,10 +76,11 @@ inline OfdmBurstExpectation burstExpectation(const phy::OfdmGeometry& geometry,
 
 inline Expectation expect(const phy::OfdmGeometry& geometry, sync::ChirpOrder order,
                           std::size_t members, std::uint16_t call = kCall) {
-    const auto data = [key = keyFor(call)](std::span<const std::uint8_t> block) {
+    const auto data = [key = keyFor(call)](std::span<const std::uint8_t> block,
+                                           const fec::CodeSpec&) {
         return wire::infoBlockAccepts(block, &key);
     };
-    return {.accepts = [](std::span<const std::uint8_t>) { return false; },
+    return {.accepts = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; },
             .known = {},
             .ofdm_burst = burstExpectation(geometry, order, members, data)};
 }

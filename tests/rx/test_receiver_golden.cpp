@@ -121,7 +121,7 @@ std::vector<float> perturbed(std::span<const float> audio, std::uint64_t seed) {
 }
 
 // The events of `audio` (`sent` over the air) by a receiver expecting a station's shapes and
-// knowing `known` of the blocks of its size; every decoded block is one that was sent.
+// knowing `known` of the blocks of its code; every decoded block is one that was sent.
 Golden eventsOf(const Transmission& sent, std::span<const float> audio,
                 const std::vector<KnownBlock>& known) {
     const std::vector<RobustShape> shapes = stationShapes();
@@ -281,9 +281,8 @@ ULTRA_TEST(goldenPinnedAndJoinedSpread) {
     const std::vector<std::uint8_t> block = test::randomInfo(shape.code.info_bits / 8, 7600);
     for (int copy = 0; copy < 2; ++copy)
         test::appendBlock(sent, shape.modulation, shape.code, 1.0, block);
-    KnownBlock known{.info_bits = shape.code.info_bits,
-                     .values = block,
-                     .mask = std::vector<std::uint8_t>(block.size(), 0)};
+    KnownBlock known{
+        .code = shape.code, .values = block, .mask = std::vector<std::uint8_t>(block.size(), 0)};
     for (std::size_t b = 0; b < 8; ++b)
         known.mask[b] = 0xFF;
     const Hearings actual = receive(sent, Air{.snr_db = -17.5, .seed = 1}, {known});

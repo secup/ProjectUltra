@@ -42,7 +42,9 @@ struct MeterFrame {
         const OfdmOrigin origin{
             .first = 0., .stride = stride, .chirp_cfo_hz = dial, .phantom_bound_hz = 0.};
         const OfdmCandidate one{.tables = &tables, .codec = &codec};
-        const auto refuse = [](std::span<const std::uint8_t>) { return false; };
+        const auto refuse = [](std::span<const std::uint8_t>, const fec::CodeSpec&) {
+            return false;
+        };
         OfdmFrameReader reader(front, std::span(&one, 1), origin, refuse);
         return reader.finish(stream, 0);
     }

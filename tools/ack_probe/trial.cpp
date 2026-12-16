@@ -131,9 +131,10 @@ AckTrial ackTrial(const Channel& channel, std::uint64_t seed) {
     SentAck sent = sentAck(channel, seed, random);
     const Heard heard = overTheAir(std::move(sent.audio), channel, random);
     const std::vector<std::uint8_t>& info = sent.info;
-    const Listened listened = listen(heard, channel, [&info](std::span<const std::uint8_t> block) {
-        return std::equal(block.begin(), block.end(), info.begin(), info.end());
-    });
+    const Listened listened =
+        listen(heard, channel, [&info](std::span<const std::uint8_t> block, const fec::CodeSpec&) {
+            return std::equal(block.begin(), block.end(), info.begin(), info.end());
+        });
     if (listened.events.size() != 1) throw notOneEvent(seed, listened.events.size());
     const rx::AckEvent& event = listened.events.front();
     const SampleTime truth = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(sent.offset) +
@@ -153,10 +154,11 @@ NoiseTrial noiseTrial(const Channel& channel, std::uint64_t seed, bool mismatche
     std::vector<float> audio = mismatched ? sentAck(channel, seed, random).audio : silence(channel);
     const Heard heard = overTheAir(std::move(audio), channel, random);
     NoiseTrial trial;
-    const Listened listened = listen(heard, channel, [&trial](std::span<const std::uint8_t> block) {
-        trial.offered.emplace_back(block.begin(), block.end());
-        return false;
-    });
+    const Listened listened =
+        listen(heard, channel, [&trial](std::span<const std::uint8_t> block, const fec::CodeSpec&) {
+            trial.offered.emplace_back(block.begin(), block.end());
+            return false;
+        });
     trial.events = listened.events.size();
     if (!listened.events.empty()) {
         trial.sync = listened.events.front().sync;

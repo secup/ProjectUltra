@@ -45,7 +45,7 @@ constexpr std::uint16_t kCallSeq = 1;
 rx::Expectation expectationOf(const rx::RobustShape& shape, const CallKeys& keys,
                               const std::optional<rx::ReadBudget>& read_budget) {
     rx::Expectation expected;
-    expected.accepts = [keys](std::span<const std::uint8_t> info) {
+    expected.accepts = [keys](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
         const std::uint32_t key = info.size() * 8 == rx::kDataInfoBits ? keys.data : keys.control;
         return wire::infoBlockAccepts(info, &key);
     };

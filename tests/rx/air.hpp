@@ -157,7 +157,7 @@ inline std::vector<float> throughCard(const std::vector<float>& audio, double pp
 
 // The acceptance of a test: the block is one of `infos` (which must outlive the receiver).
 inline rx::Acceptance sentBlocks(const std::vector<std::vector<std::uint8_t>>& infos) {
-    return [&infos](std::span<const std::uint8_t> info) {
+    return [&infos](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
         return std::any_of(infos.begin(), infos.end(), [&](const std::vector<std::uint8_t>& sent) {
             return std::equal(info.begin(), info.end(), sent.begin(), sent.end());
         });

@@ -125,7 +125,7 @@ ULTRA_TEST(theAckWindowIsWhereRxFindsTheSync) {
                                     .drive = wire::DriveAdvice::Hold,
                                     .move_epoch = 0},
                       wire::ackKey(wire::pairKey(kB, kA), kSeq));
-    CHECK(window.accepts(ours));
+    CHECK(window.accepts(ours, tx::kAckCode));
     const std::array<std::uint8_t, wire::kAckBlockBytes> reversed =
         wire::sealAck(wire::AckWord{.type = wire::AckType::Ack,
                                     .group = 1,
@@ -134,7 +134,7 @@ ULTRA_TEST(theAckWindowIsWhereRxFindsTheSync) {
                                     .drive = wire::DriveAdvice::Hold,
                                     .move_epoch = 0},
                       wire::ackKey(wire::pairKey(kA, kB), kSeq));
-    CHECK(!window.accepts(reversed));  // an ACK in the other direction
+    CHECK(!window.accepts(reversed, tx::kAckCode));  // an ACK in the other direction
 }
 
 ULTRA_TEST(onlyAnAckThatAnswersTheBurstIsEvidence) {

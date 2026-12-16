@@ -182,12 +182,13 @@ tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
 rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz) {
     const link::ReplyWindow window = turns_->sent(frame_end);
     const std::uint32_t key = ack_key_;
-    return rx::AckWindow{.from = tx::ackSyncOfAudioStart(window.earliest) + input_latency,
-                         .to = tx::ackSyncOfAudioStart(window.latest) + input_latency,
-                         .cfo_hz = cfo_hz,
-                         .accepts = [key](std::span<const std::uint8_t> info) {
-                             return wire::ackAccepts(info, &key);
-                         }};
+    return rx::AckWindow{
+        .from = tx::ackSyncOfAudioStart(window.earliest) + input_latency,
+        .to = tx::ackSyncOfAudioStart(window.latest) + input_latency,
+        .cfo_hz = cfo_hz,
+        .accepts = [key](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
+            return wire::ackAccepts(info, &key);
+        }};
 }
 
 bool DataSender::closedBy(const rx::AckEvent& event) {

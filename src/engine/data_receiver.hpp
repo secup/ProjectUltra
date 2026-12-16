@@ -121,7 +121,7 @@ class DataReceiver {
 
     wire::StationHash me_;
     wire::StationHash peer_;
-    std::uint32_t control_key_;
+    session::ControlCheck control_;
     std::uint32_t data_key_;
     std::uint32_t ack_key_;
     link::PeerTiming timing_;

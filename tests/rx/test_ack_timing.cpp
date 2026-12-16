@@ -52,7 +52,8 @@ double timingError(const AckEvent& event, const SentAck& sent, const Heard& hear
 // The blocks a window's decodes offer the check on `heard`, the window `width` samples wide.
 std::size_t blocksOffered(const Heard& heard, std::size_t width) {
     std::size_t offered = 0;
-    const Acceptance counts = [&offered](std::span<const std::uint8_t>) {
+    const Acceptance counts = [&offered](std::span<const std::uint8_t>, const fec::CodeSpec& code) {
+        CHECK(sameCode(code, test::kAckCode));
         ++offered;
         return false;
     };

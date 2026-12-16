@@ -200,7 +200,7 @@ ULTRA_TEST(theEventComesByItsLagWhateverThePushes) {
         static_cast<SampleTime>(kAckLead) + static_cast<SampleTime>(heard.delay);
     const SampleTime to = open + static_cast<SampleTime>(kAckWindow);
     const auto ack = static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits));
-    const auto refuse = [](std::span<const std::uint8_t>) { return false; };
+    const auto refuse = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; };
     for (const bool decodes : {false, true}) {
         AckReceiver receiver(kAckCode);
         receiver.expect({.from = open,

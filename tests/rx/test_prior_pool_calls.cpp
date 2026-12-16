@@ -42,15 +42,16 @@ Transmission transmission(Direction direction, std::uint16_t seq, std::size_t co
     if (direction == Direction::Reverse) std::swap(descriptor.from, descriptor.to);
     const auto key = wire::dataKey(wire::pairKey(descriptor.from, descriptor.to), seq);
     auto sent = render(kGeometry, kOrder, count, {.descriptor = descriptor, .data_key = key});
-    const auto accepts = [key](std::span<const std::uint8_t> block) {
+    const auto accepts = [key](std::span<const std::uint8_t> block, const fec::CodeSpec&) {
         return wire::infoBlockAccepts(block, &key);
     };
     auto burst = burstExpectation(kGeometry, kOrder, count, accepts);
     burst.from = descriptor.from;
     burst.to = descriptor.to;
-    Expectation expected{.accepts = [](std::span<const std::uint8_t>) { return false; },
-                         .known = {},
-                         .ofdm_burst = std::move(burst)};
+    Expectation expected{
+        .accepts = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; },
+        .known = {},
+        .ofdm_burst = std::move(burst)};
     // Give the final member time to be decided before changing the expectation.
     sent.audio.resize(sent.audio.size() + static_cast<std::size_t>(kSampleRateHz));
     auto heard =
@@ -60,7 +61,7 @@ Transmission transmission(Direction direction, std::uint16_t seq, std::size_t co
 
 struct Listener {
     RobustReceiver rx{sync::ofdmChirp(kGeometry), kShapes,
-                      [](std::span<const std::uint8_t>) { return false; }};
+                      [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; }};
     SampleTime at = 0;
 
     void skip(const Transmission& sent) {

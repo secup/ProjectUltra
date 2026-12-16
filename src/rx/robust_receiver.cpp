@@ -21,10 +21,6 @@ namespace {
 // never a false frame (the InfoCheck refuses it).
 constexpr double kFalseSweepsPerHour = 1.0;
 
-bool acceptsBlock(std::span<const std::uint8_t> info, const void* accepts) {
-    return (*static_cast<const Acceptance*>(accepts))(info);
-}
-
 // A job's frames go back to back (tx::renderJob), so the next frame's chirp starts at this one's
 // end; its timing errs by the paths' spread and filter tails, which kGapGuardSamples bounds.
 constexpr auto kNextChirpSlack = static_cast<SampleTime>(sync::kGapGuardSamples);
@@ -35,7 +31,6 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
                                std::span<const RobustShape> shapes, Acceptance accepts)
     : geometry_(geometry),
       shapes_(shapes.begin(), shapes.end()),
-      check_{.accepts = acceptsBlock, .context = nullptr},
       acceptances_{{.from = std::numeric_limits<SampleTime>::min(),
                     .expected = {.accepts = std::move(accepts), .known = {}},
                     .epoch = 0}},
@@ -277,10 +272,10 @@ void RobustReceiver::tryFirstShape(Candidate& candidate, double length,
 }
 
 void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) {
-    check_.context = &candidate.expected.accepts;
+    accepts_ = &candidate.expected.accepts;
     known_ = nullptr;
     for (const KnownBlock& known : candidate.expected.known) {
-        if (known.info_bits == shapes_[shape].code.info_bits) known_ = &known;
+        if (sameCode(known.code, shapes_[shape].code)) known_ = &known;
     }
 }
 

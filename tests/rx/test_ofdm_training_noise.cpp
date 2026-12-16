@@ -142,7 +142,7 @@ OfdmDecision decode(const phy::OfdmTables& tables, fec::Codec& codec, const Rece
     phy::OfdmFrontEnd front(kBand);
     const OfdmCandidate candidate{.tables = &tables, .codec = &codec};
     const std::uint32_t key = callKey();
-    const auto accepts = [&key](std::span<const std::uint8_t> block) {
+    const auto accepts = [&key](std::span<const std::uint8_t> block, const fec::CodeSpec&) {
         return wire::infoBlockAccepts(block, &key);
     };
     OfdmFrameReader reader(front, std::span(&candidate, 1), origin, accepts);
