@@ -227,6 +227,57 @@ moves the other's decision.
 
 Each comes with a self-test. Nothing runs before the join (`v2-short-call-engine`) is on v2.
 
+## Clarifications of 2026-12-16, before any data
+
+**Question 1.** Draw fresh foreign callsigns for the mixture. Exclude both the listener's
+hash and that of the silent peer it calls. In the timed window an answer from that peer
+is wanted and the resulting frame 3 is invited. The peer supplies no answer except for
+the wanted signal of the near and far trials.
+
+- In near and far, send the foreign frame at +20 dB and draw the wanted signature's
+  SNR uniformly from -10 to +10 dB in 2 dB steps. Report misses at each wanted SNR.
+- The simultaneous callers both call one foreign callee. Neither invites a reply from
+  the listener. Count both transmissions. Contention for the listener belongs to question 4.
+- Noise runs use idle listening throughout all 96 one-hour streams. The mixture supplies
+  the timed windows.
+
+Use the station's own events for both the reply and the work. Count reads and rereads
+from the receiver's work on each push, including pushes without a frame verdict. For
+each scored signature reading record the signed score minus its acceptance threshold
+in nats, on the same path that makes the decision. Keep every noise reading in a
+separate table. A summary margin alone cannot show the distribution.
+
+**Question 2.** Draw the stations' hashes from fresh callsigns and the deaf-after class
+uniformly. Recreate the same channel, noise and card clocks at the same sample for the
+signature and frame 3. Judge each frame's first live acceptance against its own sent
+fields and chirp. The inclusive deadline is its rendered end on the receive clock plus
+`engine::kReceiverStep`, `engine::kAnalyticDelayBound` and one receive card period.
+
+The trial tables and the noise readings use the following columns, in that order.
+Leave a field empty when it does not apply. The pilot has no signature verdict.
+
+```text
+run_id,cell,seed,kind,type,channel,snr_db,mode,station_hash,deaf_class,answer_bits,wanted_snr_db,foreign_tx,chirps,candidates,decode_reads,decode_rereads,wrong_accepts,keyed,wanted_missed,noise_s,min_margin
+run_id,cell,seed,role,channel,snr_db,code,sig_decoded,f3_decoded
+run_id,cell,seed,index,role,margin
+```
+
+**Questions 3 to 5.** Save a run manifest with the start, count, cells, arms and calls.
+Before scoring, the reader itself checks the complete roster. Each planned seed, arm and
+call must occur exactly once, with no extra rows. Reject even a whole missing pair or
+a full-only orphan in the top-up.
+
+- For question 5 use the two-station cells in which both ends try short calls.
+  Exclude both mixed cells. In each round visit the eligible cells in question 4's
+  table order, assigning the next seed to each cell whose channel still needs bursts.
+  Stop a channel as soon as it has 100 qualifying bursts. At 1,087,999 a channel still
+  short is inconclusive.
+- After a rung refit, the range 1,089,000-1,090,999 supplies one set of transfers.
+  Score both the burst and the first-message outcome from each transfer.
+- Use one bootstrap seed per interval in report order. Print it beside its interval.
+  Take question 4's cells in table order, then its primary interval, then question 5's
+  goodput by channel.
+
 ## Seeds
 
 This study's streams are 1,000,000-1,099,999, registered in README. A seed serves one trial.
