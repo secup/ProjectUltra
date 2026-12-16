@@ -1,9 +1,14 @@
+#include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <string>
 
 #include "check.hpp"
+#include "engine/data_geometry.hpp"
 #include "link/file_stream.hpp"
+#include "phy/ofdm_evidence.hpp"
 #include "rx/rx_event.hpp"
+#include "transfer_sweep/calls.hpp"
 #include "transfer_sweep/trace.hpp"
 
 namespace ultra::sweep {
@@ -53,6 +58,23 @@ ULTRA_TEST(theStationVerdictDoesNotInventAMissingRung) {
     CHECK(lost.kind == Observation::LostDescriptor && lost.epoch == -1 && lost.rung == kNoRung);
     const Record frames[]{lost, {90, 'A', Observation::Sent}};
     CHECK(rungHistogram(frames).empty());
+}
+
+// S5a's provisional policy (calls.hpp): one the station accepts, its cost one member's airtime
+// on every wideband rung, and the same for every direction.
+ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
+    const rate::OfdmRatePolicy policy = provisionalOfdmPolicy();
+    engine::StationSettings settings = stationSettings("N0CALL", {}, 1);
+    settings.ofdm_rate = policy;
+    CHECK(engine::validStationSettings(settings));
+    for (const RungCode rung : phy::kOfdmDataRungs) {
+        const double member_s = secondsFromSamples(engine::fullBurstSamples(rung)) /
+                                static_cast<double>(engine::dataWindow(rung));
+        CHECK(std::abs(member_s - policy.cost.up_s) < 1e-9);
+    }
+    CHECK(policy.cost.down_s == policy.cost.up_s && policy.cost.retry_up_s == policy.cost.up_s);
+    CHECK(policy.cost.up_s > 1.0 && policy.cost.up_s < 2.0 && policy.horizon_s == 60.0);
+    CHECK(std::ranges::all_of(policy.bound, [](double b) { return b == 0.0; }));
 }
 
 }  // namespace ultra::sweep

@@ -38,10 +38,20 @@ struct Plan {
     std::string outcomes;  // the study's outcome file (study.hpp), none if empty
 };
 
-// With --arm, evaluate whole OFDM calls. Both arms currently run the
-// production sender's recovery and no receiver commands. Without --arm, every
-// whole-call option is refused.
+// With --arm, evaluate whole OFDM calls: hold runs no receiver commands (the first rung, and
+// the sender's own recovery), commands runs the receiver's controller on the provisional
+// policy (provisionalOfdmPolicy). Without --arm, every whole-call option is refused.
 std::optional<Refusal> configureCalls(Plan& plan, const Options& options);
+
+// S5a's policy before any campaign has measured one (rate.md, Evidence required for S5; the
+// user's order, 2026-12-16: the A/B before the calibration). A change re-cuts only unacknowledged
+// bytes, so it loses at most the one member in flight: C is one member's airtime (53 symbols on
+// every wideband rung, about 1.5 s), the
+// same up, down and after a failed climb. H is 60 s, about three 21 s turns; with C that small the
+// choice is the largest predicted service with a C/H (about 3 %) hysteresis, nearly free of H.
+// No climb bound: a climb needs a positive mean surplus, as a drop does. Each is replaced by its
+// measurement only where the A/B shows the outcome depends on it.
+rate::OfdmRatePolicy provisionalOfdmPolicy();
 int measureCalls(const Plan& plan);
 
 }  // namespace ultra::sweep

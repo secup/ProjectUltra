@@ -758,8 +758,10 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
 
 For the S5 comparison add `--arm hold|commands --rung N --out DIRECTORY` to
 `transfer_sweep`. Use a fresh directory for each arm, built separately.
-Both labels currently mean **no receiver commands**. The sender still steps
-down after two unheard turns. Rung 4 is the OFDM floor, so the A/A check
+`hold` runs **no receiver commands**: the call keeps its first rung, and the sender still steps
+down after two unheard turns. `commands` runs the receiver's controller on S5a's provisional
+policy (`provisionalOfdmPolicy`, calls.hpp; rate.md, S5a before the calibration), and
+`summary.csv`'s policy column says `provisional`. Rung 4 is the OFDM floor, so the A/A check
 starts there. Only `--geometry wide` is supported by the station. Use at
 least five seeds, default 1001–1005. Keep tuning and acceptance runs
 disjoint. The tool records the first seed and count and refuses any

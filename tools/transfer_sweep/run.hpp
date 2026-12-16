@@ -16,6 +16,7 @@
 #include "base/rung.hpp"
 #include "engine/station_core.hpp"
 #include "phy/robust_family.hpp"
+#include "rate/ofdm_controller.hpp"
 #include "sim/air.hpp"
 #include "sim/level_profile.hpp"
 #include "sim/path.hpp"
@@ -43,6 +44,9 @@ struct TransferCell {
     std::size_t file_bytes = 1024;
     double timeout_s = 1800.0;
     RungCode first_rung{1};
+    // The receiver's OFDM rung commands (engine::StationSettings::ofdm_rate): none holds the first
+    // rung, as the hold arm does.
+    std::optional<rate::OfdmRatePolicy> ofdm_rate;
     // The short calls each station tries (engine::StationSettings::short_attempts): a caller's,
     // then a station that only answers. 0 for both: the full Connect alone.
     std::array<int, 2> short_attempts{};

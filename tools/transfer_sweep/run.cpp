@@ -274,6 +274,7 @@ SceneStations stationsOf(const TransferCell& cell, const Scene& scene,
         engine::StationSettings settings =
             stationSettings(scene.callsigns[i], configs[i], seed + i * 0x5EED);
         settings.data_rung = cell.first_rung;
+        settings.ofdm_rate = cell.ofdm_rate;
         settings.short_attempts = cell.short_attempts.at(callsIn(scene, i) ? 0 : 1);
         made.settings.push_back(settings);
         made.stations.push_back(std::make_unique<Station>(settings));

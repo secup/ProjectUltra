@@ -16,6 +16,7 @@
 #include "engine/data_geometry.hpp"
 #include "link/file_stream.hpp"
 #include "phy/ofdm.hpp"
+#include "phy/ofdm_evidence.hpp"
 #include "transfer_sweep/accounting.hpp"
 #include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/jobs.hpp"
@@ -100,8 +101,8 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& [limit, s] = rows[i];
         out << limit.shannon_bps << ',' << limit.raw_bps << ',' << limit.occupied_hz << ','
-            << plan.arm << ",no_receiver_commands,station_only," << plan.fading_name << ','
-            << plan.cells[i].paths[0].snr_db << ','
+            << plan.arm << ',' << (plan.cell.ofdm_rate ? "provisional" : "no_receiver_commands")
+            << ",station_only," << plan.fading_name << ',' << plan.cells[i].paths[0].snr_db << ','
             << static_cast<unsigned>(plan.cell.first_rung.value) << ',' << plan.cell.file_bytes
             << ',' << plan.first_seed << ',' << plan.seeds << ',';
         for (const auto& rate : {s.per_seed, s.per_airtime})
@@ -146,7 +147,17 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
     const auto code = parseCount(options.at("rung"));
     if (!code || *code > kMaxRungCode) return Refusal{"--rung: a rung's code"};
     plan.cell.first_rung = RungCode{static_cast<std::uint8_t>(*code)};
+    if (plan.arm == "commands") plan.cell.ofdm_rate = provisionalOfdmPolicy();
     return std::nullopt;
+}
+
+rate::OfdmRatePolicy provisionalOfdmPolicy() {
+    const RungCode rung = phy::kOfdmDataRungs.front();  // every wideband rung's member is the same
+    const double member_s = secondsFromSamples(engine::fullBurstSamples(rung)) /
+                            static_cast<double>(engine::dataWindow(rung));
+    return {.horizon_s = 60.0,
+            .cost = {.up_s = member_s, .down_s = member_s, .retry_up_s = member_s},
+            .bound = {}};
 }
 
 int measureCalls(const Plan& plan) {

@@ -899,6 +899,20 @@ sequence wrap before changing rate in a station.
 
 ### Evidence required for S5
 
+**Order (the user's decision, 2026-12-16): the A/B first.** S5a runs the controller on a
+provisional policy before any campaign below has measured one, against the same call holding its
+first rung (`transfer_sweep --arm commands|hold`). A change re-cuts only unacknowledged bytes, so
+it loses at most the one member in flight: C is one member's airtime (about 1.5 s; every wideband
+rung's member is 53 symbols), the same up, down and after a failed climb. H is 60 s, about three
+of the 21.2 s turns. With C that small the choice is the largest predicted service with a C/H
+(about 3 %) hysteresis, nearly free of H. The bound table is zero: a climb needs a positive mean
+surplus, as a drop does. A whole turn as C was rejected before any run: adjacent wideband rungs
+differ by 11-107 % in full rate (rungs 9 to 10: 13 %, 10 to 11: 11 %), so with H at a few turns no
+climb past rung 9 could ever pay. Each provisional value is replaced by the campaign below that
+measures it only where the A/B shows the outcome depends on it: failed climbs and alternation
+point at the bound and C_retry, a slow-fade loss with the stationary cells won at H.
+The rules below stand for those campaigns.
+
 **S5a** starts with m_r = 0, measured C_sr and H, the 95% lower-bound climb
 and the positive-surplus drop. Compare it against a fixed rung before fitting
 margins. **S5b** trials c0, c1 and c2 against S5a one at a time, retaining each
