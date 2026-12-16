@@ -62,6 +62,10 @@ double releaseReserve(const phy::OfdmGeometry& geometry) {
            localReadFactor(certifiedLength(), kCertifiedCore, kCertifiedGuard);
 }
 
+double limitLevel(const phy::OfdmGeometry& geometry, double peak) {
+    return peak * (1.0 - releaseReserve(geometry));
+}
+
 double transformErrorBound(std::size_t length, double energy, double unit_roundoff) {
     assert(length > 1 && (length & (length - 1)) == 0);
     const double u = unit_roundoff;
@@ -127,29 +131,38 @@ double ReleaseBound::allowance() const {
     return allowance_;
 }
 
+double certifiedFactor() {
+    return localReadFactor(certifiedLength(), kCertifiedCore, kCertifiedGuard);
+}
+
+CoreRead readCore(std::span<const float> audio, std::size_t start, std::size_t length,
+                  double level) {
+    assert(length > 0 && length <= kCertifiedCore);
+    std::vector<float> read(kCertifiedGuard + kCertifiedCore + kCertifiedGuard, 0.0F);
+    std::vector<bool> guard(read.size(), true);
+    double energy = 0.0;
+    for (std::size_t n = 0; n < read.size(); ++n) {
+        const std::size_t at = start + n;
+        const bool inside = at >= kCertifiedGuard && at - kCertifiedGuard < audio.size();
+        read[n] = inside ? audio[at - kCertifiedGuard] : 0.0F;
+        const double x = static_cast<double>(read[n]) / level;
+        energy += x * x;
+        guard[n] = n < kCertifiedGuard || n >= kCertifiedGuard + length;
+    }
+    const std::vector<std::complex<double>> z = detail::analyticAtRate<double>(read);
+    return {
+        .peak = detail::localPeakRead(std::span<const std::complex<double>>(z), guard).peak / level,
+        .error = transformErrorBound(certifiedLength(), energy, kDoubleRoundoff)};
+}
+
 Certificate certifyBurst(std::span<const float> audio, double level) {
-    const double factor = localReadFactor(certifiedLength(), kCertifiedCore, kCertifiedGuard);
     ReleaseBound bound(level);
     Certificate out{.certified = false, .worst_core_peak = 0.0, .spread = 0.0};
-    std::vector<float> read(kCertifiedGuard + kCertifiedCore + kCertifiedGuard);
-    std::vector<bool> guard(read.size(), true);
     for (std::size_t start = 0; start < audio.size(); start += kCertifiedCore) {
-        const std::size_t core = std::min(kCertifiedCore, audio.size() - start);
-        double energy = 0.0;
-        for (std::size_t n = 0; n < read.size(); ++n) {
-            const std::size_t at = start + n;
-            const bool inside = at >= kCertifiedGuard && at - kCertifiedGuard < audio.size();
-            read[n] = inside ? audio[at - kCertifiedGuard] : 0.0F;
-            const double x = static_cast<double>(read[n]) / level;
-            energy += x * x;
-            guard[n] = n < kCertifiedGuard || n >= kCertifiedGuard + core;
-        }
-        const std::vector<std::complex<double>> z = detail::analyticAtRate<double>(read);
-        const double peak =
-            detail::localPeakRead(std::span<const std::complex<double>>(z), guard).peak / level;
-        out.worst_core_peak = std::max(out.worst_core_peak, peak);
-        bound.noteCore(peak, factor,
-                       transformErrorBound(certifiedLength(), energy, kDoubleRoundoff));
+        const CoreRead core =
+            readCore(audio, start, std::min(kCertifiedCore, audio.size() - start), level);
+        out.worst_core_peak = std::max(out.worst_core_peak, core.peak);
+        bound.noteCore(core.peak, certifiedFactor(), core.error);
     }
     ReleaseBound whole(level);
     (void)whole.append(audio);

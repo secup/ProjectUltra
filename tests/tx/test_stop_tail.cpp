@@ -74,7 +74,7 @@ RungStop stopRung(const phy::OfdmGeometry& g, std::uint8_t r, std::uint64_t seed
     std::optional<BurstCase> made = burstCase(g, RungCode{r});
     if (!made) return out;
     const char* name = g == phy::kNarrowOfdm ? "500 Hz" : "wide";
-    const double level = kBurstPeak * (1.0 - releaseReserve(g));
+    const double level = limitLevel(g, kBurstPeak);
     made->settings.taps = made->taps;
     made->settings.peak = level;
     const Joined j = thirteenMembers(*made, seed);

@@ -9,13 +9,6 @@
 
 namespace ultra::tx::detail {
 
-// The join pass reads each stretch's analytic signal on its own: the stretch and kJoinReadGuard
-// samples of the burst on each side (docs/design/tx.md, Phase correction to test: 24,576 fits
-// inside each neighbouring wideband member). The analytic transform's kernel falls as 1/(pi d), so
-// audio farther than the guard moves the read by at most its prefix sums' range over pi times the
-// guard (tx.md, What a local read can certify); a stream can read no farther.
-constexpr std::size_t kJoinReadGuard = 24576;
-
 // The analytic signal of audio[start, start + length), read on that span and the guard either side.
 // The transform is circular: a side short of its guard (the burst's own start or end) is padded
 // with zeros to it, so the read's far end never wraps within a guard of the span (a burst's own

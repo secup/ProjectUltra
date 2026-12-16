@@ -83,12 +83,6 @@ double holdPeak(std::vector<float>& audio, double peak) {
 
 namespace {
 
-// The level a burst is limited to: the PEP less the certified read's reserve (release_bound.hpp),
-// so each core its own read takes within kLimitTolerance of it certifies within it of the PEP.
-double limitLevel(const phy::OfdmGeometry& geometry, double peak) {
-    return peak * (1.0 - releaseReserve(geometry));
-}
-
 // A frame's settings at `rung`'s held clip and limit on the geometry.
 OfdmAirSettings settingsAt(const phy::OfdmGeometry& geometry, RungCode rung, double peak) {
     const std::optional<OfdmClip> clip = ofdmClip(geometry, rung);

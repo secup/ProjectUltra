@@ -43,6 +43,23 @@ double spreadDesign(const phy::OfdmGeometry& geometry);
 // kLimitTolerance of that certifies within kLimitTolerance of the PEP.
 double releaseReserve(const phy::OfdmGeometry& geometry);
 
+// The level a burst is limited to: `peak` (the PEP) less the reserve, so each core its own read
+// takes within kLimitTolerance of it certifies within kLimitTolerance of the PEP.
+double limitLevel(const phy::OfdmGeometry& geometry, double peak);
+
+// C of the certified read (localReadFactor at its transform length, core and guard).
+double certifiedFactor();
+
+// One core's certified read: audio[start, start + length) (length at most kCertifiedCore) read in
+// double on itself and kCertifiedGuard either side, zeros past the audio's ends. Its envelope's
+// peak over `level`, and the bound on the read's own rounding (transformErrorBound).
+struct CoreRead {
+    double peak;
+    double error;
+};
+CoreRead readCore(std::span<const float> audio, std::size_t start, std::size_t length,
+                  double level);
+
 // The certified read of a whole burst, offline (the stream's reference): every core read in double
 // and noted, then the burst's samples appended. Whether every core certifies its envelope within
 // 1 + kLimitTolerance of `level`, the largest core peak and B.

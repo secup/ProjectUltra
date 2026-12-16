@@ -673,6 +673,23 @@ the steady N when chirpless), never on its own earlier key-down end, which would
 and miss the ACK. On the air, the silent gap from the stop to the announced end can let a third
 station's carrier sense find the channel idle: rare and short, the exposure of a deep fade.
 
+**The stream (burst_stream.hpp).** `BurstStream(peak, geometry, taps)` takes the burst's frames
+one at a time (`add`, then `finish`) and hands out what may go on the air (`next`): Wait, Release
+(one certified core), Stop (the armed stop: the stream ends) or End. The frames sum as
+assembleMembers sums them. A join is limited once its stretch's local read is whole and no later
+join can merge with it: the same `limitStretch`, on the same original, as limitJoins (one
+implementation, envelope_joins.cpp), so nothing refused the released samples are the batch burst
+bit for bit. A core is released only when the audio is final through its boundary plus the larger
+of the certified guard and its stop's reach; its double read and the burst's B certify it against
+the PEP (the joins are limited to `limitLevel`'s level under it); and its stop (stopTail at its end)
+certifies too: the last core and the stop read on the stopped burst, B with the stop appended. So
+the stream can always end at its last released core. Measured (`test_burst_stream.cpp`, thirteen
+members, seed 7): wideband rungs 4 and 5 release 770,048 of 795,500 samples before the last frame
+arrives, 500 Hz rung 4 4,358,144 of 4,400,656; every armed stop is stopTail's at its boundary. A
+member at x1.1 (the batch burst no longer certifies) stops the stream inside that frame, after
+its quiet LTS and before its data, and what went out certifies; frames limited for a PEP 10 %
+higher send nothing.
+
 **Before enabling streaming**, establish that stop and the numerical allowance.
 Test the chirp and descriptor head against the first DATA member, narrowband with
 its own filter support, all rungs, repeats and resends with changed neighbours, cold

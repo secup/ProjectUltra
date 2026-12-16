@@ -137,7 +137,7 @@ ULTRA_TEST(aBurstLimitedToItsLevelCertifiesEveryCore) {
             burstCase(*c.geometry, RungCode{static_cast<std::uint8_t>(c.rung)});
         CHECK(made.has_value());
         if (!made) continue;
-        const double level = kBurstPeak * (1.0 - releaseReserve(*c.geometry));
+        const double level = limitLevel(*c.geometry, kBurstPeak);
         made->settings.taps = made->taps;
         made->settings.peak = level;
         const Joined j = thirteenMembers(*made, 7);

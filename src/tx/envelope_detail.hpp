@@ -39,6 +39,13 @@ PeakRead localPeakRead(std::span<const std::complex<double>> z, const std::vecto
 // each side of them.
 inline constexpr std::ptrdiff_t kInterpolationHalf = 16;
 
+// The join pass reads each stretch's analytic signal on its own: the stretch and kJoinReadGuard
+// samples of the burst on each side (docs/design/tx.md, Phase correction to test: 24,576 fits
+// inside each neighbouring wideband member). The analytic transform's kernel falls as 1/(pi d), so
+// audio farther than the guard moves the read by at most its prefix sums' range over pi times the
+// guard (tx.md, What a local read can certify); a stream can read no farther.
+inline constexpr std::size_t kJoinReadGuard = 24576;
+
 // The analytic signal of audio[start, start + length), read on that span and kJoinReadGuard
 // samples either side (zero-padded to the guard at the audio's own ends).
 std::vector<dsp::Complex> localAnalytic(std::span<const float> audio, std::size_t start,
@@ -108,5 +115,41 @@ struct PhaseResult {
 };
 PhaseResult correctPhase(const PhaseInput& in, std::span<float> audio,
                          std::span<dsp::Complex> analytic);
+
+// No taps, no band: the limit's correction is the band filter's, so without one there is none to
+// make. The audio stays as it is and the outcome reports its PEP.
+LimitOutcome bandless(std::span<const float> audio, double level);
+// The references' power (the reference cut's scale), and a cut's energy over it in dB.
+double referencePower(std::span<const float> audio, const std::vector<bool>& reference);
+double cutDb(double cut, double power);
+
+// The stretches the join pass limits, in order: each join widened on both sides by the taps' reach
+// (correctable: a cut there regrows the envelope that far), then by it again (fixed: where those
+// corrections' effect ends). Stretches that would overlap merge.
+struct Stretch {
+    std::size_t start;
+    std::size_t correctable_start;
+    std::size_t correctable_end;
+    std::size_t end;
+};
+std::vector<Stretch> joinStretches(std::size_t samples, std::span<const SampleSpan> joins,
+                                   std::size_t reach);
+
+// What every stretch of one join pass shares: the burst before the pass, its reference mask, the
+// band's analytic taps and the level.
+struct JoinInput {
+    std::span<const float> original;
+    const std::vector<bool>& reference;
+    std::span<const dsp::Complex> htaps;
+    double level;
+};
+// One join's stretch: limitEnvelope's runs on its local read (the original's, kJoinReadGuard
+// either side), then the phase correction on what they left; `audio` takes both, within the
+// stretch only.
+struct StretchResult {
+    RunResult runs;
+    PhaseResult phase;
+};
+StretchResult limitStretch(const JoinInput& join, const Stretch& s, std::vector<float>& audio);
 
 }  // namespace ultra::tx::detail

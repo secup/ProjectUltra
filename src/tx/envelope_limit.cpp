@@ -227,7 +227,7 @@ std::optional<float> sampleCorrection(std::complex<float> z, double target) {
     return static_cast<float>(static_cast<double>(z.real()) * (target / magnitude - 1.0));
 }
 
-namespace {
+namespace detail {
 
 // No taps, no band: the limit's correction is the band filter's, so without one there is none to
 // make. The audio stays as it is and the outcome reports its PEP (Codex: the taps' analytic form
@@ -254,45 +254,12 @@ double cutDb(double cut, double power) {
                                     : -std::numeric_limits<double>::infinity();
 }
 
-// The stretches the join pass limits, in order: each join widened on both sides by the taps' reach
-// (correctable: a cut there regrows the envelope that far), then by it again (fixed: where those
-// corrections' effect ends). Stretches that would overlap merge.
-struct Stretch {
-    std::size_t start;
-    std::size_t correctable_start;
-    std::size_t correctable_end;
-    std::size_t end;
-};
-
-std::vector<Stretch> joinStretches(std::size_t samples, std::span<const SampleSpan> joins,
-                                   std::size_t reach) {
-    std::vector<Stretch> out;
-    out.reserve(joins.size());
-    for (const SampleSpan& join : joins) {
-        assert(join.start + join.length <= samples);
-        const std::size_t first = join.start - std::min(join.start, reach);
-        const std::size_t last = std::min(samples, join.start + join.length + reach);
-        const Stretch s{.start = first - std::min(first, reach),
-                        .correctable_start = first,
-                        .correctable_end = last,
-                        .end = std::min(samples, last + reach)};
-        if (!out.empty() && s.start < out.back().end) {
-            assert(s.start >= out.back().start);
-            out.back().correctable_end = s.correctable_end;
-            out.back().end = s.end;
-            continue;
-        }
-        out.push_back(s);
-    }
-    return out;
-}
-
-}  // namespace
+}  // namespace detail
 
 LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<const float> taps,
                            std::span<const SampleSpan> references) {
     assert(std::isfinite(level) && level > 0.0);
-    if (taps.empty()) return bandless(audio, level);
+    if (taps.empty()) return detail::bandless(audio, level);
     const std::vector<bool> reference = detail::referenceMask(audio.size(), references);
     const std::vector<float> original = audio;
     const std::vector<dsp::Complex> analytic = detail::analyticAtRate(original);
@@ -306,94 +273,8 @@ LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<co
                                                   .level = level},
                                                  audio);
     result.outcome.reference_cut_db =
-        cutDb(result.reference_cut_energy, referencePower(original, reference));
+        detail::cutDb(result.reference_cut_energy, detail::referencePower(original, reference));
     return result.outcome;
-}
-
-namespace {
-
-// One join's stretch: limitEnvelope's runs on its local read, then the phase correction on what
-// they left; `audio` takes both.
-struct StretchResult {
-    detail::RunResult runs;
-    detail::PhaseResult phase;
-};
-
-// What every stretch of one join pass shares: the burst before the pass, its reference mask, the
-// band's analytic taps and the level.
-struct JoinInput {
-    std::span<const float> original;
-    const std::vector<bool>& reference;
-    std::span<const dsp::Complex> htaps;
-    double level;
-};
-
-StretchResult limitStretch(const JoinInput& join, const Stretch& s, std::vector<float>& audio) {
-    const std::span<const float> original = join.original;
-    const std::vector<bool>& reference = join.reference;
-    const std::span<const dsp::Complex> htaps = join.htaps;
-    const double level = join.level;
-    const std::size_t length = s.end - s.start;
-    const std::vector<bool> stretch_reference(
-        reference.begin() + static_cast<std::ptrdiff_t>(s.start),
-        reference.begin() + static_cast<std::ptrdiff_t>(s.end));
-    const std::vector<dsp::Complex> analytic = detail::localAnalytic(original, s.start, length);
-    const std::span<float> stretch = std::span<float>(audio).subspan(s.start, length);
-    StretchResult out{.runs = detail::limitRuns({.original = original.subspan(s.start, length),
-                                                 .analytic = analytic,
-                                                 .htaps = htaps,
-                                                 .reference = stretch_reference,
-                                                 .fixed_before = s.correctable_start - s.start,
-                                                 .fixed_after = s.end - s.correctable_end,
-                                                 .level = level},
-                                                stretch),
-                      .phase = {}};
-    out.phase = detail::correctPhase({.htaps = htaps,
-                                      .reference = stretch_reference,
-                                      .fixed_before = s.correctable_start - s.start,
-                                      .fixed_after = s.end - s.correctable_end,
-                                      .level = level},
-                                     stretch, out.runs.analytic);
-    return out;
-}
-
-}  // namespace
-
-LimitOutcome limitJoins(std::vector<float>& audio, double level, std::span<const float> taps,
-                        std::span<const SampleSpan> references, std::span<const SampleSpan> joins) {
-    assert(std::isfinite(level) && level > 0.0);
-    if (taps.empty()) return bandless(audio, level);
-    const std::vector<bool> reference = detail::referenceMask(audio.size(), references);
-    const std::vector<float> original = audio;
-    const std::vector<dsp::Complex> htaps = detail::analyticTaps(taps);
-    const std::size_t reach = (htaps.size() - 1) / 2;
-    LimitOutcome outcome{.runs = 0,
-                         .reached = false,
-                         .peak_over_level = 0.0,
-                         .reference_samples_cut = 0,
-                         .reference_cut_db = -std::numeric_limits<double>::infinity()};
-    double cut = 0.0;
-    bool refused = false;
-    // Outside the stretches the audio is the members' own: its PEP is read once, on its input.
-    std::vector<bool> inside(audio.size(), false);
-    for (const Stretch& s : joinStretches(audio.size(), joins, reach)) {
-        std::fill(inside.begin() + static_cast<std::ptrdiff_t>(s.start),
-                  inside.begin() + static_cast<std::ptrdiff_t>(s.end), true);
-        const StretchResult r = limitStretch(
-            {.original = original, .reference = reference, .htaps = htaps, .level = level}, s,
-            audio);
-        refused = refused || r.phase.refused;
-        outcome.runs = std::max(outcome.runs, r.runs.outcome.runs);
-        outcome.phase_corrections += r.phase.corrections;
-        outcome.peak_over_level = std::max(outcome.peak_over_level, r.phase.peak_over_level);
-        outcome.reference_samples_cut += r.runs.outcome.reference_samples_cut;
-        cut += r.runs.reference_cut_energy;
-    }
-    outcome.peak_over_level =
-        std::max(outcome.peak_over_level, detail::gapsPeak(original, inside) / level);
-    outcome.reached = !refused && outcome.peak_over_level <= 1.0 + kLimitTolerance;
-    outcome.reference_cut_db = cutDb(cut, referencePower(original, reference));
-    return outcome;
 }
 
 }  // namespace ultra::tx

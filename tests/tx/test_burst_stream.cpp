@@ -1,0 +1,153 @@
+// The streamed burst (tx.md, Streaming a join; The safe stop): fed its frames one at a time, it
+// releases cores before the burst is whole, the released samples are assembleMembers' bit for bit
+// when nothing is refused, every armed stop is stopTail's at its boundary, and a core that cannot
+// certify ends the stream at the last released one.
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "check.hpp"
+#include "joined_burst.hpp"
+#include "phy/ofdm.hpp"
+#include "tx/burst_stream.hpp"
+#include "tx/ofdm_air.hpp"
+#include "tx/release_bound.hpp"
+#include "tx/stop_tail.hpp"
+
+namespace ultra::tx {
+
+namespace {
+
+struct Streamed {
+    std::vector<float> samples;
+    std::vector<std::vector<float>> stops;  // the armed stop after each released core
+    std::size_t released_before_finish = 0;
+    bool stopped = false;
+};
+
+// Runs a stream over `frames`, pulling every releasable core after each frame arrives, and arming
+// a stop after each release (read back through stop(), on a copy so the stream goes on).
+Streamed stream(std::span<const OfdmFrameOnAir> frames, double peak, const phy::OfdmGeometry& g,
+                std::span<const float> taps) {
+    BurstStream s(peak, g, taps);
+    Streamed out;
+    auto drain = [&] {
+        while (true) {
+            BurstStream::Next n = s.next();
+            if (n.step == BurstStream::Step::Wait || n.step == BurstStream::Step::End) return;
+            if (n.step == BurstStream::Step::Stop) {
+                out.stopped = true;
+                out.samples.insert(out.samples.end(), n.samples.begin(), n.samples.end());
+                return;
+            }
+            out.samples.insert(out.samples.end(), n.samples.begin(), n.samples.end());
+            BurstStream copy = s;
+            out.stops.push_back(copy.stop());
+        }
+    };
+    for (const OfdmFrameOnAir& frame : frames) {
+        s.add(frame);
+        drain();
+        if (out.stopped) return out;
+    }
+    out.released_before_finish = s.released();
+    s.finish();
+    drain();
+    return out;
+}
+
+struct Made {
+    BurstCase c;
+    Joined joined;
+    double level;
+};
+std::optional<Made> made(const phy::OfdmGeometry& g, int rung) {
+    std::optional<BurstCase> c = burstCase(g, RungCode{static_cast<std::uint8_t>(rung)});
+    if (!c) return std::nullopt;
+    const double level = limitLevel(g, kBurstPeak);
+    c->settings.taps = c->taps;
+    c->settings.peak = level;
+    Joined j = thirteenMembers(*c, 7);
+    return Made{.c = std::move(*c), .joined = std::move(j), .level = level};
+}
+
+// Every armed stop is stopTail's at its boundary of the batch burst; the last, at the burst's
+// natural end, is empty.
+void checkStops(const std::vector<std::vector<float>>& stops, std::span<const float> batch,
+                std::span<const float> taps) {
+    for (std::size_t k = 0; k < stops.size(); ++k) {
+        const std::size_t boundary = (k + 1) * kCertifiedCore;
+        if (boundary >= batch.size())
+            CHECK(stops[k].empty());
+        else
+            CHECK(stops[k] == stopTail(batch, boundary, taps));
+    }
+}
+
+}  // namespace
+
+// Nothing refused, the stream's samples are the batch join pass's bit for bit, most of them
+// released before the last frame arrived; every armed stop is stopTail's at its boundary.
+ULTRA_TEST(aStreamIsTheBatchBurstAndArmsEachStop) {
+    struct Case {
+        const phy::OfdmGeometry* geometry;
+        int rung;
+    };
+    for (const Case k :
+         {Case{&phy::kWideOfdm, 4}, Case{&phy::kWideOfdm, 5}, Case{&phy::kNarrowOfdm, 4}}) {
+        std::optional<Made> m = made(*k.geometry, k.rung);
+        CHECK(m.has_value());
+        if (!m) continue;
+        const OfdmMembers batch = assembleMembers(m->joined.members, m->level, m->c.taps);
+        const Streamed s = stream(m->joined.members, kBurstPeak, *k.geometry, m->c.taps);
+        std::printf("%s rung %d: %zu samples, %zu released before the last frame, %zu stops\n",
+                    *k.geometry == phy::kNarrowOfdm ? "500 Hz" : "wide", k.rung, s.samples.size(),
+                    s.released_before_finish, s.stops.size());
+        CHECK(batch.join.reached);
+        CHECK(!s.stopped);
+        CHECK(s.samples == batch.samples);
+        CHECK(s.released_before_finish > batch.samples.size() / 2);
+        checkStops(s.stops, batch.samples, m->c.taps);
+    }
+}
+
+// A frame 10 % louder in the middle of the burst: the batch burst no longer certifies, so the
+// stream stops before that frame's end (its quiet LTS may still go out: the certificate is the
+// envelope's, not the frame's) with the last released core's stop, and what went out certifies.
+ULTRA_TEST(aCoreThatCannotCertifyEndsTheStreamAtTheLastReleasedOne) {
+    std::optional<Made> m = made(phy::kWideOfdm, 4);
+    CHECK(m.has_value());
+    if (!m) return;
+    std::vector<OfdmFrameOnAir> frames = m->joined.members;
+    constexpr std::size_t kLoud = 6;
+    for (float& x : frames[kLoud].samples)
+        x *= 1.1F;
+    const OfdmMembers batch = assembleMembers(frames, m->level, m->c.taps);
+    CHECK(!certifyBurst(batch.samples, kBurstPeak).certified);
+    const std::size_t loud_end = batch.frame_starts[kLoud] + frames[kLoud].frame_samples;
+    const Streamed s = stream(frames, kBurstPeak, phy::kWideOfdm, m->c.taps);
+    CHECK(s.stopped);
+    const std::size_t released = s.stops.size() * kCertifiedCore;
+    std::printf("stopped after %zu samples (the loud frame: %zu to %zu)\n", released,
+                batch.frame_starts[kLoud], loud_end);
+    CHECK(released > 0 && released < loud_end);
+    CHECK(certifyBurst(s.samples, kBurstPeak).certified);
+}
+
+// A burst over its PEP from the first core (frames limited for a PEP 10 % higher) stops before
+// anything goes out.
+ULTRA_TEST(aBurstThatCannotCertifyItsFirstCoreSendsNothing) {
+    std::optional<Made> m = made(phy::kWideOfdm, 4);
+    CHECK(m.has_value());
+    if (!m) return;
+    const Streamed s = stream(m->joined.members, kBurstPeak * 0.9, phy::kWideOfdm, m->c.taps);
+    CHECK(s.stopped && s.samples.empty() && s.stops.empty());
+}
+
+}  // namespace ultra::tx
