@@ -171,7 +171,8 @@ air.
 Each study registers its seed block on its PR before it runs; no seed is used twice. Used through
 75390 (rate's rung-2 curves: fit 75201-75290, held-out 75301-75390); 54201-55400 are reserved for
 the first-arrival run and 72001-74000 are the Connect study's (#266).
-S4 reserves 75401-75600 for paired render timings. The next free block starts at 75601.
+S4 reserves 75401-75600 for paired render timings (the desktop run) and 75601-75800 for the same
+timings on the Pi 5. The next free block starts at 75801.
 
 ## Owners
 
