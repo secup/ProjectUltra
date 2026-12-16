@@ -13,19 +13,19 @@ namespace {
 using test::Score;
 using test::Transmission;
 
-constexpr fec::CodeSpec kShort{.info_bits = 160, .air_bits = 648};
+constexpr fec::CodeSpec kShort = test::kShortControl.code;
 
 // Frames A and B, as sent (no air: the events below are made up, delay 0).
 Transmission frames() {
     Transmission sent;
-    test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 1);
-    test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 2);
+    test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 1);
+    test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 2);
     return sent;
 }
 
 // A decode of `info` whose chirp starts at `start`.
 RxEvent decodeOf(const std::vector<std::uint8_t>& info, std::size_t start, std::size_t copies = 1,
-                 Modulation modulation = Modulation::Dbpsk) {
+                 Modulation modulation = Modulation::Spread) {
     RxEvent event{};
     event.kind = RxEventKind::FrameDecoded;
     event.modulation = modulation;
@@ -57,7 +57,7 @@ ULTRA_TEST(theScoreCountsEachFrameOnceAsItself) {
     CHECK(scores(sent, {decodeOf(a, at_a), decodeOf(a, at_a)}, {1, 0, 1}));
     CHECK(scores(sent, {decodeOf(a, at_a), decodeOf(a, at_a + 30000)}, {1, 0, 1}));
     CHECK(scores(sent, {decodeOf(b, at_a), decodeOf(a, at_b)}, {0, 0, 2}));
-    CHECK(scores(sent, {decodeOf(a, at_a, 1, Modulation::Fsk16)}, {0, 0, 1}));
+    CHECK(scores(sent, {decodeOf(a, at_a, 1, Modulation::Dqpsk)}, {0, 0, 1}));
     std::vector<std::uint8_t> other = a;
     other[3] ^= 0x10;
     CHECK(scores(sent, {decodeOf(other, at_a)}, {0, 0, 1}));

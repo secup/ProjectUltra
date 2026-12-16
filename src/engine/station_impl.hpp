@@ -134,7 +134,7 @@ struct StationCore::Impl {
     // A receiver's hang-up (station_close.cpp, docs/design/link.md Close).
     void enterClosing();
     void endClosing();
-    bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start, Modulation modulation);
+    bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start);
     bool closingHolds(SampleTime decided_through);
     bool jobsLeft() const;
     void takeCommands();

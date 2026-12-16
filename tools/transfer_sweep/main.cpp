@@ -136,7 +136,7 @@ double median(std::vector<double> values) {
 void printHeader() {
     std::cout << "| SNR dB | channel | dial Hz | ppm | keying | bytes | delivered | goodput bps "
                  "(median / min / max) | transfer s (median / max) | connect s (median) "
-                 "| A key-downs (mean) | B 16-FSK / DBPSK / DQPSK / spread decoded of found "
+                 "| A key-downs (mean) | B DQPSK / spread decoded of found "
                  "| B TransferFailed | A ACKs answered / decoded / windows | unanswered windows % "
                  "| ACK faults | failed seeds |\n"
               << "| ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | "
@@ -144,7 +144,7 @@ void printHeader() {
 }
 
 // Each robust modem's frames as decoded/found, in the table's order, `separator` before each but
-// the first (`named`: each with its modem's name, " 16-FSK 3/4 DBPSK 0/0 ...").
+// the first (`named`: each with its modem's name, " DQPSK 3/4 spread 0/0").
 std::string framesText(std::span<const FrameCount> frames, const char* separator, bool named) {
     std::ostringstream text;
     for (std::size_t row = 0; row < frames.size(); ++row) {

@@ -166,7 +166,7 @@ void RobustReceiver::reportFirstFailed(Candidate& candidate, std::vector<RxEvent
 }
 
 // While the chirp's own frame, refused as the burst's shape, waits for a longer shape (a long
-// control frame: 324 16-FSK symbols, where two DQPSK members end at 164), the later members are
+// spread control frame lasts 288 symbol times, two rung-3 members 242), the later members are
 // read as they arrive. One that decodes shows the burst on the air, inside any longer frame's
 // span: the first frame is reported lost at once, and the members follow it. Until one does,
 // they wait for the first frame's verdict.

@@ -10,6 +10,7 @@
 #include "base/units.hpp"
 #include "check.hpp"
 #include "phy/symbol_grid.hpp"
+#include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sim/random.hpp"
 #include "sync/chirp.hpp"
@@ -22,15 +23,15 @@ using test::Air;
 using test::Heard;
 using test::Transmission;
 
-constexpr std::array<RobustShape, 2> kShapes{
-    {{.modulation = Modulation::Fsk16, .code = {.info_bits = 160, .air_bits = 648}},
-     {.modulation = Modulation::Dbpsk, .code = {.info_bits = 160, .air_bits = 648}}}};
+constexpr std::array kShapes{
+    test::kShortControl,
+    RobustShape{.modulation = Modulation::Dqpsk, .code = {.info_bits = 160, .air_bits = 656}}};
 
-// Two 16-FSK frames, A then B, a second apart.
+// Two spread frames, A then B, a second apart.
 Transmission twoFrames() {
     Transmission sent;
-    test::appendFrame(sent, Modulation::Fsk16, kShapes[0].code, 1.0, 50);
-    test::appendFrame(sent, Modulation::Fsk16, kShapes[0].code, 1.0, 51);
+    test::appendFrame(sent, Modulation::Spread, kShapes[0].code, 1.0, 50);
+    test::appendFrame(sent, Modulation::Spread, kShapes[0].code, 1.0, 51);
     sent.audio.resize(sent.audio.size() + static_cast<std::size_t>(2.0 * kSampleRateHz), 0.0F);
     return sent;
 }
@@ -142,27 +143,20 @@ ULTRA_TEST(decisionLagBoundsWhenAFrameIsDecided) {
     }
 }
 
-// A refused frame's FrameFailed comes only once its longest shape has been tried: a short DBPSK
-// frame (82 symbols) that the engine's four shapes all refuse has no event while the stream lacks
-// the long 16-FSK shape's span (324 symbols: (324 - 82) x 1024 = 247,808 samples, 5.2 s, after
-// its own end), and has it by that span's end plus decisionLag().
+// A refused short frame must wait for the long spread candidate (48 more blocks).
+// Its failure must arrive by that candidate's end plus decisionLag().
 ULTRA_TEST(aRefusedFrameWaitsForItsLongestShape) {
-    constexpr std::array<RobustShape, 4> kEngineShapes{
-        {{.modulation = Modulation::Fsk16, .code = {.info_bits = 160, .air_bits = 648}},
-         {.modulation = Modulation::Fsk16, .code = {.info_bits = 320, .air_bits = 1296}},
-         {.modulation = Modulation::Dbpsk, .code = {.info_bits = 160, .air_bits = 648}},
-         {.modulation = Modulation::Dbpsk, .code = {.info_bits = 320, .air_bits = 1296}}}};
     Transmission sent;
-    test::appendFrame(sent, Modulation::Dbpsk, {.info_bits = 160, .air_bits = 648}, 1.0, 71);
+    test::appendFrame(sent, test::kShortControl.modulation, test::kShortControl.code, 1.0, 71);
     sent.audio.resize(sent.audio.size() + static_cast<std::size_t>(8.0 * kSampleRateHz), 0.0F);
     const Heard heard = test::overTheAir(sent.audio, Air{});
     const std::size_t longest_end =
         sent.frame_starts[0] + heard.delay +
         2 * static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp)) +
-        phy::robustSymbols(Modulation::Fsk16, 1296) * phy::kRobustSymbolSamples;
+        static_cast<std::size_t>(frameSamples(test::kLongControl));
     const Acceptance refuses = [](std::span<const std::uint8_t>) { return false; };
     for (const bool complete : {false, true}) {
-        RobustReceiver receiver(sync::kWideChirp, kEngineShapes, refuses);
+        RobustReceiver receiver(sync::kWideChirp, test::kControlShapes, refuses);
         const auto by = complete ? static_cast<std::size_t>(static_cast<SampleTime>(longest_end) +
                                                             receiver.decisionLag())
                                  : longest_end - 1;
@@ -175,8 +169,8 @@ ULTRA_TEST(aRefusedFrameWaitsForItsLongestShape) {
 }
 
 // A reception refused under one acceptance is never joined with a frame judged by the next. One
-// 16-FSK frame sent three times at -15 dB decodes at its second copy, joined with the first, and
-// again at its third, joined with the first once more: too weak to prove itself the decoded
+// spread frame sent three times below its floor decodes at its second copy, joined with the first,
+// and again at its third, joined with the first once more: too weak to prove itself the decoded
 // codeword, the first stays held (a resend the sender made for a lost ACK is answered). With a
 // new acceptance from the second copy's chirp, the first belongs to the old one: the second is
 // refused alone and the frame decodes at its third copy only, joined with the second. That holds
@@ -185,8 +179,8 @@ ULTRA_TEST(aRefusedFrameWaitsForItsLongestShape) {
 ULTRA_TEST(aNewAcceptanceKeepsEarlierRefusalsApart) {
     Transmission sent;
     for (int copy = 0; copy < 3; ++copy)
-        test::appendFrame(sent, Modulation::Fsk16, kShapes[0].code, 1.0, 77);
-    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -15.0, .seed = 6});
+        test::appendFrame(sent, Modulation::Spread, kShapes[0].code, 1.0, 77);
+    const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = -16.5, .seed = 6});
     const std::size_t first = sent.frame_starts[0] + heard.delay;
     const std::size_t second = sent.frame_starts[1] + heard.delay;
     const std::size_t third = sent.frame_starts[2] + heard.delay;

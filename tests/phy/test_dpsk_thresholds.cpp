@@ -21,10 +21,7 @@ std::size_t failures(const ultra::test::RobustAwgnThreshold& threshold, double c
     std::size_t failed = 0;
     for (std::uint64_t seed = ultra::test::kRobustThresholdFirstSeed;
          seed < ultra::test::kRobustThresholdFirstSeed + ultra::test::kRobustThresholdSeeds; ++seed)
-        failed += test::dpskFrameDecodes(threshold.modulation, codec,
-                                         powerRatioFromDb(cell_sinr_db), seed)
-                      ? 0
-                      : 1;
+        failed += test::dpskFrameDecodes(codec, powerRatioFromDb(cell_sinr_db), seed) ? 0 : 1;
     return failed;
 }
 
@@ -44,7 +41,7 @@ ULTRA_TEST(eachDpskThresholdIsOneShapedFrame) {
                   ultra::test::kRobustAwgnThresholds[j].air_bits != t.air_bits);
     }
     CHECK(!ultra::test::robustAwgnThresholdDb(Modulation::Dqpsk, 648).has_value());
-    CHECK(!ultra::test::robustAwgnThresholdDb(Modulation::Fsk16, 1920).has_value());
+    CHECK(!ultra::test::robustAwgnThresholdDb(Modulation::Spread, 1920).has_value());
 }
 
 // An independent bound on every point: no code decodes where the one-pass demapper gives less
@@ -72,8 +69,8 @@ ULTRA_TEST(theDpskThresholdsHoldOnTheirSeeds) {
     for (const ultra::test::RobustAwgnThreshold& t : ultra::test::kRobustAwgnThresholds) {
         const std::size_t low = failures(t, t.low_db);
         const std::size_t high = failures(t, t.high_db);
-        std::printf("%s %zu air bits: %zu and %zu of %zu frames fail at %.4f and %.4f dB\n",
-                    t.modulation == Modulation::Dqpsk ? "DQPSK" : "DBPSK", t.air_bits, low, high,
+        std::printf("DQPSK %zu air bits: %zu and %zu of %zu frames fail at %.4f and %.4f dB\n",
+                    t.air_bits, low, high,
                     static_cast<std::size_t>(ultra::test::kRobustThresholdSeeds), t.low_db,
                     t.high_db);
         CHECK(2 * low >= ultra::test::kRobustThresholdSeeds);

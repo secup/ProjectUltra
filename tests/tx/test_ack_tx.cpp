@@ -14,8 +14,10 @@
 #include "fec/codec.hpp"
 #include "phy/ack_tone.hpp"
 #include "phy/fsk16.hpp"
+#include "phy/robust.hpp"
 #include "phy/symbol_grid.hpp"
 #include "tx/ack_tx.hpp"
+#include "tx/peak_control.hpp"
 #include "wire/ack_word.hpp"
 
 namespace ultra::tx {
@@ -60,6 +62,18 @@ std::optional<wire::AckWord> readBack(const std::vector<float>& audio, std::uint
 }
 
 }  // namespace
+
+// The tone ACK has its own constant envelope, independent of the robust data modem table.
+ULTRA_TEST(theToneAckKeepsItsBandAndUnityClip) {
+    std::vector<std::uint8_t> air(kAckCode.air_bits / 8);
+    const auto block = wire::sealAck(kWord, kKey);
+    fec::Codec(kAckCode).encode(block, air);
+    std::vector<float> tones;
+    phy::ackModulate(phy::airBitsOf(air, kAckCode.air_bits), 1.0, tones);
+    constexpr PeakControl control{
+        .low_hz = 300.0, .high_hz = 2700.0, .clip_ratio = 1.0, .iterations = 4};
+    CHECK(renderAck(kWord, kKey, kPeak) == controlPeak(tones, control, kPeak).samples);
+}
 
 ULTRA_TEST(anAcksLengthIsItsLeadInSymbolsAndTail) {
     const std::vector<float> audio = renderAck(kWord, kKey, kPeak);

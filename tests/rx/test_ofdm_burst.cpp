@@ -111,12 +111,8 @@ ULTRA_TEST(aMissingOfdmMemberCannotMoveTheFollowingOne) {
         const auto heard =
             test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = -7.3, .seed = 52002});
         // A long control overlaps several DATA slots, including the erased one.
-        std::vector<RobustShape> controls;
-        for (const auto m : {Modulation::Fsk16, Modulation::Dbpsk})
-            for (const auto bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
-                controls.push_back({m, tx::controlCode(m, bytes)});
         const auto events =
-            receive(heard.audio, expect(g, order, sent.blocks.size()), 480, controls);
+            receive(heard.audio, expect(g, order, sent.blocks.size()), 480, test::kControlShapes);
         checkSlots(sent, heard, events, order, lost);
     }
 }

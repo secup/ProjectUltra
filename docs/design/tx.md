@@ -9,11 +9,11 @@ that, and `tx` makes it audio.
 ## Interface
 
 - **`tx/robust_frame.hpp`:**
-  - `robustFrame(modulation, air, air_bits, peak)`: the dual chirp, then the air bits on 16-FSK or
-    DPSK.
+  - `robustFrame(modulation, air, air_bits, peak)`: the dual chirp, then the air bits on spread or
+    DQPSK.
   - `robustBurst(modulation, members, air_bits, peak, order)`: one dual chirp in `order` (the
     mark, `sync::ChirpOrder`, `UpDown` by default; link sets it, docs/design/sync.md), then every member's air
-    bits back to back, each with its own DPSK reference, peak-controlled as one payload (one
+    bits back to back, each DQPSK member with its own reference, peak-controlled as one payload (one
     lead-in on the chirp's closing gap, one tail), so member k starts exactly k frames after the
     chirp. robustFrame is a burst of one. rx places members the same way (docs/design/rx.md,
     Bursts).
@@ -28,8 +28,9 @@ that, and `tx` makes it audio.
   a burst job to `robustBurst` exactly: the audio rx's burst tests decode.
 - **`tx/peak_control.hpp`:** `controlPeak(audio, control, peak)` and `envelopePaprDb`.
 - **`tx/control_tx.hpp`:** the one place that says how a control frame goes on the air.
-  - `controlCode(modulation, content_bytes)`: a short frame's 160-bit block in 648 air bits, a long
-    frame's 320 in 1296, rounded up to whole symbols (DQPSK short: 656).
+  - `controlCode(modulation, content_bytes)`: start at 648 air bits for 160 information bits or
+    1296 for 320. Round up to the first multiple of both the modem's unit and 8.
+    Spread uses 672 and 1344 bits. The short DQPSK test shape uses 656.
   - `controlTxFrame(frame, modulation)`: packed, sealed with `wire::pairKey(from, to)`, encoded.
   - `robustFrameSamples(modulation, air_bits)`: the frame's length on the air (chirp, symbols,
     peak control's tail), equal to `robustFrame`'s size. session times exchanges with it.
@@ -40,9 +41,10 @@ that, and `tx` makes it audio.
   - `kAckCode`: wire's sealed 56-bit block in phy's 240 air bits (rate 7/30); rx's `AckReceiver`
     takes the same spec.
   - `renderAck(word, key, peak)`: `wire::sealAck` under the call's ACK key, encoded, then
-    `phy::ackModulate`'s sync and symbols peak-controlled by `robustPeakControl(Fsk16)`, the rule
-    every 16-FSK signal leaves by (the tones' analytic envelope overshoots by up to 29 % at symbol
-    boundaries; a real PA splatters them). The sync starts `kAckLeadSamples` (the lead-in) into
+    `phy::ackModulate`'s sync and symbols peak-controlled with `constantEnvelopeControl()`.
+    The tones have constant envelope, so peak equals RMS and the clip ratio is one.
+    Band limiting can regrow peaks at tone boundaries. The same four iterations
+    in the 300-2700 Hz band apply independently of the data modem table. The sync starts `kAckLeadSamples` (the lead-in) into
     the audio: keyed at its not_before, nothing reaches the air earlier.
   - `renderedAckSamples()`: lead-in, 72 symbols, tail (75,776). The ACK sender's key-down and the
     burst sender's wait after a missed ACK use it.
@@ -85,11 +87,10 @@ transition is not narrowed below 100 Hz.
   the chirp's), four times, then scale the envelope's largest value to the peak. An OFDM frame is
   peak-controlled its own way (The OFDM frame on the air, below): its carriers reach past
   300-2700 Hz, and no 1024-sample lead or tail can sit between its LTS pair and its data.
-  - DPSK (eight carriers) gains the average power its crest factor wasted: PAPR 10.8 -> 3.1 dB
-    (DBPSK), 9.8 -> 3.5 dB (DQPSK, 64 frames' mean, each 3.3-3.6; 3.8 dB at its former 1.3). The
-    distortion under the signal through the matched read: 10.3 dB (DBPSK), 11.9 dB (DQPSK; 13.5 dB
-    at 1.3).
-  - 16-FSK needs it too. Its tone jumps are not narrowband, so its analytic envelope overshoots
+  - DQPSK's eight carriers gain average power. PAPR falls from 9.8 to 3.5 dB
+    (64 frames' mean, each 3.3-3.6). The matched read's distortion is 11.9 dB
+    below the signal at the chosen clip ratio.
+  - The tone ACK needs peak control too. Its tone jumps are not narrowband, so its analytic envelope overshoots
     its level by up to 29 % at symbol boundaries; a radio's ALC and PA would act on those spikes
     (and splatter). Controlled: PAPR 0.85 dB.
   - **The clip ratio is the OFDM rung's rule on the modem's own descriptor** (`tx/robust_clip.hpp`,
@@ -104,8 +105,8 @@ transition is not narrowed below 100 Hz.
     - each shape's threshold is its measured AWGN 50 % cell SINR (`tests/robust_awgn_thresholds.hpp`,
       phy's), through the demapper's curve; the pick is the least need on the worse shape among the
       C whose frames keep their neighbours kMaskMarginDb under the mask (every C does: -114 to
-      -119 dBc); a constant envelope (16-FSK) clips at 1.
-    - Picks: DBPSK 1.1 (needs -11.263 / -11.340 / -11.233 / -11.077 dB at 1.0-1.3), DQPSK 1.2
+      -119 dBc); a constant envelope (spread) clips at 1.
+    - The pick for DQPSK is 1.2
       (-8.222 / -8.449 / -8.529 / -8.468). DQPSK's 1.3 sat 0.055-0.061 dB over 1.2 on five seed
       checks (64 and 256 frames), past kPickToleranceDb. robust_fer's paired A/B, 1.2 against
       1.3 (400 frames a point, both arms on the same seeds): AWGN 50 % point -0.115 dB, one-sided
@@ -119,14 +120,14 @@ transition is not narrowed below 100 Hz.
     so the symbols keep their timing; the tail follows the last symbol. The rest of both chirp
     gaps stays silent: rx reads the channel noise there, since clipping fills the bins between
     carriers. Nothing starts or stops with a step.
-- **Measured** through `sim::Transmitter` (ALC + Rapp PA) on the PEP SNR scale, short frame, 40
+- **Earlier waveform measurements** through `sim::Transmitter` (ALC + Rapp PA) on the PEP SNR scale, short frame, 40
   frames: DBPSK at -6 dB, 40 lost with the real samples' peak at PEP, 6 controlled (carrier SNR
   -3.6 -> +0.4 dB); DQPSK at -2 dB, 40 -> 10. 16-FSK pays ~0.4 dB in the simulator (at -12 dB 0
   lost raw, 2 controlled), because the simulated PA soft-clips its raw spikes at no cost; on a
   real radio those spikes are splatter. The rig probe should send both and settle it.
-- **Frames are sized in whole symbols:** N = symbols x air bits per symbol, the fewest symbols that
-  hold the frame. Nothing is padded; the turbo code is rate-matched to N, which `fec` accepts at any
-  multiple of 8. DQPSK's 16 bits per symbol is why: 648 bits would be 40.5 symbols.
+- **Frames use whole symbols and whole bytes.** The turbo code rate-matches directly
+  to that length. Spread's 47 blocks would carry 658 bits, leaving a partial byte.
+  The first aligned length above 648 is 48 blocks. There is no padding.
 - **Air bits arrive packed MSB-first,** as `fec::Codec::encode` writes them. `tx` unpacks them for
   the modulators.
 - **`tx` runs off the audio callback.** It builds a job's samples on the control thread, so it may
@@ -525,10 +526,10 @@ the data's.
 - whole-symbol sizes for each modulation;
 - frame length = chirp + symbols (+ DPSK's reference);
 - every modulation's largest analytic envelope equals the peak;
-- peak control: PAPR, distortion and out-of-band power bounds, faded tails, and a DBPSK short
+- peak control: PAPR, distortion and out-of-band power bounds, faded tails, and a spread short
   frame through the simulated transmitter at -6 dB;
 - a coded short control frame through `fec::Codec`, the frame, the analytic filter and `phy`'s
-  demodulators decodes on 16-FSK, DBPSK and DQPSK.
+  demodulators decodes on spread and DQPSK.
 
 ## The OFDM burst (M5, agreed with Mac 2026-12-13)
 

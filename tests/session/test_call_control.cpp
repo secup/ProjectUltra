@@ -23,13 +23,14 @@ ULTRA_TEST(aCallIsAnswered) {
     a.control.call(callsignOf("W1AW"));
     CHECK(a.control.acceptance() == Acceptance::FromPeer);
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
-    CHECK(connect.decoded && connect.modulation == Modulation::Fsk16 && connect.end == 390400);
+    CHECK(connect.decoded && connect.modulation == Modulation::Spread && connect.end == 353536);
     // It offers every robust rung's waveform, as the catalog has them.
     const auto* offer = std::get_if<wire::Connect>(&connect.frame.body);
     CHECK(offer != nullptr && offer->waveform_mask == robustWaveformMask());
     b.control.heard(heardOf(connect));
     const OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
     CHECK(ack.decoded && std::holds_alternative<wire::ConnectAck>(ack.frame.body));
+    CHECK(ack.modulation == Modulation::Spread && ack.end - ack.start == 353536);
     CHECK(ack.frame.seq == connect.frame.seq);
     // The answer starts after the caller hears again, and its chirp is due by the deadline.
     CHECK(ack.start >= connect.end + kDeafAfter);
@@ -69,7 +70,7 @@ ULTRA_TEST(aMissedAnswerIsRepeatedIdentically) {
     const OnAir lost_ack = b.transmit(first.end, a.hash).value_or(OnAir{});
     // A never hears it: past its deadline, the identical Connect.
     const OnAir retry = nextFrame(a, lost_ack.end, b.hash).value_or(OnAir{});
-    CHECK(retry.decoded && retry.air == first.air);
+    CHECK(retry.decoded && retry.air == first.air && retry.modulation == Modulation::Spread);
     b.control.heard(heardOf(retry));
     const OnAir ack = b.transmit(retry.end, a.hash).value_or(OnAir{});
     CHECK(ack.air == lost_ack.air);  // the same ConnectAck, so its copies combine too
@@ -79,27 +80,50 @@ ULTRA_TEST(aMissedAnswerIsRepeatedIdentically) {
     CHECK((eventsOf(b.control) == std::vector{CallEventKind::Connected}));  // once
 }
 
-// A caller that tried DBPSK first retries in 16-FSK (session.md, The first Connect's modulation):
-// the repeated answer takes the retry's modulation, not the one that already failed it.
-ULTRA_TEST(aRetryInAnotherModulationIsAnsweredInIt) {
+ULTRA_TEST(aConnectOnADataOnlyModulationIsIgnored) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
     b.control.takeCalls(true);
     a.control.call(callsignOf("W1AW"));
     const OnAir sent = a.transmit(0, b.hash).value_or(OnAir{});
-    OnAir first = sent;  // the same Connect, as B would read it in DBPSK
-    first.modulation = Modulation::Dbpsk;
-    b.control.heard(heardOf(first));
-    const OnAir lost_ack = b.transmit(first.end, a.hash).value_or(OnAir{});
-    CHECK(lost_ack.decoded && lost_ack.modulation == Modulation::Dbpsk);
-    const OnAir retry = nextFrame(a, lost_ack.end, b.hash).value_or(OnAir{});
-    CHECK(retry.decoded && retry.modulation == Modulation::Fsk16);
-    b.control.heard(heardOf(retry));
-    const OnAir ack = b.transmit(retry.end, a.hash).value_or(OnAir{});
-    CHECK(ack.decoded && std::holds_alternative<wire::ConnectAck>(ack.frame.body));
-    CHECK(ack.modulation == Modulation::Fsk16);
+    OnAir wrong = sent;
+    wrong.modulation = Modulation::Dqpsk;
+    b.control.heard(heardOf(wrong));
+    CHECK(b.control.state() == CallState::Idle && !b.control.takeJob());
+
+    b.control.heard(heardOf(sent));
+    const OnAir ack = b.transmit(sent.end, a.hash).value_or(OnAir{});
+    CHECK(ack.decoded && ack.modulation == Modulation::Spread);
     a.control.heard(heardOf(ack));
     CHECK(a.control.state() == CallState::Connected);
+}
+
+// A missed answer may occupy the entire long frame and leave its sender deaf for
+// another 2550 ms. Both retry slots start only after that window plus the guard.
+ULTRA_TEST(aRetryWaitsForTheFullSpreadAnswer) {
+    constexpr SampleTime frame = 353536;
+    constexpr SampleTime deadline = frame + kDeafAfter + 2 * kReplyGuard + kReplySlack;
+    constexpr SampleTime first = deadline + frame + 2550 * 48 + kReplyGuard;
+    constexpr SampleTime slot = 2 * frame + 2 * kDeafAfter + 2 * kReplyGuard + kReplySlack;
+    std::set<SampleTime> starts;
+    for (std::uint64_t seed = 1; seed <= 16; ++seed) {
+        Station a = stationOf("VE2ABC", seed);
+        const auto peer = callsignOf("W1AW");
+        a.control.call(peer);
+        const auto sent = a.transmit(0, wire::hashCallsign(peer));
+        CHECK(sent && sent->end == frame);
+        a.control.advance(deadline + 1);
+        a.control.advance(first - 1);
+        CHECK(!a.control.nextJobAt());
+        a.control.advance(first);
+        if (!a.control.nextJobAt()) {
+            a.control.advance(first + slot - 1);
+            CHECK(!a.control.nextJobAt());
+            a.control.advance(first + slot);
+        }
+        starts.insert(a.control.nextJobAt().value_or(-1));
+    }
+    CHECK((starts == std::set<SampleTime>{first, first + slot}));
 }
 
 ULTRA_TEST(aCallFailsAfterItsAttempts) {
@@ -179,6 +203,7 @@ ULTRA_TEST(hangingUpEndsBothEndsOnceThePeerHears) {
     a.control.heard(heardOf(ack));
     a.control.hangUp();
     const OnAir bye = a.transmit(ack.end, b.hash).value_or(OnAir{});
+    CHECK(bye.modulation == Modulation::Spread && bye.end - bye.start == 206080);
     CHECK(bye.decoded && std::holds_alternative<wire::Disconnect>(bye.frame.body));
     CHECK(bye.start >= ack.end + kDeafAfter);  // B hears again first
     (void)eventsOf(b.control);

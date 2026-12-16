@@ -12,13 +12,13 @@
 #include "fec/codec.hpp"
 #include "phy/dpsk.hpp"
 #include "phy/robust.hpp"
-#include "phy/symbol_grid.hpp"
 #include "sim/noise.hpp"
 #include "sim/path.hpp"
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
 #include "sim/transmitter.hpp"
 #include "sync/chirp.hpp"
+#include "tx/control_tx.hpp"
 #include "tx/peak_control.hpp"
 #include "tx/robust_frame.hpp"
 
@@ -36,7 +36,7 @@ std::vector<float> dqpskAudio() {
     for (auto& b : bits)
         b = random.uniform() < 0.5 ? 0 : 1;
     std::vector<float> audio;
-    phy::dpskModulate(Modulation::Dqpsk, bits, 1.0, audio);
+    phy::dpskModulate(bits, 1.0, audio);
     return audio;
 }
 
@@ -61,17 +61,17 @@ bool acceptsExpected(std::span<const std::uint8_t> info, const void* context) {
     return std::equal(info.begin(), info.end(), expected.begin(), expected.end());
 }
 
-// Whether one short DBPSK control frame survives the simulated transmitter (ALC and PA at drive
+// Whether one short spread control frame survives the simulated transmitter (ALC and PA at drive
 // 0 dB), an AWGN path at snr_db on the PEP scale and a receiver that knows where it starts.
 bool shortFrameSurvives(double snr_db, sim::Random& random) {
-    const fec::CodeSpec spec{160, phy::robustAirBits(Modulation::Dbpsk, 648)};
+    const fec::CodeSpec spec = controlCode(kControlModulation, wire::kShortContentBytes);
     fec::Codec codec(spec);
     std::vector<std::uint8_t> block(spec.info_bits / 8);
     for (auto& b : block)
         b = static_cast<std::uint8_t>(random.uniform() * 256.0);
     std::vector<std::uint8_t> air(spec.air_bits / 8);
     codec.encode(block, air);
-    std::vector<float> audio = robustFrame(Modulation::Dbpsk, air, spec.air_bits, kPeak);
+    std::vector<float> audio = robustFrame(kControlModulation, air, spec.air_bits, kPeak);
     audio.resize(audio.size() + 8192, 0.0F);
     sim::TransmitterConfig transmitter_config;
     transmitter_config.pep_amplitude = kPeak;
@@ -94,12 +94,10 @@ bool shortFrameSurvives(double snr_db, sim::Random& random) {
     std::vector<dsp::Complex> analytic(heard.size());
     filter.process(heard, analytic);
     const std::size_t chirp = sync::dualChirp(sync::kWideChirp, kPeak).size();
-    const phy::SymbolGrid grid{
-        .first = static_cast<double>(chirp + transmitter.latencySamples() + filter.delaySamples()),
-        .stride = static_cast<double>(phy::kRobustSymbolSamples),
-        .count = spec.air_bits / phy::dpskBitsPerSymbol(Modulation::Dbpsk) + 1};
+    const phy::RobustFrameRead read{
+        .first = static_cast<double>(chirp + transmitter.latencySamples() + filter.delaySamples())};
     std::vector<float> llrs(spec.air_bits);
-    phy::DpskDemodulator(Modulation::Dbpsk).demodulate(analytic, grid, 0.0, llrs);
+    phy::robustModem(kControlModulation).make_reader(spec.air_bits)->read(read, analytic, llrs);
     std::vector<std::uint8_t> info(block.size());
     codec.decode(llrs, {acceptsExpected, &block}, info);
     return info == block;
@@ -146,9 +144,8 @@ ULTRA_TEST(theTailsFadeToSilence) {
     CHECK(std::fabs(controlled.samples.back()) < 1e-3F * static_cast<float>(kPeak));
 }
 
-ULTRA_TEST(aControlledShortFrameDecodesWherePlainScalingLosesIt) {
-    // DBPSK at -6 dB through the simulated radio: measured 40/40 frames lost with the real
-    // samples' peak scaled to PEP, 6/40 controlled.
+ULTRA_TEST(aControlledShortFrameSurvivesTheRadio) {
+    // Exercise the complete short control path at -6 dB PEP, with timing known.
     sim::Random random(77);
     int survived = 0;
     for (int f = 0; f < 20; ++f)

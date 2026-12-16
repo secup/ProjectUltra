@@ -45,10 +45,6 @@ struct ShapeTally {
 
 const char* modulationName(Modulation modulation) {
     switch (modulation) {
-        case Modulation::Fsk16:
-            return "16-FSK";
-        case Modulation::Dbpsk:
-            return "DBPSK";
         case Modulation::Dqpsk:
             return "DQPSK";
         case Modulation::Spread:

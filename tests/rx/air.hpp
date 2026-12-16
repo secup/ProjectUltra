@@ -4,6 +4,7 @@
 // simulated air: a radio, a path and a receiving radio whose sound card the receiver reads.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -32,6 +33,18 @@ namespace ultra::rx::test {
 
 inline constexpr double kPeak = 0.5;
 inline constexpr double kNoiseSigma = 0.01;
+
+// Independent wire-size pins for the receive fixtures. Spread carries 14 air bits in
+// each block, and fec requires a whole number of bytes.
+inline constexpr RobustShape kShortControl{.modulation = Modulation::Spread,
+                                           .code = {.info_bits = 160, .air_bits = 672}};
+inline constexpr RobustShape kLongControl{.modulation = Modulation::Spread,
+                                          .code = {.info_bits = 320, .air_bits = 1344}};
+inline constexpr std::array kControlShapes{kShortControl, kLongControl};
+inline constexpr RobustShape kFullSlot{.modulation = Modulation::Spread,
+                                       .code = {.info_bits = 480, .air_bits = 2240}};
+inline constexpr RobustShape kHalfSlot{.modulation = Modulation::Spread,
+                                       .code = {.info_bits = 480, .air_bits = 1120}};
 
 // An information block of random bytes, the same for the same seed.
 inline std::vector<std::uint8_t> randomInfo(std::size_t bytes, std::uint64_t seed) {

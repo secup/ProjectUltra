@@ -20,24 +20,15 @@ namespace ultra::rx {
 
 namespace {
 
-constexpr fec::CodeSpec kShort{.info_bits = 160, .air_bits = 648};
-constexpr fec::CodeSpec kLong{.info_bits = 320, .air_bits = 1296};
-constexpr std::array<RobustShape, 1> kDbpskOnly{
-    {{.modulation = Modulation::Dbpsk, .code = kShort}}};
-constexpr std::array<RobustShape, 4> kEveryShape{
-    {{.modulation = Modulation::Dbpsk, .code = kShort},
-     {.modulation = Modulation::Fsk16, .code = kShort},
-     {.modulation = Modulation::Dbpsk, .code = kLong},
-     {.modulation = Modulation::Fsk16, .code = kLong}}};
+constexpr auto kShort = test::kShortControl.code;
+constexpr auto kLong = test::kLongControl.code;
+constexpr std::array kShortOnly{test::kShortControl};
 
-// The probe's six (tools/frame_probe): the engine's four, the fast Connect and the DQPSK control.
-constexpr std::array<RobustShape, 6> kProbeShapes{
-    {{.modulation = Modulation::Fsk16, .code = kLong},
-     {.modulation = Modulation::Fsk16, .code = kShort},
-     {.modulation = Modulation::Dbpsk, .code = kLong},
-     {.modulation = Modulation::Dbpsk, .code = {.info_bits = 320, .air_bits = 648}},
-     {.modulation = Modulation::Dbpsk, .code = kShort},
-     {.modulation = Modulation::Dqpsk, .code = {.info_bits = 160, .air_bits = 656}}}};
+// Put the longest data hypothesis first. Its 160 blocks outlast even two close
+// short frames, so waiting for it before offering a refused copy would lose a join.
+constexpr std::array kMixedShapes{
+    test::kFullSlot, test::kLongControl, test::kHalfSlot, test::kShortControl,
+    RobustShape{.modulation = Modulation::Dqpsk, .code = {.info_bits = 480, .air_bits = 1920}}};
 
 struct Outcome {
     SampleTime start;
@@ -70,7 +61,7 @@ bool joinedBy(const test::Heard& heard, std::span<const RobustShape> shapes,
     const std::size_t end =
         start + heard.delay +
         2 * static_cast<std::size_t>(sync::sweepSpacingSamples(sync::kWideChirp)) +
-        phy::robustSymbols(Modulation::Dbpsk, kShort.air_bits) * phy::kRobustSymbolSamples;
+        phy::robustSymbols(Modulation::Spread, kShort.air_bits) * phy::kRobustSymbolSamples;
     const auto by = static_cast<std::size_t>(static_cast<SampleTime>(end) + receiver.decisionLag());
     std::vector<RxEvent> events;
     receiver.push(std::span(heard.audio).first(std::min(by, heard.audio.size())), events);
@@ -81,29 +72,24 @@ bool joinedBy(const test::Heard& heard, std::span<const RobustShape> shapes,
 
 }  // namespace
 
-// Copies of a short DBPSK frame 1 s apart, too weak to decode alone, join as they do when the
-// receiver expects only their shape: a refused reading is offered to the next copy at once, not
-// once the longest shape has refused it too (16-FSK 1296 ends after the next copy's DBPSK 648).
-// Two copies at -8 dB, and three at -9 dB where the second joins nothing and the third both; under
-// the engine's four shapes and the probe's six. The join is timely too: it has come by the last
-// copy's end plus decisionLag(), not at the stream's end (a join deferred until its first copy
-// is decided would come up to 5 s later, past session's answer envelope).
+// Two and three weak short copies must join by the last copy's decision deadline,
+// even when longer hypotheses are still pending.
 ULTRA_TEST(closeCopiesJoinWhateverShapesAreExpected) {
-    for (const auto& [copies, snr_db] : {std::pair{2, -8.0}, std::pair{3, -9.0}}) {
+    for (const auto& [copies, snr_db] : {std::pair{2, -16.5}, std::pair{3, -17.5}}) {
         test::Transmission sent;
         for (int copy = 0; copy < copies; ++copy)
-            test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 500);
+            test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 500);
         const test::Heard heard =
             test::overTheAir(sent.audio, test::Air{.snr_db = snr_db, .seed = 1});
         const Acceptance accepts = test::sentBlocks(sent.infos);
-        const std::vector<Outcome> alone = outcomes(heard, kDbpskOnly, accepts);
+        const std::vector<Outcome> alone = outcomes(heard, kShortOnly, accepts);
         const auto count = static_cast<std::size_t>(copies);
         CHECK(alone.size() == count);
         if (alone.size() != count) continue;
         CHECK(alone.back().kind == RxEventKind::FrameDecoded && alone.back().copies == count);
         for (const std::span<const RobustShape> shapes :
-             {std::span<const RobustShape>(kEveryShape),
-              std::span<const RobustShape>(kProbeShapes)}) {
+             {std::span<const RobustShape>(test::kControlShapes),
+              std::span<const RobustShape>(kMixedShapes)}) {
             CHECK(outcomes(heard, shapes, accepts) == alone);
             CHECK(joinedBy(heard, shapes, accepts, sent.frame_starts.back(), count));
         }
@@ -117,7 +103,7 @@ void checkControlRetry(const test::Transmission& sent, const test::Heard& heard,
     const auto accepts = test::sentBlocks(sent.infos);
     const auto audio = std::span(heard.audio);
     const auto split = sent.frame_starts.back();
-    RobustReceiver receiver(sync::kWideChirp, kEveryShape, accepts);
+    RobustReceiver receiver(sync::kWideChirp, test::kControlShapes, accepts);
     Expectation expected{.accepts = accepts, .known = {}};
     if (members != 0)
         expected.ofdm_burst = burst_test::burstExpectation(phy::kWideOfdm, sync::ChirpOrder::UpDown,
@@ -150,12 +136,12 @@ ULTRA_TEST(weakControlCopiesJoinAcrossAnUnprovenBurst) {
     for (const double gain_db : {-40.0, 0.0, 10.0}) {
         test::Transmission sent;
         for (int copy = 0; copy < 2; ++copy)
-            test::appendFrame(sent, Modulation::Dbpsk, kShort, 1.0, 500);
+            test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 500);
         auto heard =
-            test::overTheAir(sent.audio, {.snr_db = -8.0, .rx_gain_db = gain_db, .seed = 1});
+            test::overTheAir(sent.audio, {.snr_db = -16.5, .rx_gain_db = gain_db, .seed = 1});
         // Extend only the quiet gap beyond the longest control attempt so both recordings
         // retain the exact noise of the close pair above.
-        const auto pause = static_cast<std::size_t>(frameSamples(kEveryShape.back()));
+        const auto pause = static_cast<std::size_t>(frameSamples(test::kControlShapes.back()));
         const auto middle = sent.frame_starts.back() - static_cast<std::size_t>(kSampleRateHz / 2);
         heard.audio.insert(heard.audio.begin() + static_cast<std::ptrdiff_t>(middle), pause, 0.0F);
         sent.frame_starts.back() += pause;
@@ -167,17 +153,16 @@ ULTRA_TEST(weakControlCopiesJoinAcrossAnUnprovenBurst) {
 }
 
 // A frame that decodes withdraws the readings it held while shorter shapes refused it, and so does
-// a chirp inside a decoded frame (a strong 16-FSK payload passes the detector now and then; the
-// first frame here holds one): after frames that all decode, nothing stays held.
+// a chirp inside a decoded frame. After frames that all decode, nothing stays held.
 ULTRA_TEST(framesThatDecodeLeaveNothingHeld) {
     test::Transmission sent;
-    test::appendFrame(sent, Modulation::Fsk16, kShort, 1.0, 50);
-    test::appendFrame(sent, Modulation::Fsk16, kShort, 1.0, 51);
-    test::appendFrame(sent, Modulation::Fsk16, kLong, 1.0, 52);
-    test::appendFrame(sent, Modulation::Dbpsk, kLong, 1.0, 53);
+    test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 50);
+    test::appendFrame(sent, Modulation::Spread, kShort, 1.0, 51);
+    test::appendFrame(sent, Modulation::Spread, kLong, 1.0, 52);
+    test::appendFrame(sent, Modulation::Spread, kLong, 1.0, 53);
     sent.audio.resize(sent.audio.size() + 2 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
     const test::Heard heard = test::overTheAir(sent.audio, test::Air{});
-    RobustReceiver receiver(sync::kWideChirp, kEveryShape, test::sentBlocks(sent.infos));
+    RobustReceiver receiver(sync::kWideChirp, test::kControlShapes, test::sentBlocks(sent.infos));
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
     receiver.finish(events);

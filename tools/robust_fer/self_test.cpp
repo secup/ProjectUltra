@@ -117,20 +117,20 @@ void checkFirstAcceptance(const CallKeys& keys) {
 // read as rung 2's shape gives its information and carrier SNR; judged as rung 3's frame, none (a
 // reading on another modem's scale); no event at the chirp, none.
 void checkReading(const CallKeys& keys) {
-    const rx::RobustShape fsk = dataShape(2);
+    const rx::RobustShape spread = dataShape(2);
     rx::RxEvent failed = event(rx::RxEventKind::FrameFailed, {}, 10'010, 0);
-    failed.modulation = fsk.modulation;
-    failed.code = fsk.code;
+    failed.modulation = spread.modulation;
+    failed.code = spread.code;
     failed.evidence.bit_information = 0.42;
     failed.evidence.carrier_snr_db = 7.5;
     const std::vector<std::uint8_t> sent = dataBlock(1, keys.data);
     const std::span<const rx::RxEvent> one(&failed, 1);
-    const FrameResult own = judge(one, sent, 10'000.0, keys, fsk);
+    const FrameResult own = judge(one, sent, 10'000.0, keys, spread);
     check(own.reading && own.reading->bit_information == 0.42 && own.reading->carrier_snr_db == 7.5,
           "an event at the frame's shape gives its reading");
     check(!judge(one, sent, 10'000.0, keys, dataShape(3)).reading,
           "an event at another shape gives none");
-    check(!judge(one.subspan(1), sent, 10'000.0, keys, fsk).reading, "no event, no reading");
+    check(!judge(one.subspan(1), sent, 10'000.0, keys, spread).reading, "no event, no reading");
 }
 
 // Frames end to end: DQPSK R1/4 at 0 dB AWGN decodes, its chirp's SNR reading within 4 of its

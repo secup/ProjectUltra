@@ -51,14 +51,12 @@ RobustShape dataShape(std::uint8_t rung) {
     return robustDataShape(*rungOfCode(RungCode{rung}));
 }
 
-// Every shape a station's receiver expects: the control frames on 16-FSK and DBPSK, short and
-// long, then the DATA frame on the three robust rungs (engine's stationShapes, which rx does not
-// link).
+// Station order, control first and the three robust data rungs (rx cannot link engine).
 std::vector<RobustShape> stationShapes() {
     std::vector<RobustShape> shapes;
-    for (const Modulation m : {Modulation::Fsk16, Modulation::Dbpsk})
-        for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
-            shapes.push_back({.modulation = m, .code = tx::controlCode(m, bytes)});
+    for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
+        shapes.push_back({.modulation = tx::kControlModulation,
+                          .code = tx::controlCode(tx::kControlModulation, bytes)});
     for (const std::uint8_t rung : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{3}})
         shapes.push_back(dataShape(rung));
     return shapes;
@@ -246,8 +244,7 @@ ULTRA_TEST(goldenSpreadOnGood) {
 // DQPSK R1/4 DATA frames at -4.25 dB AWGN, the other CFO's reading on each refused one: on one air
 // a frame decodes on its second pass, on another two are refused when their passes stop early. A
 // refused frame no burst names is reported as the shape it read with most carrier SNR, each on its
-// own modem's scale (rx.md, Open): here DBPSK's short control frame, and on the second air rung 2's
-// spread shape (1.69 dB against DQPSK's own 1.64).
+// own modem's scale (rx.md, Open).
 ULTRA_TEST(goldenQuarterRateDqpskOnAwgn) {
     const Transmission sent = frames(dataShape(3), 7400, 4);
     checkGolden(receive(sent, Air{.snr_db = -4.25, .seed = 199}),
@@ -258,17 +255,6 @@ ULTRA_TEST(goldenQuarterRateDqpskOnAwgn) {
                 {.pins = {{false, 8, 1}, {false, 3, 1}, {true, 1, 1}, {false, 7, 1}},
                  .information = 4.8899442470,
                  .carrier_snr_db = 2.4812670959});
-}
-
-// DBPSK long control frames (a Connect's shape) at -6.75 dB AWGN: one decode each, unless the
-// frame is refused and reported as a DATA shape.
-ULTRA_TEST(goldenDbpskControlOnAwgn) {
-    const RobustShape control{.modulation = Modulation::Dbpsk,
-                              .code = tx::controlCode(Modulation::Dbpsk, wire::kLongContentBytes)};
-    const Hearings actual = receive(frames(control, 7500, 4), Air{.snr_db = -6.75, .seed = 5});
-    checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 1}, {false, 1, 1}, {false, 1, 1}},
-                         .information = 4.1912949592,
-                         .carrier_snr_db = -25.2942669269});
 }
 
 // One rung-1 DATA block (the spread modem) sent twice at -17.5 dB AWGN, under its floor, to a

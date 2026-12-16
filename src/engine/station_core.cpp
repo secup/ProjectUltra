@@ -22,13 +22,11 @@
 
 namespace ultra::engine {
 
-// Every frame a station may hear from a robust chirp: the long and short control frames on 16-FSK
-// and DBPSK. The acceptance picks what counts in each call state.
+// Both control lengths use the session's opening modulation.
 std::vector<rx::RobustShape> controlShapes() {
     std::vector<rx::RobustShape> shapes;
-    for (const Modulation m : {Modulation::Fsk16, Modulation::Dbpsk})
-        for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
-            shapes.push_back(rx::RobustShape{m, tx::controlCode(m, bytes)});
+    for (const std::size_t bytes : {wire::kShortContentBytes, wire::kLongContentBytes})
+        shapes.push_back({tx::kControlModulation, tx::controlCode(tx::kControlModulation, bytes)});
     return shapes;
 }
 
@@ -138,14 +136,15 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
         deliverData(event, at);
         return;
     }
-    if (event.kind != rx::RxEventKind::FrameDecoded) return;
+    if (event.kind != rx::RxEventKind::FrameDecoded || event.modulation != tx::kControlModulation)
+        return;
     // The block passed the acceptance: open and parse it.
     std::vector<std::uint8_t> content(wire::contentBytes(event.info.size()));
     wire::openInfoBlock(event.info, content);
     const std::optional<wire::ControlFrame> frame = wire::parseControl(content);
     if (!frame) return;
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
-    if (closingHeard(*frame, airOf(event.evidence.start), event.modulation)) return;
+    if (closingHeard(*frame, airOf(event.evidence.start))) return;
     calls->heard(session::Heard{*frame, event.modulation, airOf(event.evidence.start)});
     // A control session accepted from the peer (a Connect's retry the answer did not reach) is
     // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first. A
