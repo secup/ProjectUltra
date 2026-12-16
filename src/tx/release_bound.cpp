@@ -8,6 +8,9 @@
 #include <numbers>
 #include <vector>
 
+#include "base/units.hpp"
+#include "sync/burst_places.hpp"
+#include "tx/band_filter.hpp"
 #include "tx/envelope_detail.hpp"
 #include "tx/ofdm_air.hpp"
 
@@ -54,7 +57,12 @@ double finiteTransformFactor(std::size_t full_length, std::size_t burst_samples)
 }
 
 double spreadDesign(const phy::OfdmGeometry& geometry) {
-    return geometry == phy::kNarrowOfdm ? 12.0 : 45.0;
+    const BandFilter band = ofdmBand(geometry, sync::ofdmChirp(geometry));
+    const double low = std::numbers::pi * band.flat_low_hz / kSampleRateHz;
+    const double high = std::numbers::pi * band.flat_high_hz / kSampleRateHz;
+    // A tone of unit envelope at f has prefix sums of range 1 / sin(pi f / fs), alternating sums
+    // of range 1 / cos(pi f / fs): the low edge sets the first, the high edge the second.
+    return 1.0 / std::sin(low) + 1.0 / std::cos(high);
 }
 
 double releaseReserve(const phy::OfdmGeometry& geometry) {

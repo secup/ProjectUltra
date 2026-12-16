@@ -632,17 +632,18 @@ and 5 reserve 0.0033, worst core 1.0017, B 43.6-43.9, production PEP 1.0016; 500
 **The reserve (release_bound.hpp).** A burst is limited to the PEP times (1 - `releaseReserve`),
 `releaseReserve = spreadDesign x C`, C the certified read's factor against the radio's true envelope
 (the infinite kernel: `1/J + 2 D_J(L + G) + 2/(pi G)`, J = 65,536, L = G = 16,384; no burst-length
-term, which only a finite whole-burst read adds, `finiteTransformFactor`). `spreadDesign` is 45
-wideband and 12 at 500 Hz: **a measured maximum rounded up, not a bound.** Measured on
-thirteen-member bursts over every OFDM rung of each geometry (wideband 4-13, 500 Hz 4-13), seeds 7,
-11, 23 and 31: B at most 44.1 wideband and 11.9 at 500 Hz (the 500 Hz bursts are 4.4 million
-samples: B follows the band's low edge, not the length). Neither is the band's analytic value
-either (the accumulator's gain at the low edge, 1/(2 sin(pi 140/48000)), about 55 per unit
-amplitude, bounds no peak). It is safe only because the certificate does not rest on it: a core
-certifies against the burst's own B, and an append that would take B past the allowance is
-refused, so a burst whose B exceeds the design stops streaming (the safe stop) and never releases
-an uncertified sample. spreadDesign sets how often a burst stops, never whether the PEP holds; do
-not read 45 as a safety bound or derive one from it.
+term, which only a finite whole-burst read adds, `finiteTransformFactor`). `spreadDesign` is
+derived from the held band (`ofdmBand`): the B of a tone at the PEP at each edge, 1/sin(pi f_low/fs) for the ordinary sums plus
+1/cos(pi f_high/fs) for the alternating ones, about 131 wideband (117.2 Hz) and 13.3 at 500 Hz
+(1250 Hz). It replaced a measured maximum (45 and 12, from thirteen-member bursts over every rung,
+seeds 7, 11, 23 and 31: B at most 44.1 and 11.9) that a station's own data burst exceeded (B 45.5 on
+a 13-member wideband burst in an engine test, which then stopped streaming at its 48th core). The
+cost is level: the reserve is 131 x C = 0.97 % (0.085 dB) wideband, 0.098 % at 500 Hz. It is a
+design, not a bound (a sum of carriers can beat the edge tone's range), and safe only because the
+certificate does not rest on it: a core certifies against the burst's own B, and an append that
+would take B past the allowance is refused, so a burst whose B exceeds the design stops streaming
+(the safe stop) and never releases an uncertified sample. spreadDesign sets how often a burst
+stops, never whether the PEP holds.
 
 **The safe stop (stop_tail.hpp, agreed with Mac).** A streamed burst can end after any released
 core: its next core refused (B past the allowance, or its own read past the tolerance) or its

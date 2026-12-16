@@ -31,11 +31,11 @@ double localReadFactor(std::size_t local_length, std::size_t core, std::size_t g
 // infinite one, the wrap mid-padding.
 double finiteTransformFactor(std::size_t full_length, std::size_t burst_samples);
 
-// The burst's B the reserve is designed for, per geometry: a MEASURED maximum rounded up, not a
-// bound (every OFDM rung, seeds 7/11/23/31, thirteen-member bursts: wideband 44.1, 500 Hz 11.9;
-// tx.md, The reserve). Safe only because the certificate rests on the burst's own B: a burst
-// whose B exceeds this stops streaming (ReleaseBound refuses), so it sets how often a stream stops,
-// never whether the PEP holds. Do not read it as a safety bound.
+// The burst's B the reserve is designed for, per geometry: the B of a tone at the PEP at each edge
+// of the held band (ofdmBand), the low edge's ordinary range plus the high edge's alternating
+// range: about 131 wideband, 13.3 at 500 Hz. A design, not a bound (tx.md, The reserve): a burst
+// whose own B exceeds it stops streaming (ReleaseBound refuses), so it sets how often a stream
+// stops, never whether the PEP holds.
 double spreadDesign(const phy::OfdmGeometry& geometry);
 
 // The level reserve the certified read needs: spreadDesign times the certified read's C. The

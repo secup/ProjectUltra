@@ -67,13 +67,13 @@ struct Made {
     Joined joined;
     double level;
 };
-std::optional<Made> made(const phy::OfdmGeometry& g, int rung) {
+std::optional<Made> made(const phy::OfdmGeometry& g, int rung, std::uint64_t seed = 7) {
     std::optional<BurstCase> c = burstCase(g, RungCode{static_cast<std::uint8_t>(rung)});
     if (!c) return std::nullopt;
     const double level = limitLevel(g, kBurstPeak);
     c->settings.taps = c->taps;
     c->settings.peak = level;
-    Joined j = thirteenMembers(*c, 7);
+    Joined j = thirteenMembers(*c, seed);
     return Made{.c = std::move(*c), .joined = std::move(j), .level = level};
 }
 
@@ -114,6 +114,26 @@ ULTRA_TEST(aStreamIsTheBatchBurstAndArmsEachStop) {
         CHECK(s.samples == batch.samples);
         CHECK(s.released_before_finish > batch.samples.size() / 2);
         checkStops(s.stops, batch.samples, m->c.taps);
+    }
+}
+
+// The design spread holds ordinary data: a thirteen-member wideband burst at every OFDM rung, on
+// seeds the old measured design never saw, streams to its end without a stop.
+ULTRA_TEST(aThirteenMemberWidebandBurstStreamsWholeAtEveryRung) {
+    for (int rung = 4; rung <= 13; ++rung) {
+        for (const std::uint64_t seed : {101U, 202U}) {
+            std::optional<Made> m = made(phy::kWideOfdm, rung, seed);
+            CHECK(m.has_value());
+            if (!m) continue;
+            const Streamed s = stream(m->joined.members, kBurstPeak, phy::kWideOfdm, m->c.taps);
+            const Certificate c = certifyBurst(s.samples, kBurstPeak);
+            std::printf("wide rung %d seed %llu: B %.1f of %.1f, worst core %.4f, %s\n", rung,
+                        static_cast<unsigned long long>(seed), c.spread,
+                        spreadDesign(phy::kWideOfdm), c.worst_core_peak,
+                        s.stopped ? "STOPPED" : "whole");
+            CHECK(!s.stopped);
+            CHECK(c.certified);
+        }
     }
 }
 
