@@ -121,8 +121,8 @@ bool readBudget(const sweep::Options& options, Plan& plan) {
 
 std::optional<Plan> planOf(std::span<const std::string> args) {
     const std::optional<sweep::Options> options = sweep::parseOptions(
-        args, {"rung", "snr-db", "fading", "dial-hz", "clock-ppm", "frames", "seed",
-               "jobs", "require-fer", "outcomes", "tx-label", "read-budget", "if-filter"});
+        args, {"rung", "snr-db", "fading", "dial-hz", "clock-ppm", "frames", "seed", "jobs",
+               "require-fer", "outcomes", "tx-label", "read-budget", "if-filter"});
     if (!options || !options->contains("rung") || !options->contains("snr-db")) return std::nullopt;
     Plan plan;
     const std::optional<std::vector<RungCode>> rungs = rungsOf(options->at("rung"));
@@ -130,8 +130,7 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
     if (!rungs || !snrs) return std::nullopt;
     plan.rungs = *rungs;
     plan.snrs = *snrs;
-    if (!readCounts(*options, plan) || !readChannel(*options, plan) ||
-        !readBudget(*options, plan))
+    if (!readCounts(*options, plan) || !readChannel(*options, plan) || !readBudget(*options, plan))
         return std::nullopt;
     if (const auto found = options->find("if-filter"); found != options->end()) {
         plan.if_filter = sweep::parseIfFilter(found->second);
