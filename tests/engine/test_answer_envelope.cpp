@@ -1,6 +1,7 @@
 // The slowest supported station's reply budget (docs/design/engine.md).
 #include <cstddef>
 #include <cstdio>
+#include <limits>
 #include <optional>
 
 #include "base/rung.hpp"
@@ -19,23 +20,49 @@ namespace {
 // Two card periods cover the control and output steps.
 constexpr SampleTime kCardPeriod = 2048;
 
+// Whether all three checks agree that `station` answers within the envelope.
+bool admitted(const StationSettings& station) {
+    const bool within = withinAnswerEnvelope(station, kCardPeriod);
+    CHECK(validStationSettings(station, kCardPeriod) == within);
+    CHECK((answerLateness(station, kCardPeriod) <= session::kMaxAnswerLateness) == within);
+    return within;
+}
+
 void checkEnvelope(StationSettings station, const char* method, SampleTime key_up) {
     const SampleTime buffers = station.keying.input_latency + station.keying.output_latency;
     const SampleTime receive = kReceiverStep + kAnalyticDelayBound + station.decode_bound;
-    const SampleTime used = buffers + receive + 2 * kCardPeriod + key_up;
+    const SampleTime common = buffers + receive + 2 * kCardPeriod;
+    const SampleTime used = common + key_up;
     const SampleTime spare = session::kMaxAnswerLateness - used;
     std::printf("%s answer headroom: %lld samples\n", method, static_cast<long long>(spare));
     CHECK(answerLateness(station, kCardPeriod) == used);
     CHECK(spare >= 0);
-    CHECK(withinAnswerEnvelope(station, kCardPeriod));
+    CHECK(admitted(station));
+
+    // A render shorter than the key-up, or as long, costs nothing: it overlaps the key-up.
+    for (const SampleTime render : {SampleTime{0}, key_up - 1, key_up}) {
+        StationSettings rendering = station;
+        rendering.render_bound = render;
+        CHECK(answerLateness(rendering, kCardPeriod) == used);
+    }
+    // A longer one replaces it, up to exactly the envelope (engine.md, Turn timing).
+    StationSettings rendering = station;
+    rendering.render_bound = session::kMaxAnswerLateness - common;
+    std::printf("%s render bound at most: %lld samples\n", method,
+                static_cast<long long>(rendering.render_bound));
+    CHECK(answerLateness(rendering, kCardPeriod) == session::kMaxAnswerLateness);
+    CHECK(admitted(rendering));
+    ++rendering.render_bound;
+    CHECK(answerLateness(rendering, kCardPeriod) == session::kMaxAnswerLateness + 1);
+    CHECK(!admitted(rendering));
 
     // Spend the remaining time on decoding. The last sample is still inside the envelope.
     station.decode_bound += spare;
     CHECK(answerLateness(station, kCardPeriod) == session::kMaxAnswerLateness);
-    CHECK(withinAnswerEnvelope(station, kCardPeriod));
+    CHECK(admitted(station));
     ++station.decode_bound;
     CHECK(answerLateness(station, kCardPeriod) == session::kMaxAnswerLateness + 1);
-    CHECK(!withinAnswerEnvelope(station, kCardPeriod));
+    CHECK(!admitted(station));
 }
 
 }  // namespace
@@ -130,7 +157,69 @@ ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
     StationSettings beyond = ptt;
     beyond.keying.input_latency = 48000;
     CHECK(answerLateness(beyond, kCardPeriod) > session::kMaxAnswerLateness);
-    CHECK(!withinAnswerEnvelope(beyond, kCardPeriod));
+    CHECK(!admitted(beyond));
+}
+
+// What the period-aware check refuses besides a late answer: a negative render bound, a period
+// that is not one, and settings so far beyond the envelope that their sum would wrap.
+ULTRA_TEST(thePeriodAwareCheckRefusesWhatCannotBeTimed) {
+    StationSettings station = station_pair::settingsFor("W1AW", 1);
+    CHECK(validStationSettings(station, kCardPeriod));
+    station.render_bound = -1;
+    CHECK(!validStationSettings(station));
+    CHECK(!validStationSettings(station, kCardPeriod));
+    station.render_bound = 0;
+    CHECK(!validStationSettings(station, 0));
+    for (const auto member : {&StationSettings::render_bound, &StationSettings::decode_bound}) {
+        StationSettings huge = station;
+        huge.*member = std::numeric_limits<SampleTime>::max();
+        CHECK(!validStationSettings(huge, kCardPeriod));
+    }
+    for (const auto member :
+         {&audio::KeyingTiming::input_latency, &audio::KeyingTiming::command_latency,
+          &audio::KeyingTiming::tx_delay}) {
+        StationSettings huge = station;
+        huge.keying.*member = std::numeric_limits<SampleTime>::max();
+        CHECK(!validStationSettings(huge, kCardPeriod));
+        // Nor does a negative term buy back the envelope.
+        huge.keying.*member = -48000;
+        CHECK(!validStationSettings(huge, kCardPeriod));
+    }
+    CHECK(!validStationSettings(station, std::numeric_limits<SampleTime>::max()));
+    // The frontend's check is the same checked sum: it neither wraps nor admits a negative term.
+    for (const SampleTime render : {std::numeric_limits<SampleTime>::max(), SampleTime{-1}}) {
+        StationSettings odd = station;
+        odd.render_bound = render;
+        CHECK(!withinAnswerEnvelope(odd, kCardPeriod));
+    }
+    // frame_render_bound divides what rendering ahead may spend.
+    station.frame_render_bound = 0;
+    CHECK(!validStationSettings(station));
+}
+
+// The deaf-after a station announces must be one a frame can carry, from spans a radio has.
+ULTRA_TEST(thePeriodAwareCheckRefusesADeafAfterNoFrameCanAnnounce) {
+    StationSettings vox = station_pair::settingsFor("W1AW", 1);
+    vox.keying.method = audio::KeyingMethod::Vox;
+    vox.keying.vox_hang = session::kMaxDeafAfter - vox.keying.rx_recovery;
+    CHECK(validStationSettings(vox, kCardPeriod));
+    vox.keying.rx_recovery += 1;
+    CHECK(!validStationSettings(vox, kCardPeriod));
+    vox.keying.vox_hang = std::numeric_limits<SampleTime>::max();
+    CHECK(!validStationSettings(vox, kCardPeriod));
+
+    StationSettings ptt = station_pair::settingsFor("W1AW", 1);
+    ptt.keying.ptt_tail = session::kMaxDeafAfter - (kCardPeriod - 1) - ptt.keying.rx_recovery;
+    CHECK(validStationSettings(ptt, kCardPeriod));
+    ptt.keying.ptt_tail += 1;
+    CHECK(!validStationSettings(ptt, kCardPeriod));
+    for (const auto member :
+         {&audio::KeyingTiming::ptt_tail, &audio::KeyingTiming::vox_hang,
+          &audio::KeyingTiming::rx_recovery, &audio::KeyingTiming::vox_attack}) {
+        StationSettings negative = station_pair::settingsFor("W1AW", 1);
+        negative.keying.*member = -1;
+        CHECK(!validStationSettings(negative, kCardPeriod));
+    }
 }
 
 }  // namespace ultra::engine

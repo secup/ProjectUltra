@@ -82,7 +82,7 @@ std::optional<wire::AckWord> readAck(std::span<const float> audio, std::uint32_t
                    .cfo_hz = 0.0,
                    .accepts = [key](std::span<const std::uint8_t> block,
                                     const fec::CodeSpec&) { return wire::ackAccepts(block, &key); },
-                   .code = tx::kAckCode});
+                   .code = tx::ackShapeFor(kNoRung).code});
     std::vector<rx::AckEvent> heard;
     reader.push(audio, heard);
     reader.push(std::vector<float>(static_cast<std::size_t>(reader.decisionLag())), heard);
@@ -234,7 +234,7 @@ struct Transfer {
         CHECK(head.frame_kind == (turn.lose_after_chirp ? rx::RxEventKind::DescriptorLost
                                                         : rx::RxEventKind::DescriptorDecoded));
         const SampleTime end = b.sent_at.back();
-        const SampleTime start = end - tx::renderedAckSamples();
+        const SampleTime start = end - tx::ackShapeFor(kNoRung).rendered_samples;
         if (start < 0 || end > static_cast<SampleTime>(b.air.size())) return false;
         checkTiming(head, start, turn.sent);
         auto audio = std::span(b.air).subspan(static_cast<std::size_t>(start),
@@ -243,11 +243,12 @@ struct Transfer {
         auto word = readAck(audio, key);
         CHECK(word.has_value());
         if (!word || word->type != wire::AckType::Ack) return false;
-        CHECK(std::ranges::equal(audio, tx::renderAck(*word, key, call.peer.peak)));
+        CHECK(std::ranges::equal(
+            audio, tx::renderAck(*word, key, tx::ackShapeFor(kNoRung), call.peer.peak)));
         CHECK(word->move_epoch == (turn.lose_after_chirp ? 0 : turn.epoch));
         CHECK(word->group == (stream.receiver_next & 0x3FU) && word->frame_mask == 0);
         word->rung = turn.command;
-        const auto reply = tx::renderAck(*word, key, call.peer.peak);
+        const auto reply = tx::renderAck(*word, key, tx::ackShapeFor(kNoRung), call.peer.peak);
         if (reply.size() != audio.size()) return false;
         std::ranges::copy(reply, audio.begin());
         if (turn.lose_ack) std::ranges::fill(audio, 0.0F);

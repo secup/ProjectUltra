@@ -429,6 +429,12 @@ What that costs:
    prefix at the start of the callback that copies it. Round readiness up to a callback
    boundary, charging the output period already in the envelope. Keep the original key
    eligibility test and charge the decode delay once, before the decision.
+   **Built in S4a** (`StationCore::Impl::keyDownAt`, `answerLateness`, the period-aware
+   `validStationSettings`; `test_render_bound.cpp`, `test_answer_envelope.cpp`): the decision is
+   the start of the callback that keys the job, the frames wait for it plus R rounded up to a
+   callback start, and the measured shifts are exactly `max(0, ceil(R/P)P - key_up)` under PTT and
+   VOX. At R = 0 every engine test is unchanged. The longest VOX lead-in the envelope allows
+   carries a transfer both ways, robust and OFDM, every ACK answered and no frame failed.
 
 **The budget.** For a period P, the proposed `answerLateness` is the sum of input and
 output latencies, receiver step, analytic lag, decode bound, two periods and

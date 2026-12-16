@@ -25,6 +25,7 @@
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
+#include "tx/ack_tx.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/station.hpp"
 
@@ -34,6 +35,7 @@ namespace ultra::engine {
 struct AckJob {
     wire::AckWord word;
     std::uint32_t key;
+    const tx::AckShape* shape;  // the acknowledged burst's (tx::ackShapeFor its proven rung)
     SampleTime not_before;
     std::uint32_t rx_burst = 0;  // the burst it answers (the call trace's)
 };

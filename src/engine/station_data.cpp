@@ -108,6 +108,7 @@ void StationCore::Impl::installSetups(SampleTime from) {
         data_generation = setup->generation;
         data_peer = setup->peer;
         file_received = false;
+        file_unidentified.reset();
         data_heard = false;
         peer_ready = setup->peer_free_at;
         // Heard (and noted) in this step or an earlier one; a control step sees far fewer than
@@ -156,7 +157,8 @@ void StationCore::Impl::peerEndedTransfer(SampleTime at) {
     if (!data_tx && !(data_rx && data_heard && !file_received)) return;
     StationEvent event{};
     event.kind = StationEventKind::TransferFailed;
-    event.transfer_end = TransferEnd::PeerClosed;
+    event.transfer_end =
+        file_unidentified ? TransferEnd::PeerUnidentified : TransferEnd::PeerClosed;
     event.at = at;
     event.peer = data_peer;
     emit(event);
@@ -196,7 +198,9 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
             ready = std::max(ready, data_rx->openBurstAnswerBound(settings.keying.input_latency));
         calls->peerBusyUntil(ready);
     }
-    if (hold) held_teardown = HeldTeardown{*data_generation, data_tx->timing()};
+    if (hold)
+        held_teardown =
+            HeldTeardown{*data_generation, data_tx->timing(), data_tx->ackShape().rendered_samples};
     if (own_call || operator_command) calls->hangUp();
     // The burst on the air ends we know not when: its report sets the Disconnect's time.
     if (hold) calls->retimeDisconnect(kHeldJob);
@@ -232,7 +236,7 @@ void StationCore::Impl::releaseTeardown(const KeyedJob& job, const audio::KeyDow
         return;
     const link::ReplyWindow window =
         link::replyWindow(report.frame_end, held_teardown->timing.my_deaf_after);
-    calls->retimeDisconnect(link::replyNotBefore(window.latest + tx::renderedAckSamples(),
+    calls->retimeDisconnect(link::replyNotBefore(window.latest + held_teardown->ack_samples,
                                                  held_teardown->timing.peer_deaf_after));
     held_teardown.reset();
 }
@@ -249,24 +253,25 @@ void StationCore::Impl::noteEvidence(SampleTime air) {
 
 // After session's jobs: the answerer's ACKs, then the sender's next burst, each when Playout would
 // key it (nextJob charges sends, so it is planned only then).
-void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::size_t lead_in) {
+void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
     if (!data_generation) return;
     // The call's generation as the loop began: an iteration that ended the call (its sender's
     // limits spent) keys nothing more.
     const std::uint32_t generation = *data_generation;
     while (data_generation == generation && playout.readyToKey(take_until - period_size)) {
         audio::KeyDown key_down{};
-        key_down.lead_in = lead_in;
         KeyedJob keyed_job{KeyedJob::Kind::Ack, generation};
         if (!acks_due.empty()) {
             const AckJob& ack = acks_due.front();
             keyed_job.word = ack.word;
             keyed_job.rx_burst = ack.rx_burst;
             if (!keysNow(ack.not_before, take_until)) return;
-            key_down.not_before = ack.not_before;
-            key_down.audio = tx::voxLeadIn(lead_in, settings.peak);
-            const std::vector<float> audio = tx::renderAck(ack.word, ack.key, settings.peak);
-            key_down.audio.insert(key_down.audio.end(), audio.begin(), audio.end());
+            key_down = keyDownAt(ack.not_before, take_until);
+            std::vector<float> audio = tx::voxLeadIn(key_down.lead_in, settings.peak);
+            const std::vector<float> ack_audio =
+                tx::renderAck(ack.word, ack.key, *ack.shape, settings.peak);
+            audio.insert(audio.end(), ack_audio.begin(), ack_audio.end());
+            key_down.audio = std::make_unique<audio::KeyDownAudio>(std::move(audio));
             acks_due.pop_front();
         } else if (data_tx) {
             if (senderEnded(from)) return;
@@ -277,8 +282,9 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until, std::
                 (void)senderEnded(from);  // planning found a frame's sends spent
                 return;
             }
-            key_down.not_before = job->not_before;
-            key_down.audio = tx::renderJob(*job, lead_in, render_cache);
+            key_down = keyDownAt(job->not_before, take_until);
+            key_down.audio = std::make_unique<audio::KeyDownAudio>(
+                tx::renderJob(*job, key_down.lead_in, render_cache));
             keyed_job.kind = KeyedJob::Kind::Data;
         } else {
             return;
@@ -304,7 +310,8 @@ void StationCore::Impl::checkLinkLost(SampleTime decided_through) {
 // the answerer cannot tell from the handshake whether a file was meant).
 void StationCore::Impl::linkLost(SampleTime at) {
     if (data_tx || (data_rx && data_heard && !file_received)) {
-        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::LinkLost);
+        endTransfer(StationEventKind::TransferFailed, at,
+                    file_unidentified ? TransferEnd::PeerUnidentified : TransferEnd::LinkLost);
         return;
     }
     hangUpCall(false);

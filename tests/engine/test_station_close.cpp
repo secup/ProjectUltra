@@ -32,7 +32,7 @@ void checkOnlyCloses(const Station& b, SampleTime hung) {
     for (const auto& span : transmissions(b)) {
         if (span.first < hung) continue;
         ++turns;
-        CHECK(span.second - span.first <= tx::renderedAckSamples());
+        CHECK(span.second - span.first <= tx::ackShapeFor(kNoRung).rendered_samples);
     }
     CHECK(turns >= 1);
 }
@@ -222,7 +222,7 @@ void checkRedialWhileClosing(bool late, std::uint64_t seed) {
     SampleTime connect_start = -1;
     for (const auto& span : transmissions(b)) {
         if (span.first < hung || span.first >= connected ||
-            span.second - span.first <= tx::renderedAckSamples())
+            span.second - span.first <= tx::ackShapeFor(kNoRung).rendered_samples)
             continue;
         ++connects;
         connect_start = span.first;
@@ -339,7 +339,8 @@ ULTRA_TEST(aClosingCallsLifetimeIsFixedAtTheHangUp) {
         if (b.sent == seen) continue;  // the air is scanned once per transmission B reports
         seen = b.sent;
         for (const auto& span : transmissions(b))
-            if (span.first > hung && span.second - span.first > tx::renderedAckSamples())
+            if (span.first > hung &&
+                span.second - span.first > tx::ackShapeFor(kNoRung).rendered_samples)
                 connect = span.first;
     }
     const SampleTime lifetime = SampleTime{180} * kSecond + 3 * kMaxBurstSamples;

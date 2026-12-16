@@ -12,6 +12,7 @@
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/rx_event.hpp"
+#include "tx/ack_tx.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
@@ -87,6 +88,14 @@ std::optional<rate::OfdmController> ofdmController(
         {.geometry = kDataOfdmGeometry, .first = first, .full_rate = full_rate, .policy = *policy});
     assert(controller.has_value());
     return controller;
+}
+
+// The ACK shape a burst gets without proof of its rung: the one every rung shares, or none.
+const tx::AckShape* unprovenAckShape() {
+    const tx::AckShape& any = tx::ackShapeFor(kNoRung);
+    for (const Rung& rung : kRungs)
+        if (tx::ackShapeFor(rung.code).code != any.code) return nullptr;
+    return &any;
 }
 
 }  // namespace
@@ -222,12 +231,18 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     // a shape, which says nothing of the sender's rung; weighed, it could queue a command that a
     // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
     if (!end) return std::nullopt;
+    // The sender expects its own rung's ACK shape: with no proof of that rung, the shape is known
+    // only while every rung shares one; otherwise nothing is keyed and the sender's unheard
+    // windows step it down (link.md, The ACK's length).
+    const tx::AckShape* shape = proven ? &tx::ackShapeFor(*proven) : unprovenAckShape();
     wish(events, refused, *read_at, proven, outcome);
+    if (shape == nullptr) return std::nullopt;
     link::AckPlan plan =
         link::planAck(arq_, *end, timing_, commander_.ackRung(), wire::DriveAdvice::Hold);
     if (closing_) plan.word.type = wire::AckType::Close;
     return AckJob{.word = plan.word,
                   .key = ack_key_,
+                  .shape = shape,
                   .not_before = plan.not_before,
                   .rx_burst = bursts_closed_};
 }

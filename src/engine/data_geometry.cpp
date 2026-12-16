@@ -83,10 +83,11 @@ rx::BurstExpectation burstExpectation(RungCode rung) {
 }
 
 SampleTime turnSamples(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after) {
-    const SampleTime acker_ready = sender_deaf_after + wire::kReplyGuard +
-                                   tx::renderedAckSamples() + acker_deaf_after + wire::kReplyGuard;
+    const tx::AckShape& ack = tx::ackShapeFor(rung);
+    const SampleTime acker_ready = sender_deaf_after + wire::kReplyGuard + ack.rendered_samples +
+                                   acker_deaf_after + wire::kReplyGuard;
     const link::ReplyWindow window = link::replyWindow(0, sender_deaf_after);
-    const SampleTime decided = tx::ackEndOfSync(tx::ackSyncOfAudioStart(window.latest));
+    const SampleTime decided = tx::ackSyncOfAudioStart(window.latest) + ack.sync_to_end;
     return fullBurstSamples(rung) + std::max(acker_ready, decided);
 }
 

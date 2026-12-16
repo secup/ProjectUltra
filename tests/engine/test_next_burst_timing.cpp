@@ -60,14 +60,15 @@ void fadeAck(Station& b, std::size_t& remaining) {
 SampleTime lastDecision(const Station& a) {
     const auto window = link::replyWindow(a.sent_at[1], announced(a));
     const auto last = tx::ackSyncOfAudioStart(window.latest) + a.keying.input_latency;
-    const auto samples = static_cast<SampleTime>(phy::ackSamples(tx::kAckCode.air_bits));
+    const auto samples =
+        static_cast<SampleTime>(phy::ackSamples(tx::ackShapeFor(kNoRung).code.air_bits));
     return last + samples + rx::AckReceiver().decisionLag();
 }
 
 void checkTiming(const Station& a, const Station& b, const StationEvent& ack,
                  const StationSettings& caller, Signal signal) {
     const auto sync = ack.evidence.start - a.keying.input_latency;
-    const auto end = tx::ackEndOfSync(sync);
+    const auto end = sync + tx::ackShapeFor(kNoRung).sync_to_end;
     CHECK(std::abs(end - b.sent_at[1]) <= wire::kReplyGuard);
     const auto due = link::replyNotBefore(end, announced(b));
     const auto decision = lastDecision(a);

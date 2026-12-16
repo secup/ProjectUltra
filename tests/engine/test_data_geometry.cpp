@@ -59,9 +59,11 @@ ULTRA_TEST(aTurnWaitsForTheLaterOfTheAckersReadinessAndTheSendersDecision) {
     // and an ACK's sync may start as late as its window allows. The two waits overlap.
     constexpr SampleTime kSender = 4800;
     constexpr SampleTime kAcker = 9600;
-    const SampleTime ready = kSender + 480 + tx::renderedAckSamples() + kAcker + 480;
+    const SampleTime ready =
+        kSender + 480 + tx::ackShapeFor(kRung1).rendered_samples + kAcker + 480;
     const SampleTime decided = kSender + SampleTime{2} * 480 + 72000 +
-                               static_cast<SampleTime>(tx::kAckLeadSamples) + (tx::ackEndOfSync(0));
+                               static_cast<SampleTime>(tx::kAckLeadSamples) +
+                               tx::ackShapeFor(kRung1).sync_to_end;
     CHECK(ready == 91136 && decided == 153536);
     CHECK(engine::turnSamples(kRung1, kSender, kAcker) == 550144 + decided);
     // Reversed, the sender's longer deaf-after delays both.

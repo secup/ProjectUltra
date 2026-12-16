@@ -75,17 +75,9 @@ bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
     return a.kind != session::Acceptance::FromPeer || a.call_seq == b.call_seq;
 }
 
-SampleTime answerLateness(const StationSettings& settings, SampleTime period) {
-    const audio::KeyingTiming& k = settings.keying;
-    const bool vox = k.method == audio::KeyingMethod::Vox;
-    // Until the chirp: the PTT command and the T/R switch, or the lead-in the VOX swallows.
-    const SampleTime key_up =
-        vox ? k.vox_attack + kVoxLeadInMargin : k.command_latency + k.tx_delay;
-    return k.input_latency + kReceiverStep + kAnalyticDelayBound + settings.decode_bound +
-           2 * period + key_up + k.output_latency;
-}
-
 void StationCore::Impl::startSession(SampleTime period) {
+    // Checked before any timing arithmetic reads the settings.
+    assert(validStationSettings(settings, period));
     period_size = period;
     session::CallSettings call{};
     call.me = settings.callsign;
@@ -94,7 +86,6 @@ void StationCore::Impl::startSession(SampleTime period) {
     // The caller cannot know its peer's timing: both keep to the protocol's envelope.
     call.reply_slack = session::kMaxAnswerLateness;
     call.data_rung = settings.data_rung;
-    assert(answerLateness(settings, period) <= session::kMaxAnswerLateness);
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.take_calls);
     followAcceptance(0);
@@ -192,26 +183,44 @@ bool StationCore::Impl::keysNow(SampleTime not_before, SampleTime end) const {
     return end + key_lead > wanted;
 }
 
+// A key-down for frames due at `not_before`, keyed in the period ending at `take_until`. The
+// decision is that period's callback start, take_until - period (RxItem's `at` is an end
+// coordinate). Inline models the render as it models decoding (engine.md, Turn timing): the frames
+// wait for the decision plus render_bound, rounded up to the callback that copies them, and a VOX
+// lead-in grows to fill the wait. Threaded, the render is real.
+audio::KeyDown StationCore::Impl::keyDownAt(SampleTime not_before, SampleTime take_until) const {
+    audio::KeyDown key_down{};
+    key_down.not_before = not_before;
+    const SampleTime decision = take_until - period_size;
+    if (settings.threading == Threading::Inline) {
+        const SampleTime periods = (settings.render_bound + period_size - 1) / period_size;
+        key_down.frames_ready = decision + periods * period_size;
+    }
+    if (settings.keying.method == audio::KeyingMethod::Vox) {
+        const auto lead_in =
+            static_cast<std::size_t>(settings.keying.vox_attack + kVoxLeadInMargin);
+        key_down.lead_in = audio::voxLeadFor(settings.keying, not_before, lead_in,
+                                             key_down.frames_ready, decision);
+    }
+    return key_down;
+}
+
 void StationCore::Impl::submitJobs(SampleTime take_until) {
-    const bool vox = settings.keying.method == audio::KeyingMethod::Vox;
-    const auto lead_in =
-        vox ? static_cast<std::size_t>(settings.keying.vox_attack + kVoxLeadInMargin) : 0U;
     // A job Playout could not key this period stays in session, where a hang-up still revokes it.
     while (playout.readyToKey(take_until - period_size)) {
         const std::optional<SampleTime> due = calls->nextJobAt();
         if (!due || !keysNow(*due, take_until)) break;
         std::optional<tx::TxJob> job = calls->takeJob();
         if (!job) break;
-        audio::KeyDown key_down{};
-        key_down.not_before = job->not_before;
-        key_down.lead_in = lead_in;
-        key_down.audio = tx::renderJob(*job, settings.peak, lead_in);
+        audio::KeyDown key_down = keyDownAt(job->not_before, take_until);
+        key_down.audio = std::make_unique<audio::KeyDownAudio>(
+            tx::renderJob(*job, settings.peak, key_down.lead_in));
         const bool queued = playout.submit(std::move(key_down));
         assert(queued);
         (void)queued;
         keyed.push_back(KeyedJob{KeyedJob::Kind::Control, 0});
     }
-    submitData(take_until - period_size, take_until, lead_in);
+    submitData(take_until - period_size, take_until);
 }
 
 void StationCore::Impl::receiveInline(SampleTime at, std::span<const float> heard) {
@@ -317,10 +326,6 @@ bool StationCore::settled() const {
     const SampleTime released = s.playout.lastReleased();
     return released < 0 || s.card_now.load(std::memory_order_acquire) >=
                                released + s.settings.keying.output_latency;
-}
-
-bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period) {
-    return answerLateness(settings, period) <= session::kMaxAnswerLateness;
 }
 
 std::size_t StationCore::poll(std::span<StationEvent> events) {

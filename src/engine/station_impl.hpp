@@ -38,8 +38,10 @@ inline constexpr SampleTime kAnalyticDelayBound = 2048;
 inline constexpr SampleTime kLinkLostSamples = SampleTime{180} * 48000;
 
 // A receiver result for control: a frame's event, or the receiver's progress after a push (air
-// time) and the stream it has consumed. `at` is when control may see it: Inline, the decode bound
-// after the period.
+// time) and the stream it has consumed. `at` is when control may see it, in period-END
+// coordinates: Inline stamps it the decode bound after its period's end, and the callback that
+// starts at t (its input period [t, t + P) already buffered, the card's contract) delivers what
+// is stamped at or before t + P. Control then decides at that callback's start, t.
 struct RxItem {
     std::optional<rx::RxEvent> event;
     std::optional<rx::AckEvent> ack;  // an ACK window's outcome
@@ -115,6 +117,7 @@ struct StationCore::Impl {
     void dropStaleData();
     void peerEndedTransfer(SampleTime at);
     void endTransfer(StationEventKind kind, SampleTime at, TransferEnd why = TransferEnd::None);
+    void deliverIdentified(SampleTime at);
     void deliverData(const rx::RxEvent& event, SampleTime at);
     void deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
     bool senderEnded(SampleTime at);
@@ -122,7 +125,7 @@ struct StationCore::Impl {
     void flushRequests();
     std::optional<RxItem> receiverApply(const ReceiverRequest& request);
     void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
-    void submitData(SampleTime from, SampleTime take_until, std::size_t lead_in);
+    void submitData(SampleTime from, SampleTime take_until);
     void renderAhead();
     void checkLinkLost(SampleTime decided_through);
     void linkLost(SampleTime at);
@@ -141,6 +144,7 @@ struct StationCore::Impl {
     void noteControlCfo(SampleTime air_start, double cfo_hz);
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
+    audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until) const;
     void emit(const StationEvent& event);
     // The call trace (station_trace.cpp): each records nothing with the trace off or finished.
     void trace(CallTrace record);
@@ -190,13 +194,16 @@ struct StationCore::Impl {
     SampleTime last_evidence = 0;
     wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
     bool file_received = false;  // the receiver's file arrived: no later failure
-    bool data_heard = false;     // the receiver heard DATA of the call: a transfer is under way
-    SampleTime peer_ready = 0;   // when the peer hears again, for the call's Disconnect
+    // The receiver's whole file, held until the peer proves its callsign (then file_received).
+    std::optional<std::vector<std::uint8_t>> file_unidentified;
+    bool data_heard = false;    // the receiver heard DATA of the call: a transfer is under way
+    SampleTime peer_ready = 0;  // when the peer hears again, for the call's Disconnect
     // A hang-up while the call's DATA burst was committed and its end unreported: the Disconnect
     // waits for that burst's report (its generation and the call's announced deaf-afters).
     struct HeldTeardown {
         std::uint32_t generation;
         link::PeerTiming timing;
+        SampleTime ack_samples;  // the held burst's ACK, as rendered (its rung's shape)
     };
     std::optional<HeldTeardown> held_teardown;
     // The receiver hung up: session's call is over and its Disconnect held, but the data receiver

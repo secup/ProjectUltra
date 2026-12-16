@@ -74,10 +74,18 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 
 | Item | State and next step | Owner |
 | --- | --- | --- |
-| Connect on the spread modem | CONNECT and CONNECT_ACK use 1,344 air bits each. DISCONNECT uses 672. All three use MSK-DSSS. The DATA tone ACK and rung 3 DQPSK are unchanged. **Upgrade both ends together.** Earlier v2 builds call on 16-FSK and cannot connect to this version. Run the platform checks, four M2 cells and 20-seed M3 transfer on the integrated branch. | Codex, Windows |
-| The short call | The full spread exchange remains the fallback. The proposed short exchange uses an RS(13,7) spread call signature of distance seven, a spread answer and two spread controls. Review both attempts against the reply deadline. Derive the control rate from a lower confidence bound and check the noise estimate from the lead before the answer. Check detection and false calls in the connect sweep and confirm M3. The earlier tone study (`v2-study-short-call-detect`) stopped after 180 of 245 runs. | Codex, Windows |
-| A shorter fast-mode ACK | User approved; the length keyed to the acknowledged rung. Next: the design note, Codex's review, then the build. Adopted only if no channel loses more than 1 % goodput and the pooled lower bound is above 0 | Windows |
+| The short call | The full spread exchange remains the fallback. The proposed short exchange uses an RS(13,7) spread call signature of distance seven, a spread answer and two spread controls. Review both attempts against the reply deadline. The answer's data rung is `rate::shortAnswerRung` (rate.md, The short call's rung): the most expected goodput at the lower confidence bound of frame 3's bit information, spread rungs only (Mac, built). Pieces: the chirp detector's report-lag bound (`v2-sync-detector-latency`, Mac, built); a frame's code in its acceptance (`v2-codex-short-call`, reviewed); wire and tx frames 3-4 and their code table (Codex); session and engine timing per frame and the Ident check before delivery (Windows). Check the noise estimate from the lead before the answer. Check detection and false calls in the connect sweep and confirm M3. The earlier tone study (`v2-study-short-call-detect`) stopped after 180 of 245 runs. | Codex, Windows, Mac |
+| A shorter fast-mode ACK | User approved; one ACK shape per rung, keyed to the acknowledged burst's rung (Mac's review). Built in parallel on one tip: tx's shape table, identity until the study (`v2-codex-short-ack-tx`, Codex); rx's one-shape window (Mac); link and engine callers (Windows). Next: the revised note, then ack_probe curves and one paired transfer A/B. Adopted only if no channel loses more than 1 % goodput and the pooled lower bound is above 0 | Windows |
 | Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug after every merge, and the hosted CI run's conclusion read; fix forward, and a red v2 holds the next merge (SPEC, Pull requests) | Mac |
+
+Connect on the spread modem is done ([#277](https://github.com/secup/ProjectUltra/pull/277), gated
+at `16ab4524`): CONNECT and CONNECT_ACK use 1,344 air bits each and DISCONNECT 672, all three
+MSK-DSSS; the DATA tone ACK and rung 3 DQPSK are unchanged. **Upgrade both ends together:** earlier
+v2 builds call on 16-FSK and cannot connect to it. Platform checks green on macOS, Linux and
+Windows (233/233 each). M2: the four connect_sweep cells (-12 dB AWGN; -12 dB at +7.3 Hz, +100 ppm,
+VOX; -8 dB Good; -8 dB Good at -50 Hz, -100 ppm, VOX) each connected 20/20 with the truth checks
+within, connect median 15.8 s (Good max 54.3 / 55.6 s, at most 2 attempts). M3: a 1,024-byte file
+at -10 dB AWGN on all 20 seeds, 55.2 bps from Connected to FileSent, 148.5 s, no ACK fault.
 
 The owner chose spread for call control on 2026-12-16 to use the same modem as DATA rungs 1 and 2.
 The [paired study](https://github.com/secup/ProjectUltra/pull/266) recorded **HOLD**. At 10% frame
@@ -91,9 +99,13 @@ paired tool at `67f2b434`. The current control sweep measures spread only.
 
 Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence required for S5").
 
-- S4: time the first playable prefix and the remaining joins, then check Inline's render
-  bound and streamed playout (Codex and Windows). The threaded worker follows. Re-time
-  rendering on the Pi with the decode costs. See [Turn timing](docs/design/engine.md#turn-timing-m5-s4-to-agree-before-it-is-built).
+- S4: S4a's mechanism is built (`v2-s4a-render-bound`): Playout's appended key-down, Inline's
+  render gate at the decision plus R (`StationSettings::render_bound`), the period-aware settings
+  check, and `render_bound`'s registered timing (seeds 75401-75600). Known gap: the gate stations
+  keep R = 0, so the simulator doesn't charge render until S4a-2, the streamed join in tx sized by
+  the probe's cold rows (a rung move renders every member after the ACK); R is set, one number,
+  when it lands. Then S4b, the render worker (Codex and Windows), and rendering re-timed on the Pi
+  with the decode costs. See [Turn timing](docs/design/engine.md#turn-timing-m5-s4-to-agree-before-it-is-built).
 - S5: the controller is built (#233, #237). Left: its evidence, S5a against a fixed rung, then S5b's
   trials and the two-engine A/B (rate.md), with the frame-level reliability and transition checks.
   The meter's fixes are in v2 (the fit regression, the own fit, the pooled prior); no separate meter
@@ -159,7 +171,8 @@ air.
 Each study registers its seed block on its PR before it runs; no seed is used twice. Used through
 75390 (rate's rung-2 curves: fit 75201-75290, held-out 75301-75390); 54201-55400 are reserved for
 the first-arrival run and 72001-74000 are the Connect study's (#266).
-S4 reserves 75401-75600 for paired render timings. The next free block starts at 75601.
+S4 reserves 75401-75600 for paired render timings (the desktop run) and 75601-75800 for the same
+timings on the Pi 5. The next free block starts at 75801.
 
 ## Owners
 
