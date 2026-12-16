@@ -30,20 +30,21 @@ struct SentAck {
     std::size_t start;  // the ACK's first sample
 };
 
-// The ACK of the information block `info`.
-inline SentAck ackOf(std::vector<std::uint8_t> info, std::size_t offset) {
+// The ACK of the information block `info`, in `code`'s length.
+inline SentAck ackOf(std::vector<std::uint8_t> info, std::size_t offset,
+                     fec::CodeSpec code = kAckCode) {
     SentAck sent{.audio = std::vector<float>(kAckLead + offset, 0.0F),
                  .infos = {std::move(info)},
                  .start = kAckLead + offset};
-    const fec::Codec codec(kAckCode);
-    std::vector<std::uint8_t> air(kAckCode.air_bits / 8);
+    const fec::Codec codec(code);
+    std::vector<std::uint8_t> air(code.air_bits / 8);
     codec.encode(sent.infos[0], air);
     std::vector<std::uint8_t> bits;
-    bits.reserve(kAckCode.air_bits);
-    for (std::size_t i = 0; i < kAckCode.air_bits; ++i)
+    bits.reserve(code.air_bits);
+    for (std::size_t i = 0; i < code.air_bits; ++i)
         bits.push_back(static_cast<std::uint8_t>((air[i / 8] >> (7 - i % 8)) & 1));
     phy::ackModulate(bits, kPeak, sent.audio);
-    sent.audio.resize(kAckLead + kAckWindow + phy::ackSamples(kAckCode.air_bits) + kAckLead, 0.0F);
+    sent.audio.resize(kAckLead + kAckWindow + phy::ackSamples(code.air_bits) + kAckLead, 0.0F);
     return sent;
 }
 
@@ -63,13 +64,14 @@ inline Acceptance ackUnder(std::uint32_t key) {
 inline std::vector<AckEvent> receiveAck(const Heard& heard, Acceptance accepts,
                                         std::size_t chunk = 0, double cfo_hz = Air{}.dial_offset_hz,
                                         std::size_t width = kAckWindow) {
-    AckReceiver receiver(kAckCode);
+    AckReceiver receiver;
     const SampleTime open =
         static_cast<SampleTime>(kAckLead) + static_cast<SampleTime>(heard.delay);
     receiver.expect({.from = open,
                      .to = open + static_cast<SampleTime>(width),
                      .cfo_hz = cfo_hz,
-                     .accepts = std::move(accepts)});
+                     .accepts = std::move(accepts),
+                     .code = kAckCode});
     std::vector<AckEvent> events;
     const std::span<const float> audio(heard.audio);
     for (std::size_t at = 0; at < audio.size();) {

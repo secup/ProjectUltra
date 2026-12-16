@@ -103,13 +103,14 @@ ULTRA_TEST(anAckTheAcceptanceRefusesIsNotDecoded) {
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 20.0, .seed = 31});
     const std::vector<std::vector<std::uint8_t>> other{
         test::randomInfo(kAckCode.info_bits / 8, 32)};
-    AckReceiver receiver(kAckCode);
+    AckReceiver receiver;
     const SampleTime open =
         static_cast<SampleTime>(kAckLead) + static_cast<SampleTime>(heard.delay);
     receiver.expect({.from = open,
                      .to = open + static_cast<SampleTime>(kAckWindow),
                      .cfo_hz = Air{}.dial_offset_hz,
-                     .accepts = test::sentBlocks(other)});
+                     .accepts = test::sentBlocks(other),
+                     .code = kAckCode});
     std::vector<AckEvent> events;
     receiver.push(heard.audio, events);
     CHECK(events.size() == 1);
@@ -163,11 +164,12 @@ ULTRA_TEST(aWindowOpenedAtTheLookbackIsSearchedWhole) {
         const AckWindow window{.from = from,
                                .to = from + width,
                                .cfo_hz = Air{}.dial_offset_hz,
-                               .accepts = test::sentBlocks(sent.infos)};
+                               .accepts = test::sentBlocks(sent.infos),
+                               .code = kAckCode};
         std::vector<AckEvent> early;
         std::vector<AckEvent> late;
-        AckReceiver set_early(kAckCode);
-        AckReceiver set_late(kAckCode);
+        AckReceiver set_early;
+        AckReceiver set_late;
         set_early.expect(window);
         set_early.push(std::span(heard.audio).first(idle), early);
         set_late.push(std::span(heard.audio).first(idle), late);
@@ -202,11 +204,12 @@ ULTRA_TEST(theEventComesByItsLagWhateverThePushes) {
     const auto ack = static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits));
     const auto refuse = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; };
     for (const bool decodes : {false, true}) {
-        AckReceiver receiver(kAckCode);
+        AckReceiver receiver;
         receiver.expect({.from = open,
                          .to = to,
                          .cfo_hz = Air{}.dial_offset_hz,
-                         .accepts = decodes ? test::sentBlocks(sent.infos) : Acceptance(refuse)});
+                         .accepts = decodes ? test::sentBlocks(sent.infos) : Acceptance(refuse),
+                         .code = kAckCode});
         const SampleTime own =
             static_cast<SampleTime>(sent.start + heard.delay) + ack + receiver.decisionLag();
         const auto due =

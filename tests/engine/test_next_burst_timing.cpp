@@ -62,7 +62,7 @@ SampleTime lastDecision(const Station& a) {
     const auto last = tx::ackSyncOfAudioStart(window.latest) + a.keying.input_latency;
     const auto samples =
         static_cast<SampleTime>(phy::ackSamples(tx::ackShapeFor(kNoRung).code.air_bits));
-    return last + samples + rx::AckReceiver(tx::kAckCode).decisionLag();
+    return last + samples + rx::AckReceiver().decisionLag();
 }
 
 void checkTiming(const Station& a, const Station& b, const StationEvent& ack,

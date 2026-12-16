@@ -75,14 +75,14 @@ bool nextKey(Station& s, const Station& peer, std::uint64_t& noise) {
 }
 
 std::optional<wire::AckWord> readAck(std::span<const float> audio, std::uint32_t key) {
-    rx::AckReceiver reader(tx::kAckCode);
+    rx::AckReceiver reader;
     const SampleTime sync = tx::ackSyncOfAudioStart(0);
     reader.expect({.from = sync,
                    .to = sync,
                    .cfo_hz = 0.0,
-                   .accepts = [key](std::span<const std::uint8_t> block, const fec::CodeSpec&) {
-                       return wire::ackAccepts(block, &key);
-                   }});
+                   .accepts = [key](std::span<const std::uint8_t> block,
+                                    const fec::CodeSpec&) { return wire::ackAccepts(block, &key); },
+                   .code = tx::ackShapeFor(kNoRung).code});
     std::vector<rx::AckEvent> heard;
     reader.push(audio, heard);
     reader.push(std::vector<float>(static_cast<std::size_t>(reader.decisionLag())), heard);

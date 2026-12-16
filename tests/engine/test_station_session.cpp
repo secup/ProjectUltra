@@ -122,7 +122,7 @@ ULTRA_TEST(anAckWindowIsSetUntilTheStreamPassesItsHistory) {
     rx::RobustReceiver receiver(
         sync::kWideChirp, std::span(&kMember, 1),
         [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; });
-    rx::AckReceiver acks(tx::kAckCode);
+    rx::AckReceiver acks;
     ReceiverRequest window{};
     window.kind = ReceiverRequest::Kind::AckWindow;
     window.window = {

@@ -70,28 +70,37 @@ double carrierSnrDb(const phy::FrameQuality& quality) {
 
 }  // namespace
 
-AckReceiver::AckReceiver(fec::CodeSpec code)
-    : code_(code),
-      word_symbols_(phy::kAckSyncSymbols +
-                    code.air_bits / static_cast<std::size_t>(phy::kFsk16BitsPerSymbol)),
-      word_span_((word_symbols_ - 1) * kPerSymbol),
-      sync_law_{.known = phy::kAckSyncSymbols, .unknown = 0, .tones = kTones},
-      word_law_{.known = phy::kAckSyncSymbols,
-                .unknown = word_symbols_ - phy::kAckSyncSymbols,
-                .tones = kTones},
+AckReceiver::AckReceiver()
+    : sync_law_{.known = phy::kAckSyncSymbols, .unknown = 0, .tones = kTones},
       sync_tones_(phy::ackSyncTones()),
-      codec_(code),
       analytic_(kReceiverAnalytic, kSampleRateHz),
       fft_(phy::kRobustSymbolSamples),
       mixer_(phy::kRobustSymbolSamples),
       work_(phy::kRobustSymbolSamples),
-      energies_(kTones),
-      llrs_(code.air_bits) {
-    assert(code.air_bits % static_cast<std::size_t>(phy::kFsk16BitsPerSymbol) == 0);
+      energies_(kTones) {}
+
+// A window's shape: its word's length and the word's law on noise, and the code's decoder, built
+// the first time the code is met (windows of a call alternate between at most two shapes).
+void AckReceiver::takeShape(fec::CodeSpec code) {
+    assert(code.air_bits > 0 &&
+           code.air_bits % static_cast<std::size_t>(phy::kFsk16BitsPerSymbol) == 0);
+    const auto met = std::ranges::find_if(
+        codecs_, [&](const fec::Codec& codec) { return codec.spec() == code; });
+    codec_ = static_cast<std::size_t>(met - codecs_.begin());
+    if (met == codecs_.end()) codecs_.emplace_back(code);
+    code_ = code;
+    word_symbols_ =
+        phy::kAckSyncSymbols + code.air_bits / static_cast<std::size_t>(phy::kFsk16BitsPerSymbol);
+    word_span_ = (word_symbols_ - 1) * kPerSymbol;
+    word_law_ = {.known = phy::kAckSyncSymbols,
+                 .unknown = word_symbols_ - phy::kAckSyncSymbols,
+                 .tones = kTones};
+    llrs_.assign(code.air_bits, 0.0F);
 }
 
 void AckReceiver::expect(AckWindow window) {
     assert(window.from <= window.to);
+    takeShape(window.code);
     window_ = std::move(window);
     for (std::size_t n = 0; n < mixer_.size(); ++n) {
         const double phase =
@@ -302,7 +311,7 @@ AckEvent AckReceiver::decodeAt(const AckWindow& window, SampleTime start, Sample
     const phy::FrameQuality quality = demodulator_.demodulate(history_, grid, window.cfo_hz, llrs_);
     event.carrier_snr_db = carrierSnrDb(quality);
     std::vector<std::uint8_t> info(code_.info_bits / 8);
-    event.outcome = CheckedDecoder{codec_, window.accepts}.decode(llrs_, info);
+    event.outcome = CheckedDecoder{codecs_[codec_], window.accepts}.decode(llrs_, info);
     event.decoded = event.outcome.stop == fec::DecodeStop::Accepted;
     if (event.decoded) event.info = std::move(info);
     return event;
