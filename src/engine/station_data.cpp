@@ -174,6 +174,7 @@ void StationCore::Impl::dropStaleData() {
     data_rx.reset();
     acks_due.clear();
     data_generation.reset();
+    file_unidentified.reset();  // its failure was reported (peerEndedTransfer)
     open_turn.reset();
 }
 

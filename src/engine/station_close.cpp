@@ -50,6 +50,7 @@ void StationCore::Impl::endClosing() {
     data_rx.reset();
     acks_due.clear();
     data_generation.reset();
+    file_unidentified.reset();  // reported when the call ended (linkLost, peerEndedTransfer)
     open_turn.reset();
     reapply_acceptance = true;
 }

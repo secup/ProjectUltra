@@ -137,7 +137,10 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
 // A whole file goes to the operator only from a peer that proved its callsign; until then it is
 // held, and the transfer stays under way (a call that ends first fails it as PeerUnidentified).
 void StationCore::Impl::deliverIdentified(SampleTime at) {
-    if (!file_unidentified || !calls->peerIdentified()) return;
+    // Only its own call's identification releases it: a later call's Connect proves another
+    // exchange (Codex on 8b26917b).
+    const bool own_call = data_generation && calls->setupGeneration() == data_generation;
+    if (!file_unidentified || !own_call || !calls->peerIdentified()) return;
     // Kept until the frontend's queue has room: FileReceived means takeFile() has it.
     files_waiting.emplace_back(data_peer, std::move(*file_unidentified));
     file_unidentified.reset();
