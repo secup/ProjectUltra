@@ -90,8 +90,10 @@ add_test(NAME ofdm_fer_pairs_its_outcomes
                  -DDIR=${CMAKE_CURRENT_BINARY_DIR}/paired_outcomes
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_paired.cmake)
 set_tests_properties(ofdm_fer_pairs_its_outcomes PROPERTIES TIMEOUT 60)
-# Its one-sided upper bound's convention on constructed draws (Codex on 5e1aca5b).
-add_test(NAME ofdm_fer_pairs_one_sided_bound
+# Its statistics on constructed values (sweep_statistics.checks: SplitMix64's published outputs,
+# the pinned draws, the ranks, the adverse end, crossing_cases.csv, the one-sided bound's
+# convention) and the clip rule's verdict.
+add_test(NAME paired_outcomes_self_test
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
                  --self-test)
 set(usage "usage: ofdm_fer")
@@ -144,7 +146,8 @@ ofdm_fer_expect(names_2592_cells_as_production 0 "\\| 13 64QAM R3/4 \\| wide \\|
                 --snr-db 40 --frames 1 --frame-cells 2592)
 ofdm_fer_expect(runs_a_shorter_frame 0 "\\| 500 Hz, 648 cells \\|[^\n]*\\| 1/1 \\|" --rung 13
                 --snr-db 40 --frames 1 --geometry narrow --frame-cells 648)
-# The IF filter: -6 dB edges with a 100 Hz transition, its skirts inside 0 Hz .. Nyquist.
+# The IF filter (sweep::parseIfFilter): -6 dB edges, a 100 Hz transition unless a skirt is given,
+# its skirts inside 0 Hz .. Nyquist; a skirt and a tilt are given back, a fifth field refused.
 ofdm_fer_expect(refuses_a_reversed_filter 2 ${usage} --rung 5 --snr-db 12 --if-filter 2700,300)
 ofdm_fer_expect(refuses_a_filter_to_0_hz 2 ${usage} --rung 5 --snr-db 12 --if-filter 0,2700)
 ofdm_fer_expect(refuses_a_skirt_reaching_0_hz 2 ${usage} --rung 5 --snr-db 12
@@ -159,6 +162,12 @@ ofdm_fer_expect(accepts_a_filter_below_nyquist 0 "\\| 300-23949[.]5 Hz \\|" --ru
                 --frames 1 --if-filter 300,23949.5)
 ofdm_fer_expect(gives_fractional_edges_back 0 "\\| 300[.]25-2700[.]125 Hz \\|" --rung 5
                 --snr-db 30 --frames 1 --if-filter 300.25,2700.125)
+ofdm_fer_expect(gives_a_skirt_and_a_tilt_back 0 "\\| 300-2700 Hz skirt 150 Hz tilt -6 dB \\|"
+                --rung 5 --snr-db 30 --frames 1 --if-filter 300,2700,150,-6)
+ofdm_fer_expect(refuses_a_fifth_filter_field 2 ${usage} --rung 5 --snr-db 12
+                --if-filter 300,2700,150,-6,1)
+ofdm_fer_expect(refuses_a_tilt_past_12_db 2 ${usage} --rung 5 --snr-db 12
+                --if-filter 300,2700,150,12.5)
 # The SNR within [-60, 120] dB, the dial within the chirp's +-100 Hz, both given back exactly;
 # a frame at either end of the dial decodes.
 ofdm_fer_expect(refuses_an_snr_past_its_range 2 ${usage} --rung 5 --snr-db 500)
@@ -239,11 +248,18 @@ set_tests_properties(ack_probe_rejects_unknown ack_probe_rejects_noise_snr
 
 # The M2 gate: two whole stations CONNECT over the simulated air (docs/design/tools.md).
 # The sweeps' stations and command line: connect_sweep and transfer_sweep run the same stations.
-add_library(sweep_common STATIC sweep_common/options.cpp sweep_common/outcomes.cpp
-                                sweep_common/stations.cpp sweep_common/statistics.cpp)
+add_library(sweep_common STATIC sweep_common/if_filter.cpp sweep_common/options.cpp
+                                sweep_common/outcomes.cpp sweep_common/stations.cpp
+                                sweep_common/statistics.cpp)
 target_include_directories(sweep_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sweep_common PUBLIC ultra_engine ultra_sim)
 ultra_apply_standards(sweep_common)
+# sweep::crossingDb and paired_outcomes.py's mirror (sweep_statistics.py) on one set of curves.
+add_executable(sweep_crossing_cases sweep_common/crossing_cases.cpp)
+target_link_libraries(sweep_crossing_cases PRIVATE sweep_common)
+ultra_apply_standards(sweep_crossing_cases)
+add_test(NAME sweep_crossing_cases
+         COMMAND sweep_crossing_cases ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/crossing_cases.csv)
 
 add_executable(connect_sweep connect_sweep/main.cpp connect_sweep/row.cpp connect_sweep/truth.cpp
                              connect_sweep/row_self_test.cpp connect_sweep/run.cpp)
@@ -455,12 +471,21 @@ add_test(NAME robust_fer_writes_its_outcomes
                  $<TARGET_FILE:robust_fer> ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
                  ${CMAKE_CURRENT_BINARY_DIR}/robust_fer_outcomes)
 set_tests_properties(robust_fer_writes_its_outcomes PROPERTIES PROCESSORS 4 TIMEOUT 120)
-# Smoke: DQPSK R1/4 at 10 dB on AWGN decodes all 4 frames over two jobs.
+# rate's decode curves from those outcomes (rate.md, The curves): a curve and an offset of known
+# truth come back inside their whole-seed intervals; one curve predicts another through two offsets.
+add_test(NAME rate_curves_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/robust_fer/rate_curves.py
+                 --self-test ${CMAKE_CURRENT_BINARY_DIR}/rate_curves)
+# Smoke: DQPSK R1/4 at 10 dB on AWGN decodes all 4 frames over two jobs; rung 1 (spread) at -10 dB
+# the same.
 add_test(NAME robust_fer_smoke COMMAND robust_fer --rung 3 --snr-db 10 --frames 4 --jobs 2
                                        --require-fer 0.01)
+add_test(NAME robust_fer_smoke_rung_1 COMMAND robust_fer --rung 1 --snr-db -10 --frames 4 --jobs 2
+                                              --require-fer 0.01)
 # A command line it must refuse (exit 2 with the usage line): an OFDM rung, a rung or an SNR given
 # twice, a dial past the chirp's +-100 Hz, a clock the cards cannot run, no frames, 65 jobs, a
-# misspelled option.
+# misspelled option, a tx label without --outcomes or with a comma, a read budget of two fields or
+# of a fraction, a reversed IF filter.
 function(robust_fer_refuses name)
   string(JOIN "|" args ${ARGN})
   add_test(NAME robust_fer_refuses_${name}
@@ -478,3 +503,6 @@ robust_fer_refuses(65_jobs --rung 1 --snr-db -10 --jobs 65)
 robust_fer_refuses(a_misspelled_option --rung 1 --snr-db -10 --frame 2)
 robust_fer_refuses(a_tx_label_without_outcomes --rung 1 --snr-db -10 --tx-label a)
 robust_fer_refuses(a_tx_label_with_a_comma --rung 1 --snr-db -10 --outcomes x.csv --tx-label a,b)
+robust_fer_refuses(a_read_budget_of_two_fields --rung 1 --snr-db -10 --read-budget 18144:3541)
+robust_fer_refuses(a_read_budget_of_a_fraction --rung 1 --snr-db -10 --read-budget 18144:3541.5:339)
+robust_fer_refuses(a_reversed_filter --rung 1 --snr-db -10 --if-filter 2700,300)

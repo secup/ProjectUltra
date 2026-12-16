@@ -74,7 +74,8 @@ robust connect, or 648 on the fast one.
 
 Kind fields, in order, one byte each unless noted:
 
-- **Connect:** waveform mask, forced rung, forced codewords, deaf-after (how long after its frames end on the
+- **Connect:** waveform mask (bit w: the caller receives `Waveform` w, its robust rungs' from
+  `robustWaveformMask()`; a bit past the last waveform is refused), forced rung, forced codewords, deaf-after (how long after its frames end on the
   air the sender hears again; 10 ms steps, rounded up).
 - **ConnectAck:** rung, codewords, selection SNR ((dB + 20) x 4), channel verdict, deaf-after.
 - **Ident:** none.

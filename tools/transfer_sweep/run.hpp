@@ -13,6 +13,7 @@
 
 #include "base/rung.hpp"
 #include "engine/station_core.hpp"
+#include "phy/robust_family.hpp"
 #include "sim/air.hpp"
 #include "sim/level_profile.hpp"
 #include "sim/path.hpp"
@@ -44,6 +45,12 @@ struct TransferCell {
 };
 
 // The transfer by its two ends' roles, whichever station plays each (TransferCell::sender).
+// Frames of one robust modem: found (an event at a chirp) and of them decoded.
+struct FrameCount {
+    int found = 0;
+    int decoded = 0;
+};
+
 struct TransferResult {
     double elapsed_s = 0.0;  // call start through both verdicts, or the timeout
     // The only success: the receiver took a file equal to the sender's, the sender had it
@@ -81,14 +88,9 @@ struct TransferResult {
     std::vector<double> sender_unanswered_s;
     int sender_keydowns = 0;    // the sender's: CONNECTs, bursts, its Disconnect
     int receiver_keydowns = 0;  // the receiver's: CONNECT_ACKs and ACKs
-    // The frames the receiver found and decoded, by modulation: 16-FSK and DQPSK carry data
-    // (16-FSK the ACKs' tones too, at the sender), DBPSK control.
-    int receiver_fsk_found = 0;
-    int receiver_fsk_decoded = 0;
-    int receiver_dqpsk_found = 0;
-    int receiver_dqpsk_decoded = 0;
-    int receiver_dbpsk_found = 0;
-    int receiver_dbpsk_decoded = 0;
+    // The robust frames the receiver found and decoded, one row per robust modem
+    // (phy::kRobustModulations' order: 16-FSK, DBPSK, DQPSK, spread).
+    std::array<FrameCount, phy::kRobustModulations.size()> receiver_frames{};
 };
 
 // The file's bits over the sender's Connected to its FileSent: the sender's whole transfer, every

@@ -148,7 +148,8 @@ void RobustReceiver::takeChirps() {
                                .best = {},
                                .held = {},
                                .clock_significant = clock_.significant(),
-                               .clock_ratio = clock_.ratio()});
+                               .clock_ratio = clock_.ratio(),
+                               .clock_span = clock_.ratioSpan()});
         armBurst(candidates_.back(), in_force.ofdm);
     }
     found_.clear();
@@ -199,9 +200,10 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
 // the burst its chirp names, if any: link expects that shape there, and rate counts every refused
 // frame at the marked rung (Codex on the rate branch). The shape it most resembles tells
 // modulations apart (measured: DQPSK and 16-FSK each reported as itself down to -15 dB), but not
-// two rungs of one modulation: 16-FSK R1/4 and R1/2 read alike, so it named either, and rate,
-// reading only the marked shape, dropped a random share of the failures (an optimistic window).
-// Otherwise as the shape whose used bins stood highest over its noise bins.
+// two shapes of one modulation (a station's 16-FSK control frames and rung 2): 16-FSK R1/4 and
+// R1/2 data frames read alike, so it named either, and rate, reading only the marked shape,
+// dropped a random share of the failures (an optimistic window). Otherwise as the shape whose used
+// bins stood highest over its noise bins.
 bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
     if (insideDecodedFrame(candidate.chirp.start)) {
         combiner_.forget(candidate.held);
@@ -221,7 +223,8 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
             continue;
         }
         const double length = heard(frameSamples(shape), candidate.clock_ratio);
-        if (!ended && first + length + 1.0 > static_cast<double>(history_.size())) return false;
+        const double end = first + length + readTail(candidate, candidate.next_shape, 0);
+        if (!ended && end + 1.0 > static_cast<double>(history_.size())) return false;
         tryFirstShape(candidate, length, events);
         if (candidate.first_decided) return true;
     }
@@ -284,18 +287,12 @@ void RobustReceiver::selectKnown(const Candidate& candidate, std::size_t shape) 
 // One of the candidate's frames (0: its chirp's own; k: its member k) as one shape.
 RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
                                  phy::ResidualCfo residual, std::size_t member) {
-    const sync::ChirpDetection& chirp = candidate.chirp;
     const RobustShape& expected = shapes_[shape];
     llrs_.assign(expected.code.air_bits, 0.0F);
-    const double first = member == 0 ? frameFirst(chirp) : memberFirst(candidate, member);
+    const phy::RobustFrameRead read = frameRead(candidate, member, residual);
+    const double first = read.first;
     phy::RobustReader& reader = *readers_[shape];
-    const phy::FrameQuality quality =
-        reader.read({.first = first,
-                     .cfo_hz = chirp.cfo_hz,
-                     .residual = residual,
-                     .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples),
-                                     candidate.clock_ratio)},
-                    history_, llrs_);
+    const phy::FrameQuality quality = reader.read(read, history_, llrs_);
     quality_ = quality;
     const double information = phy::bitInformation(llrs_);
     std::vector<std::uint8_t> info(expected.code.info_bits / 8);

@@ -48,6 +48,11 @@ class ClockTracker {
 
     // Receiver samples per sender sample: 1 + slope() once it is significant, else exactly 1.
     double ratio() const;
+    // How far the clocks' true ratio may lie from ratio(): the slope's interval (below) about its
+    // mean, from ratio() wherever ratio() stands, and never past the plausible pair
+    // (kMaxPlausibleSlope, all of it while the interval is infinite). What a read that searches the
+    // drift searches.
+    double ratioSpan() const;
     // The mean of the recent bursts' slopes, samples per sample (ppm * 1e-6); 0 with none.
     double slope() const;
     // Its standard error: the larger of the bursts' spread and the pooled residual noise carried
@@ -60,6 +65,9 @@ class ClockTracker {
     std::size_t bursts() const { return lines_.size(); }
 
    private:
+    // The slope's two-sided 0.27 % half-width: Student's t at the fewer of the bursts' and the
+    // residuals' degrees of freedom times standardError(); infinite with it.
+    double interval() const;
     struct Line {
         double slope;
         double sxx;  // the members' spread in nominal: sum (x - mean x)^2

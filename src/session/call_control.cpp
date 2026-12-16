@@ -6,6 +6,7 @@
 #include <optional>
 #include <variant>
 
+#include "base/rung.hpp"
 #include "base/splitmix64.hpp"
 #include "tx/control_tx.hpp"
 
@@ -94,8 +95,7 @@ void CallControl::hangUp() {
 void CallControl::sendConnect(SampleTime not_before) {
     wire::Connect connect{};
     connect.caller = settings_.me;
-    connect.waveform_mask =
-        1U << static_cast<unsigned>(Waveform::Fsk16) | 1U << static_cast<unsigned>(Waveform::Dpsk);
+    connect.waveform_mask = robustWaveformMask();  // every robust rung's waveform, from the catalog
     connect.forced_rung = kNoRung;
     connect.deaf_after_ms = deafMs(settings_.deaf_after);
     ++attempt_;

@@ -23,11 +23,12 @@ struct FerPoint {
     std::uint64_t frames;  // > 0
 };
 
-// The SNR where the curve's FER first falls through `fer` (0 < fer < 1) from the low-SNR side:
-// logit(FER) interpolated linearly in SNR between the two grid points that straddle it, each
-// point's FER held half a frame inside 0 and 1 (a point with no failure is not a zero FER). The
-// points in any order, one per SNR. -inf when the lowest point is already under `fer`, +inf when
-// no point is; NaN for no points.
+// The SNR where the curve's FER first falls to `fer` (0 < fer < 1) from the low-SNR side, each
+// point's FER held half a frame inside 0 and 1 (a point with no failure is not a zero FER): the
+// first grid point at or under `fer` when it is exactly there (an exact hit, the last point's
+// too), else logit(FER) interpolated linearly in SNR between it and the point before. The points
+// in any order, one per SNR. -inf when the lowest point is already under `fer`, +inf when no point
+// reaches it; NaN for no points.
 double crossingDb(std::span<const FerPoint> curve, double fer);
 
 }  // namespace ultra::sweep

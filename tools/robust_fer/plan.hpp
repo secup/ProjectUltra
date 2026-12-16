@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "rx/read_budget.hpp"
+#include "sim/if_filter.hpp"
 #include "sim/path.hpp"
 
 namespace ultra::robustfer {
@@ -30,6 +32,13 @@ struct Plan {
     // (tools/ofdm_fer/paired_outcomes.py --by tx).
     std::string outcomes;
     std::string tx_label = "station";
+    // --read-budget BOUND:READ:PASS, samples at 48 kHz: the station's read budget on every frame
+    // (rx::ReadBudget's decode_bound, every robust modem's row at READ and PASS); none:
+    // unbudgeted, every read and pass runs.
+    std::optional<rx::ReadBudget> read_budget;
+    // --if-filter LOW,HIGH[,SKIRT[,TILT]]: the receiving radio's IF filter (sweep::parseIfFilter);
+    // none: the audio passes as it arrives.
+    std::optional<sim::IfFilter> if_filter;
 };
 
 // The plan of `args` (argv after the program name); none when an option is unknown or repeated, a

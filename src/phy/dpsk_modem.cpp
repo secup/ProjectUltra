@@ -65,6 +65,8 @@ class Reader final : public RobustReader {
         return reread_.reread(air_posterior, llrs);
     }
     const SoftSymbols& symbols() const override { return demodulator_.symbols(); }
+    // Each symbol is read on its own grid place: nothing past the frame.
+    double tailSamples(const RobustFrameRead& /*frame*/) const override { return 0.0; }
 
    private:
     Modulation modulation_;
@@ -147,7 +149,7 @@ RobustModem entry() {
                                      .matched_read = matchedRead<M>,
                                      .cell_hz = cellHz<M>,
                                      .bit_information = bitInformation<M>},
-            .decode = {.rereads = bitsPerSymbol(M) > 1},
+            .decode = {.rereads = bitsPerSymbol(M) > 1, .residual_rule = true},
             .make_reader = makeReader<M>};
 }
 

@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "phy/robust.hpp"
 #include "rx/robust_receiver.hpp"
 
 namespace ultra::rx {
@@ -16,9 +17,12 @@ namespace {
 
 constexpr float kCertainLlr = 32.0F;  // tanh(16) is 1 in float: a bit known for sure
 
-// The CFO a refused frame was not read at: the chirp's own when DPSK removed a residual, the
-// residual's when the frame showed one too weak to stand out of its noise; none for 16-FSK.
-std::optional<phy::ResidualCfo> otherReading(const phy::FrameQuality& quality) {
+// The CFO a refused frame was not read at, for a modem whose read follows the residual rule
+// (DPSK): the chirp's own when it removed a residual, the residual's when the frame showed one too
+// weak to stand out of its noise; none for a modem whose read has no such choice.
+std::optional<phy::ResidualCfo> otherReading(const phy::RobustDecodeShape& decode,
+                                             const phy::FrameQuality& quality) {
+    if (!decode.residual_rule) return std::nullopt;
     if (quality.residual_cfo_hz != 0.0) return phy::ResidualCfo::Keep;
     if (quality.residual_estimate_hz != 0.0) return phy::ResidualCfo::Remove;
     return std::nullopt;
@@ -70,7 +74,8 @@ RxEvent RobustReceiver::tryShape(Candidate& candidate, std::size_t shape, std::s
     if (event.kind == RxEventKind::FrameDecoded) return event;
     phy::SoftSymbols symbols = readers_[shape]->symbols();
     std::vector<float> llrs = llrs_;
-    const std::optional<phy::ResidualCfo> other = otherReading(quality_);
+    const phy::RobustDecodeShape& decode = phy::robustModem(shapes_[shape].modulation).decode;
+    const std::optional<phy::ResidualCfo> other = otherReading(decode, quality_);
     if (other && allowance_.trySpend(costs_.read)) {
         RxEvent again = decodeAt(candidate, shape, *other, member);
         if (again.kind == RxEventKind::FrameDecoded) return again;

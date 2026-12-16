@@ -81,9 +81,9 @@ struct Expectation {
 };
 
 // The robust decoding a push ran, what a station's time guard prices with its modem's decode
-// costs: each chain's first decode with the read it decodes (read_bound) and each later pass
-// (reread_bound: its reread and, unless the reread moved no soft bit, its decode), over every
-// shape tried, CFO reading, chain and join.
+// costs (its RobustCostTable row): each chain's first decode with the read it decodes (read) and
+// each later pass (pass: its reread and, unless the reread moved no soft bit, its decode), over
+// every shape tried, CFO reading, chain and join.
 struct DecodeWork {
     std::size_t reads = 0;
     std::size_t rereads = 0;
@@ -115,8 +115,9 @@ class RobustReceiver {
     // to start by then with no event is missing, not late. Never decreases.
     SampleTime decidedThrough() const;
     // A robust frame accepted as a shape whose last symbol ends at stream sample e has its event by
-    // the push that takes the stream to e + decisionLag(): the analytic filter's delay, one
-    // decision step, and the sample the frame's fractional start may need. A refused frame's
+    // the push that takes the stream to e + its read's tail (phy::RobustReader::tailSamples, 0
+    // unless the read searches) + decisionLag(): the analytic filter's delay, one decision step,
+    // and the sample the frame's fractional start may need. A refused frame's
     // FrameFailed comes only once its longest shape has been tried, and whether a frame is missing
     // is decidedThrough()'s to say. Stream samples only; the decode's CPU time is the caller's.
     // OFDM decisions also wait for the chirp report and the last possible control shape.
@@ -128,8 +129,8 @@ class RobustReceiver {
     // by the push that takes the stream to E + closureLag(burst). That covers the first frame
     // tried as every shape (a longer one than the burst included), the chirp's report, the chirp's
     // own stretch on the card's clock (rx lays members from its nominal span: up to 29 samples on
-    // the wide chirp at 500 ppm) and the rounding of a place; the decode's CPU time and the
-    // caller's push cadence are the caller's.
+    // the wide chirp at 500 ppm), the rounding of a place and the widest read's tail; the decode's
+    // CPU time and the caller's push cadence are the caller's.
     SampleTime closureLag(const BurstExpectation& burst) const;
 
     // The next received audio. Appends an event for each frame whose last shape has arrived.
@@ -196,7 +197,8 @@ class RobustReceiver {
         std::vector<RxEvent> ahead{};   // members read while the first frame awaits a longer shape
         std::vector<std::size_t> member_held{};  // the refused member readings not yet final
         double clock_ratio = 1.0;                // the drift model's when its chirp was found
-        std::vector<sync::ClockPoint> timed{};   // its decoded members' places
+        double clock_span = sync::ClockTracker::kMaxPlausibleSlope;  // and its ratioSpan()
+        std::vector<sync::ClockPoint> timed{};                       // its decoded members' places
         std::optional<OfdmBurstReader> ofdm{};
     };
     // A decoded frame on the air: from its chirp's start to its last symbol's end.
@@ -265,6 +267,11 @@ class RobustReceiver {
                           double information);
     double frameFirst(const sync::ChirpDetection& chirp) const;                // in history_
     double memberFirst(const Candidate& candidate, std::size_t member) const;  // in history_
+    phy::RobustFrameRead frameRead(const Candidate& candidate, std::size_t member,
+                                   phy::ResidualCfo residual) const;
+    // The samples past member `member`'s frame a read of it as `shape` takes (its tail).
+    double readTail(const Candidate& candidate, std::size_t shape, std::size_t member) const;
+    double widestTail(const BurstExpectation& burst) const;
     SampleTime memberSpan(const Candidate& candidate) const;  // a member's samples, as heard
     SampleTime historyEnd() const;
     void trimHistory();

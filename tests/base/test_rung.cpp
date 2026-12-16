@@ -28,6 +28,32 @@ static_assert(slowestFirstWithinWaveform());
 
 static_assert(bitsPerSymbol(Modulation::Dbpsk) == 1);
 
+// The robust waveform mask against the catalog, from both sides: every robust rung's waveform has
+// its bit, and every bit set is some robust rung's waveform (no OFDM bit, none past the last
+// waveform).
+constexpr bool everyRobustRungHasItsBit() {
+    for (const Rung& rung : kRungs) {
+        const unsigned bit = 1U << static_cast<unsigned>(rung.waveform);
+        if (rung.waveform != Waveform::Ofdm && (robustWaveformMask() & bit) == 0) return false;
+    }
+    return true;
+}
+constexpr bool everyBitIsARobustRungs() {
+    for (std::size_t w = 0; w < 8; ++w) {
+        if ((robustWaveformMask() & (1U << w)) == 0) continue;
+        bool carried = false;
+        for (const Rung& rung : kRungs)
+            carried = carried || (rung.waveform != Waveform::Ofdm &&
+                                  static_cast<std::size_t>(rung.waveform) == w);
+        if (!carried) return false;
+    }
+    return true;
+}
+static_assert(everyRobustRungHasItsBit());
+static_assert(everyBitIsARobustRungs());
+static_assert(robustWaveformMask() < (1U << kWaveformCount));
+static_assert((robustWaveformMask() & (1U << static_cast<unsigned>(Waveform::Ofdm))) == 0);
+
 // 64QAM R3/4 carries 4.5 information bits per symbol; QPSK R1/4 carries 0.5.
 static_assert(infoBitsPerSymbol(kRungs.back()) == 4.5);
 static_assert(infoBitsPerSymbol(kRungs[3]) == 0.5);

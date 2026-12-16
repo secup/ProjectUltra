@@ -94,6 +94,19 @@ lines(unmatched "r1,${setting},a,phy,10,1,1,0" "r1,${setting},a,phy,10,2,1,0" "r
 expect(1 unmatched --arms a b ${DIR}/unmatched.csv)
 file(WRITE ${DIR}/old.csv "rung,geometry,channel,if_filter,noise,snr_db,seed,decoded\n")
 expect(1 old_header --arms a b ${DIR}/old.csv)
+# The header with the frames' readings (robust_fer's, ofdm_fer's empty) pairs as the one without:
+# the same rows as good.csv; a line of the shorter width under it is refused.
+set(plain_header "${header}")
+set(header "${header},bit_information,carrier_snr_db")
+lines(readings "r1,${setting},a,phy,10,1,1,0,0.41,6.5" "r1,${setting},a,phy,10,2,1,0,," "r1,${setting},a,phy,12,1,1,0,0.52,"
+      "r1,${setting},a,phy,12,2,1,0,0.6,9" "r2,${setting},b,phy,10,1,1,0,0.4,6" "r2,${setting},b,phy,10,2,0,0,,"
+      "r2,${setting},b,phy,12,1,1,0,0.5,8" "r2,${setting},b,phy,12,2,1,0,0.7,9")
+expect(0 readings --arms a b ${DIR}/readings.csv)
+expect_rows(readings "| 5 | wide/cp96 | good | none | 7.3 | 8 | 0 | 0 | design | phy | 10 | 2 | 1 | 1 | 0 | 0 |"
+            "| 5 | wide/cp96 | good | none | 7.3 | 8 | 0 | 0 | design | phy | 12 | 2 | 2 | 0 | 0 | 0 |")
+lines(readings_short "r1,${setting},a,phy,10,1,1,0" "r2,${setting},b,phy,10,1,1,0,0.4,6")
+expect(1 readings_short_line --arms a b ${DIR}/readings_short.csv)
+set(header "${plain_header}")
 lines(short "r1,${setting},a,phy,10,1,1")
 expect(1 short_line --arms a b ${DIR}/short.csv)
 expect(2 no_arms ${DIR}/good.csv)
@@ -128,7 +141,7 @@ expect(2 clip_against_phy --arms clip1.3 phy --by tx ${DIR}/tx.csv)
 # between 6 and 8 (7.00): -2.00. Rung 6: plain, 3/4 lost at 10 dB, never down to 50 %: its point
 # is above 10, so B - A is below 7 - 10 = -3 (Codex on b47adbbc: one side only). Rung 7: plain
 # 3/4, 1/4, 3/4 crosses first between 6 and 8 (7.00), as clip: +0.00.
-lines(shift
+set(shift_rows
       "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,1,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,2,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,3,0,0"
       "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,6,4,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,1,1,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,2,0,0"
       "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,3,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,8,4,0,0" "r1,5,wide,awgn,none,7.3,8,0,0,design,residual,plain,10,1,1,0"
@@ -153,11 +166,63 @@ lines(shift
       "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,6,4,0,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,1,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,2,1,0"
       "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,3,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,8,4,0,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,1,1,0"
       "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,2,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,3,1,0" "r1,7,wide,awgn,none,7.3,8,0,0,design,residual,clip1.3,10,4,1,0")
+lines(shift ${shift_rows})
 expect(0 shift --arms plain clip1.3 --by tx --shift ${DIR}/shift.csv)
-# The interval is the resample's (a fixed generator): only what the grid forces is pinned.
-expect_prefixes(shift "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 9.00 | 7.00 | -2.00 | "
-                "| 6 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | above 10.00 | 7.00 | below -3.00 | -inf to "
-                "| 7 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 7.00 | 7.00 | +0.00 | ")
+# The interval is the resample's (the pinned generator): only what the grid forces is pinned. A - B
+# beside B - A, positive when clip1.3 needs less. Rung 6's plain never comes down to 50 %: its
+# point, and both shifts, are unresolved, never a number; its upper bound is +inf (most draws open
+# above, their maxima infinite).
+expect_prefixes(shift "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 9.00 | 7.00 | -2.00 | +2.00 | "
+                "| 6 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | unresolved (setup limit) | 7.00 | unresolved (setup limit) | unresolved (setup limit) | "
+                "| 7 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 7.00 | 7.00 | +0.00 | +0.00 | ")
+string(REGEX MATCH "\\| 6 \\| wide/cp96 [^\n]*\\| [-+0-9.inf]+ to \\+inf \\|" six "${output}")
+if(NOT six)
+  message(FATAL_ERROR "shift: rung 6's upper bound is not +inf:\n${output}")
+endif()
+string(FIND "${output}" "Intervals: nominal 95 %, selection-dependent; not simultaneous." stated)
+if(stated EQUAL -1)
+  message(FATAL_ERROR "shift: the intervals' statement is missing:\n${output}")
+endif()
+# --exact: the same points unrounded, in the outcomes' spelling.
+expect(0 exact --arms plain clip1.3 --by tx --shift --exact ${DIR}/shift.csv)
+expect_prefixes(exact "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 9 | 7 | -2 | 2 | ")
+expect(2 exact_without_shift --arms plain clip1.3 --by tx --exact ${DIR}/shift.csv)
+# --fer 0.25: plain's 3/4 at 8 and 1/4 at 10 put its point on 10 exactly, clip1.3's on 8.
+expect(0 fer --arms plain clip1.3 --by tx --shift --fer 0.25 ${DIR}/shift.csv)
+expect_prefixes(fer "| 5 | wide/cp96 | awgn | none | 7.3 | 8 | 0 | 0 | design | residual | 10.00 | 8.00 | -2.00 | +2.00 | ")
+string(FIND "${output}" "| plain 25 % dB | clip1.3 25 % dB |" named)
+if(named EQUAL -1)
+  message(FATAL_ERROR "fer: the columns do not name the 25 % point:\n${output}")
+endif()
+foreach(bad 0 1 x 0.5x)
+  expect(2 "fer ${bad}" --arms plain clip1.3 --by tx --shift --fer ${bad} ${DIR}/shift.csv)
+endforeach()
+expect(2 fer_without_shift --arms plain clip1.3 --by tx --fer 0.1 ${DIR}/shift.csv)
+# --joint: one curve a file on the same seeds. Rung 5's A - B is +2.00, rung 7's +0.00: the mean
+# +1.00, its interval from one resample of the seeds in both files.
+set(joint_five ${shift_rows})
+list(FILTER joint_five INCLUDE REGEX "^r1,5,")
+lines(joint_five ${joint_five})
+set(joint_seven ${shift_rows})
+list(FILTER joint_seven INCLUDE REGEX "^r1,7,")
+lines(joint_seven ${joint_seven})
+expect(0 joint --arms plain clip1.3 --by tx --joint ${DIR}/joint_five.csv,${DIR}/joint_seven.csv)
+expect_prefixes(joint "| mean of 2 | - | - | - | +1.00 | ")
+expect(0 joint_exact --arms plain clip1.3 --by tx --exact --joint ${DIR}/joint_five.csv,${DIR}/joint_seven.csv)
+expect_prefixes(joint_exact "| mean of 2 | - | - | - | 1 | ")
+string(FIND "${output}" "Intervals: nominal 95 %, selection-dependent; not simultaneous." stated)
+if(stated EQUAL -1)
+  message(FATAL_ERROR "joint: the intervals' statement is missing:\n${output}")
+endif()
+expect(1 joint_two_curves --arms plain clip1.3 --by tx --joint ${DIR}/shift.csv,${DIR}/joint_seven.csv)
+set(joint_fewer ${joint_seven})
+list(FILTER joint_fewer EXCLUDE REGEX ",4,[01],0$")
+lines(joint_fewer ${joint_fewer})
+expect(1 joint_other_seeds --arms plain clip1.3 --by tx --joint ${DIR}/joint_five.csv,${DIR}/joint_fewer.csv)
+expect(2 joint_one_file --arms plain clip1.3 --by tx --joint ${DIR}/joint_five.csv)
+expect(2 joint_and_files --arms plain clip1.3 --by tx --joint ${DIR}/joint_five.csv,${DIR}/joint_seven.csv
+       ${DIR}/shift.csv)
+expect(2 joint_and_shift --arms plain clip1.3 --by tx --shift --joint ${DIR}/joint_five.csv,${DIR}/joint_seven.csv)
 # --max-penalty L (Codex on 5e1aca5b): a column "within L" of yes or no; a number, with --shift only.
 expect(0 within --arms plain clip1.3 --by tx --shift --max-penalty 0.5 ${DIR}/shift.csv)
 string(REGEX MATCH "one-sided 95 % upper \\| within 0.5 \\|" within_column "${output}")
@@ -169,8 +234,8 @@ expect(2 penalty_without_shift --arms plain clip1.3 --by tx --max-penalty 0.5 ${
 expect(2 penalty_not_a_number --arms plain clip1.3 --by tx --shift --max-penalty x ${DIR}/shift.csv)
 # Codex's case: 10 seeds, 6 and 10 dB. A loses all ten at 6 and 1-5 at 10 (on the grid at 10, by
 # half); B loses 1-7 at 6 and 1-2 at 10 (crosses between). A draw with five or more of seeds 1-2
-# and one or more of 3-5 puts B at 10 exactly and A above: B - A then reaches up to 0. The upper
-# bound reaches 0 or above: never a value pulled under it by a one-sided draw sorted as -inf.
+# and one or more of 3-5 puts B at 10 exactly and A above: A - B's minimum is 0 there. The lower
+# bound of A - B (rank 250 of the minima) reaches 0 or below: an open draw is never dropped.
 set(rows "")
 foreach(seed RANGE 1 10)
   foreach(case "A;6;10" "A;10;5" "B;6;7" "B;10;2")
@@ -187,9 +252,9 @@ foreach(seed RANGE 1 10)
 endforeach()
 lines(censored ${rows})
 expect(0 censored --arms A B --by tx --shift ${DIR}/censored.csv)
-string(REGEX MATCH "\\| 8 \\| wide/cp96 [^\n]*\\| [-+0-9.inf]+ to ([-+0-9.inf]+) \\| [-+0-9.inf]+ \\| [0-9]+ \\|" row "${output}")
-if(NOT row OR CMAKE_MATCH_1 MATCHES "^-")
-  message(FATAL_ERROR "censored: the upper bound must reach 0 or above (${CMAKE_MATCH_1}):\n${output}")
+string(REGEX MATCH "\\| 8 \\| wide/cp96 [^\n]*\\| ([-+0-9.inf]+) to [-+0-9.inf]+ \\| [-+0-9.inf]+ \\| [0-9]+ \\|" row "${output}")
+if(NOT row OR NOT CMAKE_MATCH_1 MATCHES "^(-|\\+0[.]00$)")
+  message(FATAL_ERROR "censored: the lower bound must reach 0 or below (${CMAKE_MATCH_1}):\n${output}")
 endif()
 # One spelling per SNR: 0 and -0, 10 and 10.0, are one point: a frame given twice, named at its
 # line. Both spellings in both arms (Codex on ede2b494): without the one spelling each would find

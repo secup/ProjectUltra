@@ -89,7 +89,7 @@ a thread ran; `not_before` carries it. The real-time gate checks that real decod
 
 **Decode costs.** `StationSettings::decode_costs` declares, in samples of real time, the most this
 station takes for one OFDM read after a member's last sample (a front end and a refused decode,
-per CFO hypothesis: `read_bound`) and for the re-read of a failed one (`reread_bound`). A failed
+per CFO hypothesis: `ofdm.read`) and for the re-read of a failed one (`ofdm.reread`). A failed
 member can take three reads: the primary, the alternate CFO grid when the first read's CFO was
 off its prior, and the re-read. rx gives member m the budget end(last) + decode_bound - end(m),
 end(last) being the burst's last place, rounded up (rx.md, Read budget), whether the descriptor
@@ -113,21 +113,35 @@ last member skips (and is resent the next round).
   geometry, four such processes loading the four cores (65 C, not throttled). Worst cases: front
   end plus refused decode 235.7 ms (500 Hz; wideband 210.2), re-read 249.3 ms (wideband; 500 Hz
   222.2); load moved them by a factor of about 1.09. The margin is the throttled clock: the Pi 5
-  falls from 2.4 to 1.5 GHz hot, a factor of 1.6. So read_bound = 1.6 x 236 ms = 378 ms (18 144
-  samples) and reread_bound = 1.6 x 249 ms = 399 ms (19 152).
-- **The robust DATA frame** (rx's iterative demapping): `robust_read_bound` is every shape's first
-  decode and `robust_pass_bound` each further demapping pass, which rx's pass loop runs only while
-  the costs already spent plus one more pass fit the same budget (a rule from settings, as the
-  OFDM re-read). The slowest station's, measured on the Pi 5 (GCC 14.2.0 Release, four loaded
-  processes at 2.4 GHz, not throttled; rx.md, Decode costs) and scaled by the same 1.6: the read
-  46.1 ms worst loaded push, 1.6 x 46.1 ms = 73.8 ms (3 541 samples); one more pass 4.41 ms, 1.6 x
-  4.41 ms = 7.06 ms (339). Its worst frame, the read and seven passes, is 5 914 samples; with a join
-  chain 8 626; both well inside read_bound.
-- **Checks.** A member's worst chain, 2 x read_bound + reread_bound (1.155 s at the slowest), fits
+  falls from 2.4 to 1.5 GHz hot, a factor of 1.6. So ofdm.read = 1.6 x 236 ms = 378 ms (18 144
+  samples) and ofdm.reread = 1.6 x 249 ms = 399 ms (19 152).
+- **The robust frames** (rx's iterative demapping): each robust modem has its own row of
+  `DecodeCosts::robust`, rx's `RobustCostTable` (rx.md, Decode costs per modem), in
+  `phy::kRobustModulations`' order: `read` is every shape's first decode and `pass` each further
+  demapping pass, which rx's pass loop runs only while the costs already spent plus one more pass
+  fit the same budget (a rule from settings, as the OFDM re-read). A frame is charged its own
+  modem's row; an OFDM modulation has none. The slowest station's rows, measured on the Pi 5
+  loaded and never throttled, each x 1.6 at 48 samples a ms, rounded up (rx.md has the runs):
+
+  | Modem | read | pass | Measured |
+  | --- | --- | --- | --- |
+  | 16-FSK | 3 541 | 339 | R1/4, AWGN -13.5 dB: read 46.1 ms, pass 4.41 ms, the loaded worsts over six points |
+  | DBPSK | 3 541 | 339 | inherited from 16-FSK, unmeasured; no v2 station sends DBPSK |
+  | DQPSK | 2 816 | 963 | rung 3 itself, AWGN -5 and -4.5 dB, 250 ppm and ITU Good: read 36.66 ms (the deciding push, both CFO readings), pass 12.53 ms (one outlier in 7 684; p99 2.65 ms), the loaded worsts |
+  | spread | 13 838 | 785 | rung 1 DATA, AWGN, 250 ppm and ITU Good: read 180 ms, pass 10.2 ms, the loaded worsts |
+
+  A 16-FSK frame's worst, the read and seven passes, is 5 914 samples, with a join chain 8 626;
+  both inside ofdm.read. A spread frame's read and seven passes is 13 838 + 7 x 785 = 19 333, over
+  decode_bound: as a burst's last frame it runs five passes (17 763), the sixth (18 548) not. A
+  refused DQPSK frame, both CFO readings and seven passes each, is 2 x 2 816 + 14 x 963 = 19 114,
+  over the bound by its one worst pass: the second reading runs five of its seven (17 188; a sixth
+  would be 18 151). The row bounds two readings, so worstWork's 2 x read counts them twice: never
+  under (rx.md, Decode costs per modem).
+- **Checks.** A member's worst chain, 2 x ofdm.read + ofdm.reread (1.155 s at the slowest), fits
   within one member's air (1.272 s), so reads never queue (asserted by rx on its expectation).
-  A station's decode bound covers one read of either kind, so its last member's primary and its
-  robust frame's first decode never answer late, and its costs are not negative (`validStationSettings`, asserted at construction: rx always
-  runs the primary). The slowest station, declaring decode_bound = read_bound, answers inside
+  A station's decode bound covers one first read of every kind (the OFDM read and every robust
+  modem's), so its last member's primary and its robust frame's first decode never answer late, and its costs are not negative (`validStationSettings`, asserted at construction: rx always
+  runs the primary). The slowest station, declaring decode_bound = ofdm.read, answers inside
   the envelope (`test_answer_envelope`); its alternate and re-read do not fit there and are
   skipped. A station with ordinary buffers and CAT has about 1 s.
 
@@ -277,9 +291,11 @@ answerer), across rung changes. To design in link before the engine relies on it
   other mark's rung;
 - real rendered ACKs at both window ends, unequal latencies, both drift signs, PTT and VOX; an
   `expect` applied exactly `kIdleHistory` late and one sample more;
-- rate, `RungCommander`, `SenderTurns` and `ArqSender` over the simulated air through a fade
-  deeper than one rung, a lost command and a spurious flipped mark; a wrong mark both ways on
-  half-duplex audio: delivery in order before the send limit;
+- `test_robust_recovery.cpp` drives rate, `RungCommander`, `SenderTurns` and `ArqSender` over
+  half-duplex audio. A rise in noise forces a drop from rung 3 to 1. With the first command
+  erased, a delayed, mistuned chirp overlaps the wanted sweeps in the opposite order. Both
+  mark errors reach the receiver with the sweeps absent and with them 30 dB down. The test
+  checks DATA back on rung 3 and in-order delivery before the send limit.
 - silence and one-way churn apart: the call ends on both ends, by link lost or by link's progress
   limit; duplicate-only DATA and repeated unchanged ACKs;
 - completion: the file byte for byte with its CRC, the sender's queue empty, a lost final ACK, a

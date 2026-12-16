@@ -10,9 +10,9 @@
 #include <vector>
 
 #include "base/sample_time.hpp"
-#include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/frame_span.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
 #include "sim/random.hpp"
@@ -38,18 +38,19 @@ constexpr const char* kSender = "VE2ABC";
 constexpr const char* kReceiver = "W1AW";
 constexpr std::uint16_t kCallSeq = 1;
 
-// The receiver's expectation in a data session at `rung`, as engine's DataReceiver sets it: DATA
-// blocks under the call's key, anything else under the pair's, and the burst at the rung, its
-// window the one frame sent.
-rx::Expectation expectationOf(RungCode rung, const CallKeys& keys) {
+// The receiver's expectation in a data session sending `shape`, as engine's DataReceiver sets it:
+// DATA blocks under the call's key, anything else under the pair's, the burst of that shape
+// (engine::burstExpectation's at a rung), its window the one frame sent, and the station's read
+// budget if it has one.
+rx::Expectation expectationOf(const rx::RobustShape& shape, const CallKeys& keys,
+                              const std::optional<rx::ReadBudget>& read_budget) {
     rx::Expectation expected;
     expected.accepts = [keys](std::span<const std::uint8_t> info) {
         const std::uint32_t key = info.size() * 8 == rx::kDataInfoBits ? keys.data : keys.control;
         return wire::infoBlockAccepts(info, &key);
     };
-    rx::BurstExpectation burst = engine::burstExpectation(rung);
-    burst.members = 1;
-    expected.burst = burst;
+    expected.burst = rx::BurstExpectation{.member = shape, .members = 1};
+    expected.read_budget = read_budget;
     return expected;
 }
 
@@ -143,7 +144,7 @@ bool wireAccepts(std::span<const std::uint8_t> info, const CallKeys& keys) {
 }
 
 FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint8_t> block,
-                  double chirp_start, const CallKeys& keys) {
+                  double chirp_start, const CallKeys& keys, const rx::RobustShape& shape) {
     const auto at_chirp = [chirp_start](const rx::RxEvent& event) {
         return event.member == 0 && std::abs(static_cast<double>(event.evidence.start) -
                                              chirp_start) <= kFoundToleranceSamples;
@@ -167,6 +168,9 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
     result.found = true;
     result.iterations = own->outcome.iterations;
     result.snr_read_db = own->evidence.channel_snr_db;
+    if (rx::sameShape({.modulation = own->modulation, .code = own->code}, shape))
+        result.reading = sweep::FrameReading{.bit_information = own->evidence.bit_information,
+                                             .carrier_snr_db = own->evidence.carrier_snr_db};
     return result;
 }
 
@@ -190,17 +194,22 @@ std::vector<float> FrameRunner::burstAudio(std::span<const std::uint8_t> block) 
     return tx::renderJob(job, sweep::kPeak, 0);
 }
 
+std::array<sim::StationConfig, 2> stationConfigs(const FrameSetup& setup) {
+    const sweep::Radios radios{.dial_hz = setup.dial_hz, .clock_ppm = setup.clock_ppm};
+    std::array<sim::StationConfig, 2> configs{sweep::stationConfig(radios, -1.0),
+                                              sweep::stationConfig(radios, 1.0)};
+    configs[1].receiver.if_filter = setup.if_filter;
+    return configs;
+}
+
 FrameResult FrameRunner::run(std::uint64_t seed) const {
     const CallKeys keys = callKeys();
     const std::vector<std::uint8_t> block = drawBlock(seed, keys.data);
     const std::vector<float> audio = burstAudio(block);
-    // The sweeps' radios: A sends (its dial and card off by half one way), B receives.
-    const sweep::Radios radios{.dial_hz = setup_.dial_hz, .clock_ppm = setup_.clock_ppm};
-    const std::array<sim::StationConfig, 2> configs{sweep::stationConfig(radios, -1.0),
-                                                    sweep::stationConfig(radios, 1.0)};
+    const std::array<sim::StationConfig, 2> configs = stationConfigs(setup_);
     const std::array<sim::PairConfig, 1> pairs{
         {{.from = 0, .to = 1, .snr_db = setup_.snr_db, .fading = setup_.fading}}};
-    const rx::Expectation expected = expectationOf(setup_.rung, keys);
+    const rx::Expectation expected = expectationOf(shape_, keys, setup_.read_budget);
     rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts);
     receiver.setExpectation(expected, 0);
     Player player(audio);
@@ -213,7 +222,7 @@ FrameResult FrameRunner::run(std::uint64_t seed) const {
     const sim::LinkTruth truth = air.truth(0, 1);
     const double chirp_start =
         truth.clock_ratio * static_cast<double>(kLeadSamples) + truth.offset_samples;
-    FrameResult result = judge(listener.events, block, chirp_start, keys);
+    FrameResult result = judge(listener.events, block, chirp_start, keys, shape_);
     result.rx_s = listener.rx_s;
     result.longest_push_s = listener.longest_push_s;
     return result;

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "dsp/peak.hpp"
+
 namespace ultra::sync {
 
 double pathLevel(double strongest) {
@@ -41,10 +43,9 @@ std::optional<SweepPeak> SweepTracker::step(SampleTime position, double strength
 // through it and its neighbours places it. A new strongest path may raise the path level past
 // earlier ones, so the earliest path is found again.
 void SweepTracker::addPath(SampleTime position, double next) {
-    const double curvature = previous2_ - 2.0 * previous_ + next;
-    const double fraction = curvature < 0.0 ? 0.5 * (previous2_ - next) / curvature : 0.0;
-    paths_.push_back(
-        {.position = position, .fraction = std::clamp(fraction, -0.5, 0.5), .strength = previous_});
+    paths_.push_back({.position = position,
+                      .fraction = dsp::parabolicPeak(previous2_, previous_, next),
+                      .strength = previous_});
     if (previous_ <= strongest_) return;
     strongest_ = previous_;
     // The strongest path itself qualifies, so the search always finds one.

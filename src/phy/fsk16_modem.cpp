@@ -57,6 +57,8 @@ class Reader final : public RobustReader {
         return reread_.reread(air_posterior, llrs);
     }
     const SoftSymbols& symbols() const override { return demodulator_.symbols(); }
+    // Each symbol is read on its own grid place: nothing past the frame.
+    double tailSamples(const RobustFrameRead& /*frame*/) const override { return 0.0; }
 
    private:
     Fsk16Demodulator demodulator_;
@@ -77,7 +79,7 @@ RobustModem fsk16Modem() {
             .low_hz = fsk16ToneHz(0),
             .high_hz = fsk16ToneHz(kFsk16Tones - 1),
             .shaped = std::nullopt,
-            .decode = {.rereads = kBitsPerSymbol > 1},
+            .decode = {.rereads = kBitsPerSymbol > 1, .residual_rule = false},
             .make_reader = makeReader};
 }
 

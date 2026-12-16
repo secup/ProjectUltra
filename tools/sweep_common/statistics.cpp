@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <limits>
 #include <vector>
 
@@ -43,15 +44,18 @@ double crossingDb(std::span<const FerPoint> curve, double fer) {
     std::vector<FerPoint> sorted(curve.begin(), curve.end());
     std::ranges::sort(sorted, {}, &FerPoint::snr_db);
     const double target = std::log(fer / (1.0 - fer));
-    if (heldLogit(sorted.front()) < target) return -std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i + 1 < sorted.size(); ++i) {
-        const double low = heldLogit(sorted[i]);
-        const double high = heldLogit(sorted[i + 1]);
-        if (low < target || high >= target) continue;
-        const double t = (target - low) / (high - low);
-        return sorted[i].snr_db + t * (sorted[i + 1].snr_db - sorted[i].snr_db);
-    }
-    return std::numeric_limits<double>::infinity();
+    // The first point at or under the target: the curve falls through between it and the one
+    // before, or at it when it is exactly there.
+    const auto under = std::ranges::find_if(
+        sorted, [target](const FerPoint& point) { return heldLogit(point) <= target; });
+    if (under == sorted.end()) return std::numeric_limits<double>::infinity();
+    const double high = heldLogit(*under);
+    if (high == target) return under->snr_db;
+    if (under == sorted.begin()) return -std::numeric_limits<double>::infinity();
+    const FerPoint& before = *std::prev(under);
+    const double low = heldLogit(before);
+    const double t = (target - low) / (high - low);
+    return before.snr_db + t * (under->snr_db - before.snr_db);
 }
 
 }  // namespace ultra::sweep

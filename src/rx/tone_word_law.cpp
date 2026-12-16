@@ -4,31 +4,10 @@
 #include <cmath>
 #include <numbers>
 
+#include "dsp/gamma_law.hpp"
+
 namespace ultra::rx {
 namespace {
-
-// P(Gamma(k, 1) > t) = e^-t sum_{i<k} t^i / i!.
-double gammaTail(std::size_t k, double t) {
-    double term = std::exp(-t);
-    double sum = term;
-    for (std::size_t i = 1; i < k; ++i) {
-        term *= t / static_cast<double>(i);
-        sum += term;
-    }
-    return sum;
-}
-
-// The level a Gamma(k, 1) exceeds with probability `chance`: its tail falls from 1 at 0 to e^-1000
-// times a polynomial of degree k - 1 at 1000, below any chance a window's starts ask for.
-double gammaLevel(std::size_t k, double chance) {
-    double low = 0.0;
-    double high = 1000.0;
-    for (int i = 0; i < 64; ++i) {
-        const double middle = 0.5 * (low + high);
-        (gammaTail(k, middle) > chance ? low : high) = middle;
-    }
-    return high;
-}
 
 // The law's cumulant generating function K(s) = ln E[e^{sW}], s < 1, and its first two
 // derivatives. A maximum of m Exp(1) is the sum over j = 1..m of independent Exp(1) / j (Renyi),
@@ -72,7 +51,7 @@ double saddlepointTail(const ToneWordLaw& law, double s) {
 // so a bisection over 0 < s < 1 finds it, and its level is K'(s).
 double noiseLevel(const ToneWordLaw& law, double chance) {
     assert(chance > 0.0 && chance < 0.5);
-    if (law.unknown == 0) return gammaLevel(law.known, chance);
+    if (law.unknown == 0) return dsp::gammaTailQuantile(law.known, chance);
     double low = 0.0;
     double high = 1.0;
     for (int i = 0; i < 64; ++i) {

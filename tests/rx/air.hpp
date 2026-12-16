@@ -16,6 +16,7 @@
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
+#include "dsp/resampler.hpp"
 #include "fec/codec.hpp"
 #include "phy/symbol_grid.hpp"
 #include "rx/robust_receiver.hpp"
@@ -143,6 +144,15 @@ inline Heard overTheAir(std::vector<float> audio, const Air& air) {
     for (std::size_t n = 0; n < audio.size(); ++n)
         heard.audio[n] = receiver.step(path.step(sent[n]), false);
     return heard;
+}
+
+// What a receiving card `ppm` fast records.
+inline std::vector<float> throughCard(const std::vector<float>& audio, double ppm) {
+    dsp::Resampler card({.passband_hz = 3000.0, .error_db = 60.0}, kSampleRateHz,
+                        1.0 / (1.0 + ppm * 1e-6));
+    std::vector<float> out;
+    card.process(audio, out);
+    return out;
 }
 
 // The acceptance of a test: the block is one of `infos` (which must outlive the receiver).

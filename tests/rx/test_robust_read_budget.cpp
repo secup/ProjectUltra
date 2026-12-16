@@ -6,6 +6,7 @@
 
 #include "air.hpp"
 #include "check.hpp"
+#include "phy/robust_family.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/read_budget.hpp"
@@ -20,7 +21,8 @@ using test::Air;
 using test::Heard;
 using test::Transmission;
 
-// The robust DATA frame on 16-FSK R1/4 (480 bits in 1920) and R1/2 (in 960).
+// The DATA block on 16-FSK at R1/4 (480 bits in 1920: rung 1's frame before the spread modem, kept
+// here as the frame whose passes rx.md's Decode measured) and R1/2 (in 960, rung 2's).
 constexpr RobustShape kFskData{.modulation = Modulation::Fsk16,
                                .code = {.info_bits = kDataInfoBits, .air_bits = 4 * kDataInfoBits}};
 constexpr RobustShape kFskHalfData{
@@ -50,16 +52,22 @@ std::vector<RxEvent> receive(const Heard& heard, std::span<const RobustShape> sh
 // rx.md, Read budget: a lone frame may spend decode_bound after its last sample. Its first reading
 // always runs; each later pass only while what was spent plus a pass fits. A refused DATA frame
 // with room for three passes runs three; with room for none, none; without a budget, all seven.
+// The frame is charged its own modem's row: every other row prices a pass at one sample, so a
+// frame charged any other row would run all seven under every bound here.
 ULTRA_TEST(aLoneRefusedFrameRunsThePassesItsBudgetAffords) {
     Transmission sent;
     test::appendFrame(sent, kFskData.modulation, kFskData.code, 1.0, 70);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = kHopelessSnrDb});
     const Acceptance accepts = test::sentBlocks(sent.infos);
     constexpr RobustReadCosts kCosts{.read = 1000, .pass = 100};
+    RobustCostTable table = sameForEveryModem({.read = 1, .pass = 1});
+    const std::optional<std::size_t> row = phy::robustModemRow(kFskData.modulation);
+    CHECK(row.has_value());
+    table.at(row.value_or(0)) = kCosts;
     const auto budgeted = [&](SampleTime bound) {
         return Expectation{.accepts = accepts,
                            .known = {},
-                           .read_budget = ReadBudget{.decode_bound = bound, .robust = kCosts}};
+                           .read_budget = ReadBudget{.decode_bound = bound, .robust = table}};
     };
     const auto rereads_under = [&](const Expectation& expected) {
         DecodeWork work;
@@ -90,7 +98,8 @@ ULTRA_TEST(aStationWithNoTimeForPassesLosesTheFramesTheyDecode) {
     const Expectation expected{
         .accepts = test::sentBlocks(sent.infos),
         .known = {},
-        .read_budget = ReadBudget{.decode_bound = 1, .robust = {.read = 1, .pass = 1}}};
+        .read_budget =
+            ReadBudget{.decode_bound = 1, .robust = sameForEveryModem({.read = 1, .pass = 1})}};
     DecodeWork work;
     const std::vector<RxEvent> events = receive(heard, std::span(&kFskData, 1), expected, &work);
     const test::Score score = test::score(sent, heard.delay, events);
@@ -121,8 +130,8 @@ ULTRA_TEST(aBurstMemberMaySpendTheAirOfTheMembersAfterIt) {
                          .burst = BurstExpectation{.member = kFskHalfData, .members = kMembers}};
     for (const bool budgeted : {false, true}) {
         if (budgeted)
-            expected.read_budget =
-                ReadBudget{.decode_bound = kRead, .robust = {.read = kRead, .pass = pass}};
+            expected.read_budget = ReadBudget{
+                .decode_bound = kRead, .robust = sameForEveryModem({.read = kRead, .pass = pass})};
         const std::vector<RxEvent> events = receive(heard, std::span(&kFskHalfData, 1), expected);
         CHECK(events.size() == kMembers);
         for (std::size_t k = 0; k < events.size(); ++k) {
@@ -157,7 +166,8 @@ ULTRA_TEST(theOtherReadingAndAJoinRunOnlyWithinTheBudget) {
                           Arm{.bound = std::nullopt, .reads = 5, .joined = true}}) {
         Expectation expected{.accepts = accepts, .known = {}};
         if (arm.bound)
-            expected.read_budget = ReadBudget{.decode_bound = *arm.bound, .robust = kCosts};
+            expected.read_budget =
+                ReadBudget{.decode_bound = *arm.bound, .robust = sameForEveryModem(kCosts)};
         DecodeWork work;
         const std::vector<RxEvent> events =
             receive(heard, std::span(&kDbpskControl, 1), expected, &work);

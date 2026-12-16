@@ -1,0 +1,20 @@
+# sweep::crossingDb's curves (tools/sweep_common/statistics.hpp), read by sweep_crossing_cases
+# (crossing_cases.cpp) and by sweep_statistics.py's mirror (paired_outcomes.py --self-test): the
+# rate, the crossing in dB (-inf or +inf past the grid, else to 1e-9), then the points as
+# SNR:failures:frames, in any order.
+fer,crossing,points
+# 50 % read at its grid point; 10 % between 100/200 and 0/200 (held at 0.5/200), in logit:
+# -13 + (logit 0.1 - logit 0.5) / (logit 0.0025 - logit 0.5).
+0.5,-13,-12:0:200 -14:200:200 -13:100:200
+0.1,-12.633120932931764,-12:0:200 -14:200:200 -13:100:200
+# Under the rate at its lowest point; over it at every point.
+0.5,-inf,-5:0:10
+0.5,+inf,-5:10:10 -4:9:10
+# An exact hit is its own crossing: 100 of 1,000 frames is 10 %, on the last point and a lone one.
+0.1,-12,-14:1000:1000 -13:500:1000 -12:100:1000
+0.1,-9,-9:100:1000
+# The first fall wins over a later exact hit, 1000/1000 held at 0.9995:
+# -14 + (logit 0.1 - logit 0.9995) / (logit 0.05 - logit 0.9995).
+0.1,-13.070860658743321,-14:1000:1000 -13:50:1000 -12:100:1000
+# An exact hit at the lowest point is that point, not a range below it.
+0.5,-16,-16:250:500 -15:100:500

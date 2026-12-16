@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -33,15 +35,16 @@ ULTRA_TEST(robustSymbolsCountTheReference) {
 
 // The table holds each robust modulation once, and finds it by its modulation.
 ULTRA_TEST(theTableHoldsEachRobustModulationOnce) {
-    CHECK(robustModems().size() == 3);
-    for (const Modulation m : {Modulation::Fsk16, Modulation::Dbpsk, Modulation::Dqpsk}) {
+    CHECK(robustModems().size() == 4);
+    for (const Modulation m :
+         {Modulation::Fsk16, Modulation::Dbpsk, Modulation::Dqpsk, Modulation::Spread}) {
         CHECK(std::ranges::count(robustModems(), m, &RobustModem::modulation) == 1);
         CHECK(robustModem(m).modulation == m);
     }
 }
 
 // Each modem appends exactly the samples its frame_samples says, and its band spans its tones' or
-// carriers' centres.
+// carriers' centres, or the spread modem's 99 % power band (MSK's 1.18 x 2000 chips/s).
 ULTRA_TEST(aModemsFrameIsTheLengthItsEntrySays) {
     for (const RobustModem& modem : robustModems()) {
         const std::size_t air_bits = modem.air_bits(648);
@@ -56,6 +59,88 @@ ULTRA_TEST(aModemsFrameIsTheLengthItsEntrySays) {
     for (const Modulation m : {Modulation::Dbpsk, Modulation::Dqpsk}) {
         CHECK_NEAR(robustModem(m).low_hz, 515.625, 1e-9);
         CHECK_NEAR(robustModem(m).high_hz, 2484.375, 1e-9);
+    }
+    CHECK_NEAR(robustModem(Modulation::Spread).low_hz, 320.0, 1e-9);
+    CHECK_NEAR(robustModem(Modulation::Spread).high_hz, 2680.0, 1e-9);
+}
+
+namespace {
+
+constexpr double kTrialAmplitude = 0.002;
+constexpr std::size_t kTrialLead = 4800;
+
+// A frame of `modem`'s at 648 air bits or the fewest whole symbols over, between silences, through
+// a noisy channel 120 ppm off on the receiving card.
+test::Received trialFrame(const RobustModem& modem, std::uint64_t seed) {
+    const std::size_t air_bits = modem.air_bits(648);
+    std::vector<float> audio(kTrialLead, 0.0F);
+    modem.modulate(std::vector<std::uint8_t>((air_bits + 7) / 8, 0x3C), air_bits, kTrialAmplitude,
+                   audio);
+    audio.resize(audio.size() + 2 * kTrialLead, 0.0F);
+    return test::throughChannel(
+        audio,
+        sim::PathConfig{.gain = 1.0, .level = {}, .fading = std::nullopt, .dial_offset_hz = 3.0},
+        kTrialAmplitude, sim::Random(seed), 120.0);
+}
+
+// The read a station's chirp leaves: the place and the clocks' ratio, and every span the receiver
+// gives (the wide chirp's three lock spreads, its phantom bound, the plausible clock pair).
+RobustFrameRead stationRead(const test::Received& received) {
+    return {.first = static_cast<double>(kTrialLead) * received.ratio + received.delay,
+            .cfo_hz = 3.0,
+            .stride = static_cast<double>(kRobustSymbolSamples) * received.ratio,
+            .timing_span_samples = 81.0,
+            .cfo_span_hz = 4.8,
+            .drift_span_ppm = 500.0};
+}
+
+}  // namespace
+
+// A read takes nothing past its frame and its tail: the stream cut there reads exactly as the whole
+// one, so a receiver that reads once the tail has arrived reads the same however its audio came.
+ULTRA_TEST(aReadTakesNothingPastItsTail) {
+    for (const RobustModem& modem : robustModems()) {
+        const std::size_t air_bits = modem.air_bits(648);
+        const test::Received received = trialFrame(modem, 11);
+        const RobustFrameRead read = stationRead(received);
+        const std::unique_ptr<RobustReader> reader = modem.make_reader(air_bits);
+        const double end = read.first +
+                           static_cast<double>(modem.frame_samples(air_bits)) * received.ratio +
+                           reader->tailSamples(read);
+        const auto cut = static_cast<std::size_t>(std::ceil(end)) + 1;
+        CHECK(cut < received.analytic.size());
+        std::vector<float> whole(air_bits);
+        std::vector<float> heard(air_bits);
+        reader->read(read, received.analytic, whole);
+        reader->read(read, std::span(received.analytic).first(cut), heard);
+        CHECK(whole == heard);
+    }
+}
+
+// A reread is a function of the frame's read and its two inputs: the same posterior on the same
+// soft bits gives the same soft bits, whatever pass came between (rx runs a pinned chain's passes,
+// then a free chain's, on one reader).
+ULTRA_TEST(aRereadDependsOnItsInputsAlone) {
+    for (const RobustModem& modem : robustModems()) {
+        if (!modem.decode.rereads) continue;
+        const std::size_t air_bits = modem.air_bits(648);
+        const test::Received received = trialFrame(modem, 12);
+        const std::unique_ptr<RobustReader> reader = modem.make_reader(air_bits);
+        std::vector<float> llrs(air_bits);
+        reader->read(stationRead(received), received.analytic, llrs);
+        std::vector<float> posterior(air_bits);
+        std::vector<float> other(air_bits);
+        for (std::size_t a = 0; a < air_bits; ++a) {
+            posterior[a] = llrs[a] + (a % 2 == 0 ? 3.0F : -3.0F);
+            other[a] = -2.0F * llrs[a];
+        }
+        std::vector<float> first = llrs;
+        CHECK(reader->reread(posterior, first));
+        std::vector<float> between = first;
+        CHECK(reader->reread(other, between));
+        std::vector<float> again = llrs;
+        CHECK(reader->reread(posterior, again));
+        CHECK(again == first);
     }
 }
 
