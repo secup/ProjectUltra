@@ -49,7 +49,7 @@ ULTRA_TEST(aReadingIsItsEventsEvidenceAtTheMarkedShape) {
 // At its own rung a frame's odds come from its bit information alone, whatever its carrier SNR
 // says (no two robust rungs share a modulation, so that is the one rung it reads this way). The
 // measured 50 % points (rate.md, The curves): a spread R3/14 frame at 0.260 bits per coded bit, a
-// 16-FSK R1/2 frame at 0.500, each above its code's rate as the coding theorem demands.
+// 16-FSK R1/2 frame at 0.500 (the first read's information; the passes decode on more).
 ULTRA_TEST(aFrameReadsItsOwnRungThroughItsBitInformation) {
     for (const double carrier : {kNone, -10.0, 30.0}) {
         CHECK_NEAR(decodeOdds(readAt(1, 0.260, carrier), RungCode{1}), 0.5, 1e-9);
@@ -58,34 +58,52 @@ ULTRA_TEST(aFrameReadsItsOwnRungThroughItsBitInformation) {
     }
 }
 
-// Across modulations the carrier SNR carries the frame over, through both modems' carrier SNR at
-// one channel SNR: every robust rung's frame read at another rung's x50, less that rung's offset
-// plus its own, decodes there half the time; a frame with no carrier SNR (no payload symbol heard)
-// never.
-ULTRA_TEST(anotherModulationReadsTheCarrierSnrThroughBothOffsets) {
+// Across modulations the carrier SNR carries the frame over, through the pair's shift: every
+// robust rung's frame read at another rung's x50 less the shift decodes there half the time; a
+// frame with no carrier SNR (no payload symbol heard) never.
+ULTRA_TEST(anotherModulationReadsTheCarrierSnrThroughThePairsShift) {
     for (const RobustCurves& from : kRobustCurves) {
         for (const RobustCurves& to : kRobustCurves) {
             const Modulation source = rungOfCode(from.rung)->modulation;
             const Modulation aim = rungOfCode(to.rung)->modulation;
             if (source == aim) continue;
-            const double carrier =
-                to.carrier_snr_db.x50 - *carrierOverChannelDb(aim) + *carrierOverChannelDb(source);
+            const double carrier = to.carrier_snr_db.x50 - *carrierShiftDb(source, aim);
             CHECK_NEAR(decodeOdds(readAt(from.rung.value, 0.9, carrier), to.rung), 0.5, 1e-9);
             CHECK(decodeOdds(readAt(from.rung.value, 0.9, kNone), to.rung) == 0.0);
         }
     }
 }
 
-// Every robust rung's modulation has its measured offset, and no other modulation has one: not
-// DBPSK, which carries control frames only, nor any OFDM modulation, whose reading carried to a
-// robust rung through a missing offset would count as all but certain (an OFDM QPSK reading at
-// 0 dB would read 17.4 dB as 16-FSK).
-ULTRA_TEST(onlyARobustRungsModulationHasAnOffset) {
-    for (const Rung& rung : kRungs)
-        CHECK(carrierOverChannelDb(rung.modulation).has_value() ==
-              robustCurves(rung.code).has_value());
-    CHECK(!carrierOverChannelDb(Modulation::Dbpsk));
-    CHECK(!carrierOverChannelDb(Modulation::Qpsk));
+// Every pair of robust rungs of two modulations has its measured shift, and no other pair has one:
+// not DBPSK, which carries control frames only, nor any OFDM modulation, whose reading carried to
+// a robust rung through a missing shift would count as all but certain (an OFDM QPSK reading at
+// 0 dB would read 17.4 dB on 16-FSK's AWGN scale).
+ULTRA_TEST(onlyTwoRobustRungsOfTwoModulationsHaveAShift) {
+    for (const Rung& from : kRungs) {
+        for (const Rung& to : kRungs) {
+            const bool robust = robustCurves(from.code) && robustCurves(to.code);
+            CHECK(carrierShiftDb(from.modulation, to.modulation).has_value() ==
+                  (robust && from.modulation != to.modulation));
+        }
+        CHECK(!carrierShiftDb(from.modulation, Modulation::Dbpsk));
+        CHECK(!carrierShiftDb(Modulation::Dbpsk, from.modulation));
+    }
+    CHECK(!carrierShiftDb(Modulation::Qpsk, Modulation::Fsk16));
+}
+
+// A reading carried to another modem and back never reads better than it did: each way takes the
+// channel where its source reads highest against its target, so the two shifts sum to at most 0
+// (spread and 16-FSK -1.46 dB, spread and DQPSK -3.36, 16-FSK and DQPSK -0.50: their readings
+// disagree by channel).
+ULTRA_TEST(aReadingCarriedThereAndBackNeverGains) {
+    for (const RobustCurves& from : kRobustCurves) {
+        for (const RobustCurves& to : kRobustCurves) {
+            const Modulation source = rungOfCode(from.rung)->modulation;
+            const Modulation aim = rungOfCode(to.rung)->modulation;
+            if (source == aim) continue;
+            CHECK(*carrierShiftDb(source, aim) + *carrierShiftDb(aim, source) <= 0.0);
+        }
+    }
 }
 
 // Only a pair of robust rungs has odds, in every build: a reading or a target off the robust
