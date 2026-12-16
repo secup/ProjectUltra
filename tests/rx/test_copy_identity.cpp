@@ -7,10 +7,12 @@
 #include <span>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "check.hpp"
 #include "copy_receptions.hpp"
 #include "fec/codec.hpp"
 #include "rx/copy_combiner.hpp"
+#include "rx/data_shape.hpp"
 #include "sim/random.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
@@ -188,14 +190,17 @@ double shareOf(std::span<const std::uint8_t> a, std::span<const std::uint8_t> b)
 
 // Two data frames of one call with the same payload, sealed and encoded as sent, never come
 // halfway to a copy ((1 + f) / 2, the release's bound). Over seq a/a+1 for every carry length (k
-// trailing ones) and seqs 0-15 pairwise, two payloads, at rate 1/4 and 1/2. Measured under v2's
-// fixed whitening, where the chain was linear and a pair's share set by its difference alone:
+// trailing ones) and seqs 0-15 pairwise, two payloads, at every robust rung's code (rung 1's 3/14
+// on the spread modem, rung 2's 1/2, rung 3's 1/4; the 1/4 code was rung 1's too). Measured under
+// v2's fixed whitening, where the chain was linear and a pair's share set by its difference alone:
 // most 0.70-0.74, but 7 and 14 flipped seq bits (63/64, 16383/16384) reached 0.83-0.85, past the
 // join's midpoint (docs/design/rx.md). wire's head whitening (#135) brings them to about 0.5.
 ULTRA_TEST(framesOfOneCallShareLessThanHalfwayToACopy) {
     sim::Random random(23);
     const std::uint32_t key = wire::dataKey(0x1234'5678U, 7);
-    for (const fec::CodeSpec spec : {fec::CodeSpec{480, 1920}, fec::CodeSpec{480, 960}}) {
+    for (const Rung& rung : kRungs) {
+        if (rung.waveform == Waveform::Ofdm) continue;
+        const fec::CodeSpec spec = robustDataShape(rung).code;
         const fec::Codec codec(spec);
         const double halfway =
             0.5 * (1.0 + relatedAgreement(codec.systematicAirBits(), spec.air_bits));

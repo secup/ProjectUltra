@@ -300,11 +300,14 @@ the information curve is 0 without signal, rising, at most one bit; measured aga
 frames at every fifth point it agrees within four standard errors and 0.008.
 `tests/phy/test_dpsk_thresholds.cpp`: each held threshold is one shaped frame, inside its interval,
 its information over its rate, and re-measured in the measuring build (above). Golden
-frames (`tests/phy/test_robust_golden.cpp`, written before the table): each modem's audio (16-FSK
-R1/4 and R1/2 sizes, DBPSK control, DQPSK R1/4) by its length and three sums (total, energy, and a
+frames (`tests/phy/test_robust_golden.cpp`, written before the table): each robust rung's DATA
+frame (rung 1's on the spread modem, 16-FSK R1/2, DQPSK R1/4) and a DBPSK control frame, its audio
+by its length and three sums (total, energy, and a
 fixed pseudorandom-signed total that a changed tone, phase or time shift moves) within 2^-23 of
 their magnitudes, and its soft bits on a fixed noisy frame by sums within 1e-5 of their
-magnitudes (float FFTs and the platform's exp and log). Not bit for bit: where DPSK's carriers
+magnitudes (float FFTs and the platform's exp and log; the spread read's sums moved by under 4e-6
+over 16 hearings with every sample moved by 1e-5, so no choice in its search flips on a
+platform's rounding). Not bit for bit: where DPSK's carriers
 cancel exactly (Newman's phases, every 64th sample) a float sample keeps the double sum's
 rounding residue, 1e-16 to 1e-15, the last bits of the platform's cos, which MSVC's differ in.
 Soft bits given a prior (`tests/phy/test_soft_bits_prior.cpp`, 16-FSK's labels, random metrics

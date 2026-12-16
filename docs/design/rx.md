@@ -160,8 +160,9 @@ One object per received stream. Each `push`:
    rate counts every refused frame at the marked rung (Codex on the rate branch). The shape a
    frame most resembles tells modulations apart (DQPSK and 16-FSK each reported as itself down to
    -15 dB) but not two shapes of one modulation: 16-FSK R1/4 and R1/2 (rungs 1 and 2 before
-   rung 1 became the spread modem's) read alike, so it named
-   either, and rate dropped a random share of the failures. Otherwise it carries the attempt whose
+   rung 1 became the spread modem's) read alike, so it named either, and rate dropped a random
+   share of the failures (`tests/rx/test_burst_joins.cpp`: a rung-2 burst refused at -17 dB beside
+   the long 16-FSK control shape, each member reported as rung 2). Otherwise it carries the attempt whose
    used bins stood highest over its noise bins: the modulation the frame most resembles. A false chirp
    costs one decode per shape and never a false frame. A chirp's own failed frame also carries
    every shape's reading (`tried`, shortest on the air first; only those tried before its verdict
@@ -2041,9 +2042,10 @@ closureLag; a fresh receiver decodes rung 1's block on the spread modem (10.24 s
 250 ppm fast and slow (its read searches the whole plausible pair); three spread receptions at
 -16 dB, none decoding alone, decode joined.
 `tests/rx/test_receiver_golden.cpp` (written before the robust-modem table, phy.md): a station's
-receiver, all seven shapes, on fixed noisy frames of every robust modem (16-FSK R1/4 and R1/2 on
-AWGN, R1/4 on ITU Good, DQPSK R1/4 on two airs, DBPSK control, and a DATA block sent twice to a
-receiver that knows part of it: pinned and free chains and a join) gives its decoded blocks and
+receiver, all seven shapes, on fixed noisy frames of every robust modem (rung 1's on the spread
+modem on AWGN and ITU Good, 16-FSK R1/2 on AWGN, DQPSK R1/4 on two airs, DBPSK control, and a rung-1
+DATA block sent twice to a receiver that knows part of it: pinned and free chains and a join) gives
+its decoded blocks and
 copies exactly, its passes where they are stable, and its readings' soft-bit information and
 carrier SNR within 1e-4. A frame near its code's threshold decodes on another pass, or not at all,
 a rounding apart: a Debug and a Release build read the soft bits equal to 1e-8 and decoded 16-FSK
@@ -2122,13 +2124,14 @@ bursts; an erased rung-1 burst of one member (and, slow, rung 2 of three) placed
 sample its last place needs falls 4 samples past a decision step, its event then a whole step
 later: one refused event marked `last`, decided by E + closureLag, nothing after (the slow card
 failed by 9-10 samples before the chirp's stretch was in the lag).
-`tests/rx/test_burst_shapes.cpp`: a one-member 16-FSK R1/4 and a DQPSK burst whose data never
+`tests/rx/test_burst_shapes.cpp`: a one-member rung-1 (spread) and a DQPSK burst whose data never
 reached the air each end in one refused event marked `last`, at the named shape: not before the
-longest shape's frame has arrived, by the last place plus closureLag(), nothing after (R1/4's lag
-is decisionLag() + 31: the chirp's stretch and the rounding). A DQPSK burst under a mark naming 16-FSK R1/2 decodes every
-member at DQPSK when other_bursts lists it, and only its first frame without; a 16-FSK R1/4 burst
-under a mark naming DQPSK decodes both members at R1/4 after the members read ahead at DQPSK's
-places are dropped, nothing left held.
+longest shape's frame has arrived, by the last place plus closureLag(), nothing after (rung 1's lag
+is decisionLag() + 31 + 1182: the chirp's stretch, the rounding and the spread read's tail at the
+widest spans, 24.6 ms). A DQPSK burst under a mark naming 16-FSK R1/2 decodes every member at DQPSK
+when other_bursts lists it, and only its first frame without; a rung-1 burst under a mark naming
+DQPSK decodes both members at rung 1 after the members read ahead at DQPSK's places are dropped,
+nothing left held.
 `tests/rx/test_burst_joins.cpp`: a data frame refused at -5.5 dB still joins its retry after nine
 decoded control frames or nine decoded one-member data bursts between them, and not after ten
 (the old count aged it on every chirp and failed the control frames' case); two-member DQPSK

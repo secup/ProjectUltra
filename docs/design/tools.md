@@ -558,8 +558,8 @@ naming what it refuses above the usage.
   Each end's events are on its own card's clock, converted to the air's (`airSeconds`).
 - **The output.** One markdown row per SNR: delivered seeds; goodput median, min and max and the
   transfer's median and max seconds (delivered runs only); the connect time's median; A's
-  key-downs (mean over every run: CONNECTs, bursts); B's frames decoded of found per modulation
-  (16-FSK, DQPSK, DBPSK), every run; B's TransferFailed count; A's ACK windows (answered,
+  key-downs (mean over every run: CONNECTs, bursts); B's frames decoded of found per robust modem
+  (16-FSK, DBPSK, DQPSK, spread: phy's robust-modem table, in its order), every run; B's TransferFailed count; A's ACK windows (answered,
   decoded, all), the share A heard no ACK in (unanswered windows) and the ACK faults (a window set
   too late to search, a decoded word that answered nothing: the call's logic, not the channel);
   and the seeds not delivered, each with its details on stderr. A failed seed's cause is the

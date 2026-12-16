@@ -7,6 +7,7 @@
 
 #include "air.hpp"
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
 #include "rx/data_shape.hpp"
@@ -25,6 +26,13 @@ using test::Transmission;
 RobustShape shapeOf(std::uint8_t code) {
     return robustDataShape(*rungOfCode(RungCode{code}));
 }
+
+// The spread read's tail past a one-member rung-1 burst at the widest spans rx gives it (three
+// lock spreads and the steepest clocks over the burst, the phantom CFO, the whole drift span):
+// SpreadDemodulator::tailSamples there, rounded up, as measured (24.6 ms: its paths' search span,
+// the drift's reach over the frame, its noise delays and its reference). A change to the spread
+// search or to the spans rx gives it moves it.
+constexpr SampleTime kRungOneTail = 1182;
 
 // One burst of `members` data frames of `sent` under an UpDown chirp, then quiet.
 Transmission burstOf(const RobustShape& sent, std::size_t members) {
@@ -95,35 +103,35 @@ ULTRA_TEST(aBurstOpensAtTheShapeItsFirstFrameDecodes) {
     CHECK(alone.events.size() == 1);
 }
 
-// The mark names DQPSK, the sender sent 16-FSK R1/4: while the first frame waits for R1/4's
-// length (10.5 s) the members at DQPSK's places are read ahead and refused. Once it decodes as
-// R1/4 they are dropped with their holds and the members are read at R1/4's places: both decode,
-// and nothing stays held.
+// The mark names DQPSK, the sender sent rung 1 (the spread modem): while the first frame waits for
+// rung 1's length (10.5 s) the members at DQPSK's places are read ahead and refused. Once it
+// decodes as rung 1 they are dropped with their holds and the members are read at rung 1's
+// places: both decode, and nothing stays held.
 ULTRA_TEST(membersReadAheadAtTheNamedPlacesAreDroppedForTheDecodedShape) {
-    const RobustShape quarter = shapeOf(1);
+    const RobustShape longest = shapeOf(1);
     const RobustShape dqpsk = shapeOf(3);
-    const Transmission sent = burstOf(quarter, 2);
+    const Transmission sent = burstOf(longest, 2);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 5.0, .seed = 4});
     const Received received =
-        receive(heard, sent, {dqpsk, quarter}, {.member = dqpsk, .members = 4},
-                {{.member = quarter, .members = 2}, {.member = dqpsk, .members = 4}});
-    checkDecodedAt(received, sent, quarter);
+        receive(heard, sent, {dqpsk, longest}, {.member = dqpsk, .members = 4},
+                {{.member = longest, .members = 2}, {.member = dqpsk, .members = 4}});
+    checkDecodedAt(received, sent, longest);
     CHECK(received.held == 0);
 }
 
 // Codex's gate on #141: a burst of one member whose data never reached the air, under a mark
 // naming it, ends in exactly one event, refused, reported at the named shape and marked last: not
 // before the longest shape's frame has arrived (its first frame is tried as every shape), and by
-// the burst's last place plus closureLag. Nothing follows it. For 16-FSK R1/4, the longest shape,
-// that is the decision lag plus the chirp's stretch (29) and the rounding (2); a DQPSK burst
-// waits for R1/4's length.
+// the burst's last place plus closureLag. Nothing follows it. For rung 1, the longest shape, that
+// is the decision lag plus the chirp's stretch (29), the rounding (2) and the spread read's tail
+// (kRungOneTail); a DQPSK burst waits for rung 1's length.
 ULTRA_TEST(anErasedBurstClosesOnceWithinItsClosureLag) {
-    const RobustShape quarter = shapeOf(1);
-    const std::vector<RobustShape> shapes{quarter, shapeOf(2), shapeOf(3)};
+    const RobustShape longest = shapeOf(1);
+    const std::vector<RobustShape> shapes{longest, shapeOf(2), shapeOf(3)};
     const auto chirp = static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
-    for (const RobustShape& sent_shape : {quarter, shapeOf(3)}) {
+    for (const RobustShape& sent_shape : {longest, shapeOf(3)}) {
         Transmission sent = burstOf(sent_shape, 1);
-        sent.audio.resize(  // past R1/4's length after the chirp, whatever was sent
+        sent.audio.resize(  // past rung 1's length after the chirp, whatever was sent
             sent.audio.size() + 10 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
         const auto member = static_cast<std::size_t>(frameSamples(sent_shape));
         std::fill_n(sent.audio.begin() + static_cast<std::ptrdiff_t>(sent.frame_starts[0] + chirp),
@@ -141,7 +149,7 @@ ULTRA_TEST(anErasedBurstClosesOnceWithinItsClosureLag) {
                                  .other_bursts = std::move(others)},
                                 0);
         const std::size_t first = heard.delay + sent.frame_starts[0] + chirp;
-        const std::size_t longest_end = first + static_cast<std::size_t>(frameSamples(quarter));
+        const std::size_t longest_end = first + static_cast<std::size_t>(frameSamples(longest));
         const std::size_t bound =
             first + member + static_cast<std::size_t>(receiver.closureLag(named));
         const std::span<const float> audio(heard.audio);
@@ -158,8 +166,8 @@ ULTRA_TEST(anErasedBurstClosesOnceWithinItsClosureLag) {
         receiver.push(audio.subspan(bound), events);
         receiver.finish(events);
         CHECK(events.size() == 1);
-        if (sameShape(sent_shape, quarter))
-            CHECK(receiver.closureLag(named) == receiver.decisionLag() + 31);
+        if (sameShape(sent_shape, longest))
+            CHECK(receiver.closureLag(named) == receiver.decisionLag() + 31 + kRungOneTail);
     }
 }
 
