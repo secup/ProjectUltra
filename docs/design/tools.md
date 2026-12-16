@@ -677,8 +677,9 @@ timeout, then the pooled rate and failed airtime against individual calls.
 For a paired comparison run
 `python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.
 Match each cell (SNR, direction, B-to-A SNR, level scripts) and seed once,
-regardless of row order; `pairs.csv` and `summary.csv` end with the cell's columns. Require the same
-radio, channel, file size, initial rung, deadline and seed block. Event
+regardless of row order. `pairs.csv` and `summary.csv` end with the cell's columns.
+Each call must record the geometry in its cell's summary. Both arms must use
+the same geometry, radio, channel, file size, initial rung, deadline and seed block. Event
 times can diverge. `pairs.csv` gives commands minus hold in delivered
 bits per elapsed second and in elapsed seconds for every seed. A failure
 contributes zero rate and its full duration. A faster failure can reduce
