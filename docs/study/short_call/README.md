@@ -56,12 +56,18 @@ moves the other's decision.
      - false answers actually keyed;
      - wanted signatures missed amid the traffic.
    - **One primary claim, on a declared mixture:**
-     - by type: 70 % data-burst members at rungs 1-3, 20 % spread control frames, 10 % other
-       stations' signatures (both kinds);
+     - by type: 70 % data-burst members (rungs 1-3 in equal shares), 20 % spread control frames
+       (Connect, its answer, Disconnect and Ident in equal shares), 10 % other stations'
+       signatures (calls and answers in equal shares, classes and answer codes uniform);
      - channels: AWGN, Good, Moderate and Poor in equal shares;
      - SNR: uniform over -10 to +20 dB in 2 dB steps;
      - listening mode: idle listening and the timed answer window, half each.
-     30,000 transmissions. None keyed bounds the rate at 1.0e-4 (one-sided 95 %: 3 / 30,000).
+     30,000 transmissions.
+   - **What counts as a false key-down:** an answer keyed to a foreign call while listening idle,
+     and a frame 3 keyed to a foreign answer in the timed window. Both come from the station's own
+     decision (rx, then session's acceptance, as the engine builds them), never from a standalone
+     decoder, which keys nothing. None keyed in 30,000 bounds the rate at 1.0e-4 (one-sided 95 %:
+     3 / 30,000).
      This is a single claim, so no multiplicity correction applies.
    - **What the claim covers:** the expected rate under this mixture, from independent draws. It
      is not a cap on any one day. It says nothing about a band that is all Poor: one channel's
@@ -76,9 +82,10 @@ moves the other's decision.
      - two callers to the same callee at once;
      - a legacy peer that only calls in full.
    - **A true 24-bit hash collision** cannot be told apart in a signature. Its on-air
-     consequence (two stations answering) is scored in question 4's three-station cells, not here.
-   - **Noise alone,** through the bounded detector, 24 hours per channel class. None accepted
-     bounds it only at 3 / 24 = 0.125 an hour, and that is all the run proves. The false chirps'
+     consequence (two stations answering) is scored in question 4's shared-hash cell, not here.
+   - **Noise alone,** through the bounded detector, 24 hours per channel class: 96 one-hour
+     streams, 96 hours in all. None accepted in a class bounds it only at 3 / 24 = 0.125 an hour,
+     and that is all the run proves. The false chirps'
      rate (1 an hour, rx's kFalseSweepsPerHour) times the decode's 1e-4 is an assumption, not a
      result: a false chirp is a selected outlier, and the bound may not hold on the frames it
      selects. The run also counts the decodes it opens and each one's margin to the threshold,
@@ -91,26 +98,30 @@ moves the other's decision.
    - **Points, chosen on a pilot (fit streams):** frame 3 at 336 bits, 200 frames a point, AWGN
      -14 to 0 dB and Good, Moderate and Poor -10 to +10 dB in 2 dB steps.
      - Each channel's point is where the pilot crosses 90 %, by linear interpolation between grid
-       points, rounded to 0.5 dB.
-     - With no crossing in the grid, the grid point nearest 90 % is taken and reported as such.
+       points, rounded to 0.5 dB (a midpoint rounds down).
+     - With several crossings, the lowest SNR's is taken. With none (a flat pilot), the grid point
+       nearest 90 % is taken, the lower on a tie, and reported as such.
    - **The comparison, on validation streams:** at each channel's point, for each role (the call
      signature, the answer signature), 1,000 paired trials. The signature and frame 3 are read on
      the same draw.
    - **Passes if**, for every role and channel, the one-sided 95 % upper limit of (frame 3's
-     decode rate minus the signature's) is at most 2 percentage points (the noninferiority
-     margin; a paired, exact interval).
+     decode rate minus the signature's) is at most 2 percentage points: the noninferiority
+     margin, on Tango's score interval for a paired difference of proportions (the one-sided
+     95 % limit, from the two-sided 90 % interval).
 3. **Does the code pick hold, in both directions?**
    - From question 4's runs, each short exchange logs:
      - the callee's reading of the call, the code it named for frame 3, the code transmitted and
        frame 3's outcome;
      - the caller's reading of the answer, the code it named for frame 4, the code transmitted
        and frame 4's outcome.
-   - **Passes if**, for each direction and channel, frames at a named 224 decode with a one-sided
-     95 % lower limit of at least 90 %.
-     - That needs at least 29 observations, all decoded; each stratum runs to 60. Cells where 224
-       is named get extra seeds from the question's range.
-     - A stratum that cannot reach 60 is reported inconclusive, never passed.
-     - Also reported: how often 336 was named where 224 would have decoded (speed given away).
+   - **Passes if**, for each direction and channel, at least 59 of the first 60 frames at a named
+     224 decode: a one-sided 95 % lower limit of at least 90 % (58 gives 89.9 %).
+     - **Top-up:** a stratum short of 60 after question 4's runs takes extra runs from the
+       question's range, in seed order, at the cell of its channel whose 224 rate in question 4 was
+       highest. The cap is 1,000 extra runs. The top-up runs count for question 3 only, never in
+       question 4's analysis.
+     - A stratum still short of 60 at the cap, or when the range is exhausted, is reported
+       inconclusive, never passed.
    - If a stratum fails, `kShortCodeGap` is refitted on fit streams. The fit takes the smallest
      gap that meets the rule in every stratum. Questions 3 and 4 are then re-run together on
      validation streams with the gap frozen.
@@ -130,21 +141,29 @@ moves the other's decision.
        - two independent calls on one air: A calls B while C calls D, so each callee hears the
          other call's signatures;
        - a shared hash: as the last, with D's hash equal to B's, the collision's consequence.
-   - **A run is followed through its first confirmed message** (a 256-byte file). It must have:
+   - **A run is followed through its first confirmed message** (a 256-byte file, the caller's).
+     It must have:
      - both ends on the same setup (rung, code, seq);
-     - each identified to the other;
+     - the callee identified the caller, in the call's own generation, before its first DATA ACK.
+       In a short call only the caller proves its callsign;
+     - the caller reached the station it called, judged by the simulation's own station IDs (the
+       called hash proves no callsign, and equal hashes are told apart);
      - the payload delivered exactly once;
      - no FileSent before delivery;
-     - the hang-up completed within 60 s.
+     - both ends idle within 60 s of the caller's FileSent.
      A run that connects but misses any of these fails.
+   - **In the contention cells,** each call is judged on its own. Whether or not either call
+     succeeds, no station other than the intended callee takes any of the payload, and no caller
+     reports FileSent for a file its callee did not take.
    - **The time is to the delivered message,** capped at the timeout (300 s per run). A failure
      counts as 300 s and is also counted on its own.
    - **Passes if:**
-     - no seed delivers under 0 and fails under 1. Pooled over the 16 two-station
-       cells (320 seeds), that bounds the loss at 0.94 % (one-sided 95 %). Each cell's count is
-       reported, the contention cells' apart; there, each call is judged on its own;
-     - and the pooled paired mean of the capped time improves, its bootstrap 95 % interval below 0
-       (whole seeds resampled).
+     - no seed delivers under 0 and fails under 1. Pooled over the 16 two-station cells (320
+       seeds), that bounds the loss at 0.93 % (one-sided 95 %) for this fixed mixture of cells.
+       Each cell's count is reported, the contention cells' apart;
+     - and the primary mean improves: the paired difference in capped time, averaged over the 16
+       two-station cells with equal weight, its bootstrap 95 % interval below 0. The bootstrap
+       resamples whole seeds within each cell.
    - **Reported per cell:**
      - the paired time difference with its interval;
      - the fallback's cost when the short attempt fails;
@@ -153,9 +172,13 @@ moves the other's decision.
      - how often the caller re-keys its Ident.
 5. **Is the first burst at the named rung covered?**
    - `transfer_sweep` runs, 4 KB, on question 4's two-station cells: the first data burst's
-     outcome at the rung the answer named.
-   - **Passes if**, on every channel, the first burst decodes with a one-sided 95 % lower limit of
-     at least 85 %, from at least 100 bursts each.
+     outcome at the rung the answer named. `kShortCodeGap` stays at question 3's value, since
+     frame 3's code decides which readings reach the rung pick.
+   - Only bursts sent at a rung a short answer named count. Runs that fell back to the full
+     Connect, or were forced full, do not.
+   - **Passes if**, on every channel, at least 92 of the first 100 such bursts decode: a
+     one-sided 95 % lower limit of at least 85 %. A channel that cannot reach 100 within its
+     range is inconclusive.
    - Also reported: delivered goodput over the whole call (connect included) against the full arm,
      with its bootstrap interval.
    - If a channel fails, `kMarginZ` is refitted on fit streams. Question 5, and question 4's
@@ -170,10 +193,14 @@ moves the other's decision.
      - real signature decodes, invalid candidates included;
      - audio callback overruns;
      - each timed answer's reply slack.
-   - **Passes if**, over at least 1,000 timed answers in each condition:
+   - **Passes if**, over two separate sets of 1,000 timed answers, one idle and one loaded, each
+     on its own streams:
      - the worst reply slack is at least 0;
-     - no callback overruns;
-     - the p99 CPU per pushed second stays within the read budget.
+     - no audio callback overruns;
+     - each signature's read takes, at p99, no longer than its read budget (elapsed time against
+       the per-read budget);
+     - the receive thread's sustained CPU stays at or below 0.5 CPU-s per second (half a core,
+       leaving the audio and application threads theirs).
 
 ## Tools needed first (Mac, before any data)
 
@@ -201,17 +228,20 @@ This study's streams are 1,000,000-1,099,999, registered in README. A seed serve
 | --- | --- | --- |
 | 1,000,000-1,029,999 | Q1 mixture | validation |
 | 1,030,000-1,059,999 | Q1 strata, 5,000 each | validation |
-| 1,060,000-1,060,099 | Q1 noise runs | validation |
+| 1,060,000-1,060,095 | Q1 noise runs, 96 one-hour streams | validation |
 | 1,061,000-1,069,999 | Q2 pilot | fit |
 | 1,070,000-1,077,999 | Q2 paired comparison | validation |
-| 1,080,000-1,081,999 | Q3-Q4 runs (current constants) | validation |
+| 1,080,000-1,081,999 | Q3-Q4 runs (current constants), Q3's top-up | validation |
 | 1,082,000-1,083,999 | Q3 refit | fit |
 | 1,084,000-1,085,999 | Q3-Q4 re-run after a refit | validation |
-| 1,086,000-1,086,999 | Q5 runs | validation |
-| 1,087,000-1,087,999 | Q5 refit | fit |
-| 1,088,000-1,088,999 | Q5 and Q4's first message, re-run | validation |
-| 1,089,000-1,089,999 | Q6 | validation |
-| 1,090,000-1,099,999 | bootstrap seeds, one per interval | - |
+| 1,086,000-1,087,999 | Q5 runs | validation |
+| 1,088,000-1,088,999 | Q5 refit | fit |
+| 1,089,000-1,090,999 | Q5 and Q4's first message, re-run | validation |
+| 1,091,000-1,092,999 | Q6, idle (1,000) and loaded (1,000) | validation |
+| 1,093,000-1,099,999 | bootstrap seeds, one per interval | - |
+
+A range exhausted before its question's count is met makes that question inconclusive. A range
+never borrows from another.
 
 ## Where it runs
 
