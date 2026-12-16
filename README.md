@@ -71,7 +71,7 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 
 | Item | State and next step | Owner |
 | --- | --- | --- |
-| Rung 2 DATA on the spread modem (R3/7, #258) | Study R2: R1's rule; protocol and pins frozen on #258 (T0 = 7232899a, T1 = `v2-r2-arm-spread`); stage 1 running on the Windows desktop since 2026-12-16 21:41. Next: the verdict; if it wins, rate re-fits rung 2's curves (with the two tests named on #258) and M3 runs again | Mac |
+| M3 with both spread rungs | Batch 22: rung 2 on the spread modem (R2: SWITCH, #258; fading Δ10 +1.92 dB [1.73, 2.09]), rate's rung-2 refit, the sweep stations at the slowest station's decode costs (#262). Next: M3 on the batch SHA at those costs, against #262's 55.2 bps; the result goes in Status | Mac |
 | Connect on the spread modem | Codex's study: protocol and tool on `v2-codex-connect-spread` (`docs/study/connect_spread/protocol.md`; analyzer pinned to 0243d1fa at `--state 68801`; the measurement build merges the switch first). Runs after R2. With it: the control code's byte rule (e3bc7977, the same tree as 08c53542), session sending spread control (`call_control.cpp`) and `controlShapes` reading it. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Windows, Mac |
 | The short call | RS(13,7) d=7 kept; confirmation on the Windows desktop (paused for R2, about 8 h of tables left) (`v2-study-short-call-detect`, `docs/study/short_call/`). Next: the answer (a short fresh lead after the call, same estimator) | Windows, Codex |
 | A shorter fast-mode ACK | User approved; the length keyed to the acknowledged rung. Next: the design note, Codex's review, then the build. Adopted only if no channel loses more than 1 % goodput and the pooled lower bound is above 0 | Windows |
@@ -126,9 +126,9 @@ air.
 
 ### Follow-ups (no milestone waits on them)
 
-- The sweep tools' stations decode on a free budget; Codex's fix `v2-codex-sweep-budget` prices them
-  at the slowest station's costs (M3 then 55.2 bps median, 20 of 20), for review after the batch
-  (Mac).
+- The sweep stations use the slowest station's decode costs. M3 still delivers 20/20 at
+  55.2 bps median on Windows. Compare the per-seed logs to explain changes in timing and modem
+  choice before integration (Mac).
 - One definition of a "read" for every decode-cost row, then every row re-timed on the Pi 5 (Mac).
 - The spread modem's carrier-SNR reading scatters (sd 1.4-2.5 dB on fading against 0.2-0.7 for the
   others) and its information curve does not collapse across channels (rate.md, Open; Mac).
@@ -145,7 +145,8 @@ air.
 ### Seeds
 
 Each study registers its seed block on its PR before it runs; no seed is used twice. Used through
-75101; 54201-55400 are reserved for the first-arrival run; the next free block starts at 75201.
+75390 (rate's rung-2 curves: fit 75201-75290, held-out 75301-75390); 54201-55400 are reserved for
+the first-arrival run; the next free block starts at 75401.
 
 ## Owners
 

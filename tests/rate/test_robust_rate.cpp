@@ -1,5 +1,8 @@
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -10,6 +13,8 @@
 namespace ultra::rate {
 
 namespace {
+
+constexpr double kNone = -std::numeric_limits<double>::infinity();
 
 // Each robust rung's goodput when every frame decodes: twice the rung below's.
 double fullRate(RungCode rung) {
@@ -29,14 +34,36 @@ std::vector<FrameReading> burstAt(std::uint8_t rung, double information, double 
 }  // namespace
 
 // The expected goodput is a rung's full rate times the mean of every weighed frame's odds there.
-// Spread frames at 12 dB carrier read 11.5 dB on 16-FSK's scale (the pair's shift, -0.47 dB), 7
-// widths over rung 2's x50: rung 2 at its full rate.
+// Spread frames at AWGN -5 dB read 12.28 dB carrier and 0.977 bits per coded bit (the mean of 90
+// held-out frames, rate.md, Validation); through that information, their own modulation's, they
+// read spread R3/7 15 widths over its x50: rung 2 at its full rate.
 ULTRA_TEST(goodputIsTheFullRateTimesTheMeanOdds) {
     RobustRate rate(RungCode{1}, fullRate);
-    const std::vector<FrameReading> frames = burstAt(1, 0.545, 12.0, true);
+    const std::vector<FrameReading> frames = burstAt(1, 0.977, 12.28, true);
     rate.burst(RungCode{1}, frames);
     CHECK_NEAR(rate.goodput(RungCode{2}), 2.0 * decodeOdds(frames[0], RungCode{2}), 1e-12);
     CHECK(rate.goodput(RungCode{2}) > 1.99);
+}
+
+// Frames that read the rung above six widths over its x50 give it 1 / (1 + e^-6) of its full rate
+// (99.75 %): rung 2 from spread R3/14 frames through their bit information alone (one modulation:
+// no carrier SNR heard), rung 3 from spread R3/7 frames through their carrier SNR and the pair's
+// shift.
+ULTRA_TEST(sixWidthsOverTheRungAbovesX50GiveItNearlyItsFullRate) {
+    const double nearly = 1.0 / (1.0 + std::exp(-6.0));
+    const std::optional<RobustCurves> curves_two = robustCurves(RungCode{2});
+    const std::optional<RobustCurves> curves_three = robustCurves(RungCode{3});
+    const std::optional<double> shift = carrierShiftDb(Modulation::Spread, Modulation::Dqpsk);
+    CHECK(curves_two.has_value() && curves_three.has_value() && shift.has_value());
+    if (!curves_two || !curves_three || !shift) return;
+    const DecodeCurve two = curves_two->information;
+    RobustRate rate(RungCode{1}, fullRate);
+    rate.burst(RungCode{1}, burstAt(1, two.x50 + 6.0 * two.width, kNone, true));
+    CHECK_NEAR(rate.goodput(RungCode{2}), fullRate(RungCode{2}) * nearly, 1e-9);
+    const DecodeCurve three = curves_three->carrier_snr_db;
+    RobustRate upper(RungCode{2}, fullRate);
+    upper.burst(RungCode{2}, burstAt(2, 0.9, three.x50 + 6.0 * three.width - *shift, true));
+    CHECK_NEAR(upper.goodput(RungCode{3}), fullRate(RungCode{3}) * nearly, 1e-9);
 }
 
 // On a channel that carries everything the receiver climbs one rung a burst, and stays on top.
@@ -47,18 +74,18 @@ ULTRA_TEST(aStrongChannelClimbsOneRungABurst) {
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
 }
 
-// A long clean run on AWGN at -8 dB, at the readings measured there (rate.md, The curves): spread
-// frames read 9.42 dB carrier (-8 dB plus spread's 17.42 dB offset), 16-FSK R1/2 frames 9.41 dB
-// and 0.889 bits. Through the pair's shift rung 2 reads 0.95 (goodput 1.9 against rung 1's 1),
-// so rung 1 wants rung 2 on its first burst, and the receiver holds rung 2 through the run:
-// DQPSK R1/4 reads dead there (-2.3 dB on its scale).
+// A long clean run on AWGN at -11 dB, where rung 2 decodes all its frames, at the readings measured
+// there (the means of 90 held-out frames, rate.md, Validation): rung 1's frames 0.648 bits and
+// 6.35 dB carrier, rung 2's 0.640 bits and 6.27 dB. By bit information rung 2 reads 0.996 (goodput
+// 1.99 against rung 1's 1), so rung 1 wants rung 2 on its first burst, and the receiver holds rung
+// 2 through the run: DQPSK R1/4 reads dead there (-6.7 dB on its scale, x50 2.07).
 ULTRA_TEST(aLongCleanRunOfSpreadFramesClimbsToRungTwo) {
     RobustRate rate(RungCode{1}, fullRate);
-    RungCode rung = rate.burst(RungCode{1}, burstAt(1, 0.9, 9.42, true));
+    RungCode rung = rate.burst(RungCode{1}, burstAt(1, 0.648, 6.35, true));
     CHECK(rung == RungCode{2});
     for (int burst = 0; burst < 20; ++burst)
-        rung = rate.burst(rung, rung == RungCode{1} ? burstAt(1, 0.9, 9.42, true)
-                                                    : burstAt(2, 0.889, 9.41, true));
+        rung = rate.burst(rung, rung == RungCode{1} ? burstAt(1, 0.648, 6.35, true)
+                                                    : burstAt(2, 0.640, 6.27, true));
     CHECK(rung == RungCode{2});
 }
 
@@ -76,13 +103,13 @@ ULTRA_TEST(anUpStepNeedsAFrameCarried) {
 ULTRA_TEST(aFailingChannelStepsDownOnItsSecondLook) {
     RobustRate rate(RungCode{3}, fullRate);
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
-    // DQPSK at 0 dB carrier: dead at its own rung, 16-FSK R1/2 nearly certain.
+    // DQPSK at 0 dB carrier: dead at its own rung; spread R3/7 nearly certain (11.4 dB there).
     rate.burst(RungCode{3}, burstAt(3, 0.1, 0.0, false));
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.1, 0.0, false)) == RungCode{2});
 }
 
-// A rung the readings overrate (here 16-FSK R1/2: spread frames at 8.97 dB carrier predict it
-// 91 %, and it carries nothing) is tried again after 1, 2, 4 .. 16 bursts. A try lasts two bursts
+// A rung the readings overrate (here spread R3/7: spread R3/14 frames at 0.6 bits predict it
+// 98 %, and it carries nothing) is tried again after 1, 2, 4 .. 16 bursts. A try lasts two bursts
 // (the window's second look), so over 400 bursts the receiver spends about 2 in 17 there, under 1
 // in 7; each try comes no sooner after the one before than that one did, until the wait reaches 16.
 ULTRA_TEST(anOverratedRungIsTriedLessAndLessOften) {
@@ -105,15 +132,14 @@ ULTRA_TEST(anOverratedRungIsTriedLessAndLessOften) {
 }
 
 // Codex on the rate branch: a fade that leaves only the bottom rung usable sent the receiver one
-// rung down a burst, through a dead middle rung. DQPSK frames at -7.5 dB carrier (-13.4 dB on
-// AWGN, where spread decodes all and 16-FSK R1/2 none) read 3.65 dB on spread's scale and 4.2 dB
-// on 16-FSK's: spread R3/14 0.80, 16-FSK R1/2 1.2 % (goodput 0.024 against 0.80), so the second
-// look goes straight to rung 1.
+// rung down a burst, through a dead middle rung. DQPSK frames at -12 dB carrier read -0.63 dB on
+// the spread modem's scale (the pair's shift, +11.37 dB): rung 1 0.20, rung 2 0.6 % (goodput 0.20
+// against 0.012), so the second look goes straight to rung 1.
 ULTRA_TEST(aDeepFadeStepsDownToTheBestRungAtOnce) {
     RobustRate rate(RungCode{3}, fullRate);
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
-    rate.burst(RungCode{3}, burstAt(3, 0.05, -7.5, false));
-    CHECK(rate.burst(RungCode{3}, burstAt(3, 0.05, -7.5, false)) == RungCode{1});
+    rate.burst(RungCode{3}, burstAt(3, 0.05, -12.0, false));
+    CHECK(rate.burst(RungCode{3}, burstAt(3, 0.05, -12.0, false)) == RungCode{1});
     CHECK(rate.goodput(RungCode{1}) > 10.0 * rate.goodput(RungCode{2}));
 }
 

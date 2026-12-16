@@ -79,9 +79,10 @@ struct Frame {
     std::size_t air_bits;
 };
 
-// The frames pinned: each robust rung's DATA frame (rung 1 on the spread modem, 2240 air bits;
-// 16-FSK R1/2; DQPSK R1/4) and a short DBPSK control frame. Rung 1 was 16-FSK R1/4 (1920) until
-// the spread modem took it.
+// The frames pinned: each robust modem's reader on a frame of its own (the spread modem's 2240 air
+// bits, rung 1's DATA frame; rung 2's 1120 is the same reader on half the blocks; 16-FSK's 960,
+// rung 2's DATA frame until the spread modem took it, the reader 16-FSK's control frames use; DQPSK
+// R1/4, rung 3's) and a short DBPSK control frame. Rung 1 was 16-FSK R1/4 (1920) before.
 constexpr Frame kFrames[] = {{.modulation = Modulation::Spread, .air_bits = 2240},
                              {.modulation = Modulation::Fsk16, .air_bits = 960},
                              {.modulation = Modulation::Dbpsk, .air_bits = 648},

@@ -22,10 +22,11 @@ namespace ultra::rx {
 
 // Every robust rung's data shape is a code fec builds, in whole symbols of the rung's modulation,
 // at exactly the rung's rate: spread R3/14 {480, 2240} 10.24 s (160 blocks of 14 bits, 3072
-// samples each: 16-FSK R1/4's airtime, which rung 1 carried before the spread modem), 16-FSK R1/2
-// {480, 960} 5.12 s, DQPSK R1/4 {480, 1920} with its reference 2.58 s.
+// samples each: 16-FSK R1/4's airtime, which rung 1 carried before the spread modem), spread R3/7
+// {480, 1120} 5.12 s (80 blocks: 16-FSK R1/2's, rung 2's before), DQPSK R1/4 {480, 1920} with its
+// reference 2.58 s.
 ULTRA_TEST(everyRobustRungCarriesOneDataBlock) {
-    constexpr std::array<std::size_t, 3> kAir{2240, 960, 1920};
+    constexpr std::array<std::size_t, 3> kAir{2240, 1120, 1920};
     constexpr SampleTime kSymbol = 1024;
     constexpr std::array<SampleTime, 3> kSamples{480 * kSymbol, 240 * kSymbol, 121 * kSymbol};
     std::size_t robust = 0;

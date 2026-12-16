@@ -19,8 +19,6 @@
 #include "rx/frame_span.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
-#include "tx/control_tx.hpp"
-#include "wire/control_frame.hpp"
 
 namespace ultra::rx {
 
@@ -196,16 +194,15 @@ ULTRA_TEST(aNewSessionsFramesJoinNoEarlierReception) {
         CHECK(event.copies == 1);
 }
 
-// A rung-2 burst (16-FSK R1/2) every shape refuses (-17 dB) under a receiver that also reads
-// 16-FSK's long control frame: each member, the chirp's own frame too, is reported as the named
-// burst's shape. Reported as the shape it most resembled, the chirp's own frame named either shape
-// of the one modulation, and rate dropped those (Codex on the rate branch, when rungs 1 and 2 were
-// both 16-FSK; the pair of one modulation a station holds now is a control shape and rung 2's).
+// A rung-2 burst (spread R3/7) every shape refuses (-17 dB) under a receiver that also reads rung
+// 1's (spread R3/14): each member, the chirp's own frame too, is reported as the named burst's
+// shape. Reported as the shape it most resembled, the chirp's own frame named either shape of the
+// one modulation, and rate dropped those (Codex on the rate branch, when rungs 1 and 2 were both
+// 16-FSK, as they are both the spread modem's now).
 ULTRA_TEST(aRefusedMemberIsReportedAsTheNamedBurstsShape) {
     const RobustShape half = robustDataShape(*rungOfCode(RungCode{2}));
-    const RobustShape control{.modulation = Modulation::Fsk16,
-                              .code = tx::controlCode(Modulation::Fsk16, wire::kLongContentBytes)};
-    const std::vector<RobustShape> shapes{half, control};
+    const RobustShape whole = robustDataShape(*rungOfCode(RungCode{1}));
+    const std::vector<RobustShape> shapes{half, whole};
     std::size_t reported = 0;
     for (std::uint64_t seed = 1; seed <= 6; ++seed) {
         Transmission sent;

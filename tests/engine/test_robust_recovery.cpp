@@ -19,6 +19,7 @@
 #include "link/arq.hpp"
 #include "link/file_stream.hpp"
 #include "link/turns.hpp"
+#include "sim/noise.hpp"
 #include "sim/path.hpp"
 #include "sim/random.hpp"
 #include "sim/transmitter.hpp"
@@ -35,6 +36,11 @@ namespace {
 using sync::ChirpOrder;
 constexpr RungCode kTop{3};
 constexpr RungCode kFloor{1};
+
+// The fade, PEP over noise in 3 kHz, where of the robust rungs only the floor carries: on the rate
+// curves' AWGN fit frames (docs/design/rate.md, The curves) spread R3/14 decoded 90 of 90 at -15 dB
+// and spread R3/7 none of 90 at -14.5. kNoisy's -12 dB carries rung 2 as well.
+constexpr double kFadeSnrDb = -14.5;
 
 // Per turn, the burst, verdict and recut plus a member and acknowledgement per slot.
 constexpr std::size_t kRecords = kMaxSends * (3 + 2 * link::kMaxWindow);
@@ -198,6 +204,7 @@ void transfer(std::uint64_t seed, int faded_turns, Collision* collision = nullpt
     // Watchdog only. Allow a full link timeout for the exchange and one
     // for a stranded peer. The trace bounds the sends independently.
     const auto limit = air.at + 2 * kLinkLost;
+    const double fade = sim::noiseSigmaForSnr(kFadeSnrDb, kPathGain * StationSettings{}.peak);
     while (air.at < limit && a.sent <= kMaxSends + 1 && a.failed_why.empty() &&
            b.failed_why.empty()) {
         if (a.saw(StationEventKind::Disconnected) && b.saw(StationEventKind::Disconnected) &&
@@ -206,7 +213,7 @@ void transfer(std::uint64_t seed, int faded_turns, Collision* collision = nullpt
         // Raise the noise at both stations through the selected DATA key-downs.
         // Cut just the path back to A for the first reply in the loss cases.
         a.deaf_to_peer = collision != nullptr && !a.saw(StationEventKind::AckHeard);
-        const double rms = a.sent <= faded_turns ? kNoisy : kQuiet;
+        const double rms = a.sent <= faded_turns ? fade : kQuiet;
         a.capture(b, air.at, air.noise_a, rms);
         b.capture(a, air.at, air.noise_b, rms);
         if (collision) collision->mix(a, b, air.at);

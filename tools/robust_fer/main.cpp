@@ -10,7 +10,7 @@
 //              [--read-budget BOUND:READ:PASS] [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
 //   robust_fer --self-test
 //
-// Rungs: 1 spread R3/14, 2 16-FSK R1/2, 3 DQPSK R1/4 (base/rung.hpp), each its own DATA frame to a
+// Rungs: 1 spread R3/14, 2 spread R3/7, 3 DQPSK R1/4 (base/rung.hpp), each its own DATA frame to a
 // receiver holding the station's shapes. The SNR is the channel SNR, the sender's PEP over the
 // receiver's noise in 3 kHz, on connect_sweep's and transfer_sweep's scale: the same stations'
 // radios (tools/sweep_common), so a row lines up with the M2 and M3 gates' --snr-db. --dial-hz and

@@ -25,7 +25,7 @@ using test::Heard;
 using test::Transmission;
 
 // Two geometries a call may hold while a rung change is outstanding (link.md): DQPSK R1/4 under
-// UpDown chirps, three members; 16-FSK R1/2 under DownUp chirps, two.
+// UpDown chirps, three members; spread R3/7 (rung 2) under DownUp chirps, two.
 constexpr RobustShape kUpDownMember = robustDataShape(*rungOfCode(RungCode{3}));
 constexpr RobustShape kDownUpMember = robustDataShape(*rungOfCode(RungCode{2}));
 
@@ -37,7 +37,7 @@ std::vector<std::vector<std::uint8_t>> blocks(std::size_t count, std::uint64_t s
     return out;
 }
 
-// An UpDown burst of three DQPSK members, then a DownUp burst of two 16-FSK members.
+// An UpDown burst of three DQPSK members, then a DownUp burst of two spread members.
 Transmission bothMarks() {
     Transmission sent;
     test::appendMarkedBurst(sent, kUpDownMember, 1.0, blocks(3, 10), ChirpOrder::UpDown);
@@ -74,7 +74,7 @@ bool decodedAs(const RxEvent& event, const Transmission& sent, std::size_t frame
 }  // namespace
 
 // Each chirp's order picks its burst's geometry: the UpDown burst's three DQPSK members, then the
-// DownUp burst's two 16-FSK members, each with its chirp's order; both chirps read the channel's
+// DownUp burst's two spread members, each with its chirp's order; both chirps read the channel's
 // SNR alike (each sweep projected on its own waveform), within 1 dB of the truth at 10 dB.
 ULTRA_TEST(aChirpsOrderPicksItsBurstsGeometry) {
     const Transmission sent = bothMarks();
@@ -131,9 +131,9 @@ void checkTheDownUpBurst(const std::vector<RxEvent>& under) {
 
 // A DownUp burst whose members all fail (nothing accepted) still answers under its chirp: one
 // failed event per member, the chirp's start and order on each, one last; the UpDown burst's three
-// fail under theirs. Not checked: other events. A refused 16-FSK frame can carry a chirp of its own
-// making (docs/design/sync.md, Open: about 1 in 5 16-FSK R1/2 frames at 10 dB; here seed 7 has
-// one), which a decoded frame would drop as its payload.
+// fail under theirs. Not checked: other events. A refused frame's payload can raise a chirp of its
+// own making (docs/design/sync.md, Open: about 1 in 5 16-FSK R1/2 frames at 10 dB, when they were
+// rung 2's), which a decoded frame would drop as its payload.
 ULTRA_TEST(aRefusedDownUpBurstFailsEachMemberUnderItsChirp) {
     const Transmission sent = bothMarks();
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 7});

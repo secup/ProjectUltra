@@ -86,10 +86,10 @@ void checkDecodedAt(const Received& received, const Transmission& sent, const Ro
 
 }  // namespace
 
-// The sender stepped to DQPSK on its own (docs/design/link.md) while the mark still names 16-FSK
-// R1/2: the first frame decodes as DQPSK, a burst other_bursts lists, and every member follows at
-// DQPSK's places. Without other_bursts the first frame stands alone, as a control frame would, and
-// the rest of the burst is lost.
+// The sender stepped to DQPSK on its own (docs/design/link.md) while the mark still names rung 2
+// (spread R3/7): the first frame decodes as DQPSK, a burst other_bursts lists, and every member
+// follows at DQPSK's places. Without other_bursts the first frame stands alone, as a control frame
+// would, and the rest of the burst is lost.
 ULTRA_TEST(aBurstOpensAtTheShapeItsFirstFrameDecodes) {
     const RobustShape half = shapeOf(2);
     const RobustShape dqpsk = shapeOf(3);
