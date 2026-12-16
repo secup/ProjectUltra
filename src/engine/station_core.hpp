@@ -18,6 +18,7 @@
 #include "fec/codec.hpp"
 #include "rate/ofdm_controller.hpp"
 #include "rx/read_budget.hpp"
+#include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "wire/control_frame.hpp"
@@ -126,6 +127,10 @@ enum class StationEventKind : std::uint8_t {
     // `seq` names the call: on a renewed call it is emitted at the decode, ahead of the old
     // call's Disconnected and the new one's Connected, so match it by seq, not by order.
     PeerIdentified,
+    // What one receiver push decoded (`work`, rx::RobustReceiver::work): its reads and rereads.
+    // One per push that did any, chirp or not, in push order; `at` is when control took it (a
+    // study counts the decoder's work per transmission here, monitoring its load).
+    DecodeWork,
 };
 
 // Why a transfer failed (TransferFailed's transfer_end; None on every other event), each end its
@@ -169,6 +174,7 @@ struct StationEvent {
     RungCode data_rung;
     std::optional<wire::ControlCode> short_code;
     bool short_call;
+    rx::DecodeWork work;  // DecodeWork's
 };
 
 // How late after its not_before this station's answer can start its chirp on the air, at worst,

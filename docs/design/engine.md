@@ -32,6 +32,11 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
     burst missed whole still counts as sent.
   - `Connected`: the call's setup, the same at both ends: the Connect's seq, the first DATA rung,
     and a short call's frame 4 code (`short_call` when there is one).
+  - `DecodeWork`: what one receiver push decoded (`rx::DecodeWork`, the receiver's `work()`), one
+    per push that did any, FrameHeard or not, on the inline and the threaded path alike. It rides
+    the push's progress item through the receiver's queue, after the push's events, so control
+    takes it in order (inline at the push's release, threaded at the control step that pops it,
+    which may hold several). transfer_sweep's trace and study events skip it.
 - **`TransferEnd`:** `TransferFailed` says why, for its own end. `SendsSpent` (a frame sent
   `kMaxSends` times unacknowledged) and `NoProgress` (`kMaxBurstsWithoutProgress` answered bursts,
   no frame newly acknowledged) are the sender's. `LinkLost` (nothing from the peer for 180 s, by

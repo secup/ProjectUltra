@@ -119,10 +119,12 @@ void file(std::span<const StationEvent> events, std::vector<StationEventKind>& k
             decoded += event.frame_kind == rx::RxEventKind::FrameDecoded ? 1 : 0;
             continue;
         }
-        // Key-downs and identification are counted elsewhere (connect_sweep, the short-call tests).
+        // Key-downs, identification and the receiver's work are counted elsewhere (connect_sweep,
+        // the short-call tests, test_decode_work).
         if (event.kind == StationEventKind::FrameSent ||
             event.kind == StationEventKind::ControlSent ||
-            event.kind == StationEventKind::PeerIdentified)
+            event.kind == StationEventKind::PeerIdentified ||
+            event.kind == StationEventKind::DecodeWork)
             continue;
         kinds.push_back(event.kind);
         if (event.kind == StationEventKind::Connected) connected = event.at;
