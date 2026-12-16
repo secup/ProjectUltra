@@ -432,8 +432,13 @@ transfer_sweep_refuses(a_level_without_its_db "--level T:DB" --snr-db 3 --level 
 transfer_sweep_refuses(a_level_back_in_time "--level T:DB" --snr-db 3 --level 1:0,0.5:-3)
 transfer_sweep_refuses(a_level_ba_ending_in_a_comma "--level-ba T:DB" --snr-db 3
                        --level-ba 0:0,)
+transfer_sweep_refuses(a_bad_fade "--slow-fade SIGMA_DB" --snr-db 3 --slow-fade 3:0)
+transfer_sweep_refuses(a_fade_and_a_script "--slow-fade replaces" --snr-db 3
+                       --slow-fade 3:60 --level-ba 1:2)
+transfer_sweep_refuses(a_repeated_burst "--wish BURST" --snr-db 3 --wish 1:4,1:5)
+transfer_sweep_refuses(a_robust_wish "--wish BURST" --snr-db 3 --wish 1:3)
 # Without --arm each is refused: the markdown rows are A to B at one SNR, with no script.
-foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0)
+foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0 slow-fade:3:60 wish:1:4)
   string(REPLACE ":" ";" fields ${option})
   list(POP_FRONT fields key)
   string(JOIN ":" value ${fields})
@@ -457,7 +462,8 @@ ultra_apply_standards(test_transfer_sweep)
 add_test(NAME transfer_sweep_accounting COMMAND test_transfer_sweep --shard 0/1)
 set_tests_properties(transfer_sweep_accounting PROPERTIES PROCESSORS 5 TIMEOUT 60)
 add_test(NAME transfer_sweep_swapped_call
-         COMMAND test_transfer_sweep --isolated theFileGoesFromBToAWhenBSends)
+         COMMAND test_transfer_sweep --isolated theFileGoesFromBToAWhenBSends
+                 aScriptedClimbReachesTheReceiverWhenBSends)
 add_test(NAME transfer_sweep_whole_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_whole_calls.py
                  $<TARGET_FILE:transfer_sweep>)

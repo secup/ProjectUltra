@@ -14,6 +14,7 @@
 
 #include "base/units.hpp"
 #include "engine/data_geometry.hpp"
+#include "engine/ofdm_wishes.hpp"
 #include "link/file_stream.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_evidence.hpp"
@@ -27,8 +28,36 @@ namespace ultra::sweep {
 namespace {
 
 // The options of whole calls alone.
-constexpr std::array<const char*, 7> kCallOptions{"rung",      "geometry", "out",     "snr-ba-db",
-                                                  "direction", "level",    "level-ba"};
+constexpr std::array<const char*, 9> kCallOptions{
+    "rung", "geometry", "out", "snr-ba-db", "direction", "level", "level-ba", "slow-fade", "wish"};
+
+std::optional<std::vector<engine::ScriptedWish>> wishesOf(const std::string& text) {
+    const auto items = parseList(text);
+    if (!items) return std::nullopt;
+    std::vector<engine::ScriptedWish> wishes;
+    for (const auto& item : *items) {
+        const auto colon = item.find(':');
+        if (colon == std::string::npos) return std::nullopt;
+        const auto burst = parseCount(item.substr(0, colon));
+        const auto rung = parseCount(item.substr(colon + 1));
+        if (!burst || *burst > std::numeric_limits<std::uint32_t>::max() || !rung ||
+            *rung > kMaxRungCode)
+            return std::nullopt;
+        wishes.push_back(
+            {static_cast<std::uint32_t>(*burst), RungCode{static_cast<std::uint8_t>(*rung)}});
+    }
+    if (!engine::validScriptedWishes(wishes)) return std::nullopt;
+    return wishes;
+}
+
+std::string policyOf(const TransferCell& cell) {
+    if (cell.ofdm_rate) return "provisional";
+    if (cell.wishes.empty()) return "no_receiver_commands";
+    std::string policy = "scripted";
+    for (const auto& wish : cell.wishes)
+        policy += " " + std::to_string(wish.settled_burst) + ":" + std::to_string(wish.rung.value);
+    return policy;
+}
 
 // The engine's call geometry, by the name --geometry and the records give it.
 constexpr const char* kGeometry = "wide";
@@ -45,33 +74,47 @@ struct CellResult {
     CallSummary summary;
 };
 
+struct CallDetail {
+    std::string histogram;
+    std::string level;
+    double shannon_bps = 0.0;
+};
+
 // calls.csv's rows for one cell, seed by seed.
 void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
-                const std::vector<CallSample>& samples,
-                const std::vector<std::string>& histograms) {
+                const std::vector<CallSample>& samples, const std::vector<CallDetail>& details) {
     const TransferCell& cell = plan.cells[row];
     for (std::size_t i = 0; i < samples.size(); ++i) {
         const auto& sample = samples[i];
         detail << row << ',' << cell.paths[0].snr_db << ',' << plan.first_seed + i << ','
                << sample.elapsed_s << ',';
         if (sample.connect_s) detail << *sample.connect_s;
-        detail << ',' << sample.delivered_bytes << ',' << histograms[i] << ',';
+        detail << ',' << sample.delivered_bytes << ',' << details[i].histogram << ',';
         writeCellColumns(detail, cell);
-        detail << ',' << kGeometry << '\n';
+        detail << ',' << kGeometry;
+        if (cell.slow_fade) detail << ',' << details[i].level;
+        detail << '\n';
     }
 }
 
 std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::ostream& detail) {
     const TransferCell& cell = plan.cells[row];
-    const auto limits = ceilingsOf(cell);
+    auto limits = ceilingsOf(cell);
     if (!limits) return std::nullopt;
     std::vector<CallSample> samples(plan.seeds);
-    std::vector<std::string> histograms(plan.seeds);
+    std::vector<CallDetail> details(plan.seeds);
     runSeeds(samples.size(), plan.jobs, [&](std::size_t i) {
         const auto seed = plan.first_seed + i;
         std::vector<Record> events;
-        const auto run = runTransfer(cell, seed, &events);
-        histograms[i] = rungHistogram(events);
+        const auto call = onSeed(cell, seed);
+        if (cell.slow_fade) {
+            const auto bounds = ceilingsOf(call);
+            if (!bounds) throw std::runtime_error("--slow-fade: invalid ceiling");
+            details[i].shannon_bps = bounds->shannon_bps;
+            details[i].level = levelId(call.paths[0].level);
+        }
+        const auto run = runTransfer(call, seed, &events);
+        details[i].histogram = rungHistogram(events);
         auto& sample = samples[i];
         sample.elapsed_s = run.elapsed_s;
         if (run.connected_s > 0.0) sample.connect_s = run.connected_s;
@@ -85,7 +128,10 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
     });
     const auto summary = summarize(samples);
     if (!summary) return std::nullopt;
-    writeCalls(detail, plan, row, samples, histograms);
+    if (cell.slow_fade)
+        limits->shannon_bps =
+            std::ranges::max_element(details, {}, &CallDetail::shannon_bps)->shannon_bps;
+    writeCalls(detail, plan, row, samples, details);
     return CellResult{*limits, *summary};
 }
 
@@ -101,8 +147,8 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& [limit, s] = rows[i];
         out << limit.shannon_bps << ',' << limit.raw_bps << ',' << limit.occupied_hz << ','
-            << plan.arm << ',' << (plan.cell.ofdm_rate ? "provisional" : "no_receiver_commands")
-            << ",station_only," << plan.fading_name << ',' << plan.cells[i].paths[0].snr_db << ','
+            << plan.arm << ',' << policyOf(plan.cell) << ",station_only," << plan.fading_name << ','
+            << plan.cells[i].paths[0].snr_db << ','
             << static_cast<unsigned>(plan.cell.first_rung.value) << ',' << plan.cell.file_bytes
             << ',' << plan.first_seed << ',' << plan.seeds << ',';
         for (const auto& rate : {s.per_seed, s.per_airtime})
@@ -125,8 +171,8 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
             kCallOptions, [&options](const char* key) { return options.contains(key); });
         if (stray)
             return Refusal{
-                "--rung, --geometry, --out, --snr-ba-db, --direction, --level and "
-                "--level-ba belong to whole calls: they need --arm"};
+                "--rung, --geometry, --out, --snr-ba-db, --direction, --level, --level-ba, "
+                "--slow-fade and --wish belong to whole calls: they need --arm"};
         return std::nullopt;
     }
     if (!options.contains("rung") || !options.contains("out") || options.at("out").empty())
@@ -146,6 +192,13 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
         return Refusal{"--timeout-s from one sample to the sample count's range"};
     const auto code = parseCount(options.at("rung"));
     if (!code || *code > kMaxRungCode) return Refusal{"--rung: a rung's code"};
+    if (const auto script = options.find("wish"); script != options.end()) {
+        if (plan.arm != "hold") return Refusal{"--wish requires --arm hold"};
+        const auto wishes = wishesOf(script->second);
+        if (!wishes)
+            return Refusal{"--wish BURST:RUNG[,...]: increasing bursts from 1, OFDM rungs"};
+        plan.cell.wishes = *wishes;
+    }
     plan.cell.first_rung = RungCode{static_cast<std::uint8_t>(*code)};
     if (plan.arm == "commands") plan.cell.ofdm_rate = provisionalOfdmPolicy();
     return std::nullopt;
@@ -171,7 +224,7 @@ int measureCalls(const Plan& plan) {
     std::ofstream detail(plan.output / "calls.csv");
     if (!detail) return 2;
     detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs," << kCellColumns
-           << ",geometry\n"
+           << ",geometry" << (plan.cell.slow_fade ? ",level_trace" : "") << '\n'
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.cells.size(); ++i) {

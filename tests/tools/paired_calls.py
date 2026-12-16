@@ -27,8 +27,13 @@ def require(ok, message):
 
 
 def rows(path):
-    with path.open(encoding="utf-8", newline="") as stream:
-        yield from csv.DictReader(stream)
+    # One trace holds a knot per second. Long calls exceed csv's default field limit.
+    previous = csv.field_size_limit(2**31 - 1)
+    try:
+        with path.open(encoding="utf-8", newline="") as stream:
+            yield from csv.DictReader(stream)
+    finally:
+        csv.field_size_limit(previous)
 
 
 def cell_of(row):
@@ -36,6 +41,22 @@ def cell_of(row):
     snr, snr_ba = float(row["snr_db"]), float(row["snr_ba_db"])
     require(math.isfinite(snr) and math.isfinite(snr_ba), "invalid SNR")
     return snr, row["direction"], snr_ba, row["level_ab"], row["level_ba"]
+
+
+def trace_of(call, summary):
+    trace = call.get("level_trace", "")
+    ab, ba = call["level_ab"], call["level_ba"]
+    if not any(level.startswith("slow-fade ") for level in (ab, ba)):
+        require(not trace, "unexpected slow-fade trace")
+        return ""
+    require(ab == ba and trace, "missing or nonreciprocal slow-fade trace")
+    points = trace.split()
+    timeout = int(summary["timeout_samples"])
+    require(len(points) == 1 + (timeout + 47999) // 48000, "wrong slow-fade duration")
+    for second, point in enumerate(points):
+        time, _, db = point.partition(":")
+        require(time == str(second) and math.isfinite(float(db)), "invalid slow-fade knot")
+    return trace
 
 
 def load(root, arm):
@@ -64,7 +85,7 @@ def load(root, arm):
         require(math.isfinite(seconds) and seconds > 0, "invalid duration")
         rate = 8 * size / seconds
         require(math.isfinite(rate), "invalid rate")
-        calls[seed] = (rate, seconds)
+        calls[seed] = (rate, seconds, trace_of(call, row))
     for _, row, calls in cells.values():
         require(len(calls) == int(row["seeds"]), "missing seed")
     return cells
@@ -107,8 +128,9 @@ def compare(hold, commands):
         require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
         rates, elapsed = [], []
         for seed in sorted(calls_a):
-            rate_a, time_a = calls_a[seed]
-            rate_b, time_b = calls_b[seed]
+            rate_a, time_a, trace_a = calls_a[seed]
+            rate_b, time_b, trace_b = calls_b[seed]
+            require(trace_a == trace_b, f"different slow-fade trace at seed {seed}")
             rates.append(rate_b - rate_a)
             elapsed.append(time_b - time_a)
             pairs.append((snr, seed, rates[-1], elapsed[-1], *cell))

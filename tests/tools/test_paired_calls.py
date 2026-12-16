@@ -112,6 +112,44 @@ class PairedCalls(unittest.TestCase):
             write(path, [dict(data[0], **changes)] + data[1:])
             self.compare(reason)
 
+    def test_per_seed_traces_must_match_and_cover_the_timeout(self):
+        for arm in (self.a, self.b):
+            for name in ("summary.csv", "calls.csv"):
+                data = read(arm / name)
+                for row in data:
+                    row["level_ab"] = row["level_ba"] = "slow-fade 3:60"
+                    if name == "summary.csv":
+                        row["timeout_samples"] = 96001  # needs the third second too
+                    else:
+                        row["level_trace"] = "0:2 1:3 2:4 3:5"
+                write(arm / name, data)
+        path = self.b / "calls.csv"
+        data = read(path)
+        for trace, error in (("", "missing"), ("0:2 1:3 2:4", "duration"),
+                             ("0:2 1:3 1:4 3:5", "knot"), ("0:2 1:3 2:4 3:nan", "knot"),
+                             ("0:2 1:3 2:4 3:6", "different slow-fade trace")):
+            with self.subTest(trace=trace):
+                write(path, [dict(data[0], level_trace=trace)] + data[1:])
+                self.compare(error)
+        write(path, data)
+        self.compare()
+
+    def test_two_hour_trace_fits_the_reader(self):
+        seconds = 7200
+        trace = " ".join(f"{i}:0.1234567890123456" for i in range(seconds + 1))
+        self.assertGreater(len(trace), 131072)  # CPython's default field limit
+        for arm in (self.a, self.b):
+            for name in ("summary.csv", "calls.csv"):
+                data = read(arm / name)
+                for row in data:
+                    row["level_ab"] = row["level_ba"] = "slow-fade 3:60"
+                    if name == "summary.csv":
+                        row["timeout_samples"] = 48000 * seconds
+                    else:
+                        row["level_trace"] = trace
+                write(arm / name, data)
+        self.compare()
+
     def test_call_geometry_must_match_its_summary(self):
         for arm in (self.a, self.b):
             path = arm / "calls.csv"

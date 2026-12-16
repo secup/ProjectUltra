@@ -758,7 +758,7 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
 
 For the S5 comparison add `--arm hold|commands --rung N --out DIRECTORY` to
 `transfer_sweep`. Use a fresh directory for each arm, built separately.
-`hold` runs **no receiver commands**: the call keeps its first rung, and the sender still steps
+With no script, `hold` sends no receiver commands. The sender still steps
 down after two unheard turns. `commands` runs the receiver's controller on S5a's provisional
 policy (`provisionalOfdmPolicy`, calls.hpp; rate.md, S5a before the calibration), and
 `summary.csv`'s policy column says `provisional`. Rung 4 is the OFDM floor, so the A/A check
@@ -768,6 +768,16 @@ disjoint. The tool records the first seed and count and refuses any
 overlap with the reserved 54201–55400 or wrap past the last 64-bit seed.
 Jobs default to half the logical cores, at least one and at most 64.
 Each worker owns a pair of stations.
+
+For the switch-cost experiment in rate.md, `--arm hold --wish 1:5,3:4`
+asks the file receiver for rung 5 on the first settled OFDM burst and
+rung 4 on the third. The burst numbers start at one and strictly increase.
+The engine checks the list and accepts only OFDM data rungs. The controller
+stays off. The link still decides whether to take a request and how to send
+it. A script with `--arm commands` is refused. The summary policy is
+`scripted 1:5 3:4` here, or `no_receiver_commands` for hold with no script.
+This records the requested interventions. Evidence that a request took
+effect must come from the call trace.
 
 * `CELL-SEED.csv` contains the station events in poll order, on each card's
   own sample clock. The sweep records them between calls to the simulator
@@ -800,7 +810,8 @@ Each worker owns a pair of stations.
   direction, B-to-A SNR and level scripts. Different radio
   settings can give identical logs when a call ends before the handshake.
 
-Run `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
+For the no-data fixture, run
+`python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
 on the two outputs. It checks that the settings match and compares event
 logs byte for byte. Credit either zero bytes or the whole file. A positive
 count requires `file_sent` at the sender and `file_received` at its peer,
@@ -813,7 +824,8 @@ timeout, then the pooled rate and failed airtime against individual calls.
 For a paired comparison run
 `python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.
 Match each cell (SNR, direction, B-to-A SNR, level scripts) and seed once,
-regardless of row order. `pairs.csv` and `summary.csv` end with the cell's columns.
+regardless of row order. For slow fades, require identical finite knots
+from second zero through the deadline for each pair. `pairs.csv` and `summary.csv` end with the cell's columns.
 Each call must record the geometry in its cell's summary. Both arms must use
 the same geometry, radio, channel, file size, initial rung, deadline and seed block. Event
 times can diverge. `pairs.csv` gives commands minus hold in delivered
@@ -850,6 +862,22 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
   caller's first transmitted sample follows by its engine's and radio's latency. The script is
   keyed to neither that key-down, which an arm could move, nor a call phase or wall time, so two
   arms on one seed and script meet the same fade at the same air time whatever either sends.
+- **Slow fading.** In place of both level scripts, `--slow-fade SIGMA_DB:TAU_S`
+  draws the Gauss–Markov level in sim with positive standard deviation in dB
+  and correlation time in seconds. Use `--slow-fade 3:60` for rate.md's
+  primary comparison. The air clock starts at zero and continues through
+  silence. One-second knots cover the timeout rounded to air samples, up
+  to and including the next whole second for a fractional deadline.
+  Both directions share the slow mean. Fast fading and noise retain their
+  original streams. The slow level uses a named child of the call seed
+  keyed by the file direction, both SNRs and the fading channel. Changing
+  the order of the grid, worker count, arm or wish list preserves the draw.
+  Only the simulated path and offline scorer receive the levels.
+  Both CSV tables identify the profile in `level_ab` and `level_ba` as
+  `slow-fade 3:60` for the primary comparison. Only these runs append
+  `level_trace` to `calls.csv`, the actual `T:DB` points separated by spaces.
+  The cell's Shannon ceiling uses the highest scheduled data-path SNR
+  across all knots and seeds, including unsuccessful calls.
 - **The grid.** Every `--snr-db` with every `--snr-ba-db` and every `--direction`, in that order
   of nesting; with none of the new options, cell i is the i-th SNR as before. Two cells alike, or
   an SNR either way outside SPEC's -12 to 25 dB, are refused. A cell's ceilings are at the

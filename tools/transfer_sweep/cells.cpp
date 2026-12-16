@@ -2,15 +2,22 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <iomanip>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string_view>
 #include <tuple>
 #include <vector>
 
+#include "base/sample_time.hpp"
+#include "base/units.hpp"
 #include "engine/data_geometry.hpp"
+#include "sim/random.hpp"
 
 namespace ultra::sweep {
 
@@ -33,6 +40,32 @@ std::optional<std::vector<std::size_t>> sendersOf(const std::string& list) {
         senders.push_back(static_cast<std::size_t>(found - kDirections.begin()));
     }
     return senders;
+}
+
+std::optional<SlowFade> slowFadeOf(const std::string& text) {
+    const auto colon = text.find(':');
+    if (colon == std::string::npos) return std::nullopt;
+    const auto sigma = parseNumber(text.substr(0, colon));
+    const auto tau = parseNumber(text.substr(colon + 1));
+    // The one-second innovation must not round to zero. Even a one-sigma excursion
+    // must fit the simulator's power ratio before drawing a trace.
+    if (!sigma || *sigma <= 0.0 || !std::isfinite(powerRatioFromDb(*sigma)) || !tau ||
+        *tau <= 0.0 || std::exp(-1.0 / *tau) == 1.0)
+        return std::nullopt;
+    return SlowFade{*sigma, *tau};
+}
+
+// The physical cell, independent of grid order, worker, arm and interventions. Use the
+// bits of each double (with one zero), so the name needs no platform decimal formatting.
+std::string fadeStream(const TransferCell& cell) {
+    const auto key = [](double x) {
+        return std::to_string(std::bit_cast<std::uint64_t>(x == 0.0 ? 0.0 : x));
+    };
+    std::string name = "slow fade " + std::to_string(cell.sender);
+    for (const auto& path : cell.paths)
+        name += " " + key(path.snr_db);
+    if (cell.fading) name += " " + key(cell.fading->delay_s) + " " + key(cell.fading->spread_hz);
+    return name;
 }
 
 // Each B-to-A SNR given; none stands for the cell's A-to-B SNR.
@@ -82,10 +115,36 @@ std::optional<Refusal> configureCells(Plan& plan, const Options& options) {
     if (!level) return Refusal{"--level T:DB[,T:DB...]: dB at T s of air time, T from 0 rising"};
     const auto level_ba = parseOption(options, "level-ba", *level, parseLevelScript);
     if (!level_ba) return Refusal{"--level-ba T:DB[,T:DB...]: --level's form, for B to A"};
+    if (const auto fade = options.find("slow-fade"); fade != options.end()) {
+        if (options.contains("level") || options.contains("level-ba"))
+            return Refusal{"--slow-fade replaces --level and --level-ba"};
+        plan.cell.slow_fade = slowFadeOf(fade->second);
+        if (!plan.cell.slow_fade)
+            return Refusal{"--slow-fade SIGMA_DB:TAU_S: positive scale and correlation time"};
+    }
     plan.cell.paths[0].level = *level;
     plan.cell.paths[1].level = *level_ba;
     plan.cells = gridOf(plan.cell, *snrs, *reverse_snrs, *senders);
     return std::nullopt;
+}
+
+TransferCell onSeed(const TransferCell& cell, std::uint64_t seed) {
+    if (!cell.slow_fade) return cell;
+    TransferCell call = cell;
+    const auto [sigma, tau] = *cell.slow_fade;
+    const auto random = sim::Random(seed).child(fadeStream(cell));
+    const double duration_s = secondsFromSamples(samplesFromSeconds(cell.timeout_s));
+    const auto level = sim::slowFade(random, sigma, tau, duration_s, 1.0);
+    for (PathSetting& path : call.paths) {
+        for (const auto& point : level.points()) {
+            const double power = powerRatioFromDb(path.snr_db + point.db);
+            if (!std::isfinite(power) || power <= 0.0)
+                throw std::runtime_error("--slow-fade: level outside the power range");
+        }
+        path.level = level;
+    }
+    call.slow_fade.reset();
+    return call;
 }
 
 std::optional<Ceilings> ceilingsOf(const TransferCell& cell) {
@@ -107,8 +166,13 @@ std::optional<Refusal> callCellsRefusal(const std::vector<TransferCell>& cells) 
 }
 
 void writeCellColumns(std::ostream& out, const TransferCell& cell) {
-    out << kDirections.at(cell.sender) << ',' << cell.paths[1].snr_db << ','
-        << levelId(cell.paths[0].level) << ',' << levelId(cell.paths[1].level);
+    out << kDirections.at(cell.sender) << ',' << cell.paths[1].snr_db << ',';
+    if (cell.slow_fade) {
+        const auto [sigma, tau] = *cell.slow_fade;
+        out << "slow-fade " << sigma << ':' << tau << ",slow-fade " << sigma << ':' << tau;
+    } else {
+        out << levelId(cell.paths[0].level) << ',' << levelId(cell.paths[1].level);
+    }
 }
 
 // Every digit a double holds (as the records' other numbers), so two scripts never share an id.

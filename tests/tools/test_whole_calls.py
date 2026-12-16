@@ -1,6 +1,7 @@
 """End-to-end checks for whole-call reports using the production sweep executable."""
 
 import csv
+import math
 from pathlib import Path
 from shutil import copytree
 import subprocess
@@ -52,6 +53,52 @@ class SweepPlan(unittest.TestCase):
             with self.subTest(case=case):
                 run_arm(self.folder, 2, **case)
                 self.assertFalse(self.folder.exists())
+
+    def test_fade_and_wish_options(self):
+        for value in ("0:5", "1:0", "1:3", "3:5,2:6", "1:5,", "1:5:6", "1:260",
+                      "4294967297:4", "-1:4", "1.0:4"):
+            with self.subTest(wish=value):
+                run_arm(self.folder, 2, wish=value)
+                self.assertFalse(self.folder.exists())
+        run_arm(self.folder, 2, arm="commands", wish="1:5")
+        for value in ("-1:60", "3", "3:0", "3:nan", "inf:1", "3:60:2", "3:60,", "3:1e80"):
+            with self.subTest(fade=value):
+                run_arm(self.folder, 2, **{"slow-fade": value})
+                self.assertFalse(self.folder.exists())
+        run_arm(self.folder, 2, level="0:1", **{"slow-fade": "3:60"})
+        run_arm(self.folder, wish="1:5,3:4", **{"snr-db": "3"})
+        with (self.folder / "summary.csv").open(newline="") as stream:
+            row, = csv.DictReader(stream)
+        self.assertEqual(row["policy"], "scripted 1:5 3:4")
+
+    def test_reciprocal_fade_follows_the_cell_across_arms_and_jobs(self):
+        traces = {}
+        for arm, snrs, workers in (("hold", "3,6", "1"), ("commands", "6,3", "2")):
+            root = self.folder.with_name(arm)
+            run_arm(root, arm=arm, jobs=workers, direction="ba",
+                    **{"slow-fade": "3:60", "snr-db": snrs, "snr-ba-db": "7"})
+            with (root / "calls.csv").open(newline="") as stream:
+                calls = list(csv.DictReader(stream))
+            with (root / "summary.csv").open(newline="") as stream:
+                summary = list(csv.DictReader(stream))
+            for row in calls + summary:
+                self.assertEqual(row["level_ab"], "slow-fade 3:60")
+                self.assertEqual(row["level_ba"], row["level_ab"])
+            traces[arm] = {(c["snr_db"], c["seed"]): c["level_trace"] for c in calls}
+            self.assertEqual(len(set(traces[arm].values())), 10)
+            for cell in summary:
+                policy = "no_receiver_commands" if arm == "hold" else "provisional"
+                self.assertEqual(cell["policy"], policy)
+                levels = []
+                for call in calls:
+                    if call["snr_db"] == cell["snr_db"]:
+                        points = [p.split(":") for p in call["level_trace"].split()]
+                        self.assertEqual([t for t, _ in points], ["0", "1"])
+                        levels.extend(float(db) for _, db in points)
+                band = float(cell["occupied_hz"])
+                ceiling = band * math.log2(1 + 3000 / band * 10 ** ((7 + max(levels)) / 10))
+                self.assertAlmostEqual(float(cell["shannon_bps"]), ceiling)
+        self.assertEqual(traces["hold"], traces["commands"])
 
     def test_records_custom_seed_block_and_radio_settings(self):
         run_arm(self.folder, arm="commands", seed="1397", vox="1", direction="ba",

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "engine/ofdm_wishes.hpp"
 #include "engine/station_core.hpp"
 #include "phy/robust_family.hpp"
 #include "rate/ofdm_controller.hpp"
@@ -36,6 +37,11 @@ struct PathSetting {
     sim::LevelProfile level;  // none: snr_db throughout
 };
 
+struct SlowFade {
+    double sigma_db;
+    double tau_s;
+};
+
 struct TransferCell {
     std::array<PathSetting, 2> paths;  // A to B, then B to A
     std::size_t sender = 0;  // the station that calls and sends the file; the other takes it
@@ -51,6 +57,8 @@ struct TransferCell {
     // then a station that only answers. 0 for both: the full Connect alone.
     std::array<int, 2> short_attempts{};
     Contention contention = Contention::None;
+    std::optional<SlowFade> slow_fade;  // a whole call's reciprocal level, drawn before the call
+    std::vector<engine::ScriptedWish> wishes;  // at the file receiver only
 };
 
 // The transfer by its two ends' roles, whichever station plays each (TransferCell::sender).
