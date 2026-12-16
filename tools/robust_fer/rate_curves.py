@@ -24,8 +24,8 @@ modulation; --by carrier: FROM's carrier SNR less FROM's offset plus TO's, on TO
 curve), against TO's frames on the same seeds: per channel and SNR the mean predicted odds over
 FROM's frames with a reading, and the share of TO's frames on those seeds that decoded (the
 points both curves have; a seed TO lacks there is refused). A
-prediction above the decoded share's 95 % Wilson interval is marked "over" (a climb into
-failures). Exit 1: a file of another header or a line of another width, a frame given twice, a
+prediction above the decoded share and its 95 % Wilson interval is marked "over" (a climb into
+failures); each channel's line gives the error's range and the points over. Exit 1: a file of another header or a line of another width, a frame given twice, a
 curve that is one setting no more (two geometries, filters or dials), a TO frame missing.
 """
 
@@ -236,17 +236,19 @@ def print_predictions(rows, by, source, target):
     print(f"Predicted from {source} by {by}, against {target} on the same seeds:\n")
     print("| channel | SNR dB | seeds | predicted | decoded | decoded 95 % | error |")
     print("| --- | ---: | ---: | ---: | ---: | --- | ---: |")
-    worst = collections.defaultdict(lambda: (-math.inf, None))
+    summary = collections.defaultdict(list)
     for channel, snr, n, predicted, decoded in rows:
         low, high = wilson(decoded, n)
         error = predicted - decoded / n
-        mark = " over" if predicted > high else ""
+        mark = " over" if predicted > high and error > 0 else ""
         print(f"| {channel} | {snr:g} | {n} | {predicted:.3f} | {decoded / n:.3f} | "
               f"{low:.3f}-{high:.3f} | {error:+.3f}{mark} |")
-        worst[channel] = max(worst[channel], (error, snr))
+        summary[channel].append((error, snr, bool(mark)))
     print()
-    for channel, (error, snr) in worst.items():
-        print(f"- {channel}: largest over-prediction {error:+.3f} at {snr:g} dB")
+    for channel, points in summary.items():
+        high, low = max(points), min(points)
+        print(f"- {channel}: error {high[0]:+.3f} at {high[1]:g} dB to {low[0]:+.3f} at "
+              f"{low[1]:g} dB; {sum(p[2] for p in points)} of {len(points)} points over")
 
 
 def run(args):

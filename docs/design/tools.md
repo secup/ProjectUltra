@@ -787,7 +787,8 @@ robust_fer --self-test
   curve at another through the curves fitted on `--fit` (rate's `decodeOdds`: its bit information
   on the target's information curve, or its carrier SNR through both offsets on the target's
   worst-channel curve) and sets the mean against the target's frames on the same seeds, per
-  channel and SNR, marking a prediction above the decoded share's 95 % Wilson interval as `over`.
+  channel and SNR, marking a prediction above the decoded share and its 95 % Wilson interval as
+  `over`, then per channel the error's range and the points over.
   `rate_curves_self_test` fits a curve and an offset of known truth back inside their intervals and
   predicts one curve from another through two offsets.
 - **Read budget (`--read-budget BOUND:READ:PASS`).** Unbudgeted by default: the receiver's
