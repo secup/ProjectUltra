@@ -478,7 +478,8 @@ add_test(NAME transfer_sweep_paired_calls
 # scale (docs/design/tools.md).
 add_executable(robust_fer robust_fer/control.cpp robust_fer/control_sweep.cpp
                           robust_fer/control_test.cpp robust_fer/frame.cpp
-                          robust_fer/foreign.cpp robust_fer/foreign_test.cpp
+                          robust_fer/foreign.cpp robust_fer/foreign_row.cpp
+                          robust_fer/foreign_sweep.cpp robust_fer/foreign_test.cpp
                           robust_fer/main.cpp robust_fer/measure.cpp
                           robust_fer/plan.cpp robust_fer/self_test.cpp
                           robust_fer/short_pair.cpp robust_fer/short_pair_test.cpp

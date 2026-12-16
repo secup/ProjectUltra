@@ -967,6 +967,13 @@ The tool waits out the input prefill and runs every virtual card period. It
 drains the station's decode hold and counts reports from exactly the requested
 sample interval. The self-test uses three simulated seconds.
 
+The trial table separates actual key-downs from unintended accepts. In near and
+far, credit only a first, timely signature matching the wanted role, address,
+class and code at its own chirp. A later acceptance cannot repair the first one.
+The noise table uses a zero-based reading index within each trial. Keep a row
+even for an unscored search, with an empty margin. The summary gives the minimum
+signed margin among scored searches or an empty field when none had a score.
+
 ### DATA and control sweeps
 
 The robust DATA frame's frame error rate against the channel SNR through a station's own path

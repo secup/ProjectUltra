@@ -7,6 +7,7 @@
 #include <optional>
 #include <stdexcept>
 
+#include "robust_fer/foreign_sweep.hpp"
 #include "robust_fer/frame.hpp"
 #include "robust_fer/traffic.hpp"
 #include "sweep_common/stations.hpp"
@@ -68,6 +69,7 @@ void checkSimultaneous() {
 }  // namespace
 
 int foreignSelfTest() {
+    checkForeignSweep();
     checkTraffic();
     checkSimultaneous();
     const auto quiet = listenToNoise(1, 3);
