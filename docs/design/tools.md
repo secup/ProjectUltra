@@ -323,7 +323,7 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   Only the recording is padded. Key-down duration for goodput stays the transmitter's.
   TX outcome geometry ends in `/preN/postM` with those two margins in samples, so a run
   with different margins or an older untagged run cannot pair with it.
-- `tools/ofdm_fer/paired_outcomes.py --arms A B [--by noise|tx] [--shift [--fer F] [--max-penalty L] [--exact]] FILE...`
+- `tools/ofdm_fer/paired_outcomes.py --arms A B [--by noise|tx] [--state S] [--shift [--fer F] [--max-penalty L] [--exact]] FILE...`
   (or `--fer F [--exact] --joint FILE,FILE[,...]`): two arms of those files
   paired frame by frame, the arms values of the noise column (the default) or of tx (a frame is
   its setting, the other of the two columns, the advance and the lock error included, and its
@@ -332,8 +332,10 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   - **Resampling** (`tools/sweep_common/sweep_statistics.py`): 10000 draws of a pool's or a
     curve's n seeds with replacement, whole seeds (a seed's frames share bits, channel and noise
     across a run's SNRs and rungs). Each index is a SplitMix64 output mod n, the generator started
-    at state 68801 and read draw by draw, so every pool, curve and file of n seeds is resampled by
-    one index matrix. Two-sided bounds are the nearest ranks 250 and 9750 of the sorted draws.
+    at state S and read draw by draw, so every pool, curve and file of n seeds is resampled by one
+    index matrix. S is `--state` (a decimal integer below 2^64), registered by a campaign before
+    it runs; the default 68801 is the R1 comparison's (phy.md), and the output names the state.
+    Two-sided bounds are the nearest ranks 250 and 9750 of the sorted draws.
   - **Per setting:** both, A only, B only, neither. **Per pool** (geometry, channel, IF filter,
     dial, advance, lock error, prior): the difference in decode rate with a 95 % interval as
     independent pairs and one by seed blocks. An SNR has one spelling (0 and -0, 10 and 10.0 are
