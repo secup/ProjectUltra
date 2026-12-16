@@ -143,11 +143,11 @@ void checkEvents(const Transfer& pair) {
         CHECK(pair.a.controls_sent[1].short_code == answer->named);
     // B: Answer and ShortConnectAck are control; its next key-down is the DATA ACK.
     CHECK(pair.b.controls_sent.size() == 2 && pair.b.sent_at.size() >= 3);
-    CHECK(pair.b.identified_at.size() == 1);
-    if (pair.b.identified_at.size() == 1 && pair.b.sent_at.size() >= 3)
-        CHECK(pair.b.identified_at[0] < pair.b.sent_at[2]);
+    CHECK(pair.b.identified.size() == 1);
+    if (pair.b.identified.size() == 1 && pair.b.sent_at.size() >= 3)
+        CHECK(pair.b.identified[0].at < pair.b.sent_at[2]);
     // Each key-down's DATA frames: A's one DATA burst fills the first rung's window, the 16-byte
-    // file's one frame and its repeats in the leftover slots (link::SelectiveRepeat::nextBurst).
+    // file's one frame and its repeats in the leftover slots (link::ArqSender::nextBurst).
     CHECK(pair.a.connected.size() == 1);
     if (pair.a.connected.size() == 1) {
         const auto window = static_cast<std::uint32_t>(dataWindow(pair.a.connected[0].data_rung));
@@ -161,6 +161,7 @@ void checkEvents(const Transfer& pair) {
     const StationEvent& at_b = pair.b.connected[0];
     CHECK(at_a.short_call && at_b.short_call && at_a.short_code == at_b.short_code);
     CHECK(at_a.seq == at_b.seq && at_a.data_rung == at_b.data_rung);
+    if (pair.b.identified.size() == 1) CHECK(pair.b.identified[0].seq == at_b.seq);
 }
 
 Cut firstIdent() {
