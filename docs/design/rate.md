@@ -72,12 +72,14 @@ weighs the last two bursts' frames (`kWindowBursts`).
 ## The curves
 
 Measured with `tools/robust_fer` and fitted by `tools/robust_fer/rate_curves.py` (tools.md,
-robust_fer): data frames (480 information bits) through a station's `rx::RobustReceiver` and read
-budget (decode_bound 18144 and each modem's row, `--read-budget`), 90 frames per point on AWGN and
-ITU Good, Moderate and Poor, from below each rung's floor to all-decoded, dial 7.3 Hz. Each curve
-is a logistic fit, P = 1 / (1 + e^(-(x - x50) / width)), by maximum likelihood on every frame with
-a reading, the four channels pooled under a uniform prior (each channel's frames weighted to one
-total, so a channel's grid does not weigh it); the intervals are whole-seed bootstraps (95 %).
+robust_fer): data frames (480 information bits) through a station's `rx::RobustReceiver` under a
+read budget (`--read-budget`: decode_bound 18144 and one row, the measured rung's modem's, which
+the option applies to every shape rx tries in that run, not a station's table of a row per modem),
+90 frames per point on AWGN and ITU Good, Moderate and Poor, from below each rung's floor to
+all-decoded, dial 7.3 Hz. Each curve is a logistic fit, P = 1 / (1 + e^(-(x - x50) / width)), by
+maximum likelihood on every frame with a reading, the four channels pooled under a uniform prior
+(each channel's frames weighted to one total, so a channel's grid does not weigh it); the
+intervals are whole-seed bootstraps (95 %).
 
 | Rung | Bit information x50 / width (pooled) | Per channel: AWGN, Good, Moderate, Poor | Carrier SNR x50 / width (pooled) | Per channel: AWGN, Good, Moderate, Poor |
 | --- | --- | --- | --- | --- |
@@ -128,8 +130,8 @@ total, so a channel's grid does not weigh it); the intervals are whole-seed boot
   GRID: spread AWGN -18 to -15 by 0.5, fading -18 to -6 by 2; 16-FSK R1/2 AWGN -14 to -8 by 1,
   fading -14 to 0 by 2; DQPSK R1/4 AWGN -6 to -1 by 1, fading -6 to 6 by 2; then, on the same
   seeds, the pairs' fading points, so every modem has fading -18 to 6 dB by 2 (spread -4 to 6,
-  16-FSK -18, -16 and 2 to 6, DQPSK -18 to -8). READ:PASS is the modem's row (16-FSK and DQPSK
-  3541:339, spread 13838:785).
+  16-FSK -18, -16 and 2 to 6, DQPSK -18 to -8). READ:PASS is rung R's modem's row (16-FSK and
+  DQPSK 3541:339, spread 13838:785), applied alike to every shape rx tries on a frame in that run.
 - **DQPSK's row since.** The engine now times DQPSK on the Pi at 2816:963 (origin/v2-engine-robust-
   cost-table 14f6997f), which cuts some of its passes. DQPSK reads the same with no pass as with
   all of them (on the first grid, pooled: 0.338 against 0.335 bits, 2.26 against 2.22 dB), so its
@@ -179,8 +181,8 @@ six ordered pairs among rungs 1 to 3.
   (0.550-0.564) / 0.022 and 8.91 (8.69-9.14) / 0.50 dB, offset 17.41, each interval overlapping
   the old fit's (the worst channel's, as the old table gave). DQPSK R1/4's information curve
   agrees (0.338 against 0.332); its carrier curve and offset both moved up 0.36 and 0.37 dB with
-  its clip (1.3 to 1.2, tx.md), leaving its channel-SNR threshold where it was (2.66 - 5.51 =
-  3.02 - 5.88 = -2.86 dB).
+  its clip (1.3 to 1.2, tx.md), leaving its channel-SNR threshold where it was, about -2.86 dB
+  (2.657 - 5.513 before, 3.017 - 5.881 now, at full precision).
 - **The passes**: 16-FSK R1/2's x50 falls 0.057 bits with them, its AWGN carrier x50 0.57 dB (rx.md
   measured about 0.5 dB at the AWGN 50 % point); DQPSK's moves under 0.01 bits and 0.06 dB.
 
@@ -242,7 +244,9 @@ DQPSK's frames predicting spread (3 to 1, the deep fade):
   (0.09 high), 2 to 3 0.27 / 0.32 and 0.77 / 0.66 at -4 and -2 dB, 2 to 1 within 0.07.
 - **3 to 1 over-predicts at spread's floor** (0.26-0.35 at -18 dB, where spread decodes 0-9 %):
   spread's pooled carrier curve is wide (1.54 dB, its readings scatter, Open) and DQPSK's readings
-  scatter far under DQPSK's own floor. Rung 1 is the bottom: an over-read there moves no decision.
+  scatter far under DQPSK's own floor. `RobustRate::burst` compares every rung below the current
+  one, so the over-read can weigh in a drop from rung 3; its effect on the measured floor is
+  negligible.
 - **The other pairs**: 2 to 1 reads low by up to 0.27 (AWGN -14 dB), over once (Good -14 dB, 0.18);
   1 to 3 and 3 to 2 follow 1 to 2 and 2 to 3 (fading over by up to 0.39 at Poor -10 dB, AWGN under).
 - **A rung's own odds** (`--by information`): 16-FSK R1/2 and DQPSK R1/4 within 0.12 at every point
@@ -304,7 +308,8 @@ seed (mean and its 95 % t interval over the 10 seeds): it pairs the seeds the me
 - **P is the rule.** Its goodput medians total 267.8 bps over the seven cells (0: 263.7, C: 247.0,
   W: 231.8), and it is never behind 0 by more than the seeds' noise but at AWGN -10 dB, where it
   matches 0's median and its paired span is 7 s (4.9 %) longer, at the edge of the noise
-  (+7 +- 7 s): four of ten seeds take one or two rung-1 bursts before the climb.
+  (+7 +- 7 s). From the burst logs, 0 climbs after its first rung-1 burst in all ten seeds and P
+  in six; two seeds take one more rung-1 burst first (+13 s each) and two take three more (+22 s).
 - **Worst-channel rules lose on AWGN.** At -10 dB C climbs in 6 of 10 seeds after a median of
   81 s and W in 1 of 10 (rung 2 decodes everything there): -36 % and -49 % goodput. On fading the
   rules tie within the noise, and P's rung-2 bursts fail no more often than 0's (13 of 98 against
