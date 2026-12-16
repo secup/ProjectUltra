@@ -38,9 +38,9 @@ constexpr RungCode kTop{3};
 constexpr RungCode kFloor{1};
 
 // The fade, PEP over noise in 3 kHz, where of the robust rungs only the floor carries: on the rate
-// curves' AWGN fit frames (docs/design/rate.md, The curves) spread R3/14 decoded 90 of 90 at -15 dB,
-// so it carries at -14.5, half a dB stronger, where spread R3/7 decoded none of 90. kNoisy's -12 dB
-// carries rung 2 as well.
+// curves' AWGN fit frames (docs/design/rate.md, The curves) spread R3/14 decoded 90 of 90 at -15
+// dB, so it carries at -14.5, half a dB stronger, where spread R3/7 decoded none of 90. kNoisy's
+// -12 dB carries rung 2 as well.
 constexpr double kFadeSnrDb = -14.5;
 
 // Per turn, the burst, verdict and recut plus a member and acknowledgement per slot.
