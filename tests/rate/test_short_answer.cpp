@@ -68,8 +68,8 @@ ULTRA_TEST(theAnswerNamesOnlyTheCallsOwnModulation) {
     CHECK(shortAnswerRung(spreadCall(0.99, 336), dqpsk_fastest) != RungCode{3});
 }
 
-// The short call's codes: 224 when the signature's lower reading reaches 0.714 + 0.18, else 336;
-// whatever the options' order.
+// The short call's codes: 224 when the signature's reading reaches 0.714 + kShortCodeGap, else
+// 336; whatever the options' order. kMarginZ plays no part (the answer's rung is its decision).
 ULTRA_TEST(theNextFramesCodeIsTheShortestTheReadingAssures) {
     const std::array<CodeOption, 2> codes{CodeOption{.info_bits = 160, .air_bits = 224},
                                           CodeOption{.info_bits = 160, .air_bits = 336}};
@@ -78,8 +78,7 @@ ULTRA_TEST(theNextFramesCodeIsTheShortestTheReadingAssures) {
         return CallReading{
             .modulation = Modulation::Spread, .bit_information = information, .air_bits = 196};
     };
-    const double margin = kMarginZ * 0.5 / std::sqrt(196.0);
-    const double fast = 160.0 / 224.0 + kShortCodeGap + margin;
+    const double fast = 160.0 / 224.0 + kShortCodeGap;
     CHECK(shortControlCode(heard(fast + 0.001), codes) == 0);
     CHECK(shortControlCode(heard(fast + 0.001), reversed) == 1);
     CHECK(shortControlCode(heard(fast - 0.001), codes) == 1);

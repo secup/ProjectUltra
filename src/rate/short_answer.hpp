@@ -47,15 +47,17 @@ struct CodeOption {
     std::size_t air_bits;
 };
 
-// What a turbo code's bit information must exceed its rate by to decode: 0.18, measured at 99 %
-// on calibrated BPSK LLRs for both short-call control codes, 160/224 (0.895) and 160/336 (0.65)
-// (docs/design/rate.md, The short call's codes). A finite-length gap, refitted on the spread
-// modem in the short call's study.
-inline constexpr double kShortCodeGap = 0.18;
+// What a signature's bit information must exceed a code's rate by for that code to be named: the
+// turbo code's finite-length gap, 0.18 (both short-call control codes decode 99 % at bit
+// information 0.18 above their rate on calibrated BPSK LLRs: 160/224 at 0.895, 160/336 at 0.65),
+// plus the 196-bit reading's spread, 1.645 / (2 sqrt(196)) = 0.06 (docs/design/rate.md, The short
+// call's codes). The code pick's one parameter, apart from kMarginZ (the answer's rung): the short
+// call's study fits each alone.
+inline constexpr double kShortCodeGap = 0.24;
 
 // The code a station names for its peer's next short-call frame (an answer names frame 3's; a
 // caller, in frame 3, names frame 4's), read from the frame it just heard (the signature): the
-// index of the shortest option whose rate plus kShortCodeGap the reading's lowerBitInformation
+// index of the shortest option whose rate plus kShortCodeGap the reading's bit information
 // reaches; the most robust option (the lowest rate) when none does. Every spread air bit carries
 // the same energy, so the signature's reading is the next frame's.
 std::size_t shortControlCode(const CallReading& heard, std::span<const CodeOption> options);
