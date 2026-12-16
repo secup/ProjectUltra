@@ -30,6 +30,10 @@ function(ultra_module_tests module)
     foreach(shard RANGE ${last})
       add_test(NAME ${module}_${shard} COMMAND test_${module} --shard
                                                 ${shard}/${ULTRA_TEST_SHARDS_${module}})
+      if(ULTRA_SHARD_TIMEOUT_${module})
+        set_tests_properties(${module}_${shard}
+                             PROPERTIES TIMEOUT ${ULTRA_SHARD_TIMEOUT_${module}})
+      endif()
     endforeach()
   else()
     add_test(NAME ${module} COMMAND test_${module} --shard 0/1)
@@ -57,6 +61,8 @@ endfunction()
 # or sanitizer build.
 set(ULTRA_TEST_SHARDS_rx 8)
 set(ULTRA_TEST_SHARDS_engine 4)
+# Pending Linux ASan and TSan measurements. Use twice the slowest complete engine shard.
+set(ULTRA_SHARD_TIMEOUT_engine "")
 set(ULTRA_TEST_SHARDS_phy 8)
 set(ULTRA_TEST_SHARDS_tx 8)
 # sync's cut-chirp grids stream every cut of both sweeps through a detector, both geometries.
