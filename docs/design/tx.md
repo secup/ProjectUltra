@@ -535,6 +535,17 @@ It caused large peaks elsewhere. This does not reproduce the historical +20 dB f
 whose constraints were not preserved. It is **not** a lower bound for keeping samples
 anywhere inside the circle.
 
+**Built (S4a-2, the join pass):** `limitJoins` reads each join locally (the stretch and 24,576
+samples either side, zero-padded to that guard at the burst's own ends, so the circular transform
+never wraps a loud neighbour onto it) and runs the phase correction below after its runs
+(`detail::correctPhase`, envelope_phase.cpp). The six checks, read by the production transform:
+PEP 1.0043-1.0050 (the limiter stops within kLimitTolerance on its own read), 0-2 pulses a burst,
+-51.5 to -53.1 dBc, the LTS-to-data step at most 0.041 dB and the second data symbol untouched
+(`everyJoinReachesThePepWithoutAWholeBurstGain`, `aJoinKeepsTheLtsToDataScale`). A read of a gap
+between joins takes the interpolation's 16 real samples past each end (a slice cut there read
+1.083 for a true 1.0036 at 500 Hz). `holdPeak` stays the fallback for a refused join until the
+stream (below) refuses release instead.
+
 **Phase correction to test.** On wideband the overlap spans 886 samples either side
 of the boundary. The analytic taps reach 1,772 samples. Correct within 886 + 1,772
 samples and reserve a further 1,772 for the correction's response. Read the local
@@ -596,6 +607,23 @@ allowance so far. Keep the next guard immutable. Never append if B exceeds the
 allowance. No later success can undo a violation. A complete burst satisfying these
 checks meets every earlier core's bound. A truncated burst has a different transform
 length and endpoint. It needs a separately checked safe stop at each release boundary.
+
+**Built: the bound and what it leaves.** `tx::ReleaseBound` (release_bound.hpp) keeps the two
+prefix sums' ranges across appends, refuses an append past the allowance, and lowers the allowance
+per checked core; `distantAudioFactor` is C and `transformErrorBound` the two transforms' rounding
+(Higham's radix-2 bound, 2-norm over any one sample). `aCoresLocalReadIsWithinItsBoundOfTheFullRead`
+reads two joined wideband bursts (795,500 samples, rungs 4 and 5) whole and in 16,384-sample cores
+with 16,384 of guard: B 43.7-44.0, B times C 0.0035, the largest |full - local| measured 0.00035 (the
+bound holds with a factor of ten to spare), and the single-precision rounding bounds 0.006 (full
+transform) and 0.0012 (local). Two consequences, open with Mac before the stream is built:
+
+- The join pass stops at 1.0043-1.0050 of the PEP, inside kLimitTolerance on its local read; that
+  leaves no room for B times C (0.0035). A core can certify only if its local read stops at
+  1 + kLimitTolerance - B_max C - its rounding: about 1.0003 here. That costs average power (a
+  fraction of a percent) and B_max must be known before the burst streams (B grows with length).
+- dsp::Fft is single precision, and the certified local read's rounding bound (0.0012) is a quarter
+  of the tolerance by itself. A double transform for the certified read (dsp's) takes it to 1e-12.
+  The 2-norm bound is loose (the measured |full - local| sits under it), but it is the bound.
 
 **Before enabling streaming**, establish that stop and the numerical allowance.
 Test the chirp and descriptor head against the first DATA member, narrowband with

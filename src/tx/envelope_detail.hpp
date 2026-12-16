@@ -20,6 +20,27 @@ std::vector<dsp::Complex> analyticAtRate(std::span<const float> audio);
 // samples it leaves.
 double localPeakOf(std::span<const dsp::Complex> z, const std::vector<bool>& skip = {});
 
+// The same read, with the sample it was found around: the peak is between `at` and a neighbour
+// (or at `at`), and `at` is the sample nearest it that the read took.
+struct PeakRead {
+    double peak;
+    std::size_t at;
+};
+PeakRead localPeakRead(std::span<const dsp::Complex> z, const std::vector<bool>& skip = {});
+
+// The intersample read's interpolation half-length: a read between two samples takes this many on
+// each side of them.
+inline constexpr std::ptrdiff_t kInterpolationHalf = 16;
+
+// The analytic signal of audio[start, start + length), read on that span and kJoinReadGuard
+// samples either side (zero-padded to the guard at the audio's own ends).
+std::vector<dsp::Complex> localAnalytic(std::span<const float> audio, std::size_t start,
+                                        std::size_t length);
+
+// The PEP of the samples `inside` leaves (the members' own, outside every join's stretch), each gap
+// read locally.
+double gapsPeak(std::span<const float> audio, const std::vector<bool>& inside);
+
 // The band filter's analytic taps (2 K - 1 for K taps): a correction through them is its filtered
 // form and that form's analytic signal at once.
 std::vector<dsp::Complex> analyticTaps(std::span<const float> taps);
@@ -45,14 +66,40 @@ struct RunInput {
     double level;
 };
 
-// The runs' outcome (its reference_cut_db unset: the caller's references' power sets it) and the
-// kept run's energy cut from the references.
+// The runs' outcome (its reference_cut_db unset: the caller's references' power sets it), the
+// kept run's energy cut from the references, and the kept run's analytic signal (the input's plus
+// its correction through the analytic taps).
 struct RunResult {
     LimitOutcome outcome;
     double reference_cut_energy;
+    std::vector<dsp::Complex> analytic;
 };
 
 // limitEnvelope's runs on one stretch; `audio` (as long as it) takes the kept run.
 RunResult limitRuns(const RunInput& in, std::span<float> audio);
+
+// The phase correction (docs/design/tx.md, Streaming a join): after the runs, each peak still over
+// the level within the tolerance is removed by one pulse, the band's analytic taps centred on the
+// sample nearest it, times the complex gain that brings that sample's envelope down by the peak's
+// radial excess at its own phase. A real correction whose analytic signal is g h at the centre
+// has two real shapes, h's real part and its negative imaginary part, so one complex gain solves
+// both equations. Re-read after each; at most kLimitRuns. A pulse is placed only where it and its
+// reach stay in the stretch's correctable part, and on a reference only at a sample over the
+// level (the limiter's rule): a peak elsewhere, or one a pulse does not lower (undone), refuses
+// the stretch. `audio` and `analytic` (the stretch's, as long as each other) take the pulses.
+struct PhaseInput {
+    std::span<const dsp::Complex> htaps;
+    const std::vector<bool>& reference;
+    std::size_t fixed_before;
+    std::size_t fixed_after;
+    double level;
+};
+struct PhaseResult {
+    int corrections;
+    double peak_over_level;
+    bool refused;
+};
+PhaseResult correctPhase(const PhaseInput& in, std::span<float> audio,
+                         std::span<dsp::Complex> analytic);
 
 }  // namespace ultra::tx::detail

@@ -104,7 +104,10 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   check, and `render_bound`'s registered timing (seeds 75401-75600). Known gap: the gate stations
   keep R = 0, so the simulator doesn't charge render until S4a-2, the streamed join in tx sized by
   the probe's cold rows (a rung move renders every member after the ACK); R is set, one number,
-  when it lands. Then S4b, the render worker (Codex and Windows), and rendering re-timed on the Pi
+  when it lands. S4a-2's first part is built: the join pass reads each join locally and its phase
+  correction takes every join to the PEP, so no burst needs the whole-burst gain (tx.md, Streaming
+  a join). Left: the release invariant and safe stop, the streamed assembly, tx.md's checks before
+  enabling, then the timing probe and R. Then S4b, the render worker (Codex and Windows), and rendering re-timed on the Pi
   with the decode costs. See [Turn timing](docs/design/engine.md#turn-timing-m5-s4-to-agree-before-it-is-built).
 - S5: the controller is built (#233, #237). Left: its evidence, S5a against a fixed rung, then S5b's
   trials and the two-engine A/B (rate.md), with the frame-level reliability and transition checks.
