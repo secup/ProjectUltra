@@ -13,7 +13,10 @@ ctest --test-dir build --output-on-failure
 ```
 
 CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows, runs ASan/UBSan and
-TSan builds, and lints: `tools/check_standards.py`, clang-format and clang-tidy.
+TSan builds, and lints: `tools/check_standards.py`, clang-format and clang-tidy over `src`, `tests`
+and `tools`. The tidy header filter takes either path separator, so a Windows run checks headers
+too; Linux CI's run is the one that counts, since some checks depend on the platform's integer
+widths.
 
 ## Layout
 
@@ -71,7 +74,7 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 
 | Item | State and next step | Owner |
 | --- | --- | --- |
-| Connect on the spread modem | Codex's study: protocol and tool on `v2-codex-connect-spread` (`docs/study/connect_spread/protocol.md`; analyzer pinned to 0243d1fa at `--state 68801`; the measurement build merges the switch first). Repins on v2 dd33d066 (both data rungs spread), then runs on the Windows desktop. With it: the control code's byte rule (e3bc7977, the same tree as 08c53542), session sending spread control (`call_control.cpp`) and `controlShapes` reading it. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Windows, Mac |
+| Connect on the spread modem | Codex's study: protocol and tool on `v2-codex-connect-spread` (`docs/study/connect_spread/protocol.md`; analyzer pinned to 0243d1fa at `--state 68801`; the measurement build merges the switch first). Running on the Windows desktop since 2026-12-16: draft #266 (head 67f2b434 on v2 dd33d066, protocol sha256 e31dd177, seeds 72001-74000, 58 runs). With it: the control code's byte rule (e3bc7977, the same tree as 08c53542), session sending spread control (`call_control.cpp`) and `controlShapes` reading it. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Windows, Mac |
 | The short call | RS(13,7) d=7 kept; confirmation on the Windows desktop (paused for R2, about 8 h of tables left) (`v2-study-short-call-detect`, `docs/study/short_call/`). Next: the answer (a short fresh lead after the call, same estimator) | Windows, Codex |
 | A shorter fast-mode ACK | User approved; the length keyed to the acknowledged rung. Next: the design note, Codex's review, then the build. Adopted only if no channel loses more than 1 % goodput and the pooled lower bound is above 0 | Windows |
 | Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug after every merge; fix forward | Mac |
@@ -143,7 +146,7 @@ air.
 
 Each study registers its seed block on its PR before it runs; no seed is used twice. Used through
 75390 (rate's rung-2 curves: fit 75201-75290, held-out 75301-75390); 54201-55400 are reserved for
-the first-arrival run; the next free block starts at 75401.
+the first-arrival run; 72001-74000 are the Connect study's (#266); the next free block starts at 75401.
 
 ## Owners
 
