@@ -156,6 +156,25 @@ class OutcomeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             study.paired([r for r in self.rows if r.seed == 6 and r.call == 0])
 
+    def test_contention_keeps_each_arm_on_one_air(self):
+        # Separate arms have separate run IDs. The two calls within one arm share a run,
+        # even when their rows are read from different files.
+        calls = [r for r in self.rows if r.seed == 6]
+        with tempfile.TemporaryDirectory() as work:
+            first = os.path.join(work, "first.csv")
+            second = os.path.join(work, "second.csv")
+            write_rows(first, [r for r in calls if r.call == 0])
+            other = [r for r in calls if r.call == 1]
+            write_rows(second, other)
+            paired = study.paired(study.read([second, first]))
+            self.assertEqual(len(paired["twocalls_awgn_0"][6]), 2)
+            for arm in (study.FULL, study.SHORT):
+                with self.subTest(arm=arm):
+                    write_rows(second, [r._replace(run="retry") if study.arm(r) == arm else r
+                                        for r in other])
+                    with self.assertRaisesRegex(ValueError, "different runs"):
+                        study.paired(study.read([first, second]))
+
     def test_code_order_and_topups(self):
         r = self.short
         rows = [r._replace(seed=i) for i in range(1, 60)]

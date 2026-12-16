@@ -36,7 +36,9 @@ run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_
 ```
 
 Pair on `file_bytes` (256 for Q3/Q4, 4096 for Q5), cell, seed and call. Each seed belongs to
-one trial across files. Both arms share it, as do calls 0 and 1 in contention.
+one trial across files. Both arms share it, as do calls 0 and 1 in contention. Within each arm,
+the two calls must share a `run` ID because they used the same simulated air. The full and
+experimental arms may have different run IDs.
 The full arm uses 00. The experiment uses 11 except for `mixed10_awgn_0` and `mixed01_awgn_0`
 (caller then callee). The other primary cells
 are `awgn_{m12,m6,0,10}`, `good_{m8,0,10}`, `moderate_{0,10}`, `poor_10` and

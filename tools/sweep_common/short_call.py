@@ -190,6 +190,9 @@ def paired(rows):
             needed = 1 if calls[0][0].contention == "none" else 2
             if len(calls) != needed:
                 raise ValueError(f"{cell} seed {seed}: expected {needed} calls")
+            # Each arm's two calls were on the same simulated air in one run.
+            if needed == 2 and any(a.run != b.run for a, b in zip(calls[0], calls[1])):
+                raise ValueError(f"{cell} seed {seed}: contention calls from different runs")
     return cells
 
 
