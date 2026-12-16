@@ -40,7 +40,7 @@ def fixture(root, arm, cells=((3, "ab"), (12, "ab"))):
         for seed, seconds in enumerate(SECONDS, 1001):
             if (snr, direction) == cells[0] and arm == "hold":
                 seconds = 10  # All A calls in this cell fail.
-            calls.append(dict(cell=index, seed=seed, elapsed_s=seconds,
+            calls.append(dict(cell=index, seed=seed, geometry="wide", elapsed_s=seconds,
                               delivered_bytes=0 if seconds == 10 else 16, **cell))
     write(root / "summary.csv", summary)
     write(root / "calls.csv", calls if arm == "hold" else calls[::-1])
@@ -111,6 +111,32 @@ class PairedCalls(unittest.TestCase):
                                 ({"seed": 1200}, "unexpected seed")):
             write(path, [dict(data[0], **changes)] + data[1:])
             self.compare(reason)
+
+    def test_call_geometry_must_match_its_summary(self):
+        for arm in (self.a, self.b):
+            path = arm / "calls.csv"
+            original = read(path)
+            for geometry in ("narrow", "", None):
+                calls = [row.copy() for row in original]
+                if geometry is None:
+                    for row in calls:
+                        del row["geometry"]
+                else:
+                    calls[-1]["geometry"] = geometry
+                with self.subTest(arm=arm.name, geometry=geometry):
+                    self.out = arm / f"out-{geometry}"
+                    write(path, calls)
+                    self.compare("wrong call geometry")
+            write(path, original)
+
+    def test_geometry_must_match_across_arms(self):
+        for name in ("summary.csv", "calls.csv"):
+            path = self.b / name
+            data = read(path)
+            for row in data:
+                row["geometry"] = "narrow"
+            write(path, data)
+        self.compare("different geometry")
 
     def test_each_direction_is_its_own_cell(self):
         # One SNR both ways, A sending in one cell and B in the other: two pairs of nine.

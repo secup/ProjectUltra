@@ -30,6 +30,10 @@ function(ultra_module_tests module)
     foreach(shard RANGE ${last})
       add_test(NAME ${module}_${shard} COMMAND test_${module} --shard
                                                 ${shard}/${ULTRA_TEST_SHARDS_${module}})
+      if(ULTRA_SHARD_TIMEOUT_${module})
+        set_tests_properties(${module}_${shard}
+                             PROPERTIES TIMEOUT ${ULTRA_SHARD_TIMEOUT_${module}})
+      endif()
     endforeach()
   else()
     add_test(NAME ${module} COMMAND test_${module} --shard 0/1)
@@ -57,6 +61,10 @@ endfunction()
 # or sanitizer build.
 set(ULTRA_TEST_SHARDS_rx 8)
 set(ULTRA_TEST_SHARDS_engine 4)
+# Three times the longest measured: engine_3 took 1,290 s in the gcc Debug build on the Linux
+# builder, with the gate's ASan, TSan and lint jobs alongside. Four gates at once took TSan's
+# engine_1 to 2,178 s before the link-loss boundary tests.
+set(ULTRA_SHARD_TIMEOUT_engine 3900)
 set(ULTRA_TEST_SHARDS_phy 8)
 set(ULTRA_TEST_SHARDS_tx 8)
 # sync's cut-chirp grids stream every cut of both sweeps through a detector, both geometries.

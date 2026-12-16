@@ -285,8 +285,19 @@ DQPSK's frames predicting the spread rungs by carrier SNR (3 to 2 and 3 to 1, th
 - **A rung's own odds** (`--by information`): DQPSK within 0.04 at every point; R3/7 within 0.10
   on Good and Moderate, Poor up to 0.25 low (0.58 / 0.83 at -10 dB) and AWGN 0.19 over at -14 dB
   and 0.21 under at -12.5: its channels disagree (The curves).
-- **The shifts keyed per rung** (fitted on the same frames, Carrying a reading over) give the
-  held-out the same errors: the pooled entries cost nothing measured.
+- **The shifts keyed per rung** (fitted on the same frames, Carrying a reading over: -13.27 dB
+  from rung 1, -12.67 from rung 2) score the held-out 2-to-3 readings (3593 paired) better in
+  all, log-loss 0.414 against 0.431 (paired whole-seed bootstrap, -0.017 [-0.025, -0.009]), but
+  all of it on AWGN (-0.122): worse on Moderate (+0.029) and Poor (+0.034), both intervals above 0,
+  and level on Good. They move AWGN's crossing 0.3 dB of its 2.0 (-2.44 against -2.14, DQPSK -4.18):
+  the late climb is the channels pooled into one shift (rung 2's AWGN-only shift is -11.50, its
+  pooled -12.67), not the rungs. The pooled entries stay; information alone for 2 to 3 is far worse
+  (log-loss 12.0). Codex's offline scoring of the fit's and held-out frames.
+- **Across platforms.** Windows (MSVC) rerun all 33 fit and held-out files, 300 points and 27,000
+  frames, on the same source: 15,176 decodes against 15,167 here, the counts of readings and of
+  finite carrier estimates agreed at all 300 points, and the shipped table's 78 printed
+  predictions are equal at two decimals. A Windows refit's 1,000-draw bootstrap holds every
+  shipped centre and width inside its interval.
 
 ### The link A/B
 
@@ -489,7 +500,8 @@ within-carrier fades, erasures, censoring and invalid inputs.
 - **Curves per pair or per channel.** The pooled curves read AWGN low and fading high (Validation:
   2 to 3 up to 0.79 low on AWGN, the drops up to 0.48 high at the spread floors on fading). On
   AWGN the climb from rung 2 to DQPSK waits about 2 dB past where it pays: the spread-to-DQPSK
-  shift is 1.9 dB larger on fading than on AWGN. A curve per ordered pair fitted on paired seeds
+  shift is 1.9 dB larger on fading than on AWGN (a shift per rung recovers 0.3 dB of it and reads
+  Moderate and Poor worse, Validation). A curve per ordered pair fitted on paired seeds
   (the target's decodes against the source's reading, which also carries the source reading's
   scatter) would narrow it across modulations; a channel class the receiver could measure, per
   channel. Rungs 1 and 2 are one modulation now, read by bit information; 2 and 3 stay two.

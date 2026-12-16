@@ -55,6 +55,7 @@ def load(root, arm):
         seed = int(call["seed"])
         first = int(row["first_seed"])
         require(int(call["cell"]) == index, "wrong cell")
+        require(call.get("geometry") == row["geometry"], "wrong call geometry")
         require(first <= seed < first + int(row["seeds"]), "unexpected seed")
         require(seed not in calls, "duplicate seed")
         seconds = float(call["elapsed_s"])
