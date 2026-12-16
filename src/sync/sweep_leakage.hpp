@@ -53,6 +53,7 @@ class SweepLeakage {
     };
     SampleTime boundary(SampleTime origin, int block) const;
     bool energies(const Grid& grid, std::vector<double>& blocks) const;
+    double bandEnergy(SampleTime from, SampleTime to) const;
     Footprint footprint(const Grid& grid, SampleTime source, const std::vector<double>& blocks,
                         double background) const;
     double background(const std::vector<double>& window) const;

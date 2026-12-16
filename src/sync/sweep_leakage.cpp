@@ -68,19 +68,24 @@ SampleTime SweepLeakage::boundary(SampleTime origin, int block) const {
 
 // Each block's band energy; false if a sample is not here yet or no longer is.
 bool SweepLeakage::energies(const Grid& grid, std::vector<double>& blocks) const {
-    const auto size = static_cast<SampleTime>(ring_.size());
+    const SampleTime oldest = std::max<SampleTime>(boundary(grid.origin, grid.first), 0);
     if (boundary(grid.origin, grid.last) - 1 > newest_ ||
-        (boundary(grid.origin, grid.first) >= 0 &&
-         newest_ - boundary(grid.origin, grid.first) >= size))
+        newest_ - oldest >= static_cast<SampleTime>(ring_.size()))
         return false;
-    blocks.assign(static_cast<std::size_t>(grid.last - grid.first), 0.0);
-    for (int block = grid.first; block < grid.last; ++block) {
-        double& sum = blocks[static_cast<std::size_t>(block - grid.first)];
-        const SampleTime end = boundary(grid.origin, block + 1);
-        for (SampleTime n = std::max<SampleTime>(boundary(grid.origin, block), 0); n < end; ++n)
-            sum += ring_[static_cast<std::size_t>(n % size)];
-    }
+    blocks.resize(static_cast<std::size_t>(grid.last - grid.first));
+    for (int block = grid.first; block < grid.last; ++block)
+        blocks[static_cast<std::size_t>(block - grid.first)] =
+            bandEnergy(boundary(grid.origin, block), boundary(grid.origin, block + 1));
     return true;
+}
+
+// The band energy of samples [from, to): before the stream's first sample, silence.
+double SweepLeakage::bandEnergy(SampleTime from, SampleTime to) const {
+    const auto size = static_cast<SampleTime>(ring_.size());
+    double energy = 0.0;
+    for (SampleTime n = std::max<SampleTime>(from, 0); n < to; ++n)
+        energy += ring_[static_cast<std::size_t>(n % size)];
+    return energy;
 }
 
 // How far over its mean band noise summed over `length` samples gets with kFalsePathProbability:
@@ -101,11 +106,8 @@ bool SweepLeakage::contentAtCrossing(SampleTime source, SampleTime weaker,
     const SampleTime from = std::max(crossing - timing_, weaker);
     const SampleTime to = std::min(crossing + timing_, weaker + sweep_);
     if (to <= from) return false;
-    double energy = 0.0;
-    for (SampleTime n = from; n < to; ++n)
-        energy += ring_[static_cast<std::size_t>(n) % ring_.size()];
-    return energy > significance(to - from) * background * static_cast<double>(to - from) /
-                        static_cast<double>(block_);
+    return bandEnergy(from, to) > significance(to - from) * background *
+                                      static_cast<double>(to - from) / static_cast<double>(block_);
 }
 
 // The weaker window's typical block: its median, which content a few blocks long leaves at the

@@ -159,7 +159,9 @@ decodes bits. M2 builds the dual chirp.
   any pair it is in. The later of X and Y closes before a pair with Y is due (N + shift + 3
   spreads < spacing + window + 2 spreads: the gap is longer than a spread), so `reportLag()` is
   unchanged. Digital silence holds the arithmetic's error of the loudest block near it (the
-  correlator's rounding share), never 0.
+  correlator's rounding share), never 0. Time before the stream's first sample is silence: a check
+  of sweeps timed before it reads nothing there (47fcdb98's crossing read cast a negative time to
+  a ring index and read later energy; found in review).
 
   Where the frequencies cross (`contentAtCrossing`): X's received frequency at instant t is set by
   its matched peak alone, f_lo + (t - p_X) k / fs for an up sweep, whatever the CFO (a CFO moves
@@ -983,7 +985,7 @@ the chirp alone in its order and at its start (whole or pushed in pieces), and a
 chirp; a chirp at +-100 Hz whose second sweep comes 48 samples early or late is found in its
 order; chains of 4 and 6 sweeps one spacing apart, rising or falling, pushed a sample at a time
 and never finished, report every chirp within `reportLag()` of its start (the old wait on rivals'
-rivals failed 11 of these checks), rising chains keeping their last pair and a falling one both; a dual chirp with a sweep cut to any share (its head or tail, or the transmission's start lost through the second sweep), both orders and geometries, pushed a sample at a time in silence and at once under noise at 26 and 14 dB: never a chirp of the other order, and the chirp itself from 5 % kept; a 5 % share at either sign of 50-100 Hz of CFO, both cuts, orders and geometries, pushed whole, in 127-sample blocks and a sample at a time: the chirp in its order, on time and on its CFO wherever the share alone clears the threshold in the band (`test_chirp_cross_response.cpp`, with `kCornuChord` checked on the spiral); the earliest-path level on synthetic clusters, an arrival whose skirt runs ahead of its
+rivals failed 11 of these checks), rising chains keeping their last pair and a falling one both; a dual chirp with a sweep cut to any share (its head or tail, or the transmission's start lost through the second sweep), both orders and geometries, pushed a sample at a time in silence and at once under noise at 26 and 14 dB: never a chirp of the other order, and the chirp itself from 5 % kept; a 5 % share at either sign of 50-100 Hz of CFO, both cuts, orders and geometries, pushed whole, in 127-sample blocks and a sample at a time: the chirp in its order, on time and on its CFO wherever the share alone clears the threshold in the band (`test_chirp_cross_response.cpp`, with `kCornuChord` checked on the spiral); a leakage check whose crossing falls at the stream's first sample answers as it does after a sweep of real silence, whatever the stream holds later (`test_sweep_leakage.cpp`); the earliest-path level on synthetic clusters, an arrival whose skirt runs ahead of its
 earliest path kept whole (two sweeps when its span counted from the first sample above the
 threshold), every chirp at -8 dB within 3 samples and
 0.3 Hz, and both sweeps' highest sidelobe at most 0.05; the SNR reading's spread its law at -12,
