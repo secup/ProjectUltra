@@ -43,10 +43,10 @@ struct Read {
 
 // One read: the estimate (given, or from the pilots and `data`), the soft cells and the decode
 // into `read` (the posterior too when `read.posterior` is sized). None when the inputs do not fit.
-std::optional<fec::DecodeOutcome> readOnce(const phy::OfdmTables& tables, fec::Codec& codec,
-                                           const Heard& heard,
+std::optional<fec::DecodeOutcome> readOnce(const FrameDecoder& decoder, const Heard& heard,
                                            std::span<const phy::DataSymbol> data,
                                            std::span<const std::uint8_t> sent, Read& read) {
+    const auto& tables = decoder.tables;
     const phy::ChannelInputs inputs{.lts = heard.lts,
                                     .noise = heard.noise,
                                     .prior = heard.prior,
@@ -64,8 +64,8 @@ std::optional<fec::DecodeOutcome> readOnce(const phy::OfdmTables& tables, fec::C
     read.llrs.assign(tables.shape.air_bits, 0.0F);
     phy::ofdmLlrs(tables, soft, read.llrs);
     read.decoded.assign(sent.size(), 0);
-    return codec.decode(read.llrs, {.accepts = sameInfo, .context = &sent}, read.decoded, {},
-                        read.posterior);
+    return decoder.codec.decode(read.llrs, {.accepts = sameInfo, .context = &sent}, read.decoded,
+                                {}, read.posterior);
 }
 
 }  // namespace
@@ -187,11 +187,12 @@ std::vector<double> errorProfile(const phy::OfdmTables& tables, const Heard& hea
     return profile;
 }
 
-void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& heard,
+void decodeHeard(const FrameDecoder& decoder, const Heard& heard,
                  std::span<const std::uint8_t> sent, Redecode redecode, FrameResult& result) {
+    const auto& tables = decoder.tables;
     Read read;
     if (redecode == Redecode::Soft) read.posterior.assign(tables.shape.air_bits, 0.0F);
-    const auto first = readOnce(tables, codec, heard, heard.data, sent, read);
+    const auto first = readOnce(decoder, heard, heard.data, sent, read);
     if (!first) return;
     result.decoded = first->stop == fec::DecodeStop::Accepted;
     result.iterations = first->iterations;
@@ -203,7 +204,7 @@ void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& 
             .first_decoded = result.decoded,
             .stop = stopName(first->stop),
             .attempted = reread,
-            .bins = reread ? reliabilityOf(tables, codec, read, sent, heard.extrinsic_scale)
+            .bins = reread ? reliabilityOf(tables, decoder.codec, read, sent, heard.extrinsic_scale)
                            : std::vector<double>{}};
     if (!reread) return;
     // The failed read's own decode as the data cells (its hard decisions re-encoded, or its
@@ -211,9 +212,9 @@ void decodeHeard(const phy::OfdmTables& tables, fec::Codec& codec, const Heard& 
     const std::vector<phy::DataSymbol> guessed =
         redecode == Redecode::Soft
             ? phy::extrinsicSymbols(tables, read.llrs, read.posterior, heard.extrinsic_scale)
-            : knownData(tables, codec, read.decoded);
+            : knownData(tables, decoder.codec, read.decoded);
     read.posterior.clear();
-    const auto second = readOnce(tables, codec, heard, guessed, sent, read);
+    const auto second = readOnce(decoder, heard, guessed, sent, read);
     if (!second) return;
     result.decoded = second->stop == fec::DecodeStop::Accepted;
     result.iterations += second->iterations;

@@ -138,8 +138,6 @@ air.
   on fading.
 - dsp: an allocation-free FFT before the real-time receive path uses PocketFFT.
 - #199 (overlap-add) waits for M5's timing residual.
-- `tools/ofdm_fer/plan.cpp` readOption and readNumber exceed 50 lines; the lint does not check
-  `tools/`.
 
 ### Seeds
 

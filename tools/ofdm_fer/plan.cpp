@@ -98,6 +98,23 @@ bool readRungs(const std::string& text, Plan& plan) {
     return !plan.rungs.empty();
 }
 
+bool readPilotSpacing(const std::string& value, Plan& plan) {
+    // 0 selects the geometry's own spacing. 1 would make every cell a pilot.
+    const auto spacing = whole(value, 32);
+    if (!spacing || *spacing == 1) return false;
+    plan.pilot_spacing = static_cast<std::size_t>(*spacing);
+    return true;
+}
+
+bool readFrameCells(const std::string& value, Plan& plan) {
+    // Multiples of 8 cells give whole bytes at every modulation. The production count
+    // shares the default's pairing key. Only shorter frames need a separate label.
+    const auto cells = whole(value, kProductionCells);
+    if (!cells || *cells < 8 || *cells % 8 != 0) return false;
+    if (*cells != kProductionCells) plan.frame_cells = static_cast<std::size_t>(*cells);
+    return true;
+}
+
 // The numeric options: each whole and in range, or finite.
 bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
     const auto count = [&value](std::uint64_t least, std::uint64_t most, std::uint64_t& out) {
@@ -112,26 +129,10 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
         out = *parsed;
         return true;
     };
-    if (key == "pilot-spacing") {
-        // 0 is the geometry's own; 1 would make every cell a pilot.
-        std::uint64_t d = 0;
-        if (!count(0, 32, d) || d == 1) return false;
-        plan.pilot_spacing = static_cast<std::size_t>(d);
-        return true;
-    }
+    if (key == "pilot-spacing") return readPilotSpacing(value, plan);
+    if (key == "frame-cells") return readFrameCells(value, plan);
     if (key == "frames") return count(1, 1000000, plan.frames);
     if (key == "clock-ppm") return real(plan.clock_ppm) && std::abs(plan.clock_ppm) <= 200.0;
-    if (key == "frame-cells") {
-        // Whole bytes of air bits at every modulation (8 cells), up to the production frame's
-        // count: the comparison is a shorter frame, never a longer one than phy builds. 2592
-        // given is the production frame, named as the default names it (one pairing key).
-        std::uint64_t cells = 0;
-        if (!count(8, kProductionCells, cells) || cells % 8 != 0) return false;
-        plan.frame_cells = cells == kProductionCells
-                               ? std::nullopt
-                               : std::optional<std::size_t>(static_cast<std::size_t>(cells));
-        return true;
-    }
     if (key == "seed") return count(0, 1ULL << 40U, plan.seed);
     if (key == "jobs") return count(1, 64, plan.jobs);
     if (key == "dial-hz") {
@@ -182,6 +183,36 @@ bool readPrefix(const std::string& value, Plan& plan) {
     return true;
 }
 
+bool readNoise(const std::string& value, Plan& plan) {
+    for (const NoiseSource source :
+         {NoiseSource::Truth, NoiseSource::Read, NoiseSource::Flat, NoiseSource::Residual}) {
+        if (value != noiseName(source)) continue;
+        plan.noise = source;
+        return true;
+    }
+    return false;
+}
+
+bool readEstimate(const std::string& value, Plan& plan) {
+    for (const EstimateSource source :
+         {EstimateSource::Read, EstimateSource::Truth, EstimateSource::Oracle,
+          EstimateSource::Redecode, EstimateSource::Resoft}) {
+        if (value != estimateName(source)) continue;
+        plan.estimate = source;
+        return true;
+    }
+    return false;
+}
+
+bool readPrior(const std::string& value, Plan& plan) {
+    for (const char* name : {"chosen", "design", "channel"}) {
+        if (value != name) continue;
+        plan.prior = name;
+        return true;
+    }
+    return false;
+}
+
 bool readOption(const std::string& key, const std::string& value, Plan& plan) {
     if (key == "cp") return readPrefix(value, plan);
     if (key == "observations") {
@@ -209,36 +240,14 @@ bool readOption(const std::string& key, const std::string& value, Plan& plan) {
         plan.narrow = value == "narrow";
         return value == "wide" || value == "narrow";
     }
-    if (key == "noise") {
-        for (const NoiseSource source :
-             {NoiseSource::Truth, NoiseSource::Read, NoiseSource::Flat, NoiseSource::Residual}) {
-            if (value == noiseName(source)) {
-                plan.noise = source;
-                return true;
-            }
-        }
-        return false;
-    }
-    if (key == "estimate") {
-        for (const EstimateSource source :
-             {EstimateSource::Read, EstimateSource::Truth, EstimateSource::Oracle,
-              EstimateSource::Redecode, EstimateSource::Resoft})
-            if (value == estimateName(source)) {
-                plan.estimate = source;
-                return true;
-            }
-        return false;
-    }
+    if (key == "noise") return readNoise(value, plan);
+    if (key == "estimate") return readEstimate(value, plan);
+    if (key == "prior") return readPrior(value, plan);
     if (key == "if-filter") {
         // Designed once, before any worker starts: a filter that cannot keep its promise is
         // refused here.
         plan.if_filter = sweep::parseIfFilter(value);
         return plan.if_filter.has_value();
-    }
-    if (key == "prior") {
-        for (const char* name : {"chosen", "design", "channel"})
-            if (value == name) plan.prior = name;
-        return value == "chosen" || value == "design" || value == "channel";
     }
     if (key == "outcomes") {
         plan.outcomes = value;

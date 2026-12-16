@@ -251,6 +251,18 @@ std::vector<double> noiseOf(const FrameSetup& setup, const std::vector<double>& 
     return noise;
 }
 
+// The tool draws each frame independently, so only this frame informs its prior.
+void chooseFramePrior(const phy::OfdmTables& tables, Heard& heard) {
+    const phy::PriorChoice choice = phy::choosePrior(tables, *heard.cells,
+                                                     {.lts = heard.lts,
+                                                      .noise = heard.noise,
+                                                      .prior = heard.prior,
+                                                      .stride = heard.stride,
+                                                      .observations = heard.observations});
+    heard.prior = choice.chosen;
+    heard.fit = choice.fit;
+}
+
 }  // namespace
 
 bool FrameRunner::readTruth(const phy::OfdmGridRead& grid, std::span<const dsp::Complex> clean,
@@ -304,23 +316,13 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
         if (!readTruth(grid, received.clean, received.info, truth)) return result;
         heard.given = &truth;
     }
-    if (setup_.choose_prior) {
-        // Each frame alone: the tool's frames are independent draws, not one call's path.
-        const phy::PriorChoice choice = phy::choosePrior(tables, cells,
-                                                         {.lts = &lts,
-                                                          .noise = heard.noise,
-                                                          .prior = setup_.prior,
-                                                          .stride = grid.stride,
-                                                          .observations = setup_.observations});
-        heard.prior = choice.chosen;
-        heard.fit = choice.fit;
-    }
+    if (setup_.choose_prior) chooseFramePrior(tables, heard);
     if (setup_.noise == NoiseSource::Residual) readResiduals(tables, heard, result);
     if (heard.given != nullptr) result.symbol_error = errorProfile(tables, heard, truth);
     const Redecode redecode = setup_.estimate == EstimateSource::Redecode ? Redecode::Hard
                               : setup_.estimate == EstimateSource::Resoft ? Redecode::Soft
                                                                           : Redecode::None;
-    decodeHeard(tables, state_->codec, heard, received.info, redecode, result);
+    decodeHeard({tables, state_->codec}, heard, received.info, redecode, result);
     return result;
 }
 
