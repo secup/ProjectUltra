@@ -12,6 +12,7 @@
 #include "base/sample_time.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_correlator.hpp"
+#include "sync/sweep_leakage.hpp"
 #include "sync/sweep_tracker.hpp"
 
 namespace ultra::sync {
@@ -94,6 +95,8 @@ class ChirpDetector {
                   ChirpLags& lags) const;
 
     void sweep(const SweepPeak& peak, ChirpOrder begins);
+    bool crossResponse(const Sweep& heard);
+    void forget(const Sweep& gone);
     void decide(SampleTime now, std::vector<ChirpDetection>& found);
     bool takenAmongKnown(const Pairing& pairing) const;
     static bool shares(const Pairing& a, const Pairing& b) {
@@ -111,6 +114,8 @@ class ChirpDetector {
     SampleTime window_;      // how far the pair's spacing may move: CFO range, a path, the clocks
     SweepTracker up_tracker_;
     SweepTracker down_tracker_;
+    SweepLeakage leakage_;
+    std::vector<Sweep> heard_;      // every sweep of the last reach not a cross-response
     std::vector<Sweep> sweeps_;     // recent sweeps not in a chirp, each a possible first
     std::vector<Pairing> pending_;  // pairs not decided yet
     std::span<ChirpEvidence> slots_;

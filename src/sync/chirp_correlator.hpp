@@ -26,6 +26,7 @@ struct ChirpStatistic {
     SampleTime position;  // the sweep start both statistics read, counted in input samples
     double up;            // S * TB for an up sweep starting there
     double down;          // and for a down sweep
+    double band_energy;   // |b|^2 of the band output at input sample position + bandLead()
 };
 
 class ChirpCorrelator {
@@ -40,12 +41,18 @@ class ChirpCorrelator {
     // How many input samples the statistic trails the sweep start it reads.
     SampleTime lag() const { return lag_; }
     double timeBandwidth() const { return time_bandwidth_; }
+    // How many input samples the band output of a step leads the sweep start it reads.
+    SampleTime bandLead() const { return band_lead_; }
+    double templateEnergy() const { return template_energy_; }
+    // The float arithmetic's error energy, as a share of the energy it acts on.
+    double roundingShare() const { return arithmetic_floor_ / time_bandwidth_; }
 
    private:
     struct Filters;
     struct Energies {
         double window;  // under the template
         double span;    // over the FFT blocks the output comes from
+        double band;    // of the band output entering this step
     };
     ChirpCorrelator(const ChirpGeometry& geometry, const Filters& filters);
     Energies updateEnergies(dsp::Complex band);
@@ -58,6 +65,7 @@ class ChirpCorrelator {
     double noise_bandwidth_hz_;
     double time_bandwidth_;
     SampleTime lag_;                   // output n reads the sweep starting at input n - lag_
+    SampleTime band_lead_;             // band output n is input n - lag_ + band_lead_
     double arithmetic_floor_ = 0.0;    // the rounding's noise, per unit of span energy
     std::vector<double> energy_ring_;  // |b|^2 of the band output
     std::size_t energy_head_ = 0;
