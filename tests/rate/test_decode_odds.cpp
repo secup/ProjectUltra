@@ -65,8 +65,12 @@ ULTRA_TEST(aFrameReadsItsOwnRungThroughItsBitInformation) {
 // information alone, half the time at the other's x50, with or without a carrier SNR. The climb
 // from rung 1 and the drop back to it then need no payload symbol's power heard.
 ULTRA_TEST(rungsOneAndTwoReadEachOtherAtHalfOddsWithoutACarrierSnr) {
-    const RobustCurves one = *robustCurves(RungCode{1});
-    const RobustCurves two = *robustCurves(RungCode{2});
+    const std::optional<RobustCurves> found_one = robustCurves(RungCode{1});
+    const std::optional<RobustCurves> found_two = robustCurves(RungCode{2});
+    CHECK(found_one.has_value() && found_two.has_value());
+    if (!found_one || !found_two) return;
+    const RobustCurves& one = *found_one;
+    const RobustCurves& two = *found_two;
     CHECK_NEAR(decodeOdds(readAt(1, two.information.x50, kNone), RungCode{2}), 0.5, 1e-9);
     CHECK_NEAR(decodeOdds(readAt(2, one.information.x50, kNone), RungCode{1}), 0.5, 1e-9);
     const double above = two.information.x50 + two.information.width;  // odds 1 / (1 + e^-1)
