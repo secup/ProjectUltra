@@ -74,8 +74,8 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 
 | Item | State and next step | Owner |
 | --- | --- | --- |
-| Connect on the spread modem | Codex's study: protocol and tool on `v2-codex-connect-spread` (`docs/study/connect_spread/protocol.md`; analyzer pinned to 0243d1fa at `--state 68801`; the measurement build merges the switch first). Running on the Windows desktop since 2026-12-16: draft #266 (head 67f2b434 on v2 dd33d066, protocol sha256 e31dd177, seeds 72001-74000, 58 runs). With it: the control code's byte rule (e3bc7977, the same tree as 08c53542), session sending spread control (`call_control.cpp`) and `controlShapes` reading it. If it wins, 16-FSK and DBPSK leave the code entirely (the user's goal) | Codex, Windows, Mac |
-| The short call | RS(13,7) d=7 kept; confirmation on the Windows desktop (paused for R2, about 8 h of tables left) (`v2-study-short-call-detect`, `docs/study/short_call/`). Next: the answer (a short fresh lead after the call, same estimator) | Windows, Codex |
+| Connect on the spread modem | The study (#266: 58 runs, seeds 72001-74000, analyzer 0243d1fa at state 68801) scored HOLD: CONNECT +0.70 dB [+0.52, +0.90] and CONNECT_ACK +0.73 [+0.55, +0.92] for spread, but DISCONNECT +0.05 [-0.14, +0.24], -0.31 on Moderate; every acceptance on the transmitted modem, no phantom CONNECT in 6,000 noise windows. The owner switched anyway (2026-12-16): one robust modem. Next, one PR (Codex): CONNECT, CONNECT_ACK and DISCONNECT on spread, with the control code's byte rule (`tx::controlCode`, 672/1344 for spread); the 16-FSK and DBPSK modems, their catalog and cost rows and modem-specific tests removed. KEEP: the tone ACK (its peak control re-keyed to its own, derived), DQPSK and rung 3. The session's opening modulation, reply timeout and `controlShapes` move to spread. Gate: the fast set, M3 at 20 seeds, the connect sweep | Codex, Windows |
+| The short call | RS(13,7) d=7 kept. Its design (`v2-session-short-call`) chose a tone signature pending the bottom-rung study and priced frames 3 and 4 on 16-FSK/DBPSK. With call setup on spread, the owner decided (2026-12-16) that the call rides the same waveform, as commercial modems do, without a comparison study. After the switch PR: the signature on spread, derived (code distance, threshold from the noise law), frames 3 and 4 on spread, proven by the normal gates (detection and false calls in the connect sweep, M3); then the answer (a short fresh lead after the call, same estimator). The tone confirmation (`v2-study-short-call-detect`) stopped at 180 of 245 and is abandoned | Codex, Windows |
 | A shorter fast-mode ACK | User approved; the length keyed to the acknowledged rung. Next: the design note, Codex's review, then the build. Adopted only if no channel loses more than 1 % goodput and the pooled lower bound is above 0 | Windows |
 | Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug after every merge, and the hosted CI run's conclusion read; fix forward, and a red v2 holds the next merge (SPEC, Pull requests) | Mac |
 
@@ -83,7 +83,9 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 
 Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence required for S5").
 
-- S4: the render worker and Inline's render bound (Windows).
+- S4: time the first playable prefix and the remaining joins, then check Inline's render
+  bound and streamed playout (Codex and Windows). The threaded worker follows. Re-time
+  rendering on the Pi with the decode costs. See [Turn timing](docs/design/engine.md#turn-timing-m5-s4-to-agree-before-it-is-built).
 - S5: the controller is built (#233, #237). Left: its evidence, S5a against a fixed rung, then S5b's
   trials and the two-engine A/B (rate.md), with the frame-level reliability and transition checks.
   The meter's fixes are in v2 (the fit regression, the own fit, the pooled prior); no separate meter
@@ -148,7 +150,8 @@ air.
 
 Each study registers its seed block on its PR before it runs; no seed is used twice. Used through
 75390 (rate's rung-2 curves: fit 75201-75290, held-out 75301-75390); 54201-55400 are reserved for
-the first-arrival run; 72001-74000 are the Connect study's (#266); the next free block starts at 75401.
+the first-arrival run and 72001-74000 are the Connect study's (#266).
+S4 reserves 75401-75600 for paired render timings. The next free block starts at 75601.
 
 ## Owners
 
