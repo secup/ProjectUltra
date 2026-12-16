@@ -105,8 +105,8 @@ void checkLost(const phy::OfdmGeometry& geometry, const Burst& sent) {
 
 ULTRA_TEST(theDescriptorMustFitTheGeometryAndTheShortBlock) {
     const auto& g = phy::kWideOfdm;
-    const auto expected =
-        burstExpectation(g, kOrder, 13, [](std::span<const std::uint8_t>) { return false; });
+    const auto expected = burstExpectation(
+        g, kOrder, 13, [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; });
     const auto& chirp = sync::ofdmChirp(g);
     auto bad = expected;
     bad.descriptor_shape = descriptorShape(phy::kNarrowOfdm);

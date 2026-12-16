@@ -8,6 +8,7 @@
 // silence beside a strong signal reads nothing (docs/design/sync.md).
 
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "base/sample_time.hpp"
@@ -31,7 +32,10 @@ struct ChirpStatistic {
 
 class ChirpCorrelator {
    public:
-    explicit ChirpCorrelator(const ChirpGeometry& geometry);
+    // Given max_lag, the matched filters' blocks are as short as it needs, where their taps allow
+    // (lag() says what it got): the statistic sooner for more work per sample.
+    explicit ChirpCorrelator(const ChirpGeometry& geometry,
+                             std::optional<SampleTime> max_lag = std::nullopt);
 
     // The next input sample, of any level; the stream's first is sample 0. The statistic trails
     // the input by the sweep's length and the filters' delays.
@@ -54,7 +58,8 @@ class ChirpCorrelator {
         double span;    // over the FFT blocks the output comes from
         double band;    // of the band output entering this step
     };
-    ChirpCorrelator(const ChirpGeometry& geometry, const Filters& filters);
+    ChirpCorrelator(const ChirpGeometry& geometry, const Filters& filters,
+                    std::optional<SampleTime> max_lag);
     Energies updateEnergies(dsp::Complex band);
 
     dsp::FftFir band_;

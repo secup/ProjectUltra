@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numeric>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -31,18 +32,44 @@ fec::CodeSpec controlCode(Modulation modulation, std::size_t content_bytes) {
     return spec;
 }
 
-TxFrame controlTxFrame(const wire::ControlFrame& frame, Modulation modulation) {
+std::optional<fec::CodeSpec> shortCallCode(wire::ControlCode choice) {
+    // Each spread block carries 14 bits. The study uses 16 or 24 whole blocks
+    // (both also whole bytes) for the same 16 content bytes and CRC.
+    constexpr std::size_t kInfo = (wire::kShortContentBytes + wire::kCrcBytes) * 8;
+    switch (choice) {
+        case wire::ControlCode::Bits224:
+            return fec::CodeSpec{kInfo, 224};
+        case wire::ControlCode::Bits336:
+            return fec::CodeSpec{kInfo, 336};
+    }
+    return std::nullopt;
+}
+
+std::optional<fec::CodeSpec> controlCode(Modulation modulation, const wire::FrameBody& body,
+                                         std::optional<wire::ControlCode> selection) {
+    if (wire::isShortCall(body)) {
+        if (modulation != kControlModulation || !selection) return std::nullopt;
+        return shortCallCode(*selection);
+    }
+    if (selection) return std::nullopt;
+    return controlCode(modulation, wire::controlContentBytes(body));
+}
+
+std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulation modulation,
+                                      std::optional<wire::ControlCode> selection) {
+    if (wire::isShortCall(frame.body) && !wire::validShortCall(frame)) return std::nullopt;
+    const auto spec = controlCode(modulation, frame.body, selection);
+    if (!spec) return std::nullopt;
     const std::size_t content_bytes = wire::controlContentBytes(frame.body);
     std::vector<std::uint8_t> content(content_bytes);
     wire::packControl(frame, content);
     std::vector<std::uint8_t> block(content_bytes + wire::kCrcBytes);
     wire::sealInfoBlock(content, wire::pairKey(frame.from, frame.to), block);
-    const fec::CodeSpec spec = controlCode(modulation, content_bytes);
     TxFrame out{};
     out.modulation = modulation;
-    out.air.resize((spec.air_bits + 7) / 8);
-    out.air_bits = spec.air_bits;
-    fec::Codec(spec).encode(block, out.air);
+    out.air.resize((spec->air_bits + 7) / 8);
+    out.air_bits = spec->air_bits;
+    fec::Codec(*spec).encode(block, out.air);
     return out;
 }
 

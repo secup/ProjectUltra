@@ -68,7 +68,7 @@ struct Member {
                                 .stride = static_cast<double>(phy::symbolSamples(g)),
                                 .chirp_cfo_hz = 7.3,
                                 .phantom_bound_hz = bound};
-        const auto accepts = [&](std::span<const std::uint8_t> info) {
+        const auto accepts = [&](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
             return !refuse && std::ranges::equal(info, air.info);
         };
         OfdmFrameReader reader(front, candidates, origin, accepts, options);

@@ -69,7 +69,7 @@ std::vector<float> driftedBursts(std::vector<std::vector<std::uint8_t>>& infos) 
 ULTRA_TEST(aNewPeersAcceptanceStartsTheDriftModelAgain) {
     std::vector<std::vector<std::uint8_t>> infos;
     const std::vector<float> heard = driftedBursts(infos);
-    const rx::Acceptance sent = [&infos](std::span<const std::uint8_t> info) {
+    const rx::Acceptance sent = [&infos](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
         for (const std::vector<std::uint8_t>& one : infos)
             if (std::equal(info.begin(), info.end(), one.begin(), one.end())) return true;
         return false;
@@ -119,15 +119,18 @@ ULTRA_TEST(anAckWindowIsSetUntilTheStreamPassesItsHistory) {
     // Codex on 90b2681a: judged where the receiver applies it, on its own stream position. A window
     // the stream passed by kIdleHistory exactly is still searched whole; one sample more is not
     // set, and its burst's answer is a miss.
-    rx::RobustReceiver receiver(sync::kWideChirp, std::span(&kMember, 1),
-                                [](std::span<const std::uint8_t>) { return false; });
-    rx::AckReceiver acks(tx::kAckCode);
+    rx::RobustReceiver receiver(
+        sync::kWideChirp, std::span(&kMember, 1),
+        [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; });
+    rx::AckReceiver acks;
     ReceiverRequest window{};
     window.kind = ReceiverRequest::Kind::AckWindow;
     window.window = {
-        .from = 1000, .to = 2000, .cfo_hz = 0.0, .accepts = [](std::span<const std::uint8_t>) {
-            return false;
-        }};
+        .from = 1000,
+        .to = 2000,
+        .cfo_hz = 0.0,
+        .accepts = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; },
+        .code = tx::ackShapeFor(kNoRung).code};
     const SampleTime last = 1000 + rx::AckReceiver::kIdleHistory;
     CHECK(applyRequest(receiver, acks, window, {.me = kMe}, last));
     CHECK(!applyRequest(receiver, acks, window, {.me = kMe}, last + 1));

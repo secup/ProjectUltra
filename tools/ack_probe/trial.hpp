@@ -8,8 +8,11 @@
 #include <optional>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "fec/codec.hpp"
 #include "sim/path.hpp"
+#include "tx/ack_tx.hpp"
 
 namespace ultra::ackprobe {
 
@@ -21,6 +24,8 @@ struct Channel {
     double window_s = 1.5;      // where the ACK may start: link's bound
     // The ACK's start in the window, seconds; none: uniform over the window.
     std::optional<double> place_s = std::nullopt;
+    // The ACK's code: tx's full ACK, or its study shape (--ack short).
+    fec::CodeSpec ack = tx::ackShapeFor(kNoRung).code;
 };
 
 struct AckTrial {

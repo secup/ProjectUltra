@@ -12,6 +12,7 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "session/control_check.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/reply_timing.hpp"
@@ -45,10 +46,13 @@ inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
 // The longest deaf-after a frame can announce (wire::ControlFrame's deaf_after_ms): 2550 ms.
 inline constexpr SampleTime kMaxDeafAfter = SampleTime{2550} * 48;
 
-// A control frame the station decoded, parsed: its chirp's start on this station's clock.
+// A control frame the station decoded, parsed: its chirp's start on this station's clock, and its
+// length on the air, from the code it decoded at (tx::robustFrameSamples): a frame's end is never
+// assumed from its kind.
 struct Heard {
     wire::ControlFrame frame;
     SampleTime start;
+    SampleTime samples;
 };
 
 // A key-down that left the air (audio::KeyDownReport): its frames' last sample + 1, and when the
@@ -66,11 +70,6 @@ struct CallEvent {
     CallEventKind kind;
     wire::StationHash peer;
 };
-
-// What rx should accept: nothing, a Connect to this station from anyone
-// (wire::firstContactAccepts), or the peer's frames (wire::infoBlockAccepts with pairKey(peer,
-// me)). The long control frames use spread.
-enum class Acceptance : std::uint8_t { None, FirstContact, FromPeer };
 
 enum class CallRole : std::uint8_t { Caller, Answerer };
 
@@ -139,6 +138,9 @@ class CallControl {
     // The air start of the latest frame accepted from the peer this exchange (a Connect's retry
     // included, ignored controls not); -1 before any.
     SampleTime lastPeerStart() const { return last_peer_start_; }
+    // Whether the exchange's peer has proven its callsign (its Connect, ConnectAck or Ident): a
+    // received file is delivered only then (session.md, Identification).
+    bool peerIdentified() const { return identified_; }
     // The peer is deaf until `free_at` (learned outside session: a data turn's ACK, its sender's
     // announced deaf-after and the guard); a Disconnect waits for it (Codex on 90b2681a).
     void peerBusyUntil(SampleTime free_at) { peer_free_at_ = std::max(peer_free_at_, free_at); }
@@ -181,6 +183,7 @@ class CallControl {
     void queueAck();
     void onConnectAck(const Heard& heard);
     void onDisconnect(const Heard& heard);
+    void onIdent(const Heard& heard);
     void notePeer(const Heard& heard, std::uint16_t deaf_after_ms);
     void timeOut(SampleTime deadline, SampleTime decided_through);  // the deadline that ran out
     void emit(CallEventKind kind);
@@ -195,6 +198,9 @@ class CallControl {
     SampleTime announced_;  // the deaf-after as the frames carry it (whole 10 ms)
     std::uint64_t rng_;
     bool taking_calls_ = false;
+    // The peer's callsign is proven: a long frame of the exchange carried it (wire refuses one
+    // whose callsign does not hash to its sender), its Connect, ConnectAck or Ident.
+    bool identified_ = false;
     CallState state_ = CallState::Idle;
     std::uint32_t exchange_ = 0;  // a call or an answer; reports of earlier ones change nothing
     wire::StationHash peer_ = wire::kNoStation;

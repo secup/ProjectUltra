@@ -103,7 +103,7 @@ inline Station stationOf(const char* callsign, std::uint64_t seed) {
 }
 
 inline Heard heardOf(const OnAir& air) {
-    return Heard{air.frame, air.start};
+    return Heard{air.frame, air.start, air.end - air.start};
 }
 
 inline std::vector<CallEventKind> eventsOf(CallControl& control) {

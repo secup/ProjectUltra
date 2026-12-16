@@ -125,7 +125,7 @@ ULTRA_TEST(theAckWindowIsWhereRxFindsTheSync) {
                                     .drive = wire::DriveAdvice::Hold,
                                     .move_epoch = 0},
                       wire::ackKey(wire::pairKey(kB, kA), kSeq));
-    CHECK(window.accepts(ours));
+    CHECK(window.accepts(ours, tx::ackShapeFor(kNoRung).code));
     const std::array<std::uint8_t, wire::kAckBlockBytes> reversed =
         wire::sealAck(wire::AckWord{.type = wire::AckType::Ack,
                                     .group = 1,
@@ -134,7 +134,8 @@ ULTRA_TEST(theAckWindowIsWhereRxFindsTheSync) {
                                     .drive = wire::DriveAdvice::Hold,
                                     .move_epoch = 0},
                       wire::ackKey(wire::pairKey(kA, kB), kSeq));
-    CHECK(!window.accepts(reversed));  // an ACK in the other direction
+    CHECK(
+        !window.accepts(reversed, tx::ackShapeFor(kNoRung).code));  // an ACK in the other direction
 }
 
 ULTRA_TEST(onlyAnAckThatAnswersTheBurstIsEvidence) {
@@ -160,5 +161,6 @@ ULTRA_TEST(onlyAnAckThatAnswersTheBurstIsEvidence) {
     job = sender.nextJob(0);
     CHECK(job.has_value());
     if (!job) return;
-    CHECK(job->not_before == tx::ackEndOfSync(3610000) + 9600 + wire::kReplyGuard);
+    CHECK(job->not_before ==
+          3610000 + tx::ackShapeFor(kNoRung).sync_to_end + 9600 + wire::kReplyGuard);
 }

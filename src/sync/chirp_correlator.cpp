@@ -1,9 +1,11 @@
 #include "sync/chirp_correlator.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <limits>
 #include <numbers>
+#include <optional>
 
 #include "base/units.hpp"
 #include "dsp/kaiser.hpp"
@@ -49,6 +51,21 @@ std::vector<dsp::Complex> matchedTaps(const std::vector<dsp::Complex>& sweep) {
     return taps;
 }
 
+// The band filter's delay: half its taps (linear phase) and its block.
+SampleTime bandDelay(const dsp::FftFir& band) {
+    return static_cast<SampleTime>(band.tapCount() / 2) +
+           static_cast<SampleTime>(band.blockSamples());
+}
+
+// The matched filters' longest block within max_lag: the lag is the sweep, less one, plus the
+// matched block and the band's delay.
+std::optional<std::size_t> matchedBlockBound(std::size_t sweep, const dsp::FftFir& band,
+                                             std::optional<SampleTime> max_lag) {
+    if (!max_lag) return std::nullopt;
+    const SampleTime room = *max_lag - static_cast<SampleTime>(sweep) + 1 - bandDelay(band);
+    return static_cast<std::size_t>(std::max<SampleTime>(room, 1));
+}
+
 double energyOf(const std::vector<dsp::Complex>& samples) {
     double energy = 0.0;
     for (const dsp::Complex& sample : samples)
@@ -64,15 +81,18 @@ struct ChirpCorrelator::Filters {
     std::vector<dsp::Complex> down;
 };
 
-ChirpCorrelator::ChirpCorrelator(const ChirpGeometry& geometry)
-    : ChirpCorrelator(geometry, Filters{.band = bandTaps(geometry),
-                                        .up = chirpSweep(geometry, true),
-                                        .down = chirpSweep(geometry, false)}) {}
+ChirpCorrelator::ChirpCorrelator(const ChirpGeometry& geometry, std::optional<SampleTime> max_lag)
+    : ChirpCorrelator(geometry,
+                      Filters{.band = bandTaps(geometry),
+                              .up = chirpSweep(geometry, true),
+                              .down = chirpSweep(geometry, false)},
+                      max_lag) {}
 
-ChirpCorrelator::ChirpCorrelator(const ChirpGeometry& geometry, const Filters& filters)
+ChirpCorrelator::ChirpCorrelator(const ChirpGeometry& geometry, const Filters& filters,
+                                 std::optional<SampleTime> max_lag)
     : band_(filters.band),
-      up_(matchedTaps(filters.up)),
-      down_(matchedTaps(filters.down)),
+      up_(matchedTaps(filters.up), matchedBlockBound(filters.up.size(), band_, max_lag)),
+      down_(matchedTaps(filters.down), matchedBlockBound(filters.down.size(), band_, max_lag)),
       sweep_samples_(filters.up.size()),
       template_energy_(energyOf(filters.up)),
       noise_bandwidth_hz_(energyOf(filters.band) * kSampleRateHz),
@@ -81,8 +101,7 @@ ChirpCorrelator::ChirpCorrelator(const ChirpGeometry& geometry, const Filters& f
       energy_ring_(sweep_samples_ + 2 * up_.blockSamples() + 1, 0.0) {
     // The band output at step n is the input's analytic signal at n - (taps - 1) / 2 - block;
     // the matched output at step n reads band outputs n - block - (N - 1) .. n - block.
-    const auto band_delay = static_cast<SampleTime>(band_.tapCount() / 2) +
-                            static_cast<SampleTime>(band_.blockSamples());
+    const SampleTime band_delay = bandDelay(band_);
     lag_ = static_cast<SampleTime>(sweep_samples_) + static_cast<SampleTime>(up_.blockSamples()) -
            1 + band_delay;
     band_lead_ = lag_ - band_delay;

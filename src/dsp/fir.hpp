@@ -5,6 +5,7 @@
 // sizes, so a stream filtered in any chunking is bit-identical.
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -14,8 +15,12 @@ namespace ultra::dsp {
 
 class FftFir {
    public:
-    // taps must not be empty.
-    explicit FftFir(std::span<const Complex> taps);
+    // taps must not be empty. The FFT is the smallest power of two at least twice the filter.
+    // Given max_block, the delay (one block) is at most that where the taps allow: the cheapest
+    // FFT whose block fits, never shorter than the taps (blockSamples() says what it got). A
+    // shorter FFT costs more work per sample; a latency bound pays for it.
+    explicit FftFir(std::span<const Complex> taps,
+                    std::optional<std::size_t> max_block = std::nullopt);
 
     // Output sample n is sum_k taps[k] * input[n - k - blockSamples()]: the convolution, late by
     // one block, which is the delay that lets every sample leave as soon as it enters.

@@ -30,7 +30,7 @@ constexpr std::array<std::size_t, 9> kUnknownBytes{19, 20, 21, 22, 23, 36, 37, 3
 
 // What a station knows of `block`: every byte but kUnknownBytes.
 KnownBlock knownOf(const std::vector<std::uint8_t>& block) {
-    KnownBlock known{.info_bits = kLong.info_bits, .values = block, .mask = {}};
+    KnownBlock known{.code = kLong, .values = block, .mask = {}};
     known.mask.assign(block.size(), 0xFF);
     for (const std::size_t unknown : kUnknownBytes) {
         known.mask[unknown] = 0x00;
@@ -82,7 +82,7 @@ void checkFullTemplate(double snr_db, std::uint8_t changed) {
     std::vector<std::vector<std::uint8_t>> sealed = sent.infos;
     sealed.push_back(sent.infos[0]);
     sealed.back()[0] ^= changed;
-    const KnownBlock full{.info_bits = kLong.info_bits,
+    const KnownBlock full{.code = kLong,
                           .values = sealed.back(),
                           .mask = std::vector<std::uint8_t>(kLong.info_bits / 8, 0xFF)};
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = snr_db});

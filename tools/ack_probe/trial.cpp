@@ -24,7 +24,6 @@ namespace {
 
 constexpr double kPeak = 0.5;         // the transmitter's PEP amplitude
 constexpr double kNoiseSigma = 0.01;  // the receiver's noise; the path's gain sets the SNR
-constexpr fec::CodeSpec kAckCode{.info_bits = 56, .air_bits = phy::kAckAirBits};
 // The channel's noise for half a second before the window: the receiver hears no edge.
 constexpr auto kLead = static_cast<std::size_t>(kSampleRateHz / 2);
 // The receiver is fed as a sound card delivers: 10 ms periods.
@@ -60,9 +59,10 @@ std::size_t windowSamples(const Channel& channel) {
     return static_cast<std::size_t>(channel.window_s * kSampleRateHz);
 }
 
-// Silence to send: the lead, the window, the longest ACK, the receiver's decision and a second.
+// Silence to send: the lead, the window, the ACK, the receiver's decision and a second.
 std::vector<float> silence(const Channel& channel) {
-    return std::vector<float>(kLead + windowSamples(channel) + phy::ackSamples(kAckCode.air_bits) +
+    return std::vector<float>(kLead + windowSamples(channel) +
+                                  phy::ackSamples(channel.ack.air_bits) +
                                   static_cast<std::size_t>(kSampleRateHz),
                               0.0F);
 }
@@ -74,12 +74,13 @@ struct Listened {
 };
 
 Listened listen(const Heard& heard, const Channel& channel, rx::Acceptance accepts) {
-    rx::AckReceiver receiver(kAckCode);
+    rx::AckReceiver receiver;
     const SampleTime from = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(heard.delay);
     receiver.expect({.from = from,
                      .to = from + static_cast<SampleTime>(windowSamples(channel)),
                      .cfo_hz = channel.dial_hz + channel.cfo_error_hz,
-                     .accepts = std::move(accepts)});
+                     .accepts = std::move(accepts),
+                     .code = channel.ack});
     Listened listened;
     const std::span<const float> audio(heard.audio);
     for (std::size_t at = 0; at < audio.size() && listened.events.empty(); at += kPeriod) {
@@ -101,17 +102,17 @@ SentAck sentAck(const Channel& channel, std::uint64_t seed, sim::Random& random)
     const auto window = static_cast<double>(windowSamples(channel));
     const double place =
         channel.place_s ? *channel.place_s * kSampleRateHz : random.uniform() * window;
-    SentAck sent{.info = std::vector<std::uint8_t>(kAckCode.info_bits / 8),
+    SentAck sent{.info = std::vector<std::uint8_t>(channel.ack.info_bits / 8),
                  .offset = static_cast<std::size_t>(std::clamp(place, 0.0, window)),
                  .audio = {}};
     std::uint64_t state = seed;
     for (std::uint8_t& byte : sent.info)
         byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
-    std::vector<std::uint8_t> air(kAckCode.air_bits / 8);
-    fec::Codec(kAckCode).encode(sent.info, air);
+    std::vector<std::uint8_t> air(channel.ack.air_bits / 8);
+    fec::Codec(channel.ack).encode(sent.info, air);
     std::vector<std::uint8_t> bits;
-    bits.reserve(kAckCode.air_bits);
-    for (std::size_t i = 0; i < kAckCode.air_bits; ++i)
+    bits.reserve(channel.ack.air_bits);
+    for (std::size_t i = 0; i < channel.ack.air_bits; ++i)
         bits.push_back(static_cast<std::uint8_t>((air[i / 8] >> (7 - i % 8)) & 1U));
     sent.audio.assign(kLead + sent.offset, 0.0F);
     phy::ackModulate(bits, kPeak, sent.audio);
@@ -131,9 +132,10 @@ AckTrial ackTrial(const Channel& channel, std::uint64_t seed) {
     SentAck sent = sentAck(channel, seed, random);
     const Heard heard = overTheAir(std::move(sent.audio), channel, random);
     const std::vector<std::uint8_t>& info = sent.info;
-    const Listened listened = listen(heard, channel, [&info](std::span<const std::uint8_t> block) {
-        return std::equal(block.begin(), block.end(), info.begin(), info.end());
-    });
+    const Listened listened =
+        listen(heard, channel, [&info](std::span<const std::uint8_t> block, const fec::CodeSpec&) {
+            return std::equal(block.begin(), block.end(), info.begin(), info.end());
+        });
     if (listened.events.size() != 1) throw notOneEvent(seed, listened.events.size());
     const rx::AckEvent& event = listened.events.front();
     const SampleTime truth = static_cast<SampleTime>(kLead) + static_cast<SampleTime>(sent.offset) +
@@ -145,7 +147,7 @@ AckTrial ackTrial(const Channel& channel, std::uint64_t seed) {
             .attempts = event.attempts,
             .early = event.early,
             .latency = listened.pushed - truth -
-                       static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits))};
+                       static_cast<SampleTime>(phy::ackSamples(channel.ack.air_bits))};
 }
 
 NoiseTrial noiseTrial(const Channel& channel, std::uint64_t seed, bool mismatched) {
@@ -153,10 +155,11 @@ NoiseTrial noiseTrial(const Channel& channel, std::uint64_t seed, bool mismatche
     std::vector<float> audio = mismatched ? sentAck(channel, seed, random).audio : silence(channel);
     const Heard heard = overTheAir(std::move(audio), channel, random);
     NoiseTrial trial;
-    const Listened listened = listen(heard, channel, [&trial](std::span<const std::uint8_t> block) {
-        trial.offered.emplace_back(block.begin(), block.end());
-        return false;
-    });
+    const Listened listened =
+        listen(heard, channel, [&trial](std::span<const std::uint8_t> block, const fec::CodeSpec&) {
+            trial.offered.emplace_back(block.begin(), block.end());
+            return false;
+        });
     trial.events = listened.events.size();
     if (!listened.events.empty()) {
         trial.sync = listened.events.front().sync;

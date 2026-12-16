@@ -6,6 +6,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -16,6 +17,8 @@
 #include "ack_probe/study.hpp"
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
+#include "fec/codec.hpp"
+#include "tx/ack_tx.hpp"
 #include "wire/ack_word.hpp"
 
 namespace ultra::ackprobe {
@@ -155,8 +158,23 @@ void studyChecks() {
 
 }  // namespace
 
+// --ack: tx's full ACK unless the study's short shape is asked for; nothing else parses.
+void ackChecks() {
+    const auto ack = [](std::vector<std::string> args) -> std::optional<fec::CodeSpec> {
+        const std::optional<Plan> plan = planOf(args);
+        return plan ? std::optional(plan->channel.ack) : std::nullopt;
+    };
+    check(ack({"fer", "--snr-db", "0"}) == tx::ackShapeFor(kNoRung).code,
+          "the full ACK by default");
+    check(ack({"fer", "--snr-db", "0", "--ack", "short"}) == tx::shortAckShape().code,
+          "--ack short: tx's study shape");
+    check(ack({"noise", "--ack", "full"}) == tx::ackShapeFor(kNoRung).code, "--ack full");
+    check(!ack({"fer", "--snr-db", "0", "--ack", "half"}), "--ack takes full or short");
+}
+
 int selfTest() {
     runnerChecks();
+    ackChecks();
     wireChecks();
     seedChecks();
     studyChecks();

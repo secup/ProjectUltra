@@ -22,6 +22,7 @@
 #include "rx/ack_receiver.hpp"
 #include "session/call_control.hpp"
 #include "sync/chirp.hpp"
+#include "tx/ack_tx.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/station.hpp"
@@ -94,6 +95,9 @@ class DataSender {
         std::vector<SentSlot> slots;
     };
     const SentBurst& lastBurst() const { return last_burst_; }
+    // The ACK the latest burst gets: the shape its rung's (tx::ackShapeFor), the full one before
+    // any burst.
+    const tx::AckShape& ackShape() const { return tx::ackShapeFor(last_burst_.rung); }
     TraceDisposition lastDisposition() const { return disposition_; }
     const std::vector<link::ArqSender::Interval>& newlyAcked() const { return arq_.newlyAcked(); }
     std::optional<link::RungMove> takeMove() { return turns_->takeMove(); }

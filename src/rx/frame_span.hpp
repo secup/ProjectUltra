@@ -22,8 +22,7 @@ inline double heard(SampleTime sender_samples, double clock_ratio) {
 }
 
 inline bool sameShape(const RobustShape& a, const RobustShape& b) {
-    return a.modulation == b.modulation && a.code.info_bits == b.code.info_bits &&
-           a.code.air_bits == b.code.air_bits;
+    return a.modulation == b.modulation && a.code == b.code;
 }
 
 }  // namespace ultra::rx

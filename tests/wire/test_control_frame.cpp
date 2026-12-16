@@ -201,7 +201,7 @@ ULTRA_TEST(outOfRangeFieldsAreRefused) {
     };
     const ControlFrame call = connectFrom("VE2ABC", "W1AW");
     const ControlFrame desc = descriptorFrame(Descriptor{4, 1, RungCode{3}, false, 0, 0});
-    CHECK(refused_with(call, 0, 10));     // no kind 10
+    CHECK(refused_with(call, 0, 12));     // no kind 12
     CHECK(refused_with(call, 19, 0x10));  // waveform mask bit 4: no such waveform
     CHECK(refused_with(call, 20, 32));    // rung 32
     CHECK(refused_with(desc, 9, 0));      // a burst of no frames

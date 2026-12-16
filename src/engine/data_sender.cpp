@@ -182,12 +182,13 @@ tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
 rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz) {
     const link::ReplyWindow window = turns_->sent(frame_end);
     const std::uint32_t key = ack_key_;
-    return rx::AckWindow{.from = tx::ackSyncOfAudioStart(window.earliest) + input_latency,
-                         .to = tx::ackSyncOfAudioStart(window.latest) + input_latency,
-                         .cfo_hz = cfo_hz,
-                         .accepts = [key](std::span<const std::uint8_t> info) {
-                             return wire::ackAccepts(info, &key);
-                         }};
+    return rx::AckWindow{
+        .from = tx::ackSyncOfAudioStart(window.earliest) + input_latency,
+        .to = tx::ackSyncOfAudioStart(window.latest) + input_latency,
+        .cfo_hz = cfo_hz,
+        .accepts = [key](std::span<const std::uint8_t> info,
+                         const fec::CodeSpec&) { return wire::ackAccepts(info, &key); },
+        .code = ackShape().code};
 }
 
 bool DataSender::closedBy(const rx::AckEvent& event) {
@@ -204,13 +205,14 @@ bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
         word = wire::openAck(std::span<const std::uint8_t, wire::kAckBlockBytes>(
             event.info.data(), wire::kAckBlockBytes));
     if (!word || !obeyable(word->rung, ofdm_call_)) {
-        turns_->missed(tx::renderedAckSamples());
+        turns_->missed(ackShape().rendered_samples);
         disposition_ = !event.decoded ? TraceDisposition::Missed
                        : word         ? TraceDisposition::Unobeyable
                                       : TraceDisposition::Unusable;
         return false;
     }
-    const bool answered = turns_->acked(*word, tx::ackEndOfSync(event.start - input_latency));
+    const bool answered =
+        turns_->acked(*word, event.start - input_latency + ackShape().sync_to_end);
     switch (turns_->lastFate()) {
         case link::AckFate::Applied:
             disposition_ = TraceDisposition::Applied;
@@ -230,7 +232,7 @@ bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
 }
 
 SampleTime DataSender::peerFreeBound() const {
-    return turns_->peerFreeBound(tx::renderedAckSamples());
+    return turns_->peerFreeBound(ackShape().rendered_samples);
 }
 
 }  // namespace ultra::engine

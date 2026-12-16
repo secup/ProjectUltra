@@ -8,6 +8,7 @@
 #include <span>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
 #include "dsp/analytic.hpp"
@@ -44,19 +45,19 @@ std::vector<dsp::Complex> analyticOf(std::vector<float> audio, std::size_t& dela
 }
 
 // The word a receiver that knows where the sync starts reads, under `key`.
-std::optional<wire::AckWord> readBack(const std::vector<float>& audio, std::uint32_t key) {
+std::optional<wire::AckWord> readBack(const std::vector<float>& audio, fec::CodeSpec code,
+                                      std::uint32_t key) {
     std::size_t delay = 0;
     const std::vector<dsp::Complex> analytic = analyticOf(audio, delay);
     const phy::SymbolGrid grid{
         .first = static_cast<double>(kAckLeadSamples + delay +
                                      phy::kAckSyncSymbols * phy::kRobustSymbolSamples),
         .stride = static_cast<double>(phy::kRobustSymbolSamples),
-        .count = kAckCode.air_bits / 4};
-    std::vector<float> llrs(kAckCode.air_bits);
+        .count = code.air_bits / 4};
+    std::vector<float> llrs(code.air_bits);
     phy::Fsk16Demodulator().demodulate(analytic, grid, 0.0, llrs);
     std::array<std::uint8_t, wire::kAckBlockBytes> block{};
-    const fec::DecodeOutcome out =
-        fec::Codec(kAckCode).decode(llrs, {wire::ackAccepts, &key}, block);
+    const fec::DecodeOutcome out = fec::Codec(code).decode(llrs, {wire::ackAccepts, &key}, block);
     if (out.stop != fec::DecodeStop::Accepted) return std::nullopt;
     return wire::openAck(block);
 }
@@ -65,20 +66,22 @@ std::optional<wire::AckWord> readBack(const std::vector<float>& audio, std::uint
 
 // The tone ACK has its own constant envelope, independent of the robust data modem table.
 ULTRA_TEST(theToneAckKeepsItsBandAndUnityClip) {
-    std::vector<std::uint8_t> air(kAckCode.air_bits / 8);
+    constexpr fec::CodeSpec kFullCode{.info_bits = 56, .air_bits = 240};
+    std::vector<std::uint8_t> air(kFullCode.air_bits / 8);
     const auto block = wire::sealAck(kWord, kKey);
-    fec::Codec(kAckCode).encode(block, air);
+    fec::Codec(kFullCode).encode(block, air);
     std::vector<float> tones;
-    phy::ackModulate(phy::airBitsOf(air, kAckCode.air_bits), 1.0, tones);
+    phy::ackModulate(phy::airBitsOf(air, kFullCode.air_bits), 1.0, tones);
     constexpr PeakControl kControl{
         .low_hz = 300.0, .high_hz = 2700.0, .clip_ratio = 1.0, .iterations = 4};
-    CHECK(renderAck(kWord, kKey, kPeak) == controlPeak(tones, kControl, kPeak).samples);
+    CHECK(renderAck(kWord, kKey, ackShapeFor(kNoRung), kPeak) ==
+          controlPeak(tones, kControl, kPeak).samples);
 }
 
-// Samples of renderAck at cde692b5 (MSVC Release), across the lead, sync, word and tail.
+// Recorded full ACK across the lead, sync, word and tail.
 // Allow the float FFT's platform rounding, as for robust PHY soft bits.
 ULTRA_TEST(theToneAckKeepsItsRecordedSamples) {
-    const auto audio = renderAck(kWord, kKey, kPeak);
+    const auto audio = renderAck(kWord, kKey, ackShapeFor(kNoRung), kPeak);
     CHECK(audio.size() == 75776);
     if (audio.size() != 75776) return;
     constexpr double kTolerance = 1e-5;
@@ -94,25 +97,43 @@ ULTRA_TEST(theToneAckKeepsItsRecordedSamples) {
     CHECK_NEAR(audio[75147], -0.0006986862281, kTolerance);
 }
 
+ULTRA_TEST(everyAcknowledgedRungTakesTheFullAck) {
+    // Include kNoRung, unused wire codes and values outside the five-bit field.
+    for (unsigned label = 0; label < 256; ++label) {
+        const auto& shape = ackShapeFor(RungCode{static_cast<std::uint8_t>(label)});
+        CHECK(shape.code.info_bits == 56);
+        CHECK(shape.code.air_bits == 240);
+        CHECK(shape.rendered_samples == 75776);
+        CHECK(shape.sync_to_end == 74752);
+    }
+}
+
 ULTRA_TEST(anAcksLengthIsItsLeadInSymbolsAndTail) {
-    const std::vector<float> audio = renderAck(kWord, kKey, kPeak);
-    CHECK(static_cast<SampleTime>(audio.size()) == renderedAckSamples());
-    CHECK(renderedAckSamples() == 73728 + 2048);  // 72 symbols of 1024, the lead-in and tail
-    CHECK(kAckCode.info_bits == 56 && kAckCode.air_bits == 240);
+    const auto& candidate = shortAckShape();
+    CHECK(candidate.code.info_bits == 56);
+    CHECK(candidate.code.air_bits == 120);
+    // The same 12 sync tones, then 30 coded tones, plus the two 1024-sample ends.
+    CHECK(candidate.rendered_samples == 42 * 1024 + 2048);
+    CHECK(candidate.sync_to_end == 42 * 1024 + 1024);
+    for (const auto& shape : {ackShapeFor(kNoRung), candidate}) {
+        const auto audio = renderAck(kWord, kKey, shape, kPeak);
+        CHECK(static_cast<SampleTime>(audio.size()) == shape.rendered_samples);
+        CHECK(ackSyncOfAudioStart(0) + shape.sync_to_end == shape.rendered_samples);
+    }
 }
 
 ULTRA_TEST(theSyncAndTheEndFollowFromTheAudiosStart) {
-    // Codex on #131: rx times the sync, link bounds the audio. Audio keyed at a sample s puts its
+    // The receiver times the sync. Link bounds the audio. Audio keyed at a sample s puts its
     // sync at s + the lead and its end at s + the rendered length.
     constexpr SampleTime kAudioStart = 72960;  // the latest a link window [0, 72,960] allows
     constexpr SampleTime kSync = ackSyncOfAudioStart(kAudioStart);
     // A compile-time fact: MSVC 19.44 refuses a constant CHECK (C4127).
     static_assert(kSync == 73984);
-    CHECK(ackEndOfSync(kSync) == kAudioStart + renderedAckSamples());
-    CHECK(ackEndOfSync(kSync) - kSync == 74752);
+    const auto& shape = ackShapeFor(kNoRung);
+    CHECK(kSync + shape.sync_to_end == kAudioStart + shape.rendered_samples);
     // The rendered audio's sync really starts there: its first lead-in samples are quieter than
     // its sync's first symbol.
-    const std::vector<float> audio = renderAck(kWord, kKey, kPeak);
+    const std::vector<float> audio = renderAck(kWord, kKey, shape, kPeak);
     double lead = 0.0;
     double first = 0.0;
     for (std::size_t n = 0; n < kAckLeadSamples / 2; ++n)
@@ -123,18 +144,22 @@ ULTRA_TEST(theSyncAndTheEndFollowFromTheAudiosStart) {
 }
 
 ULTRA_TEST(anAckLeavesAtThePeak) {
-    std::size_t delay = 0;
-    double largest = 0.0;
-    for (const dsp::Complex& z : analyticOf(renderAck(kWord, kKey, kPeak), delay))
-        largest = std::max(largest, static_cast<double>(std::abs(z)));
-    CHECK(std::abs(largest - kPeak) < 0.01 * kPeak);
+    for (const auto& shape : {ackShapeFor(kNoRung), shortAckShape()}) {
+        std::size_t delay = 0;
+        double largest = 0.0;
+        for (const dsp::Complex& z : analyticOf(renderAck(kWord, kKey, shape, kPeak), delay))
+            largest = std::max(largest, static_cast<double>(std::abs(z)));
+        CHECK(std::abs(largest - kPeak) < 0.01 * kPeak);
+    }
 }
 
 ULTRA_TEST(anAckRoundTripsToItsWordUnderItsKey) {
-    const std::vector<float> audio = renderAck(kWord, kKey, kPeak);
-    const std::optional<wire::AckWord> word = readBack(audio, kKey);
-    CHECK(word.has_value() && *word == kWord);
-    CHECK(!readBack(audio, kKey ^ 0x1U).has_value());  // another call's key refuses it
+    for (const auto& shape : {ackShapeFor(kNoRung), shortAckShape()}) {
+        const auto audio = renderAck(kWord, kKey, shape, kPeak);
+        const auto word = readBack(audio, shape.code, kKey);
+        CHECK(word.has_value() && *word == kWord);
+        CHECK(!readBack(audio, shape.code, kKey ^ 0x1U).has_value());
+    }
 }
 
 }  // namespace ultra::tx

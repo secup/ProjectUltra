@@ -110,12 +110,14 @@ ULTRA_TEST(aPushReportsTheWorkOfEveryShapeAndChain) {
     const Transmission sent = oneFrame(test::kFullSlot, 67);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = kHopelessSnrDb});
     const std::array shapes{test::kHalfSlot, test::kFullSlot};
-    KnownBlock known{.info_bits = kDataInfoBits,
+    KnownBlock known{.code = test::kFullSlot.code,
                      .values = sent.infos[0],
                      .mask = std::vector<std::uint8_t>(sent.infos[0].size(), 0)};
     known.mask[0] = 0xFF;
+    KnownBlock half = known;
+    half.code = test::kHalfSlot.code;
     RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
-    receiver.setExpectation({.accepts = test::sentBlocks(sent.infos), .known = {known}}, 0);
+    receiver.setExpectation({.accepts = test::sentBlocks(sent.infos), .known = {known, half}}, 0);
     std::vector<RxEvent> events;
     receiver.push(heard.audio, events);
     CHECK(events.size() == 1);

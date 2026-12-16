@@ -14,7 +14,7 @@
 #include "robust_fer/reception.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/rx_event.hpp"
-#include "session/call_control.hpp"
+#include "session/control_check.hpp"
 #include "tx/control_tx.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
@@ -45,6 +45,7 @@ rx::RxEvent decoded(const wire::ControlFrame& frame) {
     rx::RxEvent event{};
     event.kind = rx::RxEventKind::FrameDecoded;
     event.modulation = tx::kControlModulation;
+    event.code = tx::controlCode(event.modulation, wire::controlContentBytes(frame.body));
     event.info = controlBlock(frame);
     event.evidence.end = 1000;
     return event;
@@ -53,7 +54,7 @@ rx::RxEvent decoded(const wire::ControlFrame& frame) {
 void checkPeer() {
     const auto me = wire::hashCallsign(stationCall(kReceiver));
     const auto peer = wire::hashCallsign(stationCall(kSender));
-    const auto accepts = engine::acceptanceFor(session::Acceptance::FromPeer, me, peer);
+    const auto accepts = session::ControlCheck(session::Acceptance::FromPeer, me, peer);
     const auto sent = decoded({7, peer, me, wire::Disconnect{}});
     const auto stale = decoded({6, peer, me, wire::Disconnect{}});
     Reception heard;
@@ -75,9 +76,13 @@ void checkPeer() {
 
     // A short block with a long kind, sealed under the right key, passes only the first check.
     const std::vector<std::uint8_t> content(wire::kShortContentBytes, 0);
-    wire::sealInfoBlock(content, wire::pairKey(peer, me), heard.events.front().info);
+    const auto key = wire::pairKey(peer, me);
+    auto& malformed = heard.events.front();
+    wire::sealInfoBlock(content, key, malformed.info);
     const auto invalid = judgeControl(heard, sent.info, accepts);
-    require(accepts(heard.events.front().info) && invalid.accepted == 0 && invalid.rejected == 1,
+    require(wire::infoBlockAccepts(malformed.info, &key) &&
+                !accepts(malformed.info, malformed.code) && invalid.accepted == 0 &&
+                invalid.rejected == 1,
             "peer parse after key");
 }
 
@@ -85,7 +90,7 @@ void checkAnswer() {
     const auto caller = wire::hashCallsign(stationCall(kSender));
     const auto answerer = stationCall(kReceiver);
     const auto peer = wire::hashCallsign(answerer);
-    const auto accepts = engine::acceptanceFor(session::Acceptance::FromPeer, caller, peer);
+    const auto accepts = session::ControlCheck(session::Acceptance::FromPeer, caller, peer);
     wire::ConnectAck answer{};
     answer.answerer = answerer;
     answer.rung = kNoRung;
@@ -100,8 +105,8 @@ void checkAnswer() {
     heard.events = {echo, sent};
     heard.notePush({sent.evidence.end, 0.1, {2, 0}});
     const auto good = judgeControl(heard, sent.info, accepts);
-    require(!accepts(echo.info) && good.decoded && good.accepted == 1 && good.rejected == 1 &&
-                good.wrong == 0 && good.connects == 0,
+    require(!accepts(echo.info, echo.code) && good.decoded && good.accepted == 1 &&
+                good.rejected == 1 && good.wrong == 0 && good.connects == 0,
             "only the answer addressed back to the caller is accepted");
     require(good.decision && good.decision->modem == Modulation::Spread &&
                 good.decision->latency_samples == 0 && good.decision->push.work.reads == 2,
@@ -131,7 +136,7 @@ void checkPushes() {
     heard.notePush({1440, 0.10, {2, 1}});
     heard.events.emplace_back();
     heard.finish_work = {3, 0};
-    const auto result = judgeControl(heard, {}, [](auto) { return false; });
+    const auto result = judgeControl(heard, {}, [](auto, const auto&) { return false; });
     require(!result.decision, "work without acceptance has no decision");
     require(heard.live.size() == 2 && heard.live[0].at == 1440 && heard.live[1].at == 1440,
             "two events share a push, finish stays separate");
@@ -147,7 +152,7 @@ void checkContact() {
     const auto from = wire::hashCallsign(caller);
     const auto me = wire::hashCallsign(stationCall(kReceiver));
     const auto accepts =
-        engine::acceptanceFor(session::Acceptance::FirstContact, me, wire::kNoStation);
+        session::ControlCheck(session::Acceptance::FirstContact, me, wire::kNoStation);
     wire::Connect call{};
     call.caller = caller;
     call.waveform_mask = robustWaveformMask();

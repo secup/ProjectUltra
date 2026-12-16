@@ -109,15 +109,16 @@ fec::DecodeOutcome RobustReceiver::decodeBlock(std::size_t shape, phy::Rereader&
     const std::size_t air_bits = passes > 1 ? llrs_.size() : 0;
     posterior_.assign(air_bits, 0.0F);
     pinned_posterior_.assign(known_ != nullptr ? air_bits : 0, 0.0F);
+    const CheckedDecoder decoder{codecs_[shape], *accepts_};
     DecodeChain pinned{.posterior = pinned_posterior_};
     if (known_ != nullptr) {
         assert(known_->values.size() == info.size() && known_->mask.size() == info.size());
         pinned.known = {.values = known_->values, .mask = known_->mask};
-        pinned.first = codecs_[shape].decode(llrs_, check_, info, pinned.known, pinned.posterior);
+        pinned.first = decoder.decode(llrs_, info, pinned.known, pinned.posterior);
         ++work_.reads;
         if (accepted(pinned.first)) return pinned.first;
     }
-    const DecodeChain free{.first = codecs_[shape].decode(llrs_, check_, info, {}, posterior_),
+    const DecodeChain free{.first = decoder.decode(llrs_, info, {}, posterior_),
                            .posterior = posterior_};
     ++work_.reads;
     if (accepted(free.first) || passes == 1) return free.first;
@@ -138,6 +139,7 @@ fec::DecodeOutcome RobustReceiver::decodeAgain(std::size_t shape, phy::Rereader&
                                                const DecodeChain& chain, std::size_t passes,
                                                std::span<std::uint8_t> info) {
     input_.assign(llrs_.begin(), llrs_.end());
+    const CheckedDecoder decoder{codecs_[shape], *accepts_};
     fec::DecodeOutcome outcome = chain.first;
     for (std::size_t pass = 1; pass < passes && outcome.stop != fec::DecodeStop::NoEnergy; ++pass) {
         if (!allowance_.trySpend(costs_.pass)) break;
@@ -147,8 +149,8 @@ fec::DecodeOutcome RobustReceiver::decodeAgain(std::size_t shape, phy::Rereader&
         if (next_input_ == input_) break;
         std::swap(input_, next_input_);
         const bool last = pass + 1 == passes;
-        const fec::DecodeOutcome again = codecs_[shape].decode(
-            input_, check_, info, chain.known, last ? std::span<float>{} : chain.posterior);
+        const fec::DecodeOutcome again =
+            decoder.decode(input_, info, chain.known, last ? std::span<float>{} : chain.posterior);
         outcome = {.stop = again.stop,
                    .iterations = outcome.iterations + again.iterations,
                    .half_agreement = again.half_agreement};

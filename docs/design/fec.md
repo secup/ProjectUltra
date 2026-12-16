@@ -12,7 +12,7 @@ block into one frame's air bits and decodes soft air bits back.
 
 - `fec/llr.hpp`: `Llr` (float, positive = bit 0) and `hardBit`.
 - `fec/codec.hpp`:
-  - `CodeSpec {info_bits, air_bits}` and `isValid`.
+  - `CodeSpec {info_bits, air_bits}` and `isValid`. Equality compares the entire code, including both lengths.
   - `Codec`: built once per session configuration from a valid spec. `encode(info, air)` and
     `decode(air_llrs, check, info, known = {}, air_posterior = {}) -> DecodeOutcome`.
   - `air_posterior`: the decoder's final a-posteriori LLR of every air bit, for data-aided

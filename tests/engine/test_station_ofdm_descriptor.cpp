@@ -189,7 +189,8 @@ void checkFirstAnswer(const Station& a, const Station& b, const FirstWindow& win
     const SampleTime chirp = head.evidence.start - b.keying.input_latency;
     const auto span = static_cast<double>(layout.total - layout.lead);
     const SampleTime end = chirp + std::llround(span * head.evidence.clock_ratio);
-    CHECK(b.sent_at.back() - tx::renderedAckSamples() == link::replyNotBefore(end, announced));
+    CHECK(b.sent_at.back() - tx::ackShapeFor(kNoRung).rendered_samples ==
+          link::replyNotBefore(end, announced));
 }
 
 struct Seeds {

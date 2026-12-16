@@ -7,27 +7,34 @@
 #include <cstdint>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
-#include "phy/ack_tone.hpp"
 #include "tx/peak_control.hpp"
 #include "wire/ack_word.hpp"
 
 namespace ultra::tx {
 
-// The ACK block's code: wire's sealed word (56 bits), turbo-coded to phy's 240 air bits (rate
-// 7/30). rx's AckReceiver takes the same spec.
-inline constexpr fec::CodeSpec kAckCode{.info_bits = wire::kAckBlockBytes * 8,
-                                        .air_bits = phy::kAckAirBits};
+// Both stations use the same code and end time. Link measures from the start of the rendered
+// audio. The receiver measures from the first sync sample, after the lead-in.
+struct AckShape {
+    fec::CodeSpec code;
+    SampleTime rendered_samples;
+    SampleTime sync_to_end;
+};
+
+// The rung of the burst being acknowledged selects one shape. The command in the ACK applies
+// to the next burst. kNoRung takes the full ACK.
+const AckShape& ackShapeFor(RungCode acknowledged);
+
+// The study's half-length coded word, with the full sync. Only measured rungs may use it.
+const AckShape& shortAckShape();
 
 // Where the sync's first sample lies in renderAck's audio: peak control's lead-in comes first, so
 // an ACK keyed at its not_before puts nothing on the air before it, and its sync that much later.
 inline constexpr std::size_t kAckLeadSamples = kPeakControlTailSamples;
 
-// Two start samples (Codex on #131): link bounds when the rendered AUDIO starts
-// (link::replyWindow); rx's AckReceiver times the SYNC, and refines only a quarter symbol past its
-// window. So rx's window is link's with both ends moved by the lead, and the ACK's end on the air
-// is its detected sync plus what follows it, never the sync plus the whole rendered length.
+// Move both bounds of link's audio window to the sync window the receiver searches.
 constexpr SampleTime ackSyncOfAudioStart(SampleTime audio_start) {
     return audio_start + static_cast<SampleTime>(kAckLeadSamples);
 }
@@ -35,14 +42,7 @@ constexpr SampleTime ackSyncOfAudioStart(SampleTime audio_start) {
 // The ACK's audio: `word` sealed under `key` (wire::ackKey for the call), coded, then the sync and
 // its tone symbols. Their constant envelope sets a unity clip ratio. Peak control removes
 // the analytic overshoot at the tone boundaries and scales the result to the requested peak.
-std::vector<float> renderAck(const wire::AckWord& word, std::uint32_t key, double peak);
-
-// Samples renderAck puts on the air: the lead-in, the sync and symbols, the tail. The ACK
-// sender's own key-down and the burst sender's wait after a missed ACK (link) use it.
-SampleTime renderedAckSamples();
-
-// The ACK's end on the air (its tail's last sample) from its sync's detected start: the sync,
-// the symbols and the tail, 74,752 samples on.
-SampleTime ackEndOfSync(SampleTime sync_start);
+std::vector<float> renderAck(const wire::AckWord& word, std::uint32_t key, const AckShape& shape,
+                             double peak);
 
 }  // namespace ultra::tx

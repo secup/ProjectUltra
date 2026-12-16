@@ -20,7 +20,8 @@ ULTRA_TEST(clockSignificanceSelectsTheWindowAtUnitRatio) {
     constexpr std::array<sync::ClockPoint, 3> kLine{{{0.0, 0.0}, {kStep, 0.5}, {2 * kStep, 1.0}}};
     const auto& g = phy::kWideOfdm;
     const auto expected = burst_test::burstExpectation(
-        g, sync::ChirpOrder::UpDown, 2, [](std::span<const std::uint8_t>) { return false; });
+        g, sync::ChirpOrder::UpDown, 2,
+        [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return false; });
     const auto decoder = prepareOfdmBurst(expected, sync::kWideChirp);
     CHECK(decoder != nullptr);
     if (!decoder) return;

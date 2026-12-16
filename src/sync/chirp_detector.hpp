@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -53,8 +54,16 @@ class ChirpDetector {
     // Consume the filled prefix before clearing it on the same thread.
     // No slots means no history. A full buffer or incomplete lags drop the
     // evidence only. The next clear releases the slots and resets the count.
+    // Given max_report_lag, the correlator's matched filters are as short-blocked as it needs;
+    // the bound must be reachable (reportLagWithin).
     ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour,
-                  std::span<ChirpEvidence> slots);
+                  std::span<ChirpEvidence> slots,
+                  std::optional<SampleTime> max_report_lag = std::nullopt);
+
+    // The report lag a detector bounded by max_report_lag would have, or nothing where its
+    // matched filters' taps cannot meet the bound.
+    static std::optional<SampleTime> reportLagWithin(const ChirpGeometry& geometry,
+                                                     SampleTime max_report_lag);
     std::span<const ChirpEvidence> captured() const { return slots_.first(filled_); }
     std::size_t droppedCaptures() const { return dropped_; }
     void clearCapture() { filled_ = dropped_ = 0; }

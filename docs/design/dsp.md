@@ -11,8 +11,11 @@ keeps a private copy (SPEC standard 1).
 
 - `dsp/fft.hpp`: `Fft(length)`, in-place `forward` / `inverse` (inverse scaled by 1/N), complex
   float, any length. Wraps PocketFFT (`thirdparty/pocketfft`), private to this module.
-- `dsp/fir.hpp`: `FftFir(taps)`, a streaming FIR by FFT overlap-save. `step` / `process` give
-  one output per input; output n is the convolution at input n - `blockSamples()`.
+- `dsp/fir.hpp`: `FftFir(taps, max_block?)`, a streaming FIR by FFT overlap-save. `step` /
+  `process` give one output per input; output n is the convolution at input n - `blockSamples()`.
+  The FFT is the smallest power of two at least twice the taps; given `max_block`, the cheapest
+  one whose block (length - taps + 1) fits, never shorter than the taps: a shorter delay for more
+  work per sample (n log n / block: 24,000 taps at 32,768 points cost 2.22 times 65,536's).
 - `dsp/analytic.hpp`: `AnalyticDesign{transition_hz, stopband_db}`, `analyticTaps(design, fs)`
   and the streaming `AnalyticFilter` (real in, complex out, `delaySamples()`).
 - `dsp/kaiser.hpp`: `besselI0`, `kaiserBeta`, `kaiserLengthEstimate` and `KaiserWindow(beta)`.

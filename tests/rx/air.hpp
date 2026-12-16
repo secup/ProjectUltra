@@ -196,7 +196,7 @@ inline std::vector<float> throughCard(const std::vector<float>& audio, double pp
 
 // The acceptance of a test: the block is one of `infos` (which must outlive the receiver).
 inline rx::Acceptance sentBlocks(const std::vector<std::vector<std::uint8_t>>& infos) {
-    return [&infos](std::span<const std::uint8_t> info) {
+    return [&infos](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
         return std::any_of(infos.begin(), infos.end(), [&](const std::vector<std::uint8_t>& sent) {
             return std::equal(info.begin(), info.end(), sent.begin(), sent.end());
         });
@@ -222,9 +222,7 @@ inline Score score(const Transmission& sent, std::size_t delay, std::span<const 
                std::abs(static_cast<double>(event.evidence.start) - start) <=
                    0.5 * static_cast<double>(phy::kRobustSymbolSamples) &&
                event.modulation == sent.shapes[frame].modulation &&
-               event.code.info_bits == sent.shapes[frame].code.info_bits &&
-               event.code.air_bits == sent.shapes[frame].code.air_bits &&
-               event.info == sent.infos[frame];
+               event.code == sent.shapes[frame].code && event.info == sent.infos[frame];
     };
     for (const RxEvent& event : events) {
         if (event.kind != RxEventKind::FrameDecoded) continue;

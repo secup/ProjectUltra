@@ -117,6 +117,7 @@ struct StationCore::Impl {
     void dropStaleData();
     void peerEndedTransfer(SampleTime at);
     void endTransfer(StationEventKind kind, SampleTime at, TransferEnd why = TransferEnd::None);
+    void deliverIdentified(SampleTime at);
     void deliverData(const rx::RxEvent& event, SampleTime at);
     void deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
     bool senderEnded(SampleTime at);
@@ -193,13 +194,16 @@ struct StationCore::Impl {
     SampleTime last_evidence = 0;
     wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
     bool file_received = false;  // the receiver's file arrived: no later failure
-    bool data_heard = false;     // the receiver heard DATA of the call: a transfer is under way
-    SampleTime peer_ready = 0;   // when the peer hears again, for the call's Disconnect
+    // The receiver's whole file, held until the peer proves its callsign (then file_received).
+    std::optional<std::vector<std::uint8_t>> file_unidentified;
+    bool data_heard = false;    // the receiver heard DATA of the call: a transfer is under way
+    SampleTime peer_ready = 0;  // when the peer hears again, for the call's Disconnect
     // A hang-up while the call's DATA burst was committed and its end unreported: the Disconnect
     // waits for that burst's report (its generation and the call's announced deaf-afters).
     struct HeldTeardown {
         std::uint32_t generation;
         link::PeerTiming timing;
+        SampleTime ack_samples;  // the held burst's ACK, as rendered (its rung's shape)
     };
     std::optional<HeldTeardown> held_teardown;
     // The receiver hung up: session's call is over and its Disconnect held, but the data receiver
@@ -264,8 +268,7 @@ std::vector<rx::RobustShape> controlShapes();
 std::vector<rx::RobustShape> stationShapes();
 // Only a control decode on the call waveform can reach closing or session state.
 std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event);
-rx::Acceptance acceptanceFor(session::Acceptance kind, wire::StationHash me,
-                             wire::StationHash peer);
+
 // The station whose receiver applies a request: who it is, and its time to read (readBudget; rx.md,
 // Read budget).
 struct ReadingStation {
