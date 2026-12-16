@@ -34,33 +34,45 @@ std::optional<fec::CodeSpec> expectedCode(const wire::FrameBody& body,
 }  // namespace
 
 ControlCheck::ControlCheck(Acceptance kind, wire::StationHash me, wire::StationHash peer,
-                           std::optional<wire::ControlCode> short_code)
-    : kind_(kind), me_(me), key_(wire::pairKey(peer, me)), short_code_(short_code) {}
+                           std::optional<wire::ControlCode> short_code, CallKeys keys)
+    : kind_(kind),
+      me_(me),
+      own_key_(keys.own),
+      key_(wire::callPairKey(peer, me, keys.callee)),
+      request_key_(wire::callPairKey(peer, me, keys.own)),
+      short_code_(short_code) {}
 
 bool ControlCheck::operator()(std::span<const std::uint8_t> info, const fec::CodeSpec& code) const {
     if (kind_ == Acceptance::None) return false;
     if (kind_ == Acceptance::FirstContact) {
         // A callee waiting for frame 3 takes the full Connect too: the caller's fallback.
         if (short_code_ && shortFirstContact(info, code)) return true;
-        return wire::firstContactAccepts(info, &me_) &&
+        const wire::CalledStation station{me_, own_key_};
+        return wire::firstContactAccepts(info, &station) &&
                code == tx::controlCode(tx::kControlModulation, wire::kLongContentBytes);
     }
-    if (!wire::infoBlockAccepts(info, &key_)) return false;
+    if (info.size() <= wire::kCrcBytes) return false;
+    const std::uint32_t key = wire::keyOfBlock(info);
+    if (key != key_ && key != request_key_) return false;
     const std::optional<wire::ControlFrame> frame = frameOf(info);
     if (!frame) return false;
+    // A call request passes only sealed to this station; every other frame only under the call's.
+    const bool request = std::holds_alternative<wire::Connect>(frame->body);
+    if (key != (request ? request_key_ : key_)) return false;
     const auto expected = expectedCode(frame->body, short_code_);
     return expected && code == *expected;
 }
 
 // The caller is unknown until frame 3: the block names its sender, and its CRC must pass under
-// that sender's pair key with this station, as a long first contact's does.
+// that sender's pair key with this station bound to this station's callsign, as a long first
+// contact's does: a twin of this station's hash fails it.
 bool ControlCheck::shortFirstContact(std::span<const std::uint8_t> info,
                                      const fec::CodeSpec& code) const {
     if (info.size() != wire::kShortContentBytes + wire::kCrcBytes) return false;
     const std::optional<wire::ControlFrame> frame = frameOf(info);
     if (!frame || frame->to != me_ || !std::holds_alternative<wire::ShortConnect>(frame->body))
         return false;
-    const std::uint32_t key = wire::pairKey(frame->from, me_);
+    const std::uint32_t key = wire::callPairKey(frame->from, me_, own_key_);
     if (!wire::infoBlockAccepts(info, &key)) return false;
     const auto expected = expectedCode(frame->body, short_code_);
     return expected && code == *expected;

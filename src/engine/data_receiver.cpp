@@ -119,9 +119,9 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
                            std::optional<rx::ReadBudget> read_budget)
     : me_(me),
       peer_(setup.peer),
-      control_(session::Acceptance::FromPeer, me, setup.peer, std::nullopt),
-      data_key_(wire::dataKey(wire::pairKey(setup.peer, me), setup.seq)),
-      ack_key_(wire::ackKey(wire::pairKey(me, setup.peer), setup.seq)),
+      control_(session::Acceptance::FromPeer, me, setup.peer, std::nullopt, setup.keys),
+      data_key_(wire::dataKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
+      ack_key_(wire::ackKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},
       // The sender's burst in this station's samples: its nominal length converted once with the
       // clock ratio rx captured at its chirp, rounded to the nearest sample (engine.md; Codex on

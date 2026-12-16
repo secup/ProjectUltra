@@ -144,11 +144,18 @@ std::optional<ControlFrame> parseControl(std::span<const std::uint8_t> in);
 inline constexpr float kMinFrameSnrDb = -20.0F;
 inline constexpr float kMaxFrameSnrDb = 43.75F;
 
+// A station as a Connect's check sees it: its hash (never a reserved one) and its callsignKey.
+struct CalledStation {
+    StationHash me;
+    std::uint32_t key;
+};
+
 // The check of a station that is in no session: whether a candidate block is a Connect addressed
-// to it. `me` must point to the station's own hash, never a reserved one. The key is the pair key
-// of the Connect's own claimed sender (bytes 3-5) and this station; the CRC then confirms the
-// sender, and the whole Connect must parse, its callsign hashing to that sender. Its signature fits
-// fec's InfoCheck, with `me` (a const StationHash*) as the context.
-bool firstContactAccepts(std::span<const std::uint8_t> block, const void* me);
+// to it. The key is the call pair key of the Connect's own claimed sender (bytes 3-5) and this
+// station, bound to this station's callsign (callPairKey): the CRC then confirms the sender and
+// that the caller called this callsign, not a twin of its hash; the whole Connect must parse, its
+// callsign hashing to that sender. Its signature fits fec's InfoCheck, with a const
+// CalledStation* as the context.
+bool firstContactAccepts(std::span<const std::uint8_t> block, const void* station);
 
 }  // namespace ultra::wire

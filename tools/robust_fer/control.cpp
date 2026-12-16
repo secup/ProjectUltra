@@ -52,7 +52,7 @@ wire::FrameBody bodyOf(CallCase kind, const wire::Callsign& sender) {
 std::vector<float> callAudio(const wire::ControlFrame& frame) {
     constexpr Modulation kModem = tx::kControlModulation;
     tx::TxJob job;
-    auto encoded = tx::controlTxFrame(frame, kModem, std::nullopt);
+    auto encoded = tx::controlTxFrame(frame, kModem, std::nullopt, calleeKey());
     if (!encoded) throw std::runtime_error("control frame has no code");
     job.frames.push_back(std::move(*encoded));
     const SampleTime length = tx::robustFrameSamples(kModem, job.frames.front().air_bits);
@@ -93,8 +93,12 @@ std::vector<std::uint8_t> controlBlock(const wire::ControlFrame& frame) {
     std::vector<std::uint8_t> content(wire::controlContentBytes(frame.body));
     wire::packControl(frame, content);
     std::vector<std::uint8_t> block(content.size() + wire::kCrcBytes);
-    wire::sealInfoBlock(content, wire::pairKey(frame.from, frame.to), block);
+    wire::sealInfoBlock(content, wire::callPairKey(frame.from, frame.to, calleeKey()), block);
     return block;
+}
+
+std::uint32_t calleeKey() {
+    return wire::callsignKey(stationCall(kReceiver));
 }
 
 ControlResult judgeControl(const Reception& heard, std::span<const std::uint8_t> sent,
@@ -136,14 +140,16 @@ ControlResult ControlRunner::run(std::uint64_t seed) const {
     const bool reply = kind == CallCase::Answer;
     const auto sender = stationCall(reply ? kReceiver : kSender);
     const auto peer = wire::hashCallsign(sender);
-    const auto me = wire::hashCallsign(stationCall(reply ? kSender : kReceiver));
+    const auto me_call = stationCall(reply ? kSender : kReceiver);
+    const auto me = wire::hashCallsign(me_call);
     const auto seq =
         static_cast<std::uint16_t>(sim::Random(seed).child("information").next() >> 48U);
     const bool first = kind == CallCase::Connect || kind == CallCase::Listen;
     const engine::AcceptanceRequest request{
         .kind = first ? session::Acceptance::FirstContact : session::Acceptance::FromPeer,
         .peer = first ? wire::kNoStation : peer,
-        .call_seq = seq};
+        .call_seq = seq,
+        .keys = {wire::callsignKey(me_call), calleeKey()}};
     engine::StationSettings settings{};
     settings.decode_costs = engine::kSlowestStationDecodeCosts;
     settings.decode_bound = settings.decode_costs.ofdm.read;

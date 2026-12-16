@@ -61,7 +61,7 @@ void CallControl::heardSignature(const HeardSignature& heard) {
 void CallControl::onCallSignature(const HeardSignature& heard) {
     if (!takesSignatureCalls() || heard.signature.station != me_) return;
     endExchange();
-    state_ = CallState::Answered;
+    becomeAnswerer();
     short_ = ShortStep::Answering;
     peer_ = wire::kNoStation;
     last_peer_start_ = heard.start;

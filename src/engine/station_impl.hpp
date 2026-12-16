@@ -67,6 +67,7 @@ struct AcceptanceRequest {
     // the callee whose answer is awaited (kNoStation: none).
     bool signature_calls = false;
     wire::StationHash answer_from = wire::kNoStation;
+    session::CallKeys keys{};  // the station's and its call's (session::CallControl::keys)
 };
 
 // Anything else control asks of the receiver side, applied in order before its next push: a call's

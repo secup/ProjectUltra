@@ -98,12 +98,14 @@ struct Call {
     wire::StationHash from = wire::hashCallsign(caller.callsign);
     wire::StationHash to = wire::hashCallsign(peer.callsign);
     std::uint16_t seq = 0;
+    session::CallKeys keys{};  // the caller's: its call's callee is W1AW
 
     Call() {
         session::CallControl call(
             {.me = caller.callsign, .seed = caller.seed, .data_rung = kFirst});
         call.call(peer.callsign);
         seq = call.callSeq();
+        keys = call.keys();
     }
 };
 
@@ -114,6 +116,7 @@ std::vector<rx::RxEvent> readBurst(const Call& call, std::span<const float> audi
     setup.first_rung = kFirst;
     setup.peer = call.from;
     setup.seq = call.seq;
+    setup.keys = {call.keys.callee, call.keys.callee};  // W1AW answering its own call
     const DataReceiver data(setup, call.to);
     const auto shapes = stationShapes();
     rx::RobustReceiver reader(sync::kWideChirp, shapes, data.expectation().accepts);
@@ -239,7 +242,8 @@ struct Transfer {
         checkTiming(head, start, turn.sent);
         auto audio = std::span(b.air).subspan(static_cast<std::size_t>(start),
                                               static_cast<std::size_t>(end - start));
-        const auto key = wire::ackKey(wire::pairKey(call.to, call.from), call.seq);
+        const auto key =
+            wire::ackKey(wire::callPairKey(call.to, call.from, call.keys.callee), call.seq);
         auto word = readAck(audio, key);
         CHECK(word.has_value());
         if (!word || word->type != wire::AckType::Ack) return false;

@@ -28,6 +28,8 @@ namespace {
 constexpr wire::StationHash kA{0x1234};
 constexpr wire::StationHash kB{0x5678};
 constexpr std::uint16_t kSeq = 77;
+// The call's keys: the callee's callsign key, arbitrary here (the test seals both ends itself).
+constexpr session::CallKeys kKeys{0x5EA1ED01U, 0x5EA1ED01U};
 constexpr RungCode kRung5{5};
 constexpr RungCode kRung6{6};
 constexpr double kPeak = 0.5;
@@ -41,7 +43,8 @@ session::DataSetup callerAt(RungCode rung) {
                               .deaf_after = 4800,
                               .peer_deaf_after = 9600,
                               .peer_free_at = 600000,
-                              .peer_frame_start = 100000};
+                              .peer_frame_start = 100000,
+                              .keys = kKeys};
 }
 
 std::vector<std::uint8_t> fileOf(std::size_t bytes) {
@@ -57,7 +60,7 @@ rx::AckEvent ackHolding(std::uint16_t held, RungCode rung) {
     for (std::uint16_t seq = 0; seq < held; ++seq)
         (void)receiver.receive(seq, {.offset = 0, .bytes = {}});
     const auto block = wire::sealAck(receiver.ack(rung, wire::DriveAdvice::Hold),
-                                     wire::ackKey(wire::pairKey(kB, kA), kSeq));
+                                     wire::ackKey(wire::callPairKey(kB, kA, kKeys.callee), kSeq));
     rx::AckEvent event{};
     event.decoded = true;
     event.info.assign(block.begin(), block.end());

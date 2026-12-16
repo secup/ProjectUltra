@@ -44,7 +44,8 @@ rx::KnownBlock signatureKnown(wire::SignatureKind kind, wire::StationHash statio
 }  // namespace
 
 rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station) {
-    const session::ControlCheck control(request.kind, station.me, request.peer, request.short_code);
+    const session::ControlCheck control(request.kind, station.me, request.peer, request.short_code,
+                                        request.keys);
     const session::SignatureCheck signatures(station.me, request.signature_calls,
                                              request.answer_from);
     rx::Expectation expectation{.accepts = control, .known = {}, .read_budget = station.budget};

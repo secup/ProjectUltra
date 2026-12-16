@@ -61,7 +61,7 @@ ULTRA_TEST(aHangUpWithTheAnswerOnTheAirStillEndsTheCall) {
             const std::optional<tx::TxJob> job = b.control.takeJob();
             CHECK(job.has_value());
             if (!job) continue;
-            answer = airOf(*job, start, wire::pairKey(b.hash, a.hash));
+            answer = airOf(*job, start, wire::callPairKey(b.hash, a.hash, b.control.keys().callee));
             start = answer->end + kDeafAfter;
         }
         b.control.hangUp();
