@@ -32,22 +32,23 @@ enum class Threading : std::uint8_t {
     Threads,
 };
 
-// The most a station takes, in samples of real time, at worst: one OFDM read after a member's last
-// sample (a front end and a refused decode, per CFO hypothesis), and the re-read of a failed one;
-// the robust DATA frame's read (every shape's first decode) and each further demapping pass.
+// The most a station takes, in samples of real time, at worst: rx's own costs, an OFDM member's
+// read and re-read, and each robust modem's read and further pass (its row of the robust-modem
+// table).
 struct DecodeCosts {
-    SampleTime read_bound = 0;
-    SampleTime reread_bound = 0;
-    SampleTime robust_read_bound = 0;
-    SampleTime robust_pass_bound = 0;
+    rx::OfdmReadCosts ofdm{};
+    rx::RobustCostTable robust{};
 };
 
 // The slowest supported station's (a Pi 5), measured loaded and scaled to its throttled clock
-// (engine.md, Decode costs).
-inline constexpr DecodeCosts kSlowestStationDecodeCosts{.read_bound = 18'144,
-                                                        .reread_bound = 19'152,
-                                                        .robust_read_bound = 3'541,
-                                                        .robust_pass_bound = 339};
+// (engine.md, Decode costs). Robust rows in phy::kRobustModulations' order: 16-FSK, DBPSK, DQPSK,
+// spread; DBPSK's and DQPSK's are 16-FSK's until they are timed.
+inline constexpr DecodeCosts kSlowestStationDecodeCosts{
+    .ofdm = {.read = 18'144, .reread = 19'152},
+    .robust = {{{.read = 3'541, .pass = 339},
+                {.read = 3'541, .pass = 339},
+                {.read = 3'541, .pass = 339},
+                {.read = 13'838, .pass = 785}}}};
 
 struct StationSettings {
     wire::Callsign callsign;

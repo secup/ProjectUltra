@@ -13,7 +13,9 @@
 #include "dsp/resampler.hpp"
 #include "engine/station_impl.hpp"
 #include "fec/codec.hpp"
+#include "phy/robust_family.hpp"
 #include "rx/ack_receiver.hpp"
+#include "rx/read_budget.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
@@ -145,9 +147,13 @@ ULTRA_TEST(theCallsFramesAreReadWithinTheStationsBudget) {
         CHECK(expected.read_budget.has_value());
         if (!expected.read_budget) continue;
         CHECK(expected.read_budget->decode_bound == slow.decode_bound);
-        CHECK(expected.read_budget->robust.read == slow.decode_costs.robust_read_bound);
-        CHECK(expected.read_budget->robust.pass == slow.decode_costs.robust_pass_bound);
-        CHECK(expected.read_budget->ofdm.read == slow.decode_costs.read_bound);
+        // The whole table: rx charges each frame its own modem's row.
+        for (std::size_t row = 0; row < phy::kRobustModulations.size(); ++row)
+            CHECK(expected.read_budget->robust.at(row).read ==
+                      slow.decode_costs.robust.at(row).read &&
+                  expected.read_budget->robust.at(row).pass ==
+                      slow.decode_costs.robust.at(row).pass);
+        CHECK(expected.read_budget->ofdm.read == slow.decode_costs.ofdm.read);
         CHECK(expected.known.empty() && !expected.burst && !expected.ofdm_burst);
     }
 }

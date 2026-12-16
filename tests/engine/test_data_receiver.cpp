@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
@@ -138,9 +139,11 @@ ULTRA_TEST(aFrameOfAnUnadoptedEpochIsStagedNotDelivered) {
 // Every expectation a call gives rx carries the station's read budget, on a robust call and an OFDM
 // one alike; given none, every read runs.
 ULTRA_TEST(everyExpectationCarriesTheStationsReadBudget) {
-    const rx::ReadBudget budget{.decode_bound = 18'144,
-                                .ofdm = {.read = 18'000, .reread = 19'000},
-                                .robust = {.read = 3'541, .pass = 339}};
+    // A distinct read and pass in every row, so a row carried to the wrong place cannot pass.
+    rx::ReadBudget budget{.decode_bound = 18'144, .ofdm = {.read = 18'000, .reread = 19'000}};
+    for (std::size_t row = 0; row < budget.robust.size(); ++row)
+        budget.robust.at(row) = {.read = 3'000 + static_cast<SampleTime>(row),
+                                 .pass = 300 + static_cast<SampleTime>(row)};
     session::DataSetup ofdm = answererSetup();
     ofdm.first_rung = phy::kOfdmDataRungs.front();
     for (const session::DataSetup& setup : {answererSetup(), ofdm}) {
@@ -151,8 +154,9 @@ ULTRA_TEST(everyExpectationCarriesTheStationsReadBudget) {
             CHECK(carried->decode_bound == budget.decode_bound);
             CHECK(carried->ofdm.read == budget.ofdm.read);
             CHECK(carried->ofdm.reread == budget.ofdm.reread);
-            CHECK(carried->robust.read == budget.robust.read);
-            CHECK(carried->robust.pass == budget.robust.pass);
+            for (std::size_t row = 0; row < budget.robust.size(); ++row)
+                CHECK(carried->robust.at(row).read == budget.robust.at(row).read &&
+                      carried->robust.at(row).pass == budget.robust.at(row).pass);
         }
         const engine::DataReceiver free(setup, kB);
         CHECK(!free.expectation().read_budget);
