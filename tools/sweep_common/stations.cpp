@@ -93,7 +93,8 @@ engine::StationSettings stationSettings(const char* callsign, const sim::Station
     settings.callsign = wire::makeCallsign(callsign).value_or(wire::Callsign{});
     settings.peak = kPeak;
     settings.keying = stationKeying(config.keying, config.card);
-    settings.decode_bound = kDecodeBound;
+    settings.decode_costs = engine::kSlowestStationDecodeCosts;
+    settings.decode_bound = settings.decode_costs.ofdm.read;
     settings.seed = seed;
     return settings;
 }
