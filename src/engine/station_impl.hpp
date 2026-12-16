@@ -271,6 +271,9 @@ struct StationCore::Impl {
     std::thread control_thread;
 };
 
+// The most a short-call station's chirp detector may lag a signature (session::maxReportLag of
+// the call's length): rx's bound, none while short calls are off (it costs the detector work).
+std::optional<SampleTime> shortCallReportLag(const StationSettings& settings);
 std::vector<rx::RobustShape> controlShapes();
 std::vector<rx::RobustShape> shortCallShapes();
 std::vector<rx::RobustShape> stationShapes();

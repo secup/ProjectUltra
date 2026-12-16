@@ -82,7 +82,8 @@ StationCore::Impl::Impl(const StationSettings& s)
       playout(s.keying, kQueuedKeyDowns),
       shapes(stationShapes()),
       receiver(sync::kWideChirp, shapes,
-               session::ControlCheck(session::Acceptance::None, me, me, std::nullopt)),
+               session::ControlCheck(session::Acceptance::None, me, me, std::nullopt),
+               shortCallReportLag(s)),
       render_cache(s.peak) {
     assert(validStationSettings(s));
     if (s.trace_capacity > 0)
