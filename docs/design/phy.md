@@ -412,11 +412,12 @@ slot in 8), the slot holds two frames:
 | | 4 chips a coded bit, rate 3/14 | 8 chips a coded bit, rate 3/7 (`kRungs[1]`) |
 | --- | --- | --- |
 | Air bits, slots | 2240 in 2560 slots of 2 ms | 1120 in 1280 slots of 4 ms |
-| The code | rung 1's: the rate-1/3 mother code's 1452 bits once, 788 twice | 1120 of the 1452 sent, each at twice the energy |
+| The code | rung 1's: the rate-1/3 mother code's 1452 bits once, 788 twice | another rate-matching of the same mother code: 480 systematic, 314 + 314 parity and the 12 tails sent, 332 parity omitted |
+| Pilots a frame | 320 of 2 ms | 160 of 4 ms (rung 1: 320 of 4 ms) |
 | BI-AWGN limit (channel SNR, pilots included) [C] | -14.29 dB | -14.01 dB |
 | AWGN S50 / S10 [M] | -13.36 / -12.91 dB | -13.15 / -12.70 dB |
 | ITU Poor S50 / S10 [M] | -11.79 / -9.77 dB | -11.37 / -9.77 dB |
-| A coded bit on a given channel | half a rung-1 bit's energy | a rung-1 bit's |
+| A coded bit's energy on a given channel | half a rung-1 bit's | a rung-1 bit's |
 | Modem code | a second spreading factor | none |
 
 [M]: robust_fer, 100 frames a point on the same frames (seeds 74001-74100), a design probe, not the
@@ -425,19 +426,32 @@ comparison; the 4-chip frame was a scratch build (`kSpreadSlotChips` 4, blocks o
 over the frame's bits at their energies.
 
 Why 8 chips:
-- The 4-chip frame's edge is the puncturing the 8-chip frame needs (332 of 1452 bits unsent):
-  0.28 dB at the limit, 0.21 dB measured on AWGN, 0.42 dB at Poor's S50 and none at its S10.
+- The 4-chip frame's edge is the rate-matching the 8-chip frame needs (332 parity bits of the
+  1452 omitted): 0.28 dB at the limit, 0.21 dB measured on AWGN, 0.42 dB at Poor's S50 and none at
+  its S10. The rate-matching and the channel permutation follow the air length
+  (`fec::buildTurboTables(K, N)`), so a rung-2 air position carries no fixed rung-1 decoder slot:
+  rung 2 is not a shortened rung-1 frame.
 - Tracking, path search, the reference and the clip do not choose. Both keep the chips (band, path
   resolution, constant envelope) and the pilots' energy per second, so the channel estimate over
   ITU Poor's coherence time is the same. A 4-chip slot despreads the other paths' energy at a
   processing gain of 4 (6 dB) against 8 (9 dB), both far under the noise at these SNRs (a chip's
   SNR is about -11 dB there).
-- One modem at one spreading factor: a rung-2 soft bit reads as a rung-1 soft bit on the same
-  channel, so rate predicts either rung from the other's frames by their bit information, its
-  same-modulation path (rate.md). A 4-chip bit carries half the energy: rate would read it through
-  a second modulation and a carrier-SNR shift, the cross-modulation prediction the M3 preview's
-  rung-1-to-2 losses came from. The 4-chip frame would also need the spreading factor per table
-  row (geometry, blocks, pilot blocks, search, tracker) and a cost row of its own.
+- One modem at one spreading factor: a rung-2 coded bit carries a rung-1 coded bit's energy, so
+  rate reads both rungs on its same-modulation path, by bit information (rate.md). A 4-chip bit
+  carries half the energy: rate would read it through a second modulation and a carrier-SNR shift,
+  the cross-modulation prediction the M3 preview's rung-1-to-2 losses came from. The 4-chip frame
+  would also need the spreading factor per table row (geometry, blocks, pilot blocks, search,
+  tracker) and a cost row of its own.
+- The same energy a bit is not the same statistics. The frame is half rung 1's length, 160 pilots
+  against 320, and the noise estimate, the drift search (`spread_search.cpp`: `stepsOf`, the
+  `noise_readings`), the smoothing and the fading a frame samples all depend on length: a risk the
+  R2 comparison measures, not a property assumed. On the probe (seeds 74001-74100 on both rungs,
+  paired by seed: each seed's noise and fading draw, over frames of different lengths), the mean
+  bit information of the frames with a reading, rung 2 minus rung 1, was -0.009 and -0.008 at AWGN
+  -13 and -12.5 dB (100 of 100 frames read on each), -0.016 and +0.001 at ITU Poor -11 and -10 dB
+  (94 and 98 read); the mean carrier SNRs were within 0.015 dB on AWGN and 0.21 / 0.14 dB apart on
+  Poor. Whether rung 1's curve carries to rung 2, and whether M3 recovers, are empirical: if R2
+  says switch, rate re-fits rung 2's curves and M3 is re-run before either is claimed.
 - The 8-chip frame reads half rung 1's samples and runs its passes over half the slots.
 
 The R2 comparison against 16-FSK R1/2, registered before it runs (R1's form and rule, rung 2's

@@ -76,8 +76,10 @@ struct Rung {
 
 // Codes are grouped by waveform, slowest first within one. Rungs 1 and 2 are the spread modem's,
 // its 480-bit block in the spread blocks of a 10.24 s and a 5.12 s slot (16-FSK R1/4's and R1/2's
-// airtime): 160 blocks of 14 air bits, 2240 (rate 3/14), and 80, 1120 (rate 3/7). One modem at one
-// spreading factor, so a soft bit reads alike on either rung (phy.md, Rung 2 on the spread modem).
+// airtime): 160 blocks of 14 air bits, 2240 (rate 3/14), and 80, 1120 (rate 3/7), two
+// rate-matchings of one mother code. One modem at one spreading factor: a coded bit carries the
+// same energy on either rung, in a frame of half the pilots on rung 2 (phy.md, Rung 2 on the
+// spread modem).
 inline constexpr std::array<Rung, 13> kRungs = {{
     {{1}, Waveform::Spread, Modulation::Spread, {3, 14}},
     {{2}, Waveform::Spread, Modulation::Spread, {3, 7}},
