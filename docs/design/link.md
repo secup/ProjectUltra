@@ -566,9 +566,11 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   in the epoch it names, `ArqSender::onAck`), `ArqReceiver::adopt` and `receiveIn` (adoption
   once per epoch, one staged epoch of at most `W` frames), and `SenderTurns`' capacity rule: a
   command or a step-down between rungs of different capacities re-cuts, a refused re-cut keeps
-  the rung, and the mark flips only at a change touching a robust rung. On an OFDM call the
-  sender steps down on its own to rung 4 and no further: the step to rung 3 is the crossing
-  (M5 S6). The engine's sender cuts each burst at its own rung's block and its descriptor
+  the rung, and the mark flips only at a change touching a robust rung. A call has no type
+  (M5 S6): any catalog rung may be commanded, and the sender's own step-down goes from the
+  lowest OFDM rung across to rung 3 and on to rung 1, the floor of every call. An up-crossing
+  is on probation: until a usable word answers at the new waveform, one unanswered window steps
+  the sender back to the rung it left (`SenderTurns`, `crossesUp`). The engine's sender cuts each burst at its own rung's block and its descriptor
   carries the newest epoch and its first seq; the receiver adopts from each decoded descriptor,
   takes a member's block from its shape, and a decoded descriptor proves the burst's rung. The
   tests: `tests/link/test_arq_epochs.cpp` (Codex's ARQ-boundary table, across the wrap),

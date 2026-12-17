@@ -58,7 +58,9 @@ class RungCommander {
     // Between OFDM rungs the mark stays, so nothing tells a missed command from one still on its
     // way: each decoded descriptor settles its burst, and the command it did not carry is retired.
     // rate commands again only on that burst's own evidence, so every climb on the air has its own
-    // eligible burst behind it (link.md, One command outstanding). Robust rungs never call it.
+    // eligible burst behind it (link.md, One command outstanding). On a robust rung only a
+    // crossing up that did not happen retires one (the engine's ControllerSide): rate's wait
+    // before the next try is the back-off.
     void retire() { outstanding_.reset(); }
 
     // The ACK's rung word: the outstanding command, or kNoRung. Never the rung the commander holds

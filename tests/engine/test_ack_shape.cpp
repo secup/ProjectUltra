@@ -317,20 +317,23 @@ ULTRA_TEST(aBlockedRecutKeepsTheUnconfirmedBurstsAckLength) {
     miss(sender, kUpper);
 }
 
+// A drop of two rungs whose command is lost: the sender steps through every rung between on its
+// own, each with its own reply, across to the robust rungs and down to rung 1, the floor of every
+// call, where its sends run out.
 ULTRA_TEST(aLostMultiRungDropDoesNotSkipTheIntermediateReply) {
-    constexpr RungCode kFloor{4};
+    constexpr RungCode kDropped{4};
     DataReceiver receiver(setupFor(kUpper, session::CallRole::Answerer), kPeer, nullptr,
-                          requestMove(kFloor));
+                          requestMove(kDropped));
     const auto dropped = reportBurst(receiver, kUpper, 100000, Proof::Descriptor).ack;
-    CHECK(dropped && dropped->word.rung == kFloor);
+    CHECK(dropped && dropped->word.rung == kDropped);
     CHECK(dropped && dropped->shape && dropped->shape->code == tx::ackShapeFor(kUpper).code);
     DataSender sender(setupFor(kUpper, session::CallRole::Caller), kSender,
                       std::vector<std::uint8_t>(16));
-    for (const RungCode rung : {kUpper, kLower})
+    for (const RungCode rung : {kUpper, kLower, kDropped, RungCode{3}, RungCode{2}})
         for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n)
             miss(sender, rung);
     for (int n = 0; n < link::kMaxSends; ++n)
-        miss(sender, kFloor);
+        miss(sender, RungCode{1});
     CHECK(!sender.nextJob(0));
     CHECK(sender.failed() && !sender.done() && !sender.withoutProgress());
 }

@@ -10,6 +10,8 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "link/arq.hpp"
+#include "link/file_stream.hpp"
 #include "link/stream_piece.hpp"
 #include "link/turns.hpp"
 
@@ -54,6 +56,30 @@ inline SampleTime lengthOf(RungCode rung) {
     if (rung == kRung1) return kChirp + 2 * kSlot + 1024;
     if (rung == kRung2) return kChirp + 3 * kSlot + 1024;
     return kChirp + 6 * (kSlot / 2) + 7168;  // a length of its own, so a wrong rung shows
+}
+
+// One burst of `turns`, sent at its plan and missed: no usable word in its window.
+inline std::optional<ultra::link::BurstPlan> unheardTurn(ultra::link::SenderTurns& turns) {
+    std::optional<ultra::link::BurstPlan> plan = turns.next(0);
+    if (!plan) return plan;
+    turns.sent(plan->not_before + lengthOf(plan->rung));
+    turns.missed(kAckSamples);
+    return plan;
+}
+
+// Crossing fixtures: the robust rungs share one block of 1 byte, OFDM rung r's frames carry
+// 2(r - 3) bytes (SenderRungs' capacity).
+inline std::size_t capacityOf(RungCode rung) {
+    return rung.value <= 3 ? 1U : 2U * static_cast<std::size_t>(rung.value - 3);
+}
+
+// Queues a 400-byte file cut at `first`'s capacity.
+inline void queueFile(ultra::link::ArqSender& arq, RungCode first) {
+    std::vector<std::uint8_t> file(400);
+    for (std::size_t i = 0; i < file.size(); ++i)
+        file[i] = static_cast<std::uint8_t>(i);
+    for (ultra::link::StreamPiece& piece : ultra::link::cutFile(file, capacityOf(first)))
+        arq.push(std::move(piece));
 }
 
 }  // namespace link_fixture

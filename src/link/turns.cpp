@@ -15,12 +15,15 @@ bool isOfdm(RungCode rung) {
 
 }  // namespace
 
+bool crossesUp(RungCode from, RungCode to) {
+    return !isOfdm(from) && isOfdm(to);
+}
+
 SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, SenderRungs rungs,
                          WindowRule window_for, SampleTime peer_free_at)
     : arq_(arq),
       timing_(timing),
       rung_(rungs.first),
-      floor_(rungs.floor),
       capacity_(std::move(rungs.capacity)),
       window_for_(std::move(window_for)),
       free_at_(peer_free_at) {
@@ -79,6 +82,7 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     }
     fate_ = AckFate::Applied;
     unheard_ = 0;
+    probation_.reset();
     // The peer heard us and moved the call (a fade at an up step ends in a command back).
     if (word.rung != kNoRung) (void)changeRung(word.rung);
     return true;
@@ -95,6 +99,7 @@ bool SenderTurns::changeRung(RungCode rung) {
     // The mark is the robust rungs' (link.md, Rung changes): between OFDM rungs the burst's
     // descriptor names the rung, and the chirp's order stays.
     if (!isOfdm(rung_) || !isOfdm(rung)) mark_ = !mark_;
+    probation_ = crossesUp(rung_, rung) ? std::optional<RungCode>(rung_) : std::nullopt;
     rung_ = rung;
     unheard_ = 0;
     // The frames' sends at the old rung say nothing about the new one.
@@ -105,9 +110,15 @@ bool SenderTurns::changeRung(RungCode rung) {
 
 void SenderTurns::unheard() {
     // No usable answer twice in a row: no command can reach this sender, so it steps down one
-    // rung on its own (link.md, Timeouts and failure). Its flipped mark tells the receiver, which
-    // tries every robust data shape; the call's floor stops it.
-    if (++unheard_ < kUnheardTurnsToStepDown || rung_.value <= floor_.value) return;
+    // rung on its own (link.md, Timeouts and failure), from the lowest OFDM rung across to rung 3
+    // and on to the slowest. Its flipped mark tells the receiver, which tries every robust data
+    // shape. On probation one window is enough, and the step goes back to the rung it left.
+    ++unheard_;
+    if (probation_) {
+        (void)changeRung(*probation_);
+        return;
+    }
+    if (unheard_ < kUnheardTurnsToStepDown || rung_ == kRungs.front().code) return;
     (void)changeRung(RungCode{static_cast<std::uint8_t>(rung_.value - 1)});
 }
 

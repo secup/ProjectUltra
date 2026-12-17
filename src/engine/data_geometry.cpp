@@ -91,11 +91,11 @@ SampleTime turnSamples(RungCode rung, SampleTime sender_deaf_after, SampleTime a
     return fullBurstSamples(rung) + std::max(acker_ready, decided);
 }
 
-double fullRateBps(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after) {
-    const std::size_t payload_bits =
-        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung))) * 8;
-    const double bits = static_cast<double>(dataWindow(rung) * payload_bits);
-    return bits * kSampleRateHz /
+double fullRate(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after) {
+    const std::size_t frame_bytes =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung)));
+    const double bytes = static_cast<double>(dataWindow(rung) * frame_bytes);
+    return bytes * kSampleRateHz /
            static_cast<double>(turnSamples(rung, sender_deaf_after, acker_deaf_after));
 }
 

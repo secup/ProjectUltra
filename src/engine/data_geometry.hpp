@@ -57,13 +57,17 @@ rx::BurstExpectation burstExpectation(RungCode rung);
 std::size_t framesRenderedAhead(SampleTime air, SampleTime frame_render_bound,
                                 std::size_t candidates);
 
-// rate's FullRate: a full burst's payload bits over one turn, in bits per second. A turn is the
-// burst, then the later of two waits that overlap (Codex on v2-engine-data): the ACK sender ready
-// for the next burst (the data sender's deaf-after and the guard, the rendered ACK, its own
-// deaf-after and the guard), and the data sender's decision (an ACK's sync may start anywhere in
-// its window, so the decision waits for the latest one's end; rx's decision lag, a few ms, is
-// left out). Deaf-afters as announced: `sender` the data sender's, `acker` the ACK sender's.
+// A turn at `rung`: the burst, then the later of two waits that overlap (Codex on
+// v2-engine-data): the ACK sender ready for the next burst (the data sender's deaf-after and the
+// guard, the rendered ACK, its own deaf-after and the guard), and the data sender's decision (an
+// ACK's sync may start anywhere in its window, so the decision waits for the latest one's end;
+// rx's decision lag, a few ms, is left out). Deaf-afters as announced: `sender` the data sender's,
+// `acker` the ACK sender's.
 SampleTime turnSamples(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after);
-double fullRateBps(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after);
+// A rung's full rate, every rung's on one scale (rate.md, The crossing and the connect pick): the
+// stream bytes a full burst carries (its window of frames, each its block's capacity) over one
+// turn, in file bytes per second. Both rate controllers and the short call's pick read it, so a
+// robust and an OFDM rung compare without a conversion.
+double fullRate(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after);
 
 }  // namespace ultra::engine

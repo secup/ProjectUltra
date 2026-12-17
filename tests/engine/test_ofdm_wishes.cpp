@@ -88,7 +88,7 @@ std::optional<rate::OfdmController> controllerAt(RungCode first) {
     if (reducer == nullptr) return std::nullopt;
     rate::PerOfdmRung full_rate{};
     for (std::size_t i = 0; i < full_rate.size(); ++i)
-        full_rate[i] = engine::fullRateBps(phy::kOfdmDataRungs[i], 0, 0) / 8.0;
+        full_rate[i] = engine::fullRate(phy::kOfdmDataRungs[i], 0, 0);
     return rate::OfdmController::make(
         *reducer, {.geometry = engine::kDataOfdmGeometry,
                    .first = first,

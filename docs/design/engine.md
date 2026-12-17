@@ -682,8 +682,9 @@ burst is cut by `nextJob` only after the ACK is decided.
 
 - **The policy.** `StationSettings::ofdm_rate`, a `std::optional<rate::OfdmRatePolicy>` (H, C_sr,
   the bound): absent, an OFDM call holds its first rung. src holds no value; the app's comes from
-  the campaigns, with its provenance in rate.md. `full_rate` per rung is `fullRateBps` / 8 from
-  the call's announced deaf-afters, the peer sending.
+  the campaigns, with its provenance in rate.md. `full_rate` per rung is `fullRate` (file bytes
+  per second, every rung's on one scale: the robust controller reads the same function) from the
+  call's announced deaf-afters, the peer sending.
 - **Scripted wishes (harness only).** `StationSettings::scripted_ofdm_wishes`, for campaign C_sr:
   at the call's n-th settled burst (one that proved a rung, counted from 1), the scripted rung
   goes to `want` in place of the controller's wish, which the controller still computes so its
@@ -721,8 +722,8 @@ The sender (A) records:
 - **Member**, one per slot: the slot, its seq (counted from the transfer's first frame through every
   16-bit wrap), its stream interval, and whether it pads the burst by repeating an earlier slot.
 - **AckDisposition**, exactly one per turn: Applied, OwnRung (a usable word commanding the
-  sender's own rung), Unusable (decoded but refused, by wire or by ARQ), Unobeyable (a rung the call
-  cannot take), Missed (nothing decoded), Closed (the receiver's Close), Expired (decoded past the
+  sender's own rung), Unusable (decoded but refused, by wire or by ARQ; a word naming no catalog
+  rung is wire's refusal: a call has no type, so every catalog rung is obeyed), Missed (nothing decoded), Closed (the receiver's Close), Expired (decoded past the
   link-lost deadline), or Pending (still open when the trace was finished), with the word when one
   decoded.
 - **Acknowledged**: each stream interval that verdict newly acknowledged.

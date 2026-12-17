@@ -59,14 +59,13 @@ enum class TraceRead : std::uint8_t {
 
 enum class TraceDisposition : std::uint8_t {
     None,
-    Applied,     // usable: its mask counted, its command obeyed or none asked
-    OwnRung,     // usable, commanding the sender's own rung: counted as unheard
-    Unusable,    // decoded, refused (wire, or ArqSender: another epoch, a mask past the span)
-    Unobeyable,  // decoded, commanding a rung this call cannot take
-    Missed,      // nothing decoded in the window
-    Closed,      // the receiver's Close: the transfer ended
-    Expired,     // decoded past the link-lost deadline: the transfer ended
-    Pending,     // undecided when the trace was finished (finishTrace)
+    Applied,   // usable: its mask counted, its command obeyed or none asked
+    OwnRung,   // usable, commanding the sender's own rung: counted as unheard
+    Unusable,  // decoded, refused (wire, or ArqSender: another epoch, a mask past the span)
+    Missed,    // nothing decoded in the window
+    Closed,    // the receiver's Close: the transfer ended
+    Expired,   // decoded past the link-lost deadline: the transfer ended
+    Pending,   // undecided when the trace was finished (finishTrace)
 };
 
 inline constexpr SampleTime kTraceUnsetTime = std::numeric_limits<SampleTime>::min();
