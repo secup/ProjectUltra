@@ -115,7 +115,7 @@ const tx::AckShape* ackShapeOf(std::optional<RungCode> proven, RungCode highest)
 }  // namespace
 
 DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me,
-                           const rate::OfdmReducer* reducer, OfdmRateSetup ofdm,
+                           const rate::OfdmReducer* reducer, RateSetup command,
                            std::optional<rx::ReadBudget> read_budget)
     : me_(me),
       peer_(setup.peer),
@@ -137,8 +137,10 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
             rate::ladderOf([timing = timing_](RungCode rung) {
                 return fullRate(rung, timing.peer_deaf_after, timing.my_deaf_after);
             })),
-      wishes_(ofdmController(reducer, ofdm.policy, sideFirst(setup.first_rung, true), timing_),
-              std::move(ofdm.scripted)),
+      commands_(command.commands),
+      wishes_(ofdmController(reducer, command.commands ? command.policy : std::nullopt,
+                             sideFirst(setup.first_rung, true), timing_),
+              std::move(command.scripted)),
       reducer_(reducer),
       read_budget_(read_budget) {
     assert(setup.role == session::CallRole::Answerer);
@@ -289,6 +291,7 @@ void DataReceiver::wish(const std::vector<rx::RxEvent>& events, const std::vecto
                         RungCode read_at, std::optional<RungCode> proven, DataOutcome& outcome) {
     if (isRobust(read_at) == side_.ofdm()) return;
     if (!side_.ofdm()) {
+        if (!commands_) return;
         std::vector<rate::FrameReading> readings;
         for (std::size_t i = 0; i < events.size(); ++i) {
             std::optional<rate::FrameReading> reading = rate::readingOf(events[i], read_at);

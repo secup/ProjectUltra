@@ -178,3 +178,50 @@ ULTRA_TEST(aStepDownPastAnUnheardRung3IsHeardAtRung2) {
     stepDownPastUnheardRung3(std::nullopt);
     stepDownPastUnheardRung3(0);
 }
+
+// Codex on 94322e16: a station that commands nothing (a study's hold arm) still steps down on its
+// lost answers, and its peer follows; the robust side's controller must not then command the
+// climb back on a strong rung-3 burst. With commands, the same bursts request rung 4.
+namespace {
+
+// The rungs the receiver's ACKs command over strong rung-3 bursts after two lost answers: two held
+// (the sender hears the first answer), the first only with commands.
+std::vector<RungCode> commandedAfterStepDown(bool commands) {
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, fileOf(4000));
+    engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung4), kB, nullptr,
+                                  {.commands = commands, .policy = std::nullopt, .scripted = {}});
+    SampleTime at = 0;
+    for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n) {
+        at += 1000000;
+        (void)sendUnanswered(sender, at);
+    }
+    std::vector<RungCode> commanded;
+    for (int burst = 0; burst < (commands ? 1 : 2); ++burst) {
+        const std::optional<tx::TxJob> job = sender.nextJob(0);
+        CHECK(job && job->rung == kRung3);
+        if (!job) break;
+        at += 1000000;
+        (void)sender.sent(at, 0, 0.0);
+        std::optional<engine::AckJob> ack;
+        for (rx::RxEvent& event : heardRobustBurst(*job, at)) {
+            event.evidence.bit_information = 0.95;  // a strong DQPSK burst
+            event.evidence.carrier_snr_db = 16.34;
+            const engine::DataOutcome outcome = receiver.event(event, 0);
+            if (outcome.ack) ack = outcome.ack;
+        }
+        CHECK(ack.has_value());
+        if (!ack) break;
+        commanded.push_back(ack->word.rung);
+        CHECK(sender.answered(heardAck(*ack, at + 10000), 0));
+    }
+    return commanded;
+}
+
+}  // namespace
+
+ULTRA_TEST(aStationThatCommandsNothingNeverCommandsTheClimbBack) {
+    const std::vector<RungCode> held{kNoRung, kNoRung};
+    const std::vector<RungCode> climbing{kRung4};
+    CHECK(commandedAfterStepDown(false) == held);
+    CHECK(commandedAfterStepDown(true) == climbing);
+}

@@ -685,6 +685,11 @@ burst is cut by `nextJob` only after the ACK is decided.
   the campaigns, with its provenance in rate.md. `full_rate` per rung is `fullRate` (file bytes
   per second, every rung's on one scale: the robust controller reads the same function) from the
   call's announced deaf-afters, the peer sending.
+- **No commands (a study's hold arm).** `StationSettings::receiver_commands`, true by default:
+  false, neither side's controller wishes (the robust one would otherwise command a climb back
+  after the sender's own step down), so the ACKs carry no rung but a script's. Proofs, ACK timing
+  and the sender's own recovery (its step down on unheard turns) are unchanged. Leaving out the
+  policy is not this switch: an ordinary call still runs the robust controller.
 - **Scripted wishes (harness only).** `StationSettings::scripted_ofdm_wishes`, for campaign C_sr:
   at the call's n-th settled burst (one that proved a rung, counted from 1), the scripted rung
   goes to `want` in place of the controller's wish, which the controller still computes so its

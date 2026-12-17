@@ -83,9 +83,11 @@ struct DataOutcome {
     std::vector<ScriptedEvent> scripted;
 };
 
-// The station's OFDM rung command (StationSettings::ofdm_rate, scripted_ofdm_wishes): without a
-// policy the call holds its first rung; scripted wishes are a harness's.
-struct OfdmRateSetup {
+// The station's rung command (StationSettings::receiver_commands, ofdm_rate,
+// scripted_ofdm_wishes): without commands neither side's controller wishes, and without a policy
+// an OFDM call holds its rung; scripted wishes are a harness's, sent either way.
+struct RateSetup {
+    bool commands = true;
     std::optional<rate::OfdmRatePolicy> policy;
     std::vector<ScriptedWish> scripted;
 };
@@ -94,10 +96,10 @@ class DataReceiver {
    public:
     // `setup`: the answerer's DataSetup; `me`: this station; `reducer`: the station's for the
     // data geometry, borrowed into every OFDM burst expected (null: no readings, and no
-    // controller); `ofdm`: the OFDM rung command, on an OFDM call; `read_budget`: the station's
+    // controller); `command`: the rung command; `read_budget`: the station's
     // (readBudget), on every expectation, robust or OFDM (none: every read runs).
     DataReceiver(const session::DataSetup& setup, wire::StationHash me,
-                 const rate::OfdmReducer* reducer = nullptr, OfdmRateSetup ofdm = {},
+                 const rate::OfdmReducer* reducer = nullptr, RateSetup command = {},
                  std::optional<rx::ReadBudget> read_budget = std::nullopt);
     // The commander's BurstLength reads this receiver: it stays where it was built.
     DataReceiver(const DataReceiver&) = delete;
@@ -156,6 +158,7 @@ class DataReceiver {
     // type: its first rung only says which side starts.
     ControllerSide side_;
     rate::RobustRate rate_;
+    bool commands_;  // RateSetup::commands: the controllers' wishes reach the ACK
     OfdmWishes wishes_;
     const rate::OfdmReducer* reducer_;
     std::optional<rx::ReadBudget> read_budget_;

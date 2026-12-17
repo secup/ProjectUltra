@@ -109,8 +109,10 @@ DataOutcome reportBurst(DataReceiver& receiver, RungCode sent, SampleTime start,
     return {};
 }
 
-OfdmRateSetup requestMove(RungCode command) {
-    return {.policy = std::nullopt, .scripted = {{.settled_burst = 1, .rung = command}}};
+RateSetup requestMove(RungCode command) {
+    return {.commands = true,
+            .policy = std::nullopt,
+            .scripted = {{.settled_burst = 1, .rung = command}}};
 }
 
 rx::AckEvent hearAck(rx::AckWindow window, const AckJob& ack) {

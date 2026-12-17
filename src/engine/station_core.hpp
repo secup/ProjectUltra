@@ -140,6 +140,10 @@ struct StationSettings {
     // controller's measured H, C_sr and bound. Absent (the default), an OFDM call holds its first
     // rung. No value exists in src: the app's is set from the campaigns (rate.md).
     std::optional<rate::OfdmRatePolicy> ofdm_rate;
+    // Whether this station, receiving, commands the sender's rung (both sides' controllers). Off,
+    // a study's hold arm: the ACKs carry no wish but a script's, and the sender moves only on its
+    // own recovery (steps down on lost answers).
+    bool receiver_commands = true;
     // A harness's scripted wishes (campaign C_sr, never the app's): see ScriptedWish.
     std::vector<ScriptedWish> scripted_ofdm_wishes;
 };

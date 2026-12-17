@@ -287,8 +287,9 @@ rx::RxEvent failedMember(RungCode rung, SampleTime start, std::size_t slot) {
 // still settles its rung: the receiver expects the next burst there, answers nothing, and a
 // scripted wish back to the rung left is a command (Codex, on the scripted-wish harness).
 ULTRA_TEST(aDescriptorAloneMovesTheExpectedRungAndAnswersNothing) {
-    engine::DataReceiver receiver(answererAt(kSix), wire::StationHash{0x5678}, nullptr,
-                                  {std::nullopt, {{1, kSeven}, {2, kSix}}});
+    engine::DataReceiver receiver(
+        answererAt(kSix), wire::StationHash{0x5678}, nullptr,
+        {.commands = true, .policy = std::nullopt, .scripted = {{1, kSeven}, {2, kSix}}});
     constexpr SampleTime kFirst = 1000000;
     engine::DataOutcome outcome = receiver.event(descriptorAt(kSix, kFirst, false), 0);
     for (std::size_t i = 0; i < engine::dataWindow(kSix); ++i)
