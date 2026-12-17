@@ -6,16 +6,25 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "phy/ofdm.hpp"
 #include "sync/chirp.hpp"
+#include "tx/ofdm_air.hpp"
 
 namespace ultra::tx {
 
 class OfdmRenderCache;
+
+// An OfdmBurst job's shape and its frames' air bits: every frame one member of the job's rung and
+// geometry.
+struct OfdmJobFrames {
+    phy::OfdmTables tables;
+    std::vector<std::vector<std::uint8_t>> airs;
+};
 
 // One frame's coded air bits, packed MSB-first as fec::Codec::encode writes them, a whole number
 // of symbols of `modulation` (phy::robustAirBits).
@@ -71,5 +80,38 @@ std::vector<float> voxLeadIn(std::size_t samples, double peak);
 std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in);
 // The same audio, an OfdmBurst's frames taken from `cache` where it holds them (at its peak).
 std::vector<float> renderJob(const TxJob& job, std::size_t lead_in, OfdmRenderCache& cache);
+
+// An OfdmBurst job's frames, a frame at a time, for a stream (tx.md, The stream): the head, then
+// every member after it, each from `cache` (rendered there if not held). The cache must outlive
+// the feed; creating it begins a burst in the cache.
+class OfdmJobFeed {
+   public:
+    OfdmJobFeed(const TxJob& job, OfdmRenderCache& cache);
+
+    bool done() const { return next_ == frame_ends_.size(); }
+    // The next frame, rendered if the cache does not hold it.
+    OfdmFrameOnAir next();
+    // Where each frame ends in the stream's samples (the burst's own, from the filter's precursor
+    // on), the last at the burst's whole length: what a stream needs before it can release a core.
+    std::span<const std::size_t> frameEnds() const { return frame_ends_; }
+    // The burst's announced length (ofdmBurstLayout's total): the stream ends there unless it
+    // stops.
+    std::size_t samples() const { return frame_ends_.back(); }
+    double peak() const;
+    const phy::OfdmGeometry& geometry() const { return *job_geometry_; }
+
+   private:
+    OfdmJobFeed(const TxJob& job, OfdmRenderCache& cache, OfdmJobFrames frames);
+
+    phy::OfdmTables tables_;
+    RungCode rung_;
+    std::vector<std::vector<std::uint8_t>> airs_;
+    std::vector<std::uint8_t> descriptor_;
+    sync::ChirpOrder order_;
+    const phy::OfdmGeometry* job_geometry_;
+    OfdmRenderCache* cache_;
+    std::vector<std::size_t> frame_ends_;
+    std::size_t next_ = 0;
+};
 
 }  // namespace ultra::tx

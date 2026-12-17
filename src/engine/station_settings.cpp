@@ -29,7 +29,8 @@ bool validStationSettings(const StationSettings& settings) {
         first_read = std::max(first_read, row.read);
     }
     if (!costs_valid || settings.decode_bound < first_read || settings.render_bound < 0 ||
-        settings.frame_render_bound <= 0)
+        settings.frame_render_bound <= 0 || settings.render_costs.frame < 0 ||
+        (settings.render_costs.stall && settings.render_costs.stall->cost < 0))
         return false;
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
     if (!settings.ofdm_rate) return true;
@@ -101,6 +102,13 @@ bool validKeying(const audio::KeyingTiming& k, SampleTime period) {
 }
 
 }  // namespace
+
+SampleTime renderAllowance(const StationSettings& settings, SampleTime period) {
+    SampleTime left = session::kMaxAnswerLateness;
+    for (const SampleTime term : answerTerms(settings, period).path)
+        left -= term;
+    return left;
+}
 
 SampleTime answerLateness(const StationSettings& settings, SampleTime period) {
     const AnswerTerms terms = answerTerms(settings, period);

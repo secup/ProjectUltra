@@ -20,6 +20,13 @@
 
 namespace ultra::tx {
 
+// How far past a core's end a stream's frames must reach before next() can release that core
+// (unless the burst is finished), for a band of `taps` taps: the core's read and stop
+// (kCertifiedGuard or the stop's reach), the filter's precursor, then the join stretch that may
+// straddle them limited whole (the join, its correction's reach either side, and its read). An
+// upper bound, for a sender timing its render (engine's BurstPump).
+std::size_t streamLookahead(std::size_t taps);
+
 class BurstStream {
    public:
     // `peak`: the PEP every core certifies against; the joins are limited to limitLevel's level of

@@ -46,6 +46,28 @@ inline constexpr DecodeCosts kSlowestStationDecodeCosts{
     .ofdm = {.read = 18'144, .reread = 19'152},
     .robust = {{{.read = 2'816, .pass = 963}, {.read = 13'838, .pass = 785}}}};
 
+// A harness's one stalled render (a preemption; never the app's): frame `frame` (0 the head) of
+// the station's streamed burst `burst` (0 its first) takes `cost` instead. Inline models it;
+// Threads holds the render until the card has moved `cost` samples.
+struct RenderStall {
+    std::size_t burst = 0;
+    std::size_t frame = 0;
+    SampleTime cost = 0;
+};
+
+// What rendering one OFDM frame alone (a member, or a burst's head) takes this machine, in samples
+// of real time: Inline's model of the renderer, as DecodeCosts is of the receiver; the declared
+// worst case is StationSettings::frame_render_bound. Threads measures real time and ignores
+// `frame`; a stall it honours on the card's clock.
+struct RenderCosts {
+    SampleTime frame = 0;
+    std::optional<RenderStall> stall;
+};
+
+// The slowest supported station's (a Pi 5): its declared bound until its measured render cost
+// lands (engine.md, Streaming a burst).
+inline constexpr RenderCosts kSlowestStationRenderCosts{.frame = 12'000};
+
 struct StationSettings {
     wire::Callsign callsign;
     double peak = 0.5;  // the transmit analytic envelope's largest value, in full scale
@@ -74,6 +96,13 @@ struct StationSettings {
     // alternate CFO read and its re-read only while they fit its budget. The default costs
     // nothing (the simulator's station, which reads everything); a real station sets its own.
     DecodeCosts decode_costs{};
+    // This machine's render cost (RenderCosts): Inline renders a streamed burst's frames at it,
+    // against the deadlines frame_render_bound sets. The default costs nothing; a station that
+    // renders slower than it declares stops its burst early (engine.md, Streaming a burst).
+    // validStationSettings checks only that it is not negative, never that frame_render_bound
+    // covers it: a machine slower than its declaration is the fault this models, unlike
+    // decode_costs, where a bound below the costs is the configuration's own error.
+    RenderCosts render_costs{};
     bool take_calls = true;  // answer a Connect addressed to this station
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
@@ -110,6 +139,11 @@ enum class StationEventKind : std::uint8_t {
     // window set too late to search, a local fault, no RF reading), carrier_snr_db and
     // chirp_strength (the sync's tone energy over the noise); the rest unset. No modulation.
     AckHeard,
+    // A streamed burst's schedule, at the render time this station measured on its last burst,
+    // would start it past the protocol's answer envelope (renderAllowance): its machine renders
+    // slower than its settings allow. The burst starts at the latest legal time instead, and
+    // underruns() counts it. A configuration fault for the operator: no other field.
+    RenderLate,
 };
 
 // Why a transfer failed (TransferFailed's transfer_end; None on every other event), each end its
@@ -148,6 +182,12 @@ struct StationEvent {
 // envelope: check it when settings are chosen (validStationSettings with the period). The plain
 // sum, for settings whose terms are each within the envelope.
 SampleTime answerLateness(const StationSettings& settings, SampleTime period);
+
+// The longest its frames' render may take, from the control step that keys them, for an answer
+// still to start within the protocol's envelope: the envelope less the path's other terms (the
+// radio's key-up runs alongside the render). A streamed burst's schedule (engine.md, Streaming a
+// burst) is held within it.
+SampleTime renderAllowance(const StationSettings& settings, SampleTime period);
 
 // Whether a station with these settings and card period answers within the protocol's envelope:
 // no term negative and the sum within it, each term compared with what is left before it is
@@ -234,6 +274,14 @@ class StationCore {
     // Threads: heard samples the receiver's 10 s ring had no room for (the receiver fell behind);
     // any is a fault the frontend should show.
     std::uint64_t droppedSamples() const;
+    // Key-downs whose audio ran out before its end, the card finding a sample missing (a render
+    // late past its deadline), and streamed bursts whose measured render the protocol's answer
+    // envelope could not schedule (RenderLate). Any is a fault the frontend should show: a
+    // streamed burst that falls behind otherwise stops whole.
+    std::uint64_t underruns() const;
+    // The render bound of one frame the next streamed burst is scheduled at: the declared
+    // frame_render_bound, or the longest frame render the last burst measured if longer.
+    SampleTime streamedFrameBound() const;
 
    private:
     struct Impl;

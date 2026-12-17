@@ -140,6 +140,14 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     dropStaleData();
     installSetups(from);
     followAcceptance(from);
+    // The streamed burst first: its next cores (or its stop) before the card needs them.
+    if (burst_pump) {
+        burst_pump->pump(take_until - period_size);
+        if (burst_pump->done()) {
+            measured_render.store(burst_pump->slowestRender(), std::memory_order_relaxed);
+            burst_pump.reset();
+        }
+    }
     submitJobs(take_until);
     installSetups(from);  // the answerer's, published as its ConnectAck was taken
     flushFiles(from);
@@ -187,13 +195,17 @@ bool StationCore::Impl::keysNow(SampleTime not_before, SampleTime end) const {
 // decision is that period's callback start, take_until - period (RxItem's `at` is an end
 // coordinate). Inline models the render as it models decoding (engine.md, Turn timing): the frames
 // wait for the decision plus render_bound, rounded up to the callback that copies them, and a VOX
-// lead-in grows to fill the wait. Threaded, the render is real.
-audio::KeyDown StationCore::Impl::keyDownAt(SampleTime not_before, SampleTime take_until) const {
+// lead-in grows to fill the wait. Threaded, the render is real. A streamed burst's frames wait
+// for `streamed` (streamedFramesReady), rounded up the same way, in both: they are published as
+// they are rendered, so Playout must not start them sooner.
+audio::KeyDown StationCore::Impl::keyDownAt(SampleTime not_before, SampleTime take_until,
+                                            std::optional<SampleTime> streamed) const {
     audio::KeyDown key_down{};
     key_down.not_before = not_before;
     const SampleTime decision = take_until - period_size;
-    if (settings.threading == Threading::Inline) {
-        const SampleTime periods = (settings.render_bound + period_size - 1) / period_size;
+    if (streamed || settings.threading == Threading::Inline) {
+        const SampleTime render = streamed ? *streamed - decision : settings.render_bound;
+        const SampleTime periods = (render + period_size - 1) / period_size;
         key_down.frames_ready = decision + periods * period_size;
     }
     if (settings.keying.method == audio::KeyingMethod::Vox) {
@@ -209,10 +221,10 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
     // A job Playout could not key this period stays in session, where a hang-up still revokes it.
     while (playout.readyToKey(take_until - period_size)) {
         const std::optional<SampleTime> due = calls->nextJobAt();
-        if (!due || !keysNow(*due, take_until)) break;
+        if (!due || !keysNow(std::max(*due, turn_held_until), take_until)) break;
         std::optional<tx::TxJob> job = calls->takeJob();
         if (!job) break;
-        audio::KeyDown key_down = keyDownAt(job->not_before, take_until);
+        audio::KeyDown key_down = keyDownAt(std::max(job->not_before, turn_held_until), take_until);
         key_down.audio = std::make_unique<audio::KeyDownAudio>(
             tx::renderJob(*job, settings.peak, key_down.lead_in));
         const bool queued = playout.submit(std::move(key_down));
@@ -338,6 +350,15 @@ SampleTime StationCore::now() const {
 
 bool StationCore::caughtUp() const {
     return impl_->settings.threading == Threading::Inline || impl_->caughtUp();
+}
+
+SampleTime StationCore::streamedFrameBound() const {
+    return std::max(impl_->settings.frame_render_bound,
+                    impl_->measured_render.load(std::memory_order_relaxed));
+}
+
+std::uint64_t StationCore::underruns() const {
+    return impl_->underruns.load(std::memory_order_relaxed);
 }
 
 std::uint64_t StationCore::droppedSamples() const {

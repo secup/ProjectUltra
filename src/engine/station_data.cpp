@@ -12,10 +12,16 @@
 #include <utility>
 #include <vector>
 
+#include "audio/playout.hpp"
+#include "engine/burst_pump.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
 #include "link/turn_timing.hpp"
+#include "phy/ofdm.hpp"
 #include "tx/ack_tx.hpp"
+#include "tx/burst_stream.hpp"
+#include "tx/ofdm_burst.hpp"
+#include "tx/release_bound.hpp"
 #include "tx/tx_job.hpp"
 
 namespace ultra::engine {
@@ -23,6 +29,12 @@ namespace ultra::engine {
 namespace {
 
 constexpr std::size_t kControlCfoKept = 8;
+
+// The modelled stall of the station's streamed burst `burst`, if the harness set one there.
+std::optional<FrameStall> stallOf(const RenderCosts& costs, std::size_t burst) {
+    if (!costs.stall || costs.stall->burst != burst) return std::nullopt;
+    return FrameStall{.frame = costs.stall->frame, .cost = costs.stall->cost};
+}
 
 }  // namespace
 
@@ -214,6 +226,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
         assert(!keyed.empty());
         const KeyedJob job = keyed.front();
         keyed.pop_front();
+        if (report.first_missing) underruns.fetch_add(1, std::memory_order_relaxed);
         if (job.kind == KeyedJob::Kind::Control)
             calls->sent(session::Sent{report.frame_end, report.hears_again});
         else {
@@ -239,6 +252,68 @@ void StationCore::Impl::releaseTeardown(const KeyedJob& job, const audio::KeyDow
     calls->retimeDisconnect(link::replyNotBefore(window.latest + held_teardown->ack_samples,
                                                  held_teardown->timing.peer_deaf_after));
     held_teardown.reset();
+}
+
+// A data burst's key-down. An OFDM burst streams (docs/design/engine.md, Streaming a burst): its
+// key-down is made for the burst's announced length, the lead-in published, and the pump renders
+// its frames and hands it the cores tx::BurstStream releases, now and at every control step until
+// it is all out or stopped. Its frames wait until every core can be ready a control step and a
+// period before the card reaches it, at a frame's render bound (streamedFramesReady): the declared
+// frame_render_bound, or the longest render the last burst measured if longer.
+audio::KeyDown StationCore::Impl::dataKeyDown(const tx::TxJob& job, SampleTime take_until) {
+    if (job.shape != tx::TxShape::OfdmBurst) {
+        audio::KeyDown key_down = keyDownAt(job.not_before, take_until);
+        key_down.audio = std::make_unique<audio::KeyDownAudio>(
+            tx::renderJob(job, key_down.lead_in, render_cache));
+        return key_down;
+    }
+    tx::OfdmJobFeed feed(job, render_cache);
+    // The ACK window opens at the key-down's capacity less its lead-in (KeyDownReport::
+    // planned_end): it must be the burst the descriptor announced.
+    assert(static_cast<SampleTime>(feed.samples()) ==
+           dataBurstSamples(job.rung, job.frames.size()));
+    const SampleTime margin = 2 * period_size;
+    const SampleTime decision = take_until - period_size;
+    const SampleTime bound =
+        std::max(settings.frame_render_bound, measured_render.load(std::memory_order_relaxed));
+    audio::KeyDown key_down = keyDownAt(
+        job.not_before, take_until,
+        streamedStart(decision, streamedFramesReady(
+                                    decision, feed.frameEnds(),
+                                    tx::streamLookahead(tx::ofdmBurstTaps(feed.geometry()).size()),
+                                    bound, margin)));
+    auto audio = std::make_unique<audio::KeyDownAudio>(key_down.lead_in + feed.samples());
+    const bool led = audio->append(tx::voxLeadIn(key_down.lead_in, settings.peak));
+    assert(led);
+    (void)led;
+    const PumpTiming timing{
+        .audio_start = audio::audioStart(settings.keying, job.not_before, key_down.lead_in,
+                                         key_down.frames_ready, decision),
+        .lead_in = key_down.lead_in,
+        .frame_bound = bound,
+        .frame_cost = settings.render_costs.frame,
+        .stall = stallOf(settings.render_costs, streamed_bursts++),
+        .margin = margin,
+        .period = period_size};
+    const bool threads = settings.threading == Threading::Threads;
+    burst_pump.emplace(std::move(feed), audio.get(), timing, threads ? &card_now : nullptr);
+    burst_pump->pump(decision);
+    key_down.audio = std::move(audio);
+    return key_down;
+}
+
+// A streamed burst's frames' start: `ready`, its schedule's, unless that passes the render the
+// protocol's answer envelope allows from `decision` (renderAllowance). Then the latest legal
+// start, the burst stopping where its render falls behind, and the fault reported.
+SampleTime StationCore::Impl::streamedStart(SampleTime decision, SampleTime ready) {
+    const SampleTime latest = decision + renderAllowance(settings, period_size);
+    if (ready <= latest) return ready;
+    underruns.fetch_add(1, std::memory_order_relaxed);
+    StationEvent late{};
+    late.kind = StationEventKind::RenderLate;
+    late.at = decision;
+    emit(late);
+    return latest;
 }
 
 // Link lost at `air` (docs/design/link.md: 180 s with nothing qualifying from the peer): evidence
@@ -282,9 +357,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
                 (void)senderEnded(from);  // planning found a frame's sends spent
                 return;
             }
-            key_down = keyDownAt(job->not_before, take_until);
-            key_down.audio = std::make_unique<audio::KeyDownAudio>(
-                tx::renderJob(*job, key_down.lead_in, render_cache));
+            key_down = dataKeyDown(*job, take_until);
             keyed_job.kind = KeyedJob::Kind::Data;
         } else {
             return;

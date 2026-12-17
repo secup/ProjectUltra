@@ -32,7 +32,8 @@ struct Streamed {
 };
 
 // Runs a stream over `frames`, pulling every releasable core after each frame arrives, and arming
-// a stop after each release (read back through stop(), on a copy so the stream goes on).
+// a stop after each release (read back through stop(), on a copy so the stream goes on). Checks
+// that no core waits once the frames reach past it by streamLookahead.
 Streamed stream(std::span<const OfdmFrameOnAir> frames, double peak, const phy::OfdmGeometry& g,
                 std::span<const float> taps) {
     BurstStream s(peak, g, taps);
@@ -51,10 +52,16 @@ Streamed stream(std::span<const OfdmFrameOnAir> frames, double peak, const phy::
             out.stops.push_back(copy.stop());
         }
     };
+    // streamLookahead bounds the wait: once the frames reach a core's end plus it, that core is
+    // out.
+    const std::size_t lookahead = streamLookahead(taps.size());
+    std::size_t at = frames.empty() ? 0 : frames.front().frame_start;
     for (const OfdmFrameOnAir& frame : frames) {
         s.add(frame);
+        at += frame.frame_samples;
         drain();
         if (out.stopped) return out;
+        CHECK(s.released() + kCertifiedCore + lookahead > at);
     }
     out.released_before_finish = s.released();
     s.finish();

@@ -9,8 +9,8 @@ namespace ultra::audio {
 
 bool KeyDownAudio::append(std::span<const float> samples) {
     const std::size_t from =
-        published_.load(std::memory_order_relaxed);  // only this thread moves it
-    if (samples.size() > samples_.size() - from) return false;
+        published_.load(std::memory_order_relaxed);    // only this thread moves it
+    if (samples.size() > size() - from) return false;  // past the end, or closed
     std::copy(samples.begin(), samples.end(), samples_.begin() + static_cast<std::ptrdiff_t>(from));
     published_.store(from + samples.size(), std::memory_order_release);
     return true;
@@ -118,6 +118,12 @@ void Playout::playInto(SampleTime now, std::span<float> played) {
     for (std::size_t i = 0; i < played.size() && !audio_ended_; ++i) {
         const SampleTime t = now + static_cast<SampleTime>(i);
         if (t < audio_start_) continue;
+        // A closed key-down's end, even one with nothing published (a stream stopped before its
+        // first core), ends it cleanly; only a sample still to come is missing.
+        if (played_ == samples) {
+            endAudio(t);
+            return;
+        }
         if (played_ == ready.size()) {
             report_.first_missing = played_;
             endAudio(t);
@@ -133,6 +139,8 @@ void Playout::endAudio(SampleTime next_card) {
         audio_start_ + static_cast<SampleTime>(current_.lead_in) + timing_.output_latency;
     // A fault inside a VOX lead-in sent no frame sample: the frames' span is empty.
     report_.frame_end = std::max(report_.frame_start, next_card + timing_.output_latency);
+    report_.planned_end = report_.frame_start +
+                          static_cast<SampleTime>(current_.audio->capacity() - current_.lead_in);
     audio_end_ = next_card;
     // The radio must stay keyed until the tail has passed its input: the audio gets there
     // output_latency late, and the release command takes command_latency.

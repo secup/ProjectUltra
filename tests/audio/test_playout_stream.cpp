@@ -167,6 +167,45 @@ ULTRA_TEST(aPrefixPublishedOneCallbackLateEndsTheKeyDownWithAFault) {
     CHECK(!next.first_missing && next.frame_start == 7000 && next.frame_end == 7100);
 }
 
+ULTRA_TEST(aClosedKeyDownEndsCleanlyAtWhatWasPublished) {
+    // A streamed burst stopped early: 500 samples published, then closed. The key-down ends
+    // there as a whole one does (no missing sample), PTT falls with the usual tail after it, and
+    // the report keeps the announced end: the 2000 samples it was made for.
+    const std::vector<float> whole = counting(2000);
+    auto audio = std::make_unique<KeyDownAudio>(whole.size());
+    KeyDownAudio* writer = audio.get();
+    CHECK(writer->append(std::span<const float>(whole).first(500)));
+    writer->close();
+    CHECK(writer->size() == 500 && writer->capacity() == 2000);
+    CHECK(!writer->append(std::span<const float>(whole).subspan(500, 1)));
+    Playout playout(kCat, 2);
+    CHECK(playout.submit({.not_before = 1000, .lead_in = 0, .audio = std::move(audio)}));
+    const Run run = play(playout, 12, [](SampleTime) {});
+    CHECK(run.air[1499] == 500.0F && run.air[1500] == 0.0F);
+    KeyDownReport report{};
+    CHECK(playout.takeReport(report));
+    CHECK(!report.first_missing);
+    CHECK(report.frame_start == 1000 && report.frame_end == 1500);
+    CHECK(report.planned_end == 3000);
+    CHECK(report.released == 2160);
+}
+
+ULTRA_TEST(aKeyDownClosedEmptyEndsCleanlyWithAnEmptySpan) {
+    // A streamed burst stopped before its first core: closed with nothing published. Nothing
+    // reaches the air, but no sample is missing either; the report keeps the announced end.
+    auto audio = std::make_unique<KeyDownAudio>(std::size_t{2000});
+    audio->close();
+    Playout playout(kCat, 2);
+    CHECK(playout.submit({.not_before = 1000, .lead_in = 0, .audio = std::move(audio)}));
+    const Run run = play(playout, 8);
+    CHECK(firstNonZero(run.air) == run.air.size());
+    KeyDownReport report{};
+    CHECK(playout.takeReport(report));
+    CHECK(!report.first_missing);
+    CHECK(report.frame_start == 1000 && report.frame_end == 1000);
+    CHECK(report.planned_end == 3000);
+}
+
 ULTRA_TEST(aFirstPrefixMissingWhenDueSendsNothing) {
     // Nothing published when the frames are due: no sample reaches the air, and the release
     // follows from the key-down's start.

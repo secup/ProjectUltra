@@ -437,6 +437,63 @@ What that costs:
    VOX. At R = 0 every engine test is unchanged. The longest VOX lead-in the envelope allows
    carries a transfer both ways, robust and OFDM, every ACK answered and no frame failed.
 
+### Streaming a burst
+
+**Built in S4a-2** (`engine/burst_pump`, `StationCore::Impl::dataKeyDown`; tests in
+`test_burst_pump.cpp`, `test_station_stream.cpp`). An OFDM data burst is never rendered whole
+before it keys. Its key-down is made for the burst's announced length (asserted equal to the
+descriptor's `dataBurstSamples`), its lead-in published, and a `BurstPump` renders its frames one
+at a time (`tx::OfdmJobFeed`: the head, then the members, through the render cache) into a
+`tx::BurstStream`, handing each certified core to the key-down's audio, at keying and at every
+control step until the burst is out or stopped.
+
+- **When the frames may start** (`streamedFramesReady`): every core c must be released a margin
+  (two periods: a control step and the card's) before the card reaches it, after rendering the
+  frames through its end plus the stream's lookahead (`tx::streamLookahead`) at a frame's render
+  bound each from the decision. The frames' start is the latest of those over the cores. No new
+  parameter: the lookahead comes from the taps, the bound from the settings or the measurement.
+- **The deadline.** Before each render the pump checks that the released audio outlasts the
+  render and the margin; if not, it appends the stream's armed stop (precomputed: free) and
+  closes the key-down. The card never finds a sample missing; a key-down closed before its first
+  core ends cleanly with an empty frame span (audio.md).
+- **The turn is the announced one.** A stopped burst's span up to its announced end
+  (`KeyDownReport::planned_end`) is still this station's turn: the peer heard the descriptor and
+  waits for that end. The ACK window opens there and nothing of ours keys before it
+  (`turn_held_until`), a hang-up's Disconnect included.
+- **The render bound is learned** (Mac). Each burst is scheduled at the larger of the declared
+  `frame_render_bound` and the longest frame render the last burst measured (the card's clock under
+  Threads, to within a period; `RenderCosts` Inline; `StationCore::streamedFrameBound`). The last burst's, not the
+  session's worst: a steady slowdown costs one stopped burst, a one-off stall one burst's lead,
+  and a machine fast again is scheduled at the declaration on the next burst.
+- **Within the answer envelope.** The lead is held within `renderAllowance`, the render the
+  protocol's envelope leaves an answer (72,000 samples less the path's other terms). A learned
+  bound that would pass it is a configuration fault: the burst starts at the latest legal time and
+  stops where it falls behind, `RenderLate` is emitted and `underruns()` counts it.
+- **Inline's model** (`StationSettings::render_costs`): `RenderCosts::frame`, what one frame's
+  render takes this machine (only `>= 0` checked: a slower machine than declared is the fault being
+  modelled), and a harness's `RenderStall` (one frame of one burst). Threads ignores both.
+
+Measured at rung 5, 9000 B (`test_station_stream.cpp`): twice the declared cost streams every
+burst whole; three times stops the first burst after its head and every later burst goes whole at
+the learned bound; a head stalled three times costs the next burst its lead and the one after is
+back at the declaration; a member stalled 10 s stops its burst part-way, the next is RenderLate and
+sends nothing, the one after is back. A steady slowdown cannot stop a burst part-way: after the
+head each member adds about five times the bound in air, so a render that keeps up with the first
+frames keeps up with the rest; only a stall does.
+
+In Threads (`test_station_stream_threads.cpp`, two threaded stations over sim::Air paced to the
+wall clock, cards that never wait for their stations): a head stalled three times the bound on the
+card's clock stops its burst, the next is scheduled at the measured render and goes whole, and the
+bound is back at the declaration after it; no underrun, no dropped sample.
+
+The A/B against the batch burst (`transfer_sweep --arm hold`, seeds 75801-75805, 9000 bytes,
+rungs 4 and 9 at AWGN 20 and Good 20): every call delivered in both builds (20 of 20 each). Each
+streamed burst starts 9,120-9,840 samples (about 0.2 s) later: the lead its frames wait for at
+the slowest station's render (`kSlowestStationRenderCosts`, the declared bound), against a batch
+build whose gate stations render in no time (R = 0). Per call: rung 4 118.85 to 119.83 s, rung 9
+AWGN 36.44 to 36.63 s. A batch burst rendered whole at that cost waits about 3.5 s (13 members
+and its head at 12,000 samples each) before it keys.
+
 **The budget.** For a period P, the proposed `answerLateness` is the sum of input and
 output latencies, receiver step, analytic lag, decode bound, two periods and
 `max(R, key_up)`. One period covers the decision and one covers the output boundary.

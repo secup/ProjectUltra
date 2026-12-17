@@ -18,7 +18,21 @@ std::size_t saturatingLess(std::size_t a, std::size_t b) {
     return a > b ? a - b : 0;
 }
 
+// stopTail reads x through 3 D + 2 K past its boundary (D the taps' half, K their length).
+std::size_t stopNeed(std::size_t taps) {
+    return 3 * ((taps - 1) / 2) + 2 * taps;
+}
+
 }  // namespace
+
+std::size_t streamLookahead(std::size_t taps) {
+    const std::size_t half = (taps - 1) / 2;
+    const std::size_t reach = taps - 1;  // the analytic taps' half (detail::analyticTaps: 2K - 1)
+    // A join is at most the filter's support long; its stretch adds two reaches either side.
+    const std::size_t stretch = (taps - 1) + 4 * reach;
+    return std::max(kCertifiedGuard, stopNeed(taps)) + half + stretch +
+           std::max(detail::kJoinReadGuard, 2 * reach);
+}
 
 BurstStream::BurstStream(double peak, const phy::OfdmGeometry& geometry,
                          std::span<const float> taps)
@@ -27,10 +41,10 @@ BurstStream::BurstStream(double peak, const phy::OfdmGeometry& geometry,
       taps_(taps.begin(), taps.end()),
       htaps_(detail::analyticTaps(taps)),
       reach_((htaps_.size() - 1) / 2),
-      // stopTail reads x through 3 D + 2 K past its boundary (D the taps' half, K their length).
-      stop_need_(3 * ((taps.size() - 1) / 2) + 2 * taps.size()),
+      stop_need_(stopNeed(taps.size())),
       bound_(peak) {
     assert(!taps.empty() && taps.size() % 2 == 1);
+    assert(reach_ == taps.size() - 1);  // streamLookahead's reach
     // A stop is at most one core long, so its certified read covers it (armStop).
     assert(stop_need_ <= kCertifiedCore);
 }

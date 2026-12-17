@@ -147,6 +147,7 @@ ControlResult ControlRunner::run(std::uint64_t seed) const {
     engine::StationSettings settings{};
     settings.decode_costs = engine::kSlowestStationDecodeCosts;
     settings.decode_bound = settings.decode_costs.ofdm.read;
+    settings.render_costs = engine::kSlowestStationRenderCosts;
     const engine::ReadingStation station{me, engine::readBudget(settings)};
     const auto expected = engine::callExpectation(request, station);
     rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts);

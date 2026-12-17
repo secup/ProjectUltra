@@ -106,7 +106,7 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   the probe's cold rows (a rung move renders every member after the ACK); R is set, one number,
   when it lands. S4a-2's first part is built: the join pass reads each join locally and its phase
   correction takes every join to the PEP, so no burst needs the whole-burst gain (tx.md, Streaming
-  a join). The release certificate is built (tx.md, The reserve): each core read in double (`dsp::DoubleFft`), bursts limited 0.03 dB under the PEP by the reserve, every measured core certified. The safe stop is built (tx.md, The safe stop: a fade through the band filter, the prefix exact, every stopped burst certified and under the mask). The streamed assembly is built in tx (tx.md, The stream: BurstStream releases certified cores as frames arrive, bit for bit the batch join pass, each core only with its stop armed). Left: the engine side (the key-down streamed, the ACK window on the announced end, the late-render stop), tx.md's checks before enabling, then the timing probe and R. Then S4b, the render worker (Codex and Windows), and rendering re-timed on the Pi
+  a join). The release certificate is built (tx.md, The reserve): each core read in double (`dsp::DoubleFft`), bursts limited 0.03 dB under the PEP by the reserve, every measured core certified. The safe stop is built (tx.md, The safe stop: a fade through the band filter, the prefix exact, every stopped burst certified and under the mask). The streamed assembly is built in tx (tx.md, The stream: BurstStream releases certified cores as frames arrive, bit for bit the batch join pass, each core only with its stop armed). The engine side is built (engine.md, Streaming a burst): the key-down streamed from the render cache, the ACK window on the announced end, the late-render stop, and the render bound learned from each burst within the answer envelope (`RenderLate` past it). Left: tx.md's checks before enabling, then the timing probe and R. Then S4b, the render worker (Codex and Windows), and rendering re-timed on the Pi
   with the decode costs. See [Turn timing](docs/design/engine.md#turn-timing-m5-s4-to-agree-before-it-is-built).
 - S5: the controller is built (#233, #237). Left: its evidence, S5a against a fixed rung, then S5b's
   trials and the two-engine A/B (rate.md), with the frame-level reliability and transition checks.
@@ -174,7 +174,8 @@ Each study registers its seed block on its PR before it runs; no seed is used tw
 75390 (rate's rung-2 curves: fit 75201-75290, held-out 75301-75390); 54201-55400 are reserved for
 the first-arrival run and 72001-74000 are the Connect study's (#266).
 S4 reserves 75401-75600 for paired render timings (the desktop run) and 75601-75800 for the same
-timings on the Pi 5. The next free block starts at 75801. The short call study's per-trial streams
+timings on the Pi 5. 75801-75805: S4a-2 stream A/B (transfer_sweep, the batch burst against the
+streamed one). The next free block starts at 75806. The short call study's per-trial streams
 are 1,000,000-1,099,999 (docs/study/short_call, one seed a trial, tagged fit or validation).
 
 ## Owners

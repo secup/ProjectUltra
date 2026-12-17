@@ -691,6 +691,12 @@ member at x1.1 (the batch burst no longer certifies) stops the stream inside tha
 its quiet LTS and before its data, and what went out certifies; frames limited for a PEP 10 %
 higher send nothing.
 
+Its engine side (engine.md, Streaming a burst) feeds it through `OfdmJobFeed` (a job's head, then
+its members, from the render cache: `OfdmRenderCache::head` and `member`, one burst counted by
+`beginBurst`) and schedules on `streamLookahead(taps)`: how far past a core's end the frames must
+reach before it can be released, the larger of the certified guard and the stop's need, plus the
+join's read and its guard.
+
 **Before enabling streaming**, establish that stop and the numerical allowance.
 Test the chirp and descriptor head against the first DATA member, narrowband with
 its own filter support, all rungs, repeats and resends with changed neighbours, cold
