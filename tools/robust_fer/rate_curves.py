@@ -17,7 +17,8 @@ noise), nearest ranks 2.5 % and 97.5 % of the draws with a curve (separable ones
 
 shift: for each ordered pair of modems (FROM, TO) of one arm, the dB added to FROM's carrier SNR
 to read it on TO's scale (rate's kCarrierShiftDb, keyed as it is: by modem, every curve of a modem
-pooled; MODEMS). On each fading channel, the mean of TO's own reading less FROM's over their
+pooled; MODEMS, every OFDM rung its own modem, OFDM-to-OFDM pairs not printed; frames paired at one
+channel, SNR, seed and dial; the mean only when all four channels give one, else "incomplete"). On each fading channel, the mean of TO's own reading less FROM's over their
 paired frames (one channel, SNR and seed, both read), each TO curve's SNR's mean weighted by
 s (1 - s), s the share of its pairs TO decoded (where TO's odds decide; weighing each frame by its
 own reading would select TO's noise); on AWGN, where a reading is its channel SNR plus the modem's
@@ -49,11 +50,16 @@ from sweep_statistics import nearest_rank, resample_indices, wilson  # noqa: E40
 
 HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,"
           "noise,tx,snr_db,seed,decoded,residual_read,bit_information,carrier_snr_db").split(",")
-SETTING = ("geometry", "if_filter", "dial_hz")  # one value per curve
+# One value per curve: its geometry, filter, dial and the receiver's settings.
+SETTING = ("geometry", "if_filter", "dial_hz", "pilot_spacing", "advance", "lock_error", "prior",
+           "noise")
 CHANNELS = ("awgn", "good", "moderate", "poor")
 # Each robust rung's modem, robust_fer's name for it (base/rung.hpp's catalog; test_rate_curves.py
 # checks it against robust_fer's rows): rate keys its carrier shifts by modem.
-MODEMS = {"1": "spread", "2": "spread", "3": "DQPSK"}
+ROBUST_MODEMS = {"1": "spread", "2": "spread", "3": "DQPSK"}
+# Every OFDM rung its own modem (rate.md, The crossing and the connect pick): its held clip and
+# limit set where its LTS reads against the PEP, so no two share a carrier shift.
+MODEMS = {**ROBUST_MODEMS, **{str(r): f"OFDM{r}" for r in range(4, 14)}}
 DRAWS = 1000  # bootstrap draws: nearest ranks 2.5 % and 97.5 % bound the 95 % interval
 
 
@@ -61,7 +67,7 @@ class Refused(Exception):
     pass
 
 
-Frame = collections.namedtuple("Frame", "channel snr seed decoded information carrier")
+Frame = collections.namedtuple("Frame", "channel snr seed decoded information carrier dial")
 
 
 def number(text):
@@ -86,7 +92,7 @@ def read(paths):
                     raise Refused(f"{path}:{line_number}: {name} at {setting} and {settings[name]}")
                 frame = Frame(line["channel"], float(line["snr_db"]), int(line["seed"]),
                               line["decoded"] == "1", number(line["bit_information"]),
-                              number(line["carrier_snr_db"]))
+                              number(line["carrier_snr_db"]), float(line["dial_hz"]))
                 if (name, frame.channel, frame.snr, frame.seed) in seen:
                     raise Refused(f"{path}:{line_number}: {name} frame given twice")
                 seen.add((name, frame.channel, frame.snr, frame.seed))
@@ -223,7 +229,7 @@ def modem(name):
     """(modem, arm) of curve RUNG/ARM: the key rate's carrier shifts have."""
     rung, arm = name.split("/", 1)
     if rung not in MODEMS:
-        raise Refused(f"{name}: rung {rung} has no robust modem")
+        raise Refused(f"{name}: rung {rung} has no modem")
     return MODEMS[rung], arm
 
 
@@ -234,14 +240,16 @@ def pooled(curves, key):
 
 def shift(sources, targets):
     """({channel: (dB, pairs)}, their mean): FROM's curves' carrier SNR onto TO's scale (shift, in
-    the module's notes); AWGN's pairs are None (the offsets')."""
+    the module's notes); AWGN's pairs are None (the offsets'). Frames pair on one channel, SNR,
+    seed and dial. The mean is None unless all four channels gave one (a channel where TO never
+    decides, or never fails, has no weight: the curves' uniform prior needs every channel)."""
     sums = collections.defaultdict(lambda: [0.0, 0.0, 0])
     for frames_to in targets:
-        own = {(f.channel, f.snr, f.seed): f for f in frames_to
+        own = {(f.channel, f.snr, f.seed, f.dial): f for f in frames_to
                if f.channel != "awgn" and f.carrier is not None}
         points = collections.defaultdict(list)
         for f in itertools.chain.from_iterable(sources):
-            to = own.get((f.channel, f.snr, f.seed))
+            to = own.get((f.channel, f.snr, f.seed, f.dial))
             if f.carrier is not None and to:
                 points[f.channel, f.snr].append((to.carrier - f.carrier, to.decoded))
         for (channel, _), pairs in points.items():
@@ -255,7 +263,10 @@ def shift(sources, targets):
                               for c in (sources, targets))
     if offset_from and offset_to:
         channels["awgn"] = (offset_to[0] - offset_from[0], None)
-    return (channels, sum(v[0] for v in channels.values()) / len(channels)) if channels else None
+    if not channels:
+        return None
+    complete = all(c in channels for c in CHANNELS)
+    return channels, (sum(v[0] for v in channels.values()) / len(channels) if complete else None)
 
 
 def pair_shift(curves, source, target):
@@ -266,13 +277,18 @@ def pair_shift(curves, source, target):
 def print_shifts(curves):
     keys = sorted({modem(name) for name in curves})
     for source, target in itertools.permutations(keys, 2):
-        found = source[0] != target[0] and shift(pooled(curves, source), pooled(curves, target))
+        ofdm = [k[0].startswith("OFDM") for k in (source, target)]
+        if source[0] == target[0] or all(ofdm):
+            continue  # rate carries readings only across a modem change that is not OFDM to OFDM
+        found = shift(pooled(curves, source), pooled(curves, target))
         if found:
             channels, mean = found
-            print(f"- {'/'.join(source)} to {'/'.join(target)}: {mean:+.2f} dB (mean of "
-                  f"{len(channels)}); " + ", ".join(
-                      f"{c} {channels[c][0]:+.2f} ({channels[c][1] or 'offsets'})"
-                      for c in CHANNELS if c in channels))
+            missing = [c for c in CHANNELS if c not in channels]
+            total = f"{mean:+.2f} dB (mean of 4)" if mean is not None else (
+                "incomplete, missing " + ", ".join(missing))
+            print(f"- {'/'.join(source)} to {'/'.join(target)}: {total}; " + ", ".join(
+                f"{c} {channels[c][0]:+.2f} ({channels[c][1] or 'offsets'})"
+                for c in CHANNELS if c in channels))
 
 
 def odds(fitted_to, by, frame, carrier_shift):
@@ -288,12 +304,12 @@ def odds(fitted_to, by, frame, carrier_shift):
 def predictions(curves, fits, by, source, target, carrier_shift=None):
     """[(channel, snr, seeds, predicted, decoded)] at every point both curves have, over FROM's
     frames with a reading there."""
-    targets = {(f.channel, f.snr, f.seed): f.decoded for f in curves[target]}
+    targets = {(f.channel, f.snr, f.seed, f.dial): f.decoded for f in curves[target]}
     shared = {key[:2] for key in targets}
     points = collections.defaultdict(list)
     for frame in curves[source]:
         p = odds(fits[target], by, frame, carrier_shift)
-        key = (frame.channel, frame.snr, frame.seed)
+        key = (frame.channel, frame.snr, frame.seed, frame.dial)
         if p is None or key[:2] not in shared:
             continue
         if key not in targets:
@@ -346,8 +362,8 @@ def run(args):
         raise Refused("--fit holds no frames of --from or --to")
     source, target, by = options["--from"], options["--to"], options["--by"]
     found = by == "carrier" and pair_shift(fit_curves, source, target)
-    if by == "carrier" and not found:
-        raise Refused(f"--fit gives no shift from {source} to {target}")
+    if by == "carrier" and (not found or found[1] is None):
+        raise Refused(f"--fit gives no four-channel shift from {source} to {target}")
     carrier_shift = found[1] if found else None
     print_predictions(predictions(read(args[9:]), fits, by, source, target, carrier_shift), by,
                       source, target)
