@@ -228,6 +228,24 @@ Cramer-Rao timing error is ~5e-4 samples and the resamplers' phase error 0.005),
 tone's SNR and dial offset at 0 and 20 dB (within 0.25 dB, four standard errors of the noise
 periodograms).
 
+## The air's record
+
+`Air::spans(station)` (`sim/air_spans.hpp`) is what each radio actually did, on the air's master
+clock, in half-open air-sample spans, each list in time order with no two spans touching. A
+station's own reports say what it meant to do; the record says what its radio did, and a
+transfer's accounting is checked against it (tools.md, the air audit).
+
+- `keyed`: the transmitter keyed, from key-on to release (the PA is on; the receiver deaf).
+- `on_air`: the station's audio passes to the air: keyed and past the PTT's relay delay or the
+  VOX attack, through the VOX hang.
+- `clipped`: the station played non-zero audio its radio did not put on the air: audio during a
+  PTT's command latency or relay delay, a VOX attack, or audio with no key. A station that plays
+  its frame before its radio is on the air shows here, so the misstep has a name, not just a
+  slower transfer.
+- `deaf`: the receiver hears nothing: keyed, then `rx_recovery_s`.
+
+Every run records them: each is a comparison and an occasional append per station per sample.
+
 ## M1 gate (ITU-R F.1487)
 
 - Doppler spectrum: each tap's autocorrelation exp(-2 pi^2 sigma_f^2 tau^2) at one and two
@@ -266,7 +284,9 @@ receiver 8.31 dB stronger at 2500 Hz than at 700 Hz, within four standard errors
 dB or not finite refused; the noise floor at the RX gain; the gain and the card's
 clip; zeros while keyed; the noise realisation independent of keying; PTT keying after the
 command latency and the relay, VOX's lost attack and its hang, a gap inside the hang kept as one
-transmission; through the channel server, a tone at its SNR and its dial offset, a keyed
+transmission, each read from the air's record (keyed, on the air, clipped and deaf spans: a PTT
+burst played with its command clipped whole, a VOX attack clipped); through the channel server,
+the record of a keyed tone and of a silent station, a tone at its SNR and its dial offset, a keyed
 station hearing nothing, a fast card running more periods, every PTT edge within a sample of
 its audio's crossing in the same direction at 0 and +-100 ppm (the check refuses silent,
 shifted and reversed audio), an output buffer of 1237 and 9600 samples leaving the PTT line the
