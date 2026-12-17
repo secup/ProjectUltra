@@ -925,8 +925,9 @@ rung 13, where hold delivered nothing below 25 dB, it dropped to a working rung 
 1528/2141, Good 10/20 983/2045, Good 15 at 6 dB 1227; a two-minute 20 -> 0 -> 20 dB dip, AWGN 1522
 and Good 1305 against 624-634. The one-rung-per-turn climb, not the policy, is what limits a 64 KB
 file (AWGN 20 dB: 2605 from rung 4, 3663 from 13): S6's connect pick is the remedy. Whether climbs
-fail and repeat (the bound and C_retry) is read from the rung traces once they record the rung;
-the acceptance A/B then runs on 76101-78000.
+fail and repeat (the bound and C_retry) is read from each call's climbs in `calls.csv` (failed and
+repeated climbs from the receiver's settled bursts, tools.md); the acceptance A/B then runs on
+76101-78000.
 
 **S5a** starts with m_r = 0, measured C_sr and H, the 95% lower-bound climb
 and the positive-surplus drop. Compare it against a fixed rung before fitting
