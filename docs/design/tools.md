@@ -918,10 +918,15 @@ effect must come from the call trace.
 For the no-data fixture, run
 `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
 on the two outputs. It verifies both sets of labels and requires all other call
-fields to match. With logs enabled it compares the station records byte for byte
-and requires matching air timelines for audited calls. The last ACK can carry
-different commands even when both station logs and delivery times agree.
-Without logs the comparison covers only the tables. Credit either zero bytes or the whole file. A positive
+fields to match. One logging mode covers every cell and seed in both arms.
+With `logs=on` the checker compares all station records byte for byte and
+requires matching air timelines for audited calls. A partial set fails at
+the first missing or inconsistent file. The last ACK can carry different
+commands even when both station logs and delivery times agree.
+With `logs=off` the comparison covers only the tables. A copy stripped of
+every log looks the same as a sweep that wrote only tables.
+
+Credit either zero bytes or the whole file. A positive
 count requires `file_sent` at the sender and `file_received` at its peer,
 with no call or transfer failure. Both events can still earn zero bytes
 because the logs omit the file comparison. Each card takes half the relative

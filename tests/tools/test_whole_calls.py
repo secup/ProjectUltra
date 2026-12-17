@@ -1,6 +1,7 @@
 """End-to-end checks for whole-call reports using the production sweep executable."""
 
 import csv
+from functools import partial
 import math
 from pathlib import Path
 from shutil import copytree
@@ -10,45 +11,14 @@ from tempfile import TemporaryDirectory
 import unittest
 
 
-PROGRAM = Path(sys.argv.pop(1)).resolve()
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from whole_call_fixtures import SweepCase, sweep, update_rows  # noqa: E402
+
+run_arm = partial(sweep, Path(sys.argv.pop(1)).resolve())
 CHECKER = Path(__file__).with_name("check_call_pair.py")
 
 
-def run_arm(folder, status=0, **overrides):
-    options = {"arm": "hold", "rung": "4", "snr-db": "-12,3", "jobs": "2",
-               "timeout-s": "0.02", "out": str(folder)}
-    options.update(overrides)
-    args = [str(PROGRAM)]
-    for name, value in options.items():
-        if value is not None:
-            args += ["--" + name, value]
-    result = subprocess.run(args, capture_output=True, text=True)
-    if result.returncode != status:
-        raise AssertionError(f"{args} exited {result.returncode}, expected {status}"
-                             f"\n{result.stderr}")
-    return result.stdout.splitlines()
-
-
-def update_rows(path, **fields):
-    # The fixtures stretch five idle calls per cell to exact sample boundaries.
-    if path.name == "calls.csv" and "elapsed_s" in fields:
-        update_rows(path.with_name("summary.csv"),
-                    audit_listen_samples=5 * round(48000 * fields["elapsed_s"]))
-    with path.open(newline="", encoding="utf-8") as stream:
-        rows = list(csv.DictReader(stream))
-    with path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames={**rows[0], **fields}.keys())
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({**row, **fields})
-
-
-class SweepPlan(unittest.TestCase):
-    def setUp(self):
-        directory = TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.folder = Path(directory.name) / "out"
-
+class SweepPlan(SweepCase):
     def test_rejects_an_unsupported_or_ambiguous_plan(self):
         for case in ({"geometry": "narrow"}, {"rung": "3"}, {"rung": None},
                      {"rung": "260"}, {"seeds": "4"}, {"seed": "54197"},
@@ -88,6 +58,8 @@ class SweepPlan(unittest.TestCase):
             labels = {(call["arm"], call["policy"]) for call in csv.DictReader(stream)}
         self.assertEqual(labels, {("hold", row["policy"])})
 
+
+class SweepPaths(SweepCase):
     def test_reciprocal_fade_follows_the_cell_across_arms_and_jobs(self):
         traces = {}
         for arm, snrs, workers in (("hold", "3,6", "1"), ("commands", "6,3", "2")):
@@ -130,6 +102,8 @@ class SweepPlan(unittest.TestCase):
                 self.assertEqual(call[field], "0", field)
             self.assertEqual(call["settled_rungs"], "")
 
+
+class SweepAudit(SweepCase):
     def test_audit_is_identical_with_and_without_timeline_and_parallel_workers(self):
         other = self.folder.with_name("parallel")
         timeout = {"timeout-s": "0.017"}  # 816 samples, even when the product rounds up
@@ -203,7 +177,7 @@ class WholeCalls(unittest.TestCase):
         for root in (left, right):
             self.assertEqual({path.name for path in root.iterdir()},
                              names | {"summary.csv", "calls.csv"})
-        self.check_pair(left, right)
+        self.assertIn("logs=on", self.check_pair(left, right))
         with (left / "calls.csv").open(newline="") as stream:
             calls = list(csv.DictReader(stream))
         self.assertEqual(len(calls), 10)
@@ -232,6 +206,22 @@ class WholeCalls(unittest.TestCase):
         previous = (left / "summary.csv").read_bytes()
         run_arm(left, 2, arm="commands")
         self.assertEqual((left / "summary.csv").read_bytes(), previous)
+
+    def test_a_missing_pair_of_logs_cannot_disable_verification_for_one_seed(self):
+        for name in ("0-1001.csv", "1-1005.csv"):
+            with self.subTest(name=name):
+                left, right = self.copy_pair()
+                for folder in (left, right):
+                    (folder / name).unlink()
+                    (folder / ("timeline-" + name)).unlink()
+                self.check_pair(left, right, name + " inconsistent logs")
+
+    def test_without_logs_the_checker_identifies_a_tables_only_comparison(self):
+        left, right = self.copy_pair()
+        for folder in (left, right):
+            for log in folder.glob("*-*.csv"):
+                log.unlink()
+        self.assertIn("logs=off", self.check_pair(left, right))
 
     def test_identical_station_logs_can_hide_different_ack_commands(self):
         left, right = self.copy_pair()
@@ -274,6 +264,7 @@ class WholeCalls(unittest.TestCase):
                                 capture_output=True, text=True)
         if error is None:
             self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(error, result.stderr)
