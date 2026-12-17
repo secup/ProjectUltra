@@ -106,6 +106,9 @@ struct CallTrace {
     TraceRead read = TraceRead::None;    // MemberRead
     TraceKey key = TraceKey::None;       // KeyedSpan
     SampleTime begin = kTraceUnsetTime;  // KeyedSpan: its frames' first sample on the air
+    // KeyedSpan: where its producer scheduled that sample (audio::KeyDownReport::scheduled_start);
+    // begin less it is the late key, Playout keying a key-down handed over late.
+    SampleTime scheduled = kTraceUnsetTime;
     bool word_set = false;
     wire::AckWord word{};
 };

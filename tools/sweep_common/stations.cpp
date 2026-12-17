@@ -95,6 +95,7 @@ engine::StationSettings stationSettings(const char* callsign, const sim::Station
     settings.keying = stationKeying(config.keying, config.card);
     settings.decode_costs = engine::kSlowestStationDecodeCosts;
     settings.decode_bound = settings.decode_costs.ofdm.read;
+    settings.render_costs = engine::kSlowestStationRenderCosts;
     settings.seed = seed;
     return settings;
 }

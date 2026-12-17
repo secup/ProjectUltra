@@ -4,7 +4,9 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 #include "base/units.hpp"
@@ -70,8 +72,11 @@ class GapReader {
         }
     }
 
-    // The mean energy of a bin, 0 when no block was read.
-    double binEnergy() const { return bins_ > 0 ? energy_ / static_cast<double>(bins_) : 0.0; }
+    // The mean energy of a bin; none when no block was read.
+    std::optional<double> binEnergy() const {
+        if (bins_ == 0) return std::nullopt;
+        return energy_ / static_cast<double>(bins_);
+    }
 
    private:
     static constexpr double kBinHz = kSampleRateHz / static_cast<double>(kBlockSamples);
@@ -83,6 +88,22 @@ class GapReader {
     double energy_ = 0.0;
     std::size_t bins_ = 0;
 };
+
+// The gap noise as chirpGapNoise reads it; none when the span holds no gap block.
+std::optional<double> gapNoise(std::span<const dsp::Complex> analytic, const ChirpPlace& place,
+                               const ChirpGeometry& geometry) {
+    const long long first = std::llround(place.start);
+    const double cfo_hz = place.cfo_hz;
+    const auto spacing = static_cast<long long>(sweepSpacingSamples(geometry));
+    const auto sweep = static_cast<long long>(sweepSamples(geometry));
+    const auto guard = static_cast<long long>(kGapGuardSamples);
+    GapReader reader(analytic, geometry.low_hz + cfo_hz, geometry.high_hz + cfo_hz);
+    for (const long long gap : {first + sweep, first + spacing + sweep})
+        reader.add(gap + guard, gap + spacing - sweep - guard);
+    const std::optional<double> energy = reader.binEnergy();
+    if (!energy) return std::nullopt;
+    return *energy / static_cast<double>(kBlockSamples);
+}
 
 }  // namespace
 
@@ -133,15 +154,17 @@ double chirpSnrReadingSigma(const ChirpGeometry& geometry, double snr) {
 
 double chirpGapNoise(std::span<const dsp::Complex> analytic, const ChirpPlace& place,
                      const ChirpGeometry& geometry) {
-    const long long first = std::llround(place.start);
-    const double cfo_hz = place.cfo_hz;
-    const auto spacing = static_cast<long long>(sweepSpacingSamples(geometry));
-    const auto sweep = static_cast<long long>(sweepSamples(geometry));
-    const auto guard = static_cast<long long>(kGapGuardSamples);
-    GapReader reader(analytic, geometry.low_hz + cfo_hz, geometry.high_hz + cfo_hz);
-    for (const long long gap : {first + sweep, first + spacing + sweep})
-        reader.add(gap + guard, gap + spacing - sweep - guard);
-    return reader.binEnergy() / static_cast<double>(kBlockSamples);
+    return gapNoise(analytic, place, geometry).value_or(0.0);
+}
+
+double chirpChannelSnrDb(std::span<const dsp::Complex> analytic, const ChirpPlace& place,
+                         const ChirpGeometry& geometry) {
+    const std::optional<double> noise = gapNoise(analytic, place, geometry);
+    if (!noise) return std::numeric_limits<double>::quiet_NaN();
+    const double power = chirpPower(analytic, place, geometry, *noise);
+    if (!(power > 0.0)) return -std::numeric_limits<double>::infinity();
+    if (!(*noise > 0.0)) return std::numeric_limits<double>::infinity();
+    return dbFromPowerRatio(power / (*noise * kSnrNoiseBandwidthHz / kSampleRateHz));
 }
 
 }  // namespace ultra::sync

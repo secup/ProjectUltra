@@ -45,6 +45,8 @@ Observation kindOf(const engine::StationEvent& event) {
             return Observation::ControlSent;
         case Kind::PeerIdentified:
             return Observation::PeerIdentified;
+        case Kind::RenderLate:
+            return Observation::RenderLate;
         case Kind::AckHeard:
             if (event.ack_answered) return Observation::Answered;
             if (event.frame_kind == Frame::FrameDecoded) return Observation::Rejected;
@@ -54,12 +56,12 @@ Observation kindOf(const engine::StationEvent& event) {
 }
 
 void writePrefix(std::ostream& out, const Record& event) {
-    static constexpr std::array<std::string_view, 22> kNames{
+    static constexpr std::array<std::string_view, 23> kNames{
         "calling",       "connected",       "call_failed",  "disconnected",    "sent",
         "decoded",       "failed",          "descriptor",   "descriptor_lost", "file_sent",
         "file_received", "transfer_failed", "ack_answered", "ack_missed",      "ack_rejected",
         "ack_late",      "data_sent",       "ack_sent",     "recut",           "covered",
-        "control_sent",  "peer_identified"};
+        "control_sent",  "peer_identified", "render_late"};
     out << event.at << ',' << event.station << ','
         << kNames.at(static_cast<std::size_t>(event.kind)) << ',';
     if (event.rung != kNoRung || event.kind == Observation::AckSent)

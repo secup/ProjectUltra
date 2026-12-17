@@ -16,6 +16,7 @@
 #include "tx/band_filter.hpp"
 #include "tx/clip_rule.hpp"
 #include "tx/ofdm_air.hpp"
+#include "tx/release_bound.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
 
@@ -33,13 +34,6 @@ std::vector<float> designedTaps(const phy::OfdmGeometry& geometry) {
     return std::move(*taps);
 }
 
-const std::vector<float>& heldTaps(const phy::OfdmGeometry& geometry) {
-    static const std::vector<float> wide = designedTaps(phy::kWideOfdm);
-    static const std::vector<float> narrow = designedTaps(phy::kNarrowOfdm);
-    assert(geometry == phy::kWideOfdm || geometry == phy::kNarrowOfdm);
-    return geometry == phy::kNarrowOfdm ? narrow : wide;
-}
-
 // The key-down of member 0 as assembleMembers takes a member: its "frame" is the chirp and the
 // frame together, its references the chirp and the LTS pair (both never cut below the PEP).
 OfdmFrameOnAir headOf(OfdmKeyDown key_down, std::size_t lts_samples) {
@@ -52,6 +46,13 @@ OfdmFrameOnAir headOf(OfdmKeyDown key_down, std::size_t lts_samples) {
 
 }  // namespace
 
+const std::vector<float>& ofdmBurstTaps(const phy::OfdmGeometry& geometry) {
+    static const std::vector<float> wide = designedTaps(phy::kWideOfdm);
+    static const std::vector<float> narrow = designedTaps(phy::kNarrowOfdm);
+    assert(geometry == phy::kWideOfdm || geometry == phy::kNarrowOfdm);
+    return geometry == phy::kNarrowOfdm ? narrow : wide;
+}
+
 OfdmDescriptorShape ofdmDescriptorShape(const phy::OfdmGeometry& geometry) {
     const std::optional<phy::OfdmShape> shape =
         phy::ofdmShape(geometry, kDescriptorRung, kDescriptorAirBits);
@@ -62,7 +63,7 @@ OfdmDescriptorShape ofdmDescriptorShape(const phy::OfdmGeometry& geometry) {
 
 OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members,
                                 bool descriptor) {
-    const std::size_t half = (heldTaps(member.geometry).size() - 1) / 2;
+    const std::size_t half = (ofdmBurstTaps(member.geometry).size() - 1) / 2;
     const std::size_t descriptor_samples =
         descriptor ? phy::frameSamples(ofdmDescriptorShape(member.geometry).shape) : 0;
     const sync::OfdmBurstPlaces places = sync::ofdmBurstPlaces(member, members, descriptor_samples);
@@ -85,11 +86,11 @@ namespace {
 OfdmAirSettings settingsAt(const phy::OfdmGeometry& geometry, RungCode rung, double peak) {
     const std::optional<OfdmClip> clip = ofdmClip(geometry, rung);
     if (!clip) throw std::invalid_argument("tx::ofdmBurst: not an OFDM rung of the geometry");
-    return {.peak = peak,
+    return {.peak = limitLevel(geometry, peak),
             .control = {.clip_ratio = clip->clip_ratio,
                         .iterations = kClipPasses,
                         .unit_data_gain = true},
-            .taps = heldTaps(geometry),
+            .taps = ofdmBurstTaps(geometry),
             .final_limit = clip->limit};
 }
 
@@ -118,8 +119,9 @@ OfdmFrameOnAir ofdmBurstMember(const phy::OfdmTables& tables, RungCode rung,
 OfdmBurst assembleBurst(const phy::OfdmShape& member, std::span<const OfdmFrameOnAir> frames,
                         std::size_t members, bool descriptor, double peak) {
     assert(frames.size() == members + (descriptor ? 1 : 0));
-    OfdmMembers joined = assembleMembers(frames, peak, heldTaps(member.geometry));
-    if (!joined.join.reached) (void)holdPeak(joined.samples, peak);
+    const double level = limitLevel(member.geometry, peak);
+    OfdmMembers joined = assembleMembers(frames, level, ofdmBurstTaps(member.geometry));
+    if (!joined.join.reached) (void)holdPeak(joined.samples, level);
     return {.samples = std::move(joined.samples),
             .layout = ofdmBurstLayout(member, members, descriptor)};
 }

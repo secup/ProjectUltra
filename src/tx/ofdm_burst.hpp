@@ -92,6 +92,9 @@ OfdmFrameOnAir ofdmBurstMember(const phy::OfdmTables& tables, RungCode rung,
 OfdmBurst assembleBurst(const phy::OfdmShape& member, std::span<const OfdmFrameOnAir> frames,
                         std::size_t members, bool descriptor, double peak);
 
+// The held band's taps of `geometry` (phy::kWideOfdm or phy::kNarrowOfdm): every OFDM burst's.
+const std::vector<float>& ofdmBurstTaps(const phy::OfdmGeometry& geometry);
+
 // The common gain a key-down takes when its envelope (envelopePeak) is over `peak`: every sample
 // scaled by peak / that envelope, so references and data keep their ratio, nothing moves and the
 // length holds; audio at or under `peak` is left as it is. Returns the gain applied (1 if none).

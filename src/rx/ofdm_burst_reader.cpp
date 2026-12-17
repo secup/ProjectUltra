@@ -32,15 +32,6 @@ bool sameChirp(const sync::ChirpGeometry& a, const sync::ChirpGeometry& b) {
            a.gap_s == b.gap_s && a.ramp_s == b.ramp_s;
 }
 
-double anchorSnr(std::span<const dsp::Complex> stream, const sync::ChirpGeometry& chirp,
-                 const sync::ChirpPlace& place) {
-    const double noise = sync::chirpGapNoise(stream, place, chirp);
-    const double power = sync::chirpPower(stream, place, chirp, noise);
-    if (!(power > 0.0)) return -std::numeric_limits<double>::infinity();
-    if (noise == 0.0) return std::numeric_limits<double>::infinity();
-    return dbFromPowerRatio(power / (noise * kSnrNoiseBandwidthHz / kSampleRateHz));
-}
-
 wire::KnownBits descriptorHead(const OfdmBurstExpectation& expected) {
     // The kind, zero sequence and both addresses are invariant across all recuts.
     const wire::Descriptor body{.frames = static_cast<std::uint8_t>(expected.window),
@@ -240,7 +231,8 @@ std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> strea
         reader_.reset();
     }
     if (!decision_) return std::nullopt;
-    if (!finish && static_cast<SampleTime>(offset + stream.size()) < frameEnd())
+    if (!finish &&
+        static_cast<SampleTime>(offset) + static_cast<SampleTime>(stream.size()) < frameEnd())
         return std::nullopt;
     if (!rung_) {
         const sync::ChirpPlace anchor{.start = static_cast<double>(anchor_.start) -
@@ -248,7 +240,8 @@ std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> strea
                                                anchor_.start_fraction + static_cast<double>(delay_),
                                       .cfo_hz = anchor_.cfo_hz,
                                       .order = anchor_.order};
-        channel_snr_db_ = anchorSnr(stream, sync::ofdmChirp(decoder_->front.geometry()), anchor);
+        channel_snr_db_ =
+            sync::chirpChannelSnrDb(stream, anchor, sync::ofdmChirp(decoder_->front.geometry()));
     }
     auto event = takeDecision(std::move(*decision_));
     decision_.reset();
