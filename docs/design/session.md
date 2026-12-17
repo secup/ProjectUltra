@@ -282,6 +282,49 @@ it reports.
 
 Not built yet: the answerer's Ident at Disconnect, and an Ident after an unanswered series.
 
+## The duty cap (proposed, to agree before S7)
+
+A transmitter's duty bound is the rig's, two numbers beside the keying timing: `f`, the largest
+key-down fraction over a window, and `L`, the longest single key-down (today `L` is link's 19 s,
+`engine::kMaxBurstSamples`, v1's bound; `f` does not exist yet). Until a radio's are measured
+(link.md, Open) the defaults are conservative. The session meets them by **burst length alone**:
+rest the sender adds after an ACK would break the peer's timed search (the next burst starts
+within the answer envelope, at most 72,000 samples late), so the only rest a sender gets is the
+turn itself, the peer's ACK and the turnarounds. A capped burst drops whole members (the atom, on
+robust and OFDM rungs alike) and ARQ carries the rest; the descriptor already announces the count.
+
+**The condition.** A burst of a head `H` and `n` members of airtime `M`, with the turn's rest `R`,
+holds `f` iff `H + n M <= f R / (1 - f)`, and `L` iff `H + n M <= L`. `R` is the shortest rest
+the session can produce, so the cap holds on every turn: the rendered ACK and two reply guards
+(`tx::ackShapeFor(rung).rendered_samples + 2 wire::kReplyGuard`) with both deaf-afters at 0, 1.60
+s on every rung (1.67 s at the gate stations' deaf-after; the simulator's measured gap is about
+2.1 s with keying). The smallest `f` that lets one member through is `(H + M) / (H + M + R)`.
+
+Computed from the code (`dataBurstSamples`, `dataWindow`, `ackShapeFor`, `anchorSamples`;
+wideband, v2 at 2e803411). Members per burst at each `f`, capped at the window `W`; "none" means
+not even the head fits:
+
+| Rungs | Head `H` | Member `M` | `W` (full burst) | Smallest `f` for 1 member | `f` 0.3 | 0.5 | 0.6 | 0.8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| robust 1 | 1.221 s | 10.240 s | 1 (11.46 s) | 0.878 | none | 0 | 0 | 0 |
+| robust 2 | 1.221 s | 5.120 s | 3 (16.58 s) | 0.799 | none | 0 | 0 | 1 |
+| robust 3 | 1.221 s | 2.581 s | 6 (16.71 s) | 0.704 | none | 0 | 0 | 2 |
+| OFDM 4-13, chirped head | 1.453 s | 1.272 s | 13 (17.99 s) | 0.630 | none | 0 | 0 | 3 |
+| OFDM 4-13, chirpless head | 0.253 s | 1.272 s | 13 | 0.488 | 0 | 1 | 1 | 4 |
+
+A full burst needs `f` of about 0.92 on every rung (17.99 s against 1.60 s). The OFDM rungs share
+one member length (one codeword a member), so their rows are one. 500 Hz is not in the table: its
+geometry is M5 S6's.
+
+**What it decides.** Burst sizing alone serves only rigs rated near continuous duty. At `f` = 0.5,
+the usual 100 W SSB figure for data, no rung sends a member with its chirp anchor, and the robust
+rungs, whose members are the longest, need `f` from 0.70 to 0.88 for even one. Chirpless OFDM
+heads (S7) buy back one member at 0.5, not a usable burst. So the amendment is needed, not
+optional, before S7: the sender's rest must be able to exceed one ACK turn (a "next burst not
+before T" the peer's search follows, or a turn the sender ends and resumes on a timer both ends
+know), a link and protocol change agreed first. The operator decides it: it changes what goes on
+the air every turn.
+
 ## Open
 
 - A hang-up while the answer is on the air (Codex on #143): the Disconnect waits only for the peer's
