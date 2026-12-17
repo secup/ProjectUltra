@@ -19,7 +19,7 @@ bool validPowers(std::size_t count, std::span<const double> coherent,
 }  // namespace
 
 std::optional<OfdmRungModel> OfdmRungModel::make(const phy::OfdmGeometry& geometry, RungCode rung,
-                                                 OfdmPowers powers) {
+                                                 phy::OfdmPowers powers) {
     if (geometry != phy::kWideOfdm && geometry != phy::kNarrowOfdm) return std::nullopt;
     const auto member = rx::ofdmDataShape(geometry, rung);
     if (!member || !validPowers(geometry.carriers, powers.data_coherent, powers.data_distortion) ||
@@ -28,7 +28,7 @@ std::optional<OfdmRungModel> OfdmRungModel::make(const phy::OfdmGeometry& geomet
     return OfdmRungModel(rung, member->shape, powers);
 }
 
-OfdmRungModel::OfdmRungModel(RungCode rung, const phy::OfdmShape& shape, OfdmPowers powers)
+OfdmRungModel::OfdmRungModel(RungCode rung, const phy::OfdmShape& shape, phy::OfdmPowers powers)
     : rung_(rung), carriers_(shape.geometry.carriers), curve_(shape.modulation) {
     for (std::size_t k = 0; k < carriers_; ++k) {
         bins_[k].data = {powers.data_coherent[k], powers.data_distortion[k]};

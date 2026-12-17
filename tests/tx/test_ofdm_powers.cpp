@@ -64,7 +64,7 @@ void checkGeometry(const phy::OfdmGeometry& g, const char* table_name) {
     bool kept = true;
     for (const RungCode rung : rungs) {
         const ClipEffect* effect = heldEffect(g, rung);
-        const std::optional<OfdmRungPowers> powers = ofdmRungPowers(g, rung);
+        const std::optional<phy::OfdmPowers> powers = ofdmRungPowers(g, rung);
         CHECK(effect != nullptr && powers.has_value());
         if (effect == nullptr || !powers) return;
         const bool row =
@@ -110,7 +110,7 @@ namespace {
 // A rung's arrays on a geometry: present exactly for an OFDM rung, a carrier each, finite and not
 // negative.
 void checkPowers(const phy::OfdmGeometry& g, const Rung& rung) {
-    const std::optional<OfdmRungPowers> powers = ofdmRungPowers(g, rung.code);
+    const std::optional<phy::OfdmPowers> powers = ofdmRungPowers(g, rung.code);
     CHECK(powers.has_value() == (rung.waveform == Waveform::Ofdm));
     if (!powers) return;
     for (const std::span<const double> values :
