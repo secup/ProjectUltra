@@ -84,7 +84,7 @@ Climbs, per cell, commands arm (`calls.csv`, tools.md):
   `repeated_climb_cost_bytes`). A shortfall is a proxy: the channel can also change during a climb.
 - **Campaign priority, a declared rule (not a detectability test):** the bound gets its campaign if
   in any cell the mean failed-climb shortfall, as bits over each call's elapsed time with 0 for a
-  call that had none (all 20 seeds in the mean), exceeds the half-width of that cell's commands
+  call that had none (every seed the cell is assigned in the mean: 5 on AWGN, 20 on fading), exceeds the half-width of that cell's commands
   goodput interval. A campaign's actual gain is then measured with paired differences.
 - **C_retry gets its campaign** on the same rule applied to the failed repeats' shortfall.
 - **H gets its investigation** if a slow-fade cell's mean difference is negative while the
