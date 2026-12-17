@@ -311,14 +311,15 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
 // sender's verdict reads on B's clock.
 // The hold arm reaches the receiver's station (Codex on #348): on a clean 25 dB call from rung 3,
 // the first ACK commands rung 4 in the commands arm and nothing in hold. The scripted climb above
-// cannot tell: its script acts with the receiver's commands off or on.
+// cannot tell: its script acts with the receiver's commands off or on. The CLI starts a whole call
+// only on an OFDM rung, so the plan is configured at rung 4 and the robust start set on its cell.
 ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
     for (const std::string_view arm : {std::string_view{"hold"}, std::string_view{"commands"}}) {
         Plan plan;
         plan.cell.file_bytes = 150;
         plan.cell.timeout_s = 120.0;
         const Options options{{"arm", std::string(arm)},
-                              {"rung", "3"},
+                              {"rung", "4"},
                               {"snr-db", "25"},
                               {"direction", "ba"},
                               {"out", "unused"}};
@@ -326,7 +327,9 @@ ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
         CHECK(!configureCells(plan, options));
         CHECK(plan.cells.size() == 1);
         if (plan.cells.size() != 1) continue;
-        const TransferResult run = runTransfer(onSeed(plan.cells.front(), 1001), 1001);
+        TransferCell cell = plan.cells.front();
+        cell.first_rung = RungCode{3};
+        const TransferResult run = runTransfer(onSeed(cell, 1001), 1001);
         CHECK(run.delivered);
         const auto ack = std::ranges::find_if(run.receiver_trace, [](const engine::CallTrace& r) {
             return r.kind == engine::TraceKind::AckSent;
