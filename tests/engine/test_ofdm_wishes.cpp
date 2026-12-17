@@ -310,3 +310,62 @@ ULTRA_TEST(aDescriptorAloneMovesTheExpectedRungAndAnswersNothing) {
               outcome.scripted[1].outcome == ScriptedOutcome::Taken);
     }
 }
+
+// Codex on 233d8b32: a station that commands nothing (receiver_commands off) with a policy and a
+// reducer still carries its script, and only its script: the OFDM controller stays off, so the
+// next, unscripted, burst's ACK names no rung. With commands on, the same burst's ACK carries the
+// controller's wish (down, on a weak channel).
+namespace {
+
+struct Commanded {
+    std::vector<engine::ScriptedEvent> scripted;  // the first burst's
+    RungCode first = kNoRung;                     // each burst's ACK rung
+    RungCode second = kNoRung;
+};
+
+// Two bursts at 6 then 7, every member failed and read at 0 dB, where the controller wants a step
+// down; the script asks 7 at the first.
+Commanded commandedOverTwoBursts(bool commands) {
+    const rate::OfdmReducer* reducer =
+        engine::DataReducers::shared().reducerFor(engine::kDataOfdmGeometry);
+    CHECK(reducer != nullptr);
+    engine::DataReceiver receiver(
+        answererAt(kSix), wire::StationHash{0x5678}, reducer,
+        {.commands = commands,
+         .policy = rate::OfdmRatePolicy{.horizon_s = 60.0,
+                                        .cost = {.up_s = 1.0, .down_s = 1.0, .retry_up_s = 1.0},
+                                        .bound = {0.0, 0.0, 0.0, 0.0}},
+         .scripted = {{1, kSeven}}});
+    Commanded commanded;
+    SampleTime start = 1000000;
+    for (const RungCode rung : {kSix, kSeven}) {
+        engine::DataOutcome outcome = receiver.event(descriptorAt(rung, start, false), 0);
+        for (std::size_t i = 0; i < engine::dataWindow(rung); ++i) {
+            rx::RxEvent member = failedMember(rung, start, i);
+            member.evidence.data_evidence.information = flat(0.0);
+            member.evidence.carrier_snr_db = 0.0;
+            outcome = receiver.event(member, 0);
+        }
+        CHECK(outcome.ack.has_value());
+        const RungCode acked = outcome.ack ? outcome.ack->word.rung : kNoRung;
+        if (rung == kSix) {
+            commanded.scripted = outcome.scripted;
+            commanded.first = acked;
+        } else {
+            commanded.second = acked;
+        }
+        start += 1700000;
+    }
+    return commanded;
+}
+
+}  // namespace
+
+ULTRA_TEST(withoutCommandsOnlyTheScriptIsCarried) {
+    const Commanded held = commandedOverTwoBursts(false);
+    CHECK(held.scripted.size() == 1 && held.scripted[0].outcome == ScriptedOutcome::Taken);
+    CHECK(held.first == kSeven && held.second == kNoRung);
+    const Commanded commanding = commandedOverTwoBursts(true);
+    CHECK(commanding.first == kSeven && commanding.second != kNoRung &&
+          commanding.second.value < kSeven.value);
+}
