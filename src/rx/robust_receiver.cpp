@@ -44,7 +44,7 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
       acceptances_{{.from = std::numeric_limits<SampleTime>::min(),
                     .expected = {.accepts = std::move(accepts), .known = {}},
                     .epoch = 0}},
-      detector_(geometry, kFalseSweepsPerHour, {}, max_report_lag),
+      detector_(geometry, kFalseSweepsPerHour, max_report_lag),
       analytic_(kReceiverAnalytic, kSampleRateHz),
       keep_(0),
       detection_span_(0) {

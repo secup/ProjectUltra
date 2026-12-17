@@ -12,9 +12,6 @@ namespace ultra::sync {
 
 namespace {
 
-// The longest delay spread of one arrival: beyond ITU Poor's 2 ms.
-constexpr double kMaxDelaySpreadS = 0.005;
-
 // Nominal threshold on S * TB. Neighbouring lags are correlated. Sweep
 // clusters and false pairs need separate measurements (docs/design/sync.md).
 double sweepThreshold(double false_alarms_per_hour, double noise_bandwidth_hz) {
@@ -22,53 +19,37 @@ double sweepThreshold(double false_alarms_per_hour, double noise_bandwidth_hz) {
     return -std::log(false_alarms_per_hour / 3600.0 / noise_bandwidth_hz);
 }
 
-}  // namespace
-
 // A pair's spacing moves by 2 df fs / k for a CFO of df (each sweep's peak by df fs / k, the
 // two the opposite ways), by up to one delay spread when the strongest path changes between
 // the sweeps, and by the two sound cards' clock offset over one spacing.
-SampleTime pairWindow(const ChirpGeometry& geometry, SampleTime max_spread) {
+SampleTime pairWindow(const ChirpGeometry& geometry) {
     const auto spacing = static_cast<double>(sweepSpacingSamples(geometry));
     return static_cast<SampleTime>(
                std::ceil(2.0 * kMaxChirpCfoHz * kSampleRateHz / geometry.sweepRateHzPerS())) +
-           max_spread +
+           kChirpMargin +
            static_cast<SampleTime>(std::ceil(ClockTracker::kMaxPlausibleSlope * spacing));
 }
-
-namespace {
 
 // How long after the correlator's statistic a pair is reported: its second sweep one spacing on,
 // that sweep's own partner window after it and the trackers' closing (one delay spread each).
 SampleTime pairingDelay(const ChirpGeometry& geometry) {
-    const SampleTime max_spread = samplesFromSeconds(kMaxDelaySpreadS);
-    return 2 * (sweepSpacingSamples(geometry) + pairWindow(geometry, max_spread) + max_spread) + 1;
+    return 2 * (sweepSpacingSamples(geometry) + pairWindow(geometry) + kChirpMargin) + 1;
 }
 
 }  // namespace
 
-ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour)
-    : ChirpDetector(geometry, false_alarms_per_hour, {}) {}
-
 ChirpDetector::ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour,
-                             std::span<ChirpEvidence> slots,
                              std::optional<SampleTime> max_report_lag)
     : geometry_(geometry),
       correlator_(geometry, max_report_lag ? std::optional<SampleTime>(*max_report_lag -
                                                                        pairingDelay(geometry))
                                            : std::nullopt),
       threshold_(sweepThreshold(false_alarms_per_hour, correlator_.noiseBandwidthHz())),
-      max_spread_(samplesFromSeconds(kMaxDelaySpreadS)),
-      window_(pairWindow(geometry, max_spread_)),
-      up_tracker_(threshold_, max_spread_),
-      down_tracker_(threshold_, max_spread_),
-      leakage_(geometry, correlator_, max_spread_),
-      slots_(slots) {
+      window_(pairWindow(geometry)),
+      up_tracker_(threshold_, kChirpMargin),
+      down_tracker_(threshold_, kChirpMargin),
+      leakage_(geometry, correlator_, kChirpMargin) {
     assert(!max_report_lag || reportLag() <= *max_report_lag);
-    if (!slots.empty()) {
-        capacity_ =
-            static_cast<std::size_t>(reportLag() - correlator_.lag() + 2 * kChirpMargin + 1);
-        history_ = std::make_unique<ChirpCorrelations[]>(capacity_);
-    }
 }
 
 std::optional<SampleTime> ChirpDetector::reportLagWithin(const ChirpGeometry& geometry,
@@ -88,7 +69,7 @@ SampleTime ChirpDetector::reportLag() const {
 // in at most one chirp, and the likelier pairing of them wins.
 void ChirpDetector::push(std::span<const float> audio, std::vector<ChirpDetection>& found) {
     for (const float sample : audio) {
-        const ChirpStatistic statistic = slots_.empty() ? correlator_.step(sample) : record(sample);
+        const ChirpStatistic statistic = correlator_.step(sample);
         leakage_.add(statistic.position + correlator_.bandLead(), statistic.band_energy);
         if (auto up = up_tracker_.step(statistic.position, statistic.up))
             sweep(*up, ChirpOrder::UpDown);
@@ -96,48 +77,6 @@ void ChirpDetector::push(std::span<const float> audio, std::vector<ChirpDetectio
             sweep(*down, ChirpOrder::DownUp);
         if (!pending_.empty()) decide(statistic.position, found);
     }
-}
-
-ChirpStatistic ChirpDetector::record(float sample) {
-    const ChirpStatistic statistic = correlator_.step(sample, &history_[head_]);
-    if (++head_ == capacity_) head_ = 0;
-    ++recorded_;
-    return statistic;
-}
-
-bool ChirpDetector::copyLags(SampleTime peak, dsp::Complex ChirpCorrelations::* direction,
-                             ChirpLags& lags) const {
-    // Recording starts at statistic position -lag(). finish() advances pair
-    // decisions without producing samples, so check the actual written extent.
-    const SampleTime first = peak - kChirpMargin + correlator_.lag();
-    const SampleTime age = recorded_ - first;
-    if (first < 0 || age < static_cast<SampleTime>(lags.size()) ||
-        age > static_cast<SampleTime>(capacity_))
-        return false;
-    std::size_t at = (head_ + capacity_ - static_cast<std::size_t>(age)) % capacity_;
-    for (auto& value : lags) {
-        value = history_[at].*direction;
-        if (++at == capacity_) at = 0;
-    }
-    return true;
-}
-
-void ChirpDetector::capture(const Pairing& pair) {
-    if (slots_.empty()) return;
-    if (filled_ == slots_.size()) {
-        ++dropped_;
-        return;
-    }
-    auto& output = slots_[filled_];
-    if (!copyLags(pair.up_position, &ChirpCorrelations::up, output.up) ||
-        !copyLags(pair.down_position, &ChirpCorrelations::down, output.down)) {
-        ++dropped_;
-        return;
-    }
-    output.detection = pair.detection;
-    output.up_position = pair.up_position;
-    output.down_position = pair.down_position;
-    ++filled_;
 }
 
 void ChirpDetector::finish(std::vector<ChirpDetection>& found) {
@@ -152,7 +91,7 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
     const auto spacing = static_cast<double>(sweepSpacingSamples(geometry_));
     const double at = static_cast<double>(peak.position) + peak.fraction;
     const SampleTime due = peak.position + sweepSpacingSamples(geometry_) + window_ +
-                           2 * max_spread_ + 1;  // the tracker closes a sweep 2 spreads after it
+                           2 * kChirpMargin + 1;  // the tracker closes a sweep 2 spreads after it
     for (const Sweep& first : sweeps_) {
         if (first.begins == begins) continue;
         const double moved =
@@ -166,7 +105,7 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
                                                  ? first.peak.position
                                                  : peak.position});
     }
-    const SampleTime reach = sweepSpacingSamples(geometry_) + window_ + 2 * max_spread_;
+    const SampleTime reach = sweepSpacingSamples(geometry_) + window_ + 2 * kChirpMargin;
     std::erase_if(sweeps_,
                   [&](const Sweep& old) { return old.peak.position + reach < peak.position; });
     sweeps_.push_back({.peak = peak, .begins = begins});
@@ -177,7 +116,7 @@ void ChirpDetector::sweep(const SweepPeak& peak, ChirpOrder begins) {
 // the later of two sweeps within reach closes before a pair ending in the earlier is decided
 // (reach N + shift + 3 spreads < spacing + window + 2 spreads, the gap being longer than a spread).
 bool ChirpDetector::crossResponse(const Sweep& heard) {
-    const SampleTime oldest = heard.peak.position - leakage_.reach() - 3 * max_spread_;
+    const SampleTime oldest = heard.peak.position - leakage_.reach() - 3 * kChirpMargin;
     std::erase_if(heard_, [&](const Sweep& old) { return old.peak.position < oldest; });
     const auto apart = [&](const Sweep& other) {
         return other.begins != heard.begins &&
@@ -249,7 +188,6 @@ void ChirpDetector::decide(SampleTime now, std::vector<ChirpDetection>& found) {
             continue;
         }
         found.push_back(settled.detection);
-        capture(settled);
         std::erase_if(pending_, [&](const Pairing& p) { return shares(p, settled); });
         std::erase_if(sweeps_, [&](const Sweep& s) {
             return s.peak.position ==
