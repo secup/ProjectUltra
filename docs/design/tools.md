@@ -937,6 +937,22 @@ central 95% intervals. Resample the paired differences in seed order with
 the same SplitMix64 draws and ranks as the individual arms. Comparing
 the two separate intervals would discard the pairing.
 
+#### The air audit
+
+The timeline uses half-open intervals on the simulator's air clock. Split at every
+change of either radio's keyed, on-air, clipped or deaf state (sim.md, The air's
+record) and at the supplied frame and turn boundaries. Stop at the scored elapsed
+time, even when a key continues. A silent radio can still be keyed. A reply during
+the peer's recovery can reach a deaf receiver even though only one station keys.
+
+Check the actual rows in order from zero to elapsed. A gap and an overlap of the
+same size cancel in a sum. Each row must have positive length and start at the
+end of the previous row. One sample with both stations keyed is already a fault.
+Read each reported key's delay on its own station clock before conversion to air
+time. Subtract the scheduled frame start from the actual one, including for a
+closed empty span. Exactly the wire's maximum answer lateness is allowed. A key
+still open at cutoff has no report from which to measure a delay.
+
 #### Paths
 
 A whole call's two directions are set apart, for A/Bs whose effect depends on which way a frame
