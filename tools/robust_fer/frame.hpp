@@ -97,6 +97,8 @@ class FrameRunner {
     explicit FrameRunner(const FrameSetup& setup);
     // The frame drawn from `seed`: its information, the channel's noise and fading all from it.
     FrameResult run(std::uint64_t seed) const;
+    // One DATA member under the supplied call's DATA key, from the same draw as run().
+    std::vector<float> dataAudio(std::uint64_t seed, std::uint32_t key) const;
 
    private:
     std::vector<float> burstAudio(std::span<const std::uint8_t> block) const;

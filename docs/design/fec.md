@@ -195,6 +195,10 @@ not whole bytes).
   another station's signature, or the other kind of this station's, is accepted at most 1e-4 of
   the time on calibrated LLRs, and a signature faded in 6 symbols is refused (undecidable at that
   distance). Without known bits the decode refuses: 2^28 is not a search.
+  For each scored search, `DecodeOutcome::margin` reports the negative of that bound
+  minus T in nats. Zero and positive margins pass. An unscored search (no energy,
+  too many free bits or no eligible word) and a turbo decode leave it empty.
+  The comparison itself still uses the original score and T.
 - **1e-4 is the operator's number.** A false call keys the callee's transmitter uninvited. A
   station taking calls beside a busy QSO hears a chirp about every 10 s (360 an hour), and each is
   read as a signature. At most one uninvited key-down a day is 1 / (24 x 360) = 1.2e-4 a decode.

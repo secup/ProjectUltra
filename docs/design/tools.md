@@ -18,15 +18,88 @@ the central 95 % interval's `high_975` below zero. The separate `upper_95` is on
 Compare all limits before rounding. `ack_probe` and `ofdm_fer` report two-sided Wilson limits
 from `sweep::wilson`.
 
+### Running the short-call validation
+
+Use one phase at a time on the study host after the preceding questions pass.
+The runner executes the supplied `transfer_sweep` binary. Its self-tests use
+constructed rows and launch no simulator.
+
+```text
+python3 -I -B tools/sweep_common/short_run.py --phase PHASE --tool BINARY
+    --out NEW_DIRECTORY --commit FULL_GIT_SHA --state FIRST_BOOTSTRAP_SEED [--jobs N]
+```
+
+| Phase | First stream | Required `--state` | What runs |
+| --- | ---: | ---: | --- |
+| `messages` | 1080000 | 1093000 | Q3 and Q4 with the current constants |
+| `after_gap` | 1084000 | 1093025 | The same questions after a code-gap refit |
+| `bursts` | 1086000 | 1093050 | Q5 with the selected code gap |
+| `after_margin` | 1089000 | 1093054 | Q5 and Q4 delivery after a rung-margin refit |
+
+Each invocation uses a new directory. Save the full commit used for the build.
+The runner records that identifier, the binary's SHA-256, the phase, the worker
+limit and the first bootstrap seed in `build.json`. Both commands require the value
+in the table. Reserve 25 consecutive seeds per message phase and four per burst
+phase even if an earlier phase is skipped.
+
+- For the 256-byte message, take 20 seeds per cell in protocol order and
+  both arms on each seed. Draw the extra short-only trials for question 3 in
+  batches no larger than the smallest outstanding count in the selected
+  channel. Even if every trial supplies a 224, the choice of cell cannot
+  change before the last trial in that batch. Score question 4 on the
+  original grid only after question 3 passes.
+- For 4096 bytes, visit the eligible cells repeatedly in table order.
+  A pending pair may supply one qualifying burst. Stop scheduling when
+  assigning the next seed would depend on the outcome of any pending pair.
+  Count eligible bursts even when they fail to decode. After a margin refit
+  the same pairs also supply the delivery checks, without a new speed test.
+
+Before each batch, append the plan to `manifest.csv` and the argument lists
+to `commands.jsonl`. Each command owns one output CSV and log. The job limit
+covers concurrent commands and their internal workers together. Check the
+batch against the plan before using its results to choose another seed.
+After the last batch, reread all the tables and check the whole manifest
+before saving `report.txt`. A failed command or an incomplete table prevents
+the report. Preserve the partial directory for investigation. Exit 0 means
+the report is valid. Read each question's verdict before proceeding.
+The runner never chooses new constants or starts the next phase.
+
 ### Short-call outcomes
 
-`python3 -I -B tools/sweep_common/short_call.py --state N FILE...` reads one study phase at a
-time. Keep fit and validation separate. It prints the questions present, with an explicit
+`python3 -I -B tools/sweep_common/short_call.py --state N --manifest PLAN FILE...` reads one study phase at a
+time. Both commands use the same scoring code. The manifest's seeds determine
+the phase. The reader rejects unregistered seeds, mixed phases and file sizes
+inconsistent with the phase. It replays the planner from the saved observations.
+The cells, seeds and stopping point must agree with the plan even when the supplied
+manifest and tables agree with each other.
+In a message phase it scores question 4
+only when question 3 passes. A replay after a margin refit reports both question 4
+delivery and question 5 coverage, even if one fails. Use the same starting state
+as the original run to reproduce its intervals.
+
+Keep fit and validation separate. The report gives an explicit
 `PASS`, `FAIL` or `INCONCLUSIVE` for each. Exit 0 means a valid report, 1 invalid input and 2 bad
 usage. Save the starting state and stream map with it. Each interval takes the next state from N,
-in printed order (alphabetic cell, primary, then channel in AWGN, Good, Moderate, Poor order).
+in printed order (Q4 protocol cell order, primary, then channel in AWGN, Good, Moderate, Poor order).
 Within each cell, sort seeds numerically before resampling whole seeds. The report gives the
 paired mean and central 95 % interval, experimental minus full.
+
+Write PLAN from the planned runs before launching them. Each line assigns consecutive
+seeds to one cell. A main run needs both arms (`00+11`, `00+10` or `00+01`), a Q3
+top-up only `11`. Contention needs calls 0 and 1. Other trials have just call 0.
+Use one row per seed when the cell changes between seeds. For example, this synthetic
+plan covers three ordinary trials, one contention trial and one extra Q3 trial.
+
+```csv
+file_bytes,cell,start,count,arms,calls
+256,awgn_0,3,3,00+11,1
+256,twocalls_awgn_0,6,1,00+11,2
+256,topup_awgn_0,8,1,11,1
+```
+
+Each seed occurs in one range only. Before any verdict the reader matches every planned
+arm and call exactly once and refuses unplanned outcomes. Preserve the original plan even
+if a worker fails. Regenerating it from the results would hide missing trials.
 
 The `transfer_sweep --outcomes FILE` contract is one CSV row per call per run, LF, append,
 a header on a new file and exit 4 on a foreign header. The header is:
@@ -46,33 +119,37 @@ are `awgn_{m12,m6,0,10}`, `good_{m8,0,10}`, `moderate_{0,10}`, `poor_10` and
 Contention is `none` or one of `crossed`, `two_callers`, `two_calls`, `shared_hash`. Its cells
 use the mode without underscores followed by `_{awgn,good}_0`.
 
-- **Q3** uses the first 60 named 224 frames per channel and direction (3 or 4), by seed then call,
-  from short exchanges outside contention. Each frame has a bit-information reading, named and
-  sent codes (224 or 336) and decode flag. Leave all four empty for an absent frame. A different
+- **Q3** takes the first 60 named 224 frames per channel and direction (3 or 4) in Q4
+  table order, then seed and call order. Include both short calls in contention cells.
+  Record bit information, named and sent codes (224 or 336) and the decode flag for each
+  frame. Leave all four empty for an absent frame. A different
   code sent counts as a miss. After the main runs, `topup_<cell>` feeds both directions for Q3
   alone, up to 1,000 extra runs total. At least 59 must decode.
   Once all eligible cells have 20 main runs each, the reader checks each extra seed in order.
   Fill AWGN, Good, Moderate and Poor in that order. In the first channel still short, sum the
   named 224 counts for the directions still below 60. Use the cell with the highest sum, taking
-  the first in Q4 protocol order on a tie. Only the original 20 short-arm runs per cell set
-  these counts, including runs with no frame. Reconsider the choice when a direction fills.
-  The reader refuses a wrong source or a surplus run. On a partial main grid, it reports only
-  the main observations and Q3 cannot pass.
+  the first in Q4 protocol order on a tie. Rank only two-station cells with both ends
+  trying short calls. Use their original 20 short-arm runs, including runs with no frame.
+  Reconsider the choice when a direction fills. The reader refuses an incomplete main
+  grid, a wrong source or a surplus run.
 - **Q4** needs 20 paired seeds in every cell. `delivered` includes all the first-message checks
   from setup through idle. `time_s` runs from call placement to the caller's FileSent on air,
-  empty on failure. Cap at 300 s and charge failures 300 s. The table gives losses against full,
+  empty on failure. Reject deliveries after 300 s. Charge failures 300 s. Report losses against full,
   unsafe outcomes (unintended bytes or false FileSent), fallback count and mean paired cost
   in seconds on fallback. Each arm reports failures, total keyed seconds per station, retries and
-  Ident re-keys. Any loss or unsafe outcome fails. Judge each contention call separately, average
-  both times within seed and keep contention out of the primary interval over the 16 two-station
-  cells. Read times in whole milliseconds. Both time and goodput use exact fractions through
-  resampling and ranking. An upper limit of zero fails the speed test.
+  Ident re-keys. Unsafe outcomes fail in every cell. Only losses in the 16 two-station
+  cells fail. Report each contention call separately, average both times within seed and
+  exclude contention from the primary interval. Read times in whole milliseconds. Time
+  and goodput use exact fractions through resampling and ranking. An upper limit of zero
+  fails the speed test.
 - **Q5** needs 92 decodes in the first 100 eligible first bursts per channel, in seed order.
   Only a completed short exchange without fallback at a named rung qualifies. Leave the three
-  burst fields empty for an absent burst. Both file sizes can report a burst, but only the
-  4,096-byte transfers enter Q5. Goodput includes every transfer (32,768 bits divided by elapsed
+  burst fields empty for an absent burst. A delivered file after a completed short exchange
+  requires all three fields for either file size. When present, the rung must be in 1 to 31
+  and `burst1_named` must match `short_done`. Only 4,096-byte transfers enter Q5. Goodput includes every transfer (32,768 bits divided by elapsed
   seconds from call start, zero on failure). Its paired difference weights each two-station cell
-  in the channel equally.
+  in the channel equally. Both stations must try short calls in the experimental
+  arm. The two mixed cells are excluded from Q5.
 
 ## frame_probe
 
@@ -789,9 +866,14 @@ effect must come from the call trace.
   verdict alone cannot establish a command or a byte range.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
   connect time when known, confirmed file bytes and `sent_rungs` (DATA
-  key-downs per rung, e.g. `4=2 5=1`, blank if none or any rung is unknown),
-  then the cell's direction, B-to-A SNR, level
-  scripts, geometry and level trace (Paths, below). Each file counts once on whole delivery. Count
+  key-downs per rung, e.g. `4=2 5=1`, blank if none or any rung is unknown).
+  Next come `arm` and `policy`, followed by the cell's direction, B-to-A SNR,
+  level scripts, geometry and level trace (Paths, below). Both comparison tools
+  require each call's arm and policy to match its own `summary.csv` row,
+  including the full script for a scripted hold. Older tables missing either
+  label cannot be paired. A delivery requires a connection time. When present
+  it must lie between zero and elapsed time, inclusive.
+  Each file counts once on whole delivery. Count
   through both verdicts on the air clock or charge the timeout. A handshake
   failure ends the call at the caller's failure. A peer that never accepted
   DATA can disconnect without a transfer verdict. Count that disconnect as
@@ -816,8 +898,8 @@ effect must come from the call trace.
 
 For the no-data fixture, run
 `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
-on the two outputs. It checks that the settings match and compares event
-logs byte for byte. Credit either zero bytes or the whole file. A positive
+on the two outputs. It verifies both sets of labels, requires all other call
+fields to match and compares event logs byte for byte. Credit either zero bytes or the whole file. A positive
 count requires `file_sent` at the sender and `file_received` at its peer,
 with no call or transfer failure. Both events can still earn zero bytes
 because the logs omit the file comparison. Each card takes half the relative
@@ -907,6 +989,128 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
   without `--arm`, exits 2 naming it (`transfer_sweep_refuses_*`).
 
 ## robust_fer
+
+### Short-call paired trials
+
+For each point the command takes one SNR and one range of seeds.
+
+```
+robust_fer --control short3|call-signature|answer-signature --code 336
+           --fading awgn|good|moderate|poor --snr-db S --cell NAME
+           --seed FIRST --frames COUNT [--jobs N] --outcomes FILE
+```
+
+Only the self-test exercises 224. In channel order AWGN, Good, Moderate, Poor, the pilot
+(`short3`) allocates 200 seeds per point from 1,061,000 in increasing 2 dB steps.
+AWGN runs from -14 through 0 dB, the others from -10 through +10. The last 800 fit
+seeds stay unused. In the same channel order allocate 1,000 validation seeds to the
+call then 1,000 to the answer, starting at 1,070,000. A job may take part of one
+point. Its seeds must stay within that block. The validation SNR must be on the
+half-dB grid. Keep the clocks and dials aligned.
+
+The tool appends the question 2 header and rows defined in the study protocol.
+Use letters, digits, underscores and hyphens in the cell name. Workers write rows
+in seed order through one writer. A header mismatch exits 4. A missing pilot
+signature field stays blank and a signature failure is 0.
+
+Run `python3 -I -B tools/sweep_common/short_pair.py --pilot FIT...` to select
+the points and list both starting seeds per channel. The pilot crossing must
+hold at every higher grid point. A wholly passing grid gives an upper bound at
+its lowest point. A failed top point makes the pilot inconclusive. Add `--paired VALIDATION...`
+to score the eight comparisons against those same points. The reader requires
+each planned seed exactly once at its assigned role, channel, SNR and code.
+A valid report exits 0 even if a comparison fails. The verdict compares the
+unrounded one-sided Tango upper limit for frame 3 minus signature to 0.02.
+
+The pilot reads frame 3 alone. A comparison reads it and a call or answer signature
+on separate copies of the same channel draw. Each copy starts both cards, the path and
+the noise at the same sample and seed. The signature class and ShortConnect fields use
+independent streams. The trial draws one fresh caller and callee for both frames.
+Both receivers use the station's bounded detector and read budget.
+Only the awaited signature's hash is pinned. The callee knows the frame 3 code it named
+and verifies the frame under its own callsign key.
+
+The first accepted frame must match the sent modulation, code and information at its
+own chirp. Its live input count must be at most the true frame end plus one receiver
+step, the analytic allowance and one card period. This measures the receive side before
+the separate CPU hold and transmitter turn. A decision at recording end earns no credit.
+`robust_fer --control self-test` checks the two roles at each code and the deadline.
+
+### Foreign traffic listener
+
+```text
+robust_fer --foreign KIND --seed N --frames N --cell NAME --outcomes FILE
+           [--jobs N] [--margins FILE]
+```
+
+Choose `mixture`, `opposite`, `one_bit`, `classes`, `near_far`, `two_callers`,
+`legacy` or `noise`. Use an explicit slice of that case's range in the short-call
+study. Each frame is a trial, one simultaneous pair for `two_callers` and one
+simulated hour for `noise`. Supply a separate `--margins` file for noise only.
+Keep each output file to one writer at a time. Workers return observations
+in seed order. An invalid plan returns 2 and a refused output header returns 4.
+
+`robust_fer --foreign self-test` drives a short-call station over the simulated air, at
+10 dB. The idle station listens for a call. In the timed case it first keys a call signature
+to a silent peer. The test places the incoming chirp halfway through that peer's answer
+window using the actual outgoing frame end, the announced deaf-after class, the reply guard
+and the simulator's path delay. Count each `FrameSent` after the listener's own
+call once, including key-downs without an associated control or decode.
+The listener sees only the received audio.
+
+A valid signature and an unrelated station with the same hash must each provoke a reply.
+An unrelated hash and the opposite role at the expected hash must each reach the receiver
+without provoking one. These controls exercise the counter separately from registered trials.
+A final FrameHeard event alone does not measure the decoder's work.
+
+The mixture draws the transmission before the listener runs. Of 60 equally likely
+tickets, 14 go to each DATA rung from 1 to 3, and three each to Connect, ConnectAck,
+Disconnect, Ident and each signature role. The caller and callee use fresh synthetic
+callsigns. Their hashes differ from one another and from both the listener and its
+silent peer. The DATA member and full controls use that call's callee-bound keys.
+Independent draws choose the listening mode, channel, SNR, signature class and answer
+code. The test checks repeatable audio for all nine kinds without scoring any trials.
+
+The six harder cases stay separate from the mixture. For the opposite role the
+synthetic callsign `K0GTVDU` hashes to wire's `0xABCDEF`. Use it as the idle station
+or as the peer expected by a caller. Test each bit of the awaited hash separately,
+and both answer codes across all sixteen classes. The near and far trial adds a
+wanted signature to one +20 dB transmission. Two simultaneous callers send to the
+same foreign station with independently drawn classes. A legacy caller sends a
+full Connect.
+
+A noise trial drives one idle station with no path to another transmitter.
+The tool waits out the input prefill and runs every virtual card period. It
+drains the station's decode hold and counts reports from exactly the requested
+sample interval. The self-test uses three simulated seconds.
+
+The trial table separates actual key-downs from unintended accepts. In near and
+far, credit only a first, timely signature matching the wanted role, address,
+class and code at its own chirp. A later acceptance cannot repair the first one.
+Exclude only the actual reply to that wanted hit from `keyed`. Near and far
+also report `raw_keyed` including the invited reply, without scoring it. The station
+self-test checks both listening hashes against the Python reader.
+The noise table uses a zero-based reading index within each trial. Keep a row
+even for an unscored search, with an empty margin. The summary gives the minimum
+signed margin among scored searches or an empty field when none had a score.
+
+Run `python -I -B tools/sweep_common/short_foreign.py --outcomes FILE ... --margins FILE ...`
+on the complete set of question 1 tables. The reader rejects missing, duplicated,
+misassigned or unused streams and checks each noise minimum against the reading
+table. The count includes unscored readings. Even a missing last row that leaves
+the minimum unchanged invalidates that hour. Keep the reading file even when
+it contains only the header. The six hard cases stay separate. Count each
+simultaneous pair as two transmissions and one independent opportunity.
+
+When there are no events, report the study's one-sided 95 % approximation of
+three divided by the number of trials. The event is an actual reply, except in
+near and far where the wanted signature can legitimately elicit one. There and
+in the noise hours count unintended acceptances. The mixture and noise decide
+the primary pass. An uninvited acceptance in a hard case requires investigation
+before the next question. Report its seed and the minimum margin of the trial
+to locate the original data. The minimum need not belong to that acceptance.
+
+### DATA and control sweeps
 
 The robust DATA frame's frame error rate against the channel SNR through a station's own path
 (`tools/robust_fer`): a full DATA frame of random payload at a random seq, stream offset, epoch and

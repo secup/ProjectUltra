@@ -160,7 +160,7 @@ struct StationCore::Impl {
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
     audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until) const;
-    void emit(const StationEvent& event);
+    void emit(StationEvent event);
     // The call trace (station_trace.cpp): each records nothing with the trace off or finished.
     void trace(CallTrace record);
     void traceKeyDown(const KeyedJob& job, const audio::KeyDownReport& report);

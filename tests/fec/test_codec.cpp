@@ -80,7 +80,7 @@ ULTRA_TEST(noiselessFramesDecodeInOneIteration) {
             b = source.byte();
         std::vector<std::uint8_t> info(block.size());
         const DecodeOutcome out = codec.decode(clean(encoded(codec, block)), checkFor(block), info);
-        CHECK(out.stop == DecodeStop::Accepted);
+        CHECK(out.stop == DecodeStop::Accepted && !out.margin);
         CHECK(out.iterations == 1);
         CHECK(info == block);
     }

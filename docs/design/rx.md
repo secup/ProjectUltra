@@ -65,6 +65,18 @@ robust receiver; OFDM members (M4) join the same steps.
     seeds 1-6 (interpolated between the 0.5 dB points bracketing 10 of 20, every decode matched to
     its frame; no join). fec alone gains 2.6 dB (docs/design/fec.md): the chirp's detection runs
     out near -15 dB. `rx` stays plain bytes: neither session nor engine sees fec.
+  - `work()` reports the last push or finish. Count each detector report as a chirp
+    and each shape actually tried on its first frame as a candidate. One push can
+    report work while another gives the frame verdict. Each pinned RS16 search
+    records its code and signed margin in nats (score minus threshold, zero passes).
+    A search without a score has an empty margin. The free read after a refusal has
+    no hash to pin and counts only as a read.
+    At a station a chirp can open at most `sum(2 + residual_rule)` signature readings,
+    summed over the RS16 shapes. Each gets its first CFO reading, at most one alternate
+    if the modem supports it, and at most one join. There is one pinned chain per
+    reading and no later passes for signatures. The budget can only reduce the count.
+    The receiver reserves that much once and keeps the storage across pushes.
+    A push can cover several chirps and the vector can grow to retain all readings.
   - `decidedThrough()`: every frame whose chirp starts before this stream sample has had its
     event, so a frame expected by then with no event is missing, not late. It is the earliest
     pending chirp, or the last decided step less the detection span: a chirp is reported within

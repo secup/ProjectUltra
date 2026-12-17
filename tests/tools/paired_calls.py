@@ -59,6 +59,21 @@ def trace_of(call, summary):
     return trace
 
 
+def call_values(call, summary):
+    """Check the row against its own arm before comparing or scoring it."""
+    for key in ("arm", "policy"):
+        require(call.get(key) == summary[key], f"wrong call {key} at seed {call['seed']}")
+    seconds = float(call["elapsed_s"])
+    size = int(call["delivered_bytes"])
+    require(size in (0, int(summary["file_bytes"])), "invalid delivery size or partial file")
+    require(math.isfinite(seconds) and seconds > 0, "invalid duration")
+    if call["connect_s"] == "":
+        require(size == 0, "missing connect_s for delivery")
+    else:
+        require(0 <= float(call["connect_s"]) <= seconds, "invalid connect_s")
+    return seconds, size
+
+
 def load(root, arm):
     cells = {}
     for index, row in enumerate(rows(root / "summary.csv")):
@@ -79,10 +94,7 @@ def load(root, arm):
         require(call.get("geometry") == row["geometry"], "wrong call geometry")
         require(first <= seed < first + int(row["seeds"]), "unexpected seed")
         require(seed not in calls, "duplicate seed")
-        seconds = float(call["elapsed_s"])
-        size = int(call["delivered_bytes"])
-        require(size in (0, int(row["file_bytes"])), "partial file")
-        require(math.isfinite(seconds) and seconds > 0, "invalid duration")
+        seconds, size = call_values(call, row)
         rate = 8 * size / seconds
         require(math.isfinite(rate), "invalid rate")
         calls[seed] = (rate, seconds, trace_of(call, row))

@@ -9,8 +9,11 @@ keeps a private copy (SPEC standard 1).
 
 ## Interface
 
-- `dsp/fft.hpp`: `Fft(length)`, in-place `forward` / `inverse` (inverse scaled by 1/N), complex
-  float, any length. Wraps PocketFFT (`thirdparty/pocketfft`), private to this module.
+- `dsp/fft.hpp`: `BasicFft<T>(length)`, in-place `forward` / `inverse` (inverse scaled by 1/N),
+  complex `T`, any length. Wraps PocketFFT (`thirdparty/pocketfft`), private to this module.
+  `Fft` (float) is the modem's; `DoubleFft` serves a read that certifies a bound, where float's
+  rounding would eat the tolerance (tx's release bound in the streamed join: float's bound at
+  65,536 points is a quarter of the PEP tolerance, double's about 1e-11).
 - `dsp/fir.hpp`: `FftFir(taps, max_block?)`, a streaming FIR by FFT overlap-save. `step` /
   `process` give one output per input; output n is the convolution at input n - `blockSamples()`.
   The FFT is the smallest power of two at least twice the taps; given `max_block`, the cheapest
@@ -76,7 +79,8 @@ keeps a private copy (SPEC standard 1).
 
 ## Tests
 
-`tests/dsp/test_fft_fir.cpp`: the FFT against a direct DFT (lengths 12 and 64), inverse after
+`tests/dsp/test_fft_fir.cpp`: the FFT against a direct DFT (lengths 12 and 64; double at 64),
+the double round trip at 65,536 points within 1e-12 where float's exceeds 1e-9, inverse after
 forward, the FIR against direct convolution, and chunk invariance at chunks of 1, 7 and 333.
 `tests/dsp/test_analytic.cpp`: the real part equals the delayed input; tones from 100 Hz to
 23.9 kHz keep unit amplitude within the ripple and their image below the promise; a tone inside

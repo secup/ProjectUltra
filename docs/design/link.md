@@ -345,9 +345,12 @@ Pure, on seqs, words and sample times: no audio, no waveform.
 - Progress across rung changes: each change (commanded or a step-down) restarts the sends, so a
   loss pattern that repeats (chirps missed at the upper rung, DATA lost at the lower) can cycle
   with no frame delivered; the bound is the link-lost timer (180 s of nothing from the peer) and
-  rate commanding up only on decoded frames. The fixtures do not run the timer: an engine test
-  must, across a burst, with which events refresh it on each end (an ACK sent is no evidence of
-  the peer's progress).
+  rate commanding up only on decoded frames. The timer across real bursts is pinned
+  (tests/engine/test_burst_link_lost.cpp, Codex): each end expires at the first receiver decision
+  past 180 s from the start of the peer's last qualifying frame (the caller's an answered ACK, the
+  answerer's a call-keyed DATA member, staged epochs included; both a Connect, ConnectAck or Ident
+  session accepted), and chirps alone, the ACKs they prompt and a station's own key-downs refresh
+  nothing.
 - The engine test Codex asked for: rate, `RungCommander`, `SenderTurns` and `ArqSender` driven
   together through a fade deeper than one step, the transmitted rung and mark fed back, delivery
   required before the send limit; again with a lost command and a spurious flipped mark. rate

@@ -99,6 +99,21 @@ add_test(NAME paired_outcomes_self_test
 add_test(NAME short_call_self_test
          COMMAND ${Python3_EXECUTABLE} -I -B
                  ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_call.py)
+add_test(NAME short_manifest_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_manifest.py)
+add_test(NAME short_pair_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_pair.py)
+add_test(NAME short_foreign_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_foreign.py)
+add_test(NAME short_plan_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_plan.py)
+add_test(NAME short_run_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_run.py)
 set(usage "usage: ofdm_fer")
 ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
 # An extrinsic scale or a reliability file belongs to --estimate resoft alone, a scale of 1 too.
@@ -478,8 +493,13 @@ add_test(NAME transfer_sweep_paired_calls
 # scale (docs/design/tools.md).
 add_executable(robust_fer robust_fer/control.cpp robust_fer/control_sweep.cpp
                           robust_fer/control_test.cpp robust_fer/frame.cpp
+                          robust_fer/foreign.cpp robust_fer/foreign_row.cpp
+                          robust_fer/foreign_sweep.cpp robust_fer/foreign_test.cpp
                           robust_fer/main.cpp robust_fer/measure.cpp
-                          robust_fer/plan.cpp robust_fer/self_test.cpp)
+                          robust_fer/plan.cpp robust_fer/self_test.cpp
+                          robust_fer/short_pair.cpp robust_fer/short_pair_test.cpp
+                          robust_fer/short_sweep.cpp robust_fer/traffic.cpp
+                          robust_fer/traffic_test.cpp)
 target_include_directories(robust_fer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(robust_fer PRIVATE sweep_common Threads::Threads)
 ultra_apply_standards(robust_fer)
@@ -487,6 +507,10 @@ ultra_apply_standards(robust_fer)
 # AWGN decodes, its chirp reading the plan's SNR, the same twice for one seed; -40 dB decodes none.
 add_test(NAME robust_fer_self_test COMMAND robust_fer --self-test)
 add_test(NAME robust_fer_control_self_test COMMAND robust_fer --control self-test)
+add_test(NAME robust_fer_foreign_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_foreign.py --station
+                 $<TARGET_FILE:robust_fer>)
 foreach(kind connect answer disconnect)
   string(JOIN "|" args --control ${kind} --modem spread --frames 1 --seed 72001 --snr-db 10)
   add_test(NAME robust_fer_control_${kind}

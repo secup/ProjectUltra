@@ -217,7 +217,9 @@ DecodeOutcome Rs16Code::decode(std::span<const Llr> air_llrs, InfoCheck check,
     if (tried == 0) return outcome;
     std::ranges::copy(best_, info.begin());
     const double threshold = std::log(static_cast<double>(tried) / kRs16FalseAcceptance);
-    if (-bestOtherBound() >= threshold) outcome.stop = DecodeStop::Accepted;
+    const double score = -bestOtherBound();
+    if (score >= threshold) outcome.stop = DecodeStop::Accepted;
+    outcome.margin = score - threshold;
     return outcome;
 }
 

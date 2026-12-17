@@ -63,10 +63,9 @@ moves the other's decision.
      - SNR: uniform over -10 to +20 dB in 2 dB steps;
      - listening mode: idle listening and the timed answer window, half each.
      30,000 transmissions.
-   - **What counts as a false key-down:** an answer keyed to a foreign call while listening idle,
-     and a frame 3 keyed to a foreign answer in the timed window. Both come from the station's own
-     decision (rx, then session's acceptance, as the engine builds them), never from a standalone
-     decoder, which keys nothing. None keyed in 30,000 bounds the rate at 1.0e-4 (one-sided 95 %:
+   - Count every uninvited key-down the station reports, including an answer to a foreign
+     call or a frame 3 sent to a foreign answer. Use the station's own transmissions.
+     None keyed in 30,000 bounds the rate at 1.0e-4 (one-sided 95 %:
      3 / 30,000).
      This is a single claim, so no multiplicity correction applies.
    - **What the claim covers:** the expected rate under this mixture, from independent draws. It
@@ -99,8 +98,8 @@ moves the other's decision.
      -14 to 0 dB and Good, Moderate and Poor -10 to +10 dB in 2 dB steps.
      - Each channel's point is where the pilot crosses 90 %, by linear interpolation between grid
        points, rounded to 0.5 dB (a midpoint rounds down).
-     - With several crossings, the lowest SNR's is taken. With none (a flat pilot), the grid point
-       nearest 90 % is taken, the lower on a tie, and reported as such.
+     - Use the upward crossing that holds through all higher pilot points. Report an upper
+       bound or an inconclusive pilot as specified below.
    - **The comparison, on validation streams:** at each channel's point, for each role (the call
      signature, the answer signature), 1,000 paired trials. The signature and frame 3 are read on
      the same draw.
@@ -226,6 +225,121 @@ moves the other's decision.
 - `sync_cost --report-lag-bound`, and a reply-slack probe on the Pi.
 
 Each comes with a self-test. Nothing runs before the join (`v2-short-call-engine`) is on v2.
+
+## Clarifications of 2026-12-16, before any data
+
+**Question 1.** Draw fresh foreign callsigns for the mixture. Exclude both the listener's
+hash and that of the silent peer it calls. In the timed window an answer from that peer
+is wanted and the resulting frame 3 is invited. The peer supplies no answer except for
+the wanted signal of the near and far trials.
+
+Count every uninvited station key-down in `keyed`, whatever the frame kind. Begin
+after the listener's own call in a timed window. Each `FrameSent` counts once.
+Only the actual reply to a timely wanted hit in near and far is invited. A second
+transmission counts even if the receiver decoded no further frame. For near and
+far also report `raw_keyed`, the total including any invited reply, by wanted
+SNR. Leave this field empty elsewhere. It does not enter the verdict.
+
+- Send the opposite role in both listening modes at hash `0xABCDEF`, class 3.
+  In the one-bit trials change each of the 24 bits in the awaited hash for each
+  role. Alternate modes and advance the bit every two seeds.
+- Cover all 48 class cases as evenly as 5,000 trials allow. For each class send
+  a call in idle mode, then answers naming 224 and 336 in the timed window.
+  Cycle by seed through those cases. Each occurs 104 or 105 times.
+- A legacy station sends a full Connect to a foreign callee. Alternate idle and
+  timed listening. Neither invites a reply.
+- In near and far, send the foreign frame at +20 dB and draw the wanted signature's
+  SNR uniformly from -10 to +10 dB in 2 dB steps. Report misses at each wanted SNR.
+- The simultaneous callers both call one foreign callee. Neither invites a reply from
+  the listener. Count both transmissions. Contention for the listener belongs to question 4.
+- A wanted hit in near and far requires the first live acceptance at the wanted
+  chirp to match the role, station, class and reply code by the question 2 deadline.
+  Every other acceptance is uninvited.
+- The six strata start at 1,030,000, 1,035,000, 1,040,000, 1,045,000, 1,050,000 and
+  1,055,000 in protocol order. The simultaneous callers use 2,500 pairs. Mark
+  1,052,500 through 1,054,999 unused in the report.
+- Noise covers 96 independent hours of idle listening. From 1,060,000 allocate
+  24 seeds each to AWGN, Good, Moderate and Poor. Note in the table that these
+  labels account for exposure. With no transmitted signal, path fading cannot
+  change the receiver noise. Each hour contains 172,800,000 simulated input
+  samples after the virtual card's startup silence. Process every period at CPU
+  speed. The mixture supplies the timed windows.
+
+Use the station's own events for both the reply and the work. Count reads and rereads
+from the receiver's work on each push, including pushes without a frame verdict. For
+each scored signature reading record the signed score minus its acceptance threshold
+in nats, on the same path that makes the decision. Keep every noise reading in a
+separate table. A summary margin alone cannot show the distribution.
+
+The last field of each question 1 outcome, `signature_readings`, counts the
+station's signature searches, including those without a score. For each noise
+hour require exactly that many reading rows with the same run, cell and seed.
+Require indices from zero without gaps or repeats. The minimum must agree with
+the scored readings and stays empty when all readings are unscored.
+
+**Question 2.** Draw the stations' hashes from fresh callsigns and the deaf-after class
+uniformly. Recreate the same channel, noise and card clocks at the same sample for the
+signature and frame 3. Judge each frame's first live acceptance against its own sent
+fields and chirp. The inclusive deadline is its rendered end on the receive clock plus
+`engine::kReceiverStep`, `engine::kAnalyticDelayBound` and one receive card period.
+
+The study uses 336 bits throughout question 2. Exercise 224 only in self-tests.
+Allocate 200 seeds per pilot point in increasing SNR order, first AWGN (8 points),
+then Good, Moderate and Poor (11 each). These 41 blocks begin at 1,061,000. Leave
+the final 800 fit seeds unused. Starting at 1,070,000, in the same channel order,
+allocate 1,000 validation seeds to the call and then 1,000 to the answer per channel.
+
+Use the lowest SNR crossing at which the pilot reaches 90 % and every higher
+pilot point stays at or above 90 %. An earlier touch followed by a dip does
+not qualify. Interpolate linearly in the observed decode rates. Round to the
+nearest half dB. At an exact tie take the lower SNR (for example, -6.25 goes to -6.5).
+If every point passes, use the lowest point and label the crossing as at or
+below it (`at_or_below`). If the highest point fails, no crossing holds. Report
+that channel and question 2 as inconclusive and stop before validation. Extending
+the pilot range requires amending the protocol before collecting further data.
+
+The trial tables and the noise readings use the following columns, in that order.
+Leave a field empty when it does not apply. The pilot has no signature verdict.
+
+```text
+run_id,cell,seed,kind,type,channel,snr_db,mode,station_hash,deaf_class,answer_bits,wanted_snr_db,foreign_tx,chirps,candidates,decode_reads,decode_rereads,wrong_accepts,keyed,raw_keyed,wanted_missed,noise_s,min_margin,signature_readings
+run_id,cell,seed,role,channel,snr_db,code,sig_decoded,f3_decoded
+run_id,cell,seed,index,role,margin
+```
+
+**Questions 3 to 5.** Save a run manifest with the start, count, cells, arms and calls.
+Before scoring, the reader checks the complete roster and replays the schedule. Every
+seed must belong to the same registered validation phase. Each planned seed, arm and
+call must occur exactly once, with no extra rows. Reject even a whole missing pair or
+a full-only orphan in the top-up. A delivery at 300 s counts. A later delivery invalidates
+the row. A delivery after a completed short exchange must report all three first-burst
+fields, for either file size.
+
+- For question 3 take the first 60 named 224 frames per channel and direction from all
+  short exchanges in question 4, including both calls in each contention trial. Use
+  table order, then seed order, then call order. Only the two-station cells where both
+  ends try short calls compete to supply top-ups.
+- For question 4 report losses in contention cells. Only safety determines their verdict.
+  Apply the pooled no-loss requirement to the 16 two-station cells.
+
+- For question 5 use the two-station cells in which both ends try short calls.
+  Exclude both mixed cells. In each round visit the eligible cells in question 4's
+  table order, assigning the next seed to each cell whose channel still needs bursts.
+  Stop a channel as soon as it has 100 qualifying bursts. At 1,087,999 a channel still
+  short is inconclusive.
+- After a rung refit, the range 1,089,000-1,090,999 supplies one set of transfers.
+  Score both the burst and the first-message outcome from each transfer.
+  Use the 14 eligible cells. A rung-margin change cannot affect a mixed pair
+  that falls back to a full Connect. Check all the first-message conditions
+  on the 4096-byte file. In every cell and over all the pairs, require zero
+  seeds delivered under 0 and lost under 1, and zero unsafe deliveries.
+  The speed comparison remains the original 256-byte trial. Do not calculate
+  a second time interval from the transfers.
+- Use one bootstrap seed per interval in report order. Print it beside its interval.
+  Take question 4's cells in table order, then its primary interval, then question 5's
+  goodput by channel. Fix the starting states at 1,093,000 for `messages`, 1,093,025
+  for `after_gap`, 1,093,050 for `bursts` and 1,093,054 for `after_margin`. Reserve
+  each phase's slots even when it is skipped. Refuse any other starting state.
 
 ## Seeds
 

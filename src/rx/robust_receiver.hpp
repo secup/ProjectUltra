@@ -23,6 +23,7 @@
 #include "phy/robust.hpp"
 #include "rx/acceptance.hpp"
 #include "rx/copy_combiner.hpp"
+#include "rx/decode_work.hpp"
 #include "rx/ofdm_burst_reader.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
@@ -78,16 +79,6 @@ struct Expectation {
     // The station's time to read (rx.md, Read budget), robust frames and OFDM members alike;
     // none: every read runs.
     std::optional<ReadBudget> read_budget{};
-};
-
-// The robust decoding a push ran, what a station's time guard prices with its modem's decode
-// costs (its RobustCostTable row): each chain's first decode with the read it decodes (read) and
-// each later pass (pass: its reread and, unless the reread moved no soft bit, its decode), over
-// every shape tried, CFO reading, chain and join.
-struct DecodeWork {
-    std::size_t reads = 0;
-    std::size_t rereads = 0;
-    bool operator==(const DecodeWork&) const = default;
 };
 
 class RobustReceiver {
