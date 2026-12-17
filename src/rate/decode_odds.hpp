@@ -107,7 +107,8 @@ std::optional<CarrierScale> carrierScale(RungCode rung);
 // OFDM to DQPSK (the LTS reading floors near -9 dB, where DQPSK's decodes begin: 0.2-0.3 odds read
 // where none decode) and spread to rung 4 (spread's carrier SNR saturates with the channel's). A
 // pair without an entry has odds 0: a drop lands on spread and the robust controller climbs, and
-// the robust controller crosses once its window holds DQPSK frames only. Measured by
+// a spread frame in the robust window counts as no decode at rung 4 (at the engine's rates one
+// strong DQPSK burst still crosses, rate.md). Measured by
 // rate_curves.py's shift on paired frames, every frame of a scale pooled (docs/design/rate.md,
 // Carrying a reading over): on AWGN the target's carrier SNR over the channel SNR less the
 // source's; on each fading channel the target's own reading less the source's on frames of one

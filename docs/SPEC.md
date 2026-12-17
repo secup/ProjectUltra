@@ -281,9 +281,10 @@ Agents work in small, proven steps, with one owner per module. Speed comes from 
   not a wait before it. A batch lands as one push: v2 moves to the gated integration commit (each
   PR's head is in it, so GitHub marks each merged), and a newer push cancels the older run (one
   concurrency group per branch, the owner's decision, 2026-12-17: a run per PR merge left four
-  3-hour runs sharing the hosted runners), so the gated tree is the one checked. The newest run's conclusion is read before the next batch, and a red v2 holds it until
-  it is fixed; a fix for a failure only the hosted runners show is proven by dispatching the run on
-  its branch.
+  3-hour runs sharing the hosted runners), so the gated tree is the one checked. The batch's final
+  SHA's run is the result read before the next batch (a cancelled run is no evidence for its
+  commit), and a red v2 holds the next batch until it is fixed; a fix for a failure only the hosted
+  runners show is proven by dispatching the run on its branch.
 - The PR description states the claim, the measurement (numbers, seeds, SHA, command) and the v1 file the algorithm came from. That v1 reference never goes in the code.
 
 ### Port, never copy

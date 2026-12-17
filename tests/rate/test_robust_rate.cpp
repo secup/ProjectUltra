@@ -1,3 +1,4 @@
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +16,13 @@ namespace ultra::rate {
 namespace {
 
 constexpr double kNone = -std::numeric_limits<double>::infinity();
+
+// The engine's full rates at deaf-afters 4800 and 9600 (engine::fullRate on 2026-12-17, file bytes
+// per second: 27, 61, 121 and 746 bps): rung 4 about six times rung 3.
+constexpr LadderRate kEngineRate = ladderOf([](RungCode rung) {
+    constexpr std::array<double, 4> kBelowFive{3.410641, 7.583418, 15.069319, 93.262170};
+    return rung.value >= 1 && rung.value <= 4 ? kBelowFive[rung.value - 1U] : 0.0;
+});
 
 // Each robust rung's goodput when every frame decodes: twice the rung below's.
 constexpr double fullRate(RungCode rung) {
@@ -72,9 +80,10 @@ ULTRA_TEST(sixWidthsOverTheRungAbovesX50GiveItNearlyItsFullRate) {
 }
 
 // On a channel that carries everything the receiver climbs one rung a burst, and from the top
-// robust rung crosses to the first OFDM one once its window holds DQPSK frames only (a spread
-// frame carries no odds to rung 4: the held-out check refused the pair); without an OFDM rate it
-// stays on top.
+// robust rung crosses to the first OFDM one; without an OFDM rate it stays on top. A spread frame
+// carries no odds to rung 4 (the held-out check refused the pair), so on this ladder, each rung
+// twice the one below, the first DQPSK burst beside a spread one only ties rung 3 and the
+// crossing waits a burst; at the engine's rates it does not (below).
 ULTRA_TEST(aStrongChannelClimbsOneRungABurst) {
     RobustRate rate(RungCode{1}, kFullRate);
     CHECK(rate.burst(RungCode{1}, burstAt(1, 0.95, 30.0, true)) == RungCode{2});
@@ -83,6 +92,25 @@ ULTRA_TEST(aStrongChannelClimbsOneRungABurst) {
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == kOfdmRungCodes.front());
     RobustRate robust(RungCode{3}, kRobustOnly);
     CHECK(robust.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
+}
+
+// A spread frame in the window counts as no decode at rung 4, yet at the engine's rates it does
+// not hold the crossing for a DQPSK-only window (Codex on 94322e16): from rung 2, three strong
+// spread frames wish rung 3, and the first burst of six DQPSK frames at 16.34 dB carrier (rung 4
+// at 0.9975 through the shift) wishes rung 4 with the spread burst still in the window: 746 bps x
+// 6 / 9 x 0.9975 = 496 against rung 3's 121.
+ULTRA_TEST(atTheEnginesRatesOneStrongDqpskBurstCrossesBesideASpreadBurst) {
+    const RungCode four = kOfdmRungCodes.front();
+    RobustRate rate(RungCode{2}, kEngineRate);
+    CHECK(rate.burst(RungCode{2}, burstAt(2, 0.95, 30.0, true)) == RungCode{3});
+    const std::vector<FrameReading> dqpsk(6, FrameReading{.rung = RungCode{3},
+                                                          .bit_information = 0.95,
+                                                          .carrier_snr_db = 16.34,
+                                                          .decoded = true});
+    CHECK(rate.burst(RungCode{3}, dqpsk) == four);
+    CHECK_NEAR(rate.goodput(four),
+               kEngineRate[ladderIndex(four)] * 6.0 / 9.0 * decodeOdds(dqpsk.front(), four), 1e-9);
+    CHECK(rate.goodput(four) > 4.0 * rate.goodput(RungCode{3}));
 }
 
 // A long clean run on AWGN at -11 dB, where rung 2 decodes all its frames, at the readings measured
