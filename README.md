@@ -57,7 +57,7 @@ M5 is built in slices, each a working link that the next one extends:
 | S3 | The burst descriptor: rung and frame count on the air, re-cutting on a rung change | done: the descriptor on the air and read anchored (a lost one keeps the full window); a rung command between OFDM rungs re-cuts the unacknowledged bytes into a new epoch the receiver adopts from the descriptor; a two-station call deaf to its ACKs steps 8PSK to QPSK by re-cut, the file byte for byte (#214; gated macOS, Linux gcc with ASan and TSan, Windows) |
 | S4 | Session and turn timing: render while the peer talks, key up on time | in progress (#217, #218 and #220 merged; the next burst rendered while ours is on the air in #225; the render worker and Inline's render bound to build): a strong tone ACK decides at its own end, not the window's latest (#217: a slow station's answer went from 0.8 s late to 0.7 s to spare); a call the peer closes mid-file ends its transfer as PeerClosed at either end (#218); each burst join limited where it is, the training symbols' scale to the data within 0.05 dB (was up to 0.6), 0.3-0.5 dB more margin at threshold (rung 4); the next burst's head and new members rendered while ours is on the air, from a content-keyed cache, within the burst's own airtime (#225) |
 | S5 | The rate controller across the OFDM rungs | in progress: the design merged (#212: per-carrier DATA SINR through the TX distortion model, BICM information, rungs priced in delivered bytes per turn; one-step climbs, drops of any depth); S5a, the evidence, on branches: per-carrier SINR and hard EVM per member, the BICM information curve, each cell reduced to information at every target rung, tx's per-carrier powers at each rung. The input's quality: each frame's channel prior (#215) and the call's pooled channel evidence (in study) |
-| S6 | Crossing between robust and OFDM; the 500 Hz geometry | in progress: a call has no type (any rung, step-down 4 -> 3 -> 2 -> 1, probation on an up-crossing), both controllers live for the call and the receiver hands over by the settled rung, every rung priced in file bytes per second, a step-down burst read in the OFDM order; next: the cross odds and the connect pick (Mac), the pick in ConnectAck (Windows), the 500 Hz geometry |
+| S6 | Crossing between robust and OFDM; the 500 Hz geometry | in progress: a call has no type (any rung, step-down 4 -> 3 -> 2 -> 1, probation on an up-crossing), both controllers live for the call and the receiver hands over by the settled rung, every rung priced in file bytes per second, a step-down burst read in the OFDM order, the cross odds and the connect pick on the Connect's chirp (the S6 curves measured and checked held out); next: the pick in ConnectAck (Windows), the LTS and spread meters' low ends, the 500 Hz geometry |
 | S7 | Chirpless bursts, the burst-length sweep, the M5 gate matrix against v1 | to do |
 
 Speed is reported only from the M5 gate: S1's figures are a fixed rung's, without the descriptor
@@ -124,10 +124,21 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   and dead air are counted, and a per-call timeline tiles the call (Codex, tools; Windows, the
   receiver's MemberRead and Accepted records; Mac, sim). Every S5a acceptance cell runs audit
   clean. Then a per-transfer timeline picture from the timeline file (two lanes, one per station).
-- S6: the crossing between robust and OFDM, from the measured per-cell information (the per-frame
-  curves, then the cross odds, Mac); the connect pick from the Connect's own readings (rate.md,
-  Open), carried in ConnectAck.rung with data_rung its fallback (Windows); the 500 Hz geometry
-  (Mac, Windows).
+- S6 (rate.md, The crossing and the connect pick): the curves and shifts measured and checked held
+  out (docs/study/s6_curves/RESULTS.md: the chirp reaches every rung; OFDM to DQPSK and spread to
+  rung 4 are left out); each controller's neighbour across the boundary, one LadderRate for both,
+  and `connectPick` (Mac); ControllerSide, probation, the epoch fix, the units fill and the
+  crossings in the engine and link (#335, Windows); rx
+  reads a step-down burst in the OFDM order (#332), with its first member lost too (#333), its
+  reads timed on one ledger beside the anchor's (#334); the connect pick reads the Connect's chirp
+  (its carrier SNR saturates, docs/study/s6_curves). Still open: the pick wired into the ConnectAck (Windows) and
+  transfer_sweep `--rung auto` with per-seed `picked_rung` and `first_sent_rung` (Mac); a robust
+  burst's rung proven by where its carrier stops (rx reports the energy end on the chirp's clock;
+  the engine answers a burst with every member failed only when one candidate rung's end matches,
+  so the one-window down command returns in a fade without the unproven-answer collision; Mac rx,
+  Windows engine); the LTS carrier SNR's floor near -9 dB and spread's saturating carrier SNR,
+  then OFDM to DQPSK and spread to rung 4 measured again (Mac rx); then the 500 Hz geometry (Mac,
+  Windows).
 - S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1, uncapped. PA
   duty is the operator's (the user's decision): the station always shows its key-down duty over a
   five-minute window and warns only past a limit the operator entered, never holding the sender

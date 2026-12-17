@@ -1,12 +1,15 @@
 #pragma once
 
-// The chance a frame read at one robust rung would have decoded at another
-// (docs/design/rate.md, Prediction). A frame's soft bits carry its channel's information per
-// coded bit, and a code decodes where that clears its threshold, the same on every channel; so
-// a frame tells, for each rung of its own modulation, whether it would have decoded there. Across
-// modulations its carrier SNR does, through the two waveforms' carrier SNRs at one channel SNR.
+// The chance a frame read at one rung would have decoded at another (docs/design/rate.md,
+// Prediction). A frame's soft bits carry its channel's information per coded bit, and a code
+// decodes where that clears its threshold, the same on every channel; so a frame tells, for each
+// rung of its own robust modulation, whether it would have decoded there. Across modulations, and
+// across the robust/OFDM boundary (rate.md, The crossing and the connect pick), its carrier SNR
+// does, through the two scales' carrier SNRs at one channel SNR. Between OFDM rungs the OFDM
+// controller reads its members' per-carrier information instead (OfdmReducer).
 
 #include <array>
+#include <cstdint>
 #include <optional>
 
 #include "base/rung.hpp"
@@ -59,30 +62,124 @@ inline constexpr std::array<RobustCurves, 3> kRobustCurves = {{
 // The curves of a robust rung; nullopt for any other code.
 std::optional<RobustCurves> robustCurves(RungCode rung);
 
-// The dB added to the carrier SNR of a frame read at one robust modulation to read it on
-// another's scale: one entry per ordered pair of the robust rungs' modulations (a pair of one
-// modulation reads bit information). Measured by rate_curves.py's shift on the curves' frames,
-// every frame of each modulation pooled (docs/design/rate.md, Carrying a reading over): on AWGN
-// the target's carrier SNR over the channel SNR less the source's; on each fading channel the
-// target's own reading less the source's on frames of one seed, where the target's decodes are
-// uncertain. Each is the mean of the four channels', the curves' uniform prior.
+// An OFDM rung's decode curve in its members' carrier SNR (rx's LTS reading), measured as the
+// robust curves are on ofdm_fer's frames at the station's held clip and limit (rate.md, The
+// crossing and the connect pick): what a robust frame's or the Connect's carrier SNR, carried over,
+// reads at the rung.
+struct OfdmCarrierCurve {
+    RungCode rung;
+    DecodeCurve carrier_snr_db;
+};
+
+// docs/study/s6_curves: the fit set, 90 frames per point, -10..30 dB by 2, four channels pooled.
+inline constexpr std::array<OfdmCarrierCurve, 10> kOfdmCarrierCurves = {{
+    {RungCode{4}, {-0.97, 1.25}},
+    {RungCode{5}, {3.14, 1.31}},
+    {RungCode{6}, {6.21, 1.37}},
+    {RungCode{7}, {6.62, 1.55}},
+    {RungCode{8}, {9.45, 1.36}},
+    {RungCode{9}, {10.95, 1.39}},
+    {RungCode{10}, {12.99, 1.47}},
+    {RungCode{11}, {14.20, 1.39}},
+    {RungCode{12}, {15.93, 1.41}},
+    {RungCode{13}, {18.24, 1.48}},
+}};
+
+// A rung's decode curve in carrier SNR, robust or OFDM; nullopt for any other code.
+std::optional<DecodeCurve> carrierCurve(RungCode rung);
+
+// The scale a rung's carrier SNR is on: a robust modulation's, every rung of it alike; or one
+// OFDM rung's own, whose held clip and limit set where its LTS reads against the PEP.
+struct CarrierScale {
+    Modulation modulation;
+    RungCode ofdm = kNoRung;  // the OFDM rung whose scale it is; kNoRung for a robust modulation
+    bool operator==(const CarrierScale&) const = default;
+};
+
+// The scale of `rung`'s carrier SNR; nullopt for a code the catalog does not hold.
+std::optional<CarrierScale> carrierScale(RungCode rung);
+
+// The dB added to the carrier SNR of a frame on one scale to read it on another's: one entry per
+// ordered pair of scales a controller carries a reading between and the held-out check passed
+// (docs/study/s6_curves/RESULTS.md): the two robust modulations either way; DQPSK to rung 4, the
+// robust controller's neighbour across; every OFDM rung to spread, the OFDM controller's drop.
+// Never two OFDM rungs (the per-carrier reduction reads those). Out until their meters are fixed:
+// OFDM to DQPSK (the LTS reading floors near -9 dB, where DQPSK's decodes begin: 0.2-0.3 odds read
+// where none decode) and spread to rung 4 (spread's carrier SNR saturates with the channel's). A
+// pair without an entry has odds 0: a drop lands on spread and the robust controller climbs, and
+// the robust controller crosses once its window holds DQPSK frames only. Measured by
+// rate_curves.py's shift on paired frames, every frame of a scale pooled (docs/design/rate.md,
+// Carrying a reading over): on AWGN the target's carrier SNR over the channel SNR less the
+// source's; on each fading channel the target's own reading less the source's on frames of one
+// seed, where the target's decodes are uncertain. Each is the mean of the four channels', the
+// curves' uniform prior.
 struct CarrierShift {
-    Modulation source;
-    Modulation target;
+    CarrierScale source;
+    CarrierScale target;
     double db;
 };
 
-inline constexpr std::array<CarrierShift, 2> kCarrierShiftDb = {{
-    {Modulation::Spread, Modulation::Dqpsk, -12.96},
-    {Modulation::Dqpsk, Modulation::Spread, 11.37},
+inline constexpr CarrierScale kSpreadScale{Modulation::Spread};
+inline constexpr CarrierScale kDqpskScale{Modulation::Dqpsk};
+// OFDM rung `code`'s scale, as carrierScale gives it, for the table below; a code that is no OFDM
+// rung gives a scale no rung reads (kNoRung), which the tests refuse.
+constexpr CarrierScale ofdmScale(std::uint8_t code) {
+    const Rung* rung = rungOfCode(RungCode{code});
+    if (rung == nullptr || rung->waveform != Waveform::Ofdm) return {Modulation::Spread, kNoRung};
+    return {rung->modulation, rung->code};
+}
+
+inline constexpr std::array<CarrierShift, 13> kCarrierShiftDb = {{
+    {kSpreadScale, kDqpskScale, -12.96},
+    {kDqpskScale, kSpreadScale, 11.37},
+    {kDqpskScale, ofdmScale(4), -9.81},
+    {ofdmScale(4), kSpreadScale, 16.57},
+    {ofdmScale(5), kSpreadScale, 16.51},
+    {ofdmScale(6), kSpreadScale, 16.51},
+    {ofdmScale(7), kSpreadScale, 16.77},
+    {ofdmScale(8), kSpreadScale, 16.77},
+    {ofdmScale(9), kSpreadScale, 17.00},
+    {ofdmScale(10), kSpreadScale, 17.00},
+    {ofdmScale(11), kSpreadScale, 17.21},
+    {ofdmScale(12), kSpreadScale, 17.21},
+    {ofdmScale(13), kSpreadScale, 17.21},
 }};
 
 // kCarrierShiftDb's entry from `source` to `target`; none for any other pair.
-std::optional<double> carrierShiftDb(Modulation source, Modulation target);
+std::optional<double> carrierShiftDb(CarrierScale source, CarrierScale target);
 
-// The chance `frame` would have decoded at `target`: from its bit information on a rung of its
-// own modulation, from its carrier SNR on another (0 when it has none). Both rungs must be robust
-// (robustCurves): any other pair, an OFDM reading or an OFDM target, has odds 0 in every build.
+// The dB added to the Connect's chirp channel SNR (rx's channel_snr_db at the spread control frame:
+// the chirp's power over the floor measured before it) to read it on a carrier scale: one entry
+// per scale a rung reads, spread's own too. Measured as kCarrierShiftDb is, by rate_curves.py's
+// shift with spread's frames read by their chirp (docs/study/s6_curves, the amendment): spread's
+// own carrier SNR saturates with the channel's (despread self-noise), the chirp's follows it.
+struct ChirpShift {
+    CarrierScale target;
+    double db;
+};
+
+inline constexpr std::array<ChirpShift, 12> kChirpShiftDb = {{
+    {kSpreadScale, 15.83},
+    {kDqpskScale, 5.80},
+    {ofdmScale(4), -4.25},
+    {ofdmScale(5), -4.17},
+    {ofdmScale(6), -4.21},
+    {ofdmScale(7), -5.11},
+    {ofdmScale(8), -5.14},
+    {ofdmScale(9), -6.01},
+    {ofdmScale(10), -6.07},
+    {ofdmScale(11), -6.88},
+    {ofdmScale(12), -6.94},
+    {ofdmScale(13), -7.06},
+}};
+
+// kChirpShiftDb's entry to `target`; none for a scale it does not hold.
+std::optional<double> chirpShiftDb(CarrierScale target);
+
+// The chance `frame` would have decoded at `target`: from its bit information on a robust rung of
+// its own modulation, from its carrier SNR through the scales' shift on the target's carrier curve
+// otherwise (0 when it has none, never read as 0 dB). A pair with no shift (two OFDM rungs, a code
+// outside the catalog) has odds 0.
 double decodeOdds(const FrameReading& frame, RungCode target);
 
 }  // namespace ultra::rate

@@ -107,11 +107,12 @@ void CallControl::onShortConnect(const Heard& heard) {
     notePeer(heard, request.deaf_after_ms);
     first_rung_ = settings_.data_rung;
     if (settings_.full_rate && code)
-        first_rung_ = rate::shortAnswerRung(
-            {.modulation = tx::kControlModulation,
-             .bit_information = heard.bit_information,
-             .air_bits = code->air_bits},
-            [this](RungCode rung) { return settings_.full_rate(rung, peer_deaf_after_); });
+        first_rung_ = rate::shortAnswerRung({.modulation = tx::kControlModulation,
+                                             .bit_information = heard.bit_information,
+                                             .air_bits = code->air_bits},
+                                            rate::ladderOf([this](RungCode rung) {
+                                                return settings_.full_rate(rung, peer_deaf_after_);
+                                            }));
     short_ = ShortStep::Accepting;
     short_code_.reset();
     setup_code_ = request.answer_code;
