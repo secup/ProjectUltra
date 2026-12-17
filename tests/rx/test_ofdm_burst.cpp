@@ -206,7 +206,8 @@ void clockedBurst(const ClockCase& setup, const Burst& sent, const test::Heard& 
               static_cast<SampleTime>(std::floor(cp)) + static_cast<SampleTime>(offset));
     };
     const auto read = [&](std::size_t piece) {
-        OfdmBurstReader reader(decoder, chirp, ratio, significant, filter.delaySamples());
+        OfdmBurstReader reader(decoder, chirp, {.ratio = ratio, .significant = significant},
+                               filter.delaySamples());
         std::vector<RxEvent> events;
         for (std::size_t n = 0; n < analytic.size() && !reader.done();) {
             n += std::min(piece, analytic.size() - n);

@@ -48,10 +48,20 @@ std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
     const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
     std::shared_ptr<PriorPool> pool = nullptr, std::optional<ReadBudget> budget = std::nullopt);
 
+// The drift model's clock when the anchor was found: its ratio, and whether it is significant
+// (each symbol's window then centred).
+struct AnchorClock {
+    double ratio = 1.0;
+    bool significant = false;
+};
+
 class OfdmBurstReader {
    public:
+    // ledger: the candidate's, timing every read beside its robust reads (rx.md, Read budget);
+    // none without a budget.
     OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder, const sync::ChirpDetection& anchor,
-                    double clock_ratio, bool clock_significant, std::size_t filter_delay);
+                    AnchorClock clock, std::size_t filter_delay,
+                    std::shared_ptr<ReadLedger> ledger = nullptr);
 
     // The samples are analytic, in the same absolute coordinates as OfdmFrameReader.
     // The descriptor comes first, then members numbered from zero. Each call returns
@@ -61,12 +71,16 @@ class OfdmBurstReader {
     std::size_t member() const { return member_; }
     bool done() const;
     SampleTime keepFrom() const;
+    // The primaries still to run, the frame being read's included until its own has run: what a
+    // further read beside the burst must leave on time (rx.md, Read budget).
+    Reservation pending() const;
 
    private:
     void startFrame();
     double place(std::size_t samples) const;
     SampleTime frameEnd() const;
     std::optional<SampleTime> readBudget() const;
+    Reservation primariesFrom(std::size_t frame) const;
     RxEvent takeDecision(OfdmDecision decision);
     void commitPrior(const OfdmDecision& decision, bool accepted) const;
 
@@ -83,6 +97,7 @@ class OfdmBurstReader {
     double channel_snr_db_ = kOfdmNaN;
     std::optional<OfdmFrameReader> reader_;
     std::optional<OfdmDecision> decision_;
+    std::shared_ptr<ReadLedger> ledger_;
 };
 
 }  // namespace ultra::rx
