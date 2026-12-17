@@ -7,12 +7,12 @@ on:
     branches: [v2]
   workflow_dispatch:
 
-# One group per commit: GitHub keeps a single pending run per group, so a group per branch would
-# let a later merge's run replace an earlier one waiting in line. Every v2 commit gets its own run
-# (SPEC, Pull requests); a manual run of the same commit waits for it.
+# One group per branch, the newest run only (SPEC, Pull requests): a batch's squashed merges land
+# minutes apart, and a run per commit left four 3-hour runs sharing the hosted runners. A newer
+# push cancels the older run; the batch's last commit, whose tree is the gated one, is checked.
 concurrency:
-  group: ci-${{ github.sha }}
-  cancel-in-progress: false
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
