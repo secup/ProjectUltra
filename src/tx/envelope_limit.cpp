@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <complex>
@@ -28,9 +29,7 @@ constexpr std::size_t kOversample = kEnvelopeOversample;
 // negative frequencies out).
 template <typename T>
 std::vector<std::complex<T>> analyticAtRate(std::span<const float> audio) {
-    std::size_t length = 1;
-    while (length < audio.size() + 64)
-        length *= 2;
+    const std::size_t length = std::bit_ceil(audio.size() + 64);
     std::vector<std::complex<T>> z(length);
     std::copy(audio.begin(), audio.end(), z.begin());
     const dsp::BasicFft<T> fft(length);
@@ -198,9 +197,7 @@ void correctionThrough(std::span<const dsp::Complex> htaps, std::span<const floa
         }
         return;
     }
-    std::size_t length = 1;
-    while (length < n + htaps.size())
-        length *= 2;
+    const std::size_t length = std::bit_ceil(n + htaps.size());
     std::vector<dsp::Complex> a(length);
     std::vector<dsp::Complex> b(length);
     std::copy(c.begin(), c.end(), a.begin());

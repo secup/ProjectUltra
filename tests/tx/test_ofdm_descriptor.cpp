@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "fec/codec.hpp"
@@ -118,7 +119,7 @@ ULTRA_TEST(theDescriptorsAirDecodesUnderThePairKeyAlone) {
     CHECK(air.size() == code.air_bits / 8);
     std::vector<fec::Llr> llrs(code.air_bits);
     for (std::size_t i = 0; i < code.air_bits; ++i)
-        llrs[i] = ((air[i / 8] >> (7 - i % 8)) & 1U) != 0 ? -8.0F : 8.0F;
+        llrs[i] = bitOf(air, i) != 0 ? -8.0F : 8.0F;
     fec::Codec codec(code);
     const auto decode = [&](std::uint32_t key, std::vector<std::uint8_t>& block) {
         return codec.decode(llrs, fec::InfoCheck{&wire::infoBlockAccepts, &key}, block).stop ==
