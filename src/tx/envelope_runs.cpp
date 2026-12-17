@@ -133,6 +133,27 @@ bool nextRun(RunRatios ratios, std::span<const dsp::Complex> run_analytic, doubl
     return marked || levels.data != data_level || levels.reference != reference_level;
 }
 
+// One run: its sparse correction (`at` its samples), that correction through the analytic taps,
+// the run's analytic signal and the stretch's PEP over the level it left.
+struct Run {
+    std::span<const float> correction;
+    std::span<const std::size_t> at;
+    std::span<const dsp::Complex> through;
+    std::span<const dsp::Complex> analytic;
+    double peak;
+};
+
+// A run with the lowest PEP so far is kept (the whole stretch's PEP is what the radio sees): its
+// output into `audio`, its analytic signal and reference cut into `result`.
+void keepRun(const RunInput& in, const Run& run, std::span<float> audio, RunResult& result) {
+    for (std::size_t n = 0; n < audio.size(); ++n)
+        audio[n] = in.original[n] + run.through[n].real();
+    result.outcome.peak_over_level = run.peak;
+    result.analytic.assign(run.analytic.begin(), run.analytic.end());
+    result.reference_cut_energy =
+        noteReferenceCut(in.reference, run.correction, run.at, result.outcome);
+}
+
 }  // namespace
 
 RunResult limitRuns(const RunInput& in, std::span<float> audio) {
@@ -153,12 +174,8 @@ RunResult limitRuns(const RunInput& in, std::span<float> audio) {
     std::vector<dsp::Complex> run_analytic(size);
     RunLevels levels{.level = in.level, .data = in.level, .reference = in.level};
     std::vector<Sample> kind = sampleKinds(in);
-    RunResult result{.outcome = {.runs = 0,
-                                 .reached = false,
-                                 .peak_over_level = 0.0,
-                                 .reference_samples_cut = 0,
-                                 .reference_cut_db = -std::numeric_limits<double>::infinity()},
-                     .reference_cut_energy = 0.0};
+    RunResult result{};
+    result.outcome.reference_cut_db = -std::numeric_limits<double>::infinity();
     double kept = std::numeric_limits<double>::infinity();
     for (int run = 1; run <= kLimitRuns; ++run) {
         runCorrection(in.analytic, kind, levels, correction, at);
@@ -169,14 +186,9 @@ RunResult limitRuns(const RunInput& in, std::span<float> audio) {
         const double reference_ratio =
             any_reference ? localPeakOf(run_analytic, data) / in.level : 0.0;
         result.outcome.runs = run;
-        // Kept: the run with the lowest PEP so far, the whole stretch's (what the radio sees).
         if (std::max(data_ratio, reference_ratio) < kept) {
             kept = std::max(data_ratio, reference_ratio);
-            for (std::size_t n = 0; n < size; ++n)
-                audio[n] = in.original[n] + through[n].real();
-            result.outcome.peak_over_level = kept;
-            result.reference_cut_energy =
-                noteReferenceCut(in.reference, correction, at, result.outcome);
+            keepRun(in, {correction, at, through, run_analytic, kept}, audio, result);
         }
         if (!nextRun({.data = data_ratio, .reference = reference_ratio}, run_analytic, in.level,
                      levels, kind))
