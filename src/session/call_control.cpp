@@ -147,10 +147,14 @@ void CallControl::heard(const Heard& heard) {
     if (std::holds_alternative<wire::ShortConnectAck>(frame.body)) onShortConnectAck(heard);
 }
 
-// The peer's Ident within its exchange: its callsign hashes to its address (wire's parse).
+// The peer's Ident within its exchange: its callsign hashes to its address (wire's parse). An
+// accepted Ident is the peer heard, like any of its control frames: the latest frame start the
+// engine's link-lost timer reads (engine.md, Activity is not progress).
 void CallControl::onIdent(const Heard& heard) {
     const bool in_call = state_ == CallState::Answered || state_ == CallState::Connected;
-    if (in_call && heard.frame.from == peer_ && heard.frame.seq == seq_) identify();
+    if (!in_call || heard.frame.from != peer_ || heard.frame.seq != seq_) return;
+    identify();
+    last_peer_start_ = std::max(last_peer_start_, heard.start);
 }
 
 void CallControl::notePeer(const Heard& heard, std::uint16_t deaf_after_ms) {

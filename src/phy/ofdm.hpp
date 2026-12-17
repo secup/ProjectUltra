@@ -96,13 +96,10 @@ bool isValid(const OfdmShape& shape);
 // for offline comparisons. isValid and ofdmShape still require a production geometry.
 bool canModulate(const OfdmShape& shape);
 
-// The pilot spacing of a rung's frame on a geometry: 8 wideband and 6 at 500 Hz, the same on
-// every rung. Measured on ITU Poor, and provisional until the finer measurement docs/design/phy.md
-// lists. At 500 Hz a carrier's pilot comes back every 280 ms at 6 against 192 ms wideband
-// at 8; at 500 Hz 4 and 6 measure alike and 8 (373 ms) loses. The
-// receiver knows d from the rung and the geometry, so it is the wire's.
-constexpr std::size_t pilotSpacing(const OfdmGeometry& geometry,
-                                   [[maybe_unused]] const Rung& rung) {
+// Pilot spacing depends on geometry alone. At 500 Hz each carrier gets a pilot every
+// 280 ms at 6, against 192 ms wideband at 8. At 500 Hz on ITU Poor, 4 and 6 measure
+// alike and 8 (373 ms) loses (docs/design/phy.md).
+constexpr std::size_t pilotSpacing(const OfdmGeometry& geometry) {
     return geometry == kNarrowOfdm ? 6 : 8;
 }
 
@@ -142,10 +139,6 @@ dsp::Complex knownCell(const Constellation& constellation, std::size_t data_symb
 // magnitude restored to 1) for the lowest crest. tests/phy/test_ofdm_frame.cpp runs the search
 // and pins the table to it.
 std::vector<dsp::Complex> ltsCells(const OfdmGeometry& geometry);
-
-// The peak over the mean power of a symbol's envelope, read 4 times oversampled: the crest the
-// LTS's phases minimise.
-double envelopeCrest(const OfdmGeometry& geometry, std::span<const dsp::Complex> cells);
 
 // Each data symbol's cells by role, symbol-major: a pilot, a spare cell (known, after the air
 // bits) or the index of the data cell, in air-bit order.

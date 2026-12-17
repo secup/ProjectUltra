@@ -545,8 +545,8 @@ All of it reads the pilots only, on two delay grids at step 4 samples. Half a st
     falls between them, spurious paths join, and their joint solution can be so ill-conditioned
     that every path's power reads 0. At Good -8 dB, seeds 57001-57060, the energy pursuit lost
     4 frames, three of them so; the joint likelihood loses 1, a frame 6 dB into a fade.
-  - **No path.** With no significant path, the strongest delay is read, and
-    `acquisition().significant` says so.
+  - **No path.** With no significant path, acquisition reads the strongest delay and
+    leaves `Paths::significant` false.
 - **Drift and CFO.** The drift is read again on the paths: J at +-half a drift step, on a
   parabola. A last coherent periodogram over the whole frame's pilots, at step
   1 / (8 T_frame) = 0.012 Hz across one coarse step, plus a parabola, gives the fine CFO.
@@ -1277,7 +1277,7 @@ joins is tx's contract (tx.md), and the LTS measures the reference, not the data
 
 ### Pilot spacing d: one per geometry, measured, provisional
 
-d = 8 wideband and 6 at 500 Hz, on every rung: `pilotSpacing(geometry, rung)`, constexpr, and
+d = 8 wideband and 6 at 500 Hz, on every rung: `pilotSpacing(geometry)`, constexpr, and
 `ofdmShape(geometry, rung, air_bits)`, the one place link and phy build a frame's shape. The
 receiver must know d from the frame, so d is wire-visible; a test pins both values, and the
 measurement below is their derivation.
@@ -2209,7 +2209,7 @@ noise decodes the same frames), the model noise -0.05 to 0.7 dB.
   whatever moves with the data (the skirt's distortion) and the prediction's error. The
   prediction's error variance (the Wiener formula's, at the band's power) is taken out, so the
   soft bits do not add the estimate's error twice; each carrier's residuals (6-8 a frame
-  wideband) are pooled by the meter's segmentation over their counts (`segmentedNoise`: a 5 dB
+  wideband) are pooled by the meter's segmentation over their counts (`segmentedReading`: a 5 dB
   step a quarter of the band wide is followed from three carriers off it); and the result is
   combined with the LTS pair's own reading, each weighed by the readings behind it: pooled where
   they agree (the residuals' share of the two sums is Beta(k_r, k_l) under one noise, kNoiseTail
@@ -2238,7 +2238,7 @@ noise decodes the same frames), the model noise -0.05 to 0.7 dB.
     pilot carriers 3.96 and 0.01 on alternate passes: weighted as clean every pilot contradicts
     its neighbours; weighted as noisy the prediction's own error variance absorbs the residual.
     On real frames it is the segmentation: the carrier beside a noisy piece is lumped with it in
-    one pass and not in the next, and the piece's reading moves with it (`residualTrace`, every
+    one pass and not in the next, and the piece's reading moves with it (`tests/phy/residual_passes.hpp`, every
     pass kept: wideband 2592-cell frames, 20 a point, ITU Poor at 5 and 15 dB, 1-2 frames of 20
     alternate, by up to 2.4 in ln; AWGN and Good, and 500 Hz, none by more than 0.06). The
     reading is the last pass, whichever side of a cycle it falls on

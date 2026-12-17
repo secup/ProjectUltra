@@ -13,6 +13,7 @@
 #include "ofdm_trial.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_rx.hpp"
+#include "residual_passes.hpp"
 #include "sim/random.hpp"
 
 namespace ultra::phy {
@@ -306,7 +307,7 @@ ULTRA_TEST(aConstructedFrameAlternatesForGood) {
                                .prior = {.doppler_hz = 0.0, .delay_rms_s = 0.001},
                                .stride = static_cast<double>(symbolSamples(kWideOfdm)),
                                .observations = 1};
-    const std::vector<std::vector<double>> trace = residualTrace(tables, cells, inputs, 5);
+    const std::vector<std::vector<double>> trace = test::residualTrace(tables, cells, inputs, 5);
     CHECK(trace.size() == 5);
     if (trace.size() != 5) return;
     for (std::size_t pass = 2; pass < trace.size(); ++pass)
@@ -339,7 +340,7 @@ ULTRA_TEST(anOrdinaryFrameAlternatesOnTheSkirtsStep) {
     const SkirtFrame f = skirtFrame(tables, poor, 5.0, {.extra = 10.0, .edge = kSkirt}, 15);
     const ChannelInputs inputs{
         .lts = &f.lts, .noise = f.noise, .prior = poor.prior, .stride = f.stride};
-    const std::vector<std::vector<double>> trace = residualTrace(tables, f.read, inputs, 4);
+    const std::vector<std::vector<double>> trace = test::residualTrace(tables, f.read, inputs, 4);
     CHECK(trace.size() == 4);
     if (trace.size() != 4) return;
     CHECK(trace[0][kSkirt] > 5.0 * trace[1][kSkirt] && trace[2][kSkirt] > 5.0 * trace[3][kSkirt]);

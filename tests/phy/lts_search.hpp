@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <span>
 #include <vector>
 
 #include "base/splitmix64.hpp"
@@ -16,6 +17,24 @@
 #include "phy/ofdm.hpp"
 
 namespace ultra::phy::test {
+
+inline double envelopeCrest(const OfdmGeometry& geometry, std::span<const dsp::Complex> cells) {
+    // Fourfold oversampling reads the envelope peak within 0.1 dB.
+    constexpr std::size_t kCrestOversampling = 4;
+    const std::size_t length = kCrestOversampling * geometry.fft_size;
+    std::vector<dsp::Complex> bins(length);
+    for (std::size_t carrier = 0; carrier < geometry.carriers; ++carrier)
+        bins[carrierBin(geometry, carrier)] = cells[carrier];
+    const dsp::Fft fft(length);
+    fft.inverse(bins);
+    double peak = 0.0;
+    double power = 0.0;
+    for (const dsp::Complex sample : bins) {
+        peak = std::max(peak, static_cast<double>(std::norm(sample)));
+        power += static_cast<double>(std::norm(sample));
+    }
+    return peak / (power / static_cast<double>(length));
+}
 
 inline std::vector<dsp::Complex> cellsOfTurns(const std::vector<std::uint16_t>& turns) {
     std::vector<dsp::Complex> cells;

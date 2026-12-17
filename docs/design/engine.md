@@ -178,7 +178,7 @@ then). Every period has the first one's size. One `period()`:
   is only a `FrameHeard` station event;
 - each `KeyDownReport` becomes a `Sent`; commands (`call`, `hangUp`) run in the order given; the
   held `decidedThrough()` values become `advance()`;
-- a change of `CallControl::acceptance()` becomes `RobustReceiver::setAcceptance` from the stream's
+- a change of `CallControl::acceptance()` becomes `RobustReceiver::setExpectation` from the stream's
   next unconsumed sample. The call and the DATA receiver use `session::ControlCheck`
   for control frames, including their code and pair key. DATA keeps the key derived
   from the call sequence. A chirp found before keeps the
@@ -300,7 +300,9 @@ progress never decides it. Both receivers' events are published before the progr
 **Activity is not progress** (Codex on #141). Link lost (180 s with nothing from the peer) ends a
 silent call. It counts, on the sample clock from the qualifying frame's air time, only this call's
 evidence in its own direction: at the caller an ACK that answered its burst (`acked` true), at the
-answerer a DATA member of the call and epoch or a control frame session accepted. Churn is not
+answerer a DATA member of the call (any epoch: a member of an epoch not yet adopted is staged, and
+still the peer's, sealed under the call's key) or a control frame session accepted (its Ident
+included: `CallControl::lastPeerStart`). Churn is not
 silence: a loss pattern that keeps changing rungs can keep both ends hearing each other with
 nothing new delivered, and then expire one end's timer and not the other's. That bound is link's,
 on progress: a limit on turns with no frame newly retired (the caller) or delivered (the

@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -22,9 +21,6 @@ std::size_t dataCells(const OfdmShape& shape, std::size_t data_symbol) {
         cells += isPilot(shape, data_symbol, carrier) ? 0 : 1;
     return cells;
 }
-
-// Envelope crest's oversampling: the envelope's peak between samples is read within 0.1 dB.
-constexpr std::size_t kCrestOversampling = 4;
 
 // Appends one symbol, its CP then its FFT length, from `cells` (one per carrier).
 void appendSymbol(const OfdmGeometry& geometry, const dsp::Fft& fft,
@@ -56,7 +52,7 @@ std::optional<OfdmShape> ofdmShape(const OfdmGeometry& geometry, RungCode code,
     if (rung == nullptr || rung->waveform != Waveform::Ofdm) return std::nullopt;
     const OfdmShape shape{.geometry = geometry,
                           .modulation = rung->modulation,
-                          .pilot_spacing = pilotSpacing(geometry, *rung),
+                          .pilot_spacing = pilotSpacing(geometry),
                           .air_bits = air_bits};
     if (!isValid(shape)) return std::nullopt;
     return shape;
@@ -99,22 +95,6 @@ dsp::Complex knownCell(const Constellation& constellation, std::size_t data_symb
     const std::uint64_t draw = splitmix64Next(state);
     if (pilot) return {(draw & 1U) != 0 ? -1.0F : 1.0F, 0.0F};
     return constellation.points[draw % constellation.points.size()];
-}
-
-double envelopeCrest(const OfdmGeometry& geometry, std::span<const dsp::Complex> cells) {
-    const std::size_t length = kCrestOversampling * geometry.fft_size;
-    std::vector<dsp::Complex> bins(length);
-    for (std::size_t carrier = 0; carrier < geometry.carriers; ++carrier)
-        bins[carrierBin(geometry, carrier)] = cells[carrier];
-    const dsp::Fft fft(length);
-    fft.inverse(bins);
-    double peak = 0.0;
-    double power = 0.0;
-    for (const dsp::Complex sample : bins) {
-        peak = std::max(peak, static_cast<double>(std::norm(sample)));
-        power += static_cast<double>(std::norm(sample));
-    }
-    return peak / (power / static_cast<double>(length));
 }
 
 std::vector<std::int32_t> cellRoles(const OfdmShape& shape) {

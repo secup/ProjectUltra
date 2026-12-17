@@ -66,7 +66,7 @@ void checkAudio(const TxFrame& frame, const Word& expected) {
     phy::SpreadDemodulator reader(kBits);
     std::array<float, kBits> llrs{};
     reader.demodulate(read, heard.analytic, llrs);
-    CHECK(reader.acquisition().significant);
+    CHECK(phy::test::acquiredPaths(kBits, read, heard.analytic).significant);
     for (std::size_t bit = 0; bit < kBits; ++bit) {
         const bool one = (expected[bit / 8] & (0x80U >> (bit % 8))) != 0;
         CHECK(std::isfinite(llrs[bit]) && (one ? llrs[bit] < 0 : llrs[bit] > 0));

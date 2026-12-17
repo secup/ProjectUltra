@@ -9,17 +9,6 @@
 
 namespace ultra::rx {
 
-double copyMatchZ(std::span<const float> a, std::span<const float> b) {
-    double agreement = 0.0;
-    double spread = 0.0;
-    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
-        const double product = std::tanh(0.5 * a[i]) * std::tanh(0.5 * b[i]);
-        agreement += product;
-        spread += product * product;
-    }
-    return spread > 0.0 ? agreement / std::sqrt(spread) : 0.0;
-}
-
 namespace {
 
 // S = sum(t_a t_b) and M = sum((t_a t_b)^2), t = tanh(LLR / 2).

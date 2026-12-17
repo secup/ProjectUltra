@@ -51,7 +51,7 @@ std::vector<RxEvent> receive(const Transmission& sent, const Heard& heard, Sampl
     std::vector<RxEvent> events;
     const std::span<const float> audio(heard.audio);
     receiver.push(audio.first(set_at), events);
-    receiver.setAcceptance(only(sent.infos[1]), from);
+    receiver.setExpectation({.accepts = only(sent.infos[1]), .known = {}}, from);
     receiver.push(audio.subspan(set_at), events);
     receiver.finish(events);
     return events;
@@ -198,7 +198,9 @@ ULTRA_TEST(aNewAcceptanceKeepsEarlierRefusalsApart) {
         RobustReceiver receiver(sync::kWideChirp, kShapes, only(sent.infos[0]));
         std::vector<RxEvent> events;
         receiver.push(std::span(heard.audio).first(c.set_at), events);
-        if (c.renew) receiver.setAcceptance(only(sent.infos[0]), static_cast<SampleTime>(second));
+        if (c.renew)
+            receiver.setExpectation({.accepts = only(sent.infos[0]), .known = {}},
+                                    static_cast<SampleTime>(second));
         receiver.push(std::span(heard.audio).subspan(c.set_at), events);
         receiver.finish(events);
         std::vector<const RxEvent*> joined;

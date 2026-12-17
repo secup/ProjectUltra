@@ -549,7 +549,7 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 - `--prior chosen` (the default, the receiver's): each frame chooses its own
   (`phy::choosePrior`); `design`: the design channel's (ITU Poor; every measurement before
   2026-12-14); `channel`: the profile's own. `--pilot-spacing 0` is the
-  geometry's own (`phy::pilotSpacing(geometry, rung)`: 8 wideband, 6 at 500 Hz); 1 is refused.
+  geometry's own (`phy::pilotSpacing(geometry)`: 8 wideband, 6 at 500 Hz); 1 is refused.
 - `--noise`: what the estimate and the soft bits take as each carrier's noise. `truth` (the
   default): the noise and the Doppler's ICI the channel put there, times the IF filter's power
   response at the carrier as received (its frequency plus the dial). Behind a filter that is a
@@ -858,17 +858,21 @@ effect must come from the call trace.
 
 * `CELL-SEED.csv` contains the station events in poll order, on each card's
   own sample clock. The sweep records them between calls to the simulator
-  and writes the file after the call. The current `station_only` rows leave
-  unreported fields empty. A missed descriptor never supplies a rung.
-  A public ACK verdict alone cannot establish a command or a byte range.
+  and writes the file after the call. In a `station_only` trace each key-down
+  has one row. Count both `sent` (control or ACK) and `data_sent` (one DATA
+  burst, however many frames it carries). The latter gives the transmitted
+  rung. A `descriptor` row gives the rung the receiver decoded independently.
+  A lost descriptor and all other events leave the rung blank. A public ACK
+  verdict alone cannot establish a command or a byte range.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
-  connect time when known, confirmed file bytes and the transmitted rung
-  counts when available. Next come `arm` and `policy`, followed by the cell's
-  direction, B-to-A SNR, level scripts, geometry and level trace (Paths, below).
-  Both comparison tools require each call's arm and policy to match its own
-  `summary.csv` row, including the full script for a scripted hold. Older
-  tables missing either label cannot be paired. A delivery requires a connection
-  time. When present it must lie between zero and elapsed time, inclusive.
+  connect time when known, confirmed file bytes and `sent_rungs` (DATA
+  key-downs per rung, e.g. `4=2 5=1`, blank if none or any rung is unknown).
+  Next come `arm` and `policy`, followed by the cell's direction, B-to-A SNR,
+  level scripts, geometry and level trace (Paths, below). Both comparison tools
+  require each call's arm and policy to match its own `summary.csv` row,
+  including the full script for a scripted hold. Older tables missing either
+  label cannot be paired. A delivery requires a connection time. When present
+  it must lie between zero and elapsed time, inclusive.
   Each file counts once on whole delivery. Count
   through both verdicts on the air clock or charge the timeout. A handshake
   failure ends the call at the caller's failure. A peer that never accepted

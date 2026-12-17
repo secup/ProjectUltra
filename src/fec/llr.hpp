@@ -9,10 +9,4 @@ namespace ultra::fec {
 
 using Llr = float;
 
-// The hard decision of one soft bit: 1 when the evidence favours 1, 0 otherwise (an erasure, 0,
-// reads 0).
-inline int hardBit(Llr llr) {
-    return llr < 0.0f ? 1 : 0;
-}
-
 }  // namespace ultra::fec

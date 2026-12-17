@@ -98,8 +98,7 @@ ULTRA_TEST(aFramesShapeIsChecked) {
                   shape->pilot_spacing == (g == kWideOfdm ? 8U : 6U) && shape->air_bits == 648);
         }
     }
-    static_assert(pilotSpacing(kWideOfdm, kRungs[4]) == 8 &&
-                  pilotSpacing(kNarrowOfdm, kRungs[4]) == 6);
+    static_assert(pilotSpacing(kWideOfdm) == 8 && pilotSpacing(kNarrowOfdm) == 6);
 }
 
 // Every OFDM rung's frame of 2592 cells, on both geometries, appends exactly frameSamples to a

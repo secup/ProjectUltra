@@ -252,7 +252,8 @@ a level profile's interpolation and held ends, a tone through a path following i
 `frequencyResponse` reporting it), the level's chunk invariance, a slow fade's mean, standard
 deviation and lag-tau correlation within four standard errors (with its samples' correlation
 counted), and its seed alone deciding it;
-the noise level in 3 kHz against the SNR formula; tap power, Rayleigh envelope and Doppler
+the noise level in 3 kHz against the SNR formula, with the expected band power computed
+independently in the test from the fraction of the Nyquist band occupied, tap power, Rayleigh envelope and Doppler
 autocorrelation exp(-2 pi^2 sigma_f^2 tau^2) within standard-error bounds; a path's tone
 response against `frequencyResponse` (exact on analytic input); chunk invariance; the
 transmitter's quiet pass-through, overdrive held at the output PEP, and its ALC attack and release

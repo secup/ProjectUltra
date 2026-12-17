@@ -209,12 +209,6 @@ NoiseReading segmentedReading(std::span<const double> sums, std::span<const std:
     return out;
 }
 
-std::vector<double> segmentedNoise(std::span<const double> sums,
-                                   std::span<const std::size_t> counts,
-                                   std::span<const double> known) {
-    return segmentedReading(sums, counts, known).noise;
-}
-
 NoiseReading ltsNoiseReading(const LtsReading& lts) {
     if (!lts.heard) return {};
     return segmentedReading(lts.difference, std::vector<std::size_t>(lts.difference.size(), 1));

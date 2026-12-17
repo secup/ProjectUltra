@@ -8,7 +8,6 @@
 // three paths (RAKE) on a smoothed channel estimate, and reads the frame again with the decoder's
 // soft output as evidence (decoder-aided passes).
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -76,17 +75,8 @@ struct SpreadRead {
     double drift_span_ppm = 0.0;
 };
 
-// What the acquisition found: the residual CFO it removed, the drift it read, the paths.
+// One path per resolvable pulse across the design delay (spread_paths.cpp).
 inline constexpr std::size_t kSpreadMaxPaths = 3;
-struct SpreadAcquisition {
-    double cfo_hz = 0.0;     // beyond SpreadRead::cfo_hz
-    double drift_ppm = 0.0;  // beyond SpreadRead::stride
-    std::size_t paths = 0;
-    std::array<int, kSpreadMaxPaths> delays_samples{};  // from SpreadRead::first
-    std::array<double, kSpreadMaxPaths> powers{};       // mean |gain|^2 over the frame
-    double doppler_sigma_hz = 0.0;                      // the smoother's Gaussian Doppler fit
-    bool significant = false;  // a path stood out of the noise law (else the strongest is read)
-};
 
 // The receiver's state for one frame size, built once and reused frame after frame.
 class SpreadDemodulator {
@@ -112,7 +102,6 @@ class SpreadDemodulator {
     // drift's reach, and the delays beyond them it reads the noise on.
     double tailSamples(const SpreadRead& read) const;
 
-    const SpreadAcquisition& acquisition() const;
     // The last pass's soft bits as hypothesis metrics (two per bit), for joining receptions.
     const SoftSymbols& symbols() const;
 
