@@ -1026,6 +1026,16 @@ Report exposure to a deaf peer separately for DATA, ACK and control, and
 clipping inside reported frames, in seconds. These durations overlap the
 categories. Never add them to elapsed time.
 
+The optional timeline has one CSV row per charged slice, in air sample order.
+`start,end` are half-open. `station` names the physical A or B, AB for both,
+or is blank during silence. `category` matches the corresponding sample total.
+`kind,rung` identify the reported key and actual DATA rung where known.
+`detail` names a member's turn, epoch, slot, unwrapped sequence, half-open stream
+byte range including the header, and acceptance. ACKs carry the group, mask,
+commanded rung and claim validity. A Close or an unverified reply has no implied
+byte claim. The deaf and clipped flags identify the affected radios even outside
+a reported frame.
+
 #### Paths
 
 A whole call's two directions are set apart, for A/Bs whose effect depends on which way a frame
