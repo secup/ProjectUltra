@@ -108,6 +108,8 @@ const char* kindName(engine::StationEventKind kind) {
             return "PeerIdentified";
         case engine::StationEventKind::DecodeWork:
             return "DecodeWork";
+        case engine::StationEventKind::RenderLate:
+            return "RenderLate";
     }
     return "?";
 }

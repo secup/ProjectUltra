@@ -18,6 +18,7 @@
 #include "audio/playout.hpp"
 #include "audio/spsc_queue.hpp"
 #include "base/rung.hpp"
+#include "engine/burst_pump.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_reducers.hpp"
 #include "engine/data_sender.hpp"
@@ -159,7 +160,21 @@ struct StationCore::Impl {
     void noteControlCfo(SampleTime air_start, double cfo_hz);
     void submitJobs(SampleTime take_until);
     bool keysNow(SampleTime not_before, SampleTime end) const;
-    audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until) const;
+    audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until,
+                             std::optional<SampleTime> streamed = std::nullopt) const;
+    SampleTime streamedStart(SampleTime decision, SampleTime ready);
+    // A streamed burst's key-down and its audio's start, its frames' render beginning at `from`
+    // (the decision, or where a missed head replans it), at `bound` a frame; `late`: its schedule
+    // passed the answer envelope and was held at the latest legal start.
+    struct StreamPlan {
+        audio::KeyDown key_down;
+        SampleTime audio_start = 0;
+        bool late = false;
+    };
+    StreamPlan streamPlan(const tx::TxJob& job, const tx::OfdmJobFeed& feed, SampleTime take_until,
+                          SampleTime from, SampleTime bound);
+    // A data burst's key-down: an OFDM burst streamed (BurstPump), any other rendered whole.
+    audio::KeyDown dataKeyDown(const tx::TxJob& job, SampleTime take_until);
     void emit(StationEvent event);
     // The call trace (station_trace.cpp): each records nothing with the trace off or finished.
     void trace(CallTrace record);
@@ -204,6 +219,12 @@ struct StationCore::Impl {
     // OFDM bursts' frames rendered alone and kept: a resend reuses its members, and the next
     // burst's new members and head render while this burst is on the air (station_render.cpp).
     tx::OfdmRenderCache render_cache;
+    std::optional<BurstPump> burst_pump;  // the OFDM burst being streamed, until it is all out
+    // The longest frame render the last streamed burst measured (BurstPump::slowestRender): the
+    // next burst is scheduled at it when it exceeds the declared frame_render_bound. The last
+    // burst's, not the session's worst: a one-off stall costs one burst's lead.
+    std::atomic<SampleTime> measured_render{0};
+    std::size_t streamed_bursts = 0;  // the station's streamed bursts so far (RenderStall's count)
     std::unique_ptr<DataReceiver> data_rx;
     double data_cfo_hz = 0.0;
     std::optional<std::vector<std::uint8_t>> file_to_send;
@@ -232,7 +253,11 @@ struct StationCore::Impl {
     std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
     std::uint32_t ack_turn = 0;                             // ACK windows opened
     std::optional<std::uint32_t> open_turn;  // the window whose event control waits for
-    std::uint32_t rx_ack_turn = 0;           // the receiver side's: the window it holds
+    // The station's own turn runs to its last data burst's announced end (KeyDownReport::
+    // planned_end): a burst stopped early leaves its air silent to there, and nothing else of
+    // ours keys in it (tx.md, The safe stop).
+    SampleTime turn_held_until = 0;
+    std::uint32_t rx_ack_turn = 0;    // the receiver side's: the window it holds
     bool reapply_acceptance = false;  // the receiver holds a data expectation control dropped
     SampleTime step_from = 0;         // the control step's `from`
     // Received files, kept until the frontend's queue takes them (FileReceived then).
@@ -267,6 +292,9 @@ struct StationCore::Impl {
     // gap inside its stream. A fault the frontend shows (droppedSamples).
     bool overflowed = false;                // the callback's
     std::atomic<std::uint64_t> dropped{0};  // samples heard_ring had no room for
+    // Key-downs whose audio ran out before its end (KeyDownReport::first_missing): a render that
+    // missed its deadline without stopping. A streamed burst stops instead; any is a fault.
+    std::atomic<std::uint64_t> underruns{0};
     SampleTime rx_consumed = 0;  // the receiver thread's: the stream position of its next sample
     std::atomic<std::uint64_t> rx_wake{0};        // the receiver's work counter
     std::atomic<std::uint64_t> wake{0};           // control's work counter

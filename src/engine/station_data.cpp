@@ -12,10 +12,16 @@
 #include <utility>
 #include <vector>
 
+#include "audio/playout.hpp"
+#include "engine/burst_pump.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
 #include "link/turn_timing.hpp"
+#include "phy/ofdm.hpp"
 #include "tx/ack_tx.hpp"
+#include "tx/burst_stream.hpp"
+#include "tx/ofdm_burst.hpp"
+#include "tx/release_bound.hpp"
 #include "tx/signature_tx.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/signature.hpp"
@@ -25,10 +31,6 @@ namespace ultra::engine {
 namespace {
 
 constexpr std::size_t kControlCfoKept = 8;
-
-}  // namespace
-
-namespace {
 
 // A signature's block with the awaited station pinned: its hash, the info's first 3 bytes.
 rx::KnownBlock signatureKnown(wire::SignatureKind kind, wire::StationHash station) {
@@ -245,6 +247,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
         assert(!keyed.empty());
         const KeyedJob job = keyed.front();
         keyed.pop_front();
+        if (report.first_missing) underruns.fetch_add(1, std::memory_order_relaxed);
         traceSpan(job, report);
         if (job.kind == KeyedJob::Kind::Control) {
             calls->sent(session::Sent{report.frame_end, report.hears_again});
@@ -325,9 +328,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
                 (void)senderEnded(from);  // planning found a frame's sends spent
                 return;
             }
-            key_down = keyDownAt(job->not_before, take_until);
-            key_down.audio = std::make_unique<audio::KeyDownAudio>(
-                tx::renderJob(*job, key_down.lead_in, render_cache));
+            key_down = dataKeyDown(*job, take_until);
             keyed_job.kind = KeyedJob::Kind::Data;
             keyed_job.data_frames = static_cast<std::uint32_t>(job->frames.size());
             keyed_job.rung = job->rung;
