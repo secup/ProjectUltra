@@ -1,9 +1,8 @@
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <span>
 #include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "check.hpp"
@@ -121,15 +120,21 @@ ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
 
 namespace {
 
-// Burst `burst`, settled at sample 100 * burst at `rung` (its descriptor's), else at `read` (the
-// rung its members were read at), after delivering `bytes` of the file.
-void settle(std::vector<engine::CallTrace>& trace, std::uint32_t burst, std::uint8_t rung,
-            std::uint32_t bytes, std::uint8_t read = 0) {
+// Stream bytes [offset, offset + length) delivered while burst `burst` was received.
+void cover(std::vector<engine::CallTrace>& trace, std::uint32_t burst, std::uint32_t offset,
+           std::uint32_t length) {
     engine::CallTrace covered{};
     covered.kind = engine::TraceKind::Covered;
     covered.rx_burst = burst;
-    covered.length = bytes;
+    covered.offset = offset;
+    covered.length = length;
     trace.push_back(covered);
+}
+
+// Burst `burst`, settled at sample 100 * burst at `rung` (its descriptor's), else at `read` (the
+// rung its members were read at).
+void settle(std::vector<engine::CallTrace>& trace, std::uint32_t burst, std::uint8_t rung,
+            std::uint8_t read = 0) {
     engine::CallTrace settled{};
     settled.kind = engine::TraceKind::Settled;
     settled.at = SampleTime{100} * burst;
@@ -139,34 +144,85 @@ void settle(std::vector<engine::CallTrace>& trace, std::uint32_t burst, std::uin
     trace.push_back(settled);
 }
 
+struct Burst {
+    std::uint8_t rung;
+    std::uint32_t bytes;  // new file bytes, delivered in stream order after the header
+};
+
+std::vector<engine::CallTrace> traceOf(std::span<const Burst> bursts) {
+    std::vector<engine::CallTrace> trace;
+    std::uint32_t next = 0;
+    for (std::uint32_t b = 0; b < bursts.size(); ++b) {
+        const std::uint32_t header =
+            next == 0 ? static_cast<std::uint32_t>(link::kFileHeaderBytes) : 0;
+        if (bursts[b].bytes > 0) {
+            cover(trace, b, next, header + bursts[b].bytes);
+            next += header + bursts[b].bytes;
+        }
+        settle(trace, b, bursts[b].rung);
+    }
+    return trace;
+}
+
 }  // namespace
 
 // Rung 4 serves 1 byte a sample. 4 4 | 5 (0.5) | 4 | 5 (0) | 4 4 | 6 (3) | 5: two climbs to 5 serve
 // less than the 4s they left and drop (the second a repeat); the climb to 6 serves more, so its
 // drop is no failed climb.
 ULTRA_TEST(aClimbFailsWhenItServesLessThanTheRungItLeft) {
-    std::vector<engine::CallTrace> trace;
-    const std::array<std::pair<std::uint8_t, std::uint32_t>, 9> bursts{
-        {{4, 100}, {4, 100}, {5, 50}, {4, 100}, {5, 0}, {4, 100}, {4, 100}, {6, 300}, {5, 100}}};
-    for (std::uint32_t b = 0; b < bursts.size(); ++b)
-        settle(trace, b, bursts.at(b).first, bursts.at(b).second);
-    const Climbs climbs = climbsOf(trace);
-    CHECK(climbs.climbs == 3 && climbs.failed == 2 && climbs.repeated == 1 && climbs.drops == 3);
-    CHECK(climbs.path == "4x2 5x1 4x1 5x1 4x2 6x1 5x1");
+    const Burst bursts[]{{4, 100}, {4, 100}, {5, 50},  {4, 100}, {5, 0},
+                         {4, 100}, {4, 100}, {6, 300}, {5, 100}};
+    const auto climbs = climbsOf(traceOf(bursts), 950);
+    CHECK(climbs.has_value());
+    if (!climbs) return;
+    CHECK(climbs->climbs == 3 && climbs->failed == 2 && climbs->repeated == 1 &&
+          climbs->drops == 3);
+    CHECK(climbs->path == "4x2 5x1 4x1 5x1 4x2 6x1 5x1");
+}
+
+// A run serves file bytes, not stream bytes (Codex's counterexamples on 9145dda4): the header is
+// no file byte, and a range a re-cut repeats is new only past what was delivered.
+ULTRA_TEST(aRunServesNewFileBytesOnly) {
+    // 4: [0,108) is 100 file bytes; 5: [108,212) 104 new; 4: [212,312). 104 > 100: paid.
+    std::vector<engine::CallTrace> header;
+    cover(header, 0, 0, 108);
+    settle(header, 0, 4);
+    cover(header, 1, 108, 104);
+    settle(header, 1, 5);
+    cover(header, 2, 212, 100);
+    settle(header, 2, 4);
+    const auto paid = climbsOf(header, 400);
+    CHECK(paid && paid->climbs == 1 && paid->failed == 0);
+    // 4: [0,108); 5 after a re-cut: [0,128), 20 new; 4: [128,228). 20 < 100: failed.
+    std::vector<engine::CallTrace> repeat;
+    cover(repeat, 0, 0, 108);
+    settle(repeat, 0, 4);
+    cover(repeat, 1, 0, 128);
+    settle(repeat, 1, 5);
+    cover(repeat, 2, 128, 100);
+    settle(repeat, 2, 4);
+    const auto failed = climbsOf(repeat, 400);
+    CHECK(failed && failed->climbs == 1 && failed->failed == 1);
+    // A range past the file's stream is a fault.
+    std::vector<engine::CallTrace> past;
+    cover(past, 0, 0, 500);
+    CHECK(!climbsOf(past, 400));
 }
 
 // A lost descriptor's burst counts at the rung its members were read at; one read at no rung is
 // left out, and a climb the call ends on has not failed.
 ULTRA_TEST(aBurstOfNoKnownRungIsLeftOut) {
     std::vector<engine::CallTrace> trace;
-    settle(trace, 0, 4, 100);
-    settle(trace, 1, 0, 0, 5);
-    settle(trace, 2, 0, 0);
-    settle(trace, 3, 5, 0);
-    const Climbs climbs = climbsOf(trace);
-    CHECK(climbs.climbs == 1 && climbs.failed == 0 && climbs.repeated == 0 && climbs.drops == 0);
-    CHECK(climbs.path == "4x1 5x2");
-    CHECK(climbsOf({}).path.empty());
+    cover(trace, 0, 0, 108);
+    settle(trace, 0, 4);
+    settle(trace, 1, 0, 5);
+    settle(trace, 2, 0);
+    settle(trace, 3, 5);
+    const auto climbs = climbsOf(trace, 100);
+    CHECK(climbs && climbs->climbs == 1 && climbs->failed == 0 && climbs->repeated == 0 &&
+          climbs->drops == 0 && climbs->path == "4x1 5x2");
+    const auto none = climbsOf({}, 100);
+    CHECK(none && none->path.empty());
 }
 
 }  // namespace ultra::sweep
