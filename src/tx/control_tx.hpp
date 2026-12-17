@@ -51,9 +51,11 @@ std::optional<fec::CodeSpec> shortCallCode(wire::ControlCode choice);
 std::optional<fec::CodeSpec> controlCode(Modulation modulation, const wire::FrameBody& body,
                                          std::optional<wire::ControlCode> selection);
 
-// Packed, sealed with pairKey(from, to), encoded. No frame for an invalid choice.
+// Packed, sealed with callPairKey(from, to, callee_key) - `callee_key` the callsignKey of the
+// station the call is to (wire/station.hpp) - and encoded. No frame for an invalid choice.
 std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulation modulation,
-                                      std::optional<wire::ControlCode> selection);
+                                      std::optional<wire::ControlCode> selection,
+                                      std::uint32_t callee_key);
 
 // An OFDM burst's descriptor ready for TxJob::descriptor_air: `frame` (a Descriptor body, seq 0)
 // packed, sealed with pairKey(from, to) and encoded with ofdmDescriptorShape's code, the same on

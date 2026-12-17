@@ -67,6 +67,7 @@ struct AcceptanceRequest {
     // the callee whose answer is awaited (kNoStation: none).
     bool signature_calls = false;
     wire::StationHash answer_from = wire::kNoStation;
+    session::CallKeys keys{};  // the station's and its call's (session::CallControl::keys)
 };
 
 // Anything else control asks of the receiver side, applied in order before its next push: a call's
@@ -90,6 +91,8 @@ struct KeyedJob {
     // An ACK's, for the call trace: the word keyed and the burst it answers.
     wire::AckWord word{};
     std::uint32_t rx_burst = 0;
+    std::optional<session::ControlJobInfo> control = std::nullopt;  // a control job's kind, code
+    std::uint32_t data_frames = 0;  // a data job's DATA frames (its descriptor apart)
 };
 
 // Whether two acceptances are the same session's: the kind and peer, and while FromPeer the

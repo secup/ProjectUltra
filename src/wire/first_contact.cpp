@@ -11,10 +11,11 @@
 
 namespace ultra::wire {
 
-bool firstContactAccepts(std::span<const std::uint8_t> block, const void* me) {
+bool firstContactAccepts(std::span<const std::uint8_t> block, const void* station) {
     if (block.size() != kLongContentBytes + kCrcBytes) return false;
-    assert(me != nullptr);
-    const StationHash self = *static_cast<const StationHash*>(me);
+    assert(station != nullptr);
+    const CalledStation called = *static_cast<const CalledStation*>(station);
+    const StationHash self = called.me;
     assert(self != kNoStation && self != kEveryStation);
     std::array<std::uint8_t, kLongContentBytes> content{};
     openInfoBlock(block, content);
@@ -24,7 +25,7 @@ bool firstContactAccepts(std::span<const std::uint8_t> block, const void* me) {
                          std::uint32_t{content[8]}};
     // The cheap tests first: this runs on every decoding iteration of every candidate.
     if (content[0] != 0 || to != self) return false;
-    if (keyOfBlock(block) != pairKey(from, self)) return false;
+    if (keyOfBlock(block) != callPairKey(from, self, called.key)) return false;
     const std::optional<ControlFrame> frame = parseControl(content);
     return frame && std::holds_alternative<Connect>(frame->body);
 }

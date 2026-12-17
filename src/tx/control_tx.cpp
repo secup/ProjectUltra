@@ -49,7 +49,8 @@ std::optional<fec::CodeSpec> controlCode(Modulation modulation, const wire::Fram
 }
 
 std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulation modulation,
-                                      std::optional<wire::ControlCode> selection) {
+                                      std::optional<wire::ControlCode> selection,
+                                      std::uint32_t callee_key) {
     if (wire::isShortCall(frame.body) && !wire::validShortCall(frame)) return std::nullopt;
     const auto spec = controlCode(modulation, frame.body, selection);
     if (!spec) return std::nullopt;
@@ -57,7 +58,7 @@ std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulatio
     std::vector<std::uint8_t> content(content_bytes);
     wire::packControl(frame, content);
     std::vector<std::uint8_t> block(content_bytes + wire::kCrcBytes);
-    wire::sealInfoBlock(content, wire::pairKey(frame.from, frame.to), block);
+    wire::sealInfoBlock(content, wire::callPairKey(frame.from, frame.to, callee_key), block);
     TxFrame out{};
     out.modulation = modulation;
     out.air.resize(fec::airBytes(*spec));

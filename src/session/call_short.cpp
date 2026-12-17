@@ -32,7 +32,7 @@ bool CallControl::takesSignatureCalls() const {
     return settings_.short_attempts > 0 && taking_calls_ && state_ == CallState::Idle;
 }
 
-void CallControl::queueSignature(JobKind kind, const wire::Signature& signature,
+void CallControl::queueSignature(ControlJob kind, const wire::Signature& signature,
                                  SampleTime not_before) {
     tx::TxJob job;
     job.not_before = not_before;
@@ -40,13 +40,13 @@ void CallControl::queueSignature(JobKind kind, const wire::Signature& signature,
     assert(frame.has_value());  // session's own fields: a valid signature
     if (!frame) return;
     job.frames.push_back(std::move(*frame));
-    jobs_.push_back(Queued{kind, exchange_, std::move(job), peer_});
+    jobs_.push_back(Queued{kind, exchange_, std::move(job), std::nullopt, peer_});
 }
 
 void CallControl::sendCallSignature(SampleTime not_before) {
     short_ = ShortStep::Calling;
     ++short_attempt_;
-    queueSignature(JobKind::CallSignature,
+    queueSignature(ControlJob::CallSignature,
                    {wire::SignatureKind::Call, peer_, deafClass(), std::nullopt}, not_before);
 }
 
@@ -61,14 +61,14 @@ void CallControl::heardSignature(const HeardSignature& heard) {
 void CallControl::onCallSignature(const HeardSignature& heard) {
     if (!takesSignatureCalls() || heard.signature.station != me_) return;
     endExchange();
-    state_ = CallState::Answered;
+    becomeAnswerer();
     short_ = ShortStep::Answering;
     peer_ = wire::kNoStation;
     last_peer_start_ = heard.start;
     peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
     peer_free_at_ = heard.start + heard.samples + peer_deaf_after_ + kReplyGuard;
     short_code_ = heard.named;
-    queueSignature(JobKind::AnswerSignature,
+    queueSignature(ControlJob::AnswerSignature,
                    {wire::SignatureKind::Answer, me_, deafClass(), heard.named}, peer_free_at_);
 }
 
@@ -91,7 +91,7 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
         .forced_codewords = 0,
         .deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs),
         .answer_code = heard.named};
-    queue(JobKind::ShortConnect, request, peer_free_at_, heard.signature.reply_code);
+    queue(ControlJob::ShortConnect, request, peer_free_at_, heard.signature.reply_code);
 }
 
 // Frame 3: the caller names itself; the answer's DATA rung is picked from its reading.
@@ -114,10 +114,11 @@ void CallControl::onShortConnect(const Heard& heard) {
             [this](RungCode rung) { return settings_.full_rate(rung, peer_deaf_after_); });
     short_ = ShortStep::Accepting;
     short_code_.reset();
+    setup_code_ = request.answer_code;
     wire::ShortConnectAck ack{};
     ack.rung = first_rung_;
     ack.deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs);
-    queue(JobKind::ShortConnectAck, ack, peer_free_at_, request.answer_code);
+    queue(ControlJob::ShortConnectAck, ack, peer_free_at_, request.answer_code);
 }
 
 // Frame 4: connected at the answer's rung. The caller identifies itself in its first turn, ahead
@@ -126,26 +127,29 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
     if (short_ != ShortStep::Requesting || frame.from != peer_ || frame.seq != seq_) return;
     const auto& ack = std::get<wire::ShortConnectAck>(frame.body);
+    const std::optional<wire::ControlCode> frame4_code = short_code_;
     endExchange();
     notePeer(heard, ack.deaf_after_ms);
     first_rung_ = ack.rung;
+    setup_code_ = frame4_code;
     state_ = CallState::Connected;
     publishSetup(CallRole::Caller);
     emit(CallEventKind::Connected);
-    queue(JobKind::Ident, wire::Ident{settings_.me}, peer_free_at_);
+    queue(ControlJob::Ident, wire::Ident{settings_.me}, peer_free_at_);
     ident_unconfirmed_ = true;
 }
 
 void CallControl::dataUnanswered() {
     if (!ident_unconfirmed_ || state_ != CallState::Connected) return;
     const bool queued =
-        std::ranges::any_of(jobs_, [](const Queued& q) { return q.kind == JobKind::Ident; });
-    if (!queued) queue(JobKind::Ident, wire::Ident{settings_.me}, peer_free_at_);
+        std::ranges::any_of(jobs_, [](const Queued& q) { return q.kind == ControlJob::Ident; });
+    if (!queued) queue(ControlJob::Ident, wire::Ident{settings_.me}, peer_free_at_);
 }
 
 void CallControl::endShort() {
     short_ = ShortStep::None;
     short_code_.reset();
+    setup_code_.reset();
     answer_window_.reset();
     first_rung_ = settings_.data_rung;
     ident_unconfirmed_ = false;
@@ -153,18 +157,18 @@ void CallControl::endShort() {
 
 // A short frame's report opens the wait for the peer's reply: it starts by the class (a
 // signature's) or the announced deaf-after (frame 3's) past our frame's end, 2 G + slack at most.
-void CallControl::shortSent(JobKind kind, const Sent& sent) {
-    const bool signature = kind == JobKind::CallSignature || kind == JobKind::AnswerSignature;
+void CallControl::shortSent(ControlJob kind, const Sent& sent) {
+    const bool signature = kind == ControlJob::CallSignature || kind == ControlJob::AnswerSignature;
     const SampleTime announced = signature ? classSamples(deafClass()) : announced_;
     const SampleTime hears = std::max(sent.hears_again, sent.frame_end + announced);
     const SampleTime deadline = hears + 2 * kReplyGuard + settings_.reply_slack;
-    if (kind == JobKind::CallSignature && short_ == ShortStep::Calling) {
+    if (kind == ControlJob::CallSignature && short_ == ShortStep::Calling) {
         answer_window_ = AnswerWindow{sent.frame_end + announced, deadline, peer_};
         deadline_ = deadline;
     }
-    if (kind == JobKind::AnswerSignature && short_ == ShortStep::Answering) deadline_ = deadline;
-    if (kind == JobKind::ShortConnect && short_ == ShortStep::Requesting) deadline_ = deadline;
-    if (kind == JobKind::ShortConnectAck && state_ == CallState::Answered) {
+    if (kind == ControlJob::AnswerSignature && short_ == ShortStep::Answering) deadline_ = deadline;
+    if (kind == ControlJob::ShortConnect && short_ == ShortStep::Requesting) deadline_ = deadline;
+    if (kind == ControlJob::ShortConnectAck && state_ == CallState::Answered) {
         state_ = CallState::Connected;
         emit(CallEventKind::Connected);
     }

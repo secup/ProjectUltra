@@ -20,6 +20,18 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   `FrameSent`, and for a transfer `FileSent`, `FileReceived`, `TransferFailed` and `AckHeard`, each
   with its sample time, peer, and the frame's kind (decoded or failed), modulation and
   `rx::FrameEvidence`.
+  What a sweep reads of a call without the call trace:
+  - `ControlSent`: one per control frame on the air, with its `session::ControlJob` kind. Frames
+    3 and 4 carry the short code they went at. A retried Connect and a re-keyed Ident each get
+    their own.
+  - `PeerIdentified`: once per call, when the peer proves its callsign, with the call's seq (a
+    renewed call emits it ahead of the old call's Disconnected: match by seq, not by order).
+  - `FrameHeard`: the code rx read the frame at. A decoded answer signature or ShortConnect also
+    carries the code it names for the next frame.
+  - `FrameSent`: the DATA frames its key-down carried (0 for control and ACK key-downs), so a
+    burst missed whole still counts as sent.
+  - `Connected`: the call's setup, the same at both ends: the Connect's seq, the first DATA rung,
+    and a short call's frame 4 code (`short_call` when there is one).
 - **`TransferEnd`:** `TransferFailed` says why, for its own end. `SendsSpent` (a frame sent
   `kMaxSends` times unacknowledged) and `NoProgress` (`kMaxBurstsWithoutProgress` answered bursts,
   no frame newly acknowledged) are the sender's. `LinkLost` (nothing from the peer for 180 s, by
@@ -245,7 +257,8 @@ progress never decides it. Both receivers' events are published before the progr
 **The sender's turn** (the caller), one job outstanding:
 1. `SenderTurns::next(now)` gives the `BurstPlan`; it charges sends, so the plan is kept until
    Playout takes its job (or the transfer is cancelled).
-2. Each payload: `wire::packData`, sealed with `dataKey(pairKey(A, B), seq)`, coded at the rung's
+2. Each payload: `wire::packData`, sealed with `dataKey(callPairKey(A, B, callee), seq)` (the
+   setup's `keys.callee`), coded at the rung's
    shape; the job is `TxShape::RobustBurst` with `order` from the mark (#138). The file is cut once
    (`link::cutFile`, 53 payload bytes a frame).
 3. Reports are tagged by job kind, call generation and turn: only control reports go to
@@ -272,7 +285,7 @@ progress never decides it. Both receivers' events are published before the progr
    decoded; `RobustRate::burst(rung, readings)`, its answer to `want`. The next expectation is
    snapshotted now.
 5. With an end: `link::planAck(arq, e, timing, commander.ackRung(), drive)`, sealed with
-   `ackKey(pairKey(B, A), seq)` and rendered once by `tx::renderAck` (with the VOX lead-in, as any
+   `ackKey(callPairKey(B, A, callee), seq)` and rendered once by `tx::renderAck` (with the VOX lead-in, as any
    job). Delivered payloads, in order, go to `link::FileAssembler`; length and CRC decide Complete.
 
 **Activity is not progress** (Codex on #141). Link lost (180 s with nothing from the peer) ends a

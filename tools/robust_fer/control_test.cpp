@@ -54,8 +54,8 @@ rx::RxEvent decoded(const wire::ControlFrame& frame) {
 void checkPeer() {
     const auto me = wire::hashCallsign(stationCall(kReceiver));
     const auto peer = wire::hashCallsign(stationCall(kSender));
-    const auto accepts =
-        session::ControlCheck(session::Acceptance::FromPeer, me, peer, std::nullopt);
+    const auto accepts = session::ControlCheck(session::Acceptance::FromPeer, me, peer,
+                                               std::nullopt, {calleeKey(), calleeKey()});
     const auto sent = decoded({7, peer, me, wire::Disconnect{}});
     const auto stale = decoded({6, peer, me, wire::Disconnect{}});
     Reception heard;
@@ -77,7 +77,7 @@ void checkPeer() {
 
     // A short block with a long kind, sealed under the right key, passes only the first check.
     const std::vector<std::uint8_t> content(wire::kShortContentBytes, 0);
-    const auto key = wire::pairKey(peer, me);
+    const auto key = wire::callPairKey(peer, me, calleeKey());
     auto& malformed = heard.events.front();
     wire::sealInfoBlock(content, key, malformed.info);
     const auto invalid = judgeControl(heard, sent.info, accepts);
@@ -92,7 +92,8 @@ void checkAnswer() {
     const auto answerer = stationCall(kReceiver);
     const auto peer = wire::hashCallsign(answerer);
     const auto accepts =
-        session::ControlCheck(session::Acceptance::FromPeer, caller, peer, std::nullopt);
+        session::ControlCheck(session::Acceptance::FromPeer, caller, peer, std::nullopt,
+                              {wire::callsignKey(stationCall(kSender)), calleeKey()});
     wire::ConnectAck answer{};
     answer.answerer = answerer;
     answer.rung = kNoRung;
@@ -153,8 +154,9 @@ void checkContact() {
     const auto caller = stationCall(kSender);
     const auto from = wire::hashCallsign(caller);
     const auto me = wire::hashCallsign(stationCall(kReceiver));
-    const auto accepts = session::ControlCheck(session::Acceptance::FirstContact, me,
-                                               wire::kNoStation, std::nullopt);
+    const auto accepts =
+        session::ControlCheck(session::Acceptance::FirstContact, me, wire::kNoStation, std::nullopt,
+                              {calleeKey(), calleeKey()});
     wire::Connect call{};
     call.caller = caller;
     call.waveform_mask = robustWaveformMask();

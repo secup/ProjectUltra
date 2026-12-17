@@ -148,9 +148,14 @@ There is no PING, so the caller has no reading of the channel before its first f
 
 ## What rx listens for
 
-`ControlCheck` checks each candidate during decoding. First contact requires a valid
-Connect to this station on its full code. From a peer, the directional pair key must pass
-and the control must parse. In both cases the information length and transmitted length
+`ControlCheck` checks each candidate during decoding. Every key binds the called station's full
+callsign (`wire::callPairKey`, wire.md: a station whose callsign shares the callee's 24-bit hash
+fails every check of the call): a call request to this station under its own callsign key, every
+other frame under the call's callee's (`CallControl::keys`: this station's own when it answered,
+the called station's when it called; the caller also refuses a ConnectAck whose answerer is not
+the callsign it called). First contact requires a valid Connect to this station on its full code.
+From a peer, the call's key must pass and the control must parse; a Connect from the peer (crossed,
+or the peer calling anew) passes only under this station's own key. In both cases the information length and transmitted length
 must agree with `tx::controlCode` for that kind. The same rule applies during DATA.
 The live session passes no short-call selection to the transmitter or receiver. This
 keeps the two study kinds outside the full exchange, even under the right pair key.
@@ -160,12 +165,12 @@ frames it can accept and which key it uses.
 
 | State | Shapes | InfoCheck |
 | --- | --- | --- |
-| Idle, taking calls | Connect on spread, 320/1344 | `wire::firstContactAccepts` (context: my hash) |
-| Connected | the peer's control frames, 320/1344 and 160/672 (Disconnect) | `pairKey(peer, me)` |
+| Idle, taking calls | Connect on spread, 320/1344 | `wire::firstContactAccepts` (context: my hash and callsign key) |
+| Connected | the peer's control frames, 320/1344 and 160/672 (Disconnect) | `callPairKey(peer, me, callee)` |
 | Idle, not taking calls | none (rx only listens) | — |
-| Calling B | ConnectAck and Connect (a collision) from B, 320/1344 | `pairKey(B, me)` |
-| Answered A (ConnectAck sent) | A's Connect again (its retry: answer again), then A's first session frame | `pairKey(A, me)` |
-| Monitor | every shape | `keyOfBlock(block) == pairKey(from, to)` for the `from` and `to` it carries |
+| Calling B | ConnectAck from B under B's key; B's Connect (a collision) under mine | `callPairKey(B, me, B)`, `callPairKey(B, me, me)` |
+| Answered A (ConnectAck sent) | A's Connect again (its retry: answer again), then A's first session frame | `callPairKey(A, me, me)` |
+| Monitor (not built) | every shape | `keyOfBlock(block) == callPairKey(from, to, callee)`: it needs the callee's callsign, which a full call's Connect and ConnectAck carry and a short call never does |
 
 ## The state machine
 
@@ -254,7 +259,8 @@ attempt, then the full Connect series.
 2. **Answer signature** (callee): the same frame at RS(14, 8), with the callee's own hash, its
    class, and the code frame 3 must use (rate's pick on the call's reading). Calls and answers
    are disjoint codes (fec's cosets: any call differs from any answer in at least 6 symbols).
-3. **ShortConnect** (caller): a control frame at the named code, CRC under the pair key, naming
+3. **ShortConnect** (caller): a control frame at the named code, CRC under the pair key bound to the
+   callee's callsign (a twin of its hash, which answered the signature too, fails it), naming
    frame 4's code from the answer's reading.
 4. **ShortConnectAck** (callee): at frame 4's code, naming the first DATA rung
    (`rate::shortAnswerRung` on frame 3's reading). Both are connected.

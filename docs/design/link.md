@@ -53,7 +53,8 @@ what the receiver and the sender know on the air (review on #120):
   missed), then new frames, so every seq in a burst lies within `W` of the oldest. Slots left over
   repeat the oldest unacknowledged frames, oldest first: bit-identical copies, free diversity. A
   burst with nothing due is not sent. One `TxJob{shape = RobustBurst}` (#128), every frame
-  `wire::packData`, then `sealInfoBlock` under `dataKey(pairKey(me, peer), the call's seq)`, then
+  `wire::packData`, then `sealInfoBlock` under `dataKey(callPairKey(me, peer, the callee's callsign
+  key), the call's seq)`, then
   fec-encoded for the rung.
 - **Header:** seq (16 bits, from 0 each call), the move epoch, `epoch_rebase` on a frame whose seq
   is the sender's window base after an epoch change, `partial` on the stream's last frame. No
@@ -76,7 +77,8 @@ what the receiver and the sender know on the air (review on #120):
   bit i = seq next + i held (i < 16); `type` Ack, or Close (below); `rung` = rate's command for
   the next burst (`kNoRung`: keep); `drive`; `move_epoch` = the epoch of the frames it acknowledges.
   The word is the receiver's whole state, so a lost ACK loses nothing the next one does not carry.
-- **Sealed** under `ackKey(pairKey(receiver, sender), the call's seq)` (wire.md).
+- **Sealed** under `ackKey(callPairKey(receiver, sender, the callee's callsign key), the call's
+  seq)` (wire.md).
 - **When:** `e` = the burst's chirp start + tx's full air length for its rung's shape and `W`
   (peak control's tail included), the same number on both ends: the sender's is its own burst's
   end, the receiver's comes from its chirp's evidence (`link::RungCommander::burst`) with the

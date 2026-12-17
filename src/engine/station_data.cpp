@@ -44,7 +44,8 @@ rx::KnownBlock signatureKnown(wire::SignatureKind kind, wire::StationHash statio
 }  // namespace
 
 rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station) {
-    const session::ControlCheck control(request.kind, station.me, request.peer, request.short_code);
+    const session::ControlCheck control(request.kind, station.me, request.peer, request.short_code,
+                                        request.keys);
     const session::SignatureCheck signatures(station.me, request.signature_calls,
                                              request.answer_from);
     rx::Expectation expectation{.accepts = control, .known = {}, .read_budget = station.budget};
@@ -244,9 +245,18 @@ void StationCore::Impl::takeReports(SampleTime from) {
         assert(!keyed.empty());
         const KeyedJob job = keyed.front();
         keyed.pop_front();
-        if (job.kind == KeyedJob::Kind::Control)
+        if (job.kind == KeyedJob::Kind::Control) {
             calls->sent(session::Sent{report.frame_end, report.hears_again});
-        else {
+            if (job.control) {
+                StationEvent control_event{};
+                control_event.kind = StationEventKind::ControlSent;
+                control_event.at = report.frame_end;
+                control_event.peer = job.control->to;
+                control_event.control = job.control->kind;
+                control_event.short_code = job.control->code;
+                emit(control_event);
+            }
+        } else {
             releaseTeardown(job, report);
             reportData(job, report, from);
             if (job.kind == KeyedJob::Kind::Ack) traceKeyDown(job, report);
@@ -254,6 +264,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
         StationEvent sent_event{};
         sent_event.kind = StationEventKind::FrameSent;
         sent_event.at = report.frame_end;
+        sent_event.data_frames = job.data_frames;
         emit(sent_event);
     }
 }
@@ -316,6 +327,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             key_down.audio = std::make_unique<audio::KeyDownAudio>(
                 tx::renderJob(*job, key_down.lead_in, render_cache));
             keyed_job.kind = KeyedJob::Kind::Data;
+            keyed_job.data_frames = static_cast<std::uint32_t>(job->frames.size());
         } else {
             return;
         }

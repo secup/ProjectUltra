@@ -53,6 +53,7 @@ std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsig
     setup.peer = wire::hashCallsign(peer);
     setup.seq = call.callSeq();
     setup.first_rung = kSettled;
+    setup.keys = call.keys();
     DataSender sender(setup, me, file);
     std::optional<tx::TxJob> job = sender.nextJob(0);
     CHECK(job && job->frames.size() == dataWindow(kSettled));
@@ -63,7 +64,8 @@ std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsig
     const auto pieces = link::cutFile(file, wire::dataCapacityBytes(content.size()));
     CHECK(pieces.size() == 1);
     if (pieces.size() != 1) return {};
-    const std::uint32_t key = wire::dataKey(wire::pairKey(me, setup.peer), setup.seq);
+    const std::uint32_t key =
+        wire::dataKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq);
     const fec::Codec codec(rx::ofdmDataCode(*rungOfCode(kSettled)));
     std::vector<std::uint8_t> air(job->frames.front().air.size());
     const auto encode = [&](std::uint8_t epoch) {

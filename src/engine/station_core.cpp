@@ -84,7 +84,8 @@ StationCore::Impl::Impl(const StationSettings& s)
       playout(s.keying, kQueuedKeyDowns),
       shapes(stationShapes()),
       receiver(sync::kWideChirp, shapes,
-               session::ControlCheck(session::Acceptance::None, me, me, std::nullopt),
+               session::ControlCheck(session::Acceptance::None, me, me, std::nullopt,
+                                     session::CallKeys{}),
                shortCallReportLag(s)),
       render_cache(s.peak) {
     assert(validStationSettings(s));
@@ -94,7 +95,8 @@ StationCore::Impl::Impl(const StationSettings& s)
 
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
     if (a.kind != b.kind || a.peer != b.peer || a.short_code != b.short_code ||
-        a.signature_calls != b.signature_calls || a.answer_from != b.answer_from)
+        a.signature_calls != b.signature_calls || a.answer_from != b.answer_from ||
+        a.keys != b.keys)
         return false;
     return a.kind != session::Acceptance::FromPeer || a.call_seq == b.call_seq;
 }
@@ -177,6 +179,10 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
         event.kind = stationEventOf(call_event->kind);
         event.at = from;
         event.peer = call_event->peer;
+        event.seq = call_event->seq;
+        event.data_rung = call_event->first_rung;
+        event.short_code = call_event->short_code;
+        event.short_call = call_event->short_code.has_value();
         emit(event);
     }
 }
@@ -192,7 +198,8 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
                                        .call_seq = calls->callSeq(),
                                        .short_code = calls->acceptanceCode(),
                                        .signature_calls = calls->takesSignatureCalls(),
-                                       .answer_from = answerFrom(*calls)};
+                                       .answer_from = answerFrom(*calls),
+                                       .keys = calls->keys()};
     if (sameAcceptance(acceptance, applied) && !reapply_acceptance) return;
     ReceiverRequest next{};
     next.kind = ReceiverRequest::Kind::Acceptance;
@@ -242,6 +249,7 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
     while (playout.readyToKey(take_until - period_size)) {
         const std::optional<SampleTime> due = calls->nextJobAt();
         if (!due || !keysNow(*due, take_until)) break;
+        const std::optional<session::ControlJobInfo> info = calls->nextJob();
         std::optional<tx::TxJob> job = calls->takeJob();
         if (!job) break;
         audio::KeyDown key_down = keyDownAt(job->not_before, take_until);
@@ -250,7 +258,7 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
         const bool queued = playout.submit(std::move(key_down));
         assert(queued);
         (void)queued;
-        keyed.push_back(KeyedJob{KeyedJob::Kind::Control, 0});
+        keyed.push_back(KeyedJob{.kind = KeyedJob::Kind::Control, .control = info});
     }
     submitData(take_until - period_size, take_until);
 }
