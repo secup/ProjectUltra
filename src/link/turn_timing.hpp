@@ -32,4 +32,12 @@ constexpr ReplyWindow replyWindow(SampleTime end, SampleTime deaf_after,
             .latest = end + deaf_after + 2 * wire::kReplyGuard + slack};
 }
 
+// When a station that may have answered as late as `window` allows hears again: an answer of
+// `answer_samples` started at the window's latest, then its sender's deaf-after and the guard. The
+// bound a waiter keeps after a window it could not read.
+constexpr SampleTime afterLatestAnswer(const ReplyWindow& window, SampleTime answer_samples,
+                                       SampleTime deaf_after) {
+    return replyNotBefore(window.latest + answer_samples, deaf_after);
+}
+
 }  // namespace ultra::link

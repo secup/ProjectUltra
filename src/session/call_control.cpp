@@ -9,7 +9,6 @@
 
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
-#include "link/turn_timing.hpp"
 #include "tx/control_tx.hpp"
 
 namespace ultra::session {
@@ -27,12 +26,6 @@ std::uint16_t deafMs(SampleTime samples) {
 }
 
 }  // namespace
-
-SampleTime CallControl::longFrameSamples() {
-    constexpr Modulation kModulation = tx::kControlModulation;
-    return tx::robustFrameSamples(kModulation,
-                                  tx::controlCode(kModulation, wire::kLongContentBytes).air_bits);
-}
 
 CallControl::CallControl(const CallSettings& settings)
     : settings_(settings),
@@ -161,7 +154,7 @@ void CallControl::onIdent(const Heard& heard) {
 void CallControl::notePeer(const Heard& heard, std::uint16_t deaf_after_ms) {
     last_peer_start_ = std::max(last_peer_start_, heard.start);
     peer_deaf_after_ = SampleTime{deaf_after_ms} * kSamplesPerMs;
-    peer_free_at_ = heard.start + heard.samples + peer_deaf_after_ + kReplyGuard;
+    peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
 }
 
 void CallControl::onConnect(const Heard& heard) {
@@ -281,11 +274,6 @@ void CallControl::onDisconnect(const Heard& heard) {
     state_ = CallState::Idle;
 }
 
-SampleTime CallControl::replyLatest(const Sent& sent, SampleTime announced) const {
-    const SampleTime deaf_after = std::max(sent.hears_again - sent.frame_end, announced);
-    return link::replyWindow(sent.frame_end, deaf_after, settings_.reply_slack).latest;
-}
-
 void CallControl::sent(const Sent& sent) {
     if (taken_.empty()) return;
     const Taken taken = taken_.front();
@@ -334,12 +322,7 @@ void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
     // time, not decision progress, which jumps as the receiver's pending chirps resolve. The
     // slots stay a whole exchange apart, so two callers on different slots never overlap.
     const auto slot = static_cast<SampleTime>(splitmix64Next(rng_) % kBackoffSlots);
-    const SampleTime answerer_hears = deadline + longFrameSamples() + kMaxDeafAfter + kReplyGuard;
-    retry_at_ = std::max(decided_through, answerer_hears) + slot * exchangeSamples();
-}
-
-SampleTime CallControl::exchangeSamples() const {
-    return 2 * longFrameSamples() + 2 * announced_ + 2 * kReplyGuard + settings_.reply_slack;
+    retry_at_ = std::max(decided_through, missedAnswerOver(deadline)) + slot * exchangeSamples();
 }
 
 void CallControl::retimeDisconnect(SampleTime not_before) {

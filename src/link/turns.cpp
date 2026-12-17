@@ -42,8 +42,7 @@ SampleTime SenderTurns::peerFreeBound(SampleTime ack_samples) const {
     if (!arq_.awaitingAck()) return free_at_;
     // Sent but its end not yet known: the answer cannot start before the window would open.
     if (!window_) return free_at_;
-    return std::max(free_at_,
-                    replyNotBefore(window_->latest + ack_samples, timing_.peer_deaf_after));
+    return std::max(free_at_, afterLatestAnswer(*window_, ack_samples, timing_.peer_deaf_after));
 }
 
 std::optional<SampleTime> SenderTurns::readyAt() const {
@@ -124,7 +123,7 @@ void SenderTurns::missed(SampleTime ack_samples) {
     unheard();
     // An ACK keyed at the window's latest start may have failed its check: its sender is deaf
     // until its announced deaf-after past that ACK's end.
-    free_at_ = replyNotBefore(window.latest + ack_samples, timing_.peer_deaf_after);
+    free_at_ = afterLatestAnswer(window, ack_samples, timing_.peer_deaf_after);
 }
 
 AckPlan planAck(const ArqReceiver& arq, SampleTime burst_end, const PeerTiming& timing,

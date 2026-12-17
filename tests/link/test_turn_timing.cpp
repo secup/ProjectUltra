@@ -39,3 +39,15 @@ ULTRA_TEST(aRepliersSlackBoundsTheWindowsEnd) {
     CHECK(link::replyWindow(end, deaf).latest ==
           link::replyWindow(end, deaf, wire::kMaxAnswerLateness).latest);
 }
+
+ULTRA_TEST(aLateAnswerFreesItsSenderAfterItsDeafAfter) {
+    // An answer the waiter could not read may have started at the window's latest: its sender
+    // hears again its deaf-after and the guard past that answer's end, and no earlier answer
+    // ends later.
+    const link::ReplyWindow window = link::replyWindow(2000000, 9600);
+    const SampleTime answer = 8000;
+    const SampleTime deaf = 5280;
+    const SampleTime free = link::afterLatestAnswer(window, answer, deaf);
+    CHECK(free == window.latest + answer + deaf + wire::kReplyGuard);
+    CHECK(link::replyNotBefore(window.earliest + answer, deaf) < free);
+}
