@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iosfwd>
 #include <optional>
 #include <span>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "sim/level_profile.hpp"
 #include "sim/path.hpp"
 #include "sweep_common/stations.hpp"
+#include "transfer_sweep/audit.hpp"
 #include "transfer_sweep/scene.hpp"
 #include "transfer_sweep/study.hpp"
 #include "transfer_sweep/trace.hpp"
@@ -136,7 +138,13 @@ std::vector<sim::StationConfig> configsOf(const TransferCell& cell, std::size_t 
 sim::Air airOf(const TransferCell& cell, std::span<sim::CardClient* const> clients,
                std::uint64_t seed);
 
+struct RunAudit {
+    Ceilings limits;
+    std::ostream* timeline;
+    AuditResult result{};
+};
+
 TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed,
-                           std::vector<Record>* log = nullptr);
+                           std::vector<Record>* log = nullptr, RunAudit* audit = nullptr);
 
 }  // namespace ultra::sweep

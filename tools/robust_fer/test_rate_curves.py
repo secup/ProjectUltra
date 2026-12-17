@@ -11,7 +11,8 @@ and the prediction, while one deciding on every channel is the four channels' pl
 on #328); frames pair only at one dial; a channel whose decodes are separable shows no curve of its own and leaves the pooled one; a
 chirp's reading carries onto a carrier scale through its own shift and predicts there, a frame
 without one left out; a file of the header before the chirp reads it as none, one with the
-readings out of order is refused; a line of another width is refused.
+readings out of order is refused; a line of another width is refused. Predictions match each
+curve to its own fit setting, refuse an empty comparison and show gaps in the common fit grid.
 
 Usage: test_rate_curves.py ROBUST_FER WORK_DIR"""
 import contextlib
@@ -218,6 +219,53 @@ def chirping(work):
             (refused, "readings out of order refused")]
 
 
+def prediction_file(path, first, spread, dqpsk, omit=None):
+    """Each point decodes one, two or three of four seeds. DQPSK ends one SNR earlier."""
+    with open(path, "w", newline="") as file:
+        file.write(",".join(rc.HEADER + rc.READINGS) + "\n")
+        for rung, geometry, points in ((2, spread, 3), (3, dqpsk, 2)):
+            if geometry is None:
+                continue
+            for channel, snr, i in itertools.product(rc.CHANNELS, range(points), range(4)):
+                if omit == "poor" and rung == 3 and channel == "poor":
+                    continue
+                chirp = "" if omit == "chirp" else snr
+                file.write(f"r,{rung},{geometry},{channel},none,7.3,0,0,0,none,sim,s,{snr},"
+                           f"{first + i},{int(i <= snr)},0,{(snr + 1) / 4},{snr},{chirp}\n")
+
+
+def predicting(work):
+    """The held-out arms may differ from each other. Each must match its own fitted curve."""
+    fit, held = (os.path.join(work, name + ".csv") for name in ("fit", "held"))
+    spread, dqpsk = "robust/callee", "robust/callee/ppm200"
+    prediction_file(fit, 0, spread, dqpsk)
+    args = ["predict", "--by", "chirp", "--from", "2/s", "--to", "3/s", "--fit", fit, held]
+    checks = []
+    cases = [(spread, dqpsk, None, ""), ("robust", dqpsk, None, "2/s geometry"),
+             (spread, "robust/callee/ppm100", None, "3/s geometry"),
+             (spread, None, None, "no held-out frames for 3/s"),
+             (None, dqpsk, None, "no held-out frames for 2/s"),
+             (spread, dqpsk, "chirp", "no held-out predictions")]
+    for source, target, omit, why in cases:
+        prediction_file(held, 4, source, target, omit)
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                rc.run(args)
+            ok = not why and all(f"{c}: 2/2" in output.getvalue() for c in rc.CHANNELS)
+        except rc.Refused as error:
+            ok = bool(why) and why in str(error)
+        checks.append((ok, f"predict from {source} to {target}, omitting {omit}"))
+    prediction_file(held, 4, spread, dqpsk, omit="poor")
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        rc.run(args)
+    checks.append(("poor: 0/2 points, missing 0, 1 dB" in output.getvalue() and
+                   "good: 2/2" in output.getvalue(),
+                   "a missing channel in the held-out targets"))
+    return checks
+
+
 def refusing(work):
     one = os.path.join(work, "one.csv")
     with open(one, "a") as file:
@@ -233,7 +281,8 @@ def main():
     robust_fer, work = (os.path.abspath(a) for a in sys.argv[1:3])
     os.makedirs(work, exist_ok=True)
     checks = (fitting(work) + carrying(work) + modems(robust_fer, work) + covering(work) +
-              separating(work) + deciding(work) + chirping(work) + refusing(work))
+              separating(work) + deciding(work) + chirping(work) + predicting(work) +
+              refusing(work))
     failed = [what for ok, what in checks if not ok]
     print("rate_curves: " + ("failed: " + ", ".join(failed) if failed else "passed"))
     return 1 if failed else 0

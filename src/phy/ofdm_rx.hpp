@@ -4,6 +4,7 @@
 // bits): a frame's cells read from the analytic signal, what its LTS pair says, the channel
 // estimate and the soft symbols.
 
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -127,6 +128,10 @@ struct LtsReading {
     // sigma^2 + (1 - R_t(stride)) |H|^2 (the fit's lost degree of freedom restored).
     std::vector<dsp::Complex> channel;
     std::vector<double> difference;
+    // The pair as received, whatever its rotation: sum y1 conj(y0) over the band, unweighted, and
+    // each carrier's (|y0|^2 + |y1|^2) / 2. The LTS meter reads these (ltsCarrierSnrDb).
+    std::complex<double> correlation{};
+    std::vector<double> power;
 };
 
 // The pair's rotation is fitted with each carrier weighted by 1 / its noise read from the fit
@@ -153,9 +158,13 @@ LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, do
 std::vector<double> noisePerCarrier(const LtsReading& lts);
 
 // The LTS meter (rx.md, OFDM step 4): the band's signal per bin over its noise per bin, in dB, from
-// the pair's reading and its noise (noisePerCarrier). A carrier's pair mean holds its channel and
-// half its noise (LtsReading), so its signal reads |mean|^2 - noise / 2; the band's is the ratio
-// of the sums. -inf with the pair unheard or no noise reading for every carrier.
+// the pair's reading and its noise N_c (noisePerCarrier). The band's signal P = sum |H_c|^2 is read
+// from the pair's correlation Z, whose rotation it never needs: E|Z|^2 = P^2 + 2 sum N_c |H_c|^2 +
+// sum N_c^2 and E power_c = |H_c|^2 + N_c, so P^2 reads |Z|^2 - 2 sum N_c power_c + sum N_c^2. The
+// pair's mean at the fitted rotation cannot: the rotation fitted to the pair's own noise aligns
+// it, which read as signal (|Z| / 2 of it at no signal, about 0.89 sqrt(N_c) sigma^2: a -9.4 dB
+// floor wideband, -7.1 dB at 500 Hz). -inf with the pair unheard, no noise reading for every
+// carrier, or P^2 read at or below 0 (no signal shown).
 double ltsCarrierSnrDb(const LtsReading& lts, std::span<const double> noise);
 
 // The same segmentation over several readings per carrier: sums[k] the sum of carrier k's

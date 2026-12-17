@@ -212,9 +212,12 @@ LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, do
     // cannot turn the first fit and hide itself in a difference its own error inflated. A flat
     // reading then gives equal weights: the plain fit, as before. The powers and their rounding
     // floor are read once, for every fit's weights.
-    const std::vector<double> power = pairPowers(cells);
-    const double floor = roundingFloor(power);
-    std::vector<double> weight = inverseWeights(power, floor);
+    reading.power = pairPowers(cells);
+    for (std::size_t c = 0; c < carriers; ++c)
+        reading.correlation +=
+            std::complex<double>(cells.at(1, c)) * std::conj(std::complex<double>(cells.at(0, c)));
+    const double floor = roundingFloor(reading.power);
+    std::vector<double> weight = inverseWeights(reading.power, floor);
     for (int pass = 0; pass < kLtsFits; ++pass) {
         fitPair(cells, lts, stride, weight, reading);
         if (pass + 1 == kLtsFits) break;

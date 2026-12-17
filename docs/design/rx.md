@@ -2313,16 +2313,22 @@ length and φ the rotation fitted between them. Define
 Use P/Q for the effective per-symbol signal to mismatch ratio before fitting
 phase. Independent noise in the two symbols contributes twice one symbol's
 noise to Q. Dividing P by 2Q would lower this diagnostic by 3.0103 dB.
-The meter uses the fitted difference with its degree of freedom restored,
-dD. The pair mean has energy (P−D)/2 by the parallelogram identity. Subtract
-half the noise, divide by the noise and call the resulting linear ratio r.
-The frame reader can be checked by inverting that relation.
+The noise N_k per carrier is the fitted difference with its degree of
+freedom restored, dD, read by noisePerCarrier. The band's signal
+S = Σ |H_k|² is read from the pair's correlation Z = bᴴa, which needs no
+rotation: E|Z|² = S² + 2 Σ N_k |H_k|² + Σ N_k², and each carrier's pair
+power (|a_k|² + |b_k|²)/2 has mean |H_k|² + N_k, so
 
-    D/P = 1 / [1 + d (2r+1)].
+    S² = |Z|² − 2 Σ N_k (|a_k|² + |b_k|²)/2 + Σ N_k²,
 
-At nonpositive signal the reader gives −∞ dB and the right side at r = 0
-is a lower bound. The tests compare square roots to keep near-cancellation
-well conditioned. They fix the grid at the true dial by allowing zero
+and the meter is r = S / Σ N_k, −∞ dB where S² ≤ 0 (no signal shown). Until
+2026-12-17 it read S as the pair mean's energy at the fitted rotation less
+half the noise. A rotation fitted to the pair's own noise aligns that noise,
+which read as signal (|Z|/2 at no signal): a floor at −9.3 dB wide and
+−6.9 dB at 500 Hz, the S6 curves' LTS floor that refused OFDM to DQPSK
+(docs/study/s6_curves/RESULTS.md). The tests recompute the meter from the
+pair at the reported rotation and compare S² over (P/2)², where a
+near-cancellation stays well conditioned. They fix the grid at the true dial by allowing zero
 phantom shift, use the reported rotation, and stop the recording after the
 training pair. This isolates the primary meter on a refused frame. The
 ordinary frame tests exercise accepted blocks, retuning and retries.
@@ -2330,8 +2336,8 @@ ordinary frame tests exercise accepted blocks, retuning and retries.
 For the thermal check repeat the known symbols with independent CN(0,1)
 noise on the carriers. Before fitting, Q/2 has mean K and variance K.
 At signal power s per bin, each real cross product has mean s and variance
-s + 1/2. Check both moments within five standard errors and the inverted
-identity on each frame. Rungs 4–13, both geometries, −10 to 40 dB per bin
+s + 1/2. Check both moments within five standard errors and the recomputed
+meter on each frame. Rungs 4–13, both geometries, −10 to 40 dB per bin
 by 10, eight pairs per rung and level, seed 2001 per geometry.
 
 **Noise alone.** For independent proper complex Gaussian vectors with
@@ -2339,20 +2345,21 @@ equal variance, the unweighted phase fit gives D/P = (1−x)/2 where
 x = 2 |bᴴa| / P. The energy fraction u = ‖a‖²/P is Beta(K,K). Hence
 4u(1−u) is Beta(K,½). Independently, the squared inner product of the two
 unit directions is Beta(1,K−1). Multiplying the two gives x² distributed
-as Beta(1,K−½). The p quantile of x is √[1−(1−p)^(1/(K−½))]. Thus
+as Beta(1,K−½). The p quantile of x is √[1−(1−p)^(1/(K−½))]. White noise
+reads flat, N_k = dD/K, with |Z| = xP/2 and Σ power = P/2, so
 
-    r = [(1+x)/(d(1−x)) − 1] / 2.
+    S²/P² = x²/4 − d(1−x)/(2K) + d²(1−x)²/(4K),   r = 2 (S/P) / (d(1−x)),
 
-The apparent noise-only floor is a median, −9.338 dB wide (K = 59) and
-−6.866 dB at 500 Hz (K = 21). Individual readings can fall below it. At x ≤ 1/(4K−1)
-the signal estimate is nonpositive. Count those readings below every
-positive cut. A finite reading alone cannot establish that a frame exists.
+increasing in x. No reading where S² ≤ 0: x at or below the root of
+(K + d²)u² − 2(K + d)u + K = 0 in u = 1 − x, a chance of 62.7 % wide.
+A finite reading alone cannot establish that a frame exists. Check the
+share with no reading and the cuts at a quarter, a half and three quarters
+of the readings beyond it.
 
-The analytic law assumes white noise and equal weights. Check counts below its three quartiles within five binomial standard
+The analytic law assumes white noise and equal weights. Check those counts within five binomial standard
 errors on that reference. Apply the same resolution separately to the
 weighted reader on those samples and to real noise through the analytic FIR. Seed 2002,
-1024 pairs per geometry and source. With the filtered input 539 wide and
-504 narrow readings fell below the ideal median. A separate two-region
+1024 pairs per geometry and source. A separate two-region
 case checks the fitted phase when a single interferer turning by π/2 has
 more power than all other carriers combined.
 

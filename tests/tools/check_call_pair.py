@@ -5,13 +5,15 @@ the same radio settings. Recompute the terminal time independently of
 the tool's timer, including the deadline for an unfinished call.
 """
 
+from itertools import zip_longest
 import math
 from pathlib import Path
 import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from paired_calls import CELL, call_values, require, rows as read_rows, trace_of  # noqa: E402
+from paired_calls import (CELL, audit_status, call_values, require, rows as read_rows,  # noqa: E402
+                          trace_of)
 
 
 def rows(path):
@@ -85,6 +87,27 @@ def check_settings(a, b):
     return timeout, clock_ppm
 
 
+def check_logs(hold, commands, name, logged, audited):
+    # The public ACK verdict omits the command. The timeline records the word
+    # even when both calls end before the sender can use it on another burst.
+    for filename, expected in ((name, logged), ("timeline-" + name, logged and audited)):
+        a, b = hold / filename, commands / filename
+        require(a.is_file() == b.is_file() == expected, filename + " inconsistent logs")
+        if expected:
+            with a.open("rb") as left, b.open("rb") as right:
+                require(all(x == y for x, y in zip_longest(left, right)), filename)
+
+
+def check_totals(summary, cell, elapsed):
+    bits = 8 * sum(int(call["delivered_bytes"]) for call in cell)
+    require(elapsed > 0 and math.isclose(bits / elapsed, float(summary["pooled_bps"])),
+            "wrong pooled rate")
+    failed = [call for call in cell if int(call["delivered_bytes"]) == 0]
+    require(len(failed) == int(summary["failures"]) and
+            math.isclose(sum(float(call["elapsed_s"]) for call in failed),
+                         float(summary["failed_s"])), "wrong failure time")
+
+
 def check_pair(hold, commands):
     left = rows(hold / "summary.csv")
     right = rows(commands / "summary.csv")
@@ -92,13 +115,22 @@ def check_pair(hold, commands):
     calls = rows(hold / "calls.csv")
     other = rows(commands / "calls.csv")
     require(len(calls) == len(other), "different call counts")
+    # --timeline applies to the entire plan. A partial copy can omit even the
+    # first seed on both sides, so look for any scheduled station log.
+    logged = any((hold / f"{int(c['cell'])}-{int(c['seed'])}.csv").is_file() for c in calls)
     index = 0
+    statuses = set()
     for position, (a, b) in enumerate(zip(left, right)):
         timeout, clock_ppm = check_settings(a, b)
         first = int(a["first_seed"])
         count = int(a["seeds"])
         cell = calls[index:index + count]
         require(len(cell) == count, "incomplete cell")
+        # Identical summaries can carry the same hard failure. Check the verdict
+        # before reading station logs, then check the matching calls below.
+        durations = [float(call["elapsed_s"]) for call in cell]
+        status = audit_status(a, durations)
+        statuses.add(status)
         peers = other[index:index + count]
         for seed, (call, peer) in enumerate(zip(cell, peers), first):
             require(int(call["cell"]) == position and int(call["seed"]) == seed and
@@ -108,12 +140,9 @@ def check_pair(hold, commands):
             call_values(peer, b)
             require(measurements(call) == measurements(peer), "different call results")
             trace_of(call, a)
-            # The call's records, written only with --timeline 1: then both arms have them.
             name = f"{position}-{seed}.csv"
-            logged = (hold / name).exists()
-            require(logged == (commands / name).exists(), name + " in one arm only")
+            check_logs(hold, commands, name, logged, status == "clean")
             if logged:
-                require((hold / name).read_bytes() == (commands / name).read_bytes(), name)
                 events = rows(hold / name)
                 check_delivery(events, credit, a, name)
                 end = verdict_time(events, clock_ppm, SENDERS[a["direction"]])
@@ -122,17 +151,12 @@ def check_pair(hold, commands):
                     require(abs(elapsed_samples - timeout) < 0.5, name + " wrong timeout")
                 else:
                     require(abs(elapsed_samples - end) < 0.5, name + " idle time")
-        elapsed = sum(float(call["elapsed_s"]) for call in cell)
-        bits = 8 * sum(int(call["delivered_bytes"]) for call in cell)
-        require(elapsed > 0 and math.isclose(bits / elapsed, float(a["pooled_bps"])),
-                "wrong pooled rate")
-        failed = [call for call in cell if int(call["delivered_bytes"]) == 0]
-        require(len(failed) == int(a["failures"]) and
-                math.isclose(sum(float(call["elapsed_s"]) for call in failed),
-                             float(a["failed_s"])), "wrong failure time")
+        check_totals(a, cell, sum(durations))
         index += count
     require(index == len(calls), "unexpected calls")
-    print(f"{index} matching whole calls, {len(left)} cells")
+    require(len(statuses) == 1, "cannot mix preview and audited runs")
+    mode = "on" if logged else "off"
+    print(f"{index} matching whole-call reports, {len(left)} cells, audit={statuses.pop()}, logs={mode}")
 
 
 if __name__ == "__main__":

@@ -125,13 +125,33 @@ pair off at more than a third of its points is not used (README, the rule).
   the same saturation, worse at higher rungs. The pick reads the chirp instead, which passes at
   every rung.
 
+## Rung 1 (amendment 2)
+
+Registered on #328 before it ran: robust_fer rung 1 at ffc1a98f, -20 to 30 dB by 2, the same
+seeds. `predict --by chirp --from 2/station --to 1/station` scores only the channel, SNR and seed
+points both sets hold, and spread R3/7's sets start at -10 dB, so the registered check covers -10
+to 30 dB: 6 of 84 points off, every one an under-read (Good -10 to -6, Moderate -10 and -8, Poor
+-10: predicted 0.81-0.95 where 0.98-1.00 decoded), the safe direction. Below -10 dB, where rung 1's
+decodes end (AWGN 84 % at -16, 100 % at -14), the pick's reading of rung 1 is **not validated**.
+
+A diagnostic, not registered and not evidence for the registered source: rung 1 read through its
+own frames' chirp (`--from 1/station --to 1/station`), -20 to 30 dB, 20 of 104 points off. Near the
+chirp's detection limit the reading runs low on AWGN (0.11 predicted at -16 dB where 0.84 decoded)
+and high on the fading channels, where only an up-faded chirp is heard (Moderate and Poor at -18
+and -16: 18-44 of 90 frames heard, 0.19-0.36 predicted, none decoded). Neither moves the pick:
+rung 1 is its floor, taken whenever no rung reads better, and none does there.
+
 ## What rate does with it
 
 - `kOfdmCarrierCurves`: the ten curves above.
 - `kCarrierShiftDb`: spread and DQPSK either way, DQPSK to rung 4, every OFDM rung to spread. A
   pair without an entry has odds 0: an OFDM drop lands on spread and the robust controller climbs
-  from there; the robust controller crosses to rung 4 once its window holds DQPSK frames only.
+  from there; a spread frame in the robust window counts as no decode at rung 4, and at the
+  engine's rates one strong DQPSK burst crosses (rate.md).
 - `kChirpShiftDb`: the chirp onto every scale; `connectPick` reads the Connect's chirp channel SNR.
-- Open: the LTS meter's low-SNR floor (rx) and spread's saturation, after which OFDM to DQPSK and
-  spread to rung 4 are measured again. The chirp reads Poor slightly over (4-5 of 21 points at
+- Open: spread's saturation, after which spread to rung 4 is measured again. The LTS meter's floor
+  is fixed (v2-rx-lts-floor: a rotation fitted to the pair's own noise aligned it, which read as
+  signal; the meter now reads the band's signal from the pair's correlation, rx.md, What the LTS
+  meter reads); the OFDM curves and shifts above are the old meter's until amendment 3 measures
+  them again, and OFDM to DQPSK with them. The chirp reads Poor slightly over (4-5 of 21 points at
   the upper rungs, pooled shift 0.8 dB above Poor's own): within the rule, reported.
