@@ -13,16 +13,6 @@ namespace ultra::session {
 
 namespace {
 
-// The frame a block of a control size holds, parsed; its CRC is the caller's to check.
-std::optional<wire::ControlFrame> frameOf(std::span<const std::uint8_t> info) {
-    if (info.size() != wire::kShortBlockBytes && info.size() != wire::kLongBlockBytes)
-        return std::nullopt;
-    std::array<std::uint8_t, wire::kLongContentBytes> buffer{};
-    const auto content = std::span(buffer).first(wire::contentBytes(info.size()));
-    wire::openInfoBlock(info, content);
-    return wire::parseControl(content);
-}
-
 // The code a frame of this kind is sent at: a short-call kind only at the exchange's selection.
 std::optional<fec::CodeSpec> expectedCode(const wire::FrameBody& body,
                                           std::optional<wire::ControlCode> short_code) {
@@ -53,7 +43,7 @@ bool ControlCheck::operator()(std::span<const std::uint8_t> info, const fec::Cod
     if (info.size() <= wire::kCrcBytes) return false;
     const std::uint32_t key = wire::keyOfBlock(info);
     if (key != key_ && key != request_key_) return false;
-    const std::optional<wire::ControlFrame> frame = frameOf(info);
+    const std::optional<wire::ControlFrame> frame = wire::openControl(info);
     if (!frame) return false;
     // A call request passes only sealed to this station; every other frame only under the call's.
     const bool request = std::holds_alternative<wire::Connect>(frame->body);
@@ -68,7 +58,7 @@ bool ControlCheck::operator()(std::span<const std::uint8_t> info, const fec::Cod
 bool ControlCheck::shortFirstContact(std::span<const std::uint8_t> info,
                                      const fec::CodeSpec& code) const {
     if (info.size() != wire::kShortBlockBytes) return false;
-    const std::optional<wire::ControlFrame> frame = frameOf(info);
+    const std::optional<wire::ControlFrame> frame = wire::openControl(info);
     if (!frame || frame->to != me_ || !std::holds_alternative<wire::ShortConnect>(frame->body))
         return false;
     const std::uint32_t key = wire::callPairKey(frame->from, me_, own_key_);
@@ -87,8 +77,8 @@ bool SignatureCheck::operator()(std::span<const std::uint8_t> info,
         if (code != tx::signatureCode(kind)) continue;
         const wire::StationHash awaited =
             kind == wire::SignatureKind::Call ? (calls_ ? me_ : wire::kNoStation) : answer_from_;
-        if (awaited == wire::kNoStation || info.size() != wire::kSignatureInfoBytes) return false;
-        const auto signature = wire::parseSignature(info.first<wire::kSignatureInfoBytes>(), kind);
+        if (awaited == wire::kNoStation) return false;
+        const auto signature = wire::openSignature(info, kind);
         return signature && signature->station == awaited;
     }
     return false;

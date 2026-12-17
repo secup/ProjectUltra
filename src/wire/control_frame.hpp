@@ -144,6 +144,10 @@ void packControl(const ControlFrame& frame, std::span<std::uint8_t> out);
 // one the session cannot use: rate and link judge that, never wire.
 std::optional<ControlFrame> parseControl(std::span<const std::uint8_t> in);
 
+// The frame a decoded info block of a control size holds: its content opened (info_block.hpp) and
+// parsed; empty for any other size. Its CRC is the caller's to have checked.
+std::optional<ControlFrame> openControl(std::span<const std::uint8_t> info);
+
 // Whether a Connect's or ShortConnect's waveform mask is one a sender could key: a bit per
 // `Waveform` and none past the last; bit 0 names no waveform, so it is reserved and refused.
 constexpr bool validWaveformMask(std::uint8_t mask) {
