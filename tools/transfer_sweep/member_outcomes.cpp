@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "base/rung.hpp"
 #include "sweep_common/stations.hpp"
 #include "wire/reply_timing.hpp"
 
@@ -91,7 +92,8 @@ std::optional<std::size_t> slotOf(const AuditCall& call, const SentData& data,
 // Settled follows the reads. Walk back only as far as slot zero. A chirp abandoned
 // before its last member can share an rx_burst number with the next one.
 std::vector<std::optional<std::size_t>> pairReads(const AuditCall& call, const SentData& data,
-                                                  const Anchors& anchors) {
+                                                  const Anchors& anchors,
+                                                  std::size_t& wrong_rung_bursts) {
     const auto records = call.receiver.records;
     std::vector<std::optional<std::size_t>> slots(records.size());
     std::optional<std::size_t> first;
@@ -101,6 +103,12 @@ std::vector<std::optional<std::size_t>> pairReads(const AuditCall& call, const S
         if (airSeconds(row.at, call.receiver.clock_ppm) > call.elapsed_s) continue;
         if (row.kind == TraceKind::Settled) {
             first = firstMember(anchors, row, call.receiver.clock_ppm);
+            // A lost descriptor or an unheard step can leave the reader on a different
+            // layout. Its slot numbers then have no claim on the transmitted members.
+            if (first && row.read_rung != call.sender.records[data.members[*first].burst].rung) {
+                if (row.read_rung != kNoRung) ++wrong_rung_bursts;
+                first.reset();
+            }
             settled = &row;
         }
         if (row.kind != TraceKind::MemberRead || !first || !settled) continue;
@@ -139,7 +147,7 @@ MemberOutcomes memberOutcomes(const AuditCall& call, const SentData& data, Sampl
         outcome.duplicate = slot.duplicate;
         result.members.push_back(outcome);
     }
-    const auto slots = pairReads(call, data, anchors);
+    const auto slots = pairReads(call, data, anchors, result.wrong_rung_bursts);
     std::map<Piece, std::size_t> decoded;
     for (std::size_t i = 0; i < call.receiver.records.size(); ++i) {
         const auto& row = call.receiver.records[i];

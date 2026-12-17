@@ -841,6 +841,10 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
 
 For the S5 comparison add `--arm hold|commands --rung N --out DIRECTORY` to
 `transfer_sweep`. Use a fresh directory for each arm, built separately.
+Each arm measures one long call between two stations. The short handshake
+can choose its own first rung. Contention puts two calls on the air. Keep
+both in the separate short-call study. With `--arm`, only the defaults
+`--short-attempts 0,0` and `--contention none` are accepted.
 With no script, `hold` sends no receiver commands. The sender still steps
 down after two unheard turns. `commands` runs the receiver's controller on S5a's provisional
 policy (`provisionalOfdmPolicy`, calls.hpp; rate.md, S5a before the calibration), and
@@ -897,14 +901,15 @@ effect must come from the call trace.
 * `summary.csv` gives the ceilings first. For bandwidth B equal to carrier
   count times bin spacing, the optimistic Shannon bound in bits/s is
   B log2(1 + PEP/noise × 3000/B), using the specified 3 kHz noise reference.
-  The initial rung's `raw_bps` is an upper bound. It includes prefix time
-  but counts every carrier on every symbol as data, even slots used for
-  pilots, training or the descriptor. The mean gives each call equal weight.
+  `raw_bps` bounds the initial rung alone. It includes prefix time but counts
+  every carrier on every symbol as data, even slots used for pilots, training
+  or the descriptor. After a rung change the audit uses the capacity of each
+  complete member at its transmitted rung. The mean gives each call equal weight.
   The pooled rate divides all delivered bits by all elapsed seconds.
   Failures contribute zero bits and their full duration. The first lowest
   pooled rate marks the worst cell in this run. Intervals are the central
   95% of 10,000 whole-seed bootstrap draws, using the same indices in each
-  arm. A cell with identical outcomes has no observed spread. The last
+  arm. A cell with identical outcomes has no observed spread. The settings
   columns record geometry, peak, dial offset, relative card clock error,
   radio keying and the timeout rounded to air samples, then the cell's
   direction, B-to-A SNR and level scripts. Different radio
@@ -923,6 +928,22 @@ timeout, then the pooled rate and failed airtime against individual calls.
 
 For a paired comparison run
 `python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.
+Check each call against its declared first rung, including timeouts. A nonempty
+`sent_rungs` must include that rung exactly once with a positive count. The list
+is sorted by rung, so it can disprove a declared start but cannot establish the
+order of transmissions. An empty list gives no evidence either way.
+
+Both this report and the identical-call check read the audit even if the sweep's
+exit was ignored. Each audited cell must cover all seeds, pass each hard check
+and account for the whole duration. Count the samples whose start time is
+strictly before each call's end, then sum. Check the last candidate in seconds.
+For example, a 17 ms cutoff includes exactly 816 samples even though multiplying
+its stored seconds by 48000 can give slightly more than 816.
+An interrupted transfer still contributes its full time.
+Two historical inputs without audit fields can be compared as `preview`.
+They cannot be mixed with an audited arm. The paired tables mark verified
+summaries `clean` and reject a failed or incomplete audit before writing files.
+
 Match each cell (SNR, direction, B-to-A SNR, level scripts) and seed once,
 regardless of row order. For slow fades, require identical finite knots
 from second zero through the deadline for each pair. `pairs.csv` and `summary.csv` end with the cell's columns.
@@ -938,6 +959,13 @@ the same SplitMix64 draws and ranks as the individual arms. Comparing
 the two separate intervals would discard the pairing.
 
 #### The air audit
+
+Every whole call runs the audit. The sweep prints a verdict per seed and
+includes pooled audit totals in `summary.csv`. With `--timeline 1` it writes
+`timeline-CELL-SEED.csv` alongside the station event log. The default writes
+only `summary.csv` and `calls.csv`. An audit failure takes precedence over a
+missed delivery target. The first failing cell and seed in plan order set
+the exit code, independent of worker count.
 
 The timeline uses half-open intervals on the simulator's air clock. Split at every
 change of either radio's keyed, on-air, clipped or deaf state (sim.md, The air's
@@ -978,8 +1006,14 @@ Pair a receiver's settled burst to a unique transmitted chirp within the reply
 guard, on the air clock. For this match advance the sent chirp by the radio
 filter delay from the simulator's first ray. Remove both card buffers from that
 offset since the trace timestamps already account for them. Keep the original
-transmit times for airtime. The two burst counters advance independently. Associate
-reads by slot and, on a decode, check the epoch and the wire sequence number.
+transmit times for airtime. The two burst counters advance independently.
+
+Match slots only when the rung used to read the members agrees with the
+transmitted rung. A missing descriptor still allows this match. When a unique
+chirp matches but the receiver used a different rung, count the burst once in
+`audit_wrong_rung_bursts` and leave its reads unpaired. An unknown read rung
+also leaves the reads unpaired without counting a mismatch. On a decode, check
+the epoch and the wire sequence number.
 Keep unpaired reads and acceptances visible. The first decoded copy matching an
 acceptance earns the credit, even when a later burst adopts it. Match the call,
 epoch, wire sequence and stream range. Never use an acceptance beyond cutoff.
@@ -1086,7 +1120,7 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
   geometry again when the engine's changes.
 - **Records.** Every `calls.csv` ends with
   `direction,snr_ba_db,level_ab,level_ba,geometry,level_trace`.
-  The last four columns of `summary.csv` are the first four of these.
+  In `summary.csv` the first four of these fields precede the audit totals.
   A level script's id is its points joined by spaces, or `none` for a
   constant level. Both scripts and constant levels use `none` in
   `level_trace`. Both comparison tools require the column and share the

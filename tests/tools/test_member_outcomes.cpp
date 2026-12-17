@@ -5,6 +5,7 @@
 #include <span>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "check.hpp"
 #include "sim/transmitter.hpp"
 #include "sweep_common/stations.hpp"
@@ -39,6 +40,7 @@ struct Link {
         burst.kind = TraceKind::DataKeyDown;
         burst.turn = static_cast<std::uint32_t>(sender.size() + 1);
         burst.chirp_at = chirp;
+        burst.rung = RungCode{2};
         burst.epoch = 1;
         const auto index = sender.size();
         sender.push_back(burst);
@@ -82,6 +84,7 @@ struct Link {
     void settle(SampleTime chirp, std::uint16_t count) {
         CallTrace row{};
         row.kind = TraceKind::Settled;
+        row.read_rung = RungCode{2};
         row.chirp_at = chirp;
         row.at = chirp + 2000;
         row.count = count;
@@ -95,6 +98,56 @@ struct Link {
 };
 
 }  // namespace
+
+ULTRA_TEST(aWrongRungCannotClaimSlotsAtTheSameChirp) {
+    // After an unheard step down, the receiver may still try 13 OFDM slots
+    // where the transmitter sent three spread members.
+    Link link;
+    link.send(0, 3);
+    for (std::uint16_t slot = 0; slot < 13; ++slot)
+        link.read(1200 + slot, slot, TraceRead::Failed);
+    link.settle(0, 0);
+    link.receiver.back().failed = 13;
+    link.receiver.back().read_rung = RungCode{4};
+    const auto result = link.outcomes();
+    CHECK(result.unpaired_reads == 13);
+    CHECK(result.wrong_rung_bursts == 1);
+    CHECK(link.outcomes(airSeconds(1999, 0)).wrong_rung_bursts == 0);
+    link.send(wire::kReplyGuard, 1);
+    CHECK(link.outcomes().wrong_rung_bursts == 0);
+    CHECK(result.members.size() == 3);
+    for (const auto& member : result.members) {
+        CHECK(member.read == TraceRead::None);
+        CHECK(member.use(false) == MemberUse::Lost);
+        CHECK(member.use(true) == MemberUse::Deaf);
+    }
+}
+
+ULTRA_TEST(onlyTheReadRungCanMatchMembersWithOrWithoutADescriptor) {
+    Link link;
+    link.send(0, 2);
+    link.read(1200, 0, TraceRead::Decoded);
+    link.accept(1200, 9);
+    link.read(1300, 1, TraceRead::Refused);
+    link.settle(0, 1);
+    auto& settled = link.receiver.back();
+    settled.failed = 1;
+    const auto matched = link.outcomes();
+    CHECK(matched.wrong_rung_bursts == 0);
+    CHECK(matched.members.at(0).use(false) == MemberUse::Useful);
+    CHECK(matched.members.at(1).use(false) == MemberUse::Refused);
+    settled.rung = RungCode{2};
+    settled.read_rung = RungCode{1};
+    const auto other = link.outcomes();
+    CHECK(other.wrong_rung_bursts == 1);
+    CHECK(other.unpaired_reads == 2 && other.unpaired_acceptances == 1);
+    CHECK(other.refusals == 1);
+    CHECK(other.members.at(0).use(false) == MemberUse::Lost);
+    CHECK(other.members.at(1).use(false) == MemberUse::Lost);
+    settled.read_rung = kNoRung;
+    CHECK(link.outcomes().unpaired_reads == 2);
+    CHECK(link.outcomes().wrong_rung_bursts == 0);
+}
 
 ULTRA_TEST(aDeafReceiverCostsExactlyTheOverlapOfAnUndecodedMember) {
     Link link;

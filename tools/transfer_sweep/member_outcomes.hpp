@@ -33,6 +33,7 @@ struct MemberOutcomes {
     std::size_t refusals = 0;            // count even an unpaired or duplicate refusal
     std::size_t unpaired_reads = 0;
     std::size_t unpaired_acceptances = 0;
+    std::size_t wrong_rung_bursts = 0;  // unique chirp, known but different read rung
 };
 
 MemberOutcomes memberOutcomes(const AuditCall& call, const SentData& data, SampleTime delay);

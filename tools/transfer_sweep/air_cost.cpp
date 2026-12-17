@@ -189,11 +189,14 @@ void classify(AirCost& cost, const Boundaries& bounds, const Keys& sender, const
 
 AirCost airCost(const AuditCall& call, const MemberOutcomes& outcomes, RadioLog sender,
                 RadioLog receiver) {
-    const double end = std::ceil(call.elapsed_s * kSampleRateHz);
+    const double end = call.elapsed_s * kSampleRateHz;
     if (!std::isfinite(end) || end < 0.0 ||
         end >= -static_cast<double>(std::numeric_limits<SampleTime>::min()))
         throw std::invalid_argument("invalid call duration");
-    Boundaries bounds{static_cast<SampleTime>(end)};
+    // Multiplication can round an exact edge up or a partial sample down.
+    // Include the last candidate only if its start precedes the scored end.
+    const auto whole = static_cast<SampleTime>(end);
+    Boundaries bounds{whole + (secondsFromSamples(whole) < call.elapsed_s ? 1 : 0)};
     const auto a = keysOf(AirSide::Sender, call.sender, sender, bounds);
     const auto b = keysOf(AirSide::Receiver, call.receiver, receiver, bounds);
     SampleTime previous = 0;

@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <numeric>
@@ -144,6 +145,27 @@ ULTRA_TEST(lateKeysKeepTheFullViolationEvenWhenAReplyUsedPartOfTheDelay) {
     const auto cutoff_cost = airCost({{tx}, {rx}, 1, cutoff(kStart)}, {}, {a, 0}, {b, 0});
     conserved(cutoff_cost, kStart);
     CHECK(!cutoff_cost.late && samples(cutoff_cost, AirUse::Late) == 0);
+}
+
+// At 17 ms, seconds times the rate rounds just above the boundary. Just past
+// sample 23 it rounds back down to the boundary. Neither may move a key.
+ULTRA_TEST(theScoredCutoffKeepsExactlyTheEarlierAirSamples) {
+    for (const SampleTime end : {23, 816}) {
+        sim::StationAirSpans radio;
+        radio.keyed = {{end, end + 1}};
+        const auto measure = [&](double seconds) {
+            return airCost({{}, {}, 1, seconds}, {}, {radio, 0}, {radio, 0});
+        };
+        const double at = secondsFromSamples(end);
+        for (const double stop : {std::nextafter(at, 0.0), at}) {
+            const auto cost = measure(stop);
+            conserved(cost, end);
+            CHECK(!cost.check.both_keyed);
+        }
+        const auto after = measure(std::nextafter(at, 1.0));
+        conserved(after, end + 1);
+        CHECK(after.check.both_keyed == end);
+    }
 }
 
 ULTRA_TEST(airCostRejectsOverlappingMembersAndImpossibleTimes) {

@@ -11,7 +11,8 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from paired_calls import CELL, call_values, require, rows as read_rows, trace_of  # noqa: E402
+from paired_calls import (CELL, audit_status, call_values, require, rows as read_rows,  # noqa: E402
+                          trace_of)
 
 
 def rows(path):
@@ -93,12 +94,17 @@ def check_pair(hold, commands):
     other = rows(commands / "calls.csv")
     require(len(calls) == len(other), "different call counts")
     index = 0
+    statuses = set()
     for position, (a, b) in enumerate(zip(left, right)):
         timeout, clock_ppm = check_settings(a, b)
         first = int(a["first_seed"])
         count = int(a["seeds"])
         cell = calls[index:index + count]
         require(len(cell) == count, "incomplete cell")
+        # Identical summaries can carry the same hard failure. Check the verdict
+        # before reading station logs, then check the matching calls below.
+        durations = [float(call["elapsed_s"]) for call in cell]
+        statuses.add(audit_status(a, durations))
         peers = other[index:index + count]
         for seed, (call, peer) in enumerate(zip(cell, peers), first):
             require(int(call["cell"]) == position and int(call["seed"]) == seed and
@@ -122,7 +128,7 @@ def check_pair(hold, commands):
                     require(abs(elapsed_samples - timeout) < 0.5, name + " wrong timeout")
                 else:
                     require(abs(elapsed_samples - end) < 0.5, name + " idle time")
-        elapsed = sum(float(call["elapsed_s"]) for call in cell)
+        elapsed = sum(durations)
         bits = 8 * sum(int(call["delivered_bytes"]) for call in cell)
         require(elapsed > 0 and math.isclose(bits / elapsed, float(a["pooled_bps"])),
                 "wrong pooled rate")
@@ -132,7 +138,8 @@ def check_pair(hold, commands):
                              float(a["failed_s"])), "wrong failure time")
         index += count
     require(index == len(calls), "unexpected calls")
-    print(f"{index} matching whole calls, {len(left)} cells")
+    require(len(statuses) == 1, "cannot mix preview and audited runs")
+    print(f"{index} matching whole calls, {len(left)} cells, audit={statuses.pop()}")
 
 
 if __name__ == "__main__":

@@ -166,6 +166,25 @@ ULTRA_TEST(deafExposureIsReportedForBothDirectionsWithoutChargingItTwice) {
     CHECK(std::accumulate(totals.samples.begin(), totals.samples.end(), SampleTime{0}) == 480000);
 }
 
+ULTRA_TEST(aWrongRungCountsOncePerSettledBurstWithoutFailingTheAudit) {
+    Trial trial;
+    trial.send();
+    CallTrace settled{};
+    settled.kind = TraceKind::Settled;
+    settled.chirp_at = 0;
+    settled.at = trial.tx.back().at;
+    settled.read_rung = RungCode{4};
+    settled.failed = 13;
+    trial.rx.push_back(settled);
+    const auto result = trial.run();
+    CHECK(result.exitCode() == 0);
+    CHECK(result.totals.wrong_rung_bursts == 1);
+    AuditTotals cell;
+    cell.add(result.totals);
+    cell.add(result.totals);
+    CHECK(cell.wrong_rung_bursts == 2);
+}
+
 ULTRA_TEST(auditColumnsPoolCallsAndKeepEachFailureCount) {
     Trial trial;
     AuditTotals cell;
@@ -188,13 +207,14 @@ ULTRA_TEST(auditColumnsPoolCallsAndKeepEachFailureCount) {
     while (std::getline(names, name, ',')) {
         CHECK(static_cast<bool>(std::getline(values, value, ',')));
         if (name == "audit_calls" && value == "2") ++checked;
+        if (name == "audit_wrong_rung_bursts" && value == "0") ++checked;
         if (name == "audit_capacity_failures" && value == "1") ++checked;
         if (name == "audit_control_deaf_s" && value == "0.5") ++checked;
         if (name == "audit_control_samples" && value == "48000") ++checked;
         if (name == "audit_listen_samples" && value == "480000") ++checked;
         if (name == "audit_close_samples" && value == "432000") ++checked;
     }
-    CHECK(checked == 6);
+    CHECK(checked == 7);
     CHECK(!std::getline(values, value, ','));
 }
 

@@ -41,6 +41,7 @@ constexpr std::array kCounters{Counter{"calls", &AuditTotals::calls},
                                Counter{"refusals", &AuditTotals::refusals},
                                Counter{"unpaired_reads", &AuditTotals::unpaired_reads},
                                Counter{"unpaired_acceptances", &AuditTotals::unpaired_acceptances},
+                               Counter{"wrong_rung_bursts", &AuditTotals::wrong_rung_bursts},
                                Counter{"acks", &AuditTotals::acks}};
 
 struct Duration {
@@ -122,6 +123,7 @@ AuditResult auditResult(const AuditCall& call, const AuditEvidence& evidence) {
     totals.refusals = evidence.outcomes.refusals;
     totals.unpaired_reads = evidence.outcomes.unpaired_reads;
     totals.unpaired_acceptances = evidence.outcomes.unpaired_acceptances;
+    totals.wrong_rung_bursts = evidence.outcomes.wrong_rung_bursts;
     totals.capacity_bytes = evidence.data.capacity_bytes;
     totals.members = evidence.data.members.size();
     totals.duplicates = static_cast<std::size_t>(

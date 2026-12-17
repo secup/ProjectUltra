@@ -52,6 +52,7 @@ struct AuditTotals {
     std::size_t refusals = 0;
     std::size_t unpaired_reads = 0;
     std::size_t unpaired_acceptances = 0;
+    std::size_t wrong_rung_bursts = 0;
     std::size_t capacity_bytes = 0;
     std::size_t members = 0;
     std::size_t duplicates = 0;

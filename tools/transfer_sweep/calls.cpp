@@ -73,6 +73,8 @@ bool validTimeout(double timeout_s) {
 struct CellResult {
     Ceilings limits;
     CallSummary summary;
+    AuditTotals totals{};
+    int status = 0;
 };
 
 struct CallDetail {
@@ -80,6 +82,7 @@ struct CallDetail {
     Climbs climbs;
     std::string level = "none";
     double shannon_bps = 0.0;
+    AuditResult audit{};
 };
 
 // calls.csv's rows for one cell, seed by seed.
@@ -103,6 +106,26 @@ void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
     }
 }
 
+TransferResult measuredTransfer(const TransferCell& cell, std::uint64_t seed, CallDetail& detail,
+                                std::vector<Record>& events, const std::filesystem::path& path) {
+    const auto limits = ceilingsOf(cell);
+    if (!limits) throw std::runtime_error("invalid per-seed ceiling");
+    detail.shannon_bps = limits->shannon_bps;
+    std::ofstream timeline;
+    if (!path.empty()) {
+        timeline.open(path);
+        if (!timeline) throw std::runtime_error("cannot open air timeline");
+    }
+    RunAudit audit{*limits, path.empty() ? nullptr : &timeline};
+    auto result = runTransfer(cell, seed, &events, &audit);
+    if (timeline.is_open()) {
+        timeline.close();
+        if (!timeline) throw std::runtime_error("cannot close air timeline");
+    }
+    detail.audit = audit.result;
+    return result;
+}
+
 std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::ostream& detail) {
     const TransferCell& cell = plan.cells[row];
     auto limits = ceilingsOf(cell);
@@ -113,13 +136,11 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         const auto seed = plan.first_seed + i;
         std::vector<Record> events;
         const auto call = onSeed(cell, seed);
-        if (cell.slow_fade) {
-            const auto bounds = ceilingsOf(call);
-            if (!bounds) throw std::runtime_error("--slow-fade: invalid ceiling");
-            details[i].shannon_bps = bounds->shannon_bps;
-            details[i].level = levelId(call.paths[0].level);
-        }
-        const auto run = runTransfer(call, seed, &events);
+        if (cell.slow_fade) details[i].level = levelId(call.paths[0].level);
+        const auto name = std::to_string(row) + "-" + std::to_string(seed) + ".csv";
+        const auto path =
+            plan.timeline ? plan.output / ("timeline-" + name) : std::filesystem::path{};
+        const auto run = measuredTransfer(call, seed, details[i], events, path);
         details[i].histogram = rungHistogram(events);
         const auto climbs = climbsOf(run.receiver_trace, cell.file_bytes);
         if (!climbs) throw std::runtime_error("invalid call trace");
@@ -129,7 +150,6 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         if (run.connected_s > 0.0) sample.connect_s = run.connected_s;
         if (run.delivered) sample.delivered_bytes = cell.file_bytes;
         if (!plan.timeline) return;
-        const auto name = std::to_string(row) + "-" + std::to_string(seed) + ".csv";
         std::ofstream log(plan.output / name);
         if (!writeRecords(log, events, cell.file_bytes))
             throw std::runtime_error("invalid call log");
@@ -142,7 +162,15 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         limits->shannon_bps =
             std::ranges::max_element(details, {}, &CallDetail::shannon_bps)->shannon_bps;
     writeCalls(detail, plan, row, samples, details);
-    return CellResult{*limits, *summary};
+    CellResult result{*limits, *summary};
+    for (std::size_t i = 0; i < details.size(); ++i) {
+        const auto& audit = details[i].audit;
+        if (audit.totals.calls != 1) throw std::logic_error("missing air audit");
+        writeVerdict(std::cout, audit, row, plan.first_seed + i, i + 1);
+        result.totals.add(audit.totals);
+        if (!result.status) result.status = audit.exitCode();
+    }
+    return result;
 }
 
 void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream& out) {
@@ -152,10 +180,12 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
            "file_bytes,first_seed,seeds,mean_bps,mean_low95,mean_high95,pooled_bps,pooled_low95,"
            "pooled_high95,connect_s,failures,failed_s,worst,geometry,peak,dial_hz,clock_ppm,"
            "keying,timeout_samples,"
-        << kCellColumns << '\n'
-        << std::setprecision(17);
+        << kCellColumns;
+    writeAuditColumns(out);
+    out << '\n' << std::setprecision(17);
     for (std::size_t i = 0; i < rows.size(); ++i) {
-        const auto& [limit, s] = rows[i];
+        const auto& limit = rows[i].limits;
+        const auto& s = rows[i].summary;
         out << limit.shannon_bps << ',' << limit.raw_bps << ',' << limit.occupied_hz << ','
             << plan.arm << ',' << policyOf(plan.cell) << ",station_only," << plan.fading_name << ','
             << plan.cells[i].paths[0].snr_db << ','
@@ -169,6 +199,7 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
             << kGeometry << ',' << kPeak << ',' << radios.dial_hz << ',' << radios.clock_ppm << ','
             << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << ',';
         writeCellColumns(out, plan.cells[i]);
+        writeAuditTotals(out, rows[i].totals);
         out << '\n';
     }
 }
@@ -187,6 +218,10 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
     }
     if (!options.contains("rung") || !options.contains("out") || options.at("out").empty())
         return Refusal{"--arm needs --rung and --out"};
+    // The short handshake can name a different first rung. A contention scene
+    // has more than the one exchange that a whole-call row and its audit describe.
+    if (plan.cell.short_attempts != std::array{0, 0} || plan.cell.contention != Contention::None)
+        return Refusal{"--arm requires one long call: --short-attempts 0,0 and --contention none"};
     if (options.contains("geometry") && options.at("geometry") != kGeometry)
         return Refusal{"--geometry wide: the engine's calls are wideband"};
     plan.arm = options.at("arm");
@@ -255,6 +290,8 @@ int measureCalls(const Plan& plan) {
     report(plan, rows, summary);
     summary.close();
     if (!summary) return 2;
+    for (const auto& row : rows)
+        if (row.status) return row.status;
     return short_row ? 3 : 0;
 }
 

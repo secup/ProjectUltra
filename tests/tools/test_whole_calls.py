@@ -26,13 +26,18 @@ def run_arm(folder, status=0, **overrides):
     if result.returncode != status:
         raise AssertionError(f"{args} exited {result.returncode}, expected {status}"
                              f"\n{result.stderr}")
+    return result.stdout.splitlines()
 
 
 def update_rows(path, **fields):
+    # The fixtures stretch five idle calls per cell to exact sample boundaries.
+    if path.name == "calls.csv" and "elapsed_s" in fields:
+        update_rows(path.with_name("summary.csv"),
+                    audit_listen_samples=5 * round(48000 * fields["elapsed_s"]))
     with path.open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     with path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
+        writer = csv.DictWriter(stream, fieldnames={**rows[0], **fields}.keys())
         writer.writeheader()
         for row in rows:
             writer.writerow({**row, **fields})
@@ -54,6 +59,14 @@ class SweepPlan(unittest.TestCase):
             with self.subTest(case=case):
                 run_arm(self.folder, 2, **case)
                 self.assertFalse(self.folder.exists())
+
+    def test_whole_calls_require_one_long_exchange(self):
+        for case in ({"short-attempts": "1,1"}, {"short-attempts": "1,0"},
+                     {"arm": "commands", "short-attempts": "0,1"},
+                     {"contention": "crossed"}, {"arm": "commands", "contention": "two_calls"}):
+            run_arm(self.folder, 2, **case)
+            self.assertFalse(self.folder.exists())
+        run_arm(self.folder, contention="none", **{"short-attempts": "0,0"})
 
     def test_fade_and_wish_options(self):
         for value in ("0:5", "1:0", "1:3", "3:5,2:6", "1:5,", "1:5:6", "1:260",
@@ -120,6 +133,31 @@ class SweepPlan(unittest.TestCase):
                                                     "settled_rungs")],
                              ["0", "0", "0", "0", "0", "0", "0", ""])
 
+    def test_audit_is_identical_with_and_without_timeline_and_parallel_workers(self):
+        other = self.folder.with_name("parallel")
+        timeout = {"timeout-s": "0.017"}  # 816 samples, even when the product rounds up
+        lines = run_arm(self.folder, jobs="1", **timeout)
+        self.assertEqual(lines, run_arm(other, jobs="3", timeline="1", **timeout))
+        expected = [f"audit row={row} seed={seed} call={seed-1000} pass elapsed_s={0.017:.17g}"
+                    for row in (0, 1) for seed in range(1001, 1006)]
+        self.assertEqual(lines, expected)
+        for name in ("calls.csv", "summary.csv"):
+            self.assertEqual((self.folder / name).read_bytes(), (other / name).read_bytes())
+        with (other / "summary.csv").open(newline="") as stream:
+            for row, summary in enumerate(csv.DictReader(stream)):
+                self.assertEqual((summary["audit_calls"], summary["audit_invalid"]), ("5", "0"))
+                pooled = {k: 0 for k in summary if k.startswith("audit_") and k.endswith("_samples")}
+                for seed in range(1001, 1006):
+                    end = 0
+                    with (other / f"timeline-{row}-{seed}.csv").open(newline="") as log:
+                        for span in csv.DictReader(log):
+                            self.assertEqual(end, int(span["start"]))
+                            self.assertGreater(int(span["end"]), end)
+                            pooled[f"audit_{span['category']}_samples"] += int(span["end"]) - end
+                            end = int(span["end"])
+                    self.assertEqual(end, 816)
+                self.assertEqual(pooled, {k: int(summary[k]) for k in pooled})
+
     def test_records_custom_seed_block_and_radio_settings(self):
         run_arm(self.folder, arm="commands", seed="1397", vox="1", direction="ba",
                 level="0:0,1:-6", timeline="1", **{"snr-db": "3", "snr-ba-db": "-2", "dial-hz": "7.3",
@@ -164,6 +202,7 @@ class WholeCalls(unittest.TestCase):
     def test_failed_calls_cost_airtime_and_leave_identical_logs(self):
         left, right = self.copy_pair()
         names = {f"{row}-{seed}.csv" for row in (0, 1) for seed in range(1001, 1006)}
+        names |= {"timeline-" + name for name in names}
         for root in (left, right):
             self.assertEqual({path.name for path in root.iterdir()},
                              names | {"summary.csv", "calls.csv"})
@@ -239,6 +278,12 @@ class WholeCalls(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(error, result.stderr)
 
+    def test_identical_invalid_audits_do_not_prove_a_good_pair(self):
+        left, right = self.copy_pair()
+        for folder in (left, right):
+            update_rows(folder / "summary.csv", audit_calls=5, audit_invalid=1)
+        self.check_pair(left, right, "invalid air audit")
+
     def test_identical_outcomes_still_require_the_right_arm(self):
         left, right = self.copy_pair()
         a, b = left / "calls.csv", right / "calls.csv"
@@ -298,7 +343,7 @@ class WholeCalls(unittest.TestCase):
         for folder in (left, right):
             update_rows(folder / "summary.csv", failed_s=5 * seconds)
             update_rows(folder / "calls.csv", elapsed_s=seconds)
-            for log in folder.glob("*-*.csv"):
+            for log in folder.glob("[0-9]*-*.csv"):
                 log.write_text("sample,station,event,rung,epoch,file_begin,file_end\n"
                                "100,B,call_failed,,,,\n", encoding="utf-8")
         self.check_pair(left, right, "timeout")
@@ -323,7 +368,7 @@ class WholeCalls(unittest.TestCase):
                         failures=0 if credit else 5, failed_s=0 if credit else 5 * 20)
             update_rows(folder / "calls.csv", direction=direction, elapsed_s=20,
                         connect_s=1 if credit else "", delivered_bytes=credit)
-            for log in folder.glob("*-*.csv"):
+            for log in folder.glob("[0-9]*-*.csv"):
                 log.write_text("sample,station,event,rung,epoch,file_begin,file_end\n" + events,
                                encoding="utf-8")
         self.check_pair(left, right, error)
