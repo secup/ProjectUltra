@@ -136,7 +136,7 @@ Code makeCode(std::size_t air_bits) {
     return code;
 }
 
-void mixFrame(std::span<const dsp::Complex> analytic, const SpreadRead& read,
+void mixFrame(std::span<const dsp::Complex> analytic, const RobustFrameRead& read,
               std::array<double, 2> reach, std::size_t slots, Baseband& out) {
     out.scale = read.stride / static_cast<double>(kRobustSymbolSamples);
     const double length = static_cast<double>(slots * kSpreadSlotSamples) * out.scale;

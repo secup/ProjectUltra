@@ -13,11 +13,6 @@ namespace ultra::phy {
 
 namespace {
 
-std::size_t dataCellsOf(const OfdmTables& tables) {
-    const std::size_t bits = tables.constellation.bits;
-    return (tables.shape.air_bits + bits - 1) / bits;
-}
-
 // The partial last cell's LLRs: only the points whose bits past the air bits are 0 (the LSBs, as
 // the modulator fills a label MSB first), marginalised over its `real` leading bits.
 void partialCellLlrs(const Constellation& constellation, const CellStatistic& cell,
@@ -49,7 +44,7 @@ void OfdmSoftCells::add(const OfdmSoftCells& other) {
 void ofdmSoftCells(const OfdmTables& tables, const OfdmCells& cells,
                    const ChannelEstimate& estimate, const CellNoise& noise, OfdmSoftCells& soft) {
     const std::size_t carriers = tables.shape.geometry.carriers;
-    soft.cells.assign(dataCellsOf(tables), CellStatistic{});
+    soft.cells.assign(dataCellCount(tables.shape), CellStatistic{});
     // Inputs that do not fit the tables (no estimate: estimateChannel refused the frame) leave
     // every cell an erasure. Sizes are divided, not multiplied, so none can wrap.
     if (carriers == 0 || cells.carriers != carriers || cells.symbols() < kLtsSymbols ||
@@ -82,7 +77,8 @@ void ofdmLlrs(const OfdmTables& tables, const OfdmSoftCells& soft, std::span<flo
     const Constellation& constellation = tables.constellation;
     const std::size_t bits = constellation.bits;
     std::fill(llrs.begin(), llrs.end(), 0.0F);
-    if (llrs.size() != tables.shape.air_bits || soft.cells.size() != dataCellsOf(tables)) return;
+    if (llrs.size() != tables.shape.air_bits || soft.cells.size() != dataCellCount(tables.shape))
+        return;
     std::vector<double> metric(constellation.points.size());
     std::vector<float> cell_llrs(bits);
     for (std::size_t i = 0; i < soft.cells.size(); ++i) {

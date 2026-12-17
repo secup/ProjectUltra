@@ -62,8 +62,8 @@ void checkAudio(const TxFrame& frame, const Word& expected) {
     // Give the reader the chirp time and carrier. This checks the rendered spread
     // word through a high-SNR path, independently of the signature acceptance test.
     const auto heard = phy::test::receiveSpread(std::move(audio), {.snr_db = 25.0}, 71);
-    const phy::SpreadRead read{.first = heard.first + static_cast<double>(chirp.size()),
-                               .cfo_hz = heard.cfo_hz};
+    const phy::RobustFrameRead read{.first = heard.first + static_cast<double>(chirp.size()),
+                                    .cfo_hz = heard.cfo_hz};
     phy::SpreadDemodulator reader(kBits);
     std::array<float, kBits> llrs{};
     reader.demodulate(read, heard.analytic, llrs);
