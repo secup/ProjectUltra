@@ -178,8 +178,8 @@ void writeVerdict(std::ostream& out, const AuditResult& result, std::size_t row,
     } else {
         line << " fail exit=" << result.exitCode();
         for (std::size_t i = 0; i < kChecks.size(); ++i)
-            if (result.failed_at_s[i])
-                line << ' ' << kChecks[i].name << "_s=" << *result.failed_at_s[i];
+            if (const std::optional<double> at = result.failed_at_s[i])
+                line << ' ' << kChecks[i].name << "_s=" << *at;
     }
     out << line.str() << '\n';
 }

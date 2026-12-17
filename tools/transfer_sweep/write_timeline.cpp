@@ -42,9 +42,9 @@ void memberDetail(std::ostream& out, const AuditCall& call, const AuditEvidence&
 }
 
 void data(std::ostream& out, const AuditCall& call, const AuditEvidence& evidence,
-          const AirCharge& charge) {
+          const AirCharge& charge, std::size_t key) {
     const auto records = call.sender.records;
-    const auto i = *charge.key + 1;
+    const auto i = key + 1;
     if (i >= records.size() || records[i].kind != TraceKind::DataKeyDown) {
         out << "DATA,,unreported";
         return;
@@ -92,7 +92,7 @@ void describe(std::ostream& out, const AuditCall& call, const AuditEvidence& evi
             out << "control,,call=" << record.call;
             break;
         case TraceKey::Data:
-            data(out, call, evidence, charge);
+            data(out, call, evidence, charge, *charge.key);
             break;
         case TraceKey::Ack:
             reply(out, call, evidence.acks, *charge.key);

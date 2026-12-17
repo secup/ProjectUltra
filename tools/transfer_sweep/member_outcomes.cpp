@@ -154,11 +154,12 @@ MemberOutcomes memberOutcomes(const AuditCall& call, const SentData& data, Sampl
         if (airSeconds(row.at, call.receiver.clock_ppm) > call.elapsed_s) continue;
         if (row.kind == TraceKind::MemberRead) {
             if (row.read == TraceRead::Refused) ++result.refusals;
-            if (!slots[i] || result.members[*slots[i]].read != TraceRead::None) {
+            const auto slot = slots[i];
+            if (!slot || result.members[*slot].read != TraceRead::None) {
                 ++result.unpaired_reads;
                 continue;
             }
-            const auto index = *slots[i];
+            const auto index = *slot;
             result.members[index].read = row.read;
             if (row.read == TraceRead::Decoded)
                 decoded.try_emplace(piece(row, call.sender.records[data.members[index].record]),
