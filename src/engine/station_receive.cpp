@@ -98,11 +98,13 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     const auto frame = decodedControl(event);
     if (!frame) return;
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
-    if (closingHeard(*frame, airOf(event.evidence.start))) return;
+    // Its span from the code rx decoded it at, never assumed from its kind (call_control.hpp).
+    const session::Heard heard{*frame, airOf(event.evidence.start),
+                               tx::robustFrameSamples(event.modulation, event.code.air_bits),
+                               event.evidence.bit_information};
+    if (closingHeard(heard)) return;
     const std::uint32_t identified = calls->identifications();
-    calls->heard(session::Heard{*frame, airOf(event.evidence.start),
-                                tx::robustFrameSamples(event.modulation, event.code.air_bits),
-                                event.evidence.bit_information});
+    calls->heard(heard);
     if (calls->identifications() != identified) {
         StationEvent identified_event{};
         identified_event.kind = StationEventKind::PeerIdentified;

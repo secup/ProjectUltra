@@ -65,6 +65,10 @@ double adjacentChannelDbc(const AdjacentPowers& powers);
 // limit's products included, leaks at the transition's gain.
 inline constexpr std::array<double, 3> kOfdmBandTransitionsHz{100.0, 50.0, 25.0};
 inline constexpr double kMaskMarginDb = 10.0;
+// Whether neighbours at `mask_dbc` keep that margin.
+constexpr bool keepsMaskMargin(double mask_dbc) {
+    return mask_dbc <= kMaskDbc - kMaskMarginDb;
+}
 double ofdmBandTransitionHz(const phy::OfdmGeometry& geometry);
 
 // An OFDM key-down's band: what it carries, its chirp's sweep and its frame's (the first and last

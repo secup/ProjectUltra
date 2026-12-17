@@ -284,11 +284,21 @@ class CallControl {
     void identify();
     void drawSeq();
     void shortSent(ControlJob kind, const Sent& sent);
+    // The latest start of the peer's reply to a frame this station sent (link::replyWindow): past
+    // the later of when it hears again and the deaf-after it announced, at this call's slack.
+    SampleTime replyLatest(const Sent& sent, SampleTime announced) const;
     void shortTimeOut(SampleTime deadline, SampleTime decided_through);
     std::uint8_t deafClass() const;
     bool ackWaiting() const;
     bool onAir(ControlJob kind) const;  // a job of this exchange taken, not yet reported
     SampleTime exchangeSamples() const;
+    // When the peer, heard ending at `heard_end`, hears again (link::replyNotBefore at its
+    // deaf-after).
+    SampleTime peerFreeAfter(SampleTime heard_end) const;
+    // When an answer this station may have missed, started by `deadline`, has surely ended and
+    // its sender hears again: a long frame, then the wire's longest deaf-after (the sender's is
+    // unknown, unheard).
+    static SampleTime missedAnswerOver(SampleTime deadline);
     static SampleTime longFrameSamples();  // the wire's longest control frame on the air
 
     CallSettings settings_;

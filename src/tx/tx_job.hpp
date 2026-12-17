@@ -11,6 +11,7 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "base/units.hpp"
 #include "phy/ofdm.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ofdm_air.hpp"
@@ -69,10 +70,20 @@ struct TxJob {
     std::vector<std::uint8_t> descriptor_air;
 };
 
-// What keys a VOX radio before the frames: a 1500 Hz tone at `peak`, `samples` long, with 5 ms
-// raised-cosine ramps. Mid-band on every SSB filter, so the VOX hears it; ending in silence, so
-// the chirp after it starts as it would after any gap. The radio swallows its first part (the
-// VOX attack); the rest reaches the air ahead of the chirp, which the detector ignores.
+// The lead-in tone's raised-cosine ramps: 5 ms each.
+inline constexpr auto kVoxLeadInRamp = static_cast<SampleTime>(0.005 * kSampleRateHz);
+// How long a lead-in a VOX of `attack` needs: the attack counts from when the tone is up (past its
+// rising ramp) and must end before the tone falls (its closing ramp, into silence ahead of the
+// chirp), so the plateau holds the whole attack.
+constexpr SampleTime voxLeadInSamples(SampleTime attack) {
+    return attack + 2 * kVoxLeadInRamp;
+}
+static_assert(voxLeadInSamples(0) == 480);  // 10 ms: engine.md's VOX key-up of 24,480
+
+// What keys a VOX radio before the frames: a 1500 Hz tone at `peak`, `samples` long, with
+// kVoxLeadInRamp raised-cosine ramps. Mid-band on every SSB filter, so the VOX hears it; ending in
+// silence, so the chirp after it starts as it would after any gap. The radio swallows its first
+// part (the VOX attack); the rest reaches the air ahead of the chirp, which the detector ignores.
 std::vector<float> voxLeadIn(std::size_t samples, double peak);
 
 // The job's audio at `peak` (the analytic envelope's largest value): `lead_in` samples of

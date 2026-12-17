@@ -13,6 +13,7 @@
 #include "phy/robust_family.hpp"
 #include "rx/read_budget.hpp"
 #include "session/call_control.hpp"
+#include "tx/tx_job.hpp"
 
 namespace ultra::engine {
 
@@ -152,7 +153,7 @@ ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
     StationSettings vox = ptt;
     vox.keying.method = audio::KeyingMethod::Vox;
     vox.keying.vox_attack = 24000;
-    checkEnvelope(vox, "VOX", vox.keying.vox_attack + kVoxLeadInMargin);
+    checkEnvelope(vox, "VOX", tx::voxLeadInSamples(vox.keying.vox_attack));
 
     // A second of capture delay alone leaves the envelope.
     StationSettings beyond = ptt;

@@ -21,6 +21,17 @@
 
 namespace ultra::tx {
 
+// The level phy modulates a frame at, before the final gain G: only ratios survive G.
+inline constexpr double kModulateRms = 0.1;
+
+// The LTS pair's length on `geometry`.
+inline std::size_t ltsSamples(const phy::OfdmGeometry& geometry) {
+    return phy::kLtsSymbols * phy::symbolSamples(geometry);
+}
+
+// Every sample of `audio` times `gain`.
+void applyGain(std::span<float> audio, double gain);
+
 struct OfdmKeyDown {
     std::vector<float> samples;  // the filter's precursor, the chirp, the frame, the filter's tail
     std::size_t chirp_start;     // the precursor's length

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "engine/scripted_outcome.hpp"
 #include "link/rung_command.hpp"
 #include "rate/ofdm_controller.hpp"
 #include "rx/rx_event.hpp"
@@ -39,13 +40,6 @@ bool validScriptedWishes(std::span<const ScriptedWish> wishes);
 std::vector<rate::OfdmSlot> ofdmSlots(std::span<const rx::RxEvent> events,
                                       const std::vector<bool>& refused,
                                       std::optional<std::size_t> announced);
-
-enum class ScriptedOutcome : std::uint8_t {
-    Taken,    // it became link's outstanding command
-    Ignored,  // link ignored it: a command already out, a provisional rung, or the rung held
-    Carried,  // a later burst settled at its rung: the sender moved
-    Retired,  // dropped uncarried: a decoded descriptor elsewhere settled the burst after it
-};
 
 struct ScriptedEvent {
     std::uint32_t settled_burst;  // the scripted entry's
