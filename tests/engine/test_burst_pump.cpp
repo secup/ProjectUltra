@@ -63,25 +63,28 @@ struct Pumped {
     bool stopped;
 };
 
-// Pumps `job` into a key-down whose frames start at `audio_start` (no lead-in), one control step
-// at `now`, a frame declared to render in kFrameBound and costing `frame_cost`: under Threads with
-// the card at `card`, or Inline (the render modelled) when null.
+PumpTiming timingOf(SampleTime audio_start, SampleTime frame_cost,
+                    std::optional<FrameStall> stall = std::nullopt) {
+    return {.audio_start = audio_start,
+            .lead_in = 0,
+            .frame_bound = kFrameBound,
+            .frame_cost = frame_cost,
+            .stall = stall,
+            .margin = kMargin,
+            .period = kPeriod};
+}
+
+// Pumps `job` Inline (the render modelled) into a key-down whose frames start at `audio_start` (no
+// lead-in), a control step a period from `now` until it is done, a frame declared to render in
+// kFrameBound and costing `frame_cost`.
 Pumped pumped(const tx::TxJob& job, SampleTime audio_start, SampleTime now,
-              std::optional<SampleTime> card, SampleTime frame_cost = kFrameBound) {
+              SampleTime frame_cost = kFrameBound) {
     tx::OfdmRenderCache cache(kPeak);
     tx::OfdmJobFeed feed(job, cache);
     audio::KeyDownAudio audio(feed.samples());
-    const std::atomic<SampleTime> card_now{card.value_or(0)};
-    BurstPump pump(std::move(feed), &audio,
-                   {.audio_start = audio_start,
-                    .lead_in = 0,
-                    .frame_bound = kFrameBound,
-                    .frame_cost = frame_cost,
-                    .stall = std::nullopt,
-                    .margin = kMargin,
-                    .period = kPeriod},
-                   card ? &card_now : nullptr);
-    pump.pump(now);
+    BurstPump pump(std::move(feed), &audio, timingOf(audio_start, frame_cost), nullptr);
+    for (SampleTime step = now; !pump.done() && step < now + 600 * kSecond; step += kPeriod)
+        pump.pump(step);
     CHECK(pump.done());
     const std::span<const float> out = audio.prefix();
     return {.audio = {out.begin(), out.end()}, .stopped = pump.stopped()};
@@ -98,7 +101,7 @@ std::vector<float> batch(const tx::TxJob& job) {
 ULTRA_TEST(aPumpedBurstIsTheBatchBurst) {
     for (const RungCode rung : {RungCode{4}, RungCode{9}}) {
         const tx::TxJob job = ofdmJob(rung, 6, 17);
-        const Pumped p = pumped(job, 10 * kSecond, 0, std::nullopt);
+        const Pumped p = pumped(job, 10 * kSecond, 0);
         CHECK(!p.stopped);
         CHECK(p.audio == batch(job));
     }
@@ -117,7 +120,7 @@ ULTRA_TEST(aLateRenderEndsTheBurstWithItsStopAndNoGap) {
     const SampleTime start = streamedFramesReady(
         decision, feed.frameEnds(), tx::streamLookahead(tx::ofdmBurstTaps(phy::kWideOfdm).size()),
         kFrameBound, kMargin);
-    const Pumped p = pumped(job, start, decision, std::nullopt, 8 * kFrameBound);
+    const Pumped p = pumped(job, start, decision, 8 * kFrameBound);
     CHECK(p.stopped);
     const std::size_t released = (p.audio.size() / tx::kCertifiedCore) * tx::kCertifiedCore;
     CHECK(released > 0 && p.audio.size() < whole.size());
@@ -143,11 +146,28 @@ ULTRA_TEST(theStreamedStartKeepsEveryCoreAheadOfTheCard) {
         decision, feed.frameEnds(), tx::streamLookahead(tx::ofdmBurstTaps(phy::kWideOfdm).size()),
         kFrameBound, kMargin);
     CHECK(ready >= decision + kFrameBound + kMargin);
-    const Pumped on_time = pumped(job, ready, decision, std::nullopt);
+    const Pumped on_time = pumped(job, ready, decision);
     CHECK(!on_time.stopped);
     CHECK(on_time.audio == batch(job));
-    const Pumped early = pumped(job, decision + kFrameBound + kMargin - 1, decision, std::nullopt);
+    const Pumped early = pumped(job, decision + kFrameBound + kMargin - 1, decision);
     CHECK(early.stopped && early.audio.empty());
+}
+
+// A step renders only its own period's worth: the first returns with the burst's first cores out
+// (the station then hands the key-down to Playout), and the later steps carry the render on from
+// the modelled clock, so the burst is the batch burst.
+ULTRA_TEST(theFirstStepHandsTheKeyDownOverWithItsFirstCores) {
+    const tx::TxJob job = ofdmJob(RungCode{4}, 6, 20);
+    tx::OfdmRenderCache cache(kPeak);
+    tx::OfdmJobFeed feed(job, cache);
+    audio::KeyDownAudio audio(feed.samples());
+    BurstPump pump(std::move(feed), &audio, timingOf(10 * kSecond, kFrameBound), nullptr);
+    pump.pump(0);
+    CHECK(!pump.done() && audio.published() > 0 && audio.published() < audio.capacity());
+    for (SampleTime step = kPeriod; !pump.done(); step += kPeriod)
+        pump.pump(step);
+    CHECK(!pump.stopped() &&
+          std::vector<float>(audio.prefix().begin(), audio.prefix().end()) == batch(job));
 }
 
 }  // namespace ultra::engine

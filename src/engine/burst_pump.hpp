@@ -46,12 +46,15 @@ class BurstPump {
     // until its report comes back, which is after the pump closed it. `card`, under Threads, is
     // the station's card position (its period's start); null Inline, where the pump models its
     // render time at timing.frame_cost a frame.
+    // `stopping`, under Threads, ends a harness's stalled render when the station stops (the card
+    // may have stopped with it).
     BurstPump(tx::OfdmJobFeed feed, audio::KeyDownAudio* audio, PumpTiming timing,
-              const std::atomic<SampleTime>* card);
+              const std::atomic<SampleTime>* card, const std::atomic<bool>* stopping = nullptr);
 
     // One control step at card position `now` (Threads: at least the card's next period start):
-    // renders and releases until the burst is out, stopped, or the stream waits on a frame whose
-    // render the deadline does not allow.
+    // renders and releases until the burst is out, stopped, or the step's period is spent (the
+    // card, or Inline the modelled render clock, at now + period); the next step goes on from
+    // there. The first step's return hands the key-down to Playout with its first cores out.
     void pump(SampleTime now);
     bool done() const { return done_; }
     bool stopped() const { return stopped_; }
@@ -72,7 +75,9 @@ class BurstPump {
     audio::KeyDownAudio* audio_;
     PumpTiming timing_;
     const std::atomic<SampleTime>* card_;
+    const std::atomic<bool>* stopping_;
     SampleTime modelled_ = 0;
+    SampleTime step_end_ = 0;  // this step's time runs out here, on position()'s clock
     SampleTime slowest_ = 0;
     std::size_t rendered_ = 0;
     bool done_ = false;

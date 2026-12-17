@@ -46,7 +46,11 @@ Playout::Playout(const KeyingTiming& timing, std::size_t queued)
     : timing_(timing), pending_(queued), reports_(queued) {}
 
 bool Playout::submit(KeyDown&& key_down) {
-    assert(key_down.audio && key_down.lead_in < key_down.audio->size());
+    // Frames after the lead-in, or none: a streamed burst its producer stopped before its first
+    // frame closes at its lead-in, a clean end with an empty frame span.
+    assert(key_down.audio && (key_down.lead_in < key_down.audio->size() ||
+                              (key_down.lead_in == key_down.audio->size() &&
+                               key_down.audio->published() == key_down.audio->size())));
     return pending_.tryPush(std::move(key_down));
 }
 

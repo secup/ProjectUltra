@@ -100,7 +100,8 @@ audio::KeyDown StationCore::Impl::dataKeyDown(const tx::TxJob& job, SampleTime t
         .margin = margin,
         .period = period_size};
     const bool threads = settings.threading == Threading::Threads;
-    burst_pump.emplace(std::move(feed), audio.get(), timing, threads ? &card_now : nullptr);
+    burst_pump.emplace(std::move(feed), audio.get(), timing, threads ? &card_now : nullptr,
+                       &stopping);
     burst_pump->pump(decision);
     key_down.audio = std::move(audio);
     return key_down;
