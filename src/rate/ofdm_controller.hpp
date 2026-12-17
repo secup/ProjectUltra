@@ -104,6 +104,10 @@ class OfdmController {
 
     RungCode settled() const { return settled_; }
 
+    // Active again after the robust side (rate.md, The crossing and the connect pick): `rung`, an
+    // OFDM rung, settled, the window empty; a failed climb's rung kept.
+    void enter(RungCode rung);
+
     // U_r over the window, file bytes per second (NaN: no evidence or not an OFDM rung).
     double expected(RungCode rung) const;
 

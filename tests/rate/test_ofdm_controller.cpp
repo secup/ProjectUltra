@@ -278,6 +278,17 @@ ULTRA_TEST(aFailedClimbRestartsTheWindowAndPaysTheRetryCost) {
     CHECK(afterAFailedClimb(5.0) == RungCode{7});  // at the ordinary cost it would climb
 }
 
+// Active again after the robust side (rate.md, The crossing and the connect pick): the entered rung
+// is settled and nothing is weighed until the side's own bursts come.
+ULTRA_TEST(enteringAgainSettlesTheRungWithAnEmptyWindow) {
+    auto controller = controllerFor(config(kSix));
+    const Burst strong(kSix, 25.0, true);
+    CHECK(controller.burst(strong.view) == RungCode{7});
+    controller.enter(RungCode{4});
+    CHECK(controller.settled() == RungCode{4});
+    CHECK(std::isnan(controller.expected(RungCode{4})));
+}
+
 ULTRA_TEST(aSendersOwnStepDownSettlesTheLowerRung) {
     auto controller = controllerFor(config(RungCode{8}));
     const Burst lower(RungCode{7}, 3.0, false);

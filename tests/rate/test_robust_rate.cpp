@@ -143,4 +143,40 @@ ULTRA_TEST(aDeepFadeStepsDownToTheBestRungAtOnce) {
     CHECK(rate.goodput(RungCode{1}) > 10.0 * rate.goodput(RungCode{2}));
 }
 
+// Active again after the OFDM side (rate.md, The crossing and the connect pick): the window starts
+// empty, so nothing is weighed yet, and a wait from before is kept.
+ULTRA_TEST(enteringAgainEmptiesTheWindowAndKeepsTheWaits) {
+    const RungCode first_ofdm = kOfdmRungCodes.front();
+    RobustRate rate(RungCode{3}, fullRate);
+    CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
+    CHECK(rate.goodput(RungCode{3}) > 0.0);
+    rate.crossingFailed();
+    rate.enter(RungCode{3});
+    CHECK(rate.goodput(RungCode{3}) == 0.0);
+    CHECK(rate.waitBefore(first_ofdm) == 1);
+    rate.enter(RungCode{2});
+    CHECK(rate.waitBefore(first_ofdm) == 1);
+}
+
+// A crossing up that does not hold makes the robust side skip 1, 2, 4 .. 16 robust bursts before it
+// may cross again, the return burst first (Codex on #328: the exact turns, the return included);
+// one that holds clears the wait.
+ULTRA_TEST(aCrossingThatDoesNotHoldSkipsOneTwoFourToSixteenRobustBursts) {
+    const RungCode first_ofdm = kOfdmRungCodes.front();
+    RobustRate rate(RungCode{3}, fullRate);
+    CHECK(rate.waitBefore(first_ofdm) == 0);
+    for (const std::int64_t skipped : {1, 2, 4, 8, 16, 16}) {
+        rate.crossingFailed();
+        rate.enter(RungCode{3});
+        for (std::int64_t burst = 0; burst < skipped; ++burst) {
+            CHECK(rate.waitBefore(first_ofdm) == skipped - burst);
+            rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true));
+        }
+        CHECK(rate.waitBefore(first_ofdm) == 0);
+    }
+    rate.crossingHeld();
+    rate.crossingFailed();
+    CHECK(rate.waitBefore(first_ofdm) == 1);  // a wait of 1 again: the return burst
+}
+
 }  // namespace ultra::rate

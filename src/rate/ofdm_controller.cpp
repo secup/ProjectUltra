@@ -1,6 +1,7 @@
 #include "rate/ofdm_controller.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <limits>
 
@@ -93,6 +94,13 @@ void OfdmController::settle(RungCode rung, bool accepted) {
         failed_ = kNoRung;
     }
     settled_ = rung;
+}
+
+void OfdmController::enter(RungCode rung) {
+    assert(indexOf(rung) < kOfdmRungs);
+    settled_ = rung;
+    bursts_ = 0;
+    next_ = 0;
 }
 
 void OfdmController::remember(const Weighed& weighed) {
