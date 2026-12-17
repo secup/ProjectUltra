@@ -282,6 +282,56 @@ it reports.
 
 Not built yet: the answerer's Ident at Disconnect, and an Ident after an unanswered series.
 
+## Duty: the operator's, with a meter and an optional warning
+
+A transmitter's duty is the operator's to set, through power, as on other digital modes; the
+station never holds the sender for it. It always shows a meter: the running key-down duty over the
+thermal window (minutes: junctions settle in milliseconds, a heatsink over tens of seconds to
+minutes, which is how rigs are rated, "X % duty" or "full power for N minutes"). The meter is
+information, not an alarm. A warning is off by default and turns on only when the operator enters
+a limit for the rig: `f`, the largest key-down fraction, the window it is averaged over, and `L`,
+the longest single key-down (StationSettings, beside the keying timing). With a limit set, the
+station emits an event the GUI and the TNC show when the duty crosses it, and another when it falls
+back.
+
+No limit by default, because the operator's power setting is the real control: operators run data
+at about half power, and a PA rated 50 % duty at full power runs near continuously at half. A 50 %
+default would fire on every file transfer (a full burst runs at about 92 %) and teach operators to
+ignore it. The help text says where the setting lives, to run long transfers at about half power,
+and to enter a limit only if the rig's rating calls for one. `L` bounds every burst regardless
+(link's 19 s, `engine::kMaxBurstSamples`, v1's bound, kept until measured; link.md, Open). Not
+built yet: the meter, the limit settings and the events.
+
+**Why not enforce it.** The session could meet `f` only through burst length or rest it adds. Rest
+after an ACK breaks the peer's timed search (the next burst starts within the answer envelope, at
+most 72,000 samples late), so per turn the only rest is the turn itself: the peer's ACK and the
+turnarounds. A burst of a head `H` and `n` members of airtime `M`, with the turn's rest `R`, holds
+`f` over one turn iff `H + n M <= f R / (1 - f)`. `R` at its shortest is the rendered ACK and two
+reply guards (`tx::ackShapeFor(rung).rendered_samples + 2 wire::kReplyGuard`) with both
+deaf-afters at 0: 1.60 s on every rung (1.67 s at the gate stations' deaf-after). The smallest `f`
+that lets one member through is `(H + M) / (H + M + R)`.
+
+Computed from the code (`dataBurstSamples`, `dataWindow`, `ackShapeFor`, `anchorSamples`;
+wideband, v2 at 2e803411). Members per burst at each `f` over one turn, capped at the window `W`;
+"none" means not even the head fits:
+
+| Rungs | Head `H` | Member `M` | `W` (full burst) | Smallest `f` for 1 member | `f` 0.3 | 0.5 | 0.6 | 0.8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| robust 1 | 1.221 s | 10.240 s | 1 (11.46 s) | 0.878 | none | 0 | 0 | 0 |
+| robust 2 | 1.221 s | 5.120 s | 3 (16.58 s) | 0.799 | none | 0 | 0 | 1 |
+| robust 3 | 1.221 s | 2.581 s | 6 (16.71 s) | 0.704 | none | 0 | 0 | 2 |
+| OFDM 4-13, chirped head | 1.453 s | 1.272 s | 13 (17.99 s) | 0.630 | none | 0 | 0 | 3 |
+| OFDM 4-13, chirpless head | 0.253 s | 1.272 s | 13 | 0.488 | 0 | 1 | 1 | 4 |
+
+A full burst runs at about 92 % duty on every rung (17.99 s against 1.60 s). The OFDM rungs share
+one member length, so their rows are one; 500 Hz is M5 S6's geometry. At `f` = 0.5 no rung sends a
+member with its chirp anchor, so per-turn sizing cannot serve a 50 % rig. And on a window of
+minutes, per-turn rest is the wrong granularity: it would pay the peer's timed search every turn
+for cooling a heatsink takes in one block. Enforcing a minutes window would instead end the
+sender's turn when its duty would cross `f` and resume both ends at a time both know: a link and
+protocol change, declined. The operator sets power for the rig's duty; the meter shows what the
+station is doing, and a limit, where the rig calls for one, says when the setting is not enough.
+
 ## Open
 
 - A hang-up while the answer is on the air (Codex on #143): the Disconnect waits only for the peer's

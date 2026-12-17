@@ -51,8 +51,8 @@ std::optional<Plan> parse(std::span<const std::string> args) {
     };
     const auto code = sweep::parseCount(get("rung"));
     if (!code || *code > kMaxRungCode) return std::nullopt;
-    const auto* rung = rungOfCode({static_cast<std::uint8_t>(*code)});
-    if (!rung || rung->waveform != Waveform::Ofdm) return std::nullopt;
+    const Rung* rung = rungOfCode({static_cast<std::uint8_t>(*code)});
+    if (rung == nullptr || !isOfdm(*rung)) return std::nullopt;
     const auto geometry = get("geometry", "wide");
     const auto order = get("order", "down-up");
     if ((geometry != "wide" && geometry != "narrow") || (order != "up-down" && order != "down-up"))

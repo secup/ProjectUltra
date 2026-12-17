@@ -61,7 +61,7 @@ OfdmController controllerFor(const OfdmControllerConfig& c) {
 phy::MemberInformation flat(double x_db) {
     phy::MemberInformation member;
     for (std::size_t i = 0; i < kOfdmRungs; ++i) {
-        const Rung* rung = rungOfCode(phy::kOfdmDataRungs[i]);
+        const Rung* rung = rungOfCode(kOfdmRungCodes[i]);
         member.per_bit[i] = phy::InformationCurve(rung->modulation).at(std::pow(10.0, x_db / 10.0));
     }
     return member;
@@ -69,7 +69,7 @@ phy::MemberInformation flat(double x_db) {
 
 std::size_t indexOf(RungCode code) {
     for (std::size_t i = 0; i < kOfdmRungs; ++i)
-        if (phy::kOfdmDataRungs[i] == code) return i;
+        if (kOfdmRungCodes[i] == code) return i;
     return kOfdmRungs;
 }
 
@@ -81,7 +81,7 @@ OfdmControllerConfig config(RungCode first, SurplusBound bound = {0.0, 0.0, 0.0,
                                       .cost = {.up_s = 5.0, .down_s = 2.0, .retry_up_s = 5.0},
                                       .bound = bound}};
     for (std::size_t i = 0; i < kOfdmRungs; ++i) {
-        const Rung* rung = rungOfCode(phy::kOfdmDataRungs[i]);
+        const Rung* rung = rungOfCode(kOfdmRungCodes[i]);
         c.full_rate[i] = 100.0 * static_cast<double>(phy::constellationOf(rung->modulation).bits) *
                          rung->rate.value();
     }
@@ -103,7 +103,7 @@ constexpr RungCode kSix{6};
 
 ULTRA_TEST(theAnchorsAreTheThresholdTables) {
     for (std::size_t i = 0; i < kOfdmRungs; ++i) {
-        const auto rung = phy::kOfdmDataRungs[i].value;
+        const auto rung = kOfdmRungCodes[i].value;
         constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
         CHECK(kWideOfdmAnchors[i].fifty_db ==
               test::awgnThresholdDb(phy::kWideOfdm, rung, false).value_or(kNaN));
@@ -124,12 +124,11 @@ ULTRA_TEST(aFlatChannelRoundTripsToItsOwnOdds) {
     const Burst burst(kSix, 6.0, true);
     (void)controller.burst(burst.view);
     for (std::size_t i = 0; i < kOfdmRungs; ++i) {
-        const double x = reducer.equivalent(flat(6.0), phy::kOfdmDataRungs[i]).db;
+        const double x = reducer.equivalent(flat(6.0), kOfdmRungCodes[i]).db;
         CHECK(std::abs(x - 6.0) < 1e-6);
         const double expected =
             config(kSix).full_rate[i] * decodeProbability(kWideOfdmAnchors[i], 6.0);
-        CHECK(std::abs(controller.expected(phy::kOfdmDataRungs[i]) - expected) <
-              1e-9 * (1 + expected));
+        CHECK(std::abs(controller.expected(kOfdmRungCodes[i]) - expected) < 1e-9 * (1 + expected));
     }
 }
 
@@ -145,7 +144,7 @@ ULTRA_TEST(memberOddsIsTheAnchorsCurveOrNothing) {
     const auto strong = memberLogits(wideReducer(), kWideOfdmAnchors, flat(30.0));
     CHECK(strong.has_value());
     for (std::size_t i = 0; strong && i < kOfdmRungs; ++i) {
-        const double x = wideReducer().equivalent(flat(30.0), phy::kOfdmDataRungs[i]).db;
+        const double x = wideReducer().equivalent(flat(30.0), kOfdmRungCodes[i]).db;
         CHECK(std::isfinite((*strong)[i]));
         CHECK(std::abs((*strong)[i] - decodeLogit(kWideOfdmAnchors[i], x)) < 1e-9);
     }

@@ -79,7 +79,8 @@ void checkGeometry(const phy::OfdmGeometry& g, const char* table_name) {
         kept = kept && row;
     }
     if (kept) return;
-    std::printf("constexpr std::array<HeldPowers<%zu>, kOfdmRungs> %s{{\n", g.carriers, table_name);
+    std::printf("constexpr std::array<HeldPowers<%zu>, kOfdmRungCodes.size()> %s{{\n", g.carriers,
+                table_name);
     for (const RungCode rung : rungs) {
         const ClipEffect& effect = *heldEffect(g, rung);
         std::printf("    {  // rung %u\n", static_cast<unsigned>(rung.value));

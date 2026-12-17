@@ -13,6 +13,7 @@
 // guard absorbs it. At the end it stops answering, hangs up, and waits for the Disconnect.
 
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -110,6 +111,12 @@ const char* kindName(engine::StationEventKind kind) {
             return "DecodeWork";
         case engine::StationEventKind::RenderLate:
             return "RenderLate";
+        case engine::StationEventKind::DutyExceeded:
+            return "DutyExceeded";
+        case engine::StationEventKind::DutyCleared:
+            return "DutyCleared";
+        case engine::StationEventKind::KeyDownTooLong:
+            return "KeyDownTooLong";
     }
     return "?";
 }
@@ -117,12 +124,23 @@ const char* kindName(engine::StationEventKind kind) {
 // The events so far, printed; what they say of the call.
 struct Watch {
     bool connected = false;
+    long duty_shown = -1;  // the duty meter's last printed reading, in whole percent
 
     void poll(engine::StationCore& core) {
         std::vector<engine::StationEvent> events(64);
         while (const std::size_t n = core.poll(events))
             for (const engine::StationEvent& event : std::span(events).first(n))
                 take(event);
+        meter(core);
+    }
+
+    // The duty meter, always shown: a line each time its whole-percent reading moves.
+    void meter(const engine::StationCore& core) {
+        const long duty = std::lround(core.duty() * 100.0);
+        if (duty == duty_shown) return;
+        duty_shown = duty;
+        std::cout << static_cast<double>(core.now()) / 48000.0 << " s  duty " << duty << " %\n"
+                  << std::flush;
     }
 
     void take(const engine::StationEvent& event) {
@@ -138,6 +156,10 @@ struct Watch {
             std::cout << " (" << endName(event.transfer_end) << ")";
         if (event.kind == Kind::DecodeWork)
             std::cout << ": " << event.work.reads << " reads, " << event.work.rereads << " rereads";
+        if (event.kind == Kind::DutyExceeded || event.kind == Kind::DutyCleared)
+            std::cout << ": duty " << std::lround(event.duty * 100.0) << " % over the window";
+        if (event.kind == Kind::KeyDownTooLong)
+            std::cout << ": " << static_cast<double>(event.key_down) / 48000.0 << " s on the air";
         std::cout << "\n" << std::flush;
         connected =
             event.kind == Kind::Connected || (connected && event.kind != Kind::Disconnected);
