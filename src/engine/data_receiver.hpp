@@ -53,6 +53,17 @@ struct BurstSettled {
 };
 
 // What one event did.
+// How one DATA member of a burst was read (the trace's): Refused is an FEC-decoded block wire
+// would not parse, a stale or foreign frame or a bug, never a channel loss.
+enum class MemberReading : std::uint8_t { Failed, Decoded, Refused };
+
+struct MemberRead {
+    std::uint16_t slot = 0;  // its place among the burst's members, the descriptor not counted
+    MemberReading reading = MemberReading::Failed;
+    std::uint8_t epoch = 0;  // Decoded: its header's
+    std::uint16_t seq = 0;   // Decoded: as on the wire
+};
+
 struct DataOutcome {
     // A DATA member of this call and epoch decoded: the link-lost timer's evidence.
     bool evidence = false;
@@ -63,6 +74,10 @@ struct DataOutcome {
     std::optional<BurstSettled> settled;  // the burst this event closed
     // Stream intervals ARQ delivered on this event, in order.
     std::vector<link::ArqSender::Interval> covered;
+    // Frames ARQ newly held on this event, in order or ahead of a gap (the trace's).
+    std::vector<link::ArqReceiver::Accepted> accepted;
+    // The member this event read, if it was one (the trace's).
+    std::optional<MemberRead> read;
     // The scripted wishes the burst this event closed triggered or resolved (the trace's).
     std::vector<ScriptedEvent> scripted;
 };
@@ -115,6 +130,7 @@ class DataReceiver {
     std::span<const std::uint8_t> file() const { return file_.file(); }
 
    private:
+    MemberRead readMember(const rx::RxEvent& event);
     std::optional<AckJob> close(SampleTime input_latency, DataOutcome& outcome);
     // rate's wish from the closed burst, robust or OFDM, into the commander.
     void wish(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,

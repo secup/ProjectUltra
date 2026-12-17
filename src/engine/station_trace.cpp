@@ -3,6 +3,7 @@
 // dropped at once.
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -35,6 +36,17 @@ void StationCore::Impl::trace(CallTrace record) {
     record.call = data_generation.value_or(0);
     if (traces->pushSome(std::span<const CallTrace>(&record, 1)) == 0)
         trace_overflowed.store(true, std::memory_order_relaxed);
+}
+
+// Every key-down's frames on the air, whatever it carried.
+void StationCore::Impl::traceSpan(const KeyedJob& job, const audio::KeyDownReport& report) {
+    static constexpr std::array kKeys{TraceKey::Control, TraceKey::Data, TraceKey::Ack};
+    CallTrace record{};
+    record.kind = TraceKind::KeyedSpan;
+    record.key = kKeys.at(static_cast<std::size_t>(job.kind));
+    record.begin = report.frame_start;
+    record.at = report.frame_end;
+    trace(record);
 }
 
 // A DATA burst's report (its turn was just opened) or an ACK's.
@@ -120,10 +132,38 @@ void StationCore::Impl::traceAnswer(std::uint32_t turn, SampleTime at, TraceDisp
     }
 }
 
-// One DATA event's: the intervals ARQ delivered, then the burst it closed. `at`: when control
-// decided the event (FrameHeard's time), never the burst's anchor.
+// One DATA member as the receiver read it.
+void StationCore::Impl::traceRead(const MemberRead& read, std::uint32_t rx_burst, SampleTime at) {
+    static constexpr std::array kReads{TraceRead::Failed, TraceRead::Decoded, TraceRead::Refused};
+    CallTrace record{};
+    record.kind = TraceKind::MemberRead;
+    record.at = at;
+    record.rx_burst = rx_burst;
+    record.slot = read.slot;
+    record.read = kReads.at(static_cast<std::size_t>(read.reading));
+    if (read.reading == MemberReading::Decoded) {
+        record.epoch = read.epoch;
+        record.seq = read.seq;
+    }
+    trace(record);
+}
+
+// One DATA event's: the frames ARQ newly held, the intervals it delivered, then the burst it
+// closed. `at`: when control decided the event (FrameHeard's time), never the burst's anchor.
 void StationCore::Impl::traceReceived(const DataOutcome& outcome, SampleTime at) {
     if (!traces) return;
+    if (outcome.read) traceRead(*outcome.read, outcome.rx_burst, at);
+    for (const link::ArqReceiver::Accepted& frame : outcome.accepted) {
+        CallTrace record{};
+        record.kind = TraceKind::Accepted;
+        record.at = at;
+        record.rx_burst = outcome.rx_burst;
+        record.epoch = frame.epoch;
+        record.seq = frame.seq;
+        record.offset = frame.offset;
+        record.length = frame.length;
+        trace(record);
+    }
     for (const link::ArqSender::Interval& covered : outcome.covered) {
         CallTrace record{};
         record.kind = TraceKind::Covered;

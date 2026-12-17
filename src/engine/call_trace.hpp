@@ -31,6 +31,28 @@ enum class TraceKind : std::uint8_t {
     // A harness's scripted wish, after the Settled of the burst that decided it: rx_burst, seq
     // (its settled_burst), requested (its rung), scripted (what became of it).
     Scripted,
+    // A frame ARQ newly held, in order or ahead of a gap, before the event's Covered: rx_burst,
+    // epoch, seq (as on the wire), offset, length. Every later ACK claims it; what an ACK claims is
+    // true iff every byte it covers was accepted before the ACK keyed. A staged frame (an epoch
+    // not yet adopted) is accepted at its adoption.
+    Accepted,
+    // One DATA member as the receiver read it, before the event's Accepted: rx_burst, slot (among
+    // the burst's members), read; epoch and seq (wire) when decoded.
+    MemberRead,
+    // Either end. Every key-down this station's radio sent, at its report, before the other
+    // records the report makes: key (control, DATA or ACK), begin and at, its frames' span on
+    // the air [frame_start, frame_end) on this station's clock (the KeyDownReport's). A control
+    // key-down before a call is recorded under call 0.
+    KeyedSpan,
+};
+
+enum class TraceKey : std::uint8_t { None, Control, Data, Ack };
+
+enum class TraceRead : std::uint8_t {
+    None,
+    Failed,   // nothing decoded
+    Decoded,  // decoded and parsed: ARQ held it, or already had it
+    Refused,  // FEC-decoded, wire would not parse it: a stale or foreign frame, or a bug
 };
 
 enum class TraceScripted : std::uint8_t {
@@ -76,11 +98,14 @@ struct CallTrace {
     std::uint16_t slot = 0;
     std::uint16_t count = 0;   // DataKeyDown: slots; Settled: members decoded
     std::uint16_t failed = 0;  // Settled: members not decoded
-    std::uint32_t seq = 0;     // Member: unwrapped from the transfer's first frame
+    std::uint32_t seq = 0;     // Member: unwrapped from the transfer's first frame; Accepted: wire
     std::uint32_t offset = 0;  // stream-relative (the 8-byte header at 0..7)
     std::uint32_t length = 0;
     TraceDisposition disposition = TraceDisposition::None;
     TraceScripted scripted = TraceScripted::None;
+    TraceRead read = TraceRead::None;    // MemberRead
+    TraceKey key = TraceKey::None;       // KeyedSpan
+    SampleTime begin = kTraceUnsetTime;  // KeyedSpan: its frames' first sample on the air
     bool word_set = false;
     wire::AckWord word{};
 };
