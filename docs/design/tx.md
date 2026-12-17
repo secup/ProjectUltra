@@ -614,7 +614,8 @@ the two max-minus-min differences and cannot decrease. For each checked core of 
 update the allowance to the smaller of its old value and
 `(1 + kLimitTolerance - p - numerical_error) / C`. Include a bound on transform and
 accumulation error. Before every append, check the proposed sums against the tightest
-allowance so far. Keep the next guard immutable. Never append if B exceeds the
+allowance so far. While the burst continues, keep the next guard immutable; a stopped waveform
+that changes a released core's guard reads that core again. Never append if B exceeds the
 allowance. No later success can undo a violation. A complete burst satisfying these
 checks meets every earlier core's bound. A truncated burst has a different transform
 length and endpoint. It needs a separately checked safe stop at each release boundary.
@@ -675,13 +676,14 @@ planned_end, which the peer answers after), so a tail past it has nowhere to go.
 arrive the stream's lookahead keeps the audio a stop reads past every released core; once the last
 frame is in nothing does, so the core whose stop would reach past the burst's end is shortened
 until its stop ends there (`BurstStream::coreLength`), and what is left goes as the natural end.
-Until this rule the last cores' stops could reach up to one tail past the end (5,318 samples
-wideband, 10,610 at 500 Hz), overflowing the key-down (`aStopAfterTheLastFrameEndsInsideTheBurst`).
-A shortened core is shorter than a guard, so its stop lands inside the previous core's right guard,
-which the release invariant keeps immutable: arming that stop reads the previous core again on the
-stopped burst, beside the core and the stop (`everyArmedStopCertifiesOnTheStoppedBurst`: a stop one
-sample, T - 1, T and T + 1 past a full core, a near-limit stretch late in the core before, both
-geometries; every armed stop certifies on the stopped burst read whole).
+Until this rule a stop could reach past the end by T - r samples, where the burst is r samples
+past a whole number of cores and 0 < r < T, the stop's length (5,318 samples wideband, 10,610 at
+500 Hz): at most T - 1, overflowing the key-down (`aStopAfterTheLastFrameEndsInsideTheBurst`).
+A shortened core is shorter than a guard, so its stop replaces part of the previous core's right
+guard: arming that stop reads the previous core again on the stopped burst, beside the core and the
+stop. Only that core: every earlier core is full and its guard ends where the shortened core begins.
+`aShortenedCoresStopRereadsTheCoreBeforeIt` puts the PEP between that core's read on the burst and
+on the stopped burst: the stream refuses the shortened core and stops after the first.
 
 Measured (`aBurstStoppedAtAnyBoundaryCertifiesAndKeepsTheMask`, every OFDM rung of both
 geometries, seeds 7, 11, 23, 31 and 43, each burst stopped at its loudest boundary and at its
