@@ -108,6 +108,8 @@ struct TransferResult {
     // The robust frames the receiver found and decoded, one row per robust modem
     // (phy::kRobustModulations' order: DQPSK, spread).
     std::array<FrameCount, phy::kRobustModulations.size()> receiver_frames{};
+    // The file receiver's call trace (engine/call_trace.hpp), in order: what climbsOf reads.
+    std::vector<engine::CallTrace> receiver_trace;
     // Every call of the cell's scene as the short call study scores it, the scene's order (the
     // fields above are its first call's).
     std::vector<StudyCall> calls;

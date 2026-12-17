@@ -116,4 +116,46 @@ ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
     CHECK(std::ranges::all_of(policy.bound, [](double b) { return b == 0.0; }));
 }
 
+namespace {
+
+// A settled burst at `rung` (descriptor), else at `read` (the rung its members were read at).
+engine::CallTrace settled(std::uint8_t rung, std::uint16_t decoded, std::uint16_t failed,
+                          std::uint8_t read = 0) {
+    engine::CallTrace record{};
+    record.kind = engine::TraceKind::Settled;
+    record.rung = rung == 0 ? kNoRung : RungCode{rung};
+    record.read_rung = read == 0 ? kNoRung : RungCode{read};
+    record.count = decoded;
+    record.failed = failed;
+    return record;
+}
+
+}  // namespace
+
+// 4 4 | 5 (lost members) | 4 | 5 (lost) | 4 4 | 6 (whole) | 5: three climbs to 5 and 6, the two to
+// 5 dropped before a whole burst (the second a repeat), the one to 6 left only after a whole burst.
+ULTRA_TEST(aClimbFailsWhenItDropsBeforeAWholeBurst) {
+    engine::CallTrace other{};
+    other.kind = engine::TraceKind::Covered;
+    const engine::CallTrace records[]{settled(4, 8, 0), other,
+                                      settled(4, 8, 0), settled(5, 3, 5),
+                                      settled(4, 8, 0), settled(5, 0, 8),
+                                      settled(4, 8, 0), settled(4, 8, 0),
+                                      settled(6, 8, 0), settled(5, 6, 2)};
+    const Climbs climbs = climbsOf(records);
+    CHECK(climbs.climbs == 3 && climbs.failed == 2 && climbs.repeated == 1 && climbs.drops == 3);
+    CHECK(climbs.path == "4x2 5x1 4x1 5x1 4x2 6x1 5x1");
+}
+
+// A lost descriptor's burst counts at the rung its members were read at; one read at no rung is
+// left out, and a climb the call ends on has not failed.
+ULTRA_TEST(aBurstOfNoKnownRungIsLeftOut) {
+    const engine::CallTrace records[]{settled(4, 8, 0), settled(0, 0, 8, 5), settled(0, 0, 0),
+                                      settled(5, 2, 6)};
+    const Climbs climbs = climbsOf(records);
+    CHECK(climbs.climbs == 1 && climbs.failed == 0 && climbs.repeated == 0 && climbs.drops == 0);
+    CHECK(climbs.path == "4x1 5x2");
+    CHECK(climbsOf({}).path.empty());
+}
+
 }  // namespace ultra::sweep

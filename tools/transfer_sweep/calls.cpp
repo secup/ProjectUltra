@@ -28,8 +28,9 @@ namespace ultra::sweep {
 namespace {
 
 // The options of whole calls alone.
-constexpr std::array<const char*, 9> kCallOptions{
-    "rung", "geometry", "out", "snr-ba-db", "direction", "level", "level-ba", "slow-fade", "wish"};
+constexpr std::array<const char*, 10> kCallOptions{"rung",      "geometry", "out",      "snr-ba-db",
+                                                   "direction", "level",    "level-ba", "slow-fade",
+                                                   "wish",      "timeline"};
 
 std::optional<std::vector<engine::ScriptedWish>> wishesOf(const std::string& text) {
     const auto items = parseList(text);
@@ -76,6 +77,7 @@ struct CellResult {
 
 struct CallDetail {
     std::string histogram;
+    Climbs climbs;
     std::string level = "none";
     double shannon_bps = 0.0;
 };
@@ -90,8 +92,10 @@ void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
         detail << row << ',' << cell.paths[0].snr_db << ',' << plan.first_seed + i << ','
                << sample.elapsed_s << ',';
         if (sample.connect_s) detail << *sample.connect_s;
-        detail << ',' << sample.delivered_bytes << ',' << details[i].histogram << ',' << plan.arm
-               << ',' << policy << ',';
+        const Climbs& climbs = details[i].climbs;
+        detail << ',' << sample.delivered_bytes << ',' << details[i].histogram << ','
+               << climbs.climbs << ',' << climbs.failed << ',' << climbs.repeated << ','
+               << climbs.drops << ',' << climbs.path << ',' << plan.arm << ',' << policy << ',';
         writeCellColumns(detail, cell);
         detail << ',' << kGeometry << ',' << details[i].level << '\n';
     }
@@ -115,10 +119,12 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         }
         const auto run = runTransfer(call, seed, &events);
         details[i].histogram = rungHistogram(events);
+        details[i].climbs = climbsOf(run.receiver_trace);
         auto& sample = samples[i];
         sample.elapsed_s = run.elapsed_s;
         if (run.connected_s > 0.0) sample.connect_s = run.connected_s;
         if (run.delivered) sample.delivered_bytes = cell.file_bytes;
+        if (!plan.timeline) return;
         const auto name = std::to_string(row) + "-" + std::to_string(seed) + ".csv";
         std::ofstream log(plan.output / name);
         if (!writeRecords(log, events, cell.file_bytes))
@@ -172,7 +178,7 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
         if (stray)
             return Refusal{
                 "--rung, --geometry, --out, --snr-ba-db, --direction, --level, --level-ba, "
-                "--slow-fade and --wish belong to whole calls: they need --arm"};
+                "--slow-fade, --wish and --timeline belong to whole calls: they need --arm"};
         return std::nullopt;
     }
     if (!options.contains("rung") || !options.contains("out") || options.at("out").empty())
@@ -181,6 +187,10 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
         return Refusal{"--geometry wide: the engine's calls are wideband"};
     plan.arm = options.at("arm");
     plan.output = options.at("out");
+    if (const auto found = options.find("timeline"); found != options.end()) {
+        if (found->second != "0" && found->second != "1") return Refusal{"--timeline 0|1"};
+        plan.timeline = found->second == "1";
+    }
     if (plan.arm != "hold" && plan.arm != "commands") return Refusal{"--arm hold|commands"};
     if (!options.contains("jobs")) plan.jobs = defaultJobs();
     if (!options.contains("seed")) plan.first_seed = 1001;
@@ -223,7 +233,8 @@ int measureCalls(const Plan& plan) {
     std::vector<CellResult> rows;
     std::ofstream detail(plan.output / "calls.csv");
     if (!detail) return 2;
-    detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs,arm,policy,"
+    detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs,climbs,"
+              "failed_climbs,repeated_climbs,drops,settled_rungs,arm,policy,"
            << kCellColumns << ",geometry,level_trace\n"
            << std::setprecision(17);
     bool short_row = false;

@@ -113,7 +113,8 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
 - S5: the controller is built (#233, #237) and runs in `transfer_sweep --arm commands` on a
   provisional policy (C one member, H 60 s, no climb bound; rate.md, Evidence required for S5).
   Next: S5a, commands against hold on AWGN, Good and Moderate and on level steps, then on slow
-  fades once `--slow-fade` lands (Codex). The calibration campaigns (the burst replay for the
+  fades once `--slow-fade` lands (Codex). Each call's climbs (failed and repeated, from the
+  receiver's settled bursts) are in `calls.csv`; per-call records only with `--timeline 1`. The calibration campaigns (the burst replay for the
   bound, H, C_sr) follow only where the A/B shows they matter (Mac).
 - The air audit (the user's request, 2026-12-16): every transfer's time and every DATA member
   accounted for against what the radios did (`Air::spans`, sim.md, The air's record): false ACKs,

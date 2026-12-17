@@ -5,6 +5,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 #include "rx/rx_event.hpp"
 #include "transfer_sweep/accounting.hpp"
@@ -93,6 +94,45 @@ std::string rungHistogram(std::span<const Record> records) {
         out << i << '=' << sent[i];
     }
     return out.str();
+}
+
+Climbs climbsOf(std::span<const engine::CallTrace> receiver) {
+    struct Run {
+        std::uint8_t rung;
+        int bursts;
+        bool whole;  // a burst of the run settled with every member decoded
+    };
+    std::vector<Run> runs;
+    for (const engine::CallTrace& record : receiver) {
+        if (record.kind != engine::TraceKind::Settled) continue;
+        const RungCode rung = record.rung != kNoRung ? record.rung : record.read_rung;
+        if (rung == kNoRung) continue;
+        if (runs.empty() || runs.back().rung != rung.value) runs.push_back({rung.value, 0, false});
+        ++runs.back().bursts;
+        runs.back().whole = runs.back().whole || (record.failed == 0 && record.count > 0);
+    }
+    Climbs out;
+    std::array<bool, kMaxRungCode + 1> failed_at{};
+    for (std::size_t i = 1; i < runs.size(); ++i) {
+        const Run& run = runs[i];
+        if (run.rung < runs[i - 1].rung) {
+            ++out.drops;
+            continue;
+        }
+        ++out.climbs;
+        if (failed_at.at(run.rung)) ++out.repeated;
+        if (i + 1 < runs.size() && runs[i + 1].rung < run.rung && !run.whole) {
+            ++out.failed;
+            failed_at.at(run.rung) = true;
+        }
+    }
+    std::ostringstream path;
+    for (const Run& run : runs) {
+        if (path.tellp() > 0) path << ' ';
+        path << static_cast<unsigned>(run.rung) << 'x' << run.bursts;
+    }
+    out.path = path.str();
+    return out;
 }
 
 bool writeRecords(std::ostream& output, std::span<const Record> records, std::size_t file_bytes) {

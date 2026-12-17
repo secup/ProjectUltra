@@ -49,7 +49,8 @@ class SweepPlan(unittest.TestCase):
                      {"rung": "260"}, {"seeds": "4"}, {"seed": "54197"},
                      {"seed": "55400"}, {"seeds": str(2**64 - 1)}, {"arm": "auto"},
                      {"arm": None}, {"snr-db": "3,3"}, {"out": None},
-                     {"snr-ba-db": "26"}, {"direction": "ab,ab"}, {"level": "1:0,0:-3"}):
+                     {"snr-ba-db": "26"}, {"direction": "ab,ab"}, {"level": "1:0,0:-3"},
+                     {"timeline": "2"}):
             with self.subTest(case=case):
                 run_arm(self.folder, 2, **case)
                 self.assertFalse(self.folder.exists())
@@ -103,9 +104,22 @@ class SweepPlan(unittest.TestCase):
                 self.assertAlmostEqual(float(cell["shannon_bps"]), ceiling)
         self.assertEqual(traces["hold"], traces["commands"])
 
+    def test_writes_only_the_two_tables_without_a_timeline(self):
+        run_arm(self.folder)
+        self.assertEqual({path.name for path in self.folder.iterdir()},
+                         {"summary.csv", "calls.csv"})
+        with (self.folder / "calls.csv").open(newline="") as stream:
+            calls = list(csv.DictReader(stream))
+        self.assertEqual(len(calls), 10)
+        for call in calls:
+            # 0.02 s: no burst settles, so no climb and no rung.
+            self.assertEqual([call[key] for key in ("climbs", "failed_climbs",
+                                                    "repeated_climbs", "drops",
+                                                    "settled_rungs")], ["0", "0", "0", "0", ""])
+
     def test_records_custom_seed_block_and_radio_settings(self):
         run_arm(self.folder, arm="commands", seed="1397", vox="1", direction="ba",
-                level="0:0,1:-6", **{"snr-db": "3", "snr-ba-db": "-2", "dial-hz": "7.3",
+                level="0:0,1:-6", timeline="1", **{"snr-db": "3", "snr-ba-db": "-2", "dial-hz": "7.3",
                                      "clock-ppm": "100"})
         with (self.folder / "summary.csv").open(newline="") as stream:
             row, = csv.DictReader(stream)
@@ -134,8 +148,8 @@ class WholeCalls(unittest.TestCase):
         directory = TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         cls.root = Path(directory.name)
-        run_arm(cls.root / "a", 3, require="1", jobs="1")
-        run_arm(cls.root / "b", arm="commands")
+        run_arm(cls.root / "a", 3, require="1", jobs="1", timeline="1")
+        run_arm(cls.root / "b", arm="commands", timeline="1")
 
     def copy_pair(self):
         directory = TemporaryDirectory()

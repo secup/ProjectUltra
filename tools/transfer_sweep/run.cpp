@@ -27,6 +27,9 @@ namespace ultra::sweep {
 namespace {
 
 constexpr SampleTime kChunk = 4800;  // the air runs this long between looks at the events
+// The call trace's room between looks: a chunk's records are a burst's members at most, so a lost
+// record, which would leave the trace a different call's, is a fault.
+constexpr std::size_t kTraceCapacity = 4096;
 
 // One end's view of the transfer, from its events, on its own card's clock.
 struct End {
@@ -50,6 +53,7 @@ struct End {
     int keydowns_since_answered = 0;
     std::vector<SampleTime> unanswered;        // decoded words that answered nothing: their starts
     std::vector<engine::StationEvent> events;  // every one, in poll order (the study's calls)
+    std::vector<engine::CallTrace> traces;     // the station's call trace, in order
 
     void take(engine::StationCore& core, char station, std::vector<Record>* log) {
         std::array<engine::StationEvent, 16> polled{};
@@ -63,6 +67,10 @@ struct End {
                 events.push_back(event);
             }
         }
+        std::array<engine::CallTrace, 64> records{};
+        while (const std::size_t n = core.takeTraces(records))
+            traces.insert(traces.end(), records.begin(), records.begin() + n);
+        if (core.traceOverflowed()) throw std::runtime_error("call trace overflowed");
     }
 
     void file(const engine::StationEvent& event) {
@@ -280,6 +288,7 @@ SceneStations stationsOf(const TransferCell& cell, const Scene& scene,
         settings.ofdm_rate = cell.ofdm_rate;
         if (i == scene.calls.front().callee) settings.scripted_ofdm_wishes = cell.wishes;
         settings.short_attempts = cell.short_attempts.at(callsIn(scene, i) ? 0 : 1);
+        settings.trace_capacity = kTraceCapacity;
         made.settings.push_back(settings);
         made.stations.push_back(std::make_unique<Station>(settings));
         made.clients.push_back(made.stations.back().get());
@@ -337,6 +346,7 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
     const bool matches = std::ranges::any_of(
         runs[receiver].taken, [&files](const auto& taken) { return taken == files.front(); });
     auto result = resultOf(ends[sender], ends[receiver], ppm, matches);
+    result.receiver_trace = std::move(ends[receiver].traces);
     result.elapsed_s = elapsedS(result, ends[sender], ends[receiver], ppm[1], limit);
     for (std::size_t k = 0; k < scene.calls.size(); ++k)
         result.calls.push_back(studyCall(runs, scene.calls[k], files[k]));

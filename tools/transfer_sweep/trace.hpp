@@ -8,6 +8,7 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "engine/call_trace.hpp"
 #include "engine/station_core.hpp"
 
 namespace ultra::sweep {
@@ -54,6 +55,22 @@ Record observe(const engine::StationEvent& event, char station);
 
 // One count per DATA key-down. Missing transmission metadata stays missing.
 std::string rungHistogram(std::span<const Record> records);
+
+// The receiver's rate climbs over one call (rate.md, Evidence required for S5), from its settled
+// bursts in order (engine::TraceKind::Settled): each at its descriptor's rung, else the rung its
+// members were read at; a burst with neither is left out. A climb is a burst at a higher rung than
+// the burst before it, a drop one at a lower. A climb fails when the next move drops from its rung
+// before any burst there settled whole (every member decoded); a repeated climb goes back to a
+// rung where one failed. These are what the bound and C_retry answer to.
+struct Climbs {
+    int climbs = 0;
+    int failed = 0;
+    int repeated = 0;
+    int drops = 0;
+    std::string path;  // each rung's run of bursts in order, "4x3 5x2 6x1"; blank if none
+};
+
+Climbs climbsOf(std::span<const engine::CallTrace> receiver);
 
 // Records are in poll order. Each timestamp is on the indicated station's
 // clock. Covered stream ranges become disjoint, half-open file intervals.
