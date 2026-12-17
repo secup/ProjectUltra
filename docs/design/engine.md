@@ -639,6 +639,19 @@ The sender (A) records:
   verdict per turn.
 
 The receiver (B) records:
+- **MemberRead**: each DATA member of a burst as it was read, before that event's Accepted: the
+  burst, its slot among the burst's members (the descriptor not counted, so it lines up with the
+  sender's Member slots), and its reading: failed (nothing decoded), decoded (with its epoch and
+  seq as on the wire; ARQ newly held it, or already had it), or refused (FEC-decoded, but wire would
+  not parse the block). A refused member is a stale or foreign frame or a bug, never a channel loss:
+  an audit counts it apart and any nonzero count is investigated.
+- **Accepted**: each frame ARQ newly held, in order or ahead of a gap, with the burst it was read
+  in, its epoch, its seq as on the wire and its stream interval; a frame staged under an epoch not
+  yet adopted is accepted at the adoption. Every later ACK claims it, as the cumulative point or a
+  mask bit, so a tool checks an ACK's claim against the union of what was accepted before the ACK
+  keyed (the call harness's false-ACK test). Covered is the in-order part of the same bytes and
+  can lag it across a gap. Seqs an adoption abandons are claimed by no ACK: the sender re-cut their
+  bytes under the new epoch.
 - **Covered**: each stream interval ARQ delivered, with the burst it was read in.
 - **Settled**: each burst it closed (one per closing event, answered or not): its local burst number,
   the chirp's sync less the input latency (on B's air clock), the rung its members were read at, the
