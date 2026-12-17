@@ -117,19 +117,24 @@ std::size_t BurstStream::limitReadyJoins() {
     return stretches.size();
 }
 
-// The stop at the end of the core [start, start + length): the core and the stop read in double on
-// the stopped burst (the released audio, the stop, then silence), and B with the stop appended,
-// within what every read allows. Ready in pending_stop_.
+// The stop at the end of the core [start, start + length): read in double on the stopped burst (the
+// released audio, the stop, then silence) are the core, the stop and, when the core is shorter than
+// a guard, the core before it, whose right guard the stop then replaces; and B with the stop
+// appended, within what every read allows. Ready in pending_stop_.
 bool BurstStream::armStop(std::size_t start, std::size_t length, const ReleaseBound& bound) {
     const std::size_t boundary = start + length;
     pending_stop_ = stopTail(audio_, boundary, taps_);
-    const std::size_t from = saturatingLess(start, kCertifiedGuard);
+    const bool reaches_previous = length < kCertifiedGuard && start >= kCertifiedCore;
+    const std::size_t first = reaches_previous ? start - kCertifiedCore : start;
+    const std::size_t from = saturatingLess(first, kCertifiedGuard);
     std::vector<float> stopped(audio_.begin() + static_cast<std::ptrdiff_t>(from),
                                audio_.begin() + static_cast<std::ptrdiff_t>(boundary));
     stopped.insert(stopped.end(), pending_stop_.begin(), pending_stop_.end());
+    std::vector<std::pair<std::size_t, std::size_t>> reads{{start, length},
+                                                           {boundary, pending_stop_.size()}};
+    if (reaches_previous) reads.emplace_back(first, kCertifiedCore);
     ReleaseBound with_stop = bound;
-    for (const auto& [at, span] :
-         {std::pair{start, length}, std::pair{boundary, pending_stop_.size()}}) {
+    for (const auto& [at, span] : reads) {
         const CoreRead read = readCore(stopped, at - from, span, peak_);
         with_stop.noteCore(read.peak, certifiedFactor(), read.error);
     }
@@ -141,13 +146,25 @@ BurstStream::Next BurstStream::ending(Step step) {
     return {.step = step, .samples = step == Step::Stop ? armed_ : std::vector<float>{}};
 }
 
+// The next core's length: kCertifiedCore, or what is left once every frame is in. A stop must end
+// inside the burst, whose announced length is the key-down's (the peer answers after it): while
+// frames arrive the lookahead leaves stop_need_ past every core, but once they are all in a core
+// whose stop would reach past the end is shortened so its stop ends there, and the rest goes as the
+// natural end. A stop is no longer than a core, so a shortened core is never empty.
+std::size_t BurstStream::coreLength(bool all_final) const {
+    if (!all_final) return kCertifiedCore;
+    const std::size_t left = audio_.size() - released_;
+    const std::size_t stop = stopTailSamples(taps_.size());
+    if (left <= kCertifiedCore) return left;
+    return kCertifiedCore + stop > left ? left - stop : kCertifiedCore;
+}
+
 BurstStream::Next BurstStream::next() {
     if (ended_) return {.step = Step::End, .samples = {}};
     const std::size_t stretches = limitReadyJoins();
     const bool all_final = finished_ && limited_ == stretches;
     if (all_final && released_ == audio_.size()) return ending(Step::End);
-    const std::size_t length =
-        all_final ? std::min(kCertifiedCore, audio_.size() - released_) : kCertifiedCore;
+    const std::size_t length = coreLength(all_final);
     const std::size_t boundary = released_ + length;
     const bool natural_end = all_final && boundary == audio_.size();
     if (!all_final &&
