@@ -85,6 +85,17 @@ def reseal(old_hex):
     return bytes(seal(content, key, whiten_keyed)).hex()
 
 
+def reseal_with(old_hex, at, value):
+    """reseal, with content byte `at` set to `value` before the keyed seal (same pair key)."""
+    old = list(bytes.fromhex(old_hex))
+    n = len(old) - 4
+    content = whiten_fixed(old[:n])
+    key = crc32c(old[:n]) ^ int.from_bytes(bytes(old[n:]), "big")
+    assert seal(content, key, whiten_fixed) == old
+    content[at] = value
+    return bytes(content).hex(), bytes(seal(content, key, whiten_keyed)).hex()
+
+
 def main():
     key = old_vector_key()
     print("zero stream, 16:", bytes(seal([0] * 16, 0, whiten_keyed)[:16]).hex())
@@ -94,6 +105,11 @@ def main():
     print("  byte 8 = 9:   ", bytes(seal(ten[:8] + [9, 9], 0, whiten_keyed)).hex())
     connect = "53c3bc389d6ca30e7570e2dc3d9ce02415a596ed34546b965006911395a6aa72be14160ee805ebcb"
     print("Connect:        ", reseal(connect))
+    # The Connect's waveform mask (content byte 19) as senders build it: DPSK and spread, bit 0
+    # reserved.
+    content, block = reseal_with(connect, 19, 0x0A)
+    print("Connect content:", content)
+    print("Connect, 0x0A:  ", block)
     print("descriptor:     ", reseal("5ac2be389d6ca30e752fb79434ff6824e30911a6"))
 
 

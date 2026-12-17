@@ -144,6 +144,12 @@ void packControl(const ControlFrame& frame, std::span<std::uint8_t> out);
 // one the session cannot use: rate and link judge that, never wire.
 std::optional<ControlFrame> parseControl(std::span<const std::uint8_t> in);
 
+// Whether a Connect's or ShortConnect's waveform mask is one a sender could key: a bit per
+// `Waveform` and none past the last; bit 0 names no waveform, so it is reserved and refused.
+constexpr bool validWaveformMask(std::uint8_t mask) {
+    return mask < (1U << kWaveformMaskBits) && (mask & 1U) == 0;
+}
+
 // The SNR scale of ConnectAck and ModeChange: (dB + 20) x 4 in a byte. A value beyond the scale
 // is sent as its end.
 inline constexpr float kMinFrameSnrDb = -20.0F;
