@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <utility>
@@ -153,51 +154,45 @@ void fitPair(const OfdmCells& cells, std::span<const dsp::Complex> lts, double s
     }
 }
 
-// The next fit's weights from a reading: 1 / each carrier's noise (noisePerCarrier), the largest
-// weight 1, each noise at least the cells' rounding of the pair's mean power (a guard against a
-// zero divisor, not a cap on one carrier's leverage). All 1 where the noise reads flat, or gives
-// no reading.
-std::vector<double> weightsOf(const OfdmCells& cells, const LtsReading& reading) {
-    const std::size_t carriers = cells.carriers;
-    const std::vector<double> noise = noisePerCarrier(reading);
-    std::vector<double> weight(carriers, 1.0);
-    if (noise.size() != carriers) return weight;
-    double power = 0.0;
-    for (std::size_t c = 0; c < carriers; ++c)
-        power += 0.5 * (std::norm(std::complex<double>(cells.at(0, c))) +
-                        std::norm(std::complex<double>(cells.at(1, c))));
-    const double epsilon = std::numeric_limits<float>::epsilon();
-    const double floor = epsilon * epsilon * power / static_cast<double>(carriers);
-    double least = std::numeric_limits<double>::infinity();
-    for (const double n : noise)
-        least = std::min(least, std::max(n, floor));
-    if (!(least > 0.0)) return weight;
-    for (std::size_t c = 0; c < carriers; ++c)
-        weight[c] = least / std::max(noise[c], floor);
-    return weight;
-}
-
-// Each carrier's weight 1 / its pair's power (the largest 1), each power at least the cells'
-// rounding of the pair's mean power: every product then counts for at most one carrier.
-std::vector<double> boundedWeights(const OfdmCells& cells) {
-    const std::size_t carriers = cells.carriers;
-    std::vector<double> power(carriers);
-    double total = 0.0;
-    for (std::size_t c = 0; c < carriers; ++c) {
+// Each carrier's LTS pair power, (|y0|^2 + |y1|^2) / 2.
+std::vector<double> pairPowers(const OfdmCells& cells) {
+    std::vector<double> power(cells.carriers);
+    for (std::size_t c = 0; c < cells.carriers; ++c)
         power[c] = 0.5 * (std::norm(std::complex<double>(cells.at(0, c))) +
                           std::norm(std::complex<double>(cells.at(1, c))));
-        total += power[c];
-    }
+    return power;
+}
+
+// Each carrier's weight 1 / its x, the largest 1, each x at least the cells' rounding of the
+// pair's mean power (a guard against a zero divisor). All 1 where nothing reads above it.
+std::vector<double> inverseWeights(const OfdmCells& cells, std::span<const double> x) {
+    const std::size_t carriers = cells.carriers;
+    const std::vector<double> power = pairPowers(cells);
+    const double total = std::accumulate(power.begin(), power.end(), 0.0);
     std::vector<double> weight(carriers, 1.0);
     const double epsilon = std::numeric_limits<float>::epsilon();
     const double floor = epsilon * epsilon * total / static_cast<double>(carriers);
     double least = std::numeric_limits<double>::infinity();
-    for (const double p : power)
-        least = std::min(least, std::max(p, floor));
+    for (const double v : x)
+        least = std::min(least, std::max(v, floor));
     if (!(least > 0.0)) return weight;
     for (std::size_t c = 0; c < carriers; ++c)
-        weight[c] = least / std::max(power[c], floor);
+        weight[c] = least / std::max(x[c], floor);
     return weight;
+}
+
+// The next fit's weights from a reading: 1 / each carrier's noise (noisePerCarrier), not a cap
+// on one carrier's leverage. All 1 where the noise reads flat, or gives no reading.
+std::vector<double> weightsOf(const OfdmCells& cells, const LtsReading& reading) {
+    const std::vector<double> noise = noisePerCarrier(reading);
+    if (noise.size() != cells.carriers) return std::vector<double>(cells.carriers, 1.0);
+    return inverseWeights(cells, noise);
+}
+
+// Each carrier's weight 1 / its pair's power: every product |y1 conj(y0)| <= its pair's power
+// then counts for at most one carrier.
+std::vector<double> boundedWeights(const OfdmCells& cells) {
+    return inverseWeights(cells, pairPowers(cells));
 }
 
 }  // namespace

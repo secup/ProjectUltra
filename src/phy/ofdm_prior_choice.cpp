@@ -70,13 +70,10 @@ std::vector<double> predictionErrors(const OfdmTables& tables, const OfdmCells& 
     const Prepared prepared = prepare(tables, cells, inputs);
     CellEstimator cell(prepared.observations, prepared.r, prepared.power, inputs.observations);
     std::vector<double> errors;
-    for (std::size_t i = 0; i < prepared.observations.size(); ++i) {
-        const Observation& o = prepared.observations[i];
-        if (o.half_symbol < 2 * kLtsSymbols) continue;  // the LTS pair's mean: not a data symbol
-        std::complex<double> value;
-        cell.estimate(o.half_symbol, o.carrier, value, i);
-        errors.push_back(o.noise > 0.0 ? std::norm(o.value - value) / o.noise : 0.0);
-    }
+    prior::leaveOneOut(
+        prepared, cell, [&](const Observation& o, std::complex<double> value, double) {
+            errors.push_back(o.noise > 0.0 ? std::norm(o.value - value) / o.noise : 0.0);
+        });
     return errors;
 }
 

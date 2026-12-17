@@ -35,9 +35,11 @@ struct CellStatistic {
     float g = 0.0F;
 };
 
-// The cell's bit LLRs (llrs.size() == bits, MSB first): each point's log-likelihood
-// 2 Re(conj(s) z) - g |s|^2, marginalised exactly over the points. `metric` is the caller's
-// workspace, points.size() long, so the call allocates nothing.
+// The cell's bit LLRs, MSB first: each point's log-likelihood 2 Re(conj(s) z) - g |s|^2,
+// marginalised exactly over the points. A frame's partial last cell asks for fewer than `bits`:
+// the modulator fills a label MSB first and sends the rest 0, so only the points whose labels end
+// in those zeros are hypotheses, each by its leading bits. `metric` is the caller's workspace,
+// points.size() long, so a full cell allocates nothing.
 void cellLlrs(const Constellation& constellation, const CellStatistic& cell,
               std::span<double> metric, std::span<float> llrs);
 
