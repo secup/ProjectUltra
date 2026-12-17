@@ -6,6 +6,7 @@
 #include <memory>
 #include <utility>
 
+#include "rx/data_shape.hpp"
 #include "rx/robust_receiver.hpp"
 
 namespace ultra::rx {
@@ -71,13 +72,34 @@ void RobustReceiver::armBurst(Candidate& candidate,
     expectBurst(candidate);
 }
 
-bool RobustReceiver::advanceOfdm(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
-    // Keep pace with the stream even while a longer control frame is possible. Until
-    // its CRC is known, neither an event nor a channel reservation may escape.
-    if (!candidate.ofdm) return true;  // advance() calls this only with a burst armed
-    auto& burst = *candidate.ofdm;
-    while (auto event = burst.next(history_, static_cast<std::size_t>(history_start_), ended))
+// A frame shape the chirp's own frame is read as: every shape, but under an OFDM anchor a DATA
+// shape only once the descriptor is lost, and only one the expectation lists. A Connect retry or
+// Disconnect can have the very same chirp and order as the expected burst; a sender that stepped
+// down across the boundary unheard flipped its mark twice (4 -> 3 -> 2) and heads its robust burst
+// in the OFDM order (rate.md, The crossing and the connect pick). A heard OFDM burst costs no
+// robust DATA read.
+bool RobustReceiver::readableUnderAnchor(const Candidate& candidate,
+                                         const RobustShape& shape) const {
+    if (!candidate.ofdm || !isDataShape(shape.modulation, shape.code)) return true;
+    return !candidate.ahead.empty() &&
+           candidate.ahead.front().kind == RxEventKind::DescriptorLost &&
+           burstShaped(candidate, shape).has_value();
+}
+
+// The anchored burst's decisions so far, held until the chirp's own frame is decided: keeps pace
+// with the stream while a longer control frame is possible.
+void RobustReceiver::readOfdm(Candidate& candidate, bool ended) {
+    if (!candidate.ofdm) return;
+    while (auto event =
+               candidate.ofdm->next(history_, static_cast<std::size_t>(history_start_), ended))
         candidate.ahead.push_back(std::move(*event));
+}
+
+bool RobustReceiver::advanceOfdm(Candidate& candidate, std::vector<RxEvent>& events) {
+    // Until the chirp's own frame is decided (a control's CRC known), neither an event nor a
+    // channel reservation may escape.
+    if (!candidate.ofdm) return true;  // advance() reads the burst and calls this only when armed
+    const auto& burst = *candidate.ofdm;
     if (!candidate.first_decided) return false;
     for (RxEvent& event : candidate.ahead) {
         if (event.kind == RxEventKind::FrameDecoded ||
