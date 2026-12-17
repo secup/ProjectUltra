@@ -23,13 +23,6 @@ namespace ultra::engine {
 
 namespace {
 
-// A rung an ACK may name for this call: none, or a catalog rung whose block is the call's (its
-// frames go there as they were cut).
-bool isOfdm(RungCode rung) {
-    const Rung* entry = rungOfCode(rung);
-    return entry != nullptr && entry->waveform == Waveform::Ofdm;
-}
-
 // A command the call can obey: none, or a rung on the call's side of the crossing (an OFDM call
 // re-cuts at an OFDM rung of another block; the robust rungs share one block; the crossing
 // between them is M5 S6).
@@ -40,9 +33,7 @@ bool obeyable(RungCode rung, bool ofdm_call) {
 
 // The slowest rung on the call's side: where unheard turns stop stepping down.
 RungCode floorRung(bool ofdm_call) {
-    for (const Rung& rung : kRungs)
-        if (isOfdm(rung.code) == ofdm_call) return rung.code;
-    return RungCode{1};
+    return ofdm_call ? kOfdmRungCodes.front() : kRobustRungCodes.front();
 }
 
 sync::ChirpOrder orderOf(bool mark) {

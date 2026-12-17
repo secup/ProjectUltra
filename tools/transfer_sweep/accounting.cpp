@@ -40,7 +40,7 @@ std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offs
 
 std::optional<Ceilings> ceilings(const phy::OfdmGeometry& geometry, RungCode code, double snr_db) {
     const Rung* rung = rungOfCode(code);
-    if (rung == nullptr || rung->waveform != Waveform::Ofdm ||
+    if (rung == nullptr || !isOfdm(*rung) ||
         (geometry != phy::kWideOfdm && geometry != phy::kNarrowOfdm))
         return std::nullopt;
     // Channel SNR is PEP over 3 kHz of noise. Scale the noise to the occupied

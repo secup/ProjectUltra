@@ -19,7 +19,7 @@ inline constexpr std::size_t kDataInfoBits = 480;
 // The data frame's shape on a robust rung: kDataInfoBits at the rung's code rate
 // (docs/design/rx.md, Data shapes).
 constexpr RobustShape robustDataShape(const Rung& rung) {
-    assert(rung.waveform != Waveform::Ofdm);
+    assert(!isOfdm(rung));
     return {.modulation = rung.modulation,
             .code = {.info_bits = kDataInfoBits,
                      .air_bits = kDataInfoBits * rung.rate.denominator / rung.rate.numerator}};
@@ -30,7 +30,7 @@ constexpr RobustShape robustDataShape(const Rung& rung) {
 // carries rounded down to whole bytes (wire's blocks are bytes). The one copy of rung -> code: rx,
 // the engine and the tools read it here.
 constexpr fec::CodeSpec ofdmDataCode(const Rung& rung, std::size_t cells = phy::kOfdmMemberCells) {
-    assert(rung.waveform == Waveform::Ofdm);
+    assert(isOfdm(rung));
     const std::size_t air = cells * static_cast<std::size_t>(bitsPerSymbol(rung.modulation));
     return {.info_bits = air * rung.rate.numerator / rung.rate.denominator / 8 * 8,
             .air_bits = air};

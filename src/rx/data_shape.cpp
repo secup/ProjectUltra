@@ -12,11 +12,11 @@ namespace ultra::rx {
 std::optional<RungCode> rungOfShape(Modulation modulation, const fec::CodeSpec& code) {
     const RobustShape read{.modulation = modulation, .code = code};
     for (const Rung& rung : kRungs) {
-        if (rung.waveform == Waveform::Ofdm) continue;
+        if (isOfdm(rung)) continue;
         if (sameShape(read, robustDataShape(rung))) return rung.code;
     }
     for (const Rung& rung : kRungs) {
-        if (rung.waveform != Waveform::Ofdm || rung.modulation != modulation) continue;
+        if (!isOfdm(rung) || rung.modulation != modulation) continue;
         const fec::CodeSpec ofdm = ofdmDataCode(rung);
         if (ofdm == code) return rung.code;
     }
@@ -25,7 +25,7 @@ std::optional<RungCode> rungOfShape(Modulation modulation, const fec::CodeSpec& 
 
 std::optional<OfdmDataShape> ofdmDataShape(const phy::OfdmGeometry& geometry, RungCode rung) {
     const Rung* entry = rungOfCode(rung);
-    if (entry == nullptr || entry->waveform != Waveform::Ofdm) return std::nullopt;
+    if (entry == nullptr || !isOfdm(*entry)) return std::nullopt;
     const fec::CodeSpec code = ofdmDataCode(*entry);
     const std::optional<phy::OfdmShape> shape = phy::ofdmShape(geometry, rung, code.air_bits);
     if (!shape) return std::nullopt;

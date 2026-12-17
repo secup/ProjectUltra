@@ -22,27 +22,16 @@ struct CarrierEvidence {
     std::uint16_t erased = 0;
 };
 
-// OFDM DATA rungs in catalog order. Use the same index for configuration
-// powers and for each member's information per coded bit.
-inline constexpr auto kOfdmDataRungs = [] {
-    constexpr auto kCount = std::ranges::count(kRungs, Waveform::Ofdm, &Rung::waveform);
-    std::array<RungCode, static_cast<std::size_t>(kCount)> codes{};
-    std::size_t i = 0;
-    for (const Rung& rung : kRungs)
-        if (rung.waveform == Waveform::Ofdm) codes[i++] = rung.code;
-    return codes;
-}();
-
 // Every target rung's information unavailable.
-constexpr std::array<double, kOfdmDataRungs.size()> unavailableInformation() {
-    std::array<double, kOfdmDataRungs.size()> values{};
+constexpr std::array<double, kOfdmRungCodes.size()> unavailableInformation() {
+    std::array<double, kOfdmRungCodes.size()> values{};
     values.fill(std::numeric_limits<double>::quiet_NaN());
     return values;
 }
 
 struct MemberInformation {
     // NaN is unavailable. An all-erased member has ten measured zeros.
-    std::array<double, kOfdmDataRungs.size()> per_bit = unavailableInformation();
+    std::array<double, kOfdmRungCodes.size()> per_bit = unavailableInformation();
     std::uint32_t censored_cells = 0;
 };
 

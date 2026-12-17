@@ -14,7 +14,7 @@ namespace ultra::rate {
 
 class OfdmReducer final : public rx::DataReducer {
    public:
-    // At configuration, copy one power table per phy::kOfdmDataRungs entry.
+    // At configuration, copy one power table per kOfdmRungCodes entry.
     static std::optional<OfdmReducer> make(const phy::OfdmGeometry& geometry,
                                            std::span<const phy::OfdmPowers> powers);
 

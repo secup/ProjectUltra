@@ -9,7 +9,7 @@ namespace ultra::engine {
 namespace {
 
 bool isOfdmDataRung(RungCode rung) {
-    for (const RungCode ofdm : phy::kOfdmDataRungs)
+    for (const RungCode ofdm : kOfdmRungCodes)
         if (ofdm == rung) return true;
     return false;
 }
