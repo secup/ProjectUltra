@@ -6,8 +6,9 @@ import collections
 import functools
 import math
 import os
-from statistics import NormalDist
-from typing import NamedTuple
+from fractions import Fraction
+from statistics import NormalDist, fmean
+from typing import NamedTuple, Union
 
 RESAMPLES = 10000
 SPLITMIX_STATE = 68801  # the default start, the R1 campaign's (its seeds run 67801-68800)
@@ -181,31 +182,41 @@ def seed_blocks(blocks, state=SPLITMIX_STATE):
 
 
 class PairedMean(NamedTuple):
-    estimate: float
-    low_025: float
-    high_975: float
-    upper_95: float
+    estimate: Union[float, Fraction]
+    low_025: Union[float, Fraction]
+    high_975: Union[float, Fraction]
+    upper_95: Union[float, Fraction]
 
 
 def stratified_paired_interval(cells, state, draws=RESAMPLES):
     """Mean of cell means, its central 95 % bootstrap interval and one-sided 95 % upper limit.
     One paired difference per whole seed. Give cells in fixed order, seeds in fixed order within
-    each. Successive SplitMix64 outputs from state start each cell's own stream."""
+    each. Successive SplitMix64 outputs from state start each cell's own stream. A table of
+    Fractions gives exact means and bounds, including when opposite differences cancel."""
     if not cells or any(not cell or not all(map(math.isfinite, cell)) for cell in cells):
         raise ValueError("expected nonempty cells of finite paired differences")
     if type(state) is not int or not 0 <= state <= MASK_64:
         raise ValueError("expected an unsigned 64-bit state")
     if type(draws) is not int or draws < 1:
         raise ValueError("expected a positive integer draw count")
+    exact = all(isinstance(x, Fraction) for c in cells for x in c)
+    if exact:
+        # Each contribution x / cell size is an integer in this common unit. Sum those
+        # integers during resampling and restore the denominator only after ranking.
+        unit = math.lcm(*(len(c) * x.denominator for c in cells for x in c))
+        cells = [[x.numerator * (unit // (len(c) * x.denominator)) for x in c] for c in cells]
+    combine = sum if exact else fmean
     states = splitmix64(state)
     means = []
     for cell in cells:
-        n = len(cell)
-        rows = _index_rows(n, next(states), draws)
-        means.append([math.fsum(map(cell.__getitem__, row)) / n for row in rows])
-    estimate = math.fsum(math.fsum(cell) / len(cell) for cell in cells) / len(cells)
-    samples = sorted(math.fsum(row) / len(cells) for row in zip(*means))
-    return PairedMean(estimate, *nominal_95(samples), nearest_rank(samples, 0.95))
+        rows = _index_rows(len(cell), next(states), draws)
+        means.append([combine(map(cell.__getitem__, row)) for row in rows])
+    estimate = combine(map(combine, cells))
+    samples = sorted(map(combine, zip(*means)))
+    limits = estimate, *nominal_95(samples), nearest_rank(samples, 0.95)
+    if exact:
+        return PairedMean(*(Fraction(x, unit * len(cells)) for x in limits))
+    return PairedMean(*limits)
 
 
 def wilson(k, n):

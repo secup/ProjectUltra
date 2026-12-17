@@ -1,8 +1,10 @@
 #pragma once
 
 // One file transfer between two whole stations over the simulated air (docs/design/tools.md,
-// transfer_sweep): the sender, A or B, has a file queued and calls the other; the run ends once
-// both ends have their transfer's verdict, when the sender's call fails, or at the timeout.
+// transfer_sweep): the sender, A or B, has a file queued and calls the other; or one of the short
+// call study's contention scenes (scene.hpp), every caller with its own file. The run ends once
+// every call's ends have their verdicts and have hung up (or kIdleWithinS after the last
+// verdict), when the callers' calls fail, or at the timeout.
 
 #include <array>
 #include <cstddef>
@@ -18,12 +20,11 @@
 #include "sim/level_profile.hpp"
 #include "sim/path.hpp"
 #include "sweep_common/stations.hpp"
+#include "transfer_sweep/scene.hpp"
+#include "transfer_sweep/study.hpp"
 #include "transfer_sweep/trace.hpp"
 
 namespace ultra::sweep {
-
-// The stations in the records and the air: A (station 0) and B (station 1).
-inline constexpr std::array<char, 2> kStationNames{'A', 'B'};
 
 // One direction of the air: its sender's PEP over its receiver's noise in 3 kHz, and the level
 // script added to it over air time. The script runs on the air's clock, t = 0 at the air's first
@@ -42,6 +43,10 @@ struct TransferCell {
     std::size_t file_bytes = 1024;
     double timeout_s = 1800.0;
     RungCode first_rung{1};
+    // The short calls each station tries (engine::StationSettings::short_attempts): a caller's,
+    // then a station that only answers. 0 for both: the full Connect alone.
+    std::array<int, 2> short_attempts{};
+    Contention contention = Contention::None;
 };
 
 // The transfer by its two ends' roles, whichever station plays each (TransferCell::sender).
@@ -91,17 +96,29 @@ struct TransferResult {
     // The robust frames the receiver found and decoded, one row per robust modem
     // (phy::kRobustModulations' order: DQPSK, spread).
     std::array<FrameCount, phy::kRobustModulations.size()> receiver_frames{};
+    // Every call of the cell's scene as the short call study scores it, the scene's order (the
+    // fields above are its first call's).
+    std::vector<StudyCall> calls;
 };
+
+// The file call `call` of the trial on `seed` sends: random bytes, call 0's from the seed as
+// before, call 1's from its own stream of the same seed (a trial's call 1 was once seed + 1's,
+// the next trial's call 0: Codex on fe211762). Call 1's stream is call 0's of the seed XOR a
+// constant with its top bit set (0xd6538bfcf035d0f9), so among seeds below 2^63, every registered
+// range, no trial's call 1 sends another trial's call 0 file. Scenes have at most two calls.
+std::vector<std::uint8_t> callFile(std::size_t bytes, std::uint64_t seed, std::size_t call);
 
 // The file's bits over the sender's Connected to its FileSent: the sender's whole transfer, every
 // resend and turnaround in it (v1's gate reported the same span). 0 unless delivered.
 double goodputBps(const TransferResult& result, std::size_t file_bytes);
 
-// A's radio and card, then B's: each half the dial and clock offsets off, A below and B above.
-std::array<sim::StationConfig, 2> configsOf(const TransferCell& cell);
+// Each station's radio and card, A first: half the dial and clock offsets off, A's side (A, C)
+// below and B's (B, D) above.
+std::vector<sim::StationConfig> configsOf(const TransferCell& cell, std::size_t stations);
 
-// The air a cell's call runs on between `clients` (A's, then B's): A to B on paths[0], B to A on
-// paths[1], both on the cell's fading, each its own path ("path 0->1", "path 1->0") from `seed`.
+// The air a cell's calls run on between `clients` (A's, B's, ...): every station hears every
+// other, a station of A's side (sideOf) on paths[0] and of B's on paths[1], all on the cell's
+// fading, each pair its own path ("path i->j") from `seed`.
 sim::Air airOf(const TransferCell& cell, std::span<sim::CardClient* const> clients,
                std::uint64_t seed);
 

@@ -187,7 +187,8 @@ void crossedWhileOursIsOnTheAir(bool retry, int attempts, bool answered) {
     CHECK(ours.has_value());
     if (!ours) return;
     const OnAir on_air =
-        airOf(*ours, from_lower.end + 7200, wire::pairKey(higher.hash, lower.hash));
+        airOf(*ours, from_lower.end + 7200,
+              wire::callPairKey(higher.hash, lower.hash, higher.control.keys().callee));
     higher.control.heard(heardOf(from_lower));
     for (SampleTime d = from_lower.end; d <= on_air.end; d += kReplySlack / 4) {
         higher.control.advance(d);

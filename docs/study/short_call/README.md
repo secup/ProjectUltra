@@ -120,6 +120,13 @@ moves the other's decision.
        question's range, in seed order, at the cell of its channel whose 224 rate in question 4 was
        highest. The cap is 1,000 extra runs. The top-up runs count for question 3 only, never in
        question 4's analysis.
+     - **Which cell (clarified 2026-12-16, before any data; the reader refuses any other):** the
+       channels fill in order, AWGN, Good, Moderate, Poor. In the first channel still short,
+       each cell's count is its named 224 frames over its 20 short-arm runs of question 4 (runs
+       with no frame included), summed over the directions still short of 60. The cell with the
+       highest count supplies the runs, a tie going to the cell first in question 4's table.
+       Each top-up run feeds both directions of its channel. The choice is made again only when
+       a direction reaches 60: top-up runs never change the counts.
      - A stratum still short of 60 at the cap, or when the range is exhausted, is reported
        inconclusive, never passed.
    - If a stratum fails, `kShortCodeGap` is refitted on fit streams. The fit takes the smallest

@@ -46,6 +46,14 @@ Exchange runShortCall(Station& a, Station& b) {
     return x;
 }
 
+// The station's Connected event, if it emitted one.
+std::optional<CallEvent> connectedOf(CallControl& control) {
+    std::optional<CallEvent> connected;
+    while (const std::optional<CallEvent> event = control.takeEvent())
+        if (event->kind == CallEventKind::Connected) connected = event;
+    return connected;
+}
+
 }  // namespace
 
 ULTRA_TEST(aShortCallConnectsInFourFrames) {
@@ -204,6 +212,60 @@ ULTRA_TEST(aLostIdentIsKeyedAgainUntilADataAckConfirmsIt) {
     a.control.dataAnswered();
     a.control.dataUnanswered();
     CHECK(!a.control.takeJob());
+}
+
+// Both ends report one setup at Connected (seq, first rung, frame 4's code), and each job says
+// what it keys and at which code before it is taken.
+ULTRA_TEST(bothEndsOfAShortCallReportOneSetup) {
+    Station a = shortStation("VE2ABC", 1);
+    Station b = shortStation("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    const std::optional<ControlJobInfo> first = a.control.nextJob();
+    CHECK(first && first->kind == ControlJob::CallSignature && !first->code);
+    a.control.takeEvent();  // Calling
+    const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
+    CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3));
+    const OnAir answer = b.transmit(call.end, wire::kNoStation).value_or(OnAir{});
+    a.control.advance(answer.start);
+    CHECK(hearSignature(a.control, answer, wire::SignatureKind::Answer, b.hash, kFrame4));
+    const std::optional<ControlJobInfo> request_job = a.control.nextJob();
+    CHECK(request_job && request_job->kind == ControlJob::ShortConnect);
+    CHECK(request_job && request_job->code == kFrame3);
+    const OnAir request = a.transmit(answer.end, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(request));
+    const OnAir accept = b.transmit(request.end, a.hash).value_or(OnAir{});
+    a.control.heard(heardOf(accept));
+    const std::optional<CallEvent> at_a = connectedOf(a.control);
+    const std::optional<CallEvent> at_b = connectedOf(b.control);
+    CHECK(at_a && at_b);
+    if (!at_a || !at_b) return;
+    CHECK(at_a->seq == request.frame.seq && at_b->seq == at_a->seq);
+    CHECK(at_a->first_rung == at_b->first_rung);
+    CHECK(at_a->short_code == kFrame4 && at_b->short_code == kFrame4);
+    // The callee counts its caller identified once, at the first Ident; a second adds nothing.
+    const OnAir ident = a.transmit(accept.end, b.hash).value_or(OnAir{});
+    CHECK(b.control.identifications() == 0);
+    b.control.heard(heardOf(ident));
+    b.control.heard(heardOf(ident));
+    CHECK(b.control.identifications() == 1);
+}
+
+// A full Connect's setup names no short code.
+ULTRA_TEST(aFullConnectReportsNoShortCode) {
+    Station a{CallControl(settingsFor("VE2ABC", 1)), wire::hashCallsign(callsignOf("VE2ABC"))};
+    Station b = shortStation("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"));
+    const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
+    b.control.heard(heardOf(connect));
+    const OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
+    a.control.heard(heardOf(ack));
+    const std::optional<CallEvent> at_a = connectedOf(a.control);
+    const std::optional<CallEvent> at_b = connectedOf(b.control);
+    CHECK(at_a && at_b && !at_a->short_code && !at_b->short_code);
+    CHECK(at_a && at_b && at_a->seq == connect.frame.seq && at_b->seq == at_a->seq);
+    CHECK(b.control.identifications() == 1 && a.control.identifications() == 1);
 }
 
 // A full Connect carries the callsign: an unanswered data turn keys no Ident.

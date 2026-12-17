@@ -21,6 +21,11 @@ namespace ultra::tx {
 
 namespace {
 
+// Every frame here goes to W1AW's call: sealed to its callsign (wire::callPairKey).
+std::uint32_t calleeKey() {
+    return wire::callsignKey(wire::makeCallsign("W1AW").value_or(wire::Callsign{}));
+}
+
 wire::ControlFrame connectFrame() {
     wire::Connect connect{};
     connect.caller = wire::makeCallsign("VE2ABC").value_or(wire::Callsign{});
@@ -37,7 +42,7 @@ wire::ControlFrame connectFrame() {
 // Read the transmitted bits independently with the expected code.
 void checkControlRoundTrip(const wire::ControlFrame& frame, Modulation m,
                            std::optional<wire::ControlCode> selection, fec::CodeSpec spec) {
-    const auto encoded = controlTxFrame(frame, m, selection);
+    const auto encoded = controlTxFrame(frame, m, selection, calleeKey());
     CHECK(encoded.has_value());
     if (!encoded) return;
     const TxFrame& tx = *encoded;
@@ -49,7 +54,7 @@ void checkControlRoundTrip(const wire::ControlFrame& frame, Modulation m,
         llrs[i] = ((tx.air[i / 8] >> (7 - i % 8)) & 1U) != 0 ? -8.0F : 8.0F;
     fec::Codec codec(spec);
     std::vector<std::uint8_t> block(spec.info_bits / 8);
-    const std::uint32_t key = wire::pairKey(frame.from, frame.to);
+    const std::uint32_t key = wire::callPairKey(frame.from, frame.to, calleeKey());
     const fec::DecodeOutcome outcome =
         codec.decode(llrs, fec::InfoCheck{&wire::infoBlockAccepts, &key}, block);
     CHECK(outcome.stop == fec::DecodeStop::Accepted);
@@ -58,9 +63,11 @@ void checkControlRoundTrip(const wire::ControlFrame& frame, Modulation m,
     std::vector<std::uint8_t> expected(content.size());
     wire::packControl(frame, expected);
     CHECK(content == expected);
-    CHECK(wire::firstContactAccepts(block, &frame.to) ==
+    const wire::CalledStation callee{frame.to, calleeKey()};
+    const wire::CalledStation caller{frame.from, calleeKey()};
+    CHECK(wire::firstContactAccepts(block, &callee) ==
           std::holds_alternative<wire::Connect>(frame.body));
-    CHECK(!wire::firstContactAccepts(block, &frame.from));
+    CHECK(!wire::firstContactAccepts(block, &caller));
 }
 
 }  // namespace
@@ -100,7 +107,7 @@ ULTRA_TEST(airtimesMatchTheSessionTable) {
 
 ULTRA_TEST(airtimeIsTheRenderedLength) {
     for (const Modulation m : phy::kRobustModulations) {
-        const auto encoded = controlTxFrame(connectFrame(), m, std::nullopt);
+        const auto encoded = controlTxFrame(connectFrame(), m, std::nullopt, calleeKey());
         CHECK(encoded.has_value());
         if (!encoded) return;
         const TxFrame& frame = *encoded;
@@ -112,7 +119,7 @@ ULTRA_TEST(airtimeIsTheRenderedLength) {
 ULTRA_TEST(aBurstsAirtimeIsItsRenderedLength) {
     // One chirp and one tail per burst, every member's symbols: link's window rule reads this.
     for (const Modulation m : phy::kRobustModulations) {
-        const auto encoded = controlTxFrame(connectFrame(), m, std::nullopt);
+        const auto encoded = controlTxFrame(connectFrame(), m, std::nullopt, calleeKey());
         CHECK(encoded.has_value());
         if (!encoded) return;
         const TxFrame& frame = *encoded;
@@ -143,15 +150,15 @@ ULTRA_TEST(theShortCallCodeComesFromThePrecedingTurn) {
         base.seq, base.to, base.from,
         wire::ShortConnectAck{RungCode{1}, 1, 0.0F, wire::ChannelVerdict::Unmeasured, 170}};
     for (const auto& frame : {call, answer}) {
-        CHECK(!controlTxFrame(frame, kControlModulation, std::nullopt));
+        CHECK(!controlTxFrame(frame, kControlModulation, std::nullopt, calleeKey()));
         for (const auto choice : {wire::ControlCode::Bits224, wire::ControlCode::Bits336}) {
             const bool shorter = choice == wire::ControlCode::Bits224;
             const fec::CodeSpec expected{160, shorter ? 224U : 336U};
             CHECK(shortCallCode(choice) == expected);
             CHECK(controlCode(kControlModulation, frame.body, choice) == expected);
-            CHECK(!controlTxFrame(frame, Modulation::Dqpsk, choice));
+            CHECK(!controlTxFrame(frame, Modulation::Dqpsk, choice, calleeKey()));
             checkControlRoundTrip(frame, kControlModulation, choice, expected);
-            const auto encoded = controlTxFrame(frame, kControlModulation, choice);
+            const auto encoded = controlTxFrame(frame, kControlModulation, choice, calleeKey());
             CHECK(encoded.has_value());
             if (!encoded) continue;
             const auto audio =
@@ -172,17 +179,17 @@ ULTRA_TEST(aReservedOrMisplacedChoiceCannotProduceAFrame) {
         wire::ShortConnect{robustWaveformMask(), kNoRung, 0, 450, wire::ControlCode::Bits224}};
     for (unsigned i = 0; i < 256; ++i) {
         const auto choice = static_cast<wire::ControlCode>(i);
-        CHECK(!controlTxFrame(base, kControlModulation, choice));
-        CHECK(!controlTxFrame(close, kControlModulation, choice));
+        CHECK(!controlTxFrame(base, kControlModulation, choice, calleeKey()));
+        CHECK(!controlTxFrame(close, kControlModulation, choice, calleeKey()));
         if (i == 1 || i == 2) continue;
         CHECK(!shortCallCode(choice));
-        CHECK(!controlTxFrame(call, kControlModulation, choice));
+        CHECK(!controlTxFrame(call, kControlModulation, choice, calleeKey()));
         auto bad = call;
         std::get<wire::ShortConnect>(bad.body).answer_code = choice;
-        CHECK(!controlTxFrame(bad, kControlModulation, wire::ControlCode::Bits336));
+        CHECK(!controlTxFrame(bad, kControlModulation, wire::ControlCode::Bits336, calleeKey()));
     }
     const wire::ControlFrame missing{base.seq, base.to, base.from, wire::ShortConnectAck{}};
-    CHECK(!controlTxFrame(missing, kControlModulation, wire::ControlCode::Bits224));
+    CHECK(!controlTxFrame(missing, kControlModulation, wire::ControlCode::Bits224, calleeKey()));
     const wire::ControlFrame full{base.seq, base.to, base.from, wire::ConnectAck{}};
     CHECK(controlCode(kControlModulation, full.body, std::nullopt) ==
           controlCode(kControlModulation, wire::kLongContentBytes));

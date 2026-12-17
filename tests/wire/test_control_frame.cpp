@@ -27,6 +27,10 @@ Callsign callsignOf(const char* text) {
 StationHash hashOf(const char* text) {
     return hashCallsign(callsignOf(text));
 }
+// A station as a Connect's check sees it.
+CalledStation stationOf(const char* text) {
+    return {hashOf(text), callsignKey(callsignOf(text))};
+}
 
 Bytes packed(const ControlFrame& frame) {
     Bytes out(controlContentBytes(frame.body));
@@ -99,10 +103,11 @@ bool resealedRefused(std::size_t at, std::uint8_t value) {
     const ControlFrame call = connectFrom("VE2ABC", "W1AW");
     Bytes content = packed(call);
     content[at] = value;
-    const std::uint32_t key = pairKey(call.from, call.to);
+    const CalledStation w1aw = stationOf("W1AW");
+    const std::uint32_t key = callPairKey(call.from, call.to, w1aw.key);
     Bytes block(content.size() + kCrcBytes);
     sealInfoBlock(content, key, block);
-    return infoBlockAccepts(block, &key) && !firstContactAccepts(block, &call.to);
+    return infoBlockAccepts(block, &key) && !firstContactAccepts(block, &w1aw);
 }
 
 }  // namespace
@@ -238,35 +243,51 @@ ULTRA_TEST(framesThatContradictThemselvesAreRefused) {
 }
 
 ULTRA_TEST(firstContactAcceptsOnlyACallToThisStation) {
-    const StationHash b = hashOf("W1AW");
-    const StationHash c = hashOf("K1ABC");
+    const CalledStation b = stationOf("W1AW");
+    const CalledStation c = stationOf("K1ABC");
     const ControlFrame call = connectFrom("VE2ABC", "W1AW");
-    const Bytes block = sealed(call, pairKey(call.from, b));
+    const Bytes block = sealed(call, callPairKey(call.from, b.me, b.key));
     CHECK(firstContactAccepts(block, &b));
     CHECK(!firstContactAccepts(block, &c));  // a call to another station
-    // Sealed with any other key: the reverse direction, another pair.
-    CHECK(!firstContactAccepts(sealed(call, pairKey(b, call.from)), &b));
-    CHECK(!firstContactAccepts(sealed(call, pairKey(c, b)), &b));
+    // Sealed with any other key: the reverse direction, another pair, another callee, unbound.
+    CHECK(!firstContactAccepts(sealed(call, callPairKey(b.me, call.from, b.key)), &b));
+    CHECK(!firstContactAccepts(sealed(call, callPairKey(c.me, b.me, b.key)), &b));
+    CHECK(!firstContactAccepts(sealed(call, callPairKey(call.from, b.me, c.key)), &b));
+    CHECK(!firstContactAccepts(sealed(call, pairKey(call.from, b.me)), &b));
     // A sender that is not the callsign's, sealed consistently with that claimed sender.
     ControlFrame forged = call;
-    forged.from = c;
-    CHECK(!firstContactAccepts(sealed(forged, pairKey(c, b)), &b));
+    forged.from = c.me;
+    CHECK(!firstContactAccepts(sealed(forged, callPairKey(c.me, b.me, b.key)), &b));
     // Sealed for this station, but its header names another.
     ControlFrame misaddressed = call;
-    misaddressed.to = c;
-    CHECK(!firstContactAccepts(sealed(misaddressed, pairKey(call.from, b)), &b));
+    misaddressed.to = c.me;
+    CHECK(!firstContactAccepts(sealed(misaddressed, callPairKey(call.from, b.me, b.key)), &b));
     // A long frame that is not a Connect.
     ControlFrame ident = call;
     ident.body = Ident{callsignOf("VE2ABC")};
-    CHECK(!firstContactAccepts(sealed(ident, pairKey(call.from, b)), &b));
+    CHECK(!firstContactAccepts(sealed(ident, callPairKey(call.from, b.me, b.key)), &b));
     // A short block.
-    CHECK(!firstContactAccepts(sealed(shortFrame(Disconnect{}), pairKey(call.from, b)), &b));
+    CHECK(!firstContactAccepts(
+        sealed(shortFrame(Disconnect{}), callPairKey(call.from, b.me, b.key)), &b));
+}
+
+// N15TJZU's callsign hashes to W1AW's 24 bits: a call to W1AW names a twin's hash too, and only the
+// key bound to the called callsign tells them apart.
+ULTRA_TEST(aCallToAStationIsRefusedByItsHashTwin) {
+    const CalledStation w1aw = stationOf("W1AW");
+    const CalledStation twin = stationOf("N15TJZU");
+    CHECK(twin.me == w1aw.me && twin.me.value == 0xEFFAA8U);
+    CHECK(twin.key != w1aw.key);
+    const ControlFrame call = connectFrom("VE2ABC", "W1AW");
+    const Bytes block = sealed(call, callPairKey(call.from, w1aw.me, w1aw.key));
+    CHECK(firstContactAccepts(block, &w1aw));
+    CHECK(!firstContactAccepts(block, &twin));
 }
 
 ULTRA_TEST(firstContactRefusesEverySingleBitError) {
-    const StationHash b = hashOf("W1AW");
+    const CalledStation b = stationOf("W1AW");
     const ControlFrame call = connectFrom("VE2ABC", "W1AW");
-    const Bytes block = sealed(call, pairKey(call.from, b));
+    const Bytes block = sealed(call, callPairKey(call.from, b.me, b.key));
     bool all_refused = true;
     for (std::size_t bit = 0; bit < block.size() * 8; ++bit) {
         Bytes damaged = block;
@@ -317,7 +338,7 @@ ULTRA_TEST(everyKindByteAndSizeIsDispatchedSafely) {
     CHECK(consistent);
     for (const std::size_t size : {0U, 15U, 17U, 35U, 37U})
         CHECK(!parseControl(Bytes(size, 0)));
-    const StationHash b = hashOf("W1AW");
+    const CalledStation b = stationOf("W1AW");
     for (const std::size_t size : {39U, 41U})
         CHECK(!firstContactAccepts(Bytes(size, 0), &b));
 }

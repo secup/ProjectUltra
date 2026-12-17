@@ -33,6 +33,8 @@ namespace {
 constexpr wire::StationHash kA{0x1234};
 constexpr wire::StationHash kB{0x5678};
 constexpr std::uint16_t kSeq = 77;
+// The call's keys: the callee's callsign key, arbitrary here (the test seals both ends itself).
+constexpr session::CallKeys kKeys{0x5EA1ED01U, 0x5EA1ED01U};
 constexpr RungCode kRung5{5};  // QPSK R1/2
 
 session::DataSetup setupAt(session::CallRole role, RungCode rung) {
@@ -44,7 +46,8 @@ session::DataSetup setupAt(session::CallRole role, RungCode rung) {
                               .deaf_after = 4800,
                               .peer_deaf_after = 9600,
                               .peer_free_at = 600000,
-                              .peer_frame_start = 100000};
+                              .peer_frame_start = 100000,
+                              .keys = kKeys};
 }
 
 std::vector<std::uint8_t> fileOf(std::size_t bytes) {
@@ -80,7 +83,8 @@ std::optional<std::vector<std::uint8_t>> decodeFrame(const tx::TxFrame& frame,
 }
 
 rx::AckEvent ackEventOf(const wire::AckWord& word, SampleTime sync_start) {
-    const auto block = wire::sealAck(word, wire::ackKey(wire::pairKey(kB, kA), kSeq));
+    const auto block =
+        wire::sealAck(word, wire::ackKey(wire::callPairKey(kB, kA, kKeys.callee), kSeq));
     rx::AckEvent event{};
     event.decoded = true;
     event.info.assign(block.begin(), block.end());
@@ -119,7 +123,7 @@ ULTRA_TEST(anOfdmCallSendsOneOfdmBurst) {
     CHECK(job->shape == tx::TxShape::OfdmBurst && job->rung == kRung5);
     CHECK(job->geometry == &engine::kDataOfdmGeometry);
     CHECK(job->frames.size() == 13);
-    const std::uint32_t key = wire::dataKey(wire::pairKey(kA, kB), kSeq);
+    const std::uint32_t key = wire::dataKey(wire::callPairKey(kA, kB, kKeys.callee), kSeq);
     for (std::size_t k = 0; k < job->frames.size(); ++k) {
         const std::optional<std::vector<std::uint8_t>> content =
             decodeFrame(job->frames[k], code, key);
@@ -168,8 +172,8 @@ ULTRA_TEST(anOfdmCallRecutsAtAnotherOfdmRung) {
     if (!job) return;
     // Rung 6's frames, sealed at its block: the first carries seq 13 in epoch 1.
     const fec::CodeSpec code = rx::ofdmDataCode(*rungOfCode(kRung6));
-    const std::optional<std::vector<std::uint8_t>> content =
-        decodeFrame(job->frames.front(), code, wire::dataKey(wire::pairKey(kA, kB), kSeq));
+    const std::optional<std::vector<std::uint8_t>> content = decodeFrame(
+        job->frames.front(), code, wire::dataKey(wire::callPairKey(kA, kB, kKeys.callee), kSeq));
     CHECK(content.has_value());
     if (!content) return;
     const std::optional<wire::DataFrame> frame = wire::parseData(*content);
@@ -222,7 +226,7 @@ std::vector<rx::RxEvent> heardBurst(const tx::TxJob& job, SampleTime start) {
     events.push_back(descriptor);
     const Rung& rung = *rungOfCode(job.rung);
     const fec::CodeSpec code = rx::ofdmDataCode(rung);
-    const std::uint32_t key = wire::dataKey(wire::pairKey(kA, kB), kSeq);
+    const std::uint32_t key = wire::dataKey(wire::callPairKey(kA, kB, kKeys.callee), kSeq);
     for (std::size_t k = 0; k < job.frames.size(); ++k) {
         rx::RxEvent member{};
         member.kind = rx::RxEventKind::FrameDecoded;
