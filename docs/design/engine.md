@@ -729,7 +729,11 @@ the operator entered the rig's rating, warns; it never holds the sender.
   key-downs reported, and the one still on the air (`Playout::framesOnAir`, its frames' start and,
   once played, end), so the reading follows a burst as it goes. Counting a burst only at its
   report let the reading fall below a limit in every burst's middle and the warning flap once per
-  turn. A frontend shows it always, as information.
+  turn. It is read once the card has played the period it reads to (after `Playout::period`
+  Inline; under Threads the card position is published after its period), so a reading never
+  counts audio not yet played nor misses audio that has. Playout publishes the span under a
+  version count (a seqlock): a reader never pairs one key-down's start with another's end, and
+  the callback never waits for a reader. A frontend shows it always, as information.
 - **The limit** (`StationSettings::duty_limit`, none by default): a fraction of the window and a
   longest single key-down. With it set, `DutyExceeded` fires when the reading goes past the
   fraction and `DutyCleared` when it comes back to it or under, each carrying the reading;

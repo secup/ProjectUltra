@@ -37,7 +37,10 @@ enum class Observation : std::uint8_t {
     Covered,
     ControlSent,
     PeerIdentified,
-    RenderLate
+    RenderLate,
+    DutyExceeded,
+    DutyCleared,
+    KeyDownTooLong
 };
 
 struct Record {

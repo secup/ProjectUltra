@@ -127,6 +127,7 @@ void StationCore::Impl::controlThreaded() {
     }
     flushRequests();
     controlStep(items, card, card + 2 * period_size);
+    readDuty(card);  // the card has played to `card`: its period ended before it was published
     // Published once the step is done: what caughtUp() compares.
     control_through.store(through, std::memory_order_release);
     jobs_left.store(jobsLeft(), std::memory_order_release);

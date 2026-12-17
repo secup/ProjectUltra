@@ -158,7 +158,6 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
                                     SampleTime take_until) {
     step_from = from;
     takeReports(from);
-    readDuty(from);
     takeCommands();
     // A hang-up or call just carried out ends the exchange: nothing after it reaches its data.
     dropStaleData();
@@ -300,6 +299,8 @@ bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<flo
     jobs_left.store(jobsLeft(), std::memory_order_release);
     commands_done.store(sent_commands, std::memory_order_release);
     const bool ptt = playout.period(start, played);
+    // The meter reads what the card has played: after the period, as under Threads.
+    readDuty(end);
     card_now.store(end, std::memory_order_release);
     return ptt;
 }

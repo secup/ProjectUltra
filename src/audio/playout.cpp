@@ -106,10 +106,8 @@ void Playout::startNext(SampleTime now, SampleTime end) {
     if (end + keyLead(timing_) <= wanted) return;
     audio_start_ =
         audioStart(timing_, current_.not_before, current_.lead_in, current_.frames_ready, now);
-    frames_end_.store(kOpen, std::memory_order_release);
-    frames_start_.store(
-        audio_start_ + static_cast<SampleTime>(current_.lead_in) + timing_.output_latency,
-        std::memory_order_release);
+    publishFrames(audio_start_ + static_cast<SampleTime>(current_.lead_in) + timing_.output_latency,
+                  kOpen);
     goDeaf(ptt() ? now + timing_.command_latency : audio_start_ + timing_.output_latency);
     keyed_ = true;
 }
@@ -145,7 +143,7 @@ void Playout::endAudio(SampleTime next_card) {
     report_.frame_end = std::max(report_.frame_start, next_card + timing_.output_latency);
     report_.planned_end = report_.frame_start +
                           static_cast<SampleTime>(current_.audio->capacity() - current_.lead_in);
-    frames_end_.store(report_.frame_end, std::memory_order_release);
+    publishFrames(report_.frame_start, report_.frame_end);
     audio_end_ = next_card;
     // The radio must stay keyed until the tail has passed its input: the audio gets there
     // output_latency late, and the release command takes command_latency.
@@ -153,11 +151,23 @@ void Playout::endAudio(SampleTime next_card) {
     audio_ended_ = true;
 }
 
+void Playout::publishFrames(SampleTime start, SampleTime end) {
+    const std::uint64_t version = frames_version_.load(std::memory_order_relaxed);
+    frames_version_.store(version + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    frames_start_.store(start, std::memory_order_relaxed);
+    frames_end_.store(end, std::memory_order_relaxed);
+    frames_version_.store(version + 2, std::memory_order_release);
+}
+
 Playout::FramesOnAir Playout::framesOnAir() const {
     for (;;) {
-        const SampleTime start = frames_start_.load(std::memory_order_acquire);
-        const SampleTime end = frames_end_.load(std::memory_order_acquire);
-        if (frames_start_.load(std::memory_order_acquire) == start) return {start, end};
+        const std::uint64_t before = frames_version_.load(std::memory_order_acquire);
+        const SampleTime start = frames_start_.load(std::memory_order_relaxed);
+        const SampleTime end = frames_end_.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if ((before & 1U) == 0 && frames_version_.load(std::memory_order_relaxed) == before)
+            return {start, end};
     }
 }
 

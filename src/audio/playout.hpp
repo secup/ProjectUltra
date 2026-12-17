@@ -204,7 +204,10 @@ class Playout {
     SampleTime ptt_until_ = 0;                 // card position PTT may fall at
     std::atomic<SampleTime> released_at_{-1};  // card position PTT last fell at
     std::atomic<SampleTime> last_released_{-1};
-    // framesOnAir's: the callback writes the end, then the start; a reader retries a torn pair.
+    // framesOnAir's, a seqlock: the callback makes the version odd, writes the pair, then makes it
+    // even; a reader retries while it is odd or has moved. The callback never waits on a reader.
+    void publishFrames(SampleTime start, SampleTime end);
+    std::atomic<std::uint64_t> frames_version_{0};
     std::atomic<SampleTime> frames_start_{-1};
     std::atomic<SampleTime> frames_end_{-1};
     std::atomic<bool> line_up_{false};
