@@ -2,56 +2,94 @@
 
 Registered before any run (rate.md, Evidence required for S5; SPEC, behaviour changes). Seeds
 76101-78000 are S5a's acceptance block (README, Seeds); the tuning results on 76001-76100 do not
-enter it.
+enter it. Revised before any acceptance seed was drawn, on Codex's review of the first draft
+(#326): the pass rule, the seed plan, the campaign triggers and the audit.
 
 ## The question
 
 1. Goodput: does the receiver's controller on the provisional policy (`transfer_sweep --arm
    commands`: C one member, H 60 s, bound 0) deliver at least what the same call holding its first
-   rung delivers (`--arm hold`), in every cell, beyond measured noise?
-2. Climbs: do its climbs fail and repeat often enough that the bound or C_retry need their own
-   campaigns (rate.md: "each provisional value is replaced by the campaign that measures it only
+   rung delivers (`--arm hold`), in every cell?
+2. Climbs: do failed climbs, and failed repeats, cost enough that the bound or C_retry need their
+   own campaigns (rate.md: "each provisional value is replaced by the campaign that measures it only
    where the A/B shows the outcome depends on it")?
+
+Scope: wideband OFDM only. The 500 Hz matrix and the M5 gate against v1 stay open; a fixed-rung
+comparison cannot certify either. Hold disables the receiver's commands only: its sender still
+steps down after two unheard turns (link's own recovery).
 
 ## The runs
 
-One `transfer_sweep` binary, built from v2 once the climb reader (#325) has merged; its commit is
-recorded with the results. Both arms run every cell on the same seeds (paired), with `--jobs 3` on
-the Mac. Defaults otherwise: wideband, PTT, 0 Hz dial, 0 ppm, 1800 s timeout. No `--timeline`: each
-arm writes `summary.csv` and `calls.csv` only.
+Two builds of one pinned commit of v2 (after #325), Release, in separate build directories on the
+same machine and toolchain: `hold` runs from one, `commands` from the other (rate.md, tools.md:
+separate builds). The commit, the machine, the compiler and both binaries' hashes are recorded with
+the results. Settings otherwise the tool's defaults: wideband, PTT, 0 Hz dial, 0 ppm, 1800 s
+timeout. Each arm writes `summary.csv` and `calls.csv` only.
 
-| Set | Cells | File | Seeds |
-| --- | --- | --- | --- |
-| Stationary matrix | `--fading` awgn, good, moderate, poor x `--snr-db` -12, -8, -4, 0, 5, 10, 15, 20, 25 x `--rung` 4, 13 (72 cells) | 64 KB | 76101-76105 |
-| One window | awgn, good, moderate, poor x 10, 20 dB, rung 4 (8 cells) | 1 KB (one rung-4 burst carries 1.5 KB) | 76101-76105 |
-| Step down and recovery | awgn, good, moderate at 20 dB, rung 4, `--level 0:0,60:0,70:-20,190:-20,200:0` (two minutes at 0 dB; 3 cells) | 64 KB | 76101-76105 |
-| Slow fades | `--slow-fade 3:60` at awgn 10 and 15, good 10 and 20; `--slow-fade 6:60` at good 15; rung 4 (5 cells) | 64 KB | 76101-76105 |
+| Set | Cells | File |
+| --- | --- | --- |
+| Stationary matrix | `--fading` awgn, good, moderate, poor x `--snr-db` -12, -8, -4, 0, 5, 10, 15, 20, 25 x `--rung` 4, 13 (72 cells) | 64 KB |
+| One window | awgn, good, moderate, poor x 10, 20 dB, rung 4 (8 cells) | 1 KB (one rung-4 burst carries 1.5 KB) |
+| Step down and recovery | awgn, good, moderate at 20 dB, rung 4, `--level 0:0,60:0,70:-20,190:-20,200:0` (two minutes at 0 dB; 3 cells) | 64 KB |
+| Slow fades | `--slow-fade 3:60` at awgn 10 and 15, good 10 and 20; `--slow-fade 6:60` at good 15; rung 4 (5 cells) | 64 KB |
 
-Every cell shares one seed block, as the tool runs a grid (common random numbers across SNRs).
-Below the OFDM floor both arms are expected to fail: the matrix runs them anyway (SPEC), and the
-crossing to the robust rungs is S6's.
+**Seeds, fixed now:** every cell runs 76101-76120 (20 seeds), each seed once per arm, paired by
+seed. The plan does not depend on any result: no cell is extended or cut on what it shows. Every
+cell shares the block (the tool runs a grid: common random numbers across cells). 76121-78000 stay
+unused.
+
+**Cost:** about 50 core-seconds a call (measured: 5 calls of 64 KB in 62 s on 4 jobs), 3,520
+calls, about 49 core-hours: the builder once its gate queue is empty, or the Windows desktop.
 
 ## Decisions, fixed now
 
-- **A cell's goodput** is unique delivered file bits over elapsed time per call (failed calls count
-  their airtime at 0 bits), commands minus hold paired by seed, with a 95 % bootstrap interval over
-  the seeds (10,000 draws, as `accounting.cpp`).
-- **A regression** is a cell whose interval lies wholly below 0. A cell whose point estimate is
-  below 0 with an interval containing 0 is inconclusive: it is extended to 20 seeds (76106-76120)
-  and judged again. **S5a passes** when no cell regresses after its extension.
-- **A failed call** commands lost on a seed hold delivered is read from its trace (`--timeline 1`,
-  rerun on that seed) whatever the cell's verdict.
-- **The bound** gets its campaign if, in any channel class over every commands call, failed climbs
-  exceed 10 % of climbs (`failed_climbs` / `climbs`, calls.csv: a climb dropped from after serving
-  fewer file bytes per second than the rung it left).
-- **C_retry** gets its campaign if repeated climbs (`repeated_climbs`) occur in more than 10 % of
-  any class's commands calls.
+Goodput, per cell. A call's goodput is its unique delivered file bits over its elapsed time (a
+failed call counts its airtime at 0 bits). The paired difference is commands minus hold, seed by
+seed; its mean and a 95 % bootstrap interval resample whole seeds (10,000 draws, as
+`accounting.cpp`).
+
+- **A lost delivery fails the cell.** A seed hold delivered and commands did not is a regression of
+  the cell whatever its mean: gains on other calls do not mask it. Its trace is read (the seed's
+  block replayed with `--timeline 1`, as whole calls need five seeds); S5a is not accepted until a
+  fix is decided and shown on new seeds.
+- **A floor cell** (no call delivered in either arm) is reported as a floor observation: no rate
+  evidence either way. The crossing to the robust rungs is S6's.
+- **A negative mean never passes.** Interval wholly below 0: regression. Interval containing 0:
+  unresolved, and S5a is not accepted with an unresolved cell; it is investigated from its traces,
+  never re-drawn.
+- **Otherwise the cell shows no regression** (mean at least 0). That is "no regression observed",
+  not evidence of noninferiority: no margin is claimed.
+- The intervals are per cell, nominal 95 % and not simultaneous across the 88 cells; the report says
+  so.
+
+Climbs, per cell, commands arm (`calls.csv`, tools.md):
+
+- Reported with their exposure: climbs, judged climbs (those with a next run), failed climbs, calls
+  with a failed climb (the calls where a repeat was possible), calls with a repeated climb, and the
+  bytes failed climbs and failed repeats fell short (`failed_climb_cost_bytes`,
+  `repeated_climb_cost_bytes`).
+- **The bound gets its campaign** if in any cell the mean failed-climb cost, as bits over each
+  call's elapsed time, exceeds the half-width of that cell's commands goodput interval: a gain that
+  large is one the campaign could show at this seed count, a smaller one is not.
+- **C_retry gets its campaign** on the same test applied to the failed repeats' cost.
+- **H gets its investigation** if a slow-fade cell's mean difference is negative while the
+  stationary cells of its channel at the same SNR show no regression (rate.md: a slow-fade loss with
+  the stationary cells won at H).
 - Otherwise the provisional values stand.
-- **The air audit** is not built yet. When it lands, every base cell is rerun on the same seeds and
-  must run audit clean; S5a's acceptance is final only then.
+
+The audit (Codex's air audit, when it lands):
+
+- **Every scored seed runs audit clean in both arms.** One false ACK, an impossible byte or rate
+  count, both stations keyed at once, a late key beyond the wire's limit or a broken timeline voids
+  that run whatever its goodput. A deaf peer, a duplicate or a clipped tail alone is a diagnostic,
+  reported.
+- The acceptance table is the audited runs; S5a is final only then. Runs before the audit are a
+  preview, and any cell whose verdict changes between them is investigated.
+- Capacity is checked against what was sent, not the first rung's raw rate (a climb can exceed it).
 
 ## The report
 
-`RESULTS.md` here: the Shannon and raw-rung ceilings first, then per cell both arms' goodput and
-interval, the paired difference, connect time, failures and their airtime, the worst cell, and the
-climb counts per channel class. Raw `calls.csv` files stay off GitHub.
+`RESULTS.md` here: the run's commit, machine and binaries; the Shannon and raw-rung ceilings first;
+then per cell both arms' goodput and intervals, the paired difference and its interval, lost
+deliveries, floor cells, connect time, failures and their airtime, the worst cell, and the climb
+exposure and costs; the audit's verdict per run. Raw `calls.csv` files stay off GitHub.
