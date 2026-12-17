@@ -1,6 +1,7 @@
 """End-to-end checks for whole-call reports using the production sweep executable."""
 
 import csv
+import math
 from pathlib import Path
 from shutil import copytree
 import subprocess
@@ -53,6 +54,55 @@ class SweepPlan(unittest.TestCase):
                 run_arm(self.folder, 2, **case)
                 self.assertFalse(self.folder.exists())
 
+    def test_fade_and_wish_options(self):
+        for value in ("0:5", "1:0", "1:3", "3:5,2:6", "1:5,", "1:5:6", "1:260",
+                      "4294967297:4", "-1:4", "1.0:4"):
+            with self.subTest(wish=value):
+                run_arm(self.folder, 2, wish=value)
+                self.assertFalse(self.folder.exists())
+        run_arm(self.folder, 2, arm="commands", wish="1:5")
+        for value in ("-1:60", "3", "3:0", "3:nan", "inf:1", "3:60:2", "3:60,", "3:1e80"):
+            with self.subTest(fade=value):
+                run_arm(self.folder, 2, **{"slow-fade": value})
+                self.assertFalse(self.folder.exists())
+        run_arm(self.folder, 2, level="0:1", **{"slow-fade": "3:60"})
+        run_arm(self.folder, wish="1:5,3:4", **{"snr-db": "3"})
+        with (self.folder / "summary.csv").open(newline="") as stream:
+            row, = csv.DictReader(stream)
+        self.assertEqual(row["policy"], "scripted 1:5 3:4")
+        with (self.folder / "calls.csv").open(newline="") as stream:
+            labels = {(call["arm"], call["policy"]) for call in csv.DictReader(stream)}
+        self.assertEqual(labels, {("hold", row["policy"])})
+
+    def test_reciprocal_fade_follows_the_cell_across_arms_and_jobs(self):
+        traces = {}
+        for arm, snrs, workers in (("hold", "3,6", "1"), ("commands", "6,3", "2")):
+            root = self.folder.with_name(arm)
+            run_arm(root, arm=arm, jobs=workers, direction="ba",
+                    **{"slow-fade": "3:60", "snr-db": snrs, "snr-ba-db": "7"})
+            with (root / "calls.csv").open(newline="") as stream:
+                calls = list(csv.DictReader(stream))
+            with (root / "summary.csv").open(newline="") as stream:
+                summary = list(csv.DictReader(stream))
+            policy = "no_receiver_commands" if arm == "hold" else "provisional"
+            for row in calls + summary:
+                self.assertEqual((row["arm"], row["policy"]), (arm, policy))
+                self.assertEqual(row["level_ab"], "slow-fade 3:60")
+                self.assertEqual(row["level_ba"], row["level_ab"])
+            traces[arm] = {(c["snr_db"], c["seed"]): c["level_trace"] for c in calls}
+            self.assertEqual(len(set(traces[arm].values())), 10)
+            for cell in summary:
+                levels = []
+                for call in calls:
+                    if call["snr_db"] == cell["snr_db"]:
+                        points = [p.split(":") for p in call["level_trace"].split()]
+                        self.assertEqual([t for t, _ in points], ["0", "1"])
+                        levels.extend(float(db) for _, db in points)
+                band = float(cell["occupied_hz"])
+                ceiling = band * math.log2(1 + 3000 / band * 10 ** ((7 + max(levels)) / 10))
+                self.assertAlmostEqual(float(cell["shannon_bps"]), ceiling)
+        self.assertEqual(traces["hold"], traces["commands"])
+
     def test_records_custom_seed_block_and_radio_settings(self):
         run_arm(self.folder, arm="commands", seed="1397", vox="1", direction="ba",
                 level="0:0,1:-6", **{"snr-db": "3", "snr-ba-db": "-2", "dial-hz": "7.3",
@@ -73,6 +123,7 @@ class SweepPlan(unittest.TestCase):
             self.assertEqual({key: record[key] for key in cell}, cell)
             self.assertEqual((float(record["snr_db"]), float(record["snr_ba_db"])), (3, -2))
         self.assertEqual({call["geometry"] for call in calls}, {"wide"})
+        self.assertEqual({call["level_trace"] for call in calls}, {"none"})
 
 
 class WholeCalls(unittest.TestCase):
@@ -99,13 +150,14 @@ class WholeCalls(unittest.TestCase):
         for root in (left, right):
             self.assertEqual({path.name for path in root.iterdir()},
                              names | {"summary.csv", "calls.csv"})
-        for name in names | {"calls.csv"}:
+        for name in names:
             self.assertEqual((left / name).read_bytes(), (right / name).read_bytes())
         self.check_pair(left, right)
         with (left / "calls.csv").open(newline="") as stream:
             calls = list(csv.DictReader(stream))
         self.assertEqual(len(calls), 10)
         for call in calls:
+            self.assertEqual(call["level_trace"], "none")
             self.assertEqual(call["connect_s"], "")
             self.assertEqual(float(call["elapsed_s"]), 0.02)
             self.assertEqual(int(call["delivered_bytes"]), 0)
@@ -132,6 +184,24 @@ class WholeCalls(unittest.TestCase):
         run_arm(left, 2, arm="commands")
         self.assertEqual((left / "summary.csv").read_bytes(), previous)
 
+    def test_identical_calls_accept_a_two_hour_slow_fade(self):
+        left, right = self.copy_pair()
+        seconds = 7200
+        trace = " ".join(f"{i}:0.1234567890123456" for i in range(seconds + 1))
+        self.assertGreater(len(trace), 131072)  # CPython's default field limit
+        levels = {"level_ab": "slow-fade 3:60", "level_ba": "slow-fade 3:60"}
+        for folder in (left, right):
+            update_rows(folder / "summary.csv", timeout_samples=48000 * seconds,
+                        failed_s=5 * seconds, **levels)
+            update_rows(folder / "calls.csv", elapsed_s=seconds, level_trace=trace, **levels)
+        self.check_pair(left, right)
+
+    def test_identical_static_calls_still_require_the_trace_marker(self):
+        left, right = self.copy_pair()
+        for folder in (left, right):
+            update_rows(folder / "calls.csv", level_trace="")
+        self.check_pair(left, right, "level_trace")
+
     def test_the_pair_check_rejects_idle_time_even_if_both_reports_agree(self):
         left, right = self.copy_pair()
         # Both ends finished before the 960-sample timeout. An answerer that
@@ -151,6 +221,33 @@ class WholeCalls(unittest.TestCase):
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(error, result.stderr)
+
+    def test_identical_outcomes_still_require_the_right_arm(self):
+        left, right = self.copy_pair()
+        a, b = left / "calls.csv", right / "calls.csv"
+        hold, commands = a.read_bytes(), b.read_bytes()
+        a.write_bytes(commands)
+        b.write_bytes(hold)
+        self.check_pair(left, right, "wrong call arm")
+        a.write_bytes(hold)
+        self.check_pair(left, right, "wrong call arm")
+        # One misplaced record in the second cell, after a complete matched cell.
+        rows = commands.splitlines(keepends=True)
+        rows[-1] = hold.splitlines(keepends=True)[-1]
+        b.write_bytes(b"".join(rows))
+        self.check_pair(left, right, "wrong call arm")
+
+    def test_each_arm_must_identify_its_calls(self):
+        for which, value in (("arm", "hold"), ("policy", "no_receiver_commands")):
+            left, right = self.copy_pair()
+            update_rows(right / "calls.csv", **{which: value})
+            self.check_pair(left, right, f"wrong call {which}")
+
+    def test_identical_calls_cannot_connect_after_the_verdict(self):
+        left, right = self.copy_pair()
+        for folder in (left, right):
+            update_rows(folder / "calls.csv", connect_s=0.021)
+        self.check_pair(left, right, "connect_s")
 
     def test_identical_empty_logs_do_not_prove_matching_radios(self):
         for key, value in (("dial_hz", 7.3), ("clock_ppm", 100), ("keying", "vox")):
@@ -208,7 +305,7 @@ class WholeCalls(unittest.TestCase):
                         timeout_samples=20 * 48000, pooled_bps=8 * credit / 20,
                         failures=0 if credit else 5, failed_s=0 if credit else 5 * 20)
             update_rows(folder / "calls.csv", direction=direction, elapsed_s=20,
-                        delivered_bytes=credit)
+                        connect_s=1 if credit else "", delivered_bytes=credit)
             for log in folder.glob("*-*.csv"):
                 log.write_text("sample,station,event,rung,epoch,file_begin,file_end\n" + events,
                                encoding="utf-8")

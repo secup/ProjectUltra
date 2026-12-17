@@ -899,6 +899,33 @@ sequence wrap before changing rate in a station.
 
 ### Evidence required for S5
 
+**Order (the user's decision, 2026-12-16): the A/B first.** S5a runs the controller on a
+provisional policy before any campaign below has measured one, against the same call holding its
+first rung (`transfer_sweep --arm commands|hold`). A change re-cuts only unacknowledged bytes, so
+it loses at most the one member in flight: C is one member's airtime (about 1.5 s; every wideband
+rung's member is 53 symbols), the same up, down and after a failed climb. H is 60 s, about three
+of the 21.2 s turns. With C that small the choice is the largest predicted service with a C/H
+(about 3 %) hysteresis, nearly free of H. The bound table is zero: a climb needs a positive mean
+surplus, as a drop does. A whole turn as C was rejected before any run: adjacent wideband rungs
+differ by 11-107 % in full rate (rungs 9 to 10: 13 %, 10 to 11: 11 %), so with H at a few turns no
+climb past rung 9 could ever pay. Each provisional value is replaced by the campaign below that
+measures it only where the A/B shows the outcome depends on it: failed climbs and alternation
+point at the bound and C_retry, a slow-fade loss with the stationary cells won at H.
+The rules below stand for those campaigns.
+
+**First results (tuning seeds 76006-76020, `--arm hold|commands`, 64 KB, 5 seeds a cell, the
+binaries of 02a8bfcc and 8fa0ebd3).** The provisional controller delivered every call in all 32
+cells (160 calls) and beat the held rung in every cell, its 95 % interval clear of hold's wherever
+the held rung was not already the best. Stationary, from rung 4: AWGN 10/15/20 dB 1848/2363/2605 bps
+against 732; Good 10/20/25 875/2067/2557 against 622-732; Moderate 15/25 1342/2452 against 728. From
+rung 13, where hold delivered nothing below 25 dB, it dropped to a working rung every time (AWGN 20:
+3663; Good 25: 3201 against hold's 2194). Slow fades (3 dB, 60 s), from rung 4: AWGN 10/15
+1528/2141, Good 10/20 983/2045, Good 15 at 6 dB 1227; a two-minute 20 -> 0 -> 20 dB dip, AWGN 1522
+and Good 1305 against 624-634. The one-rung-per-turn climb, not the policy, is what limits a 64 KB
+file (AWGN 20 dB: 2605 from rung 4, 3663 from 13): S6's connect pick is the remedy. Whether climbs
+fail and repeat (the bound and C_retry) is read from the rung traces once they record the rung;
+the acceptance A/B then runs on 76101-78000.
+
 **S5a** starts with m_r = 0, measured C_sr and H, the 95% lower-bound climb
 and the positive-surplus drop. Compare it against a fixed rung before fitting
 margins. **S5b** trials c0, c1 and c2 against S5a one at a time, retaining each

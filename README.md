@@ -107,13 +107,18 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   the probe's cold rows (a rung move renders every member after the ACK); R is set, one number,
   when it lands. Then S4b, the render worker (Codex and Windows), and rendering re-timed on the Pi
   with the decode costs. See [Turn timing](docs/design/engine.md#turn-timing-m5-s4-to-agree-before-it-is-built).
-- S5: the controller is built (#233, #237). Left: its evidence, S5a against a fixed rung, then S5b's
-  trials and the two-engine A/B (rate.md), with the frame-level reliability and transition checks.
-  The meter's fixes are in v2 (the fit regression, the own fit, the pooled prior); no separate meter
-  study is open (Mac).
+- S5: the controller is built (#233, #237) and runs in `transfer_sweep --arm commands` on a
+  provisional policy (C one member, H 60 s, no climb bound; rate.md, Evidence required for S5).
+  Next: S5a, commands against hold on AWGN, Good and Moderate and on level steps, then on slow
+  fades once `--slow-fade` lands (Codex). The calibration campaigns (the burst replay for the
+  bound, H, C_sr) follow only where the A/B shows they matter (Mac).
 - S6: the crossing between robust and OFDM, from the measured per-cell information; the connect
   pick from the Connect's own readings (rate.md, Open); the 500 Hz geometry (Mac, Windows).
-- S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1.
+- S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1. PA duty is the
+  operator's (the user's decision, 2026-12-16): the station keeps its running key-down duty over a
+  thermal window of minutes against the rig's setting (duty fraction, window, longest key-down) and
+  warns, and never holds the sender; per-turn rest cannot serve a 50 % rig (session.md, The duty
+  cap). Today a wideband burst keys about 18 s against about 1.6 s of rest (Windows, Mac).
 - Chirp acquisition on fading: R1 found that from about -10 dB up both robust modems decode exactly
   the frames whose chirps were found, so acquisition is the robust floor's next limit. The pair
   test (each sweep 11.26, both 31.88; sync.md, Fading; branch `v2-sync-chirp-pair-rule`) halved
@@ -186,7 +191,9 @@ Each study registers its seed block on its PR before it runs; no seed is used tw
 75390 (rate's rung-2 curves: fit 75201-75290, held-out 75301-75390); 54201-55400 are reserved for
 the first-arrival run and 72001-74000 are the Connect study's (#266).
 S4 reserves 75401-75600 for paired render timings (the desktop run) and 75601-75800 for the same
-timings on the Pi 5. The next free block starts at 75801. The short call study's per-trial streams
+timings on the Pi 5. 75801-75805 are S4a-2's stream A/B (Windows), 75903 a one-seed smoke; 75806-76000 are unused. S5a reserves
+76001-76100 for smoke and tuning and 76101-78000 for its acceptance A/B. The next free block
+starts at 78001. The short call study's per-trial streams
 are 1,000,000-1,099,999 (docs/study/short_call, one seed a trial, tagged fit or validation).
 
 ## Owners

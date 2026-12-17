@@ -5,25 +5,19 @@ the same radio settings. Recompute the terminal time independently of
 the tool's timer, including the deadline for an unfinished call.
 """
 
-import csv
 import math
 from pathlib import Path
 import sys
 
-
-def require(condition, reason):
-    if not condition:
-        raise ValueError(reason)
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from paired_calls import CELL, call_values, require, rows as read_rows, trace_of  # noqa: E402
 
 
 def rows(path):
-    with path.open(newline="", encoding="utf-8") as stream:
-        return list(csv.DictReader(stream))
+    return list(read_rows(path))
 
 
-# A cell beyond its A-to-B SNR, in summary.csv and calls.csv alike: who sends, the B-to-A SNR
-# and each way's level script.
-CELL = ("direction", "snr_ba_db", "level_ab", "level_ba")
 SENDERS = {"ab": "A", "ba": "B"}
 
 
@@ -56,10 +50,7 @@ def verdict_time(events, clock_ppm, sender_station):
     return max(sender, receiver)
 
 
-def check_delivery(events, call, summary, name):
-    file_bytes = int(summary["file_bytes"])
-    credit = int(call["delivered_bytes"])
-    require(file_bytes > 0 and credit in (0, file_bytes), name + " invalid delivery size")
+def check_delivery(events, credit, summary, name):
     # The logs do not say whether the received file matched the original.
     if credit == 0:
         return
@@ -71,41 +62,58 @@ def check_delivery(events, call, summary, name):
             name + " unconfirmed delivery")
 
 
+def measurements(row):
+    # The A/A fixture differs only in the two labels identifying the arm.
+    return {key: value for key, value in row.items() if key not in ("arm", "policy")}
+
+
+def check_settings(a, b):
+    require(a["arm"] == "hold" and b["arm"] == "commands", "wrong arms")
+    require(a["policy"] == "no_receiver_commands" and b["policy"] == "provisional",
+            "wrong policies")
+    require(measurements(a) == measurements(b), "different summaries")
+    require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples",
+             *CELL} <= a.keys(), "missing radio or cell settings, rerun both arms")
+    require(a["direction"] in SENDERS, "unknown direction")
+    require(a["geometry"] == "wide" and a["trace"] == "station_only" and
+            a["keying"] in ("ptt", "vox") and 0 < float(a["peak"]) < math.inf and
+            math.isfinite(float(a["dial_hz"])), "unknown radio settings")
+    timeout = int(a["timeout_samples"])
+    clock_ppm = float(a["clock_ppm"])
+    require(timeout > 0 and math.isfinite(clock_ppm), "invalid clocks")
+    require(int(a["file_bytes"]) > 0 and int(a["seeds"]) >= 5, "invalid plan")
+    return timeout, clock_ppm
+
+
 def check_pair(hold, commands):
     left = rows(hold / "summary.csv")
     right = rows(commands / "summary.csv")
     require(len(left) == len(right) > 0, "missing rows")
-    require((hold / "calls.csv").read_bytes() == (commands / "calls.csv").read_bytes(),
-            "different call results")
     calls = rows(hold / "calls.csv")
+    other = rows(commands / "calls.csv")
+    require(len(calls) == len(other), "different call counts")
     index = 0
     for position, (a, b) in enumerate(zip(left, right)):
-        require(a.pop("arm") == "hold" and b.pop("arm") == "commands", "wrong arms")
-        require(a == b and a["policy"] == "no_receiver_commands", "different summaries")
-        require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples",
-                 *CELL} <= a.keys(), "missing radio or cell settings, rerun both arms")
-        require(a["direction"] in SENDERS, "unknown direction")
-        require(a["geometry"] == "wide" and a["trace"] == "station_only" and
-                a["keying"] in ("ptt", "vox") and 0 < float(a["peak"]) < math.inf and
-                math.isfinite(float(a["dial_hz"])), "unknown radio settings")
-        timeout = int(a["timeout_samples"])
-        clock_ppm = float(a["clock_ppm"])
-        require(timeout > 0 and math.isfinite(clock_ppm), "invalid clocks")
+        timeout, clock_ppm = check_settings(a, b)
         first = int(a["first_seed"])
         count = int(a["seeds"])
-        require(count >= 5, "too few seeds")
         cell = calls[index:index + count]
         require(len(cell) == count, "incomplete cell")
-        for seed, call in enumerate(cell, first):
+        peers = other[index:index + count]
+        for seed, (call, peer) in enumerate(zip(cell, peers), first):
             require(int(call["cell"]) == position and int(call["seed"]) == seed and
                     all(call[key] == a[key] for key in ("snr_db", *CELL, "geometry")),
                     "call order, seed or cell mismatch")
+            seconds, credit = call_values(call, a)
+            call_values(peer, b)
+            require(measurements(call) == measurements(peer), "different call results")
+            trace_of(call, a)
             name = f"{position}-{seed}.csv"
             require((hold / name).read_bytes() == (commands / name).read_bytes(), name)
             events = rows(hold / name)
-            check_delivery(events, call, a, name)
+            check_delivery(events, credit, a, name)
             end = verdict_time(events, clock_ppm, SENDERS[a["direction"]])
-            elapsed_samples = float(call["elapsed_s"]) * 48000
+            elapsed_samples = seconds * 48000
             if end is None:
                 require(abs(elapsed_samples - timeout) < 0.5, name + " wrong timeout")
             else:

@@ -181,6 +181,95 @@ ULTRA_TEST(armsOnOneSeedMeetOneChannel) {
     CHECK_NEAR(quiet.air.path(1, 0)->levelDb(), 4.0, 1e-9);
 }
 
+ULTRA_TEST(theSlowMeanIsReciprocalAndIndependentOfTraffic) {
+    TransferCell base;
+    base.timeout_s = 2.25;
+    base.fading = sim::kItuGood;
+    const auto cells = cellsOf({{"snr-db", "6"}, {"slow-fade", "3:60"}}, base);
+    CHECK(cells.size() == 1);
+    if (cells.empty()) return;
+    const auto hold = onSeed(cells.front(), 1001);
+    const auto commands = onSeed(cells.front(), 1001);
+    const auto other = onSeed(cells.front(), 1002);
+    const auto& level = hold.paths[0].level;
+    CHECK(level.points().size() == 4);
+    CHECK(levelId(level) == levelId(hold.paths[1].level));
+    CHECK(levelId(level) == levelId(commands.paths[0].level));
+    CHECK(levelId(level) != levelId(other.paths[0].level));
+    Quiet a;
+    Quiet b;
+    Tone early(4'800, 28'800);
+    Tone late(48'000, 72'000);
+    CellAir quiet(hold, {&a, &b}, 1001);
+    CellAir busy(commands, {&early, &late}, 1001);
+    for (int step = 0; step < 9; ++step) {
+        quiet.air.run(kQuarterSecond);
+        busy.air.run(kQuarterSecond);
+        const auto at = quiet.air.now() - static_cast<SampleTime>(sim::Path::kLevelStepSamples);
+        for (std::size_t from = 0; from < 2; ++from) {
+            const auto* path = busy.air.path(from, 1 - from);
+            CHECK_NEAR(path->levelDb(), level.dbAt(secondsFromSamples(at)), 1e-9);
+            CHECK(path->frequencyResponse(1500.0) ==
+                  quiet.air.path(from, 1 - from)->frequencyResponse(1500.0));
+        }
+    }
+}
+
+ULTRA_TEST(aSweepFadePreservesTheStationaryLawAndCorrelationTime) {
+    // The statistical check in test_level_profile, through the tool's own option and stream.
+    TransferCell base;
+    base.timeout_s = 100'000.0;
+    const auto cells = cellsOf({{"snr-db", "0"}, {"slow-fade", "6:30"}}, base);
+    CHECK(cells.size() == 1);
+    if (cells.empty()) return;
+    const auto call = onSeed(cells.front(), 1001);
+    const auto& points = call.paths[0].level.points();
+    CHECK(points.size() == 100'001);
+    if (points.size() != 100'001) return;
+    constexpr double kSigma = 6.0;
+    constexpr std::size_t kTau = 30;
+    const auto n = static_cast<double>(points.size());
+    double sum = 0.0;
+    double square = 0.0;
+    for (const auto& point : points) {
+        sum += point.db;
+        square += point.db * point.db;
+    }
+    const double mean = sum / n;
+    const double sd = std::sqrt(square / n - mean * mean);
+    const double a = std::exp(-1.0 / kTau);
+    const double effective = n * (1.0 - a) / (1.0 + a);
+    CHECK_NEAR(mean, 0.0, 4.0 * kSigma / std::sqrt(effective));
+    CHECK_NEAR(sd, kSigma, 4.0 * kSigma / std::sqrt(2.0 * effective));
+    double product = 0.0;
+    for (std::size_t i = kTau; i < points.size(); ++i)
+        product += (points[i].db - mean) * (points[i - kTau].db - mean);
+    const double correlation = product / (n - kTau) / (sd * sd);
+    CHECK_NEAR(correlation, std::exp(-1.0), 4.0 * std::sqrt((1.0 + std::exp(-2.0)) / effective));
+}
+
+ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
+    Plan plan;
+    // Four KiB spans the first window and needs fewer turns if the climb takes effect.
+    plan.cell.file_bytes = 4096;
+    plan.cell.timeout_s = 300.0;
+    const Options options{{"arm", "hold"}, {"rung", "4"},    {"out", "unused"},
+                          {"wish", "1:5"}, {"snr-db", "25"}, {"direction", "ba"}};
+    CHECK(!configureCalls(plan, options));
+    CHECK(!configureCells(plan, options));
+    CHECK(plan.cells.size() == 1);
+    if (plan.cells.size() != 1) return;
+    const auto& scripted = plan.cells.front();
+    CHECK(!scripted.ofdm_rate && scripted.wishes.size() == 1);
+    TransferCell hold = scripted;
+    hold.wishes.clear();
+    const auto a = runTransfer(hold, 1001);
+    const auto b = runTransfer(scripted, 1001);
+    CHECK(a.delivered && b.delivered);
+    CHECK(a.connected_s == b.connected_s);
+    CHECK(b.sender_ack_windows < a.sender_ack_windows);
+}
+
 // --direction ba: B calls A and sends the file. Each card is half the offset off, B fast, so the
 // sender's verdict reads on B's clock.
 ULTRA_ISOLATED_TEST(theFileGoesFromBToAWhenBSends) {

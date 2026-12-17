@@ -31,7 +31,8 @@ def fixture(root, arm, cells=((3, "ab"), (12, "ab"))):
     for index, (snr, direction) in enumerate(cells if arm == "hold" else cells[::-1]):
         cell = dict(snr_db=snr, direction=direction, snr_ba_db=snr, level_ab="none",
                     level_ba="none")
-        summary.append(dict(arm=arm, policy="no_receiver_commands", channel="good",
+        policy = "no_receiver_commands" if arm == "hold" else "provisional"
+        summary.append(dict(arm=arm, policy=policy, channel="good",
                             trace="station_only", initial_rung=4, file_bytes=16,
                             geometry="wide", peak=0.5, clock_ppm=0, dial_hz=0, keying="ptt",
                             timeout_samples=9600000, occupied_hz=2765.625, raw_bps=1229,
@@ -40,8 +41,9 @@ def fixture(root, arm, cells=((3, "ab"), (12, "ab"))):
         for seed, seconds in enumerate(SECONDS, 1001):
             if (snr, direction) == cells[0] and arm == "hold":
                 seconds = 10  # All A calls in this cell fail.
-            calls.append(dict(cell=index, seed=seed, geometry="wide", elapsed_s=seconds,
-                              delivered_bytes=0 if seconds == 10 else 16, **cell))
+            calls.append(dict(cell=index, seed=seed, arm=arm, policy=policy, geometry="wide",
+                              elapsed_s=seconds, connect_s="" if seconds == 10 else 0.5,
+                              delivered_bytes=0 if seconds == 10 else 16, level_trace="none", **cell))
     write(root / "summary.csv", summary)
     write(root / "calls.csv", calls if arm == "hold" else calls[::-1])
 
@@ -87,10 +89,12 @@ class PairedCalls(unittest.TestCase):
 
     def test_negative_deltas_when_b_loses_the_transfer(self):
         for src, arm in ((self.a, "commands"), (self.b, "hold")):
-            data = read(src / "summary.csv")
-            for row in data:
-                row["arm"] = arm
-            write(src / "summary.csv", data)
+            for name in ("summary.csv", "calls.csv"):
+                data = read(src / name)
+                for row in data:
+                    row["arm"] = arm
+                    row["policy"] = "no_receiver_commands" if arm == "hold" else "provisional"
+                write(src / name, data)
         self.a, self.b = self.b, self.a
         self.compare()
         _, row = read(self.out / "summary.csv")
@@ -111,6 +115,99 @@ class PairedCalls(unittest.TestCase):
                                 ({"seed": 1200}, "unexpected seed")):
             write(path, [dict(data[0], **changes)] + data[1:])
             self.compare(reason)
+
+    def test_calls_must_belong_to_their_own_arm(self):
+        # The same cell index, geometry and seed block make either table plausible.
+        self.a, self.b = (self.a.with_name(name) for name in ("hold", "commands"))
+        fixture(self.a, "hold", ((3, "ab"),))
+        fixture(self.b, "commands", ((3, "ab"),))
+        left, right = self.a / "calls.csv", self.b / "calls.csv"
+        a, b = read(left), read(right)
+        for name, hold, commands in (("swap", b, a), ("copy", a, a),
+                                     ("one", a, [a[-1], *b[1:]])):
+            with self.subTest(name=name):
+                self.out = left.parent / name
+                write(left, hold)
+                write(right, commands)
+                self.compare("wrong call arm")
+
+    def test_each_row_requires_its_own_policy_and_arm(self):
+        path = self.a / "calls.csv"
+        original = read(path)
+        for key, wrong in (("policy", "scripted 1:5"), ("arm", "commands")):
+            for index, value in enumerate(("", wrong, None)):
+                with self.subTest(key=key, value=value):
+                    self.out = self.a / f"out-{key}-{index}"
+                    data = [row.copy() for row in original]
+                    if value is None:
+                        data = [{k: v for k, v in row.items() if k != key} for row in data]
+                    else:
+                        data[-1][key] = value
+                    write(path, data)
+                    self.compare(f"wrong call {key}")
+
+    def test_connection_must_precede_the_verdict(self):
+        path = self.b / "calls.csv"
+        calls = read(path)
+        for value in ("", "nan", "-1", "129"):
+            with self.subTest(connect_s=value):
+                self.out = path.parent / f"out-{value}"
+                write(path, [dict(calls[0], connect_s=value), *calls[1:]])
+                self.compare("connect_s")
+        # An endpoint is valid even if the connected call ultimately failed.
+        write(path, [dict(r, connect_s=r["elapsed_s"]) for r in calls])
+        self.out = self.b / "boundary"
+        self.compare()
+
+    def test_script_or_constant_needs_an_explicit_none_trace(self):
+        path = self.b / "calls.csv"
+        data = read(path)
+        for value in (None, "", "0:0 1:2"):
+            with self.subTest(value=value):
+                changed = [dict(row, level_trace=value) for row in data]
+                if value is None:
+                    for row in changed:
+                        del row["level_trace"]
+                write(path, changed)
+                self.compare("level_trace")
+
+    def test_per_seed_traces_must_match_and_cover_the_timeout(self):
+        for arm in (self.a, self.b):
+            for name in ("summary.csv", "calls.csv"):
+                data = read(arm / name)
+                for row in data:
+                    row["level_ab"] = row["level_ba"] = "slow-fade 3:60"
+                    if name == "summary.csv":
+                        row["timeout_samples"] = 96001  # needs the third second too
+                    else:
+                        row["level_trace"] = "0:2 1:3 2:4 3:5"
+                write(arm / name, data)
+        path = self.b / "calls.csv"
+        data = read(path)
+        for trace, error in (("", "missing"), ("0:2 1:3 2:4", "duration"),
+                             ("0:2 1:3 1:4 3:5", "knot"), ("0:2 1:3 2:4 3:nan", "knot"),
+                             ("0:2 1:3 2:4 3:6", "different slow-fade trace")):
+            with self.subTest(trace=trace):
+                write(path, [dict(data[0], level_trace=trace)] + data[1:])
+                self.compare(error)
+        write(path, data)
+        self.compare()
+
+    def test_two_hour_trace_fits_the_reader(self):
+        seconds = 7200
+        trace = " ".join(f"{i}:0.1234567890123456" for i in range(seconds + 1))
+        self.assertGreater(len(trace), 131072)  # CPython's default field limit
+        for arm in (self.a, self.b):
+            for name in ("summary.csv", "calls.csv"):
+                data = read(arm / name)
+                for row in data:
+                    row["level_ab"] = row["level_ba"] = "slow-fade 3:60"
+                    if name == "summary.csv":
+                        row["timeout_samples"] = 48000 * seconds
+                    else:
+                        row["level_trace"] = trace
+                write(arm / name, data)
+        self.compare()
 
     def test_call_geometry_must_match_its_summary(self):
         for arm in (self.a, self.b):

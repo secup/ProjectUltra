@@ -758,14 +758,26 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
 
 For the S5 comparison add `--arm hold|commands --rung N --out DIRECTORY` to
 `transfer_sweep`. Use a fresh directory for each arm, built separately.
-Both labels currently mean **no receiver commands**. The sender still steps
-down after two unheard turns. Rung 4 is the OFDM floor, so the A/A check
+With no script, `hold` sends no receiver commands. The sender still steps
+down after two unheard turns. `commands` runs the receiver's controller on S5a's provisional
+policy (`provisionalOfdmPolicy`, calls.hpp; rate.md, S5a before the calibration), and
+`summary.csv`'s policy column says `provisional`. Rung 4 is the OFDM floor, so the A/A check
 starts there. Only `--geometry wide` is supported by the station. Use at
 least five seeds, default 1001–1005. Keep tuning and acceptance runs
 disjoint. The tool records the first seed and count and refuses any
 overlap with the reserved 54201–55400 or wrap past the last 64-bit seed.
 Jobs default to half the logical cores, at least one and at most 64.
 Each worker owns a pair of stations.
+
+For the switch-cost experiment in rate.md, `--arm hold --wish 1:5,3:4`
+asks the file receiver for rung 5 on the first settled OFDM burst and
+rung 4 on the third. The burst numbers start at one and strictly increase.
+The engine checks the list and accepts only OFDM data rungs. The controller
+stays off. The link still decides whether to take a request and how to send
+it. A script with `--arm commands` is refused. The summary policy is
+`scripted 1:5 3:4` here, or `no_receiver_commands` for hold with no script.
+This records the requested interventions. Evidence that a request took
+effect must come from the call trace.
 
 * `CELL-SEED.csv` contains the station events in poll order, on each card's
   own sample clock. The sweep records them between calls to the simulator
@@ -774,8 +786,13 @@ Each worker owns a pair of stations.
   A public ACK verdict alone cannot establish a command or a byte range.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
   connect time when known, confirmed file bytes and the transmitted rung
-  counts when available, then the cell's direction, B-to-A SNR, level
-  scripts and geometry (Paths, below). Each file counts once on whole delivery. Count
+  counts when available. Next come `arm` and `policy`, followed by the cell's
+  direction, B-to-A SNR, level scripts, geometry and level trace (Paths, below).
+  Both comparison tools require each call's arm and policy to match its own
+  `summary.csv` row, including the full script for a scripted hold. Older
+  tables missing either label cannot be paired. A delivery requires a connection
+  time. When present it must lie between zero and elapsed time, inclusive.
+  Each file counts once on whole delivery. Count
   through both verdicts on the air clock or charge the timeout. A handshake
   failure ends the call at the caller's failure. A peer that never accepted
   DATA can disconnect without a transfer verdict. Count that disconnect as
@@ -798,9 +815,10 @@ Each worker owns a pair of stations.
   direction, B-to-A SNR and level scripts. Different radio
   settings can give identical logs when a call ends before the handshake.
 
-Run `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
-on the two outputs. It checks that the settings match and compares event
-logs byte for byte. Credit either zero bytes or the whole file. A positive
+For the no-data fixture, run
+`python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
+on the two outputs. It verifies both sets of labels, requires all other call
+fields to match and compares event logs byte for byte. Credit either zero bytes or the whole file. A positive
 count requires `file_sent` at the sender and `file_received` at its peer,
 with no call or transfer failure. Both events can still earn zero bytes
 because the logs omit the file comparison. Each card takes half the relative
@@ -811,7 +829,8 @@ timeout, then the pooled rate and failed airtime against individual calls.
 For a paired comparison run
 `python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.
 Match each cell (SNR, direction, B-to-A SNR, level scripts) and seed once,
-regardless of row order. `pairs.csv` and `summary.csv` end with the cell's columns.
+regardless of row order. For slow fades, require identical finite knots
+from second zero through the deadline for each pair. `pairs.csv` and `summary.csv` end with the cell's columns.
 Each call must record the geometry in its cell's summary. Both arms must use
 the same geometry, radio, channel, file size, initial rung, deadline and seed block. Event
 times can diverge. `pairs.csv` gives commands minus hold in delivered
@@ -848,6 +867,22 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
   caller's first transmitted sample follows by its engine's and radio's latency. The script is
   keyed to neither that key-down, which an arm could move, nor a call phase or wall time, so two
   arms on one seed and script meet the same fade at the same air time whatever either sends.
+- **Slow fading.** In place of both level scripts, `--slow-fade SIGMA_DB:TAU_S`
+  draws the Gauss–Markov level in sim with positive standard deviation in dB
+  and correlation time in seconds. Use `--slow-fade 3:60` for rate.md's
+  primary comparison. The air clock starts at zero and continues through
+  silence. One-second knots cover the timeout rounded to air samples, up
+  to and including the next whole second for a fractional deadline.
+  Both directions share the slow mean. Fast fading and noise retain their
+  original streams. The slow level uses a named child of the call seed
+  keyed by the file direction, both SNRs and the fading channel. Changing
+  the order of the grid, worker count, arm or wish list preserves the draw.
+  Only the simulated path and offline scorer receive the levels.
+  Both CSV tables identify the profile in `level_ab` and `level_ba` as
+  `slow-fade 3:60` for the primary comparison. The `level_trace` column of
+  `calls.csv` records the actual `T:DB` points separated by spaces.
+  The cell's Shannon ceiling uses the highest scheduled data-path SNR
+  across all knots and seeds, including unsuccessful calls.
 - **The grid.** Every `--snr-db` with every `--snr-ba-db` and every `--direction`, in that order
   of nesting; with none of the new options, cell i is the i-th SNR as before. Two cells alike, or
   an SNR either way outside SPEC's -12 to 25 dB, are refused. A cell's ceilings are at the
@@ -855,10 +890,14 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
 - **Geometry.** Wideband only: the engine runs no 500 Hz call yet (`engine::kDataOfdmGeometry`,
   M5 S6), so `--geometry` takes `wide` alone and every record says so; a static assert names the
   geometry again when the engine's changes.
-- **Records.** `calls.csv` appends `direction,snr_ba_db,level_ab,level_ba,geometry` (a script's id
-  is its points, `T:DB` joined by spaces, or `none`) and `summary.csv` the first four; the
-  earlier columns keep their places. `check_call_pair.py` reads each cell's sender from its
-  direction and matches each call's cell to its row.
+- **Records.** Every `calls.csv` ends with
+  `direction,snr_ba_db,level_ab,level_ba,geometry,level_trace`.
+  The last four columns of `summary.csv` are the first four of these.
+  A level script's id is its points joined by spaces, or `none` for a
+  constant level. Both scripts and constant levels use `none` in
+  `level_trace`. Both comparison tools require the column and share the
+  CSV reader so that even a long fade fits. `check_call_pair.py` reads
+  the sender from the direction and matches each call's cell to its row.
 - **Tests.** `test_transfer_sweep` builds each cell's air as the tool does (`airOf`): both
   scripts at their air times on both paths, in the level and in the gain; each direction's SNR
   in its truth and in the gains' ratio; two arms on one seed and script, one quiet and one keying
