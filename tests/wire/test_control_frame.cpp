@@ -50,7 +50,7 @@ bool roundTrips(const ControlFrame& frame) {
 ControlFrame connectFrom(const char* caller, const char* answerer) {
     Connect connect{};
     connect.caller = callsignOf(caller);
-    connect.waveform_mask = 0x07;
+    connect.waveform_mask = 0x0A;  // DPSK and spread, as robustWaveformMask()
     connect.forced_rung = kNoRung;
     connect.forced_codewords = 0;
     connect.deaf_after_ms = 450;
@@ -142,9 +142,9 @@ ULTRA_TEST(malformedCallsignBytesAreRefused) {
 ULTRA_TEST(aConnectMatchesThePinnedBytes) {
     const ControlFrame frame = connectFrom("VE2ABC", "W1AW");
     CHECK(packed(frame) ==
-          hex("000102b4dc2ceffaa8585741083000000000000700002d00000000000000000000000000"));
+          hex("000102b4dc2ceffaa8585741083000000000000a00002d00000000000000000000000000"));
     CHECK(sealed(frame, pairKey(frame.from, frame.to)) ==
-          hex("53c3bc389d6ca30e75db01cd339102ffef9d69cc6606ce3c69db9774a288344bc2cf1a1ebe529462"));
+          hex("53c3bc389d6ca30e75db01cd339102ffef9d69c16606ce3c69db9774a288344bc2cf1a1e6f3740aa"));
 }
 
 ULTRA_TEST(everyKindRoundTrips) {
@@ -191,11 +191,12 @@ ULTRA_TEST(fieldsKeepTheirValues) {
     std::get<Connect>(call.body).deaf_after_ms = 451;
     const auto back = parseControl(packed(call));
     CHECK(back && std::get<Connect>(back->body).deaf_after_ms == 460);
-    // The decoder accepts the original four-bit range, including the retired low bit.
-    constexpr std::uint8_t kAllWaveforms = 0x0F;
+    // Every waveform's bit passes; bit 0 names none and is refused, as in a ShortConnect.
+    constexpr std::uint8_t kAllWaveforms = 0x0E;
     std::get<Connect>(call.body).waveform_mask = kAllWaveforms;
     const auto every = parseControl(packed(call));
     CHECK(every && std::get<Connect>(every->body).waveform_mask == kAllWaveforms);
+    CHECK(!validWaveformMask(kAllWaveforms | 1U));
 }
 
 ULTRA_TEST(outOfRangeFieldsAreRefused) {
@@ -208,6 +209,7 @@ ULTRA_TEST(outOfRangeFieldsAreRefused) {
     const ControlFrame desc = descriptorFrame(Descriptor{4, 1, RungCode{3}, false, 0, 0});
     CHECK(refused_with(call, 0, 12));     // no kind 12
     CHECK(refused_with(call, 19, 0x10));  // waveform mask bit 4: no such waveform
+    CHECK(refused_with(call, 19, 0x0B));  // waveform mask bit 0: reserved
     CHECK(refused_with(call, 20, 32));    // rung 32
     CHECK(refused_with(desc, 9, 0));      // a burst of no frames
     CHECK(refused_with(desc, 9, 17));

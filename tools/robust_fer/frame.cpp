@@ -45,8 +45,9 @@ constexpr std::uint16_t kCallSeq = 1;
 rx::Expectation expectationOf(const rx::RobustShape& shape, const CallKeys& keys,
                               const std::optional<rx::ReadBudget>& read_budget) {
     rx::Expectation expected;
-    expected.accepts = [keys](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
-        const std::uint32_t key = info.size() * 8 == rx::kDataInfoBits ? keys.data : keys.control;
+    const std::uint32_t key =
+        rx::isDataShape(shape.modulation, shape.code) ? keys.data : keys.control;
+    expected.accepts = [key](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
         return wire::infoBlockAccepts(info, &key);
     };
     expected.burst = rx::BurstExpectation{.member = shape, .members = 1};
@@ -105,7 +106,7 @@ class Listener : public sim::CardClient {
         const auto latency = air.card(1).inputLatencySamples();
         const auto periods = (latency + period_samples - 1) / period_samples;
         priming_ = true;
-        air.run(static_cast<SampleTime>(periods * period_samples));
+        air.run(static_cast<SampleTime>(periods) * static_cast<SampleTime>(period_samples));
         priming_ = false;
         const SampleTime minute = samplesFromSeconds(60.0);
         air.run(minute);
@@ -163,9 +164,10 @@ CallKeys callKeys() {
     return {.control = pair, .data = wire::dataKey(pair, kCallSeq)};
 }
 
-bool wireAccepts(std::span<const std::uint8_t> info, const CallKeys& keys) {
+bool wireAccepts(std::span<const std::uint8_t> info, const rx::RobustShape& shape,
+                 const CallKeys& keys) {
     if (info.size() <= wire::kCrcBytes) return false;
-    const bool data = info.size() * 8 == rx::kDataInfoBits;
+    const bool data = rx::isDataShape(shape.modulation, shape.code);
     const std::uint32_t key = data ? keys.data : keys.control;
     if (!wire::infoBlockAccepts(info, &key)) return false;
     std::vector<std::uint8_t> content(wire::contentBytes(info.size()));
@@ -183,7 +185,8 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
     const rx::RxEvent* own = nullptr;
     bool first = true;
     for (const rx::RxEvent& event : events) {
-        if (event.kind != rx::RxEventKind::FrameDecoded || !wireAccepts(event.info, keys)) continue;
+        if (event.kind != rx::RxEventKind::FrameDecoded || !wireAccepts(event.info, shape, keys))
+            continue;
         const bool sent = std::ranges::equal(event.info, block);
         result.wrong_accepts += sent ? 0 : 1;
         result.decoded = result.decoded || (first && sent);

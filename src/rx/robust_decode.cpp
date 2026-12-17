@@ -40,7 +40,7 @@ bool accepted(const fec::DecodeOutcome& outcome) {
 // A control frame keeps its single decode until its own gain is measured.
 std::size_t RobustReceiver::passesOf(std::size_t shape) const {
     const RobustShape& expected = shapes_[shape];
-    const bool iterates = expected.code.info_bits == kDataInfoBits &&
+    const bool iterates = isDataShape(expected.modulation, expected.code) &&
                           phy::robustModem(expected.modulation).decode.rereads;
     return iterates ? kDemapPasses : 1;
 }

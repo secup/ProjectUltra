@@ -15,18 +15,12 @@
 #include "tx/ack_tx.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "wire/data_frame.hpp"
+#include "wire/field_widths.hpp"
 #include "wire/info_block.hpp"
 
 namespace ultra::engine {
 
 namespace {
-
-// A DATA block's size at some rung.
-bool isDataBlock(std::size_t bytes) {
-    for (const Rung& rung : kRungs)
-        if (dataBlockBytes(rung.code) == bytes) return true;
-    return false;
-}
 
 bool isDescriptor(const rx::RxEvent& event) {
     return event.kind == rx::RxEventKind::DescriptorDecoded ||
@@ -148,9 +142,7 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
 
 bool DataReceiver::isData(const rx::RxEvent& event) {
     if (isDescriptor(event)) return true;  // an OFDM burst's head: its verdict, then the members
-    for (const Rung& rung : kRungs)
-        if (event.code.info_bits == dataBlockBytes(rung.code) * 8) return true;
-    return false;
+    return rx::isDataShape(event.modulation, event.code);
 }
 
 DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_latency) {
@@ -167,7 +159,7 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     // the descriptor): a new one is adopted from its window base, a repeat is not read.
     if (event.kind == rx::RxEventKind::DescriptorDecoded && event.descriptor)
         (void)arq_.adopt(event.descriptor->move_epoch, event.descriptor->window_base,
-                         link::kWindowBaseBits);
+                         wire::kWindowBaseBits);
     const MemberRead read = readMember(event);
     if (!isDescriptor(event)) {
         outcome.read = read;
@@ -310,7 +302,7 @@ rx::Expectation DataReceiver::expectation() const {
     // descriptor). A control frame still needs the code for its kind.
     expected.accepts = [control = control_, data](std::span<const std::uint8_t> info,
                                                   const fec::CodeSpec& code) {
-        return isDataBlock(info.size()) ? wire::infoBlockAccepts(info, &data) : control(info, code);
+        return rx::isDataCode(code) ? wire::infoBlockAccepts(info, &data) : control(info, code);
     };
     // An OFDM call: a burst headed by the anchor in the order the commander's mark names, its
     // descriptor naming the rung, the commander's rung read on its loss. The sender keeps to the

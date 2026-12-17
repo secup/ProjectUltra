@@ -16,6 +16,7 @@
 #include "session/control_check.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/field_widths.hpp"
 #include "wire/reply_timing.hpp"
 #include "wire/signature.hpp"
 #include "wire/station.hpp"
@@ -53,8 +54,8 @@ struct CallSettings {
 // The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.
 inline constexpr SampleTime kReplyGuard = wire::kReplyGuard;
 inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
-// The longest deaf-after a frame can announce (wire::ControlFrame's deaf_after_ms): 2550 ms.
-inline constexpr SampleTime kMaxDeafAfter = samplesFromMs(2550);
+// The longest deaf-after a frame can announce (wire::ControlFrame's deaf_after_ms).
+inline constexpr SampleTime kMaxDeafAfter = samplesFromMs(wire::kMaxDeafMs);
 
 // A control frame the station decoded, parsed: its chirp's start on this station's clock, and its
 // length on the air, from the code it decoded at (tx::robustFrameSamples): a frame's end is never

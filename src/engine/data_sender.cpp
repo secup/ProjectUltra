@@ -17,6 +17,7 @@
 #include "tx/ofdm_burst.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/data_frame.hpp"
+#include "wire/field_widths.hpp"
 #include "wire/info_block.hpp"
 
 namespace ultra::engine {
@@ -81,17 +82,15 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
 // anchor is full until chirpless bursts exist (S7).
 wire::ControlFrame DataSender::descriptorOf(RungCode rung, std::size_t slots,
                                             const fec::CodeSpec& code) const {
-    constexpr std::uint16_t kWindowBaseMask = (1U << 13) - 1;
-    constexpr std::size_t kCodewordAirBits = 648;
     return {.seq = 0,
             .from = me_,
             .to = peer_,
             .body = wire::Descriptor{
                 .frames = static_cast<std::uint8_t>(slots),
-                .codewords = static_cast<std::uint8_t>(code.air_bits / kCodewordAirBits),
+                .codewords = static_cast<std::uint8_t>(code.air_bits / wire::kCodewordAirBits),
                 .rung = rung,
                 .full_anchor = true,
-                .window_base = static_cast<std::uint16_t>(arq_.origin() & kWindowBaseMask),
+                .window_base = static_cast<std::uint16_t>(arq_.origin() & wire::kWindowBaseMask),
                 .move_epoch = arq_.epoch()}};
 }
 

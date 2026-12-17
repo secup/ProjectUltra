@@ -85,6 +85,17 @@ struct OfdmShape {
     std::size_t air_bits;
 };
 
+// A transmitter's powers on an OFDM frame's cells at unit peak envelope power, linear, one per
+// carrier in geometry order: coherent and distortion power on the data cells and on the pilots
+// (the peak controller restores pilots, so the two cell types have different floors). tx measures
+// them at each rung's held setting (tx::ofdmRungPowers); rate builds its reducer from them.
+struct OfdmPowers {
+    std::span<const double> data_coherent;
+    std::span<const double> data_distortion;
+    std::span<const double> pilot_coherent;
+    std::span<const double> pilot_distortion;
+};
+
 // A frame can be built: one of the two geometries (the LTS is a table for each), a coherent
 // modulation (QPSK, 8PSK, 16/32/64QAM: the robust waveform's are not OFDM's), a pilot spacing of
 // at least 2 (0 has no pilot grid, 1 makes every cell a pilot and leaves no room for data) and at

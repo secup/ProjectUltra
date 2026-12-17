@@ -38,10 +38,12 @@ struct CallKeys {
 };
 CallKeys callKeys();
 
-// Whether the wire accepts a decoded block as the call's: a DATA-sized block sealed with the DATA
-// key whose content parses as a DATA frame (wire::parseData), any other sealed with the pair's key
-// whose content parses as a control frame. What a station's receiver hands its session.
-bool wireAccepts(std::span<const std::uint8_t> info, const CallKeys& keys);
+// Whether the wire accepts a block decoded at `shape` as the call's: at a data shape
+// (rx::isDataShape) sealed with the DATA key with content that parses as a DATA frame
+// (wire::parseData), at any other sealed with the pair's key with content that parses as a control
+// frame. What a station's receiver hands its session.
+bool wireAccepts(std::span<const std::uint8_t> info, const rx::RobustShape& shape,
+                 const CallKeys& keys);
 
 struct FrameSetup {
     RungCode rung;  // a robust data rung: its own frame (rx::robustDataShape)

@@ -32,7 +32,7 @@ struct Signature {
 
 // A deaf-after class's upper bound: what a receiver of the class waits for.
 constexpr std::uint16_t deafAfterClassMs(std::uint8_t deaf_after_class) {
-    return static_cast<std::uint16_t>(deaf_after_class * 170);
+    return static_cast<std::uint16_t>(deaf_after_class * kDeafClassTicks * kDeafTickMs);
 }
 
 // Whether a sender could key it: a known kind, a unicast station (1 to 0xFFFFFE), a class of 0

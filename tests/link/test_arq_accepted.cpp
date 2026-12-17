@@ -51,7 +51,7 @@ ULTRA_TEST(aStagedFrameIsAcceptedOnlyAtItsAdoption) {
     ArqReceiver receiver;
     CHECK(receiver.receiveIn(1, 5, pieceAt(40, 8)));
     CHECK(receiver.takeAccepted().empty());
-    CHECK(receiver.adopt(1, 5, kWindowBaseBits));
+    CHECK(receiver.adopt(1, 5, wire::kWindowBaseBits));
     const std::vector<ArqReceiver::Accepted> accepted = receiver.takeAccepted();
     CHECK(accepted.size() == 1 && sameAccepted(accepted[0], 1, 5, 40, 8));
     CHECK(receiver.next() == 6);
