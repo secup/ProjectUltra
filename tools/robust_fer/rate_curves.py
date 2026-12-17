@@ -198,9 +198,12 @@ def channel_curve(frames, x_of):
         return None
 
 
+AXES = {"information": lambda f: f.information, "carrier": lambda f: f.carrier}
+
+
 def curves_of(frames):
     """Every fitted quantity of one curve's frames."""
-    axes = {"information": lambda f: f.information, "carrier": lambda f: f.carrier}
+    axes = AXES
     channels = [c for c in CHANNELS if any(f.channel == c for f in frames)]
     fitted = {axis: logistic(frames, x_of) for axis, x_of in axes.items()}
     fitted["per_channel"] = {axis: {c: channel_curve([f for f in frames if f.channel == c], x_of)
@@ -301,24 +304,30 @@ def print_shifts(curves):
                 for c in CHANNELS if c in channels))
 
 
-def odds(fitted_to, by, frame, carrier_shift):
-    """FROM's frame read at TO, as rate::decodeOdds reads it: None without a reading (rate never
-    sees the frame), 0 by carrier without a carrier SNR (no payload symbol heard)."""
+def target_curve(frames, by):
+    """TO's pooled curve (x50, width) on the axis FROM is read by: all a prediction needs, so a
+    separable curve on the other axis refuses nothing."""
+    return logistic(frames, AXES[by], False)
+
+
+def odds(curve_to, by, frame, carrier_shift):
+    """FROM's frame read at TO's curve, as rate::decodeOdds reads it: None without a reading (rate
+    never sees the frame), 0 by carrier without a carrier SNR (no payload symbol heard)."""
     if frame.information is None:
         return None
     if by == "information":
-        return at(fitted_to[by][0], frame.information)
-    return 0.0 if frame.carrier is None else at(fitted_to[by][0], frame.carrier + carrier_shift)
+        return at(curve_to, frame.information)
+    return 0.0 if frame.carrier is None else at(curve_to, frame.carrier + carrier_shift)
 
 
-def predictions(curves, fits, by, source, target, carrier_shift=None):
+def predictions(curves, curve_to, by, source, target, carrier_shift=None):
     """[(channel, snr, seeds, predicted, decoded)] at every point both curves have, over FROM's
     frames with a reading there."""
     targets = {(f.channel, f.snr, f.seed, f.dial): f.decoded for f in curves[target]}
     shared = {key[:2] for key in targets}
     points = collections.defaultdict(list)
     for frame in curves[source]:
-        p = odds(fits[target], by, frame, carrier_shift)
+        p = odds(curve_to, by, frame, carrier_shift)
         key = (frame.channel, frame.snr, frame.seed, frame.dial)
         if p is None or key[:2] not in shared:
             continue
@@ -366,16 +375,15 @@ def run(args):
         print(__doc__, file=sys.stderr)
         return 2
     fit_curves = read(options["--fit"].split(","))
-    fits = {n: curves_of(fit_curves[n]) for n in (options["--from"], options["--to"])
-            if n in fit_curves}
-    if len(fits) < (1 if options["--from"] == options["--to"] else 2):
-        raise Refused("--fit holds no frames of --from or --to")
     source, target, by = options["--from"], options["--to"], options["--by"]
+    if source not in fit_curves or target not in fit_curves:
+        raise Refused("--fit holds no frames of --from or --to")
     found = by == "carrier" and pair_shift(fit_curves, source, target)
     if by == "carrier" and (not found or found[1] is None):
         raise Refused(f"--fit gives no four-channel shift from {source} to {target}")
     carrier_shift = found[1] if found else None
-    print_predictions(predictions(read(args[9:]), fits, by, source, target, carrier_shift), by,
+    curve_to = target_curve(fit_curves[target], by)
+    print_predictions(predictions(read(args[9:]), curve_to, by, source, target, carrier_shift), by,
                       source, target)
     return 0
 
