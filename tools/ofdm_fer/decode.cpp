@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "ofdm_fer/genie.hpp"
 #include "phy/ofdm_soft_data.hpp"
 #include "phy/soft_bits.hpp"
@@ -114,7 +115,7 @@ std::vector<double> reliabilityOf(const phy::OfdmTables& tables, const fec::Code
     for (std::size_t a = 0; a < tables.shape.air_bits; ++a) {
         if (!std::isfinite(read.posterior[a]) || !std::isfinite(read.llrs[a])) continue;
         const double l = scaledExtrinsic(read.posterior[a], read.llrs[a], scale);
-        const double truth = ((air[a / 8] >> (7 - a % 8)) & 1U) != 0 ? -1.0 : 1.0;
+        const double truth = bitOf(air, a) != 0 ? -1.0 : 1.0;
         const double magnitude = std::abs(l);
         double* sums = &bins[kReliabilitySums * reliabilityBin(magnitude)];
         sums[0] += 1.0;
@@ -147,7 +148,7 @@ std::vector<phy::DataSymbol> knownData(const phy::OfdmTables& tables, const fec:
                                        std::span<const std::uint8_t> info) {
     std::vector<std::uint8_t> air((tables.shape.air_bits + 7) / 8);
     codec.encode(info, air);
-    const std::vector<dsp::Complex> cells = sentCells(tables, air);
+    const std::vector<dsp::Complex> cells = phy::sentCells(tables, air);
     std::vector<phy::DataSymbol> data;
     for (std::size_t i = 0; i < tables.roles.size(); ++i) {
         const std::int32_t role = tables.roles[i];

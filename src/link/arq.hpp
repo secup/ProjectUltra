@@ -8,7 +8,6 @@
 // oldest, holes first, then repeats of them from the oldest, so a burst ends at the same place on
 // both ends and every copy of a seq is the same frame.
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -34,8 +33,7 @@ inline constexpr std::size_t kMaxOpenEpochs = wire::kEpochs;
 // Sends of one frame before the transfer fails: base's, which rx bounds its held copies by.
 using ultra::kMaxSends;
 // The robust waveform's data rungs (the catalog's spread and DQPSK entries).
-inline constexpr int kRobustDataRungs = static_cast<int>(std::count_if(
-    kRungs.begin(), kRungs.end(), [](const Rung& r) { return r.waveform != Waveform::Ofdm; }));
+inline constexpr int kRobustDataRungs = static_cast<int>(kRobustRungCodes.size());
 // Bursts in a row, across rung changes, with no frame newly acknowledged before the transfer fails
 // (Codex on #141): each rung change restarts the frames' sends, so a loss pattern that keeps
 // changing rungs (the chirp lost at one rung, the members at the other) could otherwise run with

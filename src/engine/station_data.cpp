@@ -247,6 +247,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
         assert(!keyed.empty());
         const KeyedJob job = keyed.front();
         keyed.pop_front();
+        meterKeyDown(report);
         if (report.first_missing) underruns.fetch_add(1, std::memory_order_relaxed);
         traceSpan(job, report);
         if (job.kind == KeyedJob::Kind::Control) {

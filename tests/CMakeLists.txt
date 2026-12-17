@@ -43,6 +43,8 @@ function(ultra_module_tests module)
   # holding a shard. The job is given the module's list below, and fails unless the module
   # registers exactly those as isolated (none: the module has none).
   add_test(NAME ${module}_isolated COMMAND test_${module} --isolated ${ULTRA_ISOLATED_TESTS_${module}})
+  # A job whose every test skipped (ultra::test::skip) is reported as not run, not passed.
+  set_tests_properties(${module}_isolated PROPERTIES SKIP_RETURN_CODE 77)
   # A module whose isolated tests run threads (tests/workers.hpp) reserves that many processors and
   # gives them its own timeout; every other isolated job is one thread, a minute.
   if(DEFINED ULTRA_TEST_WORKERS_${module})
@@ -87,6 +89,14 @@ set(ULTRA_ISOLATED_TESTS_tx theWideTablesAreTheRulesPick theNarrowTablesAreTheRu
                             theHeldPowersAreClipEffects theRobustClipIsTheRulesPick
                             everyRobustClipKeepsTheMask)
 set(ULTRA_TEST_WORKERS_tx 8)
+# engine's real-time stream tests (test_station_stream_threads.cpp): two threaded stations, each a
+# receiver and a control thread, and the cards' thread. Measured on the Windows desktop (Release):
+# the job takes 99 s; a build outside the stations' declarations (Debug: a frame renders slower
+# than declared) only measures the machine, about 70 s, and skips. Six times the longest.
+set(ULTRA_ISOLATED_TESTS_engine aThreadedStallStopsOneBurstAndTheStationLearnsItInRealTime
+                                aStalledLaterMemberLeavesTheBurstOnTime)
+set(ULTRA_TEST_WORKERS_engine 5)
+set(ULTRA_ISOLATED_TIMEOUT_engine 600)
 # Three times the longest measured: the optimized gate's job alone on 8 workers took 1,129 s on the
 # Linux builder (gcc Release; the narrow tables 680 s of it). Debug and sanitizer builds skip the
 # table re-derivations and read a sixteenth of one rung's ensemble, so they finish far inside it.

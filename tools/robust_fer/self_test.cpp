@@ -15,6 +15,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/station_impl.hpp"
+#include "robust_fer/control.hpp"
 #include "robust_fer/frame.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
@@ -25,6 +26,8 @@
 #include "sweep_common/statistics.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_level.hpp"
+#include "tx/control_tx.hpp"
+#include "wire/control_frame.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
 
@@ -44,21 +47,23 @@ void checkWilson() {
     check(std::abs(low_half + high_half - 1.0) < 1e-12, "Wilson's interval of 100 in 200");
 }
 
+// Rung `code`'s DATA frame shape.
+rx::RobustShape dataShape(std::uint8_t code) {
+    return rx::robustDataShape(*rungOfCode(RungCode{code}));
+}
+
 rx::RxEvent event(rx::RxEventKind kind, std::vector<std::uint8_t> info, SampleTime start,
-                  std::size_t member) {
+                  std::size_t member, rx::RobustShape shape = dataShape(2)) {
     rx::RxEvent out{};
     out.kind = kind;
+    out.modulation = shape.modulation;
+    out.code = shape.code;
     out.info = std::move(info);
     out.evidence.start = start;
     out.evidence.channel_snr_db = static_cast<double>(start) / 1000.0;
     out.outcome.iterations = static_cast<int>(start % 100);
     out.member = member;
     return out;
-}
-
-// Rung `code`'s DATA frame shape.
-rx::RobustShape dataShape(std::uint8_t code) {
-    return rx::robustDataShape(*rungOfCode(RungCode{code}));
 }
 
 // A DATA block of the call, its payload all `fill`: sealed with `key`, its flags byte `flags`
@@ -76,15 +81,15 @@ std::vector<std::uint8_t> dataBlock(std::uint8_t fill, std::uint32_t key, std::u
 
 // Blocks the wire refuses are no acceptance: one under another key, one whose content breaks the
 // DATA layout; the block sent after them decodes the frame, its event the frame's.
-void checkRefusedBlocks(const CallKeys& keys) {
+void checkRefusedBlocks(const DataCall& call) {
     using Kind = rx::RxEventKind;
-    const std::vector<std::uint8_t> sent = dataBlock(1, keys.data);
-    check(wireAccepts(sent, dataShape(2), keys), "the wire accepts a DATA block packed and sealed");
+    const std::vector<std::uint8_t> sent = dataBlock(1, call.data);
+    check(wireAccepts(sent, dataShape(2), call), "the wire accepts a DATA block packed and sealed");
     const std::vector<rx::RxEvent> events{
-        event(Kind::FrameDecoded, dataBlock(1, keys.data + 1), 10'003, 0),
-        event(Kind::FrameDecoded, dataBlock(1, keys.data, 0x01), 10'004, 0),
+        event(Kind::FrameDecoded, dataBlock(1, call.data + 1), 10'003, 0),
+        event(Kind::FrameDecoded, dataBlock(1, call.data, 0x01), 10'004, 0),
         event(Kind::FrameDecoded, sent, 10'042, 0)};
-    const FrameResult result = judge(events, sent, 10'000.0, keys, dataShape(2));
+    const FrameResult result = judge(events, sent, 10'000.0, call, dataShape(2));
     check(result.decoded && result.wrong_accepts == 0 && result.iterations == 42 &&
               result.snr_read_db == 10.042,
           "refused blocks are no acceptance; the block sent decodes the frame");
@@ -92,45 +97,82 @@ void checkRefusedBlocks(const CallKeys& keys) {
 
 // The first acceptance decides: another block accepted first is a failed frame whatever follows,
 // one accepted after the block sent leaves it decoded; each counts as a wrong acceptance.
-void checkFirstAcceptance(const CallKeys& keys) {
+void checkFirstAcceptance(const DataCall& call) {
     using Kind = rx::RxEventKind;
-    const std::vector<std::uint8_t> sent = dataBlock(1, keys.data);
-    const rx::RxEvent other = event(Kind::FrameDecoded, dataBlock(2, keys.data), 10'003, 0);
+    const std::vector<std::uint8_t> sent = dataBlock(1, call.data);
+    const rx::RxEvent other = event(Kind::FrameDecoded, dataBlock(2, call.data), 10'003, 0);
     const rx::RxEvent own = event(Kind::FrameDecoded, sent, 10'042, 0);
     const FrameResult late =
-        judge(std::vector<rx::RxEvent>{other, own, own}, sent, 10'000.0, keys, dataShape(2));
+        judge(std::vector<rx::RxEvent>{other, own, own}, sent, 10'000.0, call, dataShape(2));
     check(!late.decoded && late.wrong_accepts == 1 && late.found && late.iterations == 3,
           "another block accepted first fails the frame; its first event at the chirp is its own");
     const FrameResult early =
-        judge(std::vector<rx::RxEvent>{own, other}, sent, 10'000.0, keys, dataShape(2));
+        judge(std::vector<rx::RxEvent>{own, other}, sent, 10'000.0, call, dataShape(2));
     check(early.decoded && early.wrong_accepts == 1 && early.iterations == 42,
           "a block accepted after the one sent is a wrong acceptance of a decoded frame");
     const std::vector<rx::RxEvent> failed{event(Kind::FrameFailed, {}, 10'010, 0),
                                           event(Kind::FrameFailed, {}, 20'000, 0)};
-    const FrameResult near = judge(failed, sent, 10'000.0, keys, dataShape(2));
+    const FrameResult near = judge(failed, sent, 10'000.0, call, dataShape(2));
     check(!near.decoded && near.found && near.iterations == 10, "a failed event at the chirp");
-    const FrameResult far = judge(std::span(failed).last(1), sent, 10'000.0, keys, dataShape(2));
+    const FrameResult far = judge(std::span(failed).last(1), sent, 10'000.0, call, dataShape(2));
     check(!far.found && far.iterations == 0, "an event a tenth of a second off is another chirp's");
+}
+
+// A Disconnect closes the search even when the listener expects DATA. Its code and the
+// callee's seal both matter: the short call carries as many information bits at another code.
+void checkControlBeforeData(const DataCall& call) {
+    using Kind = rx::RxEventKind;
+    const auto from = wire::hashCallsign(stationCall(kSender));
+    const auto to = wire::hashCallsign(stationCall(kReceiver));
+    const wire::ControlFrame frame{1, from, to, wire::Disconnect{}};
+    const auto disconnect = controlBlock(frame);
+    const auto sent = dataBlock(1, call.data);
+    const rx::RobustShape control{
+        tx::kControlModulation, tx::controlCode(tx::kControlModulation, wire::kShortContentBytes)};
+    const auto pair = wire::callPairKey(from, to, wire::callsignKey(stationCall(kReceiver)));
+    check(call.data == wire::dataKey(pair, frame.seq), "DATA belongs to the callee's first call");
+    check(call.accepts(disconnect, control.code) && call.accepts(sent, dataShape(2).code),
+          "the receiver tries both the peer's control and DATA keys on one chirp");
+    const auto other = event(Kind::FrameDecoded, disconnect, 10'003, 0, control);
+    const auto own = event(Kind::FrameDecoded, sent, 10'042, 0);
+    const auto first = judge(std::array{other, own}, sent, 10'000.0, call, dataShape(2));
+    check(!first.decoded && first.wrong_accepts == 1 && !first.reading,
+          "an accepted Disconnect before DATA rules out success");
+    const auto last = judge(std::array{own, other}, sent, 10'000.0, call, dataShape(2));
+    check(last.decoded && last.wrong_accepts == 1 && last.reading,
+          "an accepted Disconnect after DATA counts without reversing success");
+    auto wrong_code = other;
+    wrong_code.code = tx::kShortCallCodes.front().spec;
+    auto wrong_seal = other;
+    wrong_seal.info = controlBlock(frame, wire::callsignKey(stationCall(kSender)));
+    check(
+        !call.accepts(disconnect, wrong_code.code) && !call.accepts(wrong_seal.info, control.code),
+        "neither the wrong code nor the wrong callee can stop rx");
+    const auto valid =
+        judge(std::array{wrong_code, wrong_seal, own}, sent, 10'000.0, call, dataShape(2));
+    check(valid.decoded && valid.wrong_accepts == 0, "neither refused control closes the search");
+    const auto other_rung = event(Kind::FrameDecoded, sent, 10'003, 0, dataShape(3));
+    const auto wrong = judge(std::array{other_rung, own}, sent, 10'000.0, call, dataShape(2));
+    check(!wrong.decoded && wrong.wrong_accepts == 1 && !wrong.reading,
+          "identical bytes accepted on a different rung are not the transmitted frame");
 }
 
 // The frame's reading is its event's evidence at the frame's own shape: a failed event at the chirp
 // read as rung 2's shape gives its information and carrier SNR; judged as rung 3's frame, none (a
 // reading on another modem's scale); no event at the chirp, none.
-void checkReading(const CallKeys& keys) {
+void checkReading(const DataCall& call) {
     const rx::RobustShape spread = dataShape(2);
     rx::RxEvent failed = event(rx::RxEventKind::FrameFailed, {}, 10'010, 0);
-    failed.modulation = spread.modulation;
-    failed.code = spread.code;
     failed.evidence.bit_information = 0.42;
     failed.evidence.carrier_snr_db = 7.5;
-    const std::vector<std::uint8_t> sent = dataBlock(1, keys.data);
+    const std::vector<std::uint8_t> sent = dataBlock(1, call.data);
     const std::span<const rx::RxEvent> one(&failed, 1);
-    const FrameResult own = judge(one, sent, 10'000.0, keys, spread);
+    const FrameResult own = judge(one, sent, 10'000.0, call, spread);
     check(own.reading && own.reading->bit_information == 0.42 && own.reading->carrier_snr_db == 7.5,
           "an event at the frame's shape gives its reading");
-    check(!judge(one, sent, 10'000.0, keys, dataShape(3)).reading,
+    check(!judge(one, sent, 10'000.0, call, dataShape(3)).reading,
           "an event at another shape gives none");
-    check(!judge(one.subspan(1), sent, 10'000.0, keys, spread).reading, "no event, no reading");
+    check(!judge(one.subspan(1), sent, 10'000.0, call, spread).reading, "no event, no reading");
 }
 
 // Frames end to end: DQPSK R1/4 at 0 dB AWGN decodes, its chirp's SNR reading within 4 of its
@@ -227,9 +269,11 @@ void checkIfFilter() {
 
 int selfTest() {
     checkWilson();
-    checkRefusedBlocks(callKeys());
-    checkFirstAcceptance(callKeys());
-    checkReading(callKeys());
+    const DataCall call = dataCall(RungCode{2});
+    checkRefusedBlocks(call);
+    checkFirstAcceptance(call);
+    checkControlBeforeData(call);
+    checkReading(call);
     checkFrames();
     checkReadBudget();
     checkIfFilter();

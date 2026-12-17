@@ -92,8 +92,7 @@ bool readRungs(const std::string& text, Plan& plan) {
     if (!codes) return false;
     for (const double code : *codes) {
         if (std::floor(code) != code || code < 0.0 || code > 255.0) return false;
-        const Rung* rung = rungOfCode({static_cast<std::uint8_t>(code)});
-        if (rung == nullptr || rung->waveform != Waveform::Ofdm) return false;
+        if (!isOfdm(RungCode{static_cast<std::uint8_t>(code)})) return false;
         plan.rungs.push_back(static_cast<std::uint8_t>(code));
     }
     return !plan.rungs.empty();

@@ -11,17 +11,20 @@
 #include <vector>
 
 #include "base/sample_time.hpp"
+#include "engine/data_receiver.hpp"
 #include "engine/station_impl.hpp"
+#include "robust_fer/control.hpp"
 #include "robust_fer/reception.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
+#include "session/call_control.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
 #include "sim/random.hpp"
 #include "sweep_common/stations.hpp"
 #include "sync/chirp.hpp"
+#include "tx/control_tx.hpp"
 #include "tx/tx_job.hpp"
-#include "wire/control_frame.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
 #include "wire/station.hpp"
@@ -37,23 +40,6 @@ constexpr SampleTime kLeadSamples = 48000;
 constexpr SampleTime kTrailSamples = 48000;
 // DATA belongs to the pair's first call.
 constexpr std::uint16_t kCallSeq = 1;
-
-// The receiver's expectation in a data session sending `shape`, as engine's DataReceiver sets it:
-// DATA blocks under the call's key, anything else under the pair's, the burst of that shape
-// (engine::burstExpectation's at a rung), its window the one frame sent, and the station's read
-// budget if it has one.
-rx::Expectation expectationOf(const rx::RobustShape& shape, const CallKeys& keys,
-                              const std::optional<rx::ReadBudget>& read_budget) {
-    rx::Expectation expected;
-    const std::uint32_t key =
-        rx::isDataShape(shape.modulation, shape.code) ? keys.data : keys.control;
-    expected.accepts = [key](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
-        return wire::infoBlockAccepts(info, &key);
-    };
-    expected.burst = rx::BurstExpectation{.member = shape, .members = 1};
-    expected.read_budget = read_budget;
-    return expected;
-}
 
 // A full DATA frame of random payload at a random seq, stream offset, epoch and rebase flag, packed
 // and sealed with the call's key as engine's DataSender packs and seals one: every header field
@@ -158,25 +144,34 @@ wire::Callsign stationCall(const char* text) {
     return *call;
 }
 
-CallKeys callKeys() {
-    const auto hash = [](const char* call) { return wire::hashCallsign(stationCall(call)); };
-    const std::uint32_t pair = wire::pairKey(hash(kSender), hash(kReceiver));
-    return {.control = pair, .data = wire::dataKey(pair, kCallSeq)};
+DataCall dataCall(RungCode rung) {
+    const auto sender = wire::hashCallsign(stationCall(kSender));
+    const auto receiver = wire::hashCallsign(stationCall(kReceiver));
+    const std::uint32_t callee = calleeKey();
+    const std::uint32_t pair = wire::callPairKey(sender, receiver, callee);
+    // Only the station's code check is needed. This single frame has no prior turns or timing.
+    session::DataSetup setup{};
+    setup.role = session::CallRole::Answerer;
+    setup.peer = sender;
+    setup.seq = kCallSeq;
+    setup.first_rung = rung;
+    setup.keys = {.own = callee, .callee = callee};
+    const engine::DataReceiver listener(setup, receiver);
+    return {.data = wire::dataKey(pair, kCallSeq), .accepts = listener.expectation().accepts};
 }
 
 bool wireAccepts(std::span<const std::uint8_t> info, const rx::RobustShape& shape,
-                 const CallKeys& keys) {
-    if (info.size() <= wire::kCrcBytes) return false;
-    const bool data = rx::isDataShape(shape.modulation, shape.code);
-    const std::uint32_t key = data ? keys.data : keys.control;
-    if (!wire::infoBlockAccepts(info, &key)) return false;
+                 const DataCall& call) {
+    if (info.size() != fec::infoBytes(shape.code) || !call.accepts(info, shape.code)) return false;
+    if (!rx::isDataCode(shape.code)) return shape.modulation == tx::kControlModulation;
+    if (!rx::isDataShape(shape.modulation, shape.code)) return false;
     std::vector<std::uint8_t> content(wire::contentBytes(info.size()));
     wire::openInfoBlock(info, content);
-    return data ? wire::parseData(content).has_value() : wire::parseControl(content).has_value();
+    return wire::parseData(content).has_value();
 }
 
 FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint8_t> block,
-                  double chirp_start, const CallKeys& keys, const rx::RobustShape& shape) {
+                  double chirp_start, const DataCall& call, const rx::RobustShape& shape) {
     const auto at_chirp = [chirp_start](const rx::RxEvent& event) {
         return event.member == 0 && std::abs(static_cast<double>(event.evidence.start) -
                                              chirp_start) <= kFoundToleranceSamples;
@@ -185,9 +180,10 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
     const rx::RxEvent* own = nullptr;
     bool first = true;
     for (const rx::RxEvent& event : events) {
-        if (event.kind != rx::RxEventKind::FrameDecoded || !wireAccepts(event.info, shape, keys))
-            continue;
-        const bool sent = std::ranges::equal(event.info, block);
+        if (event.kind != rx::RxEventKind::FrameDecoded) continue;
+        const rx::RobustShape actual{event.modulation, event.code};
+        if (!wireAccepts(event.info, actual, call)) continue;
+        const bool sent = rx::sameShape(actual, shape) && std::ranges::equal(event.info, block);
         result.wrong_accepts += sent ? 0 : 1;
         result.decoded = result.decoded || (first && sent);
         own = first && sent ? &event : own;
@@ -210,6 +206,7 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
 
 FrameRunner::FrameRunner(const FrameSetup& setup)
     : setup_(setup),
+      call_(dataCall(setup.rung)),
       shape_(rx::robustDataShape(*rungOfCode(setup.rung))),
       codec_(shape_.code),
       shapes_(engine::stationShapes()) {}
@@ -261,14 +258,18 @@ Reception throughAir(const FrameSetup& setup, std::uint64_t seed, std::span<cons
 }
 
 FrameResult FrameRunner::run(std::uint64_t seed) const {
-    const CallKeys keys = callKeys();
-    const std::vector<std::uint8_t> block = drawBlock(seed, keys.data);
+    const std::vector<std::uint8_t> block = drawBlock(seed, call_.data);
     const std::vector<float> audio = burstAudio(block);
-    const rx::Expectation expected = expectationOf(shape_, keys, setup_.read_budget);
+    // The sweep sends one member. Keep its window and read budget independent of the code
+    // rx tries on the chirp, including the shorter control candidates.
+    rx::Expectation expected;
+    expected.accepts = call_.accepts;
+    expected.burst = rx::BurstExpectation{.member = shape_, .members = 1};
+    expected.read_budget = setup_.read_budget;
     rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts);
     receiver.setExpectation(expected, 0);
     const Reception heard = throughAir(setup_, seed, audio, receiver);
-    FrameResult result = judge(heard.events, block, heard.chirp_start, keys, shape_);
+    FrameResult result = judge(heard.events, block, heard.chirp_start, call_, shape_);
     result.rx_s = heard.rx_s;
     result.longest_push_s = std::max(heard.longest_push_s, heard.finish_s);
     return result;
