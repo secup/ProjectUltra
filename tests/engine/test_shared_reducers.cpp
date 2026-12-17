@@ -9,6 +9,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "base/fnv1a.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
@@ -33,17 +34,14 @@ namespace {
 
 // FNV-1a over a station's air, sample bits as written.
 std::uint64_t hashOf(const std::vector<float>& air) {
-    std::uint64_t hash = 14695981039346656037ULL;
+    Fnv1a hash;
     for (const float sample : air) {
         std::uint32_t bits = 0;
         static_assert(sizeof bits == sizeof sample);
         std::memcpy(&bits, &sample, sizeof bits);
-        for (int byte = 0; byte < 4; ++byte) {
-            hash ^= (bits >> (8 * byte)) & 0xFFU;
-            hash *= 1099511628211ULL;
-        }
+        hash.addWord(bits);
     }
-    return hash;
+    return hash.value();
 }
 
 }  // namespace

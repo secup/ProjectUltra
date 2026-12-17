@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -20,9 +21,7 @@ constexpr std::size_t kOversample = kEnvelopeOversample;
 // The analytic signal of real audio, kOversample times oversampled, over the whole zero-padded
 // transform (its last samples hold the audio's wrap).
 std::vector<dsp::Complex> analyticOversampled(std::span<const float> audio) {
-    std::size_t length = 1;
-    while (length < audio.size() + 64)
-        length *= 2;
+    const std::size_t length = std::bit_ceil(audio.size() + 64);
     std::vector<dsp::Complex> z(length);
     std::copy(audio.begin(), audio.end(), z.begin());
     dsp::Fft(length).forward(z);

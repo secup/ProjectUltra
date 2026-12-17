@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "phy/spread.hpp"
@@ -68,7 +69,7 @@ void checkAudio(const TxFrame& frame, const Word& expected) {
     reader.demodulate(read, heard.analytic, llrs);
     CHECK(phy::test::acquiredPaths(kBits, read, heard.analytic).significant);
     for (std::size_t bit = 0; bit < kBits; ++bit) {
-        const bool one = (expected[bit / 8] & (0x80U >> (bit % 8))) != 0;
+        const bool one = bitOf(expected, bit) != 0;
         CHECK(std::isfinite(llrs[bit]) && (one ? llrs[bit] < 0 : llrs[bit] > 0));
     }
 }

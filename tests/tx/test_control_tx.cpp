@@ -6,6 +6,7 @@
 #include <variant>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "check.hpp"
 #include "fec/codec.hpp"
 #include "fec/llr.hpp"
@@ -51,7 +52,7 @@ void checkControlRoundTrip(const wire::ControlFrame& frame, Modulation m,
     if (tx.air.size() * 8 != spec.air_bits || tx.air_bits != spec.air_bits) return;
     std::vector<fec::Llr> llrs(tx.air_bits);
     for (std::size_t i = 0; i < tx.air_bits; ++i)
-        llrs[i] = ((tx.air[i / 8] >> (7 - i % 8)) & 1U) != 0 ? -8.0F : 8.0F;
+        llrs[i] = bitOf(tx.air, i) != 0 ? -8.0F : 8.0F;
     fec::Codec codec(spec);
     std::vector<std::uint8_t> block(spec.info_bits / 8);
     const std::uint32_t key = wire::callPairKey(frame.from, frame.to, calleeKey());

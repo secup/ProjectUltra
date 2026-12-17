@@ -77,8 +77,7 @@ char codeChar(std::uint8_t code) {
 void putBits(std::span<std::uint8_t> bytes, std::size_t at, unsigned bits, unsigned value) {
     for (unsigned i = 0; i < bits; ++i) {
         const std::size_t bit = at + i;
-        if (((value >> (bits - 1 - i)) & 1U) != 0)
-            bytes[bit / 8] |= static_cast<std::uint8_t>(0x80U >> (bit % 8));
+        if (((value >> (bits - 1 - i)) & 1U) != 0) setBit(bytes, bit, 1);
     }
 }
 
