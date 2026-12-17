@@ -91,6 +91,17 @@ SampleTime turnSamples(RungCode rung, SampleTime sender_deaf_after, SampleTime a
     return fullBurstSamples(rung) + std::max(acker_ready, decided);
 }
 
+const tx::AckShape* unprovenAckShape(RungCode highest) {
+    if (highest == kNoRung) return nullptr;
+    const tx::AckShape& shape = tx::ackShapeFor(highest);
+    const SampleTime end = chirpToEndSamples(highest);
+    for (const Rung& rung : kRungs)
+        if (rung.code.value < highest.value &&
+            (tx::ackShapeFor(rung.code).code != shape.code || chirpToEndSamples(rung.code) != end))
+            return nullptr;
+    return &shape;
+}
+
 double fullRate(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after) {
     const std::size_t frame_bytes =
         wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung)));

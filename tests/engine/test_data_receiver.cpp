@@ -244,3 +244,32 @@ ULTRA_TEST(aFailedFrameNoMarkNamedTeachesNothing) {
     CHECK(after.ack->word == alone.ack->word);
     CHECK(after.ack->word.rung == kNoRung);  // no climb without a carried burst
 }
+
+// Two unheard steps restore the original mark. The sender can be on rung 1,
+// while the receiver still assigns the chirp to rung 3. An empty word keyed
+// from the latter end would land during the sender's next burst.
+ULTRA_TEST(aRepeatedMarkCannotTimeAnUnprovenLongerBurst) {
+    auto setup = answererSetup();
+    setup.first_rung = RungCode{3};
+    engine::DataReceiver receiver(setup, kB);
+    constexpr SampleTime kStart = 4661040;
+    const auto slots = engine::dataWindow(setup.first_rung);
+    for (std::size_t i = 0; i < slots; ++i) {
+        auto event = eventAt(setup.first_rung, kStart, std::nullopt);
+        event.last = i + 1 == slots;
+        const auto outcome = receiver.event(event, kLatency);
+        CHECK(!outcome.ack);
+        if (event.last) {
+            CHECK(outcome.settled && outcome.settled->decoded == 0);
+            CHECK(outcome.settled && outcome.settled->failed == slots);
+        }
+    }
+    const std::array<std::uint8_t, 2> payload{1, 2};
+    const auto retry = rung1Event(kStart + 725760, dataBlock(0, payload));
+    const auto recovered = receiver.event(retry, kLatency);
+    CHECK(recovered.evidence && recovered.ack && recovered.ack->word.group == 1);
+    CHECK(recovered.ack && recovered.ack->not_before == retry.evidence.start - kLatency +
+                                                            engine::fullBurstSamples(RungCode{1}) +
+                                                            setup.peer_deaf_after +
+                                                            wire::kReplyGuard);
+}

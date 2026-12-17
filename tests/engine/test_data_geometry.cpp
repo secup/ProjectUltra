@@ -93,3 +93,12 @@ ULTRA_TEST(theFullRateIsTheBytesOfAFullBurstOverItsTurnOnBothSides) {
         }
     }
 }
+
+// A burst with no proven rung is answered only where every rung its sender can be on (the one
+// named or below) ends alike and takes one ACK shape: at the floor alone, as the catalog stands.
+ULTRA_TEST(anUnprovenBurstIsAnsweredOnlyWhereEveryLowerRungEndsAlike) {
+    CHECK(engine::unprovenAckShape(kNoRung) == nullptr);
+    CHECK(engine::unprovenAckShape(kRung1) == &tx::ackShapeFor(kRung1));
+    for (const Rung& rung : kRungs)
+        if (rung.code != kRung1) CHECK(engine::unprovenAckShape(rung.code) == nullptr);
+}

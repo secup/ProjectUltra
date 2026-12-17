@@ -152,18 +152,20 @@ void checkTravel(const std::vector<CallTrace>& sent) {
     CHECK(rungs.size() < static_cast<std::size_t>(kMaxSends));
 }
 
-void checkCommand(const std::vector<CallTrace>& sent, const std::vector<CallTrace>& received,
-                  bool lost) {
-    const auto first = [](const CallTrace& r) { return r.kind == TraceKind::AckSent; };
-    const auto verdict = [](const CallTrace& r) { return r.kind == TraceKind::AckDisposition; };
-    const auto ack = std::ranges::find_if(received, first);
-    const auto answer = std::ranges::find_if(sent, verdict);
-    CHECK(ack != received.end() && ack->rx_burst == 1 && ack->word_set && ack->word.rung == kFloor);
-    if (lost)
-        CHECK(answer != sent.end() && answer->disposition == TraceDisposition::Missed);
-    else
-        CHECK(answer != sent.end() && answer->disposition == TraceDisposition::Applied &&
-              answer->word_set && answer->word.rung == kFloor);
+// Every ACK answers a burst B proved, a member decoded, or one read at the floor, the only rung
+// whose end a lower rung cannot share (link.md, The reply must fit): in the fade no answer is
+// timed from a rung A may have left, so the descent is A's own, two unheard windows a rung.
+void checkAnswers(const std::vector<CallTrace>& received) {
+    std::size_t acks = 0;
+    for (const CallTrace& ack : received) {
+        if (ack.kind != TraceKind::AckSent) continue;
+        ++acks;
+        const auto settled = std::ranges::find_if(received, [&](const CallTrace& r) {
+            return r.kind == TraceKind::Settled && r.rx_burst == ack.rx_burst;
+        });
+        CHECK(settled != received.end() && (settled->count > 0 || settled->read_rung == kFloor));
+    }
+    CHECK(acks > 0);
 }
 
 void checkFile(Station& a, Station& b, const std::vector<std::uint8_t>& file,
@@ -188,6 +190,9 @@ void checkFile(Station& a, Station& b, const std::vector<std::uint8_t>& file,
 // Station and file seeds 1, 2 and 5 keep the clean transfer's identity and data.
 // Air seeds 11 and 22 pair the fade alone with both collisions. The second
 // control (12 and 23) changes only the noise, as in the noisy transfer test.
+// The fade lasts A's descent: two unheard windows at each rung above the floor.
+constexpr int kDescent = 2 * link::kUnheardTurnsToStepDown;
+
 void transfer(std::uint64_t seed, int faded_turns, Collision* collision = nullptr) {
     Station a(robustSettings("VE2ABC", 1));
     Station b(robustSettings("W1AW", 2));
@@ -223,21 +228,20 @@ void transfer(std::uint64_t seed, int faded_turns, Collision* collision = nullpt
     const auto sent = records(a);
     const auto received = records(b);
     checkTravel(sent);
-    checkCommand(sent, received, collision != nullptr);
+    checkAnswers(received);
     if (collision) collision->check(b, received);
     checkFile(a, b, file, received);
 }
 
 void falseStepDown(SweepPath path) {
     Collision collision(2, ChirpOrder::DownUp, path);
-    // Keep both upper rungs in the fade for one unanswered run apiece.
-    transfer(0, 2 * link::kUnheardTurnsToStepDown, &collision);
+    transfer(0, kDescent, &collision);
 }
 
 void hiddenStepDown(SweepPath path) {
     Collision collision(3, ChirpOrder::UpDown, path);
-    // A hears the repeated command, then B misreads the first changed mark.
-    transfer(0, 2, &collision);
+    // B misreads the first changed mark, A's first burst at rung 2.
+    transfer(0, kDescent, &collision);
 }
 
 }  // namespace
@@ -245,14 +249,14 @@ void hiddenStepDown(SweepPath path) {
 ULTRA_TEST(aFileFollowsTheFadeAcrossTwoRobustRungs) {
     const std::uint64_t seeds = test::kSanitizerSized ? 1 : 2;
     for (std::uint64_t seed = 0; seed < seeds; ++seed)
-        transfer(seed, 1);
+        transfer(seed, kDescent);
 }
 
-ULTRA_TEST(aLostCommandAndAFalseStepDown) {
+ULTRA_TEST(aForeignChirpFalselySignalsAStepDown) {
     falseStepDown(SweepPath::Erased);
 }
 
-ULTRA_TEST(aLostCommandAndAHiddenStepDown) {
+ULTRA_TEST(aForeignChirpHidesAStepDown) {
     hiddenStepDown(SweepPath::Erased);
 }
 

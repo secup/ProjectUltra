@@ -74,6 +74,10 @@ class RungCommander {
     // The rung a burst with `mark` is expected at: the current one, or on the other mark the
     // command or the rung last left (rx's expectation per mark comes from it).
     std::optional<RungCode> rungFor(bool mark) const;
+    // The highest rung either mark names (kNoRung: none). A sender climbs only on a command and
+    // every change of its own goes down, so without proof it is on this rung or one below it,
+    // under either mark: two unheard changes restore a mark (link.md, The reply must fit).
+    RungCode highestNamed() const;
 
    private:
     // A DATA member of this call decoded at `rung` with `mark`: the sender is there.

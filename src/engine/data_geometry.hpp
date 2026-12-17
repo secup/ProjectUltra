@@ -12,6 +12,7 @@
 #include "link/turns.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/robust_receiver.hpp"
+#include "tx/ack_tx.hpp"
 
 namespace ultra::engine {
 
@@ -56,6 +57,12 @@ rx::BurstExpectation burstExpectation(RungCode rung);
 // until the render worker exists). 0, no head either, when not even the head and one member fit.
 std::size_t framesRenderedAhead(SampleTime air, SampleTime frame_render_bound,
                                 std::size_t candidates);
+
+// The ACK shape a burst with no proven rung is answered in: its sender is on `highest` (the
+// commander's highest named rung) or a rung below. Only when every such rung shares one ACK shape
+// and one chirp-to-end does the reply key from the sender's true end in the length it listens
+// for; nullptr otherwise, and the burst goes unanswered (link.md, The reply must fit).
+const tx::AckShape* unprovenAckShape(RungCode highest);
 
 // A turn at `rung`: the burst, then the later of two waits that overlap (Codex on
 // v2-engine-data): the ACK sender ready for the next burst (the data sender's deaf-after and the

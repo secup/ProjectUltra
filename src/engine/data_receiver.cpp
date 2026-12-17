@@ -118,15 +118,10 @@ std::optional<RungCode> provenRung(const std::vector<rx::RxEvent>& events,
     return std::nullopt;
 }
 
-// The ACK the burst's sender listens for: its own rung's shape. Without proof of that rung the
-// shape is known only while every rung shares one; otherwise none is keyed and the sender's
-// unheard windows step it down (link.md, The ACK's length follows the acknowledged burst).
-const tx::AckShape* ackShapeOf(std::optional<RungCode> proven) {
-    if (proven) return &tx::ackShapeFor(*proven);
-    const tx::AckShape& any = tx::ackShapeFor(kNoRung);
-    for (const Rung& rung : kRungs)
-        if (tx::ackShapeFor(rung.code).code != any.code) return nullptr;
-    return &any;
+// The ACK the burst's sender listens for: its own rung's shape, or without proof the one every
+// rung it can be on shares (unprovenAckShape); none, and the sender's unheard windows step it down.
+const tx::AckShape* ackShapeOf(std::optional<RungCode> proven, RungCode highest) {
+    return proven ? &tx::ackShapeFor(*proven) : unprovenAckShape(highest);
 }
 
 }  // namespace
@@ -266,6 +261,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const std::optional<RungCode> proven = provenRung(events, refused, *read_at);
     const rx::FrameEvidence& chirp = events.front().evidence;
     burst_clock_ratio_ = chirp.clock_ratio;
+    const RungCode highest = commander_.highestNamed();  // before the burst moves the commander
     const std::optional<SampleTime> end = commander_.burst(
         chirp.start - input_latency, chirp.chirp_order == sync::ChirpOrder::DownUp, proven);
     // No end: the mark named no burst and no DATA decoded. rx read the chirp at its best guess of
@@ -273,7 +269,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
     if (!end) return std::nullopt;
     if (proven) settle(*proven, outcome.settled->decoded > 0);
-    const tx::AckShape* shape = ackShapeOf(proven);
+    const tx::AckShape* shape = ackShapeOf(proven, highest);
     wish(events, refused, *read_at, proven, outcome);
     side_.commanded(commander_.ackRung());
     if (shape == nullptr) return std::nullopt;

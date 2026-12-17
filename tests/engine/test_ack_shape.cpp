@@ -220,10 +220,10 @@ ULTRA_TEST(aLostCommandCannotSelectTheShapeOfTheNextReply) {
     CHECK(lost && lost->word.rung == kLower);
     const auto unproven = reportBurst(receiver, kUpper, 1100000, Proof::None);
     CHECK(unproven.settled && unproven.settled->decoded == 0);
-    const bool shared = std::ranges::all_of(
-        kRungs, [&](const Rung& rung) { return tx::ackShapeFor(rung.code).code == original.code; });
-    CHECK(unproven.ack.has_value() == shared);
-    if (unproven.ack) CHECK(unproven.ack->shape && unproven.ack->shape->code == original.code);
+    // Unanswered: the sender may be on any rung at or below the one named, robust ones among
+    // them, whose ends differ (link.md, The reply must fit).
+    CHECK(engine::unprovenAckShape(kUpper) == nullptr);
+    CHECK(!unproven.ack);
     const auto proved = reportBurst(receiver, kUpper, 2100000, Proof::FirstMember);
     CHECK(proved.settled && proved.settled->decoded == 1);
     CHECK(proved.ack && proved.ack->shape && proved.ack->shape->code == original.code);

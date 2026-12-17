@@ -30,7 +30,8 @@ what the receiver and the sender know on the air (review on #120):
 
 1. **Every burst has exactly `W` slots.** The receiver needs no count and rx no `endBurst`: the
    burst ends `W` frames after its chirp on both ends, so the ACK answers every burst whose chirp
-   was found, and a lost last frame no longer costs a timeout.
+   was found and whose end is known (The reply must fit), and a lost last frame no longer costs a
+   timeout.
 2. **The sender knows when an ACK is missing.** The reply's start lies in a window fixed by the
    burst's end (below), so the sender decides "no ACK" at that window's decision, not at a
    timeout sized with margins. The retry keys at the next opportunity.
@@ -269,7 +270,8 @@ whenever the chirp is found, at no air cost):
   0 reversed and 0 extra: a one-sided 95 % bound of 0.077 % on a reversal, not a guarantee. A weak
   chirp is missed, not misread; a stray sweep that would steal half of a real chirp loses to the
   stronger of the competing pairs (Codex on #130). So the ACK keys from the end of the rung the
-  mark names: the sender's own end, whether it applied the command or missed it.
+  mark names: the sender's own end, whether it applied the command or missed it, once a rung is
+  proven or the end is the same at every rung the sender can be on (The reply must fit).
 - **A mark alone settles nothing** (Codex on #123): a command settles on a DATA member of this
   call decoded at the commanded rung's shape (its CRC is sealed with the call's data key). A
   control frame under the same chirp settles nothing (Codex on #130). One misread flipped mark
@@ -640,6 +642,16 @@ Measured on 200 ACKs a point, seeds 56801-57000:
   two unheard windows step it down, which is mostly what a down command in that ACK would have
   done. The study measures how often this happens and what it costs, per channel; a rung whose
   cost exceeds its saving keeps the full ACK.
+- **The reply must fit** (Codex's two-station reproduction: the sender went 3, 3, 2, 2, 1, 1 with
+  the first four lost; the receiver timed rung 1's burst from rung 3's end and keyed 1.65 s inside
+  the sender's next burst). Two unheard changes restore a mark, and an up-crossing's probation
+  step flips it once where the step-down through rung 3 flips it twice, so the mark cannot say
+  which lower rung the sender reached. What holds: a sender climbs only on a command and every
+  change of its own goes down, so without proof it is on the highest rung either mark names or
+  one below. A burst with no proven rung is answered only when all of those rungs share one
+  chirp-to-end and one ACK shape (`engine::unprovenAckShape`): at the floor with nothing above it
+  named, never above it today. Otherwise it settles, its readings go to rate, and the sender's
+  unheard windows step it down.
 - A burst with a valid descriptor and every member failed is still answered, at its proven rung:
   those answers carry the step-down commands.
 - Every path that uses the ACK's length takes the burst's shape: the window, `missed`,
