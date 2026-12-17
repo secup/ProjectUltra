@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <optional>
 
 #include "base/rung.hpp"
@@ -37,17 +38,18 @@ struct CallSettings {
     // How late after its not_before a reply's chirp may start: the engine gives
     // kMaxAnswerLateness, the protocol's envelope (tests may give less).
     SampleTime reply_slack = 0;
-    // The call's data rung until a connect-time pick exists (M5 S4): both stations must be given
-    // the same one. Rung 1 (kFirstDataRung, the catalog's most robust) by default; an OFDM rung
-    // runs wideband, held for the whole call (M5 S1).
+    // The operator's data rung for its calls: a caller's Connect names it (its forced rung) and an
+    // answerer names a Connect's forced rung, else this one. kNoRung: the answerer picks (rate's
+    // connect pick), kFirstDataRung where it cannot. Rung 1, the catalog's most robust, by
+    // default: a station picks only when told to.
     RungCode data_rung{1};
     // Short calls tried before the full Connect series (session.md, A short call): 0, full only,
     // until the signature detector is gated; the target is 1, pending the owner. Any short step
     // that fails goes straight to the full Connect.
     int short_attempts = 0;
-    // The answerer's data rung for a short call: rate::shortAnswerRung at this full rate of a
-    // rung, given the caller's deaf-after (frame 3 announces it; the engine's turn arithmetic).
-    // Unset: data_rung.
+    // The full rate of a rung (rate's LadderRate entry) given the caller's deaf-after (its Connect
+    // or frame 3 announces it; the engine's turn arithmetic): the answerer's pick reads it, rate's
+    // connectPick on a long call and shortAnswerRung on a short one. Unset: no pick.
     std::function<double(RungCode, SampleTime caller_deaf_after)> full_rate = nullptr;
 };
 
@@ -65,6 +67,9 @@ struct Heard {
     SampleTime start;
     SampleTime samples;
     double bit_information = 0.0;  // rx's FrameEvidence: the short call's rung pick reads it
+    // rx's FrameEvidence: the chirp's channel SNR, the long call's rung pick reads it. Not finite:
+    // no reading, and the pick leaves kFirstDataRung.
+    double channel_snr_db = -std::numeric_limits<double>::infinity();
 };
 
 // A short call's signature the station accepted (rx's event at a signature code, parsed by wire),
@@ -129,9 +134,8 @@ struct ControlJobInfo {
 
 enum class CallRole : std::uint8_t { Caller, Answerer };
 
-// The default first data rung until a connect-time pick exists: the ConnectAck's rung word is
-// kNoRung, so both ends start at the catalog's most robust rung unless their
-// CallSettings::data_rung says otherwise.
+// The first data rung where neither the operator nor the pick names one: the catalog's most
+// robust.
 inline constexpr RungCode kFirstDataRung{1};
 
 // What the data path needs from the CONNECT exchange (docs/design/engine.md, The call's data
@@ -263,6 +267,11 @@ class CallControl {
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();
+    RungCode connectRung(const Heard& heard) const;
+    // data_rung, or kFirstDataRung where the operator left the pick to the answerer.
+    RungCode configuredRung() const {
+        return settings_.data_rung == kNoRung ? kFirstDataRung : settings_.data_rung;
+    }
     void onConnectAck(const Heard& heard);
     void onDisconnect(const Heard& heard);
     void onIdent(const Heard& heard);

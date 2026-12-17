@@ -9,6 +9,8 @@
 
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
+#include "rate/connect_pick.hpp"
+#include "rate/ladder_rate.hpp"
 #include "tx/control_tx.hpp"
 
 namespace ultra::session {
@@ -35,7 +37,7 @@ CallControl::CallControl(const CallSettings& settings)
       callee_key_(own_key_),
       announced_(SampleTime{deafMs(settings.deaf_after)} * kSamplesPerMs),
       rng_(settings.seed ^ (std::uint64_t{me_.value} * kGolden)),
-      first_rung_(settings.data_rung) {
+      first_rung_(settings.data_rung == kNoRung ? kFirstDataRung : settings.data_rung) {
     assert(settings.attempts >= 1);
     assert(settings.deaf_after >= 0 && settings.deaf_after <= kMaxDeafAfter);
 }
@@ -108,8 +110,8 @@ void CallControl::drawSeq() {
 void CallControl::sendConnect(SampleTime not_before) {
     wire::Connect connect{};
     connect.caller = settings_.me;
-    connect.waveform_mask = robustWaveformMask();  // every robust rung's waveform, from the catalog
-    connect.forced_rung = kNoRung;
+    connect.waveform_mask = catalogWaveformMask();  // every rung's waveform: a call has no type
+    connect.forced_rung = settings_.data_rung;      // kNoRung: the answerer picks
     connect.deaf_after_ms = deafMs(settings_.deaf_after);
     ++attempt_;
     queue(ControlJob::Connect, connect, not_before);
@@ -187,8 +189,22 @@ void CallControl::onConnect(const Heard& heard) {
     peer_ = frame.from;
     seq_ = frame.seq;
     notePeer(heard, std::get<wire::Connect>(frame.body).deaf_after_ms);
-    identify();  // a Connect carries the caller's callsign
+    identify();                        // a Connect carries the caller's callsign
+    first_rung_ = connectRung(heard);  // once a call: a repeated answer repeats it
     queueAck();
+}
+
+// The long call's data rung (session.md, The connect pick): the caller's forced rung, else this
+// station's, else rate's pick on the Connect's reading over the rungs the caller receives.
+RungCode CallControl::connectRung(const Heard& heard) const {
+    const wire::Connect& connect = std::get<wire::Connect>(heard.frame.body);
+    if (maskHolds(connect.waveform_mask, connect.forced_rung)) return connect.forced_rung;
+    if (settings_.data_rung != kNoRung || !settings_.full_rate) return configuredRung();
+    const rate::LadderRate full_rate = rate::ladderOf([&](RungCode rung) {
+        return maskHolds(connect.waveform_mask, rung) ? settings_.full_rate(rung, peer_deaf_after_)
+                                                      : 0.0;
+    });
+    return rate::connectPick(heard.channel_snr_db, full_rate).value_or(kFirstDataRung);
 }
 
 // This station answers a call to it: the call's frames are sealed to its own callsign.
@@ -216,7 +232,7 @@ void CallControl::queueAck() {
     // The ConnectAck starts on the air no earlier than the caller hears again.
     wire::ConnectAck ack{};
     ack.answerer = settings_.me;
-    ack.rung = kNoRung;
+    ack.rung = first_rung_;
     ack.deaf_after_ms = deafMs(settings_.deaf_after);
     queue(ControlJob::ConnectAck, ack, peer_free_at_);
 }
@@ -257,10 +273,13 @@ void CallControl::onConnectAck(const Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
     if (state_ != CallState::Calling || frame.from != peer_ || frame.seq != seq_) return;
     // The station called answers, by its callsign (the frame's key already bound it).
-    if (std::get<wire::ConnectAck>(frame.body).answerer != called_) return;
+    const wire::ConnectAck& ack = std::get<wire::ConnectAck>(frame.body);
+    if (ack.answerer != called_) return;
     // The call is answered: a retry waiting for its slot, or queued, is dropped.
     endExchange();
-    notePeer(heard, std::get<wire::ConnectAck>(frame.body).deaf_after_ms);
+    notePeer(heard, ack.deaf_after_ms);
+    // The answer's rung; an answer naming none of the catalog's leaves this station's.
+    first_rung_ = rungOfCode(ack.rung) != nullptr ? ack.rung : configuredRung();
     identify();  // a ConnectAck carries the answerer's callsign
     state_ = CallState::Connected;
     publishSetup(CallRole::Caller);

@@ -106,7 +106,7 @@ void CallControl::onShortConnect(const Heard& heard) {
     seq_ = frame.seq;
     deadline_.reset();
     notePeer(heard, request.deaf_after_ms);
-    first_rung_ = settings_.data_rung;
+    first_rung_ = configuredRung();
     if (settings_.full_rate && code)
         first_rung_ = rate::shortAnswerRung({.modulation = tx::kControlModulation,
                                              .bit_information = heard.bit_information,
@@ -153,7 +153,7 @@ void CallControl::endShort() {
     short_code_.reset();
     setup_code_.reset();
     answer_window_.reset();
-    first_rung_ = settings_.data_rung;
+    first_rung_ = configuredRung();
     ident_unconfirmed_ = false;
 }
 

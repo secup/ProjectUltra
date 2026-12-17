@@ -24,9 +24,9 @@ ULTRA_TEST(aCallIsAnswered) {
     CHECK(a.control.acceptance() == Acceptance::FromPeer);
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(connect.decoded && connect.modulation == Modulation::Spread && connect.end == 353536);
-    // It offers every robust rung's waveform, as the catalog has them.
+    // It offers every rung's waveform, as the catalog has them: a call has no type.
     const auto* offer = std::get_if<wire::Connect>(&connect.frame.body);
-    CHECK(offer != nullptr && offer->waveform_mask == robustWaveformMask());
+    CHECK(offer != nullptr && offer->waveform_mask == catalogWaveformMask());
     b.control.heard(heardOf(connect));
     const OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
     CHECK(ack.decoded && std::holds_alternative<wire::ConnectAck>(ack.frame.body));

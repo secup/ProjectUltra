@@ -131,13 +131,29 @@ constexpr std::optional<std::size_t> ofdmRungIndex(RungCode code) {
     return std::nullopt;
 }
 
-// The waveforms a station receives on its robust rungs, one bit per Waveform (a Connect's waveform
-// mask, wire.md): every robust rung's waveform, so the mask follows the catalog.
-constexpr std::uint8_t robustWaveformMask() {
+// The waveforms of `codes`' rungs, one bit per Waveform (a Connect's waveform mask, wire.md).
+template <std::size_t N>
+constexpr std::uint8_t waveformMaskOf(const std::array<RungCode, N>& codes) {
     unsigned mask = 0;
-    for (const RungCode code : kRobustRungCodes)
+    for (const RungCode code : codes)
         mask |= 1U << static_cast<unsigned>(rungOfCode(code)->waveform);
     return static_cast<std::uint8_t>(mask);
+}
+
+// The waveforms a station receives on its robust rungs (a ShortConnect's: a short call runs
+// robust), and on every rung (a Connect's: a long call has no type, it crosses to OFDM). Both
+// follow the catalog.
+constexpr std::uint8_t robustWaveformMask() {
+    return waveformMaskOf(kRobustRungCodes);
+}
+constexpr std::uint8_t catalogWaveformMask() {
+    return static_cast<std::uint8_t>(robustWaveformMask() | waveformMaskOf(kOfdmRungCodes));
+}
+
+// Whether `mask` (a Connect's) holds `code`'s waveform: false for a code outside the catalog.
+constexpr bool maskHolds(std::uint8_t mask, RungCode code) {
+    const Rung* rung = rungOfCode(code);
+    return rung != nullptr && ((mask >> static_cast<unsigned>(rung->waveform)) & 1U) != 0;
 }
 
 // Information bits per modulation symbol: the rung's raw-rate factor (times symbols per second
