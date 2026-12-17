@@ -222,14 +222,18 @@ std::vector<double> noisePerCarrier(const LtsReading& lts) {
 
 double ltsCarrierSnrDb(const LtsReading& lts, std::span<const double> noise) {
     constexpr double kNone = -std::numeric_limits<double>::infinity();
-    if (!lts.heard || noise.empty() || noise.size() != lts.channel.size()) return kNone;
-    double signal = 0.0;
+    if (!lts.heard || noise.empty() || noise.size() != lts.power.size()) return kNone;
+    double cross = 0.0;
+    double square = 0.0;
     double floor = 0.0;
     for (std::size_t c = 0; c < noise.size(); ++c) {
-        signal += static_cast<double>(std::norm(lts.channel[c])) - noise[c] / 2.0;
+        cross += noise[c] * lts.power[c];
+        square += noise[c] * noise[c];
         floor += noise[c];
     }
-    return carrierSnrDb(signal, floor);
+    const double signal_squared = std::norm(lts.correlation) - 2.0 * cross + square;
+    if (!(signal_squared > 0.0)) return kNone;
+    return carrierSnrDb(std::sqrt(signal_squared), floor);
 }
 
 }  // namespace ultra::phy

@@ -149,6 +149,9 @@ rung 1 is its floor, taken whenever no rung reads better, and none does there.
   from there; a spread frame in the robust window counts as no decode at rung 4, and at the
   engine's rates one strong DQPSK burst crosses (rate.md).
 - `kChirpShiftDb`: the chirp onto every scale; `connectPick` reads the Connect's chirp channel SNR.
-- Open: the LTS meter's low-SNR floor (rx) and spread's saturation, after which OFDM to DQPSK and
-  spread to rung 4 are measured again. The chirp reads Poor slightly over (4-5 of 21 points at
+- Open: spread's saturation, after which spread to rung 4 is measured again. The LTS meter's floor
+  is fixed (v2-rx-lts-floor: a rotation fitted to the pair's own noise aligned it, which read as
+  signal; the meter now reads the band's signal from the pair's correlation, rx.md, What the LTS
+  meter reads); the OFDM curves and shifts above are the old meter's until amendment 3 measures
+  them again, and OFDM to DQPSK with them. The chirp reads Poor slightly over (4-5 of 21 points at
   the upper rungs, pooled shift 0.8 dB above Poor's own): within the rule, reported.

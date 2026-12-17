@@ -137,9 +137,10 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   burst's rung proven by where its carrier stops (rx reports the energy end on the chirp's clock;
   the engine answers a burst with every member failed only when one candidate rung's end matches,
   so the one-window down command returns in a fade without the unproven-answer collision; Mac rx,
-  Windows engine); the LTS carrier SNR's floor near -9 dB and spread's saturating carrier SNR,
-  then OFDM to DQPSK and spread to rung 4 measured again (Mac rx); then the 500 Hz geometry (Mac,
-  Windows).
+  Windows engine); the OFDM curves and shifts measured again on the floorless LTS meter
+  (v2-rx-lts-floor: the band's signal from the pair's correlation, which needs no rotation; S6
+  amendment 3), then OFDM to DQPSK held out again; spread's saturating carrier SNR, then spread to
+  rung 4 (Mac rx); then the 500 Hz geometry (Mac, Windows).
 - S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1, uncapped. PA
   duty is the operator's (the user's decision): the station always shows its key-down duty over a
   five-minute window and warns only past a limit the operator entered, never holding the sender

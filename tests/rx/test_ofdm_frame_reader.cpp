@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
 #include "fec/codec.hpp"
 #include "ofdm_air.hpp"
@@ -101,15 +102,9 @@ Meter meterAt(const Built& built, const test::OfdmAir& air, double cfo_hz,
     phy::OfdmCells pair;
     front_end.read(grid, air.analytic, phy::kLtsSymbols, pair);
     const phy::LtsReading lts = phy::readLts(pair, built.tables.lts, grid.stride);
-    const std::vector<double> floor = phy::noisePerCarrier(lts);
-    double total = 0.0;
-    double noise = 0.0;
-    for (const auto& cell : lts.channel)
-        total += static_cast<double>(std::norm(cell));
-    for (const double power : floor)
-        noise += power;
-    CHECK(lts.heard && noise > 0.0 && total > noise / 2.0);
-    return {10.0 * std::log10(total / noise - 0.5), lts.residual_hz, lts.residual_sigma_hz};
+    const double db = phy::ltsCarrierSnrDb(lts, phy::noisePerCarrier(lts));
+    CHECK(lts.heard && std::isfinite(db));
+    return {db, lts.residual_hz, lts.residual_sigma_hz};
 }
 
 void checkMeter(const Built& built, const test::OfdmAir& air, const OfdmDecision& d, bool corrected,
@@ -218,10 +213,11 @@ ULTRA_TEST(theStreamInAnyPiecesGivesTheSameDecision) {
 }
 
 // The LTS meter is the carrier SNR, per bin, the band's: on AWGN at 0 and 10 dB per-carrier
-// Es/N0, its mean over 20 frames reads the Es/N0 within 0.4 dB. At 0 dB a meter that kept the pair
-// mean's half of the noise would read 1.8 dB high, one that took all of it off 3 dB low; at 10 dB
-// both stay within 0.25 dB, so 10 dB alone could not tell them. (One frame's floor has 2 N_c
-// degrees of freedom: +-0.57 dB wideband, +-0.95 at 500 Hz; over 20 frames +-0.13 and +-0.21.)
+// Es/N0, its mean over 20 frames, in power, reads the Es/N0 within 0.4 dB. At 0 dB a meter that
+// counted the pair's noise power as signal would read 1.8 dB high; at 10 dB within 0.25 dB, so
+// 10 dB alone could not tell. (One frame's floor has 2 N_c degrees of freedom: +-0.57 dB wideband,
+// +-0.95 at 500 Hz; over 20 frames +-0.13 and +-0.21. A mean in dB would read low by the
+// readings' scatter too: 0.65 dB at 500 Hz and 0 dB.)
 ULTRA_TEST(theLtsMeterReadsTheCarrierSnr) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
         const Built built = build(g, 4);
@@ -231,9 +227,10 @@ ULTRA_TEST(theLtsMeterReadsTheCarrierSnr) {
             for (std::uint64_t seed = 1; seed <= 20; ++seed) {
                 const test::OfdmAir air =
                     test::ofdmAir(built.tables, *built.codec, {.snr_db = snr_db, .seed = seed});
-                sum += read(one, air, 7.3, air.analytic.size()).decision.carrier_snr_db;
+                sum += powerRatioFromDb(
+                    read(one, air, 7.3, air.analytic.size()).decision.carrier_snr_db);
             }
-            CHECK_NEAR(sum / 20.0, snr_db, 0.4);
+            CHECK_NEAR(dbFromPowerRatio(sum / 20.0), snr_db, 0.4);
         }
     }
 }

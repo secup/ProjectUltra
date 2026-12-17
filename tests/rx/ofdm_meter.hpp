@@ -68,6 +68,33 @@ struct MeterPair {
         return sum / 2.;
     }
 
+    // The LTS meter recomputed from the pair as the reader saw it at the rotation `phase`
+    // (phy::ltsCarrierSnrDb): each carrier's noise as the receiver reads it, noisePerCarrier of
+    // the difference with its degree of freedom restored (`restore`), and the band's signal
+    // squared from the pair's correlation, |Z|^2 - 2 sum N_c power_c + sum N_c^2.
+    struct Meter {
+        double signal_squared = 0.;
+        double noise = 0.;  // sum N_c
+    };
+    Meter meter(double phase, double restore) const {
+        const std::complex<double> rotate = std::polar(1., -phase);
+        phy::LtsReading reading;
+        reading.heard = true;
+        std::complex<double> z{};
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            reading.difference.push_back(restore * std::norm(a[i] - b[i] * rotate) / 2.);
+            z += b[i] * std::conj(a[i]);
+        }
+        const std::vector<double> noise = phy::noisePerCarrier(reading);
+        Meter out{.signal_squared = std::norm(z)};
+        for (std::size_t i = 0; i < noise.size(); ++i) {
+            const double power = (std::norm(a[i]) + std::norm(b[i])) / 2.;
+            out.signal_squared += noise[i] * noise[i] - 2. * noise[i] * power;
+            out.noise += noise[i];
+        }
+        return out;
+    }
+
     double coherence() const {
         std::complex<double> z{};
         for (std::size_t i = 0; i < a.size(); ++i)
@@ -90,10 +117,9 @@ struct MeterReading {
     double phase;
 };
 
-// Recover the measured difference energy D by conservation of energy. For pair
-// energy P, sum |mean|^2 = (P-D)/2, and the receiver restores its noise to dD.
-// Thus D/P = 1 / (1 + d(2 SNR + 1)). Compare amplitudes so a deep cancellation
-// is well conditioned. At -inf a nonpositive signal gives a lower bound on D.
+// The reader's meter against MeterPair::meter at the reported rotation, both in the band's signal
+// squared over the pair's power squared ((P / 2)^2), where a near-cancellation stays well
+// conditioned. At -inf the recomputed signal squared is at most the tolerance.
 inline MeterReading verifyMeter(MeterFrame& frame, const MeterTrial& trial, double dial = 0.) {
     const auto& g = frame.tables.shape.geometry;
     const double stride = static_cast<double>(phy::symbolSamples(g));
@@ -101,19 +127,20 @@ inline MeterReading verifyMeter(MeterFrame& frame, const MeterTrial& trial, doub
     CHECK(!d.accepted && d.read_cfo_hz == dial);
     CHECK(std::isfinite(d.lts_residual_hz));
     const double phase = 2. * std::numbers::pi * d.lts_residual_hz * stride / kSampleRateHz;
-    const double observed = std::sqrt(trial.pair.difference(phase) / trial.pair.power());
+    const MeterPair::Meter expected =
+        trial.pair.meter(phase, noiseRestoration(static_cast<double>(g.carriers)));
     const double ratio = powerRatioFromDb(d.carrier_snr_db);
     CHECK(std::isfinite(ratio));
-    const double implied =
-        1. / std::sqrt(1. + noiseRestoration(static_cast<double>(g.carriers)) * (2. * ratio + 1.));
-    // Two transforms, then rotating and differencing float cells. Normalising a
-    // length by the pair norm can double the sum of those amplitude errors.
+    const double scale = std::pow(trial.pair.power() / 2., 2);
+    const double read = std::pow(ratio * expected.noise, 2) / scale;
+    // Two transforms of float cells: each of the three terms (each at most the scale) carries a
+    // relative error of a few times the cells' rounding.
     const double tolerance =
-        2. * (2. * std::sqrt(phy::cellRounding(g)) + 2. * std::numeric_limits<float>::epsilon());
+        8. * (std::sqrt(phy::cellRounding(g)) + std::numeric_limits<float>::epsilon());
     if (std::isinf(d.carrier_snr_db))
-        CHECK(observed >= implied - tolerance);
+        CHECK(expected.signal_squared / scale <= tolerance);
     else
-        CHECK_NEAR(implied, observed, tolerance);
+        CHECK_NEAR(read, expected.signal_squared / scale, tolerance);
     return {ratio, phase};
 }
 
