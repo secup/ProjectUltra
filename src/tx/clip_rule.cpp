@@ -30,21 +30,9 @@ namespace {
 constexpr std::size_t kWideMeasureFrames = 16;
 constexpr std::size_t kNarrowMeasureFrames = 4;
 
-// The table: the rule's pick per OFDM rung, rungs kFirstOfdmRung up, at each rung's AWGN 50 %
+// The table: the rule's pick per OFDM rung, in kOfdmRungCodes' order, at each rung's AWGN 50 %
 // point (theClipTableIsTheRulesPick re-derives it and prints it when the chain moves it).
-constexpr std::uint8_t firstOfdmRung() {
-    for (const Rung& rung : kRungs)
-        if (rung.waveform == Waveform::Ofdm) return rung.code.value;
-    return 0;
-}
-constexpr std::size_t ofdmRungCount() {
-    std::size_t count = 0;
-    for (const Rung& rung : kRungs)
-        count += rung.waveform == Waveform::Ofdm ? 1 : 0;
-    return count;
-}
-constexpr std::uint8_t kFirstOfdmRung = firstOfdmRung();
-constexpr std::array<OfdmClip, 10> kWideClips = {{
+constexpr auto kWideClips = std::to_array<OfdmClip>({
     {1.2, 1.6},
     {1.4, 1.6},
     {1.4, 1.6},
@@ -55,8 +43,8 @@ constexpr std::array<OfdmClip, 10> kWideClips = {{
     {2.0, 2.2},
     {2.0, 2.2},
     {2.0, 2.2},
-}};
-constexpr std::array<OfdmClip, 10> kNarrowClips = {{
+});
+constexpr auto kNarrowClips = std::to_array<OfdmClip>({
     {1.2, 1.2},
     {1.4, 1.4},
     {1.6, 1.4},
@@ -67,8 +55,9 @@ constexpr std::array<OfdmClip, 10> kNarrowClips = {{
     {2.5, 2.0},
     {2.5, 2.0},
     {2.5, 2.2},
-}};
-static_assert(kWideClips.size() == ofdmRungCount() && kNarrowClips.size() == ofdmRungCount());
+});
+static_assert(kWideClips.size() == kOfdmRungCodes.size() &&
+              kNarrowClips.size() == kOfdmRungCodes.size());
 
 // The measuring frame's air bits: SplitMix64 from kMeasureSeed, so its envelope is a payload's,
 // not a pattern's.
@@ -334,10 +323,9 @@ std::size_t measureFrames(const phy::OfdmGeometry& geometry) {
 std::optional<OfdmClip> ofdmClip(const phy::OfdmGeometry& geometry, RungCode rung) {
     const bool wide = geometry == phy::kWideOfdm;
     if (!wide && geometry != phy::kNarrowOfdm) return std::nullopt;
-    if (rung.value < kFirstOfdmRung || rung.value >= kFirstOfdmRung + kWideClips.size())
-        return std::nullopt;
-    const std::size_t row = rung.value - kFirstOfdmRung;
-    return wide ? kWideClips[row] : kNarrowClips[row];
+    const std::optional<std::size_t> row = ofdmRungIndex(rung);
+    if (!row) return std::nullopt;
+    return wide ? kWideClips[*row] : kNarrowClips[*row];
 }
 
 }  // namespace ultra::tx

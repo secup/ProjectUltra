@@ -90,7 +90,7 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     const std::optional<link::BurstPlan> plan = turns_->next(now);
     if (!plan) return std::nullopt;
     const Rung& rung = *rungOfCode(plan->rung);
-    const bool ofdm = rung.waveform == Waveform::Ofdm;
+    const bool ofdm = isOfdm(rung);
     const fec::CodeSpec code = ofdm ? rx::ofdmDataCode(rung) : rx::robustDataShape(rung).code;
     const fec::Codec codec(code);
     tx::TxJob job;
@@ -136,7 +136,7 @@ void DataSender::noteBurst(const link::BurstPlan& plan,
 
 std::optional<DataSender::Ahead> DataSender::ahead() const {
     const Rung& rung = *rungOfCode(turns_->rung());
-    if (rung.waveform != Waveform::Ofdm || !arq_.awaitingAck()) return std::nullopt;
+    if (!isOfdm(rung) || !arq_.awaitingAck()) return std::nullopt;
     const fec::CodeSpec code = rx::ofdmDataCode(rung);
     const fec::Codec codec(code);
     // The descriptor names W frames, as nextJob's does: every OFDM burst fills its W slots

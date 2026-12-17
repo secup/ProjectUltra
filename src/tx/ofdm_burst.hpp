@@ -34,7 +34,7 @@ struct OfdmDescriptorShape {
     fec::CodeSpec code;
 };
 inline constexpr std::size_t kDescriptorAirBits = 648;
-inline constexpr RungCode kDescriptorRung{4};
+inline constexpr RungCode kDescriptorRung = kOfdmRungCodes.front();  // the slowest OFDM rung
 OfdmDescriptorShape ofdmDescriptorShape(const phy::OfdmGeometry& geometry);
 
 // A burst of `members` frames of `member`'s shape at its geometry's held band (ofdmBand at

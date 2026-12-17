@@ -2,7 +2,7 @@
 // miss: per OFDM rung, the held pair's data coherent, data distortion, pilot coherent and pilot
 // distortion powers per cell, at unit PEP, in carrier order.
 // clang-format off
-constexpr std::array<HeldPowers<59>, kOfdmRungs> kWideHeldPowers{{
+constexpr std::array<HeldPowers<59>, kOfdmRungCodes.size()> kWideHeldPowers{{
     {  // rung 4
         {{15.178824755010231, 15.836593012369125, 15.723901699561079,
           16.061363912918676, 16.092880838153015, 15.96241390649995,
@@ -824,7 +824,7 @@ constexpr std::array<HeldPowers<59>, kOfdmRungs> kWideHeldPowers{{
           0.01128331671068139, 0.014255455313438858}},
     },
 }};
-constexpr std::array<HeldPowers<21>, kOfdmRungs> kNarrowHeldPowers{{
+constexpr std::array<HeldPowers<21>, kOfdmRungCodes.size()> kNarrowHeldPowers{{
     {  // rung 4
         {{18.15378437740107, 19.001307182514498, 19.111083214422422,
           20.906945211801862, 21.30561269235276, 21.102655083484503,
