@@ -1,5 +1,6 @@
 // The call's data geometry (docs/design/engine.md, One length function, one window rule).
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -23,7 +24,7 @@ constexpr RungCode kRung3{3};
 }  // namespace
 
 ULTRA_TEST(theRobustDataRungsAreTheCatalogsThree) {
-    CHECK((engine::robustDataRungs() == std::vector<RungCode>{kRung1, kRung2, kRung3}));
+    CHECK((kRobustRungCodes == std::array{kRung1, kRung2, kRung3}));
 }
 
 ULTRA_TEST(eachRungsWindowIsTheLargestWithin19Seconds) {
@@ -33,7 +34,7 @@ ULTRA_TEST(eachRungsWindowIsTheLargestWithin19Seconds) {
     CHECK(engine::fullBurstSamples(kRung1) == 550144);
     CHECK(engine::fullBurstSamples(kRung2) == 795904);
     CHECK(engine::fullBurstSamples(kRung3) == 802048);
-    for (const RungCode rung : engine::robustDataRungs()) {
+    for (const RungCode rung : kRobustRungCodes) {
         const std::size_t w = engine::dataWindow(rung);
         CHECK(engine::fullBurstSamples(rung) <= engine::kMaxBurstSamples);
         CHECK(w == link::kMaxWindow ||
@@ -43,7 +44,7 @@ ULTRA_TEST(eachRungsWindowIsTheLargestWithin19Seconds) {
 
 ULTRA_TEST(theLengthIsTheRenderedBurstsLength) {
     // One length function: what tx renders for the shape at W members.
-    for (const RungCode rung : engine::robustDataRungs()) {
+    for (const RungCode rung : kRobustRungCodes) {
         const rx::BurstExpectation e = engine::burstExpectation(rung);
         CHECK(e.members == engine::dataWindow(rung));
         const std::vector<std::vector<std::uint8_t>> members(

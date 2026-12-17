@@ -54,8 +54,8 @@ struct SwitchCost {
 inline constexpr std::size_t kOfdmWindowBursts = 4;
 using SurplusBound = std::array<double, kOfdmWindowBursts>;
 
-inline constexpr std::size_t kOfdmRungs = phy::kOfdmDataRungs.size();
-using PerOfdmRung = std::array<double, kOfdmRungs>;  // in phy::kOfdmDataRungs order
+inline constexpr std::size_t kOfdmRungs = kOfdmRungCodes.size();
+using PerOfdmRung = std::array<double, kOfdmRungs>;  // in kOfdmRungCodes order
 
 // One member's decode probability at every rung: its equivalent SNR per target
 // (OfdmReducer::equivalent; a limit reads the bounded value) through that rung's anchors with no

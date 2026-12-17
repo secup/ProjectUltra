@@ -6,15 +6,6 @@
 
 namespace ultra::link {
 
-namespace {
-
-bool isOfdm(RungCode rung) {
-    const Rung* entry = rungOfCode(rung);
-    return entry != nullptr && entry->waveform == Waveform::Ofdm;
-}
-
-}  // namespace
-
 SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, SenderRungs rungs,
                          WindowRule window_for, SampleTime peer_free_at)
     : arq_(arq),

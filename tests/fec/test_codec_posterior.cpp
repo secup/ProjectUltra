@@ -5,6 +5,7 @@
 #include <span>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "check.hpp"
 #include "codec_support.hpp"
 #include "fec/codec.hpp"
@@ -27,7 +28,7 @@ Kind kindOf(std::uint32_t slot, std::size_t k) {
 }
 
 int airBit(std::span<const std::uint8_t> air, std::size_t a) {
-    return (air[a / 8] >> (7 - a % 8)) & 1;
+    return bitOf(air, a);
 }
 
 bool neverAccepts(std::span<const std::uint8_t> /*info*/, const void* /*context*/) {

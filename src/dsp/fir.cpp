@@ -1,6 +1,7 @@
 #include "dsp/fir.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 
 namespace ultra::dsp {
@@ -10,10 +11,7 @@ namespace {
 // The FFT length: the smallest power of two at least twice the filter, so each block carries at
 // least as many new samples as the filter has taps.
 std::size_t overlapSaveLength(std::size_t taps) {
-    std::size_t length = 1;
-    while (length < 2 * taps)
-        length *= 2;
-    return length;
+    return std::bit_ceil(2 * taps);
 }
 
 // Halved while its block, length - taps + 1, exceeds max_block and half still holds the taps: the

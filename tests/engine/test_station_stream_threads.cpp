@@ -4,24 +4,38 @@
 // render bound (held on the card's clock): that burst stops, the next is scheduled at the render
 // A measured and goes whole, and A is back at its declaration after it. The timing is real, so
 // only properties are checked.
+//
+// Real time is a claim about the machine as well as the code: a station declares how fast its
+// machine is (StationSettings::frame_render_bound, decode_bound), and these tests check the code
+// keeps its deadlines on a machine within those declarations. So each first measures the machine
+// (meetsItsDeclarations) and runs only where it holds. A debug or sanitizer build outside them
+// (a frame rendering several times slower than the slowest supported station) says what it
+// measured and skips, which ctest reports as not run; an optimized build outside them fails. The
+// tests are isolated, with the processors their threads use reserved
+// (tests/CMakeLists.txt), so no other job competes with them.
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <optional>
 #include <span>
 #include <thread>
 #include <vector>
 
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
+#include "engine/ofdm_job.hpp"
 #include "engine/station_core.hpp"
 #include "rx/rx_event.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
+#include "tx/ofdm_render_cache.hpp"
+#include "tx/tx_job.hpp"
 #include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
@@ -126,6 +140,54 @@ struct Watch {
     }
 };
 
+// Whether this machine meets the declarations the stations make, measured: every frame of a data
+// burst at kRung rendered as the pump renders it (OfdmJobFeed::next) within frame_render_bound, and
+// the whole transfer with both stations Inline (all their work on one thread, no clock) in less
+// wall time than its air, which a station that keeps up must do on average. Printed either way.
+bool meetsItsDeclarations(const std::vector<std::uint8_t>& file) {
+    const std::array<sim::StationConfig, 2> configs{radio(), radio()};
+    StationSettings sender = threaded("VE2ABC", configs[0], 1);
+    StationSettings receiver = threaded("W1AW", configs[1], 2);
+    tx::OfdmRenderCache cache(kPeak);
+    tx::OfdmJobFeed feed(ofdmJob(kRung, dataWindow(kRung), 7), cache);
+    std::chrono::duration<double> slowest{0.0};
+    while (!feed.done()) {
+        const auto began = std::chrono::steady_clock::now();
+        (void)feed.next();
+        slowest = std::max<std::chrono::duration<double>>(slowest,
+                                                          std::chrono::steady_clock::now() - began);
+    }
+    sender.threading = Threading::Inline;
+    receiver.threading = Threading::Inline;
+    Card a(sender);
+    Card b(receiver);
+    const std::array<sim::PairConfig, 2> pairs{
+        {{.from = 0, .to = 1, .snr_db = 20.0}, {.from = 1, .to = 0, .snr_db = 20.0}}};
+    const std::array<sim::CardClient*, 2> clients{&a, &b};
+    sim::Air air(configs, pairs, clients, 3);
+    CHECK(a.core.sendFile(file));
+    CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
+    Watch watch{.bounds = {a.core.streamedFrameBound()}, .members = {}, .late_keys = {}};
+    const auto began = std::chrono::steady_clock::now();
+    while (air.now() < samplesFromSeconds(150.0) && !(watch.sent && watch.received)) {
+        air.run(480);
+        watch.take(a.core, b.core);
+    }
+    CHECK(watch.sent && watch.received);
+    const std::chrono::duration<double> work = std::chrono::steady_clock::now() - began;
+    const double bound = secondsFromSamples(sender.frame_render_bound);
+    const double air_s = secondsFromSamples(air.now());
+    const bool meets = slowest.count() <= bound && work.count() <= air_s;
+    std::printf(
+        "this machine: slowest frame render %.3f s (declared %.3f s), both stations' work "
+        "%.1f s for %.1f s of air\n",
+        slowest.count(), bound, work.count(), air_s);
+    // The declarations are a Pi 5's: an optimized build outside them is a finding (the declaration
+    // or the render cost is wrong), never a skip; only a debug or sanitizer build may be slower.
+    CHECK(meets || !test::kMeasuringBuild);
+    return meets;
+}
+
 // A run of A sending `file` to B in real time, A's renders stalled as `stall` says.
 struct ThreadedRun {
     Watch watch;
@@ -153,10 +215,11 @@ ThreadedRun runThreaded(const std::vector<std::uint8_t>& file, std::optional<Ren
     ThreadedRun run{
         .watch = {.bounds = {a.core.streamedFrameBound()}, .members = {}, .late_keys = {}}};
     const auto began = std::chrono::steady_clock::now();
-    while (air.now() < SampleTime{150} * 48000 && !(run.watch.sent && run.watch.received)) {
+    while (air.now() < samplesFromSeconds(150.0) && !(run.watch.sent && run.watch.received)) {
         air.run(480);
         // The air at the wall clock's pace: the stations' threads get real time, no more.
-        std::this_thread::sleep_until(began + std::chrono::microseconds(air.now() * 1000 / 48));
+        std::this_thread::sleep_until(began +
+                                      std::chrono::duration<double>(secondsFromSamples(air.now())));
         run.watch.take(a.core, b.core);
     }
     std::vector<std::uint8_t> got;
@@ -175,6 +238,15 @@ void checkLateKeys(const Watch& watch) {
         CHECK(late >= 0 && late <= wire::kMaxAnswerLateness);
 }
 
+std::vector<std::uint8_t> fileOfThreads();
+
+// Measured once per run, for both tests; a test this build cannot run skips (ctest: not run).
+bool machineMeetsItsDeclarations() {
+    static const bool meets = meetsItsDeclarations(fileOfThreads());
+    if (!meets) test::skip("this build is outside the stations' declared render and work bounds");
+    return meets;
+}
+
 std::vector<std::uint8_t> fileOfThreads() {
     std::vector<std::uint8_t> file(3000);
     for (std::size_t i = 0; i < file.size(); ++i)
@@ -184,7 +256,8 @@ std::vector<std::uint8_t> fileOfThreads() {
 
 }  // namespace
 
-ULTRA_TEST(aThreadedStallStopsOneBurstAndTheStationLearnsItInRealTime) {
+ULTRA_ISOLATED_TEST(aThreadedStallStopsOneBurstAndTheStationLearnsItInRealTime) {
+    if (!machineMeetsItsDeclarations()) return;
     SampleTime declared = 0;
     const std::vector<std::uint8_t> file = fileOfThreads();
     const ThreadedRun run =
@@ -209,7 +282,8 @@ ULTRA_TEST(aThreadedStallStopsOneBurstAndTheStationLearnsItInRealTime) {
 // Playout would key it at once on arrival, past the envelope, and the transfer would still go: only
 // the start shows it. The first burst answers the ConnectAck A had decided by Connected, so its
 // not_before is no later and it must start within the envelope of it.
-ULTRA_TEST(aStalledLaterMemberLeavesTheBurstOnTime) {
+ULTRA_ISOLATED_TEST(aStalledLaterMemberLeavesTheBurstOnTime) {
+    if (!machineMeetsItsDeclarations()) return;
     SampleTime declared = 0;
     const std::vector<std::uint8_t> file = fileOfThreads();
     const ThreadedRun run = runThreaded(
