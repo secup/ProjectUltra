@@ -1031,15 +1031,17 @@ call start at a measured rung.
 
 ### Dual listen (rx)
 
-- On an OFDM call the expectation holds the OFDM burst and rung 3's robust shape (the step-down's
-  and a down-crossing's target), and the commanded rung's shape while a command is outstanding; on
-  a robust call, the robust shapes and rung 4's OFDM burst. A chirp whose order both expectations
-  match is tried as both (`rx::Expectation` already has room for both).
+- No rx change: the chirp's order already separates the waveforms. rx arms the OFDM burst only
+  for a chirp of the OFDM expectation's order and reads any other robust
+  (`RobustReceiver::armBurst`), and link flips the mark at every change touching a robust rung, so
+  a crossing either way, and the step-down from 4 to 3, always arrive under the other order. The
+  engine's expectation names the OFDM burst at its rung's mark and the robust shape at the other
+  order; an engine test pins it (an OFDM call stepping down 4 to 3 unheard stays heard).
 
 ### Owners and order
 
 - **Mac (rate, rx, tools):** the shift and curve measurement, `decodeOdds` across the boundary,
-  each controller's neighbour across it, `connectPick`, dual listen, transfer_sweep `--rung auto`
+  each controller's neighbour across it, `connectPick`, transfer_sweep `--rung auto`
   (the pick) and the crossing cells in the S5a plan.
 - **Windows (engine, link, session):** `DataReceiver` owning both controllers with an active
   side and the failed-climb carry-over, `DataSender` with no call-type floor (rung 1) and any
