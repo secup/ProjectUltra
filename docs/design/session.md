@@ -282,17 +282,25 @@ it reports.
 
 Not built yet: the answerer's Ident at Disconnect, and an Ident after an unanswered series.
 
-## Duty: the operator's, with a warning
+## Duty: the operator's, with a meter and an optional warning
 
-A transmitter's duty is the operator's to set, through power, as on other digital modes. The
-station never holds the sender for it. It keeps a running key-down duty and warns the operator
-through an event the GUI and the TNC show when the rig's rating is crossed. The rating is three
-settings beside the keying timing (StationSettings): `f`, the largest key-down fraction; the
-thermal window it is averaged over (minutes: junctions settle in milliseconds, a heatsink over tens
-of seconds to minutes, which is how rigs are rated, "X % duty" or "full power for N minutes"); and
-`L`, the longest single key-down. `L` already bounds every burst (link's 19 s,
-`engine::kMaxBurstSamples`, v1's bound, kept until measured; link.md, Open). Not built yet: the
-running duty, the three settings and the event.
+A transmitter's duty is the operator's to set, through power, as on other digital modes; the
+station never holds the sender for it. It always shows a meter: the running key-down duty over the
+thermal window (minutes: junctions settle in milliseconds, a heatsink over tens of seconds to
+minutes, which is how rigs are rated, "X % duty" or "full power for N minutes"). The meter is
+information, not an alarm. A warning is off by default and turns on only when the operator enters
+a limit for the rig: `f`, the largest key-down fraction, the window it is averaged over, and `L`,
+the longest single key-down (StationSettings, beside the keying timing). With a limit set, the
+station emits an event the GUI and the TNC show when the duty crosses it, and another when it falls
+back.
+
+No limit by default, because the operator's power setting is the real control: operators run data
+at about half power, and a PA rated 50 % duty at full power runs near continuously at half. A 50 %
+default would fire on every file transfer (a full burst runs at about 92 %) and teach operators to
+ignore it. The help text says where the setting lives, to run long transfers at about half power,
+and to enter a limit only if the rig's rating calls for one. `L` bounds every burst regardless
+(link's 19 s, `engine::kMaxBurstSamples`, v1's bound, kept until measured; link.md, Open). Not
+built yet: the meter, the limit settings and the events.
 
 **Why not enforce it.** The session could meet `f` only through burst length or rest it adds. Rest
 after an ACK breaks the peer's timed search (the next burst starts within the answer envelope, at
@@ -321,8 +329,8 @@ member with its chirp anchor, so per-turn sizing cannot serve a 50 % rig. And on
 minutes, per-turn rest is the wrong granularity: it would pay the peer's timed search every turn
 for cooling a heatsink takes in one block. Enforcing a minutes window would instead end the
 sender's turn when its duty would cross `f` and resume both ends at a time both know: a link and
-protocol change, declined. The operator sets power for the rig's duty; the warning says when the
-setting is not enough.
+protocol change, declined. The operator sets power for the rig's duty; the meter shows what the
+station is doing, and a limit, where the rig calls for one, says when the setting is not enough.
 
 ## Open
 
