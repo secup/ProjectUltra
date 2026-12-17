@@ -1005,6 +1005,27 @@ edge with link's reply window on the transmitting card, using its announced
 deaf-after, before moving to air time. Count final silence as close. Sum the
 same half-open rows that are checked and available to the timeline writer.
 
+An audit pass says the accounting held. A timed-out transfer can pass this
+check and earn zero bytes. The verdict names the cell row, seed and one-based
+call within that row. Report every failing check at its first time in seconds
+from the call command. Capacity and Shannon apply at the scored end. The first
+failure in air time decides the exit for a call. Ties use this order.
+
+| Check | Exit |
+| --- | --- |
+| False ACK or no unique origin | 5 |
+| Delivered bytes exceed sent capacity | 6 |
+| Goodput exceeds this seed's Shannon ceiling | 7 |
+| Both stations keyed | 8 |
+| Key later than the answer envelope | 9 |
+| Gap or overlap in the timeline | 10 |
+
+Pool the integer category samples over calls. The audit columns also count
+invalid calls and calls failing each check. One call can fail several checks.
+Report exposure to a deaf peer separately for DATA, ACK and control, and
+clipping inside reported frames, in seconds. These durations overlap the
+categories. Never add them to elapsed time.
+
 #### Paths
 
 A whole call's two directions are set apart, for A/Bs whose effect depends on which way a frame
