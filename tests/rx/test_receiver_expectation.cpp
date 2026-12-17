@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -8,10 +10,12 @@
 #include "air.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
+#include "fec/rs16.hpp"
 #include "phy/robust.hpp"
 #include "phy/symbol_grid.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
+#include "sync/chirp_detector.hpp"
 
 namespace ultra::rx {
 
@@ -144,6 +148,66 @@ ULTRA_TEST(aFrameThatIsNotTheExpectedOneStillDecodes) {
     const test::Score score =
         received(sent, heard, {.accepts = test::sentBlocks(sent.infos), .known = {knownOf(other)}});
     CHECK(score.decoded == 2 && score.joined == 0 && score.unmatched == 0);
+}
+
+// A signature (fec/rs16.hpp) decodes only with its station's hash known. A receiver awaiting a call
+// reads it at its code; awaiting none, it never reads that shape (no event at the code), and the
+// control frame after it decodes as before.
+ULTRA_TEST(aSignatureIsReadOnlyWhileItsHashIsKnown) {
+    constexpr RobustShape kCall{.modulation = Modulation::Spread, .code = fec::kCallSignatureCode};
+    constexpr std::array kWithCall{kCall, test::kLongControl};
+    Transmission sent;
+    test::appendBlock(sent, Modulation::Spread, kCall.code, 1.0, {0x12, 0x34, 0x56, 0x70});
+    test::appendFrame(sent, Modulation::Spread, kLong, 1.0, 402);
+    const Heard heard = test::overTheAir(sent.audio, Air{});
+    const Acceptance accepts = test::sentBlocks(sent.infos);
+    const KnownBlock hash{
+        .code = kCall.code, .values = {0x12, 0x34, 0x56, 0x00}, .mask = {0xFF, 0xFF, 0xFF, 0x00}};
+    for (const bool awaited : {true, false}) {
+        RobustReceiver receiver(sync::kWideChirp, kWithCall, accepts);
+        receiver.setExpectation(
+            {.accepts = accepts, .known = awaited ? std::vector{hash} : std::vector<KnownBlock>{}},
+            0);
+        std::vector<RxEvent> events;
+        receiver.push(heard.audio, events);
+        receiver.finish(events);
+        const test::Score score = test::score(sent, heard.delay, events);
+        CHECK(score.decoded == (awaited ? std::size_t{2} : std::size_t{1}));
+        CHECK(score.unmatched == 0);
+        const bool read = std::ranges::any_of(
+            events, [](const RxEvent& event) { return event.code == fec::kCallSignatureCode; });
+        CHECK(read == awaited);
+    }
+}
+
+// A station that answers a short call bounds its detector's report lag (the engine's
+// session::maxReportLag). A signature's event then comes by the signature's own end plus its read's
+// tail and decisionLag(), because the bounded lag is shorter than the frame. With the default lag
+// (2.74 s), the chirp's report alone passes the 2.12 s signature's end.
+ULTRA_TEST(aBoundedReceiverDecodesASignatureByItsEnd) {
+    constexpr RobustShape kCall{.modulation = Modulation::Spread, .code = fec::kCallSignatureCode};
+    constexpr std::array kWithCall{kCall, test::kLongControl};
+    Transmission sent;
+    test::appendBlock(sent, Modulation::Spread, kCall.code, 1.0, {0x12, 0x34, 0x56, 0x70});
+    const std::size_t frame = sent.audio.size() - sent.frame_starts[0];
+    const Heard heard = test::overTheAir(sent.audio, Air{});
+    const std::size_t due = sent.frame_starts[0] + heard.delay + frame + test::firstReadTail(kCall);
+    const Acceptance accepts = test::sentBlocks(sent.infos);
+    const KnownBlock hash{
+        .code = kCall.code, .values = {0x12, 0x34, 0x56, 0x00}, .mask = {0xFF, 0xFF, 0xFF, 0x00}};
+    const std::optional<SampleTime> bound =
+        sync::ChirpDetector::reportLagWithin(sync::kWideChirp, static_cast<SampleTime>(frame));
+    CHECK(bound.has_value());
+    for (const bool bounded : {true, false}) {
+        RobustReceiver receiver(sync::kWideChirp, kWithCall, accepts,
+                                bounded ? bound : std::nullopt);
+        CHECK(!bounded || receiver.chirpReportLag() == bound);
+        receiver.setExpectation({.accepts = accepts, .known = {hash}}, 0);
+        std::vector<RxEvent> events;
+        const std::size_t pushed = due + static_cast<std::size_t>(receiver.decisionLag());
+        receiver.push(std::span(heard.audio).first(pushed), events);
+        CHECK(test::score(sent, heard.delay, events).decoded == (bounded ? 1U : 0U));
+    }
 }
 
 }  // namespace ultra::rx

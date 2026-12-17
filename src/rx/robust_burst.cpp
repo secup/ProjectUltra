@@ -230,7 +230,7 @@ std::optional<RxEvent> RobustReceiver::readMember(Candidate& candidate, bool end
 void RobustReceiver::timeMember(Candidate& candidate, const RxEvent& decoded, std::size_t member) {
     constexpr double kDelaySpreadSamples = 0.003 * kSampleRateHz;
     const RobustShape& shape = shapes_[candidate.member_shape];
-    std::vector<std::uint8_t> air((shape.code.air_bits + 7) / 8);
+    std::vector<std::uint8_t> air(fec::airBytes(shape.code));
     codecs_[candidate.member_shape].encode(decoded.info, air);
     reference_.clear();
     phy::robustModulate(shape.modulation, air, shape.code.air_bits, 1.0, reference_);

@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -17,9 +18,11 @@
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
+#include "tx/signature_tx.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
+#include "wire/signature.hpp"
 
 namespace ultra::engine {
 
@@ -31,16 +34,33 @@ std::vector<rx::RobustShape> controlShapes() {
     return shapes;
 }
 
+// The short call's frames: its two signatures, each one spread frame at its RS16 code, then
+// frames 3 and 4 at every code a signature may name.
+std::vector<rx::RobustShape> shortCallShapes() {
+    std::vector<rx::RobustShape> shapes{
+        {tx::kControlModulation, tx::signatureCode(wire::SignatureKind::Call)},
+        {tx::kControlModulation, tx::signatureCode(wire::SignatureKind::Answer)}};
+    for (const tx::ShortCallCode& code : tx::kShortCallCodes)
+        shapes.push_back({tx::kControlModulation, code.spec});
+    return shapes;
+}
+
 // Those, then a call's data frame on every robust rung (a burst expectation's member is one of
 // the receiver's shapes).
 std::vector<rx::RobustShape> stationShapes() {
     std::vector<rx::RobustShape> shapes = controlShapes();
+    std::ranges::copy(shortCallShapes(), std::back_inserter(shapes));
     for (const RungCode rung : robustDataRungs())
         shapes.push_back(rx::robustDataShape(*rungOfCode(rung)));
     return shapes;
 }
 
 namespace {
+
+wire::StationHash answerFrom(const session::CallControl& calls) {
+    const auto window = calls.answerWindow();
+    return window ? window->callee : wire::kNoStation;
+}
 
 StationEventKind stationEventOf(session::CallEventKind kind) {
     switch (kind) {
@@ -63,7 +83,10 @@ StationCore::Impl::Impl(const StationSettings& s)
       me(wire::hashCallsign(s.callsign)),
       playout(s.keying, kQueuedKeyDowns),
       shapes(stationShapes()),
-      receiver(sync::kWideChirp, shapes, session::ControlCheck(session::Acceptance::None, me, me)),
+      receiver(sync::kWideChirp, shapes,
+               session::ControlCheck(session::Acceptance::None, me, me, std::nullopt,
+                                     session::CallKeys{}),
+               shortCallReportLag(s)),
       render_cache(s.peak) {
     assert(validStationSettings(s));
     if (s.trace_capacity > 0)
@@ -71,7 +94,10 @@ StationCore::Impl::Impl(const StationSettings& s)
 }
 
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
-    if (a.kind != b.kind || a.peer != b.peer) return false;
+    if (a.kind != b.kind || a.peer != b.peer || a.short_code != b.short_code ||
+        a.signature_calls != b.signature_calls || a.answer_from != b.answer_from ||
+        a.keys != b.keys)
+        return false;
     return a.kind != session::Acceptance::FromPeer || a.call_seq == b.call_seq;
 }
 
@@ -86,6 +112,11 @@ void StationCore::Impl::startSession(SampleTime period) {
     // The caller cannot know its peer's timing: both keep to the protocol's envelope.
     call.reply_slack = session::kMaxAnswerLateness;
     call.data_rung = settings.data_rung;
+    call.short_attempts = settings.short_attempts;
+    // The callee acks: the caller sends the bursts at its own deaf-after, this station answers.
+    call.full_rate = [acker = call.deaf_after](RungCode rung, SampleTime caller_deaf_after) {
+        return fullRateBps(rung, caller_deaf_after, acker);
+    };
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.take_calls);
     followAcceptance(0);
@@ -148,6 +179,10 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
         event.kind = stationEventOf(call_event->kind);
         event.at = from;
         event.peer = call_event->peer;
+        event.seq = call_event->seq;
+        event.data_rung = call_event->first_rung;
+        event.short_code = call_event->short_code;
+        event.short_call = call_event->short_code.has_value();
         emit(event);
     }
 }
@@ -160,7 +195,11 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
     const AcceptanceRequest acceptance{.kind = calls->acceptance(),
                                        .peer = calls->peer(),
                                        .from = from,
-                                       .call_seq = calls->callSeq()};
+                                       .call_seq = calls->callSeq(),
+                                       .short_code = calls->acceptanceCode(),
+                                       .signature_calls = calls->takesSignatureCalls(),
+                                       .answer_from = answerFrom(*calls),
+                                       .keys = calls->keys()};
     if (sameAcceptance(acceptance, applied) && !reapply_acceptance) return;
     ReceiverRequest next{};
     next.kind = ReceiverRequest::Kind::Acceptance;
@@ -210,6 +249,7 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
     while (playout.readyToKey(take_until - period_size)) {
         const std::optional<SampleTime> due = calls->nextJobAt();
         if (!due || !keysNow(*due, take_until)) break;
+        const std::optional<session::ControlJobInfo> info = calls->nextJob();
         std::optional<tx::TxJob> job = calls->takeJob();
         if (!job) break;
         audio::KeyDown key_down = keyDownAt(job->not_before, take_until);
@@ -218,7 +258,7 @@ void StationCore::Impl::submitJobs(SampleTime take_until) {
         const bool queued = playout.submit(std::move(key_down));
         assert(queued);
         (void)queued;
-        keyed.push_back(KeyedJob{KeyedJob::Kind::Control, 0});
+        keyed.push_back(KeyedJob{.kind = KeyedJob::Kind::Control, .control = info});
     }
     submitData(take_until - period_size, take_until);
 }

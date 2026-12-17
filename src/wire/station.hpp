@@ -59,6 +59,17 @@ StationHash hashCallsign(const Callsign& callsign);
 // direction (a station never accepts its own frames as its peer's) and on kWireVersion.
 std::uint32_t pairKey(StationHash from, StationHash to);
 
+// A 32-bit key of a full callsign, independent of its 24-bit hash: a station whose callsign
+// shares another's hash (a twin) shares this key only at odds 2^-32.
+std::uint32_t callsignKey(const Callsign& callsign);
+
+// The key of a call's frames from `from` to `to`: their pair key bound to the called station's
+// callsignKey. A call request (Connect, ShortConnect) is sealed to the station it calls, and every
+// other frame of the call - control, DATA and ACK - to the call's callee: the caller typed that
+// callsign, and the callee is that station. A twin of the callee, which the hashes alone let
+// through, fails every check of the call as noise does.
+std::uint32_t callPairKey(StationHash from, StationHash to, std::uint32_t callee_key);
+
 // A call's key for one kind of block: the pair key mixed with the call's seq (its Connect's, which
 // the ConnectAck echoes) under a 16-bit domain tag. Two calls between the same stations share a
 // pair key; a block sealed with its call's key fails like noise in a call of another seq. ackKey

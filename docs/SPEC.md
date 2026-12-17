@@ -32,7 +32,7 @@ v2 is a half-duplex HF data modem that runs over an SSB radio's audio. It moves 
 | Robust waveform | Chirp-synchronised robust modems with a constant envelope at the bottom. MSK-DSSS (BPSK bits spread over MSK chips) carries the two bottom data rungs and the control frames (CONNECT, CONNECT_ACK, DISCONNECT); 8-carrier DQPSK sits above. Works down to -12 dB AWGN. |
 | Fast waveform | Coherent OFDM, QPSK to 64QAM, code rates R1/4 to R3/4. Wideband: FFT 1024, 59 carriers at 46.875 Hz, CP 128 samples (2.67 ms: the 2 ms design delay and a 16-sample guard each side for the transmit and receive filters' ringing). Narrowband: FFT 2048, 21 carriers, CP 192. The same code runs both geometries. |
 | Sync | A dual up/down chirp at connect gives timing and CFO (±100 Hz). An LTS pair heads every OFDM frame. A burst descriptor heads each group. |
-| FEC | One turbo codeword per frame, data and control alike: one code family. CRC seeded from both callsigns. |
+| FEC | One turbo codeword per frame, data and control alike, CRC seeded from both callsigns. The one exception is the short call's two signatures: a Reed-Solomon code over GF(16), decoded only with the awaited station's hash known, the code its own check. |
 | Link | Selective-repeat ARQ with bursts of frames per key-down. A short tone ACK carries the receiver's rate and waveform command. |
 | Rate control | The receiver picks the rung from its decoded frames. A session crosses between the robust and fast waveforms as the channel moves. |
 | Session | CONNECT/CONNECT_ACK (a call opens with its CONNECT), MODE_CHANGE, DATA/ACK and DISCONNECT. Periodic station ID, a listen-only monitor mode and an optional manual call accept. |
@@ -105,7 +105,7 @@ Samples rise from audio to rx as events, and jobs fall from control to tx. The l
 | `tx` | One path from frame bits to air samples: modulate, in-band filter (one FIR factory), peak control, level | Choosing what to send |
 | `sync` | Chirp detection, LTS/structure acquisition, `CfoTracker`, `ClockTracker` (sound-card drift) | Decoding bits |
 | `phy` | Waveforms `spread` (MSK-DSSS), `dpsk` (DQPSK), `ofdm`: geometry, modulator, demodulator, channel estimate, equaliser, LLRs, frame measurements | Holding session state |
-| `fec` | The turbo code behind one `Codec` interface: rate matching, the channel permutation, known-bit pinning | Knowing frame types |
+| `fec` | The turbo code and the signatures' Reed-Solomon code behind one `Codec` interface: rate matching, the channel permutation, known-bit pinning | Knowing frame types |
 | `wire` | Every frame format in one place: headers, CRCs, descriptor, ACK words, wire version | DSP |
 | `rx` | The receiver pipeline: acquire, slice, demodulate, measure, decode, recover (bounded), emit `RxEvent` | Protocol decisions |
 | `link` | Selective-repeat ARQ, turn-taking, tone ACK content, file transfer | Reading samples |

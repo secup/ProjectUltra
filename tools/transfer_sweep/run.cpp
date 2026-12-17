@@ -5,12 +5,15 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "base/splitmix64.hpp"
 #include "engine/station_core.hpp"
 #include "phy/robust_family.hpp"
@@ -24,14 +27,6 @@ namespace ultra::sweep {
 namespace {
 
 constexpr SampleTime kChunk = 4800;  // the air runs this long between looks at the events
-
-std::vector<std::uint8_t> fileOf(std::size_t bytes, std::uint64_t seed) {
-    std::vector<std::uint8_t> file(bytes);
-    std::uint64_t state = 0xF11E ^ seed;
-    for (std::uint8_t& byte : file)
-        byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
-    return file;
-}
 
 // One end's view of the transfer, from its events, on its own card's clock.
 struct End {
@@ -53,14 +48,16 @@ struct End {
     int ack_late = 0;  // nothing decoded in a window set too late to search (start 0): a fault
     SampleTime last_answered_at = -1;
     int keydowns_since_answered = 0;
-    std::vector<SampleTime> unanswered;  // decoded words that answered nothing: their starts
+    std::vector<SampleTime> unanswered;        // decoded words that answered nothing: their starts
+    std::vector<engine::StationEvent> events;  // every one, in poll order (the study's calls)
 
     void take(engine::StationCore& core, char station, std::vector<Record>* log) {
-        std::array<engine::StationEvent, 16> events{};
-        while (const std::size_t n = core.poll(events)) {
-            for (const engine::StationEvent& event : std::span(events).first(n)) {
+        std::array<engine::StationEvent, 16> polled{};
+        while (const std::size_t n = core.poll(polled)) {
+            for (const engine::StationEvent& event : std::span(polled).first(n)) {
                 if (log != nullptr) log->push_back(observe(event, station));
                 file(event);
+                events.push_back(event);
             }
         }
     }
@@ -129,6 +126,8 @@ struct End {
     }
 
     bool done() const { return failed || received_at >= 0 || sent_at >= 0; }
+    // Not in a call: it hung up, or never connected.
+    bool idle() const { return connected_at < 0 || disconnected_at >= 0; }
 };
 
 // An answerer that never accepted DATA can disconnect without TransferFailed.
@@ -195,60 +194,147 @@ double elapsedS(const TransferResult& result, const End& sender, const End& rece
 
 }  // namespace
 
+std::vector<std::uint8_t> callFile(std::size_t bytes, std::uint64_t seed, std::size_t call) {
+    std::uint64_t state = 0xF11E ^ seed;
+    if (call > 0) {
+        std::uint64_t tag = (std::uint64_t{0xCA11} << 48) ^ call;
+        state ^=
+            splitmix64Next(tag);  // the call's own stream (run.hpp: which seeds it stays apart)
+    }
+    std::vector<std::uint8_t> file(bytes);
+    for (std::uint8_t& byte : file)
+        byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56);
+    return file;
+}
+
 double goodputBps(const TransferResult& result, std::size_t file_bytes) {
     const double span = result.sent_s - result.connected_s;
     if (!result.delivered || !(span > 0.0)) return 0.0;
     return 8.0 * static_cast<double>(file_bytes) / span;
 }
 
-std::array<sim::StationConfig, 2> configsOf(const TransferCell& cell) {
-    return {stationConfig(cell.radios, -1.0), stationConfig(cell.radios, 1.0)};
+std::vector<sim::StationConfig> configsOf(const TransferCell& cell, std::size_t stations) {
+    std::vector<sim::StationConfig> configs;
+    configs.reserve(stations);
+    for (std::size_t i = 0; i < stations; ++i)
+        configs.push_back(stationConfig(cell.radios, sideOf(i) == 0 ? -1.0 : 1.0));
+    return configs;
 }
 
 sim::Air airOf(const TransferCell& cell, std::span<sim::CardClient* const> clients,
                std::uint64_t seed) {
-    std::array<sim::PairConfig, 2> pairs;
-    for (std::size_t from = 0; from < pairs.size(); ++from)
-        pairs.at(from) = sim::PairConfig{.from = from,
-                                         .to = 1 - from,
-                                         .snr_db = cell.paths.at(from).snr_db,
-                                         .fading = cell.fading,
-                                         .level = cell.paths.at(from).level};
-    return {configsOf(cell), pairs, clients, seed};
+    std::vector<sim::PairConfig> pairs;
+    pairs.reserve(clients.size() * clients.size());
+    for (std::size_t from = 0; from < clients.size(); ++from) {
+        const PathSetting& path = cell.paths.at(sideOf(from));
+        for (std::size_t to = 0; to < clients.size(); ++to)
+            if (to != from)
+                pairs.push_back({.from = from,
+                                 .to = to,
+                                 .snr_db = path.snr_db,
+                                 .fading = cell.fading,
+                                 .level = path.level});
+    }
+    return {configsOf(cell, clients.size()), pairs, clients, seed};
 }
 
+namespace {
+
+bool callsIn(const Scene& scene, std::size_t station) {
+    return std::ranges::any_of(scene.calls,
+                               [station](const SceneCall& call) { return call.caller == station; });
+}
+
+// Every call has its verdicts and the stations are idle, or kIdleWithinS has passed since.
+struct Settling {
+    SampleTime verdicts_at = -1;
+
+    bool over(const Scene& scene, std::span<const End> ends, SampleTime now) {
+        const bool verdicts = std::ranges::all_of(scene.calls, [&ends](const SceneCall& call) {
+            return finished(ends[call.caller], ends[call.callee]);
+        });
+        if (!verdicts) return false;
+        if (verdicts_at < 0) verdicts_at = now;
+        return std::ranges::all_of(ends, &End::idle) ||
+               now - verdicts_at >= samplesOf(kIdleWithinS);
+    }
+};
+
+// A scene's stations: their settings, and each as the air's card client.
+struct SceneStations {
+    std::vector<engine::StationSettings> settings;
+    std::vector<std::unique_ptr<Station>> stations;
+    std::vector<sim::CardClient*> clients;
+};
+
+SceneStations stationsOf(const TransferCell& cell, const Scene& scene,
+                         std::span<const sim::StationConfig> configs, std::uint64_t seed) {
+    SceneStations made;
+    for (std::size_t i = 0; i < scene.callsigns.size(); ++i) {
+        engine::StationSettings settings =
+            stationSettings(scene.callsigns[i], configs[i], seed + i * 0x5EED);
+        settings.data_rung = cell.first_rung;
+        settings.short_attempts = cell.short_attempts.at(callsIn(scene, i) ? 0 : 1);
+        made.settings.push_back(settings);
+        made.stations.push_back(std::make_unique<Station>(settings));
+        made.clients.push_back(made.stations.back().get());
+    }
+    return made;
+}
+
+// Each station's run for the study's scoring: its events and every file it took.
+std::vector<StationRun> stationRuns(SceneStations& scene, std::vector<End>& ends,
+                                    std::span<const sim::StationConfig> configs) {
+    std::vector<StationRun> runs(ends.size());
+    for (std::size_t i = 0; i < runs.size(); ++i) {
+        runs[i] = {.hash = wire::hashCallsign(scene.settings[i].callsign),
+                   .short_attempts = scene.settings[i].short_attempts,
+                   .clock_ppm = configs[i].card.clock_ppm,
+                   .played_s = secondsFromSamples(scene.stations[i]->played_samples),
+                   .input_latency = stationKeying(configs[i].keying, configs[i].card).input_latency,
+                   .events = std::move(ends[i].events)};
+        for (std::vector<std::uint8_t> taken; scene.stations[i]->core.takeFile(taken);)
+            runs[i].taken.push_back(taken);
+    }
+    return runs;
+}
+
+}  // namespace
+
 TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::vector<Record>* log) {
-    assert(cell.sender < kStationNames.size());
-    const std::array<sim::StationConfig, 2> configs = configsOf(cell);
-    std::array<engine::StationSettings, 2> settings{
-        stationSettings("VE2ABC", configs[0], seed),
-        stationSettings("W1AW", configs[1], seed + 0x5EED)};
-    for (engine::StationSettings& station : settings)
-        station.data_rung = cell.first_rung;
-    Station a(settings[0]);
-    Station b(settings[1]);
-    const std::array<Station*, 2> stations{&a, &b};
-    const std::array<sim::CardClient*, 2> clients{&a, &b};
-    sim::Air air = airOf(cell, clients, seed);
-    const std::size_t sender = cell.sender;
-    const std::size_t receiver = 1 - sender;
-    const std::vector<std::uint8_t> file = fileOf(cell.file_bytes, seed);
-    if (!stations[sender]->core.sendFile(file) ||
-        !stations[sender]->core.call(settings[receiver].callsign))
-        throw std::runtime_error("station refused file or call");
-    std::array<End, 2> ends;
+    assert(cell.sender < 2);
+    const Scene scene = sceneOf(cell.contention, cell.sender);
+    const std::vector<sim::StationConfig> configs = configsOf(cell, scene.callsigns.size());
+    SceneStations on_air = stationsOf(cell, scene, configs, seed);
+    sim::Air air = airOf(cell, on_air.clients, seed);
+    std::vector<std::vector<std::uint8_t>> files;
+    for (std::size_t k = 0; k < scene.calls.size(); ++k) {
+        const SceneCall& call = scene.calls[k];
+        files.push_back(callFile(cell.file_bytes, seed, k));
+        Station& caller = *on_air.stations[call.caller];
+        if (!caller.core.sendFile(files.back()) ||
+            !caller.core.call(on_air.settings[call.callee].callsign))
+            throw std::runtime_error("station refused file or call");
+    }
+    std::vector<End> ends(scene.callsigns.size());
     const SampleTime limit = samplesOf(cell.timeout_s);
-    while (air.now() < limit && !finished(ends[sender], ends[receiver])) {
+    Settling settling;
+    while (air.now() < limit && !settling.over(scene, ends, air.now())) {
         air.run(std::min(kChunk, limit - air.now()));  // never past the timeout
         for (std::size_t i = 0; i < ends.size(); ++i)
-            ends[i].take(stations[i]->core, kStationNames[i], log);
+            ends[i].take(on_air.stations[i]->core, kSceneNames.at(i), log);
     }
-    std::vector<std::uint8_t> taken;
-    const bool matches = stations[receiver]->core.takeFile(taken) && taken == file;
+    const std::size_t sender = scene.calls.front().caller;
+    const std::size_t receiver = scene.calls.front().callee;
     const std::array<double, 2> ppm{configs[sender].card.clock_ppm,
                                     configs[receiver].card.clock_ppm};
+    const std::vector<StationRun> runs = stationRuns(on_air, ends, configs);  // takes the files
+    const bool matches = std::ranges::any_of(
+        runs[receiver].taken, [&files](const auto& taken) { return taken == files.front(); });
     auto result = resultOf(ends[sender], ends[receiver], ppm, matches);
     result.elapsed_s = elapsedS(result, ends[sender], ends[receiver], ppm[1], limit);
+    for (std::size_t k = 0; k < scene.calls.size(); ++k)
+        result.calls.push_back(studyCall(runs, scene.calls[k], files[k]));
     return result;
 }
 

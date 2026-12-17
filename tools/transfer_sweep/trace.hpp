@@ -34,7 +34,9 @@ enum class Observation : std::uint8_t {
     DataSent,
     AckSent,
     Recut,
-    Covered
+    Covered,
+    ControlSent,
+    PeerIdentified
 };
 
 struct Record {

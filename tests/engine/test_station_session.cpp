@@ -151,8 +151,9 @@ ULTRA_TEST(aConnectOnADataOnlyModulationIsIgnored) {
     rx::RxEvent event{};
     event.kind = rx::RxEventKind::FrameDecoded;
     event.info.resize(content.size() + wire::kCrcBytes);
-    wire::sealInfoBlock(content, wire::pairKey(from, kMe), event.info);
-    CHECK(wire::firstContactAccepts(event.info, &kMe));
+    const wire::CalledStation me{kMe, 0x5EA1ED01U};  // its callsign key, arbitrary here
+    wire::sealInfoBlock(content, wire::callPairKey(from, kMe, me.key), event.info);
+    CHECK(wire::firstContactAccepts(event.info, &me));
     event.modulation = Modulation::Dqpsk;
     CHECK(!decodedControl(event));
     event.modulation = Modulation::Spread;

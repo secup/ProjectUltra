@@ -49,7 +49,7 @@ std::optional<rx::OfdmDataShape> ofdmData(RungCode rung) {
 
 std::size_t dataBlockBytes(RungCode rung) {
     if (const std::optional<rx::OfdmDataShape> data = ofdmData(rung))
-        return data->code.info_bits / 8;
+        return fec::infoBytes(data->code);
     return rx::kDataInfoBits / 8;
 }
 

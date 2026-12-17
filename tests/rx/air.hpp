@@ -83,7 +83,7 @@ inline void appendBlock(Transmission& transmission, Modulation modulation, fec::
     const fec::Codec codec(code);
     transmission.infos.push_back(std::move(info));
     transmission.shapes.push_back({.modulation = modulation, .code = code});
-    std::vector<std::uint8_t> air(code.air_bits / 8);
+    std::vector<std::uint8_t> air(fec::airBytes(code));
     codec.encode(transmission.infos.back(), air);
     transmission.audio.resize(transmission.audio.size() +
                               static_cast<std::size_t>(gap_s * kSampleRateHz));
@@ -106,7 +106,7 @@ inline void appendMarkedBurst(Transmission& transmission, const rx::RobustShape&
     const std::size_t start = transmission.audio.size();
     std::vector<std::vector<std::uint8_t>> airs;
     for (std::vector<std::uint8_t>& info : infos) {
-        airs.emplace_back(code.air_bits / 8);
+        airs.emplace_back(fec::airBytes(code));
         codec.encode(info, airs.back());
         transmission.frame_starts.push_back(start);
         transmission.shapes.push_back({.modulation = modulation, .code = code});

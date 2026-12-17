@@ -47,7 +47,7 @@ RxEvent RobustReceiver::attempt(Candidate& candidate, std::size_t shape, std::si
 void RobustReceiver::releaseCopies(std::size_t epoch, std::size_t shape,
                                    std::span<const std::uint8_t> info) {
     const fec::CodeSpec& code = shapes_[shape].code;
-    std::vector<std::uint8_t> air(code.air_bits / 8);
+    std::vector<std::uint8_t> air(fec::airBytes(code));
     codecs_[shape].encode(info, air);
     std::vector<float> certain(code.air_bits);
     for (std::size_t i = 0; i < certain.size(); ++i)
@@ -95,7 +95,7 @@ std::optional<RxEvent> RobustReceiver::join(const Candidate& candidate, std::siz
     if (!joined || !allowance_.trySpend(costs_.pass)) return std::nullopt;
     phy::softBits(joined->symbols, llrs_);
     joined_reread_.bind(joined->symbols);
-    std::vector<std::uint8_t> info(shapes_[shape].code.info_bits / 8);
+    std::vector<std::uint8_t> info(fec::infoBytes(shapes_[shape].code));
     const fec::DecodeOutcome outcome = decodeBlock(shape, joined_reread_, info);
     if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
     RxEvent event = refused;

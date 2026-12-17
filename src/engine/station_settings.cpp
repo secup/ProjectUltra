@@ -16,8 +16,18 @@
 #include "rate/ofdm_controller.hpp"
 #include "rx/read_budget.hpp"
 #include "session/call_control.hpp"
+#include "session/report_lag.hpp"
+#include "sync/chirp_detector.hpp"
+#include "sync/clock_tracker.hpp"
+#include "tx/signature_tx.hpp"
 
 namespace ultra::engine {
+
+std::optional<SampleTime> shortCallReportLag(const StationSettings& settings) {
+    if (settings.short_attempts == 0) return std::nullopt;
+    return session::maxReportLag(tx::signatureSamples(wire::SignatureKind::Call),
+                                 sync::ClockTracker::kMaxPlausibleSlope, kAnalyticDelayBound);
+}
 
 bool validStationSettings(const StationSettings& settings) {
     const DecodeCosts& c = settings.decode_costs;
@@ -29,9 +39,13 @@ bool validStationSettings(const StationSettings& settings) {
         first_read = std::max(first_read, row.read);
     }
     if (!costs_valid || settings.decode_bound < first_read || settings.render_bound < 0 ||
-        settings.frame_render_bound <= 0)
+        settings.frame_render_bound <= 0 || settings.short_attempts < 0)
         return false;
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
+    // A station answering short calls must report a signature's chirp in time to answer it.
+    if (const auto lag = shortCallReportLag(settings);
+        lag && !sync::ChirpDetector::reportLagWithin(sync::kWideChirp, *lag))
+        return false;
     if (!settings.ofdm_rate) return true;
     // rate's own check, on inputs otherwise valid: the engine keeps no copy of its rules.
     const rate::OfdmReducer* reducer = DataReducers::shared().reducerFor(kDataOfdmGeometry);

@@ -33,6 +33,8 @@ namespace {
 constexpr wire::StationHash kA{0x1234};  // the caller, sending the file
 constexpr wire::StationHash kB{0x5678};  // the answerer
 constexpr std::uint16_t kSeq = 77;
+// The call's keys: the callee's callsign key, arbitrary here (the test seals both ends itself).
+constexpr session::CallKeys kKeys{0x5EA1ED01U, 0x5EA1ED01U};
 constexpr SampleTime kLatency = 300;
 
 session::DataSetup answererSetup() {
@@ -44,7 +46,8 @@ session::DataSetup answererSetup() {
                               .deaf_after = 4800,
                               .peer_deaf_after = 9600,
                               .peer_free_at = 0,
-                              .peer_frame_start = 0};
+                              .peer_frame_start = 0,
+                              .keys = kKeys};
 }
 
 std::vector<std::uint8_t> dataBlock(std::uint16_t seq, std::span<const std::uint8_t> payload,
@@ -53,7 +56,8 @@ std::vector<std::uint8_t> dataBlock(std::uint16_t seq, std::span<const std::uint
     wire::packData({.seq = seq, .offset = offset, .epoch_rebase = false, .move_epoch = epoch},
                    payload, content);
     std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
-    wire::sealInfoBlock(content, wire::dataKey(wire::pairKey(kA, kB), kSeq), block);
+    wire::sealInfoBlock(content, wire::dataKey(wire::callPairKey(kA, kB, kKeys.callee), kSeq),
+                        block);
     return block;
 }
 
@@ -92,7 +96,7 @@ ULTRA_TEST(aDecodedBurstIsAnsweredFromItsEnd) {
     CHECK(outcome.evidence && outcome.ack.has_value());
     if (!outcome.ack) return;
     CHECK(outcome.ack->word.group == 1 && outcome.ack->word.frame_mask == 0);
-    CHECK(outcome.ack->key == wire::ackKey(wire::pairKey(kB, kA), kSeq));
+    CHECK(outcome.ack->key == wire::ackKey(wire::callPairKey(kB, kA, kKeys.callee), kSeq));
     // From the burst's end on the air: its chirp's air time plus a full rung-1 burst, then A's
     // deaf-after and the guard.
     CHECK(outcome.ack->not_before ==
@@ -174,14 +178,14 @@ ULTRA_TEST(theExpectationAcceptsEachFrameUnderItsKey) {
     wire::packData({.seq = 3, .offset = 0, .epoch_rebase = false, .move_epoch = 0}, payload,
                    content);
     std::vector<std::uint8_t> block(rx::kDataInfoBits / 8);
-    wire::sealInfoBlock(content, wire::pairKey(kA, kB), block);
+    wire::sealInfoBlock(content, wire::callPairKey(kA, kB, kKeys.callee), block);
     CHECK(!expected.accepts(block, data));
     const wire::ControlFrame disconnect{
         .seq = kSeq, .from = kA, .to = kB, .body = wire::Disconnect{}};
     std::vector<std::uint8_t> control(wire::controlContentBytes(disconnect.body));
     wire::packControl(disconnect, control);
     std::vector<std::uint8_t> control_block(control.size() + wire::kCrcBytes);
-    wire::sealInfoBlock(control, wire::pairKey(kA, kB), control_block);
+    wire::sealInfoBlock(control, wire::callPairKey(kA, kB, kKeys.callee), control_block);
     const auto code = tx::controlCode(tx::kControlModulation, control.size());
     CHECK(expected.accepts(control_block, code));
     CHECK(!expected.accepts(control_block, {.info_bits = code.info_bits, .air_bits = 224}));

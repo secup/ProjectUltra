@@ -6,6 +6,9 @@ import collections
 import functools
 import math
 import os
+from fractions import Fraction
+from statistics import NormalDist, fmean
+from typing import NamedTuple, Union
 
 RESAMPLES = 10000
 SPLITMIX_STATE = 68801  # the default start, the R1 campaign's (its seeds run 67801-68800)
@@ -30,12 +33,18 @@ def state_of(text):
     return int(text)
 
 
+def _index_rows(n, state, draws):
+    """Draw whole seeds in order, streaming rows for cells whose indices are only used once."""
+    outputs = splitmix64(state)
+    for _ in range(draws):
+        yield array.array("I", (next(outputs) % n for _ in range(n)))
+
+
 @functools.cache
 def resample_indices(n, state=SPLITMIX_STATE):
     """RESAMPLES draws of n seed indices, each an output mod n, read draw by draw from SplitMix64
     at `state`: one matrix for every pool, curve and file of n seeds."""
-    outputs = splitmix64(state)
-    return [array.array("I", (next(outputs) % n for _ in range(n))) for _ in range(RESAMPLES)]
+    return list(_index_rows(n, state, RESAMPLES))
 
 
 def nearest_rank(values, q):
@@ -48,12 +57,112 @@ def nominal_95(values):
     return nearest_rank(values, 0.025), nearest_rank(values, 0.975)
 
 
+def _binomial_cdf(k, n, p):
+    """P(X <= k) for 0 <= k < n and 0 < p < 1. Sum outwards from k in the smaller tail."""
+    complement = k >= n * p
+    if complement:
+        k, p = n - k - 1, 1 - p
+        if p == 1:
+            return 1.0
+    log_count = math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
+    term = math.exp(log_count + k * math.log(p) + (n - k) * math.log1p(-p))
+    total = term
+    while k:
+        term *= k * (1 - p) / ((n - k + 1) * p)
+        if total + term == total:
+            break
+        total += term
+        k -= 1
+    return 1 - total if complement else total
+
+
+def _check_counts(counts, confidence):
+    if any(type(k) is not int or k < 0 for k in counts) or not sum(counts):
+        raise ValueError("expected nonnegative integer counts with a positive total")
+    if not 0 < confidence < 1:
+        raise ValueError("confidence must lie between zero and one")
+
+
+def _binomial_upper(k, n, confidence):
+    """Solve P(X <= k) = 1 - confidence. At zero events invert (1 - p)^n directly."""
+    if k == n:
+        return 1.0
+    if k == 0:
+        return -math.expm1(math.log1p(-confidence) / n)
+    low, high = 0.0, 1.0
+    while True:
+        p = (low + high) / 2
+        if p == low or p == high:
+            return high
+        if _binomial_cdf(k, n, p) > 1 - confidence:
+            low = p
+        else:
+            high = p
+
+
+def _check_binomial(k, n, confidence):
+    _check_counts((k, n), confidence)
+    if k > n:
+        raise ValueError("more successes than trials")
+
+
+def clopper_pearson_upper(k, n, confidence=0.95):
+    """Exact one-sided upper probability limit for k successes in n independent trials."""
+    _check_binomial(k, n, confidence)
+    return _binomial_upper(k, n, confidence)
+
+
+def clopper_pearson_lower(k, n, confidence=0.95):
+    """Exact one-sided lower limit by exchanging successes and failures."""
+    _check_binomial(k, n, confidence)
+    return 1 - _binomial_upper(n - k, n, confidence)
+
+
 def paired_interval(only_a, only_b, n):
     """A - B's decode-rate difference over n independent pairs, only_a and only_b the discordant
     ones: its 95 % normal interval."""
     se = math.sqrt(max(0.0, only_a + only_b - (only_a - only_b) ** 2 / n)) / n
     diff = (only_a - only_b) / n
     return diff - 1.96 * se, diff + 1.96 * se
+
+
+def _paired_variance(plus, minus, total, delta):
+    """Variance of a signed pair (+1, 0, -1) at the constrained likelihood maximum."""
+    if delta < 0:
+        plus, minus, delta = minus, plus, -delta
+    # For delta >= 0 write the two discordant probabilities as delta + s/2
+    # and s/2. The remaining probability is 1 - delta - s. Differentiating
+    # the multinomial log likelihood gives n*s*s - a*s - b = 0. Its larger
+    # root includes the boundary where one discordant probability is zero.
+    a = plus + minus + delta * (plus - minus - 2 * total)
+    b = 2 * minus * delta * (1 - delta)
+    root = math.sqrt(a * a + 4 * total * b)
+    # Rationalize the numerator when subtraction would lose the small root.
+    s = (a + root) / (2 * total) if a >= 0 else 2 * b / (root - a)
+    return s + delta * (1 - delta)
+
+
+def tango_paired_upper(both, only_first, only_second, neither, confidence=0.95):
+    """One-sided upper score limit for P(first) - P(second), including all concordant pairs.
+    Tango (1998), section 4: take the upper end at two-sided coverage 2 * confidence - 1.
+    Always compare the limits before rounding."""
+    counts = both, only_first, only_second, neither
+    _check_counts(counts, confidence)
+    if confidence <= 0.5:
+        raise ValueError("a one-sided upper score limit needs confidence above 0.5")
+    z = NormalDist().inv_cdf(confidence)
+    n = sum(counts)
+    observed = (only_first - only_second) / n
+    low, high = observed, 1.0
+    # Invert the score above the observed difference without dividing by zero at the endpoints.
+    while True:
+        mid = (low + high) / 2
+        if mid == low or mid == high:
+            return high
+        if n * (mid - observed) ** 2 > z * z * _paired_variance(only_first, only_second, n, mid):
+            high = mid
+        else:
+            low = mid
 
 
 def seed_blocks(blocks, state=SPLITMIX_STATE):
@@ -70,6 +179,44 @@ def seed_blocks(blocks, state=SPLITMIX_STATE):
         diffs.append(d / n)
     diffs.sort()
     return nominal_95(diffs)
+
+
+class PairedMean(NamedTuple):
+    estimate: Union[float, Fraction]
+    low_025: Union[float, Fraction]
+    high_975: Union[float, Fraction]
+    upper_95: Union[float, Fraction]
+
+
+def stratified_paired_interval(cells, state, draws=RESAMPLES):
+    """Mean of cell means, its central 95 % bootstrap interval and one-sided 95 % upper limit.
+    One paired difference per whole seed. Give cells in fixed order, seeds in fixed order within
+    each. Successive SplitMix64 outputs from state start each cell's own stream. A table of
+    Fractions gives exact means and bounds, including when opposite differences cancel."""
+    if not cells or any(not cell or not all(map(math.isfinite, cell)) for cell in cells):
+        raise ValueError("expected nonempty cells of finite paired differences")
+    if type(state) is not int or not 0 <= state <= MASK_64:
+        raise ValueError("expected an unsigned 64-bit state")
+    if type(draws) is not int or draws < 1:
+        raise ValueError("expected a positive integer draw count")
+    exact = all(isinstance(x, Fraction) for c in cells for x in c)
+    if exact:
+        # Each contribution x / cell size is an integer in this common unit. Sum those
+        # integers during resampling and restore the denominator only after ranking.
+        unit = math.lcm(*(len(c) * x.denominator for c in cells for x in c))
+        cells = [[x.numerator * (unit // (len(c) * x.denominator)) for x in c] for c in cells]
+    combine = sum if exact else fmean
+    states = splitmix64(state)
+    means = []
+    for cell in cells:
+        rows = _index_rows(len(cell), next(states), draws)
+        means.append([combine(map(cell.__getitem__, row)) for row in rows])
+    estimate = combine(map(combine, cells))
+    samples = sorted(map(combine, zip(*means)))
+    limits = estimate, *nominal_95(samples), nearest_rank(samples, 0.95)
+    if exact:
+        return PairedMean(*(Fraction(x, unit * len(cells)) for x in limits))
+    return PairedMean(*limits)
 
 
 def wilson(k, n):
@@ -177,6 +324,35 @@ def case_holds(fer, expected, points):
     return low == high and abs(low - expected) <= 1e-9
 
 
+def _interval_checks():
+    lower, upper = clopper_pearson_lower, clopper_pearson_upper
+    tango = tango_paired_upper
+    cells = [[0, 1, 2, 4], [0, -1, -2, -4]]
+    paired = stratified_paired_interval(cells, 1, 100)
+    return [
+        (math.isclose(upper(0, 30000), 0.00009985275683344), "no events in 30000"),
+        (lower(59, 60) >= 0.90 and round(lower(58, 60), 4) == 0.8988, "59 of 60 needed"),
+        (lower(92, 100) >= 0.85 > lower(91, 100), "92 of 100 needed"),
+        (math.isclose(upper(0, 320), 0.00931797940888407), "no losses in 320"),
+        # A direct sum starting at zero successes underflows near the centre of a large sample.
+        (math.isclose(upper(15000, 30000), 0.50476480227813), "large central binomial tail"),
+        (lower(0, 1) == 0 and upper(1, 1) == 1, "exact endpoints"),
+        # Tango, Statistics in Medicine 17 (1998), 891–908, section 6.2. The published two-sided
+        # 95 % limits for 32 pairs with 9 and 3 discordant use the same 20 concordant pairs.
+        (round(-tango(0, 3, 9, 20, 0.975), 3) == -0.027
+         and round(tango(0, 9, 3, 20, 0.975), 3) == 0.390, "Tango, reversing for the lower end"),
+        (0 < tango(800, 0, 0, 200) < 0.02, "agreement leaves uncertainty"),
+        (tango(0, 72, 72, 856) < 0.02 < tango(0, 73, 73, 854), "unrounded paired limits"),
+        (tango(0, 0, 10, 0) < 0 and tango(0, 10, 0, 0) == 1, "complete disagreement"),
+        # Identical index streams in these opposite cells would cancel on every draw.
+        (paired.estimate == 0 and paired.low_025 == -0.75 and paired.high_975 == 0.875
+         and paired.upper_95 == 0.75
+         and paired == stratified_paired_interval(cells, 1, 100), "independent cell streams"),
+        (stratified_paired_interval([[3] * 4, [3]], 0, 50) == (3,) * 4, "constant differences"),
+        (stratified_paired_interval([[1] * 100, [-1] * 20], 0, 50) == (0,) * 4, "equal weights"),
+    ]
+
+
 def checks():
     """(ok, what) a check, on constructed values: the resampler, the ranks, the adverse end, the
     crossing's cases and the one-sided bound's convention (Codex on 5e1aca5b)."""
@@ -186,7 +362,7 @@ def checks():
     stream = splitmix64(SPLITMIX_STATE)
     other = splitmix64(75101)
     finite = [0.001 * i for i in range(9600)]
-    return [
+    return _interval_checks() + [
         # SplitMix64's published outputs from state 0, then the pinned stream's first three.
         ([next(first) for _ in range(3)] == [0xE220A8397B1DCDAF, 0x6E789E6AA1B965F4,
                                              0x06C45D188009454F], "SplitMix64 from 0"),

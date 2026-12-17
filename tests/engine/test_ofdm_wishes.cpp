@@ -239,6 +239,8 @@ ULTRA_TEST(aDescriptorAloneRetiresAndCountsButIsNotWeighed) {
 namespace {
 
 constexpr RungCode kSeven{7};
+// The call's keys: the callee's callsign key, arbitrary here (the test seals both ends itself).
+constexpr session::CallKeys kKeys{0x5EA1ED01U, 0x5EA1ED01U};
 
 session::DataSetup answererAt(RungCode rung) {
     return {.role = session::CallRole::Answerer,
@@ -249,7 +251,8 @@ session::DataSetup answererAt(RungCode rung) {
             .deaf_after = 4800,
             .peer_deaf_after = 9600,
             .peer_free_at = 600000,
-            .peer_frame_start = 100000};
+            .peer_frame_start = 100000,
+            .keys = kKeys};
 }
 
 // A burst's descriptor at `rung`, decoded; `alone`: the burst ends with it (no member event).

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -11,11 +12,46 @@
 #include <vector>
 
 #include "engine/station_impl.hpp"
+#include "rate/short_answer.hpp"
 #include "tx/control_tx.hpp"
+#include "tx/signature_tx.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/info_block.hpp"
+#include "wire/signature.hpp"
 
 namespace ultra::engine {
+
+namespace {
+
+// The code a signature names for the peer's next frame: the shortest of the short call's codes
+// its reading assures (rate::shortControlCode), the most robust when none does.
+wire::ControlCode namedCode(const rx::RxEvent& event) {
+    std::array<rate::CodeOption, tx::kShortCallCodes.size()> options{};
+    for (std::size_t i = 0; i < options.size(); ++i)
+        options[i] = {.info_bits = tx::kShortCallCodes[i].spec.info_bits,
+                      .air_bits = tx::kShortCallCodes[i].spec.air_bits};
+    const rate::CallReading reading{.modulation = event.modulation,
+                                    .bit_information = event.evidence.bit_information,
+                                    .air_bits = event.code.air_bits};
+    return tx::kShortCallCodes.at(rate::shortControlCode(reading, options)).choice;
+}
+
+// The code a decoded short-call frame names for the next one: an answer signature's reply
+// code, a ShortConnect's answer code. None for any other frame.
+std::optional<wire::ControlCode> namedBy(const rx::RxEvent& event) {
+    if (event.kind != rx::RxEventKind::FrameDecoded) return std::nullopt;
+    if (event.code == tx::signatureCode(wire::SignatureKind::Answer)) {
+        if (event.info.size() != wire::kSignatureInfoBytes) return std::nullopt;
+        const auto signature = wire::parseSignature(
+            std::span(event.info).first<wire::kSignatureInfoBytes>(), wire::SignatureKind::Answer);
+        return signature ? signature->reply_code : std::nullopt;
+    }
+    const std::optional<wire::ControlFrame> frame = decodedControl(event);
+    if (!frame || !std::holds_alternative<wire::ShortConnect>(frame->body)) return std::nullopt;
+    return std::get<wire::ShortConnect>(frame->body).answer_code;
+}
+
+}  // namespace
 
 std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event) {
     if (event.kind != rx::RxEventKind::FrameDecoded || event.modulation != tx::kControlModulation)
@@ -38,17 +74,30 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     heard_event.frame_kind = event.kind;
     heard_event.modulation = event.modulation;
     heard_event.evidence = event.evidence;
+    heard_event.code = event.code;
+    heard_event.named = namedBy(event);
     emit(heard_event);
     if (data_rx && DataReceiver::isData(event)) {
         deliverData(event, at);
         return;
     }
+    if (deliverSignature(event)) return;
     const auto frame = decodedControl(event);
     if (!frame) return;
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
     if (closingHeard(*frame, airOf(event.evidence.start))) return;
+    const std::uint32_t identified = calls->identifications();
     calls->heard(session::Heard{*frame, airOf(event.evidence.start),
-                                tx::robustFrameSamples(event.modulation, event.code.air_bits)});
+                                tx::robustFrameSamples(event.modulation, event.code.air_bits),
+                                event.evidence.bit_information});
+    if (calls->identifications() != identified) {
+        StationEvent identified_event{};
+        identified_event.kind = StationEventKind::PeerIdentified;
+        identified_event.at = at;
+        identified_event.peer = calls->peer();
+        identified_event.seq = calls->callSeq();
+        emit(identified_event);
+    }
     // A control session accepted from the peer (a Connect's retry the answer did not reach) is
     // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first. A
     // frame that ended the call under a live transfer ends the transfer too.
@@ -56,6 +105,27 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     peerEndedTransfer(at);
     dropStaleData();
     if (data_generation) noteEvidence(calls->lastPeerStart());
+}
+
+// A short call's signature (rx accepted it at its code under SignatureCheck): session hears it
+// with the code it names for the peer's next frame, rate's pick from the signature's reading.
+bool StationCore::Impl::deliverSignature(const rx::RxEvent& event) {
+    if (event.kind != rx::RxEventKind::FrameDecoded || event.modulation != tx::kControlModulation)
+        return false;
+    for (const wire::SignatureKind kind :
+         {wire::SignatureKind::Call, wire::SignatureKind::Answer}) {
+        if (event.code != tx::signatureCode(kind)) continue;
+        if (event.info.size() != wire::kSignatureInfoBytes) return true;
+        const auto signature =
+            wire::parseSignature(std::span(event.info).first<wire::kSignatureInfoBytes>(), kind);
+        if (!signature) return true;
+        noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
+        calls->heardSignature({*signature, airOf(event.evidence.start),
+                               tx::robustFrameSamples(event.modulation, event.code.air_bits),
+                               namedCode(event)});
+        return true;
+    }
+    return false;
 }
 
 void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
@@ -75,7 +145,12 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
         noteEvidence(air);
         data_heard = true;
     }
-    if (outcome.ack) {
+    // No ACK to a peer that has not proven its callsign: the ACK is its proof that its Ident was
+    // heard (a short caller keys it again on an unanswered turn), and a file it completes waits.
+    // A Close proves nothing and ends the peer's transfer: it always goes (a hang-up has already
+    // ended the exchange whose identification it would wait for; Codex on cec34421).
+    const bool close = outcome.ack && outcome.ack->word.type == wire::AckType::Close;
+    if (outcome.ack && (close || calls->peerIdentified())) {
         acks_due.push_back(*outcome.ack);
         peer_ready = std::max(peer_ready, outcome.ack->not_before);
     }
@@ -100,7 +175,10 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
 // A whole file goes to the operator only from a peer that proved its callsign; until then it is
 // held, and the transfer stays under way (a call that ends first fails it as PeerUnidentified).
 void StationCore::Impl::deliverIdentified(SampleTime at) {
-    if (!file_unidentified || !calls->peerIdentified()) return;
+    // Only its own call's identification releases it: a later call's Connect proves another
+    // exchange (Codex on 8b26917b).
+    const bool own_call = data_generation && calls->setupGeneration() == data_generation;
+    if (!file_unidentified || !own_call || !calls->peerIdentified()) return;
     // Kept until the frontend's queue has room: FileReceived means takeFile() has it.
     files_waiting.emplace_back(data_peer, std::move(*file_unidentified));
     file_unidentified.reset();
