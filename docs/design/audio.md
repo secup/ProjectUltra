@@ -123,9 +123,12 @@ published count, the frames' readiness under both keying methods (PTT keys at it
 fill the wait; the VOX tone lasts until the frames), the missing-prefix fault with the normal
 release (a prefix missing at a period start drops PTT in that period, as a whole job ending
 there would; a fault inside a VOX lead-in reports an empty frame span and hangs from the last
-tone sample), and the full report queue. Every producer still publishes a job whole, so no station can
-fault yet: what the call does after a fault, and keeping it visible past a full event queue, come
-with S4b's streaming worker.
+tone sample), and the full report queue.
+
+**Built in S4a-2** (`KeyDownAudio::close`, `capacity`, `KeyDownReport::planned_end`): a streamed
+burst's key-down is made for the announced burst and may be closed early (a stopped stream). It
+then ends cleanly at what was published, even nothing (no sample missing: a closed end is not a
+fault), and its report keeps the announced end, from which the ACK window opens.
 
 ## Invariants
 

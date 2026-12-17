@@ -60,10 +60,14 @@ endfunction()
 # run their OFDM key-downs through the full limiter and band filter, too long for one job in a debug
 # or sanitizer build.
 set(ULTRA_TEST_SHARDS_rx 8)
-set(ULTRA_TEST_SHARDS_engine 4)
-# Three times the longest measured: engine_3 took 1,290 s in the gcc Debug build on the Linux
-# builder, with the gate's ASan, TSan and lint jobs alongside. Four gates at once took TSan's
-# engine_1 to 2,178 s before the link-loss boundary tests.
+# Eight, not four: at four the slowest engine shard set every gate's tail (2,514 s in the hosted
+# Windows Debug job, against 990 s for rx's slowest). Timed test by test (Release, 143 tests), the
+# slowest shard is 146 s of 542 at four and 81 s at eight, so 0.55 of it.
+set(ULTRA_TEST_SHARDS_engine 8)
+# Measured at four shards: engine_3 took 1,290 s in the gcc Debug build on the Linux builder with the
+# gate's ASan, TSan and lint jobs alongside; four gates at once took TSan's engine_1 to 2,178 s; the
+# hosted Windows Debug job's engine_2 took 2,514 s. At eight each is 0.55 of that, the longest
+# 1,390 s: 3,900 s is 2.8 times it.
 set(ULTRA_SHARD_TIMEOUT_engine 3900)
 set(ULTRA_TEST_SHARDS_phy 8)
 set(ULTRA_TEST_SHARDS_tx 8)
