@@ -1051,7 +1051,7 @@ call start at a measured rung.
   nor spread to rung 4 (spread's carrier SNR saturates). Those two have no shift, so no odds: a
   drop lands on spread and the robust controller climbs. A spread frame in the robust window
   counts as no decode at rung 4, so the crossing waits until rung 4's full rate times the window's
-  mean odds beats rung 3's: at the engine's rates (rung 4 about six times rung 3's) one strong
+  mean odds beats rung 3's: at the engine's rates (rung 4 746 bps, rung 3 121) one strong
   DQPSK burst does, the spread burst still in the window (Codex on 94322e16); probation answers a
   crossing that fails, and the acceptance measures it.
 
