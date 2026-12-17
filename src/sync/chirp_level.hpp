@@ -38,6 +38,13 @@ double chirpGapNoise(std::span<const dsp::Complex> analytic, const ChirpPlace& p
 
 inline constexpr std::size_t kGapGuardSamples = 1024;
 
+// The channel SNR the received chirp at `place` reads, in dB on the one scale (PEP over the noise
+// in 3 kHz): chirpPower over chirpGapNoise. NaN when the span holds no gap block (no noise
+// reading); -inf when the chirp shows no power above its noise; +inf over a gap of exact digital
+// silence. Every receiver's channel_snr_db.
+double chirpChannelSnrDb(std::span<const dsp::Complex> analytic, const ChirpPlace& place,
+                         const ChirpGeometry& geometry);
+
 // The channel SNR reading's standard deviation relative to the truth, at a true channel SNR `snr`
 // (a power ratio) on AWGN, the whole chirp heard: chirpPower over chirpGapNoise, from their own
 // laws (docs/design/sync.md, The chirp's level). Each block's projection carries the noise's cross

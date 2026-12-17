@@ -29,6 +29,7 @@ void StationCore::Impl::traceSpan(const KeyedJob& job, const audio::KeyDownRepor
     record.kind = TraceKind::KeyedSpan;
     record.key = kKeys.at(static_cast<std::size_t>(job.kind));
     record.begin = report.frame_start;
+    record.scheduled = report.scheduled_start;
     record.at = report.frame_end;
     trace(record);
 }

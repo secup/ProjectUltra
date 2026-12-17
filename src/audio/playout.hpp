@@ -55,21 +55,28 @@ struct KeyingTiming {
 // plays. Complete audio starts published whole.
 class KeyDownAudio {
    public:
-    explicit KeyDownAudio(std::size_t samples) : samples_(samples) {}
+    explicit KeyDownAudio(std::size_t samples) : samples_(samples), end_(samples) {}
     explicit KeyDownAudio(std::vector<float> complete)
-        : samples_(std::move(complete)), published_(samples_.size()) {}
+        : samples_(std::move(complete)), published_(samples_.size()), end_(samples_.size()) {}
 
-    std::size_t size() const { return samples_.size(); }
+    // The key-down's length: its capacity, or what was published when the producer closed it.
+    std::size_t size() const { return end_.load(std::memory_order_acquire); }
+    // The length it was made for: a burst's announced span (and its lead-in).
+    std::size_t capacity() const { return samples_.size(); }
     std::size_t published() const { return published_.load(std::memory_order_acquire); }
     // The producer: writes `samples` after the published prefix, then publishes them; false, and
     // nothing written, when they would pass the end.
     bool append(std::span<const float> samples);
+    // The producer's last append (a streamed burst's stop, tx::BurstStream): the key-down ends at
+    // what is published, a clean end, not a missing sample.
+    void close() { end_.store(published(), std::memory_order_release); }
     // The callback: the published prefix, read once per period.
     std::span<const float> prefix() const { return {samples_.data(), published()}; }
 
    private:
     std::vector<float> samples_;
     std::atomic<std::size_t> published_{0};
+    std::atomic<std::size_t> end_;
 };
 
 struct KeyDown {
@@ -79,6 +86,9 @@ struct KeyDown {
     // rounded up to a callback start (engine.md, Turn timing). 0, a card's first position, holds
     // nothing back.
     SampleTime frames_ready = 0;
+    // The start of the period whose control step made it: where its producer scheduled it, with
+    // `now` there in audioStart. The report's scheduled_start reads its frames' start from it.
+    SampleTime decided = 0;
     // VOX: the samples of `audio` before the frames, which key the radio (tx::voxLeadIn).
     std::size_t lead_in = 0;
     // Owned here from submission to the report; never empty. The producer may keep appending
@@ -89,7 +99,16 @@ struct KeyDown {
 // What happened to one key-down, in air time on the station's clock.
 struct KeyDownReport {
     SampleTime frame_start;  // the frames' first sample on the air
-    SampleTime frame_end;    // one past the last sample played
+    // Where its producer scheduled that sample: audioStart at the decision (KeyDown::decided),
+    // plus the lead-in and output latency. frame_start is later only when Playout keyed it later
+    // than its producer planned (a key-down handed over late): Playout keys it at once and the
+    // difference is the late key.
+    SampleTime scheduled_start;
+    SampleTime frame_end;  // one past the last sample played
+    // Where the frames were announced to end: frame_start plus the key-down's capacity less its
+    // lead-in. frame_end on a whole key-down; later when it was closed early or a fault ended it.
+    // The peer answers there, so the ACK window opens there.
+    SampleTime planned_end;
     SampleTime released;     // the transmitter is off the air
     SampleTime hears_again;  // the receiver hears again: released + rx_recovery
     // A transmit fault: the sample of `spent` that was due on the card before it was published,
