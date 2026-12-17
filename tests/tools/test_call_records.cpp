@@ -175,8 +175,10 @@ ULTRA_TEST(aClimbFailsWhenItServesLessThanTheRungItLeft) {
     const auto climbs = climbsOf(traceOf(bursts), 950);
     CHECK(climbs.has_value());
     if (!climbs) return;
-    CHECK(climbs->climbs == 3 && climbs->failed == 2 && climbs->repeated == 1 &&
-          climbs->drops == 3);
+    CHECK(climbs->climbs == 3 && climbs->judged == 3 && climbs->failed == 2 &&
+          climbs->repeated == 1 && climbs->drops == 3);
+    // Short of 1 byte a sample: 0.5 over the first 5's 100 samples, 1 over the second's.
+    CHECK(climbs->failed_cost == 150.0 && climbs->repeat_cost == 100.0);
     CHECK(climbs->path == "4x2 5x1 4x1 5x1 4x2 6x1 5x1");
 }
 
@@ -219,8 +221,8 @@ ULTRA_TEST(aBurstOfNoKnownRungIsLeftOut) {
     settle(trace, 2, 0);
     settle(trace, 3, 5);
     const auto climbs = climbsOf(trace, 100);
-    CHECK(climbs && climbs->climbs == 1 && climbs->failed == 0 && climbs->repeated == 0 &&
-          climbs->drops == 0 && climbs->path == "4x1 5x2");
+    CHECK(climbs && climbs->climbs == 1 && climbs->judged == 0 && climbs->failed == 0 &&
+          climbs->repeated == 0 && climbs->drops == 0 && climbs->path == "4x1 5x2");
     const auto none = climbsOf({}, 100);
     CHECK(none && none->path.empty());
 }
