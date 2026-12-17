@@ -19,6 +19,10 @@ SETTINGS = ("channel", "geometry", "initial_rung", "file_bytes", "peak", "dial_h
 # A cell beyond its A-to-B SNR: who sends, the B-to-A SNR and each way's level script.
 CELL = ("direction", "snr_ba_db", "level_ab", "level_ba")
 DRAWS = 10000  # Same whole-seed bootstrap as transfer_sweep/accounting.cpp.
+CHECKS = ("false_ack", "capacity", "shannon", "both_keyed", "late_key", "tiling")
+CATEGORIES = ("listen", "keying", "data_head", "duplicate", "useful", "redundant", "refused",
+              "deaf", "lost", "ack", "control", "both_keyed", "turnaround", "dead", "close",
+              "late", "open")
 
 
 def require(ok, message):
@@ -31,9 +35,42 @@ def rows(path):
     previous = csv.field_size_limit(2**31 - 1)
     try:
         with path.open(encoding="utf-8", newline="") as stream:
-            yield from csv.DictReader(stream)
+            reader = csv.DictReader(stream)
+            fields = reader.fieldnames or []
+            require(len(fields) == len(set(fields)), f"duplicate column in {path.name}")
+            for row in reader:
+                require(None not in row and None not in row.values(), f"incomplete {path.name} row")
+                yield row
     finally:
         csv.field_size_limit(previous)
+
+
+def air_samples(seconds):
+    # Count starts strictly before the cutoff. Multiplication alone can
+    # move an exact boundary past a sample or erase a partial sample.
+    whole = int(seconds * 48000)
+    return whole + (whole / 48000 < seconds)
+
+
+def audit_status(row, durations):
+    """Verify the cell before scoring it, even if the caller ignored the sweep's exit."""
+    if not any(key.startswith("audit_") for key in row):
+        return "preview"
+
+    def count(name):
+        text = row.get("audit_" + name, "")
+        require(text.isascii() and text.isdecimal(), f"missing or invalid audit_{name}")
+        return int(text)
+
+    require(count("calls") == int(row["seeds"]), "audit does not cover every seed")
+    require(count("invalid") == 0, "invalid air audit")
+    for name in CHECKS:
+        require(count(name + "_failures") == 0, f"failed air audit: {name}")
+    require(count("both_keyed_samples") == 0, "both stations keyed")
+    samples = sum(count(name + "_samples") for name in CATEGORIES)
+    # Each call owns its final partial sample. Rounding the pooled seconds loses those edges.
+    require(samples == sum(map(air_samples, durations)), "wrong audit airtime")
+    return "clean"
 
 
 def cell_of(row):
@@ -59,10 +96,25 @@ def trace_of(call, summary):
     return trace
 
 
+def check_sent_rungs(call, summary):
+    # A blank histogram means no DATA or an unknown rung. A nonempty one
+    # lists all transmitted rungs, but cannot tell us their order.
+    sent = set()
+    for entry in call["sent_rungs"].split():
+        rung, _, count = entry.partition("=")
+        require(all(s.isascii() and s.isdecimal() and int(s) > 0 for s in (rung, count))
+                and int(rung) not in sent, f"invalid sent_rungs at seed {call['seed']}")
+        sent.add(int(rung))
+    if sent:
+        require(int(summary["initial_rung"]) in sent,
+                f"initial rung absent from sent_rungs at seed {call['seed']}")
+
+
 def call_values(call, summary):
     """Check the row against its own arm before comparing or scoring it."""
     for key in ("arm", "policy"):
         require(call.get(key) == summary[key], f"wrong call {key} at seed {call['seed']}")
+    check_sent_rungs(call, summary)
     seconds = float(call["elapsed_s"])
     size = int(call["delivered_bytes"])
     require(size in (0, int(summary["file_bytes"])), "invalid delivery size or partial file")
@@ -138,6 +190,9 @@ def compare(hold, commands):
         for key in SETTINGS:
             require(a[key] == b[key], f"different {key} at {snr} dB, {cell}")
         require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
+        audit = audit_status(a, (v[1] for v in calls_a.values()))
+        other = audit_status(b, (v[1] for v in calls_b.values()))
+        require(audit == other, "cannot mix preview and audited runs")
         rates, elapsed = [], []
         for seed in sorted(calls_a):
             rate_a, time_a, trace_a = calls_a[seed]
@@ -145,9 +200,9 @@ def compare(hold, commands):
             require(trace_a == trace_b, f"different slow-fade trace at seed {seed}")
             rates.append(rate_b - rate_a)
             elapsed.append(time_b - time_a)
-            pairs.append((snr, seed, rates[-1], elapsed[-1], *cell))
+            pairs.append((snr, seed, rates[-1], elapsed[-1], audit, *cell))
         summaries.append((snr, *(a[k] for k in SETTINGS), a["policy"], b["policy"],
-                          *estimate(rates), *estimate(elapsed), *cell))
+                          *estimate(rates), *estimate(elapsed), audit, *cell))
     return pairs, summaries
 
 
@@ -161,11 +216,12 @@ def write(path, fields, data):
 def report(hold, commands, out):
     pairs, summaries = compare(hold, commands)
     out.mkdir()
-    write(out / "pairs.csv", ("snr_db", "seed", "delta_bps", "delta_elapsed_s", *CELL), pairs)
+    write(out / "pairs.csv", ("snr_db", "seed", "delta_bps", "delta_elapsed_s", "audit", *CELL),
+          pairs)
     write(out / "summary.csv",
           ("snr_db", *SETTINGS, "hold_policy", "commands_policy", "mean_delta_bps",
            "bps_low95", "bps_high95", "mean_delta_elapsed_s", "elapsed_low95_s",
-           "elapsed_high95_s", *CELL), summaries)
+           "elapsed_high95_s", "audit", *CELL), summaries)
 
 
 if __name__ == "__main__":

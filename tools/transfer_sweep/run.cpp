@@ -12,14 +12,17 @@
 #include <utility>
 #include <vector>
 
+#include "audio/playout.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "base/splitmix64.hpp"
 #include "engine/station_core.hpp"
 #include "phy/robust_family.hpp"
 #include "rx/rx_event.hpp"
+#include "session/call_control.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
+#include "transfer_sweep/write_timeline.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::sweep {
@@ -315,9 +318,20 @@ std::vector<StationRun> stationRuns(SceneStations& scene, std::vector<End>& ends
     return runs;
 }
 
+AuditRadios auditRadios(const SceneStations& on_air, std::span<const sim::StationConfig> configs,
+                        const sim::Air& air, std::size_t sender, std::size_t receiver) {
+    const auto radio = [&](std::size_t i) {
+        const auto period = static_cast<SampleTime>(configs[i].card.period_samples);
+        const auto bound = audio::deafAfterBound(on_air.settings[i].keying, period);
+        return RadioLog{air.spans(i), session::announcedDeafAfter(bound)};
+    };
+    return {radio(sender), radio(receiver), radioDelay(air, sender, receiver)};
+}
+
 }  // namespace
 
-TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::vector<Record>* log) {
+TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::vector<Record>* log,
+                           RunAudit* audit) {
     assert(cell.sender < 2);
     const Scene scene = sceneOf(cell.contention, cell.sender);
     const std::vector<sim::StationConfig> configs = configsOf(cell, scene.callsigns.size());
@@ -350,6 +364,17 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
     auto result = resultOf(ends[sender], ends[receiver], ppm, matches);
     result.receiver_trace = std::move(ends[receiver].traces);
     result.elapsed_s = elapsedS(result, ends[sender], ends[receiver], ppm[1], limit);
+    if (audit) {
+        const AuditCall call{{ends[sender].traces, ppm[0]},
+                             {result.receiver_trace, ppm[1]},
+                             cell.file_bytes,
+                             result.elapsed_s};
+        const auto radios = auditRadios(on_air, configs, air, sender, receiver);
+        const auto evidence = auditEvidence(call, radios, audit->limits, result.delivered);
+        audit->result = auditResult(call, evidence);
+        if (audit->timeline && !writeTimeline(*audit->timeline, call, evidence, sender))
+            throw std::runtime_error("incomplete air timeline");
+    }
     for (std::size_t k = 0; k < scene.calls.size(); ++k)
         result.calls.push_back(studyCall(runs, scene.calls[k], files[k]));
     return result;

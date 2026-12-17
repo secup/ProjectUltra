@@ -10,20 +10,33 @@
 
 namespace ultra::sweep {
 
-// The wire offset is bounded to 24 bits. A bit per file byte takes at most
+// The wire offset is bounded to 24 bits. A bit per stream byte takes at most
 // 2 MiB per call and directly represents holes across changes of epoch.
 FileCoverage::FileCoverage(std::size_t file_bytes)
-    : seen_(file_bytes <= link::kMaxFileBytes ? file_bytes : 0) {}
+    : seen_(file_bytes > 0 && file_bytes <= link::kMaxFileBytes
+                ? file_bytes + link::kFileHeaderBytes
+                : 0) {}
+
+bool FileCoverage::valid(std::size_t offset, std::size_t length) const {
+    return length > 0 && offset <= seen_.size() && length <= seen_.size() - offset;
+}
+
+bool FileCoverage::holds(std::size_t offset, std::size_t length) const {
+    if (!valid(offset, length)) return false;
+    for (std::size_t i = offset; i < offset + length; ++i)
+        if (!seen_[i]) return false;
+    return true;
+}
 
 std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offset,
                                                                 std::size_t length) {
     constexpr std::size_t kHeader = link::kFileHeaderBytes;
-    const std::size_t size = seen_.size() + kHeader;
-    if (seen_.empty() || length == 0 || offset > size || length > size - offset)
-        return std::nullopt;
+    if (!valid(offset, length)) return std::nullopt;
     std::vector<FileRange> gaps;
-    std::size_t i = std::max(offset, kHeader) - kHeader;
-    const std::size_t end = std::max(offset + length, kHeader) - kHeader;
+    std::size_t i = offset;
+    const std::size_t end = offset + length;
+    while (i < end && i < kHeader)
+        seen_[i++] = true;
     while (i < end) {
         if (seen_[i]) {
             ++i;
@@ -32,7 +45,7 @@ std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offs
         const std::size_t begin = i;
         while (i < end && !seen_[i])
             seen_[i++] = true;
-        gaps.push_back({begin, i});
+        gaps.push_back({begin - kHeader, i - kHeader});
         covered_ += i - begin;
     }
     return gaps;

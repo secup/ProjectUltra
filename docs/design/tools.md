@@ -841,6 +841,10 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
 
 For the S5 comparison add `--arm hold|commands --rung N --out DIRECTORY` to
 `transfer_sweep`. Use a fresh directory for each arm, built separately.
+Each arm measures one long call between two stations. The short handshake
+can choose its own first rung. Contention puts two calls on the air. Keep
+both in the separate short-call study. With `--arm`, only the defaults
+`--short-attempts 0,0` and `--contention none` are accepted.
 With no script, `hold` sends no receiver commands. The sender still steps
 down after two unheard turns. `commands` runs the receiver's controller on S5a's provisional
 policy (`provisionalOfdmPolicy`, calls.hpp; rate.md, S5a before the calibration), and
@@ -897,14 +901,15 @@ effect must come from the call trace.
 * `summary.csv` gives the ceilings first. For bandwidth B equal to carrier
   count times bin spacing, the optimistic Shannon bound in bits/s is
   B log2(1 + PEP/noise × 3000/B), using the specified 3 kHz noise reference.
-  The initial rung's `raw_bps` is an upper bound. It includes prefix time
-  but counts every carrier on every symbol as data, even slots used for
-  pilots, training or the descriptor. The mean gives each call equal weight.
+  `raw_bps` bounds the initial rung alone. It includes prefix time but counts
+  every carrier on every symbol as data, even slots used for pilots, training
+  or the descriptor. After a rung change the audit uses the capacity of each
+  complete member at its transmitted rung. The mean gives each call equal weight.
   The pooled rate divides all delivered bits by all elapsed seconds.
   Failures contribute zero bits and their full duration. The first lowest
   pooled rate marks the worst cell in this run. Intervals are the central
   95% of 10,000 whole-seed bootstrap draws, using the same indices in each
-  arm. A cell with identical outcomes has no observed spread. The last
+  arm. A cell with identical outcomes has no observed spread. The settings
   columns record geometry, peak, dial offset, relative card clock error,
   radio keying and the timeout rounded to air samples, then the cell's
   direction, B-to-A SNR and level scripts. Different radio
@@ -912,8 +917,16 @@ effect must come from the call trace.
 
 For the no-data fixture, run
 `python tests/tools/check_call_pair.py HOLD_DIRECTORY COMMANDS_DIRECTORY`
-on the two outputs. It verifies both sets of labels, requires all other call
-fields to match and compares event logs byte for byte. Credit either zero bytes or the whole file. A positive
+on the two outputs. It verifies both sets of labels and requires all other call
+fields to match. One logging mode covers every cell and seed in both arms.
+With `logs=on` the checker compares all station records byte for byte and
+requires matching air timelines for audited calls. A partial set fails at
+the first missing or inconsistent file. The last ACK can carry different
+commands even when both station logs and delivery times agree.
+With `logs=off` the comparison covers only the tables. A copy stripped of
+every log looks the same as a sweep that wrote only tables.
+
+Credit either zero bytes or the whole file. A positive
 count requires `file_sent` at the sender and `file_received` at its peer,
 with no call or transfer failure. Both events can still earn zero bytes
 because the logs omit the file comparison. Each card takes half the relative
@@ -923,6 +936,22 @@ timeout, then the pooled rate and failed airtime against individual calls.
 
 For a paired comparison run
 `python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.
+Check each call against its declared first rung, including timeouts. A nonempty
+`sent_rungs` must include that rung exactly once with a positive count. The list
+is sorted by rung, so it can disprove a declared start but cannot establish the
+order of transmissions. An empty list gives no evidence either way.
+
+Both this report and the identical-call check read the audit even if the sweep's
+exit was ignored. Each audited cell must cover all seeds, pass each hard check
+and account for the whole duration. Count the samples whose start time is
+strictly before each call's end, then sum. Check the last candidate in seconds.
+For example, a 17 ms cutoff includes exactly 816 samples even though multiplying
+its stored seconds by 48000 can give slightly more than 816.
+An interrupted transfer still contributes its full time.
+Two historical inputs without audit fields can be compared as `preview`.
+They cannot be mixed with an audited arm. The paired tables mark verified
+summaries `clean` and reject a failed or incomplete audit before writing files.
+
 Match each cell (SNR, direction, B-to-A SNR, level scripts) and seed once,
 regardless of row order. For slow fades, require identical finite knots
 from second zero through the deadline for each pair. `pairs.csv` and `summary.csv` end with the cell's columns.
@@ -936,6 +965,118 @@ elapsed time, so read both measures together with the per-arm failures.
 central 95% intervals. Resample the paired differences in seed order with
 the same SplitMix64 draws and ranks as the individual arms. Comparing
 the two separate intervals would discard the pairing.
+
+#### The air audit
+
+Every whole call runs the audit. The sweep prints a verdict per seed and
+includes pooled audit totals in `summary.csv`. With `--timeline 1` it writes
+`timeline-CELL-SEED.csv` alongside the station event log. The default writes
+only `summary.csv` and `calls.csv`. An audit failure takes precedence over a
+missed delivery target. The first failing cell and seed in plan order set
+the exit code, independent of worker count.
+
+The timeline uses half-open intervals on the simulator's air clock. Split at every
+change of either radio's keyed, on-air, clipped or deaf state (sim.md, The air's
+record) and at the supplied frame and turn boundaries. Stop at the scored elapsed
+time, even when a key continues. A silent radio can still be keyed. A reply during
+the peer's recovery can reach a deaf receiver even though only one station keys.
+
+Check the actual rows in order from zero to elapsed. A gap and an overlap of the
+same size cancel in a sum. Each row must have positive length and start at the
+end of the previous row. One sample with both stations keyed is already a fault.
+Read each reported key's delay on its own station clock before conversion to air
+time. Subtract the scheduled frame start from the actual one, including for a
+closed empty span. Exactly the wire's maximum answer lateness is allowed. A key
+still open at cutoff has no report from which to measure a delay.
+
+Use each transmitted rung's member positions relative to its chirp. For OFDM the
+layout includes a descriptor when reported. Robust members start after the wide
+chirp, with a single peak-control tail after the final member. A crossing can
+change both frame lengths and capacity. Count capacity only for complete frames
+through the actual end and the call cutoff. Each contributes its rung's stream
+capacity, repeats included. The whole delivered file must fit that sum.
+Its bits divided by the original elapsed
+seconds must also fit the seed's Shannon ceiling after drawing its channel.
+At a burst's start a member is a duplicate only if the sender already has every
+stream byte acknowledged. A slot repeated within this burst cannot establish that.
+
+Check every ACK as sent, including replies the sender missed. At its frame start
+take the union of earlier Accepted ranges on the receiver clock. It includes
+out-of-order pieces and the stream header. Covered can lag across a hole. A staged
+frame counts at adoption. Unwrap the ACK's group against the sent frames of its
+epoch and check the cumulative prefix and each mask bit against that union. A
+re-cut abandons earlier holes without claiming them. When the sender uses a word,
+require exactly one matching transmission between that turn's DATA end and the
+verdict, comparing both clocks on the air. Each newly acknowledged interval must
+belong to that word's claim.
+
+Pair a receiver's settled burst to a unique transmitted chirp within the reply
+guard, on the air clock. For this match advance the sent chirp by the radio
+filter delay from the simulator's first ray. Remove both card buffers from that
+offset since the trace timestamps already account for them. Keep the original
+transmit times for airtime. The two burst counters advance independently.
+
+Match slots only when the rung used to read the members agrees with the
+transmitted rung. A missing descriptor still allows this match. When a unique
+chirp matches but the receiver used a different rung, count the burst once in
+`audit_wrong_rung_bursts` and leave its reads unpaired. An unknown read rung
+also leaves the reads unpaired without counting a mismatch. On a decode, check
+the epoch and the wire sequence number.
+Keep unpaired reads and acceptances visible. The first decoded copy matching an
+acceptance earns the credit, even when a later burst adopts it. Match the call,
+epoch, wire sequence and stream range. Never use an acceptance beyond cutoff.
+
+For each member, duplicate takes precedence, then useful (newly accepted),
+redundant (decoded without a new acceptance), then refused. Count every wire
+refusal for investigation. Only the remaining loss splits at the other radio's
+deaf edges. A frame decoded through partial deafness keeps its whole category.
+Each frame edge starts at the first air sample whose card position reaches it.
+
+Charge each slice once. Both keyed wins first. A single keyed radio pays for
+the reported audio that reached the air, including DATA framing outside the
+complete members, and for keying overhead during lead, attack, release and
+hang. An unreported key still active at cutoff stays open, with no inferred
+members. Count clipped samples separately inside reported audio only. A useful
+member that survived several deaf intervals still counts as one survivor.
+
+On idle air charge recovery first, then any uncovered part of a late key's
+delay. Test the whole delay against the wire limit even when a peer used some
+of that time. Listen until the first key. Between keys count turnaround up to
+the previous transmission's latest reply start, then dead air. Compute that
+edge with link's reply window on the transmitting card, using its announced
+deaf-after, before moving to air time. Count final silence as close. Sum the
+same half-open rows that are checked and available to the timeline writer.
+
+An audit pass says the accounting held. A timed-out transfer can pass this
+check and earn zero bytes. The verdict names the cell row, seed and one-based
+call within that row. Report every failing check at its first time in seconds
+from the call command. Capacity and Shannon apply at the scored end. The first
+failure in air time decides the exit for a call. Ties use this order.
+
+| Check | Exit |
+| --- | --- |
+| False ACK or no unique origin | 5 |
+| Delivered bytes exceed sent capacity | 6 |
+| Goodput exceeds this seed's Shannon ceiling | 7 |
+| Both stations keyed | 8 |
+| Key later than the answer envelope | 9 |
+| Gap or overlap in the timeline | 10 |
+
+Pool the integer category samples over calls. The audit columns also count
+invalid calls and calls failing each check. One call can fail several checks.
+Report exposure to a deaf peer separately for DATA, ACK and control, and
+clipping inside reported frames, in seconds. These durations overlap the
+categories. Never add them to elapsed time.
+
+The optional timeline has one CSV row per charged slice, in air sample order.
+`start,end` are half-open. `station` names the physical A or B, AB for both,
+or is blank during silence. `category` matches the corresponding sample total.
+`kind,rung` identify the reported key and actual DATA rung where known.
+`detail` names a member's turn, epoch, slot, unwrapped sequence, half-open stream
+byte range including the header, and acceptance. ACKs carry the group, mask,
+commanded rung and claim validity. A Close or an unverified reply has no implied
+byte claim. The deaf and clipped flags identify the affected radios even outside
+a reported frame.
 
 #### Paths
 
@@ -987,7 +1128,7 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
   geometry again when the engine's changes.
 - **Records.** Every `calls.csv` ends with
   `direction,snr_ba_db,level_ab,level_ba,geometry,level_trace`.
-  The last four columns of `summary.csv` are the first four of these.
+  In `summary.csv` the first four of these fields precede the audit totals.
   A level script's id is its points joined by spaces, or `none` for a
   constant level. Both scripts and constant levels use `none` in
   `level_trace`. Both comparison tools require the column and share the

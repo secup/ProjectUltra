@@ -1,6 +1,7 @@
 """End-to-end paired estimates from short synthetic whole-call tables."""
 
 import csv
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -43,9 +44,28 @@ def fixture(root, arm, cells=((3, "ab"), (12, "ab"))):
                 seconds = 10  # All A calls in this cell fail.
             calls.append(dict(cell=index, seed=seed, arm=arm, policy=policy, geometry="wide",
                               elapsed_s=seconds, connect_s="" if seconds == 10 else 0.5,
+                              sent_rungs="" if seconds == 10 else "4=1",
                               delivered_bytes=0 if seconds == 10 else 16, level_trace="none", **cell))
     write(root / "summary.csv", summary)
     write(root / "calls.csv", calls if arm == "hold" else calls[::-1])
+
+
+def audited(root):
+    """Attach a consistent audit to the synthetic calls, including cells with no deliveries."""
+    calls = read(root / "calls.csv")
+    summary = read(root / "summary.csv")
+    for index, row in enumerate(summary):
+        row.update(audit_calls=row["seeds"], audit_invalid=0)
+        for key in ("false_ack", "capacity", "shannon", "both_keyed", "late_key", "tiling"):
+            row[f"audit_{key}_failures"] = 0
+        for category in ("listen", "keying", "data_head", "duplicate", "useful", "redundant",
+                         "refused", "deaf", "lost", "ack", "control", "both_keyed", "turnaround",
+                         "dead", "close", "late", "open"):
+            row[f"audit_{category}_samples"] = 0
+        row["audit_listen_samples"] = sum(math.ceil(float(c["elapsed_s"]) * 48000)
+                                          for c in calls if int(c["cell"]) == index)
+    write(root / "summary.csv", summary)
+    return summary
 
 
 class PairedCalls(unittest.TestCase):
@@ -70,6 +90,7 @@ class PairedCalls(unittest.TestCase):
         self.compare()
         first, second = read(self.out / "summary.csv")
         pairs = read(self.out / "pairs.csv")
+        self.assertTrue(all(r["audit"] == "preview" for r in [first, second, *pairs]))
         self.assertEqual(len(pairs), 18)
         for i, seconds in enumerate(SECONDS):
             row = pairs[i]
@@ -115,6 +136,26 @@ class PairedCalls(unittest.TestCase):
                                 ({"seed": 1200}, "unexpected seed")):
             write(path, [dict(data[0], **changes)] + data[1:])
             self.compare(reason)
+
+    def test_a_known_histogram_must_include_the_declared_first_rung(self):
+        audited(self.a)
+        audited(self.b)
+        path = self.a / "calls.csv"
+        rows = read(path)
+        rows[0]["connect_s"] = "0.5"
+        # Even a timeout can have sent DATA. A later drop can put a lower
+        # rung first in this histogram, which is sorted by rung, not time.
+        for sent, reason in (("2=1 3=2", "initial rung"), ("4=0", "sent_rungs"),
+                             ("4=1 4=2", "sent_rungs"), ("4", "sent_rungs")):
+            with self.subTest(sent=sent):
+                self.out = self.a.with_name("out-" + sent.replace(" ", "-"))
+                rows[0]["sent_rungs"] = sent
+                write(path, rows)
+                self.compare(reason)
+        self.out = self.a.with_name("valid")
+        rows[0]["sent_rungs"] = "3=2 4=1"
+        write(path, rows)
+        self.compare()
 
     def test_calls_must_belong_to_their_own_arm(self):
         # The same cell index, geometry and seed block make either table plausible.
@@ -248,6 +289,67 @@ class PairedCalls(unittest.TestCase):
         self.assertEqual((ab["direction"], ba["direction"]), ("ab", "ba"))
         self.assertAlmostEqual(float(ab["mean_delta_bps"]), 255 / 9)
         self.assertEqual(float(ba["mean_delta_bps"]), 0)
+
+    def test_every_seed_needs_clean_evidence_in_both_arms(self):
+        left = audited(self.a)
+        self.compare("cannot mix preview")
+        right = audited(self.b)
+        for folder, summary in ((self.a, left), (self.b, right)):
+            for key in ("false_ack", "capacity", "shannon", "both_keyed", "late_key", "tiling"):
+                problem = {f"audit_{key}_failures": 1}
+                write(folder / "summary.csv", [summary[0], dict(summary[1], **problem)])
+                self.compare("failed air audit")
+            write(folder / "summary.csv", summary)
+        self.compare()
+        for table in ("summary.csv", "pairs.csv"):
+            self.assertTrue(all(row["audit"] == "clean" for row in read(self.out / table)))
+
+    def test_incomplete_or_inconsistent_audits_cannot_be_scored(self):
+        audited(self.a)
+        data = audited(self.b)
+        for field, value, error in (("audit_calls", 8, "every seed"),
+                                    ("audit_invalid", 1, "invalid air audit"),
+                                    ("audit_late_key_failures", "", "missing or invalid"),
+                                    ("audit_listen_samples", -1, "missing or invalid"),
+                                    ("audit_both_keyed_samples", 1, "both stations keyed"),
+                                    ("audit_dead_samples", 1, "wrong audit airtime")):
+            write(self.b / "summary.csv", [dict(data[0], **{field: value}), data[1]])
+            self.compare(error)
+        for row in data:
+            del row["audit_false_ack_failures"]
+        write(self.b / "summary.csv", data)
+        self.compare("missing or invalid")
+
+    def test_duplicate_columns_cannot_hide_a_failure(self):
+        audited(self.a)
+        audited(self.b)
+        path = self.b / "summary.csv"
+        header, *body = path.read_text(encoding="utf-8").splitlines()
+        path.write_text(header + ",audit_invalid\n" + "".join(r + ",0\n" for r in body),
+                        encoding="utf-8")
+        self.compare("duplicate column")
+
+    def test_a_partial_sample_belongs_to_each_call(self):
+        for arm in (self.a, self.b):
+            path = arm / "calls.csv"
+            calls = read(path)
+            for call in calls:
+                call["elapsed_s"] = float(call["elapsed_s"]) + 0.25 / 48000
+            write(path, calls)
+            audited(arm)
+        self.compare()
+
+    def test_conversion_cannot_create_or_lose_a_sample(self):
+        # Multiplication rounds the first endpoint up and the second back down.
+        for arm, seconds, samples in ((self.a, 48003 / 48000, 48003),
+                                      (self.b, math.nextafter(65543 / 48000, math.inf), 65544)):
+            path = arm / "calls.csv"
+            write(path, [dict(call, elapsed_s=seconds) for call in read(path)])
+            summary = audited(arm)
+            for row in summary:
+                row["audit_listen_samples"] = int(row["seeds"]) * samples
+            write(arm / "summary.csv", summary)
+        self.compare()
 
     def test_mismatched_radio(self):
         path = self.b / "summary.csv"

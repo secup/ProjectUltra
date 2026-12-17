@@ -1,0 +1,44 @@
+#pragma once
+
+#include <cstddef>
+#include <span>
+#include <vector>
+
+#include "engine/call_trace.hpp"
+#include "transfer_sweep/accounting.hpp"
+
+namespace ultra::sweep {
+
+// One whole call in file direction. Keep positions on their original clocks until comparing ends.
+struct StationTrace {
+    std::span<const engine::CallTrace> records;
+    double clock_ppm = 0.0;
+};
+
+struct AuditCall {
+    StationTrace sender;
+    StationTrace receiver;
+    std::size_t file_bytes;
+    double elapsed_s;
+};
+
+struct SentMember {
+    std::size_t burst;   // DataKeyDown index in sender.records
+    std::size_t record;  // Member index there
+    SampleTime begin;    // the frame on the sending card, without filter tails
+    SampleTime end;
+    bool duplicate;  // all stream bytes acknowledged before the burst started
+};
+
+struct SentData {
+    std::vector<SentMember> members;  // complete frames through the verdict, repeats included
+    std::size_t capacity_bytes = 0;
+    bool over_capacity = false;
+    bool over_shannon = false;
+};
+
+// Use ceilingsOf for this seed after any slow fade has been drawn. Delivered means the whole
+// file verified and acknowledged. Neither a shorter failed call nor a partial file earns bits.
+SentData sentData(const AuditCall& call, bool delivered, const Ceilings& limits);
+
+}  // namespace ultra::sweep

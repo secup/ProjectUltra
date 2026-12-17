@@ -29,9 +29,12 @@ class FileCoverage {
     // Newly covered half-open file intervals in increasing order. Empty for a
     // duplicate or header only. No result if the stream range is invalid.
     std::optional<std::vector<FileRange>> acknowledge(std::size_t offset, std::size_t length);
+    // Unlike the file totals, claims must account for the stream header too.
+    bool holds(std::size_t offset, std::size_t length) const;
     std::size_t covered() const { return covered_; }
 
    private:
+    bool valid(std::size_t offset, std::size_t length) const;
     std::vector<bool> seen_;
     std::size_t covered_ = 0;
 };
