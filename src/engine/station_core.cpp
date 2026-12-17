@@ -122,9 +122,10 @@ void StationCore::Impl::startSession(SampleTime period) {
     followAcceptance(0);
 }
 
-void StationCore::Impl::emit(const StationEvent& event) {
-    // A frontend that never polls loses the newest.
-    (void)events_out.pushSome(std::span<const StationEvent>(&event, 1));
+void StationCore::Impl::emit(StationEvent event) {
+    // A frontend that never polls loses the newest. Moved in: a DecodeWork's readings are not
+    // copied again.
+    (void)events_out.tryPush(std::move(event));
 }
 
 // The operator's commands, in their order.
@@ -159,13 +160,20 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     takeCommands();
     // A hang-up or call just carried out ends the exchange: nothing after it reaches its data.
     dropStaleData();
-    for (const RxItem& item : batch) {
+    for (RxItem& item : batch) {
         dropStaleData();  // a frame heard just before may have ended or renewed the exchange
         if (item.event) deliver(*item.event, item.at);
         if (item.ack) deliverAck(*item.ack, item.ack_turn, item.at);
         if (!item.event && !item.ack) {
             calls->advance(item.decided_through);
             checkLinkLost(item.decided_through);
+            if (item.work != rx::DecodeWork{}) {
+                StationEvent event{};
+                event.kind = StationEventKind::DecodeWork;
+                event.at = item.at;
+                event.work = std::move(item.work);
+                emit(std::move(event));
+            }
         }
     }
     dropStaleData();
@@ -282,7 +290,11 @@ void StationCore::Impl::receiveInline(SampleTime at, std::span<const float> hear
         held.push_back(RxItem{std::nullopt, std::move(event), 0, release});
         held.back().ack_turn = rx_ack_turn;
     }
-    held.push_back(RxItem{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), release});
+    RxItem progress{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), release};
+    // A copy, not a move: rx keeps its readings' reserved capacity across pushes so the receive
+    // thread never allocates for them (test_signature_work); moving would hand it away.
+    progress.work = receiver.work();
+    held.push_back(std::move(progress));
 }
 
 bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<float> played) {

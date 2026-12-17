@@ -9,5 +9,7 @@ namespace ultra::robustfer {
 
 int controlSweep(std::span<const std::string> args);
 int controlSelfTest();
+int shortSweep(std::span<const std::string> args);
+void checkShortSweep();
 
 }  // namespace ultra::robustfer

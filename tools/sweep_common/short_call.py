@@ -3,18 +3,22 @@
 See docs/design/tools.md for the CSV, pairing rules and the order of the bootstrap states."""
 import argparse
 import contextlib
-import csv
 import io
 import itertools
 import math
 import os
 import sys
-from collections import Counter, defaultdict, namedtuple
+from collections import defaultdict, namedtuple
 from fractions import Fraction
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sweep_statistics as stats  # noqa: E402
+from short_csv import table  # noqa: E402
+import short_manifest as manifest  # noqa: E402
+from short_manifest import (CHANNELS, CODE_CELLS, GRID, MESSAGE, PRIMARY,  # noqa: E402
+                            TRANSFER, arm, paired, top_up, unsigned as integer, validate)
+from short_plan import qualifying_burst, replay  # noqa: E402
 
 HEADER = (
     "run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_short,"
@@ -26,10 +30,6 @@ HEADER = (
 Row = namedtuple("Row", HEADER)
 Score = namedtuple("Score", "result decoded counted lower95")
 Cell = namedtuple("Cell", "differences losses unsafe")
-CHANNELS = {"awgn": (-12, -6, 0, 10), "good": (-8, 0, 10), "moderate": (0, 10), "poor": (10,)}
-CONTENTION = ("crossed", "two_callers", "two_calls", "shared_hash")
-MESSAGE, TRANSFER = 256, 4096
-FULL, SHORT = (0, 0), (1, 1)
 PASS, FAIL, SHORTFALL = "PASS", "FAIL", "INCONCLUSIVE"
 
 
@@ -38,12 +38,6 @@ def number(text):
     if not math.isfinite(value) or "_" in text:
         raise ValueError("invalid measurement")
     return value
-
-
-def integer(text):
-    if not text.isascii() or not text.isdecimal():
-        raise ValueError(f"expected unsigned integer, got {text!r}")
-    return int(text)
 
 
 def seconds(text):
@@ -84,117 +78,45 @@ def parse(fields):
     if any(fields[37:]):
         burst = [integer(row.burst1_rung), flag(row.burst1_named), flag(row.burst1_decoded)]
     elapsed = seconds(row.time_s or "0")
-    if row.delivered == "1" and elapsed <= 0:
-        raise ValueError("nonpositive delivery time")
+    if row.delivered == "1":
+        if not 0 < elapsed <= manifest.TIMEOUT:
+            raise ValueError("delivery outside the study timeout")
+        if row.short_done == "1" and burst[0] is None:
+            raise ValueError("missing first burst on delivered short exchange")
     r = Row(row.run, size, row.cell, row.channel, *map(number, fields[4:7]), row.keying,
             flag(row.caller_short), flag(row.callee_short), row.contention, integer(row.seed),
             flag(row.call), flag(row.delivered), elapsed, *map(flag, fields[15:23]),
             integer(row.unintended_bytes), flag(row.false_filesent), integer(row.ident_rekeys),
             integer(row.retries), seconds(row.airtime_caller_s), seconds(row.airtime_callee_s),
             *frame(fields[29:33]), *frame(fields[33:37]), *burst)
+    if r.burst1_rung is not None:
+        # The writer takes both flags from the same Connected event.
+        if r.burst1_named != r.short_done or not 1 <= r.burst1_rung <= 31:
+            raise ValueError("invalid first burst for this exchange")
     required = r.same_setup, r.caller_identified, r.reached_intended, r.delivered_once, r.idle_60s
     if r.delivered and (not all(required) or r.early_filesent):
         raise ValueError("delivered contradicts the call checks")
     return r
 
 
-def arm(r):
-    return r.caller_short, r.callee_short
-
-
-def point(r):
-    return r.channel, r.snr_db, r.dial_hz, r.clock_ppm, r.keying, r.contention
-
-
 def read(paths):
     """A seed belongs to just one trial across files. Arms and both calls share that trial."""
     seeds, rows = {}, {}
     for path in paths:
-        with open(path, newline="", encoding="utf-8") as file:
-            reader = csv.reader(file, strict=True)
-            try:
-                if next(reader, None) != HEADER:
-                    raise ValueError("wrong header")
-                for fields in reader:
-                    r = parse(fields)
-                    validate(r)
-                    cell = r.file_bytes, r.cell
-                    if seeds.setdefault(r.seed, cell) != cell:
-                        raise ValueError("seed reused across trials")
-                    key = r.file_bytes, r.cell, r.seed, r.call, arm(r)
-                    if key in rows:
-                        raise ValueError("duplicate arm")
-                    rows[key] = r
-            except (ValueError, csv.Error) as error:
-                raise ValueError(f"{path}:{reader.line_num}: {error}") from error
+        with table(path, HEADER) as reader:
+            for fields in reader:
+                r = parse(fields)
+                validate(r)
+                cell = r.file_bytes, r.cell
+                if seeds.setdefault(r.seed, cell) != cell:
+                    raise ValueError("seed reused across trials")
+                key = r.file_bytes, r.cell, r.seed, r.call, arm(r)
+                if key in rows:
+                    raise ValueError("duplicate arm")
+                rows[key] = r
     if not rows:
         raise ValueError("no outcomes")
     return [rows[key] for key in sorted(rows)]
-
-
-def grid():
-    """Cell label to physical settings and experimental arm, in the study's vocabulary."""
-    points = {}
-    for ch, levels in CHANNELS.items():
-        for snr in levels:
-            name = f"{ch}_{snr}".replace("-", "m")
-            points[name] = (ch, snr, 0, 0, "ptt", "none", SHORT)
-    for ch in ("awgn", "good"):
-        points[f"vox_{ch}_0"] = (ch, 0, 0, 0, "vox", "none", SHORT)
-        points[f"dial_{ch}_0"] = (ch, 0, 7.3, 100, "ptt", "none", SHORT)
-        for mode in CONTENTION:
-            name = mode.replace("_", "")
-            points[f"{name}_{ch}_0"] = (ch, 0, 0, 0, "ptt", mode, SHORT)
-    for x, y in ((1, 0), (0, 1)):
-        points[f"mixed{x}{y}_awgn_0"] = ("awgn", 0, 0, 0, "ptt", "none", (x, y))
-    return points
-
-
-GRID = grid()
-PRIMARY = {name for name, setting in GRID.items() if setting[-2] == "none"}
-CODE_CELLS = tuple(c for c in GRID if c in PRIMARY and GRID[c][-1] == SHORT)
-
-
-def validate(r):
-    cell = r.cell.removeprefix("topup_")
-    setting = GRID.get(cell)
-    if not setting or point(r) != setting[:-1] or arm(r) not in (FULL, setting[-1]):
-        raise ValueError(f"{r.cell}: unknown cell, settings or arm")
-    if r.contention == "none" and r.call != 0:
-        raise ValueError("a two-station run has only call 0")
-    if r.file_bytes == TRANSFER and cell not in PRIMARY:
-        raise ValueError("unexpected transfer cell")
-    if top_up(r) and (r.file_bytes != MESSAGE or cell not in PRIMARY or setting[-1] != SHORT):
-        raise ValueError("unexpected top-up cell")
-
-
-def top_up(r):
-    return r.cell.startswith("topup_")
-
-
-def paired(rows):
-    """Group by cell then whole seed, retaining each call's full and experimental arms."""
-    groups = defaultdict(dict)
-    for r in rows:
-        groups[r.cell, r.seed, r.call][arm(r)] = r
-    cells = {}
-    for (cell, seed, call), pair in groups.items():
-        other = GRID[cell][-1]
-        if pair.keys() != {FULL, other}:
-            raise ValueError(f"{cell} seed {seed} call {call}: expected full and experiment")
-        calls = cells.setdefault(cell, {}).setdefault(seed, [])
-        if call != len(calls):
-            raise ValueError(f"{cell} seed {seed}: missing first call")
-        calls.append((pair[FULL], pair[other]))
-    for cell, runs in cells.items():
-        for seed, calls in runs.items():
-            needed = 1 if calls[0][0].contention == "none" else 2
-            if len(calls) != needed:
-                raise ValueError(f"{cell} seed {seed}: expected {needed} calls")
-            # Each arm's two calls were on the same simulated air in one run.
-            if needed == 2 and any(a.run != b.run for a, b in zip(calls[0], calls[1])):
-                raise ValueError(f"{cell} seed {seed}: contention calls from different runs")
-    return cells
 
 
 def coverage(outcomes, size, target):
@@ -212,43 +134,9 @@ def verdict(results):
     return SHORTFALL if SHORTFALL in results else PASS
 
 
-def next_topup(counts, named):
-    """Rank on the 20 main runs per cell. The first maximum wins in Q4 protocol order."""
-    for channel in CHANNELS:
-        pending = [frame for frame in (3, 4) if len(counts[channel, frame]) < 60]
-        if pending:
-            cells = (c for c in CODE_CELLS if GRID[c][0] == channel)
-            best = max(cells, key=lambda c: sum(named[c, f] for f in pending))
-            return "topup_" + best
-    return None
-
-
-def code_choice(rows):
-    counts = defaultdict(list)
-    named = Counter()
-    main = Counter(r.cell for r in rows if arm(r) == SHORT and not top_up(r))
-    complete = all(main[c] == 20 for c in CODE_CELLS)
-    extra = {r.seed for r in rows if top_up(r)}
-    if len(extra) > 1000:
-        raise ValueError("too many top-up seeds")
-    for r in sorted(rows, key=lambda r: (top_up(r), r.seed, r.call)):
-        if arm(r) != SHORT or r.contention != "none":
-            continue
-        if top_up(r):
-            if not complete:
-                break  # Main rows sort first. A partial grid cannot rank the extras.
-            expected = next_topup(counts, named)
-            if not expected:
-                raise ValueError(f"{r.cell} seed {r.seed}: all strata full")
-            if r.cell != expected:
-                raise ValueError(f"{r.cell} seed {r.seed}: expected {expected}")
-        for frame, code, sent, decoded in ((3, r.f3_named, r.f3_sent, r.f3_decoded),
-                                           (4, r.f4_named, r.f4_sent, r.f4_decoded)):
-            if code == 224:
-                if not top_up(r):
-                    named[r.cell, frame] += 1
-                counts[r.channel, frame].append(sent == 224 and decoded)
-    results = [] if complete else [SHORTFALL]
+def code_choice(counts):
+    """Use the very observations that determined the planner's stop."""
+    results = []
     print("Q3 channel frame result decoded counted lower95")
     for channel in CHANNELS:
         for frame_id in (3, 4):
@@ -259,7 +147,7 @@ def code_choice(rows):
 
 
 def capped(row):
-    return min(row.time_s, 300) if row.delivered else 300
+    return row.time_s if row.delivered else manifest.TIMEOUT
 
 
 def interval(cells, states):
@@ -305,7 +193,7 @@ def delivery(cells, states):
         if len(runs) > 20:
             raise ValueError(f"{cell}: more than 20 seeds")
         record = cell_report(cell, runs, states)
-        violations += record.losses + record.unsafe
+        violations += record.unsafe
         if cell in PRIMARY:
             primary.append(record.differences)
             losses += record.losses
@@ -314,14 +202,37 @@ def delivery(cells, states):
         print("Q4 primary lost", losses, "of", total, "upper95",
               f"{stats.clopper_pearson_upper(losses, total):.8g}")
     if cells.keys() != GRID.keys() or any(len(runs) != 20 for runs in cells.values()):
-        return FAIL if violations else SHORTFALL
+        return FAIL if violations or losses else SHORTFALL
     print("Q4 primary mean_s low025 high975 state", end=" ")
     result = interval(primary, states)
-    return PASS if not violations and result.high_975 < 0 else FAIL
+    return PASS if not violations and not losses and result.high_975 < 0 else FAIL
 
 
 def goodput(r):
     return Fraction(8 * r.file_bytes, r.time_s) if r.delivered else Fraction(0)
+
+
+def first_message(cells):
+    """After a rung refit, score the paired 4 KB deliveries once, without a time claim."""
+    if cells.keys() - set(CODE_CELLS):
+        raise ValueError("unexpected first-message cell")
+    print("Q4 first_message cell pairs lost unsafe")
+    total = lost = unsafe = 0
+    for cell, runs in cells.items():
+        pairs = [calls[0] for calls in runs.values()]
+        if any(r.file_bytes != TRANSFER for pair in pairs for r in pair):
+            raise ValueError("expected 4096-byte paired transfers")
+        losses = sum(a.delivered and not b.delivered for a, b in pairs)
+        violations = sum(bool(r.unintended_bytes or r.false_filesent)
+                         for pair in pairs for r in pair)
+        print("Q4 first_message", cell, len(pairs), losses, violations)
+        lost += losses
+        unsafe += violations
+        total += len(pairs)
+    print("Q4 first_message pooled", total, lost, unsafe)
+    if lost or unsafe:
+        return FAIL
+    return PASS if cells.keys() == set(CODE_CELLS) else SHORTFALL
 
 
 def first_burst(cells, states):
@@ -331,7 +242,7 @@ def first_burst(cells, states):
         for seed, calls in runs.items():
             a, b = calls[0]
             diffs.append(goodput(b) - goodput(a))
-            if arm(b) == SHORT and b.burst1_named and b.short_done and not b.fallback:
+            if qualifying_burst(b):
                 bursts[b.channel].append((seed, b.burst1_decoded))
         shifts[GRID[cell][0]].append(diffs)
     print("Q5 channel result decoded counted lower95 pairs mean_bps low025 high975 state")
@@ -345,36 +256,62 @@ def first_burst(cells, states):
             interval(diffs, states)
         else:
             print("- - - -")
-    if cells.keys() != PRIMARY:
+    if cells.keys() != set(CODE_CELLS):
         results.append(SHORTFALL)
     return verdict(results)
 
 
-def analyze(rows, state):
+def analyze(rows, state, plan, expected=None):
+    manifest.check(plan, rows)
+    phases = {manifest.validation_phase(r.seed, r.file_bytes) for r in rows}
+    if len(phases) != 1:
+        raise ValueError("mixed validation phases")
+    phase = phases.pop()
+    if expected is not None and phase != expected:
+        raise ValueError("manifest does not match the requested phase")
+    manifest.check_state(phase, state)
+    counts = replay(phase, rows)
     states = itertools.count(state)
-    messages = [r for r in rows if r.file_bytes == MESSAGE]
-    transfer = [r for r in rows if r.file_bytes == TRANSFER]
-    if messages:
-        cells = paired([r for r in messages if not top_up(r)])
-        print("Q3", code_choice(messages))
-        print("Q4", delivery(cells, states))
-    if transfer:
-        print("Q5", first_burst(paired(transfer), states))
+    if phase in manifest.MESSAGES:
+        result = code_choice(counts)
+        print("Q3", result)
+        if result == PASS:
+            cells = paired([r for r in rows if not top_up(r)])
+            print("Q4", delivery(cells, states))
+    else:
+        cells = paired(rows)
+        if phase == "after_margin":
+            print("Q4 first message", first_message(cells))
+        print("Q5", first_burst(cells, states))
+
+
+def report(paths, state, roster, expected=None):
+    """Buffer both verdicts so a later error cannot publish a partial result."""
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        with open(roster, newline="", encoding="utf-8") as source:
+            analyze(read(paths), state, source, expected)
+    return output.getvalue()
+
+
+def parse_args(parser):
+    parser.add_argument("--state", required=True, action="append",
+                        help="registered first bootstrap state for this phase")
+    args = parser.parse_args()
+    args.state = stats.state_of(args.state[0]) if len(args.state) == 1 else None
+    if args.state is None:
+        parser.error("invalid bootstrap state")
+    return args
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--state", required=True, action="append", help="first bootstrap state")
+    parser.add_argument("--manifest", required=True, action="append", help="planned trial CSV")
     parser.add_argument("files", nargs="+", help="outcomes from one study phase")
-    args = parser.parse_args()
-    state = stats.state_of(args.state[0]) if len(args.state) == 1 else None
-    if state is None:
-        parser.error("invalid bootstrap state")
+    args = parse_args(parser)
+    if len(args.manifest) != 1:
+        parser.error("expected one manifest")
     try:
-        # Do not publish a partial verdict if a later pair or interval is invalid.
-        with contextlib.redirect_stdout(io.StringIO()) as report:
-            analyze(read(args.files), state)
-        print(report.getvalue(), end="")
+        print(report(args.files, args.state, args.manifest[0]), end="")
     except (OSError, ValueError, OverflowError) as error:
         print(f"short_call: {error}", file=sys.stderr)
         return 1

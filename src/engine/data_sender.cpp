@@ -105,9 +105,9 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     tx::TxJob job;
     job.not_before = plan->not_before;
     job.shape = ofdm ? tx::TxShape::OfdmBurst : tx::TxShape::RobustBurst;
+    job.rung = rung.code;
     if (ofdm) {
         job.geometry = &kDataOfdmGeometry;
-        job.rung = rung.code;
         job.descriptor_air =
             tx::ofdmDescriptorAir(descriptorOf(rung.code, plan->seqs.size(), code));
     }
