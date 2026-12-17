@@ -23,4 +23,11 @@ inline double secondsFromSamples(SampleTime samples) {
     return static_cast<double>(samples) / kSampleRateHz;
 }
 
+// Samples in a millisecond, whole at the modem's rate, and whole milliseconds in samples, exactly.
+inline constexpr SampleTime kSamplesPerMs = static_cast<SampleTime>(kSampleRateHz / 1000.0);
+static_assert(static_cast<double>(kSamplesPerMs) * 1000.0 == kSampleRateHz);
+constexpr SampleTime samplesFromMs(SampleTime ms) {
+    return ms * kSamplesPerMs;
+}
+
 }  // namespace ultra

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "base/units.hpp"
 #include "robust_fer/measure_frames.hpp"
 
 namespace ultra::robustfer {
@@ -41,7 +42,7 @@ Point total(const std::vector<FrameResult>& results) {
         point.wrong_accepts += static_cast<std::uint64_t>(result.wrong_accepts);
         point.found += result.found ? 1 : 0;
         point.iterations += static_cast<std::uint64_t>(result.iterations);
-        read_sum += result.found ? std::pow(10.0, result.snr_read_db / 10.0) : 0.0;
+        read_sum += result.found ? powerRatioFromDb(result.snr_read_db) : 0.0;
         point.rx_ms += 1e3 * result.rx_s;
         point.push_ms += 1e3 * result.longest_push_s;
         point.push_max_ms = std::max(point.push_max_ms, 1e3 * result.longest_push_s);

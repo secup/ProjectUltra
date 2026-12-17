@@ -6,6 +6,7 @@
 #include <cmath>
 #include <numbers>
 
+#include "base/units.hpp"
 #include "dsp/peak.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/spread_frame.hpp"
@@ -125,10 +126,12 @@ Steps stepsOf(const Code& code, const Baseband& frame, const SpreadRead& read) {
     // Whole steps that end exactly on each span's edges, none longer than its bound.
     const auto cfos = static_cast<std::ptrdiff_t>(std::ceil(read.cfo_span_hz / cfo_step));
     const auto drifts =
-        static_cast<std::ptrdiff_t>(std::ceil(read.drift_span_ppm * 1e-6 / drift_step));
+        static_cast<std::ptrdiff_t>(std::ceil(fractionFromPpm(read.drift_span_ppm) / drift_step));
     return {.cfo_hz = cfos == 0 ? cfo_step : read.cfo_span_hz / static_cast<double>(cfos),
             .cfos = cfos,
-            .drift = drifts == 0 ? 0.0 : read.drift_span_ppm * 1e-6 / static_cast<double>(drifts),
+            .drift = drifts == 0
+                         ? 0.0
+                         : fractionFromPpm(read.drift_span_ppm) / static_cast<double>(drifts),
             .drifts = drifts};
 }
 
@@ -208,7 +211,7 @@ namespace {
 double driftReach(const SpreadRead& read, std::size_t slots) {
     const double frame_samples = static_cast<double>(slots * kSpreadSlotSamples) * read.stride /
                                  static_cast<double>(kRobustSymbolSamples);
-    return read.drift_span_ppm * 1e-6 * frame_samples + kSearchStep;
+    return fractionFromPpm(read.drift_span_ppm) * frame_samples + kSearchStep;
 }
 }  // namespace
 

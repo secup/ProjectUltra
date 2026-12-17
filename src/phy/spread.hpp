@@ -23,7 +23,6 @@
 namespace ultra::phy {
 
 // The band's centre: the chirp's 300-2700 Hz.
-inline constexpr double kSpreadCentreHz = 1500.0;
 // MSK's 99 % power band is 1.18 times its chip rate; the largest rate with whole samples a chip
 // whose 99 % band fits the 2400 Hz of 300-2700 Hz: ceil(48000 x 1.18 / 2400) = 24 samples.
 inline constexpr std::size_t kSpreadChipSamples = 24;

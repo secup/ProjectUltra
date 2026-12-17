@@ -55,7 +55,7 @@ struct CallSettings {
 inline constexpr SampleTime kReplyGuard = wire::kReplyGuard;
 inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
 // The longest deaf-after a frame can announce (wire::ControlFrame's deaf_after_ms).
-inline constexpr SampleTime kMaxDeafAfter = SampleTime{wire::kMaxDeafMs} * 48;
+inline constexpr SampleTime kMaxDeafAfter = samplesFromMs(wire::kMaxDeafMs);
 
 // A control frame the station decoded, parsed: its chirp's start on this station's clock, and its
 // length on the air, from the code it decoded at (tx::robustFrameSamples): a frame's end is never

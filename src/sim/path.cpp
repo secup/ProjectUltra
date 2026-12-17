@@ -22,7 +22,7 @@ Path::Path(const PathConfig& config, const Random& random) : config_(config) {
 void Path::updateLevel() {
     if (config_.level.constant()) return;
     level_db_ = config_.level.dbAt(static_cast<double>(sample_) / kSampleRateHz);
-    level_gain_ = std::pow(10.0, level_db_ / 20.0);
+    level_gain_ = amplitudeRatioFromDb(level_db_);
 }
 
 float Path::step(std::complex<double> analytic) {

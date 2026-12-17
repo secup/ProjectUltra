@@ -39,7 +39,7 @@ std::vector<float> windowedBandTaps(std::size_t length, double f1, double f2, do
 // flat band, each read as it is. The grid is refined until its margin is a tenth of the promise.
 double bandFilterWorstError(std::span<const float> taps, const BandFilterSpec& spec) {
     assert(taps.size() % 2 == 1 && taps.size() <= kMaxBandFilterTaps);
-    const double limit = std::pow(10.0, -spec.stopband_db / 20.0);
+    const double limit = amplitudeRatioFromDb(-spec.stopband_db);
     const double half = spec.transition_hz / 2.0;
     const ResponseBand bands[] = {{.from_hz = 0.0,
                                    .to_hz = spec.low_hz - half,
@@ -79,7 +79,7 @@ bool isValid(const BandFilterSpec& spec) {
 
 std::optional<std::vector<float>> designBandFilter(const BandFilterSpec& spec) {
     if (!isValid(spec)) return std::nullopt;
-    const double limit = std::pow(10.0, -spec.stopband_db / 20.0);
+    const double limit = amplitudeRatioFromDb(-spec.stopband_db);
     auto length = static_cast<std::size_t>(
         std::ceil(kaiserLengthEstimate(spec.stopband_db, spec.transition_hz / kSampleRateHz)));
     length += length % 2 == 0 ? 1 : 0;

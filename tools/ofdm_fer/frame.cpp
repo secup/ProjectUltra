@@ -150,7 +150,7 @@ OnAir onAir(const FrameSetup& setup, const phy::OfdmTables& tables,
 // 2P - (P + T)/2 samples later by the nominal clock (spacing P, sweep length T).
 double recordOnCard(const FrameSetup& setup, std::vector<float>& heard, double first) {
     if (setup.clock_ppm == 0.0) return first;
-    const double ratio = 1.0 + setup.clock_ppm * 1e-6;
+    const double ratio = 1.0 + fractionFromPpm(setup.clock_ppm);
     std::vector<float> recorded;
     dsp::Resampler(sim::kCardResampler, kSampleRateHz, 1.0 / ratio).process(heard, recorded);
     heard = std::move(recorded);
@@ -283,10 +283,11 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
     const phy::OfdmGeometry& g = setup_.geometry;
     const phy::OfdmTables& tables = state_->tables;
     const Received received = transmit(setup_, tables, state_->codec, seed);
-    const phy::OfdmGridRead grid{.first = received.first + setup_.lock_error,
-                                 .stride = static_cast<double>(phy::symbolSamples(g)),
-                                 .cfo_hz = setup_.dial_hz / (1.0 + setup_.clock_ppm * 1e-6),
-                                 .backoff = windowAdvance(setup_)};
+    const phy::OfdmGridRead grid{
+        .first = received.first + setup_.lock_error,
+        .stride = static_cast<double>(phy::symbolSamples(g)),
+        .cfo_hz = setup_.dial_hz / (1.0 + fractionFromPpm(setup_.clock_ppm)),
+        .backoff = windowAdvance(setup_)};
     phy::OfdmCells cells;
     state_->front_end.read(grid, received.analytic,
                            phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);

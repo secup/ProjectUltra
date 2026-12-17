@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 
+#include "base/units.hpp"
 #include "phy/robust.hpp"
 #include "phy/spread.hpp"
 
@@ -62,8 +63,8 @@ RobustModem spreadModem() {
             .air_bits = spreadAirBits,
             .frame_samples = spreadFrameSamples,
             .modulate = spreadModulate,
-            .low_hz = kSpreadCentreHz - kSpreadBandHz / 2.0,
-            .high_hz = kSpreadCentreHz + kSpreadBandHz / 2.0,
+            .low_hz = kChannelCentreHz - kSpreadBandHz / 2.0,
+            .high_hz = kChannelCentreHz + kSpreadBandHz / 2.0,
             .shaped = std::nullopt,
             .decode = {.rereads = true, .residual_rule = false},
             .make_reader = makeReader};

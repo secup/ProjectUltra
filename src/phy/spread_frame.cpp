@@ -89,7 +89,7 @@ void spreadModulate(std::span<const std::uint8_t> air, std::size_t air_bits, dou
                     std::vector<float>& audio) {
     const std::vector<dsp::Complex> chips = chipValues(air, air_bits);
     const std::size_t samples = spreadFrameSamples(air_bits);
-    const double step = 2.0 * std::numbers::pi * kSpreadCentreHz / kSampleRateHz;
+    const double step = 2.0 * std::numbers::pi * kChannelCentreHz / kSampleRateHz;
     audio.reserve(audio.size() + samples);
     for (std::size_t t = 0; t < samples; ++t) {
         const std::size_t n = t / kSpreadChipSamples;
@@ -144,7 +144,7 @@ void mixFrame(std::span<const dsp::Complex> analytic, const SpreadRead& read,
     const auto end = static_cast<std::ptrdiff_t>(std::ceil(read.first + length + reach[1]));
     out.origin = read.first - static_cast<double>(start);
     out.samples.assign(static_cast<std::size_t>(end - start), dsp::Complex{});
-    const double step = -2.0 * std::numbers::pi * (kSpreadCentreHz + read.cfo_hz) / kSampleRateHz;
+    const double step = -2.0 * std::numbers::pi * (kChannelCentreHz + read.cfo_hz) / kSampleRateHz;
     for (std::ptrdiff_t at = std::max<std::ptrdiff_t>(start, 0);
          at < std::min<std::ptrdiff_t>(end, static_cast<std::ptrdiff_t>(analytic.size())); ++at) {
         const double phase = step * (static_cast<double>(at) - read.first);
