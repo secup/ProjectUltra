@@ -35,6 +35,8 @@ inline constexpr double kTxPeak = 0.2;
 struct TxRender {
     tx::OfdmPeakControl control;
     std::vector<float> taps;
+    double final_limit = 0.0;  // OfdmAirSettings::final_limit; 0: none
+    double peak = kTxPeak;     // the level the frame is held at (the noise is set at kTxPeak)
     RecordingInterval interval{};
 
     tx::OfdmFrameOnAir render(const phy::OfdmTables& tables,

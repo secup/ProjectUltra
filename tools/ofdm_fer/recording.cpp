@@ -48,7 +48,8 @@ std::size_t RecordingInterval::append(const tx::OfdmFrameOnAir& frame,
 
 tx::OfdmFrameOnAir TxRender::render(const phy::OfdmTables& tables,
                                     std::span<const std::uint8_t> air) const {
-    return tx::ofdmFrameOnAir(tables, air, {.peak = kTxPeak, .control = control, .taps = taps});
+    return tx::ofdmFrameOnAir(
+        tables, air, {.peak = peak, .control = control, .taps = taps, .final_limit = final_limit});
 }
 
 void alignRecordings(std::span<Arm> arms, const phy::OfdmShape& shape) {

@@ -13,6 +13,7 @@
 #include "phy/ofdm.hpp"
 #include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
+#include "tx/ofdm_air.hpp"
 
 namespace ultra::tx {
 
@@ -94,6 +95,11 @@ OfdmBurst assembleBurst(const phy::OfdmShape& member, std::span<const OfdmFrameO
 
 // The held band's taps of `geometry` (phy::kWideOfdm or phy::kNarrowOfdm): every OFDM burst's.
 const std::vector<float>& ofdmBurstTaps(const phy::OfdmGeometry& geometry);
+
+// A frame's settings at `rung`'s held clip and limit (ofdmClip) on the geometry, its PEP held at
+// limitLevel(geometry, peak): every frame the station sends. Throws std::invalid_argument for a
+// rung that is not OFDM on the geometry.
+OfdmAirSettings ofdmAirSettings(const phy::OfdmGeometry& geometry, RungCode rung, double peak);
 
 // The common gain a key-down takes when its envelope (envelopePeak) is over `peak`: every sample
 // scaled by peak / that envelope, so references and data keep their ratio, nothing moves and the

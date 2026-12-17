@@ -116,6 +116,8 @@ add_test(NAME short_run_self_test
                  ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_run.py)
 set(usage "usage: ofdm_fer")
 ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
+ofdm_fer_expect(renders_as_the_station 0 "channel SNR dB.*\\| station \\|" --rung 4,13 --snr-db 20
+                --frames 2 --tx-clip station)
 # An extrinsic scale or a reliability file belongs to --estimate resoft alone, a scale of 1 too.
 ofdm_fer_expect(refuses_a_unit_scale_without_resoft 2 ${usage} --rung 4 --snr-db 0
                 --extrinsic-scale 1)

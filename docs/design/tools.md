@@ -377,7 +377,7 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--noise truth|read|flat|residual] [--estimate read|truth|oracle|redecode|resoft]
          [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
-         [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C]
+         [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C|station]
          [--frame-cells N] [--cp N] [--clock-ppm P] [--observations N]
          [--extrinsic-scale A] [--reliability FILE]
 ```
@@ -454,7 +454,7 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   closed before another appends (a stream that reads then writes needs a reposition between, C11
   7.21.5.3; MSVC's runtime dropped the rows without one), in binary, so every platform writes LF.
   `residual_read` is 1 when the residuals covered at least one carrier. `tx` is `phy` without
-  `--tx-clip`, else the arm (`plain`, `clipC`). A file of an older header (before `tx`, before the
+  `--tx-clip`, else the arm (`plain`, `clipC`, `station`). A file of an older header (before `tx`, before the
   advance and lock error, or before the readings) is refused for appending; `paired_outcomes.py`
   pairs files with the readings and without them alike.
 - `--tx-clip C` (0.5..10, tx's supported clip range): the transmitter's frame instead of phy's
@@ -465,7 +465,10 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   Two more columns: the data cells' coherent Es/N0 as delivered (per carrier, the filter's
   response inside it) and that coherent power over their distortion (data SDR, dB), which decodes
   nothing: the clip's noise, on the data cells alone, where rx's LTS and pilot noise readings do
-  not see it. `--noise
+  not see it. `--tx-clip station`: one arm, `station`, each rung as the station sends it
+  (`tx::ofdmAirSettings`: its held clip and limit, the geometry's band, the PEP at
+  `limitLevel`), on the same scale: the frames rate's carrier curves and the crossing's shifts are
+  fitted on (rate.md, The crossing and the connect pick). `--noise
   truth` prices the Doppler's ICI on the rendered frame's own cell power.
   For each rung the tool renders every TX arm once before the sweep. It takes the longest
   precursor and the longest tail separately, measured around the nominal PHY frame. Each
