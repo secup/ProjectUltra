@@ -3,7 +3,7 @@
 
 Usage: rate_curves.py fit FILE...
        rate_curves.py shift FILE...
-       rate_curves.py predict --by information|carrier --from RUNG/ARM --to RUNG/ARM
+       rate_curves.py predict --by information|carrier|chirp --from RUNG/ARM --to RUNG/ARM
                               --fit FILE[,FILE...] FILE...
 
 A curve is the frames of one rung and arm (robust_fer's --tx-label), RUNG/ARM: "2/station"; a
@@ -23,14 +23,20 @@ paired frames (one channel, SNR and seed, both read), each TO curve's SNR's mean
 s (1 - s), s the share of its pairs TO decoded (where TO's odds decide; weighing each frame by its
 own reading would select TO's noise); on AWGN, where a reading is its channel SNR plus the modem's
 offset, TO's offset less FROM's. The pair's shift is the mean over the channels, the curves'
-uniform prior.
+uniform prior. The same for each robust modem's chirp: its frames' chirp channel SNR (the
+Connect's reading, what the connect pick reads) onto every modem's carrier scale, its own's too.
 
 predict: each frame of FROM in the files read at TO as rate reads it (--by information: its bit
 information on TO's information curve; --by carrier: its carrier SNR plus the pair's shift on TO's
-carrier curve, odds 0 without a carrier SNR; both from --fit), per channel and SNR the mean odds
+carrier curve, odds 0 without a carrier SNR; --by chirp: its chirp's channel SNR plus the chirp's
+shift on TO's carrier curve, a frame without one left out, as the connect pick keeps the
+configured rung; all from --fit), per channel and SNR the mean odds
 over FROM's frames with a reading against TO's decoded share on the same seeds (a seed TO lacks
 is refused), marked "over" or "under" outside that share's 95 % Wilson interval; each channel's
 line sums them.
+
+A file's readings follow the outcome in the order they were added (READINGS); one of an earlier
+header, with the first two, reads the later ones as none.
 
 Exit 1: a file of another header or a line of another width, a frame given twice, a curve that is
 one setting no more (two geometries, filters or dials), a TO frame missing.
@@ -49,7 +55,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.p
 from sweep_statistics import nearest_rank, resample_indices, wilson  # noqa: E402
 
 HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,"
-          "noise,tx,snr_db,seed,decoded,residual_read,bit_information,carrier_snr_db").split(",")
+          "noise,tx,snr_db,seed,decoded,residual_read").split(",")
+READINGS = ["bit_information", "carrier_snr_db", "chirp_snr_db"]
 # One value per curve: its geometry, filter, dial and the receiver's settings.
 SETTING = ("geometry", "if_filter", "dial_hz", "pilot_spacing", "advance", "lock_error", "prior",
            "noise")
@@ -67,7 +74,7 @@ class Refused(Exception):
     pass
 
 
-Frame = collections.namedtuple("Frame", "channel snr seed decoded information carrier dial")
+Frame = collections.namedtuple("Frame", "channel snr seed decoded information carrier dial chirp")
 
 
 def number(text):
@@ -80,19 +87,23 @@ def read(paths):
     for path in paths:
         with open(path, newline="") as file:
             rows = csv.reader(file)
-            if next(rows, None) != HEADER:
+            header = next(rows, None) or []
+            readings = header[len(HEADER):]
+            if header[:len(HEADER)] != HEADER or len(readings) < 2 or readings != READINGS[
+                    :len(readings)]:
                 raise Refused(f"{path}: not robust_fer's outcomes header (with the readings)")
             for line_number, row in enumerate(rows, start=2):
-                if len(row) != len(HEADER):
-                    raise Refused(f"{path}:{line_number}: {len(row)} fields, not {len(HEADER)}")
-                line = dict(zip(HEADER, row))
+                if len(row) != len(header):
+                    raise Refused(f"{path}:{line_number}: {len(row)} fields, not {len(header)}")
+                line = dict(zip(header, row))
                 name = f"{line['rung']}/{line['tx']}"
                 setting = tuple(line[c] for c in SETTING)
                 if settings.setdefault(name, setting) != setting:
                     raise Refused(f"{path}:{line_number}: {name} at {setting} and {settings[name]}")
                 frame = Frame(line["channel"], float(line["snr_db"]), int(line["seed"]),
                               line["decoded"] == "1", number(line["bit_information"]),
-                              number(line["carrier_snr_db"]), float(line["dial_hz"]))
+                              number(line["carrier_snr_db"]), float(line["dial_hz"]),
+                              number(line.get("chirp_snr_db", "")))
                 if (name, frame.channel, frame.snr, frame.seed) in seen:
                     raise Refused(f"{path}:{line_number}: {name} frame given twice")
                 seen.add((name, frame.channel, frame.snr, frame.seed))
@@ -167,11 +178,11 @@ def interval(values):
     return nearest_rank(kept, 0.025), nearest_rank(kept, 0.975)
 
 
-def offset(frames):
-    """The AWGN frames' carrier SNR over their channel SNR: its mean, whole-seed interval and the
-    mean at each SNR (a reading that leaves the line shows there)."""
-    data = [(f.seed, f.snr, f.carrier - f.snr) for f in frames
-            if f.channel == "awgn" and f.carrier is not None]
+def offset(frames, x_of=lambda f: f.carrier):
+    """The AWGN frames' reading (their carrier SNR) over their channel SNR: its mean, whole-seed
+    interval and the mean at each SNR (a reading that leaves the line shows there)."""
+    data = [(f.seed, f.snr, x_of(f) - f.snr) for f in frames
+            if f.channel == "awgn" and x_of(f) is not None]
     if not data:
         return None
     per_seed = collections.defaultdict(lambda: [0.0, 0])
@@ -199,6 +210,10 @@ def channel_curve(frames, x_of):
 
 
 AXES = {"information": lambda f: f.information, "carrier": lambda f: f.carrier}
+# What a frame is read by on another rung's curve: one of the axes, or its chirp's channel SNR on
+# the carrier curve (the Connect's reading, for the connect pick).
+READ_BY = {**AXES, "chirp": lambda f: f.chirp}
+CURVE_OF = {"information": "information", "carrier": "carrier", "chirp": "carrier"}
 
 
 def curves_of(frames):
@@ -208,7 +223,7 @@ def curves_of(frames):
     fitted = {axis: logistic(frames, x_of) for axis, x_of in axes.items()}
     fitted["per_channel"] = {axis: {c: channel_curve([f for f in frames if f.channel == c], x_of)
                                     for c in channels} for axis, x_of in axes.items()}
-    return {**fitted, "offset": offset(frames),
+    return {**fitted, "offset": offset(frames), "chirp_offset": offset(frames, READ_BY["chirp"]),
             "frames": (sum(f.information is not None for f in frames), len(frames))}
 
 
@@ -226,10 +241,11 @@ def print_fit(name, fitted):
         print(f"- {unit}, pooled: x50 / width {text(fitted[axis])}; per channel " + ", ".join(
             f"{c} {curve[0]:.3f} / {curve[1]:.3f}" if curve else f"{c} separable"
             for c, curve in fitted["per_channel"][axis].items()))
-    if fitted["offset"]:
-        mean, (low, high), per_snr = fitted["offset"]
-        print(f"- carrier over channel SNR, AWGN: {mean:.3f} dB [{low:.3f}, {high:.3f}]; per SNR "
-              + ", ".join(f"{snr:g}: {v:.2f}" for snr, v in per_snr.items()))
+    for key, reading in (("offset", "carrier"), ("chirp_offset", "chirp")):
+        if fitted[key]:
+            mean, (low, high), per_snr = fitted[key]
+            print(f"- {reading} over channel SNR, AWGN: {mean:.3f} dB [{low:.3f}, {high:.3f}]; "
+                  "per SNR " + ", ".join(f"{snr:g}: {v:.2f}" for snr, v in per_snr.items()))
     print()
 
 
@@ -251,11 +267,13 @@ def pooled(curves, key):
     return [frames for name, frames in sorted(curves.items()) if modem(name) == key]
 
 
-def shift(sources, targets):
-    """({channel: (dB, pairs)}, their mean): FROM's curves' carrier SNR onto TO's scale (shift, in
-    the module's notes); AWGN's pairs are None (the offsets'). Frames pair on one channel, SNR,
-    seed and dial. The mean is None unless all four channels gave one (a channel where TO never
-    decides, or never fails, has no weight: the curves' uniform prior needs every channel)."""
+def shift(sources, targets, by="carrier"):
+    """({channel: (dB, pairs)}, their mean): FROM's curves' carrier SNR (by chirp: their chirp's
+    channel SNR) onto TO's carrier scale (shift, in the module's notes); AWGN's pairs are None (the
+    offsets'). Frames pair on one channel, SNR, seed and dial. The mean is None unless all four
+    channels gave one (a channel where TO never decides, or never fails, has no weight: the curves'
+    uniform prior needs every channel)."""
+    x_of = READ_BY[by]
     sums = collections.defaultdict(lambda: [0.0, 0.0, 0])
     for frames_to in targets:
         own = {(f.channel, f.snr, f.seed, f.dial): f for f in frames_to
@@ -263,8 +281,8 @@ def shift(sources, targets):
         points = collections.defaultdict(list)
         for f in itertools.chain.from_iterable(sources):
             to = own.get((f.channel, f.snr, f.seed, f.dial))
-            if f.carrier is not None and to:
-                points[f.channel, f.snr].append((to.carrier - f.carrier, to.decoded))
+            if x_of(f) is not None and to:
+                points[f.channel, f.snr].append((to.carrier - x_of(f), to.decoded))
         for (channel, _), pairs in points.items():
             share = sum(d for _, d in pairs) / len(pairs)
             weight = share * (1.0 - share)
@@ -272,8 +290,8 @@ def shift(sources, targets):
                                    len(pairs))):
                 sums[channel][k] += v
     channels = {c: (t[0] / t[1], t[2]) for c, t in sums.items() if t[1] > 0.0}
-    offset_from, offset_to = (offset(list(itertools.chain.from_iterable(c)))
-                              for c in (sources, targets))
+    offset_from = offset(list(itertools.chain.from_iterable(sources)), x_of)
+    offset_to = offset(list(itertools.chain.from_iterable(targets)))
     if offset_from and offset_to:
         channels["awgn"] = (offset_to[0] - offset_from[0], None)
     if not channels:
@@ -282,52 +300,60 @@ def shift(sources, targets):
     return channels, (sum(v[0] for v in channels.values()) / len(channels) if complete else None)
 
 
-def pair_shift(curves, source, target):
+def pair_shift(curves, source, target, by="carrier"):
     """The shift rate reads curve SOURCE at TARGET through: its modem's to TARGET's modem's."""
-    return shift(pooled(curves, modem(source)), pooled(curves, modem(target)))
+    return shift(pooled(curves, modem(source)), pooled(curves, modem(target)), by)
 
 
 def print_shifts(curves):
     keys = sorted({modem(name) for name in curves})
-    for source, target in itertools.permutations(keys, 2):
-        ofdm = [k[0].startswith("OFDM") for k in (source, target)]
-        if source[0] == target[0] or all(ofdm):
-            continue  # rate carries readings only across a modem change that is not OFDM to OFDM
-        found = shift(pooled(curves, source), pooled(curves, target))
+    carried = [(s, t, "carrier") for s, t in itertools.permutations(keys, 2)
+               if s[1] == t[1] and not all(k[0].startswith("OFDM") for k in (s, t))]
+    # rate carries a carrier SNR only across a modem change that is not OFDM to OFDM; a chirp's
+    # reading (a robust modem's: the Connect's) onto every modem's carrier scale, its own's too.
+    chirped = [(s, t, "chirp") for s, t in itertools.product(keys, keys)
+               if s[1] == t[1] and any(f.chirp is not None for c in pooled(curves, s) for f in c)]
+    for source, target, by in carried + chirped:
+        found = shift(pooled(curves, source), pooled(curves, target), by)
         if found:
             channels, mean = found
             missing = [c for c in CHANNELS if c not in channels]
             total = f"{mean:+.2f} dB (mean of 4)" if mean is not None else (
                 "incomplete, missing " + ", ".join(missing))
-            print(f"- {'/'.join(source)} to {'/'.join(target)}: {total}; " + ", ".join(
+            reading = " chirp" if by == "chirp" else ""
+            print(f"- {'/'.join(source)}{reading} to {'/'.join(target)}: {total}; " + ", ".join(
                 f"{c} {channels[c][0]:+.2f} ({channels[c][1] or 'offsets'})"
                 for c in CHANNELS if c in channels))
 
 
 def target_curve(frames, by):
-    """TO's pooled curve (x50, width) on the axis FROM is read by: all a prediction needs, so a
+    """TO's pooled curve (x50, width) on the axis FROM is read on: all a prediction needs, so a
     separable curve on the other axis refuses nothing."""
-    return logistic(frames, AXES[by], False)
+    return logistic(frames, AXES[CURVE_OF[by]], False)
 
 
-def odds(curve_to, by, frame, carrier_shift):
-    """FROM's frame read at TO's curve, as rate::decodeOdds reads it: None without a reading (rate
-    never sees the frame), 0 by carrier without a carrier SNR (no payload symbol heard)."""
+def odds(curve_to, by, frame, shift_db):
+    """FROM's frame read at TO's curve, as rate reads it: None without a reading (rate never sees
+    the frame) or, by chirp, without a chirp of its own (the connect pick keeps the configured
+    rung); 0 by carrier without a carrier SNR (no payload symbol heard)."""
     if frame.information is None:
         return None
     if by == "information":
         return at(curve_to, frame.information)
-    return 0.0 if frame.carrier is None else at(curve_to, frame.carrier + carrier_shift)
+    x = READ_BY[by](frame)
+    if x is None:
+        return None if by == "chirp" else 0.0
+    return at(curve_to, x + shift_db)
 
 
-def predictions(curves, curve_to, by, source, target, carrier_shift=None):
+def predictions(curves, curve_to, by, source, target, shift_db=None):
     """[(channel, snr, seeds, predicted, decoded)] at every point both curves have, over FROM's
     frames with a reading there."""
     targets = {(f.channel, f.snr, f.seed, f.dial): f.decoded for f in curves[target]}
     shared = {key[:2] for key in targets}
     points = collections.defaultdict(list)
     for frame in curves[source]:
-        p = odds(curve_to, by, frame, carrier_shift)
+        p = odds(curve_to, by, frame, shift_db)
         key = (frame.channel, frame.snr, frame.seed, frame.dial)
         if p is None or key[:2] not in shared:
             continue
@@ -371,19 +397,19 @@ def run(args):
     head = args[1:9]
     options = dict(zip(head[0::2], head[1::2])) if args[:1] == ["predict"] else {}
     if len(args) < 10 or set(options) != {"--by", "--from", "--to", "--fit"} or options[
-            "--by"] not in ("information", "carrier"):
+            "--by"] not in READ_BY:
         print(__doc__, file=sys.stderr)
         return 2
     fit_curves = read(options["--fit"].split(","))
     source, target, by = options["--from"], options["--to"], options["--by"]
     if source not in fit_curves or target not in fit_curves:
         raise Refused("--fit holds no frames of --from or --to")
-    found = by == "carrier" and pair_shift(fit_curves, source, target)
-    if by == "carrier" and (not found or found[1] is None):
-        raise Refused(f"--fit gives no four-channel shift from {source} to {target}")
-    carrier_shift = found[1] if found else None
+    found = by != "information" and pair_shift(fit_curves, source, target, by)
+    if by != "information" and (not found or found[1] is None):
+        raise Refused(f"--fit gives no four-channel {by} shift from {source} to {target}")
+    shift_db = found[1] if found else None
     curve_to = target_curve(fit_curves[target], by)
-    print_predictions(predictions(read(args[9:]), curve_to, by, source, target, carrier_shift), by,
+    print_predictions(predictions(read(args[9:]), curve_to, by, source, target, shift_db), by,
                       source, target)
     return 0
 

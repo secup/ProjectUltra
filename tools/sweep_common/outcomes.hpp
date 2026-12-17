@@ -5,11 +5,13 @@
 // frame (rung, geometry, channel, IF filter, dial, pilot spacing, the window's advance as read
 // and the lock error, prior, TX, SNR, seed) is a column, and each run's lines carry a run id. A
 // file holding another header is refused, never mixed. ofdm_fer and robust_fer write it. The last
-// two columns are the frame's reading through rx, what rate's decode curves are fitted on
-// (tools/robust_fer/rate_curves.py): empty where there is none (ofdm_fer reads none).
+// three columns are the frame's reading through rx, what rate's decode curves are fitted on and
+// read by (tools/robust_fer/rate_curves.py): empty where there is none (an OFDM member has no
+// chirp of its own).
 
 #include <cstdint>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -18,17 +20,20 @@ namespace ultra::sweep {
 
 inline constexpr const char* kOutcomesHeader =
     "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,"
-    "snr_db,seed,decoded,residual_read,bit_information,carrier_snr_db";
+    "snr_db,seed,decoded,residual_read,bit_information,carrier_snr_db,chirp_snr_db";
 
 // A frame's outcome bits.
 inline constexpr std::uint8_t kFrameDecoded = 1;
 inline constexpr std::uint8_t kFrameResidualRead = 2;
 
 // A frame's reading as rx reports it (rx::FrameEvidence), at the frame's own shape: its soft bits'
-// information per coded bit as first read, and its carrier SNR (-inf: none, written empty).
+// information per coded bit as first read, its carrier SNR (-inf: none, written empty) and its
+// chirp's channel SNR (the chirp's power over the floor before it, what a Connect is picked on;
+// NaN: no chirp of its own, written empty).
 struct FrameReading {
     double bit_information;
     double carrier_snr_db;
+    double chirp_snr_db = std::numeric_limits<double>::quiet_NaN();
 };
 
 // One point's columns before its frames: every input but the seed, as the row prints them.

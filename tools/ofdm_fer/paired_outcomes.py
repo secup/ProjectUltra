@@ -63,9 +63,10 @@ from sweep_statistics import (RESAMPLES, Curve, interval_95, nearest_rank,  # no
 
 HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,"
           "noise,tx,snr_db,seed,decoded,residual_read").split(",")
-# The frame's reading through rx, appended after the outcome (robust_fer's; ofdm_fer's are empty).
-# A file of the header before them pairs alike: the columns above are all a pairing reads.
-READING = ["bit_information", "carrier_snr_db"]
+# The frame's readings through rx, appended after the outcome in the order they were added. A file
+# of an earlier header (without them, or without the later ones) pairs alike: the columns above are
+# all a pairing reads.
+READING = ["bit_information", "carrier_snr_db", "chirp_snr_db"]
 ARM_COLUMNS = ("noise", "tx")
 
 
@@ -114,7 +115,8 @@ def read(paths, arms, by, columns):
         with open(path, newline="") as file:
             rows = csv.reader(file)
             header = next(rows, None)
-            if header not in (HEADER, HEADER + READING):
+            if header is None or header[:len(HEADER)] != HEADER or header[len(HEADER):] != READING[
+                    :len(header) - len(HEADER)]:
                 fail(f"{path}: not ofdm_fer's outcomes header")
             for number, row in enumerate(rows, start=2):
                 if len(row) != len(header):
