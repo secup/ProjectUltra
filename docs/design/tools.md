@@ -957,8 +957,11 @@ report must agree with the pick or fixed setting for that seed, even on a
 failed transfer. A nonempty histogram or a delivery requires a first report.
 When both arms received a pick for the same cell and seed, those picks must
 agree. An unheard reply still counts as a failed call in the comparison.
-The identical-call check also compares this observation to the sender's
-first `data_sent` in the station log when available.
+With station logs, the identical-call check verifies `connect_s` against the
+caller's first `connected` event on the air clock, even before any DATA.
+The answerer can connect while its reply goes unheard. The caller's log
+establishes receipt and its time, but omits the rung at connection. The
+first `data_sent` in that log independently checks `first_sent_rung`.
 
 Both this report and the identical-call check read the audit even if the sweep's
 exit was ignored. Each audited cell must cover all seeds, pass each hard check

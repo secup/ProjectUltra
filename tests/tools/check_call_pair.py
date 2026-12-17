@@ -23,11 +23,15 @@ def rows(path):
 SENDERS = {"ab": "A", "ba": "B"}
 
 
-def verdict_time(events, clock_ppm, sender_station):
+def card_rates(clock_ppm):
     # The relative clock error is shared equally, A slow and B fast for +ppm.
     half_offset = clock_ppm * 0.5e-6
     rates = {"A": 1 - half_offset, "B": 1 + half_offset}
     require(min(rates.values()) > 0, "invalid clock rate")
+    return rates
+
+
+def verdict_time(events, rates, sender_station):
     sender = None
     receiver = None
     disconnect = None
@@ -52,12 +56,22 @@ def verdict_time(events, clock_ppm, sender_station):
     return max(sender, receiver)
 
 
-def check_evidence(events, call, credit, summary, name):
-    sender = SENDERS[summary["direction"]]
+def check_start(events, call, sender, rates, name):
+    # The answerer can connect even if its reply is lost. Only the caller's
+    # own event establishes that it received the answer.
+    at = next((int(row["sample"]) for row in events
+               if row["station"] == sender and row["event"] == "connected"), None)
+    require((at is not None) == bool(call["connect_s"]), name + " caller connection disagrees")
+    if at is not None:
+        require(abs(float(call["connect_s"]) * 48000 - at / rates[sender]) < 0.5,
+                name + " wrong connection time")
     if "first_sent_rung" in call:
         first = next((row["rung"] for row in events
                       if row["station"] == sender and row["event"] == "data_sent"), "")
         require(first == call["first_sent_rung"], name + " first DATA rung disagrees with log")
+
+
+def check_delivery(events, credit, sender, name):
     # The logs do not say whether the received file matched the original.
     if credit == 0:
         return
@@ -88,7 +102,7 @@ def check_settings(a, b):
     clock_ppm = float(a["clock_ppm"])
     require(timeout > 0 and math.isfinite(clock_ppm), "invalid clocks")
     require(int(a["file_bytes"]) > 0 and int(a["seeds"]) >= 5, "invalid plan")
-    return timeout, clock_ppm
+    return timeout, card_rates(clock_ppm), SENDERS[a["direction"]]
 
 
 def check_logs(hold, commands, name, logged, audited):
@@ -125,7 +139,7 @@ def check_pair(hold, commands):
     index = 0
     statuses = set()
     for position, (a, b) in enumerate(zip(left, right)):
-        timeout, clock_ppm = check_settings(a, b)
+        timeout, rates, sender = check_settings(a, b)
         first = int(a["first_seed"])
         count = int(a["seeds"])
         cell = calls[index:index + count]
@@ -148,8 +162,9 @@ def check_pair(hold, commands):
             check_logs(hold, commands, name, logged, status == "clean")
             if logged:
                 events = rows(hold / name)
-                check_evidence(events, call, credit, a, name)
-                end = verdict_time(events, clock_ppm, SENDERS[a["direction"]])
+                check_start(events, call, sender, rates, name)
+                check_delivery(events, credit, sender, name)
+                end = verdict_time(events, rates, sender)
                 elapsed_samples = seconds * 48000
                 if end is None:
                     require(abs(elapsed_samples - timeout) < 0.5, name + " wrong timeout")
