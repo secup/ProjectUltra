@@ -291,6 +291,7 @@ SceneStations stationsOf(const TransferCell& cell, const Scene& scene,
             stationSettings(scene.callsigns[i], configs[i], seed + i * 0x5EED);
         settings.data_rung = cell.first_rung;
         settings.ofdm_rate = cell.ofdm_rate;
+        settings.receiver_commands = cell.receiver_commands;
         if (i == scene.calls.front().callee) settings.scripted_ofdm_wishes = cell.wishes;
         settings.short_attempts = cell.short_attempts.at(callsIn(scene, i) ? 0 : 1);
         settings.trace_capacity = kTraceCapacity;

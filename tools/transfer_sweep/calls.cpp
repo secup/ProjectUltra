@@ -250,6 +250,7 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
     }
     plan.cell.first_rung = RungCode{static_cast<std::uint8_t>(*code)};
     if (plan.arm == "commands") plan.cell.ofdm_rate = provisionalOfdmPolicy();
+    plan.cell.receiver_commands = plan.arm == "commands";
     return std::nullopt;
 }
 

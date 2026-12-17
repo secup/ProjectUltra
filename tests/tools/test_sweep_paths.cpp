@@ -274,7 +274,10 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
     CHECK(plan.cells.size() == 1);
     if (plan.cells.size() != 1) return;
     const auto& scripted = plan.cells.front();
-    CHECK(!scripted.ofdm_rate && scripted.wishes.size() == 1);
+    CHECK(!scripted.ofdm_rate && !scripted.receiver_commands && scripted.wishes.size() == 1);
+    Plan commands;
+    CHECK(!configureCalls(commands, {{"arm", "commands"}, {"rung", "4"}, {"out", "unused"}}));
+    CHECK(commands.cell.ofdm_rate && commands.cell.receiver_commands);
     TransferCell hold = scripted;
     hold.wishes.clear();
     const auto a = runTransfer(hold, 1001);
