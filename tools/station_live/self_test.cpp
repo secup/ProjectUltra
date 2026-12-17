@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "base/sample_time.hpp"
+#include "engine/station_core.hpp"
 #include "station_live/plan.hpp"
 
 namespace ultra::live {
@@ -21,6 +23,29 @@ void expect(bool ok, const char* what) {
 bool refused(const std::vector<std::string>& args) {
     std::string error;
     return !planOf(args, error) && !error.empty();
+}
+
+// The duty meter's window and the rig's limit: none unless the operator enters part of one.
+void dutyChecks() {
+    std::string error;
+    const auto plain = planOf({"--me", "VE2ABC"}, error);
+    expect(plain && !plain->settings.duty_limit &&
+               plain->settings.duty_window == engine::kDefaultDutyWindow,
+           "no duty limit by default, a five-minute meter");
+    const auto rated =
+        planOf({"--me", "VE2ABC", "--duty-limit-pct", "50", "--duty-window-min", "10"}, error);
+    expect(rated && rated->settings.duty_limit && rated->settings.duty_limit->fraction == 0.5 &&
+               rated->settings.duty_window == SampleTime{600} * 48000 &&
+               rated->settings.duty_limit->longest == rated->settings.duty_window,
+           "a 50 % limit over ten minutes, its longest key-down the window");
+    const auto longest = planOf({"--me", "VE2ABC", "--duty-longest-s", "30"}, error);
+    expect(longest && longest->settings.duty_limit &&
+               longest->settings.duty_limit->fraction == 1.0 &&
+               longest->settings.duty_limit->longest == SampleTime{30} * 48000,
+           "a longest key-down alone, at 100 %");
+    expect(refused({"--me", "VE2ABC", "--duty-limit-pct", "0"}), "a duty limit of 0 %");
+    expect(refused({"--me", "VE2ABC", "--duty-limit-pct", "150"}), "a duty limit above 100 %");
+    expect(refused({"--me", "VE2ABC", "--duty-window-min", "0.5"}), "a window under a minute");
 }
 
 }  // namespace
@@ -54,6 +79,7 @@ int selfTest() {
     expect(refused({"--me", "VE2ABC", "--input-latency-ms", "900", "--output-latency-ms", "900"}),
            "latencies past the answer envelope");
     expect(refused({"--me", "VE2ABC", "--peak", "1.5"}), "a peak above full scale");
+    dutyChecks();
     std::cout << (failures == 0 ? "self-test passed\n" : "self-test FAILED\n");
     return failures;
 }
