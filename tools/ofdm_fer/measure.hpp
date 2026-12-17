@@ -29,6 +29,8 @@ struct Point {
     // resoft: each frame's FrameResult::reliability (none: never reached the decoder); empty
     // when no frame had one.
     std::vector<std::optional<FrameReliability>> reliability;
+    // Each frame's reading (FrameResult's), none for a frame never read; empty when no frame was.
+    std::vector<std::optional<sweep::FrameReading>> readings;
 };
 
 using sweep::kFrameDecoded;  // a frame's outcome bits (sweep_common/outcomes.hpp)

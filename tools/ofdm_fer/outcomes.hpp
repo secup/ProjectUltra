@@ -38,9 +38,10 @@ class Outcomes {
     bool ok() const { return outcomes_.ok() && !failed_; }
 
     // One line a frame: frame f is seed first_seed + f, its bits kFrameDecoded |
-    // kFrameResidualRead.
+    // kFrameResidualRead, its reading readings[f] (none past the span's end, or without a value).
     void write(const OutcomePoint& point, std::span<const std::uint8_t> frames,
-               std::uint64_t first_seed);
+               std::uint64_t first_seed,
+               std::span<const std::optional<sweep::FrameReading>> readings);
 
     // resoft: `frames` frames' reliability lines (FrameReliability; a frame past the span's end
     // or without a value never reached the decoder), frame f seed first_seed + f.

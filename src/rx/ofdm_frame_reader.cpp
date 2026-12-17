@@ -37,21 +37,6 @@ std::vector<OfdmCandidate> inOrder(std::span<const OfdmCandidate> candidates,
     return out;
 }
 
-// The LTS meter (rx.md, OFDM step 4): the band's signal per bin over its noise per bin. A
-// carrier's pair mean holds its channel and half its noise (LtsReading), so its signal reads
-// |mean|^2 - noise / 2; the band's is the ratio of the sums.
-double carrierSnrDb(const phy::LtsReading& lts, std::span<const double> noise) {
-    constexpr double kNone = -std::numeric_limits<double>::infinity();
-    if (!lts.heard || noise.empty() || noise.size() != lts.channel.size()) return kNone;
-    double signal = 0.0;
-    double floor = 0.0;
-    for (std::size_t c = 0; c < noise.size(); ++c) {
-        signal += static_cast<double>(std::norm(lts.channel[c])) - noise[c] / 2.0;
-        floor += noise[c];
-    }
-    return phy::carrierSnrDb(signal, floor);
-}
-
 }  // namespace
 
 OfdmFrameReader::OfdmFrameReader(phy::OfdmFrontEnd& front_end,
@@ -152,7 +137,7 @@ bool OfdmFrameReader::readSoftCells(Grid& grid, std::size_t candidate, OfdmDecod
     const std::size_t carriers = tables.shape.geometry.carriers;
     if (!lts.heard || noise.size() != carriers) return false;
     // The LTS floor belongs to this grid. Data residuals below are candidate-specific.
-    if (!grid.carrier_snr_db) grid.carrier_snr_db = carrierSnrDb(lts, noise);
+    if (!grid.carrier_snr_db) grid.carrier_snr_db = phy::ltsCarrierSnrDb(lts, noise);
     if (which == OfdmDecode::Primary && candidate == named_)
         decision_.carrier_snr_db = *grid.carrier_snr_db;
     // Each read uses the same snapshot. Keep the named primary for a refusal and

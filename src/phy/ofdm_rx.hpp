@@ -152,6 +152,12 @@ LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, do
 // finite): the frame has no noise reading, which is not a reading of zero (digital silence is).
 std::vector<double> noisePerCarrier(const LtsReading& lts);
 
+// The LTS meter (rx.md, OFDM step 4): the band's signal per bin over its noise per bin, in dB, from
+// the pair's reading and its noise (noisePerCarrier). A carrier's pair mean holds its channel and
+// half its noise (LtsReading), so its signal reads |mean|^2 - noise / 2; the band's is the ratio
+// of the sums. -inf with the pair unheard or no noise reading for every carrier.
+double ltsCarrierSnrDb(const LtsReading& lts, std::span<const double> noise);
+
 // The same segmentation over several readings per carrier: sums[k] the sum of carrier k's
 // counts[k] exponential readings of its noise, the share's law Beta(K_in, K - K_in) over the
 // readings' counts. Each carrier reads its piece's mean per reading, less the piece's share of

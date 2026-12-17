@@ -315,7 +315,7 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
                                .noise = noiseName(plan.noise),
                                .tx = arm.name,
                                .snr_db = snr_text};
-    outcomes.write(columns, point.frames, plan.seed);
+    outcomes.write(columns, point.frames, plan.seed, point.readings);
     outcomes.writeReliability(columns, point.reliability, point.frames.size(), plan.seed);
     if (!outcomes.ok()) return std::nullopt;
     return fer;

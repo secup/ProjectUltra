@@ -446,8 +446,10 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 - `--outcomes FILE`: every frame's outcome appended to FILE as a CSV line (`run,rung,geometry,
   channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,snr_db,seed,decoded,
   residual_read,bit_information,carrier_snr_db`: run is the invocation's own id, every input as
-  given, the advance as the grid read it, the last two robust_fer's reading of the frame through
-  rx, empty here; a header starts a new file), so arms run on the
+  given, the advance as the grid read it, the last two the frame's reading as rx's OfdmDecision
+  gives it: the first read's soft bits' information per coded bit (phy::bitInformation) and the
+  LTS meter (`phy::ltsCarrierSnrDb`, rx's one function, empty with the pair unheard), both empty
+  for a frame never read; a header starts a new file), so arms run on the
   same seeds can be compared frame by frame, not only as totals. A file that cannot be opened,
   or holds another header, exits 4 before the table's header and any frame, and is left as it
   was; a write, flush or close that fails exits 4. The header is read through one stream and

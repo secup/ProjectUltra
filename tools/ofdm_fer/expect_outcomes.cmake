@@ -1,4 +1,5 @@
-# ofdm_fer --outcomes: the header once, then one line a frame, its reading columns empty. Two runs of the same settings
+# ofdm_fer --outcomes: the header once, then one line a frame with its reading (rx's: the first
+# read's bit information and the LTS meter). Two runs of the same settings
 # append the same seeds in order under two run ids, each run's decoded total is the row's; a run
 # at another dial differs in its dial column alone; a long file is appended to, its bytes kept as
 # the prefix; a file with another header, or one that cannot be opened, is refused (exit 4)
@@ -42,8 +43,9 @@ foreach(r 0 1 2)
     list(GET cells 13 seed)
     list(GET cells 14 frame_decoded)
     math(EXPR want "1 + ${f}")
-    if(NOT line MATCHES ",,$")
-      message(FATAL_ERROR "run ${r} frame ${f}: a reading, but ofdm_fer reads none: ${line}")
+    # rx's reading at 30 dB: the first read's bit information and the LTS meter, both numbers.
+    if(NOT line MATCHES ",[0-9.]+,-?[0-9.]+$")
+      message(FATAL_ERROR "run ${r} frame ${f}: no reading (bit information, carrier SNR): ${line}")
     endif()
     if(NOT seed EQUAL want)
       message(FATAL_ERROR "run ${r} frame ${f}: seed ${seed}, expected ${want}")
