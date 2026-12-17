@@ -79,10 +79,7 @@ double holdPeak(std::vector<float>& audio, double peak) {
     return gain;
 }
 
-namespace {
-
-// A frame's settings at `rung`'s held clip and limit on the geometry.
-OfdmAirSettings settingsAt(const phy::OfdmGeometry& geometry, RungCode rung, double peak) {
+OfdmAirSettings ofdmAirSettings(const phy::OfdmGeometry& geometry, RungCode rung, double peak) {
     const std::optional<OfdmClip> clip = ofdmClip(geometry, rung);
     if (!clip) throw std::invalid_argument("tx::ofdmBurst: not an OFDM rung of the geometry");
     return {.peak = limitLevel(geometry, peak),
@@ -93,26 +90,25 @@ OfdmAirSettings settingsAt(const phy::OfdmGeometry& geometry, RungCode rung, dou
             .final_limit = clip->limit};
 }
 
-}  // namespace
-
 OfdmFrameOnAir ofdmBurstHead(const phy::OfdmTables& tables, RungCode rung,
                              const OfdmBurstAirs& airs, sync::ChirpOrder order, double peak) {
     const phy::OfdmGeometry& geometry = tables.shape.geometry;
     const std::size_t lts = ltsSamples(geometry);
     if (airs.descriptor.empty()) {
         assert(!airs.members.empty());
-        return headOf(ofdmKeyDown(tables, airs.members[0], order, settingsAt(geometry, rung, peak)),
-                      lts);
+        return headOf(
+            ofdmKeyDown(tables, airs.members[0], order, ofdmAirSettings(geometry, rung, peak)),
+            lts);
     }
     const phy::OfdmTables head = phy::ofdmTables(ofdmDescriptorShape(geometry).shape);
     return headOf(
-        ofdmKeyDown(head, airs.descriptor, order, settingsAt(geometry, kDescriptorRung, peak)),
+        ofdmKeyDown(head, airs.descriptor, order, ofdmAirSettings(geometry, kDescriptorRung, peak)),
         lts);
 }
 
 OfdmFrameOnAir ofdmBurstMember(const phy::OfdmTables& tables, RungCode rung,
                                std::span<const std::uint8_t> air, double peak) {
-    return ofdmFrameOnAir(tables, air, settingsAt(tables.shape.geometry, rung, peak));
+    return ofdmFrameOnAir(tables, air, ofdmAirSettings(tables.shape.geometry, rung, peak));
 }
 
 OfdmBurst assembleBurst(const phy::OfdmShape& member, std::span<const OfdmFrameOnAir> frames,

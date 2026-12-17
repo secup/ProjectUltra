@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -117,6 +118,11 @@ struct FrameResult {
     // resoft: the first read and its re-read (FrameReliability); none: the decoder was never
     // reached (NoRead).
     std::optional<FrameReliability> reliability{};
+    // The frame's reading as rx's OfdmDecision gives it: the LTS meter (phy::ltsCarrierSnrDb,
+    // -inf: the pair unheard) and the first read's soft bits' information per coded bit
+    // (phy::bitInformation; NaN: never read).
+    double carrier_snr_db = -std::numeric_limits<double>::infinity();
+    double bit_information = std::numeric_limits<double>::quiet_NaN();
 };
 
 // Builds the setup's tables and codec once; run() is then a function of the seed alone.

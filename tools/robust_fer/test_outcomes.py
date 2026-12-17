@@ -2,8 +2,9 @@
 """robust_fer --outcomes against its own rows: two arms on the same seeds (DQPSK R1/4 on AWGN at a
 point between none and all decoded, and a point that decodes all), each point's lines in the file
 counting what its row prints, frame f at seed + f, each decoded frame with its reading (bit
-information in [0, 1] and a carrier SNR that follows the channel's: 7 dB more at 3 dB than at -4
-dB, within 1), and tools/ofdm_fer/paired_outcomes.py pairing the two arms frame by frame; two arms
+information in [0, 1], a carrier SNR that follows the channel's: 7 dB more at 3 dB than at -4
+dB, within 1, and its chirp's channel SNR, the same and within 1 dB of the channel's), and
+tools/ofdm_fer/paired_outcomes.py pairing the two arms frame by frame; two arms
 at different card clocks are two settings, never paired.
 
 Usage: test_outcomes.py ROBUST_FER PAIRED_OUTCOMES WORK_DIR"""
@@ -22,18 +23,25 @@ def fail(message):
 
 
 def check_readings(rows):
-    """Every decoded frame has its reading, in range; the carrier SNR follows the channel's."""
-    carriers = {snr: [] for snr in SNRS}
+    """Every decoded frame has its reading, in range; the carrier SNR and the chirp's channel SNR
+    follow the channel's, the chirp's within 1 dB of it."""
+    readings = {k: {snr: [] for snr in SNRS} for k in ("carrier_snr_db", "chirp_snr_db")}
     for r in rows:
-        if r["decoded"] == "1" and "" in (r["bit_information"], r["carrier_snr_db"]):
+        if r["decoded"] == "1" and "" in (r["bit_information"], r["carrier_snr_db"],
+                                          r["chirp_snr_db"]):
             fail(f"a decoded frame without its reading: {r}")
         if r["bit_information"] and not 0.0 <= float(r["bit_information"]) <= 1.0:
             fail(f"bit information {r['bit_information']} outside [0, 1]")
-        if r["carrier_snr_db"]:
-            carriers[r["snr_db"]].append(float(r["carrier_snr_db"]))
-    low, high = (sum(c) / len(c) for c in (carriers[SNRS[0]], carriers[SNRS[1]]))
-    if abs(high - low - 7.0) > 1.0:
-        fail(f"carrier SNR {low:.2f} dB at {SNRS[0]} dB and {high:.2f} at {SNRS[1]}: not 7 dB apart")
+        for k, by_snr in readings.items():
+            if r[k]:
+                by_snr[r["snr_db"]].append(float(r[k]))
+    for k, by_snr in readings.items():
+        low, high = (sum(c) / len(c) for c in (by_snr[SNRS[0]], by_snr[SNRS[1]]))
+        if abs(high - low - 7.0) > 1.0:
+            fail(f"{k} {low:.2f} dB at {SNRS[0]} dB and {high:.2f} at {SNRS[1]}: not 7 dB apart")
+    chirp = readings["chirp_snr_db"]
+    if any(abs(sum(chirp[s]) / len(chirp[s]) - float(s)) > 1.0 for s in SNRS):
+        fail(f"the chirp's channel SNR off its channel's: {chirp}")
 
 
 def main():

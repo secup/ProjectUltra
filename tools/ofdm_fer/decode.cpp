@@ -12,6 +12,7 @@
 #include "base/bits.hpp"
 #include "ofdm_fer/genie.hpp"
 #include "phy/ofdm_soft_data.hpp"
+#include "phy/soft_bits.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -195,6 +196,7 @@ void decodeHeard(const FrameDecoder& decoder, const Heard& heard,
     if (redecode == Redecode::Soft) read.posterior.assign(tables.shape.air_bits, 0.0F);
     const auto first = readOnce(decoder, heard, heard.data, sent, read);
     if (!first) return;
+    result.bit_information = phy::bitInformation(read.llrs);
     result.decoded = first->stop == fec::DecodeStop::Accepted;
     result.iterations = first->iterations;
     // A soft bit with no information re-reads nothing (rx skips NoEnergy).

@@ -160,6 +160,10 @@ bool readNumber(const std::string& key, const std::string& value, Plan& plan) {
 
 // --tx-clip C: a clip ratio peak control supports (tx::isValid's range).
 bool readClip(const std::string& value, Plan& plan) {
+    if (value == "station") {
+        plan.tx_station = true;
+        return true;
+    }
     const std::optional<double> clip = number(value);
     if (!clip || !(*clip >= tx::kMinClipRatio && *clip <= tx::kMaxClipRatio)) return false;
     plan.tx_clip = clip;

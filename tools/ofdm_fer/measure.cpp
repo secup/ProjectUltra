@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -38,6 +39,11 @@ void record(std::uint64_t f, const FrameResult& result, Point& point, PerFrame& 
     if (result.reliability) {
         point.reliability.resize(point.frames.size());
         point.reliability[f] = result.reliability;
+    }
+    if (std::isfinite(result.bit_information)) {
+        point.readings.resize(point.frames.size());
+        point.readings[f] = sweep::FrameReading{.bit_information = result.bit_information,
+                                                .carrier_snr_db = result.carrier_snr_db};
     }
     if (result.symbol_error.empty()) return;
     point.symbol_error.resize(std::max(point.symbol_error.size(), result.symbol_error.size()), 0.0);

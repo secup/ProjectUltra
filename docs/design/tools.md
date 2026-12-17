@@ -377,7 +377,7 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
          [--noise truth|read|flat|residual] [--estimate read|truth|oracle|redecode|resoft]
          [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
          [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
-         [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C]
+         [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C|station]
          [--frame-cells N] [--cp N] [--clock-ppm P] [--observations N]
          [--extrinsic-scale A] [--reliability FILE]
 ```
@@ -445,16 +445,19 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   edges and dial unrounded), so a row can be run again.
 - `--outcomes FILE`: every frame's outcome appended to FILE as a CSV line (`run,rung,geometry,
   channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,snr_db,seed,decoded,
-  residual_read,bit_information,carrier_snr_db`: run is the invocation's own id, every input as
-  given, the advance as the grid read it, the last two robust_fer's reading of the frame through
-  rx, empty here; a header starts a new file), so arms run on the
+  residual_read,bit_information,carrier_snr_db,chirp_snr_db`: run is the invocation's own id,
+  every input as given, the advance as the grid read it, then the frame's reading as rx's
+  OfdmDecision gives it: the first read's soft bits' information per coded bit
+  (phy::bitInformation) and the LTS meter (`phy::ltsCarrierSnrDb`, rx's one function, empty with
+  the pair unheard), both empty for a frame never read, and the chirp's channel SNR always empty (a
+  member has no chirp of its own); a header starts a new file), so arms run on the
   same seeds can be compared frame by frame, not only as totals. A file that cannot be opened,
   or holds another header, exits 4 before the table's header and any frame, and is left as it
   was; a write, flush or close that fails exits 4. The header is read through one stream and
   closed before another appends (a stream that reads then writes needs a reposition between, C11
   7.21.5.3; MSVC's runtime dropped the rows without one), in binary, so every platform writes LF.
   `residual_read` is 1 when the residuals covered at least one carrier. `tx` is `phy` without
-  `--tx-clip`, else the arm (`plain`, `clipC`). A file of an older header (before `tx`, before the
+  `--tx-clip`, else the arm (`plain`, `clipC`, `station`). A file of an older header (before `tx`, before the
   advance and lock error, or before the readings) is refused for appending; `paired_outcomes.py`
   pairs files with the readings and without them alike.
 - `--tx-clip C` (0.5..10, tx's supported clip range): the transmitter's frame instead of phy's
@@ -465,7 +468,10 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
   Two more columns: the data cells' coherent Es/N0 as delivered (per carrier, the filter's
   response inside it) and that coherent power over their distortion (data SDR, dB), which decodes
   nothing: the clip's noise, on the data cells alone, where rx's LTS and pilot noise readings do
-  not see it. `--noise
+  not see it. `--tx-clip station`: one arm, `station`, each rung as the station sends it
+  (`tx::ofdmAirSettings`: its held clip and limit, the geometry's band, the PEP at
+  `limitLevel`), on the same scale: the frames rate's carrier curves and the crossing's shifts are
+  fitted on (rate.md, The crossing and the connect pick). `--noise
   truth` prices the Doppler's ICI on the rendered frame's own cell power.
   For each rung the tool renders every TX arm once before the sweep. It takes the longest
   precursor and the longest tail separately, measured around the nominal PHY frame. Each
@@ -1180,36 +1186,54 @@ modems, use `67f2b434` and the protocol at `3fb0cbbc`.
   the frames the rows count, frame f at seed + f. Two arms built from two TX variants and run on
   the same seeds pair frame by frame in `ofdm_fer/paired_outcomes.py --by tx` (its whole-seed
   bootstrap and its one-sided bound on the 50 % point's shift); `robust_fer_writes_its_outcomes`
-  checks the lines against the rows. The last two columns are the frame's reading as rx reports it
-  (`rx::FrameEvidence`): the reported read's soft-bit information per coded bit before decoding
-  (`bit_information`; a DPSK frame its other CFO reading decoded reports that reading's) and its
-  carrier SNR (`carrier_snr_db`), from the frame's event when that
-  event is at the frame's own shape (`rate::readingOf` takes no other either); both empty for a
-  frame with no such event, the carrier SNR empty when rx heard no payload symbol. ofdm_fer
-  leaves them empty, and `paired_outcomes.py` reads files with and without them alike.
+  checks the lines against the rows. The last three columns are the frame's reading as rx reports
+  it (`rx::FrameEvidence`): the reported read's soft-bit information per coded bit before decoding
+  (`bit_information`; a DPSK frame its other CFO reading decoded reports that reading's), its
+  carrier SNR (`carrier_snr_db`) and its chirp's channel SNR (`chirp_snr_db`: the chirp's power
+  over the floor measured before it, `sync::chirpChannelSnrDb`, what a Connect is picked on), from
+  the frame's event when that event is at the frame's own shape (`rate::readingOf` takes no other
+  either); all empty for a frame with no such event, the carrier SNR empty when rx heard no
+  payload symbol; robust_fer_writes_its_outcomes checks the carrier SNR and the chirp's 7 dB apart
+  between -4 and 3 dB and the chirp's within 1 dB of the channel's. The readings follow the outcome
+  in the order they were added, and `paired_outcomes.py` and `rate_curves.py` read a file of an
+  earlier header (without them, or without the chirp's) alike, the missing ones as none.
 - **Rate's decode curves (`robust_fer/rate_curves.py`, python3 -I, stdlib).** `fit FILE...` fits
   each curve of the files (one rung and `--tx-label` arm, one setting) as rate.md's The curves
   describe: the logistic P = 1 / (1 + e^(-(x - x50) / width)) by maximum likelihood on every frame
   with a reading, in bit information and in carrier SNR, the channels pooled under a uniform prior
-  (each channel's frames weighted to one total) with each channel's own x50 and width beside, and
-  the AWGN frames' carrier SNR over their channel SNR, with each mean per SNR so a reading that
-  leaves the line shows. Intervals are whole-seed bootstraps: the first 1000 draws of the pinned
+  (each channel's frames weighted to one total) with each channel's own x50 and width beside
+("separable" where a channel's decodes split cleanly at one reading, a waterfall steeper than the
+SNR grid, as AWGN's on OFDM: shown, never used, so it refuses nothing), and
+  the AWGN frames' carrier SNR, and their chirp's channel SNR, over their channel SNR, with each
+  mean per SNR so a reading that leaves the line shows. Intervals are whole-seed bootstraps: the first 1000 draws of the pinned
   resampler (`sweep_statistics.py`), a draw whose decodes are separable counted and left out.
   `shift FILE...` gives every ordered pair of modems of one arm its carrier shift (rate's
   `kCarrierShiftDb`, rate.md, Carrying a reading over), keyed as rate keys it: every curve of a
-  modem pooled (`MODEMS`, each rung's modem); per fading channel on paired frames, on AWGN through
-  the offsets, and their mean. `predict --by information|carrier --from RUNG/ARM --to RUNG/ARM --fit
+  modem pooled (`MODEMS`: the robust rungs' modems, `ROBUST_MODEMS`, and every OFDM rung its own,
+  its held clip and limit setting its LTS reading; OFDM-to-OFDM pairs are not printed), and every
+  robust modem's chirp onto every modem's carrier scale, its own's too (the connect pick's); per
+  fading
+  channel on frames paired at one channel, SNR, seed and dial, on AWGN through the offsets, and
+  their mean only when all four channels gave one (a channel where the target never decides has
+  no weight: it is printed `incomplete, missing ...`, and `predict --by carrier` refuses it). A
+  curve is one setting: geometry, filter, dial, pilots, advance, lock error, prior and noise. `predict --by information|carrier|chirp --from RUNG/ARM --to RUNG/ARM --fit
   FILES FILE...` reads every frame of one curve at another through the curves and shift fitted on
   `--fit` (rate's `decodeOdds`: its bit information on the target's information curve, or its
   carrier SNR plus the modems' shift on the target's carrier curve, odds 0 without a carrier SNR;
-  a frame with no reading is one rate never sees) and sets the mean against the target's frames
+  by chirp, its chirp's channel SNR plus the chirp's shift on the target's carrier curve, a frame
+  without one left out, as the connect pick then keeps the configured rung; a frame with no
+  reading is one rate never sees; only the target's pooled curve on that axis is
+  fitted, so a separable curve on the other axis or of the source refuses nothing) and sets the mean against the target's frames
   on the same seeds, per channel and SNR, marking a prediction outside the decoded share's 95 %
   Wilson interval `over` or `under`, then per channel the error's range and the points marked.
   `rate_curves_self_test` (`test_rate_curves.py`) fits a curve and an offset of known truth back
   inside their intervals, checks that a channel's frame count does not move a pooled curve and
   that a pair's shift is its channels' mean, predicts one curve from another through an exact
   shift, counts a frame without a carrier SNR at odds 0, pools two curves of one modem into one
-  shift, and checks `MODEMS` against the modem robust_fer's rows name for each rung.
+  shift, checks `ROBUST_MODEMS` against the modem robust_fer's rows name for each rung and every
+  OFDM rung its own, refuses a mean with a channel missing, pairs frames only at one dial, carries
+  a chirp's reading onto a carrier scale through its own shift and predicts there, reads a file of
+  the header before the chirp as none and refuses readings out of order.
 - **Read budget (`--read-budget BOUND:READ:PASS`).** Unbudgeted by default: the receiver's
   expectation carries no `rx::ReadBudget`, and every read and pass runs. With the option it carries
   one, decode_bound BOUND and every robust modem's row at READ and PASS (whole samples at 48 kHz),

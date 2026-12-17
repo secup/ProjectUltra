@@ -21,16 +21,19 @@ bool holdsHeader(const std::string& path, const char* header) {
     return in && std::getline(in, first) && !in.eof() && first == header;
 }
 
-// A reading's two columns, ",I,C": both empty without a reading, C empty without a carrier SNR.
+// One reading's column: ",V", empty when it is not a number.
+std::string column(const char* format, double value) {
+    std::array<char, 32> text{};
+    if (std::isfinite(value)) std::snprintf(text.data(), text.size(), format, value);
+    return std::string(",") + text.data();
+}
+
+// A reading's three columns, ",I,C,H": all empty without a reading, C without a carrier SNR, H
+// without a chirp of the frame's own.
 std::string readingColumns(const std::optional<FrameReading>& reading) {
-    if (!reading) return ",,";
-    std::array<char, 64> text{};
-    if (std::isfinite(reading->carrier_snr_db))
-        std::snprintf(text.data(), text.size(), ",%.5f,%.4f", reading->bit_information,
-                      reading->carrier_snr_db);
-    else
-        std::snprintf(text.data(), text.size(), ",%.5f,", reading->bit_information);
-    return text.data();
+    if (!reading) return ",,,";
+    return column("%.5f", reading->bit_information) + column("%.4f", reading->carrier_snr_db) +
+           column("%.4f", reading->chirp_snr_db);
 }
 
 }  // namespace

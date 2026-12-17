@@ -538,8 +538,7 @@ within-carrier fades, erasures, censoring and invalid inputs.
 - **The AWGN shifts from tx.** `kCarrierShiftDb`'s AWGN terms (each modem's carrier SNR over the
   channel SNR) should come from tx's own levels (PEP, peak control, carriers) rather than a
   measurement at one TX model.
-- **The connect pick.** The rung a call starts at, from the Connect's own readings: the same
-  curves read at the Connect's modulation.
+- **The connect pick.** Proposed: The crossing and the connect pick (M5 S6).
 - **Curves per pair or per channel.** The pooled curves read AWGN low and fading high (Validation:
   2 to 3 up to 0.79 low on AWGN, the drops up to 0.48 high at the spread floors on fading). On
   AWGN the climb from rung 2 to DQPSK waits about 2 dB past where it pays: the spread-to-DQPSK
@@ -569,7 +568,7 @@ within-carrier fades, erasures, censoring and invalid inputs.
 - **Calibration on fading.** DPSK's soft bits are overconfident on fading (phy.md, Open), so
   their bit information over-reads there. The per-channel x50s still agree within 0.03, but a
   calibrated LLR would let the curves be derived rather than fitted.
-- **M5:** the crossing to OFDM using the measured per-cell information.
+- **M5:** the crossing to OFDM: proposed in The crossing and the connect pick (M5 S6).
 
 ## OFDM rate control (M5 S5, proposal for review)
 
@@ -954,3 +953,133 @@ any retained change. Use disjoint calls for selection and each final check.
   their airtime. Extend inconclusive cells. Require no regression beyond measured
   noise in any cell. The separate M5 gate is the complete wideband link at or above
   v1 in **every** cell, including crossings. A fixed-rung win cannot certify it.
+
+## The crossing and the connect pick (M5 S6, proposal for review)
+
+The link already carries a crossing: the ACK's rung field names any rung, the sender cuts each
+burst at its own rung's waveform, and a re-cut makes the change lossless (link.md, Rung changes and
+crossings). What is missing is the decision: each controller sees only its own side's rungs
+(`decodeOdds` is 0 for an OFDM target, `OfdmController` ranks rungs 4-13). S6 lets each side see
+the rung across the boundary, through the same curves and shifts it already reads by, and lets a
+call start at a measured rung.
+
+### One comparison across the ladder
+
+- **Goodput in file bytes per second, for every rung.** Today the robust controller weighs
+  `fullRateBps` in bits per second and the OFDM controller file bytes per second (Codex on #328).
+  The engine normalizes all 13 rungs once at its boundary, file bytes per second of channel time
+  with the call's directional deaf-afters, gives both controllers the same table, and asserts it
+  against the physical turn lengths at rungs 3 and 4.
+- **The rung across the boundary is a neighbour.** The robust controller's "one above" from
+  rung 3 is rung 4; the OFDM controller's "every rung below" from any OFDM rung includes rungs 1-3.
+  No new controller and no new rule: each keeps its own hysteresis (robust: up only on a burst that
+  carried, the 1, 2, 4 .. 16-burst wait after a failed up step, down on two looks; OFDM: the
+  surplus rule with C and H, a drop on positive surplus). A crossing up is a climb and pays the
+  robust side's up rules plus the OFDM side's anchor (the first OFDM burst after a crossing up
+  carries it, link.md); a crossing down is a drop.
+- **The odds across.** A frame's carrier SNR moved onto the target's scale, read on the target's
+  carrier curve, exactly as between the robust modems (Carrying a reading over):
+  - Down, from an OFDM member read at rung s to rung r <= 3: the member's carrier SNR (rx's
+    `FrameEvidence`, the LTS reading; `OfdmSlot` carries it as an optional, a member without one
+    gives no odds across, never 0 dB) + `shift(OFDM s, modem(r))` on r's carrier curve: a rung's held
+    clip and limit set where its LTS reads against the PEP, so every OFDM rung has its own shift. The
+    odds come from the same members the OFDM side weighs, announced erasures kept; no evidence never
+    makes a drop.
+  - Up, from a robust frame to rung 4: its carrier SNR + `shift(modem, OFDM)` on rung 4's carrier
+    curve, a new curve fitted as the robust ones are (pooled over the four channels, uniform prior).
+  - The OFDM side's own rungs keep their per-carrier reduction (`OfdmReducer`); only the
+    crossing reads an aggregate carrier SNR, because the robust frame has no per-carrier
+    information to give.
+- **A call has no type.** The side (robust or OFDM) is the current rung's, wherever it is
+  needed: the sender's floor is rung 1 on every call, any catalog rung is obeyable, and the
+  sender's own step-down after two unheard windows continues one rung at a time across the
+  boundary (4 to 3) and on down. With every ACK lost that walk cannot reach the boundary from a
+  high rung (Codex at b971422a; "20 windows from 13" ignored the cap): each step-down is a re-cut
+  (another capacity), and link opens at most four unconfirmed generations, the start and three
+  re-cuts (link.md, The span stays under 64). A sender starting at 7 or above stops at its start
+  less three (13 -> 12 -> 11 -> 10, 9 refused at window 8) and keeps that rung until an ACK
+  confirms or the sends limit ends the call; starts 4 to 6 cross, keying 3 on turns 3, 5 and 7.
+  The lost-ACK study reports the calls that never crossed, and why, apart from the turns to a
+  successful crossing (v1 crossed in one round). Whether a robust escape is needed (the last legal
+  re-cut kept for a robust rung, say) is decided on that study, by both owners.
+- **Both controllers live for the whole call.** The receiver's active controller is the settled
+  rung's side; a descriptor or robust frame settling a rung of the other side switches the active
+  one. Only the newly active side's window resets (the other side's readings are of another
+  waveform's shape); its waits and back-off are kept.
+- **A crossing up that does not hold is a failed climb.** A drop back across the boundary before
+  the OFDM side has held a full window of its own (4 settled bursts, the entering one first, the
+  span its ranking needs) doubles rung 4's wait on the robust side, even though the bursts at 4
+  carried: the next 1, 2, 4 .. 16 robust bursts settled, the return burst first, may not cross
+  again. Holding that window with an accepted DATA member in it clears the wait; four bursts
+  without one do not.
+- **A crossing that never settles fails too** (Codex on #328): the first OFDM burst lost whole,
+  probation steps the sender back, and no OFDM rung ever settles. The engine tracks the pending
+  crossing once: an up command still outstanding when a robust burst settles at the robust side's
+  mark counts one `crossingFailed()` and retires the command, so rate asks again only after its
+  wait (a lost ACK the sender never heard counts the same: one doubled wait, conservative). Tests:
+  a lost command, a refused re-cut, a lost descriptor with a valid member, a burst lost whole, a
+  lost reverse ACK. Without it the boundary can cycle: the robust side reads rung 4
+  on an aggregate carrier SNR, the OFDM side drops on its per-carrier reduction, and each lap costs
+  an anchor and a re-cut.
+
+### Measured values (tuning, not a decision)
+
+- **The shifts** `shift(OFDM, spread)`, `shift(OFDM, DQPSK)` and back: `rate_curves.py shift` on
+  paired frames, robust_fer's and ofdm_fer's at the same seeds, channels and SNRs (one chirp and
+  fading per seed, as the robust pairs), weighted where the target decides, the four channels'
+  mean.
+- **Rung 4's carrier curve**, and rungs 5-13's for the connect pick: `rate_curves.py fit` on
+  ofdm_fer's frames over the robust curves' grid. Down shifts from every OFDM rung (a drop can
+  leave any of them), each direction fitted on its own (weighted where its target decides, so a
+  pair's two directions need not cancel). A four-channel mean with a channel missing (no weight
+  where its target decides) is refused, each pair's coverage printed.
+- **Checked before use**: `rate_curves.py predict --by carrier` across the boundary both ways,
+  each channel's predicted odds against the decoded share within its Wilson interval (as the robust
+  pairs, Validation); a pair that reads over or under is reported, not hidden.
+
+### The connect pick
+
+- **The receiver of the data picks.** The Connect's own frames give their carrier SNR at the
+  control modulation (spread). For each rung 1-13 the pick reads the Connect's carrier SNR +
+  `shift(spread, modem(r))` on r's carrier curve and takes the rung with the most expected
+  goodput (full rate times the odds). One reading is one look: the pick then climbs and drops
+  as the controllers do. It replaces `CallSettings::data_rung`, which stays the fallback for a
+  pick lost. The pick is frozen per exchange (an `answerAgain` names the same rung).
+- **Checked end to end in the deferred acceptance** (docs/study/s5a; the user's decision: no
+  campaign of its own): calls from the pick against calls from a robust start on the held-out
+  seeds, by channel and SNR, short and long files, with fading through the ACK delay, the peak-
+  limited TX and filters: the pick's first-turn misses, completion and goodput. A within-channel
+  fit cannot show a prediction made one Connect earlier holds.
+- **Carried in the reply.** The answerer, the data's receiver (the engine's only direction,
+  caller to answerer), picks from the Connect and names it in the ConnectAck's rung; a pick lost or
+  absent leaves the sender at the call's robust first rung, as today. Data toward the caller is
+  not in S6.
+- `rate::connectPick(reading, full_rate) -> RungCode`, beside `shortAnswerRung`: a short call
+  already names its rung from frame 3's information; the long call's pick reads its own frame
+  the same way.
+
+### Dual listen (rx)
+
+- No rx change: the chirp's order already separates the waveforms. rx arms the OFDM burst only
+  for a chirp of the OFDM expectation's order and reads any other robust
+  (`RobustReceiver::armBurst`), and link flips the mark at every change touching a robust rung, so
+  a crossing either way, and the step-down from 4 to 3, always arrive under the other order. The
+  engine's expectation names the OFDM burst at its rung's mark and the robust shape at the other
+  order; an engine test pins it (an OFDM call stepping down 4 to 3 unheard stays heard).
+
+### Owners and order
+
+- **Mac (rate, rx, tools):** the shift and curve measurement, `decodeOdds` across the boundary,
+  each controller's neighbour across it, `connectPick`, transfer_sweep `--rung auto`
+  (the pick) and the crossing cells in the S5a plan.
+- **Windows (engine, link, session):** `DataReceiver` owning both controllers with an active
+  side and the failed-climb carry-over, `DataSender` with no call-type floor (rung 1) and any
+  catalog rung obeyable, probation (the first missing ACK after a crossing up steps back, its count
+  traced), `RungCommander`'s mark and parity at a crossing (the mark flips at a change touching a
+  robust rung, already the rule), the pick in ConnectAck in place of `CallSettings::data_rung`.
+  The anchor after a crossing up is written and tested as a trace fact now; every OFDM burst
+  carries the anchor until S7, so it bites from S7.
+- Tests before a station changes: a crossing down and back on a level step, a lost crossing
+  command, a lost first OFDM burst after a crossing up (probation), a pick lost in the ConnectAck,
+  and on a stationary channel clearly on one side of the boundary at most one crossing per call
+  (near it, no more tries than the robust back-off allows).

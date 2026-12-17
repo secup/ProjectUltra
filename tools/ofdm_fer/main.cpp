@@ -6,7 +6,8 @@
 //            [--noise truth|read|flat|residual] [--estimate read|truth|oracle|redecode|resoft]
 //            [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
 //            [--frames 200] [--seed 1] [--jobs 1] [--dial-hz 7.3] [--require-fer F]
-//            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C] [--frame-cells N]
+//            [--outcomes FILE] [--advance A] [--lock-error E] [--tx-clip C|station]
+//            [--frame-cells N]
 //            [--cp N] [--clock-ppm P] [--observations N] [--extrinsic-scale A]
 //            [--reliability FILE]
 //
@@ -53,6 +54,9 @@
 // each row gives the per-carrier Es/N0 its data cells delivered coherently and their coherent power
 // over their distortion (data SDR: the clip's noise, which rx's LTS and pilot readings do not see).
 // The two SNR scales never pair (paired_outcomes.py refuses phy against a rendered TX).
+// --tx-clip station: one arm, "station", each rung rendered as the station sends it
+// (tx::ofdmAirSettings: the rung's held clip and limit, the geometry's band), on the channel SNR
+// scale: the frames rate's carrier curves and shifts are fitted on (rate.md, The crossing).
 
 #include <algorithm>
 #include <array>
@@ -73,6 +77,8 @@
 #include "ofdm_fer/recording.hpp"
 #include "sweep_common/if_filter.hpp"
 #include "sweep_common/statistics.hpp"
+#include "tx/ofdm_air.hpp"
+#include "tx/ofdm_burst.hpp"
 
 namespace ultra::ofdmfer {
 
@@ -144,13 +150,22 @@ void printHeader(const Plan& plan) {
         "delivered coherent Es/N0 dB | data SDR dB |\n| --- | --- | --- | --- | --- | --- | ---: | "
         "---: | ---: | ---: | "
         "--- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: |\n",
-        plan.tx_clip ? "channel SNR dB" : "Es/N0 dB");
+        plan.tx_clip || plan.tx_station ? "channel SNR dB" : "Es/N0 dB");
 }
 
 // The clip's passes over each data symbol (tools/ofdm_peak_probe's).
 constexpr int kTxPasses = 4;
 
-std::vector<Arm> armsOf(const Plan& plan) {
+std::vector<Arm> armsOf(const Plan& plan, const FrameSetup& setup) {
+    if (plan.tx_station) {
+        const tx::OfdmAirSettings station =
+            tx::ofdmAirSettings(setup.geometry, setup.rung.code, kTxPeak);
+        return {{.name = "station",
+                 .tx = TxRender{.control = station.control,
+                                .taps = {station.taps.begin(), station.taps.end()},
+                                .final_limit = station.final_limit,
+                                .peak = station.peak}}};
+    }
     if (!plan.tx_clip) return {{.name = "phy", .tx = std::nullopt}};
     const auto render = [&plan](int passes) {
         return TxRender{
@@ -300,7 +315,7 @@ std::optional<double> runArm(const Plan& plan, const Labels& labels, Outcomes& o
                                .noise = noiseName(plan.noise),
                                .tx = arm.name,
                                .snr_db = snr_text};
-    outcomes.write(columns, point.frames, plan.seed);
+    outcomes.write(columns, point.frames, plan.seed, point.readings);
     outcomes.writeReliability(columns, point.reliability, point.frames.size(), plan.seed);
     if (!outcomes.ok()) return std::nullopt;
     return fer;
@@ -312,7 +327,7 @@ std::optional<bool> runPoints(const Plan& plan, const Labels& labels, Outcomes& 
     bool failed = false;
     for (const std::uint8_t code : plan.rungs) {
         FrameSetup setup = setupOf(plan, *rungOfCode({code}));
-        std::vector<Arm> arms = armsOf(plan);
+        std::vector<Arm> arms = armsOf(plan, setup);
         alignRecordings(arms, setup.shape());
         for (const double snr : plan.snrs) {
             setup.snr_db = snr;
