@@ -67,6 +67,28 @@ ULTRA_TEST(reportedTimesAreAirTimes) {
     CHECK(report.frame_end == 2500);
 }
 
+ULTRA_TEST(aKeyDownHandedOverLateReportsItsLateKey) {
+    // Decided at 0, the frames are scheduled at 720, the keying's lead: handed over then, they
+    // start there and read no late key. Handed over two periods later, Playout keys at once and
+    // they start at 960 + 720; the scheduled start stays 720, so the late key reads 960.
+    for (const std::size_t late_periods : {std::size_t{0}, std::size_t{2}}) {
+        Playout playout(kCat, 2);
+        const auto handed = static_cast<SampleTime>(late_periods * kPeriod);
+        KeyDown key_down = ones(0, 1000);
+        key_down.decided = 0;
+        bool submitted = false;
+        play(playout, 8, [&](SampleTime now) {
+            if (submitted || now < handed) return;
+            CHECK(playout.submit(std::move(key_down)));
+            submitted = true;
+        });
+        KeyDownReport report;
+        CHECK(playout.takeReport(report));
+        CHECK(report.scheduled_start == 720);
+        CHECK(report.frame_start == 720 + handed);
+    }
+}
+
 ULTRA_TEST(pttCoversTheFrameAtTheRadioInput) {
     // From Codex's review. The last sample leaves the callback at 1539 and reaches the radio at
     // 2499; its 100-sample tail ends at 2600. The release command takes 240, so PTT may fall from
