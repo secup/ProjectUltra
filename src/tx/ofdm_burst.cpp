@@ -58,8 +58,7 @@ OfdmDescriptorShape ofdmDescriptorShape(const phy::OfdmGeometry& geometry) {
         phy::ofdmShape(geometry, kDescriptorRung, kDescriptorAirBits);
     if (!shape) throw std::invalid_argument("tx::ofdmDescriptorShape: not an OFDM geometry");
     return {.shape = *shape,
-            .code = {.info_bits = (wire::kShortContentBytes + wire::kCrcBytes) * 8,
-                     .air_bits = kDescriptorAirBits}};
+            .code = {.info_bits = wire::kShortBlockBytes * 8, .air_bits = kDescriptorAirBits}};
 }
 
 OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members,
@@ -76,8 +75,7 @@ double holdPeak(std::vector<float>& audio, double peak) {
     const double measured = envelopePeak(audio);
     if (!(measured > peak)) return 1.0;
     const double gain = peak / measured;
-    for (float& s : audio)
-        s = static_cast<float>(s * gain);
+    applyGain(audio, gain);
     return gain;
 }
 
@@ -100,7 +98,7 @@ OfdmAirSettings settingsAt(const phy::OfdmGeometry& geometry, RungCode rung, dou
 OfdmFrameOnAir ofdmBurstHead(const phy::OfdmTables& tables, RungCode rung,
                              const OfdmBurstAirs& airs, sync::ChirpOrder order, double peak) {
     const phy::OfdmGeometry& geometry = tables.shape.geometry;
-    const std::size_t lts = phy::kLtsSymbols * phy::symbolSamples(geometry);
+    const std::size_t lts = ltsSamples(geometry);
     if (airs.descriptor.empty()) {
         assert(!airs.members.empty());
         return headOf(ofdmKeyDown(tables, airs.members[0], order, settingsAt(geometry, rung, peak)),

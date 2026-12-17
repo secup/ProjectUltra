@@ -19,13 +19,9 @@ namespace {
 
 constexpr std::size_t kFieldsAt = 9;
 constexpr std::size_t kLongFieldsAt = kFieldsAt + kCallsignBytes;
-// One bit per Waveform: a bit past the last waveform names none.
-constexpr auto kMaxWaveformMask = static_cast<std::uint8_t>((1U << kWaveformMaskBits) - 1);
 constexpr std::uint8_t kMaxDescriptorFrames = 16;
-constexpr std::uint16_t kWindowBaseMask = 0x1FFF;
-constexpr unsigned kEpochShift = 13;
-constexpr std::uint8_t kMaxEpoch = 3;
-constexpr std::uint16_t kMaxDeafMs = 2550;
+constexpr unsigned kEpochShift = kWindowBaseBits;  // the move epoch above the window base
+constexpr std::uint8_t kMaxEpoch = kEpochs - 1;
 
 class Writer {
    public:
@@ -89,11 +85,11 @@ float snrDb(std::uint8_t value) {
 
 std::uint8_t deafByte(std::uint16_t ms) {
     assert(ms <= kMaxDeafMs);
-    return static_cast<std::uint8_t>((ms + 9) / 10);
+    return static_cast<std::uint8_t>((ms + kDeafTickMs - 1) / kDeafTickMs);
 }
 
 std::uint16_t deafMs(std::uint8_t value) {
-    return static_cast<std::uint16_t>(value * 10);
+    return static_cast<std::uint16_t>(value * kDeafTickMs);
 }
 
 std::uint8_t rungByte(RungCode rung) {
@@ -103,7 +99,7 @@ std::uint8_t rungByte(RungCode rung) {
 
 // The full and short calls share their field encodings, including deaf time.
 void packRequest(const auto& f, Writer& w) {
-    assert(f.waveform_mask <= kMaxWaveformMask);
+    assert(validWaveformMask(f.waveform_mask));
     w.byte(f.waveform_mask);
     w.byte(rungByte(f.forced_rung));
     w.byte(f.forced_codewords);
@@ -186,7 +182,7 @@ bool readRequest(Reader& r, auto& f) {
     const auto rung = readRung(r);
     f.forced_codewords = r.byte();
     f.deaf_after_ms = deafMs(r.byte());
-    if (!rung || f.waveform_mask > kMaxWaveformMask) return false;
+    if (!rung || !validWaveformMask(f.waveform_mask)) return false;
     f.forced_rung = *rung;
     return true;
 }
@@ -326,9 +322,8 @@ bool validShortCall(const ControlFrame& frame) {
     };
     if (!unicast(frame.from) || !unicast(frame.to) || frame.from == frame.to) return false;
     if (const auto* f = std::get_if<ShortConnect>(&frame.body)) {
-        // The waveform mask's low bit is reserved (base/rung.hpp).
-        return f->waveform_mask <= kMaxWaveformMask && (f->waveform_mask & 1U) == 0 &&
-               f->forced_rung.value <= kMaxRungCode && f->deaf_after_ms <= kMaxDeafMs &&
+        return validWaveformMask(f->waveform_mask) && f->forced_rung.value <= kMaxRungCode &&
+               f->deaf_after_ms <= kMaxDeafMs &&
                (f->answer_code == ControlCode::Bits224 || f->answer_code == ControlCode::Bits336);
     }
     const auto* f = std::get_if<ShortConnectAck>(&frame.body);

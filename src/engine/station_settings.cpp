@@ -20,6 +20,7 @@
 #include "sync/chirp_detector.hpp"
 #include "sync/clock_tracker.hpp"
 #include "tx/signature_tx.hpp"
+#include "tx/tx_job.hpp"
 
 namespace ultra::engine {
 
@@ -89,7 +90,7 @@ AnswerTerms answerTerms(const StationSettings& settings, SampleTime period) {
     const bool vox = k.method == audio::KeyingMethod::Vox;
     // Until the chirp: the PTT command and the T/R switch, or the lead-in the VOX swallows.
     const std::array<SampleTime, 2> key_up =
-        vox ? std::array<SampleTime, 2>{k.vox_attack, kVoxLeadInMargin}
+        vox ? std::array<SampleTime, 2>{k.vox_attack, tx::voxLeadInSamples(0)}  // attack, ramps
             : std::array<SampleTime, 2>{k.command_latency, k.tx_delay};
     return {.path = {k.input_latency, kReceiverStep, kAnalyticDelayBound, settings.decode_bound,
                      period, period, k.output_latency},
@@ -161,6 +162,10 @@ rx::ReadBudget readBudget(const StationSettings& settings) {
     return {.decode_bound = settings.decode_bound,
             .ofdm = settings.decode_costs.ofdm,
             .robust = settings.decode_costs.robust};
+}
+
+SampleTime leadInOf(const audio::KeyingTiming& keying) {
+    return keying.method == audio::KeyingMethod::Vox ? tx::voxLeadInSamples(keying.vox_attack) : 0;
 }
 
 }  // namespace ultra::engine

@@ -36,7 +36,7 @@ constexpr double kInf = std::numeric_limits<double>::infinity();
 std::optional<OfdmReducer> makeReducer(const phy::OfdmGeometry& g) {
     static const std::vector<double> ones(g.carriers, 1.0);
     static const std::vector<double> small(g.carriers, 1e-3);
-    std::array<OfdmPowers, kOfdmRungs> powers{};
+    std::array<phy::OfdmPowers, kOfdmRungs> powers{};
     powers.fill({ones, small, ones, small});
     return OfdmReducer::make(g, powers);
 }

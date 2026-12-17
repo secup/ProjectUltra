@@ -539,7 +539,10 @@ bound is back at the declaration after it; no underrun, no dropped sample. A mem
 on the card's clock, past the answer envelope, stops nothing: the burst is on the card before the
 stall ends and starts 13,440 samples after A's Connected. Handed over only once rendered whole, it
 started 144,240 after, past the envelope (Playout keys a late key-down at once, and the transfer
-still completes: only the start shows it).
+still completes: only the start shows it). The trace now carries it: each `KeyedSpan` records
+the frames' scheduled start beside their start (audio.md, The late key), so a late key is read,
+not inferred. Inline none is late (`test_call_trace.cpp`); under Threads every one stays inside
+the answer envelope (both threaded tests).
 
 The A/B against the batch burst (`transfer_sweep --arm hold`, seeds 75801-75805, 9000 bytes,
 rungs 4 and 9 at AWGN 20 and Good 20): every call delivered in both builds (20 of 20 each). Each

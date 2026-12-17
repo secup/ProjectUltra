@@ -14,15 +14,8 @@
 
 namespace ultra::tx {
 
-struct OfdmRungPowers {
-    std::span<const double> data_coherent;
-    std::span<const double> data_distortion;
-    std::span<const double> pilot_coherent;
-    std::span<const double> pilot_distortion;
-};
-
 // An OFDM rung's on a geometry (kWideOfdm or kNarrowOfdm), geometry.carriers long each; nullopt
 // for any other rung or geometry.
-std::optional<OfdmRungPowers> ofdmRungPowers(const phy::OfdmGeometry& geometry, RungCode rung);
+std::optional<phy::OfdmPowers> ofdmRungPowers(const phy::OfdmGeometry& geometry, RungCode rung);
 
 }  // namespace ultra::tx

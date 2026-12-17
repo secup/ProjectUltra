@@ -99,7 +99,7 @@ ULTRA_TEST(theCrcIsNeverPinned) {
     connect.seq = 77;
     connect.from = hashCallsign(callsignOf("VE2ABC"));
     connect.to = hashCallsign(callsignOf("W1AW"));
-    connect.body = Connect{callsignOf("VE2ABC"), 3, kNoRung, 0, 500};
+    connect.body = Connect{callsignOf("VE2ABC"), robustWaveformMask(), kNoRung, 0, 500};
     std::vector<std::uint8_t> content(kLongContentBytes);
     packControl(connect, content);
     const std::vector<std::uint8_t> all(content.size(), 0xFF);

@@ -17,15 +17,6 @@
 
 namespace ultra::rate {
 
-// Linear powers at unit peak envelope power, in geometry order. Pilot
-// restoration in the peak controller gives the two cell types different floors.
-struct OfdmPowers {
-    std::span<const double> data_coherent;
-    std::span<const double> data_distortion;
-    std::span<const double> pilot_coherent;
-    std::span<const double> pilot_distortion;
-};
-
 struct MemberEstimate {
     double information;  // per coded bit, including erased cells
     phy::EquivalentSnr snr;
@@ -37,7 +28,7 @@ class OfdmRungModel {
    public:
     // Once at configuration. Copy the powers and prepare the target curve.
     static std::optional<OfdmRungModel> make(const phy::OfdmGeometry& geometry, RungCode rung,
-                                             OfdmPowers powers);
+                                             phy::OfdmPowers powers);
 
     // Carrier-mean comparison for calibration. On a changing channel use
     // OfdmReducer while the individual cells are still available.
@@ -73,7 +64,7 @@ class OfdmRungModel {
         std::size_t coded;
     };
 
-    OfdmRungModel(RungCode rung, const phy::OfdmShape& shape, OfdmPowers powers);
+    OfdmRungModel(RungCode rung, const phy::OfdmShape& shape, phy::OfdmPowers powers);
     std::optional<MemberEstimate> estimate(const OfdmRungModel& source,
                                            const phy::OfdmDataEvidence& reading,
                                            Domain domain) const;

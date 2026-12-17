@@ -13,23 +13,7 @@
 
 namespace ultra::engine {
 
-namespace {
-
-TraceScripted traceScripted(ScriptedOutcome outcome) {
-    switch (outcome) {
-        case ScriptedOutcome::Taken:
-            return TraceScripted::Taken;
-        case ScriptedOutcome::Ignored:
-            return TraceScripted::Ignored;
-        case ScriptedOutcome::Carried:
-            return TraceScripted::Carried;
-        case ScriptedOutcome::Retired:
-            return TraceScripted::Retired;
-    }
-    return TraceScripted::None;
-}
-
-}  // namespace
+namespace {}  // namespace
 
 void StationCore::Impl::trace(CallTrace record) {
     if (!traces || trace_finished) return;
@@ -45,6 +29,7 @@ void StationCore::Impl::traceSpan(const KeyedJob& job, const audio::KeyDownRepor
     record.kind = TraceKind::KeyedSpan;
     record.key = kKeys.at(static_cast<std::size_t>(job.kind));
     record.begin = report.frame_start;
+    record.scheduled = report.scheduled_start;
     record.at = report.frame_end;
     trace(record);
 }
@@ -193,7 +178,7 @@ void StationCore::Impl::traceReceived(const DataOutcome& outcome, SampleTime at)
         wish.rx_burst = burst.rx_burst;
         wish.seq = scripted.settled_burst;
         wish.requested = scripted.rung;
-        wish.scripted = traceScripted(scripted.outcome);
+        wish.scripted = scripted.outcome;
         trace(wish);
     }
 }

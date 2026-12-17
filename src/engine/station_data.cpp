@@ -283,8 +283,8 @@ void StationCore::Impl::releaseTeardown(const KeyedJob& job, const audio::KeyDow
         return;
     const link::ReplyWindow window =
         link::replyWindow(report.frame_end, held_teardown->timing.my_deaf_after);
-    calls->retimeDisconnect(link::replyNotBefore(window.latest + held_teardown->ack_samples,
-                                                 held_teardown->timing.peer_deaf_after));
+    calls->retimeDisconnect(link::afterLatestAnswer(window, held_teardown->ack_samples,
+                                                    held_teardown->timing.peer_deaf_after));
     held_teardown.reset();
 }
 

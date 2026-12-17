@@ -202,7 +202,7 @@ ULTRA_TEST(theModelRequiresBothPowerPairsForEveryOfdmCarrier) {
     const auto& g = phy::kWideOfdm;
     const std::vector<double> p(g.carriers, 1.0);
     const std::vector<double> d(g.carriers, 0.0);
-    const OfdmPowers powers{p, d, p, d};
+    const phy::OfdmPowers powers{p, d, p, d};
     auto uncalibrated = g;
     ++uncalibrated.cp_samples;
     CHECK(!OfdmRungModel::make(uncalibrated, {4}, powers));

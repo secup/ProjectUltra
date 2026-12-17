@@ -166,3 +166,17 @@ ULTRA_TEST(aPiecePastTheStreamLimitIsCorrupt) {
     CHECK(assembler.status() == FileAssembler::Status::Corrupt);
     static_assert(link::kMaxFileBytes + link::kFileHeaderBytes == wire::kStreamLimit);
 }
+
+// A run keeps its stream offsets through the cut: full pieces, then one short one; nothing to
+// cut gives no piece.
+ULTRA_TEST(aRunIsCutAtItsOwnOffset) {
+    const std::vector<std::uint8_t> run = fileOf(25);
+    const std::vector<link::StreamPiece> pieces = link::cutRun(1000, run, 10);
+    CHECK(pieces.size() == 3);
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
+        CHECK(pieces[i].offset == 1000 + 10 * i);
+        CHECK(pieces[i].bytes.size() == (i < 2 ? 10U : 5U));
+        CHECK(pieces[i].bytes.front() == run[10 * i]);
+    }
+    CHECK(link::cutRun(1000, {}, 10).empty());
+}

@@ -6,9 +6,11 @@
 
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "engine/scripted_outcome.hpp"
 #include "wire/ack_word.hpp"
 
 namespace ultra::engine {
@@ -55,14 +57,6 @@ enum class TraceRead : std::uint8_t {
     Refused,  // FEC-decoded, wire would not parse it: a stale or foreign frame, or a bug
 };
 
-enum class TraceScripted : std::uint8_t {
-    None,
-    Taken,    // it became the outstanding command, on this burst's ACK
-    Ignored,  // link ignored it (a command out, a provisional rung, or the rung held)
-    Carried,  // this burst settled at its rung: the sender moved
-    Retired,  // dropped uncarried: this burst's decoded descriptor settled another rung
-};
-
 enum class TraceDisposition : std::uint8_t {
     None,
     Applied,     // usable: its mask counted, its command obeyed or none asked
@@ -102,10 +96,13 @@ struct CallTrace {
     std::uint32_t offset = 0;  // stream-relative (the 8-byte header at 0..7)
     std::uint32_t length = 0;
     TraceDisposition disposition = TraceDisposition::None;
-    TraceScripted scripted = TraceScripted::None;
-    TraceRead read = TraceRead::None;    // MemberRead
-    TraceKey key = TraceKey::None;       // KeyedSpan
-    SampleTime begin = kTraceUnsetTime;  // KeyedSpan: its frames' first sample on the air
+    std::optional<ScriptedOutcome> scripted;  // a scripted wish's
+    TraceRead read = TraceRead::None;         // MemberRead
+    TraceKey key = TraceKey::None;            // KeyedSpan
+    SampleTime begin = kTraceUnsetTime;       // KeyedSpan: its frames' first sample on the air
+    // KeyedSpan: where its producer scheduled that sample (audio::KeyDownReport::scheduled_start);
+    // begin less it is the late key, Playout keying a key-down handed over late.
+    SampleTime scheduled = kTraceUnsetTime;
     bool word_set = false;
     wire::AckWord word{};
 };

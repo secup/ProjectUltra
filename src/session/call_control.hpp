@@ -16,6 +16,7 @@
 #include "session/control_check.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/field_widths.hpp"
 #include "wire/reply_timing.hpp"
 #include "wire/signature.hpp"
 #include "wire/station.hpp"
@@ -53,8 +54,8 @@ struct CallSettings {
 // The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.
 inline constexpr SampleTime kReplyGuard = wire::kReplyGuard;
 inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
-// The longest deaf-after a frame can announce (wire::ControlFrame's deaf_after_ms): 2550 ms.
-inline constexpr SampleTime kMaxDeafAfter = SampleTime{2550} * 48;
+// The longest deaf-after a frame can announce (wire::ControlFrame's deaf_after_ms).
+inline constexpr SampleTime kMaxDeafAfter = SampleTime{wire::kMaxDeafMs} * 48;
 
 // A control frame the station decoded, parsed: its chirp's start on this station's clock, and its
 // length on the air, from the code it decoded at (tx::robustFrameSamples): a frame's end is never
@@ -283,11 +284,21 @@ class CallControl {
     void identify();
     void drawSeq();
     void shortSent(ControlJob kind, const Sent& sent);
+    // The latest start of the peer's reply to a frame this station sent (link::replyWindow): past
+    // the later of when it hears again and the deaf-after it announced, at this call's slack.
+    SampleTime replyLatest(const Sent& sent, SampleTime announced) const;
     void shortTimeOut(SampleTime deadline, SampleTime decided_through);
     std::uint8_t deafClass() const;
     bool ackWaiting() const;
     bool onAir(ControlJob kind) const;  // a job of this exchange taken, not yet reported
     SampleTime exchangeSamples() const;
+    // When the peer, heard ending at `heard_end`, hears again (link::replyNotBefore at its
+    // deaf-after).
+    SampleTime peerFreeAfter(SampleTime heard_end) const;
+    // When an answer this station may have missed, started by `deadline`, has surely ended and
+    // its sender hears again: a long frame, then the wire's longest deaf-after (the sender's is
+    // unknown, unheard).
+    static SampleTime missedAnswerOver(SampleTime deadline);
     static SampleTime longFrameSamples();  // the wire's longest control frame on the air
 
     CallSettings settings_;

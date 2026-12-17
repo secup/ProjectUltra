@@ -41,16 +41,7 @@ std::vector<StreamPiece> cutFile(std::span<const std::uint8_t> file, std::size_t
     putBigEndian(wire::crc32c(file), header.subspan(4));
     std::copy(file.begin(), file.end(),
               stream.begin() + static_cast<std::ptrdiff_t>(kFileHeaderBytes));
-    std::vector<StreamPiece> pieces;
-    pieces.reserve((stream.size() + capacity - 1) / capacity);
-    for (std::size_t at = 0; at < stream.size(); at += capacity) {
-        const std::size_t end = std::min(stream.size(), at + capacity);
-        pieces.push_back({.offset = static_cast<std::uint32_t>(at),
-                          .bytes = std::vector<std::uint8_t>(
-                              stream.begin() + static_cast<std::ptrdiff_t>(at),
-                              stream.begin() + static_cast<std::ptrdiff_t>(end))});
-    }
-    return pieces;
+    return cutRun(0, stream, capacity);
 }
 
 void FileAssembler::add(std::uint32_t offset, std::span<const std::uint8_t> bytes) {

@@ -64,8 +64,9 @@ CAT and RTS/DTR PTT follow in M8; until then a real station keys by VOX.
   `ptt_tail` after the last sample reached its input (output latency included). After a release
   PTT stays down for at least one period, so every reported release is an edge the radio sees.
 - **VOX.** The modem never asserts PTT. A VOX key-down begins with a lead-in (`tx::voxLeadIn`: a
-  1500 Hz tone at the frame's peak, 5 ms ramps, `vox_attack` + 10 ms long) that keys the radio
-  and whose start the radio swallows; Playout places it so the frames themselves start at
+  1500 Hz tone at the frame's peak, 5 ms ramps, `vox_attack` + 10 ms long: `voxLeadInSamples`,
+  the ramps outside the attack, so the VOX hears the tone up for its whole attack) that keys the
+  radio and whose start the radio swallows; Playout places it so the frames themselves start at
   `not_before`. The radio stays keyed `vox_hang` after the last sample.
 - **The report** gives the frames' first and last sample on the air, when the transmitter left the
   air, and when the receiver hears again (`rx_recovery` later). The session announces the
@@ -129,6 +130,14 @@ tone sample), and the full report queue.
 burst's key-down is made for the announced burst and may be closed early (a stopped stream). It
 then ends cleanly at what was published, even nothing (no sample missing: a closed end is not a
 fault), and its report keeps the announced end, from which the ACK window opens.
+
+**The late key** (`KeyDown::decided`, `KeyDownReport::scheduled_start`): Playout keys a key-down
+handed over late at once and reports the real `frame_start`, so the ACK window follows and the
+lateness is otherwise silent. The producer stamps the first period Playout could key it in (the
+card's next period: one period ahead of the step's end Inline, two under Threads, where the
+control step takes jobs up to two periods ahead), and the report gives `audioStart` there plus
+the lead-in and output latency: where the frames were scheduled. `frame_start` less it is the late
+key, zero for a key-down handed over on time (`aKeyDownHandedOverLateReportsItsLateKey`).
 
 ## Invariants
 

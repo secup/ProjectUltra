@@ -5,8 +5,6 @@
 #include <complex>
 #include <cstdint>
 #include <limits>
-#include <map>
-#include <mutex>
 #include <optional>
 #include <span>
 #include <tuple>
@@ -16,7 +14,9 @@
 #include "phy/ofdm.hpp"
 #include "phy/robust.hpp"
 #include "tx/clip_need.hpp"
+#include "tx/measured_cache.hpp"
 #include "tx/ofdm_air.hpp"
+#include "tx/ofdm_peak.hpp"
 #include "tx/peak_control.hpp"
 #include "tx/robust_frame.hpp"
 
@@ -34,14 +34,7 @@ const phy::OfdmGeometry& maskChannel() {
 }
 
 // Per carrier, raw sums over its cells and the frames: sum(Y conj X), sum|X|^2, sum|Y|^2, cells.
-struct Sums {
-    std::vector<std::complex<double>> cross;
-    std::vector<double> px;
-    std::vector<double> py;
-    std::vector<std::size_t> cells;
-    explicit Sums(std::size_t carriers)
-        : cross(carriers), px(carriers), py(carriers), cells(carriers) {}
-};
+using Sums = CarrierCellSums;
 
 // A frame's matched cells by carrier: each distinct cell frequency once, ascending, and each
 // cell's index among them.
@@ -107,7 +100,7 @@ RobustClipEffect measureEffect(Modulation modulation, std::size_t air_bits, doub
     std::vector<dsp::Complex> y(cells);
     PeakControl control = robustPeakControl(modulation);
     control.clip_ratio = clip_ratio;
-    Sums sums(carriers.carrier_hz.size());
+    Sums sums = carrierCellSums(carriers.carrier_hz.size());
     AdjacentPowers mask{};
     for (const std::vector<std::uint8_t>& air : clipPayloads(air_bits)) {
         clean.clear();
@@ -118,15 +111,9 @@ RobustClipEffect measureEffect(Modulation modulation, std::size_t air_bits, doub
         shaped.matched_read(
             std::span<const float>(controlled.samples).subspan(controlled.lead, clean.size()),
             air_bits, y);
-        for (std::size_t c = 0; c < cells; ++c) {
-            const std::size_t k = carriers.carrier_of[c];
-            const std::complex<double> xc(x[c]);
-            const std::complex<double> yc(y[c]);
-            sums.cross[k] += yc * std::conj(xc);
-            sums.px[k] += std::norm(xc);
-            sums.py[k] += std::norm(yc);
-            ++sums.cells[k];
-        }
+        for (std::size_t c = 0; c < cells; ++c)
+            addCell(sums, carriers.carrier_of[c], std::complex<double>(x[c]),
+                    std::complex<double>(y[c]));
     }
     return effectOf(clip_ratio, carriers.carrier_hz, sums, mask);
 }
@@ -135,20 +122,9 @@ RobustClipEffect measureEffect(Modulation modulation, std::size_t air_bits, doub
 
 const RobustClipEffect& robustClipEffect(Modulation modulation, std::size_t air_bits,
                                          double clip_ratio) {
-    // Measured outside the lock, so callers may measure different keys at once; a key measured
-    // twice keeps the first (the measurement is deterministic). std::map never moves its values.
-    using Key = std::tuple<Modulation, std::size_t, double>;
-    static std::mutex mutex;
-    static std::map<Key, RobustClipEffect> kept;
-    const Key key{modulation, air_bits, clip_ratio};
-    {
-        const std::scoped_lock lock(mutex);
-        const auto found = kept.find(key);
-        if (found != kept.end()) return found->second;
-    }
-    RobustClipEffect measured = measureEffect(modulation, air_bits, clip_ratio);
-    const std::scoped_lock lock(mutex);
-    return kept.emplace(key, std::move(measured)).first->second;
+    static MeasuredCache<std::tuple<Modulation, std::size_t, double>, RobustClipEffect> kept;
+    return kept.get({modulation, air_bits, clip_ratio},
+                    [&] { return measureEffect(modulation, air_bits, clip_ratio); });
 }
 
 RobustClipChoice robustClipChoice(Modulation modulation,
@@ -168,14 +144,8 @@ RobustClipChoice robustClipChoice(Modulation modulation,
         for (std::size_t i = 0; i < kRobustClipRatios.size(); ++i) {
             const RobustClipEffect& effect =
                 robustClipEffect(modulation, frame.air_bits, kRobustClipRatios[i]);
-            double need = std::numeric_limits<double>::infinity();
-            if (effect.mask_dbc <= kMaskDbc - kMaskMarginDb) {
-                const std::vector<double>& coherent = effect.coherent;
-                std::vector<double> floor(coherent.size());
-                for (std::size_t k = 0; k < floor.size(); ++k)
-                    floor[k] = effect.distortion[k] / coherent[k];
-                need = model.requiredDb(coherent, floor, frame.information);
-            }
+            const double need = clipNeedDb(model, effect.coherent, effect.distortion,
+                                           frame.information, effect.mask_dbc);
             choice.required_db[i] = std::max(choice.required_db[i], need);
         }
     }
