@@ -71,9 +71,7 @@ std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event) {
         return std::nullopt;
     // A DATA block on spread can also pass the peer's key. Only open control lengths here.
     const std::size_t n = event.info.size();
-    if (n != wire::kShortContentBytes + wire::kCrcBytes &&
-        n != wire::kLongContentBytes + wire::kCrcBytes)
-        return std::nullopt;
+    if (n != wire::kShortBlockBytes && n != wire::kLongBlockBytes) return std::nullopt;
     std::array<std::uint8_t, wire::kLongContentBytes> buffer{};
     const auto content = std::span(buffer).first(wire::contentBytes(n));
     wire::openInfoBlock(event.info, content);

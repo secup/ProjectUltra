@@ -15,8 +15,7 @@ namespace {
 
 // The frame a block of a control size holds, parsed; its CRC is the caller's to check.
 std::optional<wire::ControlFrame> frameOf(std::span<const std::uint8_t> info) {
-    if (info.size() != wire::kShortContentBytes + wire::kCrcBytes &&
-        info.size() != wire::kLongContentBytes + wire::kCrcBytes)
+    if (info.size() != wire::kShortBlockBytes && info.size() != wire::kLongBlockBytes)
         return std::nullopt;
     std::array<std::uint8_t, wire::kLongContentBytes> buffer{};
     const auto content = std::span(buffer).first(wire::contentBytes(info.size()));
@@ -68,7 +67,7 @@ bool ControlCheck::operator()(std::span<const std::uint8_t> info, const fec::Cod
 // contact's does: a twin of this station's hash fails it.
 bool ControlCheck::shortFirstContact(std::span<const std::uint8_t> info,
                                      const fec::CodeSpec& code) const {
-    if (info.size() != wire::kShortContentBytes + wire::kCrcBytes) return false;
+    if (info.size() != wire::kShortBlockBytes) return false;
     const std::optional<wire::ControlFrame> frame = frameOf(info);
     if (!frame || frame->to != me_ || !std::holds_alternative<wire::ShortConnect>(frame->body))
         return false;

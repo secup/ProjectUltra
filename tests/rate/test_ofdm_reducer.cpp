@@ -16,7 +16,7 @@ namespace ultra::rate {
 namespace {
 
 using Geometry = phy::OfdmGeometry;
-using Powers = std::array<OfdmPowers, phy::kOfdmDataRungs.size()>;
+using Powers = std::array<phy::OfdmPowers, phy::kOfdmDataRungs.size()>;
 
 // Sources have pilot P=2, D=1/8, except rung 9 with P=4. The first DATA carrier has
 // P=2 and the others P=1, all with D=1/4. The last rung doubles P.

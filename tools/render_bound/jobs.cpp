@@ -25,6 +25,7 @@
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/data_frame.hpp"
+#include "wire/field_widths.hpp"
 #include "wire/info_block.hpp"
 #include "wire/station.hpp"
 
@@ -36,8 +37,6 @@ namespace {
 constexpr double kPeak = engine::StationSettings{}.peak;
 constexpr auto kVoxLeadIn = static_cast<std::size_t>(tx::voxLeadInSamples(24000));
 constexpr std::size_t kNarrowMembers[] = {2, 4};
-
-constexpr std::size_t kCodewordAirBits = 648;
 
 wire::StationHash hashOf(const char* callsign) {
     const std::optional<wire::Callsign> parsed = wire::makeCallsign(callsign);
@@ -84,7 +83,7 @@ std::vector<std::uint8_t> descriptorAir(const Call& call, RungCode rung, std::si
          .to = call.to,
          .body = wire::Descriptor{
              .frames = static_cast<std::uint8_t>(members),
-             .codewords = static_cast<std::uint8_t>(code.air_bits / kCodewordAirBits),
+             .codewords = static_cast<std::uint8_t>(code.air_bits / wire::kCodewordAirBits),
              .rung = rung,
              .full_anchor = true,
              .window_base = 0,

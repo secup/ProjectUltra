@@ -19,10 +19,11 @@ constexpr SampleTime kSamplesPerMs = 48;
 constexpr std::uint64_t kBackoffSlots = 2;
 constexpr std::uint64_t kGolden = 0x9E3779B97F4A7C15ULL;
 
-// A deaf-after as a frame carries it: whole 10 ms, rounded up.
+// A deaf-after as a frame carries it: whole ticks, rounded up.
 std::uint16_t deafMs(SampleTime samples) {
-    const SampleTime tens = (samples + 10 * kSamplesPerMs - 1) / (10 * kSamplesPerMs);
-    return static_cast<std::uint16_t>(tens * 10);
+    constexpr SampleTime kTick = SampleTime{wire::kDeafTickMs} * kSamplesPerMs;
+    const SampleTime ticks = (samples + kTick - 1) / kTick;
+    return static_cast<std::uint16_t>(ticks * wire::kDeafTickMs);
 }
 
 }  // namespace

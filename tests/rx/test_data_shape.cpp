@@ -65,6 +65,23 @@ ULTRA_TEST(everyRungsDataShapeNamesItBack) {
              .has_value());
 }
 
+// DATA is its shape or code, never its size: every rung's data shape and code read as data, and a
+// code with a data frame's information size at another air size (what a control frame of a data
+// frame's size would be) does not, where a size test called it data.
+ULTRA_TEST(dataIsAShapeNotASize) {
+    for (const Rung& rung : kRungs) {
+        const RobustShape shape =
+            rung.waveform == Waveform::Ofdm
+                ? RobustShape{.modulation = rung.modulation, .code = ofdmDataCode(rung)}
+                : robustDataShape(rung);
+        CHECK(isDataShape(shape.modulation, shape.code));
+        CHECK(isDataCode(shape.code));
+        const fec::CodeSpec same_size{.info_bits = shape.code.info_bits,
+                                      .air_bits = shape.code.air_bits + 648};
+        CHECK(!isDataCode(same_size) && !isDataShape(shape.modulation, same_size));
+    }
+}
+
 namespace {
 
 bool sameBlock(std::span<const std::uint8_t> info, const void* context) {

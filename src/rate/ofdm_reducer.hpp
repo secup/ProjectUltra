@@ -16,7 +16,7 @@ class OfdmReducer final : public rx::DataReducer {
    public:
     // At configuration, copy one power table per phy::kOfdmDataRungs entry.
     static std::optional<OfdmReducer> make(const phy::OfdmGeometry& geometry,
-                                           std::span<const OfdmPowers> powers);
+                                           std::span<const phy::OfdmPowers> powers);
 
     // Information per coded bit across the whole member, including erasures.
     phy::MemberInformation reduce(const phy::OfdmGeometry& geometry, RungCode rung,

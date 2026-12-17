@@ -24,7 +24,7 @@ constexpr std::uint8_t kFirstOfdmRung = 4;
 #include "tx/ofdm_powers_table.inc"
 
 template <std::size_t Carriers>
-OfdmRungPowers spansOf(const HeldPowers<Carriers>& row) {
+phy::OfdmPowers spansOf(const HeldPowers<Carriers>& row) {
     return {.data_coherent = row.data_coherent,
             .data_distortion = row.data_distortion,
             .pilot_coherent = row.pilot_coherent,
@@ -33,7 +33,7 @@ OfdmRungPowers spansOf(const HeldPowers<Carriers>& row) {
 
 }  // namespace
 
-std::optional<OfdmRungPowers> ofdmRungPowers(const phy::OfdmGeometry& geometry, RungCode rung) {
+std::optional<phy::OfdmPowers> ofdmRungPowers(const phy::OfdmGeometry& geometry, RungCode rung) {
     const Rung* entry = rungOfCode(rung);
     if (entry == nullptr || entry->waveform != Waveform::Ofdm) return std::nullopt;
     const auto row = static_cast<std::size_t>(rung.value - kFirstOfdmRung);

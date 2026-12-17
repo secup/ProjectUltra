@@ -25,7 +25,8 @@ SampleTime classSamples(std::uint8_t deaf_after_class) {
 }  // namespace
 
 std::uint8_t CallControl::deafClass() const {
-    return wire::deafAfterClass(static_cast<std::uint8_t>(announced_ / (10 * kSamplesPerMs)));
+    return wire::deafAfterClass(
+        static_cast<std::uint8_t>(announced_ / (SampleTime{wire::kDeafTickMs} * kSamplesPerMs)));
 }
 
 bool CallControl::takesSignatureCalls() const {

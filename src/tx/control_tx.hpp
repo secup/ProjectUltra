@@ -38,7 +38,7 @@ struct ShortCallCode {
     wire::ControlCode choice;
     fec::CodeSpec spec;
 };
-inline constexpr std::size_t kShortCallInfoBits = (wire::kShortContentBytes + wire::kCrcBytes) * 8;
+inline constexpr std::size_t kShortCallInfoBits = wire::kShortBlockBytes * 8;
 inline constexpr std::array<ShortCallCode, 2> kShortCallCodes{
     {{wire::ControlCode::Bits224, fec::CodeSpec{kShortCallInfoBits, 224}},
      {wire::ControlCode::Bits336, fec::CodeSpec{kShortCallInfoBits, 336}}}};
