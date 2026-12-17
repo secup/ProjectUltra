@@ -77,6 +77,7 @@ Pumped pumped(const tx::TxJob& job, SampleTime audio_start, SampleTime now,
                     .lead_in = 0,
                     .frame_bound = kFrameBound,
                     .frame_cost = frame_cost,
+                    .stall = std::nullopt,
                     .margin = kMargin,
                     .period = kPeriod},
                    card ? &card_now : nullptr);

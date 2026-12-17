@@ -69,7 +69,7 @@ struct RenderCosts {
 
 // The slowest supported station's (a Pi 5): its declared bound until its measured render cost
 // lands (engine.md, Streaming a burst).
-inline constexpr RenderCosts kSlowestStationRenderCosts{.frame = 12'000};
+inline constexpr RenderCosts kSlowestStationRenderCosts{.frame = 12'000, .stall = std::nullopt};
 
 struct StationSettings {
     wire::Callsign callsign;

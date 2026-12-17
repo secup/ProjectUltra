@@ -125,7 +125,7 @@ ULTRA_TEST(aThreadedStallStopsOneBurstAndTheStationLearnsItInRealTime) {
         file[i] = static_cast<std::uint8_t>(i * 7 + 3);
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
-    Watch watch{.bounds = {a.core.streamedFrameBound()}};
+    Watch watch{.bounds = {a.core.streamedFrameBound()}, .members = {}};
     const auto began = std::chrono::steady_clock::now();
     while (air.now() < SampleTime{150} * 48000 && !(watch.sent && watch.received)) {
         air.run(480);
