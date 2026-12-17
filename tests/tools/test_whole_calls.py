@@ -119,19 +119,16 @@ class SweepPlan(unittest.TestCase):
 
     def test_writes_only_the_two_tables_without_a_timeline(self):
         run_arm(self.folder)
-        self.assertEqual({path.name for path in self.folder.iterdir()},
-                         {"summary.csv", "calls.csv"})
+        self.assertEqual({p.name for p in self.folder.iterdir()}, {"summary.csv", "calls.csv"})
         with (self.folder / "calls.csv").open(newline="") as stream:
             calls = list(csv.DictReader(stream))
         self.assertEqual(len(calls), 10)
         for call in calls:
             # 0.02 s: no burst settles, so no climb and no rung.
-            self.assertEqual([call[key] for key in ("climbs", "judged_climbs", "failed_climbs",
-                                                    "repeated_climbs", "drops",
-                                                    "failed_climb_cost_bytes",
-                                                    "repeated_climb_cost_bytes",
-                                                    "settled_rungs")],
-                             ["0", "0", "0", "0", "0", "0", "0", ""])
+            for field in ("climbs", "judged_climbs", "failed_climbs", "repeated_climbs",
+                          "drops", "failed_climb_cost_bytes", "repeated_climb_cost_bytes"):
+                self.assertEqual(call[field], "0", field)
+            self.assertEqual(call["settled_rungs"], "")
 
     def test_audit_is_identical_with_and_without_timeline_and_parallel_workers(self):
         other = self.folder.with_name("parallel")
@@ -206,8 +203,6 @@ class WholeCalls(unittest.TestCase):
         for root in (left, right):
             self.assertEqual({path.name for path in root.iterdir()},
                              names | {"summary.csv", "calls.csv"})
-        for name in names:
-            self.assertEqual((left / name).read_bytes(), (right / name).read_bytes())
         self.check_pair(left, right)
         with (left / "calls.csv").open(newline="") as stream:
             calls = list(csv.DictReader(stream))
@@ -228,17 +223,22 @@ class WholeCalls(unittest.TestCase):
         for cell in cells:
             self.assertEqual(cell["geometry"], "wide")
             self.assertEqual(cell["keying"], "ptt")
-            self.assertEqual(float(cell["dial_hz"]), 0)
-            self.assertEqual(float(cell["clock_ppm"]), 0)
+            for field in ("dial_hz", "clock_ppm", "mean_bps", "pooled_bps"):
+                self.assertEqual(float(cell[field]), 0, field)
             self.assertEqual(int(cell["timeout_samples"]), 960)
             self.assertEqual(int(cell["failures"]), 5)
             self.assertAlmostEqual(float(cell["failed_s"]), 0.1)
-            self.assertEqual(float(cell["mean_bps"]), 0)
-            self.assertEqual(float(cell["pooled_bps"]), 0)
             self.assertEqual(cell["policy"], "no_receiver_commands")
         previous = (left / "summary.csv").read_bytes()
         run_arm(left, 2, arm="commands")
         self.assertEqual((left / "summary.csv").read_bytes(), previous)
+
+    def test_identical_station_logs_can_hide_different_ack_commands(self):
+        left, right = self.copy_pair()
+        name = "timeline-0-1001.csv"
+        for folder, command in ((left, 0), (right, 5)):
+            update_rows(folder / name, detail=f"epoch=0 group=2 mask=0 command={command} valid=1")
+        self.check_pair(left, right, name)
 
     def test_identical_calls_accept_a_two_hour_slow_fade(self):
         left, right = self.copy_pair()

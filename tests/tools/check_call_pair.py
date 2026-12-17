@@ -5,6 +5,7 @@ the same radio settings. Recompute the terminal time independently of
 the tool's timer, including the deadline for an unfinished call.
 """
 
+from itertools import zip_longest
 import math
 from pathlib import Path
 import sys
@@ -86,6 +87,19 @@ def check_settings(a, b):
     return timeout, clock_ppm
 
 
+def matching_logs(hold, commands, name, audited):
+    # The public ACK verdict omits the command. The timeline records the word
+    # even when both calls end before the sender can use it on another burst.
+    logged = (hold / name).is_file()
+    for filename, expected in ((name, logged), ("timeline-" + name, logged and audited)):
+        a, b = hold / filename, commands / filename
+        require(a.is_file() == b.is_file() == expected, filename + " inconsistent logs")
+        if expected:
+            with a.open("rb") as left, b.open("rb") as right:
+                require(all(x == y for x, y in zip_longest(left, right)), filename)
+    return logged
+
+
 def check_pair(hold, commands):
     left = rows(hold / "summary.csv")
     right = rows(commands / "summary.csv")
@@ -104,7 +118,8 @@ def check_pair(hold, commands):
         # Identical summaries can carry the same hard failure. Check the verdict
         # before reading station logs, then check the matching calls below.
         durations = [float(call["elapsed_s"]) for call in cell]
-        statuses.add(audit_status(a, durations))
+        status = audit_status(a, durations)
+        statuses.add(status)
         peers = other[index:index + count]
         for seed, (call, peer) in enumerate(zip(cell, peers), first):
             require(int(call["cell"]) == position and int(call["seed"]) == seed and
@@ -116,10 +131,7 @@ def check_pair(hold, commands):
             trace_of(call, a)
             # The call's records, written only with --timeline 1: then both arms have them.
             name = f"{position}-{seed}.csv"
-            logged = (hold / name).exists()
-            require(logged == (commands / name).exists(), name + " in one arm only")
-            if logged:
-                require((hold / name).read_bytes() == (commands / name).read_bytes(), name)
+            if matching_logs(hold, commands, name, status == "clean"):
                 events = rows(hold / name)
                 check_delivery(events, credit, a, name)
                 end = verdict_time(events, clock_ppm, SENDERS[a["direction"]])
@@ -139,7 +151,7 @@ def check_pair(hold, commands):
         index += count
     require(index == len(calls), "unexpected calls")
     require(len(statuses) == 1, "cannot mix preview and audited runs")
-    print(f"{index} matching whole calls, {len(left)} cells, audit={statuses.pop()}")
+    print(f"{index} matching whole-call reports, {len(left)} cells, audit={statuses.pop()}")
 
 
 if __name__ == "__main__":
