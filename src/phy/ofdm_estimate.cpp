@@ -101,16 +101,13 @@ ResidualNoise prior::residualPass(const OfdmTables& tables, const OfdmCells& cel
     std::vector<double> sums(carriers, 0.0);
     std::vector<double> predicted(carriers, 0.0);
     std::vector<std::size_t> counts(carriers, 0);
-    for (std::size_t i = 0; i < prepared.observations.size(); ++i) {
-        const Observation& o = prepared.observations[i];
-        if (o.half_symbol < 2 * kLtsSymbols) continue;  // the LTS pair's mean: not a data symbol
-        std::complex<double> value;
-        const double claim = cell.estimate(o.half_symbol, o.carrier, value, i);
-        const double error = fit ? fitError(cell, *fit, o, prepared.power, claim) : claim;
-        sums[o.carrier] += std::norm(o.value - value) * o.known_power;
-        predicted[o.carrier] += error * o.known_power;
-        ++counts[o.carrier];
-    }
+    prior::leaveOneOut(
+        prepared, cell, [&](const Observation& o, std::complex<double> value, double claim) {
+            const double error = fit ? fitError(cell, *fit, o, prepared.power, claim) : claim;
+            sums[o.carrier] += std::norm(o.value - value) * o.known_power;
+            predicted[o.carrier] += error * o.known_power;
+            ++counts[o.carrier];
+        });
     ResidualNoise out{.noise = std::vector<double>(floor.begin(), floor.end())};
     std::vector<std::size_t> covered;
     for (std::size_t k = 0; k < carriers; ++k) {
