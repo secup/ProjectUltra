@@ -5,10 +5,15 @@ curve; a pair's shift is its channels' mean, AWGN's through the offsets; a curve
 shift predicts another where that shift is exact; a frame with a reading and no carrier SNR counts
 at odds 0, as rate::decodeOdds reads it; a shift pools every curve of a modem, as rate keys
 kCarrierShiftDb, and ROBUST_MODEMS names each robust rung's modem as robust_fer's rows do (the
-catalog's), every OFDM rung its own; a shift missing a channel has no mean; frames pair only at one
-dial; a line of another width is refused.
+catalog's), every OFDM rung its own; a shift missing a channel has no mean; a channel where the
+target never decides (OFDM 13 failing every Poor frame) is named missing and withholds the shift
+and the prediction, while one deciding on every channel is the four channels' plain mean (Codex
+on #328); frames pair only at one dial; a channel whose decodes are separable shows no curve of its own and leaves the pooled one; a
+line of another width is refused.
 
 Usage: test_rate_curves.py ROBUST_FER WORK_DIR"""
+import contextlib
+import io
 import itertools
 import math
 import os
@@ -124,6 +129,51 @@ def covering(work):
              "frames at another dial do not pair")]
 
 
+def separating(work):
+    """AWGN decoding exactly above 3 dB carrier SNR (separable), Good on a logistic curve: the
+    pooled curve is fitted, AWGN's own is None."""
+    path = os.path.join(work, "steps.csv")
+    synthetic(path, 2, 200, {"good": 8.0})
+    frames = rc.read([path])["2/s"]
+    steps = [rc.Frame(channel="awgn", snr=f.snr, seed=f.seed, decoded=f.carrier > 3.0,
+                      information=f.information, carrier=f.carrier, dial=f.dial) for f in frames]
+    fitted = rc.curves_of(frames + steps)
+    return [(fitted["per_channel"]["carrier"]["awgn"] is None and
+             fitted["per_channel"]["carrier"]["good"] is not None and
+             2.0 < fitted["carrier"][0][0] < 4.0, "a separable channel leaves the pooled curve")]
+
+
+def deciding(work):
+    """Spread, DQPSK and OFDM 4 and 13 on every channel, OFDM 13 failing every Poor frame: spread
+    to 13 names Poor missing, prints no mean and predicts nothing; spread to 4 is the plain mean of
+    its four channels (Codex on #328)."""
+    every = {"awgn": 6.0, "good": 5.0, "moderate": 5.0, "poor": 5.0}
+    paths = {r: os.path.join(work, f"decide_{r}.csv") for r in (2, 3, 4, 13)}
+    for r in (2, 3, 4):
+        synthetic(paths[r], r, 200, every)
+    synthetic(paths[13], 13, 200, every, {"poor": 100.0})
+    curves = rc.read(list(paths.values()))
+    channels, mean = rc.shift([curves["2/s"]], [curves["13/s"]])
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        rc.print_shifts(curves)
+    line = next((x for x in printed.getvalue().splitlines()
+                 if x.startswith("- spread/s to OFDM13/s")), "")
+    try:
+        rc.run(["predict", "--by", "carrier", "--from", "2/s", "--to", "13/s", "--fit",
+                ",".join(paths.values()), paths[2]])
+        withheld = False
+    except rc.Refused:
+        withheld = True
+    four, four_mean = rc.shift([curves["2/s"]], [curves["4/s"]])
+    plain = sum(v[0] for v in four.values()) / len(four)
+    return [(mean is None and "poor" not in channels, "a channel never decided, no mean"),
+            ("missing poor" in line, "the missing channel named"),
+            (withheld, "no prediction through a three-channel shift"),
+            (set(four) == set(rc.CHANNELS) and four_mean is not None and
+             abs(four_mean - plain) < 1e-12, "the four channels weighed alike")]
+
+
 def refusing(work):
     one = os.path.join(work, "one.csv")
     with open(one, "a") as file:
@@ -139,7 +189,7 @@ def main():
     robust_fer, work = (os.path.abspath(a) for a in sys.argv[1:3])
     os.makedirs(work, exist_ok=True)
     checks = (fitting(work) + carrying(work) + modems(robust_fer, work) + covering(work) +
-              refusing(work))
+              separating(work) + deciding(work) + refusing(work))
     failed = [what for ok, what in checks if not ok]
     print("rate_curves: " + ("failed: " + ", ".join(failed) if failed else "passed"))
     return 1 if failed else 0

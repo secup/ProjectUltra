@@ -189,12 +189,21 @@ def offset(frames):
             {snr: sum(v) / len(v) for snr, v in sorted(per_snr.items())})
 
 
+def channel_curve(frames, x_of):
+    """One channel's curve, shown beside the pooled one and never used: None when its decodes are
+    separable (a waterfall steeper than the SNR grid, as AWGN's on OFDM)."""
+    try:
+        return logistic(frames, x_of, False)
+    except Refused:
+        return None
+
+
 def curves_of(frames):
     """Every fitted quantity of one curve's frames."""
     axes = {"information": lambda f: f.information, "carrier": lambda f: f.carrier}
     channels = [c for c in CHANNELS if any(f.channel == c for f in frames)]
     fitted = {axis: logistic(frames, x_of) for axis, x_of in axes.items()}
-    fitted["per_channel"] = {axis: {c: logistic([f for f in frames if f.channel == c], x_of, False)
+    fitted["per_channel"] = {axis: {c: channel_curve([f for f in frames if f.channel == c], x_of)
                                     for c in channels} for axis, x_of in axes.items()}
     return {**fitted, "offset": offset(frames),
             "frames": (sum(f.information is not None for f in frames), len(frames))}
@@ -212,7 +221,8 @@ def print_fit(name, fitted):
     print(f"## {name}: {read_frames} of {frames} frames read\n")
     for axis, unit in (("information", "bit information"), ("carrier", "carrier SNR dB")):
         print(f"- {unit}, pooled: x50 / width {text(fitted[axis])}; per channel " + ", ".join(
-            f"{c} {x50:.3f} / {w:.3f}" for c, (x50, w) in fitted["per_channel"][axis].items()))
+            f"{c} {curve[0]:.3f} / {curve[1]:.3f}" if curve else f"{c} separable"
+            for c, curve in fitted["per_channel"][axis].items()))
     if fitted["offset"]:
         mean, (low, high), per_snr = fitted["offset"]
         print(f"- carrier over channel SNR, AWGN: {mean:.3f} dB [{low:.3f}, {high:.3f}]; per SNR "
