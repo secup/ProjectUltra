@@ -175,8 +175,13 @@ Registered on #328 before its held-out run: an OFDM member whose LTS the meter r
 vote at a robust rung (rate's `OfdmController::weigh` and `rate_curves.py` alike; announced
 erasures still count 0, a robust frame without a carrier SNR keeps odds 0, an all-none burst still
 never drops). In sample (the fit set) OFDM to spread is then 12-15 of 84 points off and OFDM to
-DQPSK 21-24 of 52. Held out on new seeds 78201-78290 (amendment 3's held set was seen): pending.
-OFDM to spread keeps its entries only if it passes.
+DQPSK 21-24 of 52. Held out on new seeds 78201-78290 (amendment 3's held set was seen; the OFDM,
+DQPSK and spread rung 2 sets at ec3d84c5 on the Windows desktop), scored with this rule:
+
+- **OFDM to spread passes at every rung:** 10-14 of 84 points off (rung 4: 14, 2 over and 12
+  under; rungs 7 and 8: 10). It keeps its entries.
+- **OFDM to DQPSK fails at every rung:** 23-28 of 52 (15-16 over, at -10 to -6 dB where a member
+  with a reading is noise the meter let through, and 8-12 under). No entry.
 
 ## What rate does with it
 
