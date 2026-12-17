@@ -68,8 +68,8 @@ def carrying(work):
     synthetic(paths[1], 2, 400, {"awgn": 8.0, "good": 6.0, "moderate": 6.0, "poor": 6.0})
     synthetic(paths[2], 3, 400, {"awgn": 6.0, "good": 5.0, "moderate": 5.0, "poor": 5.0})
     curves = rc.read(paths)
-    fits = {n: rc.curves_of(f) for n, f in curves.items()}
     one, two, dqpsk = curves["1/s"], curves["2/s"], curves["3/s"]
+    to_dqpsk = rc.target_curve(dqpsk, "carrier")
     down, down_mean = rc.shift([one], [dqpsk])
     up, up_mean = rc.shift([dqpsk], [one])
     keyed = [rc.pair_shift(curves, a, b)[1] for a, b in (("1/s", "3/s"), ("2/s", "3/s"))]
@@ -78,7 +78,7 @@ def carrying(work):
               (abs(down_mean + 2.75) < 0.1 and abs(up_mean - 2.75) < 0.1, "the pooled shifts"),
               (keyed[0] == keyed[1] == rc.shift([one, two], [dqpsk])[1] and
                abs(keyed[0] - down_mean) > 0.2, "one shift per modem, its curves pooled")]
-    rows = [r for r in rc.predictions(curves, fits, "carrier", "1/s", "3/s", down["poor"][0])
+    rows = [r for r in rc.predictions(curves, to_dqpsk, "carrier", "1/s", "3/s", down["poor"][0])
             if r[0] == "poor"]
     seeds = sum(n for _, _, n, _, _ in rows)
     expected = sum(d for *_, d in rows) / seeds
@@ -86,8 +86,8 @@ def carrying(work):
     checks.append((abs(predicted - expected) < 0.03, "a prediction through its shift"))
     blank = dict(curves, **{"1/s": [f._replace(carrier=None) if f.seed % 4 == 0 else f
                                     for f in one]})
-    rows = rc.predictions(blank, fits, "carrier", "1/s", "3/s", down["poor"][0])
-    read = [rc.odds(fits["3/s"], "carrier", f, down["poor"][0]) for f in blank["1/s"]]
+    rows = rc.predictions(blank, to_dqpsk, "carrier", "1/s", "3/s", down["poor"][0])
+    read = [rc.odds(to_dqpsk, "carrier", f, down["poor"][0]) for f in blank["1/s"]]
     checks.append((sum(n for _, _, n, _, _ in rows) == len(one) and
                    abs(sum(p * n for _, _, n, p, _ in rows) - sum(read)) < 1e-9 and
                    read.count(0.0) == len(one) // 4, "a frame without a carrier SNR at odds 0"))

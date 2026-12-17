@@ -1205,7 +1205,8 @@ SNR grid, as AWGN's on OFDM: shown, never used, so it refuses nothing), and
   FILES FILE...` reads every frame of one curve at another through the curves and shift fitted on
   `--fit` (rate's `decodeOdds`: its bit information on the target's information curve, or its
   carrier SNR plus the modems' shift on the target's carrier curve, odds 0 without a carrier SNR;
-  a frame with no reading is one rate never sees) and sets the mean against the target's frames
+  a frame with no reading is one rate never sees; only the target's pooled curve on that axis is
+  fitted, so a separable curve on the other axis or of the source refuses nothing) and sets the mean against the target's frames
   on the same seeds, per channel and SNR, marking a prediction outside the decoded share's 95 %
   Wilson interval `over` or `under`, then per channel the error's range and the points marked.
   `rate_curves_self_test` (`test_rate_curves.py`) fits a curve and an offset of known truth back
