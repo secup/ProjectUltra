@@ -88,10 +88,11 @@ ULTRA_TEST(aPreparedFrameIsReusedAndAnUnusedOneDropped) {
     CHECK(cache.renders() == 2 && cache.frames() == 2);
     CHECK(sameAsFresh(cache, base, {pool[0], pool[1]}, sync::ChirpOrder::UpDown));
     CHECK(cache.renders() == 3);  // the head only
-    // Two bursts without member 1: dropped after the second.
+    // Two bursts without member 1: dropped as the burst after the second begins.
+    CHECK(sameAsFresh(cache, base, {pool[0], pool[2]}, sync::ChirpOrder::UpDown));
     CHECK(sameAsFresh(cache, base, {pool[0], pool[2]}, sync::ChirpOrder::UpDown));
     CHECK(cache.frames() == 4);
-    CHECK(sameAsFresh(cache, base, {pool[0], pool[2]}, sync::ChirpOrder::UpDown));
+    cache.beginBurst();
     CHECK(cache.frames() == 3);
     CHECK(sameAsFresh(cache, base, {pool[1], pool[2]}, sync::ChirpOrder::UpDown));
     CHECK(cache.renders() == 5);  // member 1 rendered again

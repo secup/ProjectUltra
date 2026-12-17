@@ -26,21 +26,25 @@ constexpr std::size_t kOversample = kEnvelopeOversample;
 
 // The analytic signal of real audio at the sample rate: one transform pair (zero-padded; DC and the
 // negative frequencies out).
-std::vector<dsp::Complex> analyticAtRate(std::span<const float> audio) {
+template <typename T>
+std::vector<std::complex<T>> analyticAtRate(std::span<const float> audio) {
     std::size_t length = 1;
     while (length < audio.size() + 64)
         length *= 2;
-    std::vector<dsp::Complex> z(length);
+    std::vector<std::complex<T>> z(length);
     std::copy(audio.begin(), audio.end(), z.begin());
-    const dsp::Fft fft(length);
+    const dsp::BasicFft<T> fft(length);
     fft.forward(z);
     z[0] = {};
     for (std::size_t k = 1; k < length; ++k)
-        z[k] = k < length / 2 ? 2.0F * z[k] : dsp::Complex{};
+        z[k] = k < length / 2 ? T{2} * z[k] : std::complex<T>{};
     fft.inverse(z);
     z.resize(audio.size());
     return z;
 }
+
+template std::vector<std::complex<float>> analyticAtRate<float>(std::span<const float>);
+template std::vector<std::complex<double>> analyticAtRate<double>(std::span<const float>);
 
 // The local peak read (limitEnvelope's runs): the analytic envelope's largest value, kOversample
 // times oversampled, read only near the samples within kPeakDip of the largest sample. Between two
@@ -51,7 +55,6 @@ std::vector<dsp::Complex> analyticAtRate(std::span<const float> audio) {
 namespace {
 
 constexpr double kPeakDip = 0.03;
-constexpr std::ptrdiff_t kInterpolationHalf = 16;
 constexpr double kInterpolationBeta = 8.0;
 
 double besselI0(double x) {
@@ -89,7 +92,8 @@ const std::vector<std::vector<double>>& interpolationTaps() {
 }
 
 // The analytic signal between samples base and base + 1, at one fraction's interpolation taps.
-double interpolatedMagnitude(std::span<const dsp::Complex> z, std::ptrdiff_t base,
+template <typename T>
+double interpolatedMagnitude(std::span<const std::complex<T>> z, std::ptrdiff_t base,
                              const std::vector<double>& row) {
     const auto size = static_cast<std::ptrdiff_t>(z.size());
     std::complex<double> value{};
@@ -106,6 +110,13 @@ double interpolatedMagnitude(std::span<const dsp::Complex> z, std::ptrdiff_t bas
 // With `skip` (as long as z), the peak of the samples it leaves: their envelope between them and
 // their neighbours, read through every sample.
 double localPeakOf(std::span<const dsp::Complex> z, const std::vector<bool>& skip) {
+    return localPeakRead(z, skip).peak;
+}
+
+namespace {
+
+template <typename T>
+PeakRead peakRead(std::span<const std::complex<T>> z, const std::vector<bool>& skip) {
     const auto skipped = [&](std::ptrdiff_t n) {
         return !skip.empty() && skip[static_cast<std::size_t>(n)];
     };
@@ -116,18 +127,33 @@ double localPeakOf(std::span<const dsp::Complex> z, const std::vector<bool>& ski
     const double floor = largest * (1.0 - kPeakDip);
     const auto& taps = interpolationTaps();
     const auto size = static_cast<std::ptrdiff_t>(z.size());
-    double peak = largest;
+    PeakRead read{.peak = largest, .at = 0};
     for (std::ptrdiff_t n = 0; n < size; ++n) {
-        if (skipped(n) || static_cast<double>(std::abs(z[static_cast<std::size_t>(n)])) < floor)
-            continue;
+        const double magnitude = std::abs(z[static_cast<std::size_t>(n)]);
+        if (skipped(n) || magnitude < floor) continue;
+        double here = magnitude;
         // The fractions after sample n and after n - 1, the two intervals around it.
         for (const std::ptrdiff_t base : {n - 1, n}) {
             if (base < 0 || base + 1 >= size) continue;
             for (const std::vector<double>& row : taps)
-                peak = std::max(peak, interpolatedMagnitude(z, base, row));
+                here = std::max(here, interpolatedMagnitude<T>(z, base, row));
+        }
+        if (here > read.peak || (here == read.peak && magnitude > std::abs(z[read.at]))) {
+            read.peak = here;
+            read.at = static_cast<std::size_t>(n);
         }
     }
-    return peak;
+    return read;
+}
+
+}  // namespace
+
+PeakRead localPeakRead(std::span<const std::complex<float>> z, const std::vector<bool>& skip) {
+    return peakRead(z, skip);
+}
+
+PeakRead localPeakRead(std::span<const std::complex<double>> z, const std::vector<bool>& skip) {
+    return peakRead(z, skip);
 }
 
 namespace {
@@ -201,7 +227,7 @@ std::optional<float> sampleCorrection(std::complex<float> z, double target) {
     return static_cast<float>(static_cast<double>(z.real()) * (target / magnitude - 1.0));
 }
 
-namespace {
+namespace detail {
 
 // No taps, no band: the limit's correction is the band filter's, so without one there is none to
 // make. The audio stays as it is and the outcome reports its PEP (Codex: the taps' analytic form
@@ -228,45 +254,12 @@ double cutDb(double cut, double power) {
                                     : -std::numeric_limits<double>::infinity();
 }
 
-// The stretches the join pass limits, in order: each join widened on both sides by the taps' reach
-// (correctable: a cut there regrows the envelope that far), then by it again (fixed: where those
-// corrections' effect ends). Stretches that would overlap merge.
-struct Stretch {
-    std::size_t start;
-    std::size_t correctable_start;
-    std::size_t correctable_end;
-    std::size_t end;
-};
-
-std::vector<Stretch> joinStretches(std::size_t samples, std::span<const SampleSpan> joins,
-                                   std::size_t reach) {
-    std::vector<Stretch> out;
-    out.reserve(joins.size());
-    for (const SampleSpan& join : joins) {
-        assert(join.start + join.length <= samples);
-        const std::size_t first = join.start - std::min(join.start, reach);
-        const std::size_t last = std::min(samples, join.start + join.length + reach);
-        const Stretch s{.start = first - std::min(first, reach),
-                        .correctable_start = first,
-                        .correctable_end = last,
-                        .end = std::min(samples, last + reach)};
-        if (!out.empty() && s.start < out.back().end) {
-            assert(s.start >= out.back().start);
-            out.back().correctable_end = s.correctable_end;
-            out.back().end = s.end;
-            continue;
-        }
-        out.push_back(s);
-    }
-    return out;
-}
-
-}  // namespace
+}  // namespace detail
 
 LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<const float> taps,
                            std::span<const SampleSpan> references) {
     assert(std::isfinite(level) && level > 0.0);
-    if (taps.empty()) return bandless(audio, level);
+    if (taps.empty()) return detail::bandless(audio, level);
     const std::vector<bool> reference = detail::referenceMask(audio.size(), references);
     const std::vector<float> original = audio;
     const std::vector<dsp::Complex> analytic = detail::analyticAtRate(original);
@@ -280,53 +273,8 @@ LimitOutcome limitEnvelope(std::vector<float>& audio, double level, std::span<co
                                                   .level = level},
                                                  audio);
     result.outcome.reference_cut_db =
-        cutDb(result.reference_cut_energy, referencePower(original, reference));
+        detail::cutDb(result.reference_cut_energy, detail::referencePower(original, reference));
     return result.outcome;
-}
-
-LimitOutcome limitJoins(std::vector<float>& audio, double level, std::span<const float> taps,
-                        std::span<const SampleSpan> references, std::span<const SampleSpan> joins) {
-    assert(std::isfinite(level) && level > 0.0);
-    if (taps.empty()) return bandless(audio, level);
-    const std::vector<bool> reference = detail::referenceMask(audio.size(), references);
-    const std::vector<float> original = audio;
-    const std::vector<dsp::Complex> analytic = detail::analyticAtRate(original);
-    const std::vector<dsp::Complex> htaps = detail::analyticTaps(taps);
-    const std::size_t reach = (htaps.size() - 1) / 2;
-    LimitOutcome outcome{.runs = 0,
-                         .reached = false,
-                         .peak_over_level = 0.0,
-                         .reference_samples_cut = 0,
-                         .reference_cut_db = -std::numeric_limits<double>::infinity()};
-    double cut = 0.0;
-    // Outside the stretches the audio is the members' own: its PEP is read once, on its input.
-    std::vector<bool> inside(audio.size(), false);
-    for (const Stretch& s : joinStretches(audio.size(), joins, reach)) {
-        std::fill(inside.begin() + static_cast<std::ptrdiff_t>(s.start),
-                  inside.begin() + static_cast<std::ptrdiff_t>(s.end), true);
-        const std::size_t length = s.end - s.start;
-        const std::vector<bool> stretch_reference(
-            reference.begin() + static_cast<std::ptrdiff_t>(s.start),
-            reference.begin() + static_cast<std::ptrdiff_t>(s.end));
-        const detail::RunResult result = detail::limitRuns(
-            {.original = std::span<const float>(original).subspan(s.start, length),
-             .analytic = std::span<const dsp::Complex>(analytic).subspan(s.start, length),
-             .htaps = htaps,
-             .reference = stretch_reference,
-             .fixed_before = s.correctable_start - s.start,
-             .fixed_after = s.end - s.correctable_end,
-             .level = level},
-            std::span<float>(audio).subspan(s.start, length));
-        outcome.runs = std::max(outcome.runs, result.outcome.runs);
-        outcome.peak_over_level = std::max(outcome.peak_over_level, result.outcome.peak_over_level);
-        outcome.reference_samples_cut += result.outcome.reference_samples_cut;
-        cut += result.reference_cut_energy;
-    }
-    outcome.peak_over_level =
-        std::max(outcome.peak_over_level, detail::localPeakOf(analytic, inside) / level);
-    outcome.reached = outcome.peak_over_level <= 1.0 + kLimitTolerance;
-    outcome.reference_cut_db = cutDb(cut, referencePower(original, reference));
-    return outcome;
 }
 
 }  // namespace ultra::tx

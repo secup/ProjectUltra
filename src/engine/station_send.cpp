@@ -27,6 +27,8 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
     heard.evidence.start = event.start;
     heard.evidence.carrier_snr_db = event.carrier_snr_db;
     heard.evidence.chirp_strength = event.sync;
+    heard.ack_early = event.early;
+    heard.ack_attempts = static_cast<std::uint32_t>(event.attempts);
     if (event.decoded && pastLinkLost(airOf(event.start))) {
         traceAnswer(turn, at, TraceDisposition::Expired, event);
         emit(heard);
@@ -73,7 +75,10 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
     if (job.kind != KeyedJob::Kind::Data || !data_tx || job.generation != data_generation) return;
     ReceiverRequest next{};
     next.kind = ReceiverRequest::Kind::AckWindow;
-    next.window = data_tx->sent(report.frame_end, settings.keying.input_latency, data_cfo_hz);
+    // The announced end, not the audio's: a burst stopped early (or cut by a fault) is answered
+    // where its descriptor said it ends.
+    next.window = data_tx->sent(report.planned_end, settings.keying.input_latency, data_cfo_hz);
+    turn_held_until = std::max(turn_held_until, report.planned_end);
     open_turn = ++ack_turn;
     next.turn = *open_turn;
     traceKeyDown(job, report);  // before the request: Inline may answer a late window at once
