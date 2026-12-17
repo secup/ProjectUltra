@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -62,6 +63,45 @@ ULTRA_TEST(inverseFftUndoesForward) {
     for (std::size_t i = 0; i < data.size(); ++i) {
         CHECK_NEAR(std::abs(data[i] - original[i]), 0.0, kFftRoundOffBound);
     }
+}
+
+// The double transform is double underneath (tx's release bound certifies with it): at the
+// certified read's 65,536 points its round trip stays within double's round-off (epsilon 1.1e-16
+// times log2 N, a few 1e-15 of a unit signal; 1e-12 leaves room), where float's own is about
+// 1e-7, far over it.
+ULTRA_TEST(theDoubleFftRoundTripsAtDoublePrecision) {
+    constexpr std::size_t kLength = 65536;
+    const std::vector<Complex> signal = randomSignal(kLength, 13);
+    std::vector<DoubleFft::Value> wide(signal.begin(), signal.end());
+    std::vector<Complex> narrow = signal;
+    const DoubleFft wide_fft(kLength);
+    const Fft narrow_fft(kLength);
+    wide_fft.forward(wide);
+    wide_fft.inverse(wide);
+    narrow_fft.forward(narrow);
+    narrow_fft.inverse(narrow);
+    double wide_error = 0.0;
+    double narrow_error = 0.0;
+    std::size_t non_finite = 0;  // std::max drops a NaN, so the maxima alone would miss one
+    for (std::size_t i = 0; i < kLength; ++i) {
+        const double wide_i = std::abs(wide[i] - DoubleFft::Value(signal[i]));
+        const auto narrow_i = static_cast<double>(std::abs(narrow[i] - signal[i]));
+        non_finite += std::isfinite(wide_i) && std::isfinite(narrow_i) ? 0U : 1U;
+        wide_error = std::max(wide_error, wide_i);
+        narrow_error = std::max(narrow_error, narrow_i);
+    }
+    CHECK(non_finite == 0);
+    CHECK(wide_error < 1e-12);
+    CHECK(narrow_error > 1e-9);
+}
+
+ULTRA_TEST(theDoubleFftMatchesDirectDft) {
+    const std::vector<Complex> signal = randomSignal(64, 7);
+    const std::vector<Complex> rounded = directDft(signal);
+    std::vector<DoubleFft::Value> data(signal.begin(), signal.end());
+    DoubleFft(64).forward(data);
+    for (std::size_t k = 0; k < data.size(); ++k)
+        CHECK_NEAR(std::abs(data[k] - DoubleFft::Value(rounded[k])), 0.0, kFftRoundOffBound);
 }
 
 ULTRA_TEST(fftFirIsDelayedConvolution) {
