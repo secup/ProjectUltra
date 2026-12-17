@@ -203,7 +203,8 @@ FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint
     result.snr_read_db = own->evidence.channel_snr_db;
     if (rx::sameShape({.modulation = own->modulation, .code = own->code}, shape))
         result.reading = sweep::FrameReading{.bit_information = own->evidence.bit_information,
-                                             .carrier_snr_db = own->evidence.carrier_snr_db};
+                                             .carrier_snr_db = own->evidence.carrier_snr_db,
+                                             .chirp_snr_db = own->evidence.channel_snr_db};
     return result;
 }
 

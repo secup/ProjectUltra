@@ -6,7 +6,7 @@
 # before any frame is run.
 #   cmake -DTOOL=<ofdm_fer> -DFILE=<path> -P this
 set(header
-    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,snr_db,seed,decoded,residual_read,bit_information,carrier_snr_db")
+    "run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,noise,tx,snr_db,seed,decoded,residual_read,bit_information,carrier_snr_db,chirp_snr_db")
 file(REMOVE ${FILE})
 set(decoded_rows "")
 foreach(dial 7.3 7.3 -20)
@@ -43,8 +43,9 @@ foreach(r 0 1 2)
     list(GET cells 13 seed)
     list(GET cells 14 frame_decoded)
     math(EXPR want "1 + ${f}")
-    # rx's reading at 30 dB: the first read's bit information and the LTS meter, both numbers.
-    if(NOT line MATCHES ",[0-9.]+,-?[0-9.]+$")
+    # rx's reading at 30 dB: the first read's bit information and the LTS meter, both numbers;
+    # a member has no chirp of its own.
+    if(NOT line MATCHES ",[0-9.]+,-?[0-9.]+,$")
       message(FATAL_ERROR "run ${r} frame ${f}: no reading (bit information, carrier SNR): ${line}")
     endif()
     if(NOT seed EQUAL want)

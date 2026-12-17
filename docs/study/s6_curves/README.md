@@ -52,5 +52,25 @@ kept, the rest run on the new commit.
   with the values, not hidden; one that reads over or under at more than a third of its points is
   not used until the reading is understood.
 
+**Amendment, registered before it runs (2026-12-17): the Connect's reading is its chirp's.** The
+fit set showed spread's carrier SNR saturating with the channel's: carrier less channel SNR
++17.4 dB at -10 dB, +9.7 at 16, -4.1 at 30 on AWGN, the fading channels alike (the despread
+symbols' own distortion), so a spread Connect cannot tell 12 dB from 30, and spread-to-OFDM
+shifts fitted there carry it. robust_fer's per-point mean of its chirp's channel SNR on the same
+frames (`sync::chirpChannelSnrDb`) follows the channel's within 0.3 dB from -10 to 30 dB (Moderate
++0.24 at every point, Poor -0.29). The connect pick reads that instead (rate::connectPick on the
+Connect's `channel_snr_db`), so robust_fer writes each frame's chirp reading (`chirp_snr_db`, on
+the commit that adds it) and the spread sets run again on it, the same grid and seeds:
+
+| Set | Tool and rungs | Settings | SNR dB | Seeds |
+| --- | --- | --- | --- | --- |
+| Fit | robust_fer 2 (spread) | as the fit set | -10 to 30 by 2 | 78001-78090 |
+| Held out | robust_fer 2 (spread) | as the fit set | -10 to 30 by 2 | 78101-78190 |
+
+Fitted on the fit set: shift(spread chirp, r) for every rung r, robust and OFDM (`rate_curves.py
+shift`), weighted where r decides, the four channels' mean. Checked on the held-out set:
+`predict --by chirp --from 2/station --to r` for every r, by the rule above. Cost: about 7,560
+frames a set at 0.15 s, about 40 minutes for both at `--jobs 2`.
+
 Results: `docs/study/s6_curves/RESULTS.md` (tables and the commit; raw files stay off GitHub), then
 the values in `decode_odds.hpp`.
