@@ -79,7 +79,7 @@ std::vector<std::uint8_t> dataBlock(std::uint8_t fill, std::uint32_t key, std::u
 void checkRefusedBlocks(const CallKeys& keys) {
     using Kind = rx::RxEventKind;
     const std::vector<std::uint8_t> sent = dataBlock(1, keys.data);
-    check(wireAccepts(sent, keys), "the wire accepts a DATA block packed and sealed");
+    check(wireAccepts(sent, dataShape(2), keys), "the wire accepts a DATA block packed and sealed");
     const std::vector<rx::RxEvent> events{
         event(Kind::FrameDecoded, dataBlock(1, keys.data + 1), 10'003, 0),
         event(Kind::FrameDecoded, dataBlock(1, keys.data, 0x01), 10'004, 0),
