@@ -7,7 +7,6 @@
 
 #include "base/rung.hpp"
 #include "check.hpp"
-#include "phy/ofdm_evidence.hpp"
 #include "rate/decode_odds.hpp"
 #include "rate/robust_rate.hpp"
 
