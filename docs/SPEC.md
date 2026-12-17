@@ -278,11 +278,13 @@ Agents work in small, proven steps, with one owner per module. Speed comes from 
   the batch is cut again and gated again. A squash conflict is resolved to the PR's gated content,
   and once the batch is in, v2's tree must equal the gated commit's (`git diff <gated> v2` empty, or
   only a change agreed as outside the gate, recorded on the PR).
-- **CI runs once per merge, on v2**, and on demand (a release runs it): a check after the gate,
-  not a wait before it. PRs merge one squashed commit per push, so every v2 commit is a pushed tip,
-  and each gets its own run (one concurrency group per commit: none is cancelled or replaced). The
-  run's conclusion is read after every merge, and a red v2 holds the next merge until it is fixed;
-  a fix for a failure only the hosted runners show is proven by dispatching the run on its branch.
+- **CI runs on v2's newest commit**, and on demand (a release runs it): a check after the gate,
+  not a wait before it. PRs merge one squashed commit per push; a newer push cancels the older run
+  (one concurrency group per branch, the owner's decision, 2026-12-17: a run per commit left four
+  3-hour runs sharing the hosted runners), so a batch's last commit, the gated tree, is the one
+  checked. The newest run's conclusion is read before the next batch, and a red v2 holds it until
+  it is fixed; a fix for a failure only the hosted runners show is proven by dispatching the run on
+  its branch.
 - The PR description states the claim, the measurement (numbers, seeds, SHA, command) and the v1 file the algorithm came from. That v1 reference never goes in the code.
 
 ### Port, never copy
