@@ -16,6 +16,7 @@
 #include "sweep_common/stations.hpp"
 #include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/run.hpp"
+#include "transfer_sweep/trace.hpp"
 
 namespace ultra::sweep {
 
@@ -67,6 +68,19 @@ struct CellAir {
         : air(airOf(cell, clients, seed)) {}
     sim::Air air;
 };
+
+// The same call with and without the trace. FrameSent counts key-downs, the cards time them.
+void checkAirtime(const TransferResult& result, const TransferResult& plain) {
+    CHECK(plain.delivered && result.elapsed_s == plain.elapsed_s);
+    CHECK(result.sender_keydowns == plain.sender_keydowns);
+    CHECK(result.receiver_keydowns == plain.receiver_keydowns);
+    CHECK(result.calls.size() == 1 && plain.calls.size() == 1);
+    if (result.calls.size() != 1 || plain.calls.size() != 1) return;
+    const auto& call = result.calls.front();
+    CHECK(call.airtime_caller_s > 0.0 && call.airtime_callee_s > 0.0);
+    CHECK(call.airtime_caller_s == plain.calls.front().airtime_caller_s);
+    CHECK(call.airtime_callee_s == plain.calls.front().airtime_callee_s);
+}
 
 constexpr SampleTime kQuarterSecond = 12'000;  // a whole number of the paths' 48-sample level steps
 
@@ -264,10 +278,28 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
     TransferCell hold = scripted;
     hold.wishes.clear();
     const auto a = runTransfer(hold, 1001);
-    const auto b = runTransfer(scripted, 1001);
+    std::vector<Record> log;
+    const auto b = runTransfer(scripted, 1001, &log);
     CHECK(a.delivered && b.delivered);
     CHECK(a.connected_s == b.connected_s);
     CHECK(b.sender_ack_windows < a.sender_ack_windows);
+
+    // On this clean path every burst's descriptor reaches A, including the change B made.
+    std::vector<RungCode> sent;
+    std::vector<RungCode> heard;
+    for (const Record& record : log) {
+        if (record.kind == Observation::DataSent) {
+            CHECK(record.station == 'B');
+            sent.push_back(record.rung);
+        } else if (record.kind == Observation::Descriptor) {
+            CHECK(record.station == 'A');
+            heard.push_back(record.rung);
+        } else {
+            CHECK(record.rung == kNoRung);
+        }
+    }
+    CHECK(!sent.empty() && sent.front() == RungCode{4} && sent.back() == RungCode{5});
+    CHECK(heard == sent);
 }
 
 // --direction ba: B calls A and sends the file. Each card is half the offset off, B fast, so the
@@ -284,6 +316,7 @@ ULTRA_ISOLATED_TEST(theFileGoesFromBToAWhenBSends) {
     std::vector<Record> log;
     const TransferResult result = runTransfer(cells.front(), 1001, &log);
     CHECK(result.delivered);
+    checkAirtime(result, runTransfer(cells.front(), 1001));
     // Each event's stations, by its kind: B called and sent, A took the file.
     const auto stations = [&log](Observation kind) {
         std::vector<char> found;
@@ -307,8 +340,9 @@ ULTRA_ISOLATED_TEST(theFileGoesFromBToAWhenBSends) {
             found += std::ranges::count(stations(kind), station);
         return found;
     };
-    CHECK(result.sender_keydowns == count('B', {Observation::Sent}));
-    CHECK(result.receiver_keydowns == count('A', {Observation::Sent}));
+    CHECK(result.sender_keydowns == count('B', {Observation::Sent, Observation::DataSent}));
+    CHECK(result.receiver_keydowns == count('A', {Observation::Sent, Observation::DataSent}));
+    CHECK(stations(Observation::DataSent) == std::vector<char>{'B'});
     CHECK(result.sender_ack_windows > 0 &&
           result.sender_ack_windows == count('B', {Observation::Answered, Observation::Rejected,
                                                    Observation::Missed, Observation::Late}));
