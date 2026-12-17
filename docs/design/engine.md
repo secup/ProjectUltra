@@ -700,12 +700,15 @@ burst is cut by `nextJob` only after the ACK is decided.
   StationCore asserts it.
 - **Never silent.** Every scripted wish is traced (`TraceKind::Scripted`, after its burst's
   Settled): Taken (the outstanding command), Ignored (link refused it), then for a taken one
-  Carried (a burst settled at its rung) or Retired (link dropped it first: a descriptor settled
-  another rung, or the sender stepped down on its own and a robust burst proved it). A campaign
-  classes a script with no trace record as no trigger, and a taken one with neither ending as
-  unresolved.
+  Carried (a burst settled at its rung) or Retired (link abandoned it first: a descriptor settled
+  another rung, or the sender stepped down on its own, proven by a robust burst or by a flipped
+  mark a second burst confirmed, with no rung decoded; a provisional step that may still flip
+  back ends nothing). Retired says link gave the wish up, not that a robust burst decoded. A
+  campaign classes a script with no trace record as no trigger, and a taken one with neither
+  ending as unresolved.
 - Pinned by `test_ofdm_wishes`: the order, retirement, each outcome, and the controller's wish
-  replaced by a script.
+  replaced by a script; by `test_receiver_scripts` and `test_crossing` through the DataReceiver
+  (no commands, the provisional step, the sender's own step down).
 
 ## The call trace (M5)
 
