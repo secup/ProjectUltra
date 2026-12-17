@@ -200,6 +200,7 @@ bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEve
     if (!candidate.first_decided && !advanceFirst(candidate, ended, events)) {
         if (!candidate.ofdm) return readAhead(candidate, ended, events);
     }
+    if (candidate.robust_hypothesis && !weighHypotheses(candidate, ended, events)) return false;
     if (candidate.ofdm) return advanceOfdm(candidate, events);
     return advanceMembers(candidate, ended, events);
 }
@@ -239,8 +240,12 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
     }
     candidate.first_decided = true;
     // A shared chirp alone cannot rule out a weak control. Its copies stay provisional
-    // while the OFDM members are being read.
-    if (candidate.ofdm) return true;
+    // while the OFDM members are being read, and the robust burst the chirp's order names may
+    // still be on the air with its first member lost.
+    if (candidate.ofdm) {
+        holdRobustHypothesis(candidate);
+        return true;
+    }
     // Refused as every shape: its readings stay for later copies. A frame that decodes, or lies
     // inside one that did, withdraws them (above): they are another shape's misreadings, and kept
     // they would push real copies out of the combiner.
@@ -278,14 +283,16 @@ void RobustReceiver::tryFirstShape(Candidate& candidate, double length,
         releaseAhead(candidate, events);
         return;
     }
-    if (candidate.ofdm) return;
+    // Kept under an anchor too: reported only if a member of the robust burst decodes
+    // (weighHypotheses).
     candidate.tried.push_back({.modulation = event.modulation,
                                .code = event.code,
                                .carrier_snr_db = event.evidence.carrier_snr_db,
                                .bit_information = event.evidence.bit_information});
     const bool resembles_more =
         !candidate.best || event.evidence.carrier_snr_db > candidate.best->evidence.carrier_snr_db;
-    if (namedBurst(candidate) ? tried == candidate.member_shape : resembles_more)
+    const std::optional<BurstExpectation>& named = namedBurst(candidate);
+    if (named ? sameShape(shapes_[tried], named->member) : resembles_more)
         candidate.best = std::move(event);
 }
 
