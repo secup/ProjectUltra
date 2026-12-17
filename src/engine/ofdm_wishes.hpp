@@ -78,7 +78,8 @@ class OfdmWishes {
     std::uint32_t settledBursts() const { return settled_bursts_; }
 
    private:
-    // Ends the taken scripted wish once `settled` carried it or link no longer commands it.
+    // Ends the taken scripted wish once `settled` carried it or link no longer commands it (and
+    // is not provisional: a flip back would restore it).
     void endPending(const link::RungCommander& commander, std::optional<RungCode> settled,
                     std::vector<ScriptedEvent>& events);
     std::vector<ScriptedEvent> close(link::RungCommander& commander,

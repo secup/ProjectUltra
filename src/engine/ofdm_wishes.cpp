@@ -60,14 +60,17 @@ std::vector<ScriptedEvent> OfdmWishes::reconcile(const link::RungCommander& comm
 }
 
 // A taken scripted wish ends when a burst settles at its rung (the commander followed it, so the
-// command is carried) or when nothing outstanding names it any more.
+// command is carried) or when nothing outstanding names it any more and no flip back can restore
+// it.
 void OfdmWishes::endPending(const link::RungCommander& commander, std::optional<RungCode> settled,
                             std::vector<ScriptedEvent>& events) {
     if (!pending_) return;
     if (settled == pending_->rung) {
         events.push_back({pending_->settled_burst, pending_->rung, ScriptedOutcome::Carried});
         pending_.reset();
-    } else if (commander.ackRung() != pending_->rung) {
+    } else if (commander.ackRung() != pending_->rung && !commander.provisional()) {
+        // A provisional step (a flipped mark taken on its word) may still flip back and restore
+        // the command: only a step that stands has dropped it.
         events.push_back({pending_->settled_burst, pending_->rung, ScriptedOutcome::Retired});
         pending_.reset();
     }
