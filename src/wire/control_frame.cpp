@@ -22,10 +22,8 @@ constexpr std::size_t kLongFieldsAt = kFieldsAt + kCallsignBytes;
 // One bit per Waveform: a bit past the last waveform names none.
 constexpr auto kMaxWaveformMask = static_cast<std::uint8_t>((1U << kWaveformMaskBits) - 1);
 constexpr std::uint8_t kMaxDescriptorFrames = 16;
-constexpr std::uint16_t kWindowBaseMask = 0x1FFF;
-constexpr unsigned kEpochShift = 13;
-constexpr std::uint8_t kMaxEpoch = 3;
-constexpr std::uint16_t kMaxDeafMs = 2550;
+constexpr unsigned kEpochShift = kWindowBaseBits;  // the move epoch above the window base
+constexpr std::uint8_t kMaxEpoch = kEpochs - 1;
 
 class Writer {
    public:
@@ -89,11 +87,11 @@ float snrDb(std::uint8_t value) {
 
 std::uint8_t deafByte(std::uint16_t ms) {
     assert(ms <= kMaxDeafMs);
-    return static_cast<std::uint8_t>((ms + 9) / 10);
+    return static_cast<std::uint8_t>((ms + kDeafTickMs - 1) / kDeafTickMs);
 }
 
 std::uint16_t deafMs(std::uint8_t value) {
-    return static_cast<std::uint16_t>(value * 10);
+    return static_cast<std::uint16_t>(value * kDeafTickMs);
 }
 
 std::uint8_t rungByte(RungCode rung) {

@@ -12,7 +12,7 @@
 namespace ultra::wire {
 
 bool firstContactAccepts(std::span<const std::uint8_t> block, const void* station) {
-    if (block.size() != kLongContentBytes + kCrcBytes) return false;
+    if (block.size() != kLongBlockBytes) return false;
     assert(station != nullptr);
     const CalledStation called = *static_cast<const CalledStation*>(station);
     const StationHash self = called.me;

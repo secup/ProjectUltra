@@ -23,7 +23,7 @@ namespace {
 constexpr std::size_t kWide = 13;   // the wideband window
 constexpr std::size_t kNarrow = 9;  // a smaller window after a step down
 constexpr std::size_t kCapacity = 8;
-constexpr std::uint16_t kBaseFieldMask = (1U << kWindowBaseBits) - 1U;
+constexpr std::uint16_t kBaseFieldMask = (1U << wire::kWindowBaseBits) - 1U;
 
 // What reaches the other end of one turn: the burst's descriptor, each slot's member, its ACK.
 struct Turn {
@@ -60,7 +60,7 @@ struct Link {
         if (burst.empty()) return false;
         const std::uint8_t epoch = sender.epoch();
         if (turn.descriptor)
-            (void)receiver.adopt(epoch, sender.origin() & kBaseFieldMask, kWindowBaseBits);
+            (void)receiver.adopt(epoch, sender.origin() & kBaseFieldMask, wire::kWindowBaseBits);
         for (std::size_t slot = 0; slot < burst.size(); ++slot)
             if (turn.member(slot))
                 (void)receiver.receiveIn(epoch, burst[slot], sender.piece(burst[slot]));
@@ -269,7 +269,7 @@ ULTRA_TEST(aRepeatedDescriptorIsNotReadAgain) {
         const auto next = static_cast<std::uint16_t>(start + 8190);
         CHECK(link.receiver.next() == next);
         // The descriptor repeating epoch 0, its base field the epoch's first seq (0's low bits).
-        CHECK(!link.receiver.adopt(0, 0, kWindowBaseBits));
+        CHECK(!link.receiver.adopt(0, 0, wire::kWindowBaseBits));
         CHECK(link.receiver.next() == next);
         bool answered = false;
         CHECK(link.turn({.descriptor = false, .member = [](std::size_t) { return false; }},
@@ -280,7 +280,7 @@ ULTRA_TEST(aRepeatedDescriptorIsNotReadAgain) {
         // A real change to epoch 1 whose base has the same 13 bits: adopted two ahead.
         ArqReceiver receiver = link.receiver;
         CHECK(receiver.adopt(1, static_cast<std::uint16_t>((next + 2) & kBaseFieldMask),
-                             kWindowBaseBits));
+                             wire::kWindowBaseBits));
         CHECK(receiver.next() == static_cast<std::uint16_t>(next + 2));
         CHECK(receiver.epoch() == 1);
         link.finish();
@@ -390,7 +390,7 @@ ULTRA_TEST(stagingHoldsOneEpochAtATime) {
     CHECK(receiver.receiveIn(1, 3, piece));
     CHECK(!receiver.receiveIn(1, 3, piece));  // a duplicate
     CHECK(receiver.receiveIn(2, 4, piece));   // replaces epoch 1's
-    CHECK(receiver.adopt(1, 3, kWindowBaseBits));
+    CHECK(receiver.adopt(1, 3, wire::kWindowBaseBits));
     CHECK(receiver.next() == 3);  // nothing of epoch 1 was kept
     CHECK(receiver.receiveIn(1, 3, piece));
     CHECK(receiver.next() == 4);

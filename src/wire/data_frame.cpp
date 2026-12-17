@@ -7,6 +7,7 @@
 #include <optional>
 #include <span>
 
+#include "wire/field_widths.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::wire {
@@ -33,7 +34,7 @@ void packData(const DataHeader& header, std::span<const std::uint8_t> payload,
               std::span<std::uint8_t> content) {
     assert(content.size() >= kDataHeaderBytes);
     assert(payload.size() <= dataCapacityBytes(content.size()));
-    assert(header.move_epoch < 4);
+    assert(header.move_epoch < kEpochs);
     assert(header.offset < kStreamLimit && payload.size() <= kStreamLimit - header.offset);
     const bool partial = payload.size() < dataCapacityBytes(content.size());
     content[0] = static_cast<std::uint8_t>(

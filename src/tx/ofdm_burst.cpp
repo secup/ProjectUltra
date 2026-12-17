@@ -57,8 +57,7 @@ OfdmDescriptorShape ofdmDescriptorShape(const phy::OfdmGeometry& geometry) {
         phy::ofdmShape(geometry, kDescriptorRung, kDescriptorAirBits);
     if (!shape) throw std::invalid_argument("tx::ofdmDescriptorShape: not an OFDM geometry");
     return {.shape = *shape,
-            .code = {.info_bits = (wire::kShortContentBytes + wire::kCrcBytes) * 8,
-                     .air_bits = kDescriptorAirBits}};
+            .code = {.info_bits = wire::kShortBlockBytes * 8, .air_bits = kDescriptorAirBits}};
 }
 
 OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members,

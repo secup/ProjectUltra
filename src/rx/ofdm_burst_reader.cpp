@@ -17,6 +17,7 @@
 #include "sync/burst_places.hpp"
 #include "sync/chirp_level.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/field_widths.hpp"
 #include "wire/info_block.hpp"
 #include "wire/known_block.hpp"
 
@@ -24,7 +25,7 @@ namespace ultra::rx {
 
 namespace {
 
-constexpr std::size_t kMaxMembers = 16;  // slots in the ACK mask
+constexpr std::size_t kMaxMembers = wire::kAckMaskBits;  // slots in the ACK mask
 
 bool sameChirp(const sync::ChirpGeometry& a, const sync::ChirpGeometry& b) {
     return a.low_hz == b.low_hz && a.high_hz == b.high_hz && a.sweep_s == b.sweep_s &&
@@ -135,8 +136,8 @@ std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
     const auto& code = expected->descriptor_code;
     if (!data || !sameChirp(chirp, sync::ofdmChirp(g)) || shape.geometry != g ||
         !phy::isValid(shape) || shape.modulation != Modulation::Qpsk ||
-        code.info_bits != 8 * (wire::kShortContentBytes + wire::kCrcBytes) ||
-        code.air_bits != shape.air_bits || !fec::isValid(code))
+        code.info_bits != 8 * wire::kShortBlockBytes || code.air_bits != shape.air_bits ||
+        !fec::isValid(code))
         return {};
     auto decoder =
         std::make_shared<OfdmBurstDecoder>(data->shape, *expected, budget, std::move(pool));

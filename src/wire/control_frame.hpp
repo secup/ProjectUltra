@@ -13,12 +13,17 @@
 #include <variant>
 
 #include "base/rung.hpp"
+#include "wire/field_widths.hpp"
+#include "wire/info_block.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::wire {
 
 inline constexpr std::size_t kShortContentBytes = 16;
 inline constexpr std::size_t kLongContentBytes = 36;
+// A control frame's info block: its content and the CRC.
+inline constexpr std::size_t kShortBlockBytes = kShortContentBytes + kCrcBytes;
+inline constexpr std::size_t kLongBlockBytes = kLongContentBytes + kCrcBytes;
 
 // The channel as the answering station measured it.
 enum class ChannelVerdict : std::uint8_t { Unmeasured, Flat, Fading, FastFading };
@@ -84,10 +89,10 @@ struct Descriptor {
 // the code for ShortConnectAck. These choices are independent of the DATA rung.
 enum class ControlCode : std::uint8_t { Bits224 = 1, Bits336 = 2 };
 
-// The 256 values in 10 ms units fit 16 classes when each nonzero class spans
-// 17 ticks. Round up so the class never promises an earlier reply.
+// The 256 tick values fit 16 classes when each nonzero class spans kDeafClassTicks ticks. Round up
+// so the class never promises an earlier reply.
 constexpr std::uint8_t deafAfterClass(std::uint8_t ticks) {
-    return static_cast<std::uint8_t>((ticks + 16) / 17);
+    return static_cast<std::uint8_t>((ticks + kDeafClassTicks - 1) / kDeafClassTicks);
 }
 
 struct ShortConnect {
