@@ -12,6 +12,7 @@
 #include "channel.hpp"
 #include "check.hpp"
 #include "phy/robust.hpp"
+#include "phy/robust_family.hpp"
 #include "sim/path.hpp"
 #include "sim/random.hpp"
 
@@ -31,13 +32,21 @@ ULTRA_TEST(robustSymbolsCountTheReference) {
     CHECK(robustSymbols(Modulation::Dqpsk, 656) == 42);
 }
 
-// The table holds each robust modulation once, and finds it by its modulation.
-ULTRA_TEST(theTableHoldsEachRobustModulationOnce) {
-    CHECK(robustModems().size() == 2);
-    for (const Modulation m : {Modulation::Dqpsk, Modulation::Spread}) {
-        CHECK(std::ranges::count(robustModems(), m, &RobustModem::modulation) == 1);
+// The table is kRobustModulations row for row, finds each modulation by it, and holds exactly the
+// modulations the catalog's robust rungs run: the table, the row list and the catalog cannot drift.
+ULTRA_TEST(theTableIsTheRobustFamilyInRowOrder) {
+    const std::span<const RobustModem> modems = robustModems();
+    CHECK(modems.size() == kRobustModulations.size());
+    for (std::size_t row = 0; row < modems.size(); ++row) {
+        const Modulation m = kRobustModulations[row];
+        CHECK(modems[row].modulation == m);
+        CHECK(robustModemRow(m) == row);
         CHECK(robustModem(m).modulation == m);
+        CHECK(std::ranges::any_of(
+            kRobustRungCodes, [m](RungCode code) { return rungOfCode(code)->modulation == m; }));
     }
+    for (const RungCode code : kRobustRungCodes)
+        CHECK(robustModemRow(rungOfCode(code)->modulation).has_value());
 }
 
 // Each modem appends exactly the samples its frame_samples says, and its band spans its tones' or

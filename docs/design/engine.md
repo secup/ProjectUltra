@@ -766,6 +766,41 @@ A half-duplex station hears nothing from its key until it hears again: the recei
 every heard sample `Playout::deaf` covers (air time: the card position minus its input latency).
 A rig's USB audio may carry its own transmit monitor; the receiver must never decode it.
 
+## Duty
+
+The transmitter's duty is the operator's (session.md, Duty): the station shows it and, only where
+the operator entered the rig's rating, warns; it never holds the sender.
+
+- **The meter** (`DutyMeter`, read through `StationCore::duty()`): the fraction of the last
+  `duty_window` samples (five minutes by default, a heatsink's time scale and how rigs are rated)
+  the station's audio was on the air. Each key-down counts from its frames' first sample to its
+  last (`KeyDownReport::frame_start` to `frame_end`): on SSB the PA dissipates only while there is
+  audio to send, so a keyed relay with no audio is not counted. Control reads it at each step: the
+  key-downs reported, and the one still on the air (`Playout::framesOnAir`, its frames' start and,
+  once played, end), so the reading follows a burst as it goes. Counting a burst only at its
+  report let the reading fall below a limit in every burst's middle and the warning flap once per
+  turn. It is read once the card has played the period it reads to (after `Playout::period`
+  Inline; under Threads the card position is published after its period), so a reading never
+  counts audio not yet played nor misses audio that has. Playout publishes the span under a
+  version count (a seqlock): a reader never pairs one key-down's start with another's end, and
+  the callback never waits for a reader. A frontend shows it always, as information.
+- **The limit** (`StationSettings::duty_limit`, none by default): a fraction of the window and a
+  longest single key-down. With it set, `DutyExceeded` fires when the reading goes past the
+  fraction and `DutyCleared` when it comes back to it or under, each carrying the reading;
+  `KeyDownTooLong` fires for each key-down whose audio ran longer than the longest. No limit by
+  default because the operator's power is the real control: data runs at about half power, where
+  a PA rated 50 % at full power runs near continuously, and a file transfer keys at about 90 %, so
+  a default limit would fire on every transfer and teach operators to ignore it.
+- **station_live** prints the reading each time its whole percent moves, and takes the rating as
+  `--duty-limit-pct`, `--duty-window-min` and `--duty-longest-s`: run long transfers at about half
+  power, and enter a limit only if the rig's rating calls for one. A limit given without a fraction
+  is 100 %, without a longest key-down the window.
+
+Tested by `test_duty_meter` (the window's arithmetic, the playing key-down counted once) and
+`test_station_duty`: a transfer of four full bursts over a 40 s window reads above 80 % and nothing
+warns with no limit; a 50 % limit warns once while the file goes and clears once after it, and the
+sender keys exactly as without one; a longest of 10 s reports every DATA burst and nothing else.
+
 ## Invariants
 
 - **The callback never allocates, frees, locks or logs.** Key-down buffers are rendered on the

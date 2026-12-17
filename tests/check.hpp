@@ -45,11 +45,31 @@ struct Registry {
     Case* first = nullptr;
     Case* last = nullptr;
     int failures = 0;
+    int skipped = 0;        // tests that ran nothing (skip), counted once each
+    bool skipping = false;  // the running test called skip
 };
 
 inline Registry& registry() {
     static Registry all;
     return all;
+}
+
+// A job whose every test skipped exits with this, which ctest reports as not run
+// (SKIP_RETURN_CODE, tests/CMakeLists.txt), never as a pass that tested nothing.
+inline constexpr int kSkipReturnCode = 77;
+
+// The running test checks nothing on this build, for `why`, printed.
+inline void skip(const char* why) {
+    registry().skipping = true;
+    std::printf("SKIP: %s\n", why);
+}
+
+// A run's exit code: 1 on any failure (or no test at all, when `need_one`), the skip code when
+// every test it ran skipped, else 0.
+inline int exitCode(int count, bool need_one) {
+    const Registry& all = registry();
+    if (all.failures != 0 || (need_one && count == 0)) return 1;
+    return count > 0 && all.skipped == count ? kSkipReturnCode : 0;
 }
 
 class Registration {
@@ -75,11 +95,15 @@ class Registration {
 inline void runCase(const Case& c) {
     std::printf("START %s\n", c.name);
     std::fflush(stdout);
-    const int before = registry().failures;
+    Registry& all = registry();
+    const int before = all.failures;
+    all.skipping = false;
     const auto start = std::chrono::steady_clock::now();
     c.run();
     const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
-    std::printf("%s %s\n", registry().failures == before ? "PASS" : "FAIL", c.name);
+    const bool failed = all.failures != before;
+    if (!failed && all.skipping) ++all.skipped;
+    std::printf("%s %s\n", failed ? "FAIL" : (all.skipping ? "SKIP" : "PASS"), c.name);
     std::printf("TIME %.3f %s\n", took.count(), c.name);
     std::fflush(stdout);
 }
@@ -110,7 +134,7 @@ inline int run(Select which, int shard = 0, int shards = 1) {
         runCase(*c);
     }
     std::printf("%d tests, %d failures\n", count, all.failures);
-    return all.failures == 0 ? 0 : 1;
+    return exitCode(count, false);
 }
 
 // Whether the isolated tests registered are exactly `listed` (tests/CMakeLists.txt names each
@@ -160,7 +184,7 @@ inline int runNamed(std::string_view name) {
         runCase(*c);
     }
     std::printf("%d tests, %d failures\n", count, all.failures);
-    return count > 0 && all.failures == 0 ? 0 : 1;
+    return exitCode(count, true);
 }
 
 }  // namespace ultra::test

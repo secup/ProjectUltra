@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "air.hpp"
+#include "base/bits.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
 #include "phy/ack_tone.hpp"
@@ -42,7 +43,7 @@ inline SentAck ackOf(std::vector<std::uint8_t> info, std::size_t offset,
     std::vector<std::uint8_t> bits;
     bits.reserve(code.air_bits);
     for (std::size_t i = 0; i < code.air_bits; ++i)
-        bits.push_back(static_cast<std::uint8_t>((air[i / 8] >> (7 - i % 8)) & 1));
+        bits.push_back(static_cast<std::uint8_t>(bitOf(air, i)));
     phy::ackModulate(bits, kPeak, sent.audio);
     sent.audio.resize(kAckLead + kAckWindow + phy::ackSamples(code.air_bits) + kAckLead, 0.0F);
     return sent;

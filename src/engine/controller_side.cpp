@@ -4,15 +4,6 @@
 
 namespace ultra::engine {
 
-namespace {
-
-bool isOfdm(RungCode rung) {
-    const Rung* entry = rungOfCode(rung);
-    return entry != nullptr && entry->waveform == Waveform::Ofdm;
-}
-
-}  // namespace
-
 ControllerSide::ControllerSide(RungCode first) : ofdm_(isOfdm(first)) {}
 
 SideChange ControllerSide::settle(RungCode rung, bool accepted) {

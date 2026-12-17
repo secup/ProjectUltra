@@ -147,7 +147,7 @@ ULTRA_TEST(aDeepFadeStepsDownToTheBestRungAtOnce) {
 // Active again after the OFDM side (rate.md, The crossing and the connect pick): the window starts
 // empty, so nothing is weighed yet, and a wait from before is kept.
 ULTRA_TEST(enteringAgainEmptiesTheWindowAndKeepsTheWaits) {
-    const RungCode first_ofdm = phy::kOfdmDataRungs.front();
+    const RungCode first_ofdm = kOfdmRungCodes.front();
     RobustRate rate(RungCode{3}, fullRate);
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
     CHECK(rate.goodput(RungCode{3}) > 0.0);
@@ -163,7 +163,7 @@ ULTRA_TEST(enteringAgainEmptiesTheWindowAndKeepsTheWaits) {
 // may cross again, the return burst first (Codex on #328: the exact turns, the return included);
 // one that holds clears the wait.
 ULTRA_TEST(aCrossingThatDoesNotHoldSkipsOneTwoFourToSixteenRobustBursts) {
-    const RungCode first_ofdm = phy::kOfdmDataRungs.front();
+    const RungCode first_ofdm = kOfdmRungCodes.front();
     RobustRate rate(RungCode{3}, fullRate);
     CHECK(rate.waitBefore(first_ofdm) == 0);
     for (const std::int64_t skipped : {1, 2, 4, 8, 16, 16}) {

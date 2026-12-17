@@ -73,10 +73,28 @@ struct RenderCosts {
 // lands (engine.md, Streaming a burst).
 inline constexpr RenderCosts kSlowestStationRenderCosts{.frame = 12'000, .stall = std::nullopt};
 
+// A rig's duty rating as its operator enters it (engine.md, Duty): the largest fraction of the
+// duty window its transmitter may be keyed, and the longest single key-down. The station warns past
+// it and never holds the sender.
+struct DutyLimit {
+    double fraction = 1.0;  // in (0, 1]
+    SampleTime longest = 0;
+};
+
+// The duty meter's window: five minutes, a heatsink's time scale and how rigs are rated ("X % over
+// N minutes"); a rating over another window sets its own.
+inline constexpr SampleTime kDefaultDutyWindow = SampleTime{300} * 48'000;
+
 struct StationSettings {
     wire::Callsign callsign;
     double peak = 0.5;  // the transmit analytic envelope's largest value, in full scale
     audio::KeyingTiming keying;
+    // The duty meter's window, and the rig's limit if its operator entered one. None by default:
+    // the operator's power setting is the real control (data runs at about half power, where a PA
+    // rated 50 % at full power runs near continuously), and a default limit would fire on every
+    // file transfer.
+    SampleTime duty_window = kDefaultDutyWindow;
+    std::optional<DutyLimit> duty_limit;
     Threading threading = Threading::Inline;
     // The longest the receiver may take to emit a frame's event after the frame's last sample
     // arrived (C_max). Inline holds every RxEvent this long before control sees it, so a reply
@@ -169,6 +187,13 @@ enum class StationEventKind : std::uint8_t {
     // slower than its settings allow. The burst starts at the latest legal time instead, and
     // underruns() counts it. A configuration fault for the operator: no other field.
     RenderLate,
+    // With a duty limit set: the duty over the window (`duty`) went past the limit's fraction, and,
+    // once, back to or under it. Duty is the operator's to set; the station never holds the sender.
+    DutyExceeded,
+    DutyCleared,
+    // With a duty limit set: a key-down's audio (`key_down` samples, `at` its end) was on the air
+    // longer than the limit's longest.
+    KeyDownTooLong,
 };
 
 // Why a transfer failed (TransferFailed's transfer_end; None on every other event), each end its
@@ -223,6 +248,8 @@ struct StationEvent {
     std::optional<wire::ControlCode> short_code;
     bool short_call;
     rx::DecodeWork work;  // DecodeWork's
+    double duty;          // DutyExceeded's and DutyCleared's: the duty over the window
+    SampleTime key_down;  // KeyDownTooLong's
 };
 
 // How late after its not_before this station's answer can start its chirp on the air, at worst,
@@ -249,9 +276,9 @@ bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
 // Whether `settings` can build a station: decode costs not negative, a decode bound that covers
 // one read of either kind (rx always runs an OFDM member's primary read and a robust frame's first
 // decode, so a shorter bound answers late), scripted wishes as validScriptedWishes accepts, and a
-// policy the controller accepts, a render bound not negative and a frame render bound positive. A
-// tool checks before
-// constructing; StationCore asserts it.
+// policy the controller accepts, a render bound not negative and a frame render bound positive, a
+// duty window positive and a duty limit, if any, with its fraction in (0, 1] and its longest
+// positive. A tool checks before constructing; StationCore asserts it.
 bool validStationSettings(const StationSettings& settings);
 // Those, an answer within the protocol's envelope for card periods of `period` samples
 // (withinAnswerEnvelope), no keying span negative, and a deaf-after (audio::deafAfterBound) a
@@ -334,6 +361,9 @@ class StationCore {
     // The render bound of one frame the next streamed burst is scheduled at: the declared
     // frame_render_bound, or the longest frame render the last burst measured if longer.
     SampleTime streamedFrameBound() const;
+    // The transmitter's key-down duty over settings' duty_window, as of control's last step: the
+    // operator's meter, shown always.
+    double duty() const;
 
    private:
     struct Impl;

@@ -50,7 +50,7 @@ std::vector<rx::RobustShape> shortCallShapes() {
 std::vector<rx::RobustShape> stationShapes() {
     std::vector<rx::RobustShape> shapes = controlShapes();
     std::ranges::copy(shortCallShapes(), std::back_inserter(shapes));
-    for (const RungCode rung : robustDataRungs())
+    for (const RungCode rung : kRobustRungCodes)
         shapes.push_back(rx::robustDataShape(*rungOfCode(rung)));
     return shapes;
 }
@@ -77,7 +77,8 @@ StationCore::Impl::Impl(const StationSettings& s)
                session::ControlCheck(session::Acceptance::None, me, me, std::nullopt,
                                      session::CallKeys{}),
                shortCallReportLag(s)),
-      render_cache(s.peak) {
+      render_cache(s.peak),
+      duty_meter(s.duty_window) {
     assert(validStationSettings(s));
     if (s.trace_capacity > 0)
         traces = std::make_unique<audio::SpscQueue<CallTrace>>(s.trace_capacity);
@@ -290,6 +291,8 @@ bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<flo
     jobs_left.store(jobsLeft(), std::memory_order_release);
     commands_done.store(sent_commands, std::memory_order_release);
     const bool ptt = playout.period(start, played);
+    // The meter reads what the card has played: after the period, as under Threads.
+    readDuty(end);
     card_now.store(end, std::memory_order_release);
     return ptt;
 }

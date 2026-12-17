@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/splitmix64.hpp"
 #include "fec/codec.hpp"
 
@@ -59,7 +60,7 @@ inline std::vector<Llr> bpskAwgn(std::span<const std::uint8_t> air, const CodeSp
     const double sigma = std::sqrt(1.0 / (2.0 * rate * std::pow(10.0, ebn0_db / 10.0)));
     std::vector<Llr> llrs(spec.air_bits);
     for (std::size_t a = 0; a < spec.air_bits; ++a) {
-        const int bit = (air[a / 8] >> (7 - a % 8)) & 1;
+        const int bit = bitOf(air, a);
         const double y = (bit != 0 ? -1.0 : 1.0) + sigma * noise.next();
         llrs[a] = static_cast<Llr>(2.0 * y / (sigma * sigma));
     }

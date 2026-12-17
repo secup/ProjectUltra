@@ -10,6 +10,7 @@
 #include <span>
 #include <vector>
 
+#include "base/fnv1a.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "phy/constellation.hpp"
@@ -49,14 +50,10 @@ std::vector<std::uint32_t> ltsTurns(const OfdmGeometry& g) {
 }
 
 std::uint64_t fnv1a(std::span<const std::uint32_t> values) {
-    std::uint64_t hash = 0xcbf29ce484222325ULL;
-    for (const std::uint32_t v : values) {
-        for (int byte = 0; byte < 4; ++byte) {
-            hash ^= (v >> (8U * static_cast<unsigned>(byte))) & 0xFFU;
-            hash *= 0x100000001b3ULL;
-        }
-    }
-    return hash;
+    Fnv1a hash;
+    for (const std::uint32_t v : values)
+        hash.addWord(v);
+    return hash.value();
 }
 
 }  // namespace

@@ -158,7 +158,7 @@ ULTRA_TEST(anOfdmCallsReceiverKnowsItsBlock) {
           expected.burst->member.code == engine::burstExpectation(RungCode{2}).member.code);
     CHECK(expected.down_up_burst &&
           expected.down_up_burst->member.code == engine::burstExpectation(RungCode{3}).member.code);
-    CHECK(expected.other_bursts.size() == engine::robustDataRungs().size());
+    CHECK(expected.other_bursts.size() == kRobustRungCodes.size());
 }
 
 namespace {

@@ -41,8 +41,8 @@ link::RungCommander commanderAt(RungCode rung) {
 // A member on a flat channel at x dB per-carrier Es/N0: every rung's information per coded bit.
 phy::MemberInformation flat(double x_db) {
     phy::MemberInformation member;
-    for (std::size_t i = 0; i < phy::kOfdmDataRungs.size(); ++i) {
-        const Rung* rung = rungOfCode(phy::kOfdmDataRungs[i]);
+    for (std::size_t i = 0; i < kOfdmRungCodes.size(); ++i) {
+        const Rung* rung = rungOfCode(kOfdmRungCodes[i]);
         member.per_bit[i] = phy::InformationCurve(rung->modulation).at(std::pow(10.0, x_db / 10.0));
     }
     return member;
@@ -88,7 +88,7 @@ std::optional<rate::OfdmController> controllerAt(RungCode first) {
     if (reducer == nullptr) return std::nullopt;
     rate::PerOfdmRung full_rate{};
     for (std::size_t i = 0; i < full_rate.size(); ++i)
-        full_rate[i] = engine::fullRate(phy::kOfdmDataRungs[i], 0, 0);
+        full_rate[i] = engine::fullRate(kOfdmRungCodes[i], 0, 0);
     return rate::OfdmController::make(
         *reducer, {.geometry = engine::kDataOfdmGeometry,
                    .first = first,

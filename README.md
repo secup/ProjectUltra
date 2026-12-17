@@ -126,11 +126,12 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   curves, then the cross odds, Mac); the connect pick from the Connect's own readings (rate.md,
   Open), carried in ConnectAck.rung with data_rung its fallback (Windows); the 500 Hz geometry
   (Mac, Windows).
-- S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1. PA duty is the
-  operator's (the user's decision, 2026-12-16): the station keeps its running key-down duty over a
-  thermal window of minutes against the rig's setting (duty fraction, window, longest key-down) and
-  warns, and never holds the sender; per-turn rest cannot serve a 50 % rig (session.md, The duty
-  cap). Today a wideband burst keys about 18 s against about 1.6 s of rest (Windows, Mac).
+- S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1, uncapped. PA
+  duty is the operator's (the user's decision): the station always shows its key-down duty over a
+  five-minute window and warns only past a limit the operator entered, never holding the sender
+  (session.md, Duty; engine.md, Duty). Per-turn rest cannot serve a 50 % rig: a wideband burst
+  keys about 18 s against about 1.6 s of rest. Left: the GUI's meter and setting with its help
+  text, when the app exists (Windows).
 - Chirp acquisition on fading: R1 found that from about -10 dB up both robust modems decode exactly
   the frames whose chirps were found, so acquisition is the robust floor's next limit. The pair
   test (each sweep 11.26, both 31.88; sync.md, Fading; branch `v2-sync-chirp-pair-rule`) halved

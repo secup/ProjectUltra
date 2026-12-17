@@ -6,15 +6,6 @@
 
 namespace ultra::link {
 
-namespace {
-
-bool isOfdm(RungCode rung) {
-    const Rung* entry = rungOfCode(rung);
-    return entry != nullptr && entry->waveform == Waveform::Ofdm;
-}
-
-}  // namespace
-
 bool crossesUp(RungCode from, RungCode to) {
     return !isOfdm(from) && isOfdm(to);
 }

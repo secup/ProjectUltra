@@ -149,7 +149,7 @@ ULTRA_TEST(everyExpectationCarriesTheStationsReadBudget) {
         budget.robust.at(row) = {.read = 3'000 + static_cast<SampleTime>(row),
                                  .pass = 300 + static_cast<SampleTime>(row)};
     session::DataSetup ofdm = answererSetup();
-    ofdm.first_rung = phy::kOfdmDataRungs.front();
+    ofdm.first_rung = kOfdmRungCodes.front();
     for (const session::DataSetup& setup : {answererSetup(), ofdm}) {
         const engine::DataReceiver budgeted(setup, kB, nullptr, {}, budget);
         const std::optional<rx::ReadBudget> carried = budgeted.expectation().read_budget;

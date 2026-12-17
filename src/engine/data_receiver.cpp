@@ -27,11 +27,6 @@ bool isDescriptor(const rx::RxEvent& event) {
            event.kind == rx::RxEventKind::DescriptorLost;
 }
 
-bool robust(RungCode rung) {
-    const Rung* entry = rungOfCode(rung);
-    return entry != nullptr && entry->waveform != Waveform::Ofdm;
-}
-
 // The descriptor's shape and code on the call's geometry: tx's one definition (M5 S3).
 const tx::OfdmDescriptorShape& descriptorShape() {
     static const tx::OfdmDescriptorShape shape = tx::ofdmDescriptorShape(kDataOfdmGeometry);
@@ -69,24 +64,18 @@ BurstSettled settlementOf(const std::vector<rx::RxEvent>& events, const std::vec
 // The rung each side's controller is built at when the call starts on the other side: the side's
 // rung nearest the boundary (rung 3, rung 4), meaningful only once the call enters it.
 RungCode entryRung(bool ofdm) {
-    if (ofdm) return phy::kOfdmDataRungs.front();
-    RungCode last = kRungs.front().code;
-    for (const Rung& rung : kRungs)
-        if (robust(rung.code)) last = rung.code;
-    return last;
+    return ofdm ? kOfdmRungCodes.front() : kRobustRungCodes.back();
 }
 
 // A step-down from the OFDM side flips the mark at each robust rung: the one just below the
 // boundary rung heads its burst in the OFDM order (the boundary never heard). None at the floor.
 std::optional<RungCode> sameOrderStepDown() {
-    std::optional<RungCode> below;
-    for (const Rung& rung : kRungs)
-        if (robust(rung.code) && rung.code.value < entryRung(false).value) below = rung.code;
-    return below;
+    if (kRobustRungCodes.size() < 2) return std::nullopt;
+    return kRobustRungCodes[kRobustRungCodes.size() - 2];
 }
 
 RungCode sideFirst(RungCode first, bool ofdm) {
-    return robust(first) != ofdm ? first : entryRung(ofdm);
+    return isRobust(first) != ofdm ? first : entryRung(ofdm);
 }
 
 // The OFDM controller with a policy: R_r per OFDM rung from the call's deaf-afters (the peer
@@ -98,8 +87,7 @@ std::optional<rate::OfdmController> ofdmController(
     if (!reducer || !policy) return std::nullopt;
     rate::PerOfdmRung full_rate{};
     for (std::size_t i = 0; i < full_rate.size(); ++i)
-        full_rate[i] =
-            fullRate(phy::kOfdmDataRungs[i], timing.peer_deaf_after, timing.my_deaf_after);
+        full_rate[i] = fullRate(kOfdmRungCodes[i], timing.peer_deaf_after, timing.my_deaf_after);
     std::optional<rate::OfdmController> controller = rate::OfdmController::make(
         *reducer,
         {.geometry = kDataOfdmGeometry, .first = first, .full_rate = full_rate, .policy = *policy});
@@ -299,7 +287,7 @@ void DataReceiver::settle(RungCode rung, bool accepted) {
 // by the active side's controller: a burst read on the other side's shape weighs nothing.
 void DataReceiver::wish(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
                         RungCode read_at, std::optional<RungCode> proven, DataOutcome& outcome) {
-    if (robust(read_at) == side_.ofdm()) return;
+    if (isRobust(read_at) == side_.ofdm()) return;
     if (!side_.ofdm()) {
         std::vector<rate::FrameReading> readings;
         for (std::size_t i = 0; i < events.size(); ++i) {
@@ -350,7 +338,7 @@ rx::Expectation DataReceiver::expectation() const {
     for (const bool mark : {false, true}) {
         const std::optional<RungCode> rung = commander_.rungFor(mark);
         if (!rung) continue;
-        if (robust(*rung)) {
+        if (isRobust(*rung)) {
             (mark ? expected.down_up_burst : expected.burst) = burstExpectation(*rung);
         } else if (!expected.ofdm_burst || mark == commander_.mark()) {
             expected.ofdm_burst = ofdmBurstExpectation(*rung, mark);
@@ -368,7 +356,7 @@ rx::Expectation DataReceiver::expectation() const {
         if (const std::optional<RungCode> two_flips = sameOrderStepDown(); !same && two_flips)
             same = burstExpectation(*two_flips);
     }
-    for (const RungCode rung : robustDataRungs())
+    for (const RungCode rung : kRobustRungCodes)
         expected.other_bursts.push_back(burstExpectation(rung));
     return expected;
 }

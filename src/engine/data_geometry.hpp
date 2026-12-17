@@ -20,9 +20,6 @@ namespace ultra::engine {
 // as the PA duty limit until measured (docs/design/link.md, Window).
 inline constexpr SampleTime kMaxBurstSamples = 912'000;
 
-// The robust data rungs a call may run, slowest first: the catalog's non-OFDM entries.
-std::vector<RungCode> robustDataRungs();
-
 // The geometry an OFDM data rung runs on: wideband until a call can be 500 Hz (M5 S6).
 inline constexpr const phy::OfdmGeometry& kDataOfdmGeometry = phy::kWideOfdm;
 

@@ -72,13 +72,13 @@ void RobustRate::enter(RungCode rung) {
 
 void RobustRate::crossingFailed() {
     // The OFDM side's bursts were never counted here: the wait starts at the return burst.
-    const RungCode rung = phy::kOfdmDataRungs.front();
+    const RungCode rung = kOfdmRungCodes.front();
     wait(rung);
     held_until_[rung.value] += 1;
 }
 
 void RobustRate::crossingHeld() {
-    hold_[phy::kOfdmDataRungs.front().value] = 0;
+    hold_[kOfdmRungCodes.front().value] = 0;
 }
 
 RungCode RobustRate::burst(RungCode rung, std::span<const FrameReading> frames) {

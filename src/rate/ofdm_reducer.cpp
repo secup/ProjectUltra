@@ -13,11 +13,11 @@ namespace ultra::rate {
 
 std::optional<OfdmReducer> OfdmReducer::make(const phy::OfdmGeometry& geometry,
                                              std::span<const phy::OfdmPowers> powers) {
-    if (powers.size() != phy::kOfdmDataRungs.size()) return std::nullopt;
+    if (powers.size() != kOfdmRungCodes.size()) return std::nullopt;
     OfdmReducer reducer(geometry);
     reducer.models_.reserve(powers.size());
     for (std::size_t i = 0; i < powers.size(); ++i) {
-        const auto code = phy::kOfdmDataRungs[i];
+        const auto code = kOfdmRungCodes[i];
         auto model = OfdmRungModel::make(geometry, code, powers[i]);
         if (!model) return std::nullopt;
         reducer.models_.push_back(std::move(*model));

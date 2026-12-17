@@ -205,7 +205,7 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
 }
 
 rate::OfdmRatePolicy provisionalOfdmPolicy() {
-    const RungCode rung = phy::kOfdmDataRungs.front();  // every wideband rung's member is the same
+    const RungCode rung = kOfdmRungCodes.front();  // every wideband rung's member is the same
     const double member_s = secondsFromSamples(engine::fullBurstSamples(rung)) /
                             static_cast<double>(engine::dataWindow(rung));
     return {.horizon_s = 60.0,
