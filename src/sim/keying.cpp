@@ -34,7 +34,8 @@ KeyState Keying::step(float audio, bool ptt) {
     if (!keyed && keyed_) released_at_ = now_;
     keyed_ = keyed;
     const SampleTime lead = config_.mode == KeyingMode::Ptt ? tx_delay_ : attack_;
-    const KeyState state{.on_air = keyed_ && now_ - keyed_at_ >= lead,
+    const KeyState state{.keyed = keyed_,
+                         .on_air = keyed_ && now_ - keyed_at_ >= lead,
                          .receiver_deaf = keyed_ || now_ - released_at_ < recovery_};
     ++now_;
     return state;

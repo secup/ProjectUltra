@@ -3,9 +3,6 @@
 // Finds dual chirps in received audio of any level, and reads the sender's CFO and the chirp's
 // timing from the pair (docs/design/sync.md).
 
-#include <array>
-#include <cstddef>
-#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -31,42 +28,22 @@ struct ChirpDetection {
 double chirpStartAtRatio(const ChirpDetection& detection, const ChirpGeometry& geometry,
                          double ratio);
 
-// A winning pair's complex outputs on the two integer peak grids. Use the
-// original peak positions, including for a half-sample tie in the interpolation.
-inline constexpr SampleTime kChirpMargin = 240;  // 5 ms at 48 kHz
-using ChirpLags = std::array<dsp::Complex, 2 * kChirpMargin + 1>;
-
-struct ChirpEvidence {
-    ChirpDetection detection;
-    SampleTime up_position;
-    SampleTime down_position;
-    ChirpLags up;
-    ChirpLags down;
-};
+// The longest spread of one arrival, 5 ms at 48 kHz, beyond ITU Poor's 2 ms.
+inline constexpr SampleTime kChirpMargin = 240;
 
 class ChirpDetector {
    public:
     // false_alarms_per_hour sets the nominal sweep threshold. See docs/design/sync.md
     // for the measured cluster and pair rates.
-    ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour);
-
-    // Optional OFDM evidence. The caller's slots must outlive the detector.
-    // Consume the filled prefix before clearing it on the same thread.
-    // No slots means no history. A full buffer or incomplete lags drop the
-    // evidence only. The next clear releases the slots and resets the count.
     // Given max_report_lag, the correlator's matched filters are as short-blocked as it needs;
     // the bound must be reachable (reportLagWithin).
     ChirpDetector(const ChirpGeometry& geometry, double false_alarms_per_hour,
-                  std::span<ChirpEvidence> slots,
                   std::optional<SampleTime> max_report_lag = std::nullopt);
 
     // The report lag a detector bounded by max_report_lag would have, or nothing where its
     // matched filters' taps cannot meet the bound.
     static std::optional<SampleTime> reportLagWithin(const ChirpGeometry& geometry,
                                                      SampleTime max_report_lag);
-    std::span<const ChirpEvidence> captured() const { return slots_.first(filled_); }
-    std::size_t droppedCaptures() const { return dropped_; }
-    void clearCapture() { filled_ = dropped_ = 0; }
 
     // The next received audio; positions count the stream's samples from the first pushed.
     // Appends every dual chirp completed in it to `found`.
@@ -98,11 +75,6 @@ class ChirpDetector {
         SampleTime down_position;
     };
 
-    ChirpStatistic record(float sample);
-    void capture(const Pairing& pair);
-    bool copyLags(SampleTime peak, dsp::Complex ChirpCorrelations::* direction,
-                  ChirpLags& lags) const;
-
     void sweep(const SweepPeak& peak, ChirpOrder begins);
     bool crossResponse(const Sweep& heard);
     void forget(const Sweep& gone);
@@ -119,21 +91,13 @@ class ChirpDetector {
     ChirpGeometry geometry_;
     ChirpCorrelator correlator_;
     double threshold_;
-    SampleTime max_spread_;  // one arrival's longest delay spread
-    SampleTime window_;      // how far the pair's spacing may move: CFO range, a path, the clocks
+    SampleTime window_;  // how far the pair's spacing may move: CFO range, a path, the clocks
     SweepTracker up_tracker_;
     SweepTracker down_tracker_;
     SweepLeakage leakage_;
     std::vector<Sweep> heard_;      // every sweep of the last reach not a cross-response
     std::vector<Sweep> sweeps_;     // recent sweeps not in a chirp, each a possible first
     std::vector<Pairing> pending_;  // pairs not decided yet
-    std::span<ChirpEvidence> slots_;
-    std::size_t filled_ = 0;
-    std::size_t dropped_ = 0;
-    std::unique_ptr<ChirpCorrelations[]> history_;
-    std::size_t capacity_ = 0;
-    std::size_t head_ = 0;     // next write
-    SampleTime recorded_ = 0;  // number of matched outputs since construction
 };
 
 }  // namespace ultra::sync

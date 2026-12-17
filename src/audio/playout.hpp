@@ -104,7 +104,7 @@ struct KeyDownReport {
     // than its producer planned (a key-down handed over late): Playout keys it at once and the
     // difference is the late key.
     SampleTime scheduled_start;
-    SampleTime frame_end;    // one past the last sample played
+    SampleTime frame_end;  // one past the last sample played
     // Where the frames were announced to end: frame_start plus the key-down's capacity less its
     // lead-in. frame_end on a whole key-down; later when it was closed early or a fault ended it.
     // The peer answers there, so the ACK window opens there.

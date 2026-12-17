@@ -34,6 +34,7 @@ struct KeyingConfig {
 };
 
 struct KeyState {
+    bool keyed;          // the transmitter is keyed: the PA is on, whether or not audio passes
     bool on_air;         // this sample of the station's audio reaches the air
     bool receiver_deaf;  // the station's receiver hears nothing
 };
