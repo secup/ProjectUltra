@@ -98,13 +98,9 @@ void StationCore::Impl::traceAnswer(std::uint32_t turn, SampleTime at, TraceDisp
     verdict.turn = turn;
     verdict.at = at;
     verdict.disposition = disposition;
-    if (event.decoded && event.info.size() == wire::kAckBlockBytes) {
-        const std::optional<wire::AckWord> word =
-            wire::openAck(std::span<const std::uint8_t, wire::kAckBlockBytes>(
-                event.info.data(), wire::kAckBlockBytes));
-        verdict.word_set = word.has_value();
-        if (word) verdict.word = *word;
-    }
+    const std::optional<wire::AckWord> word = ackWordOf(event);
+    verdict.word_set = word.has_value();
+    if (word) verdict.word = *word;
     trace(verdict);
     // A verdict that ended the transfer, or a window never decided, acknowledged nothing.
     if (disposition == TraceDisposition::Closed || disposition == TraceDisposition::Expired ||

@@ -49,8 +49,8 @@ std::optional<wire::SignatureKind> signatureKindOf(const rx::RxEvent& event) {
 // A decoded call or answer signature: its fields, or none for any other frame or one wire refuses.
 std::optional<wire::Signature> decodedSignature(const rx::RxEvent& event) {
     const std::optional<wire::SignatureKind> kind = signatureKindOf(event);
-    if (!kind || event.info.size() != wire::kSignatureInfoBytes) return std::nullopt;
-    return wire::parseSignature(std::span(event.info).first<wire::kSignatureInfoBytes>(), *kind);
+    if (!kind) return std::nullopt;
+    return wire::openSignature(event.info, *kind);
 }
 
 // The code a decoded short-call frame names for the next one: an answer signature's reply
@@ -69,13 +69,8 @@ std::optional<wire::ControlCode> namedBy(const rx::RxEvent& event,
 std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event) {
     if (event.kind != rx::RxEventKind::FrameDecoded || event.modulation != tx::kControlModulation)
         return std::nullopt;
-    // A DATA block on spread can also pass the peer's key. Only open control lengths here.
-    const std::size_t n = event.info.size();
-    if (n != wire::kShortBlockBytes && n != wire::kLongBlockBytes) return std::nullopt;
-    std::array<std::uint8_t, wire::kLongContentBytes> buffer{};
-    const auto content = std::span(buffer).first(wire::contentBytes(n));
-    wire::openInfoBlock(event.info, content);
-    return wire::parseControl(content);
+    // A DATA block on spread can also pass the peer's key: openControl opens control lengths only.
+    return wire::openControl(event.info);
 }
 
 void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {

@@ -4,6 +4,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <utility>
 #include <variant>
 
@@ -185,6 +187,18 @@ ULTRA_TEST(aShortReplyPinsOnlyEightyEightBits) {
     auto echo = kAnswer;
     std::swap(echo.from, echo.to);
     CHECK(!agrees(known, echo));
+}
+
+// A sealed short call opens to the frame it carries; a block of another size opens to nothing,
+// so a DATA block that passed the same key is never read as control.
+ULTRA_TEST(aControlBlockOpensOnlyAtAControlSize) {
+    Block block{};
+    sealInfoBlock(packed(kCall), pairKey(kCall.from, kCall.to), block);
+    const std::optional<ControlFrame> opened = openControl(block);
+    CHECK(opened && packed(*opened) == packed(kCall));
+    CHECK(!openControl(std::span(block).first(block.size() - 1)));
+    const std::array<std::uint8_t, kShortBlockBytes + 1> longer{};
+    CHECK(!openControl(longer));
 }
 
 }  // namespace ultra::wire

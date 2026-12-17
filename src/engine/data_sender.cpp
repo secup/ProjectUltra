@@ -189,19 +189,18 @@ rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, d
         .code = ackShape().code};
 }
 
+std::optional<wire::AckWord> ackWordOf(const rx::AckEvent& event) {
+    if (!event.decoded || event.info.size() != wire::kAckBlockBytes) return std::nullopt;
+    return wire::openAck(std::span(event.info).first<wire::kAckBlockBytes>());
+}
+
 bool DataSender::closedBy(const rx::AckEvent& event) {
-    if (!event.decoded || event.info.size() != wire::kAckBlockBytes) return false;
-    const std::optional<wire::AckWord> word =
-        wire::openAck(std::span<const std::uint8_t, wire::kAckBlockBytes>(event.info.data(),
-                                                                          wire::kAckBlockBytes));
+    const std::optional<wire::AckWord> word = ackWordOf(event);
     return word && word->type == wire::AckType::Close;
 }
 
 bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
-    std::optional<wire::AckWord> word;
-    if (event.decoded && event.info.size() == wire::kAckBlockBytes)
-        word = wire::openAck(std::span<const std::uint8_t, wire::kAckBlockBytes>(
-            event.info.data(), wire::kAckBlockBytes));
+    const std::optional<wire::AckWord> word = ackWordOf(event);
     if (!word || !obeyable(word->rung, ofdm_call_)) {
         turns_->missed(ackShape().rendered_samples);
         disposition_ = !event.decoded ? TraceDisposition::Missed

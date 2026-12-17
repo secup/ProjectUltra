@@ -1,6 +1,7 @@
 #include "wire/control_frame.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -376,6 +377,14 @@ std::optional<ControlFrame> parseControl(std::span<const std::uint8_t> in) {
     frame.body = *body;
     if (isShortCall(frame.body) && !validShortCall(frame)) return std::nullopt;
     return frame;
+}
+
+std::optional<ControlFrame> openControl(std::span<const std::uint8_t> info) {
+    if (info.size() != kShortBlockBytes && info.size() != kLongBlockBytes) return std::nullopt;
+    std::array<std::uint8_t, kLongContentBytes> buffer{};
+    const auto content = std::span(buffer).first(contentBytes(info.size()));
+    openInfoBlock(info, content);
+    return parseControl(content);
 }
 
 }  // namespace ultra::wire
