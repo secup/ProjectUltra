@@ -1221,7 +1221,10 @@ SNR grid, as AWGN's on OFDM: shown, never used, so it refuses nothing), and
   channel on frames paired at one channel, SNR, seed and dial, on AWGN through the offsets, and
   their mean only when all four channels gave one (a channel where the target never decides has
   no weight: it is printed `incomplete, missing ...`, and `predict --by carrier` refuses it). A
-  curve is one setting: geometry, filter, dial, pilots, advance, lock error, prior and noise. `predict --by information|carrier|chirp --from RUNG/ARM --to RUNG/ARM --fit
+  curve has one setting across its fit and held-out rows, including geometry, filter, dial,
+  pilots, advance, lock error, prior and noise. `curve_inputs.py` compares each selected curve
+  with its own fit. The two curves may use different waveforms or clocks.
+  `predict --by information|carrier|chirp --from RUNG/ARM --to RUNG/ARM --fit
   FILES FILE...` reads every frame of one curve at another through the curves and shift fitted on
   `--fit` (rate's `decodeOdds`: its bit information on the target's information curve, or its
   carrier SNR plus the modems' shift on the target's carrier curve, odds 0 without a carrier SNR;
@@ -1231,6 +1234,11 @@ SNR grid, as AWGN's on OFDM: shown, never used, so it refuses nothing), and
   fitted, so a separable curve on the other axis or of the source refuses nothing) and sets the mean against the target's frames
   on the same seeds, per channel and SNR, marking a prediction outside the decoded share's 95 %
   Wilson interval `over` or `under`, then per channel the error's range and the points marked.
+  The command refuses a missing held-out curve or a comparison with no usable predictions.
+  For each channel it reports how many SNR points common to both fit grids have a prediction
+  and lists the missing SNRs. The shorter DQPSK sweep therefore limits the expected range.
+  This check assumes the fit files cover the registered grids. It cannot detect a point
+  already absent from the fit or replace the study's check of the seed lists.
   `rate_curves_self_test` (`test_rate_curves.py`) fits a curve and an offset of known truth back
   inside their intervals, checks that a channel's frame count does not move a pooled curve and
   that a pair's shift is its channels' mean, predicts one curve from another through an exact
@@ -1238,7 +1246,8 @@ SNR grid, as AWGN's on OFDM: shown, never used, so it refuses nothing), and
   shift, checks `ROBUST_MODEMS` against the modem robust_fer's rows name for each rung and every
   OFDM rung its own, refuses a mean with a channel missing, pairs frames only at one dial, carries
   a chirp's reading onto a carrier scale through its own shift and predicts there, reads a file of
-  the header before the chirp as none and refuses readings out of order.
+  the header before the chirp as none and refuses readings out of order. It also checks a change
+  of seal or clock in one curve, empty comparisons and a missing held-out channel.
 - **Read budget (`--read-budget BOUND:READ:PASS`).** Unbudgeted by default: the receiver's
   expectation carries no `rx::ReadBudget`, and every read and pass runs. With the option it carries
   one, decode_bound BOUND and every robust modem's row at READ and PASS (whole samples at 48 kHz),

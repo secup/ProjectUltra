@@ -33,34 +33,29 @@ shift on TO's carrier curve, a frame without one left out, as the connect pick k
 configured rung; all from --fit), per channel and SNR the mean odds
 over FROM's frames with a reading against TO's decoded share on the same seeds (a seed TO lacks
 is refused), marked "over" or "under" outside that share's 95 % Wilson interval; each channel's
-line sums them.
+line sums them. Each selected curve keeps its own fit setting. Coverage counts held-out points
+against the SNRs common to both fit curves in each channel.
 
 A file's readings follow the outcome in the order they were added (READINGS); one of an earlier
 header, with the first two, reads the later ones as none.
 
 Exit 1: a file of another header or a line of another width, a frame given twice, a curve that is
-one setting no more (two geometries, filters or dials), a TO frame missing.
+one setting no more (two geometries, filters or dials), a TO frame missing, or no predictions.
 """
 
 import collections
-import csv
 import itertools
 import math
 import os
 import sys
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir,
-                                "sweep_common"))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, os.pardir, "sweep_common")]
+from curve_inputs import (CHANNELS, HEADER, READINGS, Refused, coverage, read, read_held,  # noqa: E402
+                          read_with_settings)
 from sweep_statistics import nearest_rank, resample_indices, wilson  # noqa: E402
 
-HEADER = ("run,rung,geometry,channel,if_filter,dial_hz,pilot_spacing,advance,lock_error,prior,"
-          "noise,tx,snr_db,seed,decoded,residual_read").split(",")
-READINGS = ["bit_information", "carrier_snr_db", "chirp_snr_db"]
-# One value per curve: its geometry, filter, dial and the receiver's settings.
-SETTING = ("geometry", "if_filter", "dial_hz", "pilot_spacing", "advance", "lock_error", "prior",
-           "noise")
-CHANNELS = ("awgn", "good", "moderate", "poor")
 # Each robust rung's modem, robust_fer's name for it (base/rung.hpp's catalog; test_rate_curves.py
 # checks it against robust_fer's rows): rate keys its carrier shifts by modem.
 ROBUST_MODEMS = {"1": "spread", "2": "spread", "3": "DQPSK"}
@@ -68,47 +63,6 @@ ROBUST_MODEMS = {"1": "spread", "2": "spread", "3": "DQPSK"}
 # limit set where its LTS reads against the PEP, so no two share a carrier shift.
 MODEMS = {**ROBUST_MODEMS, **{str(r): f"OFDM{r}" for r in range(4, 14)}}
 DRAWS = 1000  # bootstrap draws: nearest ranks 2.5 % and 97.5 % bound the 95 % interval
-
-
-class Refused(Exception):
-    pass
-
-
-Frame = collections.namedtuple("Frame", "channel snr seed decoded information carrier dial chirp")
-
-
-def number(text):
-    return float(text) if text != "" else None
-
-
-def read(paths):
-    """{"rung/arm": [Frame]} from robust_fer's outcome files, each curve one setting."""
-    curves, settings, seen = collections.defaultdict(list), {}, set()
-    for path in paths:
-        with open(path, newline="") as file:
-            rows = csv.reader(file)
-            header = next(rows, None) or []
-            readings = header[len(HEADER):]
-            if header[:len(HEADER)] != HEADER or len(readings) < 2 or readings != READINGS[
-                    :len(readings)]:
-                raise Refused(f"{path}: not robust_fer's outcomes header (with the readings)")
-            for line_number, row in enumerate(rows, start=2):
-                if len(row) != len(header):
-                    raise Refused(f"{path}:{line_number}: {len(row)} fields, not {len(header)}")
-                line = dict(zip(header, row))
-                name = f"{line['rung']}/{line['tx']}"
-                setting = tuple(line[c] for c in SETTING)
-                if settings.setdefault(name, setting) != setting:
-                    raise Refused(f"{path}:{line_number}: {name} at {setting} and {settings[name]}")
-                frame = Frame(line["channel"], float(line["snr_db"]), int(line["seed"]),
-                              line["decoded"] == "1", number(line["bit_information"]),
-                              number(line["carrier_snr_db"]), float(line["dial_hz"]),
-                              number(line.get("chirp_snr_db", "")))
-                if (name, frame.channel, frame.snr, frame.seed) in seen:
-                    raise Refused(f"{path}:{line_number}: {name} frame given twice")
-                seen.add((name, frame.channel, frame.snr, frame.seed))
-                curves[name].append(frame)
-    return curves
 
 
 def newton(points, a=0.0, b=1.0):
@@ -400,7 +354,7 @@ def run(args):
             "--by"] not in READ_BY:
         print(__doc__, file=sys.stderr)
         return 2
-    fit_curves = read(options["--fit"].split(","))
+    fit_curves, settings = read_with_settings(options["--fit"].split(","))
     source, target, by = options["--from"], options["--to"], options["--by"]
     if source not in fit_curves or target not in fit_curves:
         raise Refused("--fit holds no frames of --from or --to")
@@ -409,8 +363,14 @@ def run(args):
         raise Refused(f"--fit gives no four-channel {by} shift from {source} to {target}")
     shift_db = found[1] if found else None
     curve_to = target_curve(fit_curves[target], by)
-    print_predictions(predictions(read(args[9:]), curve_to, by, source, target, shift_db), by,
-                      source, target)
+    held = read_held(args[9:], settings, source, target)
+    rows = predictions(held, curve_to, by, source, target, shift_db)
+    if not rows:
+        raise Refused(f"no held-out predictions from {source} to {target} by {by}")
+    print_predictions(rows, by, source, target)
+    print("\nHeld-out coverage on the common fit grid:")
+    for line in coverage(rows, fit_curves, source, target):
+        print(line)
     return 0
 
 
