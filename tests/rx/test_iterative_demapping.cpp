@@ -125,7 +125,9 @@ ULTRA_TEST(aPushReportsTheWorkOfEveryShapeAndChain) {
         CHECK(event.kind == RxEventKind::FrameFailed);
     constexpr std::size_t kChains = 4;  // two shapes, two chains each
     constexpr auto kRereads = static_cast<std::size_t>(kPasses - 1);
-    CHECK(receiver.work() == (DecodeWork{.reads = kChains, .rereads = kChains * kRereads}));
+    CHECK(receiver.work() ==
+          (DecodeWork{
+              .reads = kChains, .rereads = kChains * kRereads, .chirps = 1, .candidates = 2}));
     receiver.finish(events);
     CHECK(events.size() == 1);
     CHECK(receiver.work() == DecodeWork{});
@@ -142,7 +144,7 @@ ULTRA_TEST(aFrameDecodedAsReadCostsOneRead) {
     CHECK(events.size() == 1);
     for (const RxEvent& event : events)
         CHECK(event.kind == RxEventKind::FrameDecoded);
-    CHECK(receiver.work() == (DecodeWork{.reads = 1, .rereads = 0}));
+    CHECK(receiver.work() == (DecodeWork{.reads = 1, .rereads = 0, .chirps = 1, .candidates = 1}));
 }
 
 // No decode allocates: the demapping workspace holds the longest DATA frame's soft bits from the

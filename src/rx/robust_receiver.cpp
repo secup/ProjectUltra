@@ -116,7 +116,7 @@ SampleTime RobustReceiver::decidedThrough() const {
 }
 
 void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& events) {
-    work_ = {};
+    work_.clear();
     while (!audio.empty()) {
         const SampleTime end = historyEnd();
         const SampleTime to_step = kStepSamples - end % kStepSamples;
@@ -126,7 +126,9 @@ void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& ev
         block_.resize(take);
         analytic_.process(piece, block_);
         history_.insert(history_.end(), block_.begin(), block_.end());
+        const auto before = found_.size();
         detector_.push(piece, found_);
+        work_.chirps += found_.size() - before;
         if (historyEnd() % kStepSamples != 0) continue;
         takeChirps();
         std::erase_if(candidates_, [&](Candidate& c) { return advanceClosing(c, false, events); });
@@ -135,8 +137,10 @@ void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& ev
 }
 
 void RobustReceiver::finish(std::vector<RxEvent>& events) {
-    work_ = {};
+    work_.clear();
+    const auto before = found_.size();
     detector_.finish(found_);
+    work_.chirps += found_.size() - before;
     takeChirps();
     for (Candidate& candidate : candidates_)
         advanceClosing(candidate, true, events);
@@ -248,6 +252,7 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
 // provisional OFDM reads. A refused control is never a DATA measurement.
 void RobustReceiver::tryFirstShape(Candidate& candidate, double length,
                                    std::vector<RxEvent>& events) {
+    ++work_.candidates;
     selectKnown(candidate, candidate.next_shape);
     RxEvent event = attempt(candidate, candidate.next_shape, 0);
     const std::size_t tried = candidate.next_shape++;

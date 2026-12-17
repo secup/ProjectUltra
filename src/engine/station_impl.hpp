@@ -17,6 +17,7 @@
 
 #include "audio/playout.hpp"
 #include "audio/spsc_queue.hpp"
+#include "base/rung.hpp"
 #include "engine/burst_pump.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_reducers.hpp"
@@ -54,6 +55,8 @@ struct RxItem {
     // The ACK event's: the turn of the window it answers (the window the receiver side held when
     // it came, or a window installed too late, as a miss).
     std::uint32_t ack_turn = 0;
+    // The progress item's: its push's decode work (rx::RobustReceiver::work).
+    rx::DecodeWork work{};
 };
 
 // What session accepts now, for the receiver thread to apply at its next push.
@@ -94,6 +97,7 @@ struct KeyedJob {
     std::uint32_t rx_burst = 0;
     std::optional<session::ControlJobInfo> control = std::nullopt;  // a control job's kind, code
     std::uint32_t data_frames = 0;  // a data job's DATA frames (its descriptor apart)
+    RungCode rung = kNoRung;        // a data job's rung
 };
 
 // Whether two acceptances are the same session's: the kind and peer, and while FromPeer the
@@ -148,7 +152,8 @@ struct StationCore::Impl {
     void enterClosing();
     void endClosing();
     bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start);
-    bool deliverSignature(const rx::RxEvent& event);
+    bool deliverSignature(const rx::RxEvent& event,
+                          const std::optional<wire::Signature>& signature);
     bool closingHolds(SampleTime decided_through);
     bool jobsLeft() const;
     void takeCommands();
@@ -160,7 +165,7 @@ struct StationCore::Impl {
     // A data burst's key-down: an OFDM burst streamed (BurstPump), any other rendered whole.
     SampleTime streamedStart(SampleTime decision, SampleTime ready);
     audio::KeyDown dataKeyDown(const tx::TxJob& job, SampleTime take_until);
-    void emit(const StationEvent& event);
+    void emit(StationEvent event);
     // The call trace (station_trace.cpp): each records nothing with the trace off or finished.
     void trace(CallTrace record);
     void traceKeyDown(const KeyedJob& job, const audio::KeyDownReport& report);

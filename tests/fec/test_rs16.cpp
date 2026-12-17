@@ -130,8 +130,13 @@ ULTRA_TEST(aSignatureFadedInTheGuardsSymbolsIsRefused) {
         std::vector<Llr> llrs = clean(wordOf(kCall, sent));
         std::fill_n(llrs.begin() + 2 * kRs16SymbolAirBits, faded * kRs16SymbolAirBits,
                     0.0F);  // symbols 2 .. 2 + faded
-        const bool accepted = decodeUnder(kCall, llrs, hash, info).stop == DecodeStop::Accepted;
-        CHECK(accepted == (faded < 6));
+        const auto outcome = decodeUnder(kCall, llrs, hash, info);
+        CHECK((outcome.stop == DecodeStop::Accepted) == (faded < 6));
+        // With five erasures the sixth symbol still differs in at least seven
+        // inner bits at 16 nats each. With six the entire guard has zero evidence.
+        const double score = faded == 5 ? 7.0 * 16.0 : 0.0;
+        const double threshold = std::log(16.0 / kRs16FalseAcceptance);
+        CHECK(outcome.margin && std::abs(*outcome.margin - (score - threshold)) < 1e-10);
     }
 }
 
@@ -157,10 +162,16 @@ ULTRA_TEST(aDecodeNeedsItsKnownBitsAndSomeEvidence) {
     const auto llrs = clean(wordOf(kAnswer, {0x12, 0x34, 0x56, 0x71}));
     std::vector<std::uint8_t> info(4);
     const DecodeOutcome blind = Codec(kAnswer).decode(llrs, kAnyBlock, info);
-    CHECK(blind.stop == DecodeStop::Converged && blind.iterations == 0);
+    CHECK(blind.stop == DecodeStop::Converged && blind.iterations == 0 && !blind.margin);
     const std::array<std::uint8_t, 3> hash{0x12, 0x34, 0x56};
     const std::vector<Llr> silent(kAnswer.air_bits, 0.0F);
-    CHECK(decodeUnder(kAnswer, silent, hash, info).stop == DecodeStop::NoEnergy);
+    const auto quiet = decodeUnder(kAnswer, silent, hash, info);
+    CHECK(quiet.stop == DecodeStop::NoEnergy && !quiet.margin);
+    const InfoCheck none{[](std::span<const std::uint8_t>, const void*) { return false; }, nullptr};
+    const std::array<std::uint8_t, 4> values{0x12, 0x34, 0x56, 0};
+    const auto refused =
+        Codec(kAnswer).decode(llrs, none, info, {.values = values, .mask = kHashMask});
+    CHECK(refused.stop == DecodeStop::Converged && refused.iterations == 1 && !refused.margin);
     std::vector<Llr> posterior(kAnswer.air_bits);
     Codec(kAnswer).decode(llrs, kAnyBlock, info, {}, posterior);
     CHECK(posterior == llrs);  // no extrinsic evidence

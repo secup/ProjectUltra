@@ -146,8 +146,7 @@ class Listener : public sim::CardClient {
 // Conversely, one push can announce several events. Time and count that push only once.
 void Reception::notePush(const LiveReport& report) {
     longest_push_s = std::max(longest_push_s, report.push_s);
-    live_work.reads += report.work.reads;
-    live_work.rereads += report.work.rereads;
+    live_work += report.work;
     if (report.work != rx::DecodeWork{}) work_pushes.push_back(report);
     if (events.size() > live.size()) live.resize(events.size(), report);
 }
@@ -210,6 +209,10 @@ FrameRunner::FrameRunner(const FrameSetup& setup)
       shape_(rx::robustDataShape(*rungOfCode(setup.rung))),
       codec_(shape_.code),
       shapes_(engine::stationShapes()) {}
+
+std::vector<float> FrameRunner::dataAudio(std::uint64_t seed, std::uint32_t key) const {
+    return burstAudio(drawBlock(seed, key));
+}
 
 // The burst a station keys for one DATA frame (tx::renderJob, a RobustBurst under PTT: no lead-in),
 // its chirp UpDown (link's mark before any rung change), at the stations' peak.

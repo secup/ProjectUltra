@@ -89,11 +89,11 @@ void countAcceptance(ControlResult& result, const Reception& heard, std::size_t 
 
 }  // namespace
 
-std::vector<std::uint8_t> controlBlock(const wire::ControlFrame& frame) {
+std::vector<std::uint8_t> controlBlock(const wire::ControlFrame& frame, std::uint32_t callee_key) {
     std::vector<std::uint8_t> content(wire::controlContentBytes(frame.body));
     wire::packControl(frame, content);
     std::vector<std::uint8_t> block(content.size() + wire::kCrcBytes);
-    wire::sealInfoBlock(content, wire::callPairKey(frame.from, frame.to, calleeKey()), block);
+    wire::sealInfoBlock(content, wire::callPairKey(frame.from, frame.to, callee_key), block);
     return block;
 }
 

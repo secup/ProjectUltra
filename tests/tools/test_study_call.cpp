@@ -178,9 +178,7 @@ ULTRA_TEST(aFullConnectProvesTheCallerBeforeConnected) {
     auto& events = call.stations[1].events;
     const auto proof = std::ranges::find(events, Kind::PeerIdentified, &StationEvent::kind);
     if (proof == events.end()) return;
-    const StationEvent moved = *proof;
-    events.erase(proof);
-    events.insert(events.begin(), moved);
+    std::rotate(events.begin(), proof, proof + 1);
     CHECK(call.score().caller_identified && call.score().delivered);
 }
 

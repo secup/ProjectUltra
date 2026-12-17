@@ -59,9 +59,10 @@ struct TxJob {
     // when odd; docs/design/link.md, Rung changes). Control frames are always UpDown: each is
     // found alone, and its order means nothing.
     sync::ChirpOrder order = sync::ChirpOrder::UpDown;
-    // An OfdmBurst's geometry (phy::kWideOfdm or phy::kNarrowOfdm) and OFDM rung; unread by the
-    // robust shapes.
+    // An OfdmBurst's geometry (phy::kWideOfdm or phy::kNarrowOfdm), unread by the robust shapes.
     const phy::OfdmGeometry* geometry = nullptr;
+    // A data job's rung: an OfdmBurst renders at it; a RobustBurst's is its frames' rung, which
+    // the station reports (its modulation and code are already in its frames).
     RungCode rung{};
     // An OfdmBurst's descriptor, encoded (ofdmDescriptorShape's code: kDescriptorAirBits); empty
     // for a burst without one (M5 slice 1).

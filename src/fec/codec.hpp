@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 
 #include "fec/llr.hpp"
@@ -68,6 +69,10 @@ struct DecodeOutcome {
     // Sign agreement of the two constituent decoders' extrinsic information on the information
     // bits, 0.5..1: evidence that the soft bits hold a real codeword even when the check refuses.
     float half_agreement;
+    // RS16 only, in nats. The acceptance statistic minus its threshold (zero
+    // passes). Empty for turbo, for no energy, too many free bits or no eligible
+    // word. Reports the comparison without participating in the decision.
+    std::optional<double> margin{};
 };
 
 // A spec a Codec can be built from. Turbo: info_bits and air_bits whole bytes, and info_bits + 12
