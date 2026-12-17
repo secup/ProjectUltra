@@ -1,5 +1,11 @@
 # S5a acceptance: receiver rate commands against the held rung
 
+**Deferred and lean (the user's decision, 2026-12-17).** The controller stays: every part of the
+link is needed, so no run decides whether to keep it. It is tested once the link is built (S6's
+connect pick and crossing, S7), with the air audit, in one run instead of two: a run now would be
+partly obsolete after S6, which sets the first rung and makes the low SNRs the crossing's. The plan
+below is the lean one, and the cells below the OFDM floor return when the crossing acts there.
+
 Registered before any run (rate.md, Evidence required for S5; SPEC, behaviour changes). Seeds
 76101-78000 are S5a's acceptance block (README, Seeds); the tuning results on 76001-76100 do not
 enter it. Revised before any acceptance seed was drawn, on Codex's review of the first draft
@@ -26,20 +32,22 @@ separate builds). The commit, the machine, the compiler and both binaries' hashe
 the results. Settings otherwise the tool's defaults: wideband, PTT, 0 Hz dial, 0 ppm, 1800 s
 timeout. Each arm writes `summary.csv` and `calls.csv` only.
 
-| Set | Cells | File |
-| --- | --- | --- |
-| Stationary matrix | `--fading` awgn, good, moderate, poor x `--snr-db` -12, -8, -4, 0, 5, 10, 15, 20, 25 x `--rung` 4, 13 (72 cells) | 64 KB |
-| One window | awgn, good, moderate, poor x 10, 20 dB, rung 4 (8 cells) | 1 KB (one rung-4 burst carries 1.5 KB) |
-| Step down and recovery | awgn, good, moderate at 20 dB, rung 4, `--level 0:0,60:0,70:-20,190:-20,200:0` (two minutes at 0 dB; 3 cells) | 64 KB |
-| Slow fades | `--slow-fade 3:60` at awgn 10 and 15, good 10 and 20; `--slow-fade 6:60` at good 15; rung 4 (5 cells) | 64 KB |
+| Set | Cells | File | Seeds |
+| --- | --- | --- | --- |
+| Stationary, from rung 4 | `--fading` awgn, good, moderate, poor x `--snr-db` 5, 10, 15, 20, 25 (20 cells) | 64 KB | AWGN 76101-76105, fading 76101-76120 |
+| Stationary, from rung 13 (the drop) | awgn, good, moderate, poor x 15, 20, 25 dB (12 cells) | 64 KB | as above |
+| One window | awgn, good, moderate, poor x 10, 20 dB, rung 4 (8 cells) | 1 KB (one rung-4 burst carries 1.5 KB) | as above |
+| Step down and recovery | awgn, good, moderate at 20 dB, rung 4, `--level 0:0,60:0,70:-20,190:-20,200:0` (two minutes at 0 dB; 3 cells) | 64 KB | as above |
+| Slow fades | `--slow-fade 3:60` at awgn 10 and 15, good 10 and 20; `--slow-fade 6:60` at good 15; rung 4 (5 cells) | 64 KB | 76101-76120 (each seed draws its own fade) |
 
-**Seeds, fixed now:** every cell runs 76101-76120 (20 seeds), each seed once per arm, paired by
-seed. The plan does not depend on any result: no cell is extended or cut on what it shows. Every
-cell shares the block (the tool runs a grid: common random numbers across cells). 76121-78000 stay
-unused.
+**Seeds, fixed now:** fading and slow-fade cells run 76101-76120 (20 seeds); AWGN cells run
+76101-76105 (5: their calls barely differ seed to seed, five equal elapsed times at 20 dB in the
+smoke). Each seed once per arm, paired by seed. The plan does not depend on any result: no cell is
+extended or cut on what it shows. Every cell shares the block (the tool runs a grid: common random
+numbers across cells). 76121-78000 stay unused.
 
-**Cost:** about 50 core-seconds a call (measured: 5 calls of 64 KB in 62 s on 4 jobs), 3,520
-calls, about 49 core-hours: the builder once its gate queue is empty, or the Windows desktop.
+**Cost:** about 50 core-seconds a call (measured: 5 calls of 64 KB in 62 s on 4 jobs), about
+1,600 calls, about 22 core-hours: the builder once its gate queue is empty, or the Windows desktop.
 
 ## Decisions, fixed now
 
@@ -59,7 +67,7 @@ seed; its mean and a 95 % bootstrap interval resample whole seeds (10,000 draws,
   never re-drawn.
 - **Otherwise the cell shows no regression** (mean at least 0). That is "no regression observed",
   not evidence of noninferiority: no margin is claimed.
-- The intervals are per cell, nominal 95 % and not simultaneous across the 88 cells; the report says
+- The intervals are per cell, nominal 95 % and not simultaneous across the cells; the report says
   so.
 
 Climbs, per cell, commands arm (`calls.csv`, tools.md):
