@@ -139,16 +139,17 @@ std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
 }
 
 OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
-                                 const sync::ChirpDetection& anchor, double clock_ratio,
-                                 bool clock_significant, std::size_t filter_delay)
+                                 const sync::ChirpDetection& anchor, AnchorClock clock,
+                                 std::size_t filter_delay, std::shared_ptr<ReadLedger> ledger)
     : decoder_(std::move(decoder)),
       anchor_(anchor),
       start_(sync::chirpStartAtRatio(anchor, sync::ofdmChirp(decoder_->front.geometry()),
-                                     clock_ratio)),
-      ratio_(clock_ratio),
-      advance_(clock_significant ? phy::centredAdvance(decoder_->front.geometry())
+                                     clock.ratio)),
+      ratio_(clock.ratio),
+      advance_(clock.significant ? phy::centredAdvance(decoder_->front.geometry())
                                  : phy::defaultOfdmAdvance(decoder_->front.geometry())),
-      delay_(filter_delay) {
+      delay_(filter_delay),
+      ledger_(decoder_->budget ? std::move(ledger) : nullptr) {
     startFrame();
 }
 
@@ -177,6 +178,27 @@ std::optional<SampleTime> OfdmBurstReader::readBudget() const {
     return frameBudget(*budget, last_end - frameEnd());
 }
 
+// The primaries of frame `frame` on (0 the descriptor, k + 1 member k), each one read at its
+// frame's end, and the burst's deadline: its last place's end plus decode_bound.
+Reservation OfdmBurstReader::primariesFrom(std::size_t frame) const {
+    const std::optional<ReadBudget>& budget = decoder_->budget;
+    if (!budget) return {};
+    const auto& layout = decoder_->places;
+    Reservation reserved{.deadline = static_cast<SampleTime>(std::ceil(place(layout.end()))) +
+                                     budget->decode_bound};
+    for (std::size_t k = frame; k <= layout.members; ++k)
+        reserved.reads.push_back(
+            {.ready = static_cast<SampleTime>(std::ceil(place(layout.memberStart(k)))),
+             .cost = budget->ofdm.read});
+    return reserved;
+}
+
+Reservation OfdmBurstReader::pending() const {
+    if (!ledger_ || done()) return {};
+    const std::size_t frame = rung_ ? member_ + 1 : 0;
+    return primariesFrom(reader_ && reader_->awaitingPrimary() ? frame : frame + 1);
+}
+
 void OfdmBurstReader::startFrame() {
     const auto& g = decoder_->front.geometry();
     const auto& layout = decoder_->places;
@@ -195,10 +217,16 @@ void OfdmBurstReader::startFrame() {
     const OfdmReadCosts costs = decoder_->budget ? decoder_->budget->ofdm : OfdmReadCosts{};
     const std::optional<phy::PriorEvidence> pooled =
         decoder_->pool ? std::optional(decoder_->pool->before(origin.first)) : std::nullopt;
+    std::optional<LedgerEntry> entry;
+    if (ledger_)
+        entry = LedgerEntry{.ledger = ledger_,
+                            .ready = frameEnd(),
+                            .reserved = primariesFrom(rung_ ? member_ + 2 : 1)};
     if (rung_) {
         reader_.emplace(
             decoder_->front, std::span(&candidate, 1), origin, decoder_->expected.accepts,
-            OfdmReaderOptions{.pooled = pooled, .budget = readBudget(), .costs = costs});
+            OfdmReaderOptions{
+                .pooled = pooled, .budget = readBudget(), .costs = costs, .ledger = entry});
     } else {
         candidate.known = {.values = decoder_->head.values, .mask = decoder_->head.mask};
         const auto accepts = [burst = decoder_.get()](std::span<const std::uint8_t> info,
@@ -207,7 +235,8 @@ void OfdmBurstReader::startFrame() {
         };
         reader_.emplace(
             decoder_->front, std::span(&candidate, 1), origin, accepts,
-            OfdmReaderOptions{.pooled = pooled, .budget = readBudget(), .costs = costs});
+            OfdmReaderOptions{
+                .pooled = pooled, .budget = readBudget(), .costs = costs, .ledger = entry});
     }
 }
 

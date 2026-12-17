@@ -1880,6 +1880,27 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   without a budget, or at zero costs, every read runs (the simulator's stations). A member's three
   reads must fit its own airtime (2 read + reread <= member samples, asserted in
   prepareOfdmBurst), so no read waits on the one before.
+- **Under an anchor, one ledger.** Alone, each reader's worst work fits its own airtime, so its
+  frame's allowance is all the timing it needs. Beside the anchor's members the robust reads (the
+  chirp's own frame tried as the listed DATA shapes, and the named burst's members while two
+  readings stay open) share the station's one CPU with them, and the sum need not fit (Codex on
+  #333: on the Pi 5's costs a W13 burst's member 11 re-read beside the hypothesis's third member
+  ended the last primary 2.5k samples past its deadline). So a candidate under an anchor with a
+  budget keeps one `ReadLedger`, in absolute samples: every read, the anchor's and the robust
+  ones, starts once its frame has arrived and the reads before it have ended. The anchor's
+  primaries not yet run are reserved (their frames' ends, a read each; the deadline the last
+  place's end plus decode_bound, `OfdmBurstReader::pending`); a further read (an alternate, a
+  re-read, the other CFO's reading, a join, a pass) runs only if it fits its own frame's budget
+  and the reserved primaries after it still end by the deadline, or no later than without it (a
+  read in the slack before the next primary's frame arrives delays nothing). The first readings
+  stay unconditional: a robust member's first reading beside the anchor can still delay the
+  anchor's last primary, by at most that reading. Alone, the ledger decides as the allowances
+  did (each member's worst work ends before the next member's frame does). Tests
+  (`test_read_ledger.cpp`): the reservation's rule on numbers; Codex's case at seeds 52016 and
+  52017 (descriptor and members 0-10 silent, member 11 cut after six symbols, pushes of 480,
+  AWGN 15 dB, +7.3 Hz): named, member 11 skips its re-read, listed only it runs it, and member 12
+  decodes both ways; with members 0-11 silent too, named and listed leave the same events, last
+  push and holds.
 - **The robust frame's budget** (`rx/read_budget.hpp`: one `ReadBudget` per station, on the
   `Expectation`, with the OFDM costs and a row of robust costs per robust modem (`RobustCostTable`,
   the frame's own modem's row charged); `FrameAllowance`, the one affordability rule, which the

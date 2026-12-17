@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <utility>
 
 #include "base/rung.hpp"
 #include "check.hpp"
@@ -71,7 +72,7 @@ struct Member {
         const auto accepts = [&](std::span<const std::uint8_t> info, const fec::CodeSpec&) {
             return !refuse && std::ranges::equal(info, air.info);
         };
-        OfdmFrameReader reader(front, candidates, origin, accepts, options);
+        OfdmFrameReader reader(front, candidates, origin, accepts, std::move(options));
         const std::size_t from =
             miss_lts ? static_cast<std::size_t>(air.first) + phy::symbolSamples(g) : 0;
         return reader.finish(std::span(air.analytic).subspan(from), from);

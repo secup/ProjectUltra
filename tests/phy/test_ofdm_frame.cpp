@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/bits.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
 #include "lts_search.hpp"
 #include "phy/ofdm.hpp"
@@ -44,7 +45,7 @@ ULTRA_TEST(theGeometriesAreCentredOnTheirBins) {
     for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
         const double middle =
             static_cast<double>(carrierBin(g, (g.carriers - 1) / 2)) * carrierSpacingHz(g);
-        CHECK_NEAR(middle, kOfdmCentreHz, 1e-9);
+        CHECK_NEAR(middle, kChannelCentreHz, 1e-9);
     }
     CHECK_NEAR(static_cast<double>(carrierBin(kWideOfdm, 0)) * carrierSpacingHz(kWideOfdm), 140.625,
                1e-9);

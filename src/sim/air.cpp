@@ -5,6 +5,7 @@
 #include <complex>
 #include <string>
 
+#include "base/units.hpp"
 #include "sim/noise.hpp"
 
 namespace ultra::sim {
@@ -135,8 +136,8 @@ LinkTruth Air::truth(std::size_t from, std::size_t to) const {
     // leaves on the air at (k + L) / (1 + e_s); the transmitter and the receiver's IF filter delay
     // it, and the receiving card reads air position a at a (1 + e_r), behind its input buffer. The
     // receiver's own output buffer moves nothing it hears.
-    const double sender_rate = 1.0 + sender.card.clockPpm() * 1e-6;
-    const double receiver_rate = 1.0 + receiver.card.clockPpm() * 1e-6;
+    const double sender_rate = 1.0 + fractionFromPpm(sender.card.clockPpm());
+    const double receiver_rate = 1.0 + fractionFromPpm(receiver.card.clockPpm());
     const auto air_delay = static_cast<double>(sender.transmitter.latencySamples() +
                                                receiver.receiver.latencySamples());
     return {

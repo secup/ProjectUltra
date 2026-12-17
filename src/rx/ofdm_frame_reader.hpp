@@ -103,6 +103,8 @@ struct OfdmReaderOptions {
     // spent plus their own cost fits.
     std::optional<SampleTime> budget = std::nullopt;
     OfdmReadCosts costs{};
+    // Under a candidate's ledger (rx.md, Read budget): every read is timed on it.
+    std::optional<LedgerEntry> ledger = std::nullopt;
 };
 
 class OfdmFrameReader {
@@ -126,6 +128,8 @@ class OfdmFrameReader {
     std::optional<std::size_t> earliestNeeded() const;
 
     bool decided() const { return phase_ == Phase::Done; }
+    // The primary has not run yet (rx.md, Read budget: a reserved read).
+    bool awaitingPrimary() const { return phase_ == Phase::Probe || phase_ == Phase::Primary; }
 
    private:
     enum class Phase : std::uint8_t { Probe, Primary, Alternate, Done };

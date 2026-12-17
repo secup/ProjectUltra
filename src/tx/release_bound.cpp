@@ -1,6 +1,7 @@
 #include "tx/release_bound.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <complex>
@@ -32,10 +33,7 @@ double kernelDifference(double n, double d) {
 
 // The certified read's transform length (analyticAtRate's over a core and its guards).
 std::size_t certifiedLength() {
-    std::size_t length = 1;
-    while (length < kCertifiedCore + 2 * kCertifiedGuard + kAnalyticPadding)
-        length *= 2;
-    return length;
+    return std::bit_ceil(kCertifiedCore + 2 * kCertifiedGuard + kAnalyticPadding);
 }
 
 }  // namespace

@@ -116,7 +116,7 @@ struct Hearing {
 // starts inside its own radio's VOX hang is partly unheard.
 void addReadings(const End& end, const Hearing& hearing, std::vector<TruthReading>& out) {
     const double sigma =
-        sync::chirpSnrReadingSigma(sync::kWideChirp, std::pow(10.0, hearing.truth.snr_db / 10.0));
+        sync::chirpSnrReadingSigma(sync::kWideChirp, powerRatioFromDb(hearing.truth.snr_db));
     for (const End::Heard& heard : end.heard) {
         const TruthReading reading{
             .snr_error_db = heard.evidence.channel_snr_db - hearing.truth.snr_db,

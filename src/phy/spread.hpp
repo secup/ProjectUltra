@@ -23,7 +23,6 @@
 namespace ultra::phy {
 
 // The band's centre: the chirp's 300-2700 Hz.
-inline constexpr double kSpreadCentreHz = 1500.0;
 // MSK's 99 % power band is 1.18 times its chip rate; the largest rate with whole samples a chip
 // whose 99 % band fits the 2400 Hz of 300-2700 Hz: ceil(48000 x 1.18 / 2400) = 24 samples.
 inline constexpr std::size_t kSpreadChipSamples = 24;
@@ -62,18 +61,9 @@ constexpr bool spreadPilotSlot(std::size_t slot) {
 void spreadModulate(std::span<const std::uint8_t> air, std::size_t air_bits, double amplitude,
                     std::vector<float>& audio);
 
-// A frame to read: its first sample in the analytic span and the CFO (the chirp's), the stride
-// (1024 at the cards' clock ratio, as RobustRead's), and how far each may be off: the frame's
-// first path from `first` (the chirp's lock error; the design delay is added here), the CFO
-// from cfo_hz, and the cards' ratio from stride / 1024.
-struct SpreadRead {
-    double first = 0.0;
-    double cfo_hz = 0.0;
-    double stride = static_cast<double>(kRobustSymbolSamples);
-    double timing_span_samples = 0.0;
-    double cfo_span_hz = 0.0;
-    double drift_span_ppm = 0.0;
-};
+// The spread modem reads a RobustFrameRead (phy/robust.hpp): its place, stride and spans, the
+// design delay added to the first path's here. It searches its residual CFO within cfo_span_hz
+// itself, so `residual` has no part in it.
 
 // One path per resolvable pulse across the design delay (spread_paths.cpp).
 inline constexpr std::size_t kSpreadMaxPaths = 3;
@@ -90,7 +80,7 @@ class SpreadDemodulator {
 
     // The first pass: acquisition, the pilots' channel estimate and the frame's soft bits
     // (positive: 0), llrs.size() its air bits. An unheard slot (digital silence) gives none.
-    FrameQuality demodulate(const SpreadRead& read, std::span<const dsp::Complex> analytic,
+    FrameQuality demodulate(const RobustFrameRead& read, std::span<const dsp::Complex> analytic,
                             std::span<float> llrs);
     // A later pass on the same frame: the decoder's a-posteriori LLR of every air bit (fec's
     // air_posterior), less the soft bit it decoded from (llrs: its extrinsic part), weighs each
@@ -100,7 +90,7 @@ class SpreadDemodulator {
     bool reread(std::span<const float> air_posterior, std::span<float> llrs);
     // The samples past the frame's last one that a read at `read` takes: its paths' and its
     // drift's reach, and the delays beyond them it reads the noise on.
-    double tailSamples(const SpreadRead& read) const;
+    double tailSamples(const RobustFrameRead& read) const;
 
     // The last pass's soft bits as hypothesis metrics (two per bit), for joining receptions.
     const SoftSymbols& symbols() const;

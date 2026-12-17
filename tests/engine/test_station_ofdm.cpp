@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
@@ -40,7 +41,7 @@ double heardSnrDb(const Station& a, double level) {
     for (SampleTime t = longest.first; t <= longest.second; ++t)
         power += static_cast<double>(a.airAt(t)) * a.airAt(t);
     power *= kPathGain * kPathGain / static_cast<double>(longest.second - longest.first + 1);
-    return 10.0 * std::log10(power / (level * level * 3000.0 / 24000.0));
+    return dbFromPowerRatio(power / (level * level * kSnrNoiseBandwidthHz / (kSampleRateHz / 2.0)));
 }
 
 // Every value of a member's information: in [0, 1] (`finite`) or unavailable.

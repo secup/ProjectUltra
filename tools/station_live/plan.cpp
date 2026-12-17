@@ -9,6 +9,9 @@
 #include <map>
 #include <set>
 
+#include "base/sample_time.hpp"
+#include "session/call_control.hpp"
+
 namespace ultra::live {
 
 namespace {
@@ -86,7 +89,7 @@ struct Reader {
 };
 
 SampleTime samplesOfMs(double ms) {
-    return static_cast<SampleTime>(std::lround(ms * 48.0));
+    return samplesFromSeconds(ms / 1000.0);
 }
 
 struct Timing {
@@ -108,7 +111,7 @@ bool timingOf(const Reader& r, Timing& t) {
         return false;
     // The radio's deaf-after, as the frames carry it: at most 2550 ms - in the samples the station
     // will use, each rounded on its own.
-    if (samplesOfMs(t.hang_ms) + samplesOfMs(t.recovery_ms) > SampleTime{2550} * 48) {
+    if (samplesOfMs(t.hang_ms) + samplesOfMs(t.recovery_ms) > session::kMaxDeafAfter) {
         r.error = "--vox-hang-ms plus --rx-recovery-ms must not exceed 2550";
         return false;
     }

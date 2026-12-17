@@ -53,7 +53,7 @@ OfdmFrameReader::OfdmFrameReader(phy::OfdmFrontEnd& front_end,
       chirp_(makeGrid(origin.chirp_cfo_hz)),
       primary_bits_(candidates.size(), kOfdmNaN),
       pooled_(std::move(options.pooled).value_or(phy::PriorEvidence{})),
-      allowance_(options.budget),
+      allowance_(options.budget, std::move(options.ledger)),
       costs_(options.costs) {
     const std::optional<std::size_t> named = options.named;
     if (named && *named < candidates.size())
@@ -301,7 +301,10 @@ std::optional<OfdmDecision> OfdmFrameReader::step(std::span<const dsp::Complex> 
         Grid& grid = primary_is_other_ ? otherGrid() : chirp_;
         for (; next_ < candidates_.size(); ++next_) {
             if (!readThrough(grid, stream, offset, symbolsOf(next_))) return std::nullopt;
-            if (decodeAt(grid, next_, OfdmDecode::Primary)) return conclude(true);
+            if (decodeAt(grid, next_, OfdmDecode::Primary)) {
+                allowance_.charge(pass());  // its time, for the candidate's ledger
+                return conclude(true);
+            }
         }
         phase_ = Phase::Alternate;
         next_ = 0;

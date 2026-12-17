@@ -22,4 +22,9 @@ namespace ultra::tx {
 std::vector<float> stopTail(std::span<const float> audio, std::size_t boundary,
                             std::span<const float> taps);
 
+// stopTail's length for a band of `taps` taps: 2 D + 2 K, none with no taps.
+constexpr std::size_t stopTailSamples(std::size_t taps) {
+    return taps == 0 ? 0 : 2 * ((taps - 1) / 2) + 2 * taps;
+}
+
 }  // namespace ultra::tx

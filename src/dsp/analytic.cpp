@@ -6,21 +6,12 @@
 #include <cmath>
 #include <numbers>
 
+#include "base/units.hpp"
 #include "dsp/kaiser.hpp"
 
 namespace ultra::dsp {
 
 namespace {
-
-// Kaiser's length estimate for a transition width, rounded up to the next odd length: a
-// Hilbert transformer of odd length has its zeros at 0 Hz and Nyquist, where they belong.
-std::size_t kaiserOddLength(double attenuation_db, double transition_width_hz,
-                            double sample_rate_hz) {
-    const double estimate =
-        kaiserLengthEstimate(attenuation_db, transition_width_hz / sample_rate_hz);
-    const auto length = static_cast<std::size_t>(std::ceil(estimate));
-    return length % 2 == 1 ? length : length + 1;
-}
 
 // A unit impulse plus a Kaiser-windowed Hilbert transformer, odd length, centred.
 std::vector<Complex> windowedHilbertTaps(std::size_t length, double beta) {
@@ -66,9 +57,9 @@ std::vector<Complex> analyticTaps(const AnalyticDesign& design, double sample_ra
     // which is a lowpass design's ripple at the same attenuation. Kaiser's length is an estimate,
     // so the length grows until the measured response keeps the promise.
     const double beta = kaiserBeta(design.stopband_db);
-    const double ratio_limit = std::pow(10.0, -design.stopband_db / 20.0);
+    const double ratio_limit = amplitudeRatioFromDb(-design.stopband_db);
     std::size_t length =
-        kaiserOddLength(design.stopband_db, 2.0 * design.transition_hz, sample_rate_hz);
+        kaiserOddLength(design.stopband_db, 2.0 * design.transition_hz / sample_rate_hz);
     const std::size_t length_limit = 2 * length;
     std::vector<Complex> taps = windowedHilbertTaps(length, beta);
     while (worstImageRatio(taps, design, sample_rate_hz) > ratio_limit) {

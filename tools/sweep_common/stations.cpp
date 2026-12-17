@@ -28,12 +28,12 @@ SampleTime samplesOf(double seconds) {
 }
 
 double airSeconds(SampleTime at, double clock_ppm) {
-    return static_cast<double>(at) / (48000.0 * (1.0 + clock_ppm * 1e-6));
+    return static_cast<double>(at) / (kSampleRateHz * (1.0 + fractionFromPpm(clock_ppm)));
 }
 
 bool clockFits(double clock_ppm) {
     for (const double sign : {-1.0, 1.0}) {
-        const double step = 1.0 + sign * clock_ppm / 2.0 * 1e-6;  // stationConfig's card
+        const double step = 1.0 + fractionFromPpm(sign * clock_ppm / 2.0);  // stationConfig's card
         if (!(step > 0.0) || std::abs(step - 1.0) > dsp::kMaxStepOffset ||
             std::abs(1.0 / step - 1.0) > dsp::kMaxStepOffset)
             return false;

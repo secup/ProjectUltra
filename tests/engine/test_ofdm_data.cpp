@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "engine/call_fixture.hpp"

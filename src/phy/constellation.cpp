@@ -225,13 +225,27 @@ Constellation constellationOf(Modulation modulation) {
 
 void cellLlrs(const Constellation& constellation, const CellStatistic& cell,
               std::span<double> metric, std::span<float> llrs) {
-    assert(metric.size() == constellation.points.size() && llrs.size() == constellation.bits);
-    for (std::size_t label = 0; label < metric.size(); ++label) {
-        const dsp::Complex s = constellation.points[label];
+    assert(metric.size() == constellation.points.size() && !llrs.empty() &&
+           llrs.size() <= constellation.bits);
+    const auto point_metric = [&cell](dsp::Complex s) {
         const auto correlation = static_cast<double>((std::conj(s) * cell.z).real());
-        metric[label] = 2.0 * correlation - static_cast<double>(cell.g * std::norm(s));
+        return 2.0 * correlation - static_cast<double>(cell.g * std::norm(s));
+    };
+    const std::size_t pinned = constellation.bits - llrs.size();
+    if (pinned == 0) {
+        for (std::size_t h = 0; h < metric.size(); ++h)
+            metric[h] = point_metric(constellation.points[h]);
+        marginalise(metric, constellation.labels, llrs);
+        return;
     }
-    marginalise(metric, constellation.labels, llrs);
+    const std::size_t mask = (std::size_t{1} << pinned) - 1;
+    std::vector<std::size_t> labels;
+    for (std::size_t h = 0; h < metric.size(); ++h) {
+        if ((constellation.labels[h] & mask) != 0) continue;
+        metric[labels.size()] = point_metric(constellation.points[h]);
+        labels.push_back(constellation.labels[h] >> pinned);
+    }
+    marginalise(metric.first(labels.size()), labels, llrs);
 }
 
 double bicmInformationOverPlane(const Constellation& constellation, double snr, std::size_t order) {

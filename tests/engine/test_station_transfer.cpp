@@ -12,6 +12,7 @@
 
 #include "audio/playout.hpp"
 #include "base/arq_limits.hpp"
+#include "base/sample_time.hpp"
 #include "base/splitmix64.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
@@ -147,11 +148,11 @@ ULTRA_TEST(aCallCutBothWaysMidFileFailsOnLinkLostAtBothEnds) {
     // Each end's last evidence lies within one exchange (a longest burst, its ACK and both
     // stations' turnarounds, under 30 s) before the cut, and its timer runs out within a second
     // of decisions after 180 s of air past it.
-    const auto cut_at = static_cast<SampleTime>(cut * 48000.0);
+    const auto cut_at = static_cast<SampleTime>(cut * kSampleRateHz);
     for (const Station* s : {&a, &b}) {
         const SampleTime failed = s->timeOf(StationEventKind::TransferFailed);
-        CHECK(failed > cut_at + kLinkLost - SampleTime{30} * 48000);
-        CHECK(failed <= cut_at + kLinkLost + 48000);
+        CHECK(failed > cut_at + kLinkLost - samplesFromMs(30'000));
+        CHECK(failed <= cut_at + kLinkLost + samplesFromMs(1000));
     }
     CHECK(!b.saw(StationEventKind::FileReceived) && !a.saw(StationEventKind::FileSent));
 }

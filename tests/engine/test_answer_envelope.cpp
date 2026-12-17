@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
@@ -172,7 +173,7 @@ ULTRA_TEST(theSlowestSupportedStationAnswersWithinTheEnvelope) {
 
     // A second of capture delay alone leaves the envelope.
     StationSettings beyond = ptt;
-    beyond.keying.input_latency = 48000;
+    beyond.keying.input_latency = samplesFromMs(1000);
     CHECK(answerLateness(beyond, kCardPeriod) > session::kMaxAnswerLateness);
     CHECK(!admitted(beyond));
 }
@@ -199,7 +200,7 @@ ULTRA_TEST(thePeriodAwareCheckRefusesWhatCannotBeTimed) {
         huge.keying.*member = std::numeric_limits<SampleTime>::max();
         CHECK(!validStationSettings(huge, kCardPeriod));
         // Nor does a negative term buy back the envelope.
-        huge.keying.*member = -48000;
+        huge.keying.*member = -samplesFromMs(1000);
         CHECK(!validStationSettings(huge, kCardPeriod));
     }
     CHECK(!validStationSettings(station, std::numeric_limits<SampleTime>::max()));

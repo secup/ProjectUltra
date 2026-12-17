@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
@@ -17,7 +18,7 @@ using namespace station_pair;  // NOLINT(google-build-using-namespace)
 
 namespace {
 
-constexpr SampleTime kSecond = 48000;
+constexpr SampleTime kSecond = samplesFromMs(1000);
 
 // Half-duplex: no two transmissions of A and B share a sample.
 void checkNoOverlap(const Station& a, const Station& b) {

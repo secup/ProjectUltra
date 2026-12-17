@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_sender.hpp"
@@ -58,7 +59,7 @@ std::optional<std::vector<std::uint8_t>> decodeFrame(const tx::TxFrame& frame, s
     if (frame.air_bits != code.air_bits) return std::nullopt;
     std::vector<fec::Llr> llrs(frame.air_bits);
     for (std::size_t i = 0; i < frame.air_bits; ++i)
-        llrs[i] = ((frame.air[i / 8] >> (7 - i % 8)) & 1U) != 0 ? -8.0F : 8.0F;
+        llrs[i] = bitOf(frame.air, i) != 0 ? -8.0F : 8.0F;
     std::vector<std::uint8_t> block(code.info_bits / 8);
     const fec::DecodeOutcome outcome =
         fec::Codec(code).decode(llrs, fec::InfoCheck{&wire::infoBlockAccepts, &key}, block);

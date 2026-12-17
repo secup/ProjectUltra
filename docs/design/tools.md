@@ -862,9 +862,10 @@ it. A script with `--arm commands` is refused. The summary policy is
 This records the requested interventions. Evidence that a request took
 effect must come from the call trace.
 
-* `CELL-SEED.csv` contains the station events in poll order, on each card's
+* `CELL-SEED.csv`, written only with `--timeline 1` (a sweep writes no file per call unless
+  asked), contains the station events in poll order, on each card's
   own sample clock. The sweep records them between calls to the simulator
-  and writes the file after the call. In a `station_only` trace each key-down
+  and writes the file after the call. `check_call_pair.py` checks them when both arms have them. In a `station_only` trace each key-down
   has one row. Count both `sent` (control or ACK) and `data_sent` (one DATA
   burst, however many frames it carries). The latter gives the transmitted
   rung. A `descriptor` row gives the rung the receiver decoded independently.
@@ -873,6 +874,13 @@ effect must come from the call trace.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
   connect time when known, confirmed file bytes and `sent_rungs` (DATA
   key-downs per rung, e.g. `4=2 5=1`, blank if none or any rung is unknown).
+  Then the receiver's climbs from its call trace (`climbsOf`, trace.hpp): `climbs`,
+  `judged_climbs` (those with a next run; the call's last climb cannot be judged),
+  `failed_climbs` (dropped from after serving fewer file bytes per second than the rung it left),
+  `repeated_climbs` (back to a rung where a climb failed), `drops`, `failed_climb_cost_bytes`
+  (the file bytes failed climbs fell short of the left rung's rate), `repeated_climb_cost_bytes`
+  (the failed repeats' share) and `settled_rungs`, each rung's run of settled bursts in order
+  (`4x3 5x2`).
   Next come `arm` and `policy`, followed by the cell's direction, B-to-A SNR,
   level scripts, geometry and level trace (Paths, below). Both comparison tools
   require each call's arm and policy to match its own `summary.csv` row,
@@ -1124,11 +1132,12 @@ rebase flag, packed and sealed as engine's DataSender does (`wire::packData`, th
 `wire::sealInfoBlock` under the call's data key), fec's encode, tx's burst (`tx::renderJob`: a
 `RobustBurst` of the one frame, its dual chirp UpDown, at the stations' peak), the sweeps' two
 radios on `sim::Air`, and `rx::RobustReceiver` as a station builds it (`engine::stationShapes`:
-every control and data shape, tried shortest first) and expects the burst in its data session (DATA
-blocks under the call's key, anything else under the pair's; the burst at the rung,
-`engine::burstExpectation`, its window the one frame sent), judged on the first block the wire
-accepts. Frame f of a point runs on seed + f (its content, the noise and the fading), whatever
-`--jobs` (threads).
+every control and data shape, tried shortest first). The sweep names a one-member burst at the
+requested rung and installs the answerer's `engine::DataReceiver::expectation().accepts`.
+Each candidate's own code selects the check. DATA uses the call's data key. The station's
+`session::ControlCheck` checks a peer's control frame, including the code for its kind. Both
+keys bind the callee's callsign through `wire::callPairKey`. Frame f of a point runs on seed + f
+(its content, the noise and the fading), whatever `--jobs` (threads).
 
 ```
 robust_fer --rung 1[,2,3] --snr-db S[,S...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
@@ -1164,17 +1173,21 @@ modems, use `67f2b434` and the protocol at `3fb0cbbc`.
   -12 dB AWGN is the M2 gate's -12 dB, one at -10 dB the M3 gate's. The spread modem has constant envelope.
   DQPSK's eight carriers ride under their peak. Every row checks the scale: its last columns are the
   receiver's own reading of each chirp (rx.md, Measure).
-- **The judge reads rx's events in the order rx produced them.** An acceptance is a FrameDecoded
-  event whose block the wire accepts as a station's session would: a DATA-sized block sealed with
-  the call's data key whose content parses (`wire::parseData`: the reserved bits clear, a partial
-  frame's padding well formed), any other sealed with the pair's key whose content parses as a
-  control frame (`wire::parseControl`). A frame is decoded when its first acceptance is the block
-  sent; every acceptance of another block is a wrong acceptance (a later copy of the block sent is
-  none), so a late exact match never hides an earlier wrong one.
+- **The judge reads rx's events in order.** Each FrameDecoded must pass that same call check at
+  its own code and have the matching modulation. A DATA frame must also parse (`wire::parseData`
+  checks reserved bits and partial-frame padding). Only a first acceptance at the sent shape with
+  the sent bytes scores a decode. Every other accepted shape or block counts as a wrong acceptance.
+  A later exact copy adds no error and cannot undo an earlier one. The self-test presents DATA
+  and Disconnect in both orders, checks the wrong code and callee, and sends identical bytes
+  through the judge at another DATA rung.
 - **Paired arms (`--outcomes`).** Every frame's outcome is appended to FILE in the tools' one
-  outcome format (`sweep_common/outcomes.hpp`, ofdm_fer's too): geometry `robust` (`robust/ppmP`
-  at `--clock-ppm P`, so arms at two clocks never pair), the IF filter as the rows name it (`none`
-  without one, so arms behind two filters never pair), no pilots, advance, lock error or prior, noise `sim`, tx NAME (default `station`). The lines are
+  outcome format (`sweep_common/outcomes.hpp`, ofdm_fer's too). Binding the callee changes the
+  transmitted bits at a given seed. The geometry setting `robust/callee` (`robust/callee/ppmP`
+  at `--clock-ppm P`) keeps these rows separate from `robust` and `robust/ppmP` in both
+  `paired_outcomes.py` and `rate_curves.py`. Run both arms at one commit and record the CSV
+  run IDs with that commit. The rows also name the IF filter (`none`
+  without one, so arms behind two filters never pair), no pilots, advance, lock error or prior,
+  noise `sim`, tx NAME (default `station`). The lines are
   the frames the rows count, frame f at seed + f. Two arms built from two TX variants and run on
   the same seeds pair frame by frame in `ofdm_fer/paired_outcomes.py --by tx` (its whole-seed
   bootstrap and its one-sided bound on the 50 % point's shift); `robust_fer_writes_its_outcomes`

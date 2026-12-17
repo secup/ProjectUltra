@@ -7,7 +7,10 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
@@ -62,23 +65,84 @@ constexpr SampleTime frameBudget(const ReadBudget& budget, SampleTime after) {
     return std::max<SampleTime>(0, after + budget.decode_bound);
 }
 
+// A read that must run: its frame's last sample, absolute, and its cost.
+struct ReservedRead {
+    SampleTime ready = 0;
+    SampleTime cost = 0;
+};
+
+// An OFDM anchor's primaries not yet run, in airtime order, and when the last must have ended:
+// the burst's last place plus decode_bound.
+struct Reservation {
+    std::vector<ReservedRead> reads{};
+    SampleTime deadline = 0;
+};
+
+// One candidate's reads under an OFDM anchor on the station's one CPU (rx.md, Read budget), in
+// absolute samples of real time: a read starts once its frame has arrived and the reads before it
+// have ended. Alone, a member's reads fit its own airtime (the readers' asserts); beside a second
+// hypothesis's they need not, so a further read runs only if the anchor's reserved primaries
+// still end by the deadline after it, or no later than without it.
+class ReadLedger {
+   public:
+    void run(SampleTime ready, SampleTime cost) { busy_ = std::max(busy_, ready) + cost; }
+    bool tryRun(SampleTime ready, SampleTime cost, SampleTime limit, const Reservation& reserved) {
+        const SampleTime end = std::max(busy_, ready) + cost;
+        if (end > limit) return false;
+        if (!reserved.reads.empty()) {
+            const SampleTime with = finish(end, reserved);
+            if (with > reserved.deadline && with > finish(busy_, reserved)) return false;
+        }
+        busy_ = end;
+        return true;
+    }
+
+   private:
+    static SampleTime finish(SampleTime from, const Reservation& reserved) {
+        for (const ReservedRead& read : reserved.reads)
+            from = std::max(from, read.ready) + read.cost;
+        return from;
+    }
+
+    SampleTime busy_ = 0;
+};
+
+// A frame's place in its candidate's ledger: the frame's last sample, absolute, and the anchor's
+// primaries its further reads must leave on time.
+struct LedgerEntry {
+    std::shared_ptr<ReadLedger> ledger;
+    SampleTime ready = 0;
+    Reservation reserved{};
+};
+
 // One frame's reads against its budget (none: every read runs). The first read is charged and
 // always runs; each further one is spent, and runs, only if what was spent plus its own cost fits
-// (trySpend).
+// (trySpend) and, under an OFDM anchor, its ledger lets it run.
 class FrameAllowance {
    public:
     FrameAllowance() = default;
-    explicit FrameAllowance(std::optional<SampleTime> budget) : budget_(budget) {}
+    explicit FrameAllowance(std::optional<SampleTime> budget,
+                            std::optional<LedgerEntry> entry = std::nullopt)
+        : budget_(budget), entry_(budget ? std::move(entry) : std::nullopt) {}
 
-    void charge(SampleTime cost) { spent_ += cost; }
+    void charge(SampleTime cost) {
+        spent_ += cost;
+        if (entry_) entry_->ledger->run(entry_->ready, cost);
+    }
     bool trySpend(SampleTime cost) {
-        if (budget_ && spent_ + cost > *budget_) return false;
+        if (budget_) {
+            if (spent_ + cost > *budget_) return false;
+            if (entry_ && !entry_->ledger->tryRun(entry_->ready, cost, entry_->ready + *budget_,
+                                                  entry_->reserved))
+                return false;
+        }
         spent_ += cost;
         return true;
     }
 
    private:
     std::optional<SampleTime> budget_;
+    std::optional<LedgerEntry> entry_;
     SampleTime spent_ = 0;
 };
 

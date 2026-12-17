@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "phy/spread.hpp"
@@ -61,14 +62,14 @@ void checkAudio(const TxFrame& frame, const Word& expected) {
     // Give the reader the chirp time and carrier. This checks the rendered spread
     // word through a high-SNR path, independently of the signature acceptance test.
     const auto heard = phy::test::receiveSpread(std::move(audio), {.snr_db = 25.0}, 71);
-    const phy::SpreadRead read{.first = heard.first + static_cast<double>(chirp.size()),
-                               .cfo_hz = heard.cfo_hz};
+    const phy::RobustFrameRead read{.first = heard.first + static_cast<double>(chirp.size()),
+                                    .cfo_hz = heard.cfo_hz};
     phy::SpreadDemodulator reader(kBits);
     std::array<float, kBits> llrs{};
     reader.demodulate(read, heard.analytic, llrs);
     CHECK(phy::test::acquiredPaths(kBits, read, heard.analytic).significant);
     for (std::size_t bit = 0; bit < kBits; ++bit) {
-        const bool one = (expected[bit / 8] & (0x80U >> (bit % 8))) != 0;
+        const bool one = bitOf(expected, bit) != 0;
         CHECK(std::isfinite(llrs[bit]) && (one ? llrs[bit] < 0 : llrs[bit] > 0));
     }
 }

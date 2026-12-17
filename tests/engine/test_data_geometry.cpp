@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/units.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "link/arq.hpp"
@@ -73,7 +74,7 @@ ULTRA_TEST(aTurnWaitsForTheLaterOfTheAckersReadinessAndTheSendersDecision) {
     // Reversed, the sender's longer deaf-after delays both.
     CHECK(engine::turnSamples(kRung1, kAcker, kSender) == 550144 + decided + kAcker - kSender);
     const double rate = engine::fullRate(kRung1, kSender, kAcker);
-    CHECK(std::abs(rate - 50 * 48000.0 / static_cast<double>(550144 + decided)) < 1e-9);
+    CHECK(std::abs(rate - 50 * kSampleRateHz / static_cast<double>(550144 + decided)) < 1e-9);
     CHECK(engine::fullRate(kRung3, kSender, kAcker) > engine::fullRate(kRung2, kSender, kAcker));
     CHECK(engine::fullRate(kRung2, kSender, kAcker) > rate);
 }
@@ -89,7 +90,7 @@ ULTRA_TEST(theFullRateIsTheBytesOfAFullBurstOverItsTurnOnBothSides) {
         for (const auto& [sender, acker] : {std::pair<SampleTime, SampleTime>{4800, 9600},
                                             std::pair<SampleTime, SampleTime>{9600, 4800}}) {
             const double turn_s =
-                static_cast<double>(engine::turnSamples(rung, sender, acker)) / 48000.0;
+                static_cast<double>(engine::turnSamples(rung, sender, acker)) / kSampleRateHz;
             CHECK(std::abs(engine::fullRate(rung, sender, acker) * turn_s - burst_bytes) < 1e-6);
         }
     }

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <utility>
@@ -153,51 +154,42 @@ void fitPair(const OfdmCells& cells, std::span<const dsp::Complex> lts, double s
     }
 }
 
-// The next fit's weights from a reading: 1 / each carrier's noise (noisePerCarrier), the largest
-// weight 1, each noise at least the cells' rounding of the pair's mean power (a guard against a
-// zero divisor, not a cap on one carrier's leverage). All 1 where the noise reads flat, or gives
-// no reading.
-std::vector<double> weightsOf(const OfdmCells& cells, const LtsReading& reading) {
-    const std::size_t carriers = cells.carriers;
-    const std::vector<double> noise = noisePerCarrier(reading);
-    std::vector<double> weight(carriers, 1.0);
-    if (noise.size() != carriers) return weight;
-    double power = 0.0;
-    for (std::size_t c = 0; c < carriers; ++c)
-        power += 0.5 * (std::norm(std::complex<double>(cells.at(0, c))) +
-                        std::norm(std::complex<double>(cells.at(1, c))));
+// Each carrier's LTS pair power, (|y0|^2 + |y1|^2) / 2.
+std::vector<double> pairPowers(const OfdmCells& cells) {
+    std::vector<double> power(cells.carriers);
+    for (std::size_t c = 0; c < cells.carriers; ++c)
+        power[c] = 0.5 * (std::norm(std::complex<double>(cells.at(0, c))) +
+                          std::norm(std::complex<double>(cells.at(1, c))));
+    return power;
+}
+
+// The cells' rounding of the pair's mean power: the least divisor a weight takes (a guard against
+// a zero divisor, not a cap on one carrier's leverage).
+double roundingFloor(std::span<const double> power) {
+    const double total = std::accumulate(power.begin(), power.end(), 0.0);
     const double epsilon = std::numeric_limits<float>::epsilon();
-    const double floor = epsilon * epsilon * power / static_cast<double>(carriers);
+    return epsilon * epsilon * total / static_cast<double>(power.size());
+}
+
+// Each carrier's weight 1 / its x, the largest 1, each x at least `floor`. All 1 where nothing
+// reads above it.
+std::vector<double> inverseWeights(std::span<const double> x, double floor) {
+    std::vector<double> weight(x.size(), 1.0);
     double least = std::numeric_limits<double>::infinity();
-    for (const double n : noise)
-        least = std::min(least, std::max(n, floor));
+    for (const double v : x)
+        least = std::min(least, std::max(v, floor));
     if (!(least > 0.0)) return weight;
-    for (std::size_t c = 0; c < carriers; ++c)
-        weight[c] = least / std::max(noise[c], floor);
+    for (std::size_t c = 0; c < x.size(); ++c)
+        weight[c] = least / std::max(x[c], floor);
     return weight;
 }
 
-// Each carrier's weight 1 / its pair's power (the largest 1), each power at least the cells'
-// rounding of the pair's mean power: every product then counts for at most one carrier.
-std::vector<double> boundedWeights(const OfdmCells& cells) {
-    const std::size_t carriers = cells.carriers;
-    std::vector<double> power(carriers);
-    double total = 0.0;
-    for (std::size_t c = 0; c < carriers; ++c) {
-        power[c] = 0.5 * (std::norm(std::complex<double>(cells.at(0, c))) +
-                          std::norm(std::complex<double>(cells.at(1, c))));
-        total += power[c];
-    }
-    std::vector<double> weight(carriers, 1.0);
-    const double epsilon = std::numeric_limits<float>::epsilon();
-    const double floor = epsilon * epsilon * total / static_cast<double>(carriers);
-    double least = std::numeric_limits<double>::infinity();
-    for (const double p : power)
-        least = std::min(least, std::max(p, floor));
-    if (!(least > 0.0)) return weight;
-    for (std::size_t c = 0; c < carriers; ++c)
-        weight[c] = least / std::max(power[c], floor);
-    return weight;
+// The next fit's weights from a reading: 1 / each carrier's noise (noisePerCarrier). All 1 where
+// the noise reads flat, or gives no reading.
+std::vector<double> weightsOf(const LtsReading& reading, std::size_t carriers, double floor) {
+    const std::vector<double> noise = noisePerCarrier(reading);
+    if (noise.size() != carriers) return std::vector<double>(carriers, 1.0);
+    return inverseWeights(noise, floor);
 }
 
 }  // namespace
@@ -218,12 +210,15 @@ LtsReading readLts(const OfdmCells& cells, std::span<const dsp::Complex> lts, do
     // The first fit bounds each carrier's say instead: its product over its pair's power,
     // |y1 conj(y0)| <= (|y0|^2 + |y1|^2) / 2, at most one carrier's worth, so a carrier of QRM
     // cannot turn the first fit and hide itself in a difference its own error inflated. A flat
-    // reading then gives equal weights: the plain fit, as before.
-    std::vector<double> weight = boundedWeights(cells);
+    // reading then gives equal weights: the plain fit, as before. The powers and their rounding
+    // floor are read once, for every fit's weights.
+    const std::vector<double> power = pairPowers(cells);
+    const double floor = roundingFloor(power);
+    std::vector<double> weight = inverseWeights(power, floor);
     for (int pass = 0; pass < kLtsFits; ++pass) {
         fitPair(cells, lts, stride, weight, reading);
         if (pass + 1 == kLtsFits) break;
-        std::vector<double> next = weightsOf(cells, reading);
+        std::vector<double> next = weightsOf(reading, carriers, floor);
         if (next == weight) break;
         weight = std::move(next);
     }
@@ -249,9 +244,7 @@ namespace {
 // No data, or one finite symbol of variance >= 0 for each of the tables' data cells.
 bool dataFits(const OfdmTables& tables, std::span<const DataSymbol> data) {
     if (data.empty()) return true;
-    const auto cells = static_cast<std::size_t>(std::count_if(
-        tables.roles.begin(), tables.roles.end(), [](std::int32_t r) { return r >= 0; }));
-    if (data.size() != cells) return false;
+    if (data.size() != dataCellCount(tables.shape)) return false;
     return std::ranges::all_of(data, [](const DataSymbol& d) {
         return finite(d.mean) && std::isfinite(d.variance) && d.variance >= 0.0F;
     });

@@ -44,6 +44,31 @@ def check_readings(rows):
         fail(f"the chirp's channel SNR off its channel's: {chirp}")
 
 
+def check_seal(rows, paired, work):
+    """Same seed, different seal: neither a pair nor a common setting for one curve."""
+    row = rows[0]
+    if row["geometry"] != "robust/callee":
+        fail(f"missing callee setting: {row['geometry']}")
+    path = os.path.join(work, "seals.csv")
+    old = dict(row, geometry="robust")
+    with open(path, "w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=row.keys())
+        writer.writeheader()
+        writer.writerows([dict(row, tx="a"), dict(old, tx="b")])
+    pair = subprocess.run([sys.executable, "-I", "-B", paired, "--arms", "a", "b", "--by", "tx",
+                           path], capture_output=True, text=True)
+    if pair.returncode != 1 or "frames have no" not in pair.stderr:
+        fail(f"paired_outcomes did not separate the two seals: {pair.stderr}")
+    with open(path, "a", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=row.keys())
+        writer.writerow(dict(old, tx="a", seed=str(int(row["seed"]) + 1)))
+    curves = os.path.join(os.path.dirname(__file__), "rate_curves.py")
+    fit = subprocess.run([sys.executable, "-I", "-B", curves, "fit", path],
+                         capture_output=True, text=True)
+    if fit.returncode != 1 or "robust/callee" not in fit.stderr or "'robust'" not in fit.stderr:
+        fail(f"rate_curves did not separate the two seals: {fit.stderr}")
+
+
 def main():
     tool, paired, work = sys.argv[1:4]
     os.makedirs(work, exist_ok=True)
@@ -73,6 +98,7 @@ def main():
     if len(printed) != 2 * len(SNRS) or len(rows) != 2 * len(SNRS) * FRAMES:
         fail(f"{len(printed)} rows printed, {len(rows)} lines")
     check_readings(rows)
+    check_seal(rows, paired, work)
     pair = subprocess.run([sys.executable, "-I", "-B", paired, "--arms", "a", "b", "--by", "tx",
                            "--shift", path], capture_output=True, text=True)
     if pair.returncode != 0:
@@ -89,7 +115,7 @@ def main():
             fail(f"clock arm {arm}: exit {run.returncode}: {run.stderr}")
     with open(drift, newline="") as handle:
         keys = {r["tx"]: r["geometry"] for r in csv.DictReader(handle)}
-    if keys != {"a": "robust", "b": "robust/ppm200"}:
+    if keys != {"a": "robust/callee", "b": "robust/callee/ppm200"}:
         fail(f"clock keys {keys}")
     pair = subprocess.run([sys.executable, "-I", "-B", paired, "--arms", "a", "b", "--by", "tx",
                            drift], capture_output=True, text=True)

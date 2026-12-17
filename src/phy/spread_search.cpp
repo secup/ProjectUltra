@@ -6,6 +6,7 @@
 #include <cmath>
 #include <numbers>
 
+#include "base/units.hpp"
 #include "dsp/peak.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/spread_frame.hpp"
@@ -117,7 +118,7 @@ struct Steps {
 
 // Steps of the joint search: the CFO a quarter of a block's resolution, the drift such that half
 // a step moves the frame's end by 2 samples (0.074 dB, the delay grid's own loss).
-Steps stepsOf(const Code& code, const Baseband& frame, const SpreadRead& read) {
+Steps stepsOf(const Code& code, const Baseband& frame, const RobustFrameRead& read) {
     const double block_s = static_cast<double>(kBlockPilots) * kPilotSeconds * frame.scale;
     const double cfo_step = 1.0 / (4.0 * block_s);
     const double frame_samples = static_cast<double>(code.slots * kSpreadSlotSamples) * frame.scale;
@@ -125,10 +126,12 @@ Steps stepsOf(const Code& code, const Baseband& frame, const SpreadRead& read) {
     // Whole steps that end exactly on each span's edges, none longer than its bound.
     const auto cfos = static_cast<std::ptrdiff_t>(std::ceil(read.cfo_span_hz / cfo_step));
     const auto drifts =
-        static_cast<std::ptrdiff_t>(std::ceil(read.drift_span_ppm * 1e-6 / drift_step));
+        static_cast<std::ptrdiff_t>(std::ceil(fractionFromPpm(read.drift_span_ppm) / drift_step));
     return {.cfo_hz = cfos == 0 ? cfo_step : read.cfo_span_hz / static_cast<double>(cfos),
             .cfos = cfos,
-            .drift = drifts == 0 ? 0.0 : read.drift_span_ppm * 1e-6 / static_cast<double>(drifts),
+            .drift = drifts == 0
+                         ? 0.0
+                         : fractionFromPpm(read.drift_span_ppm) / static_cast<double>(drifts),
             .drifts = drifts};
 }
 
@@ -199,27 +202,27 @@ double fineCfo(const Code& code, const Baseband& frame, const Paths& paths, doub
 
 }  // namespace
 
-double pathSpanSamples(const SpreadRead& read) {
+double pathSpanSamples(const RobustFrameRead& read) {
     return read.timing_span_samples + static_cast<double>(kDesignDelaySamples);
 }
 
 namespace {
 // The drift's reach at the frame's end, receiver samples, and one grid step to spare.
-double driftReach(const SpreadRead& read, std::size_t slots) {
+double driftReach(const RobustFrameRead& read, std::size_t slots) {
     const double frame_samples = static_cast<double>(slots * kSpreadSlotSamples) * read.stride /
                                  static_cast<double>(kRobustSymbolSamples);
-    return read.drift_span_ppm * 1e-6 * frame_samples + kSearchStep;
+    return fractionFromPpm(read.drift_span_ppm) * frame_samples + kSearchStep;
 }
 }  // namespace
 
-std::array<double, 2> frameReach(const SpreadRead& read, std::size_t slots) {
+std::array<double, 2> frameReach(const RobustFrameRead& read, std::size_t slots) {
     const double wide_samples = pathSpanSamples(read) + driftReach(read, slots) + kSearchStep;
     const double noise_samples = static_cast<double>((kNoiseDelays + 2) * kPulseSamples);
     return {wide_samples + 1.0,
             wide_samples + noise_samples + static_cast<double>(kReferenceSamples) + 1.0};
 }
 
-void acquire(const Code& code, const Baseband& frame, const SpreadRead& read, Paths& paths) {
+void acquire(const Code& code, const Baseband& frame, const RobustFrameRead& read, Paths& paths) {
     const double span_samples = pathSpanSamples(read);
     const std::array<DelayGrid, 2> grids{
         gridOf(span_samples), gridOf(span_samples + driftReach(read, code.slots) + kSearchStep)};

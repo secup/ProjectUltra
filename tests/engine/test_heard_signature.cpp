@@ -34,7 +34,7 @@ ULTRA_TEST(aHeardSignatureCarriesItsFields) {
     Station b{shortStation("W1AW", 2)};
     Air air{0, 11, 22, kQuiet};
     CHECK(a.core.call(callsignOf("W1AW")));
-    while (!a.saw(StationEventKind::Connected) && air.at < SampleTime{60} * 48000)
+    while (!a.saw(StationEventKind::Connected) && air.at < samplesFromMs(60'000))
         step(a, b, air, air.level);
     CHECK(a.saw(StationEventKind::Connected));
     const wire::StationHash b_hash = wire::hashCallsign(callsignOf("W1AW"));

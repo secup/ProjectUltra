@@ -4,13 +4,12 @@
 #include <span>
 #include <utility>
 
+#include "base/units.hpp"
 #include "miniaudio.h"
 
 namespace ultra::audio {
 
 namespace {
-
-constexpr ma_uint32 kSampleRate = 48000;
 
 struct Listed {
     std::vector<ma_device_info> capture;
@@ -303,7 +302,7 @@ std::unique_ptr<SoundCard> SoundCard::open(const SoundCardConfig& config, CardCa
     device.playback.pDeviceID = playback ? &*playback : nullptr;
     device.playback.format = ma_format_f32;
     device.playback.channels = 1;
-    device.sampleRate = kSampleRate;
+    device.sampleRate = static_cast<ma_uint32>(kSampleRateHz);
     device.periodSizeInFrames = static_cast<ma_uint32>(config.period_samples);
     device.periods = config.periods;
     device.dataCallback = onPeriod;

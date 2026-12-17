@@ -26,7 +26,7 @@ inline constexpr std::size_t kDesignDelaySamples =
     static_cast<std::size_t>(kDesignDelayS * kSampleRateHz);
 static_assert(kDesignDelaySamples == 96);
 
-// The carriers are contiguous, an odd count centred on kOfdmCentreHz.
+// The carriers are contiguous, an odd count centred on kChannelCentreHz.
 struct OfdmGeometry {
     std::size_t fft_size;
     std::size_t cp_samples;
@@ -41,8 +41,7 @@ inline constexpr std::size_t kWideGuardSamples = 16;
 inline constexpr OfdmGeometry kWideOfdm{
     .fft_size = 1024, .cp_samples = kDesignDelaySamples + 2 * kWideGuardSamples, .carriers = 59};
 inline constexpr OfdmGeometry kNarrowOfdm{.fft_size = 2048, .cp_samples = 192, .carriers = 21};
-inline constexpr double kOfdmCentreHz = 1500.0;  // both channels' centre (SPEC)
-inline constexpr std::size_t kLtsSymbols = 2;    // the pair: channel, noise and residual CFO
+inline constexpr std::size_t kLtsSymbols = 2;  // the pair: channel, noise and residual CFO
 
 constexpr std::size_t symbolSamples(const OfdmGeometry& geometry) {
     return geometry.fft_size + geometry.cp_samples;
@@ -72,7 +71,7 @@ constexpr double carrierSpacingHz(const OfdmGeometry& geometry) {
 // Carrier i's bin in the symbol's FFT of the passband signal: 1500 Hz is exactly bin 32
 // wideband and 64 at 500 Hz (1500 N / 48000, in integers).
 constexpr std::size_t carrierBin(const OfdmGeometry& geometry, std::size_t carrier) {
-    const std::size_t centre = static_cast<std::size_t>(kOfdmCentreHz) * geometry.fft_size /
+    const std::size_t centre = static_cast<std::size_t>(kChannelCentreHz) * geometry.fft_size /
                                static_cast<std::size_t>(kSampleRateHz);
     return centre - (geometry.carriers - 1) / 2 + carrier;
 }
@@ -131,6 +130,10 @@ std::optional<OfdmShape> ofdmShape(const OfdmGeometry& geometry, RungCode code,
                                    std::size_t air_bits);
 
 bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier);
+
+// The data cells a frame's air bits fill: air_bits over the modulation's bits per cell, rounded up
+// (a last partial cell's spare bits are 0). tables.roles numbers exactly these.
+std::size_t dataCellCount(const OfdmShape& shape);
 
 // Data symbols after the LTS pair: the fewest whose data cells hold the air bits.
 std::size_t dataSymbols(const OfdmShape& shape);

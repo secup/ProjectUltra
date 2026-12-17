@@ -6,6 +6,8 @@
 #include <complex>
 #include <numbers>
 
+#include "base/units.hpp"
+
 namespace ultra::dsp {
 
 namespace {
@@ -15,14 +17,9 @@ namespace {
 constexpr int kPositionGrid = 32;
 constexpr int kFrequencyGrid = 64;
 
-double sinc(double t) {
-    if (t == 0.0) return 1.0;
-    const double x = std::numbers::pi * t;
-    return std::sin(x) / x;
-}
-
+// The sinc cut off at Nyquist (half a cycle per sample), Kaiser-windowed.
 double windowedSinc(double t, std::size_t half_width, const KaiserWindow& window) {
-    return sinc(t) * window(t / static_cast<double>(half_width));
+    return idealLowpassTap(0.5, t) * window(t / static_cast<double>(half_width));
 }
 
 }  // namespace
@@ -55,7 +52,7 @@ std::size_t resamplerHalfWidth(const ResamplerDesign& design, double sample_rate
     const double estimate = kaiserLengthEstimate(design.error_db, transition);
     auto half_width = static_cast<std::size_t>(std::ceil(estimate / 2.0));
     const std::size_t limit = 2 * half_width + 2;
-    const double error_limit = std::pow(10.0, -design.error_db / 20.0);
+    const double error_limit = amplitudeRatioFromDb(-design.error_db);
     while (resamplerWorstError(half_width, design, sample_rate_hz) > error_limit) {
         assert(half_width < limit && "the design cannot keep its promise");
         if (half_width >= limit) break;

@@ -1,6 +1,7 @@
 #include "tx/band_filter.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <complex>
@@ -15,13 +16,6 @@
 namespace ultra::tx {
 
 namespace {
-
-std::size_t powerOfTwoAtLeast(std::size_t n) {
-    std::size_t length = 1;
-    while (length < n)
-        length *= 2;
-    return length;
-}
 
 // The flat band and transition as dsp's -6 dB edges.
 dsp::BandFilterSpec specOf(const BandFilter& filter) {
@@ -44,22 +38,19 @@ double adjacentChannelDbc(std::span<const float> audio, const phy::OfdmGeometry&
 }
 
 double adjacentChannelDbc(const AdjacentPowers& powers) {
-    return 10.0 * std::log10(std::max(powers.below, powers.above) / powers.all);
+    return dbFromPowerRatio(std::max(powers.below, powers.above) / powers.all);
 }
 
 AdjacentPowers adjacentChannelPowers(std::span<const float> audio,
                                      const phy::OfdmGeometry& geometry) {
-    std::size_t length = 1;
-    while (length < audio.size())
-        length *= 2;
+    const std::size_t length = std::bit_ceil(audio.size());
     std::vector<dsp::Complex> z(length);
     std::copy(audio.begin(), audio.end(), z.begin());
     dsp::Fft(length).forward(z);
     const double width = geometry == phy::kNarrowOfdm ? 500.0 : 2800.0;
-    constexpr double kCentreHz = 1500.0;
     constexpr double kSkirtHz = 50.0;
-    const double low = kCentreHz - width / 2.0 - kSkirtHz;
-    const double high = kCentreHz + width / 2.0 + kSkirtHz;
+    const double low = kChannelCentreHz - width / 2.0 - kSkirtHz;
+    const double high = kChannelCentreHz + width / 2.0 + kSkirtHz;
     AdjacentPowers powers;
     for (std::size_t k = 1; k < length / 2; ++k) {
         const double hz = static_cast<double>(k) * kSampleRateHz / static_cast<double>(length);
@@ -101,7 +92,7 @@ BandFiltered filterBand(std::span<const float> audio, std::span<const float> tap
     if (taps.empty()) return {.samples = std::vector<float>(audio.begin(), audio.end()), .lead = 0};
     assert(taps.size() % 2 == 1);
     const std::size_t out = audio.size() + taps.size() - 1;
-    const dsp::Fft fft(powerOfTwoAtLeast(out));
+    const dsp::Fft fft(std::bit_ceil(out));
     std::vector<dsp::Complex> x(fft.length());
     std::vector<dsp::Complex> h(fft.length());
     std::copy(audio.begin(), audio.end(), x.begin());

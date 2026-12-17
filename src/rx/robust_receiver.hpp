@@ -196,6 +196,9 @@ class RobustReceiver {
         double clock_span = sync::ClockTracker::kMaxPlausibleSlope;  // and its ratioSpan()
         std::vector<sync::ClockPoint> timed{};                       // its decoded members' places
         std::optional<OfdmBurstReader> ofdm{};
+        // Under an OFDM anchor with a read budget: every read's time on the station's one CPU,
+        // the anchor's and the robust ones beside it (rx.md, Read budget).
+        std::shared_ptr<ReadLedger> ledger{};
         // Under an anchor whose descriptor was lost, the chirp's own frame refused as every listed
         // robust DATA shape: the robust burst the chirp's order names is read on at its places
         // beside the anchor's members until a member of either decodes (holdRobustHypothesis).
