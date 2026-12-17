@@ -1,6 +1,8 @@
 #pragma once
 
 // The two radios on the simulator's air clock, limited to the scored part of a whole call.
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
@@ -17,10 +19,41 @@ struct RadioState {
     bool clipped = false;  // literal nonzero audio outside the gate, including filter tails
 };
 
+enum class AirUse : std::uint8_t {
+    Listen,
+    Keying,
+    DataHead,
+    Duplicate,
+    Useful,
+    Redundant,
+    Refused,
+    Deaf,
+    Lost,
+    Ack,
+    Control,
+    BothKeyed,
+    Turnaround,
+    Dead,
+    Close,
+    Late,
+    Open,
+    Count
+};
+
+enum class AirSide : std::uint8_t { Neither, Sender, Receiver, Both };
+
+struct AirCharge {
+    AirUse use = AirUse::Listen;
+    AirSide side = AirSide::Neither;
+    std::optional<std::size_t> key{};     // KeyedSpan in this side's trace
+    std::optional<std::size_t> member{};  // slot in the audit's sent list
+};
+
 struct AirSlice {
     sim::AirSpan span;
     RadioState sender;
     RadioState receiver;
+    AirCharge charge{};
 };
 
 // Split [0, elapsed) at both radios' changes and the caller's frame and turn boundaries.

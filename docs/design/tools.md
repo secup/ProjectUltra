@@ -990,6 +990,21 @@ refusal for investigation. Only the remaining loss splits at the other radio's
 deaf edges. A frame decoded through partial deafness keeps its whole category.
 Each frame edge starts at the first air sample whose card position reaches it.
 
+Charge each slice once. Both keyed wins first. A single keyed radio pays for
+the reported audio that reached the air, including DATA framing outside the
+complete members, and for keying overhead during lead, attack, release and
+hang. An unreported key still active at cutoff stays open, with no inferred
+members. Count clipped samples separately inside reported audio only. A useful
+member that survived several deaf intervals still counts as one survivor.
+
+On idle air charge recovery first, then any uncovered part of a late key's
+delay. Test the whole delay against the wire limit even when a peer used some
+of that time. Listen until the first key. Between keys count turnaround up to
+the previous transmission's latest reply start, then dead air. Compute that
+edge with link's reply window on the transmitting card, using its announced
+deaf-after, before moving to air time. Count final silence as close. Sum the
+same half-open rows that are checked and available to the timeline writer.
+
 #### Paths
 
 A whole call's two directions are set apart, for A/Bs whose effect depends on which way a frame
