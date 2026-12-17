@@ -239,7 +239,8 @@ struct ChannelInputs {
 // The physical domain a frame's prior and stride are read in (channelInputsFit). ITU-R F.1487's
 // worst conditions (high latitude, disturbed) are 7 ms and 30 Hz; the bounds leave room above
 // both and keep every correlation's argument finite. A stride is the geometry's symbol within
-// 1 % (sound cards run within +-200 ppm, SPEC).
+// 1 %: an input domain, 20 times the physical bound on two cards' offset
+// (sync::ClockTracker::kMaxPlausibleSlope, 500 ppm).
 inline constexpr double kMaxPriorDopplerHz = 50.0;
 inline constexpr double kMaxPriorDelayRmsS = 0.05;
 inline constexpr double kMaxStrideOffset = 0.01;

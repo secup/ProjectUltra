@@ -63,11 +63,6 @@ double windowLevel(const ToneWordLaw& law, std::size_t starts) {
     return noiseLevel(law, kNoiseChance / static_cast<double>(std::max<std::size_t>(starts, 1)));
 }
 
-double carrierSnrDb(const phy::FrameQuality& quality) {
-    if (quality.noise_per_bin <= 0.0) return -std::numeric_limits<double>::infinity();
-    return dbFromPowerRatio(std::max(0.0, quality.signal_per_bin) / quality.noise_per_bin);
-}
-
 }  // namespace
 
 AckReceiver::AckReceiver()
@@ -309,7 +304,7 @@ AckEvent AckReceiver::decodeAt(const AckWindow& window, SampleTime start, Sample
         .stride = static_cast<double>(kSymbol),
         .count = code_.air_bits / static_cast<std::size_t>(phy::kFsk16BitsPerSymbol)};
     const phy::FrameQuality quality = demodulator_.demodulate(history_, grid, window.cfo_hz, llrs_);
-    event.carrier_snr_db = carrierSnrDb(quality);
+    event.carrier_snr_db = phy::carrierSnrDb(quality.signal_per_bin, quality.noise_per_bin);
     std::vector<std::uint8_t> info(fec::infoBytes(code_));
     event.outcome = CheckedDecoder{codecs_[codec_], window.accepts}.decode(llrs_, info);
     event.decoded = event.outcome.stop == fec::DecodeStop::Accepted;
