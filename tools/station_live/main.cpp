@@ -127,7 +127,7 @@ struct Watch {
 
     void take(const engine::StationEvent& event) {
         using Kind = engine::StationEventKind;
-        std::cout << static_cast<double>(event.at) / 48000.0 << " s  " << kindName(event.kind);
+        std::cout << secondsFromSamples(event.at) << " s  " << kindName(event.kind);
         if (event.kind == Kind::FrameHeard) {
             const bool decoded = event.frame_kind == rx::RxEventKind::FrameDecoded;
             std::cout << (decoded ? " decoded" : " failed") << ", SNR "
@@ -176,7 +176,7 @@ class Ears {
     std::string cardFault() {
         const auto elapsed = std::chrono::duration<double>(Clock::now() - started_).count();
         const bool stalled =
-            watchdog_.stalled(card_.periodsDelivered(), static_cast<SampleTime>(elapsed * 48000.0));
+            watchdog_.stalled(card_.periodsDelivered(), samplesFromSeconds(elapsed));
         if (card_.loss() == audio::CardLoss::Stopped)
             return "the sound card is gone (its backend stopped it: unplugged or invalidated)";
         if (card_.loss() == audio::CardLoss::Rerouted)

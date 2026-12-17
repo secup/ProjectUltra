@@ -147,7 +147,7 @@ Recording render(const Setup& setup, const tx::OfdmKeyDown& job, double sigma, s
         random.child("noise"));
     for (std::size_t n = 0; n < sent.size(); ++n)
         played[n] = receiver.step(path.step(std::complex<double>(sent[n])), false);
-    const double rho = 1.0 + setup.clock_ppm * 1e-6;
+    const double rho = 1.0 + fractionFromPpm(setup.clock_ppm);
     Recording out;
     if (rho == 1.0)
         out.real = std::move(played);
@@ -241,7 +241,7 @@ Trial Runner::run(std::uint64_t seed, double snr_db) {
     const auto job = tx::ofdmKeyDown(tables_, air, setup_.order, {1.0, setup_.control, taps_});
     const double sigma = sim::noiseSigmaForSnr(snr_db, 1.0);
     const Recording recording = render(setup_, job, sigma, random);
-    const double rho = 1.0 + setup_.clock_ppm * 1e-6;
+    const double rho = 1.0 + fractionFromPpm(setup_.clock_ppm);
     const auto known = originOf(setup_.geometry, recording.frame, rho, setup_.dial_hz / rho);
     const auto spacing =
         static_cast<double>(sync::sweepSpacingSamples(sync::ofdmChirp(setup_.geometry)));

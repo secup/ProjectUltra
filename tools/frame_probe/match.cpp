@@ -33,7 +33,7 @@ std::vector<Pair> offeredPairs(const PlayedTimes& played, const std::vector<Plan
 }
 
 constexpr double kTolerance = kMatchToleranceS * kSampleRateHz;
-constexpr double kClockLimit = kMaxClockOffsetPpm * 1e-6;
+constexpr double kClockLimit = fractionFromPpm(kMaxClockOffsetPpm);
 
 struct Place {
     double expected;

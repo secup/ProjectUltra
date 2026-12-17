@@ -5,6 +5,7 @@
 #include <cmath>
 #include <numbers>
 
+#include "base/units.hpp"
 #include "dsp/kaiser.hpp"
 
 namespace ultra::dsp {
@@ -67,7 +68,7 @@ std::vector<Complex> analyticTaps(const AnalyticDesign& design, double sample_ra
     // which is a lowpass design's ripple at the same attenuation. Kaiser's length is an estimate,
     // so the length grows until the measured response keeps the promise.
     const double beta = kaiserBeta(design.stopband_db);
-    const double ratio_limit = std::pow(10.0, -design.stopband_db / 20.0);
+    const double ratio_limit = amplitudeRatioFromDb(-design.stopband_db);
     std::size_t length =
         kaiserOddLength(design.stopband_db, 2.0 * design.transition_hz, sample_rate_hz);
     const std::size_t length_limit = 2 * length;

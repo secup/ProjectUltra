@@ -101,7 +101,7 @@ void printOrders(std::ostream& out, const std::array<OrderTally, 2>& orders,
         out << std::format(
             "recording clock: {:+.1f} ppm against the player's, fitted to {} "
             "decoded frames\n",
-            (alignment.ratio - 1.0) * 1e6, alignment.fitted);
+            ppmFromFraction(alignment.ratio - 1.0), alignment.fitted);
     else if (alignment.voted_at)
         out << "recording clock: offset voted, rate unknown\n";
     const std::size_t assessable = played - matches.limited_frames;

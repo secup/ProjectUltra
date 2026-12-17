@@ -14,6 +14,7 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "base/units.hpp"
 #include "engine/station_impl.hpp"
 #include "robust_fer/frame.hpp"
 #include "rx/data_shape.hpp"
@@ -150,7 +151,7 @@ void checkFrames() {
     check(first.reading && first.reading->bit_information > 0.0 &&
               std::isfinite(first.reading->carrier_snr_db),
           "a decoded frame has its reading");
-    check(std::abs(std::pow(10.0, first.snr_read_db / 10.0) - 1.0) <= 4.0 * sigma,
+    check(std::abs(powerRatioFromDb(first.snr_read_db) - 1.0) <= 4.0 * sigma,
           "the chirp reads the plan's SNR");
     const FrameResult again = runner.run(1);
     check(again.decoded == first.decoded && again.iterations == first.iterations &&

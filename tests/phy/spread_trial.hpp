@@ -76,7 +76,7 @@ inline SpreadReception receiveSpread(std::vector<float> audio, const SpreadChann
     // The card hears every frequency 1 / ratio as high, the carrier's dial offset with it.
     return {.analytic = std::move(received.analytic),
             .first = static_cast<double>(kSpreadLead) * received.ratio + received.delay,
-            .cfo_hz = (kSpreadCentreHz + channel.dial_hz) / received.ratio - kSpreadCentreHz};
+            .cfo_hz = (kChannelCentreHz + channel.dial_hz) / received.ratio - kChannelCentreHz};
 }
 
 // The read a station's chirp leaves: the truth, the chirp's lock spread, its phantom CFO bound, and

@@ -6,6 +6,8 @@
 #include <complex>
 #include <numbers>
 
+#include "base/units.hpp"
+
 namespace ultra::dsp {
 
 namespace {
@@ -55,7 +57,7 @@ std::size_t resamplerHalfWidth(const ResamplerDesign& design, double sample_rate
     const double estimate = kaiserLengthEstimate(design.error_db, transition);
     auto half_width = static_cast<std::size_t>(std::ceil(estimate / 2.0));
     const std::size_t limit = 2 * half_width + 2;
-    const double error_limit = std::pow(10.0, -design.error_db / 20.0);
+    const double error_limit = amplitudeRatioFromDb(-design.error_db);
     while (resamplerWorstError(half_width, design, sample_rate_hz) > error_limit) {
         assert(half_width < limit && "the design cannot keep its promise");
         if (half_width >= limit) break;
