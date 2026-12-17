@@ -68,8 +68,10 @@ struct End {
             }
         }
         std::array<engine::CallTrace, 64> records{};
-        while (const std::size_t n = core.takeTraces(records))
-            traces.insert(traces.end(), records.begin(), records.begin() + n);
+        while (const std::size_t n = core.takeTraces(records)) {
+            const auto batch = std::span(records).first(n);
+            traces.insert(traces.end(), batch.begin(), batch.end());
+        }
         if (core.traceOverflowed()) throw std::runtime_error("call trace overflowed");
     }
 
