@@ -177,6 +177,10 @@ struct StationCore::Impl {
     // Inline: the whole period.
     bool periodInline(std::span<const float> heard, std::span<float> played);
     void receiveInline(SampleTime at, std::span<const float> heard);
+    // One receive step, either mode's: `samples` (the stream's next) through the frame and ACK
+    // receivers; `step` then holds their events, then the ACKs, then the step's progress, each
+    // stamped `at`. Only the receiving side (the period in Inline, the receiver thread) calls it.
+    void receiveStep(std::span<const float> samples, SampleTime at);
 
     // Threads (station_threads.cpp).
     bool periodThreads(std::span<const float> heard, std::span<float> played);
@@ -251,10 +255,14 @@ struct StationCore::Impl {
     std::atomic<SampleTime> card_now{0};  // samples the card has delivered
     std::vector<RxItem> items;            // control's batch
 
-    // Inline.
-    std::vector<float> masked;
+    // The receive step's, touched only by the receiving side.
     std::vector<rx::RxEvent> fresh;
     std::vector<rx::AckEvent> fresh_acks;
+    std::vector<RxItem> step;
+    SampleTime rx_consumed = 0;  // the stream position of the receiver's next sample
+
+    // Inline.
+    std::vector<float> masked;
     std::deque<RxItem> held;  // waiting for their `at`
 
     // Threads.
@@ -266,9 +274,8 @@ struct StationCore::Impl {
     std::atomic<SampleTime> heard_written{0};            // samples into heard_ring
     // After a sample heard_ring had no room for, nothing more goes in: the receiver never sees a
     // gap inside its stream. A fault the frontend shows (droppedSamples).
-    bool overflowed = false;                // the callback's
-    std::atomic<std::uint64_t> dropped{0};  // samples heard_ring had no room for
-    SampleTime rx_consumed = 0;  // the receiver thread's: the stream position of its next sample
+    bool overflowed = false;                      // the callback's
+    std::atomic<std::uint64_t> dropped{0};        // samples heard_ring had no room for
     std::atomic<std::uint64_t> rx_wake{0};        // the receiver's work counter
     std::atomic<std::uint64_t> wake{0};           // control's work counter
     std::atomic<SampleTime> control_through{0};   // stream control has taken all results of
