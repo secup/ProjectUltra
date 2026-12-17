@@ -38,7 +38,7 @@ robust receiver; OFDM members (M4) join the same steps.
   soft rereads. Refusal leaves longer shapes in the search. The receiver exposes
   `RobustReceiver(geometry, shapes, accepts)`;
   `push(audio, events)`; `finish(events)` when a recording ends; `bufferedSamples()`;
-  - `setAcceptance(accepts, from)`: frames whose chirp starts at or after stream sample `from` are
+  - `setExpectation({accepts, known}, from)`: frames whose chirp starts at or after stream sample `from` are
     judged by `accepts`. Each frame takes the acceptance in force at its chirp's start when
     detected, and a pending one is re-targeted until its first shape is tried, its burst
     included: a burst named after its chirp was found (link sets it when its ACK leaves, and the
@@ -47,9 +47,9 @@ robust receiver; OFDM members (M4) join the same steps.
     reception with itself, so set it before the frame can arrive: a
     station sets its reply's acceptance when it sends. Each call opens an epoch: refused
     receptions join only within theirs (below).
-  - `setExpectation({accepts, known}, from)`: `setAcceptance` with what the station knows of the
-    frame it awaits: `KnownBlock {code, values, mask}` per code, the block as fec
-    decodes it (whitened content, then the CRC; MSB-first; mask 1 = known), built by
+    The station supplies what it knows of the awaited frame, one `KnownBlock {code, values, mask}`
+    per code. It holds the block as fec decodes it (whitened content, then the CRC, MSB-first,
+    mask 1 = known), built by
     `wire::knownBlock`. `CodeSpec` equality requires both lengths and the family to match. A
     shape whose code cannot decode with nothing known (`fec::decodesWithoutKnownBits`: a short
     call's signature, fec.md) is read only while the expectation carries a block for its code.
@@ -664,7 +664,7 @@ multiply and the metrics add. Adding bit LLRs instead would lose what 16-FSK's f
   or its age pushes it out, and answers a later copy (a resend for a lost ACK decodes again). On the join matrix below the release changes
   nothing, kept or forgotten (no frame there comes a third time). The root fix is wire's: a
   whitening that differs with the frame's head makes distinct frames' codewords independent.
-- **Held receptions join only within their acceptance.** Each `setAcceptance` opens an epoch, and
+- **Held receptions join only within their acceptance.** Each `setExpectation` opens an epoch, and
   a frame takes the epoch of the acceptance in force at its chirp. Its refused readings join, and
   count against the 3 per shape, only within that epoch: frames refused while the station expected
   something else (an ended call) only dilute the next exchange's. A frame refused late, after the
@@ -800,7 +800,7 @@ remote receiver.
 **The shape: a tagged expectation, resolved once.** The robust case stays `RobustShape
 {modulation, code}`. The OFDM case is `{RungCode, CodeSpec}`, resolved once with the receiver's
 geometry into one validated `phy::OfdmShape` (`phy::ofdmShape(geometry, rung, air_bits)`, the
-same call link, tx and phy size and build with), so the pilot spacing comes from the rung, never
+same call link, tx and phy size and build with), so the pilot spacing comes from the geometry, never
 from a reverse lookup of the modulation, the code or a length. One validation point refuses a
 rung, geometry and code that do not fit together: `phy::ofdmShape` checks the geometry, the rung
 and that the air length lies in its range (`ofdm_frame.cpp`), and rx's resolution checks both
@@ -1677,8 +1677,8 @@ requests it only for DATA. Before decoding, the frame reader checks and
 copies the selected grid's LTS meter reading. It keeps the named primary on
 failure and replaces the entire result on an accepted retry. A carrier
 count of zero means unavailable. Even a completely erased measurement
-has the geometry's full count. `phy::ofdmReferenceEvmDb` takes a re-encoded
-block for offline comparison only.
+has the geometry's full count. A symbol on the wrong constellation point can
+still have zero nearest-point error. Tests compare it with the transmitted symbol.
 
 Each bin's linear SINR is the estimator's model, the mean of the estimated
 channel power divided by the estimated noise over the cells heard. The

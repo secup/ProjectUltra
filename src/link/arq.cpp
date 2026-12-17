@@ -150,7 +150,10 @@ bool ArqSender::onAck(const wire::AckWord& word) {
                  .length = static_cast<std::uint32_t>(frame.piece.bytes.size())});
         frame.acked = true;
     };
-    for (std::size_t i = 0; i < lead; ++i)
+    // Adoption retires earlier epochs without claiming their missing bytes.
+    for (std::size_t i = 0; i < lo; ++i)
+        frames_[i].acked = true;
+    for (std::size_t i = lo; i < lead; ++i)
         acknowledge(frames_[i]);
     for (std::size_t bit = 1; bit < kMaxWindow; ++bit)
         if ((word.frame_mask >> bit) & 1U) acknowledge(frames_[lead + bit]);
@@ -243,6 +246,10 @@ bool ArqReceiver::receive(std::uint16_t seq, const StreamPiece& piece) {
     if (ahead >= kMaxWindow || present_[slot]) return false;
     held_[slot] = piece;
     present_[slot] = true;
+    accepted_.push_back({.epoch = epoch_,
+                         .seq = seq,
+                         .offset = piece.offset,
+                         .length = static_cast<std::uint32_t>(piece.bytes.size())});
     while (present_[next_ % kMaxWindow]) {
         const std::size_t head = next_ % kMaxWindow;
         delivered_.push_back(std::move(held_[head]));
@@ -268,6 +275,10 @@ wire::AckWord ArqReceiver::ack(RungCode rung, wire::DriveAdvice drive) const {
 
 std::vector<StreamPiece> ArqReceiver::takeDelivered() {
     return std::exchange(delivered_, {});
+}
+
+std::vector<ArqReceiver::Accepted> ArqReceiver::takeAccepted() {
+    return std::exchange(accepted_, {});
 }
 
 }  // namespace ultra::link

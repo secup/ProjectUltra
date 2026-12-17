@@ -26,17 +26,17 @@ using prior::Prepared;
 
 }  // namespace
 
-namespace {
-
 // How many readings each carrier's LTS noise is the mean of: its piece's in the LTS pair's own
 // segmentation (ltsNoiseReading), which production's inputs.noise is. One a carrier where that
 // does not cover the band.
-std::vector<std::size_t> ltsReadings(const ChannelInputs& inputs) {
+std::vector<std::size_t> prior::ltsReadings(const ChannelInputs& inputs) {
     NoiseReading reading = ltsNoiseReading(*inputs.lts);
     if (reading.readings.size() != inputs.noise.size())
         return std::vector<std::size_t>(inputs.noise.size(), 1);
     return std::move(reading.readings);
 }
+
+namespace {
 
 // The residuals' reading of a carrier against the LTS pair's, each the mean of its readings
 // (`readings`, exponential: one law under one noise). Under one noise the residuals' share of the
@@ -84,14 +84,16 @@ double fitError(const CellEstimator& cell, const prior::Correlations& fit, const
     return std::isfinite(error) ? std::clamp(error, 0.0, claim) : claim;
 }
 
+}  // namespace
+
 // One pass of the residual reading: the residuals with inputs.noise weighting the estimate's
 // observations, segmented, then combined with the LTS pair's reading `floor` of `floor_readings`
 // readings a carrier (combined()). A carrier with no residual (a frame shorter than its pilot
 // period, or its symbols not heard) keeps the LTS reading, and the others are segmented as
 // neighbours across it. Empty when the segmentation gives no reading.
-ResidualNoise residualPass(const OfdmTables& tables, const OfdmCells& cells,
-                           const ChannelInputs& inputs, std::span<const double> floor,
-                           std::span<const std::size_t> floor_readings) {
+ResidualNoise prior::residualPass(const OfdmTables& tables, const OfdmCells& cells,
+                                  const ChannelInputs& inputs, std::span<const double> floor,
+                                  std::span<const std::size_t> floor_readings) {
     const std::size_t carriers = tables.shape.geometry.carriers;
     const Prepared prepared = prepare(tables, cells, inputs);
     CellEstimator cell(prepared.observations, prepared.r, prepared.power, inputs.observations);
@@ -131,40 +133,21 @@ ResidualNoise residualPass(const OfdmTables& tables, const OfdmCells& cells,
     return out;
 }
 
-}  // namespace
-
 ResidualNoise residualNoise(const OfdmTables& tables, const OfdmCells& cells,
                             const ChannelInputs& inputs) {
     if (!channelInputsFit(tables, cells, inputs)) return {};
-    const std::vector<std::size_t> floor_readings = ltsReadings(inputs);
-    ResidualNoise out = residualPass(tables, cells, inputs, inputs.noise, floor_readings);
+    const std::vector<std::size_t> floor_readings = prior::ltsReadings(inputs);
+    ResidualNoise out = prior::residualPass(tables, cells, inputs, inputs.noise, floor_readings);
     for (int pass = 1; pass < kResidualPasses && !out.noise.empty(); ++pass) {
         ChannelInputs again = inputs;
         again.noise = out.noise;
-        ResidualNoise next = residualPass(tables, cells, again, inputs.noise, floor_readings);
+        ResidualNoise next =
+            prior::residualPass(tables, cells, again, inputs.noise, floor_readings);
         const bool same = next.noise == out.noise;
         out = std::move(next);
         if (same) break;
     }
     return out;
-}
-
-std::vector<std::vector<double>> residualTrace(const OfdmTables& tables, const OfdmCells& cells,
-                                               const ChannelInputs& inputs, int passes) {
-    std::vector<std::vector<double>> trace;
-    if (!channelInputsFit(tables, cells, inputs) || passes < 1) return trace;
-    trace.reserve(static_cast<std::size_t>(passes));  // weights views the last: no reallocation
-    const std::vector<std::size_t> floor_readings = ltsReadings(inputs);
-    std::span<const double> weights = inputs.noise;
-    for (int pass = 0; pass < passes; ++pass) {
-        ChannelInputs again = inputs;
-        again.noise = weights;
-        ResidualNoise next = residualPass(tables, cells, again, inputs.noise, floor_readings);
-        if (next.noise.empty()) return {};
-        trace.push_back(std::move(next.noise));
-        weights = trace.back();
-    }
-    return trace;
 }
 
 namespace {

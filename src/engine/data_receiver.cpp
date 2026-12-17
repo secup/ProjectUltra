@@ -163,32 +163,20 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
         burst_.clear();
         refused_.clear();
     }
-    bool refused = false;
     // A decoded descriptor announces the sender's epoch (link.md, The receiver adopts a re-cut from
     // the descriptor): a new one is adopted from its window base, a repeat is not read.
     if (event.kind == rx::RxEventKind::DescriptorDecoded && event.descriptor)
         (void)arq_.adopt(event.descriptor->move_epoch, event.descriptor->window_base,
                          link::kWindowBaseBits);
-    const std::optional<RungCode> shape = rx::rungOfShape(event.modulation, event.code);
-    const std::size_t block_bytes = shape ? dataBlockBytes(*shape) : 0;
-    if (event.kind == rx::RxEventKind::FrameDecoded && block_bytes != 0 &&
-        event.info.size() == block_bytes) {
-        std::vector<std::uint8_t> content(wire::contentBytes(block_bytes));
-        wire::openInfoBlock(event.info, content);
-        const std::optional<wire::DataFrame> frame = wire::parseData(content);
-        refused = !frame;
-        if (frame) {
-            const wire::DataHeader& header = frame->header;
-            // A robust frame marked epoch_rebase starts its epoch at its own seq.
-            if (header.epoch_rebase) (void)arq_.adopt(header.move_epoch, header.seq, 16);
-            // A frame of an epoch not yet adopted is staged; a duplicate is still this call's DATA.
-            (void)arq_.receiveIn(
-                header.move_epoch, header.seq,
-                {.offset = header.offset,
-                 .bytes = std::vector<std::uint8_t>(frame->payload.begin(), frame->payload.end())});
-            outcome.evidence = true;
-        }
+    const MemberRead read = readMember(event);
+    if (!isDescriptor(event)) {
+        outcome.read = read;
+        outcome.read->slot = static_cast<std::uint16_t>(std::count_if(
+            burst_.begin(), burst_.end(), [](const rx::RxEvent& e) { return !isDescriptor(e); }));
     }
+    const bool refused = read.reading == MemberReading::Refused;
+    outcome.evidence = read.reading == MemberReading::Decoded;
+    outcome.accepted = arq_.takeAccepted();
     for (const link::StreamPiece& piece : arq_.takeDelivered()) {
         file_.add(piece.offset, piece.bytes);
         outcome.covered.push_back(
@@ -202,6 +190,37 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
         outcome.expectation_changed = marks() != before;
     }
     return outcome;
+}
+
+// A member's block into ARQ, if it decoded and parses. A descriptor, or a block of no data rung's
+// size, reads as Failed (no data); a decoded block wire will not parse, as Refused.
+MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
+    MemberRead read;
+    const std::optional<RungCode> shape = rx::rungOfShape(event.modulation, event.code);
+    const std::size_t block_bytes = shape ? dataBlockBytes(*shape) : 0;
+    if (event.kind != rx::RxEventKind::FrameDecoded || block_bytes == 0 ||
+        event.info.size() != block_bytes)
+        return read;
+    std::vector<std::uint8_t> content(wire::contentBytes(block_bytes));
+    wire::openInfoBlock(event.info, content);
+    const std::optional<wire::DataFrame> frame = wire::parseData(content);
+    if (!frame) {
+        read.reading = MemberReading::Refused;
+        return read;
+    }
+    const wire::DataHeader& header = frame->header;
+    read = {.slot = 0,
+            .reading = MemberReading::Decoded,
+            .epoch = header.move_epoch,
+            .seq = header.seq};
+    // A robust frame marked epoch_rebase starts its epoch at its own seq.
+    if (header.epoch_rebase) (void)arq_.adopt(header.move_epoch, header.seq, 16);
+    // A frame of an epoch not yet adopted is staged; a duplicate is still this call's DATA.
+    (void)arq_.receiveIn(
+        header.move_epoch, header.seq,
+        {.offset = header.offset,
+         .bytes = std::vector<std::uint8_t>(frame->payload.begin(), frame->payload.end())});
+    return read;
 }
 
 std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome& outcome) {

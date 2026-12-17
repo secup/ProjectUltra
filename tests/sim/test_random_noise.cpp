@@ -10,6 +10,15 @@
 
 namespace ultra::sim {
 
+namespace {
+
+// White noise spreads its power uniformly from DC to Nyquist.
+double inBandPower(double sigma) {
+    return sigma * sigma * kSnrNoiseBandwidthHz / (kSampleRateHz / 2.0);
+}
+
+}  // namespace
+
 ULTRA_TEST(randomMatchesReferenceSequence) {
     // Golden values from an independent Python implementation of splitmix64 and xoshiro256**;
     // CI checks them on Linux, macOS and Windows.
@@ -55,7 +64,7 @@ ULTRA_TEST(noiseSigmaPutsPepAtSnr) {
     const double pep = pep_amplitude * pep_amplitude / 2.0;
     for (const double snr_db : {-12.0, 0.0, 20.0, 40.0}) {
         const double sigma = noiseSigmaForSnr(snr_db, pep_amplitude);
-        const double noise = noisePowerInBand(sigma, kSnrNoiseBandwidthHz);
+        const double noise = inBandPower(sigma);
         CHECK_NEAR(dbFromPowerRatio(pep / noise), snr_db, 1e-9);
     }
 }
@@ -82,7 +91,7 @@ ULTRA_TEST(whiteNoiseHoldsItsShareOfTheBand) {
         }
     }
     band_power /= static_cast<double>(kBlocks) * kLength * kLength;
-    const double expected = noisePowerInBand(sigma, kSnrNoiseBandwidthHz);
+    const double expected = inBandPower(sigma);
     const double relative_error = 1.0 / std::sqrt(static_cast<double>(band_bins) * kBlocks);
     CHECK_NEAR(band_power / expected, 1.0, 4.0 * relative_error);
 }

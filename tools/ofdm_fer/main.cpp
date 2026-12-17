@@ -164,7 +164,7 @@ std::vector<Arm> armsOf(const Plan& plan) {
 FrameSetup setupOf(const Plan& plan, const Rung& rung) {
     return {.geometry = geometryOf(plan),
             .rung = rung,
-            .pilot_spacing = spacingOf(plan, rung),
+            .pilot_spacing = spacingOf(plan),
             .fading = profileOf(plan.fading),
             .snr_db = plan.snrs.front(),
             .prior = priorOf(plan),

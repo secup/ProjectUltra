@@ -182,7 +182,7 @@ ULTRA_TEST(aFrameHasTheFewestDataSymbolsThatHoldItsBits) {
 ULTRA_TEST(theLtsTableIsItsSearchsLowCrestResult) {
     for (const auto& [g, start] : {std::pair{kWideOfdm, test::kWideBestStart},
                                    std::pair{kNarrowOfdm, test::kNarrowBestStart}}) {
-        const double frozen = decibels(envelopeCrest(g, ltsCells(g)));
+        const double frozen = decibels(test::envelopeCrest(g, ltsCells(g)));
         const test::LtsSearchResult searched = test::searchLtsTurns(g, start, test::kLtsRounds);
         CHECK(frozen <= kMaxLtsCrestDb);
         CHECK(std::abs(frozen - searched.crest_db) <= 0.05);

@@ -25,6 +25,11 @@ namespace ultra::rate {
 
 namespace {
 
+// The controller works in log odds. Its AWGN anchors specify ordinary probabilities.
+double decodeProbability(const OfdmAnchor& anchor, double x_db) {
+    return 1.0 / (1.0 + std::exp(-decodeLogit(anchor, x_db)));
+}
+
 constexpr double kInf = std::numeric_limits<double>::infinity();
 
 // Flat power tables: equivalent() inverts each target's own curve, which the powers do not touch.

@@ -71,13 +71,11 @@ struct SpreadDemodulator::State {
     spread::Baseband frame;
     spread::Paths paths;
     spread::Track track;
-    SpreadAcquisition acquisition;
     SoftSymbols symbols;
     bool read = false;
 
     void softBits(std::span<float> llrs);
     FrameQuality quality() const;
-    void report();
 };
 
 void SpreadDemodulator::State::softBits(std::span<float> llrs) {
@@ -108,20 +106,6 @@ FrameQuality SpreadDemodulator::State::quality() const {
             .residual_estimate_hz = paths.cfo_hz};
 }
 
-void SpreadDemodulator::State::report() {
-    acquisition = {.cfo_hz = paths.cfo_hz,
-                   .drift_ppm = paths.drift * 1e6,
-                   .paths = paths.delays_samples.size(),
-                   .delays_samples = {},
-                   .powers = {},
-                   .doppler_sigma_hz = track.doppler_sigma_hz,
-                   .significant = paths.significant};
-    for (std::size_t i = 0; i < paths.delays_samples.size(); ++i) {
-        acquisition.delays_samples[i] = static_cast<int>(std::lround(paths.delays_samples[i]));
-        acquisition.powers[i] = track.power[i];
-    }
-}
-
 SpreadDemodulator::SpreadDemodulator(std::size_t air_bits) : state_(std::make_unique<State>()) {
     state_->code = spread::makeCode(air_bits);
 }
@@ -140,7 +124,6 @@ FrameQuality SpreadDemodulator::demodulate(const SpreadRead& read,
     spread::fitDoppler(s.code, s.track);
     spread::smooth(s.code, s.track);
     s.softBits(llrs);
-    s.report();
     s.read = true;
     return s.quality();
 }
@@ -157,16 +140,11 @@ bool SpreadDemodulator::reread(std::span<const float> air_posterior, std::span<f
     }
     spread::smooth(s.code, s.track);
     s.softBits(llrs);
-    s.report();
     return true;
 }
 
 double SpreadDemodulator::tailSamples(const SpreadRead& read) const {
     return spread::frameReach(read, state_->code.slots)[1];
-}
-
-const SpreadAcquisition& SpreadDemodulator::acquisition() const {
-    return state_->acquisition;
 }
 
 const SoftSymbols& SpreadDemodulator::symbols() const {

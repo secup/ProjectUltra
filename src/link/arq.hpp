@@ -105,8 +105,8 @@ class ArqSender {
     // Seq `seq` of the window counted from the transfer's first frame, through every wrap of the
     // 16-bit seq (an observer's key: the call trace).
     std::uint32_t unwrapped(std::uint16_t seq) const;
-    // The stream intervals the last onAck newly acknowledged (each frame's piece, abandoned ones
-    // included: the receiver holds their bytes), in seq order; empty after any other call.
+    // Stream intervals newly acknowledged in the word's epoch, in seq order. Adoption retires
+    // earlier epochs without claiming their missing bytes. Empty after any other answer.
     struct Interval {
         std::uint32_t offset;
         std::uint32_t length;
@@ -176,6 +176,17 @@ class ArqReceiver {
     // The pieces delivered in seq order since the last call (FileAssembler places them by offset).
     std::vector<StreamPiece> takeDelivered();
 
+    // A frame newly held since the last call, in order or ahead of a gap (a staged frame once its
+    // epoch is adopted): from then on ack() claims it, as the cumulative point or a mask bit. An
+    // observer's (the call trace's); nothing in the link reads it.
+    struct Accepted {
+        std::uint8_t epoch;
+        std::uint16_t seq;  // as on the wire
+        std::uint32_t offset;
+        std::uint32_t length;
+    };
+    std::vector<Accepted> takeAccepted();
+
     std::uint16_t next() const { return next_; }
     // The sequence window's epoch: a data frame of another is not this window's.
     std::uint8_t epoch() const { return epoch_; }
@@ -192,6 +203,7 @@ class ArqReceiver {
     std::vector<StreamPiece> held_ = std::vector<StreamPiece>(kMaxWindow);
     std::vector<bool> present_ = std::vector<bool>(kMaxWindow, false);  // held_[seq % kMaxWindow]
     std::vector<StreamPiece> delivered_;
+    std::vector<Accepted> accepted_;
 };
 
 }  // namespace ultra::link

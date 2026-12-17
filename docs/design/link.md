@@ -504,6 +504,11 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
     that epoch (its first seq up to one past its last sent). A group alone never confirms: with
     epoch 0 sent as 0-12 and epoch 1 starting at 13, group 13 under epoch 0 says epoch 0 is
     complete, not that the receiver adopted epoch 1 (Codex); it frees no epoch slot.
+    An ACK naming a later epoch retires the earlier epochs' seqs but claims none of their bytes:
+    the re-cut carries those again under the new epoch, and the receiver may hold none of them.
+    `newlyAcked` (the call trace's Acknowledged) lists only the named epoch's cumulative prefix
+    and mask; an ACK still naming the old epoch claims what it holds there (Codex's re-cut
+    finding: across a re-cut the old frames' bytes were reported acknowledged though never held).
   - **The receiver adopts a re-cut from the descriptor, once per epoch.** The descriptor's window
     base is the first seq of the sender's newest epoch (not its ARQ base, which waits for an ACK),
     13 bits on the wire. Only a descriptor whose epoch differs from the receiver's adopted one is

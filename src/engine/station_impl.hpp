@@ -182,6 +182,8 @@ struct StationCore::Impl {
     void traceAnswer(std::uint32_t turn, SampleTime at, TraceDisposition disposition,
                      const rx::AckEvent& event);
     void traceReceived(const DataOutcome& outcome, SampleTime at);
+    void traceRead(const MemberRead& read, std::uint32_t rx_burst, SampleTime at);
+    void traceSpan(const KeyedJob& job, const audio::KeyDownReport& report);
     void traceLateAck(const rx::AckEvent& event, SampleTime at);
     bool command(const Command& given);  // frontend: queues it and wakes control
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }

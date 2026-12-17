@@ -34,7 +34,7 @@ struct Sent {
         : codec(test::ofdmCode(*rungOfCode(kRung))),
           tables(phy::ofdmTables({.geometry = geometry,
                                   .modulation = rungOfCode(kRung)->modulation,
-                                  .pilot_spacing = phy::pilotSpacing(geometry, *rungOfCode(kRung)),
+                                  .pilot_spacing = phy::pilotSpacing(geometry),
                                   .air_bits = codec.spec().air_bits})),
           air(test::ofdmAir(tables, codec, {.snr_db = snr_db, .seed = seed, .fading = fading})) {}
 
