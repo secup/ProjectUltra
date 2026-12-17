@@ -16,7 +16,7 @@ namespace ultra::rate {
 namespace {
 
 using Geometry = phy::OfdmGeometry;
-using Powers = std::array<phy::OfdmPowers, phy::kOfdmDataRungs.size()>;
+using Powers = std::array<phy::OfdmPowers, kOfdmRungCodes.size()>;
 
 // Sources have pilot P=2, D=1/8, except rung 9 with P=4. The first DATA carrier has
 // P=2 and the others P=1, all with D=1/4. The last rung doubles P.
@@ -32,7 +32,7 @@ std::optional<OfdmReducer> makeReducer(const Geometry& g) {
     Powers powers{};
     powers.fill({data, distortion, pilots, floor});
     for (std::size_t i = 0; i < powers.size(); ++i)
-        if (phy::kOfdmDataRungs[i] == RungCode{9}) powers[i].pilot_coherent = stronger;
+        if (kOfdmRungCodes[i] == RungCode{9}) powers[i].pilot_coherent = stronger;
     powers.back().data_coherent = last;
     return OfdmReducer::make(g, powers);
 }
@@ -71,13 +71,13 @@ void checkFade(const OfdmReducer& reducer, const Geometry& g, RungCode source) {
     // With the DATA floor added, the denominators are 9/8 and 3/8,
     // or 17/8 and 5/8 on the stronger source.
     const bool stronger = source == RungCode{9};
-    for (std::size_t j = 0; j < phy::kOfdmDataRungs.size(); ++j) {
-        const auto target = phy::kOfdmDataRungs[j];
+    for (std::size_t j = 0; j < kOfdmRungCodes.size(); ++j) {
+        const auto target = kOfdmRungCodes[j];
         const auto* rung = rungOfCode(target);
         CHECK(rung != nullptr);
         if (!rung) return;
         const phy::InformationCurve curve(rung->modulation);
-        const double p = target == phy::kOfdmDataRungs.back() ? 4.0 : 2.0;
+        const double p = target == kOfdmRungCodes.back() ? 4.0 : 2.0;
         const double expected =
             (curve.at(p / (stronger ? 2.125 : 1.125)) + curve.at(p / (stronger ? 0.625 : 0.375))) /
             phy::kOfdmMemberCells;
@@ -92,7 +92,7 @@ ULTRA_TEST(translateIndividualCellsBeforePoolingOnEveryOfdmRung) {
         const auto reducer = makeReducer(g);
         CHECK(reducer);
         if (!reducer) return;
-        for (const auto code : phy::kOfdmDataRungs)
+        for (const auto code : kOfdmRungCodes)
             checkFade(*reducer, g, code);
     }
 }

@@ -1,6 +1,7 @@
 #include "dsp/response_bound.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <complex>
@@ -63,8 +64,8 @@ Grid gridFor(std::span<const float> taps, double curvature, double tolerance) {
         const double d = kSampleRateHz / static_cast<double>(points);
         return curvature * d * d / 8.0;
     };
-    std::size_t points = 1;
-    while (points < 8 * taps.size() || (margin(points) > tolerance && points < kMaxResponseGrid))
+    std::size_t points = std::bit_ceil(8 * taps.size());
+    while (margin(points) > tolerance && points < kMaxResponseGrid)
         points *= 2;
     std::vector<Complex> spectrum(points);
     std::copy(taps.begin(), taps.end(), spectrum.begin());

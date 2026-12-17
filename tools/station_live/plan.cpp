@@ -44,7 +44,10 @@ std::optional<Options> optionsOf(const std::vector<std::string>& args, std::stri
                                               "vox-hang-ms",
                                               "rx-recovery-ms",
                                               "input-latency-ms",
-                                              "output-latency-ms"};
+                                              "output-latency-ms",
+                                              "duty-window-min",
+                                              "duty-limit-pct",
+                                              "duty-longest-s"};
     Options options;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string key = args[i].rfind("--", 0) == 0 ? args[i].substr(2) : "";
@@ -133,6 +136,26 @@ engine::StationSettings settingsOf(const wire::Callsign& me, const Timing& t, bo
     return s;
 }
 
+// The duty meter's window, and the rig's limit only if the operator entered part of one: no limit
+// by default (engine.md, Duty). A limit without a fraction is 100 %, without a longest key-down
+// the window.
+bool dutyOf(const Reader& r, engine::StationSettings& s) {
+    double window_min = static_cast<double>(engine::kDefaultDutyWindow) / (60.0 * 48000.0);
+    double percent = 100.0;
+    double longest_s = 0.0;
+    if (!r.within("duty-window-min", 1.0, 60.0, window_min) ||
+        !r.within("duty-limit-pct", 1.0, 100.0, percent) ||
+        !r.within("duty-longest-s", 1.0, 3600.0, longest_s))
+        return false;
+    s.duty_window = static_cast<SampleTime>(std::lround(window_min * 60.0 * 48000.0));
+    if (!r.options.contains("duty-limit-pct") && !r.options.contains("duty-longest-s")) return true;
+    s.duty_limit = engine::DutyLimit{
+        .fraction = percent / 100.0,
+        .longest = longest_s > 0.0 ? static_cast<SampleTime>(std::lround(longest_s * 48000.0))
+                                   : s.duty_window};
+    return true;
+}
+
 }  // namespace
 
 std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& error) {
@@ -174,6 +197,7 @@ std::optional<Plan> planOf(const std::vector<std::string>& args, std::string& er
         return std::nullopt;
     const bool take_calls = take != options->end() && take->second == "1";
     plan.settings = settingsOf(*callsign, timing, take_calls);
+    if (!dutyOf(reader, plan.settings)) return std::nullopt;
     const auto period = static_cast<SampleTime>(plan.card.period_samples);
     if (!engine::withinAnswerEnvelope(plan.settings, period)) {
         error =

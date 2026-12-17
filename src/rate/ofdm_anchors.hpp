@@ -21,9 +21,9 @@ struct OfdmAnchor {
     double ten_db;    // b_r
 };
 
-using OfdmAnchors = std::array<OfdmAnchor, phy::kOfdmDataRungs.size()>;
+using OfdmAnchors = std::array<OfdmAnchor, kOfdmRungCodes.size()>;
 
-// In phy::kOfdmDataRungs order (codes 4 to 13).
+// In kOfdmRungCodes order (codes 4 to 13).
 inline constexpr OfdmAnchors kWideOfdmAnchors = {{
     {-2.276471, -1.9559},
     {1.097059, 1.3142},

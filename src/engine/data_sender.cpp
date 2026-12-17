@@ -24,13 +24,6 @@ namespace ultra::engine {
 
 namespace {
 
-// A rung an ACK may name for this call: none, or a catalog rung whose block is the call's (its
-// frames go there as they were cut).
-bool isOfdm(RungCode rung) {
-    const Rung* entry = rungOfCode(rung);
-    return entry != nullptr && entry->waveform == Waveform::Ofdm;
-}
-
 // A command the call can obey: none, or a rung on the call's side of the crossing (an OFDM call
 // re-cuts at an OFDM rung of another block; the robust rungs share one block; the crossing
 // between them is M5 S6).
@@ -41,9 +34,7 @@ bool obeyable(RungCode rung, bool ofdm_call) {
 
 // The slowest rung on the call's side: where unheard turns stop stepping down.
 RungCode floorRung(bool ofdm_call) {
-    for (const Rung& rung : kRungs)
-        if (isOfdm(rung.code) == ofdm_call) return rung.code;
-    return RungCode{1};
+    return ofdm_call ? kOfdmRungCodes.front() : kRobustRungCodes.front();
 }
 
 sync::ChirpOrder orderOf(bool mark) {
@@ -98,7 +89,7 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     const std::optional<link::BurstPlan> plan = turns_->next(now);
     if (!plan) return std::nullopt;
     const Rung& rung = *rungOfCode(plan->rung);
-    const bool ofdm = rung.waveform == Waveform::Ofdm;
+    const bool ofdm = isOfdm(rung);
     const fec::CodeSpec code = ofdm ? rx::ofdmDataCode(rung) : rx::robustDataShape(rung).code;
     const fec::Codec codec(code);
     tx::TxJob job;
@@ -144,7 +135,7 @@ void DataSender::noteBurst(const link::BurstPlan& plan,
 
 std::optional<DataSender::Ahead> DataSender::ahead() const {
     const Rung& rung = *rungOfCode(turns_->rung());
-    if (rung.waveform != Waveform::Ofdm || !arq_.awaitingAck()) return std::nullopt;
+    if (!isOfdm(rung) || !arq_.awaitingAck()) return std::nullopt;
     const fec::CodeSpec code = rx::ofdmDataCode(rung);
     const fec::Codec codec(code);
     // The descriptor names W frames, as nextJob's does: every OFDM burst fills its W slots
@@ -189,19 +180,18 @@ rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, d
         .code = ackShape().code};
 }
 
+std::optional<wire::AckWord> ackWordOf(const rx::AckEvent& event) {
+    if (!event.decoded || event.info.size() != wire::kAckBlockBytes) return std::nullopt;
+    return wire::openAck(std::span(event.info).first<wire::kAckBlockBytes>());
+}
+
 bool DataSender::closedBy(const rx::AckEvent& event) {
-    if (!event.decoded || event.info.size() != wire::kAckBlockBytes) return false;
-    const std::optional<wire::AckWord> word =
-        wire::openAck(std::span<const std::uint8_t, wire::kAckBlockBytes>(event.info.data(),
-                                                                          wire::kAckBlockBytes));
+    const std::optional<wire::AckWord> word = ackWordOf(event);
     return word && word->type == wire::AckType::Close;
 }
 
 bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
-    std::optional<wire::AckWord> word;
-    if (event.decoded && event.info.size() == wire::kAckBlockBytes)
-        word = wire::openAck(std::span<const std::uint8_t, wire::kAckBlockBytes>(
-            event.info.data(), wire::kAckBlockBytes));
+    const std::optional<wire::AckWord> word = ackWordOf(event);
     if (!word || !obeyable(word->rung, ofdm_call_)) {
         turns_->missed(ackShape().rendered_samples);
         disposition_ = !event.decoded ? TraceDisposition::Missed

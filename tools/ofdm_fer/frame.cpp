@@ -272,7 +272,7 @@ bool FrameRunner::readTruth(const phy::OfdmGridRead& grid, std::span<const dsp::
     state_->front_end.read(grid, clean, phy::kLtsSymbols + phy::dataSymbols(tables.shape), cells);
     std::vector<std::uint8_t> air((tables.shape.air_bits + 7) / 8);
     state_->codec.encode(info, air);
-    return trueEstimate(tables, cells, sentCells(tables, air), estimate);
+    return trueEstimate(tables, cells, phy::sentCells(tables, air), estimate);
 }
 
 double windowAdvance(const FrameSetup& setup) {

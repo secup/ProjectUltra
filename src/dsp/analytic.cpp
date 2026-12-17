@@ -1,6 +1,7 @@
 #include "dsp/analytic.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <numbers>
@@ -42,9 +43,7 @@ std::vector<Complex> windowedHilbertTaps(std::size_t length, double beta) {
 // eight times finer than their length resolves.
 double worstImageRatio(std::span<const Complex> taps, const AnalyticDesign& design,
                        double sample_rate_hz) {
-    std::size_t length = 1;
-    while (length < 8 * taps.size())
-        length *= 2;
+    const std::size_t length = std::bit_ceil(8 * taps.size());
     std::vector<Complex> spectrum(length);
     std::copy(taps.begin(), taps.end(), spectrum.begin());
     Fft(length).forward(spectrum);

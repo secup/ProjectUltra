@@ -10,11 +10,9 @@ namespace {
 
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 
-// A rung's index in phy::kOfdmDataRungs; kOfdmRungs for a rung that is not OFDM.
+// A rung's index in kOfdmRungCodes; kOfdmRungs for a rung that is not OFDM.
 std::size_t indexOf(RungCode rung) {
-    for (std::size_t i = 0; i < kOfdmRungs; ++i)
-        if (phy::kOfdmDataRungs[i] == rung) return i;
-    return kOfdmRungs;
+    return ofdmRungIndex(rung).value_or(kOfdmRungs);
 }
 
 bool nonNegative(double value) {
@@ -35,7 +33,7 @@ std::optional<PerOfdmRung> memberLogits(const OfdmReducer& reducer, const OfdmAn
                                         const phy::MemberInformation& member) {
     PerOfdmRung z{};
     for (std::size_t i = 0; i < kOfdmRungs; ++i) {
-        const phy::EquivalentSnr x = reducer.equivalent(member, phy::kOfdmDataRungs[i]);
+        const phy::EquivalentSnr x = reducer.equivalent(member, kOfdmRungCodes[i]);
         if (x.limit == phy::CurveLimit::Invalid || !std::isfinite(x.db)) return std::nullopt;
         z[i] = decodeLogit(anchors[i], x.db);
     }
@@ -131,13 +129,13 @@ RungCode OfdmController::choose(bool may_climb) {
     const std::size_t up = s + 1;
     const double bound = config_.policy.bound[bursts_ - 1];
     if (may_climb && up < kOfdmRungs && std::isfinite(bound)) {
-        const bool retry = phy::kOfdmDataRungs[up] == failed_;
+        const bool retry = kOfdmRungCodes[up] == failed_;
         const double surplus =
             meanSurplus(s, up, retry ? config_.policy.cost.retry_up_s : config_.policy.cost.up_s);
         const double scale = std::max(meanRate(s), meanRate(up));
         if (surplus - bound * scale > 0.0 && surplus > best_surplus) best = up;
     }
-    return best == s ? kNoRung : phy::kOfdmDataRungs[best];  // hold: no wish
+    return best == s ? kNoRung : kOfdmRungCodes[best];  // hold: no wish
 }
 
 RungCode OfdmController::burst(const OfdmBurstView& burst) {

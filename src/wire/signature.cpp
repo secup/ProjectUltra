@@ -53,4 +53,9 @@ std::optional<Signature> parseSignature(std::span<const std::uint8_t, kSignature
     return Signature{kind, station, deaf_after_class, static_cast<ControlCode>(low)};
 }
 
+std::optional<Signature> openSignature(std::span<const std::uint8_t> info, SignatureKind kind) {
+    if (info.size() != kSignatureInfoBytes) return std::nullopt;
+    return parseSignature(info.first<kSignatureInfoBytes>(), kind);
+}
+
 }  // namespace ultra::wire

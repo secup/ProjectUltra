@@ -24,10 +24,15 @@
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/tx_job.hpp"
+#include "wire/ack_word.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::engine {
+
+// The ACK word an ACK window decoded: wire opens the block; none when it decoded nothing or wire
+// refuses it.
+std::optional<wire::AckWord> ackWordOf(const rx::AckEvent& event);
 
 class DataSender {
    public:

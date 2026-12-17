@@ -7,6 +7,7 @@
 #include <span>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "check.hpp"
 #include "codec_support.hpp"
 #include "fec/codec.hpp"
@@ -42,7 +43,7 @@ std::vector<std::uint8_t> wordOf(const CodeSpec& spec, std::vector<std::uint8_t>
 std::vector<Llr> clean(std::span<const std::uint8_t> air) {
     std::vector<Llr> llrs(kCall.air_bits);
     for (std::size_t a = 0; a < llrs.size(); ++a)
-        llrs[a] = ((air[a / 8] >> (7 - a % 8)) & 1) != 0 ? -16.0F : 16.0F;
+        llrs[a] = bitOf(air, a) != 0 ? -16.0F : 16.0F;
     return llrs;
 }
 
@@ -60,7 +61,7 @@ std::size_t differingSymbols(std::span<const std::uint8_t> a, std::span<const st
     for (std::size_t s = 0; s < kCall.air_bits / kRs16SymbolAirBits; ++s) {
         bool same = true;
         for (std::size_t j = s * kRs16SymbolAirBits; j < (s + 1) * kRs16SymbolAirBits; ++j)
-            same = same && ((a[j / 8] ^ b[j / 8]) >> (7 - j % 8) & 1U) == 0;
+            same = same && bitOf(a, j) == bitOf(b, j);
         differ += static_cast<std::size_t>(!same);
     }
     return differ;

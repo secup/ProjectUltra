@@ -21,25 +21,18 @@ namespace {
 
 const Rung& robustRung(RungCode code) {
     const Rung* rung = rungOfCode(code);
-    assert(rung != nullptr && rung->waveform != Waveform::Ofdm);
+    assert(rung != nullptr && !isOfdm(*rung));
     return *rung;
 }
 
 }  // namespace
-
-std::vector<RungCode> robustDataRungs() {
-    std::vector<RungCode> rungs;
-    for (const Rung& rung : kRungs)
-        if (rung.waveform != Waveform::Ofdm) rungs.push_back(rung.code);
-    return rungs;
-}
 
 namespace {
 
 std::optional<rx::OfdmDataShape> ofdmData(RungCode rung) {
     const Rung* entry = rungOfCode(rung);
     assert(entry != nullptr);
-    if (entry->waveform != Waveform::Ofdm) return std::nullopt;
+    if (!isOfdm(*entry)) return std::nullopt;
     const std::optional<rx::OfdmDataShape> data = rx::ofdmDataShape(kDataOfdmGeometry, rung);
     assert(data.has_value());
     return data;
