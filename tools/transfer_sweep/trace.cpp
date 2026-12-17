@@ -123,11 +123,18 @@ Climbs countClimbs(std::span<const Run> runs) {
             continue;
         }
         ++out.climbs;
-        if (failed_at.at(run.rung)) ++out.repeated;
-        if (i + 1 < runs.size() && runs[i + 1].rung < run.rung &&
-            serviceOf(runs, i) < serviceOf(runs, i - 1)) {
+        const bool repeat = failed_at.at(run.rung);
+        if (repeat) ++out.repeated;
+        if (i + 1 == runs.size()) continue;
+        ++out.judged;
+        const double shortfall = serviceOf(runs, i - 1) - serviceOf(runs, i);
+        if (runs[i + 1].rung < run.rung && shortfall > 0.0) {
             ++out.failed;
             failed_at.at(run.rung) = true;
+            const double cost =
+                shortfall * static_cast<double>(runs[i + 1].first_at - run.first_at);
+            out.failed_cost += cost;
+            if (repeat) out.repeat_cost += cost;
         }
     }
     std::ostringstream path;

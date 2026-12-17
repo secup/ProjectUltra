@@ -94,8 +94,10 @@ void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
         if (sample.connect_s) detail << *sample.connect_s;
         const Climbs& climbs = details[i].climbs;
         detail << ',' << sample.delivered_bytes << ',' << details[i].histogram << ','
-               << climbs.climbs << ',' << climbs.failed << ',' << climbs.repeated << ','
-               << climbs.drops << ',' << climbs.path << ',' << plan.arm << ',' << policy << ',';
+               << climbs.climbs << ',' << climbs.judged << ',' << climbs.failed << ','
+               << climbs.repeated << ',' << climbs.drops << ',' << climbs.failed_cost << ','
+               << climbs.repeat_cost << ',' << climbs.path << ',' << plan.arm << ',' << policy
+               << ',';
         writeCellColumns(detail, cell);
         detail << ',' << kGeometry << ',' << details[i].level << '\n';
     }
@@ -236,7 +238,8 @@ int measureCalls(const Plan& plan) {
     std::ofstream detail(plan.output / "calls.csv");
     if (!detail) return 2;
     detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs,climbs,"
-              "failed_climbs,repeated_climbs,drops,settled_rungs,arm,policy,"
+              "judged_climbs,failed_climbs,repeated_climbs,drops,failed_climb_cost_bytes,"
+              "repeated_climb_cost_bytes,settled_rungs,arm,policy,"
            << kCellColumns << ",geometry,level_trace\n"
            << std::setprecision(17);
     bool short_row = false;

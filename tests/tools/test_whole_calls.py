@@ -113,9 +113,12 @@ class SweepPlan(unittest.TestCase):
         self.assertEqual(len(calls), 10)
         for call in calls:
             # 0.02 s: no burst settles, so no climb and no rung.
-            self.assertEqual([call[key] for key in ("climbs", "failed_climbs",
+            self.assertEqual([call[key] for key in ("climbs", "judged_climbs", "failed_climbs",
                                                     "repeated_climbs", "drops",
-                                                    "settled_rungs")], ["0", "0", "0", "0", ""])
+                                                    "failed_climb_cost_bytes",
+                                                    "repeated_climb_cost_bytes",
+                                                    "settled_rungs")],
+                             ["0", "0", "0", "0", "0", "0", "0", ""])
 
     def test_records_custom_seed_block_and_radio_settings(self):
         run_arm(self.folder, arm="commands", seed="1397", vox="1", direction="ba",

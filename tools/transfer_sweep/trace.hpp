@@ -64,14 +64,18 @@ std::string rungHistogram(std::span<const Record> records);
 // bytes its bursts newly delivered (Covered, through one FileCoverage for the call: the stream's
 // header and a range repeated after a re-cut are no file bytes) over the time from its first
 // settled burst to the next run's. A climb fails when the next move drops from its rung and its run
-// served less than the run it left: it did not pay. A repeated climb goes back to a rung where one
-// failed. These are what the bound and C_retry answer to.
+// served less than the run it left: it did not pay, and cost the bytes its run fell short of the
+// left run's rate. Only a climb with a next run can be judged; the call's last cannot. A repeated
+// climb goes back to a rung where one failed. These are what the bound and C_retry answer to.
 struct Climbs {
     int climbs = 0;
+    int judged = 0;  // climbs with a next run
     int failed = 0;
     int repeated = 0;
     int drops = 0;
-    std::string path;  // each rung's run of bursts in order, "4x3 5x2 6x1"; blank if none
+    double failed_cost = 0.0;  // file bytes the failed climbs fell short
+    double repeat_cost = 0.0;  // the part of failed_cost that failed repeats cost
+    std::string path;          // each rung's run of bursts in order, "4x3 5x2 6x1"; blank if none
 };
 
 // None when a Covered range is not the file's stream (a fault, as writeRecords').
