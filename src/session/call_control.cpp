@@ -9,6 +9,7 @@
 
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
+#include "link/turn_timing.hpp"
 #include "tx/control_tx.hpp"
 
 namespace ultra::session {
@@ -280,6 +281,11 @@ void CallControl::onDisconnect(const Heard& heard) {
     state_ = CallState::Idle;
 }
 
+SampleTime CallControl::replyLatest(const Sent& sent, SampleTime announced) const {
+    const SampleTime deaf_after = std::max(sent.hears_again - sent.frame_end, announced);
+    return link::replyWindow(sent.frame_end, deaf_after, settings_.reply_slack).latest;
+}
+
 void CallControl::sent(const Sent& sent) {
     if (taken_.empty()) return;
     const Taken taken = taken_.front();
@@ -287,12 +293,10 @@ void CallControl::sent(const Sent& sent) {
     if (taken.exchange != exchange_) return;  // an ended exchange's: only the order is kept
     shortSent(taken.kind, sent);
     if (taken.kind == ControlJob::Connect && state_ == CallState::Calling) {
-        // The peer waits for the deaf-after the Connect announced, which may exceed the actual.
-        // Its reading of the Connect's end is off by up to the guard either way, so its answer
-        // starts by 2 G + slack past that. A crossed wait already set keeps the later of the two.
-        const SampleTime hears = std::max(sent.hears_again, sent.frame_end + announced_);
-        deadline_ =
-            std::max(deadline_.value_or(0), hears + 2 * kReplyGuard + settings_.reply_slack);
+        // The peer waits for the deaf-after the Connect announced, which may exceed the actual;
+        // its answer starts inside link's reply window past that. A crossed wait already set
+        // keeps the later of the two.
+        deadline_ = std::max(deadline_.value_or(0), replyLatest(sent, announced_));
         connect_end_ = sent.frame_end;
     }
     if (taken.kind == ControlJob::ConnectAck && state_ == CallState::Answered) {

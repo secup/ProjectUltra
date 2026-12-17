@@ -24,3 +24,18 @@ ULTRA_TEST(aReplyLandsInTheWaitersWindowWhateverTheReadingsError) {
     }
     CHECK(window.earliest == end + deaf);
 }
+
+ULTRA_TEST(aRepliersSlackBoundsTheWindowsEnd) {
+    // A replier that starts within `slack` of its not_before, whatever the reading's error, lands
+    // by the window's end at that slack, and the window ends no later: session's waits (a call's
+    // own slack) and link's (the protocol's envelope) are one rule.
+    const SampleTime end = 2000000;
+    const SampleTime deaf = 9600;
+    for (const SampleTime slack : {SampleTime{0}, SampleTime{4800}, wire::kMaxAnswerLateness}) {
+        const link::ReplyWindow window = link::replyWindow(end, deaf, slack);
+        CHECK(link::replyNotBefore(end + wire::kReplyGuard, deaf) + slack == window.latest);
+        CHECK(window.earliest == end + deaf);
+    }
+    CHECK(link::replyWindow(end, deaf).latest ==
+          link::replyWindow(end, deaf, wire::kMaxAnswerLateness).latest);
+}

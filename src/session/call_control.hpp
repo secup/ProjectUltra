@@ -283,6 +283,9 @@ class CallControl {
     void identify();
     void drawSeq();
     void shortSent(ControlJob kind, const Sent& sent);
+    // The latest start of the peer's reply to a frame this station sent (link::replyWindow): past
+    // the later of when it hears again and the deaf-after it announced, at this call's slack.
+    SampleTime replyLatest(const Sent& sent, SampleTime announced) const;
     void shortTimeOut(SampleTime deadline, SampleTime decided_through);
     std::uint8_t deafClass() const;
     bool ackWaiting() const;

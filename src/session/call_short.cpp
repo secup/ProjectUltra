@@ -160,8 +160,7 @@ void CallControl::endShort() {
 void CallControl::shortSent(ControlJob kind, const Sent& sent) {
     const bool signature = kind == ControlJob::CallSignature || kind == ControlJob::AnswerSignature;
     const SampleTime announced = signature ? classSamples(deafClass()) : announced_;
-    const SampleTime hears = std::max(sent.hears_again, sent.frame_end + announced);
-    const SampleTime deadline = hears + 2 * kReplyGuard + settings_.reply_slack;
+    const SampleTime deadline = replyLatest(sent, announced);
     if (kind == ControlJob::CallSignature && short_ == ShortStep::Calling) {
         answer_window_ = AnswerWindow{sent.frame_end + announced, deadline, peer_};
         deadline_ = deadline;
