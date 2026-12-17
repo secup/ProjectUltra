@@ -289,6 +289,8 @@ void DataReceiver::settle(RungCode rung, bool accepted) {
 // by the active side's controller: a burst read on the other side's shape weighs nothing.
 void DataReceiver::wish(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
                         RungCode read_at, std::optional<RungCode> proven, DataOutcome& outcome) {
+    // A burst the OFDM wishes do not close (a robust one): a script link dropped still ends.
+    if (isRobust(read_at) || !side_.ofdm()) outcome.scripted = wishes_.reconcile(commander_);
     if (isRobust(read_at) == side_.ofdm()) return;
     if (!side_.ofdm()) {
         if (!commands_) return;

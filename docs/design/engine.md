@@ -681,7 +681,9 @@ The render-ahead cache cannot outrun the retirement: it is keyed by rung and air
 burst is cut by `nextJob` only after the ACK is decided.
 
 - **The policy.** `StationSettings::ofdm_rate`, a `std::optional<rate::OfdmRatePolicy>` (H, C_sr,
-  the bound): absent, an OFDM call holds its first rung. src holds no value; the app's comes from
+  the bound): absent, the OFDM controller wishes nothing. The call is not held by that: the sender
+  still steps down on unheard turns, and the robust controller still commands the climb back
+  (`receiver_commands` below turns both controllers off). src holds no value; the app's comes from
   the campaigns, with its provenance in rate.md. `full_rate` per rung is `fullRate` (file bytes
   per second, every rung's on one scale: the robust controller reads the same function) from the
   call's announced deaf-afters, the peer sending.
@@ -698,9 +700,10 @@ burst is cut by `nextJob` only after the ACK is decided.
   StationCore asserts it.
 - **Never silent.** Every scripted wish is traced (`TraceKind::Scripted`, after its burst's
   Settled): Taken (the outstanding command), Ignored (link refused it), then for a taken one
-  Carried (a burst settled at its rung) or Retired (a descriptor settled another rung first). A
-  campaign classes a script with no trace record as no trigger, and a taken one with neither
-  ending as unresolved.
+  Carried (a burst settled at its rung) or Retired (link dropped it first: a descriptor settled
+  another rung, or the sender stepped down on its own and a robust burst proved it). A campaign
+  classes a script with no trace record as no trigger, and a taken one with neither ending as
+  unresolved.
 - Pinned by `test_ofdm_wishes`: the order, retirement, each outcome, and the controller's wish
   replaced by a script.
 

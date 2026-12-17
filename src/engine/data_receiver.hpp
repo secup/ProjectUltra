@@ -85,7 +85,7 @@ struct DataOutcome {
 
 // The station's rung command (StationSettings::receiver_commands, ofdm_rate,
 // scripted_ofdm_wishes): without commands neither side's controller wishes, and without a policy
-// an OFDM call holds its rung; scripted wishes are a harness's, sent either way.
+// the OFDM one does not; scripted wishes are a harness's, sent either way.
 struct RateSetup {
     bool commands = true;
     std::optional<rate::OfdmRatePolicy> policy;

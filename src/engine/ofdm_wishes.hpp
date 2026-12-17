@@ -64,6 +64,10 @@ class OfdmWishes {
     // weighed (its members' absence is rx's, not the channel's) and has no ACK of its own: a
     // scripted wish it triggers goes out on the next one.
     std::vector<ScriptedEvent> descriptorOnly(link::RungCommander& commander, RungCode rung);
+    // Any other burst the commander took (a robust one, the sender having stepped down on its
+    // own): a taken scripted wish that link no longer commands is retired. Nothing is counted,
+    // weighed or wished.
+    std::vector<ScriptedEvent> reconcile(const link::RungCommander& commander);
 
     // The OFDM side active again at `rung` after the robust side (rate::OfdmController::enter);
     // nothing without a controller.
@@ -74,6 +78,9 @@ class OfdmWishes {
     std::uint32_t settledBursts() const { return settled_bursts_; }
 
    private:
+    // Ends the taken scripted wish once `settled` carried it or link no longer commands it.
+    void endPending(const link::RungCommander& commander, std::optional<RungCode> settled,
+                    std::vector<ScriptedEvent>& events);
     std::vector<ScriptedEvent> close(link::RungCommander& commander,
                                      const rate::OfdmBurstView* burst, bool descriptor,
                                      std::optional<RungCode> settled);

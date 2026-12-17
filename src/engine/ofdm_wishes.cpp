@@ -53,6 +53,26 @@ std::vector<ScriptedEvent> OfdmWishes::descriptorOnly(link::RungCommander& comma
     return close(commander, nullptr, true, rung);
 }
 
+std::vector<ScriptedEvent> OfdmWishes::reconcile(const link::RungCommander& commander) {
+    std::vector<ScriptedEvent> events;
+    endPending(commander, std::nullopt, events);
+    return events;
+}
+
+// A taken scripted wish ends when a burst settles at its rung (the commander followed it, so the
+// command is carried) or when nothing outstanding names it any more.
+void OfdmWishes::endPending(const link::RungCommander& commander, std::optional<RungCode> settled,
+                            std::vector<ScriptedEvent>& events) {
+    if (!pending_) return;
+    if (settled == pending_->rung) {
+        events.push_back({pending_->settled_burst, pending_->rung, ScriptedOutcome::Carried});
+        pending_.reset();
+    } else if (commander.ackRung() != pending_->rung) {
+        events.push_back({pending_->settled_burst, pending_->rung, ScriptedOutcome::Retired});
+        pending_.reset();
+    }
+}
+
 std::vector<ScriptedEvent> OfdmWishes::close(link::RungCommander& commander,
                                              const rate::OfdmBurstView* burst, bool descriptor,
                                              std::optional<RungCode> settled) {
@@ -60,17 +80,7 @@ std::vector<ScriptedEvent> OfdmWishes::close(link::RungCommander& commander,
     // Between OFDM rungs a decoded descriptor settles the burst outright: a command it did not
     // carry is retired, and only this burst's evidence may say it again (link.md).
     if (descriptor) commander.retire();
-    // A taken scripted wish ends when a burst settles at its rung (the commander followed it, so
-    // the command is carried) or when nothing outstanding names it any more.
-    if (pending_) {
-        if (settled == pending_->rung) {
-            events.push_back({pending_->settled_burst, pending_->rung, ScriptedOutcome::Carried});
-            pending_.reset();
-        } else if (commander.ackRung() != pending_->rung) {
-            events.push_back({pending_->settled_burst, pending_->rung, ScriptedOutcome::Retired});
-            pending_.reset();
-        }
-    }
+    endPending(commander, settled, events);
     // The controller weighs every burst, a scripted one too: its window stays the call's.
     const RungCode wish = controller_ && burst ? controller_->burst(*burst) : kNoRung;
     if (settled) {

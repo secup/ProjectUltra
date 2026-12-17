@@ -16,6 +16,8 @@
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_sender.hpp"
+#include "engine/ofdm_wishes.hpp"
+#include "engine/scripted_outcome.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
@@ -224,4 +226,93 @@ ULTRA_TEST(aStationThatCommandsNothingNeverCommandsTheClimbBack) {
     const std::vector<RungCode> climbing{kRung4};
     CHECK(commandedAfterStepDown(false) == held);
     CHECK(commandedAfterStepDown(true) == climbing);
+}
+
+// Codex on 1112da0d: a scripted wish taken on the OFDM side whose ACK is lost, the sender then
+// stepping down on its own: the robust burst that proves rung 3 ends the script (Retired, link
+// dropped it), commands nothing, and the next burst ends nothing again.
+namespace {
+
+// An OFDM burst at `rung` whose descriptor decoded and whose every member failed.
+std::vector<rx::RxEvent> heardOfdmBurstFailed(RungCode rung, SampleTime start) {
+    const Rung& shape = *rungOfCode(rung);
+    const std::size_t frames = engine::dataWindow(rung);
+    rx::RxEvent descriptor{};
+    descriptor.kind = rx::RxEventKind::DescriptorDecoded;
+    descriptor.evidence.start = start;
+    descriptor.evidence.clock_ratio = 1.0;
+    descriptor.descriptor =
+        wire::Descriptor{static_cast<std::uint8_t>(frames),
+                         static_cast<std::uint8_t>(rx::ofdmDataCode(shape).air_bits / 648),
+                         rung,
+                         true,
+                         0,
+                         0};
+    std::vector<rx::RxEvent> events{descriptor};
+    for (std::size_t k = 0; k < frames; ++k) {
+        rx::RxEvent member{};
+        member.kind = rx::RxEventKind::FrameFailed;
+        member.evidence.start = start;
+        member.evidence.clock_ratio = 1.0;
+        member.member = k;
+        member.last = k + 1 == frames;
+        member.modulation = shape.modulation;
+        member.code = rx::ofdmDataCode(shape);
+        events.push_back(member);
+    }
+    return events;
+}
+
+// The scripted events and the ACK of one burst's events.
+struct Closed {
+    std::vector<engine::ScriptedEvent> scripted;
+    std::optional<engine::AckJob> ack;
+};
+
+Closed closeBurst(engine::DataReceiver& receiver, const std::vector<rx::RxEvent>& events) {
+    Closed closed;
+    for (const rx::RxEvent& event : events) {
+        engine::DataOutcome outcome = receiver.event(event, 0);
+        closed.scripted.insert(closed.scripted.end(), outcome.scripted.begin(),
+                               outcome.scripted.end());
+        if (outcome.ack) closed.ack = outcome.ack;
+    }
+    return closed;
+}
+
+}  // namespace
+
+ULTRA_TEST(aScriptLinkDroppedOnTheSendersOwnStepDownIsRetired) {
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, fileOf(4000));
+    engine::DataReceiver receiver(
+        setupAt(session::CallRole::Answerer, kRung4), kB, nullptr,
+        {.commands = false, .policy = std::nullopt, .scripted = {{2, kRung5}}});
+    SampleTime at = 0;
+    std::vector<engine::ScriptedEvent> scripted;
+    for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n) {
+        at += 1000000;
+        (void)sendUnanswered(sender, at);
+        const Closed closed = closeBurst(receiver, heardOfdmBurstFailed(kRung4, at));
+        scripted.insert(scripted.end(), closed.scripted.begin(), closed.scripted.end());
+    }
+    CHECK(scripted.size() == 1 && scripted[0].outcome == engine::ScriptedOutcome::Taken &&
+          scripted[0].rung == kRung5);
+    for (int burst = 0; burst < 2; ++burst) {
+        const std::optional<tx::TxJob> job = sender.nextJob(0);
+        CHECK(job && job->rung == kRung3);
+        if (!job) return;
+        at += 1000000;
+        (void)sender.sent(at, 0, 0.0);
+        const Closed closed = closeBurst(receiver, heardRobustBurst(*job, at));
+        CHECK(closed.ack && closed.ack->word.rung == kNoRung);
+        if (!closed.ack) return;
+        if (burst == 0) {
+            CHECK(closed.scripted.size() == 1 &&
+                  closed.scripted[0].outcome == engine::ScriptedOutcome::Retired &&
+                  closed.scripted[0].rung == kRung5 && closed.scripted[0].settled_burst == 2);
+        } else {
+            CHECK(closed.scripted.empty());
+        }
+        CHECK(sender.answered(heardAck(*closed.ack, at + 10000), 0));
+    }
 }
