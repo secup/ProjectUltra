@@ -10,6 +10,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
@@ -27,7 +28,7 @@ using namespace station_pair;  // NOLINT(google-build-using-namespace)
 
 namespace {
 
-constexpr SampleTime kSecond = 48000;
+constexpr SampleTime kSecond = samplesFromMs(1000);
 constexpr double kLevel = 0.014;  // A's bursts about 20 dB over the noise in 3 kHz (station_ofdm)
 
 // How late after a frame's last sample on the air `station` can have its event (codex-cli,

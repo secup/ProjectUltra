@@ -44,7 +44,7 @@ double adjacentChannelDbc(std::span<const float> audio, const phy::OfdmGeometry&
 }
 
 double adjacentChannelDbc(const AdjacentPowers& powers) {
-    return 10.0 * std::log10(std::max(powers.below, powers.above) / powers.all);
+    return dbFromPowerRatio(std::max(powers.below, powers.above) / powers.all);
 }
 
 AdjacentPowers adjacentChannelPowers(std::span<const float> audio,
@@ -56,10 +56,9 @@ AdjacentPowers adjacentChannelPowers(std::span<const float> audio,
     std::copy(audio.begin(), audio.end(), z.begin());
     dsp::Fft(length).forward(z);
     const double width = geometry == phy::kNarrowOfdm ? 500.0 : 2800.0;
-    constexpr double kCentreHz = 1500.0;
     constexpr double kSkirtHz = 50.0;
-    const double low = kCentreHz - width / 2.0 - kSkirtHz;
-    const double high = kCentreHz + width / 2.0 + kSkirtHz;
+    const double low = kChannelCentreHz - width / 2.0 - kSkirtHz;
+    const double high = kChannelCentreHz + width / 2.0 + kSkirtHz;
     AdjacentPowers powers;
     for (std::size_t k = 1; k < length / 2; ++k) {
         const double hz = static_cast<double>(k) * kSampleRateHz / static_cast<double>(length);

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "base/units.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "link/arq.hpp"
@@ -70,7 +71,7 @@ ULTRA_TEST(aTurnWaitsForTheLaterOfTheAckersReadinessAndTheSendersDecision) {
     // Reversed, the sender's longer deaf-after delays both.
     CHECK(engine::turnSamples(kRung1, kAcker, kSender) == 550144 + decided + kAcker - kSender);
     const double rate = engine::fullRateBps(kRung1, kSender, kAcker);
-    CHECK(std::abs(rate - 50 * 8 * 48000.0 / static_cast<double>(550144 + decided)) < 1e-9);
+    CHECK(std::abs(rate - 50 * 8 * kSampleRateHz / static_cast<double>(550144 + decided)) < 1e-9);
     CHECK(engine::fullRateBps(kRung3, kSender, kAcker) >
           engine::fullRateBps(kRung2, kSender, kAcker));
     CHECK(engine::fullRateBps(kRung2, kSender, kAcker) > rate);

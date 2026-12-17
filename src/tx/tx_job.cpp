@@ -15,12 +15,6 @@
 
 namespace ultra::tx {
 
-namespace {
-
-constexpr double kLeadInHz = 1500.0;
-
-}  // namespace
-
 std::vector<float> voxLeadIn(std::size_t samples, double peak) {
     const std::size_t ramp = std::min(static_cast<std::size_t>(kVoxLeadInRamp), samples / 2);
     std::vector<float> tone(samples);
@@ -32,7 +26,7 @@ std::vector<float> voxLeadIn(std::size_t samples, double peak) {
                 : 0.5 - 0.5 * std::cos(std::numbers::pi * static_cast<double>(from_edge) /
                                        static_cast<double>(ramp));
         const double phase =
-            2.0 * std::numbers::pi * kLeadInHz * static_cast<double>(n) / kSampleRateHz;
+            2.0 * std::numbers::pi * kChannelCentreHz * static_cast<double>(n) / kSampleRateHz;
         tone[n] = static_cast<float>(peak * envelope * std::sin(phase));
     }
     return tone;

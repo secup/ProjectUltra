@@ -6,6 +6,7 @@
 #include <limits>
 #include <numbers>
 
+#include "base/units.hpp"
 #include "dsp/fft.hpp"
 #include "tx/envelope_detail.hpp"
 #include "tx/ofdm_air.hpp"
@@ -250,7 +251,7 @@ double referencePower(std::span<const float> audio, const std::vector<bool>& ref
 }
 
 double cutDb(double cut, double power) {
-    return power > 0.0 && cut > 0.0 ? 10.0 * std::log10(cut / power)
+    return power > 0.0 && cut > 0.0 ? dbFromPowerRatio(cut / power)
                                     : -std::numeric_limits<double>::infinity();
 }
 
