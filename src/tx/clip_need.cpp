@@ -8,11 +8,14 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <span>
 #include <utility>
+#include <vector>
 
 #include "base/design_channel.hpp"
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
+#include "tx/band_filter.hpp"
 
 namespace ultra::tx {
 
@@ -139,6 +142,15 @@ double NeedModel::requiredDb(std::span<const double> coherent, std::span<const d
             std::max(worst, channelRequiredDb(information_, gains,
                                               {.coherent = coherent, .floor = floor}, threshold));
     return worst;
+}
+
+double clipNeedDb(const NeedModel& model, std::span<const double> coherent,
+                  std::span<const double> distortion, double threshold, double mask_dbc) {
+    if (!keepsMaskMargin(mask_dbc)) return std::numeric_limits<double>::infinity();
+    std::vector<double> floor(coherent.size());
+    for (std::size_t k = 0; k < floor.size(); ++k)
+        floor[k] = distortion[k] / coherent[k];
+    return model.requiredDb(coherent, floor, threshold);
 }
 
 }  // namespace ultra::tx

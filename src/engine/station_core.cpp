@@ -50,7 +50,7 @@ std::vector<rx::RobustShape> shortCallShapes() {
 std::vector<rx::RobustShape> stationShapes() {
     std::vector<rx::RobustShape> shapes = controlShapes();
     std::ranges::copy(shortCallShapes(), std::back_inserter(shapes));
-    for (const RungCode rung : robustDataRungs())
+    for (const RungCode rung : kRobustRungCodes)
         shapes.push_back(rx::robustDataShape(*rungOfCode(rung)));
     return shapes;
 }
@@ -63,17 +63,7 @@ wire::StationHash answerFrom(const session::CallControl& calls) {
 }
 
 StationEventKind stationEventOf(session::CallEventKind kind) {
-    switch (kind) {
-        case session::CallEventKind::Calling:
-            return StationEventKind::Calling;
-        case session::CallEventKind::Connected:
-            return StationEventKind::Connected;
-        case session::CallEventKind::CallFailed:
-            return StationEventKind::CallFailed;
-        case session::CallEventKind::Disconnected:
-            break;
-    }
-    return StationEventKind::Disconnected;
+    return static_cast<StationEventKind>(static_cast<std::uint8_t>(kind));
 }
 
 }  // namespace
@@ -87,7 +77,8 @@ StationCore::Impl::Impl(const StationSettings& s)
                session::ControlCheck(session::Acceptance::None, me, me, std::nullopt,
                                      session::CallKeys{}),
                shortCallReportLag(s)),
-      render_cache(s.peak) {
+      render_cache(s.peak),
+      duty_meter(s.duty_window) {
     assert(validStationSettings(s));
     if (s.trace_capacity > 0)
         traces = std::make_unique<audio::SpscQueue<CallTrace>>(s.trace_capacity);
@@ -231,10 +222,9 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
 bool StationCore::Impl::keysNow(SampleTime not_before, SampleTime end) const {
     const audio::KeyingTiming& k = settings.keying;
     const bool vox = k.method == audio::KeyingMethod::Vox;
-    const SampleTime lead_in = vox ? k.vox_attack + kVoxLeadInMargin : 0;
     const SampleTime key_lead =
         vox ? 0 : std::max<SampleTime>(0, k.command_latency + k.tx_delay - k.output_latency);
-    const SampleTime wanted = not_before - k.output_latency - lead_in;
+    const SampleTime wanted = not_before - k.output_latency - leadInOf(k);
     return end + key_lead > wanted;
 }
 
@@ -263,24 +253,27 @@ void StationCore::Impl::receiveInline(SampleTime at, std::span<const float> hear
     masked.assign(heard.begin(), heard.end());
     for (std::size_t i = 0; i < masked.size(); ++i)
         if (playout.deaf(airOf(at + static_cast<SampleTime>(i)))) masked[i] = 0.0F;
-    fresh.clear();
-    receiver.push(masked, fresh);
-    fresh_acks.clear();
-    acks.push(masked, fresh_acks);
     // Control sees them the decode bound after the period, as a threaded receiver's would come.
-    const SampleTime release = at + static_cast<SampleTime>(heard.size()) + settings.decode_bound;
+    receiveStep(masked, at + static_cast<SampleTime>(heard.size()) + settings.decode_bound);
+    for (RxItem& item : step)
+        held.push_back(std::move(item));
+}
+
+void StationCore::Impl::receiveStep(std::span<const float> samples, SampleTime at) {
+    fresh.clear();
+    receiver.push(samples, fresh);
+    fresh_acks.clear();
+    acks.push(samples, fresh_acks);
+    rx_consumed += static_cast<SampleTime>(samples.size());
+    step.clear();
     for (rx::RxEvent& event : fresh)
-        held.push_back(RxItem{std::move(event), std::nullopt, 0, release});
-    rx_consumed = at + static_cast<SampleTime>(heard.size());
-    for (rx::AckEvent& event : fresh_acks) {
-        held.push_back(RxItem{std::nullopt, std::move(event), 0, release});
-        held.back().ack_turn = rx_ack_turn;
-    }
-    RxItem progress{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), release};
-    // A copy, not a move: rx keeps its readings' reserved capacity across pushes so the receive
-    // thread never allocates for them (test_signature_work); moving would hand it away.
-    progress.work = receiver.work();
-    held.push_back(std::move(progress));
+        step.push_back(RxItem{std::move(event), std::nullopt, 0, at, 0, 0, {}});
+    for (rx::AckEvent& event : fresh_acks)
+        step.push_back(RxItem{std::nullopt, std::move(event), 0, at, 0, rx_ack_turn, {}});
+    // The work is a copy, not a move: rx keeps its readings' reserved capacity across pushes so
+    // the receive thread never allocates for them (test_signature_work); moving would hand it away.
+    step.push_back(RxItem{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), at,
+                          rx_consumed, 0, receiver.work()});
 }
 
 bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<float> played) {
@@ -298,6 +291,8 @@ bool StationCore::Impl::periodInline(std::span<const float> heard, std::span<flo
     jobs_left.store(jobsLeft(), std::memory_order_release);
     commands_done.store(sent_commands, std::memory_order_release);
     const bool ptt = playout.period(start, played);
+    // The meter reads what the card has played: after the period, as under Threads.
+    readDuty(end);
     card_now.store(end, std::memory_order_release);
     return ptt;
 }

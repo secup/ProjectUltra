@@ -63,7 +63,7 @@ bool ArqSender::recut(std::size_t capacity, std::size_t window) {
         return true;
     }
     if (open_.size() >= kMaxOpenEpochs || sent_ + window > kMaxSpan) return false;
-    std::vector<StreamPiece> runs = intervalsOf(unacknowledged);
+    const std::vector<StreamPiece> runs = intervalsOf(unacknowledged);
     // Unsent frames go (their seqs never reached the air); sent ones stay, abandoned unless
     // acknowledged, until an ACK passes them.
     frames_.resize(sent_);
@@ -71,16 +71,9 @@ bool ArqSender::recut(std::size_t capacity, std::size_t window) {
         frame.abandoned = !frame.acked;
     open_.push_back(Epoch{.id = static_cast<std::uint8_t>((open_.back().id + 1) % wire::kEpochs),
                           .first = static_cast<std::uint16_t>(base_ + sent_)});
-    for (StreamPiece& run : runs) {
-        for (std::size_t at = 0; at < run.bytes.size(); at += capacity) {
-            const std::size_t end = std::min(at + capacity, run.bytes.size());
-            const auto first = run.bytes.begin() + static_cast<std::ptrdiff_t>(at);
-            frames_.push_back(
-                Frame{.piece = {.offset = static_cast<std::uint32_t>(run.offset + at),
-                                .bytes = std::vector<std::uint8_t>(
-                                    first, run.bytes.begin() + static_cast<std::ptrdiff_t>(end))}});
-        }
-    }
+    for (const StreamPiece& run : runs)
+        for (StreamPiece& piece : cutRun(run.offset, run.bytes, capacity))
+            frames_.push_back(Frame{.piece = std::move(piece)});
     window_ = window;
     return true;
 }

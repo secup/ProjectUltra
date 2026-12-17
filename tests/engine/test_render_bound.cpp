@@ -17,6 +17,7 @@
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "tx/control_tx.hpp"
+#include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
 
 namespace ultra::engine {
@@ -148,7 +149,7 @@ namespace {
 StationSettings longestLead(StationSettings settings) {
     settings = withKeying(settings, audio::KeyingMethod::Vox, 0);
     settings.keying.vox_attack = 24000;
-    const SampleTime key_up = settings.keying.vox_attack + kVoxLeadInMargin;
+    const SampleTime key_up = tx::voxLeadInSamples(settings.keying.vox_attack);
     const auto period = static_cast<SampleTime>(kPeriod);
     settings.render_bound =
         session::kMaxAnswerLateness - (answerLateness(settings, period) - key_up);

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 #include "check.hpp"
 #include "wire/signature.hpp"
@@ -72,6 +73,16 @@ ULTRA_TEST(aDeafAfterClassNeverPromisesAnEarlierReply) {
         const std::uint8_t c = deafAfterClass(static_cast<std::uint8_t>(ticks));
         CHECK(c <= 15 && deafAfterClassMs(c) >= ticks * 10);
     }
+}
+
+// A decoded block opens as a signature only at a signature's size.
+ULTRA_TEST(aSignatureOpensOnlyAtItsSize) {
+    const auto info = packSignature({SignatureKind::Call, kHash, 7, std::nullopt});
+    const auto opened = openSignature(info, SignatureKind::Call);
+    CHECK(opened && opened->station == kHash && opened->deaf_after_class == 7);
+    CHECK(!openSignature(std::span(info).first(3), SignatureKind::Call));
+    const std::array<std::uint8_t, kSignatureInfoBytes + 1> longer{0x12, 0x34, 0x56, 0x70, 0};
+    CHECK(!openSignature(longer, SignatureKind::Call));
 }
 
 }  // namespace ultra::wire

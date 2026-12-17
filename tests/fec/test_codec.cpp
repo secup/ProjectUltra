@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "check.hpp"
 #include "codec_support.hpp"
 #include "fec/codec.hpp"
@@ -46,7 +47,7 @@ std::vector<std::uint8_t> encoded(const Codec& codec, const std::vector<std::uin
 std::vector<Llr> clean(const std::vector<std::uint8_t>& air) {
     std::vector<Llr> llrs(air.size() * 8);
     for (std::size_t a = 0; a < llrs.size(); ++a)
-        llrs[a] = (air[a / 8] >> (7 - a % 8)) & 1 ? -1.0F : 1.0F;
+        llrs[a] = bitOf(air, a) != 0 ? -1.0F : 1.0F;
     return llrs;
 }
 

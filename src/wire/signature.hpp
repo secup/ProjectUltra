@@ -46,5 +46,7 @@ std::array<std::uint8_t, kSignatureInfoBytes> packSignature(const Signature& sig
 // set, or an answer's code is not an assigned ControlCode.
 std::optional<Signature> parseSignature(std::span<const std::uint8_t, kSignatureInfoBytes> info,
                                         SignatureKind kind);
+// The same from a decoded block of any size: empty unless it is a signature's.
+std::optional<Signature> openSignature(std::span<const std::uint8_t> info, SignatureKind kind);
 
 }  // namespace ultra::wire

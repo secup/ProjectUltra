@@ -247,6 +247,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
         assert(!keyed.empty());
         const KeyedJob job = keyed.front();
         keyed.pop_front();
+        meterKeyDown(report);
         if (report.first_missing) underruns.fetch_add(1, std::memory_order_relaxed);
         traceSpan(job, report);
         if (job.kind == KeyedJob::Kind::Control) {
@@ -282,8 +283,8 @@ void StationCore::Impl::releaseTeardown(const KeyedJob& job, const audio::KeyDow
         return;
     const link::ReplyWindow window =
         link::replyWindow(report.frame_end, held_teardown->timing.my_deaf_after);
-    calls->retimeDisconnect(link::replyNotBefore(window.latest + held_teardown->ack_samples,
-                                                 held_teardown->timing.peer_deaf_after));
+    calls->retimeDisconnect(link::afterLatestAnswer(window, held_teardown->ack_samples,
+                                                    held_teardown->timing.peer_deaf_after));
     held_teardown.reset();
 }
 

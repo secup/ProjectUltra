@@ -7,6 +7,7 @@
 #include <span>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/splitmix64.hpp"
 #include "phy/ofdm.hpp"
 
@@ -49,7 +50,7 @@ bool isValid(const OfdmShape& shape) {
 std::optional<OfdmShape> ofdmShape(const OfdmGeometry& geometry, RungCode code,
                                    std::size_t air_bits) {
     const Rung* rung = rungOfCode(code);
-    if (rung == nullptr || rung->waveform != Waveform::Ofdm) return std::nullopt;
+    if (rung == nullptr || !isOfdm(*rung)) return std::nullopt;
     const OfdmShape shape{.geometry = geometry,
                           .modulation = rung->modulation,
                           .pilot_spacing = pilotSpacing(geometry),
@@ -142,26 +143,34 @@ void ofdmModulate(const OfdmTables& tables, std::span<const std::uint8_t> air, d
     audio.reserve(audio.size() + frameSamples(shape));
     for (std::size_t s = 0; s < kLtsSymbols; ++s)
         appendSymbol(geometry, fft, tables.lts, scale, audio);
+    const std::vector<dsp::Complex> cells = sentCells(tables, air);
+    const std::span<const dsp::Complex> all(cells);
+    for (std::size_t s = 0, symbols = dataSymbols(shape); s < symbols; ++s)
+        appendSymbol(geometry, fft, all.subspan(s * geometry.carriers, geometry.carriers), scale,
+                     audio);
+}
+
+dsp::Complex dataCellPoint(const OfdmTables& tables, std::span<const std::uint8_t> air,
+                           std::size_t d) {
     const std::size_t bits = tables.constellation.bits;
-    std::vector<dsp::Complex> cells(geometry.carriers);
-    std::size_t next_bit = 0;
-    for (std::size_t s = 0, symbols = dataSymbols(shape); s < symbols; ++s) {
-        for (std::size_t carrier = 0; carrier < geometry.carriers; ++carrier) {
-            const bool pilot = isPilot(shape, s, carrier);
-            if (pilot || next_bit >= shape.air_bits) {
-                cells[carrier] = knownCell(tables.constellation, s, carrier, pilot);
-                continue;
-            }
-            std::size_t label = 0;
-            for (std::size_t b = 0; b < bits; ++b, ++next_bit) {
-                const bool one = next_bit < shape.air_bits &&
-                                 ((air[next_bit / 8] >> (7 - next_bit % 8)) & 1U) != 0;
-                label = (label << 1U) | (one ? 1U : 0U);
-            }
-            cells[carrier] = tables.constellation.points[label];
-        }
-        appendSymbol(geometry, fft, cells, scale, audio);
+    std::size_t label = 0;
+    for (std::size_t bit = d * bits; bit < (d + 1) * bits; ++bit) {
+        const bool one = bit < tables.shape.air_bits && bitOf(air, bit) != 0;
+        label = (label << 1U) | (one ? 1U : 0U);
     }
+    return tables.constellation.points[label];
+}
+
+std::vector<dsp::Complex> sentCells(const OfdmTables& tables, std::span<const std::uint8_t> air) {
+    const std::size_t carriers = tables.shape.geometry.carriers;
+    std::vector<dsp::Complex> cells(tables.roles.size());
+    for (std::size_t i = 0; i < tables.roles.size(); ++i) {
+        const std::int32_t role = tables.roles[i];
+        cells[i] = role >= 0 ? dataCellPoint(tables, air, static_cast<std::size_t>(role))
+                             : knownCell(tables.constellation, i / carriers, i % carriers,
+                                         role == kPilotCell);
+    }
+    return cells;
 }
 
 }  // namespace ultra::phy

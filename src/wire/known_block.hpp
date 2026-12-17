@@ -2,7 +2,7 @@
 
 // What a station knows of a block before decoding it: the bits a known-bits decoder may pin
 // (docs/design/wire.md, Known bits). Laid out as the sealed block fec decodes - the whitened
-// content, then the CRC - with bit i of a block at (byte[i / 8] >> (7 - i % 8)) & 1.
+// content, then the CRC - MSB first, bit i where base's bitOf reads it.
 
 #include <cstdint>
 #include <span>

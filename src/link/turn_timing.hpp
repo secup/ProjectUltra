@@ -23,11 +23,21 @@ struct ReplyWindow {
 
 // Where the waiting station looks for the reply's start: `end` is its own transmission's end on its
 // own clock, `deaf_after` what it announced. The replier read that end within the guard either way
-// and starts within the answer envelope of its not_before, so the start lies in
-// [end + deaf_after, end + deaf_after + 2 G + kMaxAnswerLateness].
-constexpr ReplyWindow replyWindow(SampleTime end, SampleTime deaf_after) {
+// and starts within `slack` of its not_before, so the start lies in
+// [end + deaf_after, end + deaf_after + 2 G + slack]. The slack is the protocol's answer envelope;
+// session's tests give less (session::CallSettings::reply_slack).
+constexpr ReplyWindow replyWindow(SampleTime end, SampleTime deaf_after,
+                                  SampleTime slack = wire::kMaxAnswerLateness) {
     return {.earliest = end + deaf_after,
-            .latest = end + deaf_after + 2 * wire::kReplyGuard + wire::kMaxAnswerLateness};
+            .latest = end + deaf_after + 2 * wire::kReplyGuard + slack};
+}
+
+// When a station that may have answered as late as `window` allows hears again: an answer of
+// `answer_samples` started at the window's latest, then its sender's deaf-after and the guard. The
+// bound a waiter keeps after a window it could not read.
+constexpr SampleTime afterLatestAnswer(const ReplyWindow& window, SampleTime answer_samples,
+                                       SampleTime deaf_after) {
+    return replyNotBefore(window.latest + answer_samples, deaf_after);
 }
 
 }  // namespace ultra::link

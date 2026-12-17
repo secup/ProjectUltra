@@ -35,7 +35,7 @@ namespace {
 
 // The engine's transmit level, and the lead-in a 500 ms VOX attack takes (StationCore's).
 constexpr double kPeak = engine::StationSettings{}.peak;
-constexpr std::size_t kVoxLeadIn = 24000 + static_cast<std::size_t>(engine::kVoxLeadInMargin);
+constexpr auto kVoxLeadIn = static_cast<std::size_t>(tx::voxLeadInSamples(24000));
 constexpr std::size_t kNarrowMembers[] = {2, 4};
 
 wire::StationHash hashOf(const char* callsign) {
@@ -161,7 +161,7 @@ std::vector<Case> casesFor(bool wide, bool narrow, bool ptt, bool vox) {
     for (const bool keying : keyings) {
         for (const sync::ChirpOrder order : {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
             for (const Rung& rung : kRungs) {
-                const bool ofdm = rung.waveform == Waveform::Ofdm;
+                const bool ofdm = isOfdm(rung);
                 if (wide)
                     cases.push_back({ofdm ? Geometry::Wide : Geometry::Robust, rung.code,
                                      engine::dataWindow(rung.code), keying, order});

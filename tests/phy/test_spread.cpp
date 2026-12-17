@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
 #include "dsp/fft.hpp"
@@ -30,7 +31,7 @@ std::vector<std::uint8_t> randomAir(std::size_t air_bits, std::uint64_t seed) {
 }
 
 int airBit(const std::vector<std::uint8_t>& air, std::size_t n) {
-    return static_cast<int>((air[n / 8] >> (7U - n % 8U)) & 1U);
+    return bitOf(air, n);
 }
 
 std::vector<float> modulated(const std::vector<std::uint8_t>& air, std::size_t air_bits) {

@@ -67,7 +67,7 @@ void CallControl::onCallSignature(const HeardSignature& heard) {
     peer_ = wire::kNoStation;
     last_peer_start_ = heard.start;
     peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
-    peer_free_at_ = heard.start + heard.samples + peer_deaf_after_ + kReplyGuard;
+    peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
     short_code_ = heard.named;
     queueSignature(ControlJob::AnswerSignature,
                    {wire::SignatureKind::Answer, me_, deafClass(), heard.named}, peer_free_at_);
@@ -83,7 +83,7 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     deadline_.reset();
     last_peer_start_ = heard.start;
     peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
-    peer_free_at_ = heard.start + heard.samples + peer_deaf_after_ + kReplyGuard;
+    peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
     short_ = ShortStep::Requesting;
     short_code_ = heard.named;  // frame 4's
     const wire::ShortConnect request{
@@ -161,8 +161,7 @@ void CallControl::endShort() {
 void CallControl::shortSent(ControlJob kind, const Sent& sent) {
     const bool signature = kind == ControlJob::CallSignature || kind == ControlJob::AnswerSignature;
     const SampleTime announced = signature ? classSamples(deafClass()) : announced_;
-    const SampleTime hears = std::max(sent.hears_again, sent.frame_end + announced);
-    const SampleTime deadline = hears + 2 * kReplyGuard + settings_.reply_slack;
+    const SampleTime deadline = replyLatest(sent, announced);
     if (kind == ControlJob::CallSignature && short_ == ShortStep::Calling) {
         answer_window_ = AnswerWindow{sent.frame_end + announced, deadline, peer_};
         deadline_ = deadline;
@@ -186,8 +185,7 @@ void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) 
         state_ = CallState::Idle;
         return;
     }
-    const SampleTime after =
-        std::max(decided_through, deadline + longFrameSamples() + kMaxDeafAfter + kReplyGuard);
+    const SampleTime after = std::max(decided_through, missedAnswerOver(deadline));
     if (short_ == ShortStep::Calling && short_attempt_ < settings_.short_attempts) {
         sendCallSignature(after);
         return;

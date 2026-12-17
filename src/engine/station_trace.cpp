@@ -13,23 +13,7 @@
 
 namespace ultra::engine {
 
-namespace {
-
-TraceScripted traceScripted(ScriptedOutcome outcome) {
-    switch (outcome) {
-        case ScriptedOutcome::Taken:
-            return TraceScripted::Taken;
-        case ScriptedOutcome::Ignored:
-            return TraceScripted::Ignored;
-        case ScriptedOutcome::Carried:
-            return TraceScripted::Carried;
-        case ScriptedOutcome::Retired:
-            return TraceScripted::Retired;
-    }
-    return TraceScripted::None;
-}
-
-}  // namespace
+namespace {}  // namespace
 
 void StationCore::Impl::trace(CallTrace record) {
     if (!traces || trace_finished) return;
@@ -99,13 +83,9 @@ void StationCore::Impl::traceAnswer(std::uint32_t turn, SampleTime at, TraceDisp
     verdict.turn = turn;
     verdict.at = at;
     verdict.disposition = disposition;
-    if (event.decoded && event.info.size() == wire::kAckBlockBytes) {
-        const std::optional<wire::AckWord> word =
-            wire::openAck(std::span<const std::uint8_t, wire::kAckBlockBytes>(
-                event.info.data(), wire::kAckBlockBytes));
-        verdict.word_set = word.has_value();
-        if (word) verdict.word = *word;
-    }
+    const std::optional<wire::AckWord> word = ackWordOf(event);
+    verdict.word_set = word.has_value();
+    if (word) verdict.word = *word;
     trace(verdict);
     // A verdict that ended the transfer, or a window never decided, acknowledged nothing.
     if (disposition == TraceDisposition::Closed || disposition == TraceDisposition::Expired ||
@@ -194,7 +174,7 @@ void StationCore::Impl::traceReceived(const DataOutcome& outcome, SampleTime at)
         wish.rx_burst = burst.rx_burst;
         wish.seq = scripted.settled_burst;
         wish.requested = scripted.rung;
-        wish.scripted = traceScripted(scripted.outcome);
+        wish.scripted = scripted.outcome;
         trace(wish);
     }
 }

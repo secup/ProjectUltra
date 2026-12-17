@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
 #include "lts_search.hpp"
@@ -215,7 +216,7 @@ dsp::Complex sentCell(const OfdmTables& tables, std::span<const std::uint8_t> ai
     std::size_t label = 0;
     for (std::size_t b = 0; b < tables.constellation.bits; ++b, ++next_bit) {
         const std::size_t bit =
-            next_bit < tables.shape.air_bits ? (air[next_bit / 8] >> (7 - next_bit % 8)) & 1U : 0;
+            next_bit < tables.shape.air_bits ? static_cast<std::size_t>(bitOf(air, next_bit)) : 0;
         label = (label << 1U) | bit;
     }
     return tables.constellation.points[label];

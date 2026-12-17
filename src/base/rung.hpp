@@ -4,9 +4,11 @@
 // modulation and code rate. A rung's code is what the air carries (5 bits, wire);
 // thresholds, anchors and measured operating points are rate's, never here.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace ultra {
 
@@ -89,12 +91,52 @@ constexpr const Rung* rungOfCode(RungCode code) {
     return nullptr;
 }
 
+// Whether a rung is OFDM; every other catalog rung is robust (spread and DQPSK). A code the
+// catalog does not hold, kNoRung included, is neither.
+constexpr bool isOfdm(const Rung& rung) {
+    return rung.waveform == Waveform::Ofdm;
+}
+constexpr bool isOfdm(RungCode code) {
+    const Rung* rung = rungOfCode(code);
+    return rung != nullptr && isOfdm(*rung);
+}
+constexpr bool isRobust(RungCode code) {
+    const Rung* rung = rungOfCode(code);
+    return rung != nullptr && !isOfdm(*rung);
+}
+
+namespace detail {
+template <bool kOfdm>
+constexpr auto rungCodes() {
+    constexpr auto kCount =
+        std::ranges::count_if(kRungs, [](const Rung& rung) { return isOfdm(rung) == kOfdm; });
+    std::array<RungCode, static_cast<std::size_t>(kCount)> codes{};
+    std::size_t i = 0;
+    for (const Rung& rung : kRungs)
+        if (isOfdm(rung) == kOfdm) codes[i++] = rung.code;
+    return codes;
+}
+}  // namespace detail
+
+// The OFDM rungs' codes in catalog order, slowest first, and the robust rungs'. A table kept per
+// OFDM rung (tx's powers, rate's anchors, a member's information per rung) is in kOfdmRungCodes'
+// order, indexed by ofdmRungIndex.
+inline constexpr auto kOfdmRungCodes = detail::rungCodes<true>();
+inline constexpr auto kRobustRungCodes = detail::rungCodes<false>();
+
+// A code's index in kOfdmRungCodes; nullopt for any code that is not an OFDM rung.
+constexpr std::optional<std::size_t> ofdmRungIndex(RungCode code) {
+    for (std::size_t i = 0; i < kOfdmRungCodes.size(); ++i)
+        if (kOfdmRungCodes[i] == code) return i;
+    return std::nullopt;
+}
+
 // The waveforms a station receives on its robust rungs, one bit per Waveform (a Connect's waveform
-// mask, wire.md): every non-OFDM rung's waveform, so the mask follows the catalog.
+// mask, wire.md): every robust rung's waveform, so the mask follows the catalog.
 constexpr std::uint8_t robustWaveformMask() {
     unsigned mask = 0;
-    for (const Rung& rung : kRungs)
-        if (rung.waveform != Waveform::Ofdm) mask |= 1U << static_cast<unsigned>(rung.waveform);
+    for (const RungCode code : kRobustRungCodes)
+        mask |= 1U << static_cast<unsigned>(rungOfCode(code)->waveform);
     return static_cast<std::uint8_t>(mask);
 }
 

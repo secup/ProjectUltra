@@ -20,6 +20,7 @@
 #include "sync/chirp_detector.hpp"
 #include "sync/clock_tracker.hpp"
 #include "tx/signature_tx.hpp"
+#include "tx/tx_job.hpp"
 
 namespace ultra::engine {
 
@@ -28,6 +29,19 @@ std::optional<SampleTime> shortCallReportLag(const StationSettings& settings) {
     return session::maxReportLag(tx::signatureSamples(wire::SignatureKind::Call),
                                  sync::ClockTracker::kMaxPlausibleSlope, kAnalyticDelayBound);
 }
+
+namespace {
+
+// A positive window; a limit, if any, with a fraction in (0, 1] (NaN fails both comparisons) and a
+// positive longest key-down.
+bool validDuty(const StationSettings& settings) {
+    if (settings.duty_window <= 0) return false;
+    if (!settings.duty_limit) return true;
+    const DutyLimit& limit = *settings.duty_limit;
+    return limit.fraction > 0.0 && limit.fraction <= 1.0 && limit.longest > 0;
+}
+
+}  // namespace
 
 bool validStationSettings(const StationSettings& settings) {
     const DecodeCosts& c = settings.decode_costs;
@@ -41,7 +55,8 @@ bool validStationSettings(const StationSettings& settings) {
     if (!costs_valid || settings.decode_bound < first_read || settings.render_bound < 0 ||
         settings.frame_render_bound <= 0 || settings.short_attempts < 0 ||
         settings.render_costs.frame < 0 ||
-        (settings.render_costs.stall && settings.render_costs.stall->cost < 0))
+        (settings.render_costs.stall && settings.render_costs.stall->cost < 0) ||
+        !validDuty(settings))
         return false;
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
     // A station answering short calls must report a signature's chirp in time to answer it.
@@ -55,7 +70,7 @@ bool validStationSettings(const StationSettings& settings) {
     rate::PerOfdmRung full_rate{};
     full_rate.fill(1.0);
     return rate::OfdmController::make(*reducer, {.geometry = kDataOfdmGeometry,
-                                                 .first = phy::kOfdmDataRungs.front(),
+                                                 .first = kOfdmRungCodes.front(),
                                                  .full_rate = full_rate,
                                                  .policy = *settings.ofdm_rate})
         .has_value();
@@ -75,7 +90,7 @@ AnswerTerms answerTerms(const StationSettings& settings, SampleTime period) {
     const bool vox = k.method == audio::KeyingMethod::Vox;
     // Until the chirp: the PTT command and the T/R switch, or the lead-in the VOX swallows.
     const std::array<SampleTime, 2> key_up =
-        vox ? std::array<SampleTime, 2>{k.vox_attack, kVoxLeadInMargin}
+        vox ? std::array<SampleTime, 2>{k.vox_attack, tx::voxLeadInSamples(0)}  // attack, ramps
             : std::array<SampleTime, 2>{k.command_latency, k.tx_delay};
     return {.path = {k.input_latency, kReceiverStep, kAnalyticDelayBound, settings.decode_bound,
                      period, period, k.output_latency},
@@ -147,6 +162,10 @@ rx::ReadBudget readBudget(const StationSettings& settings) {
     return {.decode_bound = settings.decode_bound,
             .ofdm = settings.decode_costs.ofdm,
             .robust = settings.decode_costs.robust};
+}
+
+SampleTime leadInOf(const audio::KeyingTiming& keying) {
+    return keying.method == audio::KeyingMethod::Vox ? tx::voxLeadInSamples(keying.vox_attack) : 0;
 }
 
 }  // namespace ultra::engine

@@ -7,8 +7,6 @@
 #include <complex>
 #include <cstdint>
 #include <limits>
-#include <map>
-#include <mutex>
 #include <optional>
 #include <span>
 #include <tuple>
@@ -19,6 +17,7 @@
 #include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/clip_need.hpp"
+#include "tx/measured_cache.hpp"
 #include "tx/ofdm_air.hpp"
 #include "tx/ofdm_peak.hpp"
 
@@ -30,21 +29,9 @@ namespace {
 constexpr std::size_t kWideMeasureFrames = 16;
 constexpr std::size_t kNarrowMeasureFrames = 4;
 
-// The table: the rule's pick per OFDM rung, rungs kFirstOfdmRung up, at each rung's AWGN 50 %
+// The table: the rule's pick per OFDM rung, in kOfdmRungCodes' order, at each rung's AWGN 50 %
 // point (theClipTableIsTheRulesPick re-derives it and prints it when the chain moves it).
-constexpr std::uint8_t firstOfdmRung() {
-    for (const Rung& rung : kRungs)
-        if (rung.waveform == Waveform::Ofdm) return rung.code.value;
-    return 0;
-}
-constexpr std::size_t ofdmRungCount() {
-    std::size_t count = 0;
-    for (const Rung& rung : kRungs)
-        count += rung.waveform == Waveform::Ofdm ? 1 : 0;
-    return count;
-}
-constexpr std::uint8_t kFirstOfdmRung = firstOfdmRung();
-constexpr std::array<OfdmClip, 10> kWideClips = {{
+constexpr auto kWideClips = std::to_array<OfdmClip>({
     {1.2, 1.6},
     {1.4, 1.6},
     {1.4, 1.6},
@@ -55,8 +42,8 @@ constexpr std::array<OfdmClip, 10> kWideClips = {{
     {2.0, 2.2},
     {2.0, 2.2},
     {2.0, 2.2},
-}};
-constexpr std::array<OfdmClip, 10> kNarrowClips = {{
+});
+constexpr auto kNarrowClips = std::to_array<OfdmClip>({
     {1.2, 1.2},
     {1.4, 1.4},
     {1.6, 1.4},
@@ -67,8 +54,9 @@ constexpr std::array<OfdmClip, 10> kNarrowClips = {{
     {2.5, 2.0},
     {2.5, 2.0},
     {2.5, 2.2},
-}};
-static_assert(kWideClips.size() == ofdmRungCount() && kNarrowClips.size() == ofdmRungCount());
+});
+static_assert(kWideClips.size() == kOfdmRungCodes.size() &&
+              kNarrowClips.size() == kOfdmRungCodes.size());
 
 // The measuring frame's air bits: SplitMix64 from kMeasureSeed, so its envelope is a payload's,
 // not a pattern's.
@@ -101,14 +89,6 @@ ClipEffect emptyEffect(double clip, double limit, const phy::OfdmGeometry& geome
             .mask_powers = {},
             .mask_dbc = -std::numeric_limits<double>::infinity(),
             .peak_over_level = 0.0};
-}
-
-CarrierCellSums emptySums(const phy::OfdmGeometry& geometry) {
-    return {.cross = std::vector<std::complex<double>>(geometry.carriers),
-            .px = std::vector<double>(geometry.carriers, 0.0),
-            .py = std::vector<double>(geometry.carriers, 0.0),
-            .cells = std::vector<std::size_t>(geometry.carriers, 0),
-            .unit = 0.0};
 }
 
 // A frame's pilot sums into the pair's pool, its rendering scaled to unit PEP (the reference is
@@ -146,7 +126,7 @@ void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool fi
               std::vector<ClipEffect>& effects, std::vector<CarrierCellSums>& pilots) {
     const std::size_t symbol = phy::symbolSamples(m.geometry);
     const std::size_t data_samples = phy::dataSymbols(m.tables.shape) * symbol;
-    const std::size_t lts_samples = phy::kLtsSymbols * symbol;
+    const std::size_t lts_samples = ltsSamples(m.geometry);
     std::size_t pair = 0;
     for (const double clip : kClipRatios) {
         std::vector<float> controlled = controlOfdmPeaks(
@@ -158,7 +138,7 @@ void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool fi
         for (const double limit : kLimitRatios) {
             if (first && limit >= lts_peak) {
                 effects.push_back(emptyEffect(clip, limit, m.geometry));
-                pilots.push_back(emptySums(m.geometry));
+                pilots.push_back(carrierCellSums(m.geometry.carriers));
             }
             if (pair >= effects.size() || effects[pair].clip_ratio != clip ||
                 effects[pair].limit != limit)
@@ -211,7 +191,7 @@ std::vector<ClipEffect> measureEffects(const phy::OfdmGeometry& geometry, RungCo
         for (std::uint8_t& byte : air)
             byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56U);
         std::vector<float> reference;
-        phy::ofdmModulate(tables, air, 0.1, reference);
+        phy::ofdmModulate(tables, air, kModulateRms, reference);
         addFrame(m, reference, frame_index == 0, effects, pilots);
     }
     for (std::size_t pair = 0; pair < effects.size(); ++pair)
@@ -242,21 +222,10 @@ struct Key {
 const std::vector<ClipEffect>& clipEffects(const phy::OfdmGeometry& geometry, RungCode rung,
                                            double transition_hz) {
     assert(geometry == phy::kWideOfdm || geometry == phy::kNarrowOfdm);
-    // Measured outside the lock, so callers may measure different keys at once; a key measured
-    // twice keeps the first (both are the same deterministic measurement). std::map never moves
-    // its values, so the reference stays valid.
-    static std::mutex mutex;
-    static std::map<Key, std::vector<ClipEffect>> kept;
-    const Key key{
-        .fft_size = geometry.fft_size, .rung = rung.value, .transition_hz = transition_hz};
-    {
-        const std::scoped_lock lock(mutex);
-        const auto found = kept.find(key);
-        if (found != kept.end()) return found->second;
-    }
-    std::vector<ClipEffect> measured = measureEffects(geometry, rung, transition_hz);
-    const std::scoped_lock lock(mutex);
-    return kept.emplace(key, std::move(measured)).first->second;
+    static MeasuredCache<Key, std::vector<ClipEffect>> kept;
+    return kept.get(
+        {.fft_size = geometry.fft_size, .rung = rung.value, .transition_hz = transition_hz},
+        [&] { return measureEffects(geometry, rung, transition_hz); });
 }
 
 ClipChoice ofdmClipChoice(const phy::OfdmGeometry& geometry, RungCode rung,
@@ -270,17 +239,10 @@ ClipChoice ofdmClipChoice(const phy::OfdmGeometry& geometry, RungCode rung,
                       .required_db = std::vector<double>(effects.size()),
                       .least_db = std::numeric_limits<double>::infinity()};
     for (std::size_t i = 0; i < effects.size(); ++i) {
-        if (effects[i].mask_dbc > kMaskDbc - kMaskMarginDb) {
-            choice.required_db[i] = std::numeric_limits<double>::infinity();
-            continue;
-        }
-        const std::vector<double>& coherent = effects[i].coherent;
-        std::vector<double> floor(coherent.size());
-        for (std::size_t c = 0; c < floor.size(); ++c)
-            floor[c] = effects[i].distortion[c] / coherent[c];
-        const double worst = model.requiredDb(coherent, floor, threshold_information);
+        const double worst = clipNeedDb(model, effects[i].coherent, effects[i].distortion,
+                                        threshold_information, effects[i].mask_dbc);
         choice.required_db[i] = worst;
-        if (worst <= choice.least_db) {
+        if (keepsMaskMargin(effects[i].mask_dbc) && worst <= choice.least_db) {
             choice.least_db = worst;
             choice.clip_ratio = effects[i].clip_ratio;
             choice.limit = effects[i].limit;
@@ -334,10 +296,9 @@ std::size_t measureFrames(const phy::OfdmGeometry& geometry) {
 std::optional<OfdmClip> ofdmClip(const phy::OfdmGeometry& geometry, RungCode rung) {
     const bool wide = geometry == phy::kWideOfdm;
     if (!wide && geometry != phy::kNarrowOfdm) return std::nullopt;
-    if (rung.value < kFirstOfdmRung || rung.value >= kFirstOfdmRung + kWideClips.size())
-        return std::nullopt;
-    const std::size_t row = rung.value - kFirstOfdmRung;
-    return wide ? kWideClips[row] : kNarrowClips[row];
+    const std::optional<std::size_t> row = ofdmRungIndex(rung);
+    if (!row) return std::nullopt;
+    return wide ? kWideClips[*row] : kNarrowClips[*row];
 }
 
 }  // namespace ultra::tx

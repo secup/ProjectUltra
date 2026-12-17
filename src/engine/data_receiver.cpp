@@ -27,11 +27,6 @@ bool isDescriptor(const rx::RxEvent& event) {
            event.kind == rx::RxEventKind::DescriptorLost;
 }
 
-bool robust(RungCode rung) {
-    const Rung* entry = rungOfCode(rung);
-    return entry != nullptr && entry->waveform != Waveform::Ofdm;
-}
-
 // The descriptor's shape and code on the call's geometry: tx's one definition (M5 S3).
 const tx::OfdmDescriptorShape& descriptorShape() {
     static const tx::OfdmDescriptorShape shape = tx::ofdmDescriptorShape(kDataOfdmGeometry);
@@ -76,7 +71,7 @@ std::optional<rate::OfdmController> ofdmController(
     rate::PerOfdmRung full_rate{};
     for (std::size_t i = 0; i < full_rate.size(); ++i)
         full_rate[i] =
-            fullRateBps(phy::kOfdmDataRungs[i], timing.peer_deaf_after, timing.my_deaf_after) / 8.0;
+            fullRateBps(kOfdmRungCodes[i], timing.peer_deaf_after, timing.my_deaf_after) / 8.0;
     std::optional<rate::OfdmController> controller = rate::OfdmController::make(
         *reducer,
         {.geometry = kDataOfdmGeometry, .first = first, .full_rate = full_rate, .policy = *policy});
@@ -125,7 +120,7 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
                      return static_cast<SampleTime>(std::llround(
                          static_cast<double>(chirpToEndSamples(rung)) * burst_clock_ratio_));
                  }),
-      ofdm_(!robust(setup.first_rung)),
+      ofdm_(!isRobust(setup.first_rung)),
       reducer_(reducer),
       read_budget_(read_budget) {
     assert(setup.role == session::CallRole::Answerer);
@@ -327,7 +322,7 @@ rx::Expectation DataReceiver::expectation() const {
         expected.burst = burstExpectation(*up);
     if (const std::optional<RungCode> down = commander_.rungFor(true))
         expected.down_up_burst = burstExpectation(*down);
-    for (const RungCode rung : robustDataRungs())
+    for (const RungCode rung : kRobustRungCodes)
         expected.other_bursts.push_back(burstExpectation(rung));
     return expected;
 }

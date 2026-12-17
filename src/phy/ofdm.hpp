@@ -179,4 +179,14 @@ OfdmTables ofdmTables(const OfdmShape& shape);
 void ofdmModulate(const OfdmTables& tables, std::span<const std::uint8_t> air, double rms,
                   std::vector<float>& audio);
 
+// The point data cell `d` (tables.roles' index) carries: its constellation.bits air bits
+// MSB-first, a last partial cell's spare bits 0.
+dsp::Complex dataCellPoint(const OfdmTables& tables, std::span<const std::uint8_t> air,
+                           std::size_t d);
+
+// The cells ofdmModulate puts in a frame's data symbols, symbol-major as tables.roles: each data
+// cell's point (dataCellPoint), each pilot's and spare cell's known value (knownCell). What a
+// genie or a test compares a read against.
+std::vector<dsp::Complex> sentCells(const OfdmTables& tables, std::span<const std::uint8_t> air);
+
 }  // namespace ultra::phy

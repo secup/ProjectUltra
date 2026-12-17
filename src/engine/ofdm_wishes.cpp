@@ -6,20 +6,12 @@
 
 namespace ultra::engine {
 
-namespace {
-
-bool isOfdmDataRung(RungCode rung) {
-    for (const RungCode ofdm : phy::kOfdmDataRungs)
-        if (ofdm == rung) return true;
-    return false;
-}
-
-}  // namespace
+namespace {}  // namespace
 
 bool validScriptedWishes(std::span<const ScriptedWish> wishes) {
     std::uint32_t last = 0;
     for (const ScriptedWish& wish : wishes) {
-        if (!isOfdmDataRung(wish.rung) || wish.settled_burst <= last) return false;
+        if (!isOfdm(wish.rung) || wish.settled_burst <= last) return false;
         last = wish.settled_burst;
     }
     return true;
