@@ -16,7 +16,8 @@ outside `wire` reads or writes frame bytes.
 ## Interface
 
 - **`wire/station.hpp`:** `kWireVersion`, `Callsign` and `makeCallsign`, `StationHash` (24 bits; 0 and
-  0xFFFFFF reserved), `hashCallsign` and `pairKey(from, to)`.
+  0xFFFFFF reserved), `hashCallsign`, `pairKey(from, to)`, `callsignKey(callsign)` and
+  `callPairKey(from, to, callee_key)`.
 - **`wire/info_block.hpp`:**
   - `sealInfoBlock(content, key, block)` and `openInfoBlock`;
   - `infoBlockAccepts(block, &key)`, which fits `fec::InfoCheck`;
@@ -121,17 +122,29 @@ rounded up to 10 ms when packed.
 so a late answer to an earlier call cannot open a session. A retry repeats its call's frame
 exactly, seq included, so a receiver can combine the copies; a new call takes a new seq.
 
+**A call is sealed to the called callsign.** A frame names its stations by hash, and 24 bits do
+not name a station: N15TJZU hashes to W1AW's 0xEFFAA8. So every frame of a call is sealed with
+`callPairKey(from, to, callee_key)`: the pair key mixed (SplitMix64 of pair key << 32 | callee
+key, the low 32 bits) with the called station's `callsignKey`, a 32-bit key of its full callsign
+from the same FNV state as the hash under its own tag (SplitMix64 of FNV XOR "CALLEEKY", the low
+32 bits), so it is independent of the hash: a twin shares it at odds 2^-32. A call request
+(Connect, ShortConnect) is sealed to the station it calls; every other frame of the call (control,
+DATA, ACK) to the call's callee. Both ends hold the key from the first frame: the caller typed
+the callsign, and the callee is that station. A twin fails every check of the call as noise does,
+and a station of an earlier build, which seals with the pair key alone, fails at the Connect.
+`pairKey` alone still seals the OFDM descriptor: a twin may read one, and every frame then fails.
+
 **First contact.** A station that is in no session knows no peer, so it cannot seed the check with a
-pair key. `firstContactAccepts` (an InfoCheck whose context is the station's own hash) takes the
-sender from the candidate's bytes 3-5 and checks the CRC with `pairKey(sender, me)`. That is not
-circular: the key covers both hashes, so a block sealed for any other pair or direction fails like
+pair key. `firstContactAccepts` (an InfoCheck whose context is a `CalledStation`: the station's own
+hash and callsign key) takes the sender from the candidate's bytes 3-5 and checks the CRC with
+`callPairKey(sender, me, my callsign key)`. That is not circular: the key covers both hashes and
+this station's callsign, so a block sealed for any other pair, direction or callsign fails like
 noise, and the check further requires a Connect whose `to` is this station and whose callsign
 hashes to its sender. One candidate fixes its sender, so exactly one CRC value passes: on noise
 the false accept stays 2^-32 per check.
 
-What the check does not establish: freshness and identity beyond the hash. A retry, or an old call
-to this station, passes again (retries must), and two callsigns with the same 24-bit hash are one
-station to it. The pair key holds no nonce; `session` owns duplicates and freshness (the seq rule).
+What the check does not establish: freshness. A retry, or an old call to this station, passes again
+(retries must). The key holds no nonce; `session` owns duplicates and freshness (the seq rule).
 
 **The descriptor** is an ordinary short frame, seeded with the session's pair key like every other.
 Its receiver already knows bytes 0-8 (kind, both stations; seq is 0), and those 72 bits are
@@ -178,8 +191,8 @@ were in the first layout, #118). A frame repeated in a later slot or burst is bi
 the receiver soft-combines its copies (docs/design/link.md, W slots); every robust burst has W
 slots, so the receiver knows the count and the turn's end from the rung.
 
-Its block is sealed with the call's key, not the pair's: `dataKey(pairKey(the frame's sender, its
-receiver), the call's seq)` = `callKey(pair key, seq, 0x444B "DK")`, so a frame of an earlier call
+Its block is sealed with the call's key, not the pair's: `dataKey(callPairKey(the frame's sender,
+its receiver, the callee's callsign key), the call's seq)` = `callKey(that key, seq, 0x444B "DK")`, so a frame of an earlier call
 between the same stations fails like noise when the seqs differ (the seq stream's terms: Tone ACK
 block). `callKey(pair, seq, domain)` is SplitMix64 of domain << 48 | pair key << 16 | seq, the low
 32 bits; the ACK's is the same mixing under 0x414B "AK".
@@ -198,7 +211,8 @@ big-endian and whitened like every block's content:
 
 Then `CRC-24(whitened content) XOR (key & 0xFFFFFF)`, big-endian: CRC-24 with polynomial 0x864CFB,
 initial value 0xB704CE, not reflected, no final XOR ("123456789" gives 0x21CF02). `key` is the call's
-`ackKey(pairKey(the ACK's sender, the burst's sender), the call's seq)`: SplitMix64 of
+`ackKey(callPairKey(the ACK's sender, the burst's sender, the callee's callsign key), the call's
+seq)`: SplitMix64 of
 0x414B ("AK") << 48 | pair key << 16 | seq, the low 32 bits. Two calls between the same stations
 share a pair key, and the word's group and epoch restart with a call, so the pair key alone would
 accept an earlier call's ACK outright. The call's seq (its Connect's, echoed by the ConnectAck)

@@ -102,6 +102,10 @@ const char* kindName(engine::StationEventKind kind) {
             return "TransferFailed";
         case engine::StationEventKind::AckHeard:
             return "AckHeard";
+        case engine::StationEventKind::ControlSent:
+            return "ControlSent";
+        case engine::StationEventKind::PeerIdentified:
+            return "PeerIdentified";
         case engine::StationEventKind::RenderLate:
             return "RenderLate";
     }

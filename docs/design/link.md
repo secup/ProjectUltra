@@ -53,7 +53,8 @@ what the receiver and the sender know on the air (review on #120):
   missed), then new frames, so every seq in a burst lies within `W` of the oldest. Slots left over
   repeat the oldest unacknowledged frames, oldest first: bit-identical copies, free diversity. A
   burst with nothing due is not sent. One `TxJob{shape = RobustBurst}` (#128), every frame
-  `wire::packData`, then `sealInfoBlock` under `dataKey(pairKey(me, peer), the call's seq)`, then
+  `wire::packData`, then `sealInfoBlock` under `dataKey(callPairKey(me, peer, the callee's callsign
+  key), the call's seq)`, then
   fec-encoded for the rung.
 - **Header:** seq (16 bits, from 0 each call), the move epoch, `epoch_rebase` on a frame whose seq
   is the sender's window base after an epoch change, `partial` on the stream's last frame. No
@@ -76,7 +77,8 @@ what the receiver and the sender know on the air (review on #120):
   bit i = seq next + i held (i < 16); `type` Ack, or Close (below); `rung` = rate's command for
   the next burst (`kNoRung`: keep); `drive`; `move_epoch` = the epoch of the frames it acknowledges.
   The word is the receiver's whole state, so a lost ACK loses nothing the next one does not carry.
-- **Sealed** under `ackKey(pairKey(receiver, sender), the call's seq)` (wire.md).
+- **Sealed** under `ackKey(callPairKey(receiver, sender, the callee's callsign key), the call's
+  seq)` (wire.md).
 - **When:** `e` = the burst's chirp start + tx's full air length for its rung's shape and `W`
   (peak control's tail included), the same number on both ends: the sender's is its own burst's
   end, the receiver's comes from its chirp's evidence (`link::RungCommander::burst`) with the
@@ -343,9 +345,12 @@ Pure, on seqs, words and sample times: no audio, no waveform.
 - Progress across rung changes: each change (commanded or a step-down) restarts the sends, so a
   loss pattern that repeats (chirps missed at the upper rung, DATA lost at the lower) can cycle
   with no frame delivered; the bound is the link-lost timer (180 s of nothing from the peer) and
-  rate commanding up only on decoded frames. The fixtures do not run the timer: an engine test
-  must, across a burst, with which events refresh it on each end (an ACK sent is no evidence of
-  the peer's progress).
+  rate commanding up only on decoded frames. The timer across real bursts is pinned
+  (tests/engine/test_burst_link_lost.cpp, Codex): each end expires at the first receiver decision
+  past 180 s from the start of the peer's last qualifying frame (the caller's an answered ACK, the
+  answerer's a call-keyed DATA member, staged epochs included; both a Connect, ConnectAck or Ident
+  session accepted), and chirps alone, the ACKs they prompt and a station's own key-downs refresh
+  nothing.
 - The engine test Codex asked for: rate, `RungCommander`, `SenderTurns` and `ArqSender` driven
   together through a fade deeper than one step, the transmitted rung and mark fed back, delivery
   required before the send limit; again with a lost command and a spurious flipped mark. rate

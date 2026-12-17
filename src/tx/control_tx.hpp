@@ -3,6 +3,7 @@
 // Control frames as the air carries them: the one place that says which code carries a control
 // frame and how long a robust frame lasts, so session and rx never recompute either.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -13,6 +14,7 @@
 #include "fec/codec.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/info_block.hpp"
 
 namespace ultra::tx {
 
@@ -30,7 +32,18 @@ inline constexpr std::size_t kLongControlAirBits = 1296;
 // them (DQPSK's short frame: 656; spread's 672 and 1344).
 fec::CodeSpec controlCode(Modulation modulation, std::size_t content_bytes);
 
-// The short-call study codes on spread. An unassigned label has no code.
+// The short-call study codes on spread, one per assigned label. Each spread block carries 14 bits:
+// 16 or 24 whole blocks (both also whole bytes) for the same 16 content bytes and CRC.
+struct ShortCallCode {
+    wire::ControlCode choice;
+    fec::CodeSpec spec;
+};
+inline constexpr std::size_t kShortCallInfoBits = (wire::kShortContentBytes + wire::kCrcBytes) * 8;
+inline constexpr std::array<ShortCallCode, 2> kShortCallCodes{
+    {{wire::ControlCode::Bits224, fec::CodeSpec{kShortCallInfoBits, 224}},
+     {wire::ControlCode::Bits336, fec::CodeSpec{kShortCallInfoBits, 336}}}};
+
+// A label's code from the table; an unassigned label has none.
 std::optional<fec::CodeSpec> shortCallCode(wire::ControlCode choice);
 
 // For an actual frame. Only ShortConnect and ShortConnectAck take a choice, and both
@@ -38,9 +51,11 @@ std::optional<fec::CodeSpec> shortCallCode(wire::ControlCode choice);
 std::optional<fec::CodeSpec> controlCode(Modulation modulation, const wire::FrameBody& body,
                                          std::optional<wire::ControlCode> selection);
 
-// Packed, sealed with pairKey(from, to), encoded. No frame for an invalid choice.
+// Packed, sealed with callPairKey(from, to, callee_key) - `callee_key` the callsignKey of the
+// station the call is to (wire/station.hpp) - and encoded. No frame for an invalid choice.
 std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulation modulation,
-                                      std::optional<wire::ControlCode> selection);
+                                      std::optional<wire::ControlCode> selection,
+                                      std::uint32_t callee_key);
 
 // An OFDM burst's descriptor ready for TxJob::descriptor_air: `frame` (a Descriptor body, seq 0)
 // packed, sealed with pairKey(from, to) and encoded with ofdmDescriptorShape's code, the same on

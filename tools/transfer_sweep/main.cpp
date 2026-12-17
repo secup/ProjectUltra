@@ -5,6 +5,10 @@
 //   transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-hz 7.3]
 //                  [--clock-ppm 100] [--vox 0|1] [--file-bytes 1024] [--seeds 5] [--seed 1]
 //                  [--timeout-s 1800] [--jobs 1] [--require N]
+//   The short call study (docs/study/short_call) adds [--short-attempts C,R] (the short calls a
+//   caller and a station that only answers try; default 0,0), [--contention none|crossed|
+//   two_callers|two_calls|shared_hash] (scene.hpp), [--cell NAME] and [--outcomes FILE] (one CSV
+//   line per call per seed, study.hpp; exit 4 when it cannot be written).
 //   For OFDM add --arm hold|commands --rung N --out DIRECTORY [--geometry wide].
 //   Both arms run without receiver commands. OFDM seeds default to 1001-1005.
 //   Reserve 54201-55400 (rate.md). Default jobs are half the logical cores for OFDM.
@@ -40,6 +44,8 @@
 #include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/jobs.hpp"
 #include "transfer_sweep/run.hpp"
+#include "transfer_sweep/scene.hpp"
+#include "transfer_sweep/study.hpp"
 
 namespace ultra::sweep {
 
@@ -67,6 +73,23 @@ bool readSettings(Plan& plan, const Options& options) {
     read("require", plan.required, parseCount);
     plan.cell.radios.vox = vox == 1;
     plan.cell.file_bytes = bytes;
+    if (const auto found = options.find("short-attempts"); found != options.end()) {
+        const auto roles = parseList(found->second);
+        ok = ok && roles && roles->size() == 2;
+        for (std::size_t role = 0; ok && role < 2; ++role) {
+            const auto attempts = parseCount(roles->at(role));
+            ok = attempts && *attempts <= std::numeric_limits<int>::max();
+            plan.cell.short_attempts.at(role) = static_cast<int>(attempts.value_or(0));
+        }
+    }
+    if (const auto found = options.find("contention"); found != options.end()) {
+        const auto contention = contentionOf(found->second);
+        ok = ok && contention.has_value();
+        plan.cell.contention = contention.value_or(Contention::None);
+    }
+    if (const auto found = options.find("cell"); found != options.end()) plan.label = found->second;
+    if (const auto found = options.find("outcomes"); found != options.end())
+        plan.outcomes = found->second;
     // link's file stream carries the length in 32 bits.
     return ok && vox <= 1 && bytes > 0 && bytes <= std::numeric_limits<std::uint32_t>::max() &&
            plan.seeds > 0 && plan.jobs > 0 && plan.jobs <= kMaxJobs && plan.cell.timeout_s > 0.0 &&
@@ -249,23 +272,56 @@ std::uint64_t printRow(const Plan& plan, double snr, const std::vector<TransferR
     return tally.goodput.size();
 }
 
+// The study's columns for a cell, every input as the command line gave it.
+StudyCell studyCellOf(const Plan& plan, const TransferCell& cell) {
+    const auto text = [](double value) {
+        std::ostringstream out;
+        out << value;
+        return out.str();
+    };
+    return {.file_bytes = cell.file_bytes,
+            .cell = plan.label,
+            .channel = plan.fading_name,
+            .snr_db = text(cell.paths[0].snr_db),
+            .dial_hz = text(cell.radios.dial_hz),
+            .clock_ppm = text(cell.radios.clock_ppm),
+            .vox = cell.radios.vox,
+            .caller_short = cell.short_attempts[0],
+            .callee_short = cell.short_attempts[1],
+            .contention = cell.contention};
+}
+
 int sweep(const Plan& plan) {
+    StudyFile outcomes(plan.outcomes);
+    if (!outcomes.ok()) {
+        std::cerr << "transfer_sweep: --outcomes " << plan.outcomes << " cannot be appended\n";
+        return 4;
+    }
     printHeader();
     bool short_of_required = false;
     // The markdown rows' cells are A to B at one SNR both ways (configureCalls).
     for (const TransferCell& cell : plan.cells) {
         const double snr = cell.paths[0].snr_db;
-        const std::uint64_t delivered = printRow(plan, snr, runAll(cell, plan));
+        const std::vector<TransferResult> runs = runAll(cell, plan);
+        const std::uint64_t delivered = printRow(plan, snr, runs);
         short_of_required = short_of_required || delivered < plan.required;
+        for (std::size_t i = 0; i < runs.size(); ++i)
+            outcomes.write(studyCellOf(plan, cell), plan.first_seed + i, runs[i].calls);
+    }
+    outcomes.close();
+    if (!outcomes.ok()) {
+        std::cerr << "transfer_sweep: --outcomes " << plan.outcomes << " was not written whole\n";
+        return 4;
     }
     return short_of_required ? 3 : 0;
 }
 
 int run(const std::vector<std::string>& args) {
     static const std::set<std::string> known{
-        "snr-db", "fading",    "dial-hz",   "clock-ppm", "vox",     "file-bytes", "seeds",
-        "seed",   "jobs",      "timeout-s", "require",   "arm",     "rung",       "geometry",
-        "out",    "snr-ba-db", "direction", "level",     "level-ba"};
+        "snr-db",   "fading",         "dial-hz",    "clock-ppm", "vox",       "file-bytes",
+        "seeds",    "seed",           "jobs",       "timeout-s", "require",   "arm",
+        "rung",     "geometry",       "out",        "snr-ba-db", "direction", "level",
+        "level-ba", "short-attempts", "contention", "cell",      "outcomes"};
     const std::optional<Options> options = parseOptions(args, known);
     const std::variant<Plan, Refusal> plan =
         options ? planOf(*options)

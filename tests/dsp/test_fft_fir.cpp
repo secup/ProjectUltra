@@ -82,10 +82,15 @@ ULTRA_TEST(theDoubleFftRoundTripsAtDoublePrecision) {
     narrow_fft.inverse(narrow);
     double wide_error = 0.0;
     double narrow_error = 0.0;
+    std::size_t non_finite = 0;  // std::max drops a NaN, so the maxima alone would miss one
     for (std::size_t i = 0; i < kLength; ++i) {
-        wide_error = std::max(wide_error, std::abs(wide[i] - DoubleFft::Value(signal[i])));
-        narrow_error = std::max(narrow_error, static_cast<double>(std::abs(narrow[i] - signal[i])));
+        const double wide_i = std::abs(wide[i] - DoubleFft::Value(signal[i]));
+        const auto narrow_i = static_cast<double>(std::abs(narrow[i] - signal[i]));
+        non_finite += std::isfinite(wide_i) && std::isfinite(narrow_i) ? 0U : 1U;
+        wide_error = std::max(wide_error, wide_i);
+        narrow_error = std::max(narrow_error, narrow_i);
     }
+    CHECK(non_finite == 0);
     CHECK(wide_error < 1e-12);
     CHECK(narrow_error > 1e-9);
 }

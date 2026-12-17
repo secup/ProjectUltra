@@ -18,6 +18,62 @@ the central 95 % interval's `high_975` below zero. The separate `upper_95` is on
 Compare all limits before rounding. `ack_probe` and `ofdm_fer` report two-sided Wilson limits
 from `sweep::wilson`.
 
+### Short-call outcomes
+
+`python3 -I -B tools/sweep_common/short_call.py --state N FILE...` reads one study phase at a
+time. Keep fit and validation separate. It prints the questions present, with an explicit
+`PASS`, `FAIL` or `INCONCLUSIVE` for each. Exit 0 means a valid report, 1 invalid input and 2 bad
+usage. Save the starting state and stream map with it. Each interval takes the next state from N,
+in printed order (alphabetic cell, primary, then channel in AWGN, Good, Moderate, Poor order).
+Within each cell, sort seeds numerically before resampling whole seeds. The report gives the
+paired mean and central 95 % interval, experimental minus full.
+
+The `transfer_sweep --outcomes FILE` contract is one CSV row per call per run, LF, append,
+a header on a new file and exit 4 on a foreign header. The header is:
+
+```csv
+run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_short,contention,seed,call,delivered,time_s,fallback,short_done,same_setup,caller_identified,reached_intended,delivered_once,early_filesent,idle_60s,unintended_bytes,false_filesent,ident_rekeys,retries,airtime_caller_s,airtime_callee_s,f3_reading,f3_named,f3_sent,f3_decoded,f4_reading,f4_named,f4_sent,f4_decoded,burst1_rung,burst1_named,burst1_decoded
+```
+
+Pair on `file_bytes` (256 for Q3/Q4, 4096 for Q5), cell, seed and call. Each seed belongs to
+one trial across files. Both arms share it, as do calls 0 and 1 in contention. Within each arm,
+the two calls must share a `run` ID because they used the same simulated air. The full and
+experimental arms may have different run IDs.
+The full arm uses 00. The experiment uses 11 except for `mixed10_awgn_0` and `mixed01_awgn_0`
+(caller then callee). The other primary cells
+are `awgn_{m12,m6,0,10}`, `good_{m8,0,10}`, `moderate_{0,10}`, `poor_10` and
+`{vox,dial}_{awgn,good}_0`. Dial means 7.3 Hz and 100 ppm. Keying is `ptt` except for `vox`.
+Contention is `none` or one of `crossed`, `two_callers`, `two_calls`, `shared_hash`. Its cells
+use the mode without underscores followed by `_{awgn,good}_0`.
+
+- **Q3** uses the first 60 named 224 frames per channel and direction (3 or 4), by seed then call,
+  from short exchanges outside contention. Each frame has a bit-information reading, named and
+  sent codes (224 or 336) and decode flag. Leave all four empty for an absent frame. A different
+  code sent counts as a miss. After the main runs, `topup_<cell>` feeds both directions for Q3
+  alone, up to 1,000 extra runs total. At least 59 must decode.
+  Once all eligible cells have 20 main runs each, the reader checks each extra seed in order.
+  Fill AWGN, Good, Moderate and Poor in that order. In the first channel still short, sum the
+  named 224 counts for the directions still below 60. Use the cell with the highest sum, taking
+  the first in Q4 protocol order on a tie. Only the original 20 short-arm runs per cell set
+  these counts, including runs with no frame. Reconsider the choice when a direction fills.
+  The reader refuses a wrong source or a surplus run. On a partial main grid, it reports only
+  the main observations and Q3 cannot pass.
+- **Q4** needs 20 paired seeds in every cell. `delivered` includes all the first-message checks
+  from setup through idle. `time_s` runs from call placement to the caller's FileSent on air,
+  empty on failure. Cap at 300 s and charge failures 300 s. The table gives losses against full,
+  unsafe outcomes (unintended bytes or false FileSent), fallback count and mean paired cost
+  in seconds on fallback. Each arm reports failures, total keyed seconds per station, retries and
+  Ident re-keys. Any loss or unsafe outcome fails. Judge each contention call separately, average
+  both times within seed and keep contention out of the primary interval over the 16 two-station
+  cells. Read times in whole milliseconds. Both time and goodput use exact fractions through
+  resampling and ranking. An upper limit of zero fails the speed test.
+- **Q5** needs 92 decodes in the first 100 eligible first bursts per channel, in seed order.
+  Only a completed short exchange without fallback at a named rung qualifies. Leave the three
+  burst fields empty for an absent burst. Both file sizes can report a burst, but only the
+  4,096-byte transfers enter Q5. Goodput includes every transfer (32,768 bits divided by elapsed
+  seconds from call start, zero on failure). Its paired difference weights each two-station cell
+  in the channel equally.
+
 ## frame_probe
 
 Known robust frames over an analog path, real or simulated, without any protocol: both ends draw
@@ -566,7 +622,8 @@ Paths, below). A run counts **only when it is
 delivered**: B took a file equal to A's (`takeFile`), A had it acknowledged (`FileSent`), and
 neither end reported `TransferFailed` (nor A `CallFailed`), by the timeout. A handshake failure
 ends the run. After connection, wait for A's FileSent or failure and B's FileReceived, failure
-or disconnect, bounded by the timeout. Use StationCore's public API,
+or disconnect, then for both ends to hang up (at most `kIdleWithinS`, 60 s, after those verdicts),
+bounded by the timeout. The verdicts' times, not the run's end, make every reported time. Use StationCore's public API,
 `sendFile`, `takeFile`, `call`, `period` (through `sim::Air`) and `poll`.
 
 ```
@@ -599,6 +656,68 @@ naming what it refuses above the usage.
   N.
 - **In CI.** 150 bytes at 10 dB AWGN, one seed, delivered; and a misspelled option refused.
   The whole calls' path options (below) have their own.
+
+### The short call study
+
+`docs/study/short_call` runs its questions 3 to 5 here:
+
+```
+transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers|two_calls|shared_hash]
+               [--cell NAME] [--outcomes FILE]
+```
+
+- **`--short-attempts C,R`** sets `StationSettings::short_attempts`: C for every station that calls,
+  R for a station that only answers (its short calls answered need R > 0). Default `0,0`: the full
+  Connect alone. An arm is the pair: `1,1` and `0,0`, or a mixed `1,0` / `0,1`.
+- **The study passes `--timeout-s 300`,** its horizon (the tool's default, 1800 s, is M3's).
+- **`--contention`** (`scene.hpp`) puts more stations on the air, each calling at the air's start
+  with its own file (`callFile`: random bytes from the seed, each call its own stream):
+  - `crossed`: A and B call each other.
+  - `two_callers`: A and C both call B.
+  - `two_calls`: A calls B while C calls D.
+  - `shared_hash`: A calls B while C calls D, and D has B's 24-bit hash (`N15TJZU`, found by
+    search; a test pins it).
+  A and C send on the A-to-B path, B and D on the B-to-A path; every station hears every other,
+  each pair its own path.
+- **`--outcomes FILE`** appends one CSV line per call per seed (`study.hpp`, `kStudyHeader`; a
+  header starts a new file, a file of another header is refused and exits 4). The columns:
+  - The run: `run` (the run id), `file_bytes`, `cell` (`--cell`), `channel`, `snr_db`, `dial_hz`,
+    `clock_ppm`, `keying` (ptt|vox), `caller_short`, `callee_short`, `contention`, `seed`, `call`
+    (the scene's call index).
+  - Question 4's predicate: `delivered` (all the checks below, and the caller's FileSent). The
+    call is the caller's last Connected to the callee (a fallback's full Connect renews it) and the
+    callee's Connected at its seq. `same_setup` (those two agree on first rung and short code);
+    `caller_identified` (the callee's PeerIdentified for the caller at or before its first ACK,
+    its first FrameSent after Connected that no ControlSent shares); `reached_intended` (the
+    callee connected to the caller and no other station did); `delivered_once` (the callee took
+    the file exactly once); `early_filesent` (the caller's FileSent before the callee's
+    FileReceived, on the air); `idle_60s` (both ends' next Disconnected within 60 s of the caller's
+    FileSent); `unintended_bytes` (the file's bytes as any other station took them);
+    `false_filesent` (FileSent for a file the callee never took).
+  - `time_s`: the caller's FileSent on the air, when delivered (`%.3f`, whole milliseconds).
+  - `fallback` (a short attempt was set and a full Connect went out), `short_done` (the caller
+    connected through the short exchange), `ident_rekeys` (Idents past the first), `retries`
+    (call key-downs past the first), each station's `airtime_*_s` (its card's audio that was not
+    silence).
+  - Question 3: `f3_*` and `f4_*`, the reading the code was named from (`%.6f` bits per coded
+    bit: the callee's read of the call signature for frame 3, the caller's read of the answer for
+    frame 4), the code named and sent (air bits) and the decode. Empty when the frame never went.
+  - Question 5, from the caller's record: its first key-down carrying DATA after its Connected
+    (`FrameSent::data_frames` > 0). `burst1_rung` (the call's first rung, from Connected: frame 4
+    names it in a short call, `rate::shortAnswerRung`; a full Connect's is the stations'
+    configured rung), `burst1_named` (a short exchange set it) and `burst1_decoded` (the callee
+    decoded as many DATA members as it carried, repeats included, counting those that started on
+    the air between the caller's Connected and that key-down's end: sync start less the card's
+    input latency, on its clock). Members, not distinct frames: rate's pick claims a frame's decode
+    probability at the rung, each member one draw of it, and a repeat that rescues a lost copy
+    would hide a pick too bold. A burst the callee never found is sent and not decoded. Empty when
+    the caller sent none.
+- **Tests.** `test_transfer_sweep` scores hand-made event logs: a clean short call passes every
+  check with frames 3 and 4 read as above; a full Connect's proof before Connected counts; a
+  proof after the first ACK, another station's copy or Connected, a FileSent for a file never
+  taken, a fallback's retries and re-keyed Idents, a first burst the callee never found and a
+  hang-up past 60 s each fail what they should; a fallback's renewed setup pairs by seq. The scene
+  callsigns hash apart but the shared one.
 
 Measured (2026-12-13, v2 at 9ac48ebf, macOS, Release; seeds 1-20 per row, 1024 bytes). The rows,
 in order, are these invocations:

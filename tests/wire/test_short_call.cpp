@@ -48,7 +48,8 @@ void checkVector(const ControlFrame& frame, std::uint32_t expected_key, const Co
     sealInfoBlock(content, key, block);
     CHECK(block == expected);
     CHECK(infoBlockAccepts(block, &key) && !infoBlockAccepts(block, &other));
-    CHECK(!firstContactAccepts(block, &frame.to));
+    const CalledStation station{frame.to, key};  // a short block, whatever the station's key
+    CHECK(!firstContactAccepts(block, &station));
 }
 
 bool acceptedWith(Content content, std::size_t at, std::uint8_t value) {
