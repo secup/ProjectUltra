@@ -1038,10 +1038,13 @@ call start at a measured rung.
   ofdm_fer's frames over the robust curves' grid. Down shifts from every OFDM rung (a drop can
   leave any of them), each direction fitted on its own (weighted where its target decides, so a
   pair's two directions need not cancel). A four-channel mean with a channel missing (no weight
-  where its target decides) is refused, each pair's coverage printed.
-- **Checked before use**: `rate_curves.py predict --by carrier` across the boundary both ways,
-  each channel's predicted odds against the decoded share within its Wilson interval (as the robust
-  pairs, Validation); a pair that reads over or under is reported, not hidden.
+  where its target decides) is refused, each pair's coverage printed. The connect pick's shifts
+  from the Connect's chirp onto every rung's scale, the same way (`shift` with spread's frames read
+  by their chirp, `kChirpShiftDb`).
+- **Checked before use**: `rate_curves.py predict --by carrier` across the boundary both ways and
+  `predict --by chirp` from spread to every rung, each channel's predicted odds against the
+  decoded share within its Wilson interval (as the robust pairs, Validation); a pair that reads
+  over or under is reported, not hidden.
 - **Measured** (docs/study/s6_curves/RESULTS.md): DQPSK to rung 4 and every OFDM rung to spread
   pass; OFDM to DQPSK does not (the LTS reading floors near -9 dB, where DQPSK's decodes begin),
   nor spread to rung 4 (spread's carrier SNR saturates). Those two have no shift, so no odds: a

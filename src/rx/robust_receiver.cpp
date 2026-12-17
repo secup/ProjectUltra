@@ -196,10 +196,12 @@ bool RobustReceiver::advanceClosing(Candidate& candidate, bool ended,
 }
 
 bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
+    readOfdm(candidate, ended);
     if (!candidate.first_decided && !advanceFirst(candidate, ended, events)) {
         if (!candidate.ofdm) return readAhead(candidate, ended, events);
     }
-    if (candidate.ofdm) return advanceOfdm(candidate, ended, events);
+    if (candidate.robust_hypothesis && !weighHypotheses(candidate, ended, events)) return false;
+    if (candidate.ofdm) return advanceOfdm(candidate, events);
     return advanceMembers(candidate, ended, events);
 }
 
@@ -221,10 +223,12 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
     const double first = frameFirst(candidate.chirp);
     while (candidate.next_shape < shapes_.size()) {
         const RobustShape& shape = shapes_[candidate.next_shape];
-        // Fixed-rung OFDM replaces robust DATA only. A Connect retry or Disconnect
-        // can have the very same chirp and order as the expected burst.
-        const bool replaced = candidate.ofdm && isDataShape(shape.modulation, shape.code);
-        if (replaced || !decodable(candidate.expected, shape.code)) {
+        // Under an OFDM anchor a DATA shape waits for the descriptor's verdict (advance reads the
+        // burst first, to the stream's end when it has ended).
+        if (candidate.ofdm && isDataShape(shape.modulation, shape.code) &&
+            candidate.ahead.empty() && !ended)
+            return false;
+        if (!decodable(candidate.expected, shape.code) || !readableUnderAnchor(candidate, shape)) {
             ++candidate.next_shape;
             continue;
         }
@@ -236,8 +240,12 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
     }
     candidate.first_decided = true;
     // A shared chirp alone cannot rule out a weak control. Its copies stay provisional
-    // while the OFDM members are being read.
-    if (candidate.ofdm) return true;
+    // while the OFDM members are being read, and the robust burst the chirp's order names may
+    // still be on the air with its first member lost.
+    if (candidate.ofdm) {
+        holdRobustHypothesis(candidate);
+        return true;
+    }
     // Refused as every shape: its readings stay for later copies. A frame that decodes, or lies
     // inside one that did, withdraws them (above): they are another shape's misreadings, and kept
     // they would push real copies out of the combiner.
@@ -263,23 +271,28 @@ void RobustReceiver::tryFirstShape(Candidate& candidate, double length,
                                     static_cast<SampleTime>(std::ceil(length))});
         combiner_.forget(candidate.held);
         candidate.first_decided = true;
-        if (candidate.ofdm)
-            candidate.ofdm.reset();  // a control CRC wins over every provisional member
-        else
-            openBurst(candidate, &event);
+        if (candidate.ofdm) {
+            // A robust CRC wins over every provisional OFDM reading: a control's, or the first
+            // frame of a robust burst headed in the OFDM order (robustUnderAnchor).
+            candidate.ofdm.reset();
+            candidate.ahead.clear();
+        }
+        openBurst(candidate, &event);
         if (candidate.members > 1) timeMember(candidate, event, 0);
         events.push_back(std::move(event));
         releaseAhead(candidate, events);
         return;
     }
-    if (candidate.ofdm) return;
+    // Kept under an anchor too: reported only if a member of the robust burst decodes
+    // (weighHypotheses).
     candidate.tried.push_back({.modulation = event.modulation,
                                .code = event.code,
                                .carrier_snr_db = event.evidence.carrier_snr_db,
                                .bit_information = event.evidence.bit_information});
     const bool resembles_more =
         !candidate.best || event.evidence.carrier_snr_db > candidate.best->evidence.carrier_snr_db;
-    if (namedBurst(candidate) ? tried == candidate.member_shape : resembles_more)
+    const std::optional<BurstExpectation>& named = namedBurst(candidate);
+    if (named ? sameShape(shapes_[tried], named->member) : resembles_more)
         candidate.best = std::move(event);
 }
 

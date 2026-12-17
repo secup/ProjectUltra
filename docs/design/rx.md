@@ -475,8 +475,9 @@ known bits. Against the slowest station's decode bound, 18,144 samples, the wors
 over. The timed build's loaded Good -11 dB point read one push of 1.07-1.24 s in all four processes
 at once, which neither the shipped build at the same seeds (71.4 ms) nor any timed pass (4.27 ms)
 did: it is that build's own output, a line per pass from four processes at once, not decoding, and
-is left out. A robust candidate never carries an OFDM read: under an OFDM burst's chirp the receiver
-skips the robust DATA shapes (`candidate.ofdm`). The two costs join the slowest station's decode
+is left out. A robust candidate carries an OFDM read only after a lost descriptor: under an OFDM
+burst's chirp the receiver reads a robust DATA shape only once the descriptor is lost, and only one
+the expectation lists (Robust bursts in the OFDM order, below), so a heard OFDM burst costs none. The two costs join the slowest station's decode
 costs (engine), and the passes are capped by work as the OFDM re-read is (Read budget, below): the
 first reading always runs; the other CFO's reading (a read), a join's decode and every later pass
 (a pass each) run only while what the frame spent and their own cost fit B(m), from settings, never
@@ -1549,6 +1550,33 @@ and reads ahead as samples arrive. A valid control CRC releases just that contro
 Otherwise one descriptor verdict precedes W DATA verdicts, numbered from zero. Only the
 last DATA slot closes the burst. Repeated sequences occupy their own places and decode
 independently.
+
+**Robust bursts in the OFDM order.** A sender that steps down across the boundary on its own after
+unheard turns (rate.md, The crossing and the connect pick) flips its mark at each change that
+touches a robust rung, so after 4 -> 3 -> 2 with 3 unheard its rung-2 burst arrives in the order
+the receiver's OFDM anchor expects. The chirp's own frame is therefore also read as each robust
+DATA shape the expectation lists (`other_bursts`, a named or the other order's burst), but only
+once the descriptor's verdict is in and lost: a decoded descriptor rules the shapes out, so a heard
+OFDM burst pays no robust read, and neither does a returning OFDM burst on the same mark; the
+reads wait for the verdict (the descriptor's 47,040 samples and its read). A robust CRC there wins as a control's does: the OFDM readings are dropped and the
+burst is read as that shape's (its members at its places). Refused, its readings are held with the
+controls' and withdrawn when a member decodes. The burst's events then wait for the longest listed
+DATA shape too (decisionLag). With the chirp's own frame refused as every listed shape as well
+(the step-down burst's first member lost), two readings stay open: the anchor's members, and the
+robust burst the chirp's order names (link names the step-down rung there), its later members read
+at its places as a named burst's are after a lost first member. The first member of either that
+decodes decides: a robust one drops the anchor's readings and reports the burst as robust, its
+first frame lost as the named shape (its readings held for the retry), then its members; an OFDM
+one drops the robust readings and their holds. A robust burst read to its last place with none
+decoded leaves the anchor's readings, so the anchor's events wait for the robust burst's places,
+until a member of either decodes. Those members cost one robust read each, only on a burst whose
+descriptor and first robust read were both lost. The robust members are evidence; whether they
+deliver or are only staged (their epoch's origin was the lost first frame) is link's and ARQ's
+(Codex on #332). `test_ofdm_crossing.cpp` reads a rung-2 burst under the anchor, not
+when unlisted; a heard OFDM burst's work and events equal those without the listing; a real
+burst whose descriptor is erased keeps every member, with the step-down named or only listed; and a
+step-down burst with its first member erased keeps its later members when named (the anchor's
+readings when not).
 
 The engine supplies the same descriptor shape and code to the receiver as to the transmitter.
 The descriptor is a 160-bit short block coded to 648 bits on QPSK rung 4. The decoder

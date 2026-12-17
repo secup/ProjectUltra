@@ -84,11 +84,22 @@ SampleTime turnSamples(RungCode rung, SampleTime sender_deaf_after, SampleTime a
     return fullBurstSamples(rung) + std::max(acker_ready, decided);
 }
 
-double fullRateBps(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after) {
-    const std::size_t payload_bits =
-        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung))) * 8;
-    const double bits = static_cast<double>(dataWindow(rung) * payload_bits);
-    return bits * kSampleRateHz /
+const tx::AckShape* unprovenAckShape(RungCode highest) {
+    if (highest == kNoRung) return nullptr;
+    const tx::AckShape& shape = tx::ackShapeFor(highest);
+    const SampleTime end = chirpToEndSamples(highest);
+    for (const Rung& rung : kRungs)
+        if (rung.code.value < highest.value &&
+            (tx::ackShapeFor(rung.code).code != shape.code || chirpToEndSamples(rung.code) != end))
+            return nullptr;
+    return &shape;
+}
+
+double fullRate(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after) {
+    const std::size_t frame_bytes =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung)));
+    const double bytes = static_cast<double>(dataWindow(rung) * frame_bytes);
+    return bytes * kSampleRateHz /
            static_cast<double>(turnSamples(rung, sender_deaf_after, acker_deaf_after));
 }
 

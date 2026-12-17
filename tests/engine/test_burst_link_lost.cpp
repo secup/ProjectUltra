@@ -120,7 +120,7 @@ ULTRA_TEST(aSilentTransferExpiresFromEachPeersLastSignalStart) {
     checkExpiry(b, call.data, b_failed, call.answerer.decode_bound);
 }
 
-ULTRA_TEST(chirpsAndTheAcksTheyPromptDoNotRenewTheDataTimer) {
+ULTRA_TEST(chirpsAloneDoNotRenewTheDataTimer) {
     Transfer call;
     const bool ready = call.exchange();
     CHECK(ready);
@@ -133,11 +133,11 @@ ULTRA_TEST(chirpsAndTheAcksTheyPromptDoNotRenewTheDataTimer) {
     const SampleTime limit = call.data + kLinkLost + kMaxBurstSamples;
     while (call.air.at < limit && !b.saw(Event::TransferFailed))
         path.advance(a, b, call.air);
-    // A hears answers but retires no new frame. Its sends run out first. B hears
-    // chirps and sends ACKs, neither of which proves even one new DATA decode.
-    CHECK(b.sent > sent + 1 && a.answered > 2);
+    // B hears chirps and nothing proves their rung, so it answers none (link.md, The reply must
+    // fit) and A hears no answer. A chirp proves no new DATA decode: B's timer runs out from the
+    // last one.
+    CHECK(b.sent == sent && a.answered == 1);
     CHECK(b.decoded == decoded);
-    CHECK(a.failed_why == std::vector<TransferEnd>{TransferEnd::SendsSpent});
     checkExpiry(b, call.data, call.air.at, call.answerer.decode_bound);
 }
 
