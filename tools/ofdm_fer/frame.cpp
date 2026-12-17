@@ -295,6 +295,7 @@ FrameResult FrameRunner::run(std::uint64_t seed) {
                        .iterations = 0,
                        .es_n0_db = received.es_n0_db,
                        .evm_db = received.evm_db};
+    result.carrier_snr_db = phy::ltsCarrierSnrDb(lts, phy::noisePerCarrier(lts));
     // A frame whose LTS pair was not heard, or gave no noise reading, is lost here.
     if (!lts.heard) return result;
     Heard heard{.cells = &cells,

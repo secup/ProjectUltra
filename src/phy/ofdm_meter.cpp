@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <limits>
 #include <numeric>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include "phy/ofdm_rx.hpp"
+#include "phy/symbol_grid.hpp"
 
 namespace ultra::phy {
 
@@ -216,6 +218,18 @@ NoiseReading ltsNoiseReading(const LtsReading& lts) {
 
 std::vector<double> noisePerCarrier(const LtsReading& lts) {
     return ltsNoiseReading(lts).noise;
+}
+
+double ltsCarrierSnrDb(const LtsReading& lts, std::span<const double> noise) {
+    constexpr double kNone = -std::numeric_limits<double>::infinity();
+    if (!lts.heard || noise.empty() || noise.size() != lts.channel.size()) return kNone;
+    double signal = 0.0;
+    double floor = 0.0;
+    for (std::size_t c = 0; c < noise.size(); ++c) {
+        signal += static_cast<double>(std::norm(lts.channel[c])) - noise[c] / 2.0;
+        floor += noise[c];
+    }
+    return carrierSnrDb(signal, floor);
 }
 
 }  // namespace ultra::phy

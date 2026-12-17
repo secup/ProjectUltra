@@ -36,8 +36,9 @@ Outcomes::Outcomes(const std::string& path, const std::string& reliability_path)
 Outcomes::~Outcomes() = default;
 
 void Outcomes::write(const OutcomePoint& point, std::span<const std::uint8_t> frames,
-                     std::uint64_t first_seed) {
-    outcomes_.write(point, frames, first_seed);
+                     std::uint64_t first_seed,
+                     std::span<const std::optional<sweep::FrameReading>> readings) {
+    outcomes_.write(point, frames, first_seed, readings);
 }
 
 void Outcomes::writeReliability(const OutcomePoint& point,
