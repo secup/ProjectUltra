@@ -106,30 +106,56 @@ void checkThermal(const Geometry& g) {
     }
 }
 
-// For iid proper Gaussian noise, x = 2 |b^H a| / P has x^2 ~ Beta(1,K-1/2).
-// The unweighted fit aligns the sum, so D/P = (1-x)/2. Include the mass
-// at no reading by counting it in every nonnegative threshold.
-double nullQuantile(double k, double p) {
-    const double x = std::sqrt(-std::expm1(std::log1p(-p) / (k - .5)));
-    return ((1. + x) / (test::noiseRestoration(k) * (1. - x)) - 1.) / 2.;
+// For iid proper Gaussian noise, x = 2 |b^H a| / P has x^2 ~ Beta(1,K-1/2). The unweighted fit
+// aligns the sum, so D/P = (1-x)/2, and white noise reads flat, N = d D / K on every carrier. The
+// meter's signal squared over P^2 is then x^2/4 - d(1-x)/(2K) + d^2 (1-x)^2/(4K) (|Z| = x P / 2,
+// sum power_c = P / 2) and its ratio 2 (S/P) / (d (1-x)), increasing in x; no reading where the
+// signal squared is at or below 0, x at or below the root x0.
+double nullRatio(double x, double k) {
+    const double d = test::noiseRestoration(k);
+    const double squared =
+        x * x / 4. - d * (1. - x) / (2. * k) + d * d * (1. - x) * (1. - x) / (4. * k);
+    return squared > 0. ? 2. * std::sqrt(squared) / (d * (1. - x)) : 0.;
 }
 
+double nullQuantile(double k, double p) {
+    return nullRatio(std::sqrt(-std::expm1(std::log1p(-p) / (k - .5))), k);
+}
+
+// The chance of no reading: x at or below x0, the root in (0, 1) of (K + d^2) u^2 - 2 (K + d) u
+// + K = 0 in u = 1 - x.
+double noneChance(double k) {
+    const double d = test::noiseRestoration(k);
+    const double u = ((k + d) - std::sqrt(d * (2. * k + d - k * d))) / (k + d * d);
+    const double x0 = 1. - u;
+    return -std::expm1((k - .5) * std::log1p(-x0 * x0));
+}
+
+// The readings at no signal against the law: the share with no reading, and below the cuts at a
+// quarter, a half and three quarters of the readings' share beyond it.
 struct Counts {
     std::array<std::size_t, 3> below{};
     std::size_t none = 0;
 
+    static double cut(double k, std::size_t i) {
+        const double none = noneChance(k);
+        return none + (1. - none) * static_cast<double>(i + 1) / 4.;
+    }
+
     void add(double ratio, double k) {
         if (ratio == 0.) ++none;
         for (std::size_t i = 0; i < below.size(); ++i)
-            if (ratio <= nullQuantile(k, static_cast<double>(i + 1) / 4.)) ++below[i];
+            if (ratio <= nullQuantile(k, cut(k, i))) ++below[i];
     }
 };
 
-void checkQuartiles(const Counts& counts, double n) {
-    for (std::size_t i = 0; i < counts.below.size(); ++i) {
-        const double p = static_cast<double>(i + 1) / 4.;
-        CHECK_NEAR(static_cast<double>(counts.below[i]), n * p, 5. * std::sqrt(n * p * (1. - p)));
-    }
+void checkQuartiles(const Counts& counts, double n, double k) {
+    const auto near = [n](std::size_t count, double p) {
+        CHECK_NEAR(static_cast<double>(count), n * p, 5. * std::sqrt(n * p * (1. - p)));
+    };
+    near(counts.none, noneChance(k));
+    for (std::size_t i = 0; i < counts.below.size(); ++i)
+        near(counts.below[i], Counts::cut(k, i));
 }
 
 void checkWeak(const Geometry& g) {
@@ -146,18 +172,20 @@ void checkWeak(const Geometry& g) {
     for (int i = 0; i < kTrials; ++i) {
         const auto trial = repeated(frame.tables, fft, white, 0.);
         const double x = trial.pair.coherence();
-        ideal.add(std::max(0., ((1. + x) / (test::noiseRestoration(k) * (1. - x)) - 1.) / 2.), k);
+        ideal.add(nullRatio(x, k), k);
         weighted.add(test::verifyMeter(frame, trial).ratio, k);
         band.add(test::verifyMeter(frame, filtered(g, fft, real, filter)).ratio, k);
     }
     // The law is exact for the unweighted reference. Test the actual meter's
     // compatibility at the same binomial resolution separately in both paths.
     for (const auto& counts : {ideal, weighted, band}) {
-        checkQuartiles(counts, kTrials);
+        checkQuartiles(counts, kTrials, k);
         std::printf(
-            "LTS noise %zu carriers, ideal median %.3f dB, none %zu, quartiles %zu %zu %zu / %d\n",
-            g.carriers, dbFromPowerRatio(nullQuantile(k, .5)), counts.none, counts.below[0],
-            counts.below[1], counts.below[2], kTrials);
+            "LTS noise %zu carriers, none %zu (law %.1f), readings' median %.3f dB, cuts %zu %zu "
+            "%zu / %d\n",
+            g.carriers, counts.none, noneChance(k) * kTrials,
+            dbFromPowerRatio(nullQuantile(k, Counts::cut(k, 1))), counts.below[0], counts.below[1],
+            counts.below[2], kTrials);
     }
 }
 
