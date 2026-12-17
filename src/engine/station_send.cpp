@@ -27,6 +27,8 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
     heard.evidence.start = event.start;
     heard.evidence.carrier_snr_db = event.carrier_snr_db;
     heard.evidence.chirp_strength = event.sync;
+    heard.ack_early = event.early;
+    heard.ack_attempts = static_cast<std::uint32_t>(event.attempts);
     if (event.decoded && pastLinkLost(airOf(event.start))) {
         traceAnswer(turn, at, TraceDisposition::Expired, event);
         emit(heard);

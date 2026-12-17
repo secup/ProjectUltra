@@ -6,6 +6,18 @@ option(ULTRA_TSAN "Build with ThreadSanitizer" OFF)
 # The long air-session tests at a sanitizer's length (tests/check.hpp, kSanitizerSized): on with
 # either sanitizer; on its own, it runs those lengths without one, to measure or debug them.
 option(ULTRA_SANITIZER_SIZED "Run the long tests at their sanitizer length" OFF)
+# The sanitizer options instrument through the gcc/clang flags. MSVC has no UndefinedBehaviorSanitizer
+# or ThreadSanitizer, so an MSVC build that asked for one would be sized for a sanitizer and carry
+# none. An MSVC address-sanitizer build adds /fsanitize=address itself, through CXXFLAGS (which
+# keeps MSVC's default flags; setting CMAKE_CXX_FLAGS replaces them), from a developer prompt (the
+# ASan libraries on LIB; Visual Studio's C++ AddressSanitizer component installed), with
+# ULTRA_SANITIZER_SIZED.
+if(MSVC AND (ULTRA_SANITIZE OR ULTRA_TSAN))
+  message(FATAL_ERROR "ULTRA_SANITIZE and ULTRA_TSAN need gcc or clang. For AddressSanitizer on "
+                      "MSVC, install Visual Studio's C++ AddressSanitizer component and configure "
+                      "a fresh build tree from a developer prompt with the environment "
+                      "CXXFLAGS=/fsanitize=address and -DULTRA_SANITIZER_SIZED=ON")
+endif()
 
 # A designated initializer names every field that has no default (clang 19 and later): a field
 # left out is silently zero, as an ACK window's code once was in a test (an invalid code, caught
@@ -27,12 +39,12 @@ function(ultra_apply_standards target)
       target_compile_options(${target} PRIVATE -Wmissing-designated-field-initializers)
     endif()
   endif()
-  if(ULTRA_SANITIZE AND NOT MSVC)
+  if(ULTRA_SANITIZE)
     target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer
                                              -fno-sanitize-recover=all)
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)
   endif()
-  if(ULTRA_TSAN AND NOT MSVC)
+  if(ULTRA_TSAN)
     target_compile_options(${target} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=thread)
   endif()

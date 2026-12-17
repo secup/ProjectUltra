@@ -26,7 +26,7 @@ Observation kindOf(const engine::StationEvent& event) {
         case Kind::Disconnected:
             return Observation::Disconnected;
         case Kind::FrameSent:
-            return Observation::Sent;
+            return event.data_frames > 0 ? Observation::DataSent : Observation::Sent;
         case Kind::FileSent:
             return Observation::FileSent;
         case Kind::FileReceived:
@@ -81,7 +81,9 @@ void writePrefix(std::ostream& out, const Record& event) {
 }  // namespace
 
 Record observe(const engine::StationEvent& event, char station) {
-    return {event.at, station, kindOf(event)};
+    const auto kind = kindOf(event);
+    const bool has_rung = kind == Observation::DataSent || kind == Observation::Descriptor;
+    return {event.at, station, kind, has_rung ? event.data_rung : kNoRung};
 }
 
 std::string rungHistogram(std::span<const Record> records) {

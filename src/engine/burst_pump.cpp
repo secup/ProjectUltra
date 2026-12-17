@@ -12,12 +12,13 @@
 namespace ultra::engine {
 
 BurstPump::BurstPump(tx::OfdmJobFeed feed, audio::KeyDownAudio* audio, PumpTiming timing,
-                     const std::atomic<SampleTime>* card)
+                     const std::atomic<SampleTime>* card, const std::atomic<bool>* stopping)
     : feed_(std::move(feed)),
       stream_(feed_.peak(), feed_.geometry(), tx::ofdmBurstTaps(feed_.geometry())),
       audio_(audio),
       timing_(timing),
-      card_(card) {
+      card_(card),
+      stopping_(stopping) {
     assert(audio_ != nullptr && audio_->published() == timing_.lead_in);
     assert(audio_->capacity() == timing_.lead_in + feed_.samples());
 }
@@ -38,7 +39,8 @@ void BurstPump::renderNext() {
     // plus a period. A harness's stall holds the render until the card has moved its cost.
     const SampleTime began = card_->load(std::memory_order_acquire);
     stream_.add(feed_.next());
-    while (stalled && card_->load(std::memory_order_acquire) - began < timing_.stall->cost)
+    while (stalled && card_->load(std::memory_order_acquire) - began < timing_.stall->cost &&
+           (stopping_ == nullptr || !stopping_->load(std::memory_order_acquire)))
         std::this_thread::yield();
     const SampleTime took = card_->load(std::memory_order_acquire) - began + timing_.period;
     slowest_ = std::max(slowest_, took);
@@ -57,6 +59,7 @@ void BurstPump::end(bool stopped) {
 
 void BurstPump::pump(SampleTime now) {
     modelled_ = std::max(modelled_, now);
+    step_end_ = now + timing_.period;
     while (!done_) {
         tx::BurstStream::Next next = stream_.next();
         if (next.step == tx::BurstStream::Step::Wait) {
@@ -70,9 +73,14 @@ void BurstPump::pump(SampleTime now) {
                 timing_.audio_start + static_cast<SampleTime>(audio_->published());
             if (position() + timing_.frame_bound + timing_.margin > runs_out) {
                 next = {.step = tx::BurstStream::Step::Stop, .samples = stream_.stop()};
-            } else {
+            } else if (position() < step_end_) {
                 renderNext();
                 continue;
+            } else {
+                // This step's time is spent: the render goes on at the next, from where it is
+                // (Inline: the modelled clock carries over), so the renders follow one another
+                // as in one call and the first step hands the key-down to Playout.
+                return;
             }
         }
         const bool appended = audio_->append(next.samples);

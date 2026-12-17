@@ -163,7 +163,8 @@ enum class StationEventKind : std::uint8_t {
     // (decoded, accepted under the call's key, usable by ARQ). evidence: start (the ACK's timed
     // sync start in the capture stream, not the rendered audio's; 0 with carrier_snr_db -inf for a
     // window set too late to search, a local fault, no RF reading), carrier_snr_db and
-    // chirp_strength (the sync's tone energy over the noise); the rest unset. No modulation.
+    // chirp_strength (the sync's tone energy over the noise), and the receiver's path to it
+    // (ack_early, ack_attempts); the rest unset. No modulation.
     AckHeard,
     // A control frame left the air (`at` is its end): its kind (`control`), the station it went to
     // (`peer`, as queued: a Disconnect still on its way after a redial names the old call's), and
@@ -216,7 +217,11 @@ struct StationEvent {
     rx::RxEventKind frame_kind;
     Modulation modulation;
     rx::FrameEvidence evidence;
-    bool ack_answered;         // AckHeard's
+    bool ack_answered;  // AckHeard's
+    // AckHeard's: decided before the window's latest (at a sync's word end), and the window's
+    // decodes (rx::AckEvent's early and attempts).
+    bool ack_early;
+    std::uint32_t ack_attempts;
     TransferEnd transfer_end;  // TransferFailed's
     fec::CodeSpec code;        // FrameHeard's: the code rx read it at, decoded or not
     // FrameHeard's, a decoded short-call frame that names the next one's code: the answer

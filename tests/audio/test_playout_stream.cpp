@@ -206,6 +206,36 @@ ULTRA_TEST(aKeyDownClosedEmptyEndsCleanlyWithAnEmptySpan) {
     CHECK(report.planned_end == 3000);
 }
 
+ULTRA_TEST(aVoxKeyDownClosedAfterItsLeadInSendsTheToneAndNoFrame) {
+    // A streamed burst under VOX stopped before its first core: its whole 500-sample lead-in
+    // published, then closed. The tone keys the radio and ends cleanly where the frames would
+    // start: an empty frame span, no sample missing, the radio hanging from the tone's end.
+    const KeyingTiming vox{.method = KeyingMethod::Vox,
+                           .output_latency = 0,
+                           .input_latency = 0,
+                           .command_latency = 0,
+                           .tx_delay = 0,
+                           .ptt_tail = 0,
+                           .vox_attack = 300,
+                           .vox_hang = 2400,
+                           .rx_recovery = 960};
+    auto audio = std::make_unique<KeyDownAudio>(std::size_t{1300});
+    KeyDownAudio* writer = audio.get();
+    CHECK(writer->append(std::vector<float>(500, 0.25F)));
+    writer->close();
+    CHECK(writer->size() == 500);
+    Playout playout(vox, 2);
+    CHECK(playout.submit({.not_before = 1200, .lead_in = 500, .audio = std::move(audio)}));
+    const Run run = play(playout, 12);
+    CHECK(firstNonZero(run.air) == 700 && run.air[1199] == 0.25F && run.air[1200] == 0.0F);
+    KeyDownReport report{};
+    CHECK(playout.takeReport(report));
+    CHECK(!report.first_missing);
+    CHECK(report.frame_start == 1200 && report.frame_end == 1200);
+    CHECK(report.planned_end == 1200 + 800);
+    CHECK(report.released == 1200 + 2400 && report.hears_again == 1200 + 2400 + 960);
+}
+
 ULTRA_TEST(aFirstPrefixMissingWhenDueSendsNothing) {
     // Nothing published when the frames are due: no sample reaches the air, and the release
     // follows from the key-down's start.

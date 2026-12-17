@@ -300,7 +300,9 @@ progress never decides it. Both receivers' events are published before the progr
 **Activity is not progress** (Codex on #141). Link lost (180 s with nothing from the peer) ends a
 silent call. It counts, on the sample clock from the qualifying frame's air time, only this call's
 evidence in its own direction: at the caller an ACK that answered its burst (`acked` true), at the
-answerer a DATA member of the call and epoch or a control frame session accepted. Churn is not
+answerer a DATA member of the call (any epoch: a member of an epoch not yet adopted is staged, and
+still the peer's, sealed under the call's key) or a control frame session accepted (its Ident
+included: `CallControl::lastPeerStart`). Churn is not
 silence: a loss pattern that keeps changing rungs can keep both ends hearing each other with
 nothing new delivered, and then expire one end's timer and not the other's. That bound is link's,
 on progress: a limit on turns with no frame newly retired (the caller) or delivered (the
@@ -469,6 +471,15 @@ at a time (`tx::OfdmJobFeed`: the head, then the members, through the render cac
 `tx::BurstStream`, handing each certified core to the key-down's audio, at keying and at every
 control step until the burst is out or stopped.
 
+- **A step's render** (one path, Inline and Threads). Each call renders while the render's
+  position (the card's under Threads, the modelled card's Inline) is inside the step, `now` plus a
+  period, then returns; the next step goes on from there. So the key-down reaches Playout at the
+  step that keys it with its first cores, and a later member's render never holds the burst back
+  from the card. Inline's renders follow one another as in one call (the modelled clock carries
+  over), so its logs are the batch timeline's: the stream A/B below re-ran byte-identical (28 of 28
+  files). Rendering a frame only when the card needs it would not do: a station rendering slower
+  than air time loses the lead its first frames build.
+
 - **When the frames may start** (`streamedFramesReady`): every core c must be released a margin
   (two periods: a control step and the card's) before the card reaches it, after rendering the
   frames through its end plus the stream's lookahead (`tx::streamLookahead`) at a frame's render
@@ -477,7 +488,8 @@ control step until the burst is out or stopped.
 - **The deadline.** Before each render the pump checks that the released audio outlasts the
   render and the margin; if not, it appends the stream's armed stop (precomputed: free) and
   closes the key-down. The card never finds a sample missing; a key-down closed before its first
-  core ends cleanly with an empty frame span (audio.md).
+  core ends cleanly with an empty frame span (audio.md), its VOX lead-in played whole. A shutdown
+  ends a stalled render's wait.
 - **The turn is the announced one.** A stopped burst's span up to its announced end
   (`KeyDownReport::planned_end`) is still this station's turn: the peer heard the descriptor and
   waits for that end. The ACK window opens there and nothing of ours keys before it
@@ -506,7 +518,11 @@ frames keeps up with the rest; only a stall does.
 In Threads (`test_station_stream_threads.cpp`, two threaded stations over sim::Air paced to the
 wall clock, cards that never wait for their stations): a head stalled three times the bound on the
 card's clock stops its burst, the next is scheduled at the measured render and goes whole, and the
-bound is back at the declaration after it; no underrun, no dropped sample.
+bound is back at the declaration after it; no underrun, no dropped sample. A member stalled 2 s
+on the card's clock, past the answer envelope, stops nothing: the burst is on the card before the
+stall ends and starts 13,440 samples after A's Connected. Handed over only once rendered whole, it
+started 144,240 after, past the envelope (Playout keys a late key-down at once, and the transfer
+still completes: only the start shows it).
 
 The A/B against the batch burst (`transfer_sweep --arm hold`, seeds 75801-75805, 9000 bytes,
 rungs 4 and 9 at AWGN 20 and Good 20): every call delivered in both builds (20 of 20 each). Each
