@@ -60,20 +60,9 @@ inline dsp::Complex sentCell(const OfdmTables& tables, std::span<const std::uint
                              std::size_t s, std::size_t c) {
     if (s < kLtsSymbols) return tables.lts[c];
     const std::size_t data = s - kLtsSymbols;
-    const bool pilot = isPilot(tables.shape, data, c);
-    // Data cells before this one: count them to find its bits.
-    std::size_t index = 0;
-    for (std::size_t t = 0; t <= data; ++t)
-        for (std::size_t k = 0; k < (t == data ? c : tables.shape.geometry.carriers); ++k)
-            index += isPilot(tables.shape, t, k) ? 0 : 1;
-    const std::size_t bits = tables.constellation.bits;
-    if (pilot || index * bits >= tables.shape.air_bits)
-        return knownCell(tables.constellation, data, c, pilot);
-    std::size_t label = 0;
-    for (std::size_t b = index * bits; b < (index + 1) * bits; ++b)
-        label =
-            (label << 1U) | (b < tables.shape.air_bits ? static_cast<unsigned>(bitOf(air, b)) : 0U);
-    return tables.constellation.points[label];
+    const std::int32_t role = tables.roles[data * tables.shape.geometry.carriers + c];
+    return role >= 0 ? dataCellPoint(tables, air, static_cast<std::size_t>(role))
+                     : knownCell(tables.constellation, data, c, role == kPilotCell);
 }
 
 // Every value finite: checked before a summary, since a max over values skips a NaN that is not

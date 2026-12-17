@@ -147,7 +147,7 @@ std::vector<phy::DataSymbol> knownData(const phy::OfdmTables& tables, const fec:
                                        std::span<const std::uint8_t> info) {
     std::vector<std::uint8_t> air((tables.shape.air_bits + 7) / 8);
     codec.encode(info, air);
-    const std::vector<dsp::Complex> cells = sentCells(tables, air);
+    const std::vector<dsp::Complex> cells = phy::sentCells(tables, air);
     std::vector<phy::DataSymbol> data;
     for (std::size_t i = 0; i < tables.roles.size(); ++i) {
         const std::int32_t role = tables.roles[i];
