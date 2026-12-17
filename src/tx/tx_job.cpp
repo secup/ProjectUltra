@@ -18,13 +18,11 @@ namespace ultra::tx {
 namespace {
 
 constexpr double kLeadInHz = 1500.0;
-constexpr double kLeadInRampS = 0.005;
 
 }  // namespace
 
 std::vector<float> voxLeadIn(std::size_t samples, double peak) {
-    const auto ramp =
-        std::min(static_cast<std::size_t>(std::lround(kLeadInRampS * kSampleRateHz)), samples / 2);
+    const std::size_t ramp = std::min(static_cast<std::size_t>(kVoxLeadInRamp), samples / 2);
     std::vector<float> tone(samples);
     for (std::size_t n = 0; n < samples; ++n) {
         const std::size_t from_edge = std::min(n, samples - 1 - n);

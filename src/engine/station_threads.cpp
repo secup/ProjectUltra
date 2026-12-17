@@ -66,8 +66,6 @@ bool StationCore::Impl::periodThreads(std::span<const float> heard, std::span<fl
 
 void StationCore::Impl::receiverLoop() {
     std::vector<float> chunk(kReceiverChunk);
-    std::vector<rx::RxEvent> found;
-    std::vector<rx::AckEvent> found_acks;
     std::uint64_t seen = 0;
     // The receiver alone pushes, so room only grows while it waits; control drains every step.
     const auto hand = [this](RxItem&& item) {
@@ -82,25 +80,9 @@ void StationCore::Impl::receiverLoop() {
             ReceiverRequest request;
             while (requests_out.tryPop(request))
                 if (std::optional<RxItem> miss = receiverApply(request)) hand(std::move(*miss));
-            found.clear();
-            receiver.push(std::span(chunk).first(n), found);
-            found_acks.clear();
-            acks.push(std::span(chunk).first(n), found_acks);
-            rx_consumed += static_cast<SampleTime>(n);
-            for (rx::RxEvent& event : found)
-                hand(RxItem{std::move(event), std::nullopt, 0, 0, 0});
-            for (rx::AckEvent& event : found_acks) {
-                RxItem item{std::nullopt, std::move(event), 0, 0, 0};
-                item.ack_turn = rx_ack_turn;
+            receiveStep(std::span(chunk).first(n), 0);
+            for (RxItem& item : step)
                 hand(std::move(item));
-            }
-            RxItem progress{std::nullopt, std::nullopt, airOf(receiver.decidedThrough()), 0,
-                            rx_consumed};
-            // A copy, not a move: rx keeps its readings' reserved capacity across pushes so the
-            // receive thread never allocates for them (test_signature_work); moving would hand it
-            // away.
-            progress.work = receiver.work();
-            hand(std::move(progress));
             wakeControl();
         }
     }

@@ -55,12 +55,11 @@ struct SenderRungs {
     CapacityRule capacity{};
 };
 
-// What one ACK window did to the sender (an observer's record: the call trace).
+// What one acked word did to the sender (an observer's record: the call trace).
 enum class AckFate : std::uint8_t {
     Applied,   // a usable word: its mask counted, and its command obeyed or none asked
     OwnRung,   // a usable word commanding the sender's own rung: its mask counted, as unheard
     Unusable,  // a word ArqSender refused (another epoch's group, a mask past the sent span)
-    Missed,    // no usable word in the window
     NoWindow,  // a word with no window open: a duplicate or another window's
 };
 
@@ -122,8 +121,8 @@ class SenderTurns {
     // shows the peer is in this call and heard it (the link-lost timer's evidence; Codex on #141).
     bool acked(const wire::AckWord& word, SampleTime ack_end);
     void missed(SampleTime ack_samples);
-    // The last acked or missed window's fate, and the rung moves it made (one at most); taking
-    // the moves clears them.
+    // The last acked word's fate (a missed window has no word: its verdict is the caller's), and
+    // the rung moves the last window made (one at most); taking the moves clears them.
     AckFate lastFate() const { return fate_; }
     std::optional<RungMove> takeMove() { return std::exchange(move_, std::nullopt); }
 
@@ -141,7 +140,7 @@ class SenderTurns {
     int unheard_ = 0;  // windows in a row with no usable answer
     WindowRule window_for_;
     std::optional<ReplyWindow> window_;  // the burst on the air's, once its end is known
-    AckFate fate_ = AckFate::Missed;
+    AckFate fate_ = AckFate::NoWindow;
     std::optional<RungMove> move_;
     SampleTime free_at_ = 0;  // when the peer hears again
 };

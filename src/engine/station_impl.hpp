@@ -32,7 +32,8 @@ namespace ultra::engine {
 
 inline constexpr std::size_t kQueuedKeyDowns = 4;
 inline constexpr SampleTime kReceiverStep = 1024;
-inline constexpr SampleTime kVoxLeadInMargin = 480;  // 10 ms beyond the attack
+// The VOX lead-in a key-down starts with under `keying`; 0 under PTT.
+SampleTime leadInOf(const audio::KeyingTiming& keying);
 // A bound on the receiver's analytic filter delay, until rx publishes its decision lag as a
 // constant.
 inline constexpr SampleTime kAnalyticDelayBound = 2048;
@@ -151,7 +152,7 @@ struct StationCore::Impl {
     // A receiver's hang-up (station_close.cpp, docs/design/link.md Close).
     void enterClosing();
     void endClosing();
-    bool closingHeard(const wire::ControlFrame& frame, SampleTime air_start);
+    bool closingHeard(const session::Heard& heard);
     bool deliverSignature(const rx::RxEvent& event,
                           const std::optional<wire::Signature>& signature);
     bool closingHolds(SampleTime decided_through);
@@ -191,6 +192,10 @@ struct StationCore::Impl {
     // Inline: the whole period.
     bool periodInline(std::span<const float> heard, std::span<float> played);
     void receiveInline(SampleTime at, std::span<const float> heard);
+    // One receive step, either mode's: `samples` (the stream's next) through the frame and ACK
+    // receivers; `step` then holds their events, then the ACKs, then the step's progress, each
+    // stamped `at`. Only the receiving side (the period in Inline, the receiver thread) calls it.
+    void receiveStep(std::span<const float> samples, SampleTime at);
 
     // Threads (station_threads.cpp).
     bool periodThreads(std::span<const float> heard, std::span<float> played);
@@ -275,10 +280,14 @@ struct StationCore::Impl {
     std::atomic<SampleTime> card_now{0};  // samples the card has delivered
     std::vector<RxItem> items;            // control's batch
 
-    // Inline.
-    std::vector<float> masked;
+    // The receive step's, touched only by the receiving side.
     std::vector<rx::RxEvent> fresh;
     std::vector<rx::AckEvent> fresh_acks;
+    std::vector<RxItem> step;
+    SampleTime rx_consumed = 0;  // the stream position of the receiver's next sample
+
+    // Inline.
+    std::vector<float> masked;
     std::deque<RxItem> held;  // waiting for their `at`
 
     // Threads.
@@ -295,7 +304,6 @@ struct StationCore::Impl {
     // Key-downs whose audio ran out before its end (KeyDownReport::first_missing): a render that
     // missed its deadline without stopping. A streamed burst stops instead; any is a fault.
     std::atomic<std::uint64_t> underruns{0};
-    SampleTime rx_consumed = 0;  // the receiver thread's: the stream position of its next sample
     std::atomic<std::uint64_t> rx_wake{0};        // the receiver's work counter
     std::atomic<std::uint64_t> wake{0};           // control's work counter
     std::atomic<SampleTime> control_through{0};   // stream control has taken all results of
