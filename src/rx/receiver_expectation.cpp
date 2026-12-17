@@ -65,8 +65,12 @@ void RobustReceiver::armBurst(Candidate& candidate,
     candidate.ofdm.reset();
     const auto& expected = candidate.expected.ofdm_burst;
     if (decoder && expected && expected->order == candidate.chirp.order) {
-        candidate.ofdm.emplace(decoder, candidate.chirp, candidate.clock_ratio,
-                               candidate.clock_significant, analytic_.delaySamples());
+        if (!candidate.ledger && candidate.expected.read_budget)
+            candidate.ledger = std::make_shared<ReadLedger>();
+        candidate.ofdm.emplace(
+            decoder, candidate.chirp,
+            AnchorClock{.ratio = candidate.clock_ratio, .significant = candidate.clock_significant},
+            analytic_.delaySamples(), candidate.ledger);
         return;
     }
     expectBurst(candidate);
