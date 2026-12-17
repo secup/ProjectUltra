@@ -131,6 +131,10 @@ std::optional<OfdmShape> ofdmShape(const OfdmGeometry& geometry, RungCode code,
 
 bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrier);
 
+// The data cells a frame's air bits fill: air_bits over the modulation's bits per cell, rounded up
+// (a last partial cell's spare bits are 0). tables.roles numbers exactly these.
+std::size_t dataCellCount(const OfdmShape& shape);
+
 // Data symbols after the LTS pair: the fewest whose data cells hold the air bits.
 std::size_t dataSymbols(const OfdmShape& shape);
 

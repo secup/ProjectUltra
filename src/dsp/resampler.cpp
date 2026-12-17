@@ -17,14 +17,9 @@ namespace {
 constexpr int kPositionGrid = 32;
 constexpr int kFrequencyGrid = 64;
 
-double sinc(double t) {
-    if (t == 0.0) return 1.0;
-    const double x = std::numbers::pi * t;
-    return std::sin(x) / x;
-}
-
+// The sinc cut off at Nyquist (half a cycle per sample), Kaiser-windowed.
 double windowedSinc(double t, std::size_t half_width, const KaiserWindow& window) {
-    return sinc(t) * window(t / static_cast<double>(half_width));
+    return idealLowpassTap(0.5, t) * window(t / static_cast<double>(half_width));
 }
 
 }  // namespace

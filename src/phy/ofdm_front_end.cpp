@@ -249,9 +249,7 @@ namespace {
 // No data, or one finite symbol of variance >= 0 for each of the tables' data cells.
 bool dataFits(const OfdmTables& tables, std::span<const DataSymbol> data) {
     if (data.empty()) return true;
-    const auto cells = static_cast<std::size_t>(std::count_if(
-        tables.roles.begin(), tables.roles.end(), [](std::int32_t r) { return r >= 0; }));
-    if (data.size() != cells) return false;
+    if (data.size() != dataCellCount(tables.shape)) return false;
     return std::ranges::all_of(data, [](const DataSymbol& d) {
         return finite(d.mean) && std::isfinite(d.variance) && d.variance >= 0.0F;
     });

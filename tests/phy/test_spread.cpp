@@ -39,7 +39,7 @@ std::vector<float> modulated(const std::vector<std::uint8_t>& air, std::size_t a
     return audio;
 }
 
-std::vector<float> demodulate(const test::SpreadReception& reception, const SpreadRead& read,
+std::vector<float> demodulate(const test::SpreadReception& reception, const RobustFrameRead& read,
                               std::size_t air_bits) {
     SpreadDemodulator demodulator(air_bits);
     std::vector<float> llrs(air_bits);
@@ -128,7 +128,7 @@ ULTRA_TEST(spreadRoundTripsThroughTwoPathsAndAnOffsetChirp) {
     const std::vector<std::uint8_t> air = randomAir(kShortBits, 4);
     const test::SpreadReception reception = test::receiveSpread(
         modulated(air, kShortBits), {.snr_db = 30.0, .late_ray_samples = 96}, 4);
-    SpreadRead read = test::spreadReadOf(reception, 0.0);
+    RobustFrameRead read = test::spreadReadOf(reception, 0.0);
     read.first += 30.0;
     read.cfo_hz += 4.0;
     SpreadDemodulator demodulator(kShortBits);
@@ -185,7 +185,7 @@ ULTRA_TEST(spreadReadsNoAbsoluteLevel) {
     const std::vector<std::uint8_t> air = randomAir(kShortBits, 5);
     test::SpreadReception reception =
         test::receiveSpread(modulated(air, kShortBits), {.snr_db = -6.0}, 5);
-    const SpreadRead read = test::spreadReadOf(reception, 0.0);
+    const RobustFrameRead read = test::spreadReadOf(reception, 0.0);
     const std::vector<float> reference = demodulate(reception, read, kShortBits);
     for (dsp::Complex& sample : reception.analytic)
         sample *= 1e-4F;
@@ -200,7 +200,7 @@ ULTRA_TEST(spreadGivesNoEvidenceFromSilence) {
     const std::vector<std::uint8_t> air = randomAir(kShortBits, 6);
     test::SpreadReception reception =
         test::receiveSpread(modulated(air, kShortBits), {.snr_db = 10.0}, 6);
-    const SpreadRead read = test::spreadReadOf(reception, 0.0);
+    const RobustFrameRead read = test::spreadReadOf(reception, 0.0);
     const auto half =
         static_cast<std::size_t>(reception.first) + spreadFrameSamples(kShortBits) / 2;
     std::fill(reception.analytic.begin() + static_cast<std::ptrdiff_t>(half),

@@ -74,10 +74,14 @@ bool isPilot(const OfdmShape& shape, std::size_t data_symbol, std::size_t carrie
     return carrier % d == data_symbol % d;
 }
 
+std::size_t dataCellCount(const OfdmShape& shape) {
+    const auto bits = static_cast<std::size_t>(bitsPerSymbol(shape.modulation));
+    return (shape.air_bits + bits - 1) / bits;
+}
+
 std::size_t dataSymbols(const OfdmShape& shape) {
     assert(canModulate(shape));
-    const auto bits = static_cast<std::size_t>(bitsPerSymbol(shape.modulation));
-    const std::size_t cells = shape.air_bits / bits + (shape.air_bits % bits != 0 ? 1 : 0);
+    const std::size_t cells = dataCellCount(shape);
     std::size_t symbols = 0;
     for (std::size_t held = 0; held < cells; ++symbols)
         held += dataCells(shape, symbols);

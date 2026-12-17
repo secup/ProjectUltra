@@ -26,7 +26,7 @@
 namespace ultra::phy::test {
 
 // Inspect the paths found by the same acquisition that feeds the demodulator.
-inline spread::Paths acquiredPaths(std::size_t bits, const SpreadRead& read,
+inline spread::Paths acquiredPaths(std::size_t bits, const RobustFrameRead& read,
                                    std::span<const dsp::Complex> analytic) {
     const auto code = spread::makeCode(bits);
     spread::Baseband frame;
@@ -81,7 +81,7 @@ inline SpreadReception receiveSpread(std::vector<float> audio, const SpreadChann
 
 // The read a station's chirp leaves: the truth, the chirp's lock spread, its phantom CFO bound, and
 // the cards' ratio unknown within `drift_span_ppm`.
-inline SpreadRead spreadReadOf(const SpreadReception& reception, double drift_span_ppm) {
+inline RobustFrameRead spreadReadOf(const SpreadReception& reception, double drift_span_ppm) {
     return {.first = reception.first,
             .cfo_hz = reception.cfo_hz,
             .stride = static_cast<double>(kRobustSymbolSamples),
