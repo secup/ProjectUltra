@@ -10,11 +10,13 @@ option(ULTRA_SANITIZER_SIZED "Run the long tests at their sanitizer length" OFF)
 # or ThreadSanitizer, so an MSVC build that asked for one would be sized for a sanitizer and carry
 # none. An MSVC address-sanitizer build adds /fsanitize=address itself, through CXXFLAGS (which
 # keeps MSVC's default flags; setting CMAKE_CXX_FLAGS replaces them), from a developer prompt (the
-# ASan libraries on LIB), with ULTRA_SANITIZER_SIZED.
+# ASan libraries on LIB; Visual Studio's C++ AddressSanitizer component installed), with
+# ULTRA_SANITIZER_SIZED.
 if(MSVC AND (ULTRA_SANITIZE OR ULTRA_TSAN))
   message(FATAL_ERROR "ULTRA_SANITIZE and ULTRA_TSAN need gcc or clang. For AddressSanitizer on "
-                      "MSVC, configure a fresh build tree from a Visual Studio developer prompt "
-                      "with the environment CXXFLAGS=/fsanitize=address and -DULTRA_SANITIZER_SIZED=ON")
+                      "MSVC, install Visual Studio's C++ AddressSanitizer component and configure "
+                      "a fresh build tree from a developer prompt with the environment "
+                      "CXXFLAGS=/fsanitize=address and -DULTRA_SANITIZER_SIZED=ON")
 endif()
 
 # A designated initializer names every field that has no default (clang 19 and later): a field
