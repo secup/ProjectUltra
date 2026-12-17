@@ -9,8 +9,6 @@
 
 #include "base/rung.hpp"
 #include "base/splitmix64.hpp"
-#include "rate/connect_pick.hpp"
-#include "rate/ladder_rate.hpp"
 #include "tx/control_tx.hpp"
 
 namespace ultra::session {
@@ -39,6 +37,7 @@ CallControl::CallControl(const CallSettings& settings)
       rng_(settings.seed ^ (std::uint64_t{me_.value} * kGolden)),
       first_rung_(settings.data_rung == kNoRung ? kFirstDataRung : settings.data_rung) {
     assert(settings.attempts >= 1);
+    assert(settings.data_rung == kNoRung || rungOfCode(settings.data_rung) != nullptr);
     assert(settings.deaf_after >= 0 && settings.deaf_after <= kMaxDeafAfter);
 }
 
@@ -181,7 +180,9 @@ void CallControl::onConnect(const Heard& heard) {
     // The peer called anew (it lost the session): a new call, never an older Connect than the
     // exchange's latest frame from it.
     const bool renewed = answering && from_peer && heard.start > last_peer_start_;
-    if (!idle_call && !crossed && !renewed) return;
+    // A caller that receives no rung of the catalog cannot be served: no answer.
+    const std::uint8_t offered = std::get<wire::Connect>(frame.body).waveform_mask;
+    if ((!idle_call && !crossed && !renewed) || !mostRobustHeld(offered)) return;
     // A renewed call ends the session the operator saw open.
     if (renewed && state_ == CallState::Connected) emit(CallEventKind::Disconnected);
     endExchange();
@@ -189,22 +190,9 @@ void CallControl::onConnect(const Heard& heard) {
     peer_ = frame.from;
     seq_ = frame.seq;
     notePeer(heard, std::get<wire::Connect>(frame.body).deaf_after_ms);
-    identify();                        // a Connect carries the caller's callsign
-    first_rung_ = connectRung(heard);  // once a call: a repeated answer repeats it
+    identify();                                 // a Connect carries the caller's callsign
+    first_rung_ = connectRung(heard, offered);  // once a call: a repeated answer repeats it
     queueAck();
-}
-
-// The long call's data rung (session.md, The connect pick): the caller's forced rung, else this
-// station's, else rate's pick on the Connect's reading over the rungs the caller receives.
-RungCode CallControl::connectRung(const Heard& heard) const {
-    const wire::Connect& connect = std::get<wire::Connect>(heard.frame.body);
-    if (maskHolds(connect.waveform_mask, connect.forced_rung)) return connect.forced_rung;
-    if (settings_.data_rung != kNoRung || !settings_.full_rate) return configuredRung();
-    const rate::LadderRate full_rate = rate::ladderOf([&](RungCode rung) {
-        return maskHolds(connect.waveform_mask, rung) ? settings_.full_rate(rung, peer_deaf_after_)
-                                                      : 0.0;
-    });
-    return rate::connectPick(heard.channel_snr_db, full_rate).value_or(kFirstDataRung);
 }
 
 // This station answers a call to it: the call's frames are sealed to its own callsign.

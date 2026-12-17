@@ -156,6 +156,13 @@ constexpr bool maskHolds(std::uint8_t mask, RungCode code) {
     return rung != nullptr && ((mask >> static_cast<unsigned>(rung->waveform)) & 1U) != 0;
 }
 
+// The most robust rung whose waveform `mask` holds; nullopt when it holds none.
+constexpr std::optional<RungCode> mostRobustHeld(std::uint8_t mask) {
+    for (const Rung& rung : kRungs)
+        if (maskHolds(mask, rung.code)) return rung.code;
+    return std::nullopt;
+}
+
 // Information bits per modulation symbol: the rung's raw-rate factor (times symbols per second
 // and carriers it is the rung's ceiling).
 constexpr double infoBitsPerSymbol(const Rung& rung) {

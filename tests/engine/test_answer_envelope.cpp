@@ -68,6 +68,22 @@ void checkEnvelope(StationSettings station, const char* method, SampleTime key_u
 
 }  // namespace
 
+// The operator's data rung is the pick or a rung of the catalog: an unknown code would reach the
+// call's setup, where no rung's geometry holds it.
+ULTRA_TEST(aDataRungIsThePickOrARungOfTheCatalog) {
+    StationSettings station = station_pair::settingsFor("W1AW", 1);
+    station.data_rung = kNoRung;
+    CHECK(validStationSettings(station) && validStationSettings(station, kCardPeriod));
+    for (const Rung& rung : kRungs) {
+        station.data_rung = rung.code;
+        CHECK(validStationSettings(station) && validStationSettings(station, kCardPeriod));
+    }
+    for (const RungCode code : {RungCode{14}, RungCode{31}, RungCode{255}}) {
+        station.data_rung = code;
+        CHECK(!validStationSettings(station) && !validStationSettings(station, kCardPeriod));
+    }
+}
+
 ULTRA_TEST(decodeCostsAreCheckedAgainstTheDecodeBound) {
     StationSettings station = station_pair::settingsFor("W1AW", 1);
     CHECK(validStationSettings(station));  // the simulator's: costs nothing

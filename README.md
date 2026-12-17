@@ -129,9 +129,9 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   crossings in the engine and link (#335, Windows); rx
   reads a step-down burst in the OFDM order (#332), with its first member lost too (#333), its
   reads timed on one ledger beside the anchor's (#334); the connect pick reads the Connect's chirp
-  (its carrier SNR saturates, docs/study/s6_curves). The answerer names the pick in its ConnectAck
-  when the operator forces no rung (`data_rung` kNoRung), over the waveforms the Connect offers
-  (every one), once a call (Windows). Still open: transfer_sweep `--rung auto` with per-seed `picked_rung` and `first_sent_rung` (Mac); a robust
+  (its carrier SNR saturates, docs/study/s6_curves). The answerer names the pick in its ConnectAck,
+  on by default (`data_rung` kNoRung; an operator's fixed rung rides the Connect and wins), always a
+  rung the Connect offers, once a call (Windows). Still open: transfer_sweep `--rung auto` with per-seed `picked_rung` and `first_sent_rung` (Mac); a robust
   burst's rung proven by where its carrier stops (rx reports the energy end on the chirp's clock;
   the engine answers a burst with every member failed only when one candidate rung's end matches,
   so the one-window down command returns in a fade without the unproven-answer collision; Mac rx,

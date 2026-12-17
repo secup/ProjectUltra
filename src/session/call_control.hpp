@@ -38,11 +38,11 @@ struct CallSettings {
     // How late after its not_before a reply's chirp may start: the engine gives
     // kMaxAnswerLateness, the protocol's envelope (tests may give less).
     SampleTime reply_slack = 0;
-    // The operator's data rung for its calls: a caller's Connect names it (its forced rung) and an
-    // answerer names a Connect's forced rung, else this one. kNoRung: the answerer picks (rate's
-    // connect pick), kFirstDataRung where it cannot. Rung 1, the catalog's most robust, by
-    // default: a station picks only when told to.
-    RungCode data_rung{1};
+    // The operator's data rung for its calls, kNoRung or a rung of the catalog: a caller's Connect
+    // names it (its forced rung) and an answerer names a Connect's forced rung, else this one.
+    // kNoRung, the default: the answerer picks (rate's connect pick), kFirstDataRung where it
+    // cannot.
+    RungCode data_rung = kNoRung;
     // Short calls tried before the full Connect series (session.md, A short call): 0, full only,
     // until the signature detector is gated; the target is 1, pending the owner. Any short step
     // that fails goes straight to the full Connect.
@@ -267,7 +267,7 @@ class CallControl {
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();
-    RungCode connectRung(const Heard& heard) const;
+    RungCode connectRung(const Heard& heard, std::uint8_t offered) const;
     // data_rung, or kFirstDataRung where the operator left the pick to the answerer.
     RungCode configuredRung() const {
         return settings_.data_rung == kNoRung ? kFirstDataRung : settings_.data_rung;

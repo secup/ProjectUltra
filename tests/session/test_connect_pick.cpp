@@ -1,9 +1,11 @@
 // The long call's first data rung (docs/design/session.md, The connect pick): the answerer names
 // the caller's forced rung, else its own, else rate's pick on the Connect's chirp channel SNR, in
 // its ConnectAck, and both stations' setups start the call there. Without a reading the pick
-// leaves kFirstDataRung; a caller whose answer names none keeps its own; a rung whose waveform the
-// caller does not receive is never named; a repeated answer repeats the call's rung.
+// leaves the most robust rung offered; a caller whose answer names none keeps its own; a rung
+// whose waveform the caller does not receive is never named, on any path, and a Connect offering
+// no rung is not answered; a repeated answer repeats the call's rung.
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -138,6 +140,25 @@ ULTRA_TEST(aRungTheCallerDoesNotReceiveIsNeverNamed) {
     Pair forced(kOfdmRungCodes.front());
     const OnAir refused = answerAt(forced, kClean, robustWaveformMask());
     CHECK(namedRung(refused) == expectedPick(kClean, robustWaveformMask()));
+}
+
+// The answerer's own fixed rung and the no-reading fallback are held to the offer too: the most
+// robust rung the caller receives.
+ULTRA_TEST(everyPathNamesARungTheCallerReceives) {
+    Pair fixed_ofdm(kNoRung, kOfdmRungCodes.front());
+    CHECK(namedRung(answerAt(fixed_ofdm, kClean, robustWaveformMask())) ==
+          mostRobustHeld(robustWaveformMask()));
+    constexpr std::array kDqpsk{RungCode{3}};
+    Pair dqpsk_only;
+    CHECK(namedRung(answerAt(dqpsk_only, kNoReading, waveformMaskOf(kDqpsk))) == RungCode{3});
+}
+
+ULTRA_TEST(aConnectOfferingNoRungIsNotAnswered) {
+    Pair pair;
+    const OnAir connect = pair.a.transmit(0, pair.b.hash).value_or(OnAir{});
+    pair.b.control.heard(connectHeard(connect, kClean, 0));
+    CHECK(!pair.b.transmit(connect.end, pair.a.hash).has_value());
+    CHECK(pair.b.control.state() == CallState::Idle && !pair.b.control.takeSetup());
 }
 
 // The caller missed the answer and calls again, heard this time with no reading: the answer is
