@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -50,6 +51,23 @@ ULTRA_TEST(pttKeysEarlyEnoughForTheFramesToStartOnTime) {
     // Deaf from when the command reached the radio until it hears again.
     CHECK(!playout.deaf(239) && playout.deaf(240));
     CHECK(playout.deaf(4559) && !playout.deaf(4560));
+}
+
+// The frames on the air as they play (the duty meter's): their start from the key on, open until
+// their last sample, then the report's span, kept until the next key-down keys.
+ULTRA_TEST(theFramesOnAirFollowTheKeyDown) {
+    Playout playout(kCat, 2);
+    CHECK(playout.framesOnAir().start == -1);
+    CHECK(playout.submit(ones(1000, 2000)));
+    Playout::FramesOnAir mid{};
+    (void)play(playout, 12, [&](SampleTime now) {
+        if (now == 1920) mid = playout.framesOnAir();
+    });
+    CHECK(mid.start == 1000 && mid.end == std::numeric_limits<SampleTime>::max());
+    KeyDownReport report;
+    CHECK(playout.takeReport(report));
+    const Playout::FramesOnAir done = playout.framesOnAir();
+    CHECK(done.start == report.frame_start && done.end == report.frame_end);
 }
 
 ULTRA_TEST(reportedTimesAreAirTimes) {

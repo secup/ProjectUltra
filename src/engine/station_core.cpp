@@ -87,7 +87,8 @@ StationCore::Impl::Impl(const StationSettings& s)
                session::ControlCheck(session::Acceptance::None, me, me, std::nullopt,
                                      session::CallKeys{}),
                shortCallReportLag(s)),
-      render_cache(s.peak) {
+      render_cache(s.peak),
+      duty_meter(s.duty_window) {
     assert(validStationSettings(s));
     if (s.trace_capacity > 0)
         traces = std::make_unique<audio::SpscQueue<CallTrace>>(s.trace_capacity);
@@ -157,6 +158,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
                                     SampleTime take_until) {
     step_from = from;
     takeReports(from);
+    readDuty(from);
     takeCommands();
     // A hang-up or call just carried out ends the exchange: nothing after it reaches its data.
     dropStaleData();

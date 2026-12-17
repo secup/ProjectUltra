@@ -22,6 +22,7 @@
 #include "engine/data_receiver.hpp"
 #include "engine/data_reducers.hpp"
 #include "engine/data_sender.hpp"
+#include "engine/duty_meter.hpp"
 #include "engine/station_core.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/robust_receiver.hpp"
@@ -122,6 +123,9 @@ struct StationCore::Impl {
     // The control step, either threading.
     void startSession(SampleTime period);
     void controlStep(std::span<RxItem> items, SampleTime from, SampleTime take_until);
+    // The duty meter (station_duty.cpp): a key-down's audio on the air, then the reading at `now`.
+    void meterKeyDown(const audio::KeyDownReport& report);
+    void readDuty(SampleTime now);
     void deliver(const rx::RxEvent& event, SampleTime at);
     void followAcceptance(SampleTime from);
     void request(ReceiverRequest&& request);
@@ -283,6 +287,11 @@ struct StationCore::Impl {
     // Key-downs whose audio ran out before its end (KeyDownReport::first_missing): a render that
     // missed its deadline without stopping. A streamed burst stops instead; any is a fault.
     std::atomic<std::uint64_t> underruns{0};
+    // The transmitter's duty (station_duty.cpp): every key-down's audio, the reading the frontend
+    // shows, and whether the limit's warning stands.
+    DutyMeter duty_meter;
+    std::atomic<double> duty_now{0.0};
+    bool duty_over = false;
     SampleTime rx_consumed = 0;  // the receiver thread's: the stream position of its next sample
     std::atomic<std::uint64_t> rx_wake{0};        // the receiver's work counter
     std::atomic<std::uint64_t> wake{0};           // control's work counter

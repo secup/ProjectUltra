@@ -106,6 +106,10 @@ void Playout::startNext(SampleTime now, SampleTime end) {
     if (end + keyLead(timing_) <= wanted) return;
     audio_start_ =
         audioStart(timing_, current_.not_before, current_.lead_in, current_.frames_ready, now);
+    frames_end_.store(kOpen, std::memory_order_release);
+    frames_start_.store(
+        audio_start_ + static_cast<SampleTime>(current_.lead_in) + timing_.output_latency,
+        std::memory_order_release);
     goDeaf(ptt() ? now + timing_.command_latency : audio_start_ + timing_.output_latency);
     keyed_ = true;
 }
@@ -141,11 +145,20 @@ void Playout::endAudio(SampleTime next_card) {
     report_.frame_end = std::max(report_.frame_start, next_card + timing_.output_latency);
     report_.planned_end = report_.frame_start +
                           static_cast<SampleTime>(current_.audio->capacity() - current_.lead_in);
+    frames_end_.store(report_.frame_end, std::memory_order_release);
     audio_end_ = next_card;
     // The radio must stay keyed until the tail has passed its input: the audio gets there
     // output_latency late, and the release command takes command_latency.
     ptt_until_ = next_card + timing_.output_latency + timing_.ptt_tail - timing_.command_latency;
     audio_ended_ = true;
+}
+
+Playout::FramesOnAir Playout::framesOnAir() const {
+    for (;;) {
+        const SampleTime start = frames_start_.load(std::memory_order_acquire);
+        const SampleTime end = frames_end_.load(std::memory_order_acquire);
+        if (frames_start_.load(std::memory_order_acquire) == start) return {start, end};
+    }
 }
 
 void Playout::finish(SampleTime released) {
