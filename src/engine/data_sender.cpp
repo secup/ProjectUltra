@@ -219,9 +219,6 @@ bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
         case link::AckFate::OwnRung:
             disposition_ = TraceDisposition::OwnRung;
             break;
-        case link::AckFate::Missed:
-            disposition_ = TraceDisposition::Missed;
-            break;
         case link::AckFate::Unusable:
         case link::AckFate::NoWindow:
             disposition_ = TraceDisposition::Unusable;

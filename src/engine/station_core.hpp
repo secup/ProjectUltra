@@ -97,13 +97,15 @@ struct StationSettings {
     std::vector<ScriptedWish> scripted_ofdm_wishes;
 };
 
+// The first four are session's call events, the same values (stationEventOf).
 enum class StationEventKind : std::uint8_t {
-    Calling,       // a CONNECT went out to `peer`
-    Connected,     // the call is up
-    CallFailed,    // the calls went unanswered, or `peer` refused
-    Disconnected,  // the call ended
-    FrameHeard,    // any frame the receiver demodulated, decoded or not (monitoring, tests)
-    FrameSent,     // a key-down left the air: `at` is its frames' end on the air
+    Calling = static_cast<std::uint8_t>(session::CallEventKind::Calling),      // a CONNECT went out
+    Connected = static_cast<std::uint8_t>(session::CallEventKind::Connected),  // the call is up
+    // The calls went unanswered, or `peer` refused.
+    CallFailed = static_cast<std::uint8_t>(session::CallEventKind::CallFailed),
+    Disconnected = static_cast<std::uint8_t>(session::CallEventKind::Disconnected),  // it ended
+    FrameHeard,  // any frame the receiver demodulated, decoded or not (monitoring, tests)
+    FrameSent,   // a key-down left the air: `at` is its frames' end on the air
     // A transfer (M3: the caller sends, the answerer receives; docs/design/engine.md, The data
     // path). The sender's file was acknowledged whole; the receiver's arrived whole and checked
     // (takeFile); either end's failed: its send limits ran out, the file did not check, or nothing

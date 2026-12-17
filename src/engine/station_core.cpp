@@ -63,17 +63,7 @@ wire::StationHash answerFrom(const session::CallControl& calls) {
 }
 
 StationEventKind stationEventOf(session::CallEventKind kind) {
-    switch (kind) {
-        case session::CallEventKind::Calling:
-            return StationEventKind::Calling;
-        case session::CallEventKind::Connected:
-            return StationEventKind::Connected;
-        case session::CallEventKind::CallFailed:
-            return StationEventKind::CallFailed;
-        case session::CallEventKind::Disconnected:
-            break;
-    }
-    return StationEventKind::Disconnected;
+    return static_cast<StationEventKind>(static_cast<std::uint8_t>(kind));
 }
 
 }  // namespace

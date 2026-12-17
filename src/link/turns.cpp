@@ -113,12 +113,8 @@ void SenderTurns::unheard() {
 
 void SenderTurns::missed(SampleTime ack_samples) {
     assert(window_.has_value());  // sent() reported the burst's end first
-    if (!window_ || !arq_.awaitingAck()) {
-        fate_ = AckFate::NoWindow;
-        return;
-    }
+    if (!window_ || !arq_.awaitingAck()) return;
     const ReplyWindow window = *window_;
-    fate_ = AckFate::Missed;
     arq_.onNoAck();
     unheard();
     // An ACK keyed at the window's latest start may have failed its check: its sender is deaf
