@@ -137,14 +137,15 @@ void checkReads(const std::vector<CallTrace>& at_b) {
 }
 
 // One span per key-down the station sent, in order, ending where its FrameSent did; DATA spans
-// are the DataKeyDowns and ACK spans the AckSents, at the same ends.
+// are the DataKeyDowns and ACK spans the AckSents, at the same ends. Inline every key-down is
+// handed over at its decision, so none reads a late key.
 void checkSpans(const Station& station, const std::vector<CallTrace>& records) {
     const std::vector<CallTrace> spans = ofKind(records, TraceKind::KeyedSpan);
     CHECK(spans.size() == station.sent_at.size());
     if (spans.size() != station.sent_at.size()) return;
     for (std::size_t i = 0; i < spans.size(); ++i)
         CHECK(spans[i].at == station.sent_at[i] && spans[i].begin < spans[i].at &&
-              spans[i].key != TraceKey::None);
+              spans[i].key != TraceKey::None && spans[i].scheduled == spans[i].begin);
     const auto ends_of = [&](TraceKey key) {
         std::vector<SampleTime> ends;
         for (const CallTrace& span : spans)

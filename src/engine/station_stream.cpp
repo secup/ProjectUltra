@@ -44,6 +44,11 @@ audio::KeyDown StationCore::Impl::keyDownAt(SampleTime not_before, SampleTime ta
     audio::KeyDown key_down{};
     key_down.not_before = not_before;
     const SampleTime decision = take_until - period_size;
+    // The first period Playout can key it in, the one the card plays next: Inline plays the step's
+    // own period after the step (take_until is its end), Threads hands a job over up to two periods
+    // before it keys (controlThreaded). A key-down keyed there reads no late key.
+    const SampleTime periods_ahead = settings.threading == Threading::Threads ? 2 : 1;
+    key_down.decided = take_until - periods_ahead * period_size;
     if (streamed || settings.threading == Threading::Inline) {
         const SampleTime render = streamed ? *streamed - decision : settings.render_bound;
         const SampleTime periods = (render + period_size - 1) / period_size;

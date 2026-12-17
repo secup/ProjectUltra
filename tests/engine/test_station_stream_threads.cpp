@@ -90,9 +90,16 @@ struct Watch {
     // A's Connected, and its first DATA burst's first frame sample on the air (whole bursts only).
     SampleTime connected = -1;
     SampleTime first_burst = -1;
+    // A's late keys, one per key-down: its frames' start less where it was scheduled.
+    std::vector<SampleTime> late_keys;
 
     void take(StationCore& a, StationCore& b) {
         if (a.streamedFrameBound() != bounds.back()) bounds.push_back(a.streamedFrameBound());
+        std::array<CallTrace, 64> records{};
+        while (const std::size_t n = a.takeTraces(records))
+            for (const CallTrace& record : std::span(records).first(n))
+                if (record.kind == TraceKind::KeyedSpan)
+                    late_keys.push_back(record.begin - record.scheduled);
         std::array<StationEvent, 16> events{};
         while (const std::size_t n = a.poll(events))
             for (const StationEvent& event : std::span(events).first(n))
@@ -132,6 +139,7 @@ ThreadedRun runThreaded(const std::vector<std::uint8_t>& file, std::optional<Ren
     const std::array<sim::StationConfig, 2> configs{radio(), radio()};
     StationSettings sender = threaded("VE2ABC", configs[0], 1);
     declared = sender.frame_render_bound;
+    sender.trace_capacity = 4096;
     sender.render_costs.stall = stall;
     if (stall && stall->cost == 0) sender.render_costs.stall->cost = 3 * declared;
     Card a(sender);
@@ -142,7 +150,8 @@ ThreadedRun runThreaded(const std::vector<std::uint8_t>& file, std::optional<Ren
     sim::Air air(configs, pairs, clients, 3);
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
-    ThreadedRun run{.watch = {.bounds = {a.core.streamedFrameBound()}, .members = {}}};
+    ThreadedRun run{
+        .watch = {.bounds = {a.core.streamedFrameBound()}, .members = {}, .late_keys = {}}};
     const auto began = std::chrono::steady_clock::now();
     while (air.now() < SampleTime{150} * 48000 && !(run.watch.sent && run.watch.received)) {
         air.run(480);
@@ -152,9 +161,18 @@ ThreadedRun runThreaded(const std::vector<std::uint8_t>& file, std::optional<Ren
     }
     std::vector<std::uint8_t> got;
     run.got = b.core.takeFile(got) && got == file;
+    CHECK(!a.core.traceOverflowed());
     run.underruns = a.core.underruns() + b.core.underruns();
     run.dropped = a.core.droppedSamples() + b.core.droppedSamples();
     return run;
+}
+
+// Every key-down A sent reports where it was scheduled; one handed over late (the control thread
+// behind the card) keys late, but never past the answer envelope.
+void checkLateKeys(const Watch& watch) {
+    CHECK(!watch.late_keys.empty());
+    for (const SampleTime late : watch.late_keys)
+        CHECK(late >= 0 && late <= wire::kMaxAnswerLateness);
 }
 
 std::vector<std::uint8_t> fileOfThreads() {
@@ -182,6 +200,7 @@ ULTRA_TEST(aThreadedStallStopsOneBurstAndTheStationLearnsItInRealTime) {
     for (const std::size_t m : run.watch.members)
         CHECK(m == dataWindow(kRung));
     CHECK(run.underruns == 0 && run.dropped == 0);
+    checkLateKeys(run.watch);
 }
 
 // A later member's render stalled 2 s on the card's clock, longer than the answer envelope
@@ -204,6 +223,7 @@ ULTRA_TEST(aStalledLaterMemberLeavesTheBurstOnTime) {
     for (const std::size_t m : run.watch.members)
         CHECK(m == dataWindow(kRung));
     CHECK(run.underruns == 0 && run.dropped == 0);
+    checkLateKeys(run.watch);
 }
 
 }  // namespace ultra::engine

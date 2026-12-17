@@ -131,6 +131,14 @@ burst's key-down is made for the announced burst and may be closed early (a stop
 then ends cleanly at what was published, even nothing (no sample missing: a closed end is not a
 fault), and its report keeps the announced end, from which the ACK window opens.
 
+**The late key** (`KeyDown::decided`, `KeyDownReport::scheduled_start`): Playout keys a key-down
+handed over late at once and reports the real `frame_start`, so the ACK window follows and the
+lateness is otherwise silent. The producer stamps the first period Playout could key it in (the
+card's next period: one period ahead of the step's end Inline, two under Threads, where the
+control step takes jobs up to two periods ahead), and the report gives `audioStart` there plus
+the lead-in and output latency: where the frames were scheduled. `frame_start` less it is the late
+key, zero for a key-down handed over on time (`aKeyDownHandedOverLateReportsItsLateKey`).
+
 ## Invariants
 
 - **`period()` never allocates, frees, blocks or logs.** A spent buffer returns in its report.
