@@ -24,19 +24,6 @@ namespace ultra::engine {
 
 namespace {
 
-// A command the call can obey: none, or a rung on the call's side of the crossing (an OFDM call
-// re-cuts at an OFDM rung of another block; the robust rungs share one block; the crossing
-// between them is M5 S6).
-bool obeyable(RungCode rung, bool ofdm_call) {
-    if (rung == kNoRung) return true;
-    return rungOfCode(rung) != nullptr && isOfdm(rung) == ofdm_call;
-}
-
-// The slowest rung on the call's side: where unheard turns stop stepping down.
-RungCode floorRung(bool ofdm_call) {
-    return ofdm_call ? kOfdmRungCodes.front() : kRobustRungCodes.front();
-}
-
 sync::ChirpOrder orderOf(bool mark) {
     return mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown;
 }
@@ -54,17 +41,14 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       data_key_(wire::dataKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       me_(me),
-      peer_(setup.peer),
-      ofdm_call_(isOfdm(setup.first_rung)) {
+      peer_(setup.peer) {
     assert(setup.role == session::CallRole::Caller);
     for (link::StreamPiece& piece : link::cutFile(file, capacityOf(setup.first_rung)))
         arq_.push(std::move(piece));
     const link::PeerTiming timing{.my_deaf_after = setup.deaf_after,
                                   .peer_deaf_after = setup.peer_deaf_after};
     turns_ = std::make_unique<link::SenderTurns>(
-        arq_, timing,
-        link::SenderRungs{
-            .first = setup.first_rung, .floor = floorRung(ofdm_call_), .capacity = &capacityOf},
+        arq_, timing, link::SenderRungs{.first = setup.first_rung, .capacity = &capacityOf},
         &dataWindow, setup.peer_free_at);
 }
 
@@ -157,8 +141,16 @@ tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
     std::vector<std::uint8_t> content(wire::contentBytes(block_bytes));
     std::vector<std::uint8_t> block(block_bytes);
     const link::StreamPiece& piece = arq_.piece(seq);
+    // Every sent frame is of the newest epoch (a re-cut abandons the old sent seqs). An OFDM
+    // burst's descriptor announces where the epoch starts, and only it moves an OFDM epoch; a
+    // robust burst has none, so on a robust rung the epoch's first frame says it on every send of
+    // it, and the receiver adopts the epoch from that frame (link.md, The receiver adopts a
+    // re-cut): a crossing down re-cuts into a robust epoch.
     const wire::DataHeader header{
-        .seq = seq, .offset = piece.offset, .epoch_rebase = false, .move_epoch = arq_.epoch()};
+        .seq = seq,
+        .offset = piece.offset,
+        .epoch_rebase = rung.waveform != Waveform::Ofdm && seq == arq_.origin(),
+        .move_epoch = arq_.epoch()};
     wire::packData(header, piece.bytes, content);
     wire::sealInfoBlock(content, data_key_, block);
     tx::TxFrame frame{.modulation = rung.modulation,
@@ -192,11 +184,11 @@ bool DataSender::closedBy(const rx::AckEvent& event) {
 
 bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
     const std::optional<wire::AckWord> word = ackWordOf(event);
-    if (!word || !obeyable(word->rung, ofdm_call_)) {
+    // wire refuses a word naming no catalog rung; every catalog rung is obeyed (a call has no
+    // type: a command across the robust/OFDM boundary is a crossing, re-cut at its block).
+    if (!word) {
         turns_->missed(ackShape().rendered_samples);
-        disposition_ = !event.decoded ? TraceDisposition::Missed
-                       : word         ? TraceDisposition::Unobeyable
-                                      : TraceDisposition::Unusable;
+        disposition_ = event.decoded ? TraceDisposition::Unusable : TraceDisposition::Missed;
         return false;
     }
     const bool answered =

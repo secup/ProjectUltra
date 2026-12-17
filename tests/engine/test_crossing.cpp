@@ -1,0 +1,180 @@
+// The crossing down on the air (rate.md, The crossing and the connect pick; link.md): an OFDM
+// sender whose answers are lost steps down across to rung 3, a robust burst under the flipped
+// chirp order, and the receiver, which keeps the waveforms apart by that order, hears it, follows
+// it onto the robust side and answers it in rung 3's ACK shape. Two flips bring the order back:
+// with rung 3 never heard, rung 2 comes under rung 4's order, and the receiver lists it there too
+// (rx reads such a burst as its robust shape once the OFDM read finds no descriptor).
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "base/rung.hpp"
+#include "check.hpp"
+#include "engine/call_fixture.hpp"
+#include "engine/data_geometry.hpp"
+#include "engine/data_receiver.hpp"
+#include "engine/data_sender.hpp"
+#include "rx/data_shape.hpp"
+#include "rx/rx_event.hpp"
+#include "sync/chirp.hpp"
+#include "tx/ack_tx.hpp"
+#include "tx/tx_job.hpp"
+#include "wire/ack_word.hpp"
+#include "wire/info_block.hpp"
+
+using namespace ultra;
+using namespace call_fixture;
+
+namespace {
+
+constexpr RungCode kRung2{2};
+constexpr RungCode kRung3{3};
+constexpr RungCode kRung4{4};
+
+// A robust burst of `job` as rx reports it: every member but `lost` decoded at its rung's shape
+// under the job's chirp order, the last closing the burst.
+std::vector<rx::RxEvent> heardRobustBurst(const tx::TxJob& job, SampleTime start,
+                                          std::optional<std::size_t> lost = std::nullopt) {
+    std::vector<rx::RxEvent> events;
+    const Rung& rung = *rungOfCode(job.rung);
+    const fec::CodeSpec code = rx::robustDataShape(rung).code;
+    const std::uint32_t key = wire::dataKey(wire::callPairKey(kA, kB, kKeys.callee), kSeq);
+    for (std::size_t k = 0; k < job.frames.size(); ++k) {
+        rx::RxEvent member{};
+        member.kind = rx::RxEventKind::FrameDecoded;
+        member.modulation = rung.modulation;
+        member.code = code;
+        member.evidence.start = start;
+        member.evidence.chirp_order = job.order;
+        member.member = k;
+        member.last = k + 1 == job.frames.size();
+        if (lost == k) {
+            member.kind = rx::RxEventKind::FrameFailed;
+            events.push_back(std::move(member));
+            continue;
+        }
+        if (const std::optional<std::vector<std::uint8_t>> block =
+                decodeBlock(job.frames[k], code, key))
+            member.info = *block;
+        CHECK(!member.info.empty());
+        events.push_back(std::move(member));
+    }
+    return events;
+}
+
+// An ACK as rx reports it, decoded, sealed under the call's ACK key.
+rx::AckEvent heardAck(const engine::AckJob& ack, SampleTime sync_start) {
+    const auto block = wire::sealAck(ack.word, ack.key);
+    rx::AckEvent event{};
+    event.decoded = true;
+    event.info.assign(block.begin(), block.end());
+    event.start = sync_start;
+    return event;
+}
+
+// The sender's next burst, sent at `at` and its answer lost.
+tx::TxJob sendUnanswered(engine::DataSender& sender, SampleTime at) {
+    const std::optional<tx::TxJob> job = sender.nextJob(0);
+    CHECK(job.has_value());
+    (void)sender.sent(at, 0, 0.0);
+    CHECK(!sender.answered(rx::AckEvent{}, 0));
+    return job.value_or(tx::TxJob{});
+}
+
+}  // namespace
+
+ULTRA_TEST(anOfdmSendersStepDownAcrossIsHeard) {
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, fileOf(4000));
+    engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung4), kB);
+    // Two bursts at rung 4 whose answers are lost.
+    for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n) {
+        const std::optional<tx::TxJob> job = sender.nextJob(0);
+        CHECK(job && job->rung == kRung4 && job->order == sync::ChirpOrder::UpDown);
+        (void)sender.sent(SampleTime{1000000} * (n + 1), 0, 0.0);
+        CHECK(!sender.answered(rx::AckEvent{}, 0));
+    }
+    const std::optional<tx::TxJob> job = sender.nextJob(0);
+    CHECK(job && job->rung == kRung3 && job->shape == tx::TxShape::RobustBurst &&
+          job->order == sync::ChirpOrder::DownUp);
+    if (!job) return;
+    // The receiver on rung 4 expects the OFDM burst at the sender's order and rung 3 at the
+    // other: the two waveforms never share an order.
+    const rx::Expectation expected = receiver.expectation();
+    CHECK(expected.ofdm_burst && expected.ofdm_burst->order == sync::ChirpOrder::UpDown);
+    CHECK(expected.down_up_burst &&
+          expected.down_up_burst->member.code == engine::burstExpectation(kRung3).member.code);
+    std::optional<engine::AckJob> ack;
+    std::size_t covered = 0;
+    for (const rx::RxEvent& event : heardRobustBurst(*job, 5000000)) {
+        const engine::DataOutcome outcome = receiver.event(event, 0);
+        covered += outcome.covered.size();
+        if (outcome.ack) ack = outcome.ack;
+    }
+    CHECK(covered > 0);
+    CHECK(ack && ack->shape && ack->shape->code == tx::ackShapeFor(kRung3).code);
+    // Followed onto the robust side: rung 3 under its order.
+    const rx::Expectation after = receiver.expectation();
+    CHECK(after.down_up_burst &&
+          after.down_up_burst->member.code == engine::burstExpectation(kRung3).member.code);
+}
+
+// Codex on #328: both rung-3 turns lost whole, chirps too, then rung 2 under UpDown while the
+// receiver last identified rung 4 there. It is listed with the OFDM burst, read, delivered and
+// answered once in rung 2's ACK shape, and the sender obeys that answer: no fall of its own. Again
+// with its first member lost in a fade (Codex on #332): a later member proves rung 2. The events
+// are rx's once it reads both hypotheses under an anchor whose descriptor is lost; until then rx
+// reports that burst as a lost OFDM one, and the step to rung 1 recovers the call.
+namespace {
+
+void stepDownPastUnheardRung3(std::optional<std::size_t> lost) {
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, fileOf(4000));
+    engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung4), kB);
+    SampleTime at = 0;
+    for (const RungCode rung : {kRung4, kRung4, kRung3, kRung3}) {
+        at += 1000000;
+        const tx::TxJob unanswered = sendUnanswered(sender, at);
+        CHECK(unanswered.rung == rung);
+    }
+    const std::optional<tx::TxJob> job = sender.nextJob(0);
+    CHECK(job && job->rung == kRung2 && job->order == sync::ChirpOrder::UpDown);
+    if (!job) return;
+    const rx::Expectation expected = receiver.expectation();
+    CHECK(expected.ofdm_burst && expected.ofdm_burst->settled_rung == kRung4 &&
+          expected.ofdm_burst->order == sync::ChirpOrder::UpDown);
+    CHECK(expected.burst &&
+          expected.burst->member.code == engine::burstExpectation(kRung2).member.code);
+    bool listed = false;
+    for (const rx::BurstExpectation& other : expected.other_bursts)
+        listed = listed || other.member.code == engine::burstExpectation(kRung2).member.code;
+    CHECK(listed);
+    at += 1000000;
+    (void)sender.sent(at, 0, 0.0);
+    std::size_t acks = 0;
+    std::size_t covered = 0;
+    std::optional<engine::AckJob> ack;
+    for (const rx::RxEvent& event : heardRobustBurst(*job, at, lost)) {
+        const engine::DataOutcome outcome = receiver.event(event, 0);
+        covered += outcome.covered.size();
+        if (outcome.ack) {
+            ++acks;
+            ack = outcome.ack;
+        }
+    }
+    // Its first member is the robust epoch's origin (epoch_rebase): lost, the others are staged,
+    // not delivered, until its resend adopts the epoch (link.md, The receiver adopts a re-cut).
+    CHECK(acks == 1 && (lost ? covered == 0 : covered > 0));
+    CHECK(ack && ack->shape && ack->shape->code == tx::ackShapeFor(kRung2).code);
+    if (!ack) return;
+    CHECK(sender.answered(heardAck(*ack, at + 10000), 0));
+    const std::optional<tx::TxJob> next = sender.nextJob(0);
+    CHECK(next && next->rung == ack->word.rung);
+}
+
+}  // namespace
+
+ULTRA_TEST(aStepDownPastAnUnheardRung3IsHeardAtRung2) {
+    stepDownPastUnheardRung3(std::nullopt);
+    stepDownPastUnheardRung3(0);
+}

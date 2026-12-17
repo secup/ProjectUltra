@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/sample_time.hpp"
+#include "engine/controller_side.hpp"
 #include "engine/ofdm_wishes.hpp"
 #include "link/arq.hpp"
 #include "link/file_stream.hpp"
@@ -136,6 +137,11 @@ class DataReceiver {
     void wish(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
               RungCode read_at, std::optional<RungCode> proven, DataOutcome& outcome);
     std::pair<std::optional<RungCode>, std::optional<RungCode>> marks() const;
+    // A closed burst proved `rung` (`accepted`: a DATA member of it taken): a rung of the other
+    // side hands the call over to that side's controller (rate.md, The crossing and the connect
+    // pick).
+    void settle(RungCode rung, bool accepted);
+    rx::OfdmBurstExpectation ofdmBurstExpectation(RungCode rung, bool mark) const;
 
     wire::StationHash me_;
     wire::StationHash peer_;
@@ -146,11 +152,11 @@ class DataReceiver {
     link::ArqReceiver arq_;
     link::FileAssembler file_;
     link::RungCommander commander_;
-    bool ofdm_;  // an OFDM call: its first rung is an OFDM rung
-    // Robust rate control, on a robust call.
-    std::optional<rate::RobustRate> rate_;
-    // The OFDM rung command, on an OFDM call.
-    std::optional<OfdmWishes> wishes_;
+    // Both controllers live for the call; the active one is the settled rung's side. A call has no
+    // type: its first rung only says which side starts.
+    ControllerSide side_;
+    rate::RobustRate rate_;
+    OfdmWishes wishes_;
     const rate::OfdmReducer* reducer_;
     std::optional<rx::ReadBudget> read_budget_;
     bool closing_ = false;

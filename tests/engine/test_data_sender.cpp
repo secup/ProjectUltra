@@ -149,14 +149,8 @@ ULTRA_TEST(onlyAnAckThatAnswersTheBurstIsEvidence) {
     (void)sender.sent(1200000, 0, 0.0);
     // Undecoded: a miss.
     CHECK(!sender.answered(rx::AckEvent{}, 0));
-    job = sender.nextJob(0);
-    CHECK(job.has_value());
-    (void)sender.sent(2400000, 0, 0.0);
-    // A word commanding an OFDM rung: the robust call cannot obey it, so it answers nothing.
-    receiver.receive(0, {.offset = 0, .bytes = std::vector<std::uint8_t>(50)});
-    CHECK(!sender.answered(ackEventOf(receiver.ack(RungCode{5}, wire::DriveAdvice::Hold), 2410000),
-                           0));
     CHECK(sender.base() == 0);
+    receiver.receive(0, {.offset = 0, .bytes = std::vector<std::uint8_t>(50)});
     job = sender.nextJob(0);
     (void)sender.sent(3600000, 0, 0.0);
     CHECK(sender.answered(ackEventOf(receiver.ack(kNoRung, wire::DriveAdvice::Hold), 3610000), 0));
