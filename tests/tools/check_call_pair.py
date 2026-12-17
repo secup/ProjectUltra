@@ -52,11 +52,15 @@ def verdict_time(events, clock_ppm, sender_station):
     return max(sender, receiver)
 
 
-def check_delivery(events, credit, summary, name):
+def check_evidence(events, call, credit, summary, name):
+    sender = SENDERS[summary["direction"]]
+    if "first_sent_rung" in call:
+        first = next((row["rung"] for row in events
+                      if row["station"] == sender and row["event"] == "data_sent"), "")
+        require(first == call["first_sent_rung"], name + " first DATA rung disagrees with log")
     # The logs do not say whether the received file matched the original.
     if credit == 0:
         return
-    sender = SENDERS[summary["direction"]]
     peer = "B" if sender == "A" else "A"
     seen = {(row["station"], row["event"]) for row in events}
     require((sender, "file_sent") in seen and (peer, "file_received") in seen and
@@ -144,7 +148,7 @@ def check_pair(hold, commands):
             check_logs(hold, commands, name, logged, status == "clean")
             if logged:
                 events = rows(hold / name)
-                check_delivery(events, credit, a, name)
+                check_evidence(events, call, credit, a, name)
                 end = verdict_time(events, clock_ppm, SENDERS[a["direction"]])
                 elapsed_samples = seconds * 48000
                 if end is None:

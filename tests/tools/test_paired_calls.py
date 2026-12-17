@@ -157,6 +157,43 @@ class PairedCalls(unittest.TestCase):
         write(path, rows)
         self.compare()
 
+    def test_each_auto_start_belongs_to_its_seed(self):
+        for folder in (self.a, self.b):
+            write(folder / "summary.csv", [dict(r, initial_rung="auto") for r in audited(folder)])
+            calls = read(folder / "calls.csv")
+            for call in calls:
+                pick = "4" if int(call["seed"]) % 2 else "3"
+                first = pick if call["sent_rungs"] else ""
+                if not first and pick == "3":  # connected, then timed out before DATA
+                    call["connect_s"] = "0.5"
+                call.update(picked_rung=pick if call["connect_s"] else "",
+                            first_sent_rung=first, sent_rungs="3=2 4=1" if first else "")
+            write(folder / "calls.csv", calls)
+        path = self.b / "calls.csv"
+        calls = read(path)[::-1]  # both arms connected at 4 on this first seed
+        for pick, first, problem in (("3", "4", "first DATA rung"), ("4", "3", "first DATA rung"),
+                                     ("", "4", "missing picked_rung"),
+                                     ("0", "4", "invalid picked_rung"),
+                                     ("32", "4", "invalid picked_rung"),
+                                     ("4", "", "missing first_sent_rung"),
+                                     ("3", "3", "different picks")):
+            with self.subTest(pick=pick, first=first):
+                write(path, [dict(calls[0], picked_rung=pick, first_sent_rung=first), *calls[1:]])
+                self.compare(problem)
+        write(path, [r if r["connect_s"] else dict(r, picked_rung="3") for r in calls])
+        self.compare("pick without a connection")
+        write(path, calls)
+        self.compare()
+
+    def test_a_fixed_start_must_match_transmission_order_without_a_pick(self):
+        path = self.b / "calls.csv"
+        rows = [dict(r, picked_rung="", first_sent_rung="4" if r["sent_rungs"] else "")
+                for r in read(path)]
+        write(path, [dict(rows[0], picked_rung="4"), *rows[1:]])
+        self.compare("unexpected picked_rung")
+        write(path, [dict(rows[0], first_sent_rung="3", sent_rungs="3=1 4=2"), *rows[1:]])
+        self.compare("first DATA rung")
+
     def test_calls_must_belong_to_their_own_arm(self):
         # The same cell index, geometry and seed block make either table plausible.
         self.a, self.b = (self.a.with_name(name) for name in ("hold", "commands"))

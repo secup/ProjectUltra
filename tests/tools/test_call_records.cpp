@@ -11,9 +11,31 @@
 #include "phy/ofdm_evidence.hpp"
 #include "rx/rx_event.hpp"
 #include "transfer_sweep/calls.hpp"
+#include "transfer_sweep/run.hpp"
 #include "transfer_sweep/trace.hpp"
 
 namespace ultra::sweep {
+
+ULTRA_TEST(thePickAndTheFirstTransmissionAreIndependentCallerObservations) {
+    using Kind = engine::StationEventKind;
+    engine::StationEvent events[4]{};
+    events[0].kind = Kind::FrameSent;  // the Connect, no DATA
+    events[1].kind = Kind::Connected;
+    events[1].data_rung = RungCode{5};
+    events[2].kind = Kind::FrameSent;
+    events[2].data_frames = 2;
+    events[2].data_rung = RungCode{4};  // even a disagreement must survive
+    events[3] = events[2];
+    events[3].data_rung = RungCode{3};
+    const auto lost = callStart(kNoRung, std::span(events).first(1));
+    CHECK(lost.picked_rung == kNoRung && lost.first_sent_rung == kNoRung);
+    const auto waiting = callStart(kNoRung, std::span(events).first(2));
+    CHECK(waiting.picked_rung == RungCode{5} && waiting.first_sent_rung == kNoRung);
+    const auto picked = callStart(kNoRung, events);
+    CHECK(picked.picked_rung == RungCode{5} && picked.first_sent_rung == RungCode{4});
+    const auto fixed = callStart(RungCode{4}, events);
+    CHECK(fixed.picked_rung == kNoRung && fixed.first_sent_rung == RungCode{4});
+}
 
 ULTRA_TEST(theTraceKeepsLostTurnsAndUniqueByteTimes) {
     constexpr std::size_t kHeader = link::kFileHeaderBytes;

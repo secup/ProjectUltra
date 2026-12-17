@@ -101,6 +101,7 @@ class SweepPaths(SweepCase):
                           "drops", "failed_climb_cost_bytes", "repeated_climb_cost_bytes"):
                 self.assertEqual(call[field], "0", field)
             self.assertEqual(call["settled_rungs"], "")
+            self.assertEqual((call["picked_rung"], call["first_sent_rung"]), ("", ""))
 
 
 class SweepAudit(SweepCase):
@@ -184,6 +185,7 @@ class WholeCalls(unittest.TestCase):
         for call in calls:
             self.assertEqual(call["level_trace"], "none")
             self.assertEqual(call["connect_s"], "")
+            self.assertEqual((call["picked_rung"], call["first_sent_rung"]), ("", ""))
             self.assertEqual(float(call["elapsed_s"]), 0.02)
             self.assertEqual(int(call["delivered_bytes"]), 0)
             # Without the path options: A sends, one SNR both ways, no script.
@@ -358,11 +360,17 @@ class WholeCalls(unittest.TestCase):
                         timeout_samples=20 * 48000, pooled_bps=8 * credit / 20,
                         failures=0 if credit else 5, failed_s=0 if credit else 5 * 20)
             update_rows(folder / "calls.csv", direction=direction, elapsed_s=20,
-                        connect_s=1 if credit else "", delivered_bytes=credit)
+                        connect_s=1 if credit else "", delivered_bytes=credit,
+                        sent_rungs="4=1" if credit else "", first_sent_rung="4" if credit else "")
+            sender = "A" if direction == "ab" else "B"
+            data = f"96000,{sender},data_sent,4,,,\n" if credit else ""
             for log in folder.glob("[0-9]*-*.csv"):
-                log.write_text("sample,station,event,rung,epoch,file_begin,file_end\n" + events,
+                log.write_text("sample,station,event,rung,epoch,file_begin,file_end\n" + data + events,
                                encoding="utf-8")
         self.check_pair(left, right, error)
+
+    def test_a_timeout_cannot_hide_the_logged_first_transmission(self):
+        self.check_credit("ba", 0, "96000,B,data_sent,4,,,\n", "first DATA rung disagrees")
 
     def test_only_whole_files_can_count(self):
         events = "864000,B,file_received,,,,\n960000,A,file_sent,,,,\n"

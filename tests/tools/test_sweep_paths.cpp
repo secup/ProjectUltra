@@ -281,6 +281,8 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
     std::vector<Record> log;
     const auto b = runTransfer(scripted, 1001, &log);
     CHECK(a.delivered && b.delivered);
+    CHECK(a.start.picked_rung == kNoRung && a.start.first_sent_rung == RungCode{4});
+    CHECK(b.start.picked_rung == kNoRung && b.start.first_sent_rung == RungCode{4});
     CHECK(a.connected_s == b.connected_s);
     CHECK(b.sender_ack_windows < a.sender_ack_windows);
 

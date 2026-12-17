@@ -886,7 +886,16 @@ effect must come from the call trace.
   (the failed repeats' share) and `settled_rungs`, each rung's run of settled bursts in order
   (`4x3 5x2`).
   Next come `arm` and `policy`, followed by the cell's direction, B-to-A SNR,
-  level scripts, geometry and level trace (Paths, below). Both comparison tools
+  level scripts, geometry and level trace (Paths, below), then `picked_rung`
+  and `first_sent_rung`. Both observations come from the file sender, whichever
+  station called, even when the sweep writes no logs. For an automatic start
+  (`first_rung` set to `kNoRung`), `picked_rung` is the effective rung the caller
+  reports at Connected, including its fallback. A fixed start or an unheard
+  answer leaves it blank. The first FrameSent with a nonzero DATA frame count
+  gives `first_sent_rung` in either mode. A call can connect and time out
+  before that report, leaving only the pick.
+
+  Both comparison tools
   require each call's arm and policy to match its own `summary.csv` row,
   including the full script for a scripted hold. Older tables missing either
   label cannot be paired. A delivery requires a connection time. When present
@@ -940,6 +949,16 @@ Check each call against its declared first rung, including timeouts. A nonempty
 `sent_rungs` must include that rung exactly once with a positive count. The list
 is sorted by rung, so it can disprove a declared start but cannot establish the
 order of transmissions. An empty list gives no evidence either way.
+
+Read the two start columns together. Older fixed-rung tables may omit both.
+For `initial_rung=auto` both columns are required, with a pick exactly when
+the caller connected. For a fixed start the pick must be blank. A first DATA
+report must agree with the pick or fixed setting for that seed, even on a
+failed transfer. A nonempty histogram or a delivery requires a first report.
+When both arms received a pick for the same cell and seed, those picks must
+agree. An unheard reply still counts as a failed call in the comparison.
+The identical-call check also compares this observation to the sender's
+first `data_sent` in the station log when available.
 
 Both this report and the identical-call check read the audit even if the sweep's
 exit was ignored. Each audited cell must cover all seeds, pass each hard check
