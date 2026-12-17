@@ -196,10 +196,11 @@ bool RobustReceiver::advanceClosing(Candidate& candidate, bool ended,
 }
 
 bool RobustReceiver::advance(Candidate& candidate, bool ended, std::vector<RxEvent>& events) {
+    readOfdm(candidate, ended);
     if (!candidate.first_decided && !advanceFirst(candidate, ended, events)) {
         if (!candidate.ofdm) return readAhead(candidate, ended, events);
     }
-    if (candidate.ofdm) return advanceOfdm(candidate, ended, events);
+    if (candidate.ofdm) return advanceOfdm(candidate, events);
     return advanceMembers(candidate, ended, events);
 }
 
@@ -221,10 +222,12 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
     const double first = frameFirst(candidate.chirp);
     while (candidate.next_shape < shapes_.size()) {
         const RobustShape& shape = shapes_[candidate.next_shape];
-        // Fixed-rung OFDM replaces robust DATA only. A Connect retry or Disconnect
-        // can have the very same chirp and order as the expected burst.
-        const bool replaced = candidate.ofdm && isDataShape(shape.modulation, shape.code);
-        if (replaced || !decodable(candidate.expected, shape.code)) {
+        // Under an OFDM anchor a DATA shape waits for the descriptor's verdict (advance reads the
+        // burst first, to the stream's end when it has ended).
+        if (candidate.ofdm && isDataShape(shape.modulation, shape.code) &&
+            candidate.ahead.empty() && !ended)
+            return false;
+        if (!decodable(candidate.expected, shape.code) || !readableUnderAnchor(candidate, shape)) {
             ++candidate.next_shape;
             continue;
         }
@@ -263,10 +266,13 @@ void RobustReceiver::tryFirstShape(Candidate& candidate, double length,
                                     static_cast<SampleTime>(std::ceil(length))});
         combiner_.forget(candidate.held);
         candidate.first_decided = true;
-        if (candidate.ofdm)
-            candidate.ofdm.reset();  // a control CRC wins over every provisional member
-        else
-            openBurst(candidate, &event);
+        if (candidate.ofdm) {
+            // A robust CRC wins over every provisional OFDM reading: a control's, or the first
+            // frame of a robust burst headed in the OFDM order (robustUnderAnchor).
+            candidate.ofdm.reset();
+            candidate.ahead.clear();
+        }
+        openBurst(candidate, &event);
         if (candidate.members > 1) timeMember(candidate, event, 0);
         events.push_back(std::move(event));
         releaseAhead(candidate, events);

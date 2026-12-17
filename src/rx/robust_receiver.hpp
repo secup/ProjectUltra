@@ -112,7 +112,9 @@ class RobustReceiver {
     // and the sample the frame's fractional start may need. A refused frame's
     // FrameFailed comes only once its longest shape has been tried, and whether a frame is missing
     // is decidedThrough()'s to say. Stream samples only; the decode's CPU time is the caller's.
-    // OFDM decisions also wait for the chirp report and the last possible control shape.
+    // OFDM decisions also wait for the chirp report and the last possible control shape, and after
+    // a lost descriptor for the longest robust DATA shape the expectation lists (a burst headed in
+    // the OFDM order by a sender that stepped down across the boundary).
     SampleTime decisionLag() const;
     // Every chirp found ends in exactly one event marked `last`, a burst nothing decoded included;
     // a chirp inside a decoded frame (its own payload) ends in none. A burst of `burst`'s geometry
@@ -208,7 +210,9 @@ class RobustReceiver {
     std::shared_ptr<PriorPool> priorPool(const Expectation& expected);
     void takeChirps();
     void armBurst(Candidate& candidate, const std::shared_ptr<OfdmBurstDecoder>& decoder) const;
-    bool advanceOfdm(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
+    bool readableUnderAnchor(const Candidate& candidate, const RobustShape& shape) const;
+    void readOfdm(Candidate& candidate, bool ended);
+    bool advanceOfdm(Candidate& candidate, std::vector<RxEvent>& events);
     bool insideDecodedFrame(SampleTime start) const;
     const ScheduledAcceptance& acceptanceAt(SampleTime start) const;
     SampleTime undetectedFrom() const;  // the earliest start of a chirp not yet reported
