@@ -57,6 +57,14 @@ inline constexpr SampleTime kMaxAnswerLateness = wire::kMaxAnswerLateness;
 // The longest deaf-after a frame can announce (wire::ControlFrame's deaf_after_ms).
 inline constexpr SampleTime kMaxDeafAfter = samplesFromMs(wire::kMaxDeafMs);
 
+// A deaf-after as this station's frames announce it (Connect, ConnectAck): rounded up to whole
+// wire::kDeafTickMs ticks. The peer times its replies from this, so it, not the bound it rounds,
+// is what an observer of the air checks a reply against.
+constexpr SampleTime announcedDeafAfter(SampleTime deaf_after) {
+    constexpr SampleTime kTick = samplesFromMs(wire::kDeafTickMs);
+    return (deaf_after + kTick - 1) / kTick * kTick;
+}
+
 // A control frame the station decoded, parsed: its chirp's start on this station's clock, and its
 // length on the air, from the code it decoded at (tx::robustFrameSamples): a frame's end is never
 // assumed from its kind.

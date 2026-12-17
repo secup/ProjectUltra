@@ -7,9 +7,11 @@
 #include <variant>
 #include <vector>
 
+#include "base/sample_time.hpp"
 #include "call_harness.hpp"
 #include "check.hpp"
 #include "session/call_control.hpp"
+#include "wire/field_widths.hpp"
 
 namespace ultra::session {
 
@@ -92,6 +94,21 @@ ULTRA_TEST(anAnswerDuringTheBackoffCancelsTheRetry) {
     for (SampleTime t = ack.end; t < ack.end + 200 * kReplySlack; t += kReplySlack)
         a.control.advance(t);
     CHECK(!a.control.takeJob());  // no retry, queued or due
+}
+
+// The deaf-after a station's frames announce, the one shared definition its peer and an observer
+// of the air time replies from: whole 10 ms ticks, rounded up, so never shorter than the bound.
+ULTRA_TEST(theAnnouncedDeafAfterIsTheBoundInWholeTicksRoundedUp) {
+    constexpr SampleTime kTick = samplesFromMs(wire::kDeafTickMs);
+    static_assert(announcedDeafAfter(0) == 0);
+    static_assert(announcedDeafAfter(1) == kTick);
+    static_assert(announcedDeafAfter(kTick) == kTick);
+    static_assert(announcedDeafAfter(4801) == 5280);
+    static_assert(announcedDeafAfter(kMaxDeafAfter) == kMaxDeafAfter);
+    for (SampleTime d = 0; d <= 3 * kTick; ++d) {
+        const SampleTime announced = announcedDeafAfter(d);
+        CHECK(announced >= d && announced < d + kTick && announced % kTick == 0);
+    }
 }
 
 ULTRA_TEST(theDeadlineWaitsForTheAnnouncedDeafAfter) {
