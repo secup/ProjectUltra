@@ -186,10 +186,12 @@ ULTRA_TEST(aMissedHeadBeforeTheHandOverIsReplannedNotStopped) {
     BurstPump pump(std::move(feed), &first,
                    timingOf(decision + kFrameBound + kMargin - 1, kFrameBound), nullptr);
     pump.pump(decision);
-    CHECK(pump.missedStart() == std::optional<SampleTime>{decision});
+    const std::optional<SampleTime> missed = pump.missedStart();
+    CHECK(missed == std::optional<SampleTime>{decision});
     CHECK(!pump.done() && first.published() == 0);
-    const SampleTime start = streamedFramesReady(*pump.missedStart(), pump.feed().frameEnds(),
-                                                 lookahead, kFrameBound, kMargin);
+    if (!missed) return;
+    const SampleTime start =
+        streamedFramesReady(*missed, pump.feed().frameEnds(), lookahead, kFrameBound, kMargin);
     audio::KeyDownAudio second(pump.feed().samples());
     pump.replan(&second, start);
     pump.commit();
