@@ -546,6 +546,17 @@ It caused large peaks elsewhere. This does not reproduce the historical +20 dB f
 whose constraints were not preserved. It is **not** a lower bound for keeping samples
 anywhere inside the circle.
 
+**Built (S4a-2, the join pass):** `limitJoins` reads each join locally (the stretch and 24,576
+samples either side, zero-padded to that guard at the burst's own ends, so the circular transform
+never wraps a loud neighbour onto it) and runs the phase correction below after its runs
+(`detail::correctPhase`, envelope_phase.cpp). The six checks, read by the production transform:
+PEP 1.0043-1.0050 (the limiter stops within kLimitTolerance on its own read), 0-2 pulses a burst,
+-51.5 to -53.1 dBc, the LTS-to-data step at most 0.041 dB and the second data symbol untouched
+(`everyJoinReachesThePepWithoutAWholeBurstGain`, `aJoinKeepsTheLtsToDataScale`). A read of a gap
+between joins takes the interpolation's 16 real samples past each end (a slice cut there read
+1.083 for a true 1.0036 at 500 Hz). `holdPeak` stays the fallback for a refused join until the
+stream (below) refuses release instead.
+
 **Phase correction to test.** On wideband the overlap spans 886 samples either side
 of the boundary. The analytic taps reach 1,772 samples. Correct within 886 + 1,772
 samples and reserve a further 1,772 for the correction's response. Read the local
@@ -607,6 +618,95 @@ allowance so far. Keep the next guard immutable. Never append if B exceeds the
 allowance. No later success can undo a violation. A complete burst satisfying these
 checks meets every earlier core's bound. A truncated burst has a different transform
 length and endpoint. It needs a separately checked safe stop at each release boundary.
+
+**Built: the bound and what it leaves.** `tx::ReleaseBound` (release_bound.hpp) keeps the two
+prefix sums' ranges across appends, refuses an append past the allowance, and lowers the allowance
+per checked core; `distantAudioFactor` is C and `transformErrorBound` the two transforms' rounding
+(Higham's radix-2 bound, 2-norm over any one sample). `aCoresLocalReadIsWithinItsBoundOfTheFullRead`
+reads two joined wideband bursts (795,500 samples, rungs 4 and 5) whole and in 16,384-sample cores
+with 16,384 of guard: B 43.7-44.0, B times C 0.0035, the largest |full - local| measured 0.00035 (the
+bound holds with a factor of ten to spare), and the single-precision rounding bounds 0.006 (full
+transform) and 0.0012 (local). Two consequences, settled with Mac:
+
+- The join pass stopped at 1.0043-1.0050 of the PEP, inside kLimitTolerance on its own read: no room
+  for B times C. The burst is now limited to a level lowered by the reserve below (about 0.03 dB
+  of average power), and a core certifies against the burst's own B (no global B_max: B follows
+  the band, not the length, and a burst past the design value stops, never releases).
+- The certified read is double (`dsp::DoubleFft`, `analyticAtRate<double>`, the double
+  `localPeakRead`): its rounding bound is about 1e-11, so the certificate is B times C alone. The
+  air path stays float.
+
+Measured (`aBurstLimitedToItsLevelCertifiesEveryCore`, thirteen members, seed 7): wideband rungs 4
+and 5 reserve 0.0033, worst core 1.0017, B 43.6-43.9, production PEP 1.0016; 500 Hz rung 4 reserve
+0.0009, worst core 1.0031, B 11.9, PEP 1.0032. Every core certifies within 1 + kLimitTolerance.
+
+**The reserve (release_bound.hpp).** A burst is limited to the PEP times (1 - `releaseReserve`),
+`releaseReserve = spreadDesign x C`, C the certified read's factor against the radio's true envelope
+(the infinite kernel: `1/J + 2 D_J(L + G) + 2/(pi G)`, J = 65,536, L = G = 16,384; no burst-length
+term, which only a finite whole-burst read adds, `finiteTransformFactor`). `spreadDesign` is
+derived from the held band (`ofdmBand`): the B of a tone at the PEP at each edge, 1/sin(pi f_low/fs) for the ordinary sums plus
+1/cos(pi f_high/fs) for the alternating ones, about 131 wideband (117.2 Hz) and 13.3 at 500 Hz
+(1250 Hz). It replaced a measured maximum (45 and 12, from thirteen-member bursts over every rung,
+seeds 7, 11, 23 and 31: B at most 44.1 and 11.9) that a station's own data burst exceeded (B 45.5 on
+a 13-member wideband burst in an engine test, which then stopped streaming at its 48th core). The
+cost is level: the reserve is 131 x C = 0.97 % (0.085 dB) wideband, 0.098 % at 500 Hz. It is a
+design, not a bound (a sum of carriers can beat the edge tone's range), and safe only because the
+certificate does not rest on it: a core certifies against the burst's own B, and an append that
+would take B past the allowance is refused, so a burst whose B exceeds the design stops streaming
+(the safe stop) and never releases an uncertified sample. spreadDesign sets how often a burst
+stops, never whether the PEP holds.
+
+**The safe stop (stop_tail.hpp, agreed with Mac).** A streamed burst can end after any released
+core: its next core refused (B past the allowance, or its own read past the tolerance) or its
+render late (the same tail, one path; Playout's underrun becomes a counted fault that should never
+fire). A hard cut is not safe: at a truncation point the analytic signal has a logarithmic
+singularity, the envelope overshoots and the step splatters. The stop fades the burst out as a
+correction through the band filter, the join pass's form: `tail = x + h * c`, `c = (w - 1) x`
+from `s + D` (D the taps' half), w a raised cosine over the taps' length K (one function of the
+geometry, never a per-rung value). h * c is zero before s, so the released prefix is exact; the
+change is in band by construction. Past the fade's reach the output is x - Hx whatever K is, the
+burst's residue outside the filter (the final limit's products after it): up to 0.013 of the level
+wideband and 0.03 at 500 Hz, so a cut there is a step (it cost the 500 Hz mask 20 dB) and no
+longer fade removes it. That residue is already in the whole burst's emission, so the same fade
+takes it to zero over the tail's last K samples: 2 D + 2 K samples, no step anywhere.
+
+Measured (`aBurstStoppedAtAnyBoundaryCertifiesAndKeepsTheMask`, every OFDM rung of both
+geometries, seeds 7, 11, 23, 31 and 43, each burst stopped at its loudest boundary and at its
+largest residue): every stopped burst certifies (worst core 1.0039 of the level), neighbours at
+least 10.0 dB under the mask wideband and 48.4 dB at 500 Hz. The wideband low is not the stop's:
+a stopped burst is a short burst, and short bursts read their own margin (a single member alone,
+not stopped, sits at 10.1-15.3 dB wideband over the same rungs and seeds; its head weighs more
+in a shorter span). The cut at
+rung 7's first boundary leaves a residue of 0.0008.
+
+No new wire: the receiver treats the members after the stop as lost, as on a fade, and ARQ
+resends them. The sender's ACK window and turn stay on the announced end (the descriptor's N, or
+the steady N when chirpless), never on its own earlier key-down end, which would make it look early
+and miss the ACK. On the air, the silent gap from the stop to the announced end can let a third
+station's carrier sense find the channel idle: rare and short, the exposure of a deep fade.
+
+**The stream (burst_stream.hpp).** `BurstStream(peak, geometry, taps)` takes the burst's frames
+one at a time (`add`, then `finish`) and hands out what may go on the air (`next`): Wait, Release
+(one certified core), Stop (the armed stop: the stream ends) or End. The frames sum as
+assembleMembers sums them. A join is limited once its stretch's local read is whole and no later
+join can merge with it: the same `limitStretch`, on the same original, as limitJoins (one
+implementation, envelope_joins.cpp), so nothing refused the released samples are the batch burst
+bit for bit. A core is released only when the audio is final through its boundary plus the larger
+of the certified guard and its stop's reach; its double read and the burst's B certify it against
+the PEP (the joins are limited to `limitLevel`'s level under it); and its stop (stopTail at its end)
+certifies too: the last core and the stop read on the stopped burst, B with the stop appended. So
+the stream can always end at its last released core. Measured (`test_burst_stream.cpp`, thirteen
+members, seed 7): wideband rungs 4 and 5 release 770,048 of 795,500 samples before the last frame
+arrives, 500 Hz rung 4 4,358,144 of 4,400,656; every armed stop is stopTail's at its boundary. A
+member at x1.1 (the batch burst no longer certifies) stops the stream inside that frame, after
+its quiet LTS and before its data, and what went out certifies; frames limited for a PEP 10 %
+higher send nothing.
+
+Its engine side (engine.md, Streaming a burst) feeds it through `OfdmJobFeed` (a job's head, then
+its members, from the render cache: `OfdmRenderCache::head` and `member`, one burst counted by
+`beginBurst`) and schedules on `streamLookahead(taps)`: how far past a core's end the frames must
+reach before it can be released, the larger of the certified guard and the stop's need, plus the
+join's read and its guard.
 
 **Before enabling streaming**, establish that stop and the numerical allowance.
 Test the chirp and descriptor head against the first DATA member, narrowband with
