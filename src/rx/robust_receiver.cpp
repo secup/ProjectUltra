@@ -315,17 +315,6 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
             .outcome = outcome};
 }
 
-namespace {
-
-// The frame's signal over its noise per used bin. A payload with no energy at all (digital silence:
-// a receiver fed zeros while its station keyed) carries no carrier: -inf, never 0/0.
-double carrierSnrDb(const phy::FrameQuality& quality) {
-    if (quality.noise_per_bin <= 0.0) return -std::numeric_limits<double>::infinity();
-    return dbFromPowerRatio(std::max(0.0, quality.signal_per_bin) / quality.noise_per_bin);
-}
-
-}  // namespace
-
 // `end`: one past the frame's last symbol in history_; `information`: its soft bits' as read.
 FrameEvidence RobustReceiver::measure(const Candidate& candidate, const phy::FrameQuality& quality,
                                       double end, double information) {
@@ -348,7 +337,7 @@ FrameEvidence RobustReceiver::measure(const Candidate& candidate, const phy::Fra
                    static_cast<SampleTime>(analytic_.delaySamples()),
             .cfo_hz = chirp.cfo_hz + quality.residual_cfo_hz,
             .channel_snr_db = dbFromPowerRatio(power / noise_in_scale),
-            .carrier_snr_db = carrierSnrDb(quality),
+            .carrier_snr_db = phy::carrierSnrDb(quality.signal_per_bin, quality.noise_per_bin),
             .chirp_strength = chirp.strength,
             .chirp_order = chirp.order,
             .bit_information = information,

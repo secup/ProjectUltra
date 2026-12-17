@@ -26,8 +26,9 @@ struct ResamplerDesign {
     double error_db;
 };
 
-// Sound card clocks agree to about 100 ppm; 1 % leaves room for exaggerated tests. A larger
-// ratio would need an anti-alias cutoff below Nyquist.
+// The resampler's design range, not a clock claim: no pair of sound cards is 500 ppm apart (the
+// physical bound, sync::ClockTracker::kMaxPlausibleSlope), and 1 % leaves room for exaggerated
+// tests. A larger ratio would need an anti-alias cutoff below Nyquist.
 inline constexpr double kMaxStepOffset = 0.01;
 
 class Resampler {

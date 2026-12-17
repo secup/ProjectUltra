@@ -7,6 +7,7 @@
 
 #include "phy/ofdm_soft_data.hpp"
 #include "phy/soft_bits.hpp"
+#include "phy/symbol_grid.hpp"
 
 namespace ultra::rx {
 
@@ -48,9 +49,7 @@ double carrierSnrDb(const phy::LtsReading& lts, std::span<const double> noise) {
         signal += static_cast<double>(std::norm(lts.channel[c])) - noise[c] / 2.0;
         floor += noise[c];
     }
-    if (!(signal > 0.0)) return kNone;
-    if (floor == 0.0) return std::numeric_limits<double>::infinity();  // digital silence beneath
-    return 10.0 * std::log10(signal / floor);
+    return phy::carrierSnrDb(signal, floor);
 }
 
 }  // namespace

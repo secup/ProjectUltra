@@ -4,10 +4,15 @@
 // about the frame.
 
 #include <algorithm>
+#include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <span>
 
+#include "base/units.hpp"
 #include "dsp/fft.hpp"
 
 namespace ultra::phy {
@@ -44,6 +49,50 @@ inline constexpr double kResidualSignificance = 3.0;
 // a phasor well above its noise.
 inline constexpr double kResidualRayleigh = 5.91;
 
+// A rotation read from weighted phasors, each term turned by the rotation whatever was sent and
+// weighted by its strength (DPSK's carrier steps raised to their order, OFDM's LTS pair): the one
+// residual-CFO reading of both demodulators.
+class RotationFit {
+   public:
+    struct Reading {
+        double angle;      // the resultant's, in radians
+        double sigma;      // its standard error, in radians
+        bool significant;  // out of noise's reach
+    };
+
+    void add(std::complex<double> term) {
+        sum_ += term;
+        weight2_ += std::norm(term);
+        double2_ += term * term;
+    }
+
+    // No angle when the resultant is 0 (no terms, or a cancelling sum) or not finite.
+    // The standard error is the delta method's: the terms' spread across the mean direction,
+    // sum |t|^2 sin^2(arg t - angle) = (sum |t|^2 - Re(e^(-2j angle) sum t^2)) / 2, over |sum|
+    // (roundoff below 0 clamped: a coherent fit's error is 0). Significant when the phasor stands
+    // out of noise's (|sum|^2 / sum |t|^2 is Exp(1) when the angles are random, the Rayleigh test:
+    // below it the normal law of the angle does not hold) and the angle stands strictly beyond
+    // kResidualSignificance standard errors: a measured 0 is no evidence of a residual, even at an
+    // error of 0.
+    std::optional<Reading> read() const {
+        const double magnitude = std::abs(sum_);
+        if (!(magnitude > 0.0) || !std::isfinite(magnitude)) return std::nullopt;
+        const double angle = std::arg(sum_);
+        const double across =
+            0.5 * (weight2_ - std::real(std::polar(1.0, -2.0 * angle) * double2_));
+        const double sigma = std::sqrt(std::max(0.0, across)) / magnitude;
+        return Reading{.angle = angle,
+                       .sigma = sigma,
+                       .significant = std::norm(sum_) > kResidualRayleigh * weight2_ &&
+                                      std::abs(angle) > kResidualSignificance * sigma};
+    }
+
+   private:
+    std::complex<double> sum_ = 0.0;
+    double weight2_ = 0.0;
+    std::complex<double> double2_ = 0.0;
+};
+
 // A frame's own measurement, before decoding.
 struct FrameQuality {
     double noise_per_bin;         // sigma^2, from the noise bins
@@ -51,5 +100,15 @@ struct FrameQuality {
     double residual_cfo_hz;       // what the demodulator removed beyond the CFO it was given
     double residual_estimate_hz;  // what the symbols show, removed or not (0: none, 16-FSK)
 };
+
+// A frame's signal over its noise per bin, in dB: -inf when it shows no signal (nothing heard, or
+// a signal estimate at or below 0: no reading, never 0/0), +inf over exactly zero noise (digital
+// silence beneath a heard signal: a noiseless test). The one convention of every receiver's
+// carrier_snr_db.
+inline double carrierSnrDb(double signal_per_bin, double noise_per_bin) {
+    if (!(signal_per_bin > 0.0)) return -std::numeric_limits<double>::infinity();
+    if (!(noise_per_bin > 0.0)) return std::numeric_limits<double>::infinity();
+    return dbFromPowerRatio(signal_per_bin / noise_per_bin);
+}
 
 }  // namespace ultra::phy

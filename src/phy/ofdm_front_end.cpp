@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -123,38 +124,21 @@ namespace {
 void fitPair(const OfdmCells& cells, std::span<const dsp::Complex> lts, double stride,
              std::span<const double> weight, LtsReading& reading) {
     const std::size_t carriers = cells.carriers;
-    std::complex<double> sum = 0.0;
-    double weight2 = 0.0;
-    std::complex<double> double2 = 0.0;
-    for (std::size_t c = 0; c < carriers; ++c) {
-        const std::complex<double> z = weight[c] * std::complex<double>(cells.at(1, c)) *
-                                       std::conj(std::complex<double>(cells.at(0, c)));
-        sum += z;
-        weight2 += std::norm(z);
-        double2 += z * z;
-    }
+    RotationFit fit;
+    for (std::size_t c = 0; c < carriers; ++c)
+        fit.add(weight[c] * std::complex<double>(cells.at(1, c)) *
+                std::conj(std::complex<double>(cells.at(0, c))));
     // A resultant of 0 (a cancelling sum) has no angle: the rotation is invalid, its residual and
     // error NaN, and the pair is read unrotated for the channel and the difference.
-    reading.rotation_valid = std::abs(sum) > 0.0 && std::isfinite(std::abs(sum));
-    const double angle = reading.rotation_valid ? std::arg(sum) : 0.0;
+    const std::optional<RotationFit::Reading> fitted = fit.read();
+    reading.rotation_valid = fitted.has_value();
+    const double angle = fitted ? fitted->angle : 0.0;
     const double hz_per_radian = kSampleRateHz / (kTwoPi * stride);
-    if (reading.rotation_valid) {
-        reading.residual_hz = angle * hz_per_radian;
-        // The angle's standard error (delta method, as DPSK's): the terms' spread across the mean
-        // direction over |sum|. Roundoff below 0 is clamped to 0, a coherent pair's error.
-        const double across = 0.5 * (weight2 - std::real(std::polar(1.0, -2.0 * angle) * double2));
-        reading.residual_sigma_hz =
-            std::sqrt(std::max(0.0, across)) / std::abs(sum) * hz_per_radian;
-        // Strictly beyond: significance is evidence of a residual, and a measured 0 is none, even
-        // at an error of 0 (a coherent pair's nonzero rotation is).
-        reading.significant =
-            std::norm(sum) > kResidualRayleigh * weight2 &&
-            std::abs(reading.residual_hz) > kResidualSignificance * reading.residual_sigma_hz;
-    } else {
-        reading.residual_hz = std::numeric_limits<double>::quiet_NaN();
-        reading.residual_sigma_hz = std::numeric_limits<double>::quiet_NaN();
-        reading.significant = false;
-    }
+    reading.residual_hz =
+        fitted ? fitted->angle * hz_per_radian : std::numeric_limits<double>::quiet_NaN();
+    reading.residual_sigma_hz =
+        fitted ? fitted->sigma * hz_per_radian : std::numeric_limits<double>::quiet_NaN();
+    reading.significant = fitted && fitted->significant;
     // Fitting the rotation takes one of the pair's 2 N_c real degrees of freedom from the noise.
     const double restored =
         2.0 * static_cast<double>(carriers) / (2.0 * static_cast<double>(carriers) - 1.0);
