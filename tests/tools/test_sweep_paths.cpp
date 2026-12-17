@@ -6,6 +6,8 @@
 #include <initializer_list>
 #include <numbers>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/units.hpp"
@@ -307,6 +309,35 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
 
 // --direction ba: B calls A and sends the file. Each card is half the offset off, B fast, so the
 // sender's verdict reads on B's clock.
+// The hold arm reaches the receiver's station (Codex on #348): on a clean 25 dB call from rung 3,
+// the first ACK commands rung 4 in the commands arm and nothing in hold. The scripted climb above
+// cannot tell: its script acts with the receiver's commands off or on.
+ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
+    for (const std::string_view arm : {std::string_view{"hold"}, std::string_view{"commands"}}) {
+        Plan plan;
+        plan.cell.file_bytes = 150;
+        plan.cell.timeout_s = 120.0;
+        const Options options{{"arm", std::string(arm)},
+                              {"rung", "3"},
+                              {"snr-db", "25"},
+                              {"direction", "ba"},
+                              {"out", "unused"}};
+        CHECK(!configureCalls(plan, options));
+        CHECK(!configureCells(plan, options));
+        CHECK(plan.cells.size() == 1);
+        if (plan.cells.size() != 1) continue;
+        const TransferResult run = runTransfer(onSeed(plan.cells.front(), 1001), 1001);
+        CHECK(run.delivered);
+        const auto ack = std::ranges::find_if(run.receiver_trace, [](const engine::CallTrace& r) {
+            return r.kind == engine::TraceKind::AckSent;
+        });
+        CHECK(ack != run.receiver_trace.end());
+        if (ack == run.receiver_trace.end()) continue;
+        CHECK(ack->word_set);
+        CHECK(ack->word.rung == (arm == "hold" ? kNoRung : RungCode{4}));
+    }
+}
+
 ULTRA_ISOLATED_TEST(theFileGoesFromBToAWhenBSends) {
     TransferCell base;
     base.radios.clock_ppm = 100.0;
