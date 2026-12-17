@@ -4,7 +4,8 @@
 link is needed, so no run decides whether to keep it. It is tested once the link is built (S6's
 connect pick and crossing, S7), with the air audit, in one run instead of two: a run now would be
 partly obsolete after S6, which sets the first rung and makes the low SNRs the crossing's. The plan
-below is the lean one, and the cells below the OFDM floor return when the crossing acts there.
+below is the lean one. The crossing cells (down from OFDM below its floor, up from a robust first
+rung) are added with S6, sized the same way, before any seed is drawn.
 
 Registered before any run (rate.md, Evidence required for S5; SPEC, behaviour changes). Seeds
 76101-78000 are S5a's acceptance block (README, Seeds); the tuning results on 76001-76100 do not
@@ -20,9 +21,12 @@ enter it. Revised before any acceptance seed was drawn, on Codex's review of the
    own campaigns (rate.md: "each provisional value is replaced by the campaign that measures it only
    where the A/B shows the outcome depends on it")?
 
-Scope: wideband OFDM only. The 500 Hz matrix and the M5 gate against v1 stay open; a fixed-rung
-comparison cannot certify either. Hold disables the receiver's commands only: its sender still
-steps down after two unheard turns (link's own recovery).
+Scope: wideband, the link as built after S6: the commands arm's rung commands include the crossing
+between the robust rungs and OFDM, both ways (RungCommander's whole ladder); hold holds its first
+rung, robust or OFDM, and never crosses. Both arms of a cell start from the same first rung (the
+cell's `--rung`). Hold disables the receiver's commands only: its sender still steps down after two
+unheard turns (link's own recovery). The 500 Hz matrix and the M5 gate against v1 stay open; a
+held-rung comparison cannot certify either.
 
 ## The runs
 
@@ -60,32 +64,39 @@ seed; its mean and a 95 % bootstrap interval resample whole seeds (10,000 draws,
   the cell whatever its mean: gains on other calls do not mask it. Its trace is read (the seed's
   block replayed with `--timeline 1`, as whole calls need five seeds); S5a is not accepted until a
   fix is decided and shown on new seeds.
-- **A floor cell** (no call delivered in either arm) is reported as a floor observation: no rate
-  evidence either way. The crossing to the robust rungs is S6's.
-- **A negative mean never passes.** Interval wholly below 0: regression. Interval containing 0:
-  unresolved, and S5a is not accepted with an unresolved cell; it is investigated from its traces,
-  never re-drawn.
-- **Otherwise the cell shows no regression** (mean at least 0). That is "no regression observed",
-  not evidence of noninferiority: no margin is claimed.
+- **A floor cell** (no call delivered in either arm) is reported separately as a floor observation:
+  no rate evidence either way.
+- **A negative mean:** a regression if its interval's upper end is below 0, otherwise unresolved.
+  S5a is not accepted with either; an unresolved cell is investigated from its traces, never
+  re-drawn.
+- **A mean of at least 0** with no lost delivery: no regression observed (an exact tie, interval
+  [0, 0], included). Its interval is reported even when it spans 0. That is not evidence of
+  noninferiority: no margin is claimed.
 - The intervals are per cell, nominal 95 % and not simultaneous across the cells; the report says
   so.
 
 Climbs, per cell, commands arm (`calls.csv`, tools.md):
 
 - Reported with their exposure: climbs, judged climbs (those with a next run), failed climbs, calls
-  with a failed climb (the calls where a repeat was possible), calls with a repeated climb, and the
-  bytes failed climbs and failed repeats fell short (`failed_climb_cost_bytes`,
-  `repeated_climb_cost_bytes`).
-- **The bound gets its campaign** if in any cell the mean failed-climb cost, as bits over each
-  call's elapsed time, exceeds the half-width of that cell's commands goodput interval: a gain that
-  large is one the campaign could show at this seed count, a smaller one is not.
-- **C_retry gets its campaign** on the same test applied to the failed repeats' cost.
+  with a failed climb (exposure to failure; a later retry is not guaranteed: a failure in the
+  penultimate run may end the call), calls with a repeated climb, and the shortfalls, the bytes
+  failed climbs and failed repeats fell short of the left run's rate (`failed_climb_cost_bytes`,
+  `repeated_climb_cost_bytes`). A shortfall is a proxy: the channel can also change during a climb.
+- **Campaign priority, a declared rule (not a detectability test):** the bound gets its campaign if
+  in any cell the mean failed-climb shortfall, as bits over each call's elapsed time with 0 for a
+  call that had none (all 20 seeds in the mean), exceeds the half-width of that cell's commands
+  goodput interval. A campaign's actual gain is then measured with paired differences.
+- **C_retry gets its campaign** on the same rule applied to the failed repeats' shortfall.
 - **H gets its investigation** if a slow-fade cell's mean difference is negative while the
-  stationary cells of its channel at the same SNR show no regression (rate.md: a slow-fade loss with
-  the stationary cells won at H).
+  stationary cell of its channel at the same SNR, first rung and file shows no regression (rate.md:
+  a slow-fade loss with the stationary cells won at H). A floor cell counts as neither.
 - Otherwise the provisional values stand.
 
-The audit (Codex's air audit, when it lands):
+Reproducibility: the results record each cell's exact file bytes and the full command line of
+every invocation, next to the commit and the binaries' hashes.
+
+The audit (Codex's air audit, when it lands; it follows the production layout, robust members and
+the crossing turn included):
 
 - **Every scored seed runs audit clean in both arms.** One false ACK, an impossible byte or rate
   count, both stations keyed at once, a late key beyond the wire's limit or a broken timeline voids
