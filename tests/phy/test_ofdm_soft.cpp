@@ -8,6 +8,7 @@
 #include <span>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "check.hpp"
 #include "ofdm_trial.hpp"
 #include "phy/constellation.hpp"
@@ -29,7 +30,7 @@ using test::Trial;
 constexpr int kFrames = 10;
 
 bool airBit(const std::vector<std::uint8_t>& air, std::size_t i) {
-    return ((air[i / 8] >> (7 - i % 8)) & 1U) != 0;
+    return bitOf(air, i) != 0;
 }
 
 // Bit errors against what the soft bits expect: each bit's error probability 1 / (1 + e^|L|),

@@ -1,6 +1,7 @@
 #include "sim/if_tilt.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <numbers>
@@ -135,9 +136,7 @@ double peakOutsideFittedRange(std::span<const float> taps, const IfFilterConfig&
 std::optional<IfTilt> designIfTilt(const IfFilterConfig& config) {
     if (!isValid(config)) return std::nullopt;
     const std::size_t longest = longestTilt(config);
-    std::size_t points = 1;
-    while (points < 8 * longest)
-        points *= 2;
+    const std::size_t points = std::bit_ceil(8 * longest);
     const std::vector<double> terms = fitTerms(config, points);
     const double budget = amplitudeRatioFromDb(-kIfStopbandDb);
     const FittedRange range = fittedRange(config);

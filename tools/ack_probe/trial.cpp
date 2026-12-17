@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 
+#include "base/bits.hpp"
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
 #include "fec/codec.hpp"
@@ -113,7 +114,7 @@ SentAck sentAck(const Channel& channel, std::uint64_t seed, sim::Random& random)
     std::vector<std::uint8_t> bits;
     bits.reserve(channel.ack.air_bits);
     for (std::size_t i = 0; i < channel.ack.air_bits; ++i)
-        bits.push_back(static_cast<std::uint8_t>((air[i / 8] >> (7 - i % 8)) & 1U));
+        bits.push_back(static_cast<std::uint8_t>(bitOf(air, i)));
     sent.audio.assign(kLead + sent.offset, 0.0F);
     phy::ackModulate(bits, kPeak, sent.audio);
     sent.audio.resize(silence(channel).size(), 0.0F);

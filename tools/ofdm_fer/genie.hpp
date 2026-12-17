@@ -19,12 +19,6 @@
 
 namespace ultra::ofdmfer {
 
-// The cells the transmitter sent in the frame's data symbols, symbol-major, as phy::ofdmModulate
-// maps `air`: each data cell its constellation point (a last partial cell's spare bits 0), each
-// pilot and spare cell its known value (phy::knownCell).
-std::vector<dsp::Complex> sentCells(const phy::OfdmTables& tables,
-                                    std::span<const std::uint8_t> air);
-
 // The true estimate from the noiseless copy's cells (LTS pair first, as read): each data symbol's
 // cell over the cell sent, its error 0, the power their mean |h|^2. False, the estimate emptied,
 // when the copy does not hold the frame's symbols or a sent cell is 0.
