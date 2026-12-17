@@ -117,19 +117,24 @@ std::size_t BurstStream::limitReadyJoins() {
     return stretches.size();
 }
 
-// The stop at the end of the core [start, start + length): the core and the stop read in double on
-// the stopped burst (the released audio, the stop, then silence), and B with the stop appended,
-// within what every read allows. Ready in pending_stop_.
+// The stop at the end of the core [start, start + length): read in double on the stopped burst (the
+// released audio, the stop, then silence) are the core, the stop and, when the core is shorter than
+// a guard, the core before it, whose right guard the stop then replaces; and B with the stop
+// appended, within what every read allows. Ready in pending_stop_.
 bool BurstStream::armStop(std::size_t start, std::size_t length, const ReleaseBound& bound) {
     const std::size_t boundary = start + length;
     pending_stop_ = stopTail(audio_, boundary, taps_);
-    const std::size_t from = saturatingLess(start, kCertifiedGuard);
+    const bool reaches_previous = length < kCertifiedGuard && start >= kCertifiedCore;
+    const std::size_t first = reaches_previous ? start - kCertifiedCore : start;
+    const std::size_t from = saturatingLess(first, kCertifiedGuard);
     std::vector<float> stopped(audio_.begin() + static_cast<std::ptrdiff_t>(from),
                                audio_.begin() + static_cast<std::ptrdiff_t>(boundary));
     stopped.insert(stopped.end(), pending_stop_.begin(), pending_stop_.end());
+    std::vector<std::pair<std::size_t, std::size_t>> reads{{start, length},
+                                                           {boundary, pending_stop_.size()}};
+    if (reaches_previous) reads.emplace_back(first, kCertifiedCore);
     ReleaseBound with_stop = bound;
-    for (const auto& [at, span] :
-         {std::pair{start, length}, std::pair{boundary, pending_stop_.size()}}) {
+    for (const auto& [at, span] : reads) {
         const CoreRead read = readCore(stopped, at - from, span, peak_);
         with_stop.noteCore(read.peak, certifiedFactor(), read.error);
     }

@@ -675,9 +675,13 @@ planned_end, which the peer answers after), so a tail past it has nowhere to go.
 arrive the stream's lookahead keeps the audio a stop reads past every released core; once the last
 frame is in nothing does, so the core whose stop would reach past the burst's end is shortened
 until its stop ends there (`BurstStream::coreLength`), and what is left goes as the natural end.
-Until this rule the last cores' stops could reach up to one tail past the end, and stopping there
-overflowed the key-down (measured: 7316 samples wideband, 6640 at 500 Hz;
-`aStopAfterTheLastFrameEndsInsideTheBurst`).
+Until this rule the last cores' stops could reach up to one tail past the end (5,318 samples
+wideband, 10,610 at 500 Hz), overflowing the key-down (`aStopAfterTheLastFrameEndsInsideTheBurst`).
+A shortened core is shorter than a guard, so its stop lands inside the previous core's right guard,
+which the release invariant keeps immutable: arming that stop reads the previous core again on the
+stopped burst, beside the core and the stop (`everyArmedStopCertifiesOnTheStoppedBurst`: a stop one
+sample, T - 1, T and T + 1 past a full core, a near-limit stretch late in the core before, both
+geometries; every armed stop certifies on the stopped burst read whole).
 
 Measured (`aBurstStoppedAtAnyBoundaryCertifiesAndKeepsTheMask`, every OFDM rung of both
 geometries, seeds 7, 11, 23, 31 and 43, each burst stopped at its loudest boundary and at its
@@ -703,7 +707,8 @@ implementation, envelope_joins.cpp), so nothing refused the released samples are
 bit for bit. A core is released only when the audio is final through its boundary plus the larger
 of the certified guard and its stop's reach; its double read and the burst's B certify it against
 the PEP (the joins are limited to `limitLevel`'s level under it); and its stop (stopTail at its end)
-certifies too: the last core and the stop read on the stopped burst, B with the stop appended. So
+certifies too: the last core and the stop read on the stopped burst (and the core before, when the
+stop reaches its guard), B with the stop appended. So
 the stream can always end at its last released core. Measured (`test_burst_stream.cpp`, thirteen
 members, seed 7): wideband rungs 4 and 5 release 770,048 of 795,500 samples before the last frame
 arrives, 500 Hz rung 4 4,358,144 of 4,400,656; every armed stop is stopTail's at its boundary. A

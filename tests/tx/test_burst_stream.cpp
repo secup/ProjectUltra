@@ -206,4 +206,61 @@ ULTRA_TEST(aStopAfterTheLastFrameEndsInsideTheBurst) {
     }
 }
 
+namespace {
+
+// Thirteen members trimmed at the end so the last core decision has kCertifiedCore + `r` left, and
+// the core before it 3 % louder over its last quarter, near the limit yet released (Codex on #330:
+// a shortened core's stop lands inside that core's right guard).
+std::optional<std::vector<OfdmFrameOnAir>> remainderCase(const Made& m, std::size_t r) {
+    std::vector<OfdmFrameOnAir> frames = m.joined.members;
+    const std::size_t length = assembleMembers(frames, m.level, m.c.taps).samples.size();
+    const std::size_t trim = (length % kCertifiedCore + kCertifiedCore - r) % kCertifiedCore;
+    OfdmFrameOnAir& last = frames.back();
+    const std::size_t before = kCertifiedCore + r;  // the shortened core's start, from the end
+    if (trim >= last.frame_samples || before + kCertifiedCore + trim > last.samples.size())
+        return std::nullopt;
+    last.samples.resize(last.samples.size() - trim);
+    last.frame_samples -= trim;
+    const std::size_t end = last.samples.size() - before;
+    for (std::size_t n = end - kCertifiedCore / 4; n < end; ++n)
+        last.samples[n] *= 1.03F;
+    return frames;
+}
+
+// Every stop armed in `s` certifies on the stopped burst read whole; whether one was a shortened
+// core's (a stop ending neither a full core nor the natural end).
+bool stopsCertify(const Streamed& s) {
+    bool shortened = false;
+    for (std::size_t k = 0; k < s.stops.size(); ++k) {
+        std::vector<float> stopped(
+            s.samples.begin(), s.samples.begin() + static_cast<std::ptrdiff_t>(s.boundaries[k]));
+        stopped.insert(stopped.end(), s.stops[k].begin(), s.stops[k].end());
+        CHECK(certifyBurst(stopped, kBurstPeak).certified);
+        shortened = shortened || (!s.stops[k].empty() && s.boundaries[k] % kCertifiedCore != 0);
+    }
+    return shortened;
+}
+
+}  // namespace
+
+// Every stop the stream arms certifies on the stopped burst, read whole: the released audio, then
+// the stop. Remainders 1, T - 1, T and T + 1 past a full core, with T the stop's length, put the
+// last stop inside the previous core's right guard (r < T) or just past it.
+ULTRA_TEST(everyArmedStopCertifiesOnTheStoppedBurst) {
+    for (const phy::OfdmGeometry* g : {&phy::kWideOfdm, &phy::kNarrowOfdm}) {
+        std::optional<Made> m = made(*g, 4);
+        CHECK(m.has_value());
+        if (!m) continue;
+        const std::size_t t = stopTailSamples(m->c.taps.size());
+        for (const std::size_t r : {std::size_t{1}, t - 1, t, t + 1}) {
+            const std::optional<std::vector<OfdmFrameOnAir>> frames = remainderCase(*m, r);
+            CHECK(frames.has_value());
+            if (!frames) continue;
+            const Streamed s = stream(*frames, kBurstPeak, *g, m->c.taps);
+            const bool shortened = stopsCertify(s);
+            CHECK(s.stopped || shortened == (r < t));
+        }
+    }
+}
+
 }  // namespace ultra::tx
