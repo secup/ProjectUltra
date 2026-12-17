@@ -25,9 +25,10 @@
 namespace ultra::rate {
 
 // One DATA member of a burst, failures included: its information per coded bit at every rung
-// (OfdmReducer::reduce), its carrier SNR (rx's LTS reading; none: no odds at a robust rung, never
-// read as 0 dB) and whether its block was accepted (decoded and not refused by wire, the engine's
-// settled count; a wire-refused member's reading still counts).
+// (OfdmReducer::reduce), its carrier SNR (rx's LTS reading; none, below the meter's resolution: no
+// vote at a robust rung, never read as 0 dB or as a failure) and whether its block was accepted
+// (decoded and not refused by wire, the engine's settled count; a wire-refused member's reading
+// still counts).
 struct OfdmSlot {
     phy::MemberInformation information;
     std::optional<double> carrier_snr_db{};

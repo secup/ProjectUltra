@@ -171,15 +171,16 @@ ULTRA_TEST(anOverratedRungIsTriedLessAndLessOften) {
 }
 
 // Codex on the rate branch: a fade that leaves only the bottom rung usable sent the receiver one
-// rung down a burst, through a dead middle rung. DQPSK frames at -12 dB carrier read -0.63 dB on
-// the spread modem's scale (the pair's shift, +11.37 dB): rung 1 0.20, rung 2 0.6 % (goodput 0.20
-// against 0.012), so the second look goes straight to rung 1.
+// rung down a burst, through a dead middle rung. DQPSK frames at -12 dB carrier read -1.60 dB on
+// the spread modem's scale (the pair's shift, +10.40 dB): rung 1 0.031, rung 2 0.16 %, so the
+// second look goes straight to rung 1, the best rung.
 ULTRA_TEST(aDeepFadeStepsDownToTheBestRungAtOnce) {
     RobustRate rate(RungCode{3}, kRobustOnly);
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
     rate.burst(RungCode{3}, burstAt(3, 0.05, -12.0, false));
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.05, -12.0, false)) == RungCode{1});
-    CHECK(rate.goodput(RungCode{1}) > 10.0 * rate.goodput(RungCode{2}));
+    CHECK(rate.goodput(RungCode{1}) > rate.goodput(RungCode{2}));
+    CHECK(rate.goodput(RungCode{1}) > rate.goodput(RungCode{3}));
 }
 
 // Active again after the OFDM side (rate.md, The crossing and the connect pick): the window starts

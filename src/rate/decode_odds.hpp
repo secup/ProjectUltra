@@ -46,7 +46,9 @@ struct DecodeCurve {
 // frame's bit information and in its carrier SNR, the four channels pooled under a uniform prior
 // (each channel's frames weighted alike), so the odds are calibrated over the channels rather
 // than safe on the worst (an overrated rung costs a failed try, then the controller's wait; an
-// underrated one is never tried).
+// underrated one is never tried). The carrier curves are S6 amendment 3's fit
+// (docs/study/s6_curves, the sets at ec3d84c5), the ones its held-out checks read; spread's
+// information curves are separable on those sets' grids and keep the curves study's.
 struct RobustCurves {
     RungCode rung;
     DecodeCurve information;
@@ -54,9 +56,9 @@ struct RobustCurves {
 };
 
 inline constexpr std::array<RobustCurves, 3> kRobustCurves = {{
-    {{1}, {0.264, 0.024}, {1.54, 1.54}},  // spread R3/14
-    {{2}, {0.464, 0.033}, {4.82, 1.07}},  // spread R3/7
-    {{3}, {0.334, 0.015}, {2.07, 0.40}},  // DQPSK R1/4
+    {{1}, {0.264, 0.024}, {1.71, 0.96}},  // spread R3/14
+    {{2}, {0.464, 0.033}, {4.39, 0.93}},  // spread R3/7
+    {{3}, {0.334, 0.015}, {2.34, 0.46}},  // DQPSK R1/4
 }};
 
 // The curves of a robust rung; nullopt for any other code.
@@ -73,14 +75,14 @@ struct OfdmCarrierCurve {
 
 // docs/study/s6_curves: the fit set, 90 frames per point, -10..30 dB by 2, four channels pooled.
 inline constexpr std::array<OfdmCarrierCurve, 10> kOfdmCarrierCurves = {{
-    {RungCode{4}, {-0.97, 1.25}},
-    {RungCode{5}, {3.14, 1.31}},
-    {RungCode{6}, {6.21, 1.37}},
-    {RungCode{7}, {6.62, 1.55}},
+    {RungCode{4}, {-1.16, 1.34}},
+    {RungCode{5}, {3.09, 1.34}},
+    {RungCode{6}, {6.19, 1.38}},
+    {RungCode{7}, {6.61, 1.56}},
     {RungCode{8}, {9.45, 1.36}},
     {RungCode{9}, {10.95, 1.39}},
     {RungCode{10}, {12.99, 1.47}},
-    {RungCode{11}, {14.20, 1.39}},
+    {RungCode{11}, {14.21, 1.39}},
     {RungCode{12}, {15.93, 1.41}},
     {RungCode{13}, {18.24, 1.48}},
 }};
@@ -103,12 +105,12 @@ std::optional<CarrierScale> carrierScale(RungCode rung);
 // ordered pair of scales a controller carries a reading between and the held-out check passed
 // (docs/study/s6_curves/RESULTS.md): the two robust modulations either way; DQPSK to rung 4, the
 // robust controller's neighbour across; every OFDM rung to spread, the OFDM controller's drop.
-// Never two OFDM rungs (the per-carrier reduction reads those). Out until their meters are fixed:
-// OFDM to DQPSK (the LTS reading floors near -9 dB, where DQPSK's decodes begin: 0.2-0.3 odds read
-// where none decode) and spread to rung 4 (spread's carrier SNR saturates with the channel's). A
-// pair without an entry has odds 0: a drop lands on spread and the robust controller climbs, and
-// a spread frame in the robust window counts as no decode at rung 4 (at the engine's rates one
-// strong DQPSK burst still crosses, rate.md). Measured by
+// Never two OFDM rungs (the per-carrier reduction reads those). Out: OFDM to DQPSK (DQPSK's decodes
+// begin near -7.6 dB on the OFDM scale, inside one LTS pair's resolution, 1/sqrt(59) or -8.9 dB:
+// refused on the floorless meter too, amendments 3 and 4) and spread to rung 4 (spread's carrier
+// SNR saturates with the channel's). A pair without an entry has odds 0: a drop lands on spread and
+// the robust controller climbs, and a spread frame in the robust window counts as no decode at rung
+// 4 (at the engine's rates one strong DQPSK burst still crosses, rate.md). Measured by
 // rate_curves.py's shift on paired frames, every frame of a scale pooled (docs/design/rate.md,
 // Carrying a reading over): on AWGN the target's carrier SNR over the channel SNR less the
 // source's; on each fading channel the target's own reading less the source's on frames of one
@@ -131,19 +133,19 @@ constexpr CarrierScale ofdmScale(std::uint8_t code) {
 }
 
 inline constexpr std::array<CarrierShift, 13> kCarrierShiftDb = {{
-    {kSpreadScale, kDqpskScale, -12.96},
-    {kDqpskScale, kSpreadScale, 11.37},
-    {kDqpskScale, ofdmScale(4), -9.81},
-    {ofdmScale(4), kSpreadScale, 16.57},
-    {ofdmScale(5), kSpreadScale, 16.51},
-    {ofdmScale(6), kSpreadScale, 16.51},
-    {ofdmScale(7), kSpreadScale, 16.77},
-    {ofdmScale(8), kSpreadScale, 16.77},
-    {ofdmScale(9), kSpreadScale, 17.00},
-    {ofdmScale(10), kSpreadScale, 17.00},
-    {ofdmScale(11), kSpreadScale, 17.21},
-    {ofdmScale(12), kSpreadScale, 17.21},
-    {ofdmScale(13), kSpreadScale, 17.21},
+    {kSpreadScale, kDqpskScale, -11.64},
+    {kDqpskScale, kSpreadScale, 10.40},
+    {kDqpskScale, ofdmScale(4), -9.96},
+    {ofdmScale(4), kSpreadScale, 16.85},
+    {ofdmScale(5), kSpreadScale, 16.86},
+    {ofdmScale(6), kSpreadScale, 16.93},
+    {ofdmScale(7), kSpreadScale, 16.93},
+    {ofdmScale(8), kSpreadScale, 16.89},
+    {ofdmScale(9), kSpreadScale, 17.27},
+    {ofdmScale(10), kSpreadScale, 17.26},
+    {ofdmScale(11), kSpreadScale, 17.40},
+    {ofdmScale(12), kSpreadScale, 17.53},
+    {ofdmScale(13), kSpreadScale, 17.40},
 }};
 
 // kCarrierShiftDb's entry from `source` to `target`; none for any other pair.
@@ -160,18 +162,18 @@ struct ChirpShift {
 };
 
 inline constexpr std::array<ChirpShift, 12> kChirpShiftDb = {{
-    {kSpreadScale, 15.83},
+    {kSpreadScale, 15.43},
     {kDqpskScale, 5.80},
-    {ofdmScale(4), -4.25},
-    {ofdmScale(5), -4.17},
-    {ofdmScale(6), -4.21},
-    {ofdmScale(7), -5.11},
-    {ofdmScale(8), -5.14},
-    {ofdmScale(9), -6.01},
-    {ofdmScale(10), -6.07},
-    {ofdmScale(11), -6.88},
-    {ofdmScale(12), -6.94},
-    {ofdmScale(13), -7.06},
+    {ofdmScale(4), -4.41},
+    {ofdmScale(5), -4.30},
+    {ofdmScale(6), -4.30},
+    {ofdmScale(7), -5.21},
+    {ofdmScale(8), -5.24},
+    {ofdmScale(9), -6.12},
+    {ofdmScale(10), -6.18},
+    {ofdmScale(11), -7.00},
+    {ofdmScale(12), -7.06},
+    {ofdmScale(13), -7.19},
 }};
 
 // kChirpShiftDb's entry to `target`; none for a scale it does not hold.

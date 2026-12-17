@@ -1368,7 +1368,9 @@ SNR grid, as AWGN's on OFDM: shown, never used, so it refuses nothing), and
   `predict --by information|carrier|chirp --from RUNG/ARM --to RUNG/ARM --fit
   FILES FILE...` reads every frame of one curve at another through the curves and shift fitted on
   `--fit` (rate's `decodeOdds`: its bit information on the target's information curve, or its
-  carrier SNR plus the modems' shift on the target's carrier curve, odds 0 without a carrier SNR;
+  carrier SNR plus the modems' shift on the target's carrier curve; without a carrier SNR, odds 0
+  from a robust frame and no vote from an OFDM member, whose LTS the meter reads none below its
+  resolution, as rate's OFDM controller counts it;
   by chirp, its chirp's channel SNR plus the chirp's shift on the target's carrier curve, a frame
   without one left out, as the connect pick then keeps the configured rung; a frame with no
   reading is one rate never sees; only the target's pooled curve on that axis is
@@ -1383,7 +1385,8 @@ SNR grid, as AWGN's on OFDM: shown, never used, so it refuses nothing), and
   `rate_curves_self_test` (`test_rate_curves.py`) fits a curve and an offset of known truth back
   inside their intervals, checks that a channel's frame count does not move a pooled curve and
   that a pair's shift is its channels' mean, predicts one curve from another through an exact
-  shift, counts a frame without a carrier SNR at odds 0, pools two curves of one modem into one
+  shift, counts a frame without a carrier SNR at odds 0 and an OFDM member without one as no vote,
+  pools two curves of one modem into one
   shift, checks `ROBUST_MODEMS` against the modem robust_fer's rows name for each rung and every
   OFDM rung its own, refuses a mean with a channel missing, pairs frames only at one dial, carries
   a chirp's reading onto a carrier scale through its own shift and predicts there, reads a file of

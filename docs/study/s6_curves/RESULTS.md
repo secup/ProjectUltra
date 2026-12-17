@@ -5,7 +5,8 @@ Good, Moderate and Poor held-out frames, at 9eaf9bb3; robust AWGN and Good fit f
 held-out frames kept from the first run at 8435842d (robust_fer unchanged between them); the
 amendment's spread sets, with the chirp reading, at ffc1a98f. Seeds 78001-78090 (fit) and
 78101-78190 (held out), 90 frames a point, -10 to 30 dB by 2 (DQPSK to 14). Raw outcome files stay
-off GitHub. Values below are `rate_curves.py` output, now in `src/rate/decode_odds.hpp`.
+off GitHub. Values below are `rate_curves.py` output on the first measurement, the old LTS meter's;
+`src/rate/decode_odds.hpp` holds amendment 3's (below), every set measured again at one commit.
 
 ## The OFDM carrier curves (fit set, four channels pooled)
 
@@ -141,6 +142,42 @@ and high on the fading channels, where only an up-faded chirp is heard (Moderate
 and -16: 18-44 of 90 frames heard, 0.19-0.36 predicted, none decoded). Neither moves the pick:
 rung 1 is its floor, taken whenever no rung reads better, and none does there.
 
+## Amendment 3: every set again, on the floorless LTS meter
+
+Registered on #328 before it ran: every set at ec3d84c5 (cut14b, with #344's meter), the same
+seeds and grids, fit 78001 and held 78101; the OFDM sets on the Windows desktop, the robust ones on
+the Mac.
+
+- **The meter.** Rung 4's members on AWGN read the channel down to -2 dB (median -6.27 at -2,
+  -4.42 at 0; the old meter's -5.92 and -4.03). Below, the meter reads none where noise could make
+  the pair's correlation: 12 of 90 members at -2 dB, 29 at -4, 45 at -6, 60 at -10.
+- **Held out, passing:** the chirp to every rung 1-13 (6-11 of 52 or 84 points off); spread and
+  DQPSK either way (10 and 4 of 52); DQPSK to rung 4 (8 of 52).
+- **Held out, failing:** spread to rung 4 (38 of 84, spread's saturation); every OFDM rung to DQPSK
+  (28-34 of 52); every OFDM rung to spread (29-34 of 84, every one an under-read).
+- **Why OFDM to spread failed.** rate and `rate_curves.py` counted a member without a carrier SNR
+  at odds 0 at a robust rung, a rule from when that meant no payload symbol heard; now the meter
+  reads none on a heard pair below its resolution, and spread decodes every such frame (predicted
+  0.32 at -10 dB AWGN, 1.00 decoded: the third of members with a reading, times their 0.95).
+  Amendment 4 below.
+- **Why OFDM to DQPSK fails on any meter.** DQPSK's decodes begin near -7.6 dB on rung 4's scale,
+  and one LTS pair's resolution is about 1/sqrt(59), -8.9 dB: no single member reads where DQPSK's
+  waterfall is.
+- **The tables.** `kOfdmCarrierCurves`, the shifts and the chirp shifts are this fit's
+  (`s6_tables.py` on the fit sets); the robust carrier curves too (spread R3/14 1.71 / 0.96, R3/7
+  4.39 / 0.93, DQPSK 2.34 / 0.46: the curves the held-out checks read). Spread's information curves
+  are separable on these grids and keep the curves study's. Spread to DQPSK moved from -12.96 to
+  -11.64 dB and DQPSK to spread from 11.37 to 10.40; rung 4's x50 from -0.97 to -1.16 dB.
+
+## Amendment 4: a none LTS reading casts no vote across
+
+Registered on #328 before its held-out run: an OFDM member whose LTS the meter reads none casts no
+vote at a robust rung (rate's `OfdmController::weigh` and `rate_curves.py` alike; announced
+erasures still count 0, a robust frame without a carrier SNR keeps odds 0, an all-none burst still
+never drops). In sample (the fit set) OFDM to spread is then 12-15 of 84 points off and OFDM to
+DQPSK 21-24 of 52. Held out on new seeds 78201-78290 (amendment 3's held set was seen): pending.
+OFDM to spread keeps its entries only if it passes.
+
 ## What rate does with it
 
 - `kOfdmCarrierCurves`: the ten curves above.
@@ -149,9 +186,7 @@ rung 1 is its floor, taken whenever no rung reads better, and none does there.
   from there; a spread frame in the robust window counts as no decode at rung 4, and at the
   engine's rates one strong DQPSK burst crosses (rate.md).
 - `kChirpShiftDb`: the chirp onto every scale; `connectPick` reads the Connect's chirp channel SNR.
-- Open: spread's saturation, after which spread to rung 4 is measured again. The LTS meter's floor
-  is fixed (v2-rx-lts-floor: a rotation fitted to the pair's own noise aligned it, which read as
-  signal; the meter now reads the band's signal from the pair's correlation, rx.md, What the LTS
-  meter reads); the OFDM curves and shifts above are the old meter's until amendment 3 measures
-  them again, and OFDM to DQPSK with them. The chirp reads Poor slightly over (4-5 of 21 points at
+- Open: spread's saturation, after which spread to rung 4 is measured again. OFDM to DQPSK stays
+  out on the floorless meter (amendment 3): a drop reaches DQPSK through spread and the climb from
+  2 to 3. The chirp reads Poor slightly over (4-5 of 21 points at
   the upper rungs, pooled shift 0.8 dB above Poor's own): within the rule, reported.
