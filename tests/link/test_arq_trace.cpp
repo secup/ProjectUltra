@@ -22,7 +22,7 @@ ULTRA_TEST(anAckAcrossARecutReportsOnlyTheNamedEpoch) {
         tx.onNoAck();
         CHECK(tx.recut(1, 2));
         CHECK((tx.nextBurst() == std::vector<std::uint16_t>{2, 3}));
-        CHECK(rx.adopt(tx.epoch(), tx.origin(), kWindowBaseBits));
+        CHECK(rx.adopt(tx.epoch(), tx.origin(), wire::kWindowBaseBits));
         CHECK(rx.receiveIn(tx.epoch(), seq, tx.piece(seq)));
         const auto offset = tx.piece(seq).offset;
         CHECK(tx.onAck(rx.ack(kNoRung, wire::DriveAdvice::Hold)));
@@ -68,7 +68,7 @@ ULTRA_TEST(adoptingAnEpochAloneClaimsNoBytes) {
     tx.onNoAck();
     CHECK(tx.recut(1, 1));
     CHECK((tx.nextBurst() == std::vector<std::uint16_t>{1}));
-    CHECK(rx.adopt(tx.epoch(), tx.origin(), kWindowBaseBits));
+    CHECK(rx.adopt(tx.epoch(), tx.origin(), wire::kWindowBaseBits));
     CHECK(tx.onAck(rx.ack(kNoRung, wire::DriveAdvice::Hold)));
     CHECK(tx.newlyAcked().empty());
     CHECK(tx.burstsWithoutProgress() == 2 && tx.base() == 1);

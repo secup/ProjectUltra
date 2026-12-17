@@ -15,6 +15,7 @@
 #include "tx/ack_tx.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "wire/data_frame.hpp"
+#include "wire/field_widths.hpp"
 #include "wire/info_block.hpp"
 
 namespace ultra::engine {
@@ -158,7 +159,7 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     // the descriptor): a new one is adopted from its window base, a repeat is not read.
     if (event.kind == rx::RxEventKind::DescriptorDecoded && event.descriptor)
         (void)arq_.adopt(event.descriptor->move_epoch, event.descriptor->window_base,
-                         link::kWindowBaseBits);
+                         wire::kWindowBaseBits);
     const MemberRead read = readMember(event);
     if (!isDescriptor(event)) {
         outcome.read = read;

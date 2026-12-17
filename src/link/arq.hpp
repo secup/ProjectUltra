@@ -19,19 +19,18 @@
 #include "base/rung.hpp"
 #include "link/stream_piece.hpp"
 #include "wire/ack_word.hpp"
+#include "wire/field_widths.hpp"
 
 namespace ultra::link {
 
-// The ACK's mask names 16 seqs from the receiver's next, so no window is wider.
-inline constexpr std::size_t kMaxWindow = 16;
+// The ACK's mask names its seqs from the receiver's next, so no window is wider.
+inline constexpr std::size_t kMaxWindow = wire::kAckMaskBits;
 // The sender's span (its newest seq sent, minus its base, plus one) stays under 64, so the ACK's
 // 6-bit group names the receiver's next uniquely in it (docs/design/link.md, Abandoned seqs).
 inline constexpr std::size_t kMaxSpan = 63;
-// Epochs open at once: the receiver's adopted one and the re-cuts it has not confirmed; the 2-bit
-// move epoch names four.
-inline constexpr std::size_t kMaxOpenEpochs = 4;
-// The descriptor's window base: the low 13 bits of the newest epoch's first seq.
-inline constexpr unsigned kWindowBaseBits = 13;
+// Epochs open at once: the receiver's adopted one and the re-cuts it has not confirmed, as many as
+// the move epoch names.
+inline constexpr std::size_t kMaxOpenEpochs = wire::kEpochs;
 // Sends of one frame before the transfer fails: base's, which rx bounds its held copies by.
 using ultra::kMaxSends;
 // The robust waveform's data rungs (the catalog's spread and DQPSK entries).

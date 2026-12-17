@@ -69,7 +69,7 @@ bool ArqSender::recut(std::size_t capacity, std::size_t window) {
     frames_.resize(sent_);
     for (Frame& frame : frames_)
         frame.abandoned = !frame.acked;
-    open_.push_back(Epoch{.id = static_cast<std::uint8_t>((open_.back().id + 1) & 3U),
+    open_.push_back(Epoch{.id = static_cast<std::uint8_t>((open_.back().id + 1) % wire::kEpochs),
                           .first = static_cast<std::uint16_t>(base_ + sent_)});
     for (StreamPiece& run : runs) {
         for (std::size_t at = 0; at < run.bytes.size(); at += capacity) {
