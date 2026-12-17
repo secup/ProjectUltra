@@ -49,8 +49,7 @@ const OfdmFrameOnAir& OfdmRenderCache::frame(const Key& key, Render render) {
 
 void OfdmRenderCache::prepare(const phy::OfdmTables& tables, RungCode rung,
                               std::span<const std::uint8_t> air) {
-    (void)frame(memberKey(tables, rung, air),
-                [&] { return ofdmBurstMember(tables, rung, air, peak_); });
+    (void)member(tables, rung, air);
 }
 
 void OfdmRenderCache::prepareHead(const phy::OfdmTables& tables,
@@ -62,22 +61,35 @@ void OfdmRenderCache::prepareHead(const phy::OfdmTables& tables,
                 [&] { return ofdmBurstHead(tables, kNoRung, airs, order, peak_); });
 }
 
+void OfdmRenderCache::beginBurst() {
+    std::erase_if(entries_, [&](const Entry& e) { return bursts_ - e.used >= kKeptBursts; });
+    ++bursts_;
+}
+
+// A head is keyed by its descriptor's air (rung kNoRung), or member 0's with the rung.
+OfdmFrameOnAir OfdmRenderCache::head(const phy::OfdmTables& tables, RungCode rung,
+                                     const OfdmBurstAirs& airs, sync::ChirpOrder order) {
+    assert(!airs.members.empty());
+    const Key key = airs.descriptor.empty() ? headKey(tables, rung, airs.members[0], order)
+                                            : headKey(tables, kNoRung, airs.descriptor, order);
+    return frame(key, [&] { return ofdmBurstHead(tables, rung, airs, order, peak_); });
+}
+
+OfdmFrameOnAir OfdmRenderCache::member(const phy::OfdmTables& tables, RungCode rung,
+                                       std::span<const std::uint8_t> air) {
+    return frame(memberKey(tables, rung, air),
+                 [&] { return ofdmBurstMember(tables, rung, air, peak_); });
+}
+
 OfdmBurst OfdmRenderCache::burst(const phy::OfdmTables& tables, RungCode rung,
                                  const OfdmBurstAirs& airs, sync::ChirpOrder order) {
-    assert(!airs.members.empty());
-    ++bursts_;
+    beginBurst();
     const bool descriptor = !airs.descriptor.empty();
-    const Key head = descriptor ? headKey(tables, kNoRung, airs.descriptor, order)
-                                : headKey(tables, rung, airs.members[0], order);
     std::vector<OfdmFrameOnAir> frames;
     frames.reserve(airs.members.size() + 1);
-    frames.push_back(frame(head, [&] { return ofdmBurstHead(tables, rung, airs, order, peak_); }));
-    for (std::size_t k = descriptor ? 0 : 1; k < airs.members.size(); ++k) {
-        const std::span<const std::uint8_t> air = airs.members[k];
-        frames.push_back(frame(memberKey(tables, rung, air),
-                               [&] { return ofdmBurstMember(tables, rung, air, peak_); }));
-    }
-    std::erase_if(entries_, [&](const Entry& e) { return bursts_ - e.used >= kKeptBursts; });
+    frames.push_back(head(tables, rung, airs, order));
+    for (std::size_t k = descriptor ? 0 : 1; k < airs.members.size(); ++k)
+        frames.push_back(member(tables, rung, airs.members[k]));
     return assembleBurst(tables.shape, frames, airs.members.size(), descriptor, peak_);
 }
 

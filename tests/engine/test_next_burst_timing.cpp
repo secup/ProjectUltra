@@ -1,11 +1,13 @@
 // When a burst answers a tone ACK (link.md, The next burst's envelope).
-// Use the actual on-air start and the receiver's sample clock, including the case
-// where a weak sync makes the receiver wait for the entire listening window.
+// Use the actual on-air start and the receiver's sample clock, both for an ACK decided early, at
+// its word's end, and for one decided at the window's latest: a foreign sync ahead of a faded ACK
+// costs one refused decode, and the ACK is decided late (rx.md, Tone ACK).
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <numbers>
 #include <span>
 #include <vector>
 
@@ -33,7 +35,7 @@ using namespace station_pair;  // NOLINT(google-build-using-namespace)
 namespace {
 
 constexpr RungCode kRung{5};
-enum class Signal : std::uint8_t { Strong, Weak };
+enum class Decision : std::uint8_t { Early, Late };
 
 SampleTime announced(const Station& station) {
     const SampleTime bound = audio::deafAfterBound(station.keying, kPeriod);
@@ -41,16 +43,37 @@ SampleTime announced(const Station& station) {
     return (bound + kTenMs - 1) / kTenMs * kTenMs;
 }
 
-// A deep fade on the way back from B. About 41 dB down for the sync, recovering
-// 6 dB for the coded word. Count from the first audible sample of B's answer.
-// Change only the period just transmitted, before A captures it.
+// The late decision's air, in amplitude over B's ACK. Per symbol, a foreign station's sync S_f
+// (a station's Costas symbols, no word: not an ACK), then B's faded ACK, its sync W_rs and its
+// data W_rd. The foreign sync clears the early bound and is refused; B's sync is no new maximum
+// (W_rs < S_f), so B's ACK is decided at the window's latest. There its timing must win the word:
+// read from the foreign's start, the word holds the foreign sync and B's first 60 symbols,
+// 12 S_f + 12 W_rs + 48 W_rd, against 12 W_rs + 60 W_rd from B's, so W_rd > S_f. B's data must not
+// top the foreign sync at a chance alignment (2-3 Costas matches), 3 W_rd < 12 S_f. So
+// S_f < W_rd < 4 S_f, at W_rd = 2 S_f, 3 dB inside both, and W_rs = S_f / 2.
+constexpr double kForeign = 0.03;
+constexpr double kAckSync = kForeign / std::numbers::sqrt2;  // W_rs = S_f / 2
+constexpr double kAckData = kForeign * std::numbers::sqrt2;  // W_rd = 2 S_f
 constexpr std::size_t kSync =
     tx::kAckLeadSamples + phy::kAckSyncSymbols * phy::kRobustSymbolSamples;
+
+// B's answer, from its first audible sample, as the late decision's air carries it. Change only
+// the period just transmitted, before A captures it.
 void fadeAck(Station& b, std::size_t& remaining) {
     for (float& sample : std::span(b.air).last(kPeriod)) {
         if (remaining == kSync && sample == 0.0F) continue;
-        sample *= remaining > 0 ? 0.009F : 0.018F;
+        sample *= static_cast<float>(remaining > 0 ? kAckSync : kAckData);
         if (remaining > 0) --remaining;
+    }
+}
+
+// The foreign sync on B's path, from air time `from`, added to the period just transmitted.
+void addForeign(Station& b, SampleTime from, std::span<const float> sync) {
+    const auto first = static_cast<SampleTime>(b.air.size() - kPeriod);
+    for (std::size_t i = 0; i < kPeriod; ++i) {
+        const SampleTime k = first + static_cast<SampleTime>(i) - from;
+        if (k >= 0 && k < static_cast<SampleTime>(sync.size()))
+            b.air[b.air.size() - kPeriod + i] += sync[static_cast<std::size_t>(k)];
     }
 }
 
@@ -71,7 +94,7 @@ struct AckTiming {
 };
 
 void checkTiming(const Station& a, const Station& b, AckTiming ack, const StationSettings& caller,
-                 Signal signal) {
+                 Decision decision_path) {
     const auto sync = ack.start - a.keying.input_latency;
     const auto end = sync + tx::ackShapeFor(kNoRung).sync_to_end;
     CHECK(std::abs(end - b.sent_at[1]) <= wire::kReplyGuard);
@@ -80,8 +103,8 @@ void checkTiming(const Station& a, const Station& b, AckTiming ack, const Statio
     // Inline reports the result after the capture period and the configured decode bound.
     constexpr auto kStep = static_cast<SampleTime>(kPeriod);
     const auto full = ((decision + kStep - 1) / kStep) * kStep + caller.decode_bound;
-    const bool weak = signal == Signal::Weak;
-    CHECK(weak ? ack.at == full : ack.at < full);
+    const bool late = decision_path == Decision::Late;
+    CHECK(ack.at <= full);
     CHECK(decision > due);
     // FrameSent is the exclusive end of the full burst, including the filter's precursor.
     // Its first sample can be zero. Check the air independently up to the chirp start.
@@ -95,16 +118,27 @@ void checkTiming(const Station& a, const Station& b, AckTiming ack, const Statio
         CHECK(keyed[2].second < end_of_burst);
     }
     CHECK(start >= due);
-    const auto spare = (weak ? decision : due) + wire::kMaxAnswerLateness - start;
+    const auto spare = (late ? decision : due) + wire::kMaxAnswerLateness - start;
     std::printf("PTT command %lld, %s ACK, next burst spare %lld samples\n",
-                static_cast<long long>(caller.keying.command_latency), weak ? "weak" : "strong",
+                static_cast<long long>(caller.keying.command_latency), late ? "late" : "early",
                 static_cast<long long>(spare));
     CHECK(spare >= 0);
 }
 
-void checkTurn(const StationSettings& caller, Signal signal) {
+// B decodes slowly (a declared bound of 0.6 s, within the envelope): its answer starts far enough
+// into A's window for a foreign sync to come ahead of it.
+StationSettings slowDecoder() {
+    StationSettings settings = ofdmSettingsFor("W1AW", 2, kRung);
+    settings.decode_bound = 28'800;
+    return settings;
+}
+
+void checkTurn(const StationSettings& caller, Decision decision_path) {
     Station a(caller);
-    Station b(ofdmSettingsFor("W1AW", 2, kRung));
+    const StationSettings answerer = slowDecoder();
+    Station b(answerer);
+    std::vector<float> foreign;
+    phy::ackModulate({}, answerer.peak * kForeign, foreign);
     Air air{0, 11, 22, 0.014};  // Same clean forward path as aFileCrossesInOfdmBursts.
     const auto payload = wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(kRung)));
     const auto file = fileOf(payload * 20 - link::kFileHeaderBytes, 5);  // 13 + 7 members.
@@ -116,13 +150,16 @@ void checkTurn(const StationSettings& caller, Signal signal) {
     CHECK(a.sent == 2);
     if (a.sent != 2) return;
 
-    // The same noise draw in both arms. With the fade the word still checks,
-    // but the sync does not clear the early-decision bound.
+    // The same noise draw in both arms.
     air.noise_a = 63;
     std::size_t remaining = kSync;
+    const SampleTime earliest =
+        tx::ackSyncOfAudioStart(link::replyWindow(a.sent_at[1], announced(a)).earliest);
     while (!a.saw(StationEventKind::AckHeard) && air.at < limit) {
         step(a, b, air, air.level);
-        if (signal == Signal::Weak) fadeAck(b, remaining);
+        if (decision_path == Decision::Early) continue;
+        fadeAck(b, remaining);
+        addForeign(b, earliest, foreign);
     }
     CHECK(a.answered == 1 && a.sent == 2 && b.sent == 2);
     if (a.answered != 1 || a.sent != 2 || b.sent != 2) return;
@@ -134,6 +171,10 @@ void checkTurn(const StationSettings& caller, Signal signal) {
     if (heard == a.buffer.end()) return;
     // runUntil can grow the event buffer. Save both times before advancing the air.
     const AckTiming ack{heard->evidence.start, heard->at};
+    // The receiver's path: at the word's end on its own, else one refused decode at the foreign
+    // sync and the ACK at the window's latest.
+    const bool late = decision_path == Decision::Late;
+    CHECK(heard->ack_early == !late && heard->ack_attempts == (late ? 2U : 1U));
     CHECK(runUntil(a, b, air, 200.0, [&] {
               return a.saw(StationEventKind::FileSent) && b.saw(StationEventKind::Disconnected);
           }) > 0.0);
@@ -141,12 +182,12 @@ void checkTurn(const StationSettings& caller, Signal signal) {
     std::vector<std::uint8_t> delivered;
     CHECK(b.core.takeFile(delivered) && delivered == file);
     CHECK(a.sent_at.size() >= 3);
-    if (a.sent_at.size() >= 3) checkTiming(a, b, ack, caller, signal);
+    if (a.sent_at.size() >= 3) checkTiming(a, b, ack, caller, decision_path);
 }
 
 }  // namespace
 
-ULTRA_TEST(theBurstAfterAStrongOrWeakAckStartsWithinItsEnvelope) {
+ULTRA_TEST(theBurstAfterAnEarlyOrLateAckDecisionStartsWithinItsEnvelope) {
     const StationSettings caller = ofdmSettingsFor("VE2ABC", 1, kRung);
     StationSettings slow = caller;
     // 200 ms buffers, 500 ms PTT command and 30 ms T/R switch.
@@ -154,9 +195,9 @@ ULTRA_TEST(theBurstAfterAStrongOrWeakAckStartsWithinItsEnvelope) {
     slow.keying.output_latency = 9600;
     slow.keying.command_latency = 24000;
     slow.keying.tx_delay = 1440;
-    for (const auto signal : {Signal::Strong, Signal::Weak}) {
-        checkTurn(caller, signal);
-        checkTurn(slow, signal);
+    for (const auto decision_path : {Decision::Early, Decision::Late}) {
+        checkTurn(caller, decision_path);
+        checkTurn(slow, decision_path);
     }
 }
 

@@ -179,6 +179,14 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     dropStaleData();
     installSetups(from);
     followAcceptance(from);
+    // The streamed burst first: its next cores (or its stop) before the card needs them.
+    if (burst_pump) {
+        burst_pump->pump(take_until - period_size);
+        if (burst_pump->done()) {
+            measured_render.store(burst_pump->slowestRender(), std::memory_order_relaxed);
+            burst_pump.reset();
+        }
+    }
     submitJobs(take_until);
     installSetups(from);  // the answerer's, published as its ConnectAck was taken
     flushFiles(from);
@@ -229,35 +237,15 @@ bool StationCore::Impl::keysNow(SampleTime not_before, SampleTime end) const {
     return end + key_lead > wanted;
 }
 
-// A key-down for frames due at `not_before`, keyed in the period ending at `take_until`. The
-// decision is that period's callback start, take_until - period (RxItem's `at` is an end
-// coordinate). Inline models the render as it models decoding (engine.md, Turn timing): the frames
-// wait for the decision plus render_bound, rounded up to the callback that copies them, and a VOX
-// lead-in grows to fill the wait. Threaded, the render is real.
-audio::KeyDown StationCore::Impl::keyDownAt(SampleTime not_before, SampleTime take_until) const {
-    audio::KeyDown key_down{};
-    key_down.not_before = not_before;
-    const SampleTime decision = take_until - period_size;
-    if (settings.threading == Threading::Inline) {
-        const SampleTime periods = (settings.render_bound + period_size - 1) / period_size;
-        key_down.frames_ready = decision + periods * period_size;
-    }
-    if (settings.keying.method == audio::KeyingMethod::Vox)
-        key_down.lead_in = audio::voxLeadFor(settings.keying, not_before,
-                                             static_cast<std::size_t>(leadInOf(settings.keying)),
-                                             key_down.frames_ready, decision);
-    return key_down;
-}
-
 void StationCore::Impl::submitJobs(SampleTime take_until) {
     // A job Playout could not key this period stays in session, where a hang-up still revokes it.
     while (playout.readyToKey(take_until - period_size)) {
         const std::optional<SampleTime> due = calls->nextJobAt();
-        if (!due || !keysNow(*due, take_until)) break;
+        if (!due || !keysNow(std::max(*due, turn_held_until), take_until)) break;
         const std::optional<session::ControlJobInfo> info = calls->nextJob();
         std::optional<tx::TxJob> job = calls->takeJob();
         if (!job) break;
-        audio::KeyDown key_down = keyDownAt(job->not_before, take_until);
+        audio::KeyDown key_down = keyDownAt(std::max(job->not_before, turn_held_until), take_until);
         key_down.audio = std::make_unique<audio::KeyDownAudio>(
             tx::renderJob(*job, settings.peak, key_down.lead_in));
         const bool queued = playout.submit(std::move(key_down));
