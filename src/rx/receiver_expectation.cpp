@@ -95,6 +95,59 @@ void RobustReceiver::readOfdm(Candidate& candidate, bool ended) {
         candidate.ahead.push_back(std::move(*event));
 }
 
+// The chirp's own frame refused under an anchor whose descriptor was lost: the robust burst the
+// chirp's order names may be on the air with its first member lost (a sender that stepped down
+// unheard). Its later members are read at its places beside the anchor's, as a named burst outside
+// an anchor follows a lost first member (openBurst).
+void RobustReceiver::holdRobustHypothesis(Candidate& candidate) const {
+    const std::optional<BurstExpectation>& named = namedBurst(candidate);
+    if (!named || named->members < 2 ||
+        !isDataShape(named->member.modulation, named->member.code) ||
+        !readableUnderAnchor(candidate, named->member))
+        return;
+    expectBurst(candidate);
+    candidate.members = candidate.burst_members;
+    candidate.robust_hypothesis = true;
+}
+
+// The two readings of the burst until one is proven: an OFDM member decoded drops the robust one
+// and its holds; a robust member decoded drops the anchor's readings and opens the robust burst,
+// its first frame reported lost as the named shape, then its members as read. A robust burst read
+// to its last place with none decoded leaves the anchor's readings. True once decided.
+bool RobustReceiver::weighHypotheses(Candidate& candidate, bool ended,
+                                     std::vector<RxEvent>& events) {
+    const auto decoded = [](const RxEvent& event) {
+        return event.kind == RxEventKind::FrameDecoded;
+    };
+    while (!std::ranges::any_of(candidate.ahead, decoded) &&
+           candidate.next_member < candidate.members) {
+        std::optional<RxEvent> event = readMember(candidate, ended);
+        if (!event) return false;
+        const bool proven = decoded(*event);
+        candidate.robust_ahead.push_back(std::move(*event));
+        if (!proven) continue;
+        candidate.robust_hypothesis = false;
+        candidate.ofdm.reset();
+        candidate.ahead = std::move(candidate.robust_ahead);
+        candidate.robust_ahead.clear();
+        combiner_.confirm(candidate.held);
+        openBurst(candidate, nullptr);
+        reportFirstFailed(candidate, events);
+        releaseAhead(candidate, events);
+        return true;
+    }
+    dropRobustHypothesis(candidate);
+    return true;
+}
+
+void RobustReceiver::dropRobustHypothesis(Candidate& candidate) {
+    combiner_.forget(candidate.member_held);
+    candidate.member_held.clear();
+    candidate.robust_ahead.clear();
+    candidate.robust_hypothesis = false;
+    candidate.members = 1;
+}
+
 bool RobustReceiver::advanceOfdm(Candidate& candidate, std::vector<RxEvent>& events) {
     // Until the chirp's own frame is decided (a control's CRC known), neither an event nor a
     // channel reservation may escape.

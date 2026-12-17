@@ -116,6 +116,20 @@ inline void appendMarkedBurst(Transmission& transmission, const rx::RobustShape&
     transmission.audio.insert(transmission.audio.end(), burst.begin(), burst.end());
 }
 
+// The samples of one robust frame of `shape` (its symbols).
+inline std::size_t memberSamples(const rx::RobustShape& shape) {
+    return phy::robustSymbols(shape.modulation, shape.code.air_bits) * phy::kRobustSymbolSamples;
+}
+
+// The sent samples of member k's frame of the first burst (its symbols, after the chirp and the
+// members before it).
+inline std::span<float> burstMember(Transmission& sent, std::size_t k,
+                                    const rx::RobustShape& shape) {
+    const auto chirp = static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
+    return std::span(sent.audio)
+        .subspan(sent.frame_starts[0] + chirp + k * memberSamples(shape), memberSamples(shape));
+}
+
 // The same burst under the plain chirp (UpDown).
 inline void appendBurst(Transmission& transmission, Modulation modulation, fec::CodeSpec code,
                         double gap_s, std::vector<std::vector<std::uint8_t>> infos) {
