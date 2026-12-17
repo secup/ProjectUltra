@@ -114,7 +114,7 @@ SpreadDemodulator::~SpreadDemodulator() = default;
 SpreadDemodulator::SpreadDemodulator(SpreadDemodulator&&) noexcept = default;
 SpreadDemodulator& SpreadDemodulator::operator=(SpreadDemodulator&&) noexcept = default;
 
-FrameQuality SpreadDemodulator::demodulate(const SpreadRead& read,
+FrameQuality SpreadDemodulator::demodulate(const RobustFrameRead& read,
                                            std::span<const dsp::Complex> analytic,
                                            std::span<float> llrs) {
     State& s = *state_;
@@ -143,7 +143,7 @@ bool SpreadDemodulator::reread(std::span<const float> air_posterior, std::span<f
     return true;
 }
 
-double SpreadDemodulator::tailSamples(const SpreadRead& read) const {
+double SpreadDemodulator::tailSamples(const RobustFrameRead& read) const {
     return spread::frameReach(read, state_->code.slots)[1];
 }
 

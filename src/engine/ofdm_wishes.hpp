@@ -65,6 +65,12 @@ class OfdmWishes {
     // scripted wish it triggers goes out on the next one.
     std::vector<ScriptedEvent> descriptorOnly(link::RungCommander& commander, RungCode rung);
 
+    // The OFDM side active again at `rung` after the robust side (rate::OfdmController::enter);
+    // nothing without a controller.
+    void enter(RungCode rung) {
+        if (controller_) controller_->enter(rung);
+    }
+
     std::uint32_t settledBursts() const { return settled_bursts_; }
 
    private:

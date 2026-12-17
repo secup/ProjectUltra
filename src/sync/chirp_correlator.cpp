@@ -24,17 +24,14 @@ std::vector<dsp::Complex> bandTaps(const ChirpGeometry& geometry) {
     const double centre_hz = (geometry.low_hz + geometry.high_hz) / 2.0;
     const double cutoff =
         (geometry.high_hz - geometry.low_hz + kBandTransitionHz) / 2.0 / kSampleRateHz;
-    auto length = static_cast<std::size_t>(
-        std::ceil(dsp::kaiserLengthEstimate(kBandStopbandDb, kBandTransitionHz / kSampleRateHz)));
-    length += length % 2 == 0 ? 1 : 0;
+    const std::size_t length =
+        dsp::kaiserOddLength(kBandStopbandDb, kBandTransitionHz / kSampleRateHz);
     const dsp::KaiserWindow window(dsp::kaiserBeta(kBandStopbandDb));
     const double middle = static_cast<double>(length - 1) / 2.0;
     std::vector<dsp::Complex> taps(length);
     for (std::size_t n = 0; n < length; ++n) {
         const double t = static_cast<double>(n) - middle;
-        const double lowpass =
-            t == 0.0 ? 2.0 * cutoff
-                     : std::sin(2.0 * std::numbers::pi * cutoff * t) / (std::numbers::pi * t);
+        const double lowpass = dsp::idealLowpassTap(cutoff, t);
         // Lowpass weights go negative: std::polar takes no negative magnitude.
         const double angle = 2.0 * std::numbers::pi * centre_hz * t / kSampleRateHz;
         const double weight = lowpass * window(t / middle);

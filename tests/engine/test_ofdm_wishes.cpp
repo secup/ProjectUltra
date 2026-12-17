@@ -2,13 +2,13 @@
 // descriptor retires the command it did not carry, the controller wishes, a scripted wish replaces
 // that wish at its settled burst, and every scripted wish is reported.
 
-#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <vector>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
@@ -43,7 +43,7 @@ phy::MemberInformation flat(double x_db) {
     phy::MemberInformation member;
     for (std::size_t i = 0; i < kOfdmRungCodes.size(); ++i) {
         const Rung* rung = rungOfCode(kOfdmRungCodes[i]);
-        member.per_bit[i] = phy::InformationCurve(rung->modulation).at(std::pow(10.0, x_db / 10.0));
+        member.per_bit[i] = phy::InformationCurve(rung->modulation).at(powerRatioFromDb(x_db));
     }
     return member;
 }
@@ -86,9 +86,8 @@ std::optional<rate::OfdmController> controllerAt(RungCode first) {
         engine::DataReducers::shared().reducerFor(engine::kDataOfdmGeometry);
     CHECK(reducer != nullptr);
     if (reducer == nullptr) return std::nullopt;
-    rate::PerOfdmRung full_rate{};
-    for (std::size_t i = 0; i < full_rate.size(); ++i)
-        full_rate[i] = engine::fullRateBps(kOfdmRungCodes[i], 0, 0) / 8.0;
+    const rate::LadderRate full_rate =
+        rate::ladderOf([](RungCode rung) { return engine::fullRate(rung, 0, 0); });
     return rate::OfdmController::make(
         *reducer, {.geometry = engine::kDataOfdmGeometry,
                    .first = first,

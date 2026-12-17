@@ -6,6 +6,7 @@
 
 #include "base/rung.hpp"
 #include "check.hpp"
+#include "phy/ofdm_evidence.hpp"
 #include "rate/decode_odds.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/rx_event.hpp"
@@ -79,63 +80,79 @@ ULTRA_TEST(rungsOneAndTwoReadEachOtherAtHalfOddsWithoutACarrierSnr) {
     CHECK(decodeOdds(readAt(2, below, kNone), RungCode{1}) < 0.3);
 }
 
-// Across modulations the carrier SNR carries the frame over, through the pair's shift: every
-// robust rung's frame read at another rung's x50 less the shift decodes there half the time; a
-// frame with no carrier SNR (no payload symbol heard) never.
-ULTRA_TEST(anotherModulationReadsTheCarrierSnrThroughThePairsShift) {
-    for (const RobustCurves& from : kRobustCurves) {
-        for (const RobustCurves& to : kRobustCurves) {
-            const Modulation source = rungOfCode(from.rung)->modulation;
-            const Modulation aim = rungOfCode(to.rung)->modulation;
-            if (source == aim) continue;
-            const std::optional<double> shift = carrierShiftDb(source, aim);
-            CHECK(shift.has_value());
+// Across scales the carrier SNR carries the frame over, through the pair's shift: a frame of any
+// rung read at another rung's carrier x50 less the shift decodes there half the time, robust to
+// robust and across the boundary either way; a frame with no carrier SNR (no payload symbol heard)
+// never.
+ULTRA_TEST(anotherScaleReadsTheCarrierSnrThroughThePairsShift) {
+    std::size_t pairs = 0;
+    for (const Rung& from_rung : kRungs) {
+        for (const Rung& to_rung : kRungs) {
+            const std::uint8_t from = from_rung.code.value;
+            const std::uint8_t to = to_rung.code.value;
+            const std::optional<CarrierScale> source = carrierScale(RungCode{from});
+            const std::optional<CarrierScale> aim = carrierScale(RungCode{to});
+            const std::optional<DecodeCurve> curve = carrierCurve(RungCode{to});
+            CHECK(source && aim);
+            if (!source || !aim || !curve || source == aim) continue;
+            const std::optional<double> shift = carrierShiftDb(*source, *aim);
             if (!shift) continue;
-            const double carrier = to.carrier_snr_db.x50 - *shift;
-            CHECK_NEAR(decodeOdds(readAt(from.rung.value, 0.9, carrier), to.rung), 0.5, 1e-9);
-            CHECK(decodeOdds(readAt(from.rung.value, 0.9, kNone), to.rung) == 0.0);
+            ++pairs;
+            const double carrier = curve->x50 - *shift;
+            CHECK_NEAR(decodeOdds(readAt(from, 0.9, carrier), RungCode{to}), 0.5, 1e-9);
+            CHECK(decodeOdds(readAt(from, 0.9, kNone), RungCode{to}) == 0.0);
         }
     }
+    CHECK(pairs > 0);
 }
 
-// A shift is keyed by modulation, as rate_curves.py pools a modulation's frames: every ordered pair
-// of robust rungs of two modulations has one (spread R3/14 and R3/7 share theirs with DQPSK R1/4),
-// a pair of one modulation none (bit information carries it), and each entry is such a pair's,
-// once: no modulation without a robust rung (an OFDM one, whose reading carried to
-// a robust rung would read on a robust modem's scale: OFDM QPSK at 0 dB as 17.4 dB on spread's).
-ULTRA_TEST(theShiftsAreThePairsOfTheRobustRungsModulations) {
-    const auto modulation = [](const RobustCurves& curves) {
-        return rungOfCode(curves.rung)->modulation;
-    };
-    for (const RobustCurves& from : kRobustCurves) {
-        for (const RobustCurves& to : kRobustCurves) {
-            const bool two = modulation(from) != modulation(to);
-            CHECK(carrierShiftDb(modulation(from), modulation(to)).has_value() == two);
+// A shift is keyed by scale, as rate_curves.py pools a scale's frames: a robust modulation's
+// (spread R3/14 and R3/7 share theirs) or one OFDM rung's. The pairs are those a controller
+// carries a reading between that passed the held-out check (S6 RESULTS): the two robust
+// modulations either way; DQPSK to rung 4, the robust controller's neighbour across; every OFDM
+// rung to spread, the OFDM controller's drop. A pair of one robust modulation has none (bit
+// information carries it), nor two OFDM rungs (per-carrier information), nor a robust modulation
+// to a rung above 4 (the connect pick reads the chirp), nor the two the check refused (OFDM to
+// DQPSK, spread to rung 4). Each entry is such a pair's, once: no OFDM reading is carried to a
+// robust rung on a robust modem's scale (OFDM QPSK at 0 dB read as 17.4 dB on spread's, Codex on
+// 8563f647).
+ULTRA_TEST(theShiftsAreThePairsOfScalesAcrossTheLadder) {
+    const auto ofdm = [](CarrierScale scale) { return scale.ofdm != kNoRung; };
+    for (const Rung& from : kRungs) {
+        for (const Rung& to : kRungs) {
+            const std::optional<CarrierScale> source = carrierScale(from.code);
+            const std::optional<CarrierScale> aim = carrierScale(to.code);
+            CHECK(source && aim);
+            if (!source || !aim) continue;
+            const bool robust = !ofdm(*source) && !ofdm(*aim);
+            const bool across = *source == kDqpskScale && aim->ofdm == kOfdmRungCodes.front();
+            const bool drop = ofdm(*source) && *aim == kSpreadScale;
+            const bool carried = source != aim && (robust || across || drop);
+            CHECK(carrierShiftDb(*source, *aim).has_value() == carried);
         }
     }
     for (const CarrierShift& shift : kCarrierShiftDb) {
-        std::size_t rungs = 0;
-        for (const RobustCurves& from : kRobustCurves) {
-            for (const RobustCurves& to : kRobustCurves)
-                rungs += modulation(from) == shift.source && modulation(to) == shift.target;
-        }
-        CHECK(rungs > 0 && shift.source != shift.target);
+        CHECK(shift.source != shift.target && !(ofdm(shift.source) && ofdm(shift.target)));
+        for (const CarrierScale scale : {shift.source, shift.target})
+            CHECK(!ofdm(scale) || carrierScale(scale.ofdm) == scale);
         CHECK(std::ranges::count_if(kCarrierShiftDb, [&](const CarrierShift& other) {
                   return other.source == shift.source && other.target == shift.target;
               }) == 1);
     }
 }
 
-// Only a pair of robust rungs has odds, in every build: a reading or a target off the robust
-// ladder (an OFDM rung, a code no rung has) gives 0, however good the reading. A spread R3/14
-// frame at 0.9 bits per coded bit reads spread R3/7 as certain.
-ULTRA_TEST(onlyARobustPairHasOdds) {
+// A reading has no odds between two OFDM rungs (the OFDM controller's per-carrier reduction reads
+// those) nor to or from a code no rung has, however good it is. A spread R3/14 frame at 0.9 bits
+// per coded bit reads spread R3/7 as certain.
+ULTRA_TEST(noOddsBetweenOfdmRungsOrOffTheLadder) {
     const FrameReading good = readAt(1, 0.9, 20.0);
     CHECK(decodeOdds(good, RungCode{2}) > 0.99);
-    for (const std::uint8_t code :
-         {std::uint8_t{4}, std::uint8_t{13}, std::uint8_t{0}, std::uint8_t{200}}) {
-        CHECK(decodeOdds(readAt(code, 0.9, 0.0), RungCode{1}) == 0.0);
-        CHECK(decodeOdds(readAt(code, 0.9, 30.0), RungCode{3}) == 0.0);
+    CHECK(decodeOdds(readAt(4, 0.9, 30.0), RungCode{13}) == 0.0);
+    CHECK(decodeOdds(readAt(13, 0.9, 30.0), RungCode{4}) == 0.0);
+    CHECK(decodeOdds(readAt(5, 0.9, 30.0), RungCode{5}) == 0.0);
+    for (const std::uint8_t code : {std::uint8_t{0}, std::uint8_t{200}}) {
+        CHECK(decodeOdds(readAt(code, 0.9, 30.0), RungCode{1}) == 0.0);
+        CHECK(decodeOdds(readAt(code, 0.9, 30.0), RungCode{4}) == 0.0);
         CHECK(decodeOdds(good, RungCode{code}) == 0.0);
     }
 }
@@ -146,15 +163,23 @@ ULTRA_TEST(onlyARobustPairHasOdds) {
 // carries, so spread R3/14 and R3/7 decode half their Poor frames at 0.197 and 0.413 bits, under
 // their rates 0.214 and 0.429 (pooled 0.264 and 0.464; rate.md, The curves).
 ULTRA_TEST(theCurvesRiseFromNothingToCertain) {
+    const auto rises = [](const DecodeCurve& curve) {
+        CHECK(curve.at(curve.x50 - 5.0 * curve.width) < 0.01);
+        CHECK(curve.at(curve.x50 + 5.0 * curve.width) > 0.99);
+        CHECK(curve.at(curve.x50 - 0.01) < curve.at(curve.x50 + 0.01));
+    };
     for (const RobustCurves& curves : kRobustCurves) {
-        for (const DecodeCurve& curve : {curves.information, curves.carrier_snr_db}) {
-            CHECK(curve.at(curve.x50 - 5.0 * curve.width) < 0.01);
-            CHECK(curve.at(curve.x50 + 5.0 * curve.width) > 0.99);
-            CHECK(curve.at(curve.x50 - 0.01) < curve.at(curve.x50 + 0.01));
-        }
+        rises(curves.information);
+        rises(curves.carrier_snr_db);
         CHECK(rungOfCode(curves.rung) != nullptr && robustCurves(curves.rung).has_value());
     }
     CHECK(!robustCurves(RungCode{4}).has_value());
+    // Every OFDM rung has a carrier curve: the connect pick reads each.
+    CHECK(kOfdmCarrierCurves.size() == kOfdmRungCodes.size());
+    for (std::size_t i = 0; i < kOfdmCarrierCurves.size(); ++i) {
+        CHECK(kOfdmCarrierCurves[i].rung == kOfdmRungCodes[i]);
+        rises(kOfdmCarrierCurves[i].carrier_snr_db);
+    }
 }
 
 }  // namespace ultra::rate

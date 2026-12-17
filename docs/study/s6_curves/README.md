@@ -72,5 +72,12 @@ shift`), weighted where r decides, the four channels' mean. Checked on the held-
 `predict --by chirp --from 2/station --to r` for every r, by the rule above. Cost: about 7,560
 frames a set at 0.15 s, about 40 minutes for both at `--jobs 2`.
 
+**Amendment 2, registered on #328 before it ran (2026-12-17): rung 1's chirp sets.** The chirp
+check reached rungs 2-13; rung 1 (spread R3/14) reads spread's scale through the same shift, but
+decides near -16 dB, under the grid. robust_fer rung 1 at ffc1a98f, as the amendment's sets, -20
+to 30 dB by 2, seeds 78001-78090 (fit) and 78101-78190 (held out); checked by `predict --by chirp
+--from 2/station --to 1/station` under the rule above. Failing it, the pick holds rung 1
+unvalidated (it is the pick's floor when nothing reads better). About 40 minutes at `--jobs 2`.
+
 Results: `docs/study/s6_curves/RESULTS.md` (tables and the commit; raw files stay off GitHub), then
 the values in `decode_odds.hpp`.

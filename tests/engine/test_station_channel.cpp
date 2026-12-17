@@ -27,7 +27,7 @@ namespace ultra::engine {
 
 namespace {
 
-constexpr SampleTime kSecond = 48000;
+constexpr SampleTime kSecond = samplesFromMs(1000);
 constexpr RungCode kFirst{5};  // wideband QPSK
 constexpr wire::StationHash kCaller{0x1234};
 constexpr wire::StationHash kAnswerer{0x5678};

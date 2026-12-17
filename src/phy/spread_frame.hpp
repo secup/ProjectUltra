@@ -58,7 +58,7 @@ struct Baseband {
     double origin = 0.0;              // the read's first sample, as an index of `samples`
     double scale = 1.0;
 };
-void mixFrame(std::span<const dsp::Complex> analytic, const SpreadRead& read,
+void mixFrame(std::span<const dsp::Complex> analytic, const RobustFrameRead& read,
               std::array<double, 2> reach, std::size_t slots, Baseband& out);
 dsp::Complex correlate(const Code& code, const Baseband& frame, std::size_t slot,
                        double delay_samples, double drift);
@@ -117,11 +117,11 @@ struct NarrowSearch {
 };
 void findPaths(const Code& code, const Baseband& frame, const NarrowSearch& search, Paths& paths);
 // The delays a path may take: the read's timing span plus the design delay either way.
-double pathSpanSamples(const SpreadRead& read);
+double pathSpanSamples(const RobustFrameRead& read);
 // How far before the read's first sample, and after the frame's nominal end, the acquisition
 // reads: the widest delay at the widest drift, and the noise delays past it.
-std::array<double, 2> frameReach(const SpreadRead& read, std::size_t slots);
-void acquire(const Code& code, const Baseband& frame, const SpreadRead& read, Paths& paths);
+std::array<double, 2> frameReach(const RobustFrameRead& read, std::size_t slots);
+void acquire(const Code& code, const Baseband& frame, const RobustFrameRead& read, Paths& paths);
 
 // The channel's tracking (spread_track.cpp). Per path, every slot's raw gain (the joint
 // least-squares solution of the path outputs, over the reference energy), its noise, and the

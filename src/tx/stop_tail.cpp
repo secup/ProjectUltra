@@ -32,10 +32,11 @@ std::vector<float> stopTail(std::span<const float> audio, std::size_t boundary,
     if (taps.empty()) return {};
     const std::size_t half = (taps.size() - 1) / 2;
     const std::size_t length = taps.size();
+    const std::size_t samples = stopTailSamples(taps.size());
     // c over [boundary + D, boundary + 3 D + 2 K): past that, its filtered form is zero on the
     // tail (the taps reach D either side, the tail ends at boundary + 2 D + 2 K).
     const std::size_t from = boundary + half;
-    std::vector<float> c(2 * half + 2 * length);
+    std::vector<float> c(samples);
     for (std::size_t m = 0; m < c.size(); ++m) {
         const double w = m < length ? fade(m, length) : 0.0;
         c[m] = static_cast<float>((w - 1.0) * sampleAt(audio, from + m));
@@ -43,7 +44,7 @@ std::vector<float> stopTail(std::span<const float> audio, std::size_t boundary,
     // filtered.samples[lead + i] is (h * c) at from + i; lead == D, so the tail's first sample,
     // `boundary`, is filtered.samples[0].
     const BandFiltered filtered = filterBand(c, taps);
-    std::vector<float> tail(2 * half + 2 * length);
+    std::vector<float> tail(samples);
     for (std::size_t i = 0; i < 2 * half + length; ++i)
         tail[i] = sampleAt(audio, boundary + i) + filtered.samples[i];
     // Past the fade's reach the output is the residue x - Hx, already in the whole burst's

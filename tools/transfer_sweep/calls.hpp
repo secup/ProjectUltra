@@ -34,8 +34,9 @@ struct Plan {
     std::uint64_t required = 0;
     std::string arm;
     std::filesystem::path output;
-    std::string label;     // the study's cell name (--cell), written to --outcomes
-    std::string outcomes;  // the study's outcome file (study.hpp), none if empty
+    bool timeline = false;  // --timeline 1: each call's records too, <row>-<seed>.csv
+    std::string label;      // the study's cell name (--cell), written to --outcomes
+    std::string outcomes;   // the study's outcome file (study.hpp), none if empty
 };
 
 // With --arm, evaluate whole OFDM calls: hold runs no receiver commands (the first rung, and

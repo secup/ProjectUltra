@@ -44,7 +44,7 @@ namespace {
 constexpr RungCode kFirst{5};
 constexpr RungCode kUp{8};
 constexpr RungCode kBack{6};
-constexpr SampleTime kSecond = 48000;
+constexpr SampleTime kSecond = samplesFromMs(1000);
 
 StationSettings slowCaller() {
     StationSettings settings = slowToHear("VE2ABC", 1001);
@@ -132,7 +132,7 @@ struct Turn {
     std::uint8_t epoch;
     RungCode command = kNoRung;
     bool lose_ack = false;
-    bool lose_after_chirp = false;
+    bool lose_members = false;
 };
 
 // Each successful window carries exactly one new interval per slot. Track
@@ -168,8 +168,8 @@ struct Stream {
             CHECK(frame->header.offset == bytes + i * capacity);
             CHECK(frame->payload.size() == capacity);
         }
-        if (!turn.lose_after_chirp) receiver_next = first + slots;
-        if (!turn.lose_after_chirp && !turn.lose_ack) {
+        if (!turn.lose_members) receiver_next = first + slots;
+        if (!turn.lose_members && !turn.lose_ack) {
             bytes += slots * capacity;
             next = receiver_next;
         }
@@ -207,9 +207,9 @@ struct Transfer {
             std::span(a.air).subspan(static_cast<std::size_t>(start - kSecond),
                                      static_cast<std::size_t>(kSecond) + layout.total);
         if (!stream.inspect(turn, readBurst(call, audio))) return false;
-        if (turn.lose_after_chirp) {
+        if (turn.lose_members) {
             const auto from =
-                start + static_cast<SampleTime>(layout.lead + layout.places.anchor_samples);
+                start + static_cast<SampleTime>(layout.lead + layout.places.memberStart(0));
             std::fill(a.air.begin() + from, a.air.begin() + end, 0.0F);
         }
         return true;
@@ -234,8 +234,7 @@ struct Transfer {
         CHECK(b.frames_heard.size() == before + 1 + dataWindow(turn.sent));
         if (b.frames_heard.size() != before + 1 + dataWindow(turn.sent)) return false;
         const auto& head = b.frames_heard[before];
-        CHECK(head.frame_kind == (turn.lose_after_chirp ? rx::RxEventKind::DescriptorLost
-                                                        : rx::RxEventKind::DescriptorDecoded));
+        CHECK(head.frame_kind == rx::RxEventKind::DescriptorDecoded);
         const SampleTime end = b.sent_at.back();
         const SampleTime start = end - tx::ackShapeFor(kNoRung).rendered_samples;
         if (start < 0 || end > static_cast<SampleTime>(b.air.size())) return false;
@@ -249,8 +248,16 @@ struct Transfer {
         if (!word || word->type != wire::AckType::Ack) return false;
         CHECK(std::ranges::equal(
             audio, tx::renderAck(*word, key, tx::ackShapeFor(kNoRung), call.peer.peak)));
-        CHECK(word->move_epoch == (turn.lose_after_chirp ? 0 : turn.epoch));
-        CHECK(word->group == (stream.receiver_next & 0x3FU) && word->frame_mask == 0);
+        CHECK(word->move_epoch == turn.epoch && word->frame_mask == 0);
+        if (turn.lose_members) {
+            // B adopted the epoch from the descriptor; on the air its word becomes one that
+            // confirms nothing (the old epoch, its next, no member), as a lost burst's would.
+            CHECK(word->group == ((turn.epoch * dataWindow(kFirst)) & 0x3FU));
+            word->move_epoch = 0;
+            word->group = stream.receiver_next & 0x3FU;
+        } else {
+            CHECK(word->group == (stream.receiver_next & 0x3FU));
+        }
         word->rung = turn.command;
         const auto reply = tx::renderAck(*word, key, tx::ackShapeFor(kNoRung), call.peer.peak);
         if (reply.size() != audio.size()) return false;
@@ -312,8 +319,8 @@ ULTRA_TEST(aRepeatedOfdmCommandRecutsOnlyOnce) {
 }
 
 // Inject commands on the air to reach the cap independently of the policy.
-// Keep only the anchors so B's real ACKs cannot confirm a new epoch. The
-// fourth change is refused. The next intact descriptor settles the third.
+// Lose the members and replace B's words so no ACK confirms a new epoch. The
+// fourth change is refused. The next intact burst settles the third.
 ULTRA_TEST(anOfdmSenderRefusesACommandPastTheEpochCap) {
     static_assert(link::kMaxOpenEpochs == 4);
     const Turn turns[]{{kFirst, 0, kUp},

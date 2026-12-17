@@ -44,14 +44,13 @@ inline constexpr int kUnheardTurnsToStepDown = 2;
 // the rung's block).
 using CapacityRule = std::function<std::size_t(RungCode)>;
 
-// A call's data rungs as the sender may run them: `first`, its first burst's, and `floor`, where
-// unheard turns stop stepping down (rung 1 on a robust call, the lowest OFDM rung on an OFDM call:
-// the step to rung 3 is a waveform crossing). `capacity`, if set, re-cuts the unacknowledged bytes
-// at a change between rungs of different capacities (ArqSender::recut); unset, every rung carries
-// the same frames.
+// A call's data rungs as the sender may run them: `first`, its first burst's. A call has no type:
+// any catalog rung may be commanded, and unheard turns step down to the slowest rung, crossing
+// from the lowest OFDM rung to rung 3 on the way. `capacity`, if set, re-cuts the unacknowledged
+// bytes at a change between rungs of different capacities (ArqSender::recut); unset, every rung
+// carries the same frames.
 struct SenderRungs {
     RungCode first;
-    RungCode floor{1};
     CapacityRule capacity{};
 };
 
@@ -71,6 +70,9 @@ struct RungMove {
     RungCode rung;       // the rung after it
     std::uint8_t epoch;  // the move epoch after it
 };
+
+// Whether a move from `from` to `to` crosses up: from a robust rung to an OFDM rung.
+bool crossesUp(RungCode from, RungCode to);
 
 class SenderTurns {
    public:
@@ -114,8 +116,10 @@ class SenderTurns {
     // OFDM rungs: their descriptor names the rung) and resizes the window; a re-cut refused
     // (the span or epoch bound) keeps the rung. Two windows in a row with no usable word, or with
     // one commanding the sender's own rung (the receiver never saw its last flip), step the
-    // sender down one rung on its own, to the floor at the lowest (kUnheardTurnsToStepDown): only
-    // a fault no command can reach. `missed`: none decoded
+    // sender down one rung on its own, to the slowest rung at the lowest (kUnheardTurnsToStepDown):
+    // only a fault no command can reach. An up-crossing is on probation (link.md, The crossing):
+    // until a usable word answers a burst at the new waveform, one window with none steps the
+    // sender back to the rung it left. `missed`: none decoded
     // (`ack_samples`: an ACK's length, which one sent at the window's latest start would have).
     // `acked` returns whether the word answered the burst (ArqSender took it): the only ACK that
     // shows the peer is in this call and heard it (the link-lost timer's evidence; Codex on #141).
@@ -134,7 +138,8 @@ class SenderTurns {
     ArqSender& arq_;
     PeerTiming timing_;
     RungCode rung_;
-    RungCode floor_;
+    // The robust rung an up-crossing left, while no usable word has answered at the new waveform.
+    std::optional<RungCode> probation_;
     CapacityRule capacity_;
     bool mark_ = false;
     int unheard_ = 0;  // windows in a row with no usable answer

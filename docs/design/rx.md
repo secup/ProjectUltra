@@ -475,8 +475,9 @@ known bits. Against the slowest station's decode bound, 18,144 samples, the wors
 over. The timed build's loaded Good -11 dB point read one push of 1.07-1.24 s in all four processes
 at once, which neither the shipped build at the same seeds (71.4 ms) nor any timed pass (4.27 ms)
 did: it is that build's own output, a line per pass from four processes at once, not decoding, and
-is left out. A robust candidate never carries an OFDM read: under an OFDM burst's chirp the receiver
-skips the robust DATA shapes (`candidate.ofdm`). The two costs join the slowest station's decode
+is left out. A robust candidate carries an OFDM read only after a lost descriptor: under an OFDM
+burst's chirp the receiver reads a robust DATA shape only once the descriptor is lost, and only one
+the expectation lists (Robust bursts in the OFDM order, below), so a heard OFDM burst costs none. The two costs join the slowest station's decode
 costs (engine), and the passes are capped by work as the OFDM re-read is (Read budget, below): the
 first reading always runs; the other CFO's reading (a read), a join's decode and every later pass
 (a pass each) run only while what the frame spent and their own cost fit B(m), from settings, never
@@ -1550,6 +1551,33 @@ Otherwise one descriptor verdict precedes W DATA verdicts, numbered from zero. O
 last DATA slot closes the burst. Repeated sequences occupy their own places and decode
 independently.
 
+**Robust bursts in the OFDM order.** A sender that steps down across the boundary on its own after
+unheard turns (rate.md, The crossing and the connect pick) flips its mark at each change that
+touches a robust rung, so after 4 -> 3 -> 2 with 3 unheard its rung-2 burst arrives in the order
+the receiver's OFDM anchor expects. The chirp's own frame is therefore also read as each robust
+DATA shape the expectation lists (`other_bursts`, a named or the other order's burst), but only
+once the descriptor's verdict is in and lost: a decoded descriptor rules the shapes out, so a heard
+OFDM burst pays no robust read, and neither does a returning OFDM burst on the same mark; the
+reads wait for the verdict (the descriptor's 47,040 samples and its read). A robust CRC there wins as a control's does: the OFDM readings are dropped and the
+burst is read as that shape's (its members at its places). Refused, its readings are held with the
+controls' and withdrawn when a member decodes. The burst's events then wait for the longest listed
+DATA shape too (decisionLag). With the chirp's own frame refused as every listed shape as well
+(the step-down burst's first member lost), two readings stay open: the anchor's members, and the
+robust burst the chirp's order names (link names the step-down rung there), its later members read
+at its places as a named burst's are after a lost first member. The first member of either that
+decodes decides: a robust one drops the anchor's readings and reports the burst as robust, its
+first frame lost as the named shape (its readings held for the retry), then its members; an OFDM
+one drops the robust readings and their holds. A robust burst read to its last place with none
+decoded leaves the anchor's readings, so the anchor's events wait for the robust burst's places,
+until a member of either decodes. Those members cost one robust read each, only on a burst whose
+descriptor and first robust read were both lost. The robust members are evidence; whether they
+deliver or are only staged (their epoch's origin was the lost first frame) is link's and ARQ's
+(Codex on #332). `test_ofdm_crossing.cpp` reads a rung-2 burst under the anchor, not
+when unlisted; a heard OFDM burst's work and events equal those without the listing; a real
+burst whose descriptor is erased keeps every member, with the step-down named or only listed; and a
+step-down burst with its first member erased keeps its later members when named (the anchor's
+readings when not).
+
 The engine supplies the same descriptor shape and code to the receiver as to the transmitter.
 The descriptor is a 160-bit short block coded to 648 bits on QPSK rung 4. The decoder
 knows the 72 bits of kind, zero sequence and ordered station hashes.
@@ -1852,6 +1880,27 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   without a budget, or at zero costs, every read runs (the simulator's stations). A member's three
   reads must fit its own airtime (2 read + reread <= member samples, asserted in
   prepareOfdmBurst), so no read waits on the one before.
+- **Under an anchor, one ledger.** Alone, each reader's worst work fits its own airtime, so its
+  frame's allowance is all the timing it needs. Beside the anchor's members the robust reads (the
+  chirp's own frame tried as the listed DATA shapes, and the named burst's members while two
+  readings stay open) share the station's one CPU with them, and the sum need not fit (Codex on
+  #333: on the Pi 5's costs a W13 burst's member 11 re-read beside the hypothesis's third member
+  ended the last primary 2.5k samples past its deadline). So a candidate under an anchor with a
+  budget keeps one `ReadLedger`, in absolute samples: every read, the anchor's and the robust
+  ones, starts once its frame has arrived and the reads before it have ended. The anchor's
+  primaries not yet run are reserved (their frames' ends, a read each; the deadline the last
+  place's end plus decode_bound, `OfdmBurstReader::pending`); a further read (an alternate, a
+  re-read, the other CFO's reading, a join, a pass) runs only if it fits its own frame's budget
+  and the reserved primaries after it still end by the deadline, or no later than without it (a
+  read in the slack before the next primary's frame arrives delays nothing). The first readings
+  stay unconditional: a robust member's first reading beside the anchor can still delay the
+  anchor's last primary, by at most that reading. Alone, the ledger decides as the allowances
+  did (each member's worst work ends before the next member's frame does). Tests
+  (`test_read_ledger.cpp`): the reservation's rule on numbers; Codex's case at seeds 52016 and
+  52017 (descriptor and members 0-10 silent, member 11 cut after six symbols, pushes of 480,
+  AWGN 15 dB, +7.3 Hz): named, member 11 skips its re-read, listed only it runs it, and member 12
+  decodes both ways; with members 0-11 silent too, named and listed leave the same events, last
+  push and holds.
 - **The robust frame's budget** (`rx/read_budget.hpp`: one `ReadBudget` per station, on the
   `Expectation`, with the OFDM costs and a row of robust costs per robust modem (`RobustCostTable`,
   the frame's own modem's row charged); `FrameAllowance`, the one affordability rule, which the

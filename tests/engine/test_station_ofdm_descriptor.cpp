@@ -10,6 +10,7 @@
 
 #include "audio/playout.hpp"
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_sender.hpp"
@@ -38,7 +39,7 @@ namespace {
 
 // One file fits in a single member. Rung 8 is the only 8PSK rung, distinct from
 // the descriptor's QPSK even when all a station reports is the modulation.
-constexpr SampleTime kSecond = 48000;
+constexpr SampleTime kSecond = samplesFromMs(1000);
 constexpr RungCode kSettled{8};
 enum class FirstBurst : std::uint8_t { LoseFirstCopy, FadeSecondCopy, LoseDescriptor, OtherEpoch };
 

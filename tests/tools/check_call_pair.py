@@ -108,16 +108,20 @@ def check_pair(hold, commands):
             call_values(peer, b)
             require(measurements(call) == measurements(peer), "different call results")
             trace_of(call, a)
+            # The call's records, written only with --timeline 1: then both arms have them.
             name = f"{position}-{seed}.csv"
-            require((hold / name).read_bytes() == (commands / name).read_bytes(), name)
-            events = rows(hold / name)
-            check_delivery(events, credit, a, name)
-            end = verdict_time(events, clock_ppm, SENDERS[a["direction"]])
-            elapsed_samples = seconds * 48000
-            if end is None:
-                require(abs(elapsed_samples - timeout) < 0.5, name + " wrong timeout")
-            else:
-                require(abs(elapsed_samples - end) < 0.5, name + " idle time")
+            logged = (hold / name).exists()
+            require(logged == (commands / name).exists(), name + " in one arm only")
+            if logged:
+                require((hold / name).read_bytes() == (commands / name).read_bytes(), name)
+                events = rows(hold / name)
+                check_delivery(events, credit, a, name)
+                end = verdict_time(events, clock_ppm, SENDERS[a["direction"]])
+                elapsed_samples = seconds * 48000
+                if end is None:
+                    require(abs(elapsed_samples - timeout) < 0.5, name + " wrong timeout")
+                else:
+                    require(abs(elapsed_samples - end) < 0.5, name + " idle time")
         elapsed = sum(float(call["elapsed_s"]) for call in cell)
         bits = 8 * sum(int(call["delivered_bytes"]) for call in cell)
         require(elapsed > 0 and math.isclose(bits / elapsed, float(a["pooled_bps"])),

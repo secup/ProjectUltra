@@ -9,8 +9,10 @@
 #include <variant>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
+#include "engine/call_fixture.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_sender.hpp"
@@ -27,60 +29,9 @@
 #include "wire/info_block.hpp"
 
 using namespace ultra;
+using namespace call_fixture;
 
 namespace {
-
-constexpr wire::StationHash kA{0x1234};
-constexpr wire::StationHash kB{0x5678};
-constexpr std::uint16_t kSeq = 77;
-// The call's keys: the callee's callsign key, arbitrary here (the test seals both ends itself).
-constexpr session::CallKeys kKeys{0x5EA1ED01U, 0x5EA1ED01U};
-constexpr RungCode kRung5{5};  // QPSK R1/2
-
-session::DataSetup setupAt(session::CallRole role, RungCode rung) {
-    return session::DataSetup{.role = role,
-                              .peer = role == session::CallRole::Caller ? kB : kA,
-                              .seq = kSeq,
-                              .generation = 1,
-                              .first_rung = rung,
-                              .deaf_after = 4800,
-                              .peer_deaf_after = 9600,
-                              .peer_free_at = 600000,
-                              .peer_frame_start = 100000,
-                              .keys = kKeys};
-}
-
-std::vector<std::uint8_t> fileOf(std::size_t bytes) {
-    std::vector<std::uint8_t> file(bytes);
-    for (std::size_t i = 0; i < bytes; ++i)
-        file[i] = static_cast<std::uint8_t>(i * 7 + 3);
-    return file;
-}
-
-// The frame's information block as a receiver decodes it at `code` under `key`, or nothing.
-std::optional<std::vector<std::uint8_t>> decodeBlock(const tx::TxFrame& frame,
-                                                     const fec::CodeSpec& code, std::uint32_t key) {
-    if (frame.air_bits != code.air_bits || frame.air.size() < (code.air_bits + 7) / 8)
-        return std::nullopt;
-    std::vector<fec::Llr> llrs(frame.air_bits);
-    for (std::size_t i = 0; i < frame.air_bits; ++i)
-        llrs[i] = ((frame.air[i / 8] >> (7 - i % 8)) & 1U) != 0 ? -8.0F : 8.0F;
-    std::vector<std::uint8_t> block(code.info_bits / 8);
-    const fec::DecodeOutcome outcome =
-        fec::Codec(code).decode(llrs, fec::InfoCheck{&wire::infoBlockAccepts, &key}, block);
-    if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
-    return block;
-}
-
-// The frame's content as a receiver decodes it at `code` under `key`, or nothing.
-std::optional<std::vector<std::uint8_t>> decodeFrame(const tx::TxFrame& frame,
-                                                     const fec::CodeSpec& code, std::uint32_t key) {
-    const std::optional<std::vector<std::uint8_t>> block = decodeBlock(frame, code, key);
-    if (!block) return std::nullopt;
-    std::vector<std::uint8_t> content(wire::contentBytes(block->size()));
-    wire::openInfoBlock(*block, content);
-    return content;
-}
 
 rx::AckEvent ackEventOf(const wire::AckWord& word, SampleTime sync_start) {
     const auto block =
@@ -153,7 +104,7 @@ ULTRA_TEST(anOfdmCallSendsOneOfdmBurst) {
 
 // An OFDM call obeys a command for another OFDM rung (M5 S3): its unacknowledged bytes are re-cut
 // at that rung's block in a new epoch, which the next burst's descriptor announces from its first
-// seq. A robust rung is across the crossing (M5 S6): a miss.
+// seq.
 ULTRA_TEST(anOfdmCallRecutsAtAnotherOfdmRung) {
     constexpr RungCode kRung6{6};
     engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA, fileOf(100000));
@@ -161,8 +112,7 @@ ULTRA_TEST(anOfdmCallRecutsAtAnotherOfdmRung) {
     (void)sender.nextJob(0);
     (void)sender.sent(1200000, 0, 0.0);
     receiver.receive(0, {.offset = 0, .bytes = std::vector<std::uint8_t>(16)});
-    CHECK(!sender.answered(ackEventOf(receiver.ack(RungCode{1}, wire::DriveAdvice::Hold), 1210000),
-                           0));
+    CHECK(!sender.answered(rx::AckEvent{}, 0));  // the first burst's answer lost
     (void)sender.nextJob(0);
     (void)sender.sent(2400000, 0, 0.0);
     CHECK(sender.answered(ackEventOf(receiver.ack(kRung6, wire::DriveAdvice::Hold), 2410000), 0));
@@ -192,7 +142,9 @@ ULTRA_TEST(anOfdmCallRecutsAtAnotherOfdmRung) {
     CHECK(d.rung == kRung6 && d.window_base == 13 && d.move_epoch == 1);
 }
 
-// The receiver takes an OFDM member's block as data, and expects no robust burst on an OFDM call.
+// The receiver takes an OFDM member's block as data. On an OFDM rung it expects the OFDM burst at
+// its mark's chirp order, rung 3 at the other (a call has no type: the step-down crosses there),
+// and every robust shape besides, for a sender that stepped further.
 ULTRA_TEST(anOfdmCallsReceiverKnowsItsBlock) {
     rx::RxEvent event{};
     event.modulation = Modulation::Qpsk;
@@ -200,7 +152,14 @@ ULTRA_TEST(anOfdmCallsReceiverKnowsItsBlock) {
     CHECK(engine::DataReceiver::isData(event));
     const engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung5), kB);
     const rx::Expectation expected = receiver.expectation();
-    CHECK(!expected.burst && !expected.down_up_burst && expected.other_bursts.empty());
+    CHECK(expected.ofdm_burst && expected.ofdm_burst->settled_rung == kRung5 &&
+          expected.ofdm_burst->order == sync::ChirpOrder::UpDown);
+    // Rung 3 across the order; rung 2, two flips down, under the OFDM burst's own order.
+    CHECK(expected.burst &&
+          expected.burst->member.code == engine::burstExpectation(RungCode{2}).member.code);
+    CHECK(expected.down_up_burst &&
+          expected.down_up_burst->member.code == engine::burstExpectation(RungCode{3}).member.code);
+    CHECK(expected.other_bursts.size() == kRobustRungCodes.size());
 }
 
 namespace {

@@ -112,7 +112,11 @@ class RobustReceiver {
     // and the sample the frame's fractional start may need. A refused frame's
     // FrameFailed comes only once its longest shape has been tried, and whether a frame is missing
     // is decidedThrough()'s to say. Stream samples only; the decode's CPU time is the caller's.
-    // OFDM decisions also wait for the chirp report and the last possible control shape.
+    // OFDM decisions also wait for the chirp report and the last possible control shape, and after
+    // a lost descriptor for the longest robust DATA shape the expectation lists (a burst headed in
+    // the OFDM order by a sender that stepped down across the boundary); with the chirp's own frame
+    // refused there too, until a member of either burst decodes, for the members of the robust
+    // burst its order names (its last `last` event then by that burst's E + closureLag, below).
     SampleTime decisionLag() const;
     // Every chirp found ends in exactly one event marked `last`, a burst nothing decoded included;
     // a chirp inside a decoded frame (its own payload) ends in none. A burst of `burst`'s geometry
@@ -192,6 +196,14 @@ class RobustReceiver {
         double clock_span = sync::ClockTracker::kMaxPlausibleSlope;  // and its ratioSpan()
         std::vector<sync::ClockPoint> timed{};                       // its decoded members' places
         std::optional<OfdmBurstReader> ofdm{};
+        // Under an OFDM anchor with a read budget: every read's time on the station's one CPU,
+        // the anchor's and the robust ones beside it (rx.md, Read budget).
+        std::shared_ptr<ReadLedger> ledger{};
+        // Under an anchor whose descriptor was lost, the chirp's own frame refused as every listed
+        // robust DATA shape: the robust burst the chirp's order names is read on at its places
+        // beside the anchor's members until a member of either decodes (holdRobustHypothesis).
+        bool robust_hypothesis = false;
+        std::vector<RxEvent> robust_ahead{};  // its members read so far, their holds member_held
     };
     // A decoded frame on the air: from its chirp's start to its last symbol's end.
     struct Occupied {
@@ -208,7 +220,12 @@ class RobustReceiver {
     std::shared_ptr<PriorPool> priorPool(const Expectation& expected);
     void takeChirps();
     void armBurst(Candidate& candidate, const std::shared_ptr<OfdmBurstDecoder>& decoder) const;
-    bool advanceOfdm(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
+    bool readableUnderAnchor(const Candidate& candidate, const RobustShape& shape) const;
+    void readOfdm(Candidate& candidate, bool ended);
+    bool advanceOfdm(Candidate& candidate, std::vector<RxEvent>& events);
+    void holdRobustHypothesis(Candidate& candidate) const;
+    bool weighHypotheses(Candidate& candidate, bool ended, std::vector<RxEvent>& events);
+    void dropRobustHypothesis(Candidate& candidate);
     bool insideDecodedFrame(SampleTime start) const;
     const ScheduledAcceptance& acceptanceAt(SampleTime start) const;
     SampleTime undetectedFrom() const;  // the earliest start of a chirp not yet reported

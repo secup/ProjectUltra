@@ -1,6 +1,7 @@
 #include "rate/ofdm_controller.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <limits>
 
@@ -9,11 +10,7 @@ namespace ultra::rate {
 namespace {
 
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
-
-// A rung's index in kOfdmRungCodes; kOfdmRungs for a rung that is not OFDM.
-std::size_t indexOf(RungCode rung) {
-    return ofdmRungIndex(rung).value_or(kOfdmRungs);
-}
+constexpr double kInf = std::numeric_limits<double>::infinity();
 
 bool nonNegative(double value) {
     return !std::isnan(value) && value >= 0.0;
@@ -52,7 +49,7 @@ std::optional<PerOfdmRung> memberOdds(const OfdmReducer& reducer, const OfdmAnch
 std::optional<OfdmController> OfdmController::make(const OfdmReducer& reducer,
                                                    const OfdmControllerConfig& config) {
     const std::optional<OfdmAnchors> anchors = ofdmAnchors(config.geometry);
-    if (!anchors || indexOf(config.first) == kOfdmRungs || !usable(config)) return std::nullopt;
+    if (!anchors || !isOfdm(config.first) || !usable(config)) return std::nullopt;
     return OfdmController(reducer, config, *anchors);
 }
 
@@ -68,7 +65,15 @@ OfdmController::Weighed OfdmController::weigh(const OfdmBurstView& burst) const 
         const std::optional<PerOfdmRung> p = memberOdds(*reducer_, anchors_, slot.information);
         if (!p) continue;  // missing evidence: no reading, no vote
         for (std::size_t i = 0; i < kOfdmRungs; ++i)
-            weighed.p[i] += (*p)[i];
+            weighed.p[ladderIndex(kOfdmRungCodes[i])] += (*p)[i];
+        // The robust rungs from the same member's carrier SNR, carried over from the read rung's
+        // scale (decodeOdds): none, no odds.
+        const FrameReading reading{.rung = burst.read_rung,
+                                   .bit_information = kNaN,
+                                   .carrier_snr_db = slot.carrier_snr_db.value_or(-kInf),
+                                   .decoded = slot.accepted};
+        for (const RobustCurves& robust : kRobustCurves)
+            weighed.p[ladderIndex(robust.rung)] += decodeOdds(reading, robust.rung);
         ++members;
         weighed.valid_reading = true;
     }
@@ -83,8 +88,8 @@ OfdmController::Weighed OfdmController::weigh(const OfdmBurstView& burst) const 
 }
 
 void OfdmController::settle(RungCode rung, bool accepted) {
-    const std::size_t before = indexOf(settled_);
-    const std::size_t now = indexOf(rung);
+    const std::size_t before = ladderIndex(settled_);
+    const std::size_t now = ladderIndex(rung);
     if (now > before && !accepted) {
         failed_ = rung;  // a failed climb: the next attempt starts from fresh evidence
         bursts_ = 0;
@@ -93,6 +98,13 @@ void OfdmController::settle(RungCode rung, bool accepted) {
         failed_ = kNoRung;
     }
     settled_ = rung;
+}
+
+void OfdmController::enter(RungCode rung) {
+    assert(isOfdm(rung));
+    settled_ = rung;
+    bursts_ = 0;
+    next_ = 0;
 }
 
 void OfdmController::remember(const Weighed& weighed) {
@@ -116,7 +128,7 @@ double OfdmController::meanSurplus(std::size_t s, std::size_t r, double cost_s) 
 }
 
 RungCode OfdmController::choose(bool may_climb) {
-    const std::size_t s = indexOf(settled_);
+    const std::size_t s = ladderIndex(settled_);
     std::size_t best = s;
     double best_surplus = 0.0;  // hold wins ties
     for (std::size_t r = 0; r < s; ++r) {
@@ -128,24 +140,24 @@ RungCode OfdmController::choose(bool may_climb) {
     }
     const std::size_t up = s + 1;
     const double bound = config_.policy.bound[bursts_ - 1];
-    if (may_climb && up < kOfdmRungs && std::isfinite(bound)) {
-        const bool retry = kOfdmRungCodes[up] == failed_;
+    if (may_climb && up < kLadderRungs && std::isfinite(bound)) {
+        const bool retry = kRungs[up].code == failed_;
         const double surplus =
             meanSurplus(s, up, retry ? config_.policy.cost.retry_up_s : config_.policy.cost.up_s);
         const double scale = std::max(meanRate(s), meanRate(up));
         if (surplus - bound * scale > 0.0 && surplus > best_surplus) best = up;
     }
-    return best == s ? kNoRung : kOfdmRungCodes[best];  // hold: no wish
+    return best == s ? kNoRung : kRungs[best].code;  // hold: no wish
 }
 
 RungCode OfdmController::burst(const OfdmBurstView& burst) {
-    if (!burst.descriptor || indexOf(*burst.descriptor) == kOfdmRungs) {
+    if (!burst.descriptor || !isOfdm(*burst.descriptor)) {
         // Lost: no prediction (its members may be wrong-shape reads) and no wish. A member
         // accepted at the read rung still proves where the sender is, the engine's proof
         // (data_receiver.cpp) that link's commander follows: the controller settles there too, or
         // a later wish would be measured from a rung the sender has left.
         const bool proven = std::ranges::any_of(burst.slots, &OfdmSlot::accepted);
-        if (proven && indexOf(burst.read_rung) != kOfdmRungs) settle(burst.read_rung, true);
+        if (proven && isOfdm(burst.read_rung)) settle(burst.read_rung, true);
         return kNoRung;
     }
     const Weighed weighed = weigh(burst);
@@ -157,8 +169,8 @@ RungCode OfdmController::burst(const OfdmBurstView& burst) {
 }
 
 double OfdmController::expected(RungCode rung) const {
-    const std::size_t index = indexOf(rung);
-    if (index == kOfdmRungs || bursts_ == 0) return kNaN;
+    const std::size_t index = ladderIndex(rung);
+    if (index == kLadderRungs || bursts_ == 0) return kNaN;
     return meanRate(index);
 }
 

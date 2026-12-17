@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "fec/codec.hpp"
 #include "fec/llr.hpp"
 #include "session/call_control.hpp"
@@ -58,7 +59,7 @@ inline std::optional<wire::ControlFrame> decodeAs(const tx::TxFrame& f, const fe
     if (spec.air_bits != f.air_bits) return std::nullopt;
     std::vector<fec::Llr> llrs(f.air_bits);
     for (std::size_t i = 0; i < f.air_bits; ++i)
-        llrs[i] = ((f.air[i / 8] >> (7 - i % 8)) & 1U) != 0 ? -8.0F : 8.0F;
+        llrs[i] = bitOf(f.air, i) != 0 ? -8.0F : 8.0F;
     std::vector<std::uint8_t> block(spec.info_bits / 8);
     const fec::DecodeOutcome outcome =
         fec::Codec(spec).decode(llrs, fec::InfoCheck{&wire::infoBlockAccepts, &key}, block);
@@ -139,7 +140,7 @@ inline std::optional<HeardSignature> signatureOf(const OnAir& air, wire::Signatu
     if (air.air.size() != fec::airBytes(spec)) return std::nullopt;
     std::vector<fec::Llr> llrs(spec.air_bits);
     for (std::size_t i = 0; i < llrs.size(); ++i)
-        llrs[i] = ((air.air[i / 8] >> (7 - i % 8)) & 1U) != 0 ? -8.0F : 8.0F;
+        llrs[i] = bitOf(air.air, i) != 0 ? -8.0F : 8.0F;
     const bool calls = kind == wire::SignatureKind::Call;
     const SignatureCheck check(awaited, calls, calls ? wire::kNoStation : awaited);
     const auto accepts = [](std::span<const std::uint8_t> info, const void* context) {

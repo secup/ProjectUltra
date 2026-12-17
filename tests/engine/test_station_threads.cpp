@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
 #include "sim/air.hpp"
@@ -138,7 +139,7 @@ ULTRA_TEST(twoThreadedStationsConnect) {
     CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
     End end_a;
     End end_b;
-    while (air.now() < SampleTime{30} * 48000 && !(end_a.up && end_b.up) && !a.stuck && !b.stuck) {
+    while (air.now() < samplesFromMs(30'000) && !(end_a.up && end_b.up) && !a.stuck && !b.stuck) {
         air.run(4800);
         end_a.take(a.core);
         end_b.take(b.core);
@@ -152,7 +153,7 @@ ULTRA_TEST(twoThreadedStationsConnect) {
     CHECK(a.core.hangUp());
     CHECK(!a.core.settled());
     bool settled = false;
-    while (air.now() < SampleTime{60} * 48000 && !settled && !a.stuck) {
+    while (air.now() < samplesFromMs(60'000) && !settled && !a.stuck) {
         air.run(480);
         end_a.take(a.core);
         settled = a.core.settled();
@@ -183,7 +184,7 @@ ULTRA_TEST(aStationToldToRefuseCallsStaysSilentUntilToldToTakeThem) {
     // B stays silent through A's first Connect and its whole answer window: 25 s of air. A's
     // retry waits a random back-off slot past that window (here it ends at ~49 s), so it is the
     // Connect answered below, once B takes calls.
-    while (air.now() < SampleTime{25} * 48000) {
+    while (air.now() < samplesFromMs(25'000)) {
         air.run(4800);
         end_a.take(a.core);
         end_b.take(b.core);
@@ -192,7 +193,7 @@ ULTRA_TEST(aStationToldToRefuseCallsStaysSilentUntilToldToTakeThem) {
     CHECK(end_a.frames_sent == 1 && end_a.calls == 1);  // the first Connect, unanswered
     CHECK(!b_keyed && end_b.connects == 0 && !end_a.up);
     CHECK(b.core.takeCalls(true));  // A's retry is answered
-    while (air.now() < SampleTime{150} * 48000 && !(end_a.up && end_b.up) && !end_a.failed) {
+    while (air.now() < samplesFromMs(150'000) && !(end_a.up && end_b.up) && !end_a.failed) {
         air.run(4800);
         end_a.take(a.core);
         end_b.take(b.core);
@@ -256,7 +257,7 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
         return end_a.files_sent == 1 && end_b.connects == 1 && !end_b.up && a.core.settled() &&
                b.core.settled();
     };
-    while (air.now() < SampleTime{300} * 48000 && !over() && !a.stuck && !b.stuck) {
+    while (air.now() < samplesFromMs(300'000) && !over() && !a.stuck && !b.stuck) {
         air.run(4800);
         end_a.take(a.core);
         end_b.take(b.core);
@@ -270,7 +271,7 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
     // B's call ended on A's Disconnect, not its own link-lost timer (Codex on 17eab98a): within
     // seconds of the FileSent (the cards run one clock), far inside the 180 s of silence.
     CHECK(end_b.down_at > end_a.file_sent_at &&
-          end_b.down_at < end_a.file_sent_at + SampleTime{20} * 48000);
+          end_b.down_at < end_a.file_sent_at + samplesFromMs(20'000));
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
     CHECK(a.core.droppedSamples() == 0 && b.core.droppedSamples() == 0);
@@ -290,7 +291,7 @@ ULTRA_TEST(aThreadedClosingReceiverWithARedialQueuedIsNotSettled) {
     CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
     End end_a;
     End end_b;
-    while (air.now() < SampleTime{30} * 48000 && !(end_a.up && end_b.up) && !a.stuck && !b.stuck) {
+    while (air.now() < samplesFromMs(30'000) && !(end_a.up && end_b.up) && !a.stuck && !b.stuck) {
         air.run(4800);
         end_a.take(a.core);
         end_b.take(b.core);
@@ -298,16 +299,16 @@ ULTRA_TEST(aThreadedClosingReceiverWithARedialQueuedIsNotSettled) {
     CHECK(end_a.up && end_b.up);
     CHECK(b.core.hangUp());
     CHECK(b.core.call(wire::makeCallsign("K1ABC").value_or(wire::Callsign{})));
-    while (air.now() < SampleTime{40} * 48000 && end_b.calls == 0 && !b.stuck) {
+    while (air.now() < samplesFromMs(40'000) && end_b.calls == 0 && !b.stuck) {
         air.run(480);
         end_b.take(b.core);
     }
-    air.run(48000);  // a second more: control took both commands, the radio released
+    air.run(samplesFromMs(1000));  // a second more: control took both commands, the radio released
     end_b.take(b.core);
     CHECK(end_b.calls == 1 && !b.core.transmitting() && !b.core.settled());
     CHECK(b.core.hangUp());
     bool settled = false;
-    while (air.now() < SampleTime{60} * 48000 && !settled && !b.stuck) {
+    while (air.now() < samplesFromMs(60'000) && !settled && !b.stuck) {
         air.run(480);
         settled = b.core.settled();
     }

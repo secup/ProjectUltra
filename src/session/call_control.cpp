@@ -8,6 +8,7 @@
 #include <variant>
 
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "base/splitmix64.hpp"
 #include "tx/control_tx.hpp"
 
@@ -15,15 +16,12 @@ namespace ultra::session {
 
 namespace {
 
-constexpr SampleTime kSamplesPerMs = 48;
 constexpr std::uint64_t kBackoffSlots = 2;
 constexpr std::uint64_t kGolden = 0x9E3779B97F4A7C15ULL;
 
-// A deaf-after as a frame carries it: whole ticks, rounded up.
+// A deaf-after as a frame's field carries it, in milliseconds.
 std::uint16_t deafMs(SampleTime samples) {
-    constexpr SampleTime kTick = SampleTime{wire::kDeafTickMs} * kSamplesPerMs;
-    const SampleTime ticks = (samples + kTick - 1) / kTick;
-    return static_cast<std::uint16_t>(ticks * wire::kDeafTickMs);
+    return static_cast<std::uint16_t>(announcedDeafAfter(samples) / samplesFromMs(1));
 }
 
 }  // namespace
@@ -33,7 +31,7 @@ CallControl::CallControl(const CallSettings& settings)
       me_(wire::hashCallsign(settings.me)),
       own_key_(wire::callsignKey(settings.me)),
       callee_key_(own_key_),
-      announced_(SampleTime{deafMs(settings.deaf_after)} * kSamplesPerMs),
+      announced_(announcedDeafAfter(settings.deaf_after)),
       rng_(settings.seed ^ (std::uint64_t{me_.value} * kGolden)),
       first_rung_(settings.data_rung) {
     assert(settings.attempts >= 1);
@@ -154,7 +152,7 @@ void CallControl::onIdent(const Heard& heard) {
 
 void CallControl::notePeer(const Heard& heard, std::uint16_t deaf_after_ms) {
     last_peer_start_ = std::max(last_peer_start_, heard.start);
-    peer_deaf_after_ = SampleTime{deaf_after_ms} * kSamplesPerMs;
+    peer_deaf_after_ = samplesFromMs(deaf_after_ms);
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
 }
 

@@ -31,28 +31,48 @@ std::optional<RobustCurves> robustCurves(RungCode rung) {
     return std::nullopt;
 }
 
-std::optional<double> carrierShiftDb(Modulation source, Modulation target) {
+std::optional<DecodeCurve> carrierCurve(RungCode rung) {
+    if (const std::optional<RobustCurves> robust = robustCurves(rung))
+        return robust->carrier_snr_db;
+    for (const OfdmCarrierCurve& curve : kOfdmCarrierCurves) {
+        if (curve.rung == rung) return curve.carrier_snr_db;
+    }
+    return std::nullopt;
+}
+
+std::optional<CarrierScale> carrierScale(RungCode rung) {
+    const Rung* found = rungOfCode(rung);
+    if (found == nullptr) return std::nullopt;
+    if (found->waveform != Waveform::Ofdm) return CarrierScale{found->modulation};
+    return CarrierScale{found->modulation, rung};
+}
+
+std::optional<double> carrierShiftDb(CarrierScale source, CarrierScale target) {
     for (const CarrierShift& shift : kCarrierShiftDb) {
         if (shift.source == source && shift.target == target) return shift.db;
     }
     return std::nullopt;
 }
 
+std::optional<double> chirpShiftDb(CarrierScale target) {
+    for (const ChirpShift& shift : kChirpShiftDb) {
+        if (shift.target == target) return shift.db;
+    }
+    return std::nullopt;
+}
+
 double decodeOdds(const FrameReading& frame, RungCode target) {
-    // Both rungs robust, in every build: an OFDM reading carried to a robust rung would read its
-    // carrier SNR through no shift (Codex on 8563f647), and the other way has no curve.
-    if (!robustCurves(frame.rung)) return 0.0;
-    const std::optional<RobustCurves> curves = robustCurves(target);
-    if (!curves) return 0.0;
-    const Rung* source = rungOfCode(frame.rung);
-    const Rung* aim = rungOfCode(target);
-    assert(source != nullptr && aim != nullptr);  // every robust rung is in the catalog
-    if (source == nullptr || aim == nullptr) return 0.0;
-    if (source->modulation == aim->modulation) return curves->information.at(frame.bit_information);
-    const std::optional<double> shift = carrierShiftDb(source->modulation, aim->modulation);
+    const std::optional<CarrierScale> source = carrierScale(frame.rung);
+    const std::optional<CarrierScale> aim = carrierScale(target);
+    if (!source || !aim) return 0.0;
+    // One robust modulation: its bit information reads every rung of it.
+    const std::optional<RobustCurves> robust = robustCurves(target);
+    if (robust && source == aim) return robust->information.at(frame.bit_information);
+    const std::optional<double> shift = carrierShiftDb(*source, *aim);
+    const std::optional<DecodeCurve> curve = carrierCurve(target);
     // A pair with no shift, or no carrier SNR (no payload symbol heard): no odds.
-    if (!shift || !std::isfinite(frame.carrier_snr_db)) return 0.0;
-    return curves->carrier_snr_db.at(frame.carrier_snr_db + *shift);
+    if (!shift || !curve || !std::isfinite(frame.carrier_snr_db)) return 0.0;
+    return curve->at(frame.carrier_snr_db + *shift);
 }
 
 }  // namespace ultra::rate

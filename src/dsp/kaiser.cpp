@@ -1,6 +1,8 @@
 #include "dsp/kaiser.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <numbers>
 
 namespace ultra::dsp {
 
@@ -29,6 +31,16 @@ double kaiserBeta(double attenuation_db) {
 
 double kaiserLengthEstimate(double attenuation_db, double normalized_transition) {
     return (attenuation_db - 7.95) / (14.36 * normalized_transition) + 1.0;
+}
+
+std::size_t kaiserOddLength(double attenuation_db, double normalized_transition) {
+    const auto length = static_cast<std::size_t>(
+        std::ceil(kaiserLengthEstimate(attenuation_db, normalized_transition)));
+    return length % 2 == 1 ? length : length + 1;
+}
+
+double idealLowpassTap(double f, double t) {
+    return t == 0.0 ? 2.0 * f : std::sin(2.0 * std::numbers::pi * f * t) / (std::numbers::pi * t);
 }
 
 KaiserWindow::KaiserWindow(double beta) : beta_(beta), inverse_peak_(1.0 / besselI0(beta)) {}

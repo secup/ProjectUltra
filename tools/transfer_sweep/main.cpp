@@ -11,10 +11,11 @@
 //   line per call per seed, study.hpp; exit 4 when it cannot be written).
 //   For OFDM add --arm hold|commands --rung N --out DIRECTORY [--geometry wide].
 //   [--slow-fade SIGMA_DB:TAU_S] instead of level scripts, [--wish BURST:RUNG[,...]] at
-//   the receiver (hold only). The commands arm runs the provisional controller.
-//   OFDM seeds default to 1001-1005.
-//   Reserve 54201-55400 (rate.md). Default jobs are half the logical cores for OFDM.
-//   Whole calls also take [--snr-ba-db S[,S...]] (B to A; default each cell's --snr-db),
+//   the receiver (hold only), [--timeline 1] (each call's records too, <row>-<seed>.csv; by
+//   default only summary.csv and calls.csv, the climbs in calls.csv). The commands arm runs the
+//   provisional controller. OFDM seeds default to 1001-1005. Reserve 54201-55400 (rate.md). Default
+//   jobs are half the logical cores for OFDM. Whole calls also take [--snr-ba-db S[,S...]] (B to A;
+//   default each cell's --snr-db),
 //   [--direction ab|ba[,...]] (who sends the file, default ab), and [--level T:DB[,T:DB...]]
 //   [--level-ba T:DB[,...]] (dB added over air time, both ways unless --level-ba).
 //
@@ -323,7 +324,7 @@ int run(const std::vector<std::string>& args) {
         "snr-db", "fading",    "dial-hz",   "clock-ppm", "vox",      "file-bytes",     "seeds",
         "seed",   "jobs",      "timeout-s", "require",   "arm",      "rung",           "geometry",
         "out",    "snr-ba-db", "direction", "level",     "level-ba", "short-attempts", "contention",
-        "cell",   "outcomes",  "slow-fade", "wish"};
+        "cell",   "outcomes",  "slow-fade", "wish",      "timeline"};
     const std::optional<Options> options = parseOptions(args, known);
     const std::variant<Plan, Refusal> plan =
         options ? planOf(*options)

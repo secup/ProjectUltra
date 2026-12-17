@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/splitmix64.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
 #include "wire/station.hpp"
@@ -147,7 +148,7 @@ Outcome run(OnAir& a, OnAir& b, double seconds, Then then, SampleTime hang_at = 
     std::uint64_t noise = 99;
     Outcome outcome;
     std::vector<StationEvent> events(16);
-    const auto periods = static_cast<std::size_t>(seconds * 48000.0 / kPeriod);
+    const auto periods = static_cast<std::size_t>(seconds * kSampleRateHz / kPeriod);
     for (std::size_t p = 0; p < periods; ++p) {
         const auto at = static_cast<SampleTime>(p) * static_cast<SampleTime>(kPeriod);
         capture(a, b, at, noise);

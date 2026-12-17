@@ -50,9 +50,8 @@ bool inBand(std::size_t bin, std::size_t length, Channel channel) {
 }  // namespace
 
 Channel channelOf(const phy::OfdmGeometry& geometry) {
-    constexpr double kCentreHz = 1500.0;
     const double width = geometry == phy::kNarrowOfdm ? 500.0 : 2800.0;
-    return {.low_hz = kCentreHz - width / 2.0, .high_hz = kCentreHz + width / 2.0};
+    return {.low_hz = kChannelCentreHz - width / 2.0, .high_hz = kChannelCentreHz + width / 2.0};
 }
 
 double adjacentShare(std::span<const float> audio, Channel channel) {
@@ -333,7 +332,7 @@ std::vector<float> rampedTone(double hz, double amplitude) {
 }
 
 int checkPapr() {
-    const std::vector<float> tone = rampedTone(1500.0, 1.0);
+    const std::vector<float> tone = rampedTone(kChannelCentreHz, 1.0);
     int failures = 0;
     // A crest (n = 9600) and a zero crossing (n = 9608) as the interval's first sample.
     for (const std::size_t from : {std::size_t{9600}, std::size_t{9608}}) {
@@ -353,7 +352,7 @@ int checkAdjacent() {
     const double inside = 10.0 * std::log10(0.01 / 1.01);
     int failures = 0;
     for (const double hz : {1175.0, 1825.0, 500.0, 2500.0}) {
-        std::vector<float> audio = rampedTone(1500.0, 1.0);
+        std::vector<float> audio = rampedTone(kChannelCentreHz, 1.0);
         const std::vector<float> second = rampedTone(hz, 0.1);
         for (std::size_t n = 0; n < audio.size(); ++n)
             audio[n] += second[n];

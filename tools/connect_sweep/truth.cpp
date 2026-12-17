@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "base/units.hpp"
 #include "sync/chirp.hpp"
 
 namespace ultra::sweep {
@@ -11,16 +12,12 @@ namespace {
 
 constexpr double kNoiseCfoBoundHz = 0.3;  // every chirp at -12 dB (docs/design/sync.md)
 
-double powerRatio(double db) {
-    return std::pow(10.0, db / 10.0);
-}
-
 double decibels(double ratio) {
     return 10.0 * std::log10(ratio);
 }
 
 double sigmasOff(const TruthReading& reading) {
-    return std::abs(powerRatio(reading.snr_error_db) - 1.0) / reading.snr_sigma;
+    return std::abs(powerRatioFromDb(reading.snr_error_db) - 1.0) / reading.snr_sigma;
 }
 
 }  // namespace
@@ -54,7 +51,7 @@ TruthSummary judgeTruth(std::span<const TruthReading> readings, const TruthBound
     for (const TruthReading& reading : readings) {
         summary.snr_worst_sigmas = std::max(summary.snr_worst_sigmas, sigmasOff(reading));
         summary.cfo_worst_hz = std::max(summary.cfo_worst_hz, std::abs(reading.cfo_error_hz));
-        const double ratio = powerRatio(reading.snr_error_db);
+        const double ratio = powerRatioFromDb(reading.snr_error_db);
         sum += ratio;
         sum_squares += ratio * ratio;
     }

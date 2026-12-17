@@ -15,6 +15,19 @@ inline constexpr double kSampleRateHz = 48000.0;
 // scale).
 inline constexpr double kSnrNoiseBandwidthHz = 3000.0;
 
+// The audio centre of every waveform (SPEC): both OFDM channels' carriers and the spread
+// waveform's chips sit around it.
+inline constexpr double kChannelCentreHz = 1500.0;
+
+// A sound card's clock offset in parts per million as a fraction of its rate (100 ppm: 1e-4), and
+// back.
+constexpr double fractionFromPpm(double ppm) {
+    return ppm * 1e-6;
+}
+constexpr double ppmFromFraction(double fraction) {
+    return fraction * 1e6;
+}
+
 // Decibels of a power ratio, and back.
 inline double dbFromPowerRatio(double ratio) {
     return 10.0 * std::log10(ratio);

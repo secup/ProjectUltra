@@ -251,7 +251,7 @@ ULTRA_TEST(finishingTheTraceClosesAnOpenWindowAsPending) {
     Air air{0, 11, 22, kLevel};
     std::vector<CallTrace> at_a;
     // Until A's first burst has left the air (its window is then open until the ACK decides).
-    while (ofKind(at_a, TraceKind::DataKeyDown).empty() && air.at < SampleTime{120} * 48000) {
+    while (ofKind(at_a, TraceKind::DataKeyDown).empty() && air.at < samplesFromMs(120'000)) {
         step(a, b, air, kLevel);
         const std::vector<CallTrace> more = drain(a);
         at_a.insert(at_a.end(), more.begin(), more.end());

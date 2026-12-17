@@ -71,7 +71,19 @@ void RobustReceiver::startAllowance(const Candidate& candidate, std::size_t shap
     assert(later == 0 || worstWork(shape) <= frameSamples(shapes_[shape]));
     const auto after = static_cast<SampleTime>(std::floor(heard(
         static_cast<SampleTime>(later) * frameSamples(shapes_[shape]), candidate.clock_ratio)));
-    allowance_ = FrameAllowance(frameBudget(*budget, after));
+    // Under an OFDM anchor its reads share the candidate's ledger with the anchor's, timed from
+    // the frame's last sample read (as readMember waits for it), absolute.
+    std::optional<LedgerEntry> entry;
+    if (candidate.ledger) {
+        const double end = memberFirst(candidate, member) +
+                           heard(frameSamples(shapes_[shape]), candidate.clock_ratio) +
+                           readTail(candidate, shape, member);
+        entry = LedgerEntry{.ledger = candidate.ledger,
+                            .ready = history_start_ + static_cast<SampleTime>(std::ceil(end)) -
+                                     static_cast<SampleTime>(analytic_.delaySamples()),
+                            .reserved = candidate.ofdm ? candidate.ofdm->pending() : Reservation{}};
+    }
+    allowance_ = FrameAllowance(frameBudget(*budget, after), std::move(entry));
 }
 
 // The most a frame of `shape` decodes at costs_ (its own modem's row), under any budget, with no

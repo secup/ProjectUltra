@@ -189,6 +189,20 @@ struct Prepared {
 
 Prepared prepare(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs);
 
+// Each data symbol's observation (the LTS pair's mean is none) predicted from every other one, in
+// the observations' order: visit(observation, its prediction, the estimator's error variance). The
+// residual reading and the prior choice score these same cells.
+template <typename Visit>
+void leaveOneOut(const Prepared& prepared, CellEstimator& cell, Visit&& visit) {
+    for (std::size_t i = 0; i < prepared.observations.size(); ++i) {
+        const Observation& o = prepared.observations[i];
+        if (o.half_symbol < 2 * kLtsSymbols) continue;
+        std::complex<double> value;
+        const double claim = cell.estimate(o.half_symbol, o.carrier, value, i);
+        visit(o, value, claim);
+    }
+}
+
 // Each residual pass updates the weights while the LTS floor and its counts stay fixed.
 std::vector<std::size_t> ltsReadings(const ChannelInputs& inputs);
 ResidualNoise residualPass(const OfdmTables& tables, const OfdmCells& cells,

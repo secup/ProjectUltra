@@ -23,7 +23,7 @@ ULTRA_TEST(aCallHeardIsReadWorkAndSilenceIsNone) {
     Station a{settingsFor("VE2ABC", 1)};
     Station b{settingsFor("W1AW", 2)};
     Air air{0, 11, 22, kQuiet};
-    constexpr SampleTime kSecond = 48000;
+    constexpr SampleTime kSecond = samplesFromMs(1000);
     while (air.at < 2 * kSecond)
         step(a, b, air, air.level);
     CHECK(a.work.empty() && b.work.empty());

@@ -128,9 +128,6 @@ class DataSender {
     std::uint32_t ack_key_;
     wire::StationHash me_;
     wire::StationHash peer_;
-    // An OFDM call (its first rung's waveform): the sender changes rungs on its side of the
-    // crossing.
-    bool ofdm_call_;
     SentBurst last_burst_;
     TraceDisposition disposition_ = TraceDisposition::None;
 };

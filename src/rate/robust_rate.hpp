@@ -9,19 +9,14 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <span>
 #include <vector>
 
 #include "base/rung.hpp"
 #include "rate/decode_odds.hpp"
+#include "rate/ladder_rate.hpp"
 
 namespace ultra::rate {
-
-// A rung's goodput when every frame decodes, in bits per second: its window's information over
-// one turn (the burst, the reply gap, the ACK and the turnarounds). The engine's to give, from
-// tx's lengths and link's window.
-using FullRate = std::function<double(RungCode)>;
 
 // The bursts whose frames rate weighs: one burst is one look at a fading channel (<= 19 s of
 // air), two give a second, later look while a change is still answered within two turns.
@@ -34,25 +29,44 @@ inline constexpr int kMaxHoldBursts = 16;
 
 class RobustRate {
    public:
-    RobustRate(RungCode first, FullRate full_rate);
+    // full_rate: every rung's full rate (LadderRate), rung 4's for the crossing up.
+    RobustRate(RungCode first, const LadderRate& full_rate);
 
     // A burst's frames, read at `rung`, the rung its chirp's mark names (empty: nothing to
     // weigh). Returns the rung to want next (link::RungCommander::want): the rung of the most
     // expected goodput among `rung`, every rung below it, and the one above it when the burst
-    // carried a frame and that rung's wait is over. Down steps go as far as the readings say, up
-    // steps one rung.
+    // carried a frame and that rung's wait is over; above rung 3 that is OFDM rung 4, the crossing
+    // up (its odds from the frames' carrier SNR on rung 4's carrier curve). Down steps go as far
+    // as the readings say, up steps one rung.
     RungCode burst(RungCode rung, std::span<const FrameReading> frames);
 
-    // The expected goodput of `rung` on the frames weighed, bits per second.
+    // The expected goodput of `rung` on the frames weighed, file bytes per second.
     double goodput(RungCode rung) const;
+
+    // Active again after the OFDM side (rate.md, The crossing and the connect pick): `rung`, a
+    // robust rung, settled, the window empty (the other side's readings are of another
+    // waveform's shape), every wait kept.
+    void enter(RungCode rung);
+
+    // A crossing up that did not hold (the engine's to judge: a drop back across before the OFDM
+    // side settled a window of its own, kOfdmWindowBursts with an accepted member, or a command to
+    // cross that never settled): the first OFDM rung's wait doubles, 1, 2, 4 .. kMaxHoldBursts,
+    // and that many robust bursts settled from now, the return burst first, may not step up to it.
+    // crossingHeld: one that held; the wait clears.
+    void crossingFailed();
+    void crossingHeld();
+
+    // How many of the next bursts settled may not step up to `rung`; 0: the next one may.
+    std::int64_t waitBefore(RungCode rung) const;
 
    private:
     void noteStep(RungCode rung, bool carried);
-    bool mayStepUpTo(RungCode rung) const;
+    void wait(RungCode rung);               // an up step to `rung` failed: its wait doubles
+    bool mayStepUpTo(RungCode rung) const;  // within burst(), this burst counted
 
     RungCode current_;
     RungCode previous_;  // the rung of the burst before
-    FullRate full_rate_;
+    LadderRate full_rate_;
     std::vector<std::vector<FrameReading>> window_;  // the last kWindowBursts bursts' frames
     std::array<int, kMaxRungCode + 1> hold_{};       // the next wait before an up step, per rung
     std::array<std::int64_t, kMaxRungCode + 1> held_until_{};  // the burst it may be tried at

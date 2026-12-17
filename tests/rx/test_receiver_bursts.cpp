@@ -44,17 +44,6 @@ Transmission burstOf(std::size_t count, std::uint64_t seed) {
     return sent;
 }
 
-std::size_t memberSamples(const RobustShape& shape) {
-    return phy::robustSymbols(shape.modulation, shape.code.air_bits) * phy::kRobustSymbolSamples;
-}
-
-// The sent samples of member k's frame (its symbols, after the chirp and the members before it).
-std::span<float> member(Transmission& sent, std::size_t k, const RobustShape& shape) {
-    const auto chirp = static_cast<std::size_t>(2 * sync::sweepSpacingSamples(sync::kWideChirp));
-    return std::span(sent.audio)
-        .subspan(sent.frame_starts[0] + chirp + k * memberSamples(shape), memberSamples(shape));
-}
-
 std::vector<RxEvent> receive(std::span<const float> audio, const Transmission& sent,
                              const Expectation& shape_of, std::size_t chunk = 0) {
     RobustReceiver receiver(sync::kWideChirp, kShapes, test::sentBlocks(sent.infos));
@@ -143,7 +132,7 @@ ULTRA_TEST(aBurstDecodesEveryMemberInTurn) {
 ULTRA_TEST(aLostMemberDoesNotEndTheBurst) {
     for (const std::size_t lost : {std::size_t{1}, std::size_t{0}}) {
         Transmission sent = burstOf(3, 200 + lost);
-        std::ranges::fill(member(sent, lost, kMember), 0.0F);
+        std::ranges::fill(test::burstMember(sent, lost, kMember), 0.0F);
         const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 8});
         const std::vector<RxEvent> events = receive(heard.audio, sent, burstExpected(3));
         CHECK(events.size() == 3);
@@ -166,13 +155,13 @@ ULTRA_TEST(aLostFirstMemberDoesNotWaitForALongerShape) {
     const std::array shapes{kShapes[0], kMember, kLong};
     const Expectation two = burstExpected(2);
     Transmission sent = burstOf(2, 800);
-    std::ranges::fill(member(sent, 0, kMember), 0.0F);
+    std::ranges::fill(test::burstMember(sent, 0, kMember), 0.0F);
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 13});
     RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation(
         {.accepts = test::sentBlocks(sent.infos), .known = {}, .burst = two.burst}, 0);
     const std::span<const float> audio(heard.audio);
-    const std::span<float> last = member(sent, 1, kMember);
+    const std::span<float> last = test::burstMember(sent, 1, kMember);
     const auto through = static_cast<std::size_t>(last.data() + last.size() - sent.audio.data()) +
                          heard.delay + static_cast<std::size_t>(receiver.decisionLag());
     std::vector<RxEvent> events;
@@ -306,7 +295,8 @@ ULTRA_TEST(aChirpInsideADecodedMemberGivesNoEvent) {
                       blocks(3, test::kHalfSlot.code.info_bits / 8, 700));
     sent.audio.resize(sent.audio.size() + 2 * static_cast<std::size_t>(kSampleRateHz), 0.0F);
     const std::vector<float> chirp = sync::dualChirp(sync::kWideChirp, test::kPeak * 0.316);
-    const std::span<float> inside = member(sent, 1, test::kHalfSlot).subspan(2000, chirp.size());
+    const std::span<float> inside =
+        test::burstMember(sent, 1, test::kHalfSlot).subspan(2000, chirp.size());
     for (std::size_t n = 0; n < chirp.size(); ++n)
         inside[n] += chirp[n];
     const Heard heard = test::overTheAir(sent.audio, Air{.snr_db = 10.0, .seed = 12});

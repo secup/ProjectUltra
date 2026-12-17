@@ -13,7 +13,7 @@ namespace ultra::sim {
 namespace {
 
 double cardSamplesPerAirSample(double clock_ppm) {
-    return 1.0 + clock_ppm * 1e-6;
+    return 1.0 + fractionFromPpm(clock_ppm);
 }
 
 }  // namespace

@@ -58,7 +58,9 @@ class RungCommander {
     // Between OFDM rungs the mark stays, so nothing tells a missed command from one still on its
     // way: each decoded descriptor settles its burst, and the command it did not carry is retired.
     // rate commands again only on that burst's own evidence, so every climb on the air has its own
-    // eligible burst behind it (link.md, One command outstanding). Robust rungs never call it.
+    // eligible burst behind it (link.md, One command outstanding). On a robust rung only a
+    // crossing up that did not happen retires one (the engine's ControllerSide): rate's wait
+    // before the next try is the back-off.
     void retire() { outstanding_.reset(); }
 
     // The ACK's rung word: the outstanding command, or kNoRung. Never the rung the commander holds
@@ -72,6 +74,10 @@ class RungCommander {
     // The rung a burst with `mark` is expected at: the current one, or on the other mark the
     // command or the rung last left (rx's expectation per mark comes from it).
     std::optional<RungCode> rungFor(bool mark) const;
+    // The highest rung either mark names (kNoRung: none). A sender climbs only on a command and
+    // every change of its own goes down, so without proof it is on this rung or one below it,
+    // under either mark: two unheard changes restore a mark (link.md, The reply must fit).
+    RungCode highestNamed() const;
 
    private:
     // A DATA member of this call decoded at `rung` with `mark`: the sender is there.

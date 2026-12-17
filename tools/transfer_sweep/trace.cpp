@@ -1,10 +1,12 @@
 #include "transfer_sweep/trace.hpp"
 
 #include <array>
+#include <map>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 #include "rx/rx_event.hpp"
 #include "transfer_sweep/accounting.hpp"
@@ -78,6 +80,79 @@ void writePrefix(std::ostream& out, const Record& event) {
     out << ',';
 }
 
+// A rung's settled bursts in a row: the first one's settling, and the new file bytes they
+// delivered.
+struct Run {
+    std::uint8_t rung;
+    int bursts;
+    SampleTime first_at;
+    double bytes;
+};
+
+// The receiver's runs in order; none when a Covered range is not the file's stream.
+std::optional<std::vector<Run>> runsOf(std::span<const engine::CallTrace> receiver,
+                                       std::size_t file_bytes) {
+    std::vector<Run> runs;
+    FileCoverage file(file_bytes);
+    std::map<std::uint32_t, double> covered;  // new file bytes by rx_burst, until it settles
+    for (const engine::CallTrace& record : receiver) {
+        if (record.kind == engine::TraceKind::Covered) {
+            const std::size_t before = file.covered();
+            if (!file.acknowledge(record.offset, record.length)) return std::nullopt;
+            covered[record.rx_burst] += static_cast<double>(file.covered() - before);
+        }
+        if (record.kind != engine::TraceKind::Settled) continue;
+        const double bytes = covered[record.rx_burst];
+        covered.erase(record.rx_burst);
+        const RungCode rung = record.rung != kNoRung ? record.rung : record.read_rung;
+        if (rung == kNoRung) continue;
+        if (runs.empty() || runs.back().rung != rung.value)
+            runs.push_back({rung.value, 0, record.at, 0.0});
+        ++runs.back().bursts;
+        runs.back().bytes += bytes;
+    }
+    return runs;
+}
+
+// Run i's service: its bytes per sample over [its first settling, the next run's).
+double serviceOf(std::span<const Run> runs, std::size_t i) {
+    const auto span = static_cast<double>(runs[i + 1].first_at - runs[i].first_at);
+    return span > 0.0 ? runs[i].bytes / span : 0.0;
+}
+
+Climbs countClimbs(std::span<const Run> runs) {
+    Climbs out;
+    std::array<bool, kMaxRungCode + 1> failed_at{};
+    for (std::size_t i = 1; i < runs.size(); ++i) {
+        const Run& run = runs[i];
+        if (run.rung < runs[i - 1].rung) {
+            ++out.drops;
+            continue;
+        }
+        ++out.climbs;
+        const bool repeat = failed_at.at(run.rung);
+        if (repeat) ++out.repeated;
+        if (i + 1 == runs.size()) continue;
+        ++out.judged;
+        const double shortfall = serviceOf(runs, i - 1) - serviceOf(runs, i);
+        if (runs[i + 1].rung < run.rung && shortfall > 0.0) {
+            ++out.failed;
+            failed_at.at(run.rung) = true;
+            const double cost =
+                shortfall * static_cast<double>(runs[i + 1].first_at - run.first_at);
+            out.failed_cost += cost;
+            if (repeat) out.repeat_cost += cost;
+        }
+    }
+    std::ostringstream path;
+    for (const Run& run : runs) {
+        if (path.tellp() > 0) path << ' ';
+        path << static_cast<unsigned>(run.rung) << 'x' << run.bursts;
+    }
+    out.path = path.str();
+    return out;
+}
+
 }  // namespace
 
 Record observe(const engine::StationEvent& event, char station) {
@@ -100,6 +175,13 @@ std::string rungHistogram(std::span<const Record> records) {
         out << i << '=' << sent[i];
     }
     return out.str();
+}
+
+std::optional<Climbs> climbsOf(std::span<const engine::CallTrace> receiver,
+                               std::size_t file_bytes) {
+    const auto runs = runsOf(receiver, file_bytes);
+    if (!runs) return std::nullopt;
+    return countClimbs(*runs);
 }
 
 bool writeRecords(std::ostream& output, std::span<const Record> records, std::size_t file_bytes) {

@@ -3,6 +3,7 @@
 // transform's rounding.
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -49,9 +50,7 @@ std::vector<std::complex<double>> coreRead(std::span<const float> audio, std::si
         if (at >= 0 && static_cast<std::size_t>(at) < audio.size())
             read[n] = audio[static_cast<std::size_t>(at)];
     }
-    length = 1;
-    while (length < read.size() + 64)
-        length *= 2;
+    length = std::bit_ceil(read.size() + 64);
     energy = energyOf(read, kBurstPeak);
     const std::vector<std::complex<double>> z = detail::analyticAtRate<double>(read);
     return {z.begin() + static_cast<std::ptrdiff_t>(kGuard),
@@ -70,9 +69,7 @@ struct CoreReads {
 
 CoreReads readCores(std::span<const float> audio, double spread) {
     const std::vector<dsp::Complex> full = detail::analyticAtRate(audio);
-    std::size_t full_length = 1;
-    while (full_length < audio.size() + 64)
-        full_length *= 2;
+    const std::size_t full_length = std::bit_ceil(audio.size() + 64);
     CoreReads out;
     out.full_error = transformErrorBound(full_length, energyOf(audio, kBurstPeak), kFloatRoundoff);
     for (std::size_t start = 0; start < audio.size(); start += kCore) {

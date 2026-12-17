@@ -84,7 +84,7 @@ double RobustReceiver::widestTail(const BurstExpectation& burst) const {
         .timing_span_samples = kLockSigmas * geometry_.lock_spread_samples +
                                sync::ClockTracker::kMaxPlausibleSlope * heard(span, kRatio),
         .cfo_span_hz = sync::phantomBoundHz(geometry_),
-        .drift_span_ppm = sync::ClockTracker::kMaxPlausibleSlope * 1e6};
+        .drift_span_ppm = ppmFromFraction(sync::ClockTracker::kMaxPlausibleSlope)};
     double tail = 0.0;
     for (const std::unique_ptr<phy::RobustReader>& reader : readers_)
         tail = std::max(tail, reader->tailSamples(widest));
@@ -273,7 +273,7 @@ phy::RobustFrameRead RobustReceiver::frameRead(const Candidate& candidate, std::
         .timing_span_samples = kLockSigmas * geometry_.lock_spread_samples +
                                candidate.clock_span * heard(before, candidate.clock_ratio),
         .cfo_span_hz = sync::phantomBoundHz(geometry_),
-        .drift_span_ppm = candidate.clock_span * 1e6};
+        .drift_span_ppm = ppmFromFraction(candidate.clock_span)};
 }
 
 double RobustReceiver::readTail(const Candidate& candidate, std::size_t shape,

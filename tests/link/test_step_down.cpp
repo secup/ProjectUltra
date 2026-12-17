@@ -21,19 +21,6 @@ using namespace link_fixture;
 using link::ArqReceiver;
 using link::ArqSender;
 
-namespace {
-
-// One burst of `turns`, sent at its plan and missed: no usable word in its window.
-std::optional<link::BurstPlan> unheardTurn(link::SenderTurns& turns) {
-    std::optional<link::BurstPlan> plan = turns.next(0);
-    if (!plan) return plan;
-    turns.sent(plan->not_before + lengthOf(plan->rung));
-    turns.missed(kAckSamples);
-    return plan;
-}
-
-}  // namespace
-
 ULTRA_TEST(twoUnheardWindowsStepTheSenderDown) {
     ArqSender arq(1);
     for (int n = 0; n < 8; ++n)
@@ -54,31 +41,14 @@ ULTRA_TEST(twoUnheardWindowsStepTheSenderDown) {
     }
 }
 
-namespace {
-
-// An OFDM call's rungs in this fixture: rung r's frames carry 2(r - 3) bytes, every window 13.
-std::size_t capacityOf(RungCode rung) {
-    return 2U * static_cast<std::size_t>(rung.value - 3);
-}
-
-// Queues a 400-byte file cut at `first`'s capacity.
-void queueFile(ArqSender& arq, RungCode first) {
-    std::vector<std::uint8_t> file(400);
-    for (std::size_t i = 0; i < file.size(); ++i)
-        file[i] = static_cast<std::uint8_t>(i);
-    for (link::StreamPiece& piece : link::cutFile(file, capacityOf(first)))
-        arq.push(std::move(piece));
-}
-
-}  // namespace
-
-// An OFDM sender steps down on its own too (M5 S3): two unheard windows move it one OFDM rung
-// down, its unacknowledged bytes re-cut at the new rung's capacity in a new epoch; its mark stays
-// (the descriptor names the rung), and the lowest OFDM rung is the floor (below it is a crossing).
+// An OFDM sender steps down on its own too: two unheard windows move it one rung down, its
+// unacknowledged bytes re-cut at the new rung's capacity in a new epoch; its mark stays between
+// OFDM rungs (the descriptor names the rung). A call has no type: from the lowest OFDM rung the
+// step crosses to rung 3, flipping the mark, and goes on down to rung 1, the floor.
 ULTRA_TEST(anOfdmSenderStepsDownByRecutting) {
     ArqSender arq(13);
     queueFile(arq, RungCode{6});
-    link::SenderTurns turns(arq, kA, {RungCode{6}, RungCode{4}, &capacityOf}, fixedWindow(13), 0);
+    link::SenderTurns turns(arq, kA, {RungCode{6}, &capacityOf}, fixedWindow(13), 0);
     std::optional<link::BurstPlan> plan = unheardTurn(turns);
     CHECK(plan && plan->rung == RungCode{6} && !plan->mark);
     CHECK(arq.epoch() == 0);
@@ -94,11 +64,23 @@ ULTRA_TEST(anOfdmSenderStepsDownByRecutting) {
     plan = unheardTurn(turns);
     CHECK(plan && plan->rung == RungCode{4} && !plan->mark);
     CHECK(arq.epoch() == 2);
+    (void)unheardTurn(turns);
+    plan = unheardTurn(turns);  // the crossing down: a robust rung's block, the mark flipped
+    CHECK(plan && plan->rung == kRung3 && plan->mark);
+    CHECK(arq.epoch() == 3);
+    if (plan)
+        for (const std::uint16_t seq : plan->seqs)
+            CHECK(arq.piece(seq).bytes.size() == capacityOf(kRung3));
+    (void)unheardTurn(turns);
+    plan = unheardTurn(turns);
+    CHECK(plan && plan->rung == kRung2 && !plan->mark);
+    (void)unheardTurn(turns);
+    plan = unheardTurn(turns);
+    CHECK(plan && plan->rung == kRung1 && plan->mark);
     for (int n = 0; n < 4; ++n) {  // the floor
         plan = unheardTurn(turns);
-        CHECK(plan && plan->rung == RungCode{4});
+        CHECK(plan && plan->rung == kRung1);
     }
-    CHECK(arq.epoch() == 2);
 }
 
 // A step-down whose re-cut is refused (four epochs open, none confirmed) keeps the rung: the
@@ -106,7 +88,7 @@ ULTRA_TEST(anOfdmSenderStepsDownByRecutting) {
 ULTRA_TEST(aRefusedRecutKeepsTheRung) {
     ArqSender arq(13);
     queueFile(arq, RungCode{8});
-    link::SenderTurns turns(arq, kA, {RungCode{8}, RungCode{4}, &capacityOf}, fixedWindow(13), 0);
+    link::SenderTurns turns(arq, kA, {RungCode{8}, &capacityOf}, fixedWindow(13), 0);
     std::optional<link::BurstPlan> plan;
     for (int n = 0; n < 8; ++n)
         plan = unheardTurn(turns);

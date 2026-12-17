@@ -862,9 +862,10 @@ it. A script with `--arm commands` is refused. The summary policy is
 This records the requested interventions. Evidence that a request took
 effect must come from the call trace.
 
-* `CELL-SEED.csv` contains the station events in poll order, on each card's
+* `CELL-SEED.csv`, written only with `--timeline 1` (a sweep writes no file per call unless
+  asked), contains the station events in poll order, on each card's
   own sample clock. The sweep records them between calls to the simulator
-  and writes the file after the call. In a `station_only` trace each key-down
+  and writes the file after the call. `check_call_pair.py` checks them when both arms have them. In a `station_only` trace each key-down
   has one row. Count both `sent` (control or ACK) and `data_sent` (one DATA
   burst, however many frames it carries). The latter gives the transmitted
   rung. A `descriptor` row gives the rung the receiver decoded independently.
@@ -873,6 +874,13 @@ effect must come from the call trace.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
   connect time when known, confirmed file bytes and `sent_rungs` (DATA
   key-downs per rung, e.g. `4=2 5=1`, blank if none or any rung is unknown).
+  Then the receiver's climbs from its call trace (`climbsOf`, trace.hpp): `climbs`,
+  `judged_climbs` (those with a next run; the call's last climb cannot be judged),
+  `failed_climbs` (dropped from after serving fewer file bytes per second than the rung it left),
+  `repeated_climbs` (back to a rung where a climb failed), `drops`, `failed_climb_cost_bytes`
+  (the file bytes failed climbs fell short of the left rung's rate), `repeated_climb_cost_bytes`
+  (the failed repeats' share) and `settled_rungs`, each rung's run of settled bursts in order
+  (`4x3 5x2`).
   Next come `arm` and `policy`, followed by the cell's direction, B-to-A SNR,
   level scripts, geometry and level trace (Paths, below). Both comparison tools
   require each call's arm and policy to match its own `summary.csv` row,

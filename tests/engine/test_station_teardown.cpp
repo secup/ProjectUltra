@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include "audio/playout.hpp"
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
@@ -74,7 +75,7 @@ ULTRA_TEST(aHangUpAndRedialInTheFinalAcksStepLeaveTheNewCallAlone) {
         Station b(settingsFor("W1AW", 10));
         Air air{0, 51, 52};
         transfer(a);
-        while (!a.saw(StationEventKind::FileSent) && air.at < SampleTime{200} * 48000)
+        while (!a.saw(StationEventKind::FileSent) && air.at < samplesFromMs(200'000))
             step(a, b, air, kQuiet);
         CHECK(a.saw(StationEventKind::FileSent));
         decided = air.at - static_cast<SampleTime>(kPeriod);  // the period that reported it
@@ -129,7 +130,7 @@ ULTRA_TEST(anAnswerersLinkTimerRunsFromTheLatestAcceptedConnect) {
     for (const auto& span : calls)
         if (span.first < ended) latest = span.first;
     CHECK(ended > calls[1].first + kLinkLost);  // the first's timer would have ended it earlier
-    CHECK(ended > latest + kLinkLost && ended < latest + kLinkLost + SampleTime{5} * 48000);
+    CHECK(ended > latest + kLinkLost && ended < latest + kLinkLost + samplesFromMs(5'000));
     CHECK(!b.saw(StationEventKind::TransferFailed));
 }
 
@@ -146,11 +147,11 @@ ULTRA_TEST(aHangUpWhileABurstIsOnTheAirWaitsForItsAnswer) {
     const int sent = a.sent;
     // Halfway into the burst: A's transmitter has carried it for a second, unreported.
     SampleTime keyed = 0;
-    while (keyed < 48000 && air.at < SampleTime{120} * 48000) {
+    while (keyed < samplesFromMs(1000) && air.at < samplesFromMs(120'000)) {
         step(a, b, air, kQuiet);
         keyed = a.airAt(air.at - 1) != 0.0F ? keyed + static_cast<SampleTime>(kPeriod) : keyed;
     }
-    CHECK(keyed >= 48000 && a.sent == sent);
+    CHECK(keyed >= samplesFromMs(1000) && a.sent == sent);
     CHECK(a.core.hangUp());
     CHECK(runUntil(a, b, air, 120.0, [&] {
               return a.saw(StationEventKind::Disconnected) && b.saw(StationEventKind::Disconnected);

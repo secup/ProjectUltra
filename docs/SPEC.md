@@ -256,8 +256,8 @@ Agents work in small, proven steps, with one owner per module. Speed comes from 
 - One purpose per PR, under about 400 changed lines excluding tests.
 - Tests and the design-note update ship in the same PR.
 - **The pre-merge gate** runs on the batch's integration commit: v2 plus its PRs, merged in order.
-  Its unit is that commit's tree, the tree v2 has once the whole batch is in; the squashed tips in
-  between are not gated one by one (v2's CI checks each after it lands). The gate is the fast set
+  Its unit is that commit's tree, the tree v2 has once the batch is in; the PRs' heads are not
+  gated one by one. The gate is the fast set
   of `.github/workflows/ci.yml`'s jobs, run with each job's own commands, compilers and file lists:
   the lint (the standards check and its self-test, clang-format over every tracked `.cpp` and
   `.hpp`, clang-tidy over `src`, `tests` and `tools`, at ci.yml's pinned versions) and gcc Release
@@ -275,14 +275,15 @@ Agents work in small, proven steps, with one owner per module. Speed comes from 
   local Mac toolchain is not the hosted runner's either (a standard library feature the hosted
   macOS libc++ lacks compiled here). A batch merges when every fast-set job passes on that
   commit, recorded with the SHA on its PRs, and only onto the v2 it was cut from: if v2 moves first,
-  the batch is cut again and gated again. A squash conflict is resolved to the PR's gated content,
-  and once the batch is in, v2's tree must equal the gated commit's (`git diff <gated> v2` empty, or
-  only a change agreed as outside the gate, recorded on the PR).
-- **CI runs once per merge, on v2**, and on demand (a release runs it): a check after the gate,
-  not a wait before it. PRs merge one squashed commit per push, so every v2 commit is a pushed tip,
-  and each gets its own run (one concurrency group per commit: none is cancelled or replaced). The
-  run's conclusion is read after every merge, and a red v2 holds the next merge until it is fixed;
-  a fix for a failure only the hosted runners show is proven by dispatching the run on its branch.
+  the batch is cut again and gated again. A conflict between PRs is resolved in the integration
+  commit, recorded on the PRs, and v2 then is the gated commit itself.
+- **CI runs on v2's newest commit**, and on demand (a release runs it): a check after the gate,
+  not a wait before it. A batch lands as one push: v2 moves to the gated integration commit (each
+  PR's head is in it, so GitHub marks each merged), and a newer push cancels the older run (one
+  concurrency group per branch, the owner's decision, 2026-12-17: a run per PR merge left four
+  3-hour runs sharing the hosted runners), so the gated tree is the one checked. The newest run's conclusion is read before the next batch, and a red v2 holds it until
+  it is fixed; a fix for a failure only the hosted runners show is proven by dispatching the run on
+  its branch.
 - The PR description states the claim, the measurement (numbers, seeds, SHA, command) and the v1 file the algorithm came from. That v1 reference never goes in the code.
 
 ### Port, never copy

@@ -7,6 +7,7 @@
 #include <optional>
 #include <variant>
 
+#include "base/sample_time.hpp"
 #include "rate/short_answer.hpp"
 #include "session/call_control.hpp"
 #include "tx/control_tx.hpp"
@@ -16,17 +17,15 @@ namespace ultra::session {
 
 namespace {
 
-constexpr SampleTime kSamplesPerMs = 48;
-
 SampleTime classSamples(std::uint8_t deaf_after_class) {
-    return SampleTime{wire::deafAfterClassMs(deaf_after_class)} * kSamplesPerMs;
+    return samplesFromMs(wire::deafAfterClassMs(deaf_after_class));
 }
 
 }  // namespace
 
 std::uint8_t CallControl::deafClass() const {
     return wire::deafAfterClass(
-        static_cast<std::uint8_t>(announced_ / (SampleTime{wire::kDeafTickMs} * kSamplesPerMs)));
+        static_cast<std::uint8_t>(announced_ / samplesFromMs(wire::kDeafTickMs)));
 }
 
 bool CallControl::takesSignatureCalls() const {
@@ -108,11 +107,12 @@ void CallControl::onShortConnect(const Heard& heard) {
     notePeer(heard, request.deaf_after_ms);
     first_rung_ = settings_.data_rung;
     if (settings_.full_rate && code)
-        first_rung_ = rate::shortAnswerRung(
-            {.modulation = tx::kControlModulation,
-             .bit_information = heard.bit_information,
-             .air_bits = code->air_bits},
-            [this](RungCode rung) { return settings_.full_rate(rung, peer_deaf_after_); });
+        first_rung_ = rate::shortAnswerRung({.modulation = tx::kControlModulation,
+                                             .bit_information = heard.bit_information,
+                                             .air_bits = code->air_bits},
+                                            rate::ladderOf([this](RungCode rung) {
+                                                return settings_.full_rate(rung, peer_deaf_after_);
+                                            }));
     short_ = ShortStep::Accepting;
     short_code_.reset();
     setup_code_ = request.answer_code;

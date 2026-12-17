@@ -31,6 +31,14 @@ std::optional<RungCode> RungCommander::rungFor(bool mark) const {
     return outstanding_ ? outstanding_ : other_;
 }
 
+RungCode RungCommander::highestNamed() const {
+    RungCode highest = kNoRung;
+    for (const bool mark : {false, true})
+        if (const std::optional<RungCode> rung = rungFor(mark); rung && rung->value > highest.value)
+            highest = *rung;
+    return highest;
+}
+
 void RungCommander::follow(bool mark, RungCode rung) {
     // The decoded shape names the rung, the observed mark its parity: kept as read, so a run of
     // correct marks re-aligns a parity earlier faults inverted. A predicted parity would lock an

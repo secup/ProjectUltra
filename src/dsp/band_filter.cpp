@@ -3,7 +3,6 @@
 #include <cassert>
 #include <cmath>
 #include <cstddef>
-#include <numbers>
 #include <optional>
 #include <span>
 #include <vector>
@@ -21,14 +20,11 @@ namespace {
 std::vector<float> windowedBandTaps(std::size_t length, double f1, double f2, double beta) {
     const KaiserWindow window(beta);
     const double centre = static_cast<double>(length - 1) / 2.0;
-    const auto lowpass = [](double f, double t) {
-        return t == 0.0 ? 2.0 * f
-                        : std::sin(2.0 * std::numbers::pi * f * t) / (std::numbers::pi * t);
-    };
     std::vector<float> taps(length);
     for (std::size_t n = 0; n < length; ++n) {
         const double t = static_cast<double>(n) - centre;
-        taps[n] = static_cast<float>((lowpass(f2, t) - lowpass(f1, t)) * window(t / centre));
+        taps[n] = static_cast<float>((idealLowpassTap(f2, t) - idealLowpassTap(f1, t)) *
+                                     window(t / centre));
     }
     return taps;
 }
@@ -39,7 +35,7 @@ std::vector<float> windowedBandTaps(std::size_t length, double f1, double f2, do
 // flat band, each read as it is. The grid is refined until its margin is a tenth of the promise.
 double bandFilterWorstError(std::span<const float> taps, const BandFilterSpec& spec) {
     assert(taps.size() % 2 == 1 && taps.size() <= kMaxBandFilterTaps);
-    const double limit = std::pow(10.0, -spec.stopband_db / 20.0);
+    const double limit = amplitudeRatioFromDb(-spec.stopband_db);
     const double half = spec.transition_hz / 2.0;
     const ResponseBand bands[] = {{.from_hz = 0.0,
                                    .to_hz = spec.low_hz - half,
@@ -79,10 +75,8 @@ bool isValid(const BandFilterSpec& spec) {
 
 std::optional<std::vector<float>> designBandFilter(const BandFilterSpec& spec) {
     if (!isValid(spec)) return std::nullopt;
-    const double limit = std::pow(10.0, -spec.stopband_db / 20.0);
-    auto length = static_cast<std::size_t>(
-        std::ceil(kaiserLengthEstimate(spec.stopband_db, spec.transition_hz / kSampleRateHz)));
-    length += length % 2 == 0 ? 1 : 0;
+    const double limit = amplitudeRatioFromDb(-spec.stopband_db);
+    std::size_t length = kaiserOddLength(spec.stopband_db, spec.transition_hz / kSampleRateHz);
     const std::size_t length_limit = 2 * length;
     const double f1 = spec.low_hz / kSampleRateHz;
     const double f2 = spec.high_hz / kSampleRateHz;

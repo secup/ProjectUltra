@@ -17,9 +17,14 @@ namespace {
 constexpr double kNone = -std::numeric_limits<double>::infinity();
 
 // Each robust rung's goodput when every frame decodes: twice the rung below's.
-double fullRate(RungCode rung) {
+constexpr double fullRate(RungCode rung) {
     return static_cast<double>(1U << (rung.value - 1U));
 }
+constexpr LadderRate kFullRate = ladderOf(fullRate);
+// The same ladder with no OFDM rate: the robust side's own rules, no crossing up to win.
+constexpr LadderRate kRobustOnly = ladderOf([](RungCode rung) {
+    return rungOfCode(rung)->waveform == Waveform::Ofdm ? 0.0 : fullRate(rung);
+});
 
 // A burst of three frames at `rung`, each with `information` bits per coded bit and carrier
 // SNR `carrier_snr_db`, decoded or not.
@@ -38,7 +43,7 @@ std::vector<FrameReading> burstAt(std::uint8_t rung, double information, double 
 // held-out frames, rate.md, Validation); through that information, their own modulation's, they
 // read spread R3/7 15 widths over its x50: rung 2 at its full rate.
 ULTRA_TEST(goodputIsTheFullRateTimesTheMeanOdds) {
-    RobustRate rate(RungCode{1}, fullRate);
+    RobustRate rate(RungCode{1}, kFullRate);
     const std::vector<FrameReading> frames = burstAt(1, 0.977, 12.28, true);
     rate.burst(RungCode{1}, frames);
     CHECK_NEAR(rate.goodput(RungCode{2}), 2.0 * decodeOdds(frames[0], RungCode{2}), 1e-12);
@@ -53,25 +58,31 @@ ULTRA_TEST(sixWidthsOverTheRungAbovesX50GiveItNearlyItsFullRate) {
     const double nearly = 1.0 / (1.0 + std::exp(-6.0));
     const std::optional<RobustCurves> curves_two = robustCurves(RungCode{2});
     const std::optional<RobustCurves> curves_three = robustCurves(RungCode{3});
-    const std::optional<double> shift = carrierShiftDb(Modulation::Spread, Modulation::Dqpsk);
+    const std::optional<double> shift = carrierShiftDb(kSpreadScale, kDqpskScale);
     CHECK(curves_two.has_value() && curves_three.has_value() && shift.has_value());
     if (!curves_two || !curves_three || !shift) return;
     const DecodeCurve two = curves_two->information;
-    RobustRate rate(RungCode{1}, fullRate);
+    RobustRate rate(RungCode{1}, kFullRate);
     rate.burst(RungCode{1}, burstAt(1, two.x50 + 6.0 * two.width, kNone, true));
     CHECK_NEAR(rate.goodput(RungCode{2}), fullRate(RungCode{2}) * nearly, 1e-9);
     const DecodeCurve three = curves_three->carrier_snr_db;
-    RobustRate upper(RungCode{2}, fullRate);
+    RobustRate upper(RungCode{2}, kFullRate);
     upper.burst(RungCode{2}, burstAt(2, 0.9, three.x50 + 6.0 * three.width - *shift, true));
     CHECK_NEAR(upper.goodput(RungCode{3}), fullRate(RungCode{3}) * nearly, 1e-9);
 }
 
-// On a channel that carries everything the receiver climbs one rung a burst, and stays on top.
+// On a channel that carries everything the receiver climbs one rung a burst, and from the top
+// robust rung crosses to the first OFDM one once its window holds DQPSK frames only (a spread
+// frame carries no odds to rung 4: the held-out check refused the pair); without an OFDM rate it
+// stays on top.
 ULTRA_TEST(aStrongChannelClimbsOneRungABurst) {
-    RobustRate rate(RungCode{1}, fullRate);
+    RobustRate rate(RungCode{1}, kFullRate);
     CHECK(rate.burst(RungCode{1}, burstAt(1, 0.95, 30.0, true)) == RungCode{2});
     CHECK(rate.burst(RungCode{2}, burstAt(2, 0.95, 30.0, true)) == RungCode{3});
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
+    CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == kOfdmRungCodes.front());
+    RobustRate robust(RungCode{3}, kRobustOnly);
+    CHECK(robust.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
 }
 
 // A long clean run on AWGN at -11 dB, where rung 2 decodes all its frames, at the readings measured
@@ -80,7 +91,7 @@ ULTRA_TEST(aStrongChannelClimbsOneRungABurst) {
 // 1.99 against rung 1's 1), so rung 1 wants rung 2 on its first burst, and the receiver holds rung
 // 2 through the run: DQPSK R1/4 reads dead there (-6.7 dB on its scale, x50 2.07).
 ULTRA_TEST(aLongCleanRunOfSpreadFramesClimbsToRungTwo) {
-    RobustRate rate(RungCode{1}, fullRate);
+    RobustRate rate(RungCode{1}, kFullRate);
     RungCode rung = rate.burst(RungCode{1}, burstAt(1, 0.648, 6.35, true));
     CHECK(rung == RungCode{2});
     for (int burst = 0; burst < 20; ++burst)
@@ -92,7 +103,7 @@ ULTRA_TEST(aLongCleanRunOfSpreadFramesClimbsToRungTwo) {
 // No up step on a burst that carried nothing at its rung, however good its frames read; an empty
 // burst keeps the rung.
 ULTRA_TEST(anUpStepNeedsAFrameCarried) {
-    RobustRate rate(RungCode{1}, fullRate);
+    RobustRate rate(RungCode{1}, kFullRate);
     CHECK(rate.burst(RungCode{1}, burstAt(1, 0.95, 30.0, false)) == RungCode{1});
     CHECK(rate.burst(RungCode{2}, {}) == RungCode{2});
 }
@@ -101,7 +112,7 @@ ULTRA_TEST(anUpStepNeedsAFrameCarried) {
 // after one that carried all is a draw it holds (two looks); the second sends it down, to the
 // best rung below.
 ULTRA_TEST(aFailingChannelStepsDownOnItsSecondLook) {
-    RobustRate rate(RungCode{3}, fullRate);
+    RobustRate rate(RungCode{3}, kRobustOnly);
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
     // DQPSK at 0 dB carrier: dead at its own rung; spread R3/7 nearly certain (11.4 dB there).
     rate.burst(RungCode{3}, burstAt(3, 0.1, 0.0, false));
@@ -113,7 +124,7 @@ ULTRA_TEST(aFailingChannelStepsDownOnItsSecondLook) {
 // (the window's second look), so over 400 bursts the receiver spends about 2 in 17 there, under 1
 // in 7; each try comes no sooner after the one before than that one did, until the wait reaches 16.
 ULTRA_TEST(anOverratedRungIsTriedLessAndLessOften) {
-    RobustRate rate(RungCode{1}, fullRate);
+    RobustRate rate(RungCode{1}, kFullRate);
     RungCode rung{1};
     std::size_t at_two = 0;
     std::vector<std::size_t> tries;
@@ -136,11 +147,82 @@ ULTRA_TEST(anOverratedRungIsTriedLessAndLessOften) {
 // the spread modem's scale (the pair's shift, +11.37 dB): rung 1 0.20, rung 2 0.6 % (goodput 0.20
 // against 0.012), so the second look goes straight to rung 1.
 ULTRA_TEST(aDeepFadeStepsDownToTheBestRungAtOnce) {
-    RobustRate rate(RungCode{3}, fullRate);
+    RobustRate rate(RungCode{3}, kRobustOnly);
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
     rate.burst(RungCode{3}, burstAt(3, 0.05, -12.0, false));
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.05, -12.0, false)) == RungCode{1});
     CHECK(rate.goodput(RungCode{1}) > 10.0 * rate.goodput(RungCode{2}));
+}
+
+// Active again after the OFDM side (rate.md, The crossing and the connect pick): the window starts
+// empty, so nothing is weighed yet, and a wait from before is kept.
+ULTRA_TEST(enteringAgainEmptiesTheWindowAndKeepsTheWaits) {
+    const RungCode first_ofdm = kOfdmRungCodes.front();
+    RobustRate rate(RungCode{3}, kFullRate);
+    CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == first_ofdm);
+    CHECK(rate.goodput(RungCode{3}) > 0.0);
+    rate.crossingFailed();
+    rate.enter(RungCode{3});
+    CHECK(rate.goodput(RungCode{3}) == 0.0);
+    CHECK(rate.waitBefore(first_ofdm) == 1);
+    rate.enter(RungCode{2});
+    CHECK(rate.waitBefore(first_ofdm) == 1);
+}
+
+// A crossing up that does not hold makes the robust side skip 1, 2, 4 .. 16 robust bursts before it
+// may cross again, the return burst first (Codex on #328: the exact turns, the return included);
+// one that holds clears the wait.
+ULTRA_TEST(aCrossingThatDoesNotHoldSkipsOneTwoFourToSixteenRobustBursts) {
+    const RungCode first_ofdm = kOfdmRungCodes.front();
+    RobustRate rate(RungCode{3}, kFullRate);
+    CHECK(rate.waitBefore(first_ofdm) == 0);
+    for (const std::int64_t skipped : {1, 2, 4, 8, 16, 16}) {
+        rate.crossingFailed();
+        rate.enter(RungCode{3});
+        for (std::int64_t burst = 0; burst < skipped; ++burst) {
+            CHECK(rate.waitBefore(first_ofdm) == skipped - burst);
+            rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true));
+        }
+        CHECK(rate.waitBefore(first_ofdm) == 0);
+    }
+    rate.crossingHeld();
+    rate.crossingFailed();
+    CHECK(rate.waitBefore(first_ofdm) == 1);  // a wait of 1 again: the return burst
+}
+
+}  // namespace ultra::rate
+
+namespace ultra::rate {
+
+// Above rung 3 the robust side's up neighbour is OFDM rung 4 (rate.md, The crossing and the connect
+// pick): DQPSK frames read rung 4 on its carrier curve through the DQPSK-to-rung-4 shift, and a
+// carried burst there, six widths over rung 4's x50, crosses up. Rung 2 never skips to it.
+ULTRA_TEST(rungFourIsTheUpNeighbourOfRungThree) {
+    const RungCode four = kOfdmRungCodes.front();
+    const std::optional<DecodeCurve> curve = carrierCurve(four);
+    const std::optional<CarrierScale> scale = carrierScale(four);
+    CHECK(curve && scale);
+    if (!curve || !scale) return;
+    const std::optional<double> shift = carrierShiftDb(kDqpskScale, *scale);
+    CHECK(shift.has_value());
+    if (!shift) return;
+    const double carrier = curve->x50 + 6.0 * curve->width - *shift;
+    RobustRate rate(RungCode{3}, kFullRate);
+    const std::vector<FrameReading> frames = burstAt(3, 0.95, carrier, true);
+    CHECK(rate.burst(RungCode{3}, frames) == four);
+    CHECK_NEAR(rate.goodput(four), fullRate(four) * curve->at(carrier + *shift), 1e-9);
+    RobustRate two(RungCode{2}, kFullRate);
+    CHECK(two.burst(RungCode{2}, burstAt(2, 0.95, 40.0, true)) == RungCode{3});
+}
+
+// A crossing that did not hold keeps rung 4 out of reach for its wait, however strong the frames.
+ULTRA_TEST(aFailedCrossingHoldsRungThreeForItsWait) {
+    const RungCode four = kOfdmRungCodes.front();
+    RobustRate rate(RungCode{3}, kFullRate);
+    rate.crossingFailed();
+    rate.enter(RungCode{3});
+    CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 40.0, true)) == RungCode{3});
+    CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 40.0, true)) == four);
 }
 
 }  // namespace ultra::rate
