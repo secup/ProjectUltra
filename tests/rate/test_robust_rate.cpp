@@ -7,6 +7,7 @@
 
 #include "base/rung.hpp"
 #include "check.hpp"
+#include "phy/ofdm_evidence.hpp"
 #include "rate/decode_odds.hpp"
 #include "rate/robust_rate.hpp"
 
@@ -141,6 +142,36 @@ ULTRA_TEST(aDeepFadeStepsDownToTheBestRungAtOnce) {
     rate.burst(RungCode{3}, burstAt(3, 0.05, -12.0, false));
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.05, -12.0, false)) == RungCode{1});
     CHECK(rate.goodput(RungCode{1}) > 10.0 * rate.goodput(RungCode{2}));
+}
+
+// Active again after the OFDM side (rate.md, The crossing and the connect pick): the window starts
+// empty, so nothing is weighed yet, and a wait from before the crossing is kept.
+ULTRA_TEST(enteringAgainEmptiesTheWindowAndKeepsTheWaits) {
+    RobustRate rate(RungCode{1}, fullRate);
+    CHECK(rate.burst(RungCode{1}, burstAt(1, 0.95, 30.0, true)) == RungCode{2});
+    rate.burst(RungCode{2}, burstAt(2, 0.3, 0.0, false));  // the step up carried nothing
+    CHECK(rate.waitBefore(RungCode{2}) == 1);
+    rate.enter(RungCode{1});
+    CHECK(rate.goodput(RungCode{1}) == 0.0);
+    CHECK(rate.waitBefore(RungCode{2}) == 1);
+}
+
+// A crossing up that drops back before the OFDM side holds a window waits 1, 2, 4 .. robust
+// bursts before the next, as an up step that carried nothing; one that holds clears the wait.
+ULTRA_TEST(aCrossingThatDoesNotHoldWaitsLongerEachTime) {
+    const RungCode first_ofdm = phy::kOfdmDataRungs.front();
+    RobustRate rate(RungCode{3}, fullRate);
+    CHECK(rate.waitBefore(first_ofdm) == 0);
+    rate.crossingFailed();
+    rate.enter(RungCode{3});
+    CHECK(rate.waitBefore(first_ofdm) == 1);
+    rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true));
+    CHECK(rate.waitBefore(first_ofdm) == 0);
+    rate.crossingFailed();
+    CHECK(rate.waitBefore(first_ofdm) == 2);
+    rate.crossingHeld();
+    rate.crossingFailed();
+    CHECK(rate.waitBefore(first_ofdm) == 1);
 }
 
 }  // namespace ultra::rate

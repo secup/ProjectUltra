@@ -380,6 +380,12 @@ seed (mean and its 95 % t interval over the 10 seeds): it pairs the seeds the me
 - **Down on two looks.** One dead burst after a good one is a draw (the window holds both). The
   second sends the receiver down, to the best rung below. A deep fade shorter than a burst costs
   no rung.
+- **Active again after the other side** (M5 S6, The crossing and the connect pick, proposed on
+  #328): both controllers live for the call. `RobustRate::enter(r)` and `OfdmController::enter(r)`
+  settle r with an empty window and keep every wait; `RobustRate::crossingFailed()` (a crossing up
+  dropped back before the OFDM side settled `kOfdmWindowBursts` of its own) makes rung 4 wait as an
+  up step that carried nothing, and `crossingHeld()` clears that wait. `waitBefore(r)` gives a
+  rung's wait in robust bursts.
 
 ## The short call's rung
 

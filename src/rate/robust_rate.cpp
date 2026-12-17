@@ -5,6 +5,8 @@
 #include <optional>
 #include <utility>
 
+#include "phy/ofdm_evidence.hpp"
+
 namespace ultra::rate {
 
 namespace {
@@ -40,19 +42,36 @@ double RobustRate::goodput(RungCode rung) const {
 // A burst at a rung other than the one before: an up step that carried nothing doubles that
 // rung's wait; a burst that carried frames at a rung clears it.
 void RobustRate::noteStep(RungCode rung, bool carried) {
-    int& hold = hold_[rung.value];
     if (carried) {
-        hold = 0;
+        hold_[rung.value] = 0;
         return;
     }
-    if (rung.value > previous_.value) {
-        hold = std::clamp(2 * hold, 1, kMaxHoldBursts);
-        held_until_[rung.value] = bursts_ + hold;
-    }
+    if (rung.value > previous_.value) wait(rung);
 }
 
-bool RobustRate::mayStepUpTo(RungCode rung) const {
-    return bursts_ >= held_until_[rung.value];
+void RobustRate::wait(RungCode rung) {
+    int& hold = hold_[rung.value];
+    hold = std::clamp(2 * hold, 1, kMaxHoldBursts);
+    held_until_[rung.value] = bursts_ + hold;
+}
+
+std::int64_t RobustRate::waitBefore(RungCode rung) const {
+    return std::max<std::int64_t>(0, held_until_[rung.value] - bursts_);
+}
+
+void RobustRate::enter(RungCode rung) {
+    assert(robustCurves(rung));
+    current_ = rung;
+    previous_ = rung;
+    window_.clear();
+}
+
+void RobustRate::crossingFailed() {
+    wait(phy::kOfdmDataRungs.front());
+}
+
+void RobustRate::crossingHeld() {
+    hold_[phy::kOfdmDataRungs.front().value] = 0;
 }
 
 RungCode RobustRate::burst(RungCode rung, std::span<const FrameReading> frames) {
@@ -78,7 +97,7 @@ RungCode RobustRate::burst(RungCode rung, std::span<const FrameReading> frames) 
         }
     }
     const std::optional<RungCode> up = neighbour(current_, +1);
-    if (up && carried && mayStepUpTo(*up) && goodput(*up) > best_goodput) best = *up;
+    if (up && carried && waitBefore(*up) == 0 && goodput(*up) > best_goodput) best = *up;
     return best;
 }
 
