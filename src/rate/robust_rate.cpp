@@ -55,8 +55,12 @@ void RobustRate::wait(RungCode rung) {
     held_until_[rung.value] = bursts_ + hold;
 }
 
+bool RobustRate::mayStepUpTo(RungCode rung) const {
+    return bursts_ >= held_until_[rung.value];
+}
+
 std::int64_t RobustRate::waitBefore(RungCode rung) const {
-    return std::max<std::int64_t>(0, held_until_[rung.value] - bursts_);
+    return std::max<std::int64_t>(0, held_until_[rung.value] - bursts_ - 1);
 }
 
 void RobustRate::enter(RungCode rung) {
@@ -67,7 +71,10 @@ void RobustRate::enter(RungCode rung) {
 }
 
 void RobustRate::crossingFailed() {
-    wait(phy::kOfdmDataRungs.front());
+    // The OFDM side's bursts were never counted here: the wait starts at the return burst.
+    const RungCode rung = phy::kOfdmDataRungs.front();
+    wait(rung);
+    held_until_[rung.value] += 1;
 }
 
 void RobustRate::crossingHeld() {
@@ -97,7 +104,7 @@ RungCode RobustRate::burst(RungCode rung, std::span<const FrameReading> frames) 
         }
     }
     const std::optional<RungCode> up = neighbour(current_, +1);
-    if (up && carried && waitBefore(*up) == 0 && goodput(*up) > best_goodput) best = *up;
+    if (up && carried && mayStepUpTo(*up) && goodput(*up) > best_goodput) best = *up;
     return best;
 }
 

@@ -51,19 +51,21 @@ class RobustRate {
     // waveform's shape), every wait kept.
     void enter(RungCode rung);
 
-    // A crossing up that did not hold, a drop back across before the OFDM side settled a window of
-    // its own (kOfdmWindowBursts): the first OFDM rung waits as after an up step that carried
-    // nothing, 1, 2, 4 .. kMaxHoldBursts robust bursts. crossingHeld: one that held; the wait
-    // clears.
+    // A crossing up that did not hold (the engine's to judge: a drop back across before the OFDM
+    // side settled a window of its own, kOfdmWindowBursts with an accepted member, or a command to
+    // cross that never settled): the first OFDM rung's wait doubles, 1, 2, 4 .. kMaxHoldBursts,
+    // and that many robust bursts settled from now, the return burst first, may not step up to it.
+    // crossingHeld: one that held; the wait clears.
     void crossingFailed();
     void crossingHeld();
 
-    // The bursts left before an up step to `rung` may be tried; 0 when it may.
+    // How many of the next bursts settled may not step up to `rung`; 0: the next one may.
     std::int64_t waitBefore(RungCode rung) const;
 
    private:
     void noteStep(RungCode rung, bool carried);
-    void wait(RungCode rung);  // an up step to `rung` failed: its wait doubles
+    void wait(RungCode rung);               // an up step to `rung` failed: its wait doubles
+    bool mayStepUpTo(RungCode rung) const;  // within burst(), this burst counted
 
     RungCode current_;
     RungCode previous_;  // the rung of the burst before
