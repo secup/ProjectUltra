@@ -68,10 +68,9 @@ std::optional<rate::OfdmController> ofdmController(
     const rate::OfdmReducer* reducer, const std::optional<rate::OfdmRatePolicy>& policy,
     RungCode first, const link::PeerTiming& timing) {
     if (!reducer || !policy) return std::nullopt;
-    rate::PerOfdmRung full_rate{};
-    for (std::size_t i = 0; i < full_rate.size(); ++i)
-        full_rate[i] =
-            fullRateBps(kOfdmRungCodes[i], timing.peer_deaf_after, timing.my_deaf_after) / 8.0;
+    const rate::LadderRate full_rate = rate::ladderOf([&timing](RungCode rung) {
+        return fullRateBps(rung, timing.peer_deaf_after, timing.my_deaf_after) / 8.0;
+    });
     std::optional<rate::OfdmController> controller = rate::OfdmController::make(
         *reducer,
         {.geometry = kDataOfdmGeometry, .first = first, .full_rate = full_rate, .policy = *policy});
@@ -130,9 +129,10 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
     else
         rate_.emplace(setup.first_rung,
                       // rate runs here, at the ACK sender: the peer sends the data.
-                      [timing = timing_](RungCode rung) {
-                          return fullRateBps(rung, timing.peer_deaf_after, timing.my_deaf_after);
-                      });
+                      rate::ladderOf([timing = timing_](RungCode rung) {
+                          return fullRateBps(rung, timing.peer_deaf_after, timing.my_deaf_after) /
+                                 8.0;
+                      }));
 }
 
 bool DataReceiver::isData(const rx::RxEvent& event) {

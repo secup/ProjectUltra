@@ -14,9 +14,10 @@ namespace {
 
 // Each robust rung's goodput when every frame decodes: twice the rung below's (rung 2 carries the
 // spread block in half rung 1's slot).
-double fullRate(RungCode rung) {
+constexpr double fullRate(RungCode rung) {
     return static_cast<double>(1U << (rung.value - 1U));
 }
+constexpr LadderRate kFullRate = ladderOf(fullRate);
 
 CallReading spreadCall(double information, std::size_t air_bits) {
     return {.modulation = Modulation::Spread, .bit_information = information, .air_bits = air_bits};
@@ -43,7 +44,7 @@ ULTRA_TEST(theLowerBoundShrinksWithTheFramesBits) {
 
 // A clear call names spread R3/7: at its bound rung 2 decodes for sure, at twice rung 1's rate.
 ULTRA_TEST(aClearCallNamesTheFasterSpreadRung) {
-    CHECK(shortAnswerRung(spreadCall(0.9, 224), fullRate) == RungCode{2});
+    CHECK(shortAnswerRung(spreadCall(0.9, 224), kFullRate) == RungCode{2});
 }
 
 // 0.49 bits per coded bit, taken at face value, favours rung 2 (its odds 0.69 at twice the rate
@@ -51,20 +52,21 @@ ULTRA_TEST(aClearCallNamesTheFasterSpreadRung) {
 // are 0.29: the answer names rung 1. A long enough reading of the same value names rung 2.
 ULTRA_TEST(aMarginalCallNamesTheRobustRungUntilItsReadingIsLongEnough) {
     CHECK(2.0 * oddsAt(0.49, RungCode{2}) > oddsAt(0.49, RungCode{1}));
-    CHECK(shortAnswerRung(spreadCall(0.49, 224), fullRate) == RungCode{1});
-    CHECK(shortAnswerRung(spreadCall(0.49, 1000000), fullRate) == RungCode{2});
+    CHECK(shortAnswerRung(spreadCall(0.49, 224), kFullRate) == RungCode{1});
+    CHECK(shortAnswerRung(spreadCall(0.49, 1000000), kFullRate) == RungCode{2});
 }
 
 // A call read with almost nothing still gets a rung: the most robust.
 ULTRA_TEST(aWeakCallNamesTheMostRobustRung) {
-    CHECK(shortAnswerRung(spreadCall(0.1, 224), fullRate) == RungCode{1});
-    CHECK(shortAnswerRung(spreadCall(0.0, 336), fullRate) == RungCode{1});
+    CHECK(shortAnswerRung(spreadCall(0.1, 224), kFullRate) == RungCode{1});
+    CHECK(shortAnswerRung(spreadCall(0.0, 336), kFullRate) == RungCode{1});
 }
 
 // DQPSK is not the call's modulation: however fast, the answer never names it (the controller
 // climbs there on DATA readings).
 ULTRA_TEST(theAnswerNamesOnlyTheCallsOwnModulation) {
-    const FullRate dqpsk_fastest = [](RungCode rung) { return rung == RungCode{3} ? 1e9 : 1.0; };
+    const LadderRate dqpsk_fastest =
+        ladderOf([](RungCode rung) { return rung == RungCode{3} ? 1e9 : 1.0; });
     CHECK(shortAnswerRung(spreadCall(0.99, 336), dqpsk_fastest) != RungCode{3});
 }
 

@@ -38,7 +38,7 @@ double lowerBitInformation(const CallReading& call);
 // Among the robust rungs of the call's modulation, the one of most expected goodput
 // (full_rate times decodeOdds) at lowerBitInformation; the most robust of them when none does
 // better. Always one of those rungs, never kNoRung: the modulation must carry a robust rung.
-RungCode shortAnswerRung(const CallReading& call, const FullRate& full_rate);
+RungCode shortAnswerRung(const CallReading& call, const LadderRate& full_rate);
 
 // A code the short call's next frame may take (wire's ControlCode table, as numbers: rate sees
 // neither wire nor fec).

@@ -15,7 +15,7 @@ double lowerBitInformation(const CallReading& call) {
     return std::max(call.bit_information - kMarginZ * spread, 0.0);
 }
 
-RungCode shortAnswerRung(const CallReading& call, const FullRate& full_rate) {
+RungCode shortAnswerRung(const CallReading& call, const LadderRate& full_rate) {
     const double lower = lowerBitInformation(call);
     RungCode best = kNoRung;
     double best_goodput = -1.0;        // every goodput is >= 0: the first rung is taken
@@ -25,7 +25,7 @@ RungCode shortAnswerRung(const CallReading& call, const FullRate& full_rate) {
                                    .bit_information = lower,
                                    .carrier_snr_db = -std::numeric_limits<double>::infinity(),
                                    .decoded = false};
-        const double goodput = full_rate(rung.code) * decodeOdds(reading, rung.code);
+        const double goodput = full_rate[ladderIndex(rung.code)] * decodeOdds(reading, rung.code);
         if (goodput > best_goodput) {
             best = rung.code;
             best_goodput = goodput;

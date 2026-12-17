@@ -122,8 +122,20 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   and dead air are counted, and a per-call timeline tiles the call (Codex, tools; Windows, the
   receiver's MemberRead and Accepted records; Mac, sim). Every S5a acceptance cell runs audit
   clean. Then a per-transfer timeline picture from the timeline file (two lanes, one per station).
-- S6: the crossing between robust and OFDM, from the measured per-cell information; the connect
-  pick from the Connect's own readings (rate.md, Open); the 500 Hz geometry (Mac, Windows).
+- S6 (rate.md, The crossing and the connect pick): the curves and shifts measured and checked held
+  out (docs/study/s6_curves/RESULTS.md: the chirp reaches every rung; OFDM to DQPSK and spread to
+  rung 4 are left out); each controller's neighbour across the boundary, one LadderRate for both,
+  and `connectPick` (Mac); ControllerSide, probation, the epoch fix and the units fill (Windows); rx
+  reads a step-down burst in the OFDM order (#332), with its first member lost too (#333), its
+  reads timed on one ledger beside the anchor's (#334); the connect pick reads the Connect's chirp
+  (its carrier SNR saturates, docs/study/s6_curves). Still open: the pick wired into the ConnectAck (Windows) and
+  transfer_sweep `--rung auto` with per-seed `picked_rung` and `first_sent_rung` (Mac); a robust
+  burst's rung proven by where its carrier stops (rx reports the energy end on the chirp's clock;
+  the engine answers a burst with every member failed only when one candidate rung's end matches,
+  so the one-window down command returns in a fade without the unproven-answer collision; Mac rx,
+  Windows engine); the LTS carrier SNR's floor near -9 dB and spread's saturating carrier SNR,
+  then OFDM to DQPSK and spread to rung 4 measured again (Mac rx); then the 500 Hz geometry (Mac,
+  Windows).
 - S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1, uncapped. PA
   duty is the operator's (the user's decision): the station always shows its key-down duty over a
   five-minute window and warns only past a limit the operator entered, never holding the sender

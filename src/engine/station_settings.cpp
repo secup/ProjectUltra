@@ -67,7 +67,7 @@ bool validStationSettings(const StationSettings& settings) {
     // rate's own check, on inputs otherwise valid: the engine keeps no copy of its rules.
     const rate::OfdmReducer* reducer = DataReducers::shared().reducerFor(kDataOfdmGeometry);
     if (reducer == nullptr) return false;
-    rate::PerOfdmRung full_rate{};
+    rate::LadderRate full_rate{};
     full_rate.fill(1.0);
     return rate::OfdmController::make(*reducer, {.geometry = kDataOfdmGeometry,
                                                  .first = kOfdmRungCodes.front(),

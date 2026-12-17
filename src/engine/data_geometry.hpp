@@ -54,9 +54,9 @@ rx::BurstExpectation burstExpectation(RungCode rung);
 std::size_t framesRenderedAhead(SampleTime air, SampleTime frame_render_bound,
                                 std::size_t candidates);
 
-// rate's FullRate: a full burst's payload bits over one turn, in bits per second. A turn is the
-// burst, then the later of two waits that overlap (Codex on v2-engine-data): the ACK sender ready
-// for the next burst (the data sender's deaf-after and the guard, the rendered ACK, its own
+// A full burst's payload bits over one turn, in bits per second (rate's LadderRate over 8). A turn
+// is the burst, then the later of two waits that overlap (Codex on v2-engine-data): the ACK sender
+// ready for the next burst (the data sender's deaf-after and the guard, the rendered ACK, its own
 // deaf-after and the guard), and the data sender's decision (an ACK's sync may start anywhere in
 // its window, so the decision waits for the latest one's end; rx's decision lag, a few ms, is
 // left out). Deaf-afters as announced: `sender` the data sender's, `acker` the ACK sender's.

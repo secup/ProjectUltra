@@ -1,5 +1,7 @@
 #include "engine/ofdm_wishes.hpp"
 
+#include <cmath>
+#include <optional>
 #include <utility>
 
 #include "phy/ofdm_evidence.hpp"
@@ -27,8 +29,11 @@ std::vector<rate::OfdmSlot> ofdmSlots(std::span<const rx::RxEvent> events,
             event.kind == rx::RxEventKind::DescriptorLost)
             continue;
         if (announced && event.member >= *announced) continue;
-        slots.push_back({.information = event.evidence.data_evidence.information,
-                         .accepted = event.kind == rx::RxEventKind::FrameDecoded && !refused[i]});
+        const double carrier = event.evidence.carrier_snr_db;  // -inf: none
+        slots.push_back(
+            {.information = event.evidence.data_evidence.information,
+             .carrier_snr_db = std::isfinite(carrier) ? std::optional(carrier) : std::nullopt,
+             .accepted = event.kind == rx::RxEventKind::FrameDecoded && !refused[i]});
     }
     return slots;
 }

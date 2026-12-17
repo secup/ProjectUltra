@@ -973,8 +973,9 @@ call start at a measured rung.
 - **Goodput in file bytes per second, for every rung.** Today the robust controller weighs
   `fullRateBps` in bits per second and the OFDM controller file bytes per second (Codex on #328).
   The engine normalizes all 13 rungs once at its boundary, file bytes per second of channel time
-  with the call's directional deaf-afters, gives both controllers the same table, and asserts it
-  against the physical turn lengths at rungs 3 and 4.
+  with the call's directional deaf-afters, gives both controllers the same table
+  (`rate::LadderRate`, kRungs order, `ladderIndex`; the connect pick and the short call's read it
+  too), and asserts it against the physical turn lengths at rungs 3 and 4.
 - **The rung across the boundary is a neighbour.** The robust controller's "one above" from
   rung 3 is rung 4; the OFDM controller's "every rung below" from any OFDM rung includes rungs 1-3.
   No new controller and no new rule: each keeps its own hysteresis (robust: up only on a burst that
@@ -1041,13 +1042,22 @@ call start at a measured rung.
 - **Checked before use**: `rate_curves.py predict --by carrier` across the boundary both ways,
   each channel's predicted odds against the decoded share within its Wilson interval (as the robust
   pairs, Validation); a pair that reads over or under is reported, not hidden.
+- **Measured** (docs/study/s6_curves/RESULTS.md): DQPSK to rung 4 and every OFDM rung to spread
+  pass; OFDM to DQPSK does not (the LTS reading floors near -9 dB, where DQPSK's decodes begin),
+  nor spread to rung 4 (spread's carrier SNR saturates). Those two have no shift, so no odds: a
+  drop lands on spread and the robust controller climbs; the robust side crosses once its window
+  holds DQPSK frames only.
 
 ### The connect pick
 
-- **The receiver of the data picks.** The Connect's own frames give their carrier SNR at the
-  control modulation (spread). For each rung 1-13 the pick reads the Connect's carrier SNR +
-  `shift(spread, modem(r))` on r's carrier curve and takes the rung with the most expected
-  goodput (full rate times the odds). One reading is one look: the pick then climbs and drops
+- **The receiver of the data picks.** The Connect gives its chirp's channel SNR (rx's
+  `channel_snr_db`, the chirp's power over the floor measured before it). For each rung 1-13 the
+  pick reads it + `chirpShift(modem(r))` on r's carrier curve and takes the rung with the most
+  expected goodput (full rate times the odds). Not the Connect's carrier SNR: on the S6 fit set
+  spread's carrier SNR less the channel's ran +17.4 dB at -10 dB, +9.7 at 16 and -4.1 at 30 on
+  AWGN (the despread symbols' own distortion), so it could not tell 12 dB from 30; the chirp's
+  per-point mean followed the channel's within 0.3 dB from -10 to 30 (docs/study/s6_curves, the
+  amendment). One reading is one look: the pick then climbs and drops
   as the controllers do. It replaces `CallSettings::data_rung`, which stays the fallback for a
   pick lost. The pick is frozen per exchange (an `answerAgain` names the same rung).
 - **Checked end to end in the deferred acceptance** (docs/study/s5a; the user's decision: no
@@ -1059,18 +1069,29 @@ call start at a measured rung.
   caller to answerer), picks from the Connect and names it in the ConnectAck's rung; a pick lost or
   absent leaves the sender at the call's robust first rung, as today. Data toward the caller is
   not in S6.
-- `rate::connectPick(reading, full_rate) -> RungCode`, beside `shortAnswerRung`: a short call
-  already names its rung from frame 3's information; the long call's pick reads its own frame
-  the same way.
+- `rate::connectPick(connect_chirp_snr_db, full_rate) -> std::optional<RungCode>`, beside
+  `shortAnswerRung`: a short call already names its rung from frame 3's information; the long
+  call's pick reads its own frame's chirp the same way (none without a reading: the configured
+  rung stands). The shifts are `kChirpShiftDb`, one per carrier scale.
 
 ### Dual listen (rx)
 
-- No rx change: the chirp's order already separates the waveforms. rx arms the OFDM burst only
-  for a chirp of the OFDM expectation's order and reads any other robust
-  (`RobustReceiver::armBurst`), and link flips the mark at every change touching a robust rung, so
-  a crossing either way, and the step-down from 4 to 3, always arrive under the other order. The
-  engine's expectation names the OFDM burst at its rung's mark and the robust shape at the other
-  order; an engine test pins it (an OFDM call stepping down 4 to 3 unheard stays heard).
+- The chirp's order separates one crossing: rx arms the OFDM burst only for a chirp of the OFDM
+  expectation's order and reads any other robust (`RobustReceiver::armBurst`), and link flips the
+  mark at every change touching a robust rung, so a crossing either way, and the step-down from 4
+  to 3, arrive under the other order. Two flips do not (win dev and Codex on #328): after 4 -> 3 -> 2
+  with 3 unheard, rung 2's burst comes back in the anchor's order. Under an OFDM anchor rx therefore
+  also reads the chirp's own frame as each robust DATA shape the expectation lists, once the
+  descriptor is lost (#332, rx.md, Robust bursts in the OFDM order): a heard OFDM burst, a returning
+  4 included, pays nothing, and a robust CRC wins as a control's does. The engine lists every
+  robust data rung on every call; its test loses both rung-3 turns and hears rung 2 (one ACK at 2).
+- That robust burst with its first member lost as well (Codex's reproduction on #332: neither
+  waveform's identity carrier heard, read as the OFDM burst with every member failed, one more turn
+  lost) is read on both hypotheses (#333, rx.md, Robust bursts in the OFDM order): the robust burst
+  the chirp's order names (link names the step-down rung there) beside the anchor's members, the
+  first member of either that decodes deciding; the anchor's events wait for the robust burst's
+  places until one does. Its members are evidence; staged, not delivered, until their epoch's
+  origin is proven (link).
 
 ### Owners and order
 

@@ -11,19 +11,22 @@ namespace ultra::rate {
 
 namespace {
 
-// A robust rung's neighbour, `step` codes away (the robust codes run slowest first), if robust.
+// A robust rung's neighbour, `step` codes away (the codes run slowest first): a robust rung, or
+// up from the top robust rung the first OFDM one, whose carrier curve reads it (rate.md, The
+// crossing and the connect pick: the rung across the boundary is a neighbour).
 std::optional<RungCode> neighbour(RungCode rung, int step) {
     const int code = static_cast<int>(rung.value) + step;
     if (code < 1 || code > kMaxRungCode) return std::nullopt;
     const RungCode next{static_cast<std::uint8_t>(code)};
-    if (!robustCurves(next)) return std::nullopt;
-    return next;
+    if (robustCurves(next)) return next;
+    if (step == 1 && next == kOfdmRungCodes.front() && carrierCurve(next)) return next;
+    return std::nullopt;
 }
 
 }  // namespace
 
-RobustRate::RobustRate(RungCode first, FullRate full_rate)
-    : current_(first), previous_(first), full_rate_(std::move(full_rate)) {
+RobustRate::RobustRate(RungCode first, const LadderRate& full_rate)
+    : current_(first), previous_(first), full_rate_(full_rate) {
     assert(robustCurves(first));
 }
 
@@ -36,7 +39,10 @@ double RobustRate::goodput(RungCode rung) const {
             ++frames;
         }
     }
-    return frames == 0 ? 0.0 : full_rate_(rung) * odds / static_cast<double>(frames);
+    const std::size_t index = ladderIndex(rung);
+    assert(index < kLadderRungs);
+    if (frames == 0 || index == kLadderRungs) return 0.0;
+    return full_rate_[index] * odds / static_cast<double>(frames);
 }
 
 // A burst at a rung other than the one before: an up step that carried nothing doubles that
