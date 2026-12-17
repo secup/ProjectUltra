@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/call_trace.hpp"
@@ -130,6 +131,9 @@ struct StationSettings {
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
     std::uint64_t seed = 0;
+    // The operator's band (session::CallSettings::band): every call this station makes or answers
+    // runs on it. Wide only until a 500 Hz call is built (engine.md, The 500 Hz call).
+    Band band = Band::Wide;
     // The operator's data rung for its calls (session::CallSettings::data_rung), kNoRung or a rung
     // of the catalog: a call's Connect forces it on the answerer. kNoRung, the default: the
     // answerer picks on the Connect's reading.

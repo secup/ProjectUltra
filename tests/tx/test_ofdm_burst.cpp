@@ -90,7 +90,7 @@ ULTRA_TEST(anOfdmBurstJobIsTheBurst) {
     const BurstCase& c = *made;
     TxJob job;
     job.shape = TxShape::OfdmBurst;
-    job.geometry = &phy::kWideOfdm;
+    job.band = Band::Wide;
     job.rung = rung;
     job.order = sync::ChirpOrder::DownUp;
     for (const std::vector<std::uint8_t>& air : c.airs)

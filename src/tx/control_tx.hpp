@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
@@ -62,13 +63,14 @@ std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulatio
 // both geometries.
 std::vector<std::uint8_t> ofdmDescriptorAir(const wire::ControlFrame& frame);
 
-// Samples a robust frame of `air_bits` puts on the air: the dual chirp, its symbols, peak control's
-// tail. Equal to robustFrame(...).size().
-SampleTime robustFrameSamples(Modulation modulation, std::size_t air_bits);
+// Samples a robust frame of `air_bits` on `band` puts on the air: its dual chirp, its symbols, peak
+// control's tail. Equal to robustFrame(...).size().
+SampleTime robustFrameSamples(Band band, Modulation modulation, std::size_t air_bits);
 
 // Samples a robust burst of `members` frames of `air_bits` each puts on the air: one dual chirp,
 // every member's symbols (each with its own reference), one tail. Equal to robustBurst(...).size();
 // link sizes its window with it.
-SampleTime robustBurstSamples(Modulation modulation, std::size_t air_bits, std::size_t members);
+SampleTime robustBurstSamples(Band band, Modulation modulation, std::size_t air_bits,
+                              std::size_t members);
 
 }  // namespace ultra::tx

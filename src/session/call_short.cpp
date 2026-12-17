@@ -35,6 +35,7 @@ bool CallControl::takesSignatureCalls() const {
 void CallControl::queueSignature(ControlJob kind, const wire::Signature& signature,
                                  SampleTime not_before) {
     tx::TxJob job;
+    job.band = settings_.band;
     job.not_before = not_before;
     std::optional<tx::TxFrame> frame = tx::signatureTxFrame(signature);
     assert(frame.has_value());  // session's own fields: a valid signature

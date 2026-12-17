@@ -9,6 +9,7 @@
 #include <span>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
@@ -60,8 +61,8 @@ struct TxJob {
     // when odd; docs/design/link.md, Rung changes). Control frames are always UpDown: each is
     // found alone, and its order means nothing.
     sync::ChirpOrder order = sync::ChirpOrder::UpDown;
-    // An OfdmBurst's geometry (phy::kWideOfdm or phy::kNarrowOfdm), unread by the robust shapes.
-    const phy::OfdmGeometry* geometry = nullptr;
+    // The call's band: every shape's chirp, and an OfdmBurst's geometry (phy::ofdmOf).
+    Band band = Band::Wide;
     // A data job's rung: an OfdmBurst renders at it; a RobustBurst's is its frames' rung, which
     // the station reports (its modulation and code are already in its frames).
     RungCode rung{};
@@ -110,7 +111,7 @@ class OfdmJobFeed {
     // stops.
     std::size_t samples() const { return frame_ends_.back(); }
     double peak() const;
-    const phy::OfdmGeometry& geometry() const { return *job_geometry_; }
+    const phy::OfdmGeometry& geometry() const { return phy::ofdmOf(band_); }
 
    private:
     OfdmJobFeed(const TxJob& job, OfdmRenderCache& cache, OfdmJobFrames frames);
@@ -120,7 +121,7 @@ class OfdmJobFeed {
     std::vector<std::vector<std::uint8_t>> airs_;
     std::vector<std::uint8_t> descriptor_;
     sync::ChirpOrder order_;
-    const phy::OfdmGeometry* job_geometry_;
+    Band band_;
     OfdmRenderCache* cache_;
     std::vector<std::size_t> frame_ends_;
     std::size_t next_ = 0;

@@ -6,6 +6,7 @@
 
 #include <optional>
 
+#include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
 #include "tx/tx_job.hpp"
@@ -19,7 +20,7 @@ std::optional<TxFrame> signatureTxFrame(const wire::Signature& signature);
 // The code a signature of this kind is sent at (fec's RS16 signature codes).
 fec::CodeSpec signatureCode(wire::SignatureKind kind);
 
-// A signature's length on the air, its chirp and tail included.
-SampleTime signatureSamples(wire::SignatureKind kind);
+// A signature's length on `band`'s air, its chirp and tail included.
+SampleTime signatureSamples(Band band, wire::SignatureKind kind);
 
 }  // namespace ultra::tx

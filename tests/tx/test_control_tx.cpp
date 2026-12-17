@@ -101,9 +101,9 @@ ULTRA_TEST(everyRobustControlCodeIsWholeSymbolsAndBytesFromTheBlock) {
 
 ULTRA_TEST(airtimesMatchTheSessionTable) {
     // docs/design/session.md, checked there against frame_probe.
-    CHECK(robustFrameSamples(Modulation::Spread, 1344) == 353536);
-    CHECK(robustFrameSamples(Modulation::Spread, 672) == 206080);
-    CHECK(robustFrameSamples(Modulation::Dqpsk, 656) == 101632);
+    CHECK(robustFrameSamples(Band::Wide, Modulation::Spread, 1344) == 353536);
+    CHECK(robustFrameSamples(Band::Wide, Modulation::Spread, 672) == 206080);
+    CHECK(robustFrameSamples(Band::Wide, Modulation::Dqpsk, 656) == 101632);
 }
 
 ULTRA_TEST(airtimeIsTheRenderedLength) {
@@ -112,8 +112,9 @@ ULTRA_TEST(airtimeIsTheRenderedLength) {
         CHECK(encoded.has_value());
         if (!encoded) return;
         const TxFrame& frame = *encoded;
-        const std::vector<float> audio = robustFrame(m, frame.air, frame.air_bits, 0.5);
-        CHECK(static_cast<SampleTime>(audio.size()) == robustFrameSamples(m, frame.air_bits));
+        const std::vector<float> audio = robustFrame(Band::Wide, m, frame.air, frame.air_bits, 0.5);
+        CHECK(static_cast<SampleTime>(audio.size()) ==
+              robustFrameSamples(Band::Wide, m, frame.air_bits));
     }
 }
 
@@ -126,9 +127,10 @@ ULTRA_TEST(aBurstsAirtimeIsItsRenderedLength) {
         const TxFrame& frame = *encoded;
         for (std::size_t n = 1; n <= 3; ++n) {
             const std::vector<std::vector<std::uint8_t>> members(n, frame.air);
-            const std::vector<float> audio = robustBurst(m, members, frame.air_bits, 0.5);
+            const std::vector<float> audio =
+                robustBurst(m, members, frame.air_bits, 0.5, {Band::Wide});
             CHECK(static_cast<SampleTime>(audio.size()) ==
-                  robustBurstSamples(m, frame.air_bits, n));
+                  robustBurstSamples(Band::Wide, m, frame.air_bits, n));
         }
     }
 }
@@ -163,10 +165,10 @@ ULTRA_TEST(theShortCallCodeComesFromThePrecedingTurn) {
             CHECK(encoded.has_value());
             if (!encoded) continue;
             const auto audio =
-                robustFrame(kControlModulation, encoded->air, encoded->air_bits, 0.5);
+                robustFrame(Band::Wide, kControlModulation, encoded->air, encoded->air_bits, 0.5);
             // 58,624 samples of chirp and tail plus 16 or 24 blocks of 3,072.
             const SampleTime samples = shorter ? 107776 : 132352;
-            CHECK(robustFrameSamples(kControlModulation, expected.air_bits) == samples);
+            CHECK(robustFrameSamples(Band::Wide, kControlModulation, expected.air_bits) == samples);
             CHECK(static_cast<SampleTime>(audio.size()) == samples);
         }
     }

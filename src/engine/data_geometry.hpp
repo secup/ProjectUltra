@@ -20,8 +20,10 @@ namespace ultra::engine {
 // as the PA duty limit until measured (docs/design/link.md, Window).
 inline constexpr SampleTime kMaxBurstSamples = 912'000;
 
-// The geometry an OFDM data rung runs on: wideband until a call can be 500 Hz (M5 S6).
-inline constexpr const phy::OfdmGeometry& kDataOfdmGeometry = phy::kWideOfdm;
+// The band a call's data runs on, and its OFDM geometry: wideband until the data path takes the
+// call's band (engine.md, The 500 Hz call; StationSettings refuses any other until then).
+inline constexpr Band kDataBand = Band::Wide;
+inline constexpr const phy::OfdmGeometry& kDataOfdmGeometry = phy::ofdmOf(kDataBand);
 
 // A data block's bytes at `rung` (wire's sealed block, header and CRC included): rx::kDataInfoBits
 // on every robust rung, rx::ofdmDataShape's code on an OFDM rung. A frame cut for one rung goes as

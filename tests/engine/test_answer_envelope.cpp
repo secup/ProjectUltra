@@ -85,6 +85,14 @@ ULTRA_TEST(aDataRungIsThePickOrARungOfTheCatalog) {
     }
 }
 
+// A station runs wideband only until a 500 Hz call is built (engine.md, The 500 Hz call).
+ULTRA_TEST(aStationIsWidebandUntilA500HzCallIsBuilt) {
+    StationSettings station = station_pair::settingsFor("W1AW", 1);
+    CHECK(station.band == Band::Wide && validStationSettings(station));
+    station.band = Band::Narrow;
+    CHECK(!validStationSettings(station) && !validStationSettings(station, kCardPeriod));
+}
+
 ULTRA_TEST(decodeCostsAreCheckedAgainstTheDecodeBound) {
     StationSettings station = station_pair::settingsFor("W1AW", 1);
     CHECK(validStationSettings(station));  // the simulator's: costs nothing

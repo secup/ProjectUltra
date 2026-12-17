@@ -55,7 +55,8 @@ std::vector<float> callAudio(const wire::ControlFrame& frame) {
     auto encoded = tx::controlTxFrame(frame, kModem, std::nullopt, calleeKey());
     if (!encoded) throw std::runtime_error("control frame has no code");
     job.frames.push_back(std::move(*encoded));
-    const SampleTime length = tx::robustFrameSamples(kModem, job.frames.front().air_bits);
+    const SampleTime length =
+        tx::robustFrameSamples(Band::Wide, kModem, job.frames.front().air_bits);
     auto audio = tx::renderJob(job, sweep::kPeak, 0);
     if (audio.empty() || static_cast<SampleTime>(audio.size()) != length)
         throw std::runtime_error("control audio length disagrees with the station");

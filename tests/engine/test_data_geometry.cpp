@@ -53,8 +53,8 @@ ULTRA_TEST(theLengthIsTheRenderedBurstsLength) {
         CHECK(e.members == engine::dataWindow(rung));
         const std::vector<std::vector<std::uint8_t>> members(
             e.members, std::vector<std::uint8_t>(e.member.code.air_bits / 8, 0x5A));
-        const std::vector<float> audio =
-            tx::robustBurst(e.member.modulation, members, e.member.code.air_bits, 0.5);
+        const std::vector<float> audio = tx::robustBurst(e.member.modulation, members,
+                                                         e.member.code.air_bits, 0.5, {Band::Wide});
         CHECK(static_cast<SampleTime>(audio.size()) == engine::fullBurstSamples(rung));
     }
 }

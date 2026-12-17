@@ -53,7 +53,7 @@ std::vector<float> driftedBursts(std::vector<std::vector<std::uint8_t>>& infos) 
             airs.push_back(std::move(air));
         }
         const std::vector<float> one =
-            tx::robustBurst(kMember.modulation, airs, kMember.code.air_bits, 0.5);
+            tx::robustBurst(kMember.modulation, airs, kMember.code.air_bits, 0.5, {Band::Wide});
         audio.insert(audio.end(), one.begin(), one.end());
         audio.resize(audio.size() + static_cast<std::size_t>(kSampleRateHz), 0.0F);
     }

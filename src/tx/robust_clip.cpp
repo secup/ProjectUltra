@@ -98,7 +98,8 @@ RobustClipEffect measureEffect(Modulation modulation, std::size_t air_bits, doub
     std::vector<float> clean;
     std::vector<dsp::Complex> x(cells);
     std::vector<dsp::Complex> y(cells);
-    PeakControl control = robustPeakControl(modulation);
+    // The robust modems are wideband only so far: their clip is the wide band's.
+    PeakControl control = robustPeakControl(Band::Wide, modulation);
     control.clip_ratio = clip_ratio;
     Sums sums = carrierCellSums(carriers.carrier_hz.size());
     AdjacentPowers mask{};

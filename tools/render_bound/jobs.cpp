@@ -90,8 +90,12 @@ std::vector<std::uint8_t> descriptorAir(const Call& call, RungCode rung, std::si
              .move_epoch = 0}});
 }
 
+Band bandOf(Geometry geometry) {
+    return geometry == Geometry::Narrow ? Band::Narrow : Band::Wide;
+}
+
 const phy::OfdmGeometry& geometryOf(Geometry geometry) {
-    return geometry == Geometry::Narrow ? phy::kNarrowOfdm : phy::kWideOfdm;
+    return phy::ofdmOf(bandOf(geometry));
 }
 
 // The case's OFDM member shape: every OFDM rung has one on both geometries (phy).
@@ -117,7 +121,7 @@ tx::TxJob jobFor(const Case& c, std::uint64_t seed) {
     job.order = c.order;
     job.shape = robust ? tx::TxShape::RobustBurst : tx::TxShape::OfdmBurst;
     if (!robust) {
-        job.geometry = &geometryOf(c.geometry);
+        job.band = bandOf(c.geometry);
         job.rung = c.rung;
         job.descriptor_air = descriptorAir(call, c.rung, c.members, code);
     }
