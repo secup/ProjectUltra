@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 
 #include "base/sample_time.hpp"
 #include "check.hpp"
@@ -41,19 +42,19 @@ ULTRA_TEST(aHeardSignatureCarriesItsFields) {
         return e.signature && e.signature->kind == wire::SignatureKind::Call;
     });
     CHECK(call != b.frames_heard.end());
-    if (call != b.frames_heard.end() && call->signature) {
+    if (call != b.frames_heard.end()) {
         CHECK(call->frame_kind == rx::RxEventKind::FrameDecoded);
-        const wire::Signature& heard = *call->signature;
-        CHECK(heard.station == b_hash && !heard.reply_code);
+        const std::optional<wire::Signature> heard = call->signature;
+        if (heard) CHECK(heard->station == b_hash && !heard->reply_code);
     }
     const auto answer = std::ranges::find_if(a.frames_heard, [](const StationEvent& e) {
         return e.signature && e.signature->kind == wire::SignatureKind::Answer;
     });
     CHECK(answer != a.frames_heard.end());
-    if (answer != a.frames_heard.end() && answer->signature) {
-        const wire::Signature& heard = *answer->signature;
-        CHECK(heard.station == b_hash);
-        CHECK(heard.reply_code.has_value() && heard.reply_code == answer->named);
+    if (answer != a.frames_heard.end()) {
+        const std::optional<wire::Signature> heard = answer->signature;
+        CHECK(heard && heard->station == b_hash);
+        CHECK(heard && heard->reply_code.has_value() && heard->reply_code == answer->named);
     }
     for (const Station* s : {&a, &b})
         for (const StationEvent& e : s->frames_heard)
