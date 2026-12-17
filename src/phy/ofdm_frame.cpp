@@ -50,7 +50,7 @@ bool isValid(const OfdmShape& shape) {
 std::optional<OfdmShape> ofdmShape(const OfdmGeometry& geometry, RungCode code,
                                    std::size_t air_bits) {
     const Rung* rung = rungOfCode(code);
-    if (rung == nullptr || rung->waveform != Waveform::Ofdm) return std::nullopt;
+    if (rung == nullptr || !isOfdm(*rung)) return std::nullopt;
     const OfdmShape shape{.geometry = geometry,
                           .modulation = rung->modulation,
                           .pilot_spacing = pilotSpacing(geometry),

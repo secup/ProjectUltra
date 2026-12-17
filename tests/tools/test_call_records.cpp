@@ -106,7 +106,7 @@ ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
     engine::StationSettings settings = stationSettings("N0CALL", {}, 1);
     settings.ofdm_rate = policy;
     CHECK(engine::validStationSettings(settings));
-    for (const RungCode rung : phy::kOfdmDataRungs) {
+    for (const RungCode rung : kOfdmRungCodes) {
         const double member_s = secondsFromSamples(engine::fullBurstSamples(rung)) /
                                 static_cast<double>(engine::dataWindow(rung));
         CHECK(std::abs(member_s - policy.cost.up_s) < 1e-9);

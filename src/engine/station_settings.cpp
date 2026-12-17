@@ -70,7 +70,7 @@ bool validStationSettings(const StationSettings& settings) {
     rate::PerOfdmRung full_rate{};
     full_rate.fill(1.0);
     return rate::OfdmController::make(*reducer, {.geometry = kDataOfdmGeometry,
-                                                 .first = phy::kOfdmDataRungs.front(),
+                                                 .first = kOfdmRungCodes.front(),
                                                  .full_rate = full_rate,
                                                  .policy = *settings.ofdm_rate})
         .has_value();

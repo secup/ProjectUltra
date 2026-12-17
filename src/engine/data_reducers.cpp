@@ -12,13 +12,12 @@ namespace ultra::engine {
 
 namespace {
 
-// The geometry's reducer from tx's powers, one set per phy::kOfdmDataRungs entry in its order.
+// The geometry's reducer from tx's powers, one set per kOfdmRungCodes entry in its order.
 // Both tables come from one build, so a refusal is a defect, not a runtime condition.
 std::optional<rate::OfdmReducer> reducerOf(const phy::OfdmGeometry& geometry) {
-    std::array<phy::OfdmPowers, phy::kOfdmDataRungs.size()> powers{};
-    for (std::size_t i = 0; i < phy::kOfdmDataRungs.size(); ++i) {
-        const std::optional<phy::OfdmPowers> held =
-            tx::ofdmRungPowers(geometry, phy::kOfdmDataRungs[i]);
+    std::array<phy::OfdmPowers, kOfdmRungCodes.size()> powers{};
+    for (std::size_t i = 0; i < kOfdmRungCodes.size(); ++i) {
+        const std::optional<phy::OfdmPowers> held = tx::ofdmRungPowers(geometry, kOfdmRungCodes[i]);
         if (!held) return std::nullopt;
         powers[i] = *held;
     }

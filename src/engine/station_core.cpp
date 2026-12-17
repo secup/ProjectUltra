@@ -50,7 +50,7 @@ std::vector<rx::RobustShape> shortCallShapes() {
 std::vector<rx::RobustShape> stationShapes() {
     std::vector<rx::RobustShape> shapes = controlShapes();
     std::ranges::copy(shortCallShapes(), std::back_inserter(shapes));
-    for (const RungCode rung : robustDataRungs())
+    for (const RungCode rung : kRobustRungCodes)
         shapes.push_back(rx::robustDataShape(*rungOfCode(rung)));
     return shapes;
 }
