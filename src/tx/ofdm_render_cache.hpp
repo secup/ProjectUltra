@@ -24,10 +24,19 @@ class OfdmRenderCache {
     explicit OfdmRenderCache(double peak);
 
     // ofdmBurst(tables, rung, airs, order, peak), sample for sample, from the frames kept here:
-    // each frame not yet rendered is rendered alone and kept. A frame no burst has used in the
-    // last kKeptBursts bursts is dropped after this one.
+    // beginBurst, then head and every member in order, assembled.
     OfdmBurst burst(const phy::OfdmTables& tables, RungCode rung, const OfdmBurstAirs& airs,
                     sync::ChirpOrder order);
+
+    // A burst taken a frame at a time (a streamed burst joins them itself, tx::BurstStream):
+    // beginBurst drops every frame no burst has used in the last kKeptBursts bursts and counts a
+    // new one; head and member then give its frames in order, each rendered alone and kept if it
+    // is not kept yet.
+    void beginBurst();
+    OfdmFrameOnAir head(const phy::OfdmTables& tables, RungCode rung, const OfdmBurstAirs& airs,
+                        sync::ChirpOrder order);
+    OfdmFrameOnAir member(const phy::OfdmTables& tables, RungCode rung,
+                          std::span<const std::uint8_t> air);
 
     // Renders and keeps a member before its burst is assembled (a frame planned ahead).
     void prepare(const phy::OfdmTables& tables, RungCode rung, std::span<const std::uint8_t> air);

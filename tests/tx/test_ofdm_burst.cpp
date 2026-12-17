@@ -10,6 +10,7 @@
 
 #include "base/rung.hpp"
 #include "check.hpp"
+#include "joined_burst.hpp"
 #include "ofdm_frames.hpp"
 #include "phy/ofdm.hpp"
 #include "sync/burst_places.hpp"
@@ -24,9 +25,6 @@ namespace ultra::tx {
 
 namespace {
 
-constexpr double kPeak = 0.5;
-constexpr std::size_t kMembers = 3;
-
 // The largest |a - b| over `length` samples, b read `shift` samples later.
 double worstDifference(std::span<const float> a, std::span<const float> b, std::size_t length,
                        std::ptrdiff_t shift) {
@@ -37,35 +35,6 @@ double worstDifference(std::span<const float> a, std::span<const float> b, std::
             std::max(worst, static_cast<double>(std::abs(a[n] - b[static_cast<std::size_t>(m)])));
     }
     return worst;
-}
-
-struct BurstCase {
-    BuiltFrame frame;
-    std::vector<std::vector<std::uint8_t>> airs;
-    OfdmAirSettings settings;
-    std::vector<float> taps;
-};
-
-std::optional<BurstCase> burstCase(const phy::OfdmGeometry& g, RungCode rung) {
-    std::optional<BuiltFrame> frame = designFrame(g, rung);
-    const std::optional<OfdmClip> clip = ofdmClip(g, rung);
-    if (!frame || !clip) return std::nullopt;
-    std::uint64_t state = 0x6275727374;  // "burst"
-    std::vector<std::vector<std::uint8_t>> airs;
-    airs.reserve(kMembers);
-    for (std::size_t k = 0; k < kMembers; ++k)
-        airs.push_back(seededAir(frame->air.size(), state));
-    std::vector<float> taps =
-        bandFilterTaps(ofdmBand(g, sync::ofdmChirp(g))).value_or(std::vector<float>{});
-    return BurstCase{.frame = std::move(*frame),
-                     .airs = std::move(airs),
-                     .settings = {.peak = kPeak,
-                                  .control = {.clip_ratio = clip->clip_ratio,
-                                              .iterations = kClipPasses,
-                                              .unit_data_gain = true},
-                                  .taps = {},
-                                  .final_limit = clip->limit},
-                     .taps = std::move(taps)};
 }
 
 }  // namespace
@@ -83,7 +52,7 @@ ULTRA_TEST(aBurstsMembersSitAtSyncsPlaces) {
         BurstCase& c = *made;
         c.settings.taps = c.taps;
         const OfdmBurst burst =
-            ofdmBurst(c.frame.tables, rung, c.airs, sync::ChirpOrder::UpDown, kPeak);
+            ofdmBurst(c.frame.tables, rung, c.airs, sync::ChirpOrder::UpDown, kBurstPeak);
         const OfdmBurstLayout& layout = burst.layout;
         CHECK(burst.samples.size() == layout.total);
         CHECK(layout.lead == (c.taps.size() - 1) / 2);
@@ -104,11 +73,11 @@ ULTRA_TEST(aBurstsMembersSitAtSyncsPlaces) {
         std::printf(
             "fft %zu: %zu members, total %zu, lead %zu, aligned diff %.2e, one sample off "
             "%.2e, PEP %.4f x the peak\n",
-            g->fft_size, kMembers, layout.total, layout.lead, worst_aligned / kPeak,
-            least_shifted / kPeak, pep / kPeak);
-        CHECK(worst_aligned <= 0.02 * kPeak);
-        CHECK(least_shifted >= 0.1 * kPeak);
-        CHECK(pep <= kPeak * (1.0 + kLimitTolerance));
+            g->fft_size, kMembers, layout.total, layout.lead, worst_aligned / kBurstPeak,
+            least_shifted / kBurstPeak, pep / kBurstPeak);
+        CHECK(worst_aligned <= 0.02 * kBurstPeak);
+        CHECK(least_shifted >= 0.1 * kBurstPeak);
+        CHECK(pep <= kBurstPeak * (1.0 + kLimitTolerance));
     }
 }
 
@@ -127,8 +96,8 @@ ULTRA_TEST(anOfdmBurstJobIsTheBurst) {
     for (const std::vector<std::uint8_t>& air : c.airs)
         job.frames.push_back({c.frame.tables.shape.modulation, air, c.frame.tables.shape.air_bits});
     const std::vector<float> burst =
-        ofdmBurst(c.frame.tables, rung, c.airs, sync::ChirpOrder::DownUp, kPeak).samples;
-    const std::vector<float> rendered = renderJob(job, kPeak, 960);
+        ofdmBurst(c.frame.tables, rung, c.airs, sync::ChirpOrder::DownUp, kBurstPeak).samples;
+    const std::vector<float> rendered = renderJob(job, kBurstPeak, 960);
     CHECK(rendered.size() == burst.size() + 960);
     CHECK(std::equal(burst.begin(), burst.end(), rendered.begin() + 960));
 }
@@ -151,39 +120,11 @@ ULTRA_TEST(aJoinPassStopsWhenARunChangesNothing) {
     for (std::size_t k = 0; k < kJoined; ++k)
         members.push_back(
             ofdmFrameOnAir(c.frame.tables, seededAir(c.frame.air.size(), state), c.settings));
-    const OfdmMembers joined = assembleMembers(members, kPeak, c.taps);
+    const OfdmMembers joined = assembleMembers(members, kBurstPeak, c.taps);
     std::printf("13 members at rung 4: %d runs, reached %d, PEP %.4f x the peak\n",
                 joined.join.runs, static_cast<int>(joined.join.reached),
                 joined.join.peak_over_level);
     CHECK(joined.join.runs < kLimitRuns);
-}
-
-// Thirteen wideband members, each limited alone, and their plain overlap-added sum with the spans
-// where two members' audio overlaps.
-struct Joined {
-    std::vector<OfdmFrameOnAir> members;
-    std::vector<float> summed;
-    std::vector<SampleSpan> joins;
-};
-
-Joined thirteenMembers(const BurstCase& c, std::uint64_t seed) {
-    constexpr std::size_t kJoined = 13;
-    Joined out;
-    std::uint64_t state = seed;
-    for (std::size_t k = 0; k < kJoined; ++k)
-        out.members.push_back(
-            ofdmFrameOnAir(c.frame.tables, seededAir(c.frame.air.size(), state), c.settings));
-    std::size_t at = out.members.front().frame_start;
-    for (const OfdmFrameOnAir& m : out.members) {
-        const std::size_t first = at - m.frame_start;
-        if (out.summed.size() > first)
-            out.joins.push_back({.start = first, .length = out.summed.size() - first});
-        out.summed.resize(std::max(out.summed.size(), first + m.samples.size()), 0.0F);
-        for (std::size_t n = 0; n < m.samples.size(); ++n)
-            out.summed[first + n] += m.samples[n];
-        at += m.frame_samples;
-    }
-    return out;
 }
 
 // Each symbol's energy in the joined burst over the members' own, in dB.
@@ -216,7 +157,7 @@ ULTRA_TEST(aJoinKeepsTheLtsToDataScale) {
         made->settings.taps = made->taps;
         for (const std::uint64_t seed : {7U, 11U, 23U}) {
             const Joined j = thirteenMembers(*made, seed);
-            const OfdmMembers joined = assembleMembers(j.members, kPeak, made->taps);
+            const OfdmMembers joined = assembleMembers(j.members, kBurstPeak, made->taps);
             double step = 0.0;
             double second = 0.0;
             for (std::size_t k = 1; k < joined.frame_starts.size(); ++k) {
@@ -238,6 +179,39 @@ ULTRA_TEST(aJoinKeepsTheLtsToDataScale) {
     }
 }
 
+// How far the limiter's local peak read may sit from the transform's (test_ofdm_mask.cpp).
+constexpr double kBurstPeakReadTolerance = 1e-3;
+
+// tx.md's six fixed wideband checks (13 members, rungs 4 and 5, seeds 7, 11 and 23): after the
+// runs, the phase correction takes every join to the PEP, so no whole-burst gain is needed (a
+// stream cannot apply one to samples already sent). Read with the production fourfold transform;
+// the band stays inside the six bursts' measured -50 dBc.
+ULTRA_TEST(everyJoinReachesThePepWithoutAWholeBurstGain) {
+    constexpr double kAdjacentDbc = -50.0;
+    for (const int r : {4, 5}) {
+        std::optional<BurstCase> made =
+            burstCase(phy::kWideOfdm, RungCode{static_cast<std::uint8_t>(r)});
+        CHECK(made.has_value());
+        if (!made) continue;
+        made->settings.taps = made->taps;
+        for (const std::uint64_t seed : {7U, 11U, 23U}) {
+            const Joined j = thirteenMembers(*made, seed);
+            const OfdmMembers joined = assembleMembers(j.members, kBurstPeak, made->taps);
+            const double peak = envelopePeak(joined.samples) / kBurstPeak;
+            const double adjacent = adjacentChannelDbc(joined.samples, phy::kWideOfdm);
+            std::printf(
+                "rung %d seed %llu: PEP %.8f x the peak, %d runs, %d phase pulses, %.3f dBc\n", r,
+                static_cast<unsigned long long>(seed), peak, joined.join.runs,
+                joined.join.phase_corrections, adjacent);
+            // The limiter stops on its own local read; the production read of the same samples
+            // sits within kBurstPeakReadTolerance of it (theLocalPeakReadMatchesTheTransform).
+            CHECK(joined.join.reached && joined.join.peak_over_level <= 1.0 + kLimitTolerance);
+            CHECK(std::abs(peak / joined.join.peak_over_level - 1.0) <= kBurstPeakReadTolerance);
+            CHECK(adjacent <= kAdjacentDbc);
+        }
+    }
+}
+
 // Every sample beyond two of the taps' reach from a join is the members' own: they were limited
 // alone, and a join's cuts (within one reach) regrow the envelope no farther than one more.
 ULTRA_TEST(theJoinPassLeavesEverySampleFarFromAJoin) {
@@ -246,7 +220,7 @@ ULTRA_TEST(theJoinPassLeavesEverySampleFarFromAJoin) {
     if (!made) return;
     made->settings.taps = made->taps;
     const Joined j = thirteenMembers(*made, 7);
-    const OfdmMembers joined = assembleMembers(j.members, kPeak, made->taps);
+    const OfdmMembers joined = assembleMembers(j.members, kBurstPeak, made->taps);
     CHECK(joined.samples.size() == j.summed.size());
     const std::size_t reach = 2 * (made->taps.size() - 1);
     std::size_t far = 0;
@@ -293,21 +267,21 @@ ULTRA_TEST(aBurstOverItsPeakComesDownByOneGain) {
     std::vector<float> over(8192);
     for (std::size_t n = 0; n < over.size(); ++n)
         over[n] = static_cast<float>(
-            1.02 * kPeak *
+            1.02 * kBurstPeak *
             std::sin(2.0 * std::numbers::pi * 256.0 * static_cast<double>(n) / 8192.0) *
             (n % 3 == 0 ? 1.0 : 0.8));
     const std::vector<float> before = over;
-    const double gain = holdPeak(over, kPeak);
+    const double gain = holdPeak(over, kBurstPeak);
     CHECK(gain < 1.0);
     CHECK(over.size() == before.size());
-    CHECK(std::abs(envelopePeak(over) - kPeak) < 1e-6 * kPeak);
+    CHECK(std::abs(envelopePeak(over) - kBurstPeak) < 1e-6 * kBurstPeak);
     for (std::size_t n = 0; n < over.size(); ++n)
         CHECK(std::abs(over[n] - static_cast<float>(before[n] * gain)) < 1e-7F);
     std::vector<float> under = before;
     for (float& s : under)
         s *= 0.5F;
     const std::vector<float> kept = under;
-    CHECK(holdPeak(under, kPeak) == 1.0 && under == kept);
+    CHECK(holdPeak(under, kBurstPeak) == 1.0 && under == kept);
 }
 
 }  // namespace ultra::tx
