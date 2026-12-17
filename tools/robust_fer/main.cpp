@@ -22,10 +22,10 @@
 // 50 % and 10 % FER points. Frame f of a point runs on seed + f, so a row is the same whatever
 // --jobs is.
 // --outcomes FILE: every frame's outcome appended to FILE in ofdm_fer's outcome format
-// (sweep_common/outcomes.hpp; geometry "robust", "robust/ppmP" at --clock-ppm P, no IF filter,
-// pilots, advance, lock error or prior, noise "sim", tx NAME, default "station"), so two arms run
-// on the same seeds pair frame by frame in tools/ofdm_fer/paired_outcomes.py --by tx. The lines are
-// the same frames the rows count.
+// (sweep_common/outcomes.hpp; geometry "robust/callee" with /ppmP at --clock-ppm P, the IF filter,
+// no pilots, advance, lock error or prior, noise "sim", tx NAME, default "station"). Two arms
+// on the same seeds pair frame by frame in tools/ofdm_fer/paired_outcomes.py --by tx.
+// The lines are the same frames the rows count.
 // --read-budget BOUND:READ:PASS (whole samples at 48 kHz): the receiver's expectation carries one
 // rx::ReadBudget, decode_bound BOUND and every robust modem's row at READ and PASS, on every shape
 // it tries on a frame's chirp; without it the receiver is unbudgeted, every read and
@@ -165,9 +165,10 @@ bool runPoints(const Plan& plan, sweep::OutcomeFile& outcomes) {
     const std::string filter = sweep::ifFilterText(plan.if_filter);
     const std::string zero = "0";
     const std::string dial = sweep::exact(plan.dial_hz);
-    // The cards' difference is in the key, as ofdm_fer's: arms at two clocks never pair.
+    // Binding the callee changes the air bits even at the same seed. Both the pairing and the
+    // curve fit use geometry as a setting, so keep the seal there alongside the cards' difference.
     const std::string geometry =
-        "robust" + (plan.clock_ppm != 0.0 ? "/ppm" + sweep::exact(plan.clock_ppm) : "");
+        "robust/callee" + (plan.clock_ppm != 0.0 ? "/ppm" + sweep::exact(plan.clock_ppm) : "");
     std::vector<Curve> curves;
     printHeader();
     for (const RungCode rung : plan.rungs) {
