@@ -168,6 +168,16 @@ class Playout {
     // Set before busy() turns false.
     SampleTime lastReleased() const { return last_released_.load(std::memory_order_acquire); }
 
+    // Any thread: the latest keyed key-down's frames on the air, [start, end) in air time (its
+    // report's frame_start and frame_end), end at the largest SampleTime while they still play;
+    // start -1 before the first. It stays until the next key-down keys, so a reader that has the
+    // report sees the same span again (the duty meter matches them by start).
+    struct FramesOnAir {
+        SampleTime start;
+        SampleTime end;
+    };
+    FramesOnAir framesOnAir() const;
+
     static constexpr std::size_t kDeafSpans = 8;
 
    private:
@@ -202,6 +212,12 @@ class Playout {
     SampleTime ptt_until_ = 0;                 // card position PTT may fall at
     std::atomic<SampleTime> released_at_{-1};  // card position PTT last fell at
     std::atomic<SampleTime> last_released_{-1};
+    // framesOnAir's, a seqlock: the callback makes the version odd, writes the pair, then makes it
+    // even; a reader retries while it is odd or has moved. The callback never waits on a reader.
+    void publishFrames(SampleTime start, SampleTime end);
+    std::atomic<std::uint64_t> frames_version_{0};
+    std::atomic<SampleTime> frames_start_{-1};
+    std::atomic<SampleTime> frames_end_{-1};
     std::atomic<bool> line_up_{false};
     std::array<DeafSpan, kDeafSpans> deaf_{};  // a ring; deaf_last_ is the newest
     std::size_t deaf_last_ = 0;

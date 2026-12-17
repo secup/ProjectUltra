@@ -161,7 +161,7 @@ std::vector<Case> casesFor(bool wide, bool narrow, bool ptt, bool vox) {
     for (const bool keying : keyings) {
         for (const sync::ChirpOrder order : {sync::ChirpOrder::UpDown, sync::ChirpOrder::DownUp}) {
             for (const Rung& rung : kRungs) {
-                const bool ofdm = rung.waveform == Waveform::Ofdm;
+                const bool ofdm = isOfdm(rung);
                 if (wide)
                     cases.push_back({ofdm ? Geometry::Wide : Geometry::Robust, rung.code,
                                      engine::dataWindow(rung.code), keying, order});

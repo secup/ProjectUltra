@@ -6,6 +6,7 @@
 #include <optional>
 #include <utility>
 
+#include "base/fnv1a.hpp"
 #include "base/splitmix64.hpp"
 
 namespace ultra::fec {
@@ -139,14 +140,6 @@ Slots codedSlots(std::size_t k, std::size_t n) {
     return slots;
 }
 
-std::uint64_t fnv1a(std::uint64_t hash, std::uint32_t value) {
-    for (int b = 0; b < 4; ++b) {
-        hash ^= (value >> (8 * b)) & 0xFFU;
-        hash *= 0x100000001B3ULL;
-    }
-    return hash;
-}
-
 }  // namespace
 
 TurboTables buildTurboTables(std::size_t info_bits, std::size_t air_bits) {
@@ -161,12 +154,12 @@ TurboTables buildTurboTables(std::size_t info_bits, std::size_t air_bits) {
     tables.air_slot.assign(air_bits, 0);
     for (std::size_t c = 0; c < air_bits; ++c)
         tables.air_slot[channel[c]] = coded[c];
-    std::uint64_t hash = 0xCBF29CE484222325ULL;
+    Fnv1a hash;
     for (const std::uint32_t v : tables.interleaver)
-        hash = fnv1a(hash, v);
+        hash.addWord(v);
     for (const std::uint32_t v : tables.air_slot)
-        hash = fnv1a(hash, v);
-    tables.digest = hash;
+        hash.addWord(v);
+    tables.digest = hash.value();
     return tables;
 }
 

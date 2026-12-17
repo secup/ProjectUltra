@@ -6,6 +6,7 @@
 #include <complex>
 #include <numbers>
 
+#include "base/bits.hpp"
 #include "base/units.hpp"
 #include "dsp/cholesky.hpp"
 #include "phy/spread.hpp"
@@ -60,7 +61,7 @@ std::vector<dsp::Complex> chipValues(std::span<const std::uint8_t> air, std::siz
     for (std::size_t slot = 0; slot < slots; ++slot) {
         float symbol = 1.0F;
         if (!spreadPilotSlot(slot)) {
-            symbol = ((air[bit / 8] >> (7U - bit % 8U)) & 1U) != 0U ? -1.0F : 1.0F;
+            symbol = bitOf(air, bit) != 0 ? -1.0F : 1.0F;
             ++bit;
         }
         for (std::size_t c = 0; c < kSpreadSlotChips; ++c) {

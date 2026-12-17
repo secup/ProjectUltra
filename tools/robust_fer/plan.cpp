@@ -37,8 +37,7 @@ std::optional<std::vector<RungCode>> rungsOf(const std::string& list) {
     for (const double value : *values) {
         if (value != std::floor(value) || value < 1.0 || value > kMaxRungCode) return std::nullopt;
         const RungCode code{static_cast<std::uint8_t>(value)};
-        const Rung* rung = rungOfCode(code);
-        if (rung == nullptr || rung->waveform == Waveform::Ofdm) return std::nullopt;
+        if (!isRobust(code)) return std::nullopt;
         if (std::ranges::find(rungs, code) != rungs.end()) return std::nullopt;
         rungs.push_back(code);
     }

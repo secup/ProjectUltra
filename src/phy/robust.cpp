@@ -4,6 +4,7 @@
 #include <array>
 #include <cassert>
 
+#include "base/bits.hpp"
 #include "phy/dpsk.hpp"
 #include "phy/spread.hpp"
 
@@ -26,7 +27,7 @@ std::vector<std::uint8_t> airBitsOf(std::span<const std::uint8_t> air, std::size
     assert(air.size() * 8 >= air_bits);
     std::vector<std::uint8_t> bits(air_bits);
     for (std::size_t i = 0; i < air_bits; ++i)
-        bits[i] = static_cast<std::uint8_t>((air[i / 8] >> (7 - i % 8)) & 1U);
+        bits[i] = static_cast<std::uint8_t>(bitOf(air, i));
     return bits;
 }
 

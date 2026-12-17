@@ -265,7 +265,13 @@ Agents work in small, proven steps, with one owner per module. Speed comes from 
   gcc Debug, both clang sanitizers and macOS Debug, run after the merge on the merged commit, and a
   failure there is fixed forward (the owner's decision, 2026-12-15). The lint belongs on Linux:
   clang-tidy's optional-access check models libstdc++'s `std::optional`, not MSVC's, and some
-  checks depend on the platform's integer widths, so on Windows it misses what CI's lint flags. A
+  checks depend on the platform's integer widths, so on Windows it misses what CI's lint flags.
+  Nor does a Windows clang-tidy report compiler warnings, and MSVC has no `-Wswitch` or
+  missing-field warnings: before pushing from Windows, compile each changed `.cpp` syntax-only
+  with Visual Studio's clang-cl (`clang-cl /std:c++20 /Zs /EHsc -Wswitch
+  -Wmissing-field-initializers -Wmissing-designated-field-initializers` with the include paths,
+  and `/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH` when its clang is older than the STL wants),
+  which reports both as gcc and clang do. A
   local Mac toolchain is not the hosted runner's either (a standard library feature the hosted
   macOS libc++ lacks compiled here). A batch merges when every fast-set job passes on that
   commit, recorded with the SHA on its PRs, and only onto the v2 it was cut from: if v2 moves first,
