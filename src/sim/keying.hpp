@@ -34,6 +34,7 @@ struct KeyingConfig {
 };
 
 struct KeyState {
+    bool keyed;          // the relay is held, including TX lead, VOX attack and hang
     bool on_air;         // this sample of the station's audio reaches the air
     bool receiver_deaf;  // the station's receiver hears nothing
 };

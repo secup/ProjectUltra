@@ -164,6 +164,11 @@ pair may carry a `LevelProfile`, added to its `snr_db` over air time:
 - Keying acts on the radio's audio in air time: after the sending card's clock, before the
   transmitter's ALC.
 
+The optional activity logs passed to Air::run record keying, the open audio gate and
+receiver deafness independently, in half-open air-sample spans per station. A span
+continues across successive advances. The audio gate opens after the lead or attack
+and remains open through VOX hang. Its duration alone does not measure frame time.
+
 ## Sound card and channel server
 
 - A station's software sees its card as a real full-duplex one: `CardClient::period(heard,

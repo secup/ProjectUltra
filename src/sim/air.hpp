@@ -60,6 +60,20 @@ struct LinkTruth {
     LevelProfile level;
 };
 
+// Half-open intervals [begin, end) on the air's master clock. A call ending during
+// a key-down sees the span through the last sample the simulator actually ran.
+struct AirSpan {
+    SampleTime begin;
+    SampleTime end;
+    bool operator==(const AirSpan&) const = default;
+};
+
+struct RadioActivity {
+    std::vector<AirSpan> keyed;
+    std::vector<AirSpan> on_air;  // audio gate open, including silence during VOX hang
+    std::vector<AirSpan> receiver_deaf;
+};
+
 class Air {
    public:
     // clients[i] is station i's software; it must outlive the Air.
@@ -70,7 +84,9 @@ class Air {
     Air& operator=(const Air&) = delete;
 
     // Advances the air by `samples` master-clock samples.
-    void run(SampleTime samples);
+    // Pass one activity log per station to append the radio states. Use the same
+    // logs across advances to continue intervals that cross a block boundary.
+    void run(SampleTime samples, std::span<RadioActivity> activity = {});
 
     SampleTime now() const { return now_; }
 
@@ -92,7 +108,7 @@ class Air {
 
     const Link* link(std::size_t from, std::size_t to) const;
 
-    void runBlock(std::size_t samples);
+    void runBlock(std::size_t samples, std::span<RadioActivity> activity);
 
     std::vector<std::unique_ptr<Station>> stations_;
     std::vector<Link> links_;

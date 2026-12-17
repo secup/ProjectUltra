@@ -11,6 +11,19 @@ namespace ultra::sim {
 
 namespace {
 
+void appendSample(std::vector<AirSpan>& spans, SampleTime at) {
+    if (spans.empty() || spans.back().end != at)
+        spans.push_back({at, at + 1});
+    else
+        ++spans.back().end;
+}
+
+void observe(RadioActivity& activity, KeyState state, SampleTime at) {
+    if (state.keyed) appendSample(activity.keyed, at);
+    if (state.on_air) appendSample(activity.on_air, at);
+    if (state.receiver_deaf) appendSample(activity.receiver_deaf, at);
+}
+
 // The block the air steps per call to every card: the shortest card period, so no card's input
 // buffer, sized for one block of its own period (card.cpp), runs dry.
 std::size_t blockSamples(std::span<const StationConfig> stations) {
@@ -73,16 +86,18 @@ Air::Air(std::span<const StationConfig> stations, std::span<const PairConfig> pa
 
 Air::~Air() = default;
 
-void Air::run(SampleTime samples) {
+void Air::run(SampleTime samples, std::span<RadioActivity> activity) {
+    assert(activity.empty() || activity.size() == stations_.size());
     for (SampleTime left = samples; left > 0;) {
         const auto count = std::min(static_cast<std::size_t>(left), block_);
-        runBlock(count);
+        runBlock(count, activity);
         left -= static_cast<SampleTime>(count);
     }
 }
 
-void Air::runBlock(std::size_t samples) {
-    for (auto& station : stations_) {
+void Air::runBlock(std::size_t samples, std::span<RadioActivity> activity) {
+    for (std::size_t i = 0; i < stations_.size(); ++i) {
+        auto& station = stations_[i];
         station->played.resize(samples);
         station->analytic.resize(samples);
         station->deaf.resize(samples);
@@ -92,6 +107,7 @@ void Air::runBlock(std::size_t samples) {
         for (std::size_t n = 0; n < samples; ++n) {
             const PlayedSample& sample = station->played[n];
             const KeyState state = station->keying.step(sample.audio, sample.ptt);
+            if (!activity.empty()) observe(activity[i], state, now_ + static_cast<SampleTime>(n));
             station->deaf[n] = state.receiver_deaf;
             station->analytic[n] = station->transmitter.step(state.on_air ? sample.audio : 0.0f);
         }

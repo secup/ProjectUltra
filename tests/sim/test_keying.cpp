@@ -16,6 +16,7 @@ struct Span {
 };
 
 struct Trace {
+    Span keyed;
     Span on_air;
     Span deaf;
 };
@@ -32,6 +33,7 @@ Trace run(const KeyingConfig& config, SampleTime start, SampleTime length, Sampl
     for (SampleTime n = 0; n < total; ++n) {
         const bool active = n >= start && n < start + length;
         const KeyState state = keying.step(active ? 0.25f : 0.0f, active);
+        track(trace.keyed, state.keyed, n);
         track(trace.on_air, state.on_air, n);
         track(trace.deaf, state.receiver_deaf, n);
     }
@@ -47,6 +49,7 @@ ULTRA_TEST(pttKeysAfterTheCommandAndTheRelay) {
                               .rx_recovery_s = 0.02};
     const Trace trace = run(config, 1000, 4800, 20000);
     const SampleTime latency = samplesFromSeconds(0.1);
+    CHECK(trace.keyed.begin == 1000 + latency && trace.keyed.end == 5800 + latency);
     CHECK(trace.deaf.begin == 1000 + latency);
     CHECK(trace.on_air.begin == 1000 + latency + samplesFromSeconds(0.015));
     CHECK(trace.on_air.end == 1000 + 4800 + latency);
@@ -66,6 +69,7 @@ ULTRA_TEST(voxLosesItsAttackAndHangs) {
     const Trace trace = run(config, 2000, 4800, 60000);
     const SampleTime last_audio = 2000 + 4800 - 1;
     const SampleTime released = last_audio + samplesFromSeconds(0.5) + 1;
+    CHECK(trace.keyed.begin == 2000 && trace.keyed.end == released);
     CHECK(trace.deaf.begin == 2000);
     CHECK(trace.on_air.begin == 2000 + samplesFromSeconds(0.05));
     CHECK(trace.on_air.end == released);
