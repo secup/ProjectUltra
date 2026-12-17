@@ -801,15 +801,16 @@ geometry). link holds no geometry: it reads lengths through injected functions. 
 6. **Tools** build wideband: transfer_sweep refuses `--geometry`; robust_fer, connect_sweep and
    sync_cost build `kWideChirp` receivers.
 
-### The interface: one band table
+### The interface: a band, and each module's row for it
 
-`base::Band` (`Wide`, `Narrow`) indexes one record per band, `bandOf(Band)`, holding only what
-differs between bands, each field owned by the module that measures it:
+`base::Band` (`Wide`, `Narrow`, `base/band.hpp`) is the enum only: base is the lowest layer and
+holds no other module's types. Each module keeps its own row per band, keyed by `Band`, holding
+only what differs between bands; a caller names the band and never tests for one:
 
-| Field | Owner | Wide | 500 Hz |
+| Row | Owner | Wide | 500 Hz |
 | --- | --- | --- | --- |
-| chirp (`sync::ChirpGeometry`) | sync | `kWideChirp` | `kNarrowChirp` |
-| OFDM geometry | phy | `kWideOfdm` | `kNarrowOfdm` |
+| `sync::chirpOf(Band)` | sync | `kWideChirp` | `kNarrowChirp` |
+| `phy::ofdmOf(Band)` | phy | `kWideOfdm` | `kNarrowOfdm` |
 | robust family (spread chips, DQPSK carriers, 16-FSK tones) | phy | today's | to design |
 | held band and mask channel (Hz) | tx | 300-2700, 2800 | about 1250-1750, 500 |
 
@@ -835,7 +836,7 @@ reproduces today's numbers bit for bit (identity first, like every refactor here
    against the read budget. A call, once open, listens on its band only.
 3. **The band through the session and the data path** (Windows): session's acceptance records
    the heard band; `CallSettings`, `DataSetup` and the setup carry it; engine replaces
-   `kDataOfdmGeometry` by `bandOf(setup.band)` and every `data_geometry.hpp` function takes the
+   `kDataOfdmGeometry` by `phy::ofdmOf(setup.band)` and every `data_geometry.hpp` function takes the
    band; rx's expectations carry it (they already carry the geometry); `kMaxBurstSamples` and
    the duty bound stay one value (window 2 at 500 Hz falls out).
 4. **The tone ACK at 500 Hz:** phy's tone plan (Mac), `ackShapeFor(band, rung)` and its timing
