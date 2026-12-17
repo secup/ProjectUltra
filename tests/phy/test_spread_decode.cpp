@@ -63,12 +63,14 @@ ULTRA_TEST(spreadDriftSearchHoldsAtBothExtremes) {
             test::receiveSpread(modulated(frame, kFrameBits),
                                 {.snr_db = -10.0, .clock_ppm = ppm, .late_ray_samples = 96}, seed);
         std::vector<float> llrs(kFrameBits);
-        demodulator.demodulate(test::spreadReadOf(reception, kSpanPpm), reception.analytic, llrs);
+        const auto read = test::spreadReadOf(reception, kSpanPpm);
+        demodulator.demodulate(read, reception.analytic, llrs);
         std::vector<std::uint8_t> info(kFrameInfoBits / 8);
         const fec::DecodeOutcome outcome =
             codec.decode(llrs, {.accepts = &wire::infoBlockAccepts, .context = &kKey}, info);
         CHECK(outcome.stop == fec::DecodeStop::Accepted && info == frame.block);
-        CHECK_NEAR(demodulator.acquisition().drift_ppm, ppm, resolution_ppm);
+        const auto found = test::acquiredPaths(kFrameBits, read, reception.analytic);
+        CHECK_NEAR(found.drift * 1e6, ppm, resolution_ppm);
     }
 }
 

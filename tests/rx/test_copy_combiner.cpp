@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "base/arq_limits.hpp"
@@ -18,6 +19,24 @@ using test::keep;
 using test::randomBits;
 using test::reception;
 using test::symbolsOf;
+
+namespace {
+
+// Check the production identity test with no shared bits against its null statistic.
+double copyMatchZ(std::span<const float> a, std::span<const float> b) {
+    double agreement = 0.0;
+    double spread = 0.0;
+    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
+        const double product = std::tanh(0.5 * a[i]) * std::tanh(0.5 * b[i]);
+        agreement += product;
+        spread += product * product;
+    }
+    const double z = spread > 0.0 ? agreement / std::sqrt(spread) : 0.0;
+    CHECK(sameCodeword(a, b, 0.0) == (z >= CopyCombiner::kMatchZ));
+    return z;
+}
+
+}  // namespace
 
 // Receptions of different codewords: z is N(0, 1), so a match above kMatchZ is the 1e-4 tail.
 // 400 pairs at a weak 0.3 mean |LLR| and a strong 4: mean within 4 standard errors (0.2),

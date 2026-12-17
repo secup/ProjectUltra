@@ -1,4 +1,4 @@
-// The meter's segmentation over several readings a carrier (phy::segmentedNoise), as the pilots'
+// The meter's segmentation over several readings a carrier (phy::segmentedReading), as the pilots'
 // residuals give them: counts, known parts, the readings' budget.
 
 #include <algorithm>
@@ -47,7 +47,9 @@ ULTRA_TEST(severalReadingsACarrierAreSegmentedByTheirCounts) {
     double flat_mean = 0.0;
     for (std::size_t t = 0; t < kTrials; ++t) {
         const std::vector<double> noise =
-            segmentedNoise(summedReadings(std::vector<double>(59, 1.0), kReadings, random), counts);
+            segmentedReading(summedReadings(std::vector<double>(59, 1.0), kReadings, random),
+                             counts)
+                .noise;
         CHECK(whole(noise, 59));
         if (!whole(noise, 59)) return;
         cut += std::any_of(noise.begin(), noise.end(),
@@ -63,7 +65,7 @@ ULTRA_TEST(severalReadingsACarrierAreSegmentedByTheirCounts) {
     std::vector<double> ratio(59, 0.0);
     for (std::size_t t = 0; t < kTrials; ++t) {
         const std::vector<double> noise =
-            segmentedNoise(summedReadings(step, kReadings, random), counts);
+            segmentedReading(summedReadings(step, kReadings, random), counts).noise;
         CHECK(whole(noise, 59));
         if (!whole(noise, 59)) return;
         for (std::size_t k = 0; k < 59; ++k)
@@ -80,12 +82,13 @@ ULTRA_TEST(aKnownPartIsTakenOutOfTheReading) {
     constexpr std::size_t kReadings = 7;
     const std::vector<std::size_t> counts(59, kReadings);
     const std::vector<double> sums(59, 1.0 * kReadings);
-    const std::vector<double> part = segmentedNoise(sums, counts, std::vector<double>(59, 2.8));
+    const std::vector<double> part =
+        segmentedReading(sums, counts, std::vector<double>(59, 2.8)).noise;
     CHECK(whole(part, 59));
     CHECK(
         std::all_of(part.begin(), part.end(), [](double n) { return std::abs(n - 0.6) < 1e-12; }));
     const std::vector<double> none =
-        segmentedNoise(sums, counts, std::vector<double>(59, 2.0 * kReadings));
+        segmentedReading(sums, counts, std::vector<double>(59, 2.0 * kReadings)).noise;
     CHECK(whole(none, 59));
     CHECK(std::all_of(none.begin(), none.end(), [](double n) { return n == 0.0; }));
 }
@@ -97,20 +100,22 @@ ULTRA_TEST(aKnownPartIsTakenOutOfTheReading) {
 ULTRA_TEST(readingsPastTheBudgetGiveNoReading) {
     const std::vector<double> sums(59, 7.0);
     const std::vector<std::size_t> counts(59, 7);
-    CHECK(segmentedNoise(sums, std::vector<std::size_t>(59, 0)).empty());
-    CHECK(segmentedNoise(sums, std::vector<std::size_t>(58, 7)).empty());
-    CHECK(segmentedNoise(sums, counts, std::vector<double>(59, -1.0)).empty());
+    CHECK(segmentedReading(sums, std::vector<std::size_t>(59, 0)).noise.empty());
+    CHECK(segmentedReading(sums, std::vector<std::size_t>(58, 7)).noise.empty());
+    CHECK(segmentedReading(sums, counts, std::vector<double>(59, -1.0)).noise.empty());
     const std::vector<double> zeros(2, 0.0);
-    CHECK(segmentedNoise(zeros, std::vector<std::size_t>{SIZE_MAX, 1}).empty());
-    CHECK(segmentedNoise(zeros, std::vector<std::size_t>{1, SIZE_MAX}).empty());
+    CHECK(segmentedReading(zeros, std::vector<std::size_t>{SIZE_MAX, 1}).noise.empty());
+    CHECK(segmentedReading(zeros, std::vector<std::size_t>{1, SIZE_MAX}).noise.empty());
     const std::vector<double> two(2, 1.0);
     const std::vector<double> at =
-        segmentedNoise(two, std::vector<std::size_t>{kMaxNoiseReadings - 1, 1});
+        segmentedReading(two, std::vector<std::size_t>{kMaxNoiseReadings - 1, 1}).noise;
     CHECK(whole(at, 2));
-    CHECK(segmentedNoise(two, std::vector<std::size_t>{kMaxNoiseReadings, 1}).empty());
+    CHECK(segmentedReading(two, std::vector<std::size_t>{kMaxNoiseReadings, 1}).noise.empty());
     const double big = std::numeric_limits<double>::max();
-    CHECK(segmentedNoise(std::vector<double>(2, big), std::vector<std::size_t>(2, 1)).empty());
-    CHECK(segmentedNoise(two, std::vector<std::size_t>(2, 1), std::vector<double>(2, big)).empty());
+    CHECK(segmentedReading(std::vector<double>(2, big), std::vector<std::size_t>(2, 1))
+              .noise.empty());
+    CHECK(segmentedReading(two, std::vector<std::size_t>(2, 1), std::vector<double>(2, big))
+              .noise.empty());
 }
 
 // Unequal counts (5-9 readings a carrier, as the pilots fall) and a known part that differs by
@@ -137,7 +142,7 @@ ULTRA_TEST(unequalCountsAndPartsOnFlatNoiseReadFlat) {
                 sums[k] += -(1.0 + part[k]) * std::log(1.0 - random.uniform());
             known[k] = part[k] * static_cast<double>(counts[k]);
         }
-        const std::vector<double> noise = segmentedNoise(sums, counts, known);
+        const std::vector<double> noise = segmentedReading(sums, counts, known).noise;
         CHECK(whole(noise, 59));
         if (!whole(noise, 59)) return;
         cut += std::any_of(noise.begin(), noise.end(),
@@ -158,10 +163,10 @@ ULTRA_TEST(unequalCountsAndPartsOnFlatNoiseReadFlat) {
 ULTRA_TEST(moreCarriersThanTheBudgetGiveNoReading) {
     std::vector<double> sums(kMaxNoiseCarriers + 1, 1.0);
     std::vector<std::size_t> counts(kMaxNoiseCarriers + 1, 1);
-    CHECK(segmentedNoise(sums, counts).empty());
+    CHECK(segmentedReading(sums, counts).noise.empty());
     sums.pop_back();
     counts.pop_back();
-    CHECK(segmentedNoise(sums, counts).size() == kMaxNoiseCarriers);
+    CHECK(segmentedReading(sums, counts).noise.size() == kMaxNoiseCarriers);
 }
 
 }  // namespace ultra::phy

@@ -32,7 +32,7 @@ Built build(const phy::OfdmGeometry& g, std::uint8_t code, std::size_t cells = 2
     const fec::CodeSpec spec = test::ofdmCode(rung, cells);
     return {.tables = phy::ofdmTables({.geometry = g,
                                        .modulation = rung.modulation,
-                                       .pilot_spacing = phy::pilotSpacing(g, rung),
+                                       .pilot_spacing = phy::pilotSpacing(g),
                                        .air_bits = spec.air_bits}),
             .codec = std::make_unique<fec::Codec>(spec)};
 }

@@ -104,7 +104,7 @@ ULTRA_TEST(theDescriptorShapeIsQpskAtTheGeometrysSpacing) {
         const OfdmDescriptorShape d = ofdmDescriptorShape(*g);
         CHECK(d.shape.geometry == *g && d.shape.modulation == Modulation::Qpsk);
         CHECK(d.shape.air_bits == 648 && d.code.air_bits == 648 && d.code.info_bits == 160);
-        CHECK(d.shape.pilot_spacing == phy::pilotSpacing(*g, *rungOfCode(RungCode{8})));
+        CHECK(d.shape.pilot_spacing == phy::pilotSpacing(*g));
         CHECK(fec::isValid(d.code));
     }
 }

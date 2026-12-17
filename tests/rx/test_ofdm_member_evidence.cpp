@@ -46,7 +46,7 @@ struct Member {
         : codec(test::ofdmCode(rung, cells)),
           tables(phy::ofdmTables({.geometry = geometry,
                                   .modulation = rung.modulation,
-                                  .pilot_spacing = phy::pilotSpacing(geometry, rung),
+                                  .pilot_spacing = phy::pilotSpacing(geometry),
                                   .air_bits = codec.spec().air_bits})),
           air(test::ofdmAir(tables, codec, {.dial_hz = dial, .seed = 3})) {}
 

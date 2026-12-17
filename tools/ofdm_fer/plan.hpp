@@ -9,7 +9,6 @@
 #include <string>
 #include <vector>
 
-#include "base/rung.hpp"
 #include "ofdm_fer/frame.hpp"
 #include "phy/ofdm.hpp"
 #include "sim/if_filter.hpp"
@@ -62,8 +61,8 @@ inline std::optional<double> scaleTag(const Plan& plan) {
 // The ITU profile of that name; none for awgn (or an unknown name).
 std::optional<sim::FadingProfile> profileOf(const std::string& name);
 phy::OfdmGeometry geometryOf(const Plan& plan);
-// The rung's pilot spacing: the plan's, or the geometry's own when the plan gives 0.
-std::size_t spacingOf(const Plan& plan, const Rung& rung);
+// A zero override selects the geometry's pilot spacing.
+std::size_t spacingOf(const Plan& plan);
 std::optional<Plan> planOf(int argc, char** argv);
 
 }  // namespace ultra::ofdmfer

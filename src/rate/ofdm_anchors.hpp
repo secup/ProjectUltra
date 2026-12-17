@@ -65,9 +65,4 @@ inline double decodeLogit(const OfdmAnchor& anchor, double x_db, double margin_d
     return slope * (x_db - anchor.fifty_db - margin_db);
 }
 
-// The decode probability: the logistic of decodeLogit.
-inline double decodeProbability(const OfdmAnchor& anchor, double x_db, double margin_db = 0.0) {
-    return 1.0 / (1.0 + std::exp(-decodeLogit(anchor, x_db, margin_db)));
-}
-
 }  // namespace ultra::rate

@@ -18,7 +18,7 @@ OfdmTables memberTables(const OfdmGeometry& geometry, const Rung& rung) {
     const auto bits = static_cast<std::size_t>(bitsPerSymbol(rung.modulation));
     return ofdmTables({.geometry = geometry,
                        .modulation = rung.modulation,
-                       .pilot_spacing = pilotSpacing(geometry, rung),
+                       .pilot_spacing = pilotSpacing(geometry),
                        .air_bits = kOfdmMemberCells * bits});
 }
 
@@ -97,27 +97,20 @@ ULTRA_TEST(anErasedMemberIsDistinctFromAMissingMeasurement) {
     CHECK(ofdmDataEvidence(tables, soft).carriers == 0);
 }
 
-// The first three 8PSK labels are 0, 1, 7. The last label straddles a
-// byte boundary. The first two cells are erased and contribute no power.
+// A noiseless but wrong 8PSK point has no nearest-point error. Keep the transmitted
+// reference in the test, independent of the receiver's decision.
 ULTRA_TEST(hardDecisionsCanHideErrorsTheReferenceSees) {
     const auto tables = memberTables(kWideOfdm, *rungOfCode({8}));
     OfdmSoftCells soft;
     soft.cells.resize(kOfdmMemberCells);
-    std::vector<std::uint8_t> air(tables.shape.air_bits / 8);
-    air[0] = 0b00000111;
-    air[1] = 0b10000000;
     const auto& points = tables.constellation.points;
-    CHECK(std::isnan(ofdmReferenceEvmDb(tables, soft, air)));
-    soft.cells[2] = {.z = points[7] * 2.0F, .g = 2.0F};
-    CHECK(ofdmReferenceEvmDb(tables, soft, air) == std::numeric_limits<double>::infinity());
-    soft.cells[2].z = points[2] * 2.0F;
+    CHECK(std::isnan(ofdmDataEvidence(tables, soft).hard_evm_db));
+    soft.cells[2] = {.z = points[2] * 2.0F, .g = 2.0F};
     const double hard = ofdmDataEvidence(tables, soft).hard_evm_db;
     CHECK(hard == std::numeric_limits<double>::infinity());
-    const double ratio = std::norm(std::complex<double>(points[7])) /
-                         std::norm(std::complex<double>(points[7] - points[2]));
-    CHECK_NEAR(ofdmReferenceEvmDb(tables, soft, air), 10.0 * std::log10(ratio), 0.000001);
-    air.pop_back();
-    CHECK(std::isnan(ofdmReferenceEvmDb(tables, soft, air)));
+    const auto heard = soft.cells[2].z / soft.cells[2].g;
+    const double error = std::norm(std::complex<double>(points[7] - heard));
+    CHECK(error > 0.0);
 }
 
 ULTRA_TEST(aBadMemberLayoutCannotReportPartialEvidence) {

@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <span>
 
 #include "base/rung.hpp"
 #include "phy/ofdm.hpp"
@@ -58,10 +57,5 @@ struct OfdmDataEvidence {
 // statistics give no reading. An EVM without reference energy is NaN, a perfect
 // match +inf. Hard decisions have the same definition on CRC passes and failures.
 OfdmDataEvidence ofdmDataEvidence(const OfdmTables& tables, const OfdmSoftCells& soft);
-
-// Offline calibration only. Use the accepted block re-encoded in packed air order
-// to measure decision bias on the same cells. No reference is needed in service.
-double ofdmReferenceEvmDb(const OfdmTables& tables, const OfdmSoftCells& soft,
-                          std::span<const std::uint8_t> air);
 
 }  // namespace ultra::phy
