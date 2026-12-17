@@ -4,13 +4,17 @@
 #include <stdexcept>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "link/file_stream.hpp"
+#include "phy/robust.hpp"
 #include "rx/data_shape.hpp"
 #include "sweep_common/stations.hpp"
+#include "sync/burst_places.hpp"
 #include "transfer_sweep/ack_claims.hpp"
 #include "tx/ofdm_burst.hpp"
+#include "tx/peak_control.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
 
@@ -27,21 +31,21 @@ constexpr RungCode kHigh{13};
 // One reported frame, at the renderer's actual offsets. Each burst sends the same range.
 void send(std::vector<CallTrace>& records, SampleTime start, RungCode rung) {
     const auto data = rx::ofdmDataShape(engine::kDataOfdmGeometry, rung);
-    if (!data) throw std::logic_error("test needs an OFDM rung");
-    const auto layout = tx::ofdmBurstLayout(data->shape, 1, true);
     CallTrace key{};
     key.kind = TraceKind::KeyedSpan;
     key.key = engine::TraceKey::Data;
     key.begin = start;
     key.scheduled = start;
-    key.at = start + static_cast<SampleTime>(layout.total);
+    key.at = start + engine::dataBurstSamples(rung, 1);
     records.push_back(key);
     CallTrace burst{};
     burst.kind = TraceKind::DataKeyDown;
     burst.rung = rung;
     burst.epoch = 0;
-    burst.flag = true;
-    burst.chirp_at = start + static_cast<SampleTime>(layout.lead);
+    burst.flag = data.has_value();
+    burst.chirp_at = start;
+    if (data)
+        burst.chirp_at += static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, 1, true).lead);
     burst.at = key.at;
     burst.count = 1;
     records.push_back(burst);
@@ -63,6 +67,42 @@ Ceilings limits() {
 }
 
 }  // namespace
+
+// The same transfer crosses down and back up. Each robust burst uses two members
+// so a tail between members or an OFDM descriptor on this side moves a tested edge.
+ULTRA_TEST(aCrossingUsesTheLayoutOfEachTransmittedRung) {
+    for (const RungCode code : kRobustRungCodes) {
+        const auto* rung = rungOfCode(code);
+        CHECK(rung != nullptr);
+        if (!rung) return;
+        const auto shape = rx::robustDataShape(*rung);
+        const auto samples = static_cast<SampleTime>(
+            phy::robustModem(shape.modulation).frame_samples(shape.code.air_bits));
+        std::vector<CallTrace> records;
+        send(records, 0, kLow);
+        const SampleTime start = records.back().at;
+        send(records, start, code);
+        records[4].count = 2;
+        const SampleTime end = start + engine::dataBurstSamples(code, 2);
+        records[3].at = records[4].at = records[5].at = end;
+        auto repeat = records[5];
+        repeat.slot = 1;
+        repeat.flag = true;
+        records.push_back(repeat);
+        send(records, end, kLow);
+        const AuditCall call{{records}, {}, 100, 120.0};
+        const auto sent = sentData(call, true, limits());
+        CHECK(sent.members.size() == 4);
+        if (sent.members.size() != 4) return;
+        const auto first = start + static_cast<SampleTime>(sync::anchorSamples(sync::kWideChirp));
+        CHECK(sent.members[1].begin == first && sent.members[1].end == first + samples);
+        CHECK(sent.members[2].begin == first + samples &&
+              sent.members[2].end == first + 2 * samples);
+        CHECK(sent.members[2].end == end - static_cast<SampleTime>(tx::kPeakControlTailSamples));
+        CHECK(sent.members[3].begin == end + sent.members[0].begin);
+        CHECK(sent.capacity_bytes == 2 * payload(code) + 2 * payload(kLow));
+    }
+}
 
 ULTRA_TEST(theCapacityFollowsEachSentRungAndStopsAtTheLastCompleteFrame) {
     std::vector<CallTrace> records;

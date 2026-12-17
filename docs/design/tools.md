@@ -953,10 +953,13 @@ time. Subtract the scheduled frame start from the actual one, including for a
 closed empty span. Exactly the wire's maximum answer lateness is allowed. A key
 still open at cutoff has no report from which to measure a delay.
 
-For each reported OFDM burst use the transmitter's member positions relative to
-the chirp. Count capacity only for complete frames through the actual end and the
-call cutoff. Each contributes its rung's stream capacity, repeats included. The
-whole delivered file must fit that sum. Its bits divided by the original elapsed
+Use each transmitted rung's member positions relative to its chirp. For OFDM the
+layout includes a descriptor when reported. Robust members start after the wide
+chirp, with a single peak-control tail after the final member. A crossing can
+change both frame lengths and capacity. Count capacity only for complete frames
+through the actual end and the call cutoff. Each contributes its rung's stream
+capacity, repeats included. The whole delivered file must fit that sum.
+Its bits divided by the original elapsed
 seconds must also fit the seed's Shannon ceiling after drawing its channel.
 At a burst's start a member is a duplicate only if the sender already has every
 stream byte acknowledged. A slot repeated within this burst cannot establish that.
@@ -970,6 +973,22 @@ re-cut abandons earlier holes without claiming them. When the sender uses a word
 require exactly one matching transmission between that turn's DATA end and the
 verdict, comparing both clocks on the air. Each newly acknowledged interval must
 belong to that word's claim.
+
+Pair a receiver's settled burst to a unique transmitted chirp within the reply
+guard, on the air clock. For this match advance the sent chirp by the radio
+filter delay from the simulator's first ray. Remove both card buffers from that
+offset since the trace timestamps already account for them. Keep the original
+transmit times for airtime. The two burst counters advance independently. Associate
+reads by slot and, on a decode, check the epoch and the wire sequence number.
+Keep unpaired reads and acceptances visible. The first decoded copy matching an
+acceptance earns the credit, even when a later burst adopts it. Match the call,
+epoch, wire sequence and stream range. Never use an acceptance beyond cutoff.
+
+For each member, duplicate takes precedence, then useful (newly accepted),
+redundant (decoded without a new acceptance), then refused. Count every wire
+refusal for investigation. Only the remaining loss splits at the other radio's
+deaf edges. A frame decoded through partial deafness keeps its whole category.
+Each frame edge starts at the first air sample whose card position reaches it.
 
 #### Paths
 

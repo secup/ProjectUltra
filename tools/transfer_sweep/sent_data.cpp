@@ -4,12 +4,15 @@
 #include <limits>
 #include <stdexcept>
 
+#include "base/rung.hpp"
 #include "engine/data_geometry.hpp"
 #include "link/arq.hpp"
 #include "link/file_stream.hpp"
 #include "rx/data_shape.hpp"
 #include "sweep_common/stations.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/ofdm_burst.hpp"
+#include "tx/peak_control.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
 
@@ -19,19 +22,39 @@ namespace {
 
 using engine::TraceKind;
 
+struct MemberLayout {
+    SampleTime first;  // from the chirp
+    SampleTime stride;
+};
+
+// A crossing can change both the layout and capacity. Read the rung of this transmission.
+MemberLayout layoutOf(const engine::CallTrace& burst) {
+    const auto* rung = rungOfCode(burst.rung);
+    if (!rung) throw std::invalid_argument("unknown DATA rung");
+    if (isOfdm(*rung)) {
+        const auto data = rx::ofdmDataShape(engine::kDataOfdmGeometry, burst.rung);
+        if (!data) throw std::invalid_argument("invalid OFDM shape");
+        const auto layout = tx::ofdmBurstLayout(data->shape, burst.count, burst.flag);
+        return {static_cast<SampleTime>(layout.places.memberStart(0)),
+                static_cast<SampleTime>(layout.places.member_samples)};
+    }
+    // Robust members follow the wide chirp directly. One peak-control tail closes the burst.
+    const auto first = static_cast<SampleTime>(sync::anchorSamples(sync::kWideChirp));
+    return {first, engine::dataBurstSamples(burst.rung, 1) - first -
+                       static_cast<SampleTime>(tx::kPeakControlTailSamples)};
+}
+
 // The engine reports its planned slots even when playout stops early. Only count frames
 // through their last sample, using the same chirp-relative boundaries as the renderer.
 void addBurst(SentData& result, const AuditCall& call, std::size_t index,
               const FileCoverage& known) {
     const auto records = call.sender.records;
     const auto& burst = records[index];
-    const auto data = rx::ofdmDataShape(engine::kDataOfdmGeometry, burst.rung);
-    if (!data || burst.count == 0 || burst.count > link::kMaxWindow ||
+    if (burst.count == 0 || burst.count > link::kMaxWindow ||
         burst.count >= records.size() - index || burst.chirp_at < 0)
         throw std::invalid_argument("invalid DATA report");
-    const auto layout = tx::ofdmBurstLayout(data->shape, burst.count, burst.flag);
-    if (burst.chirp_at >
-        std::numeric_limits<SampleTime>::max() - static_cast<SampleTime>(layout.places.end()))
+    const auto [first, stride] = layoutOf(burst);
+    if (burst.chirp_at > std::numeric_limits<SampleTime>::max() - first - burst.count * stride)
         throw std::invalid_argument("invalid DATA time");
     const auto capacity =
         wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(burst.rung)));
@@ -43,9 +66,8 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
             member.offset >= call.file_bytes + link::kFileHeaderBytes ||
             member.length > call.file_bytes + link::kFileHeaderBytes - member.offset)
             throw std::invalid_argument("invalid DATA member");
-        const auto begin =
-            burst.chirp_at + static_cast<SampleTime>(layout.places.memberStart(slot));
-        const auto end = begin + static_cast<SampleTime>(layout.places.member_samples);
+        const auto begin = burst.chirp_at + first + static_cast<SampleTime>(slot) * stride;
+        const auto end = begin + stride;
         if (end > burst.at || airSeconds(end, call.sender.clock_ppm) > call.elapsed_s) break;
         result.members.push_back(
             {index, index + slot + 1, begin, end, known.holds(member.offset, member.length)});
