@@ -1,0 +1,90 @@
+#include "transfer_sweep/sent_data.hpp"
+
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+#include "engine/data_geometry.hpp"
+#include "link/arq.hpp"
+#include "link/file_stream.hpp"
+#include "rx/data_shape.hpp"
+#include "sweep_common/stations.hpp"
+#include "tx/ofdm_burst.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/info_block.hpp"
+
+namespace ultra::sweep {
+
+namespace {
+
+using engine::TraceKind;
+
+// The engine reports its planned slots even when playout stops early. Only count frames
+// through their last sample, using the same chirp-relative boundaries as the renderer.
+void addBurst(SentData& result, const AuditCall& call, std::size_t index,
+              const FileCoverage& known) {
+    const auto records = call.sender.records;
+    const auto& burst = records[index];
+    const auto data = rx::ofdmDataShape(engine::kDataOfdmGeometry, burst.rung);
+    if (!data || burst.count == 0 || burst.count > link::kMaxWindow ||
+        burst.count >= records.size() - index || burst.chirp_at < 0)
+        throw std::invalid_argument("invalid DATA report");
+    const auto layout = tx::ofdmBurstLayout(data->shape, burst.count, burst.flag);
+    if (burst.chirp_at >
+        std::numeric_limits<SampleTime>::max() - static_cast<SampleTime>(layout.places.end()))
+        throw std::invalid_argument("invalid DATA time");
+    const auto capacity =
+        wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(burst.rung)));
+    for (std::size_t slot = 0; slot < burst.count; ++slot) {
+        const auto& member = records[index + slot + 1];
+        if (member.kind != TraceKind::Member || member.turn != burst.turn ||
+            member.call != burst.call || member.slot != slot || member.at != burst.at ||
+            member.length == 0 || member.length > capacity ||
+            member.offset >= call.file_bytes + link::kFileHeaderBytes ||
+            member.length > call.file_bytes + link::kFileHeaderBytes - member.offset)
+            throw std::invalid_argument("invalid DATA member");
+        const auto begin =
+            burst.chirp_at + static_cast<SampleTime>(layout.places.memberStart(slot));
+        const auto end = begin + static_cast<SampleTime>(layout.places.member_samples);
+        if (end > burst.at || airSeconds(end, call.sender.clock_ppm) > call.elapsed_s) break;
+        result.members.push_back(
+            {index, index + slot + 1, begin, end, known.holds(member.offset, member.length)});
+        result.capacity_bytes += capacity;
+    }
+}
+
+}  // namespace
+
+SentData sentData(const AuditCall& call, bool delivered, const Ceilings& limits) {
+    if (call.file_bytes == 0 || call.file_bytes > link::kMaxFileBytes ||
+        !std::isfinite(call.elapsed_s) || call.elapsed_s <= 0 ||
+        !std::isfinite(limits.shannon_bps) || limits.shannon_bps <= 0)
+        throw std::invalid_argument("invalid call bounds");
+    SentData result;
+    const auto records = call.sender.records;
+    FileCoverage known(call.file_bytes);
+    std::size_t next = 0;
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        const auto& burst = records[i];
+        if (burst.kind != TraceKind::DataKeyDown) continue;
+        if (i == 0 || records[i - 1].kind != TraceKind::KeyedSpan ||
+            records[i - 1].key != engine::TraceKey::Data || records[i - 1].at != burst.at ||
+            records[i - 1].call != burst.call || records[i - 1].begin < 0)
+            throw std::invalid_argument("missing DATA span");
+        const SampleTime start = records[i - 1].begin;
+        if (airSeconds(start, call.sender.clock_ppm) >= call.elapsed_s) break;
+        while (next < i && records[next].at < start) {
+            const auto& record = records[next++];
+            if (record.kind == TraceKind::Acknowledged &&
+                !known.acknowledge(record.offset, record.length))
+                throw std::invalid_argument("invalid acknowledged range");
+        }
+        addBurst(result, call, i, known);
+    }
+    const auto bytes = delivered ? call.file_bytes : 0;
+    result.over_capacity = bytes > result.capacity_bytes;
+    result.over_shannon = 8.0 * static_cast<double>(bytes) / call.elapsed_s > limits.shannon_bps;
+    return result;
+}
+
+}  // namespace ultra::sweep

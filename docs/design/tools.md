@@ -953,6 +953,24 @@ time. Subtract the scheduled frame start from the actual one, including for a
 closed empty span. Exactly the wire's maximum answer lateness is allowed. A key
 still open at cutoff has no report from which to measure a delay.
 
+For each reported OFDM burst use the transmitter's member positions relative to
+the chirp. Count capacity only for complete frames through the actual end and the
+call cutoff. Each contributes its rung's stream capacity, repeats included. The
+whole delivered file must fit that sum. Its bits divided by the original elapsed
+seconds must also fit the seed's Shannon ceiling after drawing its channel.
+At a burst's start a member is a duplicate only if the sender already has every
+stream byte acknowledged. A slot repeated within this burst cannot establish that.
+
+Check every ACK as sent, including replies the sender missed. At its frame start
+take the union of earlier Accepted ranges on the receiver clock. It includes
+out-of-order pieces and the stream header. Covered can lag across a hole. A staged
+frame counts at adoption. Unwrap the ACK's group against the sent frames of its
+epoch and check the cumulative prefix and each mask bit against that union. A
+re-cut abandons earlier holes without claiming them. When the sender uses a word,
+require exactly one matching transmission between that turn's DATA end and the
+verdict, comparing both clocks on the air. Each newly acknowledged interval must
+belong to that word's claim.
+
 #### Paths
 
 A whole call's two directions are set apart, for A/Bs whose effect depends on which way a frame
