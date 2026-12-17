@@ -40,6 +40,9 @@ struct Plan {
     // without and with a clip at C x the envelope RMS; SNR is then the channel SNR (PEP over the
     // noise in 3 kHz). tx_taps: the in-band filter both arms go through.
     std::optional<double> tx_clip;
+    // --tx-clip station: one arm, each rung as the station sends it (tx::ofdmAirSettings: its held
+    // clip, limit and band), on the same channel SNR scale.
+    bool tx_station = false;
     // --frame-cells N: the codeword's data cells, a tool-only comparison; none: phy's 2592.
     std::optional<std::size_t> frame_cells;
     std::optional<std::size_t> observations;  // --observations: each cell's budget (phy's 32)
