@@ -112,13 +112,11 @@ ChirpCorrelator::ChirpCorrelator(const ChirpGeometry& geometry, const Filters& f
     arithmetic_floor_ = time_bandwidth_ * eps * eps * std::log2(fft_length);
 }
 
-ChirpStatistic ChirpCorrelator::step(float sample, ChirpCorrelations* matched) {
+ChirpStatistic ChirpCorrelator::step(float sample) {
     const dsp::Complex band = band_.step(dsp::Complex(sample, 0.0f));
     const Energies energies = updateEnergies(band);
-    const ChirpCorrelations outputs{up_.step(band), down_.step(band)};
-    if (matched) *matched = outputs;
-    const double up = std::norm(std::complex<double>(outputs.up));
-    const double down = std::norm(std::complex<double>(outputs.down));
+    const double up = std::norm(std::complex<double>(up_.step(band)));
+    const double down = std::norm(std::complex<double>(down_.step(band)));
     const double energy = energies.window + arithmetic_floor_ * energies.span;
     const double scale = energy > 0.0 ? time_bandwidth_ / (energy * template_energy_) : 0.0;
     return {.position = now_++ - lag_,

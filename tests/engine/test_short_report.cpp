@@ -67,7 +67,7 @@ Capture captureCall(const StationSettings& settings, ChirpOrder order, int ppm, 
 // Neither may borrow samples from the next callback or a recording's finish().
 void checkReport(const StationSettings& settings, const Capture& heard, ChirpOrder order,
                  SampleTime period) {
-    sync::ChirpDetector detector(sync::kWideChirp, 1.0, {}, shortCallReportLag(settings));
+    sync::ChirpDetector detector(sync::kWideChirp, 1.0, shortCallReportLag(settings));
     std::vector<sync::ChirpDetection> found;
     StationCore station(settings);
     std::vector<float> played(static_cast<std::size_t>(period));

@@ -29,7 +29,7 @@ namespace {
 // reportLag() of its start.
 std::vector<ChirpDetection> detectOnTime(const std::vector<float>& audio,
                                          std::optional<SampleTime> max_report_lag) {
-    ChirpDetector detector(kWideChirp, 1.0, {}, max_report_lag);
+    ChirpDetector detector(kWideChirp, 1.0, max_report_lag);
     std::vector<ChirpDetection> found;
     for (std::size_t at = 0; at < audio.size(); ++at) {
         const std::size_t before = found.size();
@@ -115,7 +115,7 @@ ULTRA_TEST(aBoundedReportLagFindsTheSameChirpsSooner) {
     if (!within) return;
     const SampleTime bounded = *within;
     CHECK(bounded == unbounded - 32768);  // a block of 41,537 samples becomes 8,769
-    CHECK(ChirpDetector(kWideChirp, 1.0, {}, bounded).reportLag() == bounded);
+    CHECK(ChirpDetector(kWideChirp, 1.0, bounded).reportLag() == bounded);
     CHECK(ChirpDetector::reportLagWithin(kWideChirp, bounded) == within);
     CHECK(!ChirpDetector::reportLagWithin(kWideChirp, bounded - 1).has_value());
     CHECK(ChirpDetector::reportLagWithin(kWideChirp, unbounded) == unbounded);
