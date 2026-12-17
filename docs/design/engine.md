@@ -461,6 +461,100 @@ What that costs:
    VOX. At R = 0 every engine test is unchanged. The longest VOX lead-in the envelope allows
    carries a transfer both ways, robust and OFDM, every ACK answered and no frame failed.
 
+### Streaming a burst
+
+**Built in S4a-2** (`engine/burst_pump`, `StationCore::Impl::dataKeyDown`; tests in
+`test_burst_pump.cpp`, `test_station_stream.cpp`). An OFDM data burst is never rendered whole
+before it keys. Its key-down is made for the burst's announced length (asserted equal to the
+descriptor's `dataBurstSamples`), its lead-in published, and a `BurstPump` renders its frames one
+at a time (`tx::OfdmJobFeed`: the head, then the members, through the render cache) into a
+`tx::BurstStream`, handing each certified core to the key-down's audio, at keying and at every
+control step until the burst is out or stopped.
+
+- **A step's render** (one path, Inline and Threads). Each call renders while the render's
+  position (the card's under Threads, the modelled card's Inline) is inside the step, `now` plus a
+  period, then returns; the next step goes on from there. So the key-down reaches Playout at the
+  step that keys it with its first cores, and a later member's render never holds the burst back
+  from the card. Inline's renders follow one another as in one call (the modelled clock carries
+  over), so its logs are the batch timeline's: the stream A/B below re-ran byte-identical (28 of 28
+  files). Rendering a frame only when the card needs it would not do: a station rendering slower
+  than air time loses the lead its first frames build.
+
+- **When the frames may start** (`streamedFramesReady`): every core c must be released a margin
+  (two periods: a control step and the card's) before the card reaches it, after rendering the
+  frames through its end plus the stream's lookahead (`tx::streamLookahead`) at a frame's render
+  bound each from the decision. The frames' start is the latest of those over the cores. No new
+  parameter: the lookahead comes from the taps, the bound from the settings or the measurement.
+- **The deadline.** Before each render the pump checks that the released audio outlasts the
+  render and the margin; if not, it appends the stream's armed stop (precomputed: free) and
+  closes the key-down. The card never finds a sample missing; a key-down closed before its first
+  core ends cleanly with an empty frame span (audio.md), its VOX lead-in played whole. A shutdown
+  ends a stalled render's wait.
+- **A missed head moves the start** (Mac). Until Playout has the key-down nothing is on the air and
+  the peer expects the burst anywhere inside the answer envelope, so a head that cannot be ready by
+  the planned start is no reason to give the turn up. The pump reports where it missed
+  (`BurstPump::missedStart`), and the station replans from there with the same formula
+  (`streamedFramesReady` from that position, its head term position + bound + margin), the key-down
+  remade (a VOX lead-in grows to fill the wait), within the envelope (`streamedStart`); past it the
+  burst stops at its lead-in and reports `RenderLate`. Once Playout has it (`commit`) a missed
+  deadline stops the burst: its frames must stay contiguous. The first step always renders the
+  head, so no frame-0 deadline is left after the hand-over. Measured under load
+  (`test_station_stream_threads.cpp`, five runs at once beside a full build and ctest): the control
+  thread reaches the burst a period or more after its decision, and 10 of 50 runs stopped their
+  first burst before its head (the learned bound then never saw the planted stall); replanned,
+  50 of 50 pass. Inline never misses its head (its render clock starts at the decision), so its logs are
+  unchanged.
+- **A stop teaches what its frame had cost.** The learned bound is a frame's render, so a stop adds
+  the time since the previous render ended (since the decision at the head): a frame not done by
+  then cost at least that, a late control thread included.
+- **The turn is the announced one.** A stopped burst's span up to its announced end
+  (`KeyDownReport::planned_end`) is still this station's turn: the peer heard the descriptor and
+  waits for that end. The ACK window opens there and nothing of ours keys before it
+  (`turn_held_until`), a hang-up's Disconnect included.
+- **The render bound is learned** (Mac). Each burst is scheduled at the larger of the declared
+  `frame_render_bound` and the longest frame render the last burst measured (the card's clock under
+  Threads, to within a period; `RenderCosts` Inline; `StationCore::streamedFrameBound`). The last burst's, not the
+  session's worst: a steady slowdown costs one stopped burst, a one-off stall one burst's lead,
+  and a machine fast again is scheduled at the declaration on the next burst.
+- **Within the answer envelope.** The lead is held within `renderAllowance`, the render the
+  protocol's envelope leaves an answer (72,000 samples less the path's other terms). A learned
+  bound that would pass it is a configuration fault: the burst starts at the latest legal time and
+  stops where it falls behind, `RenderLate` is emitted and `underruns()` counts it.
+- **Inline's model** (`StationSettings::render_costs`): `RenderCosts::frame`, what one frame's
+  render takes this machine (only `>= 0` checked: a slower machine than declared is the fault being
+  modelled), and a harness's `RenderStall` (one frame of one burst). Threads ignores both.
+
+Measured at rung 5, 9000 B (`test_station_stream.cpp`): twice the declared cost streams every
+burst whole; three times stops the first burst after its head and every later burst goes whole at
+the learned bound; a head stalled three times costs the next burst its lead and the one after is
+back at the declaration; a member stalled 10 s stops its burst part-way, the next is RenderLate and
+sends nothing, the one after is back. A steady slowdown cannot stop a burst part-way: after the
+head each member adds about five times the bound in air, so a render that keeps up with the first
+frames keeps up with the rest; only a stall does.
+
+In Threads (`test_station_stream_threads.cpp`, two threaded stations over sim::Air paced to the
+wall clock, cards that never wait for their stations): a head stalled three times the bound on the
+card's clock stops its burst, the next is scheduled at the measured render and goes whole, and the
+bound is back at the declaration after it; no underrun, no dropped sample. A member stalled 2 s
+on the card's clock, past the answer envelope, stops nothing: the burst is on the card before the
+stall ends and starts 13,440 samples after A's Connected. Handed over only once rendered whole, it
+started 144,240 after, past the envelope (Playout keys a late key-down at once, and the transfer
+still completes: only the start shows it). The trace now carries it: each `KeyedSpan` records
+the frames' scheduled start beside their start (audio.md, The late key), so a late key is read,
+not inferred. Inline none is late (`test_call_trace.cpp`); under Threads every one stays inside
+the answer envelope (both threaded tests).
+
+The A/B against the batch burst (`transfer_sweep --arm hold`, seeds 75801-75805, 9000 bytes,
+rungs 4 and 9 at AWGN 20 and Good 20): every call delivered in both builds (20 of 20 each). Each
+streamed burst starts 9,120-9,840 samples (about 0.2 s) later: the lead its frames wait for at
+the slowest station's render (`kSlowestStationRenderCosts`, the declared bound), against a batch
+build whose gate stations render in no time (R = 0). Per call: rung 4 118.85 to 119.83 s (-0.8 %
+goodput), rung 9 AWGN 36.44 to 36.63 s. That 0.2 s a burst is the declared bound's price, and it
+shrinks when a faster station declares its own bound; a batch burst rendered whole at the same
+cost waits about 3.5 s (13 members and its head at 12,000 samples each) before it keys. Rung 9
+Good's mean (1195 to 1254 bps) moved only because seed 4's fade outcome moved with the timing
+(77.6 to 57.4 s): fade timing, not a gain; its other seeds are 0.38 s longer.
+
 **The budget.** For a period P, the proposed `answerLateness` is the sum of input and
 output latencies, receiver step, analytic lag, decode bound, two periods and
 `max(R, key_up)`. One period covers the decision and one covers the output boundary.

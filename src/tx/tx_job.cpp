@@ -42,23 +42,26 @@ std::vector<float> voxLeadIn(std::size_t samples, double peak) {
 
 namespace {
 
-// An OfdmBurst job's audio (ofdmBurst, or the cache's burst): every frame one member of the job's
-// rung and geometry.
-std::vector<float> ofdmBurstAudio(const TxJob& job, double peak, OfdmRenderCache* cache) {
+OfdmJobFrames ofdmJobFrames(const TxJob& job) {
     assert(job.geometry != nullptr);
     const std::size_t air_bits = job.frames.front().air_bits;
     const std::optional<phy::OfdmShape> shape = phy::ofdmShape(*job.geometry, job.rung, air_bits);
     assert(shape);
-    const phy::OfdmTables tables = phy::ofdmTables(*shape);
-    std::vector<std::vector<std::uint8_t>> airs;
-    airs.reserve(job.frames.size());
+    OfdmJobFrames out{.tables = phy::ofdmTables(*shape), .airs = {}};
+    out.airs.reserve(job.frames.size());
     for (const TxFrame& frame : job.frames) {
         assert(frame.air_bits == air_bits);
-        airs.push_back(frame.air);
+        out.airs.push_back(frame.air);
     }
-    const OfdmBurstAirs burst_airs{.descriptor = job.descriptor_air, .members = airs};
-    if (cache != nullptr) return cache->burst(tables, job.rung, burst_airs, job.order).samples;
-    return ofdmBurst(tables, job.rung, burst_airs, job.order, peak).samples;
+    return out;
+}
+
+// An OfdmBurst job's audio (ofdmBurst, or the cache's burst).
+std::vector<float> ofdmBurstAudio(const TxJob& job, double peak, OfdmRenderCache* cache) {
+    const OfdmJobFrames f = ofdmJobFrames(job);
+    const OfdmBurstAirs burst_airs{.descriptor = job.descriptor_air, .members = f.airs};
+    if (cache != nullptr) return cache->burst(f.tables, job.rung, burst_airs, job.order).samples;
+    return ofdmBurst(f.tables, job.rung, burst_airs, job.order, peak).samples;
 }
 
 }  // namespace
@@ -70,6 +73,41 @@ std::vector<float> renderJob(const TxJob& job, std::size_t lead_in, OfdmRenderCa
     const std::vector<float> rendered = ofdmBurstAudio(job, cache.peak(), &cache);
     audio.insert(audio.end(), rendered.begin(), rendered.end());
     return audio;
+}
+
+OfdmJobFeed::OfdmJobFeed(const TxJob& job, OfdmRenderCache& cache)
+    : OfdmJobFeed(job, cache, ofdmJobFrames(job)) {}
+
+OfdmJobFeed::OfdmJobFeed(const TxJob& job, OfdmRenderCache& cache, OfdmJobFrames frames)
+    : tables_(std::move(frames.tables)),
+      rung_(job.rung),
+      airs_(std::move(frames.airs)),
+      descriptor_(job.descriptor_air),
+      order_(job.order),
+      job_geometry_(job.geometry),
+      cache_(&cache) {
+    assert(job.shape == TxShape::OfdmBurst && !job.frames.empty());
+    const bool descriptor = !descriptor_.empty();
+    const OfdmBurstLayout layout = ofdmBurstLayout(tables_.shape, airs_.size(), descriptor);
+    // The head carries member 0 when there is no descriptor; the last frame ends at the whole.
+    for (std::size_t k = descriptor ? 0 : 1; k <= airs_.size(); ++k)
+        frame_ends_.push_back(layout.lead + layout.places.memberStart(k));
+    frame_ends_.back() = layout.total;
+    cache_->beginBurst();
+}
+
+double OfdmJobFeed::peak() const {
+    return cache_->peak();
+}
+
+OfdmFrameOnAir OfdmJobFeed::next() {
+    assert(!done());
+    const std::size_t k = next_++;
+    if (k == 0)
+        return cache_->head(tables_, rung_, {.descriptor = descriptor_, .members = airs_}, order_);
+    // Frame k is member k - 1 after a descriptor's head, member k after a head that carries member
+    // 0.
+    return cache_->member(tables_, rung_, airs_[descriptor_.empty() ? k : k - 1]);
 }
 
 std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in) {

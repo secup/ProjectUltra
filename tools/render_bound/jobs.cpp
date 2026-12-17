@@ -139,6 +139,7 @@ std::int64_t timed(std::unique_ptr<audio::KeyDownAudio>& kept, bool vox, std::si
     const auto start = std::chrono::steady_clock::now();
     audio::KeyDown key_down{.not_before = 0,
                             .frames_ready = 0,
+                            .decided = 0,
                             .lead_in = lead_in,
                             .audio = std::make_unique<audio::KeyDownAudio>(render())};
     const audio::KeyDownAudio* audio = key_down.audio.get();
