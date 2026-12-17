@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "ofdm_fer/genie.hpp"
 #include "phy/ofdm_soft_data.hpp"
 
@@ -113,7 +114,7 @@ std::vector<double> reliabilityOf(const phy::OfdmTables& tables, const fec::Code
     for (std::size_t a = 0; a < tables.shape.air_bits; ++a) {
         if (!std::isfinite(read.posterior[a]) || !std::isfinite(read.llrs[a])) continue;
         const double l = scaledExtrinsic(read.posterior[a], read.llrs[a], scale);
-        const double truth = ((air[a / 8] >> (7 - a % 8)) & 1U) != 0 ? -1.0 : 1.0;
+        const double truth = bitOf(air, a) != 0 ? -1.0 : 1.0;
         const double magnitude = std::abs(l);
         double* sums = &bins[kReliabilitySums * reliabilityBin(magnitude)];
         sums[0] += 1.0;

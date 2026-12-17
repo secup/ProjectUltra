@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "base/fnv1a.hpp"
 #include "base/splitmix64.hpp"
 
 namespace ultra::sim {
@@ -14,12 +15,10 @@ std::uint64_t rotl(std::uint64_t x, int k) {
 
 // FNV-1a: a stream name's hash, mixed into the parent seed.
 std::uint64_t hashName(std::string_view name) {
-    std::uint64_t hash = 0xcbf29ce484222325ULL;
-    for (const char c : name) {
-        hash ^= static_cast<unsigned char>(c);
-        hash *= 0x100000001b3ULL;
-    }
-    return hash;
+    Fnv1a hash;
+    for (const char c : name)
+        hash.add(static_cast<std::uint8_t>(c));
+    return hash.value();
 }
 
 }  // namespace

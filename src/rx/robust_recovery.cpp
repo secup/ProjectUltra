@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "phy/robust.hpp"
 #include "rx/robust_receiver.hpp"
 
@@ -51,7 +52,7 @@ void RobustReceiver::releaseCopies(std::size_t epoch, std::size_t shape,
     codecs_[shape].encode(info, air);
     std::vector<float> certain(code.air_bits);
     for (std::size_t i = 0; i < certain.size(); ++i)
-        certain[i] = ((air[i / 8] >> (7 - i % 8)) & 1U) != 0 ? -kCertainLlr : kCertainLlr;
+        certain[i] = bitOf(air, i) != 0 ? -kCertainLlr : kCertainLlr;
     combiner_.forgetCopiesOf(shape, epoch, certain);
 }
 

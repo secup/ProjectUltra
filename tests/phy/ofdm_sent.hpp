@@ -10,6 +10,7 @@
 #include <span>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "dsp/fft.hpp"
 #include "phy/ofdm.hpp"
 #include "sim/random.hpp"
@@ -70,7 +71,8 @@ inline dsp::Complex sentCell(const OfdmTables& tables, std::span<const std::uint
         return knownCell(tables.constellation, data, c, pilot);
     std::size_t label = 0;
     for (std::size_t b = index * bits; b < (index + 1) * bits; ++b)
-        label = (label << 1U) | (b < tables.shape.air_bits ? (air[b / 8] >> (7 - b % 8)) & 1U : 0U);
+        label =
+            (label << 1U) | (b < tables.shape.air_bits ? static_cast<unsigned>(bitOf(air, b)) : 0U);
     return tables.constellation.points[label];
 }
 

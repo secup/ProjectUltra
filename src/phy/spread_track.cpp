@@ -4,6 +4,7 @@
 // error variance for the soft bits.
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -188,10 +189,7 @@ double observationRate(const Code& code, const Track& track) {
 }
 
 std::size_t fftLengthFor(std::size_t slots) {
-    std::size_t length = 1;
-    while (length < 2 * slots)
-        length *= 2;
-    return length;
+    return std::bit_ceil(2 * slots);
 }
 
 // Every slot's path outputs de-rotated by the residual CFO, and their least-squares gains.

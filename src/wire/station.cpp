@@ -4,14 +4,14 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "base/bits.hpp"
+#include "base/fnv1a.hpp"
 #include "base/splitmix64.hpp"
 
 namespace ultra::wire {
 
 namespace {
 
-constexpr std::uint64_t kFnvOffset = 0xCBF29CE484222325ULL;
-constexpr std::uint64_t kFnvPrime = 0x100000001B3ULL;
 constexpr std::uint32_t kHashMask = 0xFFFFFF;
 
 char upper(char c) {
@@ -86,7 +86,7 @@ unsigned getBits(std::span<const std::uint8_t> bytes, std::size_t at, unsigned b
     unsigned value = 0;
     for (unsigned i = 0; i < bits; ++i) {
         const std::size_t bit = at + i;
-        value = (value << 1) | ((bytes[bit / 8] >> (7 - bit % 8)) & 1U);
+        value = (value << 1) | static_cast<unsigned>(bitOf(bytes, bit));
     }
     return value;
 }
@@ -120,14 +120,11 @@ namespace {
 
 // FNV-1a over the characters (the padding included, so the length counts) and the SSID.
 std::uint64_t callsignFnv(const Callsign& callsign) {
-    std::uint64_t fnv = kFnvOffset;
-    for (const char c : callsign.chars) {
-        fnv ^= static_cast<std::uint8_t>(c);
-        fnv *= kFnvPrime;
-    }
-    fnv ^= callsign.ssid;
-    fnv *= kFnvPrime;
-    return fnv;
+    Fnv1a fnv;
+    for (const char c : callsign.chars)
+        fnv.add(static_cast<std::uint8_t>(c));
+    fnv.add(callsign.ssid);
+    return fnv.value();
 }
 
 // Tags the callsign key's finaliser input apart from the hash's: the two are distinct SplitMix64

@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "base/bits.hpp"
+
 namespace ultra::ofdmfer {
 
 namespace {
@@ -17,7 +19,7 @@ std::size_t labelOf(std::span<const std::uint8_t> air, std::size_t air_bits, std
     std::size_t label = 0;
     for (std::size_t b = 0; b < bits; ++b) {
         const std::size_t bit = d * bits + b;
-        const bool one = bit < air_bits && ((air[bit / 8] >> (7 - bit % 8)) & 1U) != 0;
+        const bool one = bit < air_bits && bitOf(air, bit) != 0;
         label = (label << 1U) | (one ? 1U : 0U);
     }
     return label;

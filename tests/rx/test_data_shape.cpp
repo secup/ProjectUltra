@@ -7,6 +7,7 @@
 #include <span>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "fec/codec.hpp"
@@ -82,7 +83,7 @@ bool roundTrips(const fec::CodeSpec& code) {
     codec.encode(info, air);
     std::vector<fec::Llr> llrs(code.air_bits);
     for (std::size_t a = 0; a < llrs.size(); ++a)
-        llrs[a] = ((air[a / 8] >> (7U - a % 8U)) & 1U) != 0U ? -4.0F : 4.0F;
+        llrs[a] = bitOf(air, a) != 0 ? -4.0F : 4.0F;
     std::vector<std::uint8_t> decoded(info.size());
     const fec::DecodeOutcome outcome =
         codec.decode(llrs, {.accepts = &sameBlock, .context = &info}, decoded);

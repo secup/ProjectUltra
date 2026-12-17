@@ -7,6 +7,7 @@
 #include <span>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/splitmix64.hpp"
 #include "phy/ofdm.hpp"
 
@@ -150,8 +151,7 @@ void ofdmModulate(const OfdmTables& tables, std::span<const std::uint8_t> air, d
             }
             std::size_t label = 0;
             for (std::size_t b = 0; b < bits; ++b, ++next_bit) {
-                const bool one = next_bit < shape.air_bits &&
-                                 ((air[next_bit / 8] >> (7 - next_bit % 8)) & 1U) != 0;
+                const bool one = next_bit < shape.air_bits && bitOf(air, next_bit) != 0;
                 label = (label << 1U) | (one ? 1U : 0U);
             }
             cells[carrier] = tables.constellation.points[label];
