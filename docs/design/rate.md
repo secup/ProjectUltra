@@ -985,11 +985,22 @@ call start at a measured rung.
   - The OFDM side's own rungs keep their per-carrier reduction (`OfdmReducer`); only the
     crossing reads an aggregate carrier SNR, because the robust frame has no per-carrier
     information to give.
-- **Which controller runs.** The receiver's controller is the settled rung's side. A descriptor
-  or robust frame settling a rung of the other side hands over: the new side's controller starts
-  with that rung as its first, its window empty (the other side's readings are of another
-  waveform's shape). The sender's own step-down after two unheard windows goes from rung 4 to 3
-  (link.md); the receiver follows the settled rung.
+- **A call has no type.** The side (robust or OFDM) is the current rung's, wherever it is
+  needed: the sender's floor is rung 1 on every call, any catalog rung is obeyable, and the
+  sender's own step-down after two unheard windows continues one rung at a time across the
+  boundary (4 to 3) and on down. Whether one rung per two unheard windows crosses fast enough from a
+  high rung (from 13 the crossing takes 20 windows; v1 crossed in one round) is measured: the turns
+  to cross on the lost-ACK cells, before any jump is considered.
+- **Both controllers live for the whole call.** The receiver's active controller is the settled
+  rung's side; a descriptor or robust frame settling a rung of the other side switches the active
+  one. Only the newly active side's window resets (the other side's readings are of another
+  waveform's shape); its waits and back-off are kept.
+- **A crossing up that does not hold is a failed climb.** A drop back across the boundary before
+  the OFDM side has held a full window of its own (4 bursts, the span its ranking needs) doubles
+  rung 4's wait on the robust side (1, 2, 4 .. 16 bursts), even though the bursts at 4 carried;
+  holding that window clears it. Without it the boundary can cycle: the robust side reads rung 4
+  on an aggregate carrier SNR, the OFDM side drops on its per-carrier reduction, and each lap costs
+  an anchor and a re-cut.
 
 ### Measured values (tuning, not a decision)
 
@@ -1010,10 +1021,10 @@ call start at a measured rung.
   `shift(spread, modem(r))` on r's carrier curve and takes the rung with the most expected
   goodput (full rate times the odds). One reading is one look: the pick then climbs and drops
   as the controllers do. It replaces `CallSettings::data_rung`.
-- **Carried in the reply.** The answerer picks for data toward it from the Connect and names it
-  in the ConnectAck's rung; the caller picks for data toward it from the ConnectAck and names it
-  in its first ACK of the call. A pick lost or absent leaves the sender at the call's robust first
-  rung, as today.
+- **Carried in the reply.** The answerer, the data's receiver (the engine's only direction,
+  caller to answerer), picks from the Connect and names it in the ConnectAck's rung; a pick lost or
+  absent leaves the sender at the call's robust first rung, as today. Data toward the caller is
+  not in S6.
 - `rate::connectPick(reading, full_rate) -> RungCode`, beside `shortAnswerRung`: a short call
   already names its rung from frame 3's information; the long call's pick reads its own frame
   the same way.
@@ -1030,9 +1041,14 @@ call start at a measured rung.
 - **Mac (rate, rx, tools):** the shift and curve measurement, `decodeOdds` across the boundary,
   each controller's neighbour across it, `connectPick`, dual listen, transfer_sweep `--rung auto`
   (the pick) and the crossing cells in the S5a plan.
-- **Windows (engine, link, session):** `DataReceiver` handing over between the controllers,
-  `obeyable` accepting a crossing, `floorRung` 3 on an OFDM call, the anchor after a crossing up,
-  probation, `RungCommander`'s mark and parity at a crossing, the pick in ConnectAck and the
-  first ACK.
+- **Windows (engine, link, session):** `DataReceiver` owning both controllers with an active
+  side and the failed-climb carry-over, `DataSender` with no call-type floor (rung 1) and any
+  catalog rung obeyable, probation (the first missing ACK after a crossing up steps back, its count
+  traced), `RungCommander`'s mark and parity at a crossing (the mark flips at a change touching a
+  robust rung, already the rule), the pick in ConnectAck in place of `CallSettings::data_rung`.
+  The anchor after a crossing up is written and tested as a trace fact now; every OFDM burst
+  carries the anchor until S7, so it bites from S7.
 - Tests before a station changes: a crossing down and back on a level step, a lost crossing
-  command, a lost first OFDM burst after a crossing up (probation), a pick lost in the ConnectAck.
+  command, a lost first OFDM burst after a crossing up (probation), a pick lost in the ConnectAck,
+  and on a stationary channel clearly on one side of the boundary at most one crossing per call
+  (near it, no more tries than the robust back-off allows).
