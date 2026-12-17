@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -60,10 +61,11 @@ std::string rungHistogram(std::span<const Record> records);
 // bursts in order (engine::TraceKind::Settled): each at its descriptor's rung, else the rung its
 // members were read at; a burst with neither is left out. A climb is a burst at a higher rung than
 // the burst before it, a drop one at a lower. A run (a rung's bursts in a row) serves the file
-// bytes its bursts delivered (Covered) over the time from its first settled burst to the next
-// run's. A climb fails when the next move drops from its rung and its run served less than the run
-// it left: it did not pay. A repeated climb goes back to a rung where one failed. These are what
-// the bound and C_retry answer to.
+// bytes its bursts newly delivered (Covered, through one FileCoverage for the call: the stream's
+// header and a range repeated after a re-cut are no file bytes) over the time from its first
+// settled burst to the next run's. A climb fails when the next move drops from its rung and its run
+// served less than the run it left: it did not pay. A repeated climb goes back to a rung where one
+// failed. These are what the bound and C_retry answer to.
 struct Climbs {
     int climbs = 0;
     int failed = 0;
@@ -72,7 +74,8 @@ struct Climbs {
     std::string path;  // each rung's run of bursts in order, "4x3 5x2 6x1"; blank if none
 };
 
-Climbs climbsOf(std::span<const engine::CallTrace> receiver);
+// None when a Covered range is not the file's stream (a fault, as writeRecords').
+std::optional<Climbs> climbsOf(std::span<const engine::CallTrace> receiver, std::size_t file_bytes);
 
 // Records are in poll order. Each timestamp is on the indicated station's
 // clock. Covered stream ranges become disjoint, half-open file intervals.

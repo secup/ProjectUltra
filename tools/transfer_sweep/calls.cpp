@@ -119,7 +119,9 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         }
         const auto run = runTransfer(call, seed, &events);
         details[i].histogram = rungHistogram(events);
-        details[i].climbs = climbsOf(run.receiver_trace);
+        const auto climbs = climbsOf(run.receiver_trace, cell.file_bytes);
+        if (!climbs) throw std::runtime_error("invalid call trace");
+        details[i].climbs = *climbs;
         auto& sample = samples[i];
         sample.elapsed_s = run.elapsed_s;
         if (run.connected_s > 0.0) sample.connect_s = run.connected_s;
