@@ -34,7 +34,7 @@ namespace {
 
 // The engine's transmit level, and the lead-in a 500 ms VOX attack takes (StationCore's).
 constexpr double kPeak = engine::StationSettings{}.peak;
-constexpr std::size_t kVoxLeadIn = 24000 + static_cast<std::size_t>(engine::kVoxLeadInMargin);
+constexpr auto kVoxLeadIn = static_cast<std::size_t>(tx::voxLeadInSamples(24000));
 constexpr std::size_t kNarrowMembers[] = {2, 4};
 
 constexpr std::size_t kCodewordAirBits = 648;
