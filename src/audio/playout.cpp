@@ -139,8 +139,11 @@ void Playout::playInto(SampleTime now, std::span<float> played) {
 }
 
 void Playout::endAudio(SampleTime next_card) {
-    report_.frame_start =
-        audio_start_ + static_cast<SampleTime>(current_.lead_in) + timing_.output_latency;
+    const auto lead_in = static_cast<SampleTime>(current_.lead_in);
+    report_.frame_start = audio_start_ + lead_in + timing_.output_latency;
+    report_.scheduled_start = audioStart(timing_, current_.not_before, current_.lead_in,
+                                         current_.frames_ready, current_.decided) +
+                              lead_in + timing_.output_latency;
     // A fault inside a VOX lead-in sent no frame sample: the frames' span is empty.
     report_.frame_end = std::max(report_.frame_start, next_card + timing_.output_latency);
     report_.planned_end = report_.frame_start +

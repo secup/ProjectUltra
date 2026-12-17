@@ -86,6 +86,9 @@ struct KeyDown {
     // rounded up to a callback start (engine.md, Turn timing). 0, a card's first position, holds
     // nothing back.
     SampleTime frames_ready = 0;
+    // The start of the period whose control step made it: where its producer scheduled it, with
+    // `now` there in audioStart. The report's scheduled_start reads its frames' start from it.
+    SampleTime decided = 0;
     // VOX: the samples of `audio` before the frames, which key the radio (tx::voxLeadIn).
     std::size_t lead_in = 0;
     // Owned here from submission to the report; never empty. The producer may keep appending
@@ -96,6 +99,11 @@ struct KeyDown {
 // What happened to one key-down, in air time on the station's clock.
 struct KeyDownReport {
     SampleTime frame_start;  // the frames' first sample on the air
+    // Where its producer scheduled that sample: audioStart at the decision (KeyDown::decided),
+    // plus the lead-in and output latency. frame_start is later only when Playout keyed it later
+    // than its producer planned (a key-down handed over late): Playout keys it at once and the
+    // difference is the late key.
+    SampleTime scheduled_start;
     SampleTime frame_end;    // one past the last sample played
     // Where the frames were announced to end: frame_start plus the key-down's capacity less its
     // lead-in. frame_end on a whole key-down; later when it was closed early or a fault ended it.
