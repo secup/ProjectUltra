@@ -146,7 +146,7 @@ void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool fi
               std::vector<ClipEffect>& effects, std::vector<CarrierCellSums>& pilots) {
     const std::size_t symbol = phy::symbolSamples(m.geometry);
     const std::size_t data_samples = phy::dataSymbols(m.tables.shape) * symbol;
-    const std::size_t lts_samples = phy::kLtsSymbols * symbol;
+    const std::size_t lts_samples = ltsSamples(m.geometry);
     std::size_t pair = 0;
     for (const double clip : kClipRatios) {
         std::vector<float> controlled = controlOfdmPeaks(
@@ -211,7 +211,7 @@ std::vector<ClipEffect> measureEffects(const phy::OfdmGeometry& geometry, RungCo
         for (std::uint8_t& byte : air)
             byte = static_cast<std::uint8_t>(splitmix64Next(state) >> 56U);
         std::vector<float> reference;
-        phy::ofdmModulate(tables, air, 0.1, reference);
+        phy::ofdmModulate(tables, air, kModulateRms, reference);
         addFrame(m, reference, frame_index == 0, effects, pilots);
     }
     for (std::size_t pair = 0; pair < effects.size(); ++pair)

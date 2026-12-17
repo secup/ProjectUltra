@@ -15,11 +15,22 @@ namespace ultra::tx {
 
 namespace {
 
-constexpr double kModulateRms = 0.1;  // phy's level before G; only ratios survive
+// phy's frame of `air` at kModulateRms, its data symbols peak-controlled.
+std::vector<float> controlledFrame(const phy::OfdmTables& tables, std::span<const std::uint8_t> air,
+                                   const OfdmPeakControl& control) {
+    std::vector<float> frame;
+    phy::ofdmModulate(tables, air, kModulateRms, frame);
+    return controlOfdmPeaks(tables, frame, control);
+}
 
-}  // namespace
-
-namespace {
+// G: `audio` scaled so its analytic envelope's largest value is `peak`. Returns G.
+double scaleToPeak(std::vector<float>& audio, double peak) {
+    const double measured = envelopePeak(audio);
+    assert(std::isfinite(peak) && peak > 0.0 && std::isfinite(measured) && measured > 0.0);
+    const double gain = peak / measured;
+    applyGain(audio, gain);
+    return gain;
+}
 
 // The level of a final limit: `ratio` times the RMS of the filtered frame's data envelope.
 double limitLevel(std::span<const float> filtered, std::size_t data_start, std::size_t data_samples,
@@ -31,44 +42,35 @@ double limitLevel(std::span<const float> filtered, std::size_t data_start, std::
 
 OfdmFrameOnAir ofdmFrameOnAir(const phy::OfdmTables& tables, std::span<const std::uint8_t> air,
                               const OfdmAirSettings& settings) {
-    const double peak = settings.peak;
     const std::span<const float> taps = settings.taps;
-    std::vector<float> frame;
-    phy::ofdmModulate(tables, air, kModulateRms, frame);
-    const std::vector<float> controlled = controlOfdmPeaks(tables, frame, settings.control);
+    const std::vector<float> controlled = controlledFrame(tables, air, settings.control);
     BandFiltered filtered = filterBand(controlled, taps);
+    const std::size_t lts = ltsSamples(tables.shape.geometry);
     if (settings.final_limit > 0.0) {
-        const std::size_t lts = phy::kLtsSymbols * phy::symbolSamples(tables.shape.geometry);
         const std::array<SampleSpan, 1> references{{{.start = filtered.lead, .length = lts}}};
         limitEnvelope(filtered.samples,
                       limitLevel(filtered.samples, filtered.lead + lts, controlled.size() - lts,
                                  settings.final_limit),
                       taps, references);
     }
-    const double measured = envelopePeak(filtered.samples);
-    assert(std::isfinite(peak) && peak > 0.0 && std::isfinite(measured) && measured > 0.0);
-    const double gain = peak / measured;
-    for (float& s : filtered.samples)
-        s = static_cast<float>(s * gain);
+    (void)scaleToPeak(filtered.samples, settings.peak);
     return {.samples = std::move(filtered.samples),
             .frame_start = filtered.lead,
             .frame_samples = controlled.size(),
-            .lts_samples = phy::kLtsSymbols * phy::symbolSamples(tables.shape.geometry)};
+            .lts_samples = lts};
 }
 
 OfdmKeyDown ofdmKeyDown(const phy::OfdmTables& tables, std::span<const std::uint8_t> air,
                         sync::ChirpOrder order, const OfdmAirSettings& settings) {
     const double peak = settings.peak;
     const std::span<const float> taps = settings.taps;
-    std::vector<float> frame;
-    phy::ofdmModulate(tables, air, kModulateRms, frame);
-    const std::vector<float> controlled = controlOfdmPeaks(tables, frame, settings.control);
+    const std::vector<float> controlled = controlledFrame(tables, air, settings.control);
     // The chirp placed so that its filtered envelope peaks at the filtered frame's peak (with a
     // final limit, its level), so one G puts both at the PEP. The chirp is a reference the limiter
     // never cuts: where the band filter makes its sweep overshoot (at the ramps, where the band
     // stops at the sweep's ends), its plateau sits that much under the PEP.
     const BandFiltered frame_alone = filterBand(controlled, taps);
-    const std::size_t lts = phy::kLtsSymbols * phy::symbolSamples(tables.shape.geometry);
+    const std::size_t lts = ltsSamples(tables.shape.geometry);
     const double frame_peak = settings.final_limit > 0.0
                                   ? limitLevel(frame_alone.samples, frame_alone.lead + lts,
                                                controlled.size() - lts, settings.final_limit)
@@ -88,11 +90,7 @@ OfdmKeyDown ofdmKeyDown(const phy::OfdmTables& tables, std::span<const std::uint
             {{.start = filtered.lead, .length = chirp_samples + lts}}};
         limitEnvelope(filtered.samples, frame_peak, taps, references);
     }
-    const double measured = envelopePeak(filtered.samples);
-    assert(std::isfinite(peak) && peak > 0.0 && std::isfinite(measured) && measured > 0.0);
-    const double gain = peak / measured;
-    for (float& s : filtered.samples)
-        s = static_cast<float>(s * gain);
+    const double gain = scaleToPeak(filtered.samples, peak);
     return {.samples = std::move(filtered.samples),
             .chirp_start = filtered.lead,
             .frame_start = filtered.lead + chirp_samples,
@@ -128,6 +126,11 @@ OfdmMembers assembleMembers(std::span<const OfdmFrameOnAir> members, double peak
     }
     out.join = limitJoins(out.samples, peak, taps, references, joins);
     return out;
+}
+
+void applyGain(std::span<float> audio, double gain) {
+    for (float& s : audio)
+        s = static_cast<float>(s * gain);
 }
 
 AdjacentPowers onAirAdjacentPowers(std::span<const float> audio,
