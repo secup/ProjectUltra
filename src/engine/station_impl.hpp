@@ -162,8 +162,18 @@ struct StationCore::Impl {
     bool keysNow(SampleTime not_before, SampleTime end) const;
     audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until,
                              std::optional<SampleTime> streamed = std::nullopt) const;
-    // A data burst's key-down: an OFDM burst streamed (BurstPump), any other rendered whole.
     SampleTime streamedStart(SampleTime decision, SampleTime ready);
+    // A streamed burst's key-down and its audio's start, its frames' render beginning at `from`
+    // (the decision, or where a missed head replans it), at `bound` a frame; `late`: its schedule
+    // passed the answer envelope and was held at the latest legal start.
+    struct StreamPlan {
+        audio::KeyDown key_down;
+        SampleTime audio_start = 0;
+        bool late = false;
+    };
+    StreamPlan streamPlan(const tx::TxJob& job, const tx::OfdmJobFeed& feed, SampleTime take_until,
+                          SampleTime from, SampleTime bound);
+    // A data burst's key-down: an OFDM burst streamed (BurstPump), any other rendered whole.
     audio::KeyDown dataKeyDown(const tx::TxJob& job, SampleTime take_until);
     void emit(StationEvent event);
     // The call trace (station_trace.cpp): each records nothing with the trace off or finished.

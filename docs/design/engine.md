@@ -490,6 +490,23 @@ control step until the burst is out or stopped.
   closes the key-down. The card never finds a sample missing; a key-down closed before its first
   core ends cleanly with an empty frame span (audio.md), its VOX lead-in played whole. A shutdown
   ends a stalled render's wait.
+- **A missed head moves the start** (Mac). Until Playout has the key-down nothing is on the air and
+  the peer expects the burst anywhere inside the answer envelope, so a head that cannot be ready by
+  the planned start is no reason to give the turn up. The pump reports where it missed
+  (`BurstPump::missedStart`), and the station replans from there with the same formula
+  (`streamedFramesReady` from that position, its head term position + bound + margin), the key-down
+  remade (a VOX lead-in grows to fill the wait), within the envelope (`streamedStart`); past it the
+  burst stops at its lead-in and reports `RenderLate`. Once Playout has it (`commit`) a missed
+  deadline stops the burst: its frames must stay contiguous. The first step always renders the
+  head, so no frame-0 deadline is left after the hand-over. Measured under load
+  (`test_station_stream_threads.cpp`, five runs at once beside a full build and ctest): the control
+  thread reaches the burst a period or more after its decision, and 10 of 50 runs stopped their
+  first burst before its head (the learned bound then never saw the planted stall); replanned,
+  50 of 50 pass. Inline never misses its head (its render clock starts at the decision), so its logs are
+  unchanged.
+- **A stop teaches what its frame had cost.** The learned bound is a frame's render, so a stop adds
+  the time since the previous render ended (since the decision at the head): a frame not done by
+  then cost at least that, a late control thread included.
 - **The turn is the announced one.** A stopped burst's span up to its announced end
   (`KeyDownReport::planned_end`) is still this station's turn: the peer heard the descriptor and
   waits for that end. The ACK window opens there and nothing of ours keys before it
