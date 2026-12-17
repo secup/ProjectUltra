@@ -14,6 +14,7 @@
 
 #include "base/rung.hpp"
 #include "fec/codec.hpp"
+#include "rx/acceptance.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/robust_receiver.hpp"
@@ -31,19 +32,18 @@ inline constexpr const char* kSender = "VE2ABC";
 inline constexpr const char* kReceiver = "W1AW";
 wire::Callsign stationCall(const char* text);
 
-// The call the frames belong to: its pair's key (every frame but DATA) and its DATA key.
-struct CallKeys {
-    std::uint32_t control;
+// The caller seals DATA with this key. The answerer's DataReceiver supplies the acceptance
+// for every code rx tries, including a peer's control frame before the expected DATA.
+struct DataCall {
     std::uint32_t data;
+    rx::Acceptance accepts;
 };
-CallKeys callKeys();
+DataCall dataCall(RungCode rung);
 
-// Whether the wire accepts a block decoded at `shape` as the call's: at a data shape
-// (rx::isDataShape) sealed with the DATA key with content that parses as a DATA frame
-// (wire::parseData), at any other sealed with the pair's key with content that parses as a control
-// frame. What a station's receiver hands its session.
+// A decoded block must pass the call's acceptance at its actual code and modulation. DATA
+// must also parse as a wire frame before it counts, as in DataReceiver::readMember.
 bool wireAccepts(std::span<const std::uint8_t> info, const rx::RobustShape& shape,
-                 const CallKeys& keys);
+                 const DataCall& call);
 
 struct FrameSetup {
     RungCode rung;  // a robust data rung: its own frame (rx::robustDataShape)
@@ -85,13 +85,13 @@ inline constexpr double kFoundToleranceSamples = 4800.0;
 
 // The verdict on one frame from the receiver's events, in the order rx produced them: its
 // acceptances are the FrameDecoded events whose block the wire accepts (wireAccepts); decoded when
-// the first of them is `block`, every other accepted block a wrong acceptance (a later copy of
+// the first is `block` at `shape`, every other acceptance a wrong one (a later exact copy of
 // `block` is none); found when it decoded or an event at member 0 starts within the tolerance of
 // `chirp_start` (receiver stream samples). The frame's event (the decoded one, else the first
 // found) gives the iterations and the SNR reading, and its reading when it is at `shape`, the
 // frame's.
 FrameResult judge(std::span<const rx::RxEvent> events, std::span<const std::uint8_t> block,
-                  double chirp_start, const CallKeys& keys, const rx::RobustShape& shape);
+                  double chirp_start, const DataCall& call, const rx::RobustShape& shape);
 
 // Runs frames of one setup; one per worker thread (fec's codec is not reentrant).
 class FrameRunner {
@@ -106,6 +106,7 @@ class FrameRunner {
     std::vector<float> burstAudio(std::span<const std::uint8_t> block) const;
 
     FrameSetup setup_;
+    DataCall call_;
     rx::RobustShape shape_;
     fec::Codec codec_;
     std::vector<rx::RobustShape> shapes_;  // the station's (engine::stationShapes)
