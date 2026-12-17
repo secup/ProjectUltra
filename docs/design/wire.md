@@ -76,8 +76,8 @@ The OFDM descriptor keeps its 648 air bits. The short-call study has separate co
 
 Kind fields, in order, one byte each unless noted:
 
-- **Connect:** waveform mask (bit w: the caller receives `Waveform` w, its robust rungs' from
-  `robustWaveformMask()`; bit 0 names no waveform and is reserved, and it and a bit past the last
+- **Connect:** waveform mask (bit w: the caller receives `Waveform` w: every rung's,
+  `catalogWaveformMask()`, a ShortConnect its robust rungs', `robustWaveformMask()`; bit 0 names no waveform and is reserved, and it and a bit past the last
   waveform are refused, as in a ShortConnect: `validWaveformMask`), forced rung, forced codewords, deaf-after (how long after its frames end on the
   air the sender hears again; 10 ms steps, rounded up).
 - **ConnectAck:** rung, codewords, selection SNR ((dB + 20) x 4), channel verdict, deaf-after.

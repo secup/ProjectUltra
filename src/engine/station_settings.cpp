@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "audio/playout.hpp"
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_reducers.hpp"
@@ -59,6 +60,8 @@ bool validStationSettings(const StationSettings& settings) {
         !validDuty(settings))
         return false;
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
+    // The pick (kNoRung) or a rung of the catalog: a session publishes its call's first rung.
+    if (settings.data_rung != kNoRung && rungOfCode(settings.data_rung) == nullptr) return false;
     // A station answering short calls must report a signature's chirp in time to answer it.
     if (const auto lag = shortCallReportLag(settings);
         lag && !sync::ChirpDetector::reportLagWithin(sync::kWideChirp, *lag))

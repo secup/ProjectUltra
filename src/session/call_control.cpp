@@ -33,8 +33,9 @@ CallControl::CallControl(const CallSettings& settings)
       callee_key_(own_key_),
       announced_(announcedDeafAfter(settings.deaf_after)),
       rng_(settings.seed ^ (std::uint64_t{me_.value} * kGolden)),
-      first_rung_(settings.data_rung) {
+      first_rung_(settings.data_rung == kNoRung ? kFirstDataRung : settings.data_rung) {
     assert(settings.attempts >= 1);
+    assert(settings.data_rung == kNoRung || rungOfCode(settings.data_rung) != nullptr);
     assert(settings.deaf_after >= 0 && settings.deaf_after <= kMaxDeafAfter);
 }
 
@@ -106,8 +107,8 @@ void CallControl::drawSeq() {
 void CallControl::sendConnect(SampleTime not_before) {
     wire::Connect connect{};
     connect.caller = settings_.me;
-    connect.waveform_mask = robustWaveformMask();  // every robust rung's waveform, from the catalog
-    connect.forced_rung = kNoRung;
+    connect.waveform_mask = catalogWaveformMask();  // every rung's waveform: a call has no type
+    connect.forced_rung = settings_.data_rung;      // kNoRung: the answerer picks
     connect.deaf_after_ms = deafMs(settings_.deaf_after);
     ++attempt_;
     queue(ControlJob::Connect, connect, not_before);
@@ -177,7 +178,9 @@ void CallControl::onConnect(const Heard& heard) {
     // The peer called anew (it lost the session): a new call, never an older Connect than the
     // exchange's latest frame from it.
     const bool renewed = answering && from_peer && heard.start > last_peer_start_;
-    if (!idle_call && !crossed && !renewed) return;
+    // A caller that receives no rung of the catalog cannot be served: no answer.
+    const std::uint8_t offered = std::get<wire::Connect>(frame.body).waveform_mask;
+    if ((!idle_call && !crossed && !renewed) || !mostRobustHeld(offered)) return;
     // A renewed call ends the session the operator saw open.
     if (renewed && state_ == CallState::Connected) emit(CallEventKind::Disconnected);
     endExchange();
@@ -185,7 +188,8 @@ void CallControl::onConnect(const Heard& heard) {
     peer_ = frame.from;
     seq_ = frame.seq;
     notePeer(heard, std::get<wire::Connect>(frame.body).deaf_after_ms);
-    identify();  // a Connect carries the caller's callsign
+    identify();                                 // a Connect carries the caller's callsign
+    first_rung_ = connectRung(heard, offered);  // once a call: a repeated answer repeats it
     queueAck();
 }
 
@@ -214,7 +218,7 @@ void CallControl::queueAck() {
     // The ConnectAck starts on the air no earlier than the caller hears again.
     wire::ConnectAck ack{};
     ack.answerer = settings_.me;
-    ack.rung = kNoRung;
+    ack.rung = first_rung_;
     ack.deaf_after_ms = deafMs(settings_.deaf_after);
     queue(ControlJob::ConnectAck, ack, peer_free_at_);
 }
@@ -255,10 +259,13 @@ void CallControl::onConnectAck(const Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
     if (state_ != CallState::Calling || frame.from != peer_ || frame.seq != seq_) return;
     // The station called answers, by its callsign (the frame's key already bound it).
-    if (std::get<wire::ConnectAck>(frame.body).answerer != called_) return;
+    const wire::ConnectAck& ack = std::get<wire::ConnectAck>(frame.body);
+    if (ack.answerer != called_) return;
     // The call is answered: a retry waiting for its slot, or queued, is dropped.
     endExchange();
-    notePeer(heard, std::get<wire::ConnectAck>(frame.body).deaf_after_ms);
+    notePeer(heard, ack.deaf_after_ms);
+    // The answer's rung; an answer naming none of the catalog's leaves this station's.
+    first_rung_ = rungOfCode(ack.rung) != nullptr ? ack.rung : configuredRung();
     identify();  // a ConnectAck carries the answerer's callsign
     state_ = CallState::Connected;
     publishSetup(CallRole::Caller);

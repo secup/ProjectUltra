@@ -19,6 +19,7 @@
 #include "base/units.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
+#include "session/call_control.hpp"
 #include "sim/keying.hpp"
 #include "wire/station.hpp"
 
@@ -46,6 +47,9 @@ inline StationSettings settingsFor(const char* callsign, std::uint64_t seed) {
     settings.keying.rx_recovery = 960;
     settings.decode_bound = 4800;
     settings.seed = seed;
+    // A fixed first rung: these pairs test what follows it. The pick has its own test
+    // (test_station_connect_pick).
+    settings.data_rung = session::kFirstDataRung;
     return settings;
 }
 

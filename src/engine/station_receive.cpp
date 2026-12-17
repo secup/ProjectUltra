@@ -96,7 +96,7 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     // Its span from the code rx decoded it at, never assumed from its kind (call_control.hpp).
     const session::Heard heard{*frame, airOf(event.evidence.start),
                                tx::robustFrameSamples(event.modulation, event.code.air_bits),
-                               event.evidence.bit_information};
+                               event.evidence.bit_information, event.evidence.channel_snr_db};
     if (closingHeard(heard)) return;
     const std::uint32_t identified = calls->identifications();
     calls->heard(heard);

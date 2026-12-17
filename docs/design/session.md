@@ -236,8 +236,8 @@ the ConnectAck's report, a period or more after the audio, while A may key its f
 as the ConnectAck ends and B hears again. So the setup is published once per call: by the answerer
 when it takes its first ConnectAck (taken is on the air; a repeated answer publishes nothing new),
 by the caller when it accepts the ConnectAck. It carries the role, the peer, the seq and the
-exchange's generation (a renewed call has a new one), the first data rung (`kFirstDataRung`, spread
-R3/14, until a connect-time pick: the ConnectAck's rung word is `kNoRung`), both announced
+exchange's generation (a renewed call has a new one), the first data rung (the connect pick, below),
+both announced
 deaf-afters, `peerFreeAt()` and the air start of the peer frame it rests on (the engine attaches
 the CFO rx measured on that frame, `evidence.cfo_hz`): the accepted ConnectAck at the caller, at
 the answerer the Connect its first committed answer replied to (a later retry does not move it). A
@@ -246,6 +246,21 @@ while its exchange stands: a renewed call while Answered ends the exchange with 
 event, so the engine compares the generation after every step and drops what it installed for an
 older one (Codex on #143). A take is the irrevocable hand-off to the transmitter: exactly one
 report follows it, in order; nothing revokes a taken job.
+
+**The connect pick.** The answerer names the call's first data rung in its ConnectAck, always a
+rung the caller receives (the Connect's waveform mask): the first of the caller's forced rung
+(its `data_rung`, riding the Connect), this station's own `data_rung`, and, when this station is
+left to pick (`data_rung` kNoRung, the default), rate's `connectPick` on the Connect's chirp channel
+SNR (rx's `evidence.channel_snr_db`, the one reading of the channel before the first burst; rate.md,
+The crossing and the connect pick) over every rung's full rate at the caller's announced deaf-after
+(the engine's, `CallSettings::full_rate`), none for a rung the mask leaves out. Where none of them
+is offered (no reading, say), the most robust rung the mask holds; a Connect whose mask holds no
+rung of the catalog is not answered. A Connect offers every waveform of the catalog
+(`catalogWaveformMask`): a call has no type. The rung is chosen once a call, on the Connect that
+opens it; a repeated answer repeats it, the same frame, so its copies still combine. A caller whose
+answer names no rung of the catalog keeps its own (`kFirstDataRung` when it picks). Both setups
+then start the call at the named rung. A configured `data_rung` is kNoRung or a rung of the catalog
+(`validStationSettings`).
 
 ## A short call
 

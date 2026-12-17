@@ -130,9 +130,10 @@ struct StationSettings {
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
     std::uint64_t seed = 0;
-    // The calls' data rung until a connect-time pick exists (session::CallSettings::data_rung, M5
-    // S1-S3): both stations must be given the same one.
-    RungCode data_rung{1};
+    // The operator's data rung for its calls (session::CallSettings::data_rung), kNoRung or a rung
+    // of the catalog: a call's Connect forces it on the answerer. kNoRung, the default: the
+    // answerer picks on the Connect's reading.
+    RungCode data_rung = kNoRung;
     // Short calls tried before the full Connect series (session::CallSettings::short_attempts):
     // 0 until the signature detector is gated.
     int short_attempts = 0;
