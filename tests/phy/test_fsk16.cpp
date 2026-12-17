@@ -2,6 +2,8 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <limits>
+#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -73,8 +75,17 @@ double theoryBitErrorRate(double es_n0) {
 }  // namespace
 
 ULTRA_TEST(fsk16TonesSitOnTheirBins) {
-    CHECK_NEAR(fsk16ToneHz(0), 468.75, 1e-9);
-    CHECK_NEAR(fsk16ToneHz(15), 2578.125, 1e-9);
+    for (const int tone : {0, 15}) {
+        const double hz = tone == 0 ? 468.75 : 2578.125;
+        std::vector<float> audio;
+        fsk16AppendTone(tone, 1.0, audio);
+        CHECK(audio.size() == kRobustSymbolSamples);
+        for (std::size_t n = 0; n < audio.size(); ++n) {
+            const double phase =
+                2.0 * std::numbers::pi * hz * static_cast<double>(n) / kSampleRateHz;
+            CHECK_NEAR(audio[n], std::cos(phase), std::numeric_limits<float>::epsilon());
+        }
+    }
 }
 
 ULTRA_TEST(fsk16RoundTripsWithoutNoise) {

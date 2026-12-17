@@ -16,13 +16,8 @@
 
 namespace ultra::rx {
 
-// How strongly two receptions' soft bits agree: sum(t_a t_b) / sqrt(sum(t_a^2 t_b^2)) with
-// t = tanh(llr / 2). Receptions of different codewords (independent bits) give z ~ N(0, 1);
-// receptions of one codeword give z growing with the length and both SNRs. 0 without evidence.
-double copyMatchZ(std::span<const float> a, std::span<const float> b);
-
 // Whether two receptions read as one codeword, a test of identity rather than of any relation.
-// With S = sum(t_a t_b) and M = sum((t_a t_b)^2): S / sqrt(M) (copyMatchZ) must stand out of what
+// With S = sum(t_a t_b) and M = sum((t_a t_b)^2): S / sqrt(M) must stand out of what
 // unrelated codewords give, and S must pass the midpoint between what two receptions of one
 // codeword give and what two of related codewords do. Calibrated soft bits agree with their
 // codeword's bit with probability (1 + |t|) / 2, so one codeword's receptions give E[S] = M; two
@@ -122,7 +117,7 @@ class CopyCombiner {
     static constexpr std::size_t kHeldCopies = 3;
     // Independent codewords reach this z with probability 1e-4 (the N(0, 1) tail). A match only
     // proposes a join: the CRC judges what is decoded, and receptions join only within the
-    // acceptance (epoch) they were judged under (RobustReceiver::setAcceptance).
+    // acceptance (epoch) they were judged under (RobustReceiver::setExpectation).
     static constexpr double kMatchZ = 3.72;
 
    private:

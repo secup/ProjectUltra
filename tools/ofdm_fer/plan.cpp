@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <set>
 
+#include "base/rung.hpp"
 #include "fec/codec.hpp"
 #include "rx/data_shape.hpp"
 #include "sweep_common/if_filter.hpp"
@@ -268,8 +269,8 @@ phy::OfdmGeometry geometryOf(const Plan& plan) {
     return geometry;
 }
 
-std::size_t spacingOf(const Plan& plan, const Rung& rung) {
-    return plan.pilot_spacing == 0 ? phy::pilotSpacing(geometryOf(plan), rung) : plan.pilot_spacing;
+std::size_t spacingOf(const Plan& plan) {
+    return plan.pilot_spacing == 0 ? phy::pilotSpacing(geometryOf(plan)) : plan.pilot_spacing;
 }
 
 std::optional<Plan> planOf(int argc, char** argv) {
@@ -299,7 +300,7 @@ std::optional<Plan> planOf(int argc, char** argv) {
         const Rung& rung = *rungOfCode({code});
         if (!phy::canModulate({.geometry = geometryOf(plan),
                                .modulation = rung.modulation,
-                               .pilot_spacing = spacingOf(plan, rung),
+                               .pilot_spacing = spacingOf(plan),
                                .air_bits = rx::ofdmDataCode(rung, cells).air_bits}) ||
             !fec::isValid({.info_bits = rx::ofdmDataCode(rung, cells).info_bits,
                            .air_bits = rx::ofdmDataCode(rung, cells).air_bits}))

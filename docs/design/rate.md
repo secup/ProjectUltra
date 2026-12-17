@@ -662,6 +662,8 @@ v1's `INV-RATE-EVM-003` and `004`. None of v1's numeric thresholds sets a v2 com
 The 10% FER points b_r in per-carrier Es/N0 (dB) share [the 50% basis](phy.md).
 Wideband uses CP 128, advance 24 and pilot spacing 8. At 500 Hz these are
 192, 48 and 6. The grid is known, before sync and TX peak control.
+The controller uses log odds. Tests convert the log odds back to probabilities
+and check 0.5 and 0.9 at the measured anchors.
 
 | Rung | Wide 10% | 95% interval | 500 Hz 10% | 95% interval |
 | ---: | ---: | --- | ---: | --- |

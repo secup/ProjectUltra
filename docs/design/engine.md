@@ -178,7 +178,7 @@ then). Every period has the first one's size. One `period()`:
   is only a `FrameHeard` station event;
 - each `KeyDownReport` becomes a `Sent`; commands (`call`, `hangUp`) run in the order given; the
   held `decidedThrough()` values become `advance()`;
-- a change of `CallControl::acceptance()` becomes `RobustReceiver::setAcceptance` from the stream's
+- a change of `CallControl::acceptance()` becomes `RobustReceiver::setExpectation` from the stream's
   next unconsumed sample. The call and the DATA receiver use `session::ControlCheck`
   for control frames, including their code and pair key. DATA keeps the key derived
   from the call sequence. A chirp found before keeps the

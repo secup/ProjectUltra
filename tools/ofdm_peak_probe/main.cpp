@@ -121,15 +121,8 @@ struct GeometryRun {
     std::vector<float> taps;
 };
 
-// The pilot spacing of a modulation's frame: the override, else phy's for the modulation's first
-// OFDM rung (phy::pilotSpacing, the frame the receiver reads).
-std::size_t spacingOf(const Options& options, const phy::OfdmGeometry& geometry,
-                      Modulation modulation) {
-    if (options.pilot_spacing != 0) return options.pilot_spacing;
-    for (const Rung& rung : kRungs)
-        if (rung.waveform == Waveform::Ofdm && rung.modulation == modulation)
-            return phy::pilotSpacing(geometry, rung);
-    return 0;  // not an OFDM modulation: never asked for
+std::size_t spacingOf(const Options& options, const phy::OfdmGeometry& geometry) {
+    return options.pilot_spacing == 0 ? phy::pilotSpacing(geometry) : options.pilot_spacing;
 }
 
 // Every geometry asked for and its filter; nothing if the designer refuses one (no row
@@ -175,7 +168,7 @@ int run(const Options& options) {
                                       Modulation::Qam32, Modulation::Qam64};
     for (const GeometryRun& g : *geometries) {
         for (const Modulation modulation : modulations) {
-            const std::size_t spacing = spacingOf(options, g.geometry, modulation);
+            const std::size_t spacing = spacingOf(options, g.geometry);
             for (const bool controlled : {false, true}) {
                 const Result r =
                     measure({.geometry = g.geometry,

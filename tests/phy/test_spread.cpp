@@ -135,8 +135,8 @@ ULTRA_TEST(spreadRoundTripsThroughTwoPathsAndAnOffsetChirp) {
     std::vector<float> llrs(kShortBits);
     demodulator.demodulate(read, reception.analytic, llrs);
     CHECK(wrongBits(llrs, air) == 0);
-    const SpreadAcquisition& found = demodulator.acquisition();
-    CHECK(found.significant && found.paths >= 2);
+    const auto found = test::acquiredPaths(kShortBits, read, reception.analytic);
+    CHECK(found.significant && found.delays_samples.size() >= 2);
     CHECK_NEAR(found.cfo_hz, -4.0, 0.05);
 }
 

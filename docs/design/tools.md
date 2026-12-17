@@ -549,7 +549,7 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 - `--prior chosen` (the default, the receiver's): each frame chooses its own
   (`phy::choosePrior`); `design`: the design channel's (ITU Poor; every measurement before
   2026-12-14); `channel`: the profile's own. `--pilot-spacing 0` is the
-  geometry's own (`phy::pilotSpacing(geometry, rung)`: 8 wideband, 6 at 500 Hz); 1 is refused.
+  geometry's own (`phy::pilotSpacing(geometry)`: 8 wideband, 6 at 500 Hz); 1 is refused.
 - `--noise`: what the estimate and the soft bits take as each carrier's noise. `truth` (the
   default): the noise and the Doppler's ICI the channel put there, times the IF filter's power
   response at the carrier as received (its frequency plus the dial). Behind a filter that is a
