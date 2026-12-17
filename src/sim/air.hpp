@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "base/sample_time.hpp"
+#include "sim/air_spans.hpp"
 #include "sim/card.hpp"
 #include "sim/keying.hpp"
 #include "sim/level_profile.hpp"
@@ -79,6 +80,9 @@ class Air {
     const Path* path(std::size_t from, std::size_t to) const;
 
     const VirtualCard& card(std::size_t station) const;
+
+    // What the station's radio did so far: keyed, on the air, clipped, deaf (air_spans.hpp).
+    const StationAirSpans& spans(std::size_t station) const;
 
     // The truth of a pair that hears each other; the pair must be listed.
     LinkTruth truth(std::size_t from, std::size_t to) const;

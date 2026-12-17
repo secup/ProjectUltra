@@ -97,6 +97,32 @@ ULTRA_TEST(aKeyedStationHearsNothing) {
         CHECK(sample == 0.0f);
 }
 
+ULTRA_TEST(theAirRecordsWhatEachRadioDid) {
+    // One station keys and plays from its first period, the other stays silent: the record shows
+    // the key, the relay delay's audio clipped, the rest on the air and the deaf receiver.
+    const std::vector<StationConfig> stations{quietStation(), quietStation()};
+    const std::vector<PairConfig> pairs{{.from = 0, .to = 1, .snr_db = 30.0}};
+    ToneStation a(1000.0, 0.4);
+    ToneStation b(1500.0, 0.0);
+    std::vector<CardClient*> clients{&a, &b};
+    Air air(stations, pairs, clients, 7);
+    air.run(samplesFromSeconds(0.5));
+    const StationAirSpans& sent = air.spans(0);
+    CHECK(sent.keyed.size() == 1);
+    if (sent.keyed.size() == 1) {
+        const SampleTime key = sent.keyed[0].begin;
+        const SampleTime delay = samplesFromSeconds(stations[0].keying.tx_delay_s);
+        const SampleTime now = air.now();
+        CHECK(sent.keyed[0].end == now);
+        CHECK((sent.on_air == std::vector<AirSpan>{{key + delay, now}}));
+        CHECK((sent.clipped == std::vector<AirSpan>{{key, key + delay}}));
+        CHECK((sent.deaf == std::vector<AirSpan>{{key, now}}));
+    }
+    const StationAirSpans& quiet = air.spans(1);
+    CHECK(quiet.keyed.empty() && quiet.on_air.empty() && quiet.clipped.empty() &&
+          quiet.deaf.empty());
+}
+
 ULTRA_TEST(aFastCardRunsMorePeriods) {
     // A card 0.5 % fast plays and records 0.5 % more samples per air second.
     StationConfig fast = quietStation();

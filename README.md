@@ -113,6 +113,13 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   Next: S5a, commands against hold on AWGN, Good and Moderate and on level steps, then on slow
   fades once `--slow-fade` lands (Codex). The calibration campaigns (the burst replay for the
   bound, H, C_sr) follow only where the A/B shows they matter (Mac).
+- The air audit (the user's request, 2026-12-16): every transfer's time and every DATA member
+  accounted for against what the radios did (`Air::spans`, sim.md, The air's record): false ACKs,
+  goodput above the sent members' capacity or Shannon, and both stations keyed fail the run;
+  duplicates, lost-ACK resends, refusals, members sent into deafness, clipped audio, turnarounds
+  and dead air are counted, and a per-call timeline tiles the call (Codex, tools; Windows, the
+  receiver's MemberRead and Accepted records; Mac, sim). Every S5a acceptance cell runs audit
+  clean. Then a per-transfer timeline picture from the timeline file (two lanes, one per station).
 - S6: the crossing between robust and OFDM, from the measured per-cell information; the connect
   pick from the Connect's own readings (rate.md, Open); the 500 Hz geometry (Mac, Windows).
 - S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1. PA duty is the
