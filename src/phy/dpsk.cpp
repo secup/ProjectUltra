@@ -219,38 +219,20 @@ void DpskDemodulator::measure(std::span<const dsp::Complex> analytic, const Symb
 // each carrier by its strength). Unambiguous within pi / M per symbol: 5.9 Hz for DQPSK.
 DpskDemodulator::ResidualReading DpskDemodulator::residualCfo(const SymbolGrid& grid) const {
     const auto order = static_cast<double>(kDqpskSteps.size());
-    std::complex<double> sum = 0.0;
-    double weight2 = 0.0;              // sum of w^2
-    std::complex<double> double2 = 0;  // sum of w^2 e^(2ja)
+    RotationFit fit;
     for (std::size_t k = 1; k < grid.count; ++k) {
         for (std::size_t c = 0; c < kDpskCarriers; ++c) {
             const std::complex<double> z =
                 bins_[k * kDpskCarriers + c] * std::conj(bins_[(k - 1) * kDpskCarriers + c]);
-            if (z == 0.0) continue;
-            const double w = std::abs(z);
-            const double a = order * (std::arg(z) - kDqpskSteps[0]);
-            sum += w * std::polar(1.0, a);
-            weight2 += w * w;
-            double2 += w * w * std::polar(1.0, 2.0 * a);
+            fit.add(std::abs(z) * std::polar(1.0, order * (std::arg(z) - kDqpskSteps[0])));
         }
     }
-    if (sum == 0.0) return {};
-    const double angle = std::arg(sum);
-    const double turn_per_symbol = angle / order;
-    const double residual_hz = turn_per_symbol * kSampleRateHz / (2.0 * kPi * grid.stride);
-    // The angle's standard error (delta method): each term's spread across the mean direction,
-    // sum w^2 sin^2(a - angle) = (sum w^2 - Re(e^(-2j angle) sum w^2 e^(2ja))) / 2, over |sum|^2.
-    const double across = 0.5 * (weight2 - std::real(std::polar(1.0, -2.0 * angle) * double2));
-    const double sigma_hz = std::sqrt(std::max(0.0, across)) / std::abs(sum) / order *
-                            kSampleRateHz / (2.0 * kPi * grid.stride);
-    // Significant when the phasor stands out of noise's (|sum|^2 / sum w^2 is Exp(1) when the
-    // angles are random, the Rayleigh test: below it the normal law of the angle does not hold) and
-    // the residual stands kResidualSignificance standard errors from the chirp's reading. At the
-    // floor the reading is noise anywhere in its range; a weak reading is still the CRC's to judge
-    // (docs/design/phy.md).
-    const bool phased = std::norm(sum) > kResidualRayleigh * weight2;
-    return {.hz = residual_hz,
-            .significant = phased && std::abs(residual_hz) >= kResidualSignificance * sigma_hz};
+    // Significant against the chirp's reading (RotationFit). At the floor the reading is noise
+    // anywhere in its range; a weak reading is still the CRC's to judge (docs/design/phy.md).
+    const std::optional<RotationFit::Reading> fitted = fit.read();
+    if (!fitted) return {};
+    const double hz_per_radian = kSampleRateHz / (2.0 * kPi * grid.stride) / order;
+    return {.hz = fitted->angle * hz_per_radian, .significant = fitted->significant};
 }
 
 }  // namespace ultra::phy

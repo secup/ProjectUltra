@@ -33,7 +33,7 @@ struct MeterFrame {
         : codec(ofdmCode(rung, cells)),
           tables(phy::ofdmTables({.geometry = g,
                                   .modulation = rung.modulation,
-                                  .pilot_spacing = phy::pilotSpacing(g, rung),
+                                  .pilot_spacing = phy::pilotSpacing(g),
                                   .air_bits = codec.spec().air_bits})),
           front(g) {}
 

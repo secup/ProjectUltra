@@ -189,4 +189,10 @@ struct Prepared {
 
 Prepared prepare(const OfdmTables& tables, const OfdmCells& cells, const ChannelInputs& inputs);
 
+// Each residual pass updates the weights while the LTS floor and its counts stay fixed.
+std::vector<std::size_t> ltsReadings(const ChannelInputs& inputs);
+ResidualNoise residualPass(const OfdmTables& tables, const OfdmCells& cells,
+                           const ChannelInputs& inputs, std::span<const double> floor,
+                           std::span<const std::size_t> floor_readings);
+
 }  // namespace ultra::phy::prior

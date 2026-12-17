@@ -178,7 +178,7 @@ then). Every period has the first one's size. One `period()`:
   is only a `FrameHeard` station event;
 - each `KeyDownReport` becomes a `Sent`; commands (`call`, `hangUp`) run in the order given; the
   held `decidedThrough()` values become `advance()`;
-- a change of `CallControl::acceptance()` becomes `RobustReceiver::setAcceptance` from the stream's
+- a change of `CallControl::acceptance()` becomes `RobustReceiver::setExpectation` from the stream's
   next unconsumed sample. The call and the DATA receiver use `session::ControlCheck`
   for control frames, including their code and pair key. DATA keeps the key derived
   from the call sequence. A chirp found before keeps the
@@ -490,6 +490,23 @@ control step until the burst is out or stopped.
   closes the key-down. The card never finds a sample missing; a key-down closed before its first
   core ends cleanly with an empty frame span (audio.md), its VOX lead-in played whole. A shutdown
   ends a stalled render's wait.
+- **A missed head moves the start** (Mac). Until Playout has the key-down nothing is on the air and
+  the peer expects the burst anywhere inside the answer envelope, so a head that cannot be ready by
+  the planned start is no reason to give the turn up. The pump reports where it missed
+  (`BurstPump::missedStart`), and the station replans from there with the same formula
+  (`streamedFramesReady` from that position, its head term position + bound + margin), the key-down
+  remade (a VOX lead-in grows to fill the wait), within the envelope (`streamedStart`); past it the
+  burst stops at its lead-in and reports `RenderLate`. Once Playout has it (`commit`) a missed
+  deadline stops the burst: its frames must stay contiguous. The first step always renders the
+  head, so no frame-0 deadline is left after the hand-over. Measured under load
+  (`test_station_stream_threads.cpp`, five runs at once beside a full build and ctest): the control
+  thread reaches the burst a period or more after its decision, and 10 of 50 runs stopped their
+  first burst before its head (the learned bound then never saw the planted stall); replanned,
+  50 of 50 pass. Inline never misses its head (its render clock starts at the decision), so its logs are
+  unchanged.
+- **A stop teaches what its frame had cost.** The learned bound is a frame's render, so a stop adds
+  the time since the previous render ended (since the decision at the head): a frame not done by
+  then cost at least that, a late control thread included.
 - **The turn is the announced one.** A stopped burst's span up to its announced end
   (`KeyDownReport::planned_end`) is still this station's turn: the peer heard the descriptor and
   waits for that end. The ACK window opens there and nothing of ours keys before it
@@ -713,6 +730,19 @@ The sender (A) records:
   verdict per turn.
 
 The receiver (B) records:
+- **MemberRead**: each DATA member of a burst as it was read, before that event's Accepted: the
+  burst, its slot among the burst's members (the descriptor not counted, so it lines up with the
+  sender's Member slots), and its reading: failed (nothing decoded), decoded (with its epoch and
+  seq as on the wire; ARQ newly held it, or already had it), or refused (FEC-decoded, but wire would
+  not parse the block). A refused member is a stale or foreign frame or a bug, never a channel loss:
+  an audit counts it apart and any nonzero count is investigated.
+- **Accepted**: each frame ARQ newly held, in order or ahead of a gap, with the burst it was read
+  in, its epoch, its seq as on the wire and its stream interval; a frame staged under an epoch not
+  yet adopted is accepted at the adoption. Every later ACK claims it, as the cumulative point or a
+  mask bit, so a tool checks an ACK's claim against the union of what was accepted before the ACK
+  keyed (the call harness's false-ACK test). Covered is the in-order part of the same bytes and
+  can lag it across a gap. Seqs an adoption abandons are claimed by no ACK: the sender re-cut their
+  bytes under the new epoch.
 - **Covered**: each stream interval ARQ delivered, with the burst it was read in.
 - **Settled**: each burst it closed (one per closing event, answered or not): its local burst number,
   the chirp's sync less the input latency (on B's air clock), the rung its members were read at, the

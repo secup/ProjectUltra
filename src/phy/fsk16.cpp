@@ -40,10 +40,6 @@ void symbolMetrics(std::span<const double> energies, const RicianLaw& law, doubl
 
 }  // namespace
 
-double fsk16ToneHz(int tone) {
-    return toneBin(tone) * kSampleRateHz / static_cast<double>(kRobustSymbolSamples);
-}
-
 void fsk16AppendTone(int tone, double amplitude, std::vector<float>& audio) {
     assert(tone >= 0 && tone < kFsk16Tones);
     const auto bin = static_cast<std::size_t>(toneBin(tone));

@@ -17,12 +17,24 @@
 #include "base/units.hpp"
 #include "channel.hpp"
 #include "phy/spread.hpp"
+#include "phy/spread_frame.hpp"
 #include "sim/noise.hpp"
 #include "sim/path.hpp"
 #include "sim/random.hpp"
 #include "sync/chirp.hpp"
 
 namespace ultra::phy::test {
+
+// Inspect the paths found by the same acquisition that feeds the demodulator.
+inline spread::Paths acquiredPaths(std::size_t bits, const SpreadRead& read,
+                                   std::span<const dsp::Complex> analytic) {
+    const auto code = spread::makeCode(bits);
+    spread::Baseband frame;
+    spread::mixFrame(analytic, read, spread::frameReach(read, code.slots), code.slots, frame);
+    spread::Paths paths;
+    spread::acquire(code, frame, read, paths);
+    return paths;
+}
 
 inline constexpr double kSpreadAmplitude = 0.5;
 inline constexpr double kSpreadNoiseSigma = 0.01;

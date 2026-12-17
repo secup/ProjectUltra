@@ -20,6 +20,7 @@
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_prior_choice.hpp"
 #include "phy/ofdm_rx.hpp"
+#include "phy/residual_passes.hpp"
 #include "phy/soft_bits.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/ofdm_frame_reader.hpp"
@@ -186,7 +187,7 @@ void checkFirstWeights(const phy::OfdmTables& tables, const phy::OfdmCells& cell
 // decode's soft evidence from the final noise on the very same grid.
 void checkResiduals(const phy::OfdmTables& tables, const phy::OfdmCells& cells,
                     const phy::ChannelInputs& first, const OfdmDecision& decision) {
-    const auto trace = phy::residualTrace(tables, cells, first, phy::kResidualPasses);
+    const auto trace = phy::test::residualTrace(tables, cells, first, phy::kResidualPasses);
     CHECK(trace.size() == phy::kResidualPasses);
     if (trace.empty()) return;
     CHECK(std::ranges::equal(trace.front(), first.noise));

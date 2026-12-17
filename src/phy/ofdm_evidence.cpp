@@ -100,22 +100,4 @@ OfdmDataEvidence ofdmDataEvidence(const OfdmTables& tables, const OfdmSoftCells&
     return result;
 }
 
-double ofdmReferenceEvmDb(const OfdmTables& tables, const OfdmSoftCells& soft,
-                          std::span<const std::uint8_t> air) {
-    constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
-    if (!fits(tables, soft) || air.size() != tables.shape.air_bits / 8) return kNone;
-    const std::size_t bits = tables.constellation.bits;
-    ErrorPower evm;
-    for (std::size_t i = 0; i < soft.cells.size(); ++i) {
-        const CellStatistic& cell = soft.cells[i];
-        if (!valid(cell)) return kNone;
-        if (cell.g == 0.0F) continue;
-        std::size_t label = 0;
-        for (std::size_t b = i * bits; b < (i + 1) * bits; ++b)
-            label = (label << 1U) | ((air[b / 8] >> (7 - b % 8)) & 1U);
-        evm.add(Point(cell.z) / static_cast<double>(cell.g), tables.constellation.points[label]);
-    }
-    return evm.db();
-}
-
 }  // namespace ultra::phy

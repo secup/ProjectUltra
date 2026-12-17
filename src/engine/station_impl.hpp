@@ -166,8 +166,18 @@ struct StationCore::Impl {
     bool keysNow(SampleTime not_before, SampleTime end) const;
     audio::KeyDown keyDownAt(SampleTime not_before, SampleTime take_until,
                              std::optional<SampleTime> streamed = std::nullopt) const;
-    // A data burst's key-down: an OFDM burst streamed (BurstPump), any other rendered whole.
     SampleTime streamedStart(SampleTime decision, SampleTime ready);
+    // A streamed burst's key-down and its audio's start, its frames' render beginning at `from`
+    // (the decision, or where a missed head replans it), at `bound` a frame; `late`: its schedule
+    // passed the answer envelope and was held at the latest legal start.
+    struct StreamPlan {
+        audio::KeyDown key_down;
+        SampleTime audio_start = 0;
+        bool late = false;
+    };
+    StreamPlan streamPlan(const tx::TxJob& job, const tx::OfdmJobFeed& feed, SampleTime take_until,
+                          SampleTime from, SampleTime bound);
+    // A data burst's key-down: an OFDM burst streamed (BurstPump), any other rendered whole.
     audio::KeyDown dataKeyDown(const tx::TxJob& job, SampleTime take_until);
     void emit(StationEvent event);
     // The call trace (station_trace.cpp): each records nothing with the trace off or finished.
@@ -176,6 +186,8 @@ struct StationCore::Impl {
     void traceAnswer(std::uint32_t turn, SampleTime at, TraceDisposition disposition,
                      const rx::AckEvent& event);
     void traceReceived(const DataOutcome& outcome, SampleTime at);
+    void traceRead(const MemberRead& read, std::uint32_t rx_burst, SampleTime at);
+    void traceSpan(const KeyedJob& job, const audio::KeyDownReport& report);
     void traceLateAck(const rx::AckEvent& event, SampleTime at);
     bool command(const Command& given);  // frontend: queues it and wakes control
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }

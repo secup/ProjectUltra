@@ -76,13 +76,15 @@ PumpTiming timingOf(SampleTime audio_start, SampleTime frame_cost,
 
 // Pumps `job` Inline (the render modelled) into a key-down whose frames start at `audio_start` (no
 // lead-in), a control step a period from `now` until it is done, a frame declared to render in
-// kFrameBound and costing `frame_cost`.
+// kFrameBound and costing `frame_cost`. The key-down is Playout's (committed): a missed deadline
+// stops it.
 Pumped pumped(const tx::TxJob& job, SampleTime audio_start, SampleTime now,
               SampleTime frame_cost = kFrameBound) {
     tx::OfdmRenderCache cache(kPeak);
     tx::OfdmJobFeed feed(job, cache);
     audio::KeyDownAudio audio(feed.samples());
     BurstPump pump(std::move(feed), &audio, timingOf(audio_start, frame_cost), nullptr);
+    pump.commit();
     for (SampleTime step = now; !pump.done() && step < now + 600 * kSecond; step += kPeriod)
         pump.pump(step);
     CHECK(pump.done());
@@ -162,12 +164,41 @@ ULTRA_TEST(theFirstStepHandsTheKeyDownOverWithItsFirstCores) {
     tx::OfdmJobFeed feed(job, cache);
     audio::KeyDownAudio audio(feed.samples());
     BurstPump pump(std::move(feed), &audio, timingOf(10 * kSecond, kFrameBound), nullptr);
+    pump.commit();
     pump.pump(0);
     CHECK(!pump.done() && audio.published() > 0 && audio.published() < audio.capacity());
     for (SampleTime step = kPeriod; !pump.done(); step += kPeriod)
         pump.pump(step);
     CHECK(!pump.stopped() &&
           std::vector<float>(audio.prefix().begin(), audio.prefix().end()) == batch(job));
+}
+
+// Before the key-down is Playout's, a head that misses its deadline is reported, not stopped:
+// nothing is published or rendered, and the burst replanned from where it was missed goes out
+// whole. Committed, the same miss stops it at its lead-in.
+ULTRA_TEST(aMissedHeadBeforeTheHandOverIsReplannedNotStopped) {
+    const tx::TxJob job = ofdmJob(RungCode{4}, 6, 21);
+    tx::OfdmRenderCache cache(kPeak);
+    tx::OfdmJobFeed feed(job, cache);
+    const SampleTime decision = 1000;
+    const std::size_t lookahead = tx::streamLookahead(tx::ofdmBurstTaps(phy::kWideOfdm).size());
+    audio::KeyDownAudio first(feed.samples());
+    BurstPump pump(std::move(feed), &first,
+                   timingOf(decision + kFrameBound + kMargin - 1, kFrameBound), nullptr);
+    pump.pump(decision);
+    const std::optional<SampleTime> missed = pump.missedStart();
+    CHECK(missed == std::optional<SampleTime>{decision});
+    CHECK(!pump.done() && first.published() == 0);
+    if (!missed) return;
+    const SampleTime start =
+        streamedFramesReady(*missed, pump.feed().frameEnds(), lookahead, kFrameBound, kMargin);
+    audio::KeyDownAudio second(pump.feed().samples());
+    pump.replan(&second, start);
+    pump.commit();
+    for (SampleTime step = decision; !pump.done(); step += kPeriod)
+        pump.pump(step);
+    CHECK(!pump.missedStart() && !pump.stopped());
+    CHECK(std::vector<float>(second.prefix().begin(), second.prefix().end()) == batch(job));
 }
 
 }  // namespace ultra::engine

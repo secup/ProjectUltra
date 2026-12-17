@@ -5,10 +5,13 @@
 // core it releases to the key-down's audio. Before each render it checks the deadline: if the
 // card could reach the end of the released audio before that render and a margin are done, it
 // appends the stream's armed stop and closes the audio instead. The stop is precomputed, so
-// appending it costs nothing: the card never finds a sample missing.
+// appending it costs nothing: the card never finds a sample missing. Until the key-down is handed
+// to Playout (commit) nothing is on the air: a head that misses its deadline is reported instead
+// (missedStart), and its owner moves the burst's start (replan).
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 
@@ -54,19 +57,32 @@ class BurstPump {
     // One control step at card position `now` (Threads: at least the card's next period start):
     // renders and releases until the burst is out, stopped, or the step's period is spent (the
     // card, or Inline the modelled render clock, at now + period); the next step goes on from
-    // there. The first step's return hands the key-down to Playout with its first cores out.
+    // there. The first step renders the head whatever its period, so the key-down goes to Playout
+    // with its first cores out and no deadline is left at frame 0 once it is there.
     void pump(SampleTime now);
+    // Before commit: the position the head's deadline was missed at, the render not begun. The
+    // owner replans the start from it, or commits and pumps again to stop at the lead-in.
+    std::optional<SampleTime> missedStart() const { return missed_; }
+    // A new start for a burst whose head missed its deadline: the key-down's audio rebuilt for it
+    // (its lead-in published) and its timing; nothing rendered yet.
+    void replan(audio::KeyDownAudio* audio, SampleTime audio_start);
+    // The key-down is Playout's from here: a missed deadline stops the burst.
+    void commit() { committed_ = true; }
     bool done() const { return done_; }
+    const tx::OfdmJobFeed& feed() const { return feed_; }
     bool stopped() const { return stopped_; }
     // The longest one frame's render took in this burst, in samples: measured on the card's
     // clock under Threads (to within a period, rounded up), timing.frame_cost Inline. 0 before
-    // the first.
+    // the first. A stop counts what the frame it stopped at had cost so far: the time since the
+    // previous render ended (since the decision at the head), a late control thread's included.
     SampleTime slowestRender() const { return slowest_; }
 
    private:
     // The card position now: the modelled render clock Inline; the card's (a period on, the
     // furthest it can be in its period) under Threads.
     SampleTime position() const;
+    enum class Action : std::uint8_t { Render, Yield, Missed, Stop };
+    Action nextAction() const;
     void renderNext();
     void end(bool stopped);
 
@@ -79,7 +95,10 @@ class BurstPump {
     SampleTime modelled_ = 0;
     SampleTime step_end_ = 0;  // this step's time runs out here, on position()'s clock
     SampleTime slowest_ = 0;
+    SampleTime last_end_ = 0;  // position() when the last render ended, or at the decision
+    std::optional<SampleTime> missed_;
     std::size_t rendered_ = 0;
+    bool committed_ = false;
     bool done_ = false;
     bool stopped_ = false;
 };

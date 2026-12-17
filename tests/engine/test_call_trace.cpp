@@ -116,6 +116,53 @@ std::pair<std::vector<CallTrace>, std::vector<CallTrace>> checkSender(
 
 // B's records of it: each burst settled whole at the rung its descriptor named, each ACK sent the
 // word A judged, each chirp on A's air clock, and the delivered intervals the stream exactly once.
+// Every member read, in slot order, and decoded. The first read of each (epoch, seq) is the frame
+// ARQ accepted from it, in the same order; a later read of it (the second burst's padding repeats)
+// is accepted nowhere.
+void checkReads(const std::vector<CallTrace>& at_b) {
+    const std::vector<CallTrace> reads = ofKind(at_b, TraceKind::MemberRead);
+    const std::size_t window = dataWindow(kRung);
+    CHECK(reads.size() == 2 * window);
+    std::vector<std::pair<std::uint8_t, std::uint32_t>> first;
+    for (std::size_t i = 0; i < reads.size(); ++i) {
+        CHECK(reads[i].rx_burst == i / window + 1 && reads[i].slot == i % window);
+        CHECK(reads[i].read == TraceRead::Decoded);
+        const std::pair<std::uint8_t, std::uint32_t> frame{reads[i].epoch, reads[i].seq};
+        if (std::find(first.begin(), first.end(), frame) == first.end()) first.push_back(frame);
+    }
+    std::vector<std::pair<std::uint8_t, std::uint32_t>> accepted;
+    for (const CallTrace& record : ofKind(at_b, TraceKind::Accepted))
+        accepted.emplace_back(record.epoch, record.seq);
+    CHECK(first == accepted);
+}
+
+// One span per key-down the station sent, in order, ending where its FrameSent did; DATA spans
+// are the DataKeyDowns and ACK spans the AckSents, at the same ends.
+void checkSpans(const Station& station, const std::vector<CallTrace>& records) {
+    const std::vector<CallTrace> spans = ofKind(records, TraceKind::KeyedSpan);
+    CHECK(spans.size() == station.sent_at.size());
+    if (spans.size() != station.sent_at.size()) return;
+    for (std::size_t i = 0; i < spans.size(); ++i)
+        CHECK(spans[i].at == station.sent_at[i] && spans[i].begin < spans[i].at &&
+              spans[i].key != TraceKey::None);
+    const auto ends_of = [&](TraceKey key) {
+        std::vector<SampleTime> ends;
+        for (const CallTrace& span : spans)
+            if (span.key == key) ends.push_back(span.at);
+        return ends;
+    };
+    const auto at_of = [](const std::vector<CallTrace>& of) {
+        std::vector<SampleTime> ends;
+        ends.reserve(of.size());
+        for (const CallTrace& record : of)
+            ends.push_back(record.at);
+        return ends;
+    };
+    CHECK(ends_of(TraceKey::Data) == at_of(ofKind(records, TraceKind::DataKeyDown)));
+    CHECK(ends_of(TraceKey::Ack) == at_of(ofKind(records, TraceKind::AckSent)));
+    CHECK(!ends_of(TraceKey::Control).empty());
+}
+
 void checkReceiver(const Station& b, const std::vector<CallTrace>& at_b,
                    const std::vector<CallTrace>& keyed, const std::vector<CallTrace>& verdicts,
                    std::size_t stream) {
@@ -145,6 +192,14 @@ void checkReceiver(const Station& b, const std::vector<CallTrace>& at_b,
     CHECK(!delivered.empty() && delivered.back().at == b.timeOf(StationEventKind::FileReceived));
     const Coverage covered = coverageOf(ofKind(at_b, TraceKind::Covered));
     CHECK(covered.from_zero && !covered.overlap && covered.bytes == stream);
+    // Every member accepted once, each before the ACK of its burst left B's air.
+    const std::vector<CallTrace> accepted = ofKind(at_b, TraceKind::Accepted);
+    const Coverage held = coverageOf(accepted);
+    CHECK(held.from_zero && !held.overlap && held.bytes == stream);
+    for (const CallTrace& record : accepted)
+        CHECK(record.rx_burst >= 1 && record.rx_burst <= 2 && record.epoch == 0 &&
+              record.at < acks[record.rx_burst - 1].at);
+    checkReads(at_b);
 }
 
 }  // namespace
@@ -163,6 +218,8 @@ ULTRA_TEST(aCleanCallsTraceIsWhatTheCallDid) {
     CHECK(!a.core.traceOverflowed() && !b.core.traceOverflowed());
     const auto [keyed, verdicts] = checkSender(at_a, stream);
     checkReceiver(b, at_b, keyed, verdicts, stream);
+    checkSpans(a, at_a);
+    checkSpans(b, at_b);
 }
 
 // The trace is an observer: the same call with it off puts the same samples on the air, and a

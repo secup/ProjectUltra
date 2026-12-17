@@ -58,12 +58,39 @@ audio::KeyDown StationCore::Impl::keyDownAt(SampleTime not_before, SampleTime ta
     return key_down;
 }
 
-// A data burst's key-down. An OFDM burst streams (docs/design/engine.md, Streaming a burst): its
-// key-down is made for the burst's announced length, the lead-in published, and the pump renders
-// its frames and hands it the cores tx::BurstStream releases, now and at every control step until
-// it is all out or stopped. Its frames wait until every core can be ready a control step and a
-// period before the card reaches it, at a frame's render bound (streamedFramesReady): the declared
-// frame_render_bound, or the longest render the last burst measured if longer.
+// A streamed burst's plan from `from`: its frames wait until every core can be ready a control step
+// and a period before the card reaches it (streamedFramesReady), held within the answer envelope
+// from the decision (streamedStart), its key-down made for the burst's announced length with its
+// lead-in published.
+StationCore::Impl::StreamPlan StationCore::Impl::streamPlan(const tx::TxJob& job,
+                                                            const tx::OfdmJobFeed& feed,
+                                                            SampleTime take_until, SampleTime from,
+                                                            SampleTime bound) {
+    const SampleTime decision = take_until - period_size;
+    const SampleTime ready = streamedFramesReady(
+        from, feed.frameEnds(), tx::streamLookahead(tx::ofdmBurstTaps(feed.geometry()).size()),
+        bound, 2 * period_size);
+    StreamPlan plan{};
+    plan.late = ready > decision + renderAllowance(settings, period_size);
+    plan.key_down = keyDownAt(job.not_before, take_until, streamedStart(decision, ready));
+    plan.key_down.audio =
+        std::make_unique<audio::KeyDownAudio>(plan.key_down.lead_in + feed.samples());
+    const bool led =
+        plan.key_down.audio->append(tx::voxLeadIn(plan.key_down.lead_in, settings.peak));
+    assert(led);
+    (void)led;
+    plan.audio_start = audio::audioStart(settings.keying, job.not_before, plan.key_down.lead_in,
+                                         plan.key_down.frames_ready, decision);
+    return plan;
+}
+
+// A data burst's key-down. An OFDM burst streams (docs/design/engine.md, Streaming a burst): the
+// pump renders its frames and hands it the cores tx::BurstStream releases, now and at every control
+// step until it is all out or stopped, at a frame's render bound: the declared
+// frame_render_bound, or the longest render the last burst measured if longer. Until Playout has
+// the key-down nothing is on the air: a head that cannot be ready in time moves the burst's start
+// to where it can be, from the position it was missed at, within the answer envelope; past it the
+// burst stops at its lead-in (RenderLate).
 audio::KeyDown StationCore::Impl::dataKeyDown(const tx::TxJob& job, SampleTime take_until) {
     if (job.shape != tx::TxShape::OfdmBurst) {
         audio::KeyDown key_down = keyDownAt(job.not_before, take_until);
@@ -76,35 +103,31 @@ audio::KeyDown StationCore::Impl::dataKeyDown(const tx::TxJob& job, SampleTime t
     // planned_end): it must be the burst the descriptor announced.
     assert(static_cast<SampleTime>(feed.samples()) ==
            dataBurstSamples(job.rung, job.frames.size()));
-    const SampleTime margin = 2 * period_size;
     const SampleTime decision = take_until - period_size;
     const SampleTime bound =
         std::max(settings.frame_render_bound, measured_render.load(std::memory_order_relaxed));
-    audio::KeyDown key_down = keyDownAt(
-        job.not_before, take_until,
-        streamedStart(decision, streamedFramesReady(
-                                    decision, feed.frameEnds(),
-                                    tx::streamLookahead(tx::ofdmBurstTaps(feed.geometry()).size()),
-                                    bound, margin)));
-    auto audio = std::make_unique<audio::KeyDownAudio>(key_down.lead_in + feed.samples());
-    const bool led = audio->append(tx::voxLeadIn(key_down.lead_in, settings.peak));
-    assert(led);
-    (void)led;
-    const PumpTiming timing{
-        .audio_start = audio::audioStart(settings.keying, job.not_before, key_down.lead_in,
-                                         key_down.frames_ready, decision),
-        .lead_in = key_down.lead_in,
-        .frame_bound = bound,
-        .frame_cost = settings.render_costs.frame,
-        .stall = stallOf(settings.render_costs, streamed_bursts++),
-        .margin = margin,
-        .period = period_size};
+    StreamPlan plan = streamPlan(job, feed, take_until, decision, bound);
+    const PumpTiming timing{.audio_start = plan.audio_start,
+                            .lead_in = plan.key_down.lead_in,
+                            .frame_bound = bound,
+                            .frame_cost = settings.render_costs.frame,
+                            .stall = stallOf(settings.render_costs, streamed_bursts++),
+                            .margin = 2 * period_size,
+                            .period = period_size};
     const bool threads = settings.threading == Threading::Threads;
-    burst_pump.emplace(std::move(feed), audio.get(), timing, threads ? &card_now : nullptr,
-                       &stopping);
-    burst_pump->pump(decision);
-    key_down.audio = std::move(audio);
-    return key_down;
+    BurstPump& pump = burst_pump.emplace(std::move(feed), plan.key_down.audio.get(), timing,
+                                         threads ? &card_now : nullptr, &stopping);
+    pump.pump(decision);
+    while (const std::optional<SampleTime> missed = pump.missedStart()) {
+        if (plan.late) break;
+        plan = streamPlan(job, pump.feed(), take_until, *missed, bound);
+        pump.replan(plan.key_down.audio.get(), plan.audio_start);
+        pump.pump(decision);
+    }
+    const bool missed = pump.missedStart().has_value();
+    pump.commit();
+    if (missed) pump.pump(decision);  // past the envelope: it stops at its lead-in
+    return std::move(plan.key_down);
 }
 
 // A streamed burst's frames' start: `ready`, its schedule's, unless that passes the render the

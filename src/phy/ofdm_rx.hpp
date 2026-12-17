@@ -161,13 +161,9 @@ std::vector<double> noisePerCarrier(const LtsReading& lts);
 // known parts' total is not finite, or there are more than kMaxNoiseCarriers carriers (the
 // search over pieces is quadratic in them: 21 and 59 here).
 inline constexpr std::size_t kMaxNoiseCarriers = 256;
-std::vector<double> segmentedNoise(std::span<const double> sums,
-                                   std::span<const std::size_t> counts,
-                                   std::span<const double> known = {});
 
-// The same reading with, per carrier, how many readings its value is the mean of (its piece's
-// count): what a test of one reading against another weighs it by. Both empty where
-// segmentedNoise is; ltsNoiseReading is noisePerCarrier's, one reading a carrier.
+// Per carrier, the mean noise and the number of readings in its piece. Both vectors
+// are empty on invalid inputs. The LTS pair supplies one reading per carrier.
 struct NoiseReading {
     std::vector<double> noise;
     std::vector<std::size_t> readings;
@@ -176,7 +172,7 @@ NoiseReading segmentedReading(std::span<const double> sums, std::span<const std:
                               std::span<const double> known = {});
 NoiseReading ltsNoiseReading(const LtsReading& lts);
 
-// The most readings segmentedNoise takes over a band: 2^20, more than any frame's pilot and spare
+// The most readings segmentedReading takes over a band: 2^20, more than any frame's pilot and spare
 // cells (a frame carries at most kMaxOfdmAirBits, at least 2 a cell); the share's law costs up to
 // that many terms per tail, two tails a piece, at most 2N - 1 pieces.
 inline constexpr std::size_t kMaxNoiseReadings = std::size_t{1} << 20U;
@@ -243,7 +239,8 @@ struct ChannelInputs {
 // The physical domain a frame's prior and stride are read in (channelInputsFit). ITU-R F.1487's
 // worst conditions (high latitude, disturbed) are 7 ms and 30 Hz; the bounds leave room above
 // both and keep every correlation's argument finite. A stride is the geometry's symbol within
-// 1 % (sound cards run within +-200 ppm, SPEC).
+// 1 %: an input domain, 20 times the physical bound on two cards' offset
+// (sync::ClockTracker::kMaxPlausibleSlope, 500 ppm).
 inline constexpr double kMaxPriorDopplerHz = 50.0;
 inline constexpr double kMaxPriorDelayRmsS = 0.05;
 inline constexpr double kMaxStrideOffset = 0.01;
@@ -279,13 +276,13 @@ struct ChannelEstimate {
 // predicted by the estimate from every other observation (leave one out); its residual's power
 // less the prediction's own error variance reads the cell's noise and whatever else moves with the
 // data (an IF filter's skirt distortion) that the LTS pair cannot see, pooled across carriers
-// by segmentedNoise, then pooled with inputs.noise (the LTS reading) where the two agree, the LTS
+// by segmentedReading, then pooled with inputs.noise (the LTS reading) where the two agree, the LTS
 // reading where the residuals' is significantly lower (a cut carrier, whose prediction error is
 // priced at the band's power) and the residuals' where it is significantly higher, each weighed
 // by the readings behind it (Beta(k_r, k_l), kNoiseTail a side). The predictions weigh each
 // carrier by the noise read before: the LTS reading first, then the residuals' own reading, at
 // most kResidualPasses passes, ending early when it repeats; the last pass is the reading. The
-// passes are bounded, not convergent: they can alternate between two readings (residualTrace),
+// passes are bounded, not convergent: they can alternate between two readings,
 // and the reading is then whichever side the last pass falls on. A carrier the LTS pair read
 // clean but whose data symbols are not (QRM keyed after the pair) is weighted as clean in the first
 // pass, and its neighbours' predictions lean on it; the next pass, told its noise, no longer do.
@@ -315,13 +312,6 @@ inline ResidualCoverage coverageOf(const ResidualNoise& residual, std::size_t ca
 
 ResidualNoise residualNoise(const OfdmTables& tables, const OfdmCells& cells,
                             const ChannelInputs& inputs);
-
-// Every pass's reading, as residualNoise makes them (each weighted by the one before, combined
-// with inputs.noise), `passes` of them with no early end: for tests and measurements of the
-// iteration, which is bounded, not convergent (a constructed frame alternates between two
-// readings). Empty when the inputs do not fit or a pass gives no reading.
-std::vector<std::vector<double>> residualTrace(const OfdmTables& tables, const OfdmCells& cells,
-                                               const ChannelInputs& inputs, int passes);
 
 // A frame's evidence before its bits: each data cell's matched-filter statistic
 // (constellation.hpp), by data index. Receptions of one frame add theirs (maximum-ratio combining,

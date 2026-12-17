@@ -63,7 +63,7 @@ inline std::vector<float> received(const Air& air) {
 
 inline std::vector<ChirpDetection> detect(const std::vector<float>& audio,
                                           std::optional<SampleTime> max_report_lag = std::nullopt) {
-    ChirpDetector detector(kWideChirp, 1.0, {}, max_report_lag);
+    ChirpDetector detector(kWideChirp, 1.0, max_report_lag);
     std::vector<ChirpDetection> found;
     detector.push(audio, found);
     return found;

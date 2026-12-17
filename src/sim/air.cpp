@@ -34,6 +34,7 @@ struct Air::Station {
 
     VirtualCard card;
     Keying keying;
+    AirSpanRecorder spans;
     Transmitter transmitter;
     Receiver receiver;
     double dial_error_hz;
@@ -92,6 +93,7 @@ void Air::runBlock(std::size_t samples) {
         for (std::size_t n = 0; n < samples; ++n) {
             const PlayedSample& sample = station->played[n];
             const KeyState state = station->keying.step(sample.audio, sample.ptt);
+            station->spans.step(now_ + static_cast<SampleTime>(n), state, sample.audio);
             station->deaf[n] = state.receiver_deaf;
             station->analytic[n] = station->transmitter.step(state.on_air ? sample.audio : 0.0f);
         }
@@ -150,6 +152,10 @@ LinkTruth Air::truth(std::size_t from, std::size_t to) const {
 
 const VirtualCard& Air::card(std::size_t station) const {
     return stations_[station]->card;
+}
+
+const StationAirSpans& Air::spans(std::size_t station) const {
+    return stations_[station]->spans.spans();
 }
 
 }  // namespace ultra::sim

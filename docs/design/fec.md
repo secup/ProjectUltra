@@ -13,7 +13,7 @@ soft air bits back, for either family.
 
 ## Interface
 
-- `fec/llr.hpp`: `Llr` (float, positive = bit 0) and `hardBit`.
+- `fec/llr.hpp`: `Llr` (float, positive = bit 0).
 - `fec/codec.hpp`:
   - `CodeSpec {info_bits, air_bits, family}` and `isValid`. Equality compares the entire code: both lengths and the family.
   - `Codec`: built once per session configuration from a valid spec; every call goes to its

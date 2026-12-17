@@ -13,7 +13,6 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -84,7 +83,7 @@ struct Expectation {
 class RobustReceiver {
    public:
     // shapes: every frame a chirp may carry (codes isValid, air bits whole symbols). accepts: the
-    // acceptance of every frame until setAcceptance says otherwise. max_report_lag: a station that
+    // acceptance of every frame until setExpectation says otherwise. max_report_lag: a station that
     // answers a short call reports a chirp within it (session::maxReportLag over the shortest
     // call, which the engine computes), at 2.2 times the matched filters' work per sample
     // (sync.md); it must be reachable (sync::ChirpDetector::reportLagWithin). Without it, the
@@ -104,11 +103,6 @@ class RobustReceiver {
     // followed by its later members, each read as the burst's shape at its place and reported in
     // turn with its index; one that decodes as another shape (a control frame) has none.
     void setExpectation(Expectation expected, SampleTime from);
-    // setExpectation with nothing known.
-    void setAcceptance(Acceptance accepts, SampleTime from) {
-        setExpectation({.accepts = std::move(accepts), .known = {}}, from);
-    }
-
     // Every frame whose chirp starts before this stream sample has had its event: a frame expected
     // to start by then with no event is missing, not late. Never decreases.
     SampleTime decidedThrough() const;

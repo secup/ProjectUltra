@@ -267,7 +267,7 @@ ULTRA_TEST(theProductionFrameKeepsTheQrmFromTheSoftBits) {
     for (const OfdmGeometry& g : {kWideOfdm, kNarrowOfdm}) {
         const OfdmTables tables = ofdmTables({.geometry = g,
                                               .modulation = Modulation::Qpsk,
-                                              .pilot_spacing = pilotSpacing(g, *rungOfCode({5})),
+                                              .pilot_spacing = pilotSpacing(g),
                                               .air_bits = std::size_t{648} * 8});
         const std::size_t carrier = g.carriers / 3;
         const QrmScores every = qrmScores(tables, c, {.carrier = carrier});

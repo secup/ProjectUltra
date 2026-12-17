@@ -27,7 +27,8 @@ BurstPump::BurstPump(tx::OfdmJobFeed feed, audio::KeyDownAudio* audio, PumpTimin
 // modem's clock is the sample count), at the model's cost Inline (which also advances the
 // modelled card). A stalled frame (RenderStall) takes its cost on either clock.
 void BurstPump::renderNext() {
-    const bool stalled = timing_.stall && timing_.stall->frame == rendered_++;
+    const bool stalled = timing_.stall && timing_.stall->frame == rendered_;
+    ++rendered_;
     if (card_ == nullptr) {
         stream_.add(feed_.next());
         const SampleTime cost = stalled ? timing_.stall->cost : timing_.frame_cost;
@@ -51,15 +52,38 @@ SampleTime BurstPump::position() const {
     return card_->load(std::memory_order_acquire) + timing_.period;
 }
 
+void BurstPump::replan(audio::KeyDownAudio* audio, SampleTime audio_start) {
+    assert(!committed_ && rendered_ == 0 &&
+           audio->published() == audio->capacity() - feed_.samples());
+    audio_ = audio;
+    timing_.lead_in = audio->published();
+    timing_.audio_start = audio_start;
+    missed_.reset();
+}
+
 void BurstPump::end(bool stopped) {
     audio_->close();
     done_ = true;
     stopped_ = stopped;
 }
 
+// With the stream waiting for a frame. The card plays the released audio's end at runs_out: the
+// next frame's render, and the margin, must be done before it, or the burst stops (before commit,
+// a head not begun is reported missed instead). Else it renders while this step's time lasts
+// (Inline: the modelled clock carries over, so the renders follow one another as in one call), and
+// the head whatever the step.
+BurstPump::Action BurstPump::nextAction() const {
+    const SampleTime runs_out = timing_.audio_start + static_cast<SampleTime>(audio_->published());
+    if (position() + timing_.frame_bound + timing_.margin > runs_out)
+        return !committed_ && rendered_ == 0 ? Action::Missed : Action::Stop;
+    return position() < step_end_ || rendered_ == 0 ? Action::Render : Action::Yield;
+}
+
 void BurstPump::pump(SampleTime now) {
     modelled_ = std::max(modelled_, now);
     step_end_ = now + timing_.period;
+    if (rendered_ == 0) last_end_ = now;
+    missed_.reset();
     while (!done_) {
         tx::BurstStream::Next next = stream_.next();
         if (next.step == tx::BurstStream::Step::Wait) {
@@ -67,20 +91,20 @@ void BurstPump::pump(SampleTime now) {
                 stream_.finish();
                 continue;
             }
-            // The card plays the released audio's end here: the next frame's render, and the
-            // margin, must be done before it.
-            const SampleTime runs_out =
-                timing_.audio_start + static_cast<SampleTime>(audio_->published());
-            if (position() + timing_.frame_bound + timing_.margin > runs_out) {
-                next = {.step = tx::BurstStream::Step::Stop, .samples = stream_.stop()};
-            } else if (position() < step_end_) {
-                renderNext();
-                continue;
-            } else {
-                // This step's time is spent: the render goes on at the next, from where it is
-                // (Inline: the modelled clock carries over), so the renders follow one another
-                // as in one call and the first step hands the key-down to Playout.
-                return;
+            switch (nextAction()) {
+                case Action::Render:
+                    renderNext();
+                    last_end_ = position();
+                    continue;
+                case Action::Yield:  // the render goes on at the next step, from where it is
+                    return;
+                case Action::Missed:
+                    missed_ = position();
+                    return;
+                case Action::Stop:
+                    slowest_ = std::max(slowest_, position() - last_end_);
+                    next = {.step = tx::BurstStream::Step::Stop, .samples = stream_.stop()};
+                    break;
             }
         }
         const bool appended = audio_->append(next.samples);
