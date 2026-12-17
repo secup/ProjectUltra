@@ -223,7 +223,7 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
         const RobustShape& shape = shapes_[candidate.next_shape];
         // Fixed-rung OFDM replaces robust DATA only. A Connect retry or Disconnect
         // can have the very same chirp and order as the expected burst.
-        const bool replaced = candidate.ofdm && shape.code.info_bits == kDataInfoBits;
+        const bool replaced = candidate.ofdm && isDataShape(shape.modulation, shape.code);
         if (replaced || !decodable(candidate.expected, shape.code)) {
             ++candidate.next_shape;
             continue;

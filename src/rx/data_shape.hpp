@@ -42,6 +42,16 @@ constexpr fec::CodeSpec ofdmDataCode(const Rung& rung, std::size_t cells = phy::
 // test_data_shape.cpp).
 std::optional<RungCode> rungOfShape(Modulation modulation, const fec::CodeSpec& code);
 
+// Whether a frame read at this shape is DATA: it has a data rung (rungOfShape), never by its
+// information size alone, which a control frame of a data frame's size would share.
+inline bool isDataShape(Modulation modulation, const fec::CodeSpec& code) {
+    return rungOfShape(modulation, code).has_value();
+}
+
+// Whether `code` is some data rung's code (robustDataShape's or ofdmDataCode), whatever the
+// modulation: the question a decoder's acceptance can ask, which sees the code alone.
+bool isDataCode(const fec::CodeSpec& code);
+
 // An OFDM data member on a geometry: phy's frame shape for ofdmDataCode's air bits, and the code.
 struct OfdmDataShape {
     phy::OfdmShape shape;

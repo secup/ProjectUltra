@@ -23,6 +23,15 @@ std::optional<RungCode> rungOfShape(Modulation modulation, const fec::CodeSpec& 
     return std::nullopt;
 }
 
+bool isDataCode(const fec::CodeSpec& code) {
+    for (const Rung& rung : kRungs) {
+        const fec::CodeSpec data =
+            rung.waveform == Waveform::Ofdm ? ofdmDataCode(rung) : robustDataShape(rung).code;
+        if (data == code) return true;
+    }
+    return false;
+}
+
 std::optional<OfdmDataShape> ofdmDataShape(const phy::OfdmGeometry& geometry, RungCode rung) {
     const Rung* entry = rungOfCode(rung);
     if (entry == nullptr || entry->waveform != Waveform::Ofdm) return std::nullopt;
