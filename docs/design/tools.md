@@ -1188,7 +1188,9 @@ modems, use `67f2b434` and the protocol at `3fb0cbbc`.
   each curve of the files (one rung and `--tx-label` arm, one setting) as rate.md's The curves
   describe: the logistic P = 1 / (1 + e^(-(x - x50) / width)) by maximum likelihood on every frame
   with a reading, in bit information and in carrier SNR, the channels pooled under a uniform prior
-  (each channel's frames weighted to one total) with each channel's own x50 and width beside, and
+  (each channel's frames weighted to one total) with each channel's own x50 and width beside
+("separable" where a channel's decodes split cleanly at one reading, a waterfall steeper than the
+SNR grid, as AWGN's on OFDM: shown, never used, so it refuses nothing), and
   the AWGN frames' carrier SNR over their channel SNR, with each mean per SNR so a reading that
   leaves the line shows. Intervals are whole-seed bootstraps: the first 1000 draws of the pinned
   resampler (`sweep_statistics.py`), a draw whose decodes are separable counted and left out.
