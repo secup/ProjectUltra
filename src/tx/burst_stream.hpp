@@ -58,6 +58,7 @@ class BurstStream {
    private:
     std::size_t sumFinalThrough() const;
     std::size_t audioFinalThrough(std::size_t stretches) const;
+    std::size_t coreLength(bool all_final) const;
     std::size_t limitReadyJoins();
     bool armStop(std::size_t start, std::size_t length, const ReleaseBound& bound);
     Next ending(Step step);

@@ -670,6 +670,15 @@ wideband and 0.03 at 500 Hz, so a cut there is a step (it cost the 500 Hz mask 2
 longer fade removes it. That residue is already in the whole burst's emission, so the same fade
 takes it to zero over the tail's last K samples: 2 D + 2 K samples, no step anywhere.
 
+A stop ends inside the burst. The key-down holds the burst's announced length (Playout's
+planned_end, which the peer answers after), so a tail past it has nowhere to go. While frames
+arrive the stream's lookahead keeps the audio a stop reads past every released core; once the last
+frame is in nothing does, so the core whose stop would reach past the burst's end is shortened
+until its stop ends there (`BurstStream::coreLength`), and what is left goes as the natural end.
+Until this rule the last cores' stops could reach up to one tail past the end, and stopping there
+overflowed the key-down (measured: 7316 samples wideband, 6640 at 500 Hz;
+`aStopAfterTheLastFrameEndsInsideTheBurst`).
+
 Measured (`aBurstStoppedAtAnyBoundaryCertifiesAndKeepsTheMask`, every OFDM rung of both
 geometries, seeds 7, 11, 23, 31 and 43, each burst stopped at its loudest boundary and at its
 largest residue): every stopped burst certifies (worst core 1.0039 of the level), neighbours at

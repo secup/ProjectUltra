@@ -141,13 +141,25 @@ BurstStream::Next BurstStream::ending(Step step) {
     return {.step = step, .samples = step == Step::Stop ? armed_ : std::vector<float>{}};
 }
 
+// The next core's length: kCertifiedCore, or what is left once every frame is in. A stop must end
+// inside the burst, whose announced length is the key-down's (the peer answers after it): while
+// frames arrive the lookahead leaves stop_need_ past every core, but once they are all in a core
+// whose stop would reach past the end is shortened so its stop ends there, and the rest goes as the
+// natural end. A stop is no longer than a core, so a shortened core is never empty.
+std::size_t BurstStream::coreLength(bool all_final) const {
+    if (!all_final) return kCertifiedCore;
+    const std::size_t left = audio_.size() - released_;
+    const std::size_t stop = stopTailSamples(taps_.size());
+    if (left <= kCertifiedCore) return left;
+    return kCertifiedCore + stop > left ? left - stop : kCertifiedCore;
+}
+
 BurstStream::Next BurstStream::next() {
     if (ended_) return {.step = Step::End, .samples = {}};
     const std::size_t stretches = limitReadyJoins();
     const bool all_final = finished_ && limited_ == stretches;
     if (all_final && released_ == audio_.size()) return ending(Step::End);
-    const std::size_t length =
-        all_final ? std::min(kCertifiedCore, audio_.size() - released_) : kCertifiedCore;
+    const std::size_t length = coreLength(all_final);
     const std::size_t boundary = released_ + length;
     const bool natural_end = all_final && boundary == audio_.size();
     if (!all_final &&

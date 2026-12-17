@@ -1,7 +1,7 @@
 // The streamed burst (tx.md, Streaming a join; The safe stop): fed its frames one at a time, it
 // releases cores before the burst is whole, the released samples are assembleMembers' bit for bit
-// when nothing is refused, every armed stop is stopTail's at its boundary, and a core that cannot
-// certify ends the stream at the last released one.
+// when nothing is refused, every armed stop is stopTail's at its boundary and ends inside the
+// burst, and a core that cannot certify ends the stream at the last released one.
 
 #include <algorithm>
 #include <cstddef>
@@ -27,6 +27,7 @@ namespace {
 struct Streamed {
     std::vector<float> samples;
     std::vector<std::vector<float>> stops;  // the armed stop after each released core
+    std::vector<std::size_t> boundaries;    // where each released core ends
     std::size_t released_before_finish = 0;
     bool stopped = false;
 };
@@ -48,6 +49,7 @@ Streamed stream(std::span<const OfdmFrameOnAir> frames, double peak, const phy::
                 return;
             }
             out.samples.insert(out.samples.end(), n.samples.begin(), n.samples.end());
+            out.boundaries.push_back(s.released());
             BurstStream copy = s;
             out.stops.push_back(copy.stop());
         }
@@ -84,16 +86,16 @@ std::optional<Made> made(const phy::OfdmGeometry& g, int rung, std::uint64_t see
     return Made{.c = std::move(*c), .joined = std::move(j), .level = level};
 }
 
-// Every armed stop is stopTail's at its boundary of the batch burst; the last, at the burst's
-// natural end, is empty.
-void checkStops(const std::vector<std::vector<float>>& stops, std::span<const float> batch,
-                std::span<const float> taps) {
-    for (std::size_t k = 0; k < stops.size(); ++k) {
-        const std::size_t boundary = (k + 1) * kCertifiedCore;
-        if (boundary >= batch.size())
-            CHECK(stops[k].empty());
+// Every armed stop is stopTail's at its boundary of the batch burst and ends inside it, so a
+// key-down of the burst's length holds it; the last, at the burst's natural end, is empty.
+void checkStops(const Streamed& s, std::span<const float> batch, std::span<const float> taps) {
+    for (std::size_t k = 0; k < s.stops.size(); ++k) {
+        const std::size_t boundary = s.boundaries[k];
+        if (boundary == batch.size())
+            CHECK(s.stops[k].empty());
         else
-            CHECK(stops[k] == stopTail(batch, boundary, taps));
+            CHECK(s.stops[k] == stopTail(batch, boundary, taps));
+        CHECK(boundary + s.stops[k].size() <= batch.size());
     }
 }
 
@@ -120,7 +122,7 @@ ULTRA_TEST(aStreamIsTheBatchBurstAndArmsEachStop) {
         CHECK(!s.stopped);
         CHECK(s.samples == batch.samples);
         CHECK(s.released_before_finish > batch.samples.size() / 2);
-        checkStops(s.stops, batch.samples, m->c.taps);
+        checkStops(s, batch.samples, m->c.taps);
     }
 }
 
@@ -160,7 +162,7 @@ ULTRA_TEST(aCoreThatCannotCertifyEndsTheStreamAtTheLastReleasedOne) {
     const std::size_t loud_end = batch.frame_starts[kLoud] + frames[kLoud].frame_samples;
     const Streamed s = stream(frames, kBurstPeak, phy::kWideOfdm, m->c.taps);
     CHECK(s.stopped);
-    const std::size_t released = s.stops.size() * kCertifiedCore;
+    const std::size_t released = s.boundaries.empty() ? 0 : s.boundaries.back();
     std::printf("stopped after %zu samples (the loud frame: %zu to %zu)\n", released,
                 batch.frame_starts[kLoud], loud_end);
     CHECK(released > 0 && released < loud_end);
@@ -175,6 +177,33 @@ ULTRA_TEST(aBurstThatCannotCertifyItsFirstCoreSendsNothing) {
     if (!m) return;
     const Streamed s = stream(m->joined.members, kBurstPeak * 0.9, phy::kWideOfdm, m->c.taps);
     CHECK(s.stopped && s.samples.empty() && s.stops.empty());
+}
+
+// The burst's last quarter core louder by 10 %: the stream refuses its final core, one it reaches
+// after the last frame is in (no lookahead left), and stops with the stop armed at the core before
+// it, itself released after the last frame. That stop ends inside
+// the burst, so the key-down (the burst's announced length) holds every sample sent, and what went
+// out certifies. The 500 Hz band's stop is the longer, so both geometries.
+ULTRA_TEST(aStopAfterTheLastFrameEndsInsideTheBurst) {
+    for (const phy::OfdmGeometry* g : {&phy::kWideOfdm, &phy::kNarrowOfdm}) {
+        std::optional<Made> m = made(*g, 4);
+        CHECK(m.has_value());
+        if (!m) continue;
+        std::vector<OfdmFrameOnAir> frames = m->joined.members;
+        std::vector<float>& last = frames.back().samples;
+        const std::size_t loud = std::min(last.size(), kCertifiedCore / 4);
+        for (std::size_t n = last.size() - loud; n < last.size(); ++n)
+            last[n] *= 1.1F;
+        const OfdmMembers batch = assembleMembers(frames, m->level, m->c.taps);
+        const Streamed s = stream(frames, kBurstPeak, *g, m->c.taps);
+        const std::size_t released = s.boundaries.empty() ? 0 : s.boundaries.back();
+        std::printf("%s: stopped at %zu (%zu released before the last frame), %zu sent of %zu\n",
+                    *g == phy::kNarrowOfdm ? "500 Hz" : "wide", released, s.released_before_finish,
+                    s.samples.size(), batch.samples.size());
+        CHECK(s.stopped && released > s.released_before_finish);
+        CHECK(s.samples.size() <= batch.samples.size());
+        CHECK(certifyBurst(s.samples, kBurstPeak).certified);
+    }
 }
 
 }  // namespace ultra::tx
