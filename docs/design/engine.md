@@ -490,9 +490,12 @@ The A/B against the batch burst (`transfer_sweep --arm hold`, seeds 75801-75805,
 rungs 4 and 9 at AWGN 20 and Good 20): every call delivered in both builds (20 of 20 each). Each
 streamed burst starts 9,120-9,840 samples (about 0.2 s) later: the lead its frames wait for at
 the slowest station's render (`kSlowestStationRenderCosts`, the declared bound), against a batch
-build whose gate stations render in no time (R = 0). Per call: rung 4 118.85 to 119.83 s, rung 9
-AWGN 36.44 to 36.63 s. A batch burst rendered whole at that cost waits about 3.5 s (13 members
-and its head at 12,000 samples each) before it keys.
+build whose gate stations render in no time (R = 0). Per call: rung 4 118.85 to 119.83 s (-0.8 %
+goodput), rung 9 AWGN 36.44 to 36.63 s. That 0.2 s a burst is the declared bound's price, and it
+shrinks when a faster station declares its own bound; a batch burst rendered whole at the same
+cost waits about 3.5 s (13 members and its head at 12,000 samples each) before it keys. Rung 9
+Good's mean (1195 to 1254 bps) moved only because seed 4's fade outcome moved with the timing
+(77.6 to 57.4 s): fade timing, not a gain; its other seeds are 0.38 s longer.
 
 **The budget.** For a period P, the proposed `answerLateness` is the sum of input and
 output latencies, receiver step, analytic lag, decode bound, two periods and
