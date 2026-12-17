@@ -5,11 +5,13 @@
 // decodes where that clears its threshold, the same on every channel; so a frame tells, for each
 // rung of its own robust modulation, whether it would have decoded there. Across modulations, and
 // across the robust/OFDM boundary (rate.md, The crossing and the connect pick), its carrier SNR
-// does, through the two scales' carrier SNRs at one channel SNR. Between OFDM rungs the OFDM
-// controller reads its members' per-carrier information instead (OfdmReducer).
+// does, through the two scales' carrier SNRs at one channel SNR, or, for a pair without a carrier
+// shift, the chirp it was found by. Between OFDM rungs the OFDM controller reads its members'
+// per-carrier information instead (OfdmReducer).
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 #include "base/rung.hpp"
@@ -18,12 +20,14 @@
 namespace ultra::rate {
 
 // One frame as rate needs it, from rx's FrameEvidence: the rung it was read at, its soft bits'
-// information per coded bit, its carrier SNR (-inf: none) and whether it decoded.
+// information per coded bit, its carrier SNR (-inf: none), whether it decoded, and its chirp's
+// channel SNR (a robust frame's; NaN: none, as an OFDM member has).
 struct FrameReading {
     RungCode rung;
     double bit_information;
     double carrier_snr_db;
     bool decoded;
+    double chirp_snr_db = std::numeric_limits<double>::quiet_NaN();
 };
 
 // The reading of one of rx's frame events under a chirp whose mark names `rung`: only an event
@@ -108,9 +112,10 @@ std::optional<CarrierScale> carrierScale(RungCode rung);
 // Never two OFDM rungs (the per-carrier reduction reads those). Out: OFDM to DQPSK (DQPSK's decodes
 // begin near -7.6 dB on the OFDM scale, inside one LTS pair's resolution, 1/sqrt(59) or -8.9 dB:
 // refused on the floorless meter too, amendments 3 and 4) and spread to rung 4 (spread's carrier
-// SNR saturates with the channel's). A pair without an entry has odds 0: a drop lands on spread and
-// the robust controller climbs, and a spread frame in the robust window counts as no decode at rung
-// 4 (at the engine's rates one strong DQPSK burst still crosses, rate.md). Measured by
+// SNR saturates with the channel's). A pair without an entry reads the frame's chirp instead
+// (kChirpShiftDb, decodeOdds): a spread frame reads every OFDM rung through it, as the connect pick
+// does; an OFDM member has no chirp, so odds 0 at DQPSK: a drop lands on spread and the robust
+// controller climbs. Measured by
 // rate_curves.py's shift on paired frames, every frame of a scale pooled (docs/design/rate.md,
 // Carrying a reading over): on AWGN the target's carrier SNR over the channel SNR less the
 // source's; on each fading channel the target's own reading less the source's on frames of one
