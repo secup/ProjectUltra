@@ -1,7 +1,10 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
@@ -118,31 +121,36 @@ ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
 
 namespace {
 
-// A settled burst at `rung` (descriptor), else at `read` (the rung its members were read at).
-engine::CallTrace settled(std::uint8_t rung, std::uint16_t decoded, std::uint16_t failed,
-                          std::uint8_t read = 0) {
-    engine::CallTrace record{};
-    record.kind = engine::TraceKind::Settled;
-    record.rung = rung == 0 ? kNoRung : RungCode{rung};
-    record.read_rung = read == 0 ? kNoRung : RungCode{read};
-    record.count = decoded;
-    record.failed = failed;
-    return record;
+// Burst `burst`, settled at sample 100 * burst at `rung` (its descriptor's), else at `read` (the
+// rung its members were read at), after delivering `bytes` of the file.
+void settle(std::vector<engine::CallTrace>& trace, std::uint32_t burst, std::uint8_t rung,
+            std::uint32_t bytes, std::uint8_t read = 0) {
+    engine::CallTrace covered{};
+    covered.kind = engine::TraceKind::Covered;
+    covered.rx_burst = burst;
+    covered.length = bytes;
+    trace.push_back(covered);
+    engine::CallTrace settled{};
+    settled.kind = engine::TraceKind::Settled;
+    settled.at = SampleTime{100} * burst;
+    settled.rx_burst = burst;
+    settled.rung = rung == 0 ? kNoRung : RungCode{rung};
+    settled.read_rung = read == 0 ? kNoRung : RungCode{read};
+    trace.push_back(settled);
 }
 
 }  // namespace
 
-// 4 4 | 5 (lost members) | 4 | 5 (lost) | 4 4 | 6 (whole) | 5: three climbs to 5 and 6, the two to
-// 5 dropped before a whole burst (the second a repeat), the one to 6 left only after a whole burst.
-ULTRA_TEST(aClimbFailsWhenItDropsBeforeAWholeBurst) {
-    engine::CallTrace other{};
-    other.kind = engine::TraceKind::Covered;
-    const engine::CallTrace records[]{settled(4, 8, 0), other,
-                                      settled(4, 8, 0), settled(5, 3, 5),
-                                      settled(4, 8, 0), settled(5, 0, 8),
-                                      settled(4, 8, 0), settled(4, 8, 0),
-                                      settled(6, 8, 0), settled(5, 6, 2)};
-    const Climbs climbs = climbsOf(records);
+// Rung 4 serves 1 byte a sample. 4 4 | 5 (0.5) | 4 | 5 (0) | 4 4 | 6 (3) | 5: two climbs to 5 serve
+// less than the 4s they left and drop (the second a repeat); the climb to 6 serves more, so its
+// drop is no failed climb.
+ULTRA_TEST(aClimbFailsWhenItServesLessThanTheRungItLeft) {
+    std::vector<engine::CallTrace> trace;
+    const std::array<std::pair<std::uint8_t, std::uint32_t>, 9> bursts{
+        {{4, 100}, {4, 100}, {5, 50}, {4, 100}, {5, 0}, {4, 100}, {4, 100}, {6, 300}, {5, 100}}};
+    for (std::uint32_t b = 0; b < bursts.size(); ++b)
+        settle(trace, b, bursts.at(b).first, bursts.at(b).second);
+    const Climbs climbs = climbsOf(trace);
     CHECK(climbs.climbs == 3 && climbs.failed == 2 && climbs.repeated == 1 && climbs.drops == 3);
     CHECK(climbs.path == "4x2 5x1 4x1 5x1 4x2 6x1 5x1");
 }
@@ -150,9 +158,12 @@ ULTRA_TEST(aClimbFailsWhenItDropsBeforeAWholeBurst) {
 // A lost descriptor's burst counts at the rung its members were read at; one read at no rung is
 // left out, and a climb the call ends on has not failed.
 ULTRA_TEST(aBurstOfNoKnownRungIsLeftOut) {
-    const engine::CallTrace records[]{settled(4, 8, 0), settled(0, 0, 8, 5), settled(0, 0, 0),
-                                      settled(5, 2, 6)};
-    const Climbs climbs = climbsOf(records);
+    std::vector<engine::CallTrace> trace;
+    settle(trace, 0, 4, 100);
+    settle(trace, 1, 0, 0, 5);
+    settle(trace, 2, 0, 0);
+    settle(trace, 3, 5, 0);
+    const Climbs climbs = climbsOf(trace);
     CHECK(climbs.climbs == 1 && climbs.failed == 0 && climbs.repeated == 0 && climbs.drops == 0);
     CHECK(climbs.path == "4x1 5x2");
     CHECK(climbsOf({}).path.empty());

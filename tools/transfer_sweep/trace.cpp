@@ -1,6 +1,7 @@
 #include "transfer_sweep/trace.hpp"
 
 #include <array>
+#include <map>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
@@ -100,17 +101,28 @@ Climbs climbsOf(std::span<const engine::CallTrace> receiver) {
     struct Run {
         std::uint8_t rung;
         int bursts;
-        bool whole;  // a burst of the run settled with every member decoded
+        SampleTime first_at;  // its first burst's settling
+        double bytes;         // the file bytes its bursts delivered
     };
     std::vector<Run> runs;
+    std::map<std::uint32_t, double> covered;  // by rx_burst, until the burst settles
     for (const engine::CallTrace& record : receiver) {
+        if (record.kind == engine::TraceKind::Covered) covered[record.rx_burst] += record.length;
         if (record.kind != engine::TraceKind::Settled) continue;
+        const double bytes = covered[record.rx_burst];
+        covered.erase(record.rx_burst);
         const RungCode rung = record.rung != kNoRung ? record.rung : record.read_rung;
         if (rung == kNoRung) continue;
-        if (runs.empty() || runs.back().rung != rung.value) runs.push_back({rung.value, 0, false});
+        if (runs.empty() || runs.back().rung != rung.value)
+            runs.push_back({rung.value, 0, record.at, 0.0});
         ++runs.back().bursts;
-        runs.back().whole = runs.back().whole || (record.failed == 0 && record.count > 0);
+        runs.back().bytes += bytes;
     }
+    // A run's service, bytes per sample over [its first settling, the next run's).
+    const auto service = [&runs](std::size_t i) {
+        const auto span = static_cast<double>(runs[i + 1].first_at - runs[i].first_at);
+        return span > 0.0 ? runs[i].bytes / span : 0.0;
+    };
     Climbs out;
     std::array<bool, kMaxRungCode + 1> failed_at{};
     for (std::size_t i = 1; i < runs.size(); ++i) {
@@ -121,7 +133,7 @@ Climbs climbsOf(std::span<const engine::CallTrace> receiver) {
         }
         ++out.climbs;
         if (failed_at.at(run.rung)) ++out.repeated;
-        if (i + 1 < runs.size() && runs[i + 1].rung < run.rung && !run.whole) {
+        if (i + 1 < runs.size() && runs[i + 1].rung < run.rung && service(i) < service(i - 1)) {
             ++out.failed;
             failed_at.at(run.rung) = true;
         }

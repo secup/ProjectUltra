@@ -59,9 +59,11 @@ std::string rungHistogram(std::span<const Record> records);
 // The receiver's rate climbs over one call (rate.md, Evidence required for S5), from its settled
 // bursts in order (engine::TraceKind::Settled): each at its descriptor's rung, else the rung its
 // members were read at; a burst with neither is left out. A climb is a burst at a higher rung than
-// the burst before it, a drop one at a lower. A climb fails when the next move drops from its rung
-// before any burst there settled whole (every member decoded); a repeated climb goes back to a
-// rung where one failed. These are what the bound and C_retry answer to.
+// the burst before it, a drop one at a lower. A run (a rung's bursts in a row) serves the file
+// bytes its bursts delivered (Covered) over the time from its first settled burst to the next
+// run's. A climb fails when the next move drops from its rung and its run served less than the run
+// it left: it did not pay. A repeated climb goes back to a rung where one failed. These are what
+// the bound and C_retry answer to.
 struct Climbs {
     int climbs = 0;
     int failed = 0;
