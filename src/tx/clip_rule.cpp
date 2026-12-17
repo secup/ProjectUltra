@@ -7,8 +7,6 @@
 #include <complex>
 #include <cstdint>
 #include <limits>
-#include <map>
-#include <mutex>
 #include <optional>
 #include <span>
 #include <tuple>
@@ -19,6 +17,7 @@
 #include "sync/burst_places.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/clip_need.hpp"
+#include "tx/measured_cache.hpp"
 #include "tx/ofdm_air.hpp"
 #include "tx/ofdm_peak.hpp"
 
@@ -103,14 +102,6 @@ ClipEffect emptyEffect(double clip, double limit, const phy::OfdmGeometry& geome
             .peak_over_level = 0.0};
 }
 
-CarrierCellSums emptySums(const phy::OfdmGeometry& geometry) {
-    return {.cross = std::vector<std::complex<double>>(geometry.carriers),
-            .px = std::vector<double>(geometry.carriers, 0.0),
-            .py = std::vector<double>(geometry.carriers, 0.0),
-            .cells = std::vector<std::size_t>(geometry.carriers, 0),
-            .unit = 0.0};
-}
-
 // A frame's pilot sums into the pair's pool, its rendering scaled to unit PEP (the reference is
 // the same scale every frame, so its unit is too).
 void addPilots(const CarrierCellSums& frame, double pep, CarrierCellSums& pool) {
@@ -158,7 +149,7 @@ void addFrame(const MeasuringFrame& m, std::span<const float> reference, bool fi
         for (const double limit : kLimitRatios) {
             if (first && limit >= lts_peak) {
                 effects.push_back(emptyEffect(clip, limit, m.geometry));
-                pilots.push_back(emptySums(m.geometry));
+                pilots.push_back(carrierCellSums(m.geometry.carriers));
             }
             if (pair >= effects.size() || effects[pair].clip_ratio != clip ||
                 effects[pair].limit != limit)
@@ -242,21 +233,10 @@ struct Key {
 const std::vector<ClipEffect>& clipEffects(const phy::OfdmGeometry& geometry, RungCode rung,
                                            double transition_hz) {
     assert(geometry == phy::kWideOfdm || geometry == phy::kNarrowOfdm);
-    // Measured outside the lock, so callers may measure different keys at once; a key measured
-    // twice keeps the first (both are the same deterministic measurement). std::map never moves
-    // its values, so the reference stays valid.
-    static std::mutex mutex;
-    static std::map<Key, std::vector<ClipEffect>> kept;
-    const Key key{
-        .fft_size = geometry.fft_size, .rung = rung.value, .transition_hz = transition_hz};
-    {
-        const std::scoped_lock lock(mutex);
-        const auto found = kept.find(key);
-        if (found != kept.end()) return found->second;
-    }
-    std::vector<ClipEffect> measured = measureEffects(geometry, rung, transition_hz);
-    const std::scoped_lock lock(mutex);
-    return kept.emplace(key, std::move(measured)).first->second;
+    static MeasuredCache<Key, std::vector<ClipEffect>> kept;
+    return kept.get(
+        {.fft_size = geometry.fft_size, .rung = rung.value, .transition_hz = transition_hz},
+        [&] { return measureEffects(geometry, rung, transition_hz); });
 }
 
 ClipChoice ofdmClipChoice(const phy::OfdmGeometry& geometry, RungCode rung,
@@ -270,17 +250,10 @@ ClipChoice ofdmClipChoice(const phy::OfdmGeometry& geometry, RungCode rung,
                       .required_db = std::vector<double>(effects.size()),
                       .least_db = std::numeric_limits<double>::infinity()};
     for (std::size_t i = 0; i < effects.size(); ++i) {
-        if (effects[i].mask_dbc > kMaskDbc - kMaskMarginDb) {
-            choice.required_db[i] = std::numeric_limits<double>::infinity();
-            continue;
-        }
-        const std::vector<double>& coherent = effects[i].coherent;
-        std::vector<double> floor(coherent.size());
-        for (std::size_t c = 0; c < floor.size(); ++c)
-            floor[c] = effects[i].distortion[c] / coherent[c];
-        const double worst = model.requiredDb(coherent, floor, threshold_information);
+        const double worst = clipNeedDb(model, effects[i].coherent, effects[i].distortion,
+                                        threshold_information, effects[i].mask_dbc);
         choice.required_db[i] = worst;
-        if (worst <= choice.least_db) {
+        if (keepsMaskMargin(effects[i].mask_dbc) && worst <= choice.least_db) {
             choice.least_db = worst;
             choice.clip_ratio = effects[i].clip_ratio;
             choice.limit = effects[i].limit;

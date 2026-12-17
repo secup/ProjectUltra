@@ -43,4 +43,9 @@ class NeedModel {
     std::vector<std::vector<double>> channels_;  // per channel, draw-major carrier gains
 };
 
+// A clip candidate's need under `model` (requiredDb, its floor each carrier's distortion over its
+// coherent power): infinite where its neighbours at `mask_dbc` break the mask's margin.
+double clipNeedDb(const NeedModel& model, std::span<const double> coherent,
+                  std::span<const double> distortion, double threshold, double mask_dbc);
+
 }  // namespace ultra::tx

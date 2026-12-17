@@ -136,6 +136,21 @@ std::vector<float> controlOfdmPeaks(const phy::OfdmTables& tables, std::span<con
     return out;
 }
 
+CarrierCellSums carrierCellSums(std::size_t carriers) {
+    return {.cross = std::vector<std::complex<double>>(carriers),
+            .px = std::vector<double>(carriers, 0.0),
+            .py = std::vector<double>(carriers, 0.0),
+            .cells = std::vector<std::size_t>(carriers, 0),
+            .unit = 0.0};
+}
+
+void addCell(CarrierCellSums& sums, std::size_t k, std::complex<double> x, std::complex<double> y) {
+    sums.cross[k] += y * std::conj(x);
+    sums.px[k] += std::norm(x);
+    sums.py[k] += std::norm(y);
+    ++sums.cells[k];
+}
+
 namespace {
 
 using CarrierSums = CarrierCellSums;
@@ -146,11 +161,7 @@ CarrierSums carrierSums(const phy::OfdmTables& tables, std::span<const float> re
                         bool pilots_only = false) {
     using Wide = std::complex<double>;
     const phy::OfdmGeometry& g = tables.shape.geometry;
-    CarrierSums sums{.cross = std::vector<Wide>(g.carriers),
-                     .px = std::vector<double>(g.carriers, 0.0),
-                     .py = std::vector<double>(g.carriers, 0.0),
-                     .cells = std::vector<std::size_t>(g.carriers, 0),
-                     .unit = 0.0};
+    CarrierSums sums = carrierCellSums(g.carriers);
     double pilot_power = 0.0;
     std::size_t pilots = 0;
     for (std::size_t d = 0, symbols = phy::dataSymbols(tables.shape); d < symbols; ++d) {
@@ -164,11 +175,7 @@ CarrierSums carrierSums(const phy::OfdmTables& tables, std::span<const float> re
                 ++pilots;
             }
             if (pilots_only ? role != phy::kPilotCell : role < 0) continue;
-            const Wide yc(y[c].real(), y[c].imag());
-            sums.cross[c] += yc * std::conj(xc);
-            sums.px[c] += std::norm(xc);
-            sums.py[c] += std::norm(yc);
-            ++sums.cells[c];
+            addCell(sums, c, xc, Wide(y[c].real(), y[c].imag()));
         }
     }
     sums.unit = pilots == 0 ? 0.0 : pilot_power / static_cast<double>(pilots);

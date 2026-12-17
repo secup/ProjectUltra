@@ -90,6 +90,11 @@ struct CarrierCellSums {
     double unit = 0.0;
 };
 
+// Zeroed sums over `carriers` carriers.
+CarrierCellSums carrierCellSums(std::size_t carriers);
+// Cell (x sent, y read) into carrier k's sums.
+void addCell(CarrierCellSums& sums, std::size_t k, std::complex<double> x, std::complex<double> y);
+
 // The pilots' sums (phy::kPilotCell): the cells a channel estimator reads.
 CarrierCellSums pilotCellSumsPerCarrier(const phy::OfdmTables& tables,
                                         std::span<const float> rendered,
