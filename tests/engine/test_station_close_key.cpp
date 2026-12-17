@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/sample_time.hpp"
 #include "base/splitmix64.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
@@ -23,7 +24,7 @@ using namespace station_pair;  // NOLINT(google-build-using-namespace)
 
 namespace {
 
-constexpr SampleTime kSecond = 48000;
+constexpr SampleTime kSecond = samplesFromMs(1000);
 constexpr std::uint64_t kSeedA = 43;
 constexpr std::uint64_t kSeedB = 44;
 // B's output latency: non-zero, so an origin that counted it twice would miss (Codex on ba5be347).

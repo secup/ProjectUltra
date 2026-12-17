@@ -28,7 +28,7 @@ namespace {
 using Event = StationEventKind;
 enum class Side : std::uint8_t { Sender, Answerer };
 enum class Arrival : std::uint8_t { AtLimit, OnePast };
-constexpr SampleTime kSecond = 48000;
+constexpr SampleTime kSecond = samplesFromMs(1000);
 constexpr SampleTime kStep = static_cast<SampleTime>(kPeriod);
 
 StationSettings radio(Side side, RungCode rung) {

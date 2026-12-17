@@ -9,6 +9,7 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
@@ -43,7 +44,7 @@ phy::MemberInformation flat(double x_db) {
     phy::MemberInformation member;
     for (std::size_t i = 0; i < phy::kOfdmDataRungs.size(); ++i) {
         const Rung* rung = rungOfCode(phy::kOfdmDataRungs[i]);
-        member.per_bit[i] = phy::InformationCurve(rung->modulation).at(std::pow(10.0, x_db / 10.0));
+        member.per_bit[i] = phy::InformationCurve(rung->modulation).at(powerRatioFromDb(x_db));
     }
     return member;
 }

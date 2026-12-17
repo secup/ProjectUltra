@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
@@ -153,7 +154,7 @@ ThreadedRun runThreaded(const std::vector<std::uint8_t>& file, std::optional<Ren
     ThreadedRun run{
         .watch = {.bounds = {a.core.streamedFrameBound()}, .members = {}, .late_keys = {}}};
     const auto began = std::chrono::steady_clock::now();
-    while (air.now() < SampleTime{150} * 48000 && !(run.watch.sent && run.watch.received)) {
+    while (air.now() < samplesFromMs(150'000) && !(run.watch.sent && run.watch.received)) {
         air.run(480);
         // The air at the wall clock's pace: the stations' threads get real time, no more.
         std::this_thread::sleep_until(began + std::chrono::microseconds(air.now() * 1000 / 48));

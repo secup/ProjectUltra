@@ -32,10 +32,6 @@ constexpr double kSearchLowDb = -40.0;
 constexpr double kSearchHighDb = 80.0;
 constexpr int kSearchSteps = 17;
 
-double fromDb(double db) {
-    return std::pow(10.0, db / 10.0);
-}
-
 // A standard normal from SplitMix64 (Box-Muller on two 53-bit uniforms in (0, 1]).
 double normal(std::uint64_t& state) {
     constexpr double kUnit = 1.0 / 9007199254740992.0;  // 2^-53
@@ -97,7 +93,8 @@ double channelRequiredDb(const Information& information, std::span<const double>
                          const CarrierPowers& powers, double threshold) {
     std::vector<double> frames;
     const auto meets = [&](double db) {
-        return medianInformation(information, gains, powers, fromDb(db), frames) >= threshold;
+        return medianInformation(information, gains, powers, powerRatioFromDb(db), frames) >=
+               threshold;
     };
     if (!meets(kSearchHighDb)) return std::numeric_limits<double>::infinity();
     double low = kSearchLowDb;

@@ -18,6 +18,7 @@
 #include "audio/playout.hpp"
 #include "audio/spsc_queue.hpp"
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "engine/burst_pump.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_reducers.hpp"
@@ -37,7 +38,7 @@ inline constexpr SampleTime kVoxLeadInMargin = 480;  // 10 ms beyond the attack
 // constant.
 inline constexpr SampleTime kAnalyticDelayBound = 2048;
 // Link lost (docs/design/link.md): 180 s, v1's bound, with nothing of the call from the peer.
-inline constexpr SampleTime kLinkLostSamples = SampleTime{180} * 48000;
+inline constexpr SampleTime kLinkLostSamples = samplesFromMs(180'000);
 
 // A receiver result for control: a frame's event, or the receiver's progress after a push (air
 // time) and the stream it has consumed. `at` is when control may see it, in period-END
@@ -282,12 +283,13 @@ struct StationCore::Impl {
     std::deque<RxItem> held;  // waiting for their `at`
 
     // Threads.
-    audio::SpscQueue<float> heard_ring{480000};          // callback -> receiver: 10 s
-    audio::SpscQueue<RxItem> rx_out{1024};               // receiver -> control
-    audio::SpscQueue<ReceiverRequest> requests_out{64};  // control -> receiver
-    std::deque<ReceiverRequest> requests_waiting;        // control's, while requests_out is full
-    std::atomic<SampleTime> first_period{0};             // set by the first callback
-    std::atomic<SampleTime> heard_written{0};            // samples into heard_ring
+    audio::SpscQueue<float> heard_ring{
+        static_cast<std::size_t>(samplesFromMs(10'000))};  // callback -> receiver
+    audio::SpscQueue<RxItem> rx_out{1024};                 // receiver -> control
+    audio::SpscQueue<ReceiverRequest> requests_out{64};    // control -> receiver
+    std::deque<ReceiverRequest> requests_waiting;          // control's, while requests_out is full
+    std::atomic<SampleTime> first_period{0};               // set by the first callback
+    std::atomic<SampleTime> heard_written{0};              // samples into heard_ring
     // After a sample heard_ring had no room for, nothing more goes in: the receiver never sees a
     // gap inside its stream. A fault the frontend shows (droppedSamples).
     bool overflowed = false;                // the callback's

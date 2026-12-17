@@ -14,6 +14,7 @@
 
 #include "audio/playout.hpp"
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
@@ -27,7 +28,7 @@ constexpr std::size_t kPeriod = 480;
 constexpr double kPathGain = 0.2;
 constexpr double kQuiet = 0.002;
 constexpr double kNoisy = 0.8;
-constexpr SampleTime kLinkLost = SampleTime{180} * 48000;
+constexpr SampleTime kLinkLost = samplesFromMs(180'000);
 constexpr double kMonitorGain = 0.5;
 
 inline wire::Callsign callsignOf(const char* text) {
@@ -217,7 +218,7 @@ inline void step(Station& a, Station& b, Air& air, double level) {
 
 // After A connects: its first burst's first audible sample, the layout's sample 0 (its precursor).
 inline SampleTime firstBurstStart(Station& a, Station& b, Air& air) {
-    constexpr SampleTime kSecond = 48000;
+    constexpr SampleTime kSecond = samplesFromMs(1000);
     while (!a.saw(StationEventKind::Connected) && air.at < 60 * kSecond)
         step(a, b, air, air.level);
     const SampleTime connected = air.at;
@@ -235,11 +236,11 @@ inline SampleTime firstBurstStart(Station& a, Station& b, Air& air) {
 template <typename Done>
 inline double runUntil(Station& a, Station& b, Air& air, double seconds, Done done) {
     const SampleTime start = air.at;
-    const auto periods = static_cast<std::size_t>(seconds * 48000.0 / kPeriod);
+    const auto periods = static_cast<std::size_t>(seconds * kSampleRateHz / kPeriod);
     for (std::size_t p = 0; p < periods; ++p) {
         step(a, b, air, air.level);
         if (done() && a.core.settled() && b.core.settled())
-            return static_cast<double>(air.at - start) / 48000.0;
+            return static_cast<double>(air.at - start) / kSampleRateHz;
     }
     return -1.0;
 }

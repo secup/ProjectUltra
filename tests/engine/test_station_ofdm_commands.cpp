@@ -44,7 +44,7 @@ namespace {
 constexpr RungCode kFirst{5};
 constexpr RungCode kUp{8};
 constexpr RungCode kBack{6};
-constexpr SampleTime kSecond = 48000;
+constexpr SampleTime kSecond = samplesFromMs(1000);
 
 StationSettings slowCaller() {
     StationSettings settings = slowToHear("VE2ABC", 1001);
