@@ -19,11 +19,7 @@ SideChange ControllerSide::settle(RungCode rung, bool accepted) {
     if (!trial_) return change;
     ++trial_->settled;
     trial_->accepted = trial_->accepted || accepted;
-    if (trial_->settled >= rate::kOfdmWindowBursts && trial_->accepted) {
-        change.crossing_held = true;
-        trial_.reset();
-    }
-    return change;
+    return heldIfWhole(change);
 }
 
 SideChange ControllerSide::enter(RungCode rung, bool ofdm, bool accepted) {
@@ -37,7 +33,11 @@ SideChange ControllerSide::enter(RungCode rung, bool ofdm, bool accepted) {
         return change;
     }
     trial_ = Trial{.settled = 1, .accepted = accepted};
-    if (rate::kOfdmWindowBursts <= 1 && accepted) {
+    return heldIfWhole(change);
+}
+
+SideChange ControllerSide::heldIfWhole(SideChange change) {
+    if (trial_ && trial_->settled >= rate::kOfdmWindowBursts && trial_->accepted) {
         change.crossing_held = true;
         trial_.reset();
     }

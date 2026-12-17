@@ -46,6 +46,8 @@ class ControllerSide {
         bool accepted = false;
     };
     SideChange enter(RungCode rung, bool ofdm, bool accepted);
+    // The trial held once a full window settled with an accepted DATA member: ends it.
+    SideChange heldIfWhole(SideChange change);
 
     bool ofdm_;
     bool attempt_ = false;        // a crossing-up command outstanding since an earlier burst
