@@ -149,9 +149,11 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   SNR, and more with an exact prior (the 68123068 rerun, #357: every fading cell over budget,
   verdict held, the defect first; fixed at 0955688a, its 0.1 dB refinement running); the null
   harness's run at link's reply width (#362); rx's whole-burst protocol (seeds 78801-78900), Mac
-  (`chirplessEligible` is built: wide geometry, tracker bound within 4 Hz; rx.md); the ACK's
-  `anchor_optional` bit, the chirpless render, the anchor rule and `reply_window` (Windows), then
-  a monitor's own window (rx.md, Open). Order: issue #364. PA
+  (`chirplessEligible` is built: wide geometry, tracker bound within 4 Hz; rx.md). Built
+  (Windows, wire version 2): the ACK's `anchor_optional` bit, the chirpless render, the anchor
+  rule against `kChirplessFloorDb` (+infinity: every burst keeps its anchor until the refinement's
+  fading cells pass) and the reply window. Left: the floor's value from that study (Mac), then a
+  monitor's own window (rx.md, Open). Order: issue #364. PA
   duty is the operator's (the user's decision): the station always shows its key-down duty over a
   five-minute window and warns only past a limit the operator entered, never holding the sender
   (session.md, Duty; engine.md, Duty). Per-turn rest cannot serve a 50 % rig: a wideband burst

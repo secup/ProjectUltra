@@ -53,7 +53,9 @@ class DataSender {
     // The next burst's job, keyed no earlier than `now` nor before the peer hears again; nullopt
     // while the last burst awaits its answer, or when nothing waits. A plan charges its frames'
     // sends, so the engine asks only when it will submit the job.
-    std::optional<tx::TxJob> nextJob(SampleTime now);
+    // `lateness`: the most this station's frames can reach the air after `now` (answerLateness); a
+    // burst that could start past the receiver's search keeps its anchor.
+    std::optional<tx::TxJob> nextJob(SampleTime now, SampleTime lateness = 0);
     // What the next burst would carry new if its answer keeps the rung and the epoch, rendered
     // ahead while this one is on the air (engine.md, Turn timing): its rung, chirp order,
     // descriptor and the frames never sent. Only an OFDM burst's, and only while one awaits its
@@ -124,7 +126,7 @@ class DataSender {
    private:
     void noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape,
                    TraceAnchor anchor);
-    TraceAnchor anchorOf(const link::BurstPlan& plan) const;
+    TraceAnchor anchorOf(const link::BurstPlan& plan, SampleTime latest_start) const;
     tx::TxFrame frameOf(std::uint16_t seq, const Rung& rung, const fec::Codec& codec) const;
     wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots, const fec::CodeSpec& code,
                                     bool anchored) const;

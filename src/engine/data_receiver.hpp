@@ -28,6 +28,7 @@
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "tx/ack_tx.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/station.hpp"
@@ -137,6 +138,17 @@ class DataReceiver {
     void ackSent(SampleTime ack_end, SampleTime input_latency) {
         reply_window_ = chirplessWindow(band_, ack_end, timing_.my_deaf_after, input_latency);
     }
+    // The ACK's anchor_optional (link.md, The anchor): whether the next burst, as the commander
+    // now expects it, may come without its anchor after an ACK ending at `ack_end`, judged at the
+    // tracker the call's latest OFDM burst left (rx::chirplessEligible). None yet, or a Close: no.
+    bool anchorOptional(SampleTime ack_end, SampleTime input_latency) const {
+        if (closing_ || !path_cfo_) return false;
+        rx::Expectation next = expectation();
+        if (!next.ofdm_burst) return false;
+        next.ofdm_burst->reply_window =
+            chirplessWindow(band_, ack_end, timing_.my_deaf_after, input_latency);
+        return rx::chirplessEligible(next, *path_cfo_);
+    }
 
     link::FileAssembler::Status status() const { return file_.status(); }
     std::span<const std::uint8_t> file() const { return file_.file(); }
@@ -176,6 +188,7 @@ class DataReceiver {
     double burst_clock_ratio_ = 1.0;   // the closing burst's, read by the commander's BurstLength
     std::uint32_t bursts_closed_ = 0;  // the call trace's rx_burst
     std::optional<rx::ReplyWindow> reply_window_;  // the last ACK's, until a burst closes
+    std::optional<sync::CfoTracker> path_cfo_;     // the latest OFDM burst's (RxEvent::path_cfo)
     // The burst being read: its events (rx reports them in order, all at one shape), and whether a
     // member decoded but wire refused it (rate then counts it as not decoded).
     std::vector<rx::RxEvent> burst_;

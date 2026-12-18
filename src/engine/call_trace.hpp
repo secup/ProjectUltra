@@ -73,6 +73,7 @@ enum class TraceAnchor : std::uint8_t {
     None,        // not an OFDM burst
     Kept,        // the answer to the burst before it was not applied, or did not say optional
     BelowFloor,  // it said optional, but the rung's operating SNR is under the station's floor
+    Late,        // it said optional, but the burst could start after the receiver stops searching
     Omitted,     // no anchor: the descriptor first
 };
 

@@ -152,6 +152,7 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     outcome.rx_burst = bursts_closed_ + 1;
     // rx closes every burst it opens with one `last`; another chirp before it is a burst rx gave
     // up, never answered.
+    if (event.path_cfo) path_cfo_ = event.path_cfo;
     if (!burst_.empty() && burst_.front().evidence.start != event.evidence.start) {
         burst_.clear();
         refused_.clear();
@@ -264,6 +265,8 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     link::AckPlan plan =
         link::planAck(arq_, *end, timing_, commander_.ackRung(), wire::DriveAdvice::Hold);
     if (closing_) plan.word.type = wire::AckType::Close;
+    plan.word.anchor_optional =
+        anchorOptional(plan.not_before + shape->rendered_samples, input_latency);
     return AckJob{.word = plan.word,
                   .key = ack_key_,
                   .shape = shape,

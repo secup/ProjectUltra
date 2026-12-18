@@ -30,7 +30,8 @@ std::optional<BurstPlan> SenderTurns::next(SampleTime now) {
                      .not_before = std::max(now, free_at_),
                      .rung = rung_,
                      .mark = mark_,
-                     .anchor_optional = anchor_optional_};
+                     .anchor_optional = anchor_optional_,
+                     .anchor_deadline = anchor_deadline_};
 }
 
 SampleTime SenderTurns::peerFreeBound(SampleTime ack_samples) const {
@@ -76,6 +77,7 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     }
     fate_ = AckFate::Applied;
     anchor_optional_ = word.anchor_optional;
+    anchor_deadline_ = replyWindow(ack_end, timing_.peer_deaf_after).latest - kRoundTrip;
     unheard_ = 0;
     probation_.reset();
     // The peer heard us and moved the call (a fade at an up step ends in a command back).

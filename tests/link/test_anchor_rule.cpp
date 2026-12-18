@@ -61,8 +61,14 @@ ULTRA_TEST(onlyAnAppliedWordWithTheFlagLetsTheNextBurstDropIt) {
     SampleTime end = 0;
     CHECK(p.send(0, end).has_value());
     CHECK(p.turns.acked(p.word(true), end + kAckSamples));
+    const SampleTime ack_end = end + kAckSamples;
     const std::optional<link::BurstPlan> second = p.send(end + 2 * kAckSamples, end);
     CHECK(second.has_value() && second->anchor_optional);
+    // The latest start the receiver searches: its reply window from the ACK's end as heard here,
+    // less the round trip (heard a path's delay late, its own window a round trip wide).
+    if (second)
+        CHECK(second->anchor_deadline ==
+              ack_end + kB.my_deaf_after + 2 * wire::kReplyGuard + wire::kMaxAnswerLateness);
     // The flag clear: the anchor goes.
     CHECK(p.turns.acked(p.word(false), end + kAckSamples));
     const std::optional<link::BurstPlan> third = p.send(end + 2 * kAckSamples, end);

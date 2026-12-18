@@ -29,9 +29,14 @@ struct BurstPlan {
     // The answer to the burst before this one was applied and said the receiver can find this one
     // without its anchor (wire::AckWord::anchor_optional; link.md, The anchor). False on a call's
     // first burst, after a missed or unusable answer (a resend included), and after one commanding
-    // the sender's own rung. The engine adds the floor (kChirplessFloorDb) before it drops the
-    // anchor.
+    // the sender's own rung. The engine adds the floor (kChirplessFloorDb) and the deadline before
+    // it drops the anchor.
     bool anchor_optional = false;
+    // The latest start of this burst's frames on the air the receiver still searches for it without
+    // its anchor (with anchor_optional): its ACK's reply window from that ACK's end as heard here.
+    // The window counts the round trip, the path's delay to here and back, so its latest less
+    // kRoundTrip holds on any path within kMaxPropagation.
+    SampleTime anchor_deadline = 0;
 };
 
 // The lowest operating SNR (a rung's 10 % FER point on its carrier SNR curve, dB) at which a burst
@@ -155,8 +160,9 @@ class SenderTurns {
     std::optional<RungCode> probation_;
     CapacityRule capacity_;
     bool mark_ = false;
-    int unheard_ = 0;               // windows in a row with no usable answer
-    bool anchor_optional_ = false;  // the last window's applied answer said so
+    int unheard_ = 0;                 // windows in a row with no usable answer
+    bool anchor_optional_ = false;    // the last window's applied answer said so
+    SampleTime anchor_deadline_ = 0;  // BurstPlan::anchor_deadline of the next burst
     WindowRule window_for_;
     std::optional<ReplyWindow> window_;  // the burst on the air's, once its end is known
     AckFate fate_ = AckFate::NoWindow;

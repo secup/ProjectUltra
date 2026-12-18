@@ -45,8 +45,13 @@ std::size_t dataBlockBytes(Band band, RungCode rung);
 
 // A burst of `members` data frames at `rung` as rendered, on the sender's clock: robust, one
 // chirp, every member, peak control's tail (tx::robustBurstSamples of rx::robustDataShape); OFDM,
-// tx::ofdmBurstLayout's total (the band filter's precursor, the anchor, the members, its tail).
-SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members);
+// tx::ofdmBurstLayout's total (the band filter's precursor, the anchor unless not `anchored`, the
+// members, its tail). Unanchored, an OFDM burst is that much shorter (S7, link.md, The anchor);
+// every window and reservation sizes the anchored burst.
+SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members, bool anchored);
+inline SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members) {
+    return dataBurstSamples(band, rung, members, true);
+}
 
 // A full burst at `rung` from its chirp's first sample to its rendered end: what a receiver that
 // heard the chirp keys the ACK from. A robust burst starts with its chirp; an OFDM burst's

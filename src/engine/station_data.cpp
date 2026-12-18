@@ -329,7 +329,8 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             if (senderEnded(from)) return;
             const std::optional<SampleTime> ready = data_tx->readyAt();
             if (!ready || !keysNow(std::max(*ready, from), take_until)) return;
-            const std::optional<tx::TxJob> job = data_tx->nextJob(from);
+            const std::optional<tx::TxJob> job =
+                data_tx->nextJob(from, answerLateness(settings, period_size));
             if (!job) {
                 (void)senderEnded(from);  // planning found a frame's sends spent
                 return;

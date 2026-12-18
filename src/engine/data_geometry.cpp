@@ -58,9 +58,10 @@ std::size_t dataBlockBytes(Band band, RungCode rung) {
     return rx::kDataInfoBits / 8;
 }
 
-SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members) {
+SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members, bool anchored) {
     if (const std::optional<rx::OfdmDataShape> data = ofdmData(band, rung))
-        return static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, members, true).total);
+        return static_cast<SampleTime>(
+            tx::ofdmBurstLayout(data->shape, members, true, anchored).total);
     const rx::RobustShape shape = rx::robustDataShape(robustRung(band, rung));
     return tx::robustBurstSamples(band, shape.modulation, shape.code.air_bits, members);
 }

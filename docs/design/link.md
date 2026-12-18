@@ -457,15 +457,27 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   gate (a lost descriptor or ACK costs the whole burst's round, so the optimum on fading may be
   below 13): `W` of 4, 8 and 13 wideband, 1 and 2 at 500 Hz, on AWGN, Good and Moderate at two
   SNRs each, chosen by goodput with no case losing.
-- **The anchor heads every burst until the chirpless detector is built and measured** (rx, M5):
-  no v2 floor exists to derive the rule below from. Then the anchor
-  precedes the descriptor only when the sender has no evidence the receiver can find
-  the burst without it: the first OFDM burst of a call or after a crossing up, the burst after a
-  missing ACK (the receiver may have lost the session's CFO certificate in a fade), and every
-  burst of a rung whose operating SNR (its 10 % FER point, phy.md) lies below the chirpless
-  detector's reliable floor (rx's measurement). Never a rung list: v1 kept the anchor on 500 Hz
+- **The anchor** (S7) precedes the descriptor unless the receiver has said it can find the burst
+  without it and the rung clears the floor. The receiver says so in the ACK's `anchor_optional`
+  (wire.md): set only when the next burst it expects is an OFDM burst on the wide geometry (the
+  only one the acquisition study measured) and the path's CFO tracker, as the call's latest OFDM
+  burst left it, bounds the CFO within `sync::kChirplessPriorBoundHz` at the ACK's reply window's
+  last start (`rx::chirplessEligible`). Only after such an ACK does the receiver search that
+  window for a burst without its anchor. The sender drops the anchor iff the answer to the burst
+  just before was applied and said so, and the rung's operating SNR (its 10 % FER point on its
+  carrier curve, `x50 + width ln 9`, phy.md) is at or above `kChirplessFloorDb`. So the anchor
+  goes on a call's first OFDM burst and after a crossing up (no ACK yet, or an untaught tracker),
+  after a missed or unusable answer (a resend included: the receiver may have lost the CFO in a
+  fade), and after a word commanding the sender's own rung. A rung change is no exception:
+  acquisition reads the fixed descriptor, whatever the rung. A station cannot tell a fading
+  channel from a flat one, so the floor is the worst class's: a rung clears it only once every
+  fading cell of its acquisition study passes, and rungs between measured ones follow by
+  monotonicity. Until then the floor is +infinity and every burst keeps its anchor; a test sets
+  its own (`StationSettings::chirpless_floor_db`). Never a rung list: v1 kept the anchor on 500 Hz
   rungs whose latent threshold was under 3 dB (`rateSwitchCarriesAnchor`), the same rule with
-  the floor guessed. The anchor costs 1.2 s, 6 % of a full wideband burst.
+  the floor guessed. The anchor costs 1.2 s, 6 % of a full wideband burst. A burst without it
+  is timed from where its anchor would have started (its descriptor's first sample less the
+  anchor), so every length and window keeps its anchored form.
 - **Contents and headers:** as the robust burst, each frame sealed under the call's data key; its
   header carries the stream offset (wire.md, OFDM data frames and the descriptor).
 - **Descriptor lost, anchor heard.** The descriptor starts a fixed time after the anchor's end

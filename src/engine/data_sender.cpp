@@ -86,16 +86,18 @@ wire::ControlFrame DataSender::descriptorOf(RungCode rung, std::size_t slots,
 
 // The anchor rule (link.md, The anchor): an OFDM burst goes without its anchor only when the
 // answer to the burst before it was applied and said so, and its rung operates at or above the
-// floor. Every other burst - a call's first, a resend, one after a missed or unusable answer -
-// keeps it.
-TraceAnchor DataSender::anchorOf(const link::BurstPlan& plan) const {
+// floor, and its frames reach the air by `latest_start` within the receiver's search
+// (BurstPlan::anchor_deadline: a late decided ACK leaves too little). Every other burst - a call's
+// first, a resend, one after a missed or unusable answer - keeps it.
+TraceAnchor DataSender::anchorOf(const link::BurstPlan& plan, SampleTime latest_start) const {
     if (!plan.anchor_optional) return TraceAnchor::Kept;
+    if (latest_start > plan.anchor_deadline) return TraceAnchor::Late;
     // NaN (no curve) fails the comparison: the anchor stays.
     if (!(operatingSnrDb(plan.rung) >= chirpless_floor_db_)) return TraceAnchor::BelowFloor;
     return TraceAnchor::Omitted;
 }
 
-std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
+std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness) {
     const std::optional<link::BurstPlan> plan = turns_->next(now);
     if (!plan) return std::nullopt;
     const Rung& rung = *rungOfCode(plan->rung);
@@ -107,7 +109,8 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     job.shape = ofdm ? tx::TxShape::OfdmBurst : tx::TxShape::RobustBurst;
     job.rung = rung.code;
     job.band = band_;
-    const TraceAnchor anchor = ofdm ? anchorOf(*plan) : TraceAnchor::None;
+    const TraceAnchor anchor =
+        ofdm ? anchorOf(*plan, std::max(plan->not_before, now + lateness)) : TraceAnchor::None;
     if (ofdm) {
         job.anchored = anchor != TraceAnchor::Omitted;
         job.descriptor_air =
