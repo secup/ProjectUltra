@@ -218,7 +218,8 @@ void ChirplessBurst::endBefore(SampleTime at) {
     if (burst_) return;
     plan_.window.to = std::min(plan_.window.to, at - 1);
     scan_.endBefore(analytic(at));
-    std::erase_if(found_, [&](const Found& found) { return input(found.candidate.origin) >= at; });
+    // A burst wholly before the cut stays (sync's endBefore): a peak from it on is the new frame's.
+    std::erase_if(found_, [&](const Found& found) { return input(found.candidate.peak) >= at; });
 }
 
 std::optional<StreamSpan> ChirplessBurst::takeDecodedSpan() {

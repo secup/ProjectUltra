@@ -136,8 +136,10 @@ ULTRA_TEST(aBurstStartedBeforeAnAcceptanceIsNotItsBurst) {
 }
 
 // The descriptor and both members wholly before the window, or wholly after it: not its burst. The
-// windows end 8 samples before the descriptor's pair and start 8 after the last member's, inside
-// the search's context, so only the origin limits keep them out.
+// windows end the design delay and 8 samples before the descriptor's pair, and start 8 after the
+// last member's, inside the search's context, so only the origin limits keep them out. A window
+// ending only 8 samples before the pair reads it: a peak up to the design delay past a window's end
+// is placed at the end, since its first path may have faded.
 ULTRA_TEST(aBurstOutsideTheWindowIsNotItsBurst) {
     const auto& g = phy::kWideOfdm;
     const Turns sent = turns(g, {.chirpless = true}, 48000);
@@ -146,9 +148,14 @@ ULTRA_TEST(aBurstOutsideTheWindowIsNotItsBurst) {
     const auto delay = static_cast<SampleTime>(heard.delay);
     const SampleTime at = static_cast<SampleTime>(sent.second.descriptor) + delay;
     const SampleTime last = static_cast<SampleTime>(sent.second.boundaries[kMembers - 1]) + delay;
-    for (const ReplyWindow window : {ReplyWindow{.from = at - 30000, .to = at - 8},
+    const auto design = static_cast<SampleTime>(phy::kDesignDelaySamples);
+    for (const ReplyWindow window : {ReplyWindow{.from = at - 30000, .to = at - design - 8},
                                      ReplyWindow{.from = last + 8, .to = last + 30000}})
         CHECK(secondTurnOf(receiveTurns(heard.audio, g, window, {.piece = 1024})).empty());
+    const std::vector<RxEvent> late = secondTurnOf(receiveTurns(
+        heard.audio, g, ReplyWindow{.from = at - 30000, .to = at - 8}, {.piece = 1024}));
+    CHECK(std::ranges::any_of(
+        late, [](const RxEvent& e) { return e.kind == RxEventKind::FrameDecoded; }));
 }
 
 // A chirpless burst whose descriptor says an anchor heads it: refused, its members read from its
