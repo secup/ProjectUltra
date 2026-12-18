@@ -69,6 +69,17 @@ delivery by position (registered before it runs). Rungs 5, 6, 8 and 10-12 take t
 them in SNR, the conservative side. A cell left unjudged (a crossing the grid missed) is extended
 by whole dB on the same seeds and reported as extended.
 
+## Placement (W2)
+
+Seeds 78901-79300, common to all 36 cells. The driver is `tools/s7_placement` (`effded7a`, on
+#360's `c4b527d1`; tools.md, s7_placement). The protocol, rule and arithmetic were registered on
+#357 before any run (https://github.com/secup/ProjectUltra/pull/357#issuecomment-7842008095):
+rungs 4, 7 and 13 at their Moderate handed 10 % points and +6 dB, prior errors 0 and +4 Hz, a
+single, a resolved and a weak first tap, 400 histories and 8 window ends. The rule: at every
+displaced positive end, the seeds losing a member that was correct at the endpoint give a one-sided
+95 % Clopper-Pearson upper of at most 0.02, with no false or duplicate events, and the -115 control
+reads nothing of the injected pair.
+
 ## False candidates (null), separately recorded
 
 Seeds 78721-78800. The harness and its commit are registered here before any run.

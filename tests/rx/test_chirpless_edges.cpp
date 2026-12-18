@@ -105,16 +105,28 @@ ULTRA_TEST(aWindowIsChirplessOnlyWithinTheStudiedCfoBound) {
     const RobustReceiver fresh(sync::ofdmChirp(g), kShapes, under(window).accepts);
     CHECK(!fresh.chirplessEligible(under(window)));
     bool asked = false;
-    (void)receiveTurns(
-        heard.audio, g, window,
-        {.piece = 1024, .cut_at = 0, .cut = [&](RobustReceiver& receiver, SampleTime) {
-             asked = true;
-             CHECK(receiver.chirplessEligible(under(window)));
-             CHECK(!receiver.chirplessEligible(under(std::nullopt)));
-             CHECK(!receiver.chirplessEligible(
-                 under(ReplyWindow{window.from + drifted, window.to + drifted})));
-         }});
+    const Received received =
+        receiveTurns(heard.audio, g, window,
+                     {.piece = 1024, .cut_at = 0, .cut = [&](RobustReceiver& receiver, SampleTime) {
+                          asked = true;
+                          CHECK(receiver.chirplessEligible(under(window)));
+                          CHECK(!receiver.chirplessEligible(under(std::nullopt)));
+                          CHECK(!receiver.chirplessEligible(
+                              under(ReplyWindow{window.from + drifted, window.to + drifted})));
+                      }});
     CHECK(asked);
+    // Each burst's last event, anchored and chirpless, carries the tracker it left (Windows: the
+    // ACK is decided on the control thread), and it judges as the receiver did; no other does.
+    std::size_t lasts = 0;
+    for (const RxEvent& event : received.events) {
+        CHECK(event.last == event.path_cfo.has_value());
+        if (!event.path_cfo) continue;
+        ++lasts;
+        CHECK(chirplessEligible(under(window), *event.path_cfo));
+        CHECK(!chirplessEligible(under(ReplyWindow{window.from + drifted, window.to + drifted}),
+                                 *event.path_cfo));
+    }
+    CHECK(lasts == 2);
 }
 
 // The descriptor starts one sample past the last legal start. Without a cut its peak can place

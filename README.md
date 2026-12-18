@@ -142,7 +142,7 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
 - S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1, uncapped.
   Started ahead of 500 Hz (the user, 2026-12-17: the anchor is 1.2 s of a ~20.8 s turn, about
   the Good 20 gap to v1). Design: sync.md (Structure acquisition and the CFO tracker), rx.md (OFDM
-  bursts without the anchor); seeds 78301-78900. Built: the search, the tracker, sync_cost's
+  bursts without the anchor); seeds 78301-79300. Built: the search, the tracker, sync_cost's
   chirpless arm (#357) and rx's reader (#360, stacked on #357; its reviews' fixes in: a common CFO
   offset stays in the tracker's bound, every work count cleared per push, a chirp's span held
   until a reading is proven). Left: the structure search misses bursts on fading at a rate flat in
@@ -236,7 +236,7 @@ timings on the Pi 5. 75801-75805 are S4a-2's stream A/B (Windows) and 75903 a on
 76001-76100 for smoke and tuning and 76101-78000 for its acceptance A/B (protocol:
 `docs/study/s5a/README.md`, deferred until the link is built; 76101-76120 assigned, the rest
 unused). S6's curves and shifts use 78001-78090 (fit) and 78101-78190 (held out;
-docs/study/s6_curves). S7 reserves 78301-78900 (docs/study/s7_structure; 78201-78290 are S6 amendment 4's). The next free block starts at 78901. The short call study's per-trial streams
+docs/study/s6_curves). S7 reserves 78301-79300 (docs/study/s7_structure; 78901-79300 are its W2 placement sweep's; 78201-78290 are S6 amendment 4's). The next free block starts at 79301. The short call study's per-trial streams
 are 1,000,000-1,099,999 (docs/study/short_call, one seed a trial, tagged fit or validation).
 
 ## Owners

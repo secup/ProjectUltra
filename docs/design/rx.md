@@ -2009,8 +2009,10 @@ origin, the CFO and the candidates.
   `sync::kChirplessPriorBoundHz` (4 Hz, the study's larger prior error). The bound covers how the
   prior was set: a chirp's own phantom bound (4.8 Hz wideband) is past it, so a path known only from
   a chirp keeps the anchor until a CRC certifies, and drift past 4 Hz (80 s at 0.05 Hz/s) takes it
-  back. The rung's floor is the sender's. Asked before the engine keys the ACK that sets the
-  expectation; it changes nothing.
+  back. The rung's floor is the sender's. The ACK is decided on the engine's control thread, which
+  does not own the receiver: an OFDM burst's last event carries its path's tracker as the burst left
+  it (`RxEvent::path_cfo`), and the free `rx::chirplessEligible(expected, path_cfo)` judges the
+  next expectation on it (the member does the same on the receiver's own thread).
 - **Open.** A monitor sets no `reply_window` (it sends no ACK), so it does not search for chirpless
   bursts and reads only the anchored ones; it needs its own window from the call's turn timing.
 
