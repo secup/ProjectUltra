@@ -20,7 +20,7 @@
 // on MSVC. Passes, not iterations (a pass's iterations move first);
 // the soft bits' sums match within kSoftTolerance.
 // The spread goldens' sums were re-pinned when tx's peak control padded its transform to a fast
-// length (its render moved 57-74 dB below the signal): the same decodes, passes and joins.
+// length (its render moved 46-76 dB below the signal): the same decodes, passes and joins.
 
 #include <algorithm>
 #include <cmath>

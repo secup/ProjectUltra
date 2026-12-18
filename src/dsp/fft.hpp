@@ -15,7 +15,8 @@ namespace ultra::dsp {
 using Complex = std::complex<float>;
 
 // The longest transform fastLength answers for: 2^40 points, far past any audio this modem holds,
-// so the search's products (below twice it) cannot wrap.
+// so the search's products (below five times it) cannot wrap a 64-bit size_t.
+static_assert(sizeof(std::size_t) >= 8, "fastLength's search needs a 64-bit size_t");
 inline constexpr std::size_t kMaxFastLength = std::size_t{1} << 40;
 
 // The smallest length of at least `n` whose prime factors are all 2, 3 or 5: the backend's own

@@ -139,10 +139,14 @@ transition is not narrowed below 100 Hz.
   - `controlPeak` (and `envelopePaprDb`) transform the signal padded with silence to
     `dsp::fastLength`: a whole burst's length can carry a large prime factor (robust rung 2 x3,
     2^12 * 181, rendered 3.8 times slower). Not an identity: the band edges fall on another bin
-    grid, and every render through peak control (robust frames and bursts, the control frames
-    and signatures among them, and tone ACKs) moved 57-74 dB below its signal, a frame's effective SNR at most
-    0.003 dB at 25 dB. The robust curves and S6's verdicts stand on it; OFDM and every other
-    render are byte for byte the same.
+    grid, and the renders through peak control (robust frames and bursts, the control frames and
+    signatures among them, and tone ACKs) moved. Codex's paired comparison with the transform at
+    the signal's own length: difference energy -45.7 dB below the signal on an Answer signature
+    (the largest, peak change 0.0125 at peak 0.5), -52.0 on a Call signature, -53.8 on rung 3 at
+    W 6, -76.3 on rung 2 at W 3; rung 3 at one member byte-identical; OFDM and every render not
+    through peak control byte-identical. The change can be coherent with the signal, and an
+    energy ratio bounds no receiver decision, effective SNR or FER: the goldens' decodes, passes
+    and joins, which did not move, are the evidence on decisions.
   - The band-limited payload spreads past its ends: `controlPeak` keeps 1024 samples each side,
     faded to zero. The lead-in lies on the last 1024 samples of the chirp's closing silence,
     so the symbols keep their timing; the tail follows the last symbol. The rest of both chirp

@@ -69,7 +69,9 @@ double envelopePaprDb(std::span<const float> audio) {
     const dsp::Fft fft(dsp::fastLength(audio.size() + 2 * kGuardSamples));
     std::vector<Complex> z(fft.length());
     std::copy(audio.begin(), audio.end(), z.begin() + kGuardSamples);
-    keepBand(fft, {1, fft.length() / 2}, 2.0F, z);
+    // Every positive bin: (N + 1) / 2 keeps an odd length's last one, an even length's Nyquist
+    // bin is no positive frequency.
+    keepBand(fft, {1, (fft.length() + 1) / 2}, 2.0F, z);
     const std::span<const Complex> frame(z.data() + kGuardSamples, audio.size());
     double largest = 0.0;
     for (const Complex& s : frame)
