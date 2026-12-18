@@ -227,4 +227,15 @@ ULTRA_TEST(aBurstOfNoKnownRungIsLeftOut) {
     CHECK(none && none->path.empty());
 }
 
+// --rung auto leaves the first rung to the answerer's connect pick (kNoRung, as for a station left
+// to it); 0 names no rung and is refused.
+ULTRA_TEST(autoLeavesTheFirstRungToTheAnswerersPick) {
+    Plan picked;
+    CHECK(!configureCalls(picked, {{"arm", "commands"}, {"rung", "auto"}, {"out", "unused"}}));
+    CHECK(picked.cell.first_rung == kNoRung);
+    Plan zero;
+    CHECK(
+        configureCalls(zero, {{"arm", "commands"}, {"rung", "0"}, {"out", "unused"}}).has_value());
+}
+
 }  // namespace ultra::sweep

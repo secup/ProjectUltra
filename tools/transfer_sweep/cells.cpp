@@ -160,7 +160,7 @@ std::optional<Refusal> callCellsRefusal(const std::vector<TransferCell>& cells) 
                 return Refusal{"each SNR, both ways, within SPEC's matrix: -12 to 25 dB"};
         if (!seen.emplace(cell.paths[0].snr_db, cell.paths[1].snr_db, cell.sender).second)
             return Refusal{"two cells alike: --snr-db, --snr-ba-db and --direction repeat none"};
-        if (!ceilingsOf(cell)) return Refusal{"--rung: an OFDM rung's code"};
+        if (!ceilingsOf(cell)) return Refusal{"--rung: an OFDM rung's code, or auto"};
     }
     return std::nullopt;
 }

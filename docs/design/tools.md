@@ -839,8 +839,11 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
 
 ### Whole OFDM calls
 
-For the S5 comparison add `--arm hold|commands --rung N --out DIRECTORY` to
-`transfer_sweep`. Use a fresh directory for each arm, built separately.
+For the S5 comparison add `--arm hold|commands --rung N|auto --out DIRECTORY` to
+`transfer_sweep`. Use a fresh directory for each arm, built separately. `--rung auto` leaves the
+first rung to the answerer's connect pick, as for a station left to it (`data_rung` kNoRung):
+`summary.csv` then reads `initial_rung` auto with no `raw_bps`, and a call's first rung is the first
+of its `settled_rungs`.
 Each arm measures one long call between two stations. The short handshake
 can choose its own first rung. Contention puts two calls on the air. Keep
 both in the separate short-call study. With `--arm`, only the defaults
@@ -1084,7 +1087,7 @@ A whole call's two directions are set apart, for A/Bs whose effect depends on wh
 goes (an ACK that follows the burst's rung) or on a channel that moves during the call:
 
 ```
-transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
+transfer_sweep --arm hold --rung 4|auto --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
                [--direction ab[,ba]] [--level 0:0,60:0,120:-15] [--level-ba T:DB[,...]]
 ```
 

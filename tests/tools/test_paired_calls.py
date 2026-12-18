@@ -157,6 +157,21 @@ class PairedCalls(unittest.TestCase):
         write(path, rows)
         self.compare()
 
+    def test_an_auto_start_names_no_first_rung(self):
+        audited(self.a)
+        audited(self.b)
+        for root in (self.a, self.b):
+            rows = read(root / "summary.csv")
+            for row in rows:
+                row["initial_rung"], row["raw_bps"] = "auto", ""
+            write(root / "summary.csv", rows)
+        self.compare()
+        rows = read(self.a / "summary.csv")
+        rows[0]["raw_bps"] = "1229"
+        write(self.a / "summary.csv", rows)
+        self.out = self.a.with_name("raw")
+        self.compare("raw_bps")
+
     def test_calls_must_belong_to_their_own_arm(self):
         # The same cell index, geometry and seed block make either table plausible.
         self.a, self.b = (self.a.with_name(name) for name in ("hold", "commands"))
