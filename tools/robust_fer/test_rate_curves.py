@@ -3,7 +3,8 @@
 and an offset come back inside their intervals; a channel's frame count does not move a pooled
 curve; a pair's shift is its channels' mean, AWGN's through the offsets; a curve read through its
 shift predicts another where that shift is exact; a frame with a reading and no carrier SNR counts
-at odds 0, as rate::decodeOdds reads it; a shift pools every curve of a modem, as rate keys
+at odds 0, as rate::decodeOdds reads it, unless it is an OFDM member (its LTS read none: no vote,
+as rate's OFDM controller counts it); a shift pools every curve of a modem, as rate keys
 kCarrierShiftDb, and ROBUST_MODEMS names each robust rung's modem as robust_fer's rows do (the
 catalog's), every OFDM rung its own; a shift missing a channel has no mean; a channel where the
 target never decides (OFDM 13 failing every Poor frame) is named missing and withholds the shift
@@ -97,6 +98,14 @@ def carrying(work):
     checks.append((sum(n for _, _, n, _, _ in rows) == len(one) and
                    abs(sum(p * n for _, _, n, p, _ in rows) - sum(read)) < 1e-9 and
                    read.count(0.0) == len(one) // 4, "a frame without a carrier SNR at odds 0"))
+    member = dict(blank, **{"4/s": blank["1/s"]})
+    rows = rc.predictions(member, to_dqpsk, "carrier", "4/s", "3/s", down["poor"][0])
+    voting = [p for p, f in zip(read, blank["1/s"]) if f.carrier is not None]
+    unread = next(f for f in blank["1/s"] if f.carrier is None)
+    checks.append((sum(n for _, _, n, _, _ in rows) == len(voting) == len(one) - len(one) // 4 and
+                   abs(sum(p * n for _, _, n, p, _ in rows) - sum(voting)) < 1e-9 and
+                   rc.odds(to_dqpsk, "carrier", unread, 0.0, True) is None,
+                   "an OFDM member without a carrier SNR: no vote"))
     return checks
 
 

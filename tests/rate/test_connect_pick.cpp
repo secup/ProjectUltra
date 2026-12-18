@@ -42,10 +42,12 @@ ULTRA_TEST(thePickIsTheRungOfMostExpectedGoodput) {
     }
 }
 
-// Far below every curve the most robust rung; far above every curve the fastest; and the pick
-// never falls as the Connect reads stronger on a ladder that doubles each rung.
+// At the bottom of the measured grids (-20 dB, under the chirp's detection limit) the most robust
+// rung; far above every curve the fastest; and the pick never falls as the Connect reads stronger
+// on a ladder that doubles each rung. Further down the curves are extrapolations: rung 4's wider
+// logistic tail overtakes rung 1's near -45 dB, a reading no heard chirp gives.
 ULTRA_TEST(thePickRisesWithTheConnectsChirpSnr) {
-    CHECK(connectPick(-60.0, kFullRate) == kRungs.front().code);
+    CHECK(connectPick(-20.0, kFullRate) == kRungs.front().code);
     CHECK(connectPick(80.0, kFullRate) == kRungs.back().code);
     std::size_t last = 0;
     for (int half_db = -20; half_db <= 80; ++half_db) {

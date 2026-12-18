@@ -28,7 +28,9 @@ Connect's reading, what the connect pick reads) onto every modem's carrier scale
 
 predict: each frame of FROM in the files read at TO as rate reads it (--by information: its bit
 information on TO's information curve; --by carrier: its carrier SNR plus the pair's shift on TO's
-carrier curve, odds 0 without a carrier SNR; --by chirp: its chirp's channel SNR plus the chirp's
+carrier curve; without a carrier SNR, odds 0 from a robust frame (no payload symbol heard) and none
+from an OFDM member (its LTS read none, below the meter's resolution: no vote, as rate's OFDM
+controller counts it); --by chirp: its chirp's channel SNR plus the chirp's
 shift on TO's carrier curve, a frame without one left out, as the connect pick keeps the
 configured rung; all from --fit), per channel and SNR the mean odds
 over FROM's frames with a reading against TO's decoded share on the same seeds (a seed TO lacks
@@ -286,17 +288,19 @@ def target_curve(frames, by):
     return logistic(frames, AXES[CURVE_OF[by]], False)
 
 
-def odds(curve_to, by, frame, shift_db):
+def odds(curve_to, by, frame, shift_db, lts=False):
     """FROM's frame read at TO's curve, as rate reads it: None without a reading (rate never sees
     the frame) or, by chirp, without a chirp of its own (the connect pick keeps the configured
-    rung); 0 by carrier without a carrier SNR (no payload symbol heard)."""
+    rung). By carrier without a carrier SNR: None when it is an LTS reading (lts, an OFDM member:
+    the meter reads none below its resolution, which is no evidence at the target, and rate's OFDM
+    controller gives it no vote), else 0 (a robust frame with no payload symbol heard)."""
     if frame.information is None:
         return None
     if by == "information":
         return at(curve_to, frame.information)
     x = READ_BY[by](frame)
     if x is None:
-        return None if by == "chirp" else 0.0
+        return None if by == "chirp" or lts else 0.0
     return at(curve_to, x + shift_db)
 
 
@@ -306,8 +310,9 @@ def predictions(curves, curve_to, by, source, target, shift_db=None):
     targets = {(f.channel, f.snr, f.seed, f.dial): f.decoded for f in curves[target]}
     shared = {key[:2] for key in targets}
     points = collections.defaultdict(list)
+    lts = modem(source)[0].startswith("OFDM")
     for frame in curves[source]:
-        p = odds(curve_to, by, frame, shift_db)
+        p = odds(curve_to, by, frame, shift_db, lts)
         key = (frame.channel, frame.snr, frame.seed, frame.dial)
         if p is None or key[:2] not in shared:
             continue

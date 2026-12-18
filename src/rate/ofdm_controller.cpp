@@ -10,7 +10,6 @@ namespace ultra::rate {
 namespace {
 
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
 
 bool nonNegative(double value) {
     return !std::isnan(value) && value >= 0.0;
@@ -60,29 +59,39 @@ OfdmController::OfdmController(const OfdmReducer& reducer, const OfdmControllerC
 OfdmController::Weighed OfdmController::weigh(const OfdmBurstView& burst) const {
     Weighed weighed;
     std::size_t members = 0;
+    std::size_t carried = 0;  // members with a carrier SNR: the only votes across
     for (const OfdmSlot& slot : burst.slots) {
         weighed.accepted = weighed.accepted || slot.accepted;
         const std::optional<PerOfdmRung> p = memberOdds(*reducer_, anchors_, slot.information);
         if (!p) continue;  // missing evidence: no reading, no vote
         for (std::size_t i = 0; i < kOfdmRungs; ++i)
             weighed.p[ladderIndex(kOfdmRungCodes[i])] += (*p)[i];
+        ++members;
+        weighed.valid_reading = true;
         // The robust rungs from the same member's carrier SNR, carried over from the read rung's
-        // scale (decodeOdds): none, no odds.
+        // scale (decodeOdds). An LTS the meter reads none is below its resolution (rx.md, What
+        // the LTS meter reads), no evidence at a robust rung: no vote across.
+        const std::optional<double> carrier = slot.carrier_snr_db;
+        if (!carrier) continue;
         const FrameReading reading{.rung = burst.read_rung,
                                    .bit_information = kNaN,
-                                   .carrier_snr_db = slot.carrier_snr_db.value_or(-kInf),
+                                   .carrier_snr_db = *carrier,
                                    .decoded = slot.accepted};
         for (const RobustCurves& robust : kRobustCurves)
             weighed.p[ladderIndex(robust.rung)] += decodeOdds(reading, robust.rung);
-        ++members;
-        weighed.valid_reading = true;
+        ++carried;
     }
     // An announced member rx never reported delivered nothing at any rung.
+    std::size_t erased = 0;
     if (burst.descriptor && burst.announced > burst.slots.size())
-        members += burst.announced - burst.slots.size();
-    if (members == 0) return weighed;
-    for (double& p : weighed.p)
-        p /= static_cast<double>(members);
+        erased = burst.announced - burst.slots.size();
+    if (members + erased == 0) return weighed;
+    for (const RungCode rung : kOfdmRungCodes)
+        weighed.p[ladderIndex(rung)] /= static_cast<double>(members + erased);
+    for (const RobustCurves& robust : kRobustCurves) {
+        double& odds = weighed.p[ladderIndex(robust.rung)];
+        odds = carried == 0 ? 0.0 : odds / static_cast<double>(carried + erased);
+    }
     weighed.counted = true;
     return weighed;
 }

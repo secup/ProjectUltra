@@ -462,12 +462,12 @@ decision without moving the other (docs/study/short_call).
   - No up step without a carried frame. An empty burst keeps the rung.
   - A failing channel goes down on its second look.
   - A deep fade that leaves only rung 1 usable (DQPSK frames at -12 dB carrier: spread R3/14
-    0.20, R3/7 0.6 %) goes from rung 3 to rung 1 at once.
+    0.031, R3/7 0.16 %, S6 amendment 3's curves) goes from rung 3 to rung 1 at once.
   - An overrated rung is tried less and less often: under 1 in 7 of 400 bursts, with the gaps
     between tries never shrinking until the wait is 16.
 - `tools/robust_fer/test_rate_curves.py` (CTest `rate_curves_self_test`): `rate_curves.py` on
   curves of known truth (tools.md), and the two ways it must read as rate does: a frame with a
-  reading and no carrier SNR counts at odds 0, and a shift pools every curve of a modem, its
+  reading and no carrier SNR counts at odds 0 (an OFDM member's casts no vote), and a shift pools every curve of a modem, its
   rung-to-modem map the one robust_fer's rows print from the catalog.
 - Each test new with rung 2's curves fails once on a planted fault (macOS, Release): the carrier
   SNR checked before the information path fails the half-odds crossing and the six-widths test;
@@ -987,11 +987,17 @@ call start at a measured rung.
 - **The odds across.** A frame's carrier SNR moved onto the target's scale, read on the target's
   carrier curve, exactly as between the robust modems (Carrying a reading over):
   - Down, from an OFDM member read at rung s to rung r <= 3: the member's carrier SNR (rx's
-    `FrameEvidence`, the LTS reading; `OfdmSlot` carries it as an optional, a member without one
-    gives no odds across, never 0 dB) + `shift(OFDM s, modem(r))` on r's carrier curve: a rung's held
-    clip and limit set where its LTS reads against the PEP, so every OFDM rung has its own shift. The
-    odds come from the same members the OFDM side weighs, announced erasures kept; no evidence never
-    makes a drop.
+    `FrameEvidence`, the LTS reading; `OfdmSlot` carries it as an optional) + `shift(OFDM s,
+    modem(r))` on r's carrier curve: a rung's held clip and limit set where its LTS reads against
+    the PEP, so every OFDM rung has its own shift. The odds come from the same members the OFDM
+    side weighs, announced erasures kept at 0. A member without a carrier SNR casts no vote across,
+    never 0 dB and never a failure: the meter reads none on a heard pair below its resolution (rx.md,
+    What the LTS meter reads; two in three members at -10 dB AWGN, where spread decodes every
+    frame), which says nothing about a robust rung (S6 amendment 4). A burst with no carrier
+    reading adds no robust evidence: alone it never drops, and in the window it counts 0 at the
+    robust rungs, so a vote earlier in the window still stands. One reading among a burst of nones
+    carries the burst's robust odds: a dead OFDM burst drops on it, the right move when nothing
+    OFDM carries.
   - Up, from a robust frame to rung 4: its carrier SNR + `shift(modem, OFDM)` on rung 4's carrier
     curve, a new curve fitted as the robust ones are (pooled over the four channels, uniform prior).
   - The OFDM side's own rungs keep their per-carrier reduction (`OfdmReducer`); only the
