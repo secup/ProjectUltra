@@ -10,6 +10,7 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
@@ -22,6 +23,7 @@
 #include "rx/data_shape.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "tx/ack_tx.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/control_frame.hpp"
@@ -71,7 +73,8 @@ std::vector<std::uint8_t> memberBlock(RungCode rung) {
 }
 
 // Close a complete window. Its final member always fails, so the answer must use earlier proof.
-DataOutcome reportBurst(DataReceiver& receiver, RungCode sent, SampleTime start, Proof proof) {
+DataOutcome reportBurst(DataReceiver& receiver, RungCode sent, SampleTime start, Proof proof,
+                        std::optional<sync::CfoTracker> tracker = std::nullopt) {
     const Rung& rung = *rungOfCode(sent);
     const auto code = rx::ofdmDataCode(rung);
     const auto count = dataWindow(Band::Wide, sent);
@@ -103,6 +106,7 @@ DataOutcome reportBurst(DataReceiver& receiver, RungCode sent, SampleTime start,
         event.code = code;
         event.member = i;
         event.last = i + 1 == count;
+        if (event.last) event.path_cfo = tracker;
         auto outcome = receiver.event(event, kLatency);
         if (event.last) return outcome;
         CHECK(!outcome.ack);
@@ -174,6 +178,42 @@ void checkMove(RungCode sent, RungCode command, bool closing) {
           tx::ackShapeFor(command).code);
 }
 }  // namespace
+
+// The word precedes the radio's actual key-up. Its permission must still hold at the last
+// descriptor start after the latest legal ACK, even when the receiver could have keyed sooner.
+ULTRA_TEST(theAckCertifiesTheLastStartAfterItsLatestKeyUp) {
+    constexpr SampleTime kStart = 100000;
+    const auto setup = setupFor(kLower, session::CallRole::Answerer);
+    const SampleTime end = kStart - kLatency + chirpToEndSamples(setup.band, kLower);
+    const SampleTime due = link::replyNotBefore(end, setup.peer_deaf_after);
+    const SampleTime earliest = due + tx::ackShapeFor(kLower).rendered_samples;
+    const SampleTime latest = earliest + wire::kMaxAnswerLateness;
+    const auto last = chirplessWindow(setup.band, latest, setup.deaf_after, kLatency).to;
+    // One CRC-certified grid. Its gap to the measurement plus three sigmas, grown by the
+    // allowed dial drift through the last start, is exactly the acquisition limit.
+    // A binary fraction keeps the weight exact and leaves room for drift even at a 2 Hz cap.
+    constexpr double kSigma = 0.125;
+    const double drift = sync::kDialDriftHzPerS * secondsFromSamples(last - kStart);
+    const double gap = sync::kChirplessPriorBoundHz - drift - 3.0 * kSigma;
+    CHECK(gap >= 0.0);
+    const std::array<sync::CfoReading, 1> reads{
+        sync::CfoReading{.read_hz = 0.0, .measured_hz = gap, .sigma_hz = kSigma}};
+    sync::CfoTracker tracker;
+    tracker.accepted(reads, kStart);
+    const auto edge = tracker.prior(last);
+    CHECK(edge && edge->bound_hz == sync::kChirplessPriorBoundHz);
+    // Hold the timestamp of that reading fixed and move the burst forward one sample.
+    for (const SampleTime shift : {0, 1}) {
+        DataReceiver receiver(setup, kPeer);
+        const auto ack =
+            reportBurst(receiver, kLower, kStart + shift, Proof::FirstMember, tracker).ack;
+        CHECK(ack && ack->not_before == due + shift);
+        if (!ack) continue;
+        CHECK(receiver.anchorOptional(earliest + shift, kLatency));
+        CHECK(ack->word.anchor_optional == (shift == 0));
+        CHECK(receiver.anchorOptional(latest + shift, kLatency) == (shift == 0));
+    }
+}
 
 ULTRA_TEST(theAckLengthBelongsToTheBurstBeforeTheRecut) {
     checkMove(kLower, kUpper, false);
