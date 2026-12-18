@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -16,6 +17,7 @@
 #include "link/tail.hpp"
 #include "link/turn_timing.hpp"
 #include "link/turns.hpp"
+#include "wire/ack_word.hpp"
 
 using namespace ultra;
 using namespace link_fixture;
@@ -149,4 +151,79 @@ ULTRA_TEST(withoutTailCostsEveryBurstFillsItsWindow) {
     link::SenderTurns turns(arq, kA, {kRung3}, fixedWindow(13), 0);
     const std::optional<link::BurstPlan> plan = turns.next(0);
     CHECK(plan && plan->seqs.size() == 13);
+}
+
+// The loss counts read only members whose air the answer settles (Codex on 788b194d).
+namespace {
+
+wire::AckWord ackAt(std::uint16_t next, std::uint8_t epoch) {
+    return {.type = wire::AckType::Ack,
+            .group = static_cast<std::uint8_t>(next & 0x3F),
+            .frame_mask = 0,
+            .rung = kNoRung,
+            .drive = wire::DriveAdvice::Hold,
+            .move_epoch = epoch};
+}
+
+// One burst of `turns` on the air whole, its end at `end`.
+std::vector<std::uint16_t> sendOne(link::SenderTurns& turns, SampleTime end) {
+    const std::optional<link::BurstPlan> plan = turns.next(0);
+    if (!plan) return {};
+    turns.sent(end);
+    return plan->seqs;
+}
+
+bool atPrior(const link::SenderTurns& turns) {
+    const LossChain c = turns.memberLoss().chain(13);
+    return near(c.p, 0.1) && near(c.q, 0.1);
+}
+
+}  // namespace
+
+// A retry after a missed answer: the answer that follows cannot tell which send it heard, so the
+// retry's members count nothing; once it settles them, the next burst's count again.
+ULTRA_TEST(aRetryAfterAMissedAnswerCountsNoMemberLoss) {
+    ArqSender arq = queued(20);
+    link::SenderTurns turns(arq, kA, withTail(kRung3), fixedWindow(13), 0);
+    CHECK(sendOne(turns, 1'000'000).size() == 13);
+    turns.missed(kAckSamples);
+    const std::vector<std::uint16_t> retry = sendOne(turns, 4'000'000);
+    CHECK(retry.size() == 13 && retry.front() == 0);
+    CHECK(turns.acked(ackAt(5, 0), 4'500'000));  // eight still owed: lost twice, or once?
+    CHECK(atPrior(turns));
+    CHECK(!sendOne(turns, 8'000'000).empty());
+    CHECK(turns.acked(ackAt(18, 0), 8'500'000));
+    CHECK(turns.memberLoss().chain(13).p < 0.1);  // settled: members kept count again
+}
+
+// A burst cut short on the air: which members went out is unknown, so its answer counts none.
+ULTRA_TEST(aBurstAiredInPartCountsNoMemberLoss) {
+    ArqSender arq = queued(20);
+    link::SenderTurns turns(arq, kA, withTail(kRung3), fixedWindow(13), 0);
+    const std::optional<link::BurstPlan> plan = turns.next(0);
+    CHECK(plan && plan->seqs.size() == 13);
+    turns.partlyAired();
+    turns.sent(1'000'000);
+    CHECK(turns.acked(ackAt(5, 0), 1'500'000));
+    CHECK(atPrior(turns));
+}
+
+// After a re-cut, an answer in the earlier epoch cannot name the new epoch's seqs (their members
+// may be staged at the receiver): it counts none of them lost.
+ULTRA_TEST(anAnswerInAnotherEpochCountsNoMemberLoss) {
+    ArqSender arq(1);
+    queueFile(arq, RungCode{5});
+    link::SenderRungs rungs = withTail(RungCode{5});
+    rungs.capacity = capacityOf;
+    link::SenderTurns turns(arq, kA, std::move(rungs), fixedWindow(13), 0);
+    // Two unheard windows step the sender down to rung 4, of another capacity: a re-cut.
+    CHECK(sendOne(turns, 1'000'000).size() == 13);
+    turns.missed(kAckSamples);
+    CHECK(sendOne(turns, 4'000'000).size() == 13);
+    turns.missed(kAckSamples);
+    CHECK(turns.rung() == RungCode{4} && arq.epoch() == 1);
+    const std::vector<std::uint16_t> fresh = sendOne(turns, 8'000'000);
+    CHECK(fresh.size() == 13 && fresh.front() == 13);
+    CHECK(turns.acked(ackAt(13, 0), 8'500'000));  // epoch 0 whole; epoch 1's members staged
+    CHECK(atPrior(turns));
 }

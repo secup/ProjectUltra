@@ -237,8 +237,8 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
         calls->peerBusyUntil(ready);
     }
     if (hold)
-        held_teardown =
-            HeldTeardown{*data_generation, data_tx->timing(), data_tx->ackShape().rendered_samples};
+        held_teardown = HeldTeardown{*data_generation, data_tx->timing(),
+                                     data_tx->ackShape().rendered_samples, data_tx->lateBy()};
     if (own_call || operator_command) calls->hangUp();
     // The burst on the air ends we know not when: its report sets the Disconnect's time.
     if (hold) calls->retimeDisconnect(kHeldJob);
@@ -286,14 +286,15 @@ void StationCore::Impl::takeReports(SampleTime from) {
     }
 }
 
-// The peer answers the descriptor's full span even if the renderer stops partway. A held
-// Disconnect waits for that answer and the peer's recovery, just as a continuing sender does.
+// The peer answers the descriptor's full span even if the renderer stops partway, and a peer that
+// lost a tail burst's descriptor from where W would have ended (late_by). A held Disconnect waits
+// for that answer and the peer's recovery, just as a continuing sender does.
 void StationCore::Impl::releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report) {
     if (!held_teardown || job.kind != KeyedJob::Kind::Data ||
         job.generation != held_teardown->generation)
         return;
-    const link::ReplyWindow window =
-        link::replyWindow(report.planned_end, held_teardown->timing.my_deaf_after);
+    const link::ReplyWindow window = link::replyWindow(report.planned_end + held_teardown->late_by,
+                                                       held_teardown->timing.my_deaf_after);
     calls->retimeDisconnect(link::afterLatestAnswer(window, held_teardown->ack_samples,
                                                     held_teardown->timing.peer_deaf_after));
     held_teardown.reset();

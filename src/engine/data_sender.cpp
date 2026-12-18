@@ -202,18 +202,21 @@ tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
     return frame;
 }
 
+SampleTime DataSender::lateBy() const {
+    const std::size_t slots = last_burst_.slots.size();
+    const std::size_t window = windowAt(last_burst_.rung);
+    if (!last_burst_.descriptor || slots >= window) return 0;
+    const bool anchored = last_burst_.anchor != TraceAnchor::Omitted;
+    return dataBurstSamples(band_, last_burst_.rung, window, anchored) -
+           dataBurstSamples(band_, last_burst_.rung, slots, anchored);
+}
+
 rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz) {
     // A tail burst shorter than W: a receiver that lost its descriptor reads all W places and
     // answers from where W would have ended (link.md, The tail).
-    const std::size_t slots = last_burst_.slots.size();
-    const std::size_t window = windowAt(last_burst_.rung);
-    std::optional<SampleTime> w_end;
-    if (last_burst_.descriptor && slots < window) {
-        const bool anchored = last_burst_.anchor != TraceAnchor::Omitted;
-        w_end = frame_end + dataBurstSamples(band_, last_burst_.rung, window, anchored) -
-                dataBurstSamples(band_, last_burst_.rung, slots, anchored);
-    }
-    const link::ReplyWindow early = turns_->sent(frame_end, w_end);
+    const SampleTime late_by = lateBy();
+    const link::ReplyWindow early = turns_->sent(
+        frame_end, late_by > 0 ? std::optional<SampleTime>(frame_end + late_by) : std::nullopt);
     const auto starts = [input_latency](const link::ReplyWindow& w) {
         return rx::AckStarts{.from = tx::ackSyncOfAudioStart(w.earliest) + input_latency,
                              .to = tx::ackSyncOfAudioStart(w.latest) + input_latency};
