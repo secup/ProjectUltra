@@ -669,25 +669,34 @@ ratio's span and the analytic filter's delay, never free-running: its false cand
 per reply window, not per second of audio.
 
 **The statistic (level-free).** For each start `t`, each LTS symbol's body (the FFT span after its
-CP: 1024 samples wideband, 2048 at 500 Hz) is correlated with the LTS's analytic waveform `s` at
-the tracker's CFO `f`, normalised by the template's energy and the band's received energy over the
-same body:
+CP: 1024 samples wideband, 2048 at 500 Hz), moved down by the tracker's CFO, is projected onto the
+LTS's own N carrier bins (`X_k`, a sliding DFT of those bins, computed afresh every 1024 starts so
+rounding never accumulates), and matched against the LTS cells `L_k` over the bins' own energy:
 
-    rho_i^2(t) = |sum_n r(t+n) conj(s(n)) exp(-j 2 pi f n / fs)|^2 / (sum |s|^2 * sum_n |r_b(t+n)|^2)
+    rho_i^2(t) = |sum_k X_k conj(L_k)|^2 / (N * sum_k |X_k|^2)
 
-`r_b` is the stream through the OFDM band (the template's carriers), so out-of-band noise and
-the receiver's level cancel (INV-RX-LEVEL-001). Under noise alone `rho^2` is Beta(1, N - 1), N the
-band's degrees of freedom over one body (the carriers: 59 wideband, 21 at 500 Hz):
-`P(rho^2 > x) = (1 - x)^(N - 1)`. One path at per-carrier SNR g gives `rho^2 ~ g / (1 + g)`. The
-two symbols add without phase: `Lambda(t) = rho_0^2(t) + rho_1^2(t)`, so the pair needs no phase
-coherence and a CFO error `d` costs only `sinc^2(d T_body)`: 4 % at 5 Hz, 14 % at 10 Hz wideband.
-Its null tail is the convolution of the two Beta laws, computed once per geometry.
+Numerator and denominator live in the same N-dimensional space (Codex on #357: a correlation over
+the finite body against a band-masked energy is no projection, and an interferer just outside the
+mask could count in one and not the other). So the level cancels (INV-RX-LEVEL-001), anything
+outside the bins counts in neither, and white noise gives exactly Beta(1, N - 1), N the carriers
+(59 wideband, 21 at 500 Hz): `P(rho^2 > x) = (1 - x)^(N - 1)`. One path at per-carrier SNR g gives
+`rho^2 ~ g / (1 + g)`. The two symbols add without phase: `Lambda(t) = rho_0^2(t) + rho_1^2(t)`,
+so the pair needs no phase coherence and a CFO error `d` costs only `sinc^2(d T_body)`: 4 % at
+5 Hz, 14 % at 10 Hz wideband. The two bodies do not overlap, so under noise they are independent
+and the pair's tail is the convolution of the two Beta laws, computed once per geometry. A body
+with no nonzero sample (the station's own key-down zeros, SPEC Own transmission) reads 0.
 
-**Threshold.** A false candidate costs one descriptor read, and the descriptor's CRC under the
-call's key refuses it. The threshold puts the false candidates at 10^-3 per reply window under the
-null law. The window's independent starts are counted as its length times the band over fs
-(about 4,200 wideband for 1.5 s plus margins), so a start's tail is about 2.4e-7. Digital silence
-(the station's own key-down zeros, SPEC Own transmission) has no band energy and is no candidate.
+**Threshold and the picker.** Every start in the window is scanned (stride one sample). The
+threshold puts the false candidates at 10^-3 per reply window by a union bound over every start
+the window holds (Codex on #357: no independence between neighbouring starts is assumed), so a
+start's tail is 10^-3 / 76,000 wideband. The starts above it form clusters (runs merged across
+gaps up to the design delay); a cluster's peak is its strongest start. A start one symbol early or
+late matches one of the two LTS symbols and reads about half the true start, so a cluster with a
+stronger one within a symbol plus the design delay is that ghost and is dropped. Blocks overlap by
+a symbol plus the design delay, and each call reports only starts it has decided (`decided_through`,
+the next call resuming after it), so a peak across two blocks is reported once. A retained
+candidate whose origin lies in the window is charged one descriptor read; the descriptor's CRC
+under the call's key refuses a false one.
 
 **The origin: first arrival, not the strongest path.** The peak of `Lambda` is the strongest
 path. On Poor the strongest can be the second, 96 samples late, which a CP of 128 opened 24 early
@@ -719,9 +728,12 @@ on the Pi beside the chirp detector (`tools/sync_cost`).
 
 **Measurements before link's rule ships** (seeds 78301-78700, `docs/study/s7_structure`, protocol
 registered on the PR before any run):
-1. Null: false candidates per reply window on white noise (10^5 windows: the closed-form law), on
-   tone ACK trains (the 100-ACK set, 5-30 dB), on robust frames (spread, DQPSK, 16-FSK, 0-30 dB),
-   and a foreign call's OFDM burst (found, then refused by its CRC).
+1. Null, recorded separately: raw exceedances, retained peaks, descriptor reads charged, and
+   windows with any false read, each with its confidence interval, on both geometries. On white
+   noise (10^5 windows: the closed-form law), digital silence, a narrow interferer just outside
+   the band, a peak placed across two blocks, tone ACK trains (the 100-ACK set, 5-30 dB), robust
+   frames (spread, DQPSK, 16-FSK, 0-30 dB), and a foreign call's OFDM burst (found, then refused
+   by its CRC). wire.md's candidate-rate margin is derived only from these.
 2. Detection: P(miss) and the origin's error against the true first arrival on AWGN, Good,
    Moderate and Poor, -12 to +6 dB in 3 dB steps, prior CFO error 0, +-2 and +-5 Hz, clock
    +-100 ppm, 200 trials a cell. The floor is the lowest SNR with P(miss) <= 1 % per channel; link's
