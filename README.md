@@ -164,9 +164,10 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   air. With the short last burst it should take about 26.4 s, if it goes in one round. Up to about
   2 KB, a message is one 5-member burst at every OFDM rung from R6 up. In order:
   1. The short last burst (above).
-  2. Compression (the user's decision: always). Deflate on the whole stream before link cuts it,
-     miniz vendored under thirdparty/. The file header's length carries a compressed flag in its
-     top bit, plus a 4-byte original length when compressed. The receiver inflates to exactly that
+  2. Compression (the user's decision: always). Deflate on each item of the stream before link
+     cuts it (link.md, The stream: items), miniz vendored under thirdparty/. The item header's
+     length carries a compressed flag in its top bit, plus a 4-byte original length when
+     compressed. The receiver inflates to exactly that
      size after the CRC; any mismatch fails the transfer. Sent raw unless compressed + 4 < raw.
      The preset dictionary for short text is measured on a sample corpus first, then fixed by the
      wire version and published (Windows).

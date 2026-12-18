@@ -776,8 +776,8 @@ unused bytes are zero.
 
 | Frame | Used today | Spare | Proposal |
 | --- | --- | --- | --- |
-| Connect | 23 of 36 bytes | 13 | `payload_bytes` (2); `stream_id` (4, M7 resume) |
-| ConnectAck | 24 of 36 | 12 | `payload_bytes` (2, the answerer's own queue); `resume_from` (3, M7) |
+| Connect | 23 of 36 bytes | 13 | `payload_bytes` (2); `transfer_token` (4, M7 resume) |
+| ConnectAck | 24 of 36 | 12 | `payload_bytes` (2, the answerer's own queue); M7 resume: state (1), `resume_from` (3), `prefix_crc` (4) |
 | ShortConnect | 14 of 16 | 2 | `payload_bytes` (2) |
 | ShortConnectAck | 14 of 16 | 2 | `payload_bytes` (2, the answerer's own queue) |
 | Descriptor | 15 of 16; flags bits 1-7 | 1 byte, 7 bits | none: kept spare |
@@ -878,7 +878,9 @@ Rules:
     whitening is keyed by plain head bytes, and only the CRC needs the call's key. The public
     spread Ident stays for a station that only keys ACKs, and for closing.
 - **Unknown size** (a TNC stream, typed text): `payload_bytes` is 0, and each chunk the app hands
-  down is its own item, compressed alone.
+  down is its own item, compressed alone. Since "another item follows" cannot predict future input,
+  such a stream sets it on every chunk and ends with an empty item (length 0, kind 0, the bit
+  clear) when the app closes the stream (Codex).
 
 ### The first rung (M5)
 
@@ -887,9 +889,12 @@ pick compares expected delivery times:
 - **The reference** is `connectPick`'s own rung, priced by the same arithmetic: its rounds
   (`ceil(m / W)` bursts and their expected resends), not one burst.
 - **The candidates** are the rungs that carry the payload in one burst, `m_r = ceil(bytes /
-  capacity_r) <= W`, with viable odds (`p_r` well below 1). Each is priced at the tail's own
-  minimum over n in `[max(m_r, floor), W]` of `burst(n) + tailLoss(m_r, n, {p_r, p_r}) x R`,
-  where `p_r = 1 - rate::connectOdds`.
+  capacity_r) <= W`, with viable odds (`p_r` well below 1). Each is priced at
+  `burst(n) + tailLoss(m_r, n, {p_r, p_r}) x R`, with n the caller's own tail choice (below) and
+  `p_r = 1 - rate::connectOdds` on the long call.
+- **The short call's reading.** The short answer names its rung from the signature's bit
+  information (`rate::shortAnswerRung`), not from a chirp SNR, so `connectOdds` does not apply
+  there. rate gives the short call's per-rung odds from that same reading (Mac, rate).
 - The lowest expected time wins, the reference included. So a robust-only channel keeps its robust
   pick when no robust rung carries the payload in one burst: 1,024 B is past a robust burst's 800
   (Codex).
@@ -966,18 +971,38 @@ holding the turn).
 
 ### Resume (M7)
 
-- `stream_id` = the CRC-32C of the whole stream as sent. Deflate is deterministic for one
-  dictionary and version, so the same items give the same id.
-- A receiver keeps an unfinished stream's bytes, keyed by the peer's callsign and `stream_id`,
-  within an operator-set size and age.
-- A caller holding a resumable stream calls with the long call: a resumed transfer is large, so the
-  long call's extra seconds are small beside it. Its Connect carries the id. A callee holding
-  that stream answers `resume_from`: the offset of its first missing byte (24 bits, the frames'
-  offset scale). The sender then starts its seqs over at that offset, since every DATA frame
-  already carries its stream offset (wire.md, Data frame).
+Codex's review of the first form (a whole-stream CRC as the id) found that it cannot be computed
+from an interrupted prefix, is no second check when compared twice, aliases a repeated identical
+message, and shifts every offset when a redial drops the callsign item. Resume separates three
+things: the transfer's identity, the held prefix's agreement, and the content's check.
+
+- **Which transfers.** Only a transfer that starts on the long call, with its size known, can
+  resume. A payload past one burst at the reference pick starts on the long call: its extra
+  seconds are small beside such a transfer, and the long call's Connect identifies, so the stream
+  has no callsign item. A short-call transfer is small; a redial sends it again from the start.
+- **Identity: a token.** A nonzero 32-bit `transfer_token`, drawn at random when the transfer is
+  queued, rides every Connect of that transfer. 0 means "not resumable". It is independent of the
+  content, so two sends of one message are two transfers.
+- **A frozen stream.** The sender serializes the stream once (items, compression, headers) and keeps
+  those bytes until the transfer is delivered or abandoned. Every call of the transfer sends the
+  same bytes at the same offsets.
+- **The answer.** A callee holding bytes of that token from that peer (by callsign, within an
+  operator-set size and age) answers with:
+  - state: 0 none, 1 partial, 2 complete;
+  - `resume_from`: the first byte it lacks, when partial;
+  - `prefix_crc`: CRC-32C of the bytes it holds below `resume_from`.
+  A callee that delivered the transfer, but whose final Ack was lost, answers complete. The
+  sender reports it sent without keying data, a separate outcome from a resume.
+- **Agreement: the prefix check.** The sender resumes at `resume_from` only when it lies inside its
+  frozen stream (0 < offset < length) and `prefix_crc` equals the CRC of its own bytes below it.
+  This is a second check, independent of the token: a stale cache or a token collision fails it.
+  Then the sender starts from 0, and a receiver that sees the token's offset 0 again drops what
+  it held. A resumed sender starts its seqs over at the offset; every DATA frame carries its stream
+  offset (wire.md, Data frame).
+- **Content.** The per-item CRCs check the content when each item completes, as in any transfer.
 - Holes past `resume_from` are sent again: a mask is not worth its bytes.
-- The stream's CRC over every byte at the end catches an id collision or a stale stream. That
-  transfer fails, and the receiver drops the stream it held.
+- Tests (Codex): holes at 0, mid-header, mid-compressed-item and the stream's last byte; a stale
+  cache; a token collision; a duplicate completion; a short call redialled long.
 
 ### Periodic identification (M7)
 
@@ -1029,9 +1054,7 @@ ours.
 
 1. Windows and Codex: this budget and the M5/M7 split. Is any field better elsewhere?
 2. The receipt's granularity for the app: per item (this proposal) or per stream.
-3. Mac and Codex: resume's identity (Codex P1-Q4): a short call has no `stream_id`, a whole-stream
-   CRC cannot come from a prefix, and the same CRC checked twice is no second check. Resume stays
-   open until its own section is redrawn.
+3. Codex: the redrawn resume (token, frozen stream, prefix check, complete outcome).
 
 Decided: the callsign item is the caller's identification ahead of DATA, so the short call's
 saving reaches the data (the user, 2026-12-18).
