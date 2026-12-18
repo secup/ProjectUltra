@@ -79,7 +79,11 @@ samples delivered (SPEC, standard 8).
     position of the control step), and counts as made only once queued.
   - **`caughtUp()`**, for tools and tests that drive a card faster than real time: control has
     finished a step that saw the card's latest position, every command queued and every result
-    of every sample queued. Control publishes those positions after the step, not when it pops.
+    of every sample queued. Control publishes those positions after the step. `workerProgress()`
+    reads the same three counter pairs independently. A watchdog can show which target still
+    lags while the simulated card waits. The readings can change during observation. Inline
+    has no workers and reports zeros. The threaded transfer test delays the receiver past a card
+    period, and a separate test keeps it held to check the sample backlog diagnostic.
   - Playout's `busy()` and `readyToKey()` read the callback's state through atomics ordered so
     that control never sees a key-down in neither the queue nor the transmitter.
   Between the threads, every hand-off is an `audio::SpscQueue`:

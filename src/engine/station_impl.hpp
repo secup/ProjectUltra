@@ -208,7 +208,6 @@ struct StationCore::Impl {
     void controlLoop();
     void controlThreaded();
     void wakeControl();
-    bool caughtUp() const;
 
     StationSettings settings;
     wire::StationHash me;
