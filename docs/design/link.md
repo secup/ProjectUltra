@@ -912,16 +912,20 @@ holding the turn).
   and its retry, about one reply window. So the rule is made safe by what the granter can sense,
   and convergent, rather than placed by timing:
   - **Listen before the re-send.** The granter keys a re-sent TurnOver only when its carrier sense
-    (M7) finds the channel idle. A grantee on the air is heard as carrier well below the level
-    where its frames decode. So a re-send can meet a retry only when the granter could not even
-    sense it. That retry was lost to the fade already, and the collision costs nothing more.
+    (M7) finds the channel idle. The rule needs the sense to hear the grantee at least as far down
+    as the grantee's frames decode. Then a re-send can meet a retry only when that retry was lost
+    to the fade already, and the collision costs nothing more. This holds on OFDM by v1's numbers:
+    spectral sense heard OFDM to about -4 dB, below every OFDM rung's floor. It does NOT hold at
+    the bottom: v1 sensed 16-FSK only to -8 dB while it decoded to -12. So on the robust rungs the
+    sense must integrate longer, or use the grantee's chirp, which the detector finds below the
+    frames' floor, until it reaches the lowest rung's floor. That is to measure, not assume.
   - **A TurnOver heard by the turn's holder** means its peer heard none of its bursts. The holder
     keeps the turn and treats the TurnOver as a missed answer: its sends stay charged, and it
     retries at the next opportunity.
   - The re-sends are bounded (session's Disconnect attempts), then the granter ends the call as a
     lost Disconnect does today. A grantee still sending ends on the link-lost timer.
-  - Codex to check: carrier sense's detection level against the lowest rung's decode floor, so
-    that "sensed idle while the grantee keys" implies "the grantee's burst was lost".
+  - To check (Codex; Mac measures, sync and rx): v2's sense level against each rung's decode
+    floor, so that "sensed idle while the grantee keys" implies "the grantee's burst was lost".
 - **Option, priced later.** The final Ack and the TurnOver in one key-down would save a T/R
   turnaround. rx must read both from one key-down.
 
