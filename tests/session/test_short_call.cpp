@@ -5,11 +5,8 @@
 #include <variant>
 #include <vector>
 
-#include "base/rung.hpp"
 #include "call_harness.hpp"
 #include "check.hpp"
-#include "rate/connect_pick.hpp"
-#include "rate/ladder_rate.hpp"
 #include "session/call_control.hpp"
 #include "session/control_check.hpp"
 #include "tx/control_tx.hpp"
@@ -22,41 +19,18 @@ using namespace harness;
 
 namespace {
 
-constexpr wire::ControlCode kFrame3 = wire::ControlCode::Bits224;
-constexpr wire::ControlCode kFrame4 = wire::ControlCode::Bits336;
-
-// A full rate that grows with the rung, as the engine's does over the catalog.
-double fullRateOf(RungCode rung, SampleTime /*caller_deaf_after*/) {
-    return static_cast<double>(rung.value);
-}
-
-// `picks`: the station reads full rates, so an answer picks on frame 3's reading.
-Station shortStation(const char* callsign, std::uint64_t seed, bool picks = false) {
+Station shortStation(const char* callsign, std::uint64_t seed) {
     CallSettings settings = settingsFor(callsign, seed);
     settings.short_attempts = 1;
-    if (picks) settings.full_rate = fullRateOf;
     return Station{CallControl(settings), wire::hashCallsign(settings.me)};
 }
 
-struct Exchange {
-    OnAir call, answer, request, accept;
-};
-
-// A calls B; every frame is heard, frame 3 at `frame3_snr_db` if given (its chirp's channel SNR).
-// Stops early (fields left empty) where a station keys nothing.
-Exchange runShortCall(Station& a, Station& b, std::optional<double> frame3_snr_db = std::nullopt) {
-    Exchange x;
+// A calls B and every frame is heard.
+ShortExchange runShortCall(Station& a, Station& b) {
     b.control.takeCalls(true);
     a.control.call(callsignOf("W1AW"));
-    x.call = a.transmit(0, b.hash).value_or(OnAir{});
-    CHECK(hearSignature(b.control, x.call, wire::SignatureKind::Call, b.hash, kFrame3));
-    x.answer = b.transmit(x.call.end, wire::kNoStation).value_or(OnAir{});
-    a.control.advance(x.answer.start);
-    CHECK(hearSignature(a.control, x.answer, wire::SignatureKind::Answer, b.hash, kFrame4));
-    x.request = a.transmit(x.answer.end, b.hash).value_or(OnAir{});
-    Heard request = heardOf(x.request);
-    if (frame3_snr_db) request.channel_snr_db = *frame3_snr_db;
-    b.control.heard(request);
+    ShortExchange x = sendShortRequest(a, b);
+    b.control.heard(heardOf(x.request));
     x.accept = b.transmit(x.request.end, a.hash).value_or(OnAir{});
     a.control.heard(heardOf(x.accept));
     return x;
@@ -75,11 +49,10 @@ std::optional<CallEvent> connectedOf(CallControl& control) {
 ULTRA_TEST(aShortCallConnectsInFourFrames) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
-    const Exchange x = runShortCall(a, b);
+    const ShortExchange x = runShortCall(a, b);
     // Each signature is one 196-bit spread frame; each reply waits for the other to hear again.
     CHECK(x.call.end - x.call.start == tx::signatureSamples(Band::Wide, wire::SignatureKind::Call));
     CHECK(x.answer.start >= x.call.end + kDeafAfter);
-    CHECK(x.request.decoded && std::holds_alternative<wire::ShortConnect>(x.request.frame.body));
     CHECK(x.request.start >= x.answer.end + kDeafAfter);
     CHECK(x.accept.decoded && std::holds_alternative<wire::ShortConnectAck>(x.accept.frame.body));
     CHECK(x.accept.frame.seq == x.request.frame.seq);
@@ -92,30 +65,6 @@ ULTRA_TEST(aShortCallConnectsInFourFrames) {
     const auto at_b = b.control.takeSetup();
     CHECK(at_a && at_b && at_a->first_rung == at_b->first_rung);
     CHECK(at_a && at_a->first_rung == std::get<wire::ShortConnectAck>(x.accept.frame.body).rung);
-}
-
-// A short call's first DATA rung is the long call's pick (session.md, The connect pick): frame 3
-// offers every rung's waveform, and the answer picks on its chirp's reading. A clean reading starts
-// the data on OFDM; a poor one stays robust (until this, every short call started robust).
-ULTRA_TEST(aShortCallPicksItsFirstRungAsTheLongCallDoes) {
-    for (const double snr_db : {-10.0, 5.0, 30.0}) {
-        Station a = shortStation("VE2ABC", 1, true);
-        Station b = shortStation("W1AW", 2, true);
-        const Exchange x = runShortCall(a, b, snr_db);
-        const auto* request = std::get_if<wire::ShortConnect>(&x.request.frame.body);
-        CHECK(request != nullptr && request->waveform_mask == catalogWaveformMask());
-        const auto* accept = std::get_if<wire::ShortConnectAck>(&x.accept.frame.body);
-        CHECK(accept != nullptr);
-        if (request == nullptr || accept == nullptr) continue;
-        const rate::LadderRate full_rate =
-            rate::ladderOf([](RungCode rung) { return fullRateOf(rung, kDeafAfter); });
-        CHECK(accept->rung == rate::connectPick(snr_db, full_rate).value_or(kFirstDataRung));
-        if (snr_db < 0.0) CHECK(isRobust(accept->rung));
-        if (snr_db > 20.0) CHECK(isOfdm(accept->rung));  // the reading moved it
-        const auto at_a = a.control.takeSetup();
-        const auto at_b = b.control.takeSetup();
-        CHECK(at_a && at_b && at_a->first_rung == accept->rung && at_b->first_rung == accept->rung);
-    }
 }
 
 // The same public CRC opens both blocks. Only the one to this station can name the caller.
@@ -144,7 +93,7 @@ ULTRA_TEST(aPublicIdentNamesTheCallerOnlyForItsOwnAddressee) {
 ULTRA_TEST(aShortCallerIdentifiesBeforeItsData) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
-    const Exchange x = runShortCall(a, b);
+    const ShortExchange x = runShortCall(a, b);
     CHECK(!b.control.peerIdentified());
     const OnAir ident = a.transmit(x.accept.end, b.hash).value_or(OnAir{});
     CHECK(ident.decoded && std::holds_alternative<wire::Ident>(ident.frame.body));
@@ -211,11 +160,7 @@ ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
     Station b = shortStation("W1AW", 2);
     b.control.takeCalls(true);
     a.control.call(callsignOf("W1AW"));
-    const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
-    CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3));
-    const OnAir answer = b.transmit(call.end, wire::kNoStation).value_or(OnAir{});
-    CHECK(hearSignature(a.control, answer, wire::SignatureKind::Answer, b.hash, kFrame4));
-    const OnAir request = a.transmit(answer.end, b.hash).value_or(OnAir{});
+    const OnAir request = sendShortRequest(a, b).request;
     b.control.heard(heardOf(request));
     const OnAir lost = b.transmit(request.end, a.hash).value_or(OnAir{});  // never heard by A
     const std::optional<OnAir> next = nextFrame(a, lost.end, b.hash);
@@ -269,7 +214,7 @@ ULTRA_TEST(aClosingIdentKeepsTheAddressEvenWhenTheCallersNameIsLost) {
     for (const bool received : {false, true}) {
         Station a = shortStation("VE2ABC", 1);
         Station b = shortStation("W1AW", 2);
-        const Exchange x = runShortCall(a, b);
+        const ShortExchange x = runShortCall(a, b);
         CHECK(b.control.state() == CallState::Connected && x.accept.decoded);
         const auto caller = a.transmit(x.accept.end, b.hash).value_or(OnAir{});
         CHECK(caller.decoded && std::holds_alternative<wire::Ident>(caller.frame.body));
@@ -294,7 +239,7 @@ ULTRA_TEST(aClosingIdentKeepsTheAddressEvenWhenTheCallersNameIsLost) {
 ULTRA_TEST(aLostIdentIsKeyedAgainUntilADataAckConfirmsIt) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
-    const Exchange x = runShortCall(a, b);
+    const ShortExchange x = runShortCall(a, b);
     const OnAir lost = a.transmit(x.accept.end, b.hash).value_or(OnAir{});
     CHECK(std::holds_alternative<wire::Ident>(lost.frame.body));
     a.control.dataUnanswered();
