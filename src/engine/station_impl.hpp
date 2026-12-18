@@ -139,6 +139,8 @@ struct StationCore::Impl {
     void peerEndedTransfer(SampleTime at);
     void endTransfer(StationEventKind kind, SampleTime at, TransferEnd why = TransferEnd::None);
     void deliverIdentified(SampleTime at);
+    void emitIdentification(std::uint32_t before, SampleTime at);
+    void identifyPrefix(DataOutcome& outcome, SampleTime at);
     void deliverData(const rx::RxEvent& event, SampleTime at);
     void deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
     bool senderEnded(SampleTime at);

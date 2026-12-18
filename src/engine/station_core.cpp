@@ -136,8 +136,7 @@ void StationCore::Impl::takeCommands() {
     while (commands.tryPop(command)) {
         switch (command.kind) {
             case Command::Kind::Call: {
-                const auto count = wire::announcedPayloadBytes(
-                    pending_file ? pending_file->bytes.size() : std::size_t{0});
+                const auto count = pending_file ? pending_file->bytes.size() : std::size_t{0};
                 if (calls->call(command.to, count))
                     file_to_send = std::exchange(pending_file, std::nullopt);
                 break;

@@ -40,9 +40,11 @@ std::optional<wire::AckWord> ackWordOf(const rx::AckEvent& event);
 class DataSender {
    public:
     // `setup`: the caller's DataSetup; `me`: this station. The file goes in one transfer.
-    // `chirpless_floor_db`: StationSettings::chirpless_floor_db.
+    // `chirpless_floor_db`: StationSettings::chirpless_floor_db. A short call carrying
+    // content supplies its callsign item as `prefix` once, on this first cut.
     DataSender(const session::DataSetup& setup, wire::StationHash me, const link::FileStream& file,
-               double chirpless_floor_db = link::kChirplessFloorDb);
+               double chirpless_floor_db = link::kChirplessFloorDb,
+               std::span<const std::uint8_t> prefix = {});
     // SenderTurns holds a reference to arq_: a moved sender would plan against the source's
     // queue (Codex on v2-engine-data). Built in place.
     DataSender(const DataSender&) = delete;
