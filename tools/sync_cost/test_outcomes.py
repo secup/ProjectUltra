@@ -33,6 +33,8 @@ def check_records(path):
         assert row["geometry"] == "wide/cp128" and row["order"] == "down-up"
         assert row["advance"] == "24"
         assert row["clip_ratio"] == "2.1" and row["passes"] == "4"
+        assert row["final_limit"] == "0"
+        assert row["acquire"] == "chirp" and row["prior_error_hz"] == "0"
         assert row["acquired"] == row["handed"] == "success"
         assert row["acquired_wrong_order"] == row["handed_wrong_order"] == "0"
         assert row["acquired_attempts"] == row["handed_attempts"] == "1"

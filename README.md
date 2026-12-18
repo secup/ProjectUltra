@@ -145,7 +145,7 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   Started ahead of 500 Hz (the user, 2026-12-17: the anchor is 1.2 s of a ~20.8 s turn, about
   the Good 20 gap to v1). Design proposed: sync.md (Structure acquisition and the CFO tracker),
   rx.md (OFDM bursts without the anchor); Mac builds the search, the tracker and rx, Windows
-  the chirpless render, the anchor rule and the reply window; seeds 78301-78700. PA
+  the chirpless render, the anchor rule and the reply window; seeds 78301-78900. PA
   duty is the operator's (the user's decision): the station always shows its key-down duty over a
   five-minute window and warns only past a limit the operator entered, never holding the sender
   (session.md, Duty; engine.md, Duty). Per-turn rest cannot serve a 50 % rig: a wideband burst
@@ -227,7 +227,7 @@ timings on the Pi 5. 75801-75805 are S4a-2's stream A/B (Windows) and 75903 a on
 76001-76100 for smoke and tuning and 76101-78000 for its acceptance A/B (protocol:
 `docs/study/s5a/README.md`, deferred until the link is built; 76101-76120 assigned, the rest
 unused). S6's curves and shifts use 78001-78090 (fit) and 78101-78190 (held out;
-docs/study/s6_curves). S7 reserves 78301-78700 (docs/study/s7_structure; 78201-78290 are S6 amendment 4's). The next free block starts at 78701. The short call study's per-trial streams
+docs/study/s6_curves). S7 reserves 78301-78900 (docs/study/s7_structure; 78201-78290 are S6 amendment 4's). The next free block starts at 78901. The short call study's per-trial streams
 are 1,000,000-1,099,999 (docs/study/short_call, one seed a trial, tagged fit or validation).
 
 ## Owners

@@ -351,6 +351,12 @@ sync_cost_expect(noise_duration 2 "usage: sync_cost" --rung 5 --snr-db 40 --tx-c
                  --noise-seconds 108001)
 sync_cost_expect(noise_exposure 0 "Noise only: 1 s, pairs 0 .*Zero pairs, Poisson one-sided 95% upper 10784.63618/h"
                  --rung 5 --snr-db 40 --tx-clip off --fading awgn --frames 1 --noise-seconds 1)
+# S7's chirpless arm: the frame after a reply window of noise, found by its LTS pair.
+sync_cost_expect(structure_clean 0 "acquired [|] 1/1 .*handed [|] 1/1"
+                 --rung 5 --snr-db 40 --tx-clip station --fading awgn --frames 1
+                 --acquire structure --prior-error-hz 2)
+sync_cost_expect(chirp_prior_error 2 "usage: sync_cost" --rung 5 --snr-db 40 --tx-clip off
+                 --prior-error-hz 2)
 sync_cost_expect(output_error 1 "sync_cost:" --rung 5 --snr-db 1 --tx-clip off
                  --frames 1 --outcomes ${CMAKE_CURRENT_BINARY_DIR})
 

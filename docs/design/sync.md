@@ -726,7 +726,7 @@ on the Pi beside the chirp detector (`tools/sync_cost`).
 - A step beyond the bound fails the burst. The sender's missing ACK puts the anchor on its next
   burst (link.md), and that chirp sets a new prior.
 
-**Measurements before link's rule ships** (seeds 78301-78700, `docs/study/s7_structure`, protocol
+**Measurements before link's rule ships** (seeds 78301-78900, `docs/study/s7_structure`, protocol
 registered on the PR before any run):
 1. Null, recorded separately: raw exceedances, retained peaks, descriptor reads charged, and
    windows with any false read, each with its confidence interval, on both geometries. On white
@@ -734,13 +734,17 @@ registered on the PR before any run):
    the band, a peak placed across two blocks, tone ACK trains (the 100-ACK set, 5-30 dB), robust
    frames (spread, DQPSK, 16-FSK, 0-30 dB), and a foreign call's OFDM burst (found, then refused
    by its CRC). wire.md's candidate-rate margin is derived only from these.
-2. Detection: P(miss) and the origin's error against the true first arrival on AWGN, Good,
-   Moderate and Poor, -12 to +6 dB in 3 dB steps, prior CFO error 0, +-2 and +-5 Hz, clock
-   +-100 ppm, 200 trials a cell. The floor is the lowest SNR with P(miss) <= 1 % per channel; link's
-   anchor rule compares it with each rung's 10 % FER point.
+2. The cost, where it matters: `sync_cost --acquire structure` reads each rung's frames found by
+   this search against a perfectly placed reader on the same recordings, over the rung's own
+   transition (its 50 % and 10 % FER points), on AWGN, Good, Moderate and Poor, at a prior error
+   of 0 and 4 Hz (inside the chirp's 4.8 Hz phantom bound). A miss, a wrong lock and a decode
+   failure are told apart per frame, so this subsumes the detection floor where a rung runs: link's
+   anchor rule takes the rung chirpless on a channel where the 50 % point moves at most +0.5 dB
+   (tools.md's bound) and acquisition alone loses at most 2 % at 48 dB. A clock offset is left out:
+   100 ppm moves the pair's 2304 samples by a quarter sample.
 3. rx: bursts read structure-acquired against chirp-acquired on the same seeds and channels;
    member FER equal within the CI.
-Items 1-2 are about 20 core-minutes on the Mac; item 3 about one core-hour on the builder.
+Item 2 is about 5 core-hours on the builder; item 3 about one.
 
 ## Open
 
