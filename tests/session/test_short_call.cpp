@@ -180,7 +180,8 @@ ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
     CHECK(!a.control.takeJob());
 }
 
-// A callee whose frame 3 never comes gives up quietly and takes calls again.
+// A callee whose frame 3 never comes gives up and takes calls again. Its answer carried no
+// callsign: it names itself, to every station, with no peer (it never learned the caller's).
 ULTRA_TEST(aCalleeWithoutFrame3GoesBackToIdle) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
@@ -192,6 +193,11 @@ ULTRA_TEST(aCalleeWithoutFrame3GoesBackToIdle) {
     b.control.advance(answer.end + 400 * kReplySlack);
     CHECK(b.control.state() == CallState::Idle && b.control.takesSignatureCalls());
     CHECK(eventsOf(b.control).empty());
+    const OnAir ident =
+        b.transmit(answer.end + 400 * kReplySlack, wire::kEveryStation).value_or(OnAir{});
+    const auto* body = std::get_if<wire::Ident>(&ident.frame.body);
+    CHECK(ident.decoded && body != nullptr && body->station == callsignOf("W1AW") && !body->peer);
+    CHECK(ident.frame.to == wire::kEveryStation);
 }
 
 // A lost Ident is keyed again on the first unanswered data turn, once; a heard DATA ACK confirms

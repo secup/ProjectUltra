@@ -1,11 +1,58 @@
-// The job queue's ends and what an exchange publishes: its jobs, its events, its setup.
+// The job queue (what goes on it, its ends) and what an exchange publishes: its events, its setup.
 
+#include <algorithm>
+#include <cassert>
+#include <initializer_list>
 #include <optional>
 #include <utility>
+#include <variant>
 
 #include "session/call_control.hpp"
+#include "tx/control_tx.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::session {
+
+void CallControl::queue(ControlJob kind, std::initializer_list<wire::FrameBody> bodies,
+                        SampleTime not_before, std::optional<wire::ControlCode> code) {
+    tx::TxJob job;
+    job.not_before = peer_ == deaf_peer_ ? std::max(not_before, deaf_peer_until_) : not_before;
+    bool names_me = false;
+    for (const wire::FrameBody& body : bodies) {
+        wire::ControlFrame frame{};
+        frame.seq = seq_;
+        frame.from = me_;
+        // A short callee that never heard frame 3 knows no peer: its closing Ident is to every
+        // station.
+        frame.to = peer_ == wire::kNoStation ? wire::kEveryStation : peer_;
+        frame.body = body;
+        auto encoded = tx::controlTxFrame(frame, tx::kControlModulation, code, callee_key_);
+        assert(encoded.has_value());
+        if (!encoded) return;
+        job.frames.push_back(std::move(*encoded));
+        names_me = names_me || std::holds_alternative<wire::Connect>(body) ||
+                   std::holds_alternative<wire::ConnectAck>(body);
+    }
+    // A Connect or ConnectAck carries this station's callsign: a closing Ident still waiting is
+    // not needed, and would push the answer past the caller's reply window.
+    if (names_me)
+        std::erase_if(jobs_,
+                      [](const Queued& q) { return q.teardown && q.kind == ControlJob::Ident; });
+    jobs_.push_back(
+        Queued{kind, exchange_, std::move(job), code, peer_, kind == ControlJob::Disconnect});
+}
+
+void CallControl::identifyAtEnd(SampleTime not_before) {
+    // A frame still to go that carries the callsign identifies the station: a Disconnect (its
+    // Ident), a closing Ident, or a redial's Connect or ConnectAck.
+    const bool queued = std::ranges::any_of(jobs_, [](const Queued& q) {
+        return q.teardown || q.kind == ControlJob::Connect || q.kind == ControlJob::ConnectAck;
+    });
+    if (!owes_ident_ || queued) return;
+    queue(ControlJob::Ident, {ident()}, not_before);
+    jobs_.back().teardown = true;
+}
 
 std::optional<ControlJobInfo> CallControl::nextJob() const {
     if (jobs_.empty()) return std::nullopt;
@@ -37,7 +84,8 @@ std::optional<DataSetup> CallControl::takeSetup() {
 }
 
 // A peer proved its callsign: counted once per exchange (a re-keyed Ident adds nothing).
-void CallControl::identify() {
+void CallControl::identify(const wire::Callsign& peer) {
+    peer_callsign_ = peer;
     if (identified_) return;
     identified_ = true;
     ++identifications_;

@@ -78,4 +78,10 @@ ULTRA_TEST(theKeyDependsOnTheDirection) {
     CHECK(pairKey(b, a) == 0x77E4D5B8U);
 }
 
+ULTRA_TEST(thePublicKeyIsTheReservedPairs) {
+    // splitmix64 of kWireVersion << 48, its low 32 bits (whitening_reference.py's method).
+    CHECK(publicKey() == 0xDEB63750U);
+    CHECK(publicKey() != pairKey(hashOf("VE2ABC"), hashOf("W1AW")));
+}
+
 }  // namespace ultra::wire

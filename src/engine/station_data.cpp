@@ -251,7 +251,10 @@ void StationCore::Impl::takeReports(SampleTime from) {
         if (report.first_missing) underruns.fetch_add(1, std::memory_order_relaxed);
         traceSpan(job, report);
         if (job.kind == KeyedJob::Kind::Control) {
-            calls->sent(session::Sent{report.frame_end, report.hears_again});
+            calls->sent(session::Sent{
+                .frame_end = report.frame_end,
+                .hears_again = report.hears_again,
+                .whole = !report.first_missing && report.frame_end == report.planned_end});
             if (job.control) {
                 StationEvent control_event{};
                 control_event.kind = StationEventKind::ControlSent;
@@ -262,6 +265,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
                 emit(control_event);
             }
         } else {
+            calls->keyedWithoutCallsign();  // DATA and ACKs carry no callsign
             releaseTeardown(job, report);
             reportData(job, report, from);
             if (job.kind == KeyedJob::Kind::Ack) traceKeyDown(job, report);

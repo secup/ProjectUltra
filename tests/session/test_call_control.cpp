@@ -185,7 +185,9 @@ ULTRA_TEST(hangingUpEndsBothEndsOnceThePeerHears) {
     a.control.heard(heardOf(ack));
     a.control.hangUp();
     const OnAir bye = a.transmit(ack.end, b.hash).value_or(OnAir{});
-    CHECK(bye.modulation == Modulation::Spread && bye.end - bye.start == 206080);
+    // The Disconnect (206,080 samples), then its sender's Ident on the same key-down.
+    CHECK(bye.modulation == Modulation::Spread && bye.first_end - bye.start == 206080);
+    CHECK(bye.end - bye.first_end == CallControl::longFrameSamples());
     CHECK(bye.decoded && std::holds_alternative<wire::Disconnect>(bye.frame.body));
     CHECK(bye.start >= ack.end + kDeafAfter);  // B hears again first
     (void)eventsOf(b.control);

@@ -282,7 +282,7 @@ attempt, then the full Connect series.
 
 The callee waits for frame 3 from any caller, and still takes a full Connect. Any failed step
 sends the caller to the full Connect series once a missed reply could have ended; a callee
-without frame 3 goes back to Idle quietly.
+without frame 3 goes back to Idle, naming itself (Identification).
 
 ### Identification
 
@@ -295,7 +295,46 @@ therefore costs one turn, never a file reported sent and held unidentified at th
 (Codex on 6f27f098); a caller whose Ident never gets through ends on its data limits, a failure
 it reports.
 
-Not built yet: the answerer's Ident at Disconnect, and an Ident after an unanswered series.
+**At the end of a contact** every station that keyed since its callsign was last on the air names
+itself before it leaves the frequency. Signatures, short frames, DATA and ACKs carry no callsign;
+a Connect, a ConnectAck and an Ident do. Session reads that from the reports, in air order (the
+engine reports its DATA and ACK key-downs, `keyedWithoutCallsign`). The Ident names both ends
+("VE2ABC TO W1AW") and is public (wire.md, An Ident is public), so a monitor learns the two
+callsigns from it.
+
+- **The closer** keys its Ident on the Disconnect's own key-down, right behind it: one key-down,
+  no extra turnaround, and a Disconnect never leaves without it.
+- **The station that hears the Disconnect** identifies once the closer hears again after its
+  Ident (`disconnectKeyDownEnd`, the closer's deaf-after, the guard), if it owes it. A receiver
+  closing in its ACK turn hears the sender's Disconnect through the engine, which drops its own
+  held Disconnect (`dropDisconnect`); that queues its Ident the same way.
+- **A call that ends without a heard Disconnect** (the full Connect series or a short callee's
+  wait ran out, the peer gave up a closing call, a hang-up before connecting): the station
+  identifies when it gives up, if it owes it, after any reply it may have missed has ended. Link
+  loss hangs up, and its Disconnect carries the Ident.
+- A station that never keyed in the call owes nothing, and neither does one whose last frame
+  carried its callsign (a caller whose Connects went unanswered). Only a whole frame counts
+  (`Sent::whole`: no sample missing, no stop short): a Disconnect whose key-down was cut, its
+  Ident perhaps lost, keys the Ident once more alone; a closing Ident cut short is not retried (a
+  fault that persists would loop), and the station owes it at its next end.
+- A closing Ident is a teardown, like a Disconnect: it survives its exchange's end. A Connect or a
+  ConnectAck queued while one waits replaces it (it carries the callsign, and the Ident ahead of
+  an answer would push it past the caller's reply window), and one already queued means none is
+  queued (a receiver that hung up and redialled at once, its Connect behind its held Disconnect).
+- Every Ident still passes carrier sense like any key-down.
+
+Why the closer's Ident rides its Disconnect: the Disconnect is sent once and never acknowledged,
+so the two frames cost one transmission, and the station that heard it identifies alone after it;
+the two Idents never race. On the robust spread code the key-down is long (the Disconnect's
+206,080 samples and a long frame), which a `duty_limit` longest under about 12 s reports.
+
+When the Disconnect is acknowledged (M3), the rule changes, so that the retried frame stays
+short: the disconnector keys its Ident alone, once, as soon as the teardown resolves (its
+DisconnectAck heard or its retries spent; nothing waits on it), and the responder's Ident rides its
+first DisconnectAck's key-down, once a call (a repeated DisconnectAck carries none). Each
+station still identifies once, at its last transmission of the call.
+
+Not built yet: the periodic Ident inside a long contact; the M3 rule above.
 
 ## Duty: the operator's, with a meter and an optional warning
 

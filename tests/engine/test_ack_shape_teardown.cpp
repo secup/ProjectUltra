@@ -11,6 +11,7 @@
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "link/turn_timing.hpp"
+#include "session/call_control.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
 #include "wire/control_frame.hpp"
@@ -55,10 +56,11 @@ void checkHeldDisconnect(RungCode rung) {
     const auto window = link::replyWindow(end, announcedBy(caller));
     const SampleTime ack_end = window.latest + tx::ackShapeFor(rung).rendered_samples;
     const SampleTime bound = link::replyNotBefore(ack_end, announcedBy(peer));
-    // Count back from the exclusive frame end to include any leading silence.
+    // Count back from the exclusive frame end to include any leading silence: the Disconnect, then
+    // the caller's Ident behind it on the same key-down.
     const auto code = tx::controlCode(tx::kControlModulation, wire::kShortContentBytes);
     const SampleTime duration = tx::robustFrameSamples(tx::kControlModulation, code.air_bits);
-    CHECK(caller.sent_at.back() - duration == bound);
+    CHECK(caller.sent_at.back() - session::CallControl::longFrameSamples() - duration == bound);
     CHECK(mine.back().first >= bound);
     checkDisconnectWaitsForB(caller, peer, audio::deafAfterBound(peer.keying, kPeriod));
 }

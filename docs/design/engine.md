@@ -219,6 +219,12 @@ One event loop: `session`, then `link` and `rate`. It takes:
 It produces `TxJob`s and `StationEvent`s. `session` is a pure state machine: events, reports and
 the time in; jobs and station events out. Its interface comes with its M2 PR.
 
+**Identification at the end of a contact** is session's (session.md, Identification); the engine
+tells it what session cannot see: every DATA and ACK key-down's report (`keyedWithoutCallsign`,
+neither carries a callsign), and, closing in its ACK turn, the sender's Disconnect, whose
+key-down ends one long frame later with the sender's Ident (`disconnectKeyDownEnd`: the jobs to
+that peer wait until it hears again after it).
+
 ## The data path (M3, to agree before it is built)
 
 A call's transfer runs from caller to answerer (M3 sends in one direction; link.md, Open). Each

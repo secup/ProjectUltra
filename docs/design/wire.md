@@ -16,8 +16,8 @@ outside `wire` reads or writes frame bytes.
 ## Interface
 
 - **`wire/station.hpp`:** `kWireVersion`, `Callsign` and `makeCallsign`, `StationHash` (24 bits; 0 and
-  0xFFFFFF reserved), `hashCallsign`, `pairKey(from, to)`, `callsignKey(callsign)` and
-  `callPairKey(from, to, callee_key)`.
+  0xFFFFFF reserved), `hashCallsign`, `pairKey(from, to)`, `publicKey()`, `callsignKey(callsign)`
+  and `callPairKey(from, to, callee_key)`.
 - **`wire/info_block.hpp`:**
   - `sealInfoBlock(content, key, block)` and `openInfoBlock`;
   - `infoBlockAccepts(block, &key)`, which fits `fec::InfoCheck`;
@@ -56,6 +56,8 @@ Multi-byte fields are big-endian. A frame's content is whitened, then followed b
   becomes 0xFFFFFE, so neither reserved value occurs.
 - **Pair key:** the low 32 bits of `splitmix64Next` with the state
   `version << 48 | from << 24 | to`.
+- **Public key:** the pair key of the reserved no-station on both ends, `pairKey(0, 0)`
+  (0xDEB63750 at version 1): no frame between stations has it. It seals the Ident.
 
 The tests pin these against an independent implementation.
 
@@ -81,7 +83,10 @@ Kind fields, in order, one byte each unless noted:
   waveform are refused, as in a ShortConnect: `validWaveformMask`), forced rung, forced codewords, deaf-after (how long after its frames end on the
   air the sender hears again; 10 ms steps, rounded up).
 - **ConnectAck:** rung, codewords, selection SNR ((dB + 20) x 4), channel verdict, deaf-after.
-- **Ident:** none.
+- **Ident:** the peer's callsign, packed as the sender's (bytes 19-28): "<station> TO <peer>". It
+  must hash to `to`, a station other than the sender. All zero when the sender has not heard its
+  peer's callsign (a short call's callee before the caller's Ident; one that never heard frame 3
+  sends it to every station).
 - **ConnectNak:** reason.
 - **ModeChange:** rung, codewords, SNR, reason.
 - **Descriptor:** frames, codewords, rung, flags (bit 0: full anchor), window base and move epoch
@@ -134,6 +139,14 @@ DATA, ACK) to the call's callee. Both ends hold the key from the first frame: th
 the callsign, and the callee is that station. A twin fails every check of the call as noise does,
 and a station of an earlier build, which seals with the pair key alone, fails at the Connect.
 `pairKey` alone still seals the OFDM descriptor: a twin may read one, and every frame then fails.
+
+**An Ident is public.** Identification is for every listener, not the peer alone: a monitor names
+a call's two ends from it, and the regulator's rule is a station heard identifying. So the Ident is
+sealed with `publicKey()`, which any station holds; its two callsigns must hash to the header's
+`from` and `to`, so it names the call it rides in. `controlKey(frame, callee_key)` gives every
+control frame's key, the Ident's included: tx seals with it and session checks with it. The
+public key binds no callsign: what ties the sender's callsign to it is, as before, that it hashes
+to the frame's `from` (the parse). The peer accepts an Ident only from its peer to itself.
 
 **First contact.** A station that is in no session knows no peer, so it cannot seed the check with a
 pair key. `firstContactAccepts` (an InfoCheck whose context is a `CalledStation`: the station's own

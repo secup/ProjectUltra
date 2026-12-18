@@ -246,7 +246,8 @@ ULTRA_TEST(aStationNotTakingCallsStaysSilent) {
 
 ULTRA_TEST(aHangUpReachesThePeer) {
     // The short Disconnect goes through render, the air and B's receiver: B must decode it among
-    // the two control shapes, after it hears again, and both stations end the call.
+    // the two control shapes, after it hears again, and both stations end the call. A's Ident
+    // follows its Disconnect on the same key-down; B named itself in its ConnectAck and owes none.
     OnAir a(settingsFor("VE2ABC", 1));
     OnAir b(settingsFor("W1AW", 2));
     CHECK(a.core.call(callsignOf("W1AW")));
@@ -254,7 +255,7 @@ ULTRA_TEST(aHangUpReachesThePeer) {
     CHECK((outcome.a == std::vector{StationEventKind::Calling, StationEventKind::Connected,
                                     StationEventKind::Disconnected}));
     CHECK((outcome.b == std::vector{StationEventKind::Connected, StationEventKind::Disconnected}));
-    CHECK(outcome.b_decoded == 2);  // the Connect and the Disconnect
+    CHECK(outcome.b_decoded == 3);  // the Connect, the Disconnect and A's Ident
     CHECK(!heardItself(a, outcome.a_heard) && !heardItself(b, outcome.b_heard));
 }
 

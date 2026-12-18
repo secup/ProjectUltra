@@ -91,7 +91,7 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
         .forced_codewords = 0,
         .deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs),
         .answer_code = heard.named};
-    queue(ControlJob::ShortConnect, request, peer_free_at_, heard.signature.reply_code);
+    queue(ControlJob::ShortConnect, {request}, peer_free_at_, heard.signature.reply_code);
 }
 
 // Frame 3: the caller names itself; the answer's DATA rung is picked from its reading.
@@ -119,7 +119,7 @@ void CallControl::onShortConnect(const Heard& heard) {
     wire::ShortConnectAck ack{};
     ack.rung = first_rung_;
     ack.deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs);
-    queue(ControlJob::ShortConnectAck, ack, peer_free_at_, request.answer_code);
+    queue(ControlJob::ShortConnectAck, {ack}, peer_free_at_, request.answer_code);
 }
 
 // Frame 4: connected at the answer's rung. The caller identifies itself in its first turn, ahead
@@ -136,7 +136,7 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     state_ = CallState::Connected;
     publishSetup(CallRole::Caller);
     emit(CallEventKind::Connected);
-    queue(ControlJob::Ident, wire::Ident{settings_.me}, peer_free_at_);
+    queue(ControlJob::Ident, {ident()}, peer_free_at_);
     ident_unconfirmed_ = true;
 }
 
@@ -144,7 +144,7 @@ void CallControl::dataUnanswered() {
     if (!ident_unconfirmed_ || state_ != CallState::Connected) return;
     const bool queued =
         std::ranges::any_of(jobs_, [](const Queued& q) { return q.kind == ControlJob::Ident; });
-    if (!queued) queue(ControlJob::Ident, wire::Ident{settings_.me}, peer_free_at_);
+    if (!queued) queue(ControlJob::Ident, {ident()}, peer_free_at_);
 }
 
 void CallControl::endShort() {
@@ -183,6 +183,7 @@ void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) 
     if (short_ == ShortStep::Answering) {
         endExchange();
         state_ = CallState::Idle;
+        identifyAtEnd(std::max(decided_through, missedAnswerOver(deadline)));
         return;
     }
     const SampleTime after = std::max(decided_through, missedAnswerOver(deadline));

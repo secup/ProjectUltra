@@ -50,10 +50,13 @@ ULTRA_TEST(theShortCallIsRefusedByTheCalledStationsHashTwin) {
     Station a(withShortAttempts("VE2ABC", 1, 1));
     Station twin(withShortAttempts(kTwin, 2, 1));
     callTheTwin(a, twin);
-    // The twin may answer the call signature, which names W1AW's hash alone; never more.
-    CHECK(twin.controls_sent.size() <= 1);
-    for (const StationEvent& sent : twin.controls_sent)
-        CHECK(sent.control == session::ControlJob::AnswerSignature);
+    // The twin may answer the call signature, which names W1AW's hash alone, and then, having
+    // keyed without its callsign, identify once its wait is over; never more.
+    CHECK(twin.controls_sent.size() <= 2);
+    if (!twin.controls_sent.empty())
+        CHECK(twin.controls_sent[0].control == session::ControlJob::AnswerSignature);
+    if (twin.controls_sent.size() == 2)
+        CHECK(twin.controls_sent[1].control == session::ControlJob::Ident);
     CHECK(!twin.saw(Kind::Connected) && !a.saw(Kind::Connected));
 }
 
@@ -87,10 +90,12 @@ ULTRA_TEST(onlyTheCalledStationTakesTheShortCall) {
     CHECK(b.core.takeFile(bytes) && bytes == file);
     CHECK(!b.core.takeFile(bytes));
 
-    // Require the answer so a deaf twin cannot pass this check.
-    CHECK(twin.controls_sent.size() == 1 &&
-          twin.controls_sent[0].control == session::ControlJob::AnswerSignature);
-    CHECK(twin.sent == 1);
+    // Require the answer so a deaf twin cannot pass this check; its Ident follows when its wait
+    // for frame 3 is over (its answer did not carry its callsign).
+    CHECK(twin.controls_sent.size() == 2 &&
+          twin.controls_sent[0].control == session::ControlJob::AnswerSignature &&
+          twin.controls_sent[1].control == session::ControlJob::Ident);
+    CHECK(twin.sent == 2);
     CHECK(!twin.saw(Kind::Connected));
     CHECK(!twin.saw(Kind::FileReceived));
     CHECK(!twin.core.takeFile(bytes));

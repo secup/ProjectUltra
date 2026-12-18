@@ -52,9 +52,9 @@ Acceptance CallControl::acceptance() const {
 
 void CallControl::endExchange() {
     ++exchange_;
-    // The exchange's answers and retries are revoked. A Disconnect is a teardown already
-    // committed: it still goes, first, to its call's peer with its call's seq.
-    std::erase_if(jobs_, [](const Queued& q) { return q.kind != ControlJob::Disconnect; });
+    // The exchange's answers and retries are revoked. A teardown (a Disconnect, a closing Ident)
+    // is already committed: it still goes, first, to its call's peer with its call's seq.
+    std::erase_if(jobs_, [](const Queued& q) { return !q.teardown; });
     deadline_.reset();
     retry_at_.reset();
     connect_end_.reset();
@@ -71,6 +71,7 @@ void CallControl::call(const wire::Callsign& peer) {
     state_ = CallState::Calling;
     peer_ = wire::hashCallsign(peer);
     called_ = peer;
+    peer_callsign_ = peer;
     callee_key_ = wire::callsignKey(peer);
     drawSeq();
     attempt_ = 0;
@@ -91,7 +92,11 @@ void CallControl::hangUp() {
         (onAir(ControlJob::ConnectAck) || onAir(ControlJob::ShortConnectAck));
     const bool connected = state_ == CallState::Connected || answer_on_air;
     endExchange();
-    if (connected) queue(ControlJob::Disconnect, wire::Disconnect{}, peer_free_at_);
+    // The Disconnect names this station behind it: it leaves the frequency identified.
+    if (connected)
+        queue(ControlJob::Disconnect, {wire::Disconnect{}, ident()}, peer_free_at_);
+    else
+        identifyAtEnd(peer_free_at_);
     emit(CallEventKind::Disconnected);
     state_ = CallState::Idle;
 }
@@ -111,23 +116,7 @@ void CallControl::sendConnect(SampleTime not_before) {
     connect.forced_rung = settings_.data_rung;      // kNoRung: the answerer picks
     connect.deaf_after_ms = deafMs(settings_.deaf_after);
     ++attempt_;
-    queue(ControlJob::Connect, connect, not_before);
-}
-
-void CallControl::queue(ControlJob kind, const wire::FrameBody& body, SampleTime not_before,
-                        std::optional<wire::ControlCode> code) {
-    wire::ControlFrame frame{};
-    frame.seq = seq_;
-    frame.from = me_;
-    frame.to = peer_;
-    frame.body = body;
-    tx::TxJob job;
-    job.not_before = peer_ == deaf_peer_ ? std::max(not_before, deaf_peer_until_) : not_before;
-    auto encoded = tx::controlTxFrame(frame, tx::kControlModulation, code, callee_key_);
-    assert(encoded.has_value());
-    if (!encoded) return;
-    job.frames.push_back(std::move(*encoded));
-    jobs_.push_back(Queued{kind, exchange_, std::move(job), code, peer_});
+    queue(ControlJob::Connect, {connect}, not_before);
 }
 
 void CallControl::heard(const Heard& heard) {
@@ -147,7 +136,7 @@ void CallControl::heard(const Heard& heard) {
 void CallControl::onIdent(const Heard& heard) {
     const bool in_call = state_ == CallState::Answered || state_ == CallState::Connected;
     if (!in_call || heard.frame.from != peer_ || heard.frame.seq != seq_) return;
-    identify();
+    identify(std::get<wire::Ident>(heard.frame.body).station);
     last_peer_start_ = std::max(last_peer_start_, heard.start);
 }
 
@@ -188,7 +177,7 @@ void CallControl::onConnect(const Heard& heard) {
     peer_ = frame.from;
     seq_ = frame.seq;
     notePeer(heard, std::get<wire::Connect>(frame.body).deaf_after_ms);
-    identify();                                 // a Connect carries the caller's callsign
+    identify(std::get<wire::Connect>(frame.body).caller);  // a Connect carries it
     first_rung_ = connectRung(heard, offered);  // once a call: a repeated answer repeats it
     queueAck();
 }
@@ -197,6 +186,7 @@ void CallControl::onConnect(const Heard& heard) {
 void CallControl::becomeAnswerer() {
     state_ = CallState::Answered;
     called_.reset();
+    peer_callsign_.reset();  // a short call's caller names itself only in its Ident
     callee_key_ = own_key_;
 }
 
@@ -220,7 +210,7 @@ void CallControl::queueAck() {
     ack.answerer = settings_.me;
     ack.rung = first_rung_;
     ack.deaf_after_ms = deafMs(settings_.deaf_after);
-    queue(ControlJob::ConnectAck, ack, peer_free_at_);
+    queue(ControlJob::ConnectAck, {ack}, peer_free_at_);
 }
 
 void CallControl::waitForCrossedAnswer(const Heard& heard) {
@@ -266,7 +256,7 @@ void CallControl::onConnectAck(const Heard& heard) {
     notePeer(heard, ack.deaf_after_ms);
     // The answer's rung; an answer naming none of the catalog's leaves this station's.
     first_rung_ = rungOfCode(ack.rung) != nullptr ? ack.rung : configuredRung();
-    identify();  // a ConnectAck carries the answerer's callsign
+    identify(ack.answerer);  // a ConnectAck carries the answerer's callsign
     state_ = CallState::Connected;
     publishSetup(CallRole::Caller);
     emit(CallEventKind::Connected);
@@ -278,12 +268,24 @@ void CallControl::onDisconnect(const Heard& heard) {
     endExchange();
     emit(CallEventKind::Disconnected);
     state_ = CallState::Idle;
+    // The closer's Ident follows its Disconnect on the same key-down: this station's waits until
+    // the closer hears again after it.
+    identifyAtEnd(peerFreeAfter(disconnectKeyDownEnd(heard.start + heard.samples)));
 }
 
 void CallControl::sent(const Sent& sent) {
     if (taken_.empty()) return;
     const Taken taken = taken_.front();
     taken_.pop_front();
+    // On the air, in order: a frame carrying this station's callsign (a Connect, ConnectAck, Ident,
+    // or a Disconnect with its Ident) identifies it; any other owes an Ident at the call's end.
+    const bool names_me = taken.kind == ControlJob::Connect ||
+                          taken.kind == ControlJob::ConnectAck || taken.kind == ControlJob::Ident ||
+                          taken.kind == ControlJob::Disconnect;
+    owes_ident_ = !names_me || !sent.whole;
+    // A Disconnect cut short may have lost its Ident: it goes once more, alone. A closing Ident
+    // cut short is not retried (a fault that persists would loop): the next end owes it.
+    if (taken.kind == ControlJob::Disconnect && !sent.whole) identifyAtEnd(sent.hears_again);
     if (taken.exchange != exchange_) return;  // an ended exchange's: only the order is kept
     shortSent(taken.kind, sent);
     if (taken.kind == ControlJob::Connect && state_ == CallState::Calling) {
@@ -319,6 +321,7 @@ void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
         endExchange();
         state_ = CallState::Idle;
         emit(CallEventKind::CallFailed);
+        identifyAtEnd(std::max(decided_through, missedAnswerOver(deadline)));
         return;
     }
     // The retry waits, cancellable, in one of kBackoffSlots exchange-long slots counted from the
@@ -341,6 +344,7 @@ void CallControl::retimeDisconnect(SampleTime not_before) {
 
 void CallControl::dropDisconnect() {
     std::erase_if(jobs_, [](const Queued& q) { return q.kind == ControlJob::Disconnect; });
+    identifyAtEnd(0);  // jobs to a peer still deaf wait for it (holdJobsUntil)
 }
 
 void CallControl::holdJobsUntil(wire::StationHash peer, SampleTime free_at) {
@@ -350,9 +354,8 @@ void CallControl::holdJobsUntil(wire::StationHash peer, SampleTime free_at) {
         if (queued.to == peer) queued.job.not_before = std::max(queued.job.not_before, free_at);
 }
 
-bool CallControl::jobsBesidesDisconnect() const {
-    return std::any_of(jobs_.begin(), jobs_.end(),
-                       [](const Queued& q) { return q.kind != ControlJob::Disconnect; });
+bool CallControl::jobsBesidesTeardown() const {
+    return std::any_of(jobs_.begin(), jobs_.end(), [](const Queued& q) { return !q.teardown; });
 }
 
 std::optional<SampleTime> CallControl::nextJobAt() const {

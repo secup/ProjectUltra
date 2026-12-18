@@ -26,6 +26,7 @@ ControlCheck::ControlCheck(Acceptance kind, wire::StationHash me, wire::StationH
                            std::optional<wire::ControlCode> short_code, CallKeys keys)
     : kind_(kind),
       me_(me),
+      peer_(peer),
       own_key_(keys.own),
       key_(wire::callPairKey(peer, me, keys.callee)),
       request_key_(wire::callPairKey(peer, me, keys.own)),
@@ -42,12 +43,15 @@ bool ControlCheck::operator()(std::span<const std::uint8_t> info, const fec::Cod
     }
     if (info.size() <= wire::kCrcBytes) return false;
     const std::uint32_t key = wire::keyOfBlock(info);
-    if (key != key_ && key != request_key_) return false;
+    if (key != key_ && key != request_key_ && key != wire::publicKey()) return false;
     const std::optional<wire::ControlFrame> frame = wire::openControl(info);
     if (!frame) return false;
-    // A call request passes only sealed to this station; every other frame only under the call's.
+    // A call request passes only sealed to this station, an Ident only under the public key and
+    // from the peer to this station (its key binds neither), every other frame under the call's.
     const bool request = std::holds_alternative<wire::Connect>(frame->body);
-    if (key != (request ? request_key_ : key_)) return false;
+    const bool ident = std::holds_alternative<wire::Ident>(frame->body);
+    if (ident && (frame->from != peer_ || frame->to != me_)) return false;
+    if (key != (request ? request_key_ : ident ? wire::publicKey() : key_)) return false;
     const auto expected = expectedCode(frame->body, short_code_);
     return expected && code == *expected;
 }

@@ -40,6 +40,7 @@ class ControlCheck {
 
     Acceptance kind_;
     wire::StationHash me_;
+    wire::StationHash peer_;
     std::uint32_t own_key_;
     std::uint32_t key_;          // the call's frames from the peer
     std::uint32_t request_key_;  // a call request from the peer, sealed to this station

@@ -3,6 +3,7 @@
 // fails PeerClosed and its Disconnect confirms; nothing overlaps on the air; B takes calls again.
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "base/sample_time.hpp"
@@ -10,6 +11,7 @@
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "session/call_control.hpp"
 #include "tx/ack_tx.hpp"
 
 namespace ultra::engine {
@@ -27,13 +29,27 @@ void checkNoOverlap(const Station& a, const Station& b) {
             CHECK(x.second < y.first || y.second < x.first);
 }
 
-// After the hang-up B keys only ACK turns (its Close), at least one, and no Disconnect.
+// A key-down of one long control frame (an Ident's), from its first to its last audible sample: the
+// frame's ramps may end on a zero sample each side.
+bool isOneLongFrame(const std::pair<SampleTime, SampleTime>& span) {
+    const SampleTime frame = session::CallControl::longFrameSamples();
+    return span.second - span.first < frame && span.second - span.first >= frame - 4;
+}
+
+// After the hang-up B keys only ACK turns (its Close), at least one, and no Disconnect: at most its
+// Ident (it keyed ACKs without its callsign) once A's Disconnect is over, its last key-down. The
+// Ident is told by its length, one long control frame (its first and last audible samples): its
+// ControlSent comes with its report, which a run stopped once the air settled may not have taken.
 void checkOnlyCloses(const Station& b, SampleTime hung) {
+    const auto spans = transmissions(b);
     int turns = 0;
-    for (const auto& span : transmissions(b)) {
-        if (span.first < hung) continue;
-        ++turns;
-        CHECK(span.second - span.first <= tx::ackShapeFor(kNoRung).rendered_samples);
+    for (std::size_t i = 0; i < spans.size(); ++i) {
+        if (spans[i].first < hung) continue;
+        if (spans[i].second - spans[i].first <= tx::ackShapeFor(kNoRung).rendered_samples) {
+            ++turns;
+            continue;
+        }
+        CHECK(i + 1 == spans.size() && isOneLongFrame(spans[i]));
     }
     CHECK(turns >= 1);
 }

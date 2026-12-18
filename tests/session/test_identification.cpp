@@ -2,6 +2,8 @@
 // proved its callsign, and where each frame heard ends (call_harness.hpp).
 
 #include <cstdint>
+#include <optional>
+#include <variant>
 
 #include "base/sample_time.hpp"
 #include "call_harness.hpp"
@@ -47,7 +49,7 @@ ULTRA_TEST(anIdentHeardFromThePeerIsEvidenceOfIt) {
     a.control.heard(heardOf(ack));
     CHECK(b.control.lastPeerStart() == connect.start);
     const wire::ControlFrame ident{connect.frame.seq, a.hash, b.hash,
-                                   wire::Ident{callsignOf("VE2ABC")}};
+                                   wire::Ident{callsignOf("VE2ABC"), callsignOf("W1AW")}};
     const SampleTime later = ack.end + 48'000;
     wire::ControlFrame stale = ident;
     stale.seq = static_cast<std::uint16_t>(ident.seq + 1);
@@ -71,6 +73,131 @@ ULTRA_TEST(thePeerIsFreeAfterTheFrameHeardNotAnAssumedOne) {
         return b.control.peerFreeAt();
     };
     CHECK(free_after(353'536) - free_after(107'776) == 353'536 - 107'776);
+}
+
+namespace {
+
+struct Call {
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    OnAir connect, ack;
+};
+
+// A calls B, B answers: both connected, each having keyed one frame carrying its callsign.
+Call connected() {
+    Call c;
+    c.b.control.takeCalls(true);
+    c.a.control.call(callsignOf("W1AW"));
+    c.connect = c.a.transmit(0, c.b.hash).value_or(OnAir{});
+    c.b.control.heard(heardOf(c.connect));
+    c.ack = c.b.transmit(c.connect.end, c.a.hash).value_or(OnAir{});
+    c.a.control.heard(heardOf(c.ack));
+    return c;
+}
+
+bool isIdent(const wire::ControlFrame& frame, const char* station,
+             const std::optional<wire::Callsign>& peer) {
+    const auto* ident = std::get_if<wire::Ident>(&frame.body);
+    return ident != nullptr && ident->station == callsignOf(station) && ident->peer == peer;
+}
+
+}  // namespace
+
+// The closer names itself behind its Disconnect on the same key-down, "VE2ABC TO W1AW", readable
+// by any station (the public key): it leaves the frequency identified.
+ULTRA_TEST(aDisconnectCarriesItsSendersIdent) {
+    Call c = connected();
+    c.a.control.hangUp();
+    const OnAir bye = c.a.transmit(c.ack.end, c.b.hash).value_or(OnAir{});
+    CHECK(std::holds_alternative<wire::Disconnect>(bye.frame.body));
+    CHECK(bye.idents_behind.size() == 1);
+    CHECK(!bye.idents_behind.empty() &&
+          isIdent(bye.idents_behind[0], "VE2ABC", callsignOf("W1AW")));
+    CHECK(bye.end - bye.start > CallControl::longFrameSamples());
+}
+
+// The station that hears the Disconnect identifies once the closer hears again after its Ident -
+// if it keyed since its callsign was last on the air (its DATA ACKs); not if its ConnectAck was
+// its last word.
+ULTRA_TEST(theStationHearingADisconnectIdentifiesIfItKeyedSince) {
+    for (const bool keyed : {false, true}) {
+        Call c = connected();
+        if (keyed) c.b.control.keyedWithoutCallsign();
+        c.a.control.hangUp();
+        const OnAir bye = c.a.transmit(c.ack.end, c.b.hash).value_or(OnAir{});
+        c.b.control.heard(heardOf(bye));
+        CHECK(c.b.control.state() == CallState::Idle);
+        const std::optional<OnAir> ident = c.b.transmit(bye.end, c.a.hash);
+        CHECK(ident.has_value() == keyed);
+        if (!ident) continue;
+        CHECK(isIdent(ident->frame, "W1AW", callsignOf("VE2ABC")));
+        // The closer's Ident follows its Disconnect: B waits until A hears again after both.
+        CHECK(CallControl::disconnectKeyDownEnd(bye.first_end) == bye.end);
+        CHECK(ident->start >= bye.end + kDeafAfter);
+    }
+}
+
+// A caller whose Connects all went unanswered named itself in each: it owes no Ident.
+ULTRA_TEST(aFailedFullCallOwesNoIdent) {
+    Station a = stationOf("VE2ABC", 1);
+    a.control.call(callsignOf("W1AW"));
+    std::optional<OnAir> air = nextFrame(a, 0, wire::hashCallsign(callsignOf("W1AW")));
+    SampleTime t = 0;
+    while (air) {
+        CHECK(std::holds_alternative<wire::Connect>(air->frame.body));
+        t = air->end;
+        air = nextFrame(a, t, wire::hashCallsign(callsignOf("W1AW")));
+    }
+    CHECK(a.control.state() == CallState::Idle);
+    CHECK(!a.control.nextJob().has_value());
+}
+
+// Only a whole frame identifies: a Disconnect whose key-down faulted (inside its Ident, say) leaves
+// the Ident owed, and it goes once more alone; a closing Ident cut short too is not retried (a
+// fault that persists would loop), the station still owing it.
+ULTRA_TEST(aDisconnectCutShortKeysItsIdentAgainOnce) {
+    Call c = connected();
+    c.a.control.hangUp();
+    CHECK(c.a.control.takeJob().has_value());  // the Disconnect and its Ident
+    const SampleTime cut = c.ack.end + 300'000;
+    c.a.control.sent(Sent{.frame_end = cut, .hears_again = cut + kDeafAfter, .whole = false});
+    const auto next = c.a.control.nextJob();
+    CHECK(next && next->kind == ControlJob::Ident);
+    CHECK(c.a.control.takeJob().has_value());
+    c.a.control.sent(Sent{.frame_end = cut + 1, .hears_again = cut + kDeafAfter, .whole = false});
+    CHECK(!c.a.control.nextJob().has_value());
+}
+
+// A ConnectAck carries the station's callsign: queued while a closing Ident still waits, it
+// replaces it (the Ident would push the answer past the caller's reply window).
+ULTRA_TEST(aClosingIdentGivesWayToAFrameCarryingTheCallsign) {
+    Call c = connected();
+    c.b.control.keyedWithoutCallsign();
+    c.a.control.hangUp();
+    const OnAir bye = c.a.transmit(c.ack.end, c.b.hash).value_or(OnAir{});
+    c.b.control.heard(heardOf(bye));
+    CHECK(c.b.control.nextJob().has_value());  // its closing Ident
+    // A calls B anew before B's Ident went: B's answer names it.
+    c.a.control.call(callsignOf("W1AW"));
+    const OnAir again = c.a.transmit(bye.end, c.b.hash).value_or(OnAir{});
+    c.b.control.heard(heardOf(again));
+    const auto next = c.b.control.nextJob();
+    CHECK(next && next->kind == ControlJob::ConnectAck);
+}
+
+// A station that hung up and redialled at once has its Connect queued behind its Disconnect: when
+// the peer's own Disconnect takes the place of its Disconnect, the Connect still names it, so no
+// closing Ident is queued at all.
+ULTRA_TEST(aRedialQueuedOwesNoClosingIdent) {
+    Call c = connected();
+    c.b.control.keyedWithoutCallsign();
+    c.b.control.hangUp();
+    c.b.control.call(callsignOf("VE2ABC"));
+    c.b.control.dropDisconnect();
+    const auto next = c.b.control.nextJob();
+    CHECK(next && next->kind == ControlJob::Connect);
+    CHECK(c.b.control.takeJob().has_value());
+    CHECK(!c.b.control.nextJob().has_value());
 }
 
 }  // namespace ultra::session

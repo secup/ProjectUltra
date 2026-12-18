@@ -157,6 +157,10 @@ std::uint32_t callPairKey(StationHash from, StationHash to, std::uint32_t callee
     return static_cast<std::uint32_t>(splitmix64Next(state));
 }
 
+std::uint32_t publicKey() {
+    return pairKey(kNoStation, kNoStation);
+}
+
 std::uint32_t pairKey(StationHash from, StationHash to) {
     std::uint64_t state = (std::uint64_t{kWireVersion} << 48) | (std::uint64_t{from.value} << 24) |
                           std::uint64_t{to.value};

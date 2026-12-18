@@ -54,9 +54,13 @@ struct ConnectAck {
     std::uint16_t deaf_after_ms;  // the answerer's, as Connect's
 };
 
-// Station identification. Long frame.
+// Station identification, "<station> TO <peer>": both callsigns, so a station hearing it names
+// the call's two ends. Long frame, sealed under publicKey() so any station opens it. `peer` is
+// empty only when the station has not heard its peer's callsign (a short call's callee before
+// the caller's Ident): the field is then zero.
 struct Ident {
     Callsign station;
+    std::optional<Callsign> peer;
 };
 
 struct ConnectNak {
@@ -143,6 +147,11 @@ void packControl(const ControlFrame& frame, std::span<std::uint8_t> out);
 // its `from`, or a descriptor's seq is not 0. A rung or codeword count wire can carry may still be
 // one the session cannot use: rate and link judge that, never wire.
 std::optional<ControlFrame> parseControl(std::span<const std::uint8_t> in);
+
+// The key a call's control frame from `frame.from` to `frame.to` is sealed with: an Ident's is
+// publicKey(), every other kind's callPairKey(from, to, callee_key), `callee_key` the callsignKey
+// of the station the call is to.
+std::uint32_t controlKey(const ControlFrame& frame, std::uint32_t callee_key);
 
 // The frame a decoded info block of a control size holds: its content opened (info_block.hpp) and
 // parsed; empty for any other size. Its CRC is the caller's to have checked.
