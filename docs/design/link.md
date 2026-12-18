@@ -791,7 +791,9 @@ None of this costs air. Every field rides in spare bytes of frames whose code le
 decode none of each other's frames. M7 fills its fields without a bump only if an M5 parser already
 accepts them: M5 defines every M7 field's parse (range checks), ignores its value, and sends 0.
 M7 behaviour (the turn, resume) runs only when both ends announce it: a capability bit in the
-Connect and the ShortConnect, and the same in the answer. A call with one M5 end uses the common
+Connect and the ShortConnect, and the same in the answer. In the ShortConnect it is byte 13's high
+nibble (Mac), whose low nibble is the answer code (1 or 2); M5 parses the code from the low
+nibble alone, so an M7 caller's bit never makes an M5 callee refuse the frame. A call with one M5 end uses the common
 subset. Item kinds 2-15 are refused by M5 (the item, and so the transfer, fails), so the sender
 offers them only to a peer that announced them.
 
@@ -923,6 +925,10 @@ holding the turn).
     gives.
   - `grant`: Turn (the peer may send) or Identify (below), with the turn's number, so a duplicate
     grant is idempotent.
+  The grant's rung wins (Mac): on every Turn grant, a re-sent one included, the grantee's first
+  burst goes at `return_rung` when it is nonzero, whatever its own sender stepped to in an earlier
+  span (the receiver commands the rung). Its sender starts the turn there, its loss counts reset,
+  so both ends agree on the shape of the next first burst.
   A sender that never heard its final Ack holds the turn: it re-sends as today, and the peer, which
   holds no grant, only answers.
 - **The peer's answer to Turn.** A station keys only after it decodes the TurnOver: its first burst
