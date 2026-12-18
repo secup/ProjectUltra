@@ -15,8 +15,10 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
     A queued call to this station's own hash produces `CallFailed` without a transmission.
   - `poll(events)` for `StationEvent`s;
   - `now()`.
-- **`StationSettings`:** callsign, transmit peak, keying (`audio::KeyingTiming`), threading, and
-  the decode bound `C_max`.
+- **`engine/station_settings.hpp`:** `StationSettings`: callsign, transmit peak, keying
+  (`audio::KeyingTiming`), threading, the decode bound `C_max`, and a measurement's
+  `ofdm_window_cap` (every OFDM burst of a call at most that many members, `callWindow`; set on
+  both stations or neither, never an operator setting); `validStationSettings`.
 - **`StationEvent`:** `Calling`, `Connected`, `CallFailed`, `Disconnected`, `FrameHeard`,
   `FrameSent`, and for a transfer `FileSent`, `FileReceived`, `TransferFailed` and `AckHeard`, each
   with its sample time, peer, and the frame's kind (decoded or failed), modulation and

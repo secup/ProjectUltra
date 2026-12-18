@@ -132,6 +132,7 @@ void StationCore::Impl::noteControlCfo(SampleTime air_start, double cfo_hz) {
 // unconsumed sample: its ConnectAck was just taken, so no DATA can have started yet.
 void StationCore::Impl::installSetups(SampleTime from) {
     while (std::optional<session::DataSetup> setup = calls->takeSetup()) {
+        setup->ofdm_window_cap = settings.ofdm_window_cap;
         if (closing) endClosing();  // a new call: the closing one is over
         data_tx.reset();
         data_rx.reset();

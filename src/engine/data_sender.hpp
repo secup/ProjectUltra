@@ -16,6 +16,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/call_trace.hpp"
+#include "engine/data_geometry.hpp"
 #include "fec/codec.hpp"
 #include "link/arq.hpp"
 #include "link/turns.hpp"
@@ -139,6 +140,10 @@ class DataSender {
     wire::StationHash me_;
     wire::StationHash peer_;
     Band band_;  // the call's (session::DataSetup::band)
+    std::optional<std::size_t>
+        ofdm_window_cap_;  // the call's (session::DataSetup), a measurement's
+    // The call's window at `rung` (callWindow).
+    std::size_t windowAt(RungCode rung) const { return callWindow(band_, rung, ofdm_window_cap_); }
     double chirpless_floor_db_;
     SentBurst last_burst_;
     TraceDisposition disposition_ = TraceDisposition::None;

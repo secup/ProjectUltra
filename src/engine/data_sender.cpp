@@ -53,6 +53,7 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       me_(me),
       peer_(setup.peer),
       band_(setup.band),
+      ofdm_window_cap_(setup.ofdm_window_cap),
       chirpless_floor_db_(chirpless_floor_db) {
     assert(setup.role == session::CallRole::Caller);
     for (link::StreamPiece& piece : link::cutFile(file, capacityOf(band_, setup.first_rung)))
@@ -68,8 +69,8 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
                 .burst = [band = band_](RungCode rung,
                                         std::size_t n) { return dataBurstSamples(band, rung, n); },
                 .ack = [](RungCode rung) { return tx::ackShapeFor(rung).rendered_samples; },
-                .floor = [band = band_](RungCode rung) { return tailFloor(band, rung); }}},
-        [band = band_](RungCode rung) { return dataWindow(band, rung); }, setup.peer_free_at);
+                .floor = [this](RungCode rung) { return tailFloor(band_, rung, windowAt(rung)); }}},
+        [this](RungCode rung) { return windowAt(rung); }, setup.peer_free_at);
 }
 
 // The burst's descriptor (wire.md, The descriptor): frames is W, the burst's slot count (every
@@ -167,8 +168,8 @@ std::optional<DataSender::Ahead> DataSender::ahead() const {
     // ones kept).
     Ahead out{.rung = rung.code,
               .order = orderOf(turns_->mark()),
-              .descriptor_air = tx::ofdmDescriptorAir(
-                  descriptorOf(rung.code, dataWindow(band_, rung.code), code, true)),
+              .descriptor_air =
+                  tx::ofdmDescriptorAir(descriptorOf(rung.code, windowAt(rung.code), code, true)),
               .frames = {}};
     for (const std::uint16_t seq : turns_->ahead())
         out.frames.push_back(frameOf(seq, rung, codec));
@@ -205,7 +206,7 @@ rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, d
     // A tail burst shorter than W: a receiver that lost its descriptor reads all W places and
     // answers from where W would have ended (link.md, The tail).
     const std::size_t slots = last_burst_.slots.size();
-    const std::size_t window = dataWindow(band_, last_burst_.rung);
+    const std::size_t window = windowAt(last_burst_.rung);
     std::optional<SampleTime> w_end;
     if (last_burst_.descriptor && slots < window) {
         const bool anchored = last_burst_.anchor != TraceAnchor::Omitted;

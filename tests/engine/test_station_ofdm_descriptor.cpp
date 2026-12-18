@@ -226,11 +226,15 @@ struct Seeds {
     std::uint64_t caller, answerer, noise_a, noise_b, file;
 };
 
-void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23}) {
+// `cap`: both stations' OFDM window cap (StationSettings::ofdm_window_cap), none by default.
+void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23},
+                     std::optional<std::size_t> cap = std::nullopt) {
     StationSettings caller = slowToHear("VE2ABC", seeds.caller);
     caller.data_rung = kSettled;
+    caller.ofdm_window_cap = cap;
     StationSettings answerer = ofdmSettingsFor("W1AW", seeds.answerer, kSettled);
     answerer.keying.output_latency = 960;
+    answerer.ofdm_window_cap = cap;
     Station a(caller);
     Station b(answerer);
     Air air{0, seeds.noise_a, seeds.noise_b, 0.014};  // about 20 dB in 3 kHz (test_station_ofdm)
@@ -238,7 +242,7 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23}) {
     const auto shape = rx::ofdmDataShape(phy::kWideOfdm, kSettled);
     CHECK(shape.has_value());
     if (!shape) return;
-    const std::size_t w = dataWindow(Band::Wide, kSettled);
+    const std::size_t w = callWindow(Band::Wide, kSettled, cap);
     const auto layout = tx::ofdmBurstLayout(shape->shape, std::min(kWideOfdmTailFloor, w), true);
     const auto full = tx::ofdmBurstLayout(shape->shape, w, true);
     const bool foreign = loss == FirstBurst::OtherEpoch;
@@ -287,6 +291,14 @@ ULTRA_TEST(aFailedOfdmMemberStillReportsItsOwnDataReadings) {
 
 ULTRA_TEST(aLostDescriptorLeavesMembersAtTheSettledRung) {
     checkShortBurst(FirstBurst::LoseDescriptor);
+}
+
+// Under a measurement's window cap a lost descriptor reads the capped W places and is answered
+// from where the capped burst would have ended; the sender hears it there.
+ULTRA_TEST(aLostDescriptorIsAnsweredAtTheCappedWindowsEnd) {
+    constexpr std::size_t kCap = 8;
+    CHECK(dataWindow(Band::Wide, kSettled) > kCap);
+    checkShortBurst(FirstBurst::LoseDescriptor, {21, 22, 111, 112, 23}, kCap);
 }
 
 ULTRA_TEST(membersAloneCannotMoveTheOfdmEpoch) {
