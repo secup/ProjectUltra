@@ -256,10 +256,9 @@ bool machineMeetsItsDeclarations() {
 }
 
 std::vector<std::uint8_t> fileOfThreads() {
-    std::vector<std::uint8_t> file(3000);
-    for (std::size_t i = 0; i < file.size(); ++i)
-        file[i] = static_cast<std::uint8_t>(i * 7 + 3);
-    return file;
+    // Seeded bytes keep the full 3,000-byte render workload after compression.
+    std::uint64_t seed = 77;
+    return bytesOf(3000, seed);
 }
 
 }  // namespace
