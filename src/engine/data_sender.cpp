@@ -47,6 +47,7 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
                        const link::FileStream& file, double chirpless_floor_db,
                        std::span<const std::uint8_t> prefix)
     : arq_(1),
+      prefix_bytes_(static_cast<std::uint32_t>(prefix.size())),
       data_key_(wire::dataKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       me_(me),
@@ -98,9 +99,26 @@ TraceAnchor DataSender::anchorOf(const link::BurstPlan& plan, SampleTime latest_
     return TraceAnchor::Omitted;
 }
 
+void DataSender::trackItems(std::span<const std::uint32_t> unprefixed_ends) {
+    assert(!receipts_ && last_burst_.slots.empty());
+    if (unprefixed_ends.empty()) return;
+    if (prefix_bytes_ == 0) {
+        receipts_ = link::ReceiptTracker::make(unprefixed_ends);
+        return;
+    }
+    std::vector<std::uint32_t> ends;
+    ends.reserve(unprefixed_ends.size());
+    for (const auto end : unprefixed_ends) {
+        if (end == 0 || end > wire::kStreamLimit - prefix_bytes_) return;
+        ends.push_back(prefix_bytes_ + end);
+    }
+    receipts_ = link::ReceiptTracker::make(ends);
+}
+
 std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness) {
     const std::optional<link::BurstPlan> plan = turns_->next(now);
     if (!plan) return std::nullopt;
+    newly_received_ = {};
     const Rung& rung = *rungOfCode(plan->rung);
     const bool ofdm = isOfdm(rung);
     const fec::CodeSpec code = ofdm ? rx::ofdmDataCode(rung) : rx::robustDataShape(rung).code;
@@ -240,6 +258,7 @@ bool DataSender::closedBy(const rx::AckEvent& event) {
 }
 
 bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
+    newly_received_ = {};
     const std::optional<wire::AckWord> word = ackWordOf(event);
     // wire refuses a word naming no catalog rung; every catalog rung is obeyed (a call has no
     // type: a command across the robust/OFDM boundary is a crossing, re-cut at its block).
@@ -250,6 +269,9 @@ bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
     }
     const bool answered =
         turns_->acked(*word, event.start - input_latency + ackShape().sync_to_end);
+    // Both Applied and OwnRung counted the mask. Only those turns have fresh claims:
+    // a duplicate outside its window can still see the previous ArqSender intervals.
+    if (answered && receipts_) newly_received_ = receipts_->acknowledge(arq_.newlyAcked());
     switch (turns_->lastFate()) {
         case link::AckFate::Applied:
             disposition_ = TraceDisposition::Applied;

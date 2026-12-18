@@ -20,6 +20,7 @@
 #include "fec/codec.hpp"
 #include "link/arq.hpp"
 #include "link/file_stream.hpp"
+#include "link/receipts.hpp"
 #include "link/turns.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/ack_receiver.hpp"
@@ -52,6 +53,13 @@ class DataSender {
     DataSender(DataSender&&) = delete;
     DataSender& operator=(DataSender&&) = delete;
     ~DataSender() = default;
+
+    // Once before the first job, supply the prepared stream's exclusive item ends in
+    // increasing order, without the callsign item. The sender owns a copy in air offsets.
+    void trackItems(std::span<const std::uint32_t> unprefixed_ends);
+    // Ends newly covered by the last answer, including the callsign prefix in each offset.
+    // No entry for the callsign itself. A new burst or another answer clears the result.
+    std::span<const std::uint32_t> newlyReceived() const { return newly_received_; }
 
     // The next burst's job, keyed no earlier than `now` nor before the peer hears again; nullopt
     // while the last burst awaits its answer, or when nothing waits. A plan charges its frames'
@@ -145,6 +153,9 @@ class DataSender {
 
     link::ArqSender arq_;
     std::unique_ptr<link::SenderTurns> turns_;  // holds arq_
+    std::uint32_t prefix_bytes_;
+    std::optional<link::ReceiptTracker> receipts_;
+    std::span<const std::uint32_t> newly_received_;  // borrows the tracker's stable list
     std::uint32_t data_key_;
     std::uint32_t ack_key_;
     wire::StationHash me_;
