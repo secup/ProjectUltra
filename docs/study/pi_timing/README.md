@@ -20,6 +20,7 @@ x 1.6, the throttled clock's ratio (2.4 GHz to 1.5 GHz), at 48 samples a ms, rou
 | DQPSK `read`, `pass` | 6ec79d2f, `robust_fer` | `dqpsk/` | The same, at rung 3. |
 | spread `read`, `pass` | 3eb99138, `robust_fer` | `spread/` | The same, with `--modem spread` at rung 1. |
 | render (no row: a verdict, engine.md) | c2314649, `render_bound` | `render/` | `pi_render_run.sh` runs four loaded instances of 50 seeds each from 75601 (vcgencmd every 10 s); `merge.py` takes each case's worst over the four and its R. |
+| render, S4b (proposed on #276) | 511228ab (#356), `render_bound`, `ofdm_fer` | `render/` | `pi_build_one.sh` builds both; `pi_render_one.sh` runs one render_bound (seeds 75601-75800, paired with the loaded run) beside one continuous worst-case decode (`ofdm_fer` rung 13, Poor 12 dB, resoft), vcgencmd every 10 s; `merge.py out_75601.md` gives each case's T, R and per-frame worst. |
 
 **OFDM.** `cold_points.sh` is the first, cold survey (100 frames a point, the tool's default
 seed). The rows come from the loaded run, which was typed by hand and is recorded here exactly.
