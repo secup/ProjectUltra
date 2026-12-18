@@ -11,6 +11,7 @@ from functools import lru_cache
 import math
 from pathlib import Path
 import sys
+from typing import NamedTuple, Optional
 
 
 SETTINGS = ("channel", "geometry", "initial_rung", "file_bytes", "peak", "dial_hz",
@@ -171,6 +172,14 @@ def call_values(call, summary):
     return seconds, size
 
 
+class Call(NamedTuple):
+    rate: float
+    elapsed_s: float
+    trace: str
+    pick: Optional[int]
+    record: dict
+
+
 def load(root, arm):
     cells = {}
     for index, row in enumerate(rows(root / "summary.csv")):
@@ -197,7 +206,7 @@ def load(root, arm):
         rate = 8 * size / seconds
         require(math.isfinite(rate), "invalid rate")
         pick = int(call["picked_rung"]) if call.get("picked_rung") else None
-        calls[seed] = (rate, seconds, trace_of(call, row), pick)
+        calls[seed] = Call(rate, seconds, trace_of(call, row), pick, call)
     for _, row, calls in cells.values():
         require(len(calls) == int(row["seeds"]), "missing seed")
     return cells
@@ -228,28 +237,40 @@ def estimate(values):
     return sum(values) / n, draws[DRAWS // 40 - 1], draws[DRAWS - DRAWS // 40 - 1]
 
 
+def match(left, right, varying=None):
+    """Match a cell by seed. Changing the window can change the automatic pick via fullRate."""
+    _, a, calls_a = left
+    _, b, calls_b = right
+    for key in SETTINGS:
+        if key != varying:
+            require(a[key] == b[key], f"different {key} at {cell_of(a)}")
+    require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
+    audit = audit_status(a, (v.elapsed_s for v in calls_a.values()))
+    other = audit_status(b, (v.elapsed_s for v in calls_b.values()))
+    require(audit == other, "cannot mix preview and audited runs")
+    matched = []
+    for seed in sorted(calls_a):
+        x, y = calls_a[seed], calls_b[seed]
+        require(x.trace == y.trace, f"different slow-fade trace at seed {seed}")
+        if varying != "ofdm_window" and x.pick is not None and y.pick is not None:
+            require(x.pick == y.pick, f"different picks at seed {seed}")
+        matched.append((seed, x, y))
+    return audit, matched
+
+
 def compare(hold, commands):
     left = load(hold, "hold")
     right = load(commands, "commands")
     require(left.keys() == right.keys(), "different cells")
     pairs, summaries = [], []
-    for (snr, *cell), (_, a, calls_a) in left.items():
-        _, b, calls_b = right[(snr, *cell)]
-        for key in SETTINGS:
-            require(a[key] == b[key], f"different {key} at {snr} dB, {cell}")
-        require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
-        audit = audit_status(a, (v[1] for v in calls_a.values()))
-        other = audit_status(b, (v[1] for v in calls_b.values()))
-        require(audit == other, "cannot mix preview and audited runs")
+    for key in left:
+        snr, *cell = key
+        a, b = left[key][1], right[key][1]
+        audit, matched = match(left[key], right[key])
         rates, elapsed = [], []
-        for seed in sorted(calls_a):
-            rate_a, time_a, trace_a, pick_a = calls_a[seed]
-            rate_b, time_b, trace_b, pick_b = calls_b[seed]
-            require(trace_a == trace_b, f"different slow-fade trace at seed {seed}")
-            if pick_a is not None and pick_b is not None:
-                require(pick_a == pick_b, f"different picks at seed {seed}")
-            rates.append(rate_b - rate_a)
-            elapsed.append(time_b - time_a)
+        for seed, x, y in matched:
+            rates.append(y.rate - x.rate)
+            elapsed.append(y.elapsed_s - x.elapsed_s)
             pairs.append((snr, seed, rates[-1], elapsed[-1], audit, *cell))
         summaries.append((snr, *(a[k] for k in SETTINGS), a["policy"], b["policy"],
                           *estimate(rates), *estimate(elapsed), audit, *cell))

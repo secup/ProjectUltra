@@ -1003,6 +1003,49 @@ central 95% intervals. Resample the paired differences in seed order with
 the same SplitMix64 draws and ranks as the individual arms. Comparing
 the two separate intervals would discard the pairing.
 
+#### Comparing OFDM window sizes
+
+Use a fresh output tree per window, with one directory per `transfer_sweep` invocation.
+Keep the exact build SHA, input commands and timing verdict with the run. The CSV records
+the effective window. It cannot distinguish an omitted cap from an explicit 13. Before
+evaluation, compare the unset and explicit 13 sweeps byte for byte on seeds 79401–79405,
+including both tables, station logs and air timelines (`--timeline 1`). Use the same
+`--arm commands` for both. The hold-versus-commands checker serves a separate comparison.
+Record zero short attempts on both sides and no contention in the run manifest. The whole-call
+parser enforces these conditions but the tables omit them.
+
+Run the evaluation with `--arm commands --rung auto --seed 79501 --seeds 64 --timeout-s 1800`,
+wideband, A calling B, PTT, peak 0.5, zero dial and card offsets, equal SNR both ways and
+constant levels. Each window covers 16,384 and 65,536 bytes on AWGN, Good and Moderate at
+10 and 20 dB and Poor at 15 dB. Leave the reference uncapped. Set `--ofdm-window 8` or
+`--ofdm-window 4` on the other arms. Run 4 only with prior timing clearance on the pinned build.
+
+```text
+python3 -I -B tests/tools/window_study.py W13 W8 W4 RESULTS
+python3 -I -B tests/tools/window_study.py W13 W8 timing-ineligible RESULTS
+```
+
+The scorer finds every pair of `summary.csv` and `calls.csv` under each input tree and
+requires the exact 14 cells, all 64 seeds per cell and clean audits. It shares the paired
+reader, varying only `ofdm_window`. Each call's first burst must agree with its own pick.
+Different windows can change the automatic pick through the full-turn rate.
+
+- `pairs.csv` gives each transfer's speed (8 × file bytes / `transfer_s`, zero on failure)
+  and the natural log of candidate speed divided by reference speed on joint deliveries only.
+- `cells.csv` reports both, reference only, candidate only and neither, plus each arm's
+  zero-inclusive mean speed. For n joint deliveries the mean log ratio has standard error
+  s/√n using the sample standard deviation and n−1 degrees of freedom.
+- `decision.csv` compares the equally weighted mean of all cell means. Delete one shared
+  seed across all cells at a time, retaining all cell weights. For the 64 deleted means
+  θᵢ with average θ̄ the standard error is √(63/64 × Σ(θᵢ − θ̄)²), with 63 degrees of freedom.
+  Each lower limit subtracts the one-sided Student quantile at 1 − 0.05/2 times its standard
+  error. Both comparisons stay in the divisor even when 4 is timing-ineligible.
+
+Any lost reference delivery, fewer than two joint deliveries in any full or deleted cell,
+or zero variance for a bound rules out that window. Each cell's lower limit must exceed
+−0.03 in log units. The overall lower limit must exceed zero. Take the highest qualifying
+overall mean, breaking exact ties toward the smaller window. Keep 13 if neither qualifies.
+
 #### The air audit
 
 Every whole call runs the audit. The sweep prints a verdict per seed and
