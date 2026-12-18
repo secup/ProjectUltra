@@ -206,8 +206,9 @@ ULTRA_TEST(behindAVoxLeadInABurstGoesWithoutItsAnchorOnlyWhereItIsSearched) {
 // the received peak (0.5 at the transmitter and kPathGain on this path). Scaling both by
 // 0.4 keeps the synthetic capture inside full scale without changing their ratio.
 void fadedAnswer(Station& a, Station& b, Air& air) {
-    constexpr auto kSyncSpan = static_cast<SampleTime>(
-        tx::kAckLeadSamples + phy::kAckSyncSymbols * phy::kRobustSymbolSamples);
+    constexpr auto kSyncSpan = static_cast<SampleTime>(tx::kAckLeadSamples) +
+                               static_cast<SampleTime>(phy::kAckSyncSymbols) *
+                                   static_cast<SampleTime>(phy::kRobustSymbolSamples);
     const auto until = air.at + samplesFromMs(10000);
     SampleTime first = -1;
     std::uint64_t noise = 30;
