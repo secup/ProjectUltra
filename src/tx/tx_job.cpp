@@ -39,6 +39,7 @@ OfdmJobFrames ofdmJobFrames(const TxJob& job) {
     const std::optional<phy::OfdmShape> shape =
         phy::ofdmShape(phy::ofdmOf(job.band), job.rung, air_bits);
     assert(shape);
+    if (!shape) return {};  // a job tx built: its rung and size always have a shape
     OfdmJobFrames out{.tables = phy::ofdmTables(*shape), .airs = {}};
     out.airs.reserve(job.frames.size());
     for (const TxFrame& frame : job.frames) {

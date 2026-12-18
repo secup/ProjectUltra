@@ -117,8 +117,9 @@ Recording record(const Cell& cell, std::uint64_t seed) {
     rec.lead = static_cast<SampleTime>(pad);
     rec.audio_crc = wire::crc32c(
         {reinterpret_cast<const std::uint8_t*>(audio.data()), audio.size() * sizeof(float)});
-    rec.first = static_cast<SampleTime>(pad + job.frame_starts.front() + tx_filter.delaySamples() +
-                                        latency);
+    rec.first = static_cast<SampleTime>(pad) + static_cast<SampleTime>(job.frame_starts.front()) +
+                static_cast<SampleTime>(tx_filter.delaySamples()) +
+                static_cast<SampleTime>(latency);
     rec.analytic.resize(audio.size());
     rx_filter.process(audio, rec.analytic);
     return rec;
