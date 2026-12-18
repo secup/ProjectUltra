@@ -184,7 +184,7 @@ class WholeCalls(unittest.TestCase):
         self.assertEqual(len(calls), 10)
         for call in calls:
             self.assertEqual(call["level_trace"], "none")
-            self.assertEqual(call["connect_s"], "")
+            self.assertEqual((call["connect_s"], call["transfer_s"]), ("", ""))
             self.assertEqual((call["picked_rung"], call["first_sent_rung"]), ("", ""))
             self.assertEqual(float(call["elapsed_s"]), 0.02)
             self.assertEqual(int(call["delivered_bytes"]), 0)
@@ -203,6 +203,7 @@ class WholeCalls(unittest.TestCase):
                 self.assertEqual(float(cell[field]), 0, field)
             self.assertEqual(int(cell["timeout_samples"]), 960)
             self.assertEqual(int(cell["failures"]), 5)
+            self.assertEqual(cell["transfer_bps"], "")
             self.assertAlmostEqual(float(cell["failed_s"]), 0.1)
             self.assertEqual(cell["policy"], "no_receiver_commands")
         previous = (left / "summary.csv").read_bytes()
@@ -367,6 +368,18 @@ class WholeCalls(unittest.TestCase):
         for folder in (left, right):
             delivery(folder, direction, credit, events)
         self.check_pair(left, right, error)
+
+    def test_the_transfer_span_is_the_senders_connected_to_its_file_sent(self):
+        for direction, sender, peer in (("ab", "A", "B"), ("ba", "B", "A")):
+            events = f"864000,{peer},file_received,,,,\n960000,{sender},file_sent,,,,\n"
+            self.check_credit(direction, 1024, events)
+            for seconds in (18.99, 19.01):  # a span that is not the sender's own
+                with self.subTest(direction=direction, seconds=seconds):
+                    left, right = self.copy_pair()
+                    for folder in (left, right):
+                        delivery(folder, direction, 1024, events)
+                        update_rows(folder / "calls.csv", transfer_s=seconds)
+                    self.check_pair(left, right, "wrong transfer span")
 
     def test_a_timeout_cannot_hide_the_logged_first_transmission(self):
         self.check_credit("ba", 0, "96000,B,data_sent,4,,,\n", "first DATA rung disagrees")

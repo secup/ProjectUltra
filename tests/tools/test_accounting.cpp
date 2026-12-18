@@ -41,13 +41,16 @@ ULTRA_TEST(malformedStreamRangesNeverClaimBytes) {
 }
 
 ULTRA_TEST(failureCostsItsEntireCallEvenWithNoConnect) {
-    // Three 100-byte successes in 10 s each and two failures in 20 s and 50 s.
-    const CallSample calls[]{{10, 2, 100}, {10, 3, 100}, {10, 4, 100}, {20, 7, 0}, {50, {}, 0}};
+    // Three 100-byte successes in 10 s each (transfers of 8, 5 and 3 s) and two failures in 20 s
+    // and 50 s.
+    const CallSample calls[]{
+        {10, 2, 100, 8}, {10, 3, 100, 5}, {10, 4, 100, 3}, {20, 7, 0, {}}, {50, {}, 0, {}}};
     const auto s = summarize(calls);
     CHECK(s.has_value());
     if (!s) return;
     CHECK(s->failures == 2 && s->failed_s == 70);
     CHECK(s->mean_connect_s == 4);
+    CHECK(s->transfer_bps == 150);  // 2400 bits over 16 s
     CHECK(s->per_seed.bps == 48);
     CHECK(s->per_airtime.bps == 24);
     // A draw with at most one success has probability .4^5 + 5 * .6 * .4^4.
@@ -59,22 +62,34 @@ ULTRA_TEST(failureCostsItsEntireCallEvenWithNoConnect) {
 
 ULTRA_TEST(noDeliveriesStillHaveAirtime) {
     std::array<CallSample, 5> calls;
-    calls.fill({15, {}, 0});
+    calls.fill({15, {}, 0, {}});
     const auto s = summarize(calls);
     CHECK(s.has_value());
     if (!s) return;
-    CHECK(!s->mean_connect_s && s->failed_s == 75 && s->failures == calls.size());
+    CHECK(!s->mean_connect_s && !s->transfer_bps && s->failed_s == 75 &&
+          s->failures == calls.size());
     CHECK(s->per_seed.bps == 0 && s->per_airtime.bps == 0);
     CHECK(s->per_seed.upper_bps == 0 && s->per_airtime.upper_bps == 0);
     CHECK(!summarize({}));
     CHECK(!summarize(std::span(calls).first(1)));
-    calls[0] = {15, {}, 1};
+    calls[0] = {15, 2, 1, 5};  // the control: each case below breaks one thing of it
+    const auto control = summarize(calls);
+    CHECK(control && control->transfer_bps == 1.6);
+    calls[0] = {15, {}, 1, 5};  // a delivery without a connection
     CHECK(!summarize(calls));
-    calls[0] = {15, 16, 1};
+    calls[0] = {15, 16, 1, 5};  // connected after the call ended
     CHECK(!summarize(calls));
-    calls[0] = {0, {}, 0};
+    calls[0] = {15, 2, 1, {}};  // a delivery without its transfer span
     CHECK(!summarize(calls));
-    calls[0] = {std::numeric_limits<double>::quiet_NaN(), {}, 0};
+    calls[0] = {15, 2, 0, 5};  // a transfer span without a delivery
+    CHECK(!summarize(calls));
+    calls[0] = {15, 2, 1, 0};
+    CHECK(!summarize(calls));
+    calls[0] = {15, 2, 1, 16};  // longer than the call
+    CHECK(!summarize(calls));
+    calls[0] = {0, {}, 0, {}};
+    CHECK(!summarize(calls));
+    calls[0] = {std::numeric_limits<double>::quiet_NaN(), {}, 0, {}};
     CHECK(!summarize(calls));
 }
 

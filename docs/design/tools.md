@@ -885,7 +885,9 @@ effect must come from the call trace.
   A lost descriptor and all other events leave the rung blank. A public ACK
   verdict alone cannot establish a command or a byte range.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
-  connect time when known, confirmed file bytes and `sent_rungs` (DATA
+  connect time when known, `transfer_s` (a delivered call's sender Connected to its FileSent:
+  the file's transfer with every resend and turnaround in it, not the connect or the close;
+  the span v1's gate reported, `goodputBps`), confirmed file bytes and `sent_rungs` (DATA
   key-downs per rung, e.g. `4=2 5=1`, blank if none or any rung is unknown).
   Then the receiver's climbs from its call trace (`climbsOf`, trace.hpp): `climbs`,
   `judged_climbs` (those with a next run; the call's last climb cannot be judged),
@@ -908,7 +910,9 @@ effect must come from the call trace.
   require each call's arm and policy to match its own `summary.csv` row,
   including the full script for a scripted hold. Older tables missing either
   label cannot be paired. A delivery requires a connection time. When present
-  it must lie between zero and elapsed time, inclusive.
+  it must lie between zero and elapsed time, inclusive. A table with `transfer_s` has it
+  exactly on its delivered calls, above zero and at most the elapsed time; older tables
+  have no column.
   Each file counts once on whole delivery. Count
   through both verdicts on the air clock or charge the timeout. A handshake
   failure ends the call at the caller's failure. A peer that never accepted
@@ -924,7 +928,9 @@ effect must come from the call trace.
   or the descriptor. After a rung change the audit uses the capacity of each
   complete member at its transmitted rung. The mean gives each call equal weight.
   The pooled rate divides all delivered bits by all elapsed seconds.
-  Failures contribute zero bits and their full duration. The first lowest
+  Failures contribute zero bits and their full duration. `transfer_bps` divides
+  the delivered calls' bits by their `transfer_s`, pooled: the file's own rate, blank
+  without a delivery (failures are counted only in `failures` and `failed_s`). The first lowest
   pooled rate marks the worst cell in this run. Intervals are the central
   95% of 10,000 whole-seed bootstrap draws, using the same indices in each
   arm. A cell with identical outcomes has no observed spread. The settings

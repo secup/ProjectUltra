@@ -96,6 +96,8 @@ void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
         detail << row << ',' << cell.paths[0].snr_db << ',' << plan.first_seed + i << ','
                << sample.elapsed_s << ',';
         if (sample.connect_s) detail << *sample.connect_s;
+        detail << ',';
+        if (sample.transfer_s) detail << *sample.transfer_s;
         const Climbs& climbs = details[i].climbs;
         detail << ',' << sample.delivered_bytes << ',' << details[i].histogram << ','
                << climbs.climbs << ',' << climbs.judged << ',' << climbs.failed << ','
@@ -155,7 +157,10 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         auto& sample = samples[i];
         sample.elapsed_s = run.elapsed_s;
         if (run.connected_s > 0.0) sample.connect_s = run.connected_s;
-        if (run.delivered) sample.delivered_bytes = cell.file_bytes;
+        if (run.delivered) {
+            sample.delivered_bytes = cell.file_bytes;
+            sample.transfer_s = run.sent_s - run.connected_s;
+        }
         if (!plan.timeline) return;
         std::ofstream log(plan.output / name);
         if (!writeRecords(log, events, cell.file_bytes))
@@ -185,7 +190,8 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
         rows, {}, [](const CellResult& row) { return row.summary.per_airtime.bps; });
     out << "shannon_bps,raw_bps,occupied_hz,arm,policy,trace,channel,snr_db,initial_rung,"
            "file_bytes,first_seed,seeds,mean_bps,mean_low95,mean_high95,pooled_bps,pooled_low95,"
-           "pooled_high95,connect_s,failures,failed_s,worst,geometry,peak,dial_hz,clock_ppm,"
+           "pooled_high95,connect_s,transfer_bps,failures,failed_s,worst,geometry,peak,dial_hz,"
+           "clock_ppm,"
            "keying,timeout_samples,"
         << kCellColumns;
     writeAuditColumns(out);
@@ -205,6 +211,8 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
         for (const auto& rate : {s.per_seed, s.per_airtime})
             out << rate.bps << ',' << rate.lower_bps << ',' << rate.upper_bps << ',';
         if (s.mean_connect_s) out << *s.mean_connect_s;
+        out << ',';
+        if (s.transfer_bps) out << *s.transfer_bps;
         const auto& radios = plan.cell.radios;
         out << ',' << s.failures << ',' << s.failed_s << ',' << (&rows[i] == &*worst) << ','
             << kGeometry << ',' << kPeak << ',' << radios.dial_hz << ',' << radios.clock_ppm << ','
@@ -293,7 +301,7 @@ int measureCalls(const Plan& plan) {
     std::vector<CellResult> rows;
     std::ofstream detail(plan.output / "calls.csv");
     if (!detail) return 2;
-    detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs,climbs,"
+    detail << "cell,snr_db,seed,elapsed_s,connect_s,transfer_s,delivered_bytes,sent_rungs,climbs,"
               "judged_climbs,failed_climbs,repeated_climbs,drops,failed_climb_cost_bytes,"
               "repeated_climb_cost_bytes,settled_rungs,arm,policy,"
            << kCellColumns << ",geometry,level_trace,picked_rung,first_sent_rung\n"
