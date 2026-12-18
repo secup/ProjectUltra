@@ -1646,7 +1646,7 @@ sync_cost --rung 13 --geometry wide --order down-up --fading good --snr-db 22,27
 - Select `--geometry wide|narrow`, `--order down-up|up-down` and
   `--fading good|moderate|poor|awgn`. The first choice in each list is the default.
 - `--acquire structure [--prior-error-hz E]` (S7, `docs/study/s7_structure`): the frame goes alone,
-  with no chirp, after a whole reply window of noise (`wire::kMaxAnswerLateness`, its latest start),
+  with no chirp, at the last start of a reply window of noise (`link::replyWindowStarts()`),
   and the acquired arm finds it with `sync::LtsSearch` at the prior the call's CFO tracker would
   hold, the true dial off by E (|E| <= 10 Hz, inside the LTS pair's unambiguous range at 500 Hz),
   reading the candidates in airtime order until one is accepted, as rx does. No candidate is a
@@ -1802,6 +1802,54 @@ the run. In each trace, entries are separated by `|`, fields by `:`.
 
 `--self-test` pins displaced maxima for three first-path gains, a centred read, the negative
 control, byte mismatches and duplicates. The CSV test checks the paired windows and bad inputs.
+
+## lts_null
+
+S7's false-candidate study (docs/study/s7_structure/README.md, False candidates): reply windows
+of one scene alone, each searched as rx searches it, counted per window, never per start
+(neighbouring starts are correlated).
+
+```
+lts_null --seed S [--geometry wide|narrow] [--scene white|silence] [--windows 1250]
+         [--outcomes FILE]
+```
+
+- **A window.** Its own scene drawn from the child `window W` of the seed (under the geometry's
+  and the scene's names): white noise through the simulated radio's receiver (`sim::Receiver`,
+  unit noise 20 dB below the card's full scale, no IF filter) or digital silence, then rx's
+  analytic filter (`rx::kReceiverAnalytic`) from a fresh state. Before the window's first start:
+  the filter's whole response and the search's two pairs of context; no sample or filter history
+  is another window's. Both this tool and `sync_cost` take the width from
+  `link::replyWindowStarts()`, including the supported round trip. The threshold covers that
+  window and the design delay beyond it (sync.md). The CFO prior is uniform in +-20 Hz.
+- **Counts.** The peak budget runs from the first start through the last start plus the design
+  delay, inclusive. Record the largest statistic and the number of starts at or above threshold
+  there. For retained peaks, run `LtsSearch::find` once over the whole recording with the real
+  window end. Count reported peaks in the budget after clustering and ghost rejection, even
+  when the origin precedes the first start. A late maximum can have a supported shoulder inside
+  the budget that a search with an unrestricted end misses. Reads count candidates whose origins
+  are in the window as rx finds them with `sync::LtsWindowScan` in 1024-sample steps.
+- **Output.** One stdout line per run: the windows with any of each count and the largest
+  statistic. Each `--outcomes` row records the geometry, scene, seed, window index, width
+  (`starts`), budget (`false_per_window`), threshold, CFO, three counts and largest statistic.
+  Both budget and threshold retain enough digits to recover the original values.
+- **The report** from `tools/lts_null/summarize.py TABLE.csv...` separates geometry, scene,
+  width and budget. Each count has an exact 95 % Clopper-Pearson interval for the fraction
+  of positive windows and a 95 % interval for its mean from 10,000 resamples of windows.
+  Seed 0 drives sequential conditional binomial draws over the histogram. The sampler jumps
+  between successes using geometric waiting times and counts the rarer outcome. It uses
+  the same random stream on Python 3.11 and later.
+- **Registration.** Add `--registered FIRST-LAST:WINDOWS:STARTS:BUDGET` using the study's
+  declared values. Each seed from FIRST through LAST must supply window indices 0 through
+  WINDOWS minus one exactly once. A duplicate is an input error. Without registration,
+  for other scenes, for mismatched or incomplete groups, or for mixed widths, thresholds
+  or budgets within one geometry and scene, the report gives descriptive results and
+  explains why it withholds judgment. On complete white noise it rejects at the first count
+  whose binomial upper tail at the registered budget is at most 2.5 % (121 of 100,000 at
+  0.001, per geometry).
+- **Tests.** The report tests cover both tool scenes, mixed and constant histogram resampling,
+  binomial moments, a pinned draw sequence, exact limits, and complete and incomplete inputs.
+  Synthetic counts model the 40-seed split at each width without running the calibration.
 
 ## render_bound
 

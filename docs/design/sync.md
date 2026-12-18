@@ -693,7 +693,8 @@ reply window by a union bound over those W + D peak times (Codex on #357: no ind
 neighbouring starts is assumed): with W = 2 G + L + R + 1 = 86,305 (R the path's round trip,
 `link::replyWindowStarts`) and D = 96, a start's tail is 10^-3 / 86,401 and the threshold 0.32908
 wideband, 0.79754 at 500 Hz (computed once per process for each geometry and width; the S7 cost
-and placement studies ran at 72,961 starts, 0.32665 and 0.79248, before R was counted). The starts above it form clusters (runs merged across gaps up to the design delay);
+and placement studies ran at 72,961 starts, 0.32665 and 0.79248, before R was counted). The starts
+above it form clusters (runs merged across gaps up to the design delay);
 a cluster's peak is its strongest start. A start one symbol early or late matches one of the two
 LTS symbols and reads about half the true start, so a cluster with a stronger one within a symbol
 plus the design delay is that ghost and is dropped. That rule is argued for clusters an LTS pair
@@ -812,8 +813,9 @@ registered on the PR before any run):
 1. Null, recorded separately (sampling plan and falsification rule in `docs/study/s7_structure`,
    Codex on #357): per geometry, 10^5 independent white-noise windows of the production width through
    the simulated radio's receiver and rx's own analytic filter, each window with its own noise and
-   filter history; the claim P(a window charges a false read) <= 10^-3 is rejected at 120 or more
-   windows with one (one-sided, 2.5 % per geometry for both at 5 %). Raw crossings, retained peaks
+   filter history; the claim P(a window charges a false read) <= 10^-3 is rejected at 121 or more
+   windows with one (one-sided, 2.5 % per geometry for both at 5 %; the plan's 120 had a size of
+   2.82 %, corrected before any run). Raw crossings, retained peaks
    and reads are counted per window and reported with window-level intervals (never a binomial
    interval over correlated starts). Separately, and never pooled with the calibration: digital
    silence, a narrow interferer just outside the band, tone ACK trains (the 100-ACK set, 5-30 dB),

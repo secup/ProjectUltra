@@ -8,8 +8,8 @@ search finds that rung's frames as well as a perfectly placed reader does.
 ## The acquisition cost (sync_cost, paired)
 
 `sync_cost --acquire structure --tx-clip station`: one frame, rendered as the station sends it,
-after a whole reply window of noise. The search covers the reply window rx searches (72,961 starts,
-link::replyWindow at the protocol's envelope) in rx's filter and clock coordinates, ending at the
+after a whole reply window of noise. The original study used 72,961 starts. New runs take
+`link::replyWindowStarts()` starts in rx's filter and clock coordinates, ending at the
 frame's first arrival (its latest legal start: every false candidate the window can make precedes
 it), and reads the design delay past it for the peaks that place an origin there; the noise before
 the window is context only (Codex on #357). The candidates are read in airtime order until one is
@@ -84,8 +84,22 @@ reads nothing of the injected pair.
 
 Seeds 78721-78800. The harness and its commit are registered here before any run.
 
+**Initial harness: e4fd55f9** (`tools/lts_null`, docs/design/tools.md). Revision d3958ee6
+includes the supported-peak search and the real window end in the retained count.
+Each seed, geometry `G` in
+{wide, narrow}: `lts_null --seed S --geometry G --scene white --windows 1250 --outcomes F`, the 160
+tables reported by `tools/lts_null/summarize.py` (its `rejected`: 119 and 120 retain, 121 rejects).
+Digital silence, the first of the other scenes: seeds 78721-78722, `--scene silence --windows 1000`
+per geometry (2,000 windows each). The earlier Mac timing of 0.15-0.19 s per window was at
+the original width. Time the new width on a separate seed before running the calibration's
+200,000 windows on the builder with 8 processes.
+
+The round trip adds 13,344 starts (2 × 6,672) to the original 72,961. Both tools use
+`link::replyWindowStarts()`. Register the final harness commit before calibration. Report the
+white tables with `--registered 78721-78800:1250:86305:0.001`. Never pool widths.
+
 **Calibration (white noise), per geometry.** 100,000 independent windows of the production width
-(72,961 starts, the threshold over 73,057 peak times: 0.32665 wideband, 0.79248 at 500 Hz), 1,250
+(86,305 starts, the threshold over 86,401 peak times: 0.32908 wideband, 0.79754 at 500 Hz), 1,250
 per seed. Each window is its own noise drawn from its own child of the seed, through the simulated
 radio's receiver (`sim::Receiver`) and rx's own analytic filter (`rx::kReceiverAnalytic`) from a
 fresh state, with the filter's and the search's context before the window: no two windows share a
@@ -95,11 +109,15 @@ blocks) at the call's CFO prior, drawn uniformly in +-20 Hz per window.
 The claim: P(a window charges a false read) <= 10^-3 (the union bound's budget). One-sided test at
 2.5 % per geometry (5 % for the two together, Bonferroni): under P = 10^-3, 100,000 windows give 121
 or more positive windows with probability 0.0226 and 120 or more with 0.0282, so the claim is
-**rejected at 121 or more** windows with a read, per geometry (the registration and harness are
-#362's, at `link::replyWindowStarts()` once #365 lands). Recorded per window, never per start: raw crossings
-(starts at or above the threshold), retained peaks (after clusters and ghosts) and reads (retained
-peaks whose origin lies in the window); reported as the number of windows with any, with exact
-binomial (Clopper-Pearson) 95 % intervals over windows, and as means per window with intervals from
+**rejected at 121 or more** windows with a read, per geometry. The wider search changes the
+peak threshold. The cutoff stays fixed because the window count and budget per window stay
+fixed. The original plan's 120 would exceed 2.5 %. Recorded per window, never per start: raw
+crossings (starts at or above the threshold), retained peaks and reads. The whole-recording
+search uses the real window end and counts reported peaks from the first start through the last
+start plus the design delay, including peaks whose origin precedes the window. Reads count
+candidates rx's block-by-block search finds with an origin in the window. Report each as the
+number of windows with any, with exact binomial (Clopper-Pearson) 95 % intervals over windows,
+and as means per window with intervals from
 10,000 resamples of windows. No interval is taken over starts: neighbouring starts are correlated.
 
 **Other scenes, reported separately and never pooled with the calibration.** Each 2,000 windows per

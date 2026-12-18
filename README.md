@@ -151,8 +151,9 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   prior every fading cell passes; at the 4 Hz cap Poor fails on every rung and rung 4 everywhere.
   Left: the cap amendment (2 and 3 Hz, the 48 dB floor; registered on #357) sets
   `sync::kChirplessPriorBoundHz` and the floor (Mac); W2, the placement sweep (`tools/s7_placement`,
-  seeds 78901-79300, running); the null harness's run at link's reply width (#362, Codex); then a
-  monitor's own window (rx.md, Open). Order: issue #364. PA
+  seeds 78901-79300, running); the null harness's run at link's reply width (#362, Codex)
+  and its other scenes (tone, tone-ACK trains, robust frames, a foreign burst; each
+  registered before it runs); then a monitor's own window (rx.md, Open). Order: issue #364. PA
   duty is the operator's (the user's decision): the station always shows its key-down duty over a
   five-minute window and warns only past a limit the operator entered, never holding the sender
   (session.md, Duty; engine.md, Duty). Per-turn rest cannot serve a 50 % rig: a wideband burst

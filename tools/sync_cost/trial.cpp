@@ -9,6 +9,7 @@
 #include "base/units.hpp"
 #include "dsp/analytic.hpp"
 #include "dsp/resampler.hpp"
+#include "link/turn_timing.hpp"
 #include "rx/data_shape.hpp"
 #include "sim/card.hpp"
 #include "sim/noise.hpp"
@@ -131,11 +132,6 @@ struct Recording {
     double filter_delay;
 };
 
-// S7: the starts of the reply window rx searches (link::replyWindow at the protocol's answer
-// envelope), inclusive.
-constexpr auto kReplyStarts =
-    static_cast<std::size_t>(2 * wire::kReplyGuard + wire::kMaxAnswerLateness + 1);
-
 // The receiver and transmitter analytic filters match the frame reader fixture.
 // Keep at least a symbol of lead and tail for the filters and the card resampler. A chirpless
 // frame (S7) comes after a whole reply window of noise, at its latest start, and the window after
@@ -145,8 +141,9 @@ Recording render(const Setup& setup, const tx::OfdmKeyDown& job, double sigma, s
     dsp::AnalyticFilter tx_filter(kDesign, kSampleRateHz);
     dsp::AnalyticFilter rx_filter(kDesign, kSampleRateHz);
     const std::size_t symbol = phy::symbolSamples(setup.geometry);
-    const std::size_t lead =
-        setup.acquire == Acquire::Structure ? kReplyStarts + 5 * symbol : symbol;
+    const std::size_t lead = setup.acquire == Acquire::Structure
+                                 ? static_cast<std::size_t>(link::replyWindowStarts()) + 5 * symbol
+                                 : symbol;
     std::vector<float> played(lead, 0.0F);
     played.insert(played.end(), job.samples.begin(), job.samples.end());
     played.resize(played.size() + lead + tx_filter.delaySamples() + rx_filter.delaySamples());
@@ -215,11 +212,12 @@ std::vector<Lock> acquire(const Recording& recording, const phy::OfdmGeometry& g
 // for the peaks that place an origin there (Codex on #357). The reader's phantom bound stays the
 // chirp's.
 std::vector<Lock> acquireStructure(const Recording& recording, const Setup& setup) {
-    const sync::LtsSearch search(setup.geometry, kReplyStarts);
+    const sync::LtsSearch search(setup.geometry,
+                                 static_cast<std::size_t>(link::replyWindowStarts()));
     const double rho = 1.0 + fractionFromPpm(setup.clock_ppm);
     const double prior = setup.dial_hz / rho + setup.prior_error_hz;
     const auto to = static_cast<SampleTime>(std::lround(recording.frame));
-    sync::LtsWindowScan scan(search, to - static_cast<SampleTime>(kReplyStarts) + 1, to);
+    sync::LtsWindowScan scan(search, to - link::replyWindowStarts() + 1, to);
     if (scan.keepFrom() < 0) throw std::logic_error("sync_cost: the window's context is cut");
     std::vector<sync::LtsCandidate> found;
     scan.advance(recording.analytic, 0, prior, found);
