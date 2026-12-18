@@ -148,8 +148,8 @@ class DataSender {
     wire::StationHash me_;
     wire::StationHash peer_;
     Band band_;  // the call's (session::DataSetup::band)
-    std::optional<std::size_t>
-        ofdm_window_cap_;  // the call's (session::DataSetup), a measurement's
+    // The measurement cap from DataSetup bounds OFDM bursts and sets the late ACK timing.
+    std::optional<std::size_t> ofdm_window_cap_;
     // The call's window at `rung` (callWindow).
     std::size_t windowAt(RungCode rung) const { return callWindow(band_, rung, ofdm_window_cap_); }
     double chirpless_floor_db_;

@@ -267,7 +267,7 @@ ULTRA_TEST(aLostCommandCannotSelectTheShapeOfTheNextReply) {
     CHECK(unproven.settled && unproven.settled->decoded == 0);
     // Unanswered: the sender may be on any rung at or below the one named, robust ones among
     // them, whose ends differ (link.md, The reply must fit).
-    CHECK(engine::unprovenAckShape(Band::Wide, kUpper) == nullptr);
+    CHECK(engine::unprovenAckShape(Band::Wide, kUpper, std::nullopt) == nullptr);
     CHECK(!unproven.ack);
     const auto proved = reportBurst(receiver, kUpper, 2100000, Proof::FirstMember);
     CHECK(proved.settled && proved.settled->decoded == 1);

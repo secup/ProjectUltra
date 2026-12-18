@@ -120,7 +120,7 @@ std::size_t framesRenderedAhead(SampleTime air, SampleTime frame_render_bound,
 // reply key from the sender's true end in the length it listens for; nullptr otherwise, and the
 // burst goes unanswered (link.md, The reply must fit).
 const tx::AckShape* unprovenAckShape(Band band, RungCode highest,
-                                     std::optional<std::size_t> ofdm_cap = std::nullopt);
+                                     std::optional<std::size_t> ofdm_cap);
 
 // A turn at `rung`: the burst, then the later of two waits that overlap (Codex on
 // v2-engine-data): the ACK sender ready for the next burst (the data sender's deaf-after and the
@@ -129,13 +129,12 @@ const tx::AckShape* unprovenAckShape(Band band, RungCode highest,
 // rx's decision lag, a few ms, is left out). Deaf-afters as announced: `sender` the data sender's,
 // `acker` the ACK sender's. The burst is the call's window's (callWindow at `ofdm_cap`).
 SampleTime turnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
-                       SampleTime acker_deaf_after,
-                       std::optional<std::size_t> ofdm_cap = std::nullopt);
+                       SampleTime acker_deaf_after, std::optional<std::size_t> ofdm_cap);
 // A rung's full rate, every rung's on one scale (rate.md, The crossing and the connect pick): the
 // stream bytes a full burst carries (the call's window of frames, callWindow at `ofdm_cap`, each
 // its block's capacity) over one turn, in file bytes per second. Both rate controllers and the
-// short call's pick read it, so a robust and an OFDM rung compare without a conversion.
+// connect pick read it, so a robust and an OFDM rung compare without a conversion.
 double fullRate(Band band, RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after,
-                std::optional<std::size_t> ofdm_cap = std::nullopt);
+                std::optional<std::size_t> ofdm_cap);
 
 }  // namespace ultra::engine
