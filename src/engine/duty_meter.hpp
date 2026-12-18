@@ -3,7 +3,8 @@
 // The transmitter's running key-down duty (docs/design/engine.md, Duty): the fraction of the last
 // `window` samples its audio was on the air. The operator reads it; with a rig limit set the
 // station also warns, and never holds the sender. On SSB the PA dissipates only while there is
-// audio to send, so a key-down counts from its frames' first sample to its last.
+// audio to send, so a key-down counts from its first radiated sample (the lead past a VOX's attack,
+// the whole lead under PTT) to its audio's last.
 
 #include <deque>
 #include <optional>
@@ -16,8 +17,8 @@ class DutyMeter {
    public:
     explicit DutyMeter(SampleTime window);
 
-    // A key-down's audio was on the air over [start, end) (KeyDownReport's frame_start and
-    // frame_end); key-downs come in order and never overlap.
+    // A key-down's audio was on the air over [start, end) (KeyDownReport's on_air_start and
+    // on_air_end, the radiated lead included); key-downs come in order and never overlap.
     void keyed(SampleTime start, SampleTime end);
 
     struct Span {
