@@ -248,6 +248,10 @@ std::size_t LtsSearch::firstArrival(std::span<const double> pair, std::size_t pe
     return top;
 }
 
+bool beforeCut(const LtsCandidate& candidate, SampleTime at) {
+    return candidate.origin < at && !(candidate.at_window_end && candidate.peak >= at);
+}
+
 LtsFind LtsSearch::find(std::span<const dsp::Complex> stream, SampleTime offset, double cfo_hz,
                         SampleTime from, SampleTime to) const {
     const std::vector<double> pair = statistic(stream, offset, cfo_hz);
@@ -263,10 +267,12 @@ LtsFind LtsSearch::find(std::span<const dsp::Complex> stream, SampleTime offset,
         // A peak up to the design delay past the window's last start whose earlier path faded
         // below its bar arrived by that start: its first arrival lies in [peak - D, to], and a
         // read at `to` holds every path inside the CP. The threshold already counts these peaks.
-        if (origin > to && peak - to <= static_cast<SampleTime>(phy::kDesignDelaySamples))
-            origin = to;
+        const bool at_end =
+            origin > to && peak - to <= static_cast<SampleTime>(phy::kDesignDelaySamples);
+        if (at_end) origin = to;
         if (origin < from || origin > to) continue;
-        out.candidates.push_back({.origin = origin, .peak = peak, .statistic = pair[c.peak]});
+        out.candidates.push_back(
+            {.origin = origin, .peak = peak, .statistic = pair[c.peak], .at_window_end = at_end});
     }
     return out;
 }
