@@ -58,7 +58,7 @@ M5 is built in slices, each a working link that the next one extends:
 | S4 | Session and turn timing: render while the peer talks, key up on time | in progress (#217, #218 and #220 merged; the next burst rendered while ours is on the air in #225; the render worker and Inline's render bound to build): a strong tone ACK decides at its own end, not the window's latest (#217: a slow station's answer went from 0.8 s late to 0.7 s to spare); a call the peer closes mid-file ends its transfer as PeerClosed at either end (#218); each burst join limited where it is, the training symbols' scale to the data within 0.05 dB (was up to 0.6), 0.3-0.5 dB more margin at threshold (rung 4); the next burst's head and new members rendered while ours is on the air, from a content-keyed cache, within the burst's own airtime (#225) |
 | S5 | The rate controller across the OFDM rungs | in progress: the design merged (#212: per-carrier DATA SINR through the TX distortion model, BICM information, rungs priced in delivered bytes per turn; one-step climbs, drops of any depth); S5a, the evidence, on branches: per-carrier SINR and hard EVM per member, the BICM information curve, each cell reduced to information at every target rung, tx's per-carrier powers at each rung. The input's quality: each frame's channel prior (#215) and the call's pooled channel evidence (in study) |
 | S6 | Crossing between robust and OFDM; the 500 Hz geometry | in progress: a call has no type (any rung, step-down 4 -> 3 -> 2 -> 1, probation on an up-crossing), both controllers live for the call and the receiver hands over by the settled rung, every rung priced in file bytes per second, a step-down burst read in the OFDM order, the cross odds and the connect pick on the Connect's chirp (the S6 curves measured and checked held out); the pick named in the ConnectAck; the LTS meter without its floor (#344); next: the S6 tables measured again on it (amendment 3), spread's meter's saturation, the 500 Hz geometry |
-| S7 | Chirpless bursts, the burst-length sweep, the M5 gate matrix against v1 | to do |
+| S7 | Chirpless bursts, the burst-length sweep, the M5 gate matrix against v1 | design proposed (sync.md, rx.md) |
 
 Speed is reported only from the M5 gate: S1's figures are a fixed rung's, without the descriptor
 or the rate controller.
@@ -141,7 +141,11 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   (v2-rx-lts-floor: the band's signal from the pair's correlation, which needs no rotation; S6
   amendment 3), then OFDM to DQPSK held out again; spread's saturating carrier SNR, then spread to
   rung 4 (Mac rx); then the 500 Hz geometry (Mac, Windows).
-- S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1, uncapped. PA
+- S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1, uncapped.
+  Started ahead of 500 Hz (the user, 2026-12-17: the anchor is 1.2 s of a ~20.8 s turn, about
+  the Good 20 gap to v1). Design proposed: sync.md (Structure acquisition and the CFO tracker),
+  rx.md (OFDM bursts without the anchor); Mac builds the search, the tracker and rx, Windows
+  the chirpless render, the anchor rule and the reply window; seeds 78301-78900. PA
   duty is the operator's (the user's decision): the station always shows its key-down duty over a
   five-minute window and warns only past a limit the operator entered, never holding the sender
   (session.md, Duty; engine.md, Duty). Per-turn rest cannot serve a 50 % rig: a wideband burst
@@ -223,7 +227,7 @@ timings on the Pi 5. 75801-75805 are S4a-2's stream A/B (Windows) and 75903 a on
 76001-76100 for smoke and tuning and 76101-78000 for its acceptance A/B (protocol:
 `docs/study/s5a/README.md`, deferred until the link is built; 76101-76120 assigned, the rest
 unused). S6's curves and shifts use 78001-78090 (fit) and 78101-78190 (held out;
-docs/study/s6_curves). The next free block starts at 78201. The short call study's per-trial streams
+docs/study/s6_curves). S7 reserves 78301-78900 (docs/study/s7_structure; 78201-78290 are S6 amendment 4's). The next free block starts at 78901. The short call study's per-trial streams
 are 1,000,000-1,099,999 (docs/study/short_call, one seed a trial, tagged fit or validation).
 
 ## Owners

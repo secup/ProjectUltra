@@ -1917,6 +1917,47 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
 - **Open.** The scale's calibration on common raw |L| bins ([0, 4), [4, 8), [8, inf) of |posterior -
   input|, shared by every arm); a map of |L| only if no single scale fits.
 
+## OFDM bursts without the anchor (S7, proposed: to agree before it is built)
+
+A warm burst may come without its chirp (link.md, The anchor; sync.md, Structure acquisition). rx
+then finds it by `sync::LtsSearch` and reads it as an anchored burst, with three differences: the
+origin, the CFO and the candidates.
+
+- **The expectation.** `OfdmBurstExpectation::reply_window`, optional `{from, to}` in stream
+  samples: the reply window of the ACK the engine just sent, taken from `link::replyWindow` (one
+  definition: `to` is the descriptor's latest start under the whole answer envelope, a VOX render
+  wait included). Set, rx searches it at the call's `CfoTracker` prior. The chirp detector keeps
+  running on every warm expectation: a sender that missed the ACK sends its next burst anchored, at
+  its own retry time and possibly outside the window, and it is found by its chirp as today (a
+  test: a missing-ACK anchored burst outside `reply_window` is still read). A structure candidate
+  inside a chirp-found burst's span is dropped.
+- **Places.** A structure origin is the descriptor's first LTS CP start (the candidate's first
+  arrival), and the burst's places are `ofdmBurstPlaces` with no anchor. The clock ratio, the FFT
+  advance and the member slicing are the anchored burst's.
+- **Candidates in airtime order.** Every member's LTS pair is a candidate too, so only a candidate
+  that starts inside the window is read as a descriptor. Each is read in turn. The first descriptor
+  the call's acceptance passes places the burst and drops every other candidate in its span (it
+  must say `full_anchor == false`; one that says true was found late, and its chirp is the
+  origin).
+- **The descriptor lost.** With no candidate's descriptor accepted, the burst is read on the
+  descriptor-lost path (the settled rung, W) from the earliest candidate under two hypotheses:
+  the candidate is the descriptor (member 0 one descriptor later), or the descriptor's LTS was
+  lost too and the candidate is member 0. Member 0 is read at both; the first CRC decides, and the
+  later members follow it. With neither accepted, the members are read under the first. A member
+  found with nothing before it in the window stays wire.md's deferred case.
+- **CFO.** Every frame of a structure-acquired burst is read at the tracker's value, its bound in
+  place of the chirp's phantom bound. The burst's accepted frames update the tracker.
+- **Events.** The descriptor's and members' events carry `acquired`, `Chirp` or `Structure`, so
+  link and the traces count structure acquisitions. A window that ends with no candidate and no
+  chirp produces no event: link's missing-burst path stands as for a lost chirp.
+- **Decision lag.** A candidate is known one LTS pair plus one search block (at most 8192
+  samples) after its first sample; the descriptor's read starts there. The read budget (rx.md,
+  Read budget) counts the candidates' descriptor reads.
+- **Owners.** sync and rx (Mac): the search, the tracker, the reader taking a structure origin,
+  the expectation's window, the events' `acquired`. tx, link and the engine (Windows): a chirpless
+  render (the descriptor at the chirp's place in the answer rule, `full_anchor` false), the anchor
+  rule (link.md), and setting `reply_window` when an ACK is sent.
+
 ## The tone ACK receiver (M3)
 
 `rx/ack_receiver.hpp`. A station that sent a burst knows when its peer's ACK may start: link gives
