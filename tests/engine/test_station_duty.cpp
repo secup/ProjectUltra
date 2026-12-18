@@ -132,6 +132,7 @@ ULTRA_TEST(aRedialInsideTheVoxHangIsMeteredWhole) {
     while (a.sent < 2 && air.at < SampleTime{60} * 48'000)
         step(a, b, air, air.level);
     CHECK(a.sent == 2 && a.too_long.size() == 1);
+    if (a.too_long.size() != 1) return;
     const StationEvent& second = a.too_long.front();
     const SampleTime start = second.at - second.key_down;
     CHECK(a.airAt(start - 1) == 0.0F);  // the hang: keyed, nothing to radiate

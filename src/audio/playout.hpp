@@ -197,9 +197,9 @@ class Playout {
     // The current key-down's first radiated sample, on the air, for its lead's first sample at
     // `lead_air`. PTT radiates the whole lead. A VOX swallows its attack from the sample that
     // keyed it (the lead's first, so the rising ramp is counted, conservatively), and stays keyed
-    // through its hang: a lead that starts inside the last key-down's hang continues that key, its
-    // attack already spent (or still running). Never past the frames' first sample. Called once a
-    // key-down, at its keying: both publications use it.
+    // through its hang: a lead that starts inside the last key-down's hang, or at its release,
+    // continues that key, its attack already spent (or still running). Never past the frames'
+    // first sample. Called once a key-down, at its keying: both publications use it.
     SampleTime radiatedStart(SampleTime lead_air);
     void startNext(SampleTime now, SampleTime end);
     void playInto(SampleTime now, std::span<float> played);

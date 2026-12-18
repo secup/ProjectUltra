@@ -777,10 +777,12 @@ the operator entered the rig's rating, warns; it never holds the sender.
   (`KeyDownReport::on_air_start` to `on_air_end`): the frames, and before them the lead-in a VOX
   does not swallow (past its attack, counted from the tone's first sample, so its rising ramp
   counts, conservatively), which a render wait lengthens; a PTT lead whole. A VOX stays keyed
-  through its hang: a key-down whose lead starts inside the last one's hang continues that key
-  and radiates from its first sample, its attack spent (or still running) from where the key
-  began (Codex on #359: counting a second attack under-metered a redial by one attack and missed
-  its `KeyDownTooLong`). On SSB the PA
+  through its hang: a key-down whose lead starts inside the last one's hang, or at its release,
+  continues that key and radiates from its first sample, its attack spent (or still running) from
+  where the key began (Codex on #359: counting a second attack under-metered a redial by one attack
+  and missed its `KeyDownTooLong`). The boundary is the radio model's (`sim::Keying`: audio at the
+  release sample holds the key); a ramp's zero sample can move the radio's own edge by a sample,
+  and such ties keep the key, so the meter counts the longer span, never the shorter. On SSB the PA
   dissipates only while there is audio to send, so a keyed relay with no audio is not counted:
   the PTT command and relay lead, the VOX hang and the PTT tail. The longest single key-down
   (`KeyDownTooLong`) is that span too: the 19 s that sets the window is the nominal rendered
@@ -813,9 +815,10 @@ warns with no limit; a 50 % limit warns once while the file goes and clears once
 sender keys exactly as without one; a longest of 10 s reports every DATA burst and nothing else.
 `test_playout_stream` pins the radiated span under VOX: a render wait's tone past the attack
 counted, the live span equal to the report's, and a lead-in cut before the attack ran out
-counting nothing; `test_playout_vox` a lead inside the last key-down's hang radiating whole and one
-a sample past it losing the attack again, at two output latencies, and an unspent attack carried
-into the next key-down.
+counting nothing; `test_playout_vox`, against `sim::Keying` fed the very air played, a lead at the
+hang's last keyed sample or at its release radiating whole and one a sample past it losing the
+attack again, at two output latencies, a ramp's zero at the release never shortening the metered
+span, and an unspent attack carried into the next key-down.
 
 ## Invariants
 

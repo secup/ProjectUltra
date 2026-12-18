@@ -162,8 +162,11 @@ void Playout::endAudio(SampleTime next_card) {
 
 SampleTime Playout::radiatedStart(SampleTime lead_air) {
     if (ptt()) return lead_air;
-    // The radio still hangs from the last key-down (keyed through its release, exclusive).
-    if (lead_air >= last_released_.load(std::memory_order_relaxed)) vox_keyed_at_ = lead_air;
+    // The radio keys anew only once it has released: audio arriving at the release sample itself
+    // holds the key (sim::Keying, keyed while the last audio is no more than the hang ago). A
+    // ramp's zero sample can move the radio's own edge by a sample; such ties keep the key, the
+    // longer span, as the meter errs toward the PA.
+    if (lead_air > last_released_.load(std::memory_order_relaxed)) vox_keyed_at_ = lead_air;
     const SampleTime frames = lead_air + static_cast<SampleTime>(current_.lead_in);
     return std::min(frames, std::max(lead_air, vox_keyed_at_ + timing_.vox_attack));
 }
