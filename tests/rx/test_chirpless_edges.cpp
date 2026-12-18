@@ -24,6 +24,7 @@
 #include "rx/robust_receiver.hpp"
 #include "sync/cfo_tracker.hpp"
 #include "sync/lts_search.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::rx::burst_test {
 
@@ -82,6 +83,36 @@ ULTRA_TEST(aCallCutInsideTheWindowEndsItsSearch) {
         CHECK(e.kind != RxEventKind::FrameDecoded);
         CHECK(e.evidence.acquired == Acquired::Structure);
     }
+}
+
+// The descriptor starts one sample past the last legal start. Without a cut its peak can place
+// it at the window's end. A new acceptance starting at the peak keeps it out of the old call,
+// even when scheduled before any part of the descriptor arrives.
+ULTRA_TEST(aScheduledCutJustPastTheWindowExcludesTheNextBurst) {
+    const auto& g = phy::kWideOfdm;
+    const Turns sent = turns(g, {.chirpless = true}, static_cast<std::size_t>(kSampleRateHz));
+    const auto heard =
+        test::overTheAir(sent.audio, {.snr_db = 25.0, .dial_offset_hz = kDialHz, .seed = 57912});
+    const SampleTime at = heardAt(sent.second.descriptor, heard);
+    constexpr SampleTime kSpan = wire::kMaxAnswerLateness + 2 * wire::kReplyGuard;
+    const ReplyWindow window{.from = at - 1 - kSpan, .to = at - 1};
+    constexpr std::size_t kPiece = 1024;
+    const Received uncut = receiveTurns(heard.audio, g, window, {.piece = kPiece});
+    checkStructureBurst(secondTurn(uncut), sent, heard, RxEventKind::DescriptorDecoded);
+
+    bool scheduled = false;
+    const Received cut =
+        receiveTurns(heard.audio, g, window,
+                     {.piece = kPiece,
+                      .cut_at = at - 8 * static_cast<SampleTime>(kPiece),
+                      .cut = [&](RobustReceiver& receiver, SampleTime pushed) {
+                          CHECK(pushed < at);
+                          receiver.setExpectation(expect(g, kOrder, kMembers, kOtherCall), at);
+                          scheduled = true;
+                      }});
+    CHECK(scheduled);
+    CHECK(cut.work.structure_reads == 0);
+    CHECK(secondTurn(cut).empty());
 }
 
 // A cut after the descriptor's start: the burst is in flight under the old call, read once by its
