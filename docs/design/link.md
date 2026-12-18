@@ -799,8 +799,10 @@ None of this costs pinned bits in M5 either (Windows, on the known-bit decodes):
   with its head and two padding bytes pinned. `knownConnectAck` exists, but has no production
   caller (`callExpectation` pins only the signatures; Codex). Wiring it in is a decode gain still
   unused (engine, Windows).
-- When M7 fills the answers' fields, the caller pins them only where it knows them. The loss of up
-  to 40 pinned bits is measured then, with the connect probe.
+- When M7 fills the answers' fields, the caller pins them only where it knows them: the long
+  answer's ten variable bytes cost up to 80 known bits (248 to 168), the short answer's two bytes
+  16 (88 to 72; Codex). Measured then, with the connect probe, on the decoder's actual masks, not
+  the template counts.
 
 ### The stream: items (M5)
 
@@ -830,15 +832,31 @@ Rules:
   that does not waits for the next stream, and the items behind it wait with it (no reordering). An
   item too large to fit even alone, with its headers and the callsign, is refused when it is
   queued, never cut. `payload_bytes` saturates at 65,535 and plays no part in this limit.
+  - A payload that fits the long call alone but not with the short call's 18-byte callsign item
+    goes long; the call type is chosen before the call, on what is known then, never on a reading
+    taken during setup.
+  - Live chunks reserve the 8-byte terminal empty item before a chunk is accepted; the terminator
+    (an empty item with the "more" bit clear) is told from a real empty item by that bit.
+  - A compressed item past the receiver's expansion cap goes raw, or is refused before it is
+    queued.
 - **Acceptance and receipts (Codex P1-b).** An item is accepted when its bytes are complete and
   every earlier item's are too (its header parsed, so its boundary is known), its CRC passes, and
   a compressed item inflates to exactly its original length. The receiver judges every item the
   burst completes before it keys that burst's answer:
   - all accepted: the answer is an Ack, as today;
-  - any failed: the answer is a Close. The transfer fails at both ends (`FileCorrupt` at the
-    receiver; at the sender, a Close answering a burst after which nothing would be owed reads as
-    the receiver's refusal, and its transfer ends failed, never `FileSent`).
-  The receiver keeps its verdict: a resend of that burst (its answer lost) gets the same answer.
+  - any failed: the answer is a Close. The transfer fails at both ends: `FileCorrupt` at the
+    receiver; at the sender every Close is a terminal failure, never `FileSent`, as
+    `station_send.cpp` already ends it. The sender does not guess the cause from what is still
+    owed (Codex: a failed early item leaves bytes owed, and an operator's hang-up between the last
+    member and its Ack closes a complete mask). If the app must tell a refusal from a hang-up,
+    the Close carries a reason: frame mask bit 0, which no ordinary mask sets, used only in a
+    Close. A Close's mask is never applied as progress.
+  The receiver keeps its verdict for the transfer, across re-cuts, retries and late frames: a
+  resend of that burst (its answer lost) gets the same Close, never an Ack. A burst that completes
+  a valid item X and an invalid Y delivers neither: the batch's deliveries are deferred until
+  every item it completes is judged. A sender's timeout is unknown delivery, not proof of none;
+  the lost final Ack and the lost Close are tested apart. The worst aggregate judging time (one
+  missing frame releasing many items) is measured against the answer envelope, not one item's.
   Frames are acknowledged as they arrive, as today; only an item's completion is judged, so a long
   item never holds the window.
 - **The receipt** is read from bytes, never seqs (seqs change at a re-cut; Codex). The sender keeps
@@ -925,8 +943,16 @@ holding the turn).
     grant is idempotent.
   The grant's rung wins (Mac): on every Turn grant, a re-sent one included, the grantee's first
   burst goes at `return_rung` when it is nonzero, whatever its own sender stepped to in an earlier
-  span (the receiver commands the rung). Its sender starts the turn there, its loss counts reset,
-  so both ends agree on the shape of the next first burst.
+  span (the receiver commands the rung), so both ends agree on the shape of the next first burst.
+  A re-grant never resets ARQ (Codex: two misses recut 9 to 8, a re-grant back to 9, two more to
+  8, leaves four epochs open, and the next return to 9 is refused at `kMaxOpenEpochs`):
+  - the step-down a span's second miss would make is deferred, never recut while silent;
+  - the sender keeps its byte coverage, unresolved claims, epoch, seqs, verdicts and send
+    budgets; only the shape estimator and anchor probation restart;
+  - a recut the new grant needs but ARQ refuses leaves the grantee silent; the call recovers by
+    the bounded re-grants or a new call, and never sends a shape other than the one granted;
+  - `return_rung` 0 means the grantee's current rung, so both ends know it.
+  Tests: repeated grants through a fade, a lost reverse Ack, a duplicate grant.
   A sender that never heard its final Ack holds the turn: it re-sends as today, and the peer, which
   holds no grant, only answers.
 - **The peer's answer to Turn.** A station keys only after it decodes the TurnOver: its first burst
@@ -940,16 +966,43 @@ holding the turn).
   - a burst: the peer holds the turn, and the granter answers as a receiver;
   - nothing decodable within the turn span (below): no grant was taken; it re-sends TurnOver, up
     to session's Disconnect attempts, then ends the call as a lost Disconnect does today.
-- **The grant is bounded** (Codex). A grantee keys unanswered only within its grant: its first
-  key-down, then link's retries, all inside the grant's span, fixed by the turn's rung (the longest
-  burst at it, or the Ident) and both deaf-afters: the answer envelope (`kMaxAnswerLateness` plus
-  the detector's report lag), its first key-down, its reply window and one retry with its own
-  window. A grantee that has heard no answer from the granter when the span ends goes silent and
-  listens: it cannot extend the grant on its own. Once the granter answers any of its bursts, the
-  turn runs on link's rules as any transfer does.
+- **The grant is bounded** (Codex). A grantee keys unanswered at most twice (its first burst and
+  one retry; never a third `next()`, whatever slack a short tail left) and only within the span S,
+  timed on its own clock from the TurnOver's measured air end (never from when its decoder
+  reported it). With G the guard, L the answer lateness, P the one-way path, D_i attempt i's
+  latest full anchored burst end at W (also for a tail or a stopped renderer), a_i the longest
+  answer, and d the deaf-afters:
+  - Q_i = dB + 2G + L + 2P + a_i + dA + G (`afterLatestAnswer(replyWindow(D_end, dB), a_i, dA)`
+    less D_end);
+  - S = dA + G + L + D1 + Q1 + J + D2 + Q2, where J is a new enforced maximum from that ready
+    bound to the retry's actual frame start (decision lag, queue, render, key-up, VOX, output).
+  Worked example: J = L, dA = dB = 0, D = 863,468 and a full answer give Q = 162,560 and
+  S = 2,196,536 samples (45.8 s): an example, not a measured bound. A rung-independent span takes
+  D <= 912,000 at today's geometry, the worst answer shape and the closing Ident. Enforced at
+  playout before PTT or VOX, queued work included (`audio/playout.cpp`): an attempt whose whole
+  planned span with its last reply opportunity does not fit is dropped, and an expired job never
+  keys. No duty deferral past the span.
 - **Reclaiming.** The granter honours the whole span even when it heard nothing, a missed head
-  included. Only after the span, plus the grantee's deaf-after and guard, does it re-send TurnOver
-  (the same turn number). No re-send can meet a retry, because the grantee keys none past the
+  included. It reads the span on its own clock from its transmitted grant's end: at least
+  2P + ceil(rho_max S) + end_error + dB + G, rho_max its samples per grantee sample at the worst
+  clock ratio, every term in its units. It listens through the last legal arrival and drains its
+  pending decisions to that boundary before re-sending TurnOver (a new grant attempt of the same
+  turn); no pre-roll or queued re-grant preempts the drain, and a late answer and a re-grant are
+  exclusive.
+- **Asymmetric loss** (Codex). Each side leaves the grant on its own evidence:
+  - the granter, once it commits an Ack to a burst of this turn, cancels every re-grant of it and
+    stays receiver;
+  - the grantee leaves bounded operation only on a usable Ack of this turn and epoch. Past its
+    span without one it enters a waiting state: no DATA, no Disconnect, no closing Ident, no
+    automatic retry, the evidence and no-progress budgets unchanged (today's link-lost hang-up,
+    `station_data.cpp`, does not apply there). Its Ack lost, both may expire silently; a granter
+    that never committed an Ack may grant again after the span. Stale or other-epoch replies
+    never extend a grant, and carrier sense never stands for acceptance.
+  - The TurnOver carries the turn number and the grant attempt apart, so a duplicate report is
+    told from a newly authorized span; both are budgeted on the wire.
+  - A missed first grant costs a whole span where early sensing might have saved it: that buys
+    safety in a fade, priced in the loss matrix. A smaller fixed first grant is the latency
+    trade. No re-send can meet a retry, because the grantee keys none past the
   span: this holds whatever the granter could hear, a tail shorter than W or a deep fade included.
   - **Why a span suffices** (Mac's objection, answered). The granter cannot see the grantee's
     timing: a tail is shorter than W, and an unbounded grantee would retry through the whole fade,
@@ -968,10 +1021,10 @@ holding the turn).
     a fresh grant (the turn number tells a duplicate).
   - The re-sends are bounded (session's Disconnect attempts), then the granter ends the call as a
     lost Disconnect does today. A grantee that took the turn ends on the link-lost timer.
-  - To check (Codex): the span's bound against link's retry and step-down timing, for every rung
-    and both deaf-afters, so that a bounded grantee provably keys nothing past it.
-- **Option, priced later.** The final Ack and the TurnOver in one key-down would save a T/R
-  turnaround. rx must read both from one key-down.
+  - The span's bound is checked against link's retry and step-down timing, for every rung and both
+    deaf-afters (Codex, at f344367c: bounded with the hard cutoff above).
+- The final Ack and the TurnOver come from different stations (the receiver acks, the sender
+  grants), so they cannot share a key-down: that option is withdrawn (Codex).
 
 ### Resume (M7)
 
@@ -1018,9 +1071,14 @@ ours.
   sender's retry (the same hole as P1-a). It identifies only when granted. The sender keeps the
   peer's due time: it knows when the peer first keyed. When the peer's identification falls due,
   the sender's next turn boundary is a TurnOver with `grant` Identify: after the burst's Ack,
-  mid-transfer. The peer keys its Ident and nothing else; the sender holds the turn again once it
-  hears that Ident, or once the turn span for an Ident has passed (heard or missed). A lost grant
-  costs one span at most, and the sender grants again at its next boundary.
+  mid-transfer. The peer keys its Ident and nothing else, once, with no retry. The sender holds
+  the turn again at the heard Ident's verified end plus dB and the guard, or, heard or missed, at
+  `afterLatestAnswer(replyWindow(end, dA), Ident, dB)` from its grant's end (440,320 samples at
+  zero deaf terms), with the reclaiming safeguards above; never on detection alone. A peer
+  discards a grant too late to key inside its envelope, and binds its Ident to this call and grant.
+  A lost grant is no identification: the sender grants again at its next boundary, early enough
+  that one missed chance still meets the due time. A frozen resumable stream takes no periodic
+  callsign item mid-stream (it would shift every offset): its sender identifies by a grant too.
 - **One mechanism.** The same frame and rules serve robust and OFDM calls alike. A descriptor flag
   ("ID slot after this answer") would save the TurnOver's air on OFDM, but it would give OFDM and
   robust calls two paths. The TurnOver costs one short robust frame per `T_id`: priced on the
