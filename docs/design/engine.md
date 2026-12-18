@@ -484,9 +484,9 @@ What that costs:
    callback start, and the measured shifts are exactly `max(0, ceil(R/P)P - key_up)` under PTT and
    VOX. At R = 0 every engine test is unchanged. The longest VOX lead-in the envelope allows
    carries a transfer both ways, robust and OFDM, every ACK answered and no frame failed.
-   The short-burst check fills each capped window through the wideband tail floor with distinct
-   members. It checks the first ACK against the sender's reply window and allows no retry to
-   mask a late answer.
+   The short-burst check fills capped windows of one through five distinct members at rung 5.
+   On a zero-path link it requires a decoded descriptor and a first ACK inside both the sender's
+   reply window and the receiver's scheduling envelope. A retry cannot mask a late answer.
 
 ### Streaming a burst
 

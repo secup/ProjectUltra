@@ -895,8 +895,8 @@ Rules:
   - A payload that fits the long call alone but not with the short call's 18-byte callsign item
     goes long; the call type is chosen before the call, on what is known then, never on a reading
     taken during setup.
-  - Live chunks reserve the 8-byte terminal empty item before a chunk is accepted; the terminator
-    (an empty item with the "more" bit clear) is told from a real empty item by that bit.
+  - Live chunks reserve the 8-byte terminator before a chunk is accepted. The preceding chunk's
+    continuation bit distinguishes a terminator from a real empty item.
   - A compressed item past the receiver's expansion cap goes raw, or is refused before it is
     queued.
 - **Acceptance and receipts (Codex P1-b).** An item is accepted when its bytes are complete and
@@ -1028,8 +1028,8 @@ holding the turn).
 - **The peer's answer to Turn.** On a valid grant the peer sends queued DATA, its closing
   Ident if finished, or one Idle response when it wishes to keep the connection open. Keep an
   incomplete incoming content open across an empty turn. An Idle response echoes the Turn's
-  identifiers with rung zero. It conveys no permission to transmit further. The responder
-  remains silent until another grant, even if its own queue fills or it hears no reply.
+  identifiers with rung zero. The responder may answer incoming DATA with ACK or Close.
+  It may originate no DATA until a new Turn, even if its queue fills or it hears no reply.
 - **Idle (proposal for measurement).** Transmit Idle only inside the first reply envelope, never
   retry it autonomously. On receiving a matching Idle, the original granter cancels its scheduled
   re-grant, waits through peer recovery and the guard, and retains the turn. A lost Idle costs
@@ -1095,9 +1095,11 @@ holding the turn).
     -4 dB) but not at the bottom (16-FSK sensed to -8 dB, decoded to -12), so on the robust rungs
     it is a guard only until it integrates longer or uses the grantee's chirp. To measure (Mac,
     sync and rx), not to assume.
-  - **A TurnOver heard by the turn's holder** means its peer heard none of its bursts. The holder
-    keeps the turn only within its span; past it, it is already silent and takes the TurnOver as
-    a fresh grant (the turn number tells a duplicate).
+  - Only a Turn for the pending call and turn with a fresh attempt can authorize a new span
+    after the previous one has expired. A duplicate, an old attempt, Idle and Identify never
+    reopen a DATA grant. Scope ACK searches to the active direction, turn and transmitted
+    burst. Drain or retire pending decisions before reusing a group. A delayed decode from
+    an earlier turn cannot claim a new burst even if its group and epoch match.
   - The re-sends are bounded (session's Disconnect attempts), then the granter ends the call as a
     lost Disconnect does today. A grantee that took the turn ends on the link-lost timer.
   - The span's bound is checked against link's retry and step-down timing, for every rung and both
@@ -1168,7 +1170,12 @@ things: the transfer's identity, the held prefix's agreement, and the content's 
 Each station identifies at least once per `T_id` of its own transmissions in a contact: an
 operator setting, ten minutes by default, the rule where the user operates. Only the mechanism is
 ours.
-- **A sender** identifies with a callsign item in its stream, where it already holds the turn.
+- **The holder** can identify between complete messages with a callsign item. While a content
+  is open or a resumable stream is frozen, send a separate public Ident in the holder's own
+  turn at a settled burst boundary, after the peer's recovery and guard. Never insert bytes
+  into the stream. The receiver stays in DATA receive state. This Ident needs no reply, grants
+  no turn and is distinct from a closing Ident answering Turn. Wait for its actual transmit end
+  and local recovery before continuing. Defer it during bounded grants and outstanding retries.
 - **A station that only keys ACKs** cannot key an Ident on its own clock: that lands in the
   sender's retry (the same hole as P1-a). It identifies only when granted. The sender keeps the
   peer's due time: it knows when the peer first keyed. When the peer's identification falls due,
@@ -1179,8 +1186,7 @@ ours.
   zero deaf terms), with the reclaiming safeguards above; never on detection alone. A peer
   discards a grant too late to key inside its envelope, and binds its Ident to this call and grant.
   A lost grant is no identification: the sender grants again at its next boundary, early enough
-  that one missed chance still meets the due time. A frozen resumable stream takes no periodic
-  callsign item mid-stream (it would shift every offset): its sender identifies by a grant too.
+  that one missed chance still meets the due time.
 - **One mechanism.** The same frame and rules serve robust and OFDM calls alike. A descriptor flag
   ("ID slot after this answer") would save the TurnOver's air on OFDM, but it would give OFDM and
   robust calls two paths. The TurnOver costs one short robust frame per `T_id`: priced on the
@@ -1201,6 +1207,9 @@ ours.
   a named file, a plain message and a real empty file. Split within metadata and force a recut.
 - Poll from an empty queue, then lose an Idle response. Queue a reply at the non-holder just
   before and after identification. Check exclusive keying and bounded time to a DATA grant.
+  Send DATA immediately after an Idle and require an ACK. Put identification between live
+  chunks and inside a frozen transfer. Lose the Ident and check unchanged offsets and receipts.
+  Delay an ACK report past a yield and reuse its group and epoch. Require no new byte claim.
 
 - The turn:
   - drop only the last forward Ack, then separately the TurnOver, the return head and the return

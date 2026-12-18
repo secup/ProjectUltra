@@ -212,7 +212,8 @@ ULTRA_TEST(shortOfdmBurstsMeetTheReplyWindowAtTheLongestVoxLead) {
     constexpr RungCode kRung{5};
     const std::size_t payload =
         wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kRung)));
-    for (std::size_t slots = 1; slots <= kWideOfdmTailFloor; ++slots) {
+    // Include the five-member reference and every shorter length under study (link.md, The tail).
+    for (std::size_t slots = 1; slots <= 5; ++slots) {
         auto caller = longestLead(station_pair::ofdmSettingsFor("VE2ABC", 1, kRung));
         auto peer = longestLead(station_pair::ofdmSettingsFor("W1AW", 2, kRung));
         caller.ofdm_window_cap = slots;
@@ -234,6 +235,16 @@ ULTRA_TEST(shortOfdmBurstsMeetTheReplyWindowAtTheLongestVoxLead) {
         const auto window = link::replyWindow(a.sent_at[1], deaf);
         const auto start = b.sent_at[1] - tx::ackShapeFor(kRung).rendered_samples;
         CHECK(window.earliest <= start && start <= window.latest);
+        // On this zero-path link the propagation allowance cannot hide a late receiver.
+        const auto head = std::ranges::find(b.frames_heard, rx::RxEventKind::DescriptorDecoded,
+                                            &StationEvent::frame_kind);
+        CHECK(head != b.frames_heard.end());
+        if (head == b.frames_heard.end()) continue;
+        CHECK(head->data_frames == slots && head->data_rung == kRung);
+        const auto chirp = anchorStart(head->evidence, Band::Wide) - b.keying.input_latency;
+        const auto span = heardChirpToEnd(Band::Wide, kRung, slots, head->evidence.clock_ratio);
+        const auto due = link::replyNotBefore(chirp + span, deaf);
+        CHECK(due <= start && start <= due + session::kMaxAnswerLateness);
     }
 }
 

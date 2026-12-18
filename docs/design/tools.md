@@ -1014,6 +1014,21 @@ including both tables, station logs and air timelines (`--timeline 1`). Use the 
 Record zero short attempts on both sides and no contention in the run manifest. The whole-call
 parser enforces these conditions but the tables omit them.
 
+Publish the protocol with the source revision before measuring. Pin the commit, executable
+hash, compiler, build flags, radio settings and policy for every arm. Pair by seed within
+each cell. Keep the same file, station seeds and channel innovations on the sample clock.
+Do not realign fades at burst boundaries. The five A/A seeds also serve as independent
+timing and cost probes for each eligible window. There is no training. Keep all 14 cells.
+Stop for an A/A discrepancy, an invalid audit or a missing run. Preserve the evidence and
+repeat affected comparisons on a common corrected build before drawing conclusions.
+
+The production tail policy runs at every window. Four is timing-ineligible if the wideband
+floor exceeds four. To admit a lower floor on the pinned build, check the longest VOX lead,
+maximum permitted render allowance and the first ACK for the shorter bursts. Require the
+announced length, exact delivery, no underrun, no retry and both reply deadlines. Verify
+descriptor loss separately at full and capped windows, including the later ACK window and
+held teardown. A clean capped burst alone cannot qualify a shorter production tail.
+
 Run the evaluation with `--arm commands --rung auto --seed 79501 --seeds 64 --timeout-s 1800`,
 wideband, A calling B, PTT, peak 0.5, zero dial and card offsets, equal SNR both ways and
 constant levels. Each window covers 16,384 and 65,536 bytes on AWGN, Good and Moderate at
@@ -1045,6 +1060,13 @@ Any lost reference delivery, fewer than two joint deliveries in any full or dele
 or zero variance for a bound rules out that window. Each cell's lower limit must exceed
 −0.03 in log units. The overall lower limit must exceed zero. Take the highest qualifying
 overall mean, breaking exact ties toward the smaller window. Keep 13 if neither qualifies.
+
+Report the four delivery counts, uncertainty and failures for every cell. A recovered
+delivery affects completion only. The t bounds assume independent seeds and approximately
+normal mean errors. Report ties and skew. Never extend the sample after inspecting results.
+The evaluation requires 1,792 calls for two arms or 2,688 for three. Sum measured CPU seconds
+per probe call by arm and cell, multiply by 64 and divide by 3,600 for planned core-hours.
+Report the probes, A/A replay and any reruns separately.
 
 #### The air audit
 
