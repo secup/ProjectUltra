@@ -93,7 +93,8 @@ ULTRA_TEST(aKeyDownHandedOverLateReportsItsLateKey) {
     // they start at 960 + 720; the scheduled start stays 720, so the late key reads 960.
     for (const std::size_t late_periods : {std::size_t{0}, std::size_t{2}}) {
         Playout playout(kCat, 2);
-        const auto handed = static_cast<SampleTime>(late_periods * kPeriod);
+        const auto handed =
+            static_cast<SampleTime>(late_periods) * static_cast<SampleTime>(kPeriod);
         KeyDown key_down = ones(0, 1000);
         key_down.decided = 0;
         bool submitted = false;
