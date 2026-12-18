@@ -747,8 +747,9 @@ registered on the PR before any run):
 1. Null, recorded separately (sampling plan and falsification rule in `docs/study/s7_structure`,
    Codex on #357): per geometry, 10^5 independent white-noise windows of the production width through
    the simulated radio's receiver and rx's own analytic filter, each window with its own noise and
-   filter history; the claim P(a window charges a false read) <= 10^-3 is rejected at 120 or more
-   windows with one (one-sided, 2.5 % per geometry for both at 5 %). Raw crossings, retained peaks
+   filter history; the claim P(a window charges a false read) <= 10^-3 is rejected at 121 or more
+   windows with one (one-sided, 2.5 % per geometry for both at 5 %; the plan's 120 had a size of
+   2.82 %, corrected before any run). Raw crossings, retained peaks
    and reads are counted per window and reported with window-level intervals (never a binomial
    interval over correlated starts). Separately, and never pooled with the calibration: digital
    silence, a narrow interferer just outside the band, tone ACK trains (the 100-ACK set, 5-30 dB),
