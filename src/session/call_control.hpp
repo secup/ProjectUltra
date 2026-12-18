@@ -183,7 +183,7 @@ class CallControl {
     explicit CallControl(const CallSettings& settings);
 
     void takeCalls(bool on);
-    // Calls `peer` (Idle only), on spread.
+    // Calls `peer` (Idle only), on spread. An equal address fails before any transmission.
     void call(const wire::Callsign& peer);
     // Ends the call: a Disconnect once the peer hears again if it was connected, with this
     // station's Ident behind it on the same key-down; work not yet taken is dropped. A station not
@@ -301,8 +301,9 @@ class CallControl {
     void timeOut(SampleTime deadline, SampleTime decided_through);  // the deadline that ran out
     void emit(CallEventKind kind);
     void publishSetup(CallRole role);
-    // A job of `bodies`' frames, in order, on one key-down.
-    void queue(ControlJob kind, std::initializer_list<wire::FrameBody> bodies,
+    void encodingFailed();
+    // A job of `bodies`' frames, in order, on one key-down. False ends the exchange.
+    bool queue(ControlJob kind, std::initializer_list<wire::FrameBody> bodies,
                SampleTime not_before, std::optional<wire::ControlCode> code = std::nullopt);
     // The call ended: this station identifies, no earlier than `not_before`, if it keyed since
     // its callsign was last on the air and no Ident is already queued to do it.

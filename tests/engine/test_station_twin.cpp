@@ -35,7 +35,36 @@ void callTheTwin(Station& a, Station& twin) {
     CHECK(a.sent >= 1);  // A called
 }
 
+// A collision between the two endpoints themselves cannot be resolved by addressing the
+// called station by its full callsign. Frame 3 needs two different hashes on the air.
+void callFromTwin(int attempts, bool reverse) {
+    const char* me = reverse ? kTwin : "W1AW";
+    const auto twin = callsignOf(reverse ? "W1AW" : kTwin);
+    Station a(withShortAttempts(me, 1, attempts));
+    Station b(withShortAttempts("VE2ABC", 2, attempts));
+    Air air{0, 11, 22};
+    CHECK(a.core.call(twin));  // command queued, outcome follows on the control step
+    step(a, b, air, kQuiet);
+    CHECK(a.count(Kind::CallFailed) == 1 && !a.saw(Kind::Calling));
+    CHECK(a.core.settled() && a.sent == 0 && transmissions(a).empty());
+    if (!a.saw(Kind::CallFailed)) return;
+    CHECK(a.core.call(callsignOf("VE2ABC")));
+    CHECK(runUntil(a, b, air, 60.0,
+                   [&] { return a.saw(Kind::Connected) && b.saw(Kind::Connected); }) > 0.0);
+    CHECK(a.count(Kind::CallFailed) == 1 && a.count(Kind::Calling) == 1);
+    CHECK(!a.controls_sent.empty() &&
+          a.controls_sent.front().control ==
+              (attempts == 0 ? session::ControlJob::Connect : session::ControlJob::CallSignature));
+}
+
 }  // namespace
+
+ULTRA_TEST(aCallBetweenHashTwinsFailsSilentlyOnAirAndLeavesTheStationReady) {
+    for (const int attempts : {0, 1}) {
+        callFromTwin(attempts, false);
+        callFromTwin(attempts, true);
+    }
+}
 
 ULTRA_TEST(theFullConnectIsRefusedByTheCalledStationsHashTwin) {
     Station a(withShortAttempts("VE2ABC", 1, 0));

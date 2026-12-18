@@ -16,6 +16,27 @@ namespace ultra::session {
 
 using namespace harness;
 
+ULTRA_TEST(anEqualAddressFailsBeforeTheFirstJob) {
+    for (const bool reverse : {false, true}) {
+        const auto target = callsignOf(reverse ? "N15TJZU" : "W1AW");
+        for (const int attempts : {0, 1}) {
+            auto settings = settingsFor(reverse ? "W1AW" : "N15TJZU", 1);
+            settings.short_attempts = attempts;
+            CallControl control(settings);
+            CHECK(wire::hashCallsign(settings.me) == wire::hashCallsign(target));
+            control.call(target);
+            const auto refused = control.takeEvent();
+            CHECK(refused && refused->kind == CallEventKind::CallFailed &&
+                  refused->peer == wire::hashCallsign(target));
+            CHECK(control.state() == CallState::Idle && !control.nextJobAt());
+            control.advance(samplesFromMs(180'000));
+            CHECK(!control.takeEvent() && !control.nextJob() && !control.takeSetup());
+            control.call(callsignOf("VE2ABC"));
+            CHECK(control.state() == CallState::Calling && control.nextJobAt().has_value());
+        }
+    }
+}
+
 // A full exchange identifies both ends: the answerer by the caller's Connect, the caller by the
 // answer's ConnectAck (each carries its sender's callsign, which wire checks against its hash). A
 // finished call forgets it: the next exchange proves its peer again.

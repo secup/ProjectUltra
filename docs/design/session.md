@@ -193,7 +193,8 @@ engine's control step feeds it and carries out what it asks.
 
 | State | On | Then |
 | --- | --- | --- |
-| Idle | `call(B)` | send Connect (a new seq), Calling |
+| Idle | `call(B)` with this station's own 24-bit hash | CallFailed, stay Idle without keying. Equal-hash stations cannot call each other. |
+| Idle | `call(B)` with a distinct hash | start the configured call series with a new seq, Calling |
 | Idle, taking calls | Connect to me from A | send ConnectAck (A's seq) at `e + d_A + G`, Answered |
 | Calling B | ConnectAck from B, my seq | Connected; a retry waiting for its slot is cancelled |
 | Calling B | `decidedThrough() > D`, no ACK | a retry timer in a back-off slot, or CallFailed after the last |
@@ -204,6 +205,9 @@ engine's control step feeds it and carries out what it asks.
 | Answered A | its ConnectAck has left the air | Connected |
 | any but Idle | Disconnect from the peer, the call's seq | Disconnected, Idle |
 | any | `hangUp()` | Disconnect (when Connected) once the peer hears again, Idle (M3: acknowledged) |
+
+An internal encoding failure ends the exchange with CallFailed. A job that never entered
+the queue cannot report back to start the next deadline.
 
 Every call and every answer starts a new exchange. Queued jobs carry its generation. A late
 report cannot connect an ended exchange, but still records callsign debt and reserves the

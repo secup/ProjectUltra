@@ -57,7 +57,7 @@ FullControl control(unsigned kind, const wire::Callsign& caller, const wire::Cal
         frame.body =
             wire::ConnectAck{callee, kNoRung, 0, 0.0F, wire::ChannelVerdict::Unmeasured, 100};
     } else if (kind == 3) {
-        frame.body = wire::Ident{caller};
+        frame.body = wire::Ident{caller, callee};
     }
     return {frame, wire::callsignKey(callee)};
 }

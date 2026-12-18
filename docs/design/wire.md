@@ -129,24 +129,26 @@ so a late answer to an earlier call cannot open a session. A retry repeats its c
 exactly, seq included, so a receiver can combine the copies; a new call takes a new seq.
 
 **A call is sealed to the called callsign.** A frame names its stations by hash, and 24 bits do
-not name a station: N15TJZU hashes to W1AW's 0xEFFAA8. So every frame of a call is sealed with
+not name a station: N15TJZU hashes to W1AW's 0xEFFAA8. An addressed control frame other than
+the public Ident is sealed with
 `callPairKey(from, to, callee_key)`: the pair key mixed (SplitMix64 of pair key << 32 | callee
 key, the low 32 bits) with the called station's `callsignKey`, a 32-bit key of its full callsign
 from the same FNV state as the hash under its own tag (SplitMix64 of FNV XOR "CALLEEKY", the low
 32 bits), so it is independent of the hash: a twin shares it at odds 2^-32. A call request
-(Connect, ShortConnect) is sealed to the station it calls; every other frame of the call (control,
-DATA, ACK) to the call's callee. Both ends hold the key from the first frame: the caller typed
+(Connect, ShortConnect) is sealed to the station it calls. Other private controls, DATA and ACKs
+use the call's callee. Both ends hold the key from the first frame: the caller typed
 the callsign, and the callee is that station. A twin fails every check of the call as noise does,
 and a station of an earlier build, which seals with the pair key alone, fails at the Connect.
 `pairKey` alone still seals the OFDM descriptor: a twin may read one, and every frame then fails.
 
-**An Ident is public.** Identification is for every listener, not the peer alone: a monitor names
-a call's two ends from it, and the regulator's rule is a station heard identifying. So the Ident is
-sealed with `publicKey()`, which any station holds; its two callsigns must hash to the header's
-`from` and `to`, so it names the call it rides in. `controlKey(frame, callee_key)` gives every
-control frame's key, the Ident's included: tx seals with it and session checks with it. The
-public key binds no callsign: what ties the sender's callsign to it is, as before, that it hashes
-to the frame's `from` (the parse). The peer accepts an Ident only from its peer to itself.
+**An Ident is public.** Any listener can open it with `publicKey()`. The sender's callsign
+must hash to `from`. Once the sender knows the peer's callsign it includes that name too,
+and it must hash to `to`. A short callee that never heard frame 3 has no peer address and
+identifies to every station. The CRC alone binds neither address. The live session checks
+both addresses, the sequence and the known callsigns. A public Ident for another station
+cannot identify the caller to this session.
+Independent sealed vectors in `tests/wire/ident_vector.hpp` pin both names and the public
+CRC. Session checks the same vectors against a live short call with the same sequence.
 
 **First contact.** A station that is in no session knows no peer, so it cannot seed the check with a
 pair key. `firstContactAccepts` (an InfoCheck whose context is a `CalledStation`: the station's own

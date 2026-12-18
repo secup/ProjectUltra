@@ -8,7 +8,10 @@
 #include "call_harness.hpp"
 #include "check.hpp"
 #include "session/call_control.hpp"
+#include "session/control_check.hpp"
+#include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
+#include "wire/ident_vector.hpp"
 
 namespace ultra::session {
 
@@ -76,6 +79,28 @@ ULTRA_TEST(aShortCallConnectsInFourFrames) {
     const auto at_b = b.control.takeSetup();
     CHECK(at_a && at_b && at_a->first_rung == at_b->first_rung);
     CHECK(at_a && at_a->first_rung == std::get<wire::ShortConnectAck>(x.accept.frame.body).rung);
+}
+
+// The same public CRC opens both blocks. Only the one to this station can name the caller.
+ULTRA_TEST(aPublicIdentNamesTheCallerOnlyForItsOwnAddressee) {
+    Station a = shortStation("VE2ABC", 1);
+    Station b = shortStation("W1AW", 2);
+    const auto x = runShortCall(a, b);
+    CHECK(b.control.state() == CallState::Connected && !b.control.peerIdentified());
+    const ControlCheck accepts(b.control.acceptance(), b.hash, a.hash, b.control.acceptanceCode(),
+                               b.control.keys());
+    const auto code = tx::controlCode(tx::kControlModulation, wire::kLongContentBytes);
+    const auto other = wire::openControl(wire::ident_vector::kToK1abc);
+    const auto right = wire::openControl(wire::ident_vector::kToW1aw);
+    CHECK(other && right && other->seq == x.request.frame.seq && right->seq == x.request.frame.seq);
+    if (!other || !right) return;
+    CHECK(!accepts(wire::ident_vector::kToK1abc, code));
+    const SampleTime at = x.accept.end + kDeafAfter;
+    b.control.heard(Heard{*other, at, CallControl::longFrameSamples()});
+    CHECK(!b.control.peerIdentified());
+    CHECK(accepts(wire::ident_vector::kToW1aw, code));
+    b.control.heard(Heard{*right, at, CallControl::longFrameSamples()});
+    CHECK(b.control.peerIdentified());
 }
 
 // No callsign rode the short frames: the caller keys its Ident first, and only that proves it.

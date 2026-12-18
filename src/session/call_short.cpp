@@ -38,7 +38,10 @@ void CallControl::queueSignature(ControlJob kind, const wire::Signature& signatu
     job.not_before = not_before;
     std::optional<tx::TxFrame> frame = tx::signatureTxFrame(signature);
     assert(frame.has_value());  // session's own fields: a valid signature
-    if (!frame) return;
+    if (!frame) {
+        encodingFailed();
+        return;
+    }
     job.frames.push_back(std::move(*frame));
     jobs_.push_back(Queued{kind, exchange_, std::move(job), std::nullopt, peer_});
 }
@@ -134,10 +137,10 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     notePeer(heard, ack.deaf_after_ms);
     first_rung_ = ack.rung;
     setup_code_ = frame4_code;
+    if (!queue(ControlJob::Ident, {ident()}, peer_free_at_)) return;
     state_ = CallState::Connected;
     publishSetup(CallRole::Caller);
     emit(CallEventKind::Connected);
-    queue(ControlJob::Ident, {ident()}, peer_free_at_);
     ident_unconfirmed_ = true;
 }
 

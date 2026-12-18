@@ -67,9 +67,17 @@ void CallControl::endExchange() {
 
 void CallControl::call(const wire::Callsign& peer) {
     if (state_ != CallState::Idle) return;
+    const auto address = wire::hashCallsign(peer);
+    if (address == me_) {
+        // Even two distinct callsigns can have the same address. Refuse before taking a
+        // sequence number or disturbing the previous call's closing identification.
+        events_.push_back(
+            CallEvent{CallEventKind::CallFailed, address, 0, configuredRung(), std::nullopt});
+        return;
+    }
     endExchange();
     state_ = CallState::Calling;
-    peer_ = wire::hashCallsign(peer);
+    peer_ = address;
     called_ = peer;
     peer_callsign_ = peer;
     callee_key_ = wire::callsignKey(peer);
@@ -95,10 +103,11 @@ void CallControl::hangUp() {
     endExchange();
     state_ = CallState::Idle;
     // The Disconnect names this station behind it: it leaves the frequency identified.
-    if (connected)
-        queue(ControlJob::Disconnect, {wire::Disconnect{}, ident()}, peer_free_at_);
-    else
+    if (connected) {
+        if (!queue(ControlJob::Disconnect, {wire::Disconnect{}, ident()}, peer_free_at_)) return;
+    } else {
         identifyAtEnd(peer_free_at_);
+    }
     emit(CallEventKind::Disconnected);
 }
 
@@ -360,15 +369,6 @@ void CallControl::retimeDisconnect(SampleTime not_before) {
 void CallControl::dropDisconnect() {
     std::erase_if(jobs_, [](const Queued& q) { return q.kind == ControlJob::Disconnect; });
     identifyAtEnd(0);
-}
-
-bool CallControl::closingWork() const {
-    return owes_ident_ || std::ranges::any_of(jobs_, [](const Queued& q) { return !q.teardown; });
-}
-
-std::optional<SampleTime> CallControl::nextJobAt() const {
-    if (jobs_.empty()) return std::nullopt;
-    return std::max(jobs_.front().job.not_before, air_free_at_);
 }
 
 void CallControl::publishSetup(CallRole role) {

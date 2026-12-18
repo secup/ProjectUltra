@@ -18,7 +18,6 @@ namespace ultra::wire {
 
 namespace {
 
-constexpr std::size_t kFieldsAt = 9;
 constexpr std::uint8_t kMaxDescriptorFrames = 16;
 constexpr unsigned kEpochShift = kWindowBaseBits;  // the move epoch above the window base
 constexpr std::uint8_t kMaxEpoch = kEpochs - 1;
