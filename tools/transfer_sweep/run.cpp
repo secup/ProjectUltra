@@ -331,6 +331,20 @@ AuditRadios auditRadios(const SceneStations& on_air, std::span<const sim::Statio
 
 }  // namespace
 
+CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller) {
+    using Kind = engine::StationEventKind;
+    CallStart start;
+    if (initial == kNoRung) {
+        const auto up = std::ranges::find(caller, Kind::Connected, &engine::StationEvent::kind);
+        if (up != caller.end()) start.picked_rung = up->data_rung;
+    }
+    const auto sent = std::ranges::find_if(caller, [](const auto& event) {
+        return event.kind == Kind::FrameSent && event.data_frames > 0;
+    });
+    if (sent != caller.end()) start.first_sent_rung = sent->data_rung;
+    return start;
+}
+
 TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::vector<Record>* log,
                            RunAudit* audit) {
     assert(cell.sender < 2);
@@ -363,6 +377,7 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
     const bool matches = std::ranges::any_of(
         runs[receiver].taken, [&files](const auto& taken) { return taken == files.front(); });
     auto result = resultOf(ends[sender], ends[receiver], ppm, matches);
+    result.start = callStart(cell.first_rung, runs[sender].events);
     result.receiver_trace = std::move(ends[receiver].traces);
     result.elapsed_s = elapsedS(result, ends[sender], ends[receiver], ppm[1], limit);
     if (audit) {

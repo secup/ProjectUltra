@@ -36,6 +36,42 @@ def update_rows(path, **fields):
             writer.writerow({**row, **fields})
 
 
+def write_events(folder, events):
+    for log in folder.glob("[0-9]*-*.csv"):
+        log.write_text("sample,station,event,rung,epoch,file_begin,file_end\n" + events,
+                       encoding="utf-8")
+
+
+def before_data(folder, direction, connected, reported):
+    # At air sample 20000 the two cards read 19999 and 20001. The answerer
+    # always connects, even when its reply never reaches the caller.
+    sender, peer = direction.upper()
+    events = f"10000,{peer},connected,,,,\n"
+    if connected:
+        sample = 19999 if sender == "A" else 20001
+        events += f"{sample},{sender},connected,,,,\n"
+    write_events(folder, events)
+    seconds = reported / 48000 if reported else ""
+    update_rows(folder / "summary.csv", direction=direction, clock_ppm=100, initial_rung="auto",
+                raw_bps="", timeout_samples=48000, failed_s=5, connect_s=seconds)
+    update_rows(folder / "calls.csv", direction=direction, elapsed_s=1, connect_s=seconds,
+                picked_rung=4 if reported else "")
+
+
+def delivery(folder, direction, credit, events):
+    # Put the sender's verdict or the timeout at exactly 20 s.
+    update_rows(folder / "summary.csv", direction=direction, file_bytes=1024,
+                timeout_samples=20 * 48000, pooled_bps=8 * credit / 20,
+                failures=0 if credit else 5, failed_s=0 if credit else 5 * 20)
+    update_rows(folder / "calls.csv", direction=direction, elapsed_s=20,
+                connect_s=1 if credit else "", delivered_bytes=credit,
+                sent_rungs="4=1" if credit else "", first_sent_rung="4" if credit else "")
+    if credit:
+        sender = direction[0].upper()
+        events = f"48000,{sender},connected,,,,\n96000,{sender},data_sent,4,,,\n" + events
+    write_events(folder, events)
+
+
 class SweepCase(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()

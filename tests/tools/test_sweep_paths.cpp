@@ -72,6 +72,21 @@ struct CellAir {
     sim::Air air;
 };
 
+// The answerer's pick reaches the caller before its first DATA. Compare the logged key-down to
+// both runs, including the one that kept no station log.
+void checkAutomaticStart(const TransferResult& result, const TransferResult& plain,
+                         std::span<const Record> log) {
+    const auto sent = std::ranges::find(log, Observation::DataSent, &Record::kind);
+    CHECK(sent != log.end());
+    if (sent == log.end()) return;
+    CHECK(sent->station == 'B' && isOfdm(sent->rung));
+    for (const TransferResult* call : {&result, &plain}) {
+        CHECK(call->calls.size() == 1 && call->calls.front().same_setup);
+        CHECK(call->start.picked_rung == sent->rung);
+        CHECK(call->start.first_sent_rung == sent->rung);
+    }
+}
+
 // The same call with and without the trace. FrameSent counts key-downs, the cards time them.
 void checkAirtime(const TransferResult& result, const TransferResult& plain) {
     CHECK(plain.delivered && result.elapsed_s == plain.elapsed_s);
@@ -288,6 +303,8 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
     std::vector<Record> log;
     const auto b = runTransfer(scripted, 1001, &log);
     CHECK(a.delivered && b.delivered);
+    CHECK(a.start.picked_rung == kNoRung && a.start.first_sent_rung == RungCode{4});
+    CHECK(b.start.picked_rung == kNoRung && b.start.first_sent_rung == RungCode{4});
     CHECK(a.connected_s == b.connected_s);
     CHECK(b.sender_ack_windows < a.sender_ack_windows);
 
@@ -351,14 +368,16 @@ ULTRA_ISOLATED_TEST(theFileGoesFromBToAWhenBSends) {
     base.radios.clock_ppm = 100.0;
     base.file_bytes = 150;
     base.timeout_s = 120.0;  // three times the ~37 s such a call takes from A (16.7 s to connect)
-    base.first_rung = RungCode{4};
+    base.first_rung = kNoRung;  // let A pick on the Connect sent by B
     const auto cells = cellsOf({{"snr-db", "15"}, {"direction", "ba"}}, base);
     CHECK(cells.size() == 1 && cells.front().sender == 1);
     if (cells.size() != 1) return;
     std::vector<Record> log;
     const TransferResult result = runTransfer(cells.front(), 1001, &log);
     CHECK(result.delivered);
-    checkAirtime(result, runTransfer(cells.front(), 1001));
+    const auto plain = runTransfer(cells.front(), 1001);
+    checkAutomaticStart(result, plain, log);
+    checkAirtime(result, plain);
     // Each event's stations, by its kind: B called and sent, A took the file.
     const auto stations = [&log](Observation kind) {
         std::vector<char> found;

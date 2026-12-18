@@ -12,7 +12,7 @@ import unittest
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from whole_call_fixtures import SweepCase, sweep, update_rows  # noqa: E402
+from whole_call_fixtures import SweepCase, before_data, delivery, sweep, update_rows  # noqa: E402
 
 run_arm = partial(sweep, Path(sys.argv.pop(1)).resolve())
 CHECKER = Path(__file__).with_name("check_call_pair.py")
@@ -101,6 +101,7 @@ class SweepPaths(SweepCase):
                           "drops", "failed_climb_cost_bytes", "repeated_climb_cost_bytes"):
                 self.assertEqual(call[field], "0", field)
             self.assertEqual(call["settled_rungs"], "")
+            self.assertEqual((call["picked_rung"], call["first_sent_rung"]), ("", ""))
 
 
 class SweepAudit(SweepCase):
@@ -184,6 +185,7 @@ class WholeCalls(unittest.TestCase):
         for call in calls:
             self.assertEqual(call["level_trace"], "none")
             self.assertEqual(call["connect_s"], "")
+            self.assertEqual((call["picked_rung"], call["first_sent_rung"]), ("", ""))
             self.assertEqual(float(call["elapsed_s"]), 0.02)
             self.assertEqual(int(call["delivered_bytes"]), 0)
             # Without the path options: A sends, one SNR both ways, no script.
@@ -349,20 +351,25 @@ class WholeCalls(unittest.TestCase):
             update_rows(folder / "summary.csv", timeout_samples=961)
         self.check_pair(left, right, "timeout")
 
+    def test_only_the_callers_connection_can_explain_a_pick(self):
+        cases = ((False, 0, None), (True, 20000, None), (False, 20000, "connection"),
+                 (True, 0, "connection"), (True, 20001, "connection"))
+        for direction in ("ab", "ba"):
+            for connected, reported, error in cases:
+                with self.subTest(direction=direction, connected=connected, reported=reported):
+                    left, right = self.copy_pair()
+                    for folder in (left, right):
+                        before_data(folder, direction, connected, reported)
+                    self.check_pair(left, right, error)
+
     def check_credit(self, direction, credit, events, error=None):
-        # Both arms agree, even on a false claim. Keep the totals consistent
-        # and put the sender's verdict or the timeout at exactly 20 s.
         left, right = self.copy_pair()
         for folder in (left, right):
-            update_rows(folder / "summary.csv", direction=direction, file_bytes=1024,
-                        timeout_samples=20 * 48000, pooled_bps=8 * credit / 20,
-                        failures=0 if credit else 5, failed_s=0 if credit else 5 * 20)
-            update_rows(folder / "calls.csv", direction=direction, elapsed_s=20,
-                        connect_s=1 if credit else "", delivered_bytes=credit)
-            for log in folder.glob("[0-9]*-*.csv"):
-                log.write_text("sample,station,event,rung,epoch,file_begin,file_end\n" + events,
-                               encoding="utf-8")
+            delivery(folder, direction, credit, events)
         self.check_pair(left, right, error)
+
+    def test_a_timeout_cannot_hide_the_logged_first_transmission(self):
+        self.check_credit("ba", 0, "96000,B,data_sent,4,,,\n", "first DATA rung disagrees")
 
     def test_only_whole_files_can_count(self):
         events = "864000,B,file_received,,,,\n960000,A,file_sent,,,,\n"

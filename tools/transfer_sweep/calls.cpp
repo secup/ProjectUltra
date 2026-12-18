@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "base/units.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/ofdm_wishes.hpp"
@@ -77,6 +78,7 @@ struct CellResult {
 };
 
 struct CallDetail {
+    CallStart start;
     std::string histogram;
     Climbs climbs;
     std::string level = "none";
@@ -101,7 +103,12 @@ void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
                << climbs.repeat_cost << ',' << climbs.path << ',' << plan.arm << ',' << policy
                << ',';
         writeCellColumns(detail, cell);
-        detail << ',' << kGeometry << ',' << details[i].level << '\n';
+        detail << ',' << kGeometry << ',' << details[i].level;
+        for (const auto rung : {details[i].start.picked_rung, details[i].start.first_sent_rung}) {
+            detail << ',';
+            if (rung != kNoRung) detail << static_cast<unsigned>(rung.value);
+        }
+        detail << '\n';
     }
 }
 
@@ -140,6 +147,7 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         const auto path =
             plan.timeline ? plan.output / ("timeline-" + name) : std::filesystem::path{};
         const auto run = measuredTransfer(call, seed, details[i], events, path);
+        details[i].start = run.start;
         details[i].histogram = rungHistogram(events);
         const auto climbs = climbsOf(run.receiver_trace, cell.file_bytes);
         if (!climbs) throw std::runtime_error("invalid call trace");
@@ -288,7 +296,7 @@ int measureCalls(const Plan& plan) {
     detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs,climbs,"
               "judged_climbs,failed_climbs,repeated_climbs,drops,failed_climb_cost_bytes,"
               "repeated_climb_cost_bytes,settled_rungs,arm,policy,"
-           << kCellColumns << ",geometry,level_trace\n"
+           << kCellColumns << ",geometry,level_trace,picked_rung,first_sent_rung\n"
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.cells.size(); ++i) {
