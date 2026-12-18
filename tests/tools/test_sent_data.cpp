@@ -129,6 +129,37 @@ ULTRA_TEST(theCapacityFollowsEachSentRungAndStopsAtTheLastCompleteFrame) {
     CHECK(sentData(call, true, limits()).capacity_bytes == payload(kLow));
 }
 
+// The decoder can recover a frame cut short on air. Only a complete frame earns
+// capacity, and even a fully held byte range cannot prove a slot that never started.
+ULTRA_TEST(aStoppedMemberCanBeAcknowledgedWithoutEarningCapacity) {
+    std::vector<CallTrace> records;
+    send(records, 0, kLow);
+    std::vector<CallTrace> rx(3);
+    const AuditCall call{{records}, {rx}, 100, 60.0};
+    const auto frame = sentData(call, false, limits()).members.at(0);
+    const auto stop = frame.end - 1;
+    records[0].at = records[1].at = records[2].at = stop;
+    rx[0].kind = TraceKind::Accepted;
+    rx[0].at = stop + 1;
+    rx[0].length = records[2].length;
+    rx[1].kind = TraceKind::KeyedSpan;
+    rx[1].key = engine::TraceKey::Ack;
+    rx[1].begin = stop + 2;
+    rx[1].at = stop + 3;
+    rx[2].kind = TraceKind::AckSent;
+    rx[2].at = rx[1].at;
+    rx[2].word_set = true;
+    rx[2].word.group = 1;
+    const auto partial = sentData(call, false, limits());
+    CHECK(partial.members.empty() && partial.capacity_bytes == 0);
+    CHECK(!checkAcks(call, partial).false_ack_s);
+    --rx[0].length;
+    CHECK(checkAcks(call, partial).false_ack_s.has_value());
+    ++rx[0].length;
+    records[0].at = records[1].at = records[2].at = frame.begin;
+    CHECK(checkAcks(call, sentData(call, false, limits())).false_ack_s.has_value());
+}
+
 ULTRA_TEST(theShannonCheckUsesOriginalElapsedSecondsAndNoPartialDelivery) {
     std::vector<CallTrace> records;
     send(records, 0, kLow);
