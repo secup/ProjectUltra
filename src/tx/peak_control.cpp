@@ -14,7 +14,8 @@ namespace {
 using dsp::Complex;
 
 // Silence on each side of the signal inside the FFT: the tails it keeps, and as much again so the
-// circular filter's tails stay off the other end.
+// circular filter's tails stay off the other end. The transform is padded further, with silence
+// after the signal, to dsp::fastLength: a whole burst's length can carry a large prime factor.
 constexpr std::size_t kGuardSamples = 2 * kPeakControlTailSamples;
 
 struct Band {
@@ -65,10 +66,12 @@ void fadeTails(std::span<Complex> kept) {
 }  // namespace
 
 double envelopePaprDb(std::span<const float> audio) {
-    const dsp::Fft fft(audio.size() + 2 * kGuardSamples);
+    const dsp::Fft fft(dsp::fastLength(audio.size() + 2 * kGuardSamples));
     std::vector<Complex> z(fft.length());
     std::copy(audio.begin(), audio.end(), z.begin() + kGuardSamples);
-    keepBand(fft, {1, fft.length() / 2}, 2.0F, z);
+    // Every positive bin: (N + 1) / 2 keeps an odd length's last one, an even length's Nyquist
+    // bin is no positive frequency.
+    keepBand(fft, {1, (fft.length() + 1) / 2}, 2.0F, z);
     const std::span<const Complex> frame(z.data() + kGuardSamples, audio.size());
     double largest = 0.0;
     for (const Complex& s : frame)
@@ -78,7 +81,7 @@ double envelopePaprDb(std::span<const float> audio) {
 }
 
 Controlled controlPeak(std::span<const float> audio, const PeakControl& control, double peak) {
-    const dsp::Fft fft(audio.size() + 2 * kGuardSamples);
+    const dsp::Fft fft(dsp::fastLength(audio.size() + 2 * kGuardSamples));
     const Band band = bandBins(control, fft.length());
     std::vector<Complex> z(fft.length());
     std::copy(audio.begin(), audio.end(), z.begin() + kGuardSamples);

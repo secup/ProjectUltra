@@ -14,6 +14,10 @@ keeps a private copy (SPEC standard 1).
   `Fft` (float) is the modem's; `DoubleFft` serves a read that certifies a bound, where float's
   rounding would eat the tolerance (tx's release bound in the streamed join: float's bound at
   65,536 points is a quarter of the PEP tolerance, double's about 1e-11).
+  `fastLength(n)`: the smallest length of at least n whose prime factors are 2, 3 and 5, the
+  backend's radix kernels (7 and 11 have kernels too, but measured no faster per point); a large
+  prime factor runs the generic path, 4.4 times slower per point at 741,376 = 2^12 * 181. Refuses
+  n past `kMaxFastLength` (2^40). A transform over a signal padded with silence takes it.
 - `dsp/fir.hpp`: `FftFir(taps, max_block?)`, a streaming FIR by FFT overlap-save. `step` /
   `process` give one output per input; output n is the convolution at input n - `blockSamples()`.
   The FFT is the smallest power of two at least twice the taps; given `max_block`, the cheapest
@@ -80,6 +84,8 @@ keeps a private copy (SPEC standard 1).
 ## Tests
 
 `tests/dsp/test_fft_fir.cpp`: the FFT against a direct DFT (lengths 12 and 64; double at 64),
+`fastLength` (exact small values, the robust bursts' lengths, smallest and smooth over 1-5000,
+the refusal past its limit),
 the double round trip at 65,536 points within 1e-12 where float's exceeds 1e-9, inverse after
 forward, the FIR against direct convolution, and chunk invariance at chunks of 1, 7 and 333.
 `tests/dsp/test_analytic.cpp`: the real part equals the delayed input; tones from 100 Hz to
