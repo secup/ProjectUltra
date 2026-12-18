@@ -47,13 +47,19 @@ ULTRA_TEST(anAbsentFirstPathRetainsTheSupportedEndpointPeak) {
 
 ULTRA_TEST(aShoulderBelowTheWindowThresholdGivesNoPeakOrRead) {
     const auto search = nullSearch(phy::kWideOfdm, 1e-3);
-    const auto e = echo(0.57F, -2.5, 1332);
+    // At this SNR the adjacent samples straddle the reply threshold with about equal margin.
+    const auto e = echo(0.57F, -2.45, 1332);
     const auto pair = search.statistic(e.stream, 0, 0.0);
     const auto p = static_cast<std::size_t>(e.peak);
     CHECK(pair[p] < search.threshold() && pair[p + 1] > search.threshold());
     const auto counts = countWindow(search, e.stream, 0.0, 0, e.first);
+    CHECK(counts.crossings == 0);
     CHECK(counts.retained == 0);
     CHECK(counts.reads == 0);
+    const auto extended = countWindow(search, e.stream, 0.0, 0, e.first + 1);
+    CHECK(extended.crossings == 1);
+    CHECK(extended.retained == 1);
+    CHECK(extended.reads == 1);
 }
 
 ULTRA_TEST(aPeakAtTheFirstStartCanHaveAnEarlierOrigin) {

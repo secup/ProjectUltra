@@ -15,9 +15,9 @@
 #include <string>
 #include <vector>
 
+#include "link/turn_timing.hpp"
 #include "lts_null/window.hpp"
 #include "sweep_common/options.hpp"
-#include "sweep_common/reply_window.hpp"
 
 namespace ultra::ltsnull {
 
@@ -92,10 +92,10 @@ void run(const Plan& plan) {
         tally.max_statistic = std::max(tally.max_statistic, c.max_statistic);
         // Default floating-point formatting round-trips the budget and threshold.
         if (table.is_open())
-            table << std::format("{},{},{},{},{},{},{},{:.6f},{},{},{},{:.6f}\n",
-                                 plan.geometry_name, plan.scene_name, plan.seed, w,
-                                 sweep::kReplyStarts, plan.false_per_window, search.threshold(),
-                                 c.cfo_hz, c.crossings, c.retained, c.reads, c.max_statistic);
+            table << std::format(
+                "{},{},{},{},{},{},{},{:.6f},{},{},{},{:.6f}\n", plan.geometry_name,
+                plan.scene_name, plan.seed, w, link::replyWindowStarts(), plan.false_per_window,
+                search.threshold(), c.cfo_hz, c.crossings, c.retained, c.reads, c.max_statistic);
     }
     if (table.is_open() && !table.flush())
         throw std::runtime_error("cannot write " + plan.outcomes);

@@ -1638,7 +1638,7 @@ sync_cost --rung 13 --geometry wide --order down-up --fading good --snr-db 22,27
 - Select `--geometry wide|narrow`, `--order down-up|up-down` and
   `--fading good|moderate|poor|awgn`. The first choice in each list is the default.
 - `--acquire structure [--prior-error-hz E]` (S7, `docs/study/s7_structure`): the frame goes alone,
-  with no chirp, after a whole reply window of noise (`wire::kMaxAnswerLateness`, its latest start),
+  with no chirp, at the last start of a reply window of noise (`link::replyWindowStarts()`),
   and the acquired arm finds it with `sync::LtsSearch` at the prior the call's CFO tracker would
   hold, the true dial off by E (|E| <= 10 Hz, inside the LTS pair's unambiguous range at 500 Hz),
   reading the candidates in airtime order until one is accepted, as rx does. No candidate is a
@@ -1811,8 +1811,9 @@ lts_null --seed S [--geometry wide|narrow] [--scene white|silence] [--windows 12
   unit noise 20 dB below the card's full scale, no IF filter) or digital silence, then rx's
   analytic filter (`rx::kReceiverAnalytic`) from a fresh state. Before the window's first start:
   the filter's whole response and the search's two pairs of context; no sample or filter history
-  is another window's. The window is the production width (`sweep::kReplyStarts`, link's reply
-  window), its threshold the search's union bound over it. Its CFO prior is uniform in +-20 Hz.
+  is another window's. Both this tool and `sync_cost` take the width from
+  `link::replyWindowStarts()`, including the supported round trip. The threshold covers that
+  window and the design delay beyond it (sync.md). The CFO prior is uniform in +-20 Hz.
 - **Counts.** The peak budget runs from the first start through the last start plus the design
   delay, inclusive. Record the largest statistic and the number of starts at or above threshold
   there. For retained peaks, run `LtsSearch::find` once over the whole recording with the real

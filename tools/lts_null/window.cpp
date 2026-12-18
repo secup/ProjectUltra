@@ -8,9 +8,9 @@
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "dsp/analytic.hpp"
+#include "link/turn_timing.hpp"
 #include "rx/analytic_design.hpp"
 #include "sim/receiver.hpp"
-#include "sweep_common/reply_window.hpp"
 #include "sync/lts_window_scan.hpp"
 
 namespace ultra::ltsnull {
@@ -47,7 +47,7 @@ std::size_t readsAsRx(const sync::LtsSearch& search, std::span<const dsp::Comple
 }  // namespace
 
 sync::LtsSearch nullSearch(const phy::OfdmGeometry& geometry, double false_per_window) {
-    return {geometry, sweep::kReplyStarts, false_per_window};
+    return {geometry, static_cast<std::size_t>(link::replyWindowStarts()), false_per_window};
 }
 
 WindowCounts nullWindow(const sync::LtsSearch& search, Scene scene, const sim::Random& random) {
@@ -57,7 +57,7 @@ WindowCounts nullWindow(const sync::LtsSearch& search, Scene scene, const sim::R
     // The filter's whole response, then the search's context, before the window's first start;
     // after its last peak, the span that decides it.
     const SampleTime from = 2 * static_cast<SampleTime>(filter.delaySamples()) + 1 + 2 * pair;
-    const SampleTime to = from + static_cast<SampleTime>(sweep::kReplyStarts) - 1;
+    const SampleTime to = from + link::replyWindowStarts() - 1;
     const SampleTime last_peak = to + delay;
     const auto samples = static_cast<std::size_t>(last_peak + delay + 2 * pair) + kStep;
     const std::vector<float> audio = sceneAudio(scene, samples, random);

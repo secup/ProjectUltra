@@ -162,24 +162,28 @@ class Tables(unittest.TestCase):
     def test_two_scenes_are_reported_apart_and_silence_reads_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
             white, said = self.run_tool(folder, "white.csv", "--seed", "41", "--windows", "2")
-            self.assertIn("lts_null wide white seed 41: 2 windows at threshold 0.32665", said)
+            self.assertIn("lts_null wide white seed 41: 2 windows at threshold 0.32908", said)
             with open(white, newline="") as file:
                 row = next(csv.DictReader(file))
-            self.assertEqual(row["starts"], "72961")
+            self.assertEqual(row["starts"], "86305")
             self.assertEqual(float(row["false_per_window"]), 0.001)
-            self.assertNotEqual(float(row["threshold"]), 0.32665)
+            # Invert the two-symbol tail at 0.001 / (86,305 starts + 96 samples of support).
+            # Check the table at full precision, independently of the rounded stdout label.
+            self.assertAlmostEqual(float(row["threshold"]), 0.3290827180847843, places=11)
             silent, said = self.run_tool(folder, "silent.csv", "--seed", "41", "--windows", "1",
                                          "--geometry", "narrow", "--scene", "silence")
             self.assertIn("windows with crossings 0, retained 0, reads 0; largest statistic "
                           "0.00000", said)
             out = io.StringIO()
-            summarize.report([white, silent], 100, out, summarize.registration("41-41:2:72961:0.001"))
+            summarize.report([white, silent], 100, out, summarize.registration("41-41:2:86305:0.001"))
             text = out.getvalue()
             self.assertIn("narrow silence: 1 windows, threshold", text)
             self.assertIn(f"wide white: 2 windows, threshold {float(row['threshold'])}", text)
             with open(silent, newline="") as file:
-                threshold = float(next(csv.DictReader(file))["threshold"])
-            self.assertEqual(f"{threshold:.5f}", "0.79248")
+                narrow = next(csv.DictReader(file))
+            self.assertEqual(narrow["starts"], "86305")
+            self.assertAlmostEqual(float(narrow["threshold"]), 0.7975364170313131, places=11)
+            self.assertIn("threshold 0.79754", said)
             self.assertIn("claim P(read) <= 0.001", text)
             self.assertEqual(text.count("REJECTED") + text.count("not rejected"), 1)
             with self.assertRaises(ValueError):

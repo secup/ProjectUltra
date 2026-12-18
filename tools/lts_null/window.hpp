@@ -30,7 +30,7 @@ struct WindowCounts {
     double max_statistic = 0.0;  // the largest statistic
 };
 
-// The search at the production width (sweep::kReplyStarts), its threshold the union bound for
+// The search at the production width (link::replyWindowStarts), its threshold the union bound for
 // `false_per_window` (rx's: 10^-3).
 sync::LtsSearch nullSearch(const phy::OfdmGeometry& geometry, double false_per_window);
 

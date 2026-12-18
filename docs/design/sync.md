@@ -690,9 +690,10 @@ with no nonzero sample (the station's own key-down zeros, SPEC Own transmission)
 is placed by a peak up to the design delay D after it (below), so the peaks that can place an origin
 in a window of W starts run D past its end. The threshold puts the false candidates at 10^-3 per
 reply window by a union bound over those W + D peak times (Codex on #357: no independence between
-neighbouring starts is assumed): with W = 2 G + L + 1 = 72,961 and D = 96, a start's tail is
-10^-3 / 73,057 and the threshold 0.32665 wideband, 0.79248 at 500 Hz (computed once per geometry
-and process). The starts above it form clusters (runs merged across gaps up to the design delay);
+neighbouring starts is assumed). The reply window includes both guards, the answer slack and the
+supported round trip. With W = `link::replyWindowStarts()` = 86,305 and D = 96, a peak time's
+tail is 10^-3 / 86,401. The threshold is 0.32908 wideband and 0.79754 at 500 Hz (computed once
+per geometry and window). The starts above it form clusters (runs merged across gaps up to D);
 a cluster's peak is its strongest start. A start one symbol early or late matches one of the two
 LTS symbols and reads about half the true start, so a cluster with a stronger one within a symbol
 plus the design delay is that ghost and is dropped. That rule is argued for clusters an LTS pair
