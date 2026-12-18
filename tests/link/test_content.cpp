@@ -112,9 +112,11 @@ ULTRA_TEST(theEncoderPaysForTheOriginalLengthBeforeChoosingCompression) {
         CHECK(bytes.size() <= n + kFileHeaderBytes);
         if ((bytes.front() & 0x80U) == 0) {
             raw = true;
+            CHECK(encoded->headerBytes() == 8);
             CHECK(bytes.size() == n + kFileHeaderBytes);
         } else {
             compressed = true;
+            CHECK(encoded->headerBytes() == 12);
             CHECK(bytes.size() < n + kFileHeaderBytes);
         }
         FileAssembler sink;

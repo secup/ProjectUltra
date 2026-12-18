@@ -21,6 +21,8 @@ inline constexpr std::size_t kMaxFileBytes = wire::kStreamLimit - kFileHeaderByt
 
 struct FileStream {
     std::vector<std::uint8_t> bytes;  // header included, ready to cut at the negotiated capacity
+    // Offset of the first encoded content byte in a stream from encodeFile.
+    std::size_t headerBytes() const;
 };
 
 // Off the audio path. None on a size or compressor error. Raw when deflate plus its
