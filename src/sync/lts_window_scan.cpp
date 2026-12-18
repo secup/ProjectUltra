@@ -19,20 +19,20 @@ void LtsWindowScan::advance(std::span<const dsp::Complex> stream, SampleTime off
     const LtsFind find = search_->find(stream.subspan(static_cast<std::size_t>(begin - offset)),
                                        begin, cfo_hz, from_, to_);
     for (const LtsCandidate& candidate : find.candidates)
-        if (candidate.peak > peaks_through_ && (!cut_ || candidate.peak <= to_))
+        if (candidate.peak > peaks_through_ && candidate.peak < peak_end_)
             found.push_back(candidate);
     peaks_through_ = std::max(peaks_through_, find.peaks_through);
 }
 
 void LtsWindowScan::endBefore(SampleTime at) {
-    if (at - 1 >= to_) return;
-    to_ = at - 1;
-    cut_ = true;
+    to_ = std::min(to_, at - 1);
+    peak_end_ = std::min(peak_end_, at);
 }
 
 bool LtsWindowScan::complete() const {
     return finished_ || to_ < from_ ||
-           peaks_through_ >= to_ + static_cast<SampleTime>(phy::kDesignDelaySamples);
+           peaks_through_ >=
+               std::min(to_ + static_cast<SampleTime>(phy::kDesignDelaySamples), peak_end_ - 1);
 }
 
 SampleTime LtsWindowScan::keepFrom() const {

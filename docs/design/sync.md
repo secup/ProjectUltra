@@ -706,8 +706,9 @@ reported once. A window is complete only once its peaks are decided through `to 
 an origin at its end can still be placed by a later, stronger path (Codex on #357: a two-path
 descriptor whose peak lay past the window's end was lost between 1024-sample blocks). A window
 ended early (a new call) keeps only the bursts wholly before the cut (`endBefore`): a peak from the
-cut on is the new frame's, since two bursts do not overlap on one channel, so no late peak is placed
-at a cut's end. A retained candidate
+cut on is the new frame's, since two bursts do not overlap on one channel. The cut is an exclusive
+peak limit kept apart from the origin's, so it holds even when it falls inside the D peaks past the
+window's end (Codex on 93b65985). A retained candidate
 whose origin lies in the window is charged one descriptor read; the descriptor's CRC under the
 call's key refuses a false one.
 
@@ -716,9 +717,12 @@ path. On Poor the strongest can be the second, 96 samples late, which a CP of 12
 cannot hold. The origin is therefore the earliest start in `[t_peak - D, t_peak]` (D the design
 delay) whose single-symbol pair passes a per-start significance test of the same null law (a path
 that is there). A peak up to D past the window's last start whose earlier path faded below that
-test is placed at the last start: by the window's definition its first arrival lies in
-`[t_peak - D, to]`, a read at `to` holds every path inside the CP, and the threshold already counts
-those peaks. Until 2026-12-18 such a peak placed its origin at itself, past the window, and was
+test is placed at the last start: by the window's definition its first arrival F lies in
+`[t_peak - D, to]`, and the threshold already counts those peaks. The read is exact for F = `to`
+(the end-of-window case the cost trial measures). For an earlier F it lies between F and the
+strongest path, never later than the peak an unresolved first path reads at anywhere in a window;
+the reader's tolerance is `[-8, +24]` samples about F at the design delay (CP 128, advance 24), so a
+faded path more than 24 samples before `to` is read late (Codex on 93b65985). Until 2026-12-18 such a peak placed its origin at itself, past the window, and was
 dropped: the S7 cost rerun lost up to 47 % of the fading bursts it placed at the window's end, at any SNR. The chirp's
 lock error (Chirp lock error, measured) is the bar: structure acquisition must be no worse on Good,
 Moderate and Poor.
