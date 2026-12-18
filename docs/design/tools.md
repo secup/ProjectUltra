@@ -1750,6 +1750,51 @@ geometry. Report up and down clusters separately. For zero pairs in t hours the
 one-sided 95% Poisson upper rate is −ln(0.05)/t. This stationary noise model
 excludes interference and impulsive noise.
 
+## s7_placement
+
+One station-rendered wideband burst per seed, a chirpless descriptor and two distinct DATA
+blocks. The same padded recording and block phase serve all eight reply windows. The synthetic
+call uses stations 1 and 2, call sequence 1, base and epoch zero. The transmitter holds unit
+PEP. Divide the real taps at delays 0 and 96 by their Euclidean norm before the common dial
+offset. The pairs are (1, 0), (0.45, 0.636) and (0.19, 0.636) for single, resolved and weak.
+Noise refers to transmitted PEP over 3 kHz as in sync_cost. No fading or clock error.
+
+An example outside the study, and the positive ends followed by the early control
+
+```
+s7_placement --geometry wide --order down-up --tx-clip station --members 2 --rung 4 \
+  --snr-db 40 --dial-hz 7.3 --clock-ppm 0 --prior-error-hz 4 --tap-set single \
+  --window-starts 72961 --end-offsets 0,24,25,48,72,96,36480,-115 \
+  --seed 1 --histories 1 --outcomes example.csv
+```
+
+For rungs 4, 7 and 13, priors 0 and +4 Hz off, give each window a fresh `rx::ChirplessBurst`
+and prior pool. The prior has the chirp's phantom bound. Advance at the receiver's step with
+no competing chirps or cuts. This isolates placement from arbitration. Receiver CPU includes
+preparation and the read loop. Total CPU also includes rendering, filtering, the independent
+trace, scoring and CSV output. Times are process CPU seconds per window on this host.
+
+Each row identifies the seed, real input fingerprint, input-clock first arrival F, window
+and end relative to F. The analytic delay is removed once. A second production scan checks
+the cumulative candidate count at every search step. Descriptor attempts form the ordered
+prefix counted by the reader, including refused attempts with no event. A discrepancy fails
+the run. In each trace, entries are separated by `|`, fields by `:`.
+
+- Candidate fields are raw and supported peak offsets from F, supported score, origin minus F,
+  endpoint stand-in flag and descriptor read flag. Counts include primaries and retries for
+  these descriptor attempts, and member-zero hypotheses.
+- Event fields are H (descriptor) or D (DATA), member index, accepted flag, event start minus F
+  and final flag. The recovered hypothesis can move this start. Seen counts include failures.
+  Exact requires one event in the slot and accepted bytes matching that slot. Report duplicates,
+  wrong acceptances and out-of-range members separately. Include misses in the denominator.
+- Read attribution uses the raw maximum. Pair means inside a main lobe of either possible tap,
+  ghost means the same one symbol away, noise means the entire pair precedes the transmitted
+  samples. Other offsets remain unclassified. Inspect all control reads, including refusals.
+  An ambiguous trace gives no clean exclusion. The control bounds a centred maximum only.
+
+`--self-test` pins displaced maxima for three first-path gains, a centred read, the negative
+control, byte mismatches and duplicates. The CSV test checks the paired windows and bad inputs.
+
 ## render_bound
 
 S4a's measurement of T (engine.md, Turn timing): how long after a key-down's decision its frames
