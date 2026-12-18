@@ -480,7 +480,8 @@ add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_ac
                                    ../tests/tools/test_audit.cpp ../tests/tools/test_sent_data.cpp
                                    ../tests/tools/test_write_timeline.cpp
                                    ../tests/tools/test_study_call.cpp
-                                   ../tests/tools/test_sweep_paths.cpp)
+                                   ../tests/tools/test_sweep_paths.cpp
+                                   ../tests/tools/test_sweep_calls.cpp)
 target_include_directories(test_transfer_sweep PRIVATE ${CMAKE_SOURCE_DIR}/tests)
 target_link_libraries(test_transfer_sweep PRIVATE transfer_sweep_calls)
 ultra_apply_standards(test_transfer_sweep)

@@ -3,11 +3,9 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
-#include <initializer_list>
 #include <numbers>
 #include <span>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "base/units.hpp"
@@ -16,10 +14,8 @@
 #include "sim/path.hpp"
 #include "sweep_common/options.hpp"
 #include "sweep_common/stations.hpp"
-#include "tools/live_call.hpp"
 #include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/run.hpp"
-#include "transfer_sweep/trace.hpp"
 
 namespace ultra::sweep {
 
@@ -71,34 +67,6 @@ struct CellAir {
         : air(airOf(cell, clients, seed)) {}
     sim::Air air;
 };
-
-// The answerer's pick reaches the caller before its first DATA. Compare the logged key-down to
-// both runs, including the one that kept no station log.
-void checkAutomaticStart(const TransferResult& result, const TransferResult& plain,
-                         std::span<const Record> log) {
-    const auto sent = std::ranges::find(log, Observation::DataSent, &Record::kind);
-    CHECK(sent != log.end());
-    if (sent == log.end()) return;
-    CHECK(sent->station == 'B' && isOfdm(sent->rung));
-    for (const TransferResult* call : {&result, &plain}) {
-        CHECK(call->calls.size() == 1 && call->calls.front().same_setup);
-        CHECK(call->start.picked_rung == sent->rung);
-        CHECK(call->start.first_sent_rung == sent->rung);
-    }
-}
-
-// The same call with and without the trace. FrameSent counts key-downs, the cards time them.
-void checkAirtime(const TransferResult& result, const TransferResult& plain) {
-    CHECK(plain.delivered && result.elapsed_s == plain.elapsed_s);
-    CHECK(result.sender_keydowns == plain.sender_keydowns);
-    CHECK(result.receiver_keydowns == plain.receiver_keydowns);
-    CHECK(result.calls.size() == 1 && plain.calls.size() == 1);
-    if (result.calls.size() != 1 || plain.calls.size() != 1) return;
-    const auto& call = result.calls.front();
-    CHECK(call.airtime_caller_s > 0.0 && call.airtime_callee_s > 0.0);
-    CHECK(call.airtime_caller_s == plain.calls.front().airtime_caller_s);
-    CHECK(call.airtime_callee_s == plain.calls.front().airtime_callee_s);
-}
 
 constexpr SampleTime kQuarterSecond = 12'000;  // a whole number of the paths' 48-sample level steps
 
@@ -278,136 +246,6 @@ ULTRA_TEST(aSweepFadePreservesTheStationaryLawAndCorrelationTime) {
         product += (points[i].db - mean) * (points[i - kTau].db - mean);
     const double correlation = product / (n - kTau) / (sd * sd);
     CHECK_NEAR(correlation, std::exp(-1.0), 4.0 * std::sqrt((1.0 + std::exp(-2.0)) / effective));
-}
-
-ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
-    if (skipLiveCall()) return;
-    Plan plan;
-    // Four KiB spans the first window and needs fewer turns if the climb takes effect.
-    plan.cell.file_bytes = 4096;
-    plan.cell.timeout_s = 300.0;
-    const Options options{{"arm", "hold"}, {"rung", "4"},    {"out", "unused"},
-                          {"wish", "1:5"}, {"snr-db", "25"}, {"direction", "ba"}};
-    CHECK(!configureCalls(plan, options));
-    CHECK(!configureCells(plan, options));
-    CHECK(plan.cells.size() == 1);
-    if (plan.cells.size() != 1) return;
-    const auto& scripted = plan.cells.front();
-    CHECK(!scripted.ofdm_rate && !scripted.receiver_commands && scripted.wishes.size() == 1);
-    Plan commands;
-    CHECK(!configureCalls(commands, {{"arm", "commands"}, {"rung", "4"}, {"out", "unused"}}));
-    CHECK(commands.cell.ofdm_rate && commands.cell.receiver_commands);
-    TransferCell hold = scripted;
-    hold.wishes.clear();
-    const auto a = runTransfer(hold, 1001);
-    std::vector<Record> log;
-    const auto b = runTransfer(scripted, 1001, &log);
-    CHECK(a.delivered && b.delivered);
-    CHECK(a.start.picked_rung == kNoRung && a.start.first_sent_rung == RungCode{4});
-    CHECK(b.start.picked_rung == kNoRung && b.start.first_sent_rung == RungCode{4});
-    CHECK(a.connected_s == b.connected_s);
-    CHECK(b.sender_ack_windows < a.sender_ack_windows);
-
-    // On this clean path every burst's descriptor reaches A, including the change B made.
-    std::vector<RungCode> sent;
-    std::vector<RungCode> heard;
-    for (const Record& record : log) {
-        if (record.kind == Observation::DataSent) {
-            CHECK(record.station == 'B');
-            sent.push_back(record.rung);
-        } else if (record.kind == Observation::Descriptor) {
-            CHECK(record.station == 'A');
-            heard.push_back(record.rung);
-        } else {
-            CHECK(record.rung == kNoRung);
-        }
-    }
-    CHECK(!sent.empty() && sent.front() == RungCode{4} && sent.back() == RungCode{5});
-    CHECK(heard == sent);
-}
-
-// --direction ba: B calls A and sends the file. Each card is half the offset off, B fast, so the
-// sender's verdict reads on B's clock.
-// The hold arm reaches the receiver's station (Codex on #348): on a clean 25 dB call from rung 3,
-// the first ACK commands rung 4 in the commands arm and nothing in hold. The scripted climb above
-// cannot tell: its script acts with the receiver's commands off or on. The CLI forces a whole
-// call's start only on an OFDM rung (auto may start robust, at the answerer's pick), so the plan is
-// configured at rung 4 and the robust start set on its cell.
-ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
-    if (skipLiveCall()) return;
-    for (const std::string_view arm : {std::string_view{"hold"}, std::string_view{"commands"}}) {
-        Plan plan;
-        plan.cell.file_bytes = 150;
-        plan.cell.timeout_s = 120.0;
-        const Options options{{"arm", std::string(arm)},
-                              {"rung", "4"},
-                              {"snr-db", "25"},
-                              {"direction", "ba"},
-                              {"out", "unused"}};
-        CHECK(!configureCalls(plan, options));
-        CHECK(!configureCells(plan, options));
-        CHECK(plan.cells.size() == 1);
-        if (plan.cells.size() != 1) continue;
-        TransferCell cell = plan.cells.front();
-        cell.first_rung = RungCode{3};
-        const TransferResult run = runTransfer(onSeed(cell, 1001), 1001);
-        CHECK(run.delivered);
-        const auto ack = std::ranges::find_if(run.receiver_trace, [](const engine::CallTrace& r) {
-            return r.kind == engine::TraceKind::AckSent;
-        });
-        CHECK(ack != run.receiver_trace.end());
-        if (ack == run.receiver_trace.end()) continue;
-        CHECK(ack->word_set);
-        CHECK(ack->word.rung == (arm == "hold" ? kNoRung : RungCode{4}));
-    }
-}
-
-ULTRA_ISOLATED_TEST(theFileGoesFromBToAWhenBSends) {
-    if (skipLiveCall()) return;
-    TransferCell base;
-    base.radios.clock_ppm = 100.0;
-    base.file_bytes = 150;
-    base.timeout_s = 120.0;  // three times the ~37 s such a call takes from A (16.7 s to connect)
-    base.first_rung = kNoRung;  // let A pick on the Connect sent by B
-    const auto cells = cellsOf({{"snr-db", "15"}, {"direction", "ba"}}, base);
-    CHECK(cells.size() == 1 && cells.front().sender == 1);
-    if (cells.size() != 1) return;
-    std::vector<Record> log;
-    const TransferResult result = runTransfer(cells.front(), 1001, &log);
-    CHECK(result.delivered);
-    const auto plain = runTransfer(cells.front(), 1001);
-    checkAutomaticStart(result, plain, log);
-    checkAirtime(result, plain);
-    // Each event's stations, by its kind: B called and sent, A took the file.
-    const auto stations = [&log](Observation kind) {
-        std::vector<char> found;
-        for (const Record& record : log)
-            if (record.kind == kind) found.push_back(record.station);
-        return found;
-    };
-    const auto callers = stations(Observation::Calling);  // a CONNECT and any retries
-    CHECK(!callers.empty() && std::ranges::count(callers, 'B') == std::ssize(callers));
-    CHECK(stations(Observation::FileSent) == std::vector<char>{'B'});
-    CHECK(stations(Observation::FileReceived) == std::vector<char>{'A'});
-    const auto sent = std::ranges::find(log, Observation::FileSent, &Record::kind);
-    if (sent != log.end()) {
-        CHECK(result.sent_s == airSeconds(sent->at, 50.0));
-    }
-    // The result names the roles: its sender's counts are B's records, its receiver's A's. Only
-    // the sender hears ACK windows, so read by station its count would be A's, none.
-    const auto count = [&stations](char station, std::initializer_list<Observation> kinds) {
-        std::ptrdiff_t found = 0;
-        for (const Observation kind : kinds)
-            found += std::ranges::count(stations(kind), station);
-        return found;
-    };
-    CHECK(result.sender_keydowns == count('B', {Observation::Sent, Observation::DataSent}));
-    CHECK(result.receiver_keydowns == count('A', {Observation::Sent, Observation::DataSent}));
-    CHECK(stations(Observation::DataSent) == std::vector<char>{'B'});
-    CHECK(result.sender_ack_windows > 0 &&
-          result.sender_ack_windows == count('B', {Observation::Answered, Observation::Rejected,
-                                                   Observation::Missed, Observation::Late}));
-    CHECK(result.sender_ack_answered == count('B', {Observation::Answered}));
 }
 
 }  // namespace ultra::sweep
