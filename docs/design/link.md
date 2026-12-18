@@ -933,14 +933,23 @@ holding the turn).
     to session's Disconnect attempts, then ends the call as a lost Disconnect does today.
 - **The grant is bounded** (Codex). A grantee keys unanswered only within its grant: its first
   key-down, then link's retries, all inside the grant's span, fixed by the turn's rung (the longest
-  burst at it, or the Ident) and both deaf-afters: the answer envelope, its first key-down, its
-  reply window and one retry with its own window. A grantee that has heard no answer from the
-  granter when the span ends goes silent and listens: it cannot extend the grant on its own. Once
-  the granter answers any of its bursts, the turn runs on link's rules as any transfer does.
+  burst at it, or the Ident) and both deaf-afters: the answer envelope (`kMaxAnswerLateness` plus
+  the detector's report lag), its first key-down, its reply window and one retry with its own
+  window. A grantee that has heard no answer from the granter when the span ends goes silent and
+  listens: it cannot extend the grant on its own. Once the granter answers any of its bursts, the
+  turn runs on link's rules as any transfer does.
 - **Reclaiming.** The granter honours the whole span even when it heard nothing, a missed head
   included. Only after the span, plus the grantee's deaf-after and guard, does it re-send TurnOver
-  (the same turn number), up to session's Disconnect attempts, then end the call as a lost
-  Disconnect does today. No re-send can meet a retry, because the grantee keys none past the span.
+  (the same turn number). No re-send can meet a retry, because the grantee keys none past the
+  span: this holds whatever the granter could hear, a tail shorter than W or a deep fade included.
+  - **Listen before the re-send** (Mac) stays as a second guard: the granter keys a re-sent
+    TurnOver only when its carrier sense (M7) finds the channel idle. It catches what the span
+    does not model (another station, a grantee outside the protocol) and costs nothing.
+  - **A TurnOver heard by the turn's holder** means its peer heard none of its bursts. The holder
+    keeps the turn only within its span; past it, it is already silent and takes the TurnOver as
+    a fresh grant (the turn number tells a duplicate).
+  - The re-sends are bounded (session's Disconnect attempts), then the granter ends the call as a
+    lost Disconnect does today. A grantee that took the turn ends on the link-lost timer.
 - **Option, priced later.** The final Ack and the TurnOver in one key-down would save a T/R
   turnaround. rx must read both from one key-down.
 
