@@ -17,7 +17,9 @@
 //   jobs are half the logical cores for OFDM. Whole calls also take [--snr-ba-db S[,S...]] (B to A;
 //   default each cell's --snr-db),
 //   [--direction ab|ba[,...]] (who sends the file, default ab), and [--level T:DB[,T:DB...]]
-//   [--level-ba T:DB[,...]] (dB added over air time, both ways unless --level-ba).
+//   [--level-ba T:DB[,...]] (dB added over air time, both ways unless --level-ba), and
+//   [--ofdm-window N] (both stations cap every OFDM burst at N members, the W measurement's seam;
+//   summary.csv's ofdm_window column).
 //
 // One markdown table row per SNR. A row short of --require N delivered seeds exits 3; a malformed
 // command line exits 2, naming what it refuses.
@@ -324,7 +326,7 @@ int run(const std::vector<std::string>& args) {
         "snr-db", "fading",    "dial-hz",   "clock-ppm", "vox",      "file-bytes",     "seeds",
         "seed",   "jobs",      "timeout-s", "require",   "arm",      "rung",           "geometry",
         "out",    "snr-ba-db", "direction", "level",     "level-ba", "short-attempts", "contention",
-        "cell",   "outcomes",  "slow-fade", "wish",      "timeline"};
+        "cell",   "outcomes",  "slow-fade", "wish",      "timeline", "ofdm-window"};
     const std::optional<Options> options = parseOptions(args, known);
     const std::variant<Plan, Refusal> plan =
         options ? planOf(*options)

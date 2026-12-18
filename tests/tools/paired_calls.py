@@ -14,7 +14,7 @@ import sys
 
 
 SETTINGS = ("channel", "geometry", "initial_rung", "file_bytes", "peak", "dial_hz",
-            "clock_ppm", "keying", "timeout_samples", "first_seed", "seeds", "trace",
+            "clock_ppm", "keying", "timeout_samples", "ofdm_window", "first_seed", "seeds", "trace",
             "occupied_hz", "raw_bps", "shannon_bps")
 # A cell beyond its A-to-B SNR: who sends, the B-to-A SNR and each way's level script.
 CELL = ("direction", "snr_ba_db", "level_ab", "level_ba")

@@ -107,7 +107,7 @@ def check_settings(a, b):
             "wrong policies")
     require(measurements(a) == measurements(b), "different summaries")
     require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples",
-             *CELL} <= a.keys(), "missing radio or cell settings, rerun both arms")
+             "ofdm_window", *CELL} <= a.keys(), "missing radio or cell settings, rerun both arms")
     require(a["direction"] in SENDERS, "unknown direction")
     require(a["geometry"] == "wide" and a["trace"] == "station_only" and
             a["keying"] in ("ptt", "vox") and 0 < float(a["peak"]) < math.inf and

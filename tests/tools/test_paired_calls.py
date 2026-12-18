@@ -36,7 +36,8 @@ def fixture(root, arm, cells=((3, "ab"), (12, "ab"))):
         summary.append(dict(arm=arm, policy=policy, channel="good",
                             trace="station_only", initial_rung=4, file_bytes=16,
                             geometry="wide", peak=0.5, clock_ppm=0, dial_hz=0, keying="ptt",
-                            timeout_samples=9600000, occupied_hz=2765.625, raw_bps=1229,
+                            timeout_samples=9600000, ofdm_window=13, occupied_hz=2765.625,
+                            raw_bps=1229,
                             shannon_bps=4596 if snr == 3 else 11575, first_seed=1001, seeds=9,
                             **cell))
         for seed, seconds in enumerate(SECONDS, 1001):
