@@ -58,7 +58,7 @@ std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulatio
     std::vector<std::uint8_t> content(content_bytes);
     wire::packControl(frame, content);
     std::vector<std::uint8_t> block(content_bytes + wire::kCrcBytes);
-    wire::sealInfoBlock(content, wire::callPairKey(frame.from, frame.to, callee_key), block);
+    wire::sealInfoBlock(content, wire::controlKey(frame, callee_key), block);
     TxFrame out{};
     out.modulation = modulation;
     out.air.resize(fec::airBytes(*spec));

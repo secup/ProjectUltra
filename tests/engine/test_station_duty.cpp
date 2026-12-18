@@ -15,6 +15,9 @@
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "session/call_control.hpp"
+#include "tx/control_tx.hpp"
+#include "wire/control_frame.hpp"
 
 namespace ultra::engine {
 
@@ -100,12 +103,19 @@ ULTRA_TEST(aFiftyPercentLimitWarnsOnceAndClears) {
 }
 
 // A limit whose longest key-down is shorter than a full burst: each DATA burst (about 18 s) is
-// reported, no shorter key-down is, and the transfer still goes as it would.
+// reported, and so is the closing Disconnect with its Ident behind it (two spread control frames,
+// longer than 10 s together); no shorter key-down is, and the transfer still goes as it would.
 ULTRA_TEST(aKeyDownPastTheLimitsLongestIsReported) {
     const Run free = transfer(std::nullopt);
     const Run limited = transfer(DutyLimit{.fraction = 1.0, .longest = SampleTime{10} * 48'000});
     CHECK(limited.delivered && limited.key_downs == free.key_downs);
-    CHECK(limited.data_bursts > 1 && limited.too_long == limited.data_bursts);
+    const SampleTime closing =
+        tx::robustFrameSamples(
+            Band::Wide, tx::kControlModulation,
+            tx::controlCode(tx::kControlModulation, wire::kShortContentBytes).air_bits) +
+        session::CallControl::longFrameSamples(Band::Wide);
+    CHECK(closing > SampleTime{10} * 48'000);
+    CHECK(limited.data_bursts > 1 && limited.too_long == limited.data_bursts + 1);
     CHECK(limited.exceeded == 0);
 }
 

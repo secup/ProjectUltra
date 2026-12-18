@@ -1,6 +1,7 @@
 // Control frames: round trips of every kind, the refusals, and the first-contact check. The pinned
 // bytes come from an independent Python implementation.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -158,7 +159,7 @@ ULTRA_TEST(everyKindRoundTrips) {
     ack.deaf_after_ms = 2550;
     ControlFrame frame = shortFrame(ack);
     CHECK(roundTrips(frame));
-    frame.body = Ident{callsignOf("VE2ABC")};
+    frame.body = Ident{callsignOf("VE2ABC"), std::nullopt};
     CHECK(roundTrips(frame));
     CHECK(roundTrips(shortFrame(ConnectNak{RefusalReason::NotListening})));
     CHECK(roundTrips(shortFrame(ModeChange{RungCode{5}, 2, -20.0F, ModeChangeReason::Operator})));
@@ -266,7 +267,7 @@ ULTRA_TEST(firstContactAcceptsOnlyACallToThisStation) {
     CHECK(!firstContactAccepts(sealed(misaddressed, callPairKey(call.from, b.me, b.key)), &b));
     // A long frame that is not a Connect.
     ControlFrame ident = call;
-    ident.body = Ident{callsignOf("VE2ABC")};
+    ident.body = Ident{callsignOf("VE2ABC"), callsignOf("W1AW")};
     CHECK(!firstContactAccepts(sealed(ident, callPairKey(call.from, b.me, b.key)), &b));
     // A short block.
     CHECK(!firstContactAccepts(
@@ -355,10 +356,45 @@ ULTRA_TEST(moreFieldsAreRefused) {
     Bytes bytes = packed(shortFrame(ack));
     bytes[22] = 4;  // channel verdict 4
     CHECK(!parseControl(bytes));
-    const ControlFrame ident = shortFrame(Ident{callsignOf("W1AW")});  // not the sender's callsign
+    const ControlFrame ident =
+        shortFrame(Ident{callsignOf("W1AW"), std::nullopt});  // not the sender's
     CHECK(!parseControl(packed(ident)));
     ack.answerer = callsignOf("W1AW");
     CHECK(!parseControl(packed(shortFrame(ack))));
+}
+
+// "VE2ABC TO W1AW": the peer's callsign (the addressee's) in bytes 19-28, or zero if unheard.
+ULTRA_TEST(anIdentNamesBothEnds) {
+    ControlFrame frame = shortFrame(Ident{callsignOf("VE2ABC"), callsignOf("W1AW")});
+    frame.to = hashOf("W1AW");
+    CHECK(roundTrips(frame));
+    const Bytes bytes = packed(frame);
+    std::array<std::uint8_t, kCallsignBytes> w1aw{};
+    packCallsign(callsignOf("W1AW"), w1aw);
+    CHECK(std::equal(w1aw.begin(), w1aw.end(), bytes.begin() + 19));
+    frame.body = Ident{callsignOf("VE2ABC"), callsignOf("K1ABC")};  // not the addressee
+    CHECK(!parseControl(packed(frame)));
+    frame.body = Ident{callsignOf("VE2ABC"), callsignOf("VE2ABC")};  // itself
+    frame.to = hashOf("VE2ABC");
+    CHECK(!parseControl(packed(frame)));
+    frame.body = Ident{callsignOf("VE2ABC"), std::nullopt};
+    frame.to = hashOf("W1AW");
+    CHECK(roundTrips(frame));
+    const Bytes unnamed = packed(frame);
+    CHECK(std::all_of(unnamed.begin() + 19, unnamed.end(), [](std::uint8_t b) { return b == 0; }));
+    Bytes malformed = unnamed;
+    malformed[30] = 1;  // past the callsign fields
+    CHECK(!parseControl(malformed));
+}
+
+// An Ident is sealed under the public key, every other control frame under its call's.
+ULTRA_TEST(onlyAnIdentIsSealedUnderThePublicKey) {
+    ControlFrame frame = shortFrame(Ident{callsignOf("VE2ABC"), callsignOf("W1AW")});
+    frame.to = hashOf("W1AW");
+    const std::uint32_t callee = stationOf("W1AW").key;
+    CHECK(controlKey(frame, callee) == publicKey());
+    frame.body = Disconnect{};
+    CHECK(controlKey(frame, callee) == callPairKey(frame.from, frame.to, callee));
 }
 
 }  // namespace ultra::wire

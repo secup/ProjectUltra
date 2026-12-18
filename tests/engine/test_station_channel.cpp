@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -15,12 +16,16 @@
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
 #include "engine/station_pair.hpp"
+#include "phy/ofdm.hpp"
 #include "rx/ack_receiver.hpp"
+#include "rx/data_shape.hpp"
 #include "rx/prior_pool.hpp"
 #include "rx/robust_receiver.hpp"
 #include "session/call_control.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
+#include "tx/ofdm_burst.hpp"
 #include "tx/tx_job.hpp"
 
 namespace ultra::engine {
@@ -133,6 +138,16 @@ const StationEvent* descriptorAfter(const Station& station, SampleTime start) {
     return nullptr;
 }
 
+// The places of an anchored burst at kFirst, from its anchor's start (the evidence's start).
+sync::OfdmBurstPlaces placesOfFirst() {
+    const std::size_t window = dataWindow(Band::Wide, kFirst);
+    const std::optional<phy::OfdmShape> shape =
+        phy::ofdmShape(phy::kWideOfdm, kFirst, rx::ofdmDataCode(*rungOfCode(kFirst)).air_bits);
+    CHECK(shape.has_value());
+    if (!shape) return {};
+    return tx::ofdmBurstLayout(*shape, window, true).places;
+}
+
 }  // namespace
 
 ULTRA_TEST(aRedialWhileClosingReadsTheNewDescriptorLikeAFreshStation) {
@@ -144,7 +159,12 @@ ULTRA_TEST(aRedialWhileClosingReadsTheNewDescriptorLikeAFreshStation) {
     const StationEvent* first = descriptorAfter(b, 0);
     CHECK(first != nullptr);
     if (!first) return;
-    const SampleTime trained = first->evidence.start;
+    // The redial's descriptor must arrive while B still holds the old call's frames, or a fresh
+    // reading would be trivial: B keeps each frame rx::kPriorMemoryS from its own start, and the
+    // newest it decoded is the old burst's last member.
+    const sync::OfdmBurstPlaces places = placesOfFirst();
+    const SampleTime trained =
+        first->evidence.start + static_cast<SampleTime>(places.memberStart(places.members - 1));
 
     // The reference station hears silence until the redial, then exactly B's
     // capture. Run its clock to the same sample without transmitting on the air.
@@ -156,7 +176,10 @@ ULTRA_TEST(aRedialWhileClosingReadsTheNewDescriptorLikeAFreshStation) {
     CHECK(a.core.sendFile(station_pair::fileOf(100, 7)));
     CHECK(a.core.call(station_pair::callsignOf("W1AW")));
     const SampleTime expiry = trained + samplesFromSeconds(rx::kPriorMemoryS);
-    while (!descriptorAfter(b, redial) && air.at < expiry) {
+    // History is queried at the descriptor's start, while B holds its newest frame. The burst
+    // containing it may finish after expiry, so allow its report to arrive and check the air time
+    // below.
+    while (!descriptorAfter(b, redial) && air.at < expiry + kMaxBurstSamples) {
         step(a, b, air, air.level);
         (void)fresh.core.period(b.heard, fresh.played);
         fresh.poll();
@@ -167,7 +190,8 @@ ULTRA_TEST(aRedialWhileClosingReadsTheNewDescriptorLikeAFreshStation) {
     const StationEvent* cold = descriptorAfter(fresh, redial);
     CHECK(next && cold);
     if (!next || !cold) return;
-    CHECK(next->evidence.start < expiry);
+    // History is asked for at the descriptor's start, the anchor's length after the evidence's.
+    CHECK(next->evidence.start + static_cast<SampleTime>(places.anchor_samples) < expiry);
     CHECK(next->evidence.start == cold->evidence.start);
     CHECK(std::isfinite(next->evidence.bit_information));
     CHECK(next->evidence.bit_information == cold->evidence.bit_information);

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 
@@ -46,9 +47,9 @@ struct CallSettings {
     // kNoRung, the default: the answerer picks (rate's connect pick), kFirstDataRung where it
     // cannot.
     RungCode data_rung = kNoRung;
-    // Short calls tried before the full Connect series (session.md, A short call): 0, full only,
-    // until the signature detector is gated; the target is 1, pending the owner. Any short step
-    // that fails goes straight to the full Connect.
+    // Short calls tried before the full Connect series (session.md, A short call): 0 here, full
+    // only, for session's own tests; a station's default is one (engine::StationSettings). Any
+    // short step that fails goes straight to the full Connect.
     int short_attempts = 0;
     // The full rate of a rung (rate's LadderRate entry) given the caller's deaf-after (its Connect
     // or frame 3 announces it; the engine's turn arithmetic): the answerer's pick reads it, rate's
@@ -106,6 +107,10 @@ struct AnswerWindow {
 struct Sent {
     SampleTime frame_end;
     SampleTime hears_again;
+    // Every sample of its frames played: no fault, no stop short. Only a whole frame carrying the
+    // callsign identifies the station.
+    bool whole = true;
+    SampleTime planned_end = 0;  // a peer may time its reply from the whole key-down even if cut
 };
 
 enum class CallState : std::uint8_t { Idle, Calling, Answered, Connected };
@@ -176,28 +181,32 @@ struct DataSetup {
 };
 
 // Reports arrive in the order jobs were taken, exactly once each (audio::Playout's order). A report
-// of a job from an earlier exchange (a call or an answer since ended) only keeps that order.
+// of an ended exchange still determines identification and the peer's possible reply turn.
 class CallControl {
    public:
     explicit CallControl(const CallSettings& settings);
 
     void takeCalls(bool on);
-    // Calls `peer` (Idle only), on spread.
+    // Calls `peer` (Idle only), on spread. An equal address fails before any transmission.
     void call(const wire::Callsign& peer);
-    // Ends the call: a Disconnect once the peer hears again if it was connected; work not yet
-    // taken is dropped.
+    // Ends the call: a Disconnect once the peer hears again if it was connected, with this
+    // station's Ident behind it on the same key-down; work not yet taken is dropped. A station not
+    // yet connected identifies if it owes it (session.md, Identification).
     void hangUp();
     // The queued Disconnect (one a hang-up left, not yet taken) keys no earlier than `not_before`.
     // The engine holds it while a DATA burst it committed is on the air and its end unknown, then
     // sets the peer's latest possible answer's end (Codex on f6541dd6). Jobs behind it wait.
     void retimeDisconnect(SampleTime not_before);
-    // The queued Disconnect is not needed (the peer's own Disconnect ended its call): it goes.
+    // The queued Disconnect is not needed (the peer's own Disconnect ended its call, or the peer
+    // gave it up): it goes, and with it its Ident, so this station identifies alone if it owes it.
     void dropDisconnect();
-    // `peer` just transmitted and is deaf until `free_at`: every job to it, queued now or later,
-    // keys no earlier (a redial one control step after its Disconnect too; Codex on 0794985f).
-    void holdJobsUntil(wire::StationHash peer, SampleTime free_at);
-    // Whether a queued job other than a Disconnect waits (a held teardown aside, work remains).
-    bool jobsBesidesDisconnect() const;
+    // A key-down of the engine's (DATA, an ACK) reached the air: it carried no callsign, so this
+    // station owes an Ident at the end of the call.
+    void keyedWithoutCallsign() { owes_ident_ = true; }
+    // Air still owed to a previous turn, even across a redial to another station.
+    void holdJobsUntil(SampleTime free_at) { air_free_at_ = std::max(air_free_at_, free_at); }
+    // A held Disconnect never keys, but dropping it may release an Ident or a redial.
+    bool closingWork() const;
 
     void heard(const Heard& heard);
     // A call addressed to this station (rx expects one while takesSignatureCalls()), or the
@@ -209,6 +218,13 @@ class CallControl {
     // The next job's not_before, if one waits. A job stays revocable (hang-up, an answer, a new
     // exchange) until taken, so the engine takes it only when its transmitter would key it.
     std::optional<SampleTime> nextJobAt() const;
+    // The wire's longest control frame on `band`'s air: a long frame (Connect, ConnectAck, Ident).
+    static SampleTime longFrameSamples(Band band);
+    // When the key-down of a Disconnect heard ending at `end` ends: its sender's Ident follows it,
+    // on the call's band.
+    SampleTime disconnectKeyDownEnd(SampleTime end) const {
+        return end + longFrameSamples(settings_.band);
+    }
     // When the peer hears again after the latest frame heard from it (its end, its announced
     // deaf-after, the guard): link's first data burst after Connected keys no earlier.
     SampleTime peerFreeAt() const { return peer_free_at_; }
@@ -267,6 +283,7 @@ class CallControl {
         tx::TxJob job;
         std::optional<wire::ControlCode> code;
         wire::StationHash to;
+        bool teardown = false;  // a Disconnect or a closing Ident: survives its exchange's end
     };
     struct Taken {
         ControlJob kind;
@@ -291,8 +308,13 @@ class CallControl {
     void timeOut(SampleTime deadline, SampleTime decided_through);  // the deadline that ran out
     void emit(CallEventKind kind);
     void publishSetup(CallRole role);
-    void queue(ControlJob kind, const wire::FrameBody& body, SampleTime not_before,
-               std::optional<wire::ControlCode> code = std::nullopt);
+    void encodingFailed();
+    // A job of `bodies`' frames, in order, on one key-down. False ends the exchange.
+    bool queue(ControlJob kind, std::initializer_list<wire::FrameBody> bodies,
+               SampleTime not_before, std::optional<wire::ControlCode> code = std::nullopt);
+    // The call ended: this station identifies, no earlier than `not_before`, if it keyed since
+    // its callsign was last on the air and no Ident is already queued to do it.
+    void identifyAtEnd(SampleTime not_before);
     // The short call (call_short.cpp).
     void sendCallSignature(SampleTime not_before);
     void onCallSignature(const HeardSignature& heard);
@@ -302,9 +324,12 @@ class CallControl {
     void onShortConnectAck(const Heard& heard);
     void endShort();
     void becomeAnswerer();
-    void identify();
+    void identify(const wire::Callsign& peer);
+    wire::Ident ident() const { return wire::Ident{settings_.me, peer_callsign_}; }
     void drawSeq();
-    void shortSent(ControlJob kind, const Sent& sent);
+    void shortSent(const Taken& taken, const Sent& sent);
+    SampleTime calleeIdentOver(SampleTime answer_end, SampleTime deaf_after) const;
+    void leaveReplyTurn();
     // The latest start of the peer's reply to a frame this station sent (link::replyWindow): past
     // the later of when it hears again and the deaf-after it announced, at this call's slack.
     SampleTime replyLatest(const Sent& sent, SampleTime announced) const;
@@ -320,14 +345,20 @@ class CallControl {
     // its sender hears again: a long frame, then the wire's longest deaf-after (the sender's is
     // unknown, unheard).
     SampleTime missedAnswerOver(SampleTime deadline) const;
-    SampleTime longFrameSamples() const;  // the wire's longest control frame on the call's air
 
     CallSettings settings_;
     wire::StationHash me_;
     std::uint32_t own_key_;                 // callsignKey(settings.me)
     std::uint32_t callee_key_;              // the call's callee: set by call() and by every answer
     std::optional<wire::Callsign> called_;  // the callsign this station called, while it calls
-    SampleTime announced_;                  // the deaf-after as the frames carry it (whole 10 ms)
+    // This station keyed since its callsign was last on the air (a signature, a short frame, a
+    // Disconnect alone, DATA, an ACK): it identifies when its call ends. Read from the reports,
+    // in air order.
+    bool owes_ident_ = false;
+    // The peer's callsign once this station knows it: the one it called, or the one the peer
+    // proved (its Connect, ConnectAck or Ident). An Ident names it.
+    std::optional<wire::Callsign> peer_callsign_;
+    SampleTime announced_;  // the deaf-after as the frames carry it (whole 10 ms)
     std::uint64_t rng_;
     bool taking_calls_ = false;
     // The peer's callsign is proven: a long frame of the exchange carried it (wire refuses one
@@ -339,13 +370,12 @@ class CallControl {
     wire::StationHash peer_ = wire::kNoStation;
     std::uint16_t seq_ = 0;
     int attempt_ = 0;
-    std::optional<SampleTime> deadline_;  // Calling: the ConnectAck's chirp starts by then
-    std::optional<SampleTime> retry_at_;  // Calling: the back-off's retry, not yet queued
-    SampleTime last_peer_start_ = -1;     // the latest frame heard from the peer this exchange
-    SampleTime peer_free_at_ = 0;         // the peer hears again (its last frame + deaf-after)
-    // A station deaf after a frame outside any exchange (holdJobsUntil): jobs to it wait.
-    wire::StationHash deaf_peer_{};
-    SampleTime deaf_peer_until_ = 0;
+    std::optional<SampleTime> deadline_;     // Calling: the ConnectAck's chirp starts by then
+    std::optional<SampleTime> retry_at_;     // Calling: the back-off's retry, not yet queued
+    SampleTime last_peer_start_ = -1;        // the latest frame heard from the peer this exchange
+    SampleTime peer_free_at_ = 0;            // the peer hears again (its last frame + deaf-after)
+    SampleTime air_free_at_ = 0;             // independent of the current peer, exchange and queue
+    SampleTime callee_ident_until_ = 0;      // only if abandoning a short attempt
     SampleTime peer_deaf_after_ = 0;         // as the peer's latest frame announced it
     bool setup_published_ = false;           // this exchange's DataSetup
     std::optional<SampleTime> connect_end_;  // Calling: our latest Connect's end on the air

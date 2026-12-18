@@ -11,6 +11,7 @@
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "link/turn_timing.hpp"
+#include "session/call_control.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
 #include "wire/control_frame.hpp"
@@ -47,7 +48,9 @@ void checkHeldDisconnect(RungCode rung) {
     // CONNECT, the already playing burst and DISCONNECT.
     const auto mine = transmissions(caller);
     CHECK(mine.size() == 3 && caller.sent_at.size() == 3);
-    CHECK(peer.sent == 2);
+    CHECK(peer.sent == 3);  // ConnectAck, DATA ACK, closing Ident
+    CHECK(peer.controls_sent.size() == 2 &&
+          peer.controls_sent.back().control == session::ControlJob::Ident);
     if (mine.size() != 3 || caller.sent_at.size() != 3) return;
     const SampleTime end = caller.sent_at[1];
     // firstBurstStart finds the first nonzero sample. The burst may start in silence.
@@ -55,11 +58,13 @@ void checkHeldDisconnect(RungCode rung) {
     const auto window = link::replyWindow(end, announcedBy(caller));
     const SampleTime ack_end = window.latest + tx::ackShapeFor(rung).rendered_samples;
     const SampleTime bound = link::replyNotBefore(ack_end, announcedBy(peer));
-    // Count back from the exclusive frame end to include any leading silence.
+    // Count back from the exclusive frame end to include any leading silence: the Disconnect, then
+    // the caller's Ident behind it on the same key-down.
     const auto code = tx::controlCode(tx::kControlModulation, wire::kShortContentBytes);
     const SampleTime duration =
         tx::robustFrameSamples(Band::Wide, tx::kControlModulation, code.air_bits);
-    CHECK(caller.sent_at.back() - duration == bound);
+    CHECK(caller.sent_at.back() - session::CallControl::longFrameSamples(Band::Wide) - duration ==
+          bound);
     CHECK(mine.back().first >= bound);
     checkDisconnectWaitsForB(caller, peer, audio::deafAfterBound(peer.keying, kPeriod));
 }

@@ -188,10 +188,12 @@ ULTRA_TEST(theLongestVoxLeadInIsHeardAsNothingBothWays) {
         std::vector<std::uint8_t> received;
         CHECK(b.saw(StationEventKind::FileReceived) && b.core.takeFile(received) &&
               received == file);
-        // One verdict per ACK window, every one answered: B keyed its ConnectAck and one ACK a
-        // burst, and A heard each.
+        // One verdict per ACK window, every one answered: B keyed its ConnectAck, one ACK a burst
+        // and, having keyed ACKs, its Ident after A's Disconnect; A heard each ACK.
         const std::ptrdiff_t acks = a.count(StationEventKind::AckHeard);
-        CHECK(acks >= 1 && acks == a.answered && acks == b.sent - 1);
+        CHECK(acks >= 1 && acks == a.answered && acks == b.sent - 2);
+        CHECK(!b.controls_sent.empty() &&
+              b.controls_sent.back().control == session::ControlJob::Ident);
         // No frame heard that failed: no tone was taken for a chirp.
         CHECK(failedFrames(a) == 0 && failedFrames(b) == 0);
     }

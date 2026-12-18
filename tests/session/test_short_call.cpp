@@ -8,7 +8,10 @@
 #include "call_harness.hpp"
 #include "check.hpp"
 #include "session/call_control.hpp"
+#include "session/control_check.hpp"
+#include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
+#include "wire/ident_vector.hpp"
 
 namespace ultra::session {
 
@@ -76,6 +79,28 @@ ULTRA_TEST(aShortCallConnectsInFourFrames) {
     const auto at_b = b.control.takeSetup();
     CHECK(at_a && at_b && at_a->first_rung == at_b->first_rung);
     CHECK(at_a && at_a->first_rung == std::get<wire::ShortConnectAck>(x.accept.frame.body).rung);
+}
+
+// The same public CRC opens both blocks. Only the one to this station can name the caller.
+ULTRA_TEST(aPublicIdentNamesTheCallerOnlyForItsOwnAddressee) {
+    Station a = shortStation("VE2ABC", 1);
+    Station b = shortStation("W1AW", 2);
+    const auto x = runShortCall(a, b);
+    CHECK(b.control.state() == CallState::Connected && !b.control.peerIdentified());
+    const ControlCheck accepts(b.control.acceptance(), b.hash, a.hash, b.control.acceptanceCode(),
+                               b.control.keys());
+    const auto code = tx::controlCode(tx::kControlModulation, wire::kLongContentBytes);
+    const auto other = wire::openControl(wire::ident_vector::kToK1abc);
+    const auto right = wire::openControl(wire::ident_vector::kToW1aw);
+    CHECK(other && right && other->seq == x.request.frame.seq && right->seq == x.request.frame.seq);
+    if (!other || !right) return;
+    CHECK(!accepts(wire::ident_vector::kToK1abc, code));
+    const SampleTime at = x.accept.end + kDeafAfter;
+    b.control.heard(Heard{*other, at, CallControl::longFrameSamples(Band::Wide)});
+    CHECK(!b.control.peerIdentified());
+    CHECK(accepts(wire::ident_vector::kToW1aw, code));
+    b.control.heard(Heard{*right, at, CallControl::longFrameSamples(Band::Wide)});
+    CHECK(b.control.peerIdentified());
 }
 
 // No callsign rode the short frames: the caller keys its Ident first, and only that proves it.
@@ -180,7 +205,8 @@ ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
     CHECK(!a.control.takeJob());
 }
 
-// A callee whose frame 3 never comes gives up quietly and takes calls again.
+// A callee whose frame 3 never comes gives up and takes calls again. Its answer carried no
+// callsign: it names itself, to every station, with no peer (it never learned the caller's).
 ULTRA_TEST(aCalleeWithoutFrame3GoesBackToIdle) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
@@ -192,6 +218,38 @@ ULTRA_TEST(aCalleeWithoutFrame3GoesBackToIdle) {
     b.control.advance(answer.end + 400 * kReplySlack);
     CHECK(b.control.state() == CallState::Idle && b.control.takesSignatureCalls());
     CHECK(eventsOf(b.control).empty());
+    const auto pending = b.control.nextJob();
+    CHECK(pending && pending->kind == ControlJob::Ident && pending->to == wire::kEveryStation);
+    const OnAir ident =
+        b.transmit(answer.end + 400 * kReplySlack, wire::kEveryStation).value_or(OnAir{});
+    const auto* body = std::get_if<wire::Ident>(&ident.frame.body);
+    CHECK(ident.decoded && body != nullptr && body->station == callsignOf("W1AW") && !body->peer);
+    CHECK(ident.frame.to == wire::kEveryStation);
+}
+
+// Frame 3 gives the callee the caller's address. Only the caller's Ident gives it the name.
+ULTRA_TEST(aClosingIdentKeepsTheAddressEvenWhenTheCallersNameIsLost) {
+    for (const bool received : {false, true}) {
+        Station a = shortStation("VE2ABC", 1);
+        Station b = shortStation("W1AW", 2);
+        const Exchange x = runShortCall(a, b);
+        CHECK(b.control.state() == CallState::Connected && x.accept.decoded);
+        const auto caller = a.transmit(x.accept.end, b.hash).value_or(OnAir{});
+        CHECK(caller.decoded && std::holds_alternative<wire::Ident>(caller.frame.body));
+        if (received) b.control.heard(heardOf(caller));
+        CHECK(b.control.peerIdentified() == received);
+        b.control.hangUp();
+        const auto close = b.transmit(caller.end + kDeafAfter, a.hash).value_or(OnAir{});
+        CHECK(close.decoded && std::holds_alternative<wire::Disconnect>(close.frame.body));
+        // The harness opens trailing frames with only the public key.
+        CHECK(close.idents_behind.size() == 1);
+        if (close.idents_behind.size() != 1) continue;
+        const auto& frame = close.idents_behind.front();
+        CHECK(frame.from == b.hash && frame.to == a.hash && frame.seq == x.request.frame.seq);
+        const auto* ident = std::get_if<wire::Ident>(&frame.body);
+        CHECK(ident && ident->station == callsignOf("W1AW"));
+        if (ident) CHECK(received ? ident->peer == callsignOf("VE2ABC") : !ident->peer);
+    }
 }
 
 // A lost Ident is keyed again on the first unanswered data turn, once; a heard DATA ACK confirms

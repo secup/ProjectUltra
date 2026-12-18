@@ -18,6 +18,7 @@
 #include "engine/station_pair.hpp"
 #include "link/file_stream.hpp"
 #include "rx/data_shape.hpp"
+#include "session/call_control.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
@@ -40,18 +41,21 @@ SampleTime decidedWithin(const StationSettings& settings) {
            static_cast<SampleTime>(kPeriod) + settings.decode_bound;
 }
 
-// B's call ended on A's Disconnect, A's last key-down: not before its last sample reached B's
-// card (input_latency after it left the air; Codex: an answerer closing at its own last ACK would
-// pass the upper bound alone), by its last sample + 1 + decidedWithin, with a decoded frame from
-// that key-down behind it, and B keyed nothing after it began (a burst's phantom ACK would).
+// B's call ended on A's Disconnect, A's last key-down (the Disconnect, then A's Ident): not before
+// the Disconnect frame's last sample reached B's card (input_latency after it left the air; Codex:
+// an answerer closing at its own last ACK would pass the upper bound alone), by that sample + 1 +
+// decidedWithin, with a decoded frame from that key-down behind it, and B keyed nothing after it
+// began (a burst's phantom ACK would) but its own Ident once the key-down was over.
 void checkHeardTheDisconnect(const Station& a, const Station& b, const StationSettings& heard_by) {
     const auto mine = transmissions(a);
     CHECK(!mine.empty() && b.saw(StationEventKind::Disconnected));
     if (mine.empty()) return;
     const auto& disconnect = mine.back();
+    const SampleTime frame_last =
+        disconnect.second - session::CallControl::longFrameSamples(Band::Wide);
     const SampleTime closed = b.timeOf(StationEventKind::Disconnected);
-    CHECK(closed >= disconnect.second + heard_by.keying.input_latency);
-    CHECK(closed <= disconnect.second + 1 + decidedWithin(heard_by));
+    CHECK(closed >= frame_last + heard_by.keying.input_latency);
+    CHECK(closed <= frame_last + 1 + decidedWithin(heard_by));
     // The Disconnect itself decoded: a frame whose span in B's stream, less input_latency, lies
     // inside A's key-down (the chirp's reading may round a sample before its first audible one).
     const bool heard =
@@ -62,8 +66,17 @@ void checkHeardTheDisconnect(const Station& a, const Station& b, const StationSe
                    to <= disconnect.second && from >= disconnect.first - 1 && frame.at <= closed;
         });
     CHECK(heard);
-    for (const auto& span : transmissions(b))
-        CHECK(span.first < disconnect.first);
+    int after = 0;
+    for (const auto& span : transmissions(b)) {
+        if (span.first < disconnect.first) continue;
+        ++after;
+        // One long control frame, its first to last audible sample (its ControlSent comes with its
+        // report, which a run stopped once the air settled may not have taken).
+        const SampleTime frame = session::CallControl::longFrameSamples(Band::Wide);
+        CHECK(span.first > disconnect.second && span.second - span.first < frame &&
+              span.second - span.first >= frame - 4);
+    }
+    CHECK(after == 1);
 }
 
 }  // namespace

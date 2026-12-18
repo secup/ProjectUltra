@@ -176,4 +176,29 @@ ULTRA_TEST(aHangUpInsideAStoppedBurstWaitsForTheAck) {
     CHECK(a.core.underruns() == 0);
 }
 
+// The operator leaves before the burst reports. A late member misses its render deadline, so
+// the last audio sample and the end the descriptor promises are different. B's ACK owns the
+// turn after that promised end even though session has already dropped A's data sender.
+ULTRA_TEST(aHangUpBeforeTheStopReportWaitsForTheAnnouncedTurn) {
+    Station a(sender(0, RenderStall{.burst = 0, .frame = 11, .cost = 960'000}));
+    Station b(ofdmSettingsFor("W1AW", 44, kRung));
+    Air air{0, 46, 47};
+    CHECK(a.core.sendFile(fileOf(kFileBytes, 45)));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    const SampleTime start = firstBurstStart(a, b, air);
+    CHECK(start > 0 && a.sent == 1 && a.core.transmitting());
+    CHECK(a.core.hangUp());
+    CHECK(runUntil(a, b, air, 60.0,
+                   [&] { return b.saw(StationEventKind::Disconnected) && a.sent == 3; }) > 0.0);
+    const auto mine = transmissions(a);
+    const auto theirs = transmissions(b);
+    CHECK(mine.size() == 3 && theirs.size() >= 2);
+    if (mine.size() != 3 || theirs.size() < 2) return;
+    // The stop cuts off whole members, well beyond a silent ramp at either edge.
+    CHECK(mine[1].second + static_cast<SampleTime>(kPeriod) <
+          start + fullBurstSamples(Band::Wide, kRung));
+    CHECK(theirs[1].first > mine[1].second);
+    CHECK(mine[2].first > theirs[1].second);
+}
+
 }  // namespace ultra::engine

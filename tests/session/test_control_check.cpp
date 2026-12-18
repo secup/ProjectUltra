@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/units.hpp"
+#include "call_harness.hpp"
 #include "check.hpp"
 #include "rx/air.hpp"
 #include "session/control_check.hpp"
@@ -274,6 +275,71 @@ ULTRA_TEST(aHashTwinRefusesTheCallsOfItsTwin) {
     CHECK(short_code.has_value());
     if (!short_code) return;
     CHECK(w1aw(sealed(request), *short_code) && !n15tjzu(sealed(request), *short_code));
+}
+
+namespace {
+
+void checkNextCaller(harness::Station& b, const wire::Callsign& callee, SampleTime now) {
+    auto a = harness::stationOf("VE2ABC", 2);
+    a.control.call(callee);
+    const auto next = a.transmit(now, b.hash).value_or(harness::OnAir{});
+    b.control.heard(harness::heardOf(next));
+    const auto ack = b.transmit(next.end, a.hash).value_or(harness::OnAir{});
+    CHECK(next.decoded && ack.decoded && std::holds_alternative<wire::ConnectAck>(ack.frame.body));
+    a.control.heard(harness::heardOf(ack));
+    CHECK(a.control.state() == CallState::Connected && b.control.state() == CallState::Connected);
+    CHECK(b.control.peer() == a.hash && b.control.identifications() == 1);
+}
+
+// The two endpoints share an address. A full Connect can still arrive with a valid
+// checksum under the listening station's own key, even during a short call's fallback.
+void checkTwinContact(const char* listener, const char* caller, bool awaiting_request) {
+    auto settings = harness::settingsFor(listener, 1);
+    settings.short_attempts = 1;
+    harness::Station b{CallControl(settings), wire::hashCallsign(settings.me)};
+    b.control.takeCalls(true);
+    if (awaiting_request) {
+        const wire::Signature signature{wire::SignatureKind::Call, b.hash, 1, std::nullopt};
+        const auto duration = tx::signatureSamples(Band::Wide, signature.kind);
+        b.control.heardSignature({signature, 0, duration, wire::ControlCode::Bits224});
+        CHECK(b.transmit(duration, wire::kNoStation).has_value());
+        CHECK(b.control.acceptanceCode() == wire::ControlCode::Bits224);
+    }
+    const auto state = b.control.state();
+    const auto code = b.control.acceptanceCode();
+    const auto last = b.control.lastPeerStart();
+    wire::Connect request{};
+    request.caller = callsignOf(caller);
+    request.waveform_mask = robustWaveformMask();
+    CHECK(request.caller != settings.me && wire::hashCallsign(request.caller) == b.hash);
+    const auto block = sealedTo({7, b.hash, b.hash, request}, b.control.keys().own);
+    const ControlCheck first(b.control.acceptance(), b.hash, b.control.peer(), code,
+                             b.control.keys());
+    CHECK(first(block, tx::controlCode(kControl, wire::kLongContentBytes)));
+    const auto frame = wire::openControl(block);
+    CHECK(frame.has_value());
+    if (!frame) return;
+    const auto start = b.ready + kReplyGuard;
+    b.control.heard({*frame, start, CallControl::longFrameSamples(Band::Wide)});
+    CHECK(b.control.state() == state && b.control.acceptanceCode() == code);
+    CHECK(b.control.lastPeerStart() == last && b.control.identifications() == 0);
+    const auto end = start + CallControl::longFrameSamples(Band::Wide);
+    CHECK(!b.transmit(end, b.hash));
+    CHECK(!b.control.takeSetup());
+    CHECK(!b.control.takeEvent());
+    // The full frame outlasts the wait for frame 3. Its deadline must still expire.
+    b.control.advance(end);
+    CHECK(b.control.state() == CallState::Idle);
+    checkNextCaller(b, settings.me, end);
+}
+
+}  // namespace
+
+ULTRA_TEST(aFullConnectFromThisStationsHashCannotOpenACall) {
+    for (const bool waiting : {false, true}) {
+        checkTwinContact("W1AW", "N15TJZU", waiting);
+        checkTwinContact("N15TJZU", "W1AW", waiting);
+    }
 }
 
 }  // namespace ultra::session

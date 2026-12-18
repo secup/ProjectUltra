@@ -59,6 +59,11 @@ StationHash hashCallsign(const Callsign& callsign);
 // direction (a station never accepts its own frames as its peer's) and on kWireVersion.
 std::uint32_t pairKey(StationHash from, StationHash to);
 
+// The key an Ident is sealed with: fixed, so any station opens it (a monitor names a call's two
+// ends from it), bound to kWireVersion. pairKey of the reserved no-station on both ends, a pair no
+// frame between stations has.
+std::uint32_t publicKey();
+
 // A 32-bit key of a full callsign, independent of its 24-bit hash: a station whose callsign
 // shares another's hash (a twin) shares this key only at odds 2^-32.
 std::uint32_t callsignKey(const Callsign& callsign);

@@ -602,7 +602,11 @@ ofdm_fer --rung 4[,5,...] --snr-db S[,S...] [--fading awgn|good|moderate|poor]
 
 ## connect_sweep
 
-The M2 gate (SPEC, M2). Two whole stations, each a `StationCore` behind its own `sim::VirtualCard`
+The M2 gate (SPEC, M2) exercises the full Connect and ConnectAck. Both stations set
+`short_attempts` to zero so one caller transmission counts as one Connect attempt. Use
+`transfer_sweep --short-attempts` to measure signatures and fallback.
+
+Two whole stations, each a `StationCore` behind its own `sim::VirtualCard`
 and radio on `sim::Air`: A calls B, and a call counts **only when both ends are Connected**, each
 exactly once, by the timeout. That one predicate (`passed`) makes the count, the connect times,
 the failed seeds and `--require`. A run ends when both are connected, when A gives up after its

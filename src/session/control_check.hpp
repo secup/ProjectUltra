@@ -19,10 +19,11 @@ enum class Acceptance : std::uint8_t { None, FirstContact, FromPeer };
 // FirstContact the caller's ShortConnect to this station, from any sender; with FromPeer the
 // peer's ShortConnectAck. Without it, neither short kind passes.
 //
-// The keys (wire::callPairKey): a call request (Connect, ShortConnect) to this station is sealed to
-// its own callsign, `own_key`; every other frame of the call to the call's callee, `callee_key`
-// (this station's own when it answered, the called station's when it called). A Connect from the
-// peer mid-call - crossed, or the peer calling anew - is a call request to this station.
+// A call request (Connect, ShortConnect) uses this station's own callsign key, even for a
+// crossed or renewed call. Other private controls use the callee's key. An Ident uses
+// wire::publicKey() so a monitor can read the sender's name and the peer's when known.
+// ControlCheck requires both addresses to match. CallControl checks the live sequence and
+// any known callsigns before identifying the peer.
 struct CallKeys {
     std::uint32_t own;
     std::uint32_t callee;
@@ -40,6 +41,7 @@ class ControlCheck {
 
     Acceptance kind_;
     wire::StationHash me_;
+    wire::StationHash peer_;
     std::uint32_t own_key_;
     std::uint32_t key_;          // the call's frames from the peer
     std::uint32_t request_key_;  // a call request from the peer, sealed to this station

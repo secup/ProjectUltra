@@ -43,13 +43,16 @@ inline CallSettings settingsFor(const char* callsign, std::uint64_t seed) {
     return settings;
 }
 
-// A key-down on the air: its frame as the receiver decoded it, and its timing.
+// A key-down on the air: its first frame as the receiver decoded it, the Idents behind it on the
+// same key-down (a Disconnect's), and its timing.
 struct OnAir {
     bool decoded = false;
     wire::ControlFrame frame{};
+    std::vector<wire::ControlFrame> idents_behind{};
     Modulation modulation = tx::kControlModulation;
     SampleTime start = 0;
-    SampleTime end = 0;
+    SampleTime first_end = 0;  // the first frame's: what a receiver of it hears end
+    SampleTime end = 0;        // the key-down's
     std::vector<std::uint8_t> air;
 };
 
@@ -89,7 +92,17 @@ inline OnAir airOf(const tx::TxJob& job, SampleTime start, std::uint32_t key) {
     }
     air.modulation = f.modulation;
     air.start = start;
-    air.end = start + tx::robustFrameSamples(Band::Wide, f.modulation, f.air_bits);
+    air.first_end = start + tx::robustFrameSamples(job.band, f.modulation, f.air_bits);
+    air.end = start;
+    for (const tx::TxFrame& each : job.frames)
+        air.end += tx::robustFrameSamples(job.band, each.modulation, each.air_bits);
+    for (std::size_t i = 1; i < job.frames.size(); ++i) {
+        const tx::TxFrame& behind = job.frames[i];
+        const auto frame =
+            decodeAs(behind, tx::controlCode(behind.modulation, wire::kLongContentBytes),
+                     wire::kLongContentBytes, wire::publicKey());
+        if (frame) air.idents_behind.push_back(*frame);
+    }
     air.air = f.air;
     return air;
 }
@@ -103,8 +116,9 @@ struct Station {
 
     // Takes the next job and puts it on the air no earlier than `now`, then reports it. The air is
     // read as an observer would: under each key a frame of this station's could be sealed with
-    // (wire::callPairKey), its own callsign's and every call's callee's. A job queued for one call
-    // and taken after the next began (a redial's Disconnect) keeps the earlier call's key.
+    // (wire::controlKey), the public key, its own callsign's and every call's callee's. A job
+    // queued for one call and taken after the next began (a redial's Disconnect) keeps the earlier
+    // call's key.
     std::optional<OnAir> transmit(SampleTime now, wire::StationHash to) {
         const std::uint32_t callee = control.keys().callee;
         if (std::ranges::find(callees, callee) == callees.end()) callees.push_back(callee);
@@ -112,7 +126,8 @@ struct Station {
         if (!job) return std::nullopt;
         SampleTime start = job->not_before > now ? job->not_before : now;
         start = start > ready ? start : ready;
-        OnAir air = airOf(*job, start, wire::callPairKey(hash, to, control.keys().own));
+        OnAir air = airOf(*job, start, wire::publicKey());
+        if (!air.decoded) air = airOf(*job, start, wire::callPairKey(hash, to, control.keys().own));
         for (auto it = callees.rbegin(); !air.decoded && it != callees.rend(); ++it)
             air = airOf(*job, start, wire::callPairKey(hash, to, *it));
         ready = air.end + deaf_after;
@@ -127,7 +142,7 @@ inline Station stationOf(const char* callsign, std::uint64_t seed) {
 }
 
 inline Heard heardOf(const OnAir& air) {
-    return Heard{air.frame, air.start, air.end - air.start};
+    return Heard{air.frame, air.start, air.first_end - air.start};
 }
 
 // A signature as rx reads it on a clean channel: its air bits decoded at its kind's code with the

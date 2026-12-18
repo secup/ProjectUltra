@@ -61,11 +61,11 @@ ULTRA_TEST(onlyAnIdentOfTheLiveCallExtendsTheAnswerersDeadline) {
     connect.waveform_mask = robustWaveformMask();
     std::vector<float> audio(static_cast<std::size_t>(kLinkLost + 2 * kSpacing));
     put(audio, kCard, callee, {1, from, to, connect});
-    put(audio, kCard + kSpacing, callee, {1, from, to, wire::Ident{caller}});
-    // Same pair key but a different call, then a different pair key with the right seq.
-    put(audio, kCard + 2 * kSpacing, callee, {2, from, to, wire::Ident{caller}});
+    put(audio, kCard + kSpacing, callee, {1, from, to, wire::Ident{caller, callee}});
+    // Public Idents with a different call sequence, then a different sender.
+    put(audio, kCard + 2 * kSpacing, callee, {2, from, to, wire::Ident{caller, callee}});
     put(audio, kCard + 3 * kSpacing, callee,
-        {1, wire::hashCallsign(other), to, wire::Ident{other}});
+        {1, wire::hashCallsign(other), to, wire::Ident{other, callee}});
 
     Station b(settings);
     for (std::size_t i = 0; i + kPeriod <= audio.size(); i += kPeriod) {

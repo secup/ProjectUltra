@@ -38,6 +38,9 @@ inline wire::Callsign callsignOf(const char* text) {
 
 inline StationSettings settingsFor(const char* callsign, std::uint64_t seed) {
     StationSettings settings{};
+    // The transfer fixtures count a Connect and a ConnectAck before DATA. Short-call fixtures
+    // select their own attempt count, including the station default.
+    settings.short_attempts = 0;
     settings.callsign = callsignOf(callsign);
     settings.keying.method = audio::KeyingMethod::Ptt;
     settings.keying.input_latency = kPeriod;

@@ -18,8 +18,6 @@ namespace ultra::wire {
 
 namespace {
 
-constexpr std::size_t kFieldsAt = 9;
-constexpr std::size_t kLongFieldsAt = kFieldsAt + kCallsignBytes;
 constexpr std::uint8_t kMaxDescriptorFrames = 16;
 constexpr unsigned kEpochShift = kWindowBaseBits;  // the move epoch above the window base
 constexpr std::uint8_t kMaxEpoch = kEpochs - 1;
@@ -37,9 +35,8 @@ class Writer {
         u16(static_cast<std::uint16_t>(hash.value));
     }
     void callsign(const Callsign& callsign) {
-        assert(at_ == kFieldsAt);
-        packCallsign(callsign, out_.subspan<kFieldsAt, kCallsignBytes>());
-        at_ = kLongFieldsAt;
+        packCallsign(callsign, out_.subspan(at_).first<kCallsignBytes>());
+        at_ += kCallsignBytes;
     }
 
    private:
@@ -60,8 +57,9 @@ class Reader {
         return {high | u16()};
     }
     std::optional<Callsign> callsign() {
-        at_ = kLongFieldsAt;
-        return unpackCallsign(in_.subspan<kFieldsAt, kCallsignBytes>());
+        const auto field = in_.subspan(at_).first<kCallsignBytes>();
+        at_ += kCallsignBytes;
+        return unpackCallsign(field);
     }
     // Whether every byte after the fields read is zero.
     bool restIsZero() const {
@@ -136,6 +134,7 @@ void packFields(const ShortConnectAck& f, Writer& w) {
 
 void packFields(const Ident& f, Writer& w) {
     w.callsign(f.station);
+    if (f.peer) w.callsign(*f.peer);  // none named: the field stays zero
 }
 
 void packFields(const ConnectNak& f, Writer& w) {
@@ -232,7 +231,9 @@ std::optional<FrameBody> parseShortConnectAck(Reader& r) {
 std::optional<FrameBody> parseIdent(Reader& r) {
     const std::optional<Callsign> station = r.callsign();
     if (!station) return std::nullopt;
-    return Ident{*station};
+    if (r.restIsZero()) return Ident{*station, std::nullopt};  // no peer named
+    const std::optional<Callsign> peer = r.callsign();
+    return peer ? std::optional<FrameBody>{Ident{*station, peer}} : std::nullopt;
 }
 
 std::optional<FrameBody> parseConnectNak(Reader& r) {
@@ -371,9 +372,20 @@ std::optional<ControlFrame> parseControl(std::span<const std::uint8_t> in) {
         return std::nullopt;
     const Callsign* callsign = senderCallsign(*body);
     if (callsign != nullptr && hashCallsign(*callsign) != frame.from) return std::nullopt;
+    // An Ident's peer, if named, must be the addressee, a distinct station.
+    if (const auto* ident = std::get_if<Ident>(&*body);
+        ident != nullptr && ident->peer &&
+        (hashCallsign(*ident->peer) != frame.to || frame.to == frame.from))
+        return std::nullopt;
     frame.body = *body;
     if (isShortCall(frame.body) && !validShortCall(frame)) return std::nullopt;
     return frame;
+}
+
+std::uint32_t controlKey(const ControlFrame& frame, std::uint32_t callee_key) {
+    return std::holds_alternative<Ident>(frame.body)
+               ? publicKey()
+               : callPairKey(frame.from, frame.to, callee_key);
 }
 
 std::optional<ControlFrame> openControl(std::span<const std::uint8_t> info) {

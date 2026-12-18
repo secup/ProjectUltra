@@ -319,6 +319,8 @@ ULTRA_ISOLATED_TEST(aStoppedBurstKeepsItsSequenceNumbersAcrossARecut) {
     auto rx = stationSettings(kSceneCallsigns[1], configs[1], kSeed + 0x5EED);
     tx.trace_capacity = rx.trace_capacity = 4096;
     tx.data_rung = rx.data_rung = cell.first_rung;
+    tx.short_attempts = cell.short_attempts[0];  // the cell's call, as stationsOf keys it
+    rx.short_attempts = cell.short_attempts[1];
     tx.render_costs.stall = engine::RenderStall{.burst = 0, .frame = 5, .cost = samplesOf(10)};
     rx.scripted_ofdm_wishes = {{1, RungCode{5}}};
     Station a(tx);

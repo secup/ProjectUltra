@@ -1,11 +1,80 @@
-// The job queue's ends and what an exchange publishes: its jobs, its events, its setup.
+// The job queue (what goes on it, its ends) and what an exchange publishes: its events, its setup.
 
+#include <algorithm>
+#include <cassert>
+#include <initializer_list>
 #include <optional>
 #include <utility>
+#include <variant>
 
 #include "session/call_control.hpp"
+#include "tx/control_tx.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::session {
+
+// A rejected job can never report back to start a deadline. Preserve any earlier turn
+// already promised to the peer, then fail the exchange without queuing a partial job.
+void CallControl::encodingFailed() {
+    leaveReplyTurn();
+    endExchange();
+    state_ = CallState::Idle;
+    emit(CallEventKind::CallFailed);
+}
+
+bool CallControl::queue(ControlJob kind, std::initializer_list<wire::FrameBody> bodies,
+                        SampleTime not_before, std::optional<wire::ControlCode> code) {
+    tx::TxJob job;
+    job.band = settings_.band;
+    job.not_before = not_before;
+    // A short callee that never heard frame 3 identifies to every station.
+    const wire::StationHash to = peer_ == wire::kNoStation ? wire::kEveryStation : peer_;
+    bool names_me = false;
+    for (const wire::FrameBody& body : bodies) {
+        wire::ControlFrame frame{};
+        frame.seq = seq_;
+        frame.from = me_;
+        frame.to = to;
+        frame.body = body;
+        auto encoded = tx::controlTxFrame(frame, tx::kControlModulation, code, callee_key_);
+        assert(encoded.has_value());
+        if (!encoded) {
+            encodingFailed();
+            return false;
+        }
+        job.frames.push_back(std::move(*encoded));
+        names_me = names_me || std::holds_alternative<wire::Connect>(body) ||
+                   std::holds_alternative<wire::ConnectAck>(body);
+    }
+    // A Connect or ConnectAck carries this station's callsign: a closing Ident still waiting is
+    // not needed, and would push the answer past the caller's reply window.
+    if (names_me)
+        std::erase_if(jobs_,
+                      [](const Queued& q) { return q.teardown && q.kind == ControlJob::Ident; });
+    jobs_.push_back(
+        Queued{kind, exchange_, std::move(job), code, to, kind == ControlJob::Disconnect});
+    return true;
+}
+
+void CallControl::identifyAtEnd(SampleTime not_before) {
+    // A frame still to go that carries the callsign identifies the station: a Disconnect (its
+    // Ident), a closing Ident, or a redial's Connect or ConnectAck.
+    const bool queued = std::ranges::any_of(jobs_, [](const Queued& q) {
+        return q.teardown || q.kind == ControlJob::Connect || q.kind == ControlJob::ConnectAck;
+    });
+    if (!owes_ident_ || queued || state_ == CallState::Calling) return;
+    if (queue(ControlJob::Ident, {ident()}, not_before)) jobs_.back().teardown = true;
+}
+
+bool CallControl::closingWork() const {
+    return owes_ident_ || std::ranges::any_of(jobs_, [](const Queued& q) { return !q.teardown; });
+}
+
+std::optional<SampleTime> CallControl::nextJobAt() const {
+    if (jobs_.empty()) return std::nullopt;
+    return std::max(jobs_.front().job.not_before, air_free_at_);
+}
 
 std::optional<ControlJobInfo> CallControl::nextJob() const {
     if (jobs_.empty()) return std::nullopt;
@@ -14,8 +83,10 @@ std::optional<ControlJobInfo> CallControl::nextJob() const {
 }
 
 std::optional<tx::TxJob> CallControl::takeJob() {
-    if (jobs_.empty()) return std::nullopt;
+    const auto due = nextJobAt();
+    if (!due) return std::nullopt;
     Queued queued = std::move(jobs_.front());
+    queued.job.not_before = *due;
     jobs_.pop_front();
     taken_.push_back(Taken{queued.kind, queued.exchange});
     // Taken is on the air: the caller may key DATA as soon as it ends.
@@ -37,7 +108,8 @@ std::optional<DataSetup> CallControl::takeSetup() {
 }
 
 // A peer proved its callsign: counted once per exchange (a re-keyed Ident adds nothing).
-void CallControl::identify() {
+void CallControl::identify(const wire::Callsign& peer) {
+    peer_callsign_ = peer;
     if (identified_) return;
     identified_ = true;
     ++identifications_;
