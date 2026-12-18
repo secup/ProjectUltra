@@ -372,7 +372,7 @@ SampleTime StationCore::now() const {
 }
 
 bool StationCore::caughtUp() const {
-    return impl_->settings.threading == Threading::Inline || impl_->caughtUp();
+    return workerProgress().caughtUp();
 }
 
 std::uint64_t StationCore::droppedSamples() const {

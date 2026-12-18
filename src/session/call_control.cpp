@@ -10,6 +10,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "base/splitmix64.hpp"
+#include "link/turn_timing.hpp"
 #include "tx/control_tx.hpp"
 
 namespace ultra::session {
@@ -247,7 +248,8 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
         return;
     }
     const bool could_have_heard =
-        connect_end_ && heard.start <= *connect_end_ + kReplyGuard + settings_.reply_slack;
+        connect_end_ &&
+        heard.start <= *connect_end_ + kReplyGuard + settings_.reply_slack + link::kRoundTrip;
     deadline_ = heard.start + heard.samples + kReplyGuard + settings_.reply_slack;
     if (could_have_heard || attempt_ >= settings_.attempts) return;
     deadline_.reset();

@@ -5,19 +5,42 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
+#include "engine/station_impl.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
 
 namespace ultra::engine {
+
+// Test-only scheduling of a fresh station's real loops. Control runs normally. The receiver
+// either stays off or waits for the first queued period before its simulated preemption.
+struct ReceiverGate {
+    static void startControl(StationCore& core) {
+        auto& s = *core.impl_;
+        s.control_thread = std::thread([&s] { s.controlLoop(); });
+    }
+
+    static void delayReceiver(StationCore& core, std::chrono::duration<double> delay) {
+        auto& s = *core.impl_;
+        s.receiver_thread = std::thread([&s, delay] {
+            s.rx_wake.wait(0, std::memory_order_acquire);
+            std::this_thread::sleep_for(delay);
+            s.receiverLoop();
+        });
+    }
+};
 
 namespace {
 
@@ -62,19 +85,37 @@ StationSettings threaded(const char* callsign, const sim::StationConfig& config,
     return settings;
 }
 
-// Whether the station catches up within a bound of yields: a stuck worker fails, not hangs.
-bool waitCaughtUp(const StationCore& core) {
-    for (long spins = 0; spins < 200'000'000L; ++spins) {
-        if (core.caughtUp()) return true;
+// Report the very reading that times out. Another control step can change it immediately.
+std::string waitForWorkers(const StationCore& core, std::chrono::steady_clock::duration budget) {
+    const auto deadline = std::chrono::steady_clock::now() + budget;
+    for (;;) {
+        const WorkerProgress p = core.workerProgress();
+        if (p.caughtUp()) return {};
+        if (std::chrono::steady_clock::now() >= deadline)
+            return "card=" + std::to_string(p.control_card) + "/" + std::to_string(p.card_now) +
+                   " samples=" + std::to_string(p.control_through) + "/" +
+                   std::to_string(p.heard_written) +
+                   " commands=" + std::to_string(p.commands_done) + "/" +
+                   std::to_string(p.commands_sent);
         std::this_thread::yield();
     }
-    return false;
+}
+
+// The simulated card waits for each period. Allow a whole unoptimized decode on a loaded runner.
+bool waitCaughtUp(const StationCore& core) {
+    const std::string stall = waitForWorkers(core, std::chrono::minutes(10));
+    if (!stall.empty()) std::fprintf(stderr, "station stalled (done/target) %s\n", stall.c_str());
+    return stall.empty();
 }
 
 // The card's callback: the period, then a wait until the station's threads have taken it all.
 class Card : public sim::CardClient {
    public:
     explicit Card(const StationSettings& settings) : core(settings) { core.start(); }
+    Card(const StationSettings& settings, std::chrono::duration<double> hold) : core(settings) {
+        ReceiverGate::startControl(core);
+        ReceiverGate::delayReceiver(core, hold);
+    }
     bool period(std::span<const float> heard, std::span<float> played) override {
         const bool ptt = core.period(heard, played);
         stuck = stuck || !waitCaughtUp(core);
@@ -235,19 +276,41 @@ ULTRA_TEST(aReceiverTenSecondsBehindIsAFaultNotAGap) {
     CHECK(waitCaughtUp(core));
 }
 
+ULTRA_TEST(aHeldReceiverReportsTheUnprocessedSamples) {
+    const sim::StationConfig config = radio();
+    StationCore core(threaded("VE2ABC", config, 1));
+    ReceiverGate::startControl(core);
+    CHECK(core.takeCalls(false));
+    std::array<float, 480> heard{};
+    std::array<float, 480> played{};
+    (void)core.period(heard, played);
+    // Wait for control independently so the receiver alone is behind, even on a loaded runner.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
+    while (core.workerProgress().control_card != core.now() &&
+           std::chrono::steady_clock::now() < deadline)
+        std::this_thread::yield();
+    CHECK(!core.caughtUp());
+    CHECK(waitForWorkers(core, std::chrono::milliseconds(10)) ==
+          "card=480/480 samples=0/480 commands=1/1");
+}
+
 ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
     // M3 in Threads (Codex on 90b2681a: the Inline transfer proves nothing of the threads): the
     // receiver thread applies the data expectation and every ACK window from control's request
     // queue, and hands DATA and ACK events back; the file arrives whole and the call ends.
     const std::array<sim::StationConfig, 2> configs{radio(), radio()};
     Card a(threaded("VE2ABC", configs[0], 1));
-    Card b(threaded("W1AW", configs[1], 2));
+    // B's first period waits for a receiver held for two card periods. Simulated time stands still.
+    const auto period = static_cast<SampleTime>(configs[1].card.period_samples);
+    Card b(threaded("W1AW", configs[1], 2),
+           std::chrono::duration<double>(secondsFromSamples(2 * period)));
     const std::array<sim::PairConfig, 2> pairs{
         {{.from = 0, .to = 1, .snr_db = 10.0}, {.from = 1, .to = 0, .snr_db = 10.0}}};
     const std::array<sim::CardClient*, 2> clients{&a, &b};
     sim::Air air(configs, pairs, clients, 3);
-    // Sanitizer-sized: 120 bytes, still several frames (asserted below) and an answered ACK.
-    std::vector<std::uint8_t> file(test::kSanitizerSized ? 120 : 300);
+    // Debug and sanitizer builds: 120 bytes, still several frames (asserted below) and an
+    // answered ACK.
+    std::vector<std::uint8_t> file(test::kMeasuringBuild ? 300 : 120);
     for (std::size_t i = 0; i < file.size(); ++i)
         file[i] = static_cast<std::uint8_t>(i * 7 + 3);
     CHECK(a.core.sendFile(file));

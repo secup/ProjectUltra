@@ -128,13 +128,20 @@ void StationCore::Impl::controlLoop() {
 
 // Every sample queued so far has been through the receiver and its results through a finished
 // control step, which also saw the card's latest position and every command queued.
-bool StationCore::Impl::caughtUp() const {
-    return control_card.load(std::memory_order_acquire) ==
-               card_now.load(std::memory_order_acquire) &&
-           control_through.load(std::memory_order_acquire) ==
-               heard_written.load(std::memory_order_acquire) &&
-           commands_done.load(std::memory_order_acquire) ==
-               commands_sent.load(std::memory_order_acquire);
+bool WorkerProgress::caughtUp() const {
+    return control_card == card_now && control_through == heard_written &&
+           commands_done == commands_sent;
+}
+
+WorkerProgress StationCore::workerProgress() const {
+    const Impl& s = *impl_;
+    if (s.settings.threading == Threading::Inline) return {};
+    return {.control_card = s.control_card.load(std::memory_order_acquire),
+            .card_now = s.card_now.load(std::memory_order_acquire),
+            .control_through = s.control_through.load(std::memory_order_acquire),
+            .heard_written = s.heard_written.load(std::memory_order_acquire),
+            .commands_done = s.commands_done.load(std::memory_order_acquire),
+            .commands_sent = s.commands_sent.load(std::memory_order_acquire)};
 }
 
 void StationCore::start() {

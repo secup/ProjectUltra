@@ -13,7 +13,9 @@ robust receiver; OFDM members (M4) join the same steps.
   - `FrameEvidence {start, end, cfo_hz, channel_snr_db, carrier_snr_db, chirp_strength,
     chirp_order, bit_information, clock_ratio, data_evidence, reread_attempted,
     reread_accepted}`, one per demodulated frame,
-    decoded or not. See [DATA measurements](#data-measurements-and-cost-m5-s5a) for the
+    decoded or not. For a robust chirp's own frame, `cfo_hz` includes the payload's residual
+    only when the frame is accepted. A refusal reports the chirp's CFO even when another
+    shape has the strongest carrier. See [DATA measurements](#data-measurements-and-cost-m5-s5a) for the
     OFDM member summary. `end` is one past
     the frame's last symbol in the stream (a member's own place; a failed frame as the shape its
     event reports), as the receiver's card heard it: the frame's, not the burst's end on the air

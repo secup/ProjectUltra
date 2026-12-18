@@ -159,6 +159,9 @@ bool RobustReceiver::advanceMembers(Candidate& candidate, bool ended,
 // The chirp's own frame, refused: its reported attempt, carrying every shape's reading.
 void RobustReceiver::reportFirstFailed(Candidate& candidate, std::vector<RxEvent>& events) {
     if (!candidate.best) return;
+    // No shape passed its block check. Its carrier reading still ranks the attempts, but its
+    // payload cannot establish a correction to the chirp's frequency.
+    candidate.best->evidence.cfo_hz = candidate.chirp.cfo_hz;
     candidate.best->tried = std::move(candidate.tried);
     candidate.tried.clear();
     events.push_back(std::move(*candidate.best));

@@ -302,6 +302,17 @@ bool validStationSettings(const StationSettings& settings, SampleTime period);
 // everything.
 rx::ReadBudget readBudget(const StationSettings& settings);
 
+// Control's completed work and the targets it sees. The pairs are sampled independently.
+struct WorkerProgress {
+    SampleTime control_card;
+    SampleTime card_now;
+    SampleTime control_through;
+    SampleTime heard_written;
+    std::uint64_t commands_done;
+    std::uint64_t commands_sent;
+    bool caughtUp() const;
+};
+
 class StationCore {
    public:
     explicit StationCore(const StationSettings& settings);
@@ -362,6 +373,8 @@ class StationCore {
     // command through control. For tools and tests that drive the card faster than real time.
     // Inline: always true.
     bool caughtUp() const;
+    // The counters behind caughtUp(). Inline has no workers and returns zeros.
+    WorkerProgress workerProgress() const;
 
     // Threads: heard samples the receiver's 10 s ring had no room for (the receiver fell behind);
     // any is a fault the frontend should show.
@@ -379,6 +392,7 @@ class StationCore {
     double duty() const;
 
    private:
+    friend struct ReceiverGate;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

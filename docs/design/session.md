@@ -39,8 +39,9 @@ A calls B. All times are in the sample count of the station that acts.
    offset. `audio::Playout` keys B's radio ahead of `not_before` when it can (PTT lead, VOX
    lead-in), and starts the frame later only when the decision itself comes late. B's deaf-after
    rides in the ConnectAck.
-4. **A waits.** The ConnectAck's chirp starts by `D = max(hears_again, e_A + d_A) + 2G + L` on A's
-   clock (B's `e_B` may be `G` late, so its `not_before` is up to `2G` past `e_A + d_A`), where
+4. **A waits.** The ConnectAck's chirp starts by `D = max(hears_again, e_A + d_A) + 2G + L + 2τ` on
+   A's clock (B's `e_B` may be `G` late, so its `not_before` is up to `2G` past `e_A + d_A`, and the
+   path delays the Connect and the answer by up to τ each, `link::kRoundTrip`), where
    `L` = `session::kMaxAnswerLateness` (1.5 s, a wire-level constant in SPEC) is the protocol's answer
    envelope: every
    station starts its answer's chirp on the air no later than `L` after the answer's earliest
@@ -213,7 +214,7 @@ the queue cannot report back to start the next deadline.
 Every call and every answer starts a new exchange. Queued jobs carry its generation. A late
 report cannot connect an ended exchange, but still records callsign debt and reserves the
 possible reply turn. Let `end` be the later of the actual and planned frame ends. The
-caller's deadline is `D = max(hears_again, end + d_A) + 2G + slack`, with `d_A` the
+caller's deadline is `D = max(hears_again, end + d_A) + 2G + slack + 2τ`, with `d_A` the
 deaf-after it announced, since the peer waits for that one. One reception delivered twice is
 answered once, and a Connect older than the exchange's latest frame from the peer reopens nothing.
 

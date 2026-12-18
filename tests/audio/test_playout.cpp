@@ -53,21 +53,23 @@ ULTRA_TEST(pttKeysEarlyEnoughForTheFramesToStartOnTime) {
     CHECK(playout.deaf(4559) && !playout.deaf(4560));
 }
 
-// The frames on the air as they play (the duty meter's): their start from the key on, open until
-// their last sample, then the report's span, kept until the next key-down keys.
-ULTRA_TEST(theFramesOnAirFollowTheKeyDown) {
+// The radiated audio as it plays (the duty meter's): its start from the key on, open until its
+// last sample, then the report's span, kept until the next key-down keys. PTT with no lead-in:
+// the frames' span.
+ULTRA_TEST(theAudioOnAirFollowsTheKeyDown) {
     Playout playout(kCat, 2);
-    CHECK(playout.framesOnAir().start == -1);
+    CHECK(playout.onAir().start == -1);
     CHECK(playout.submit(ones(1000, 2000)));
-    Playout::FramesOnAir mid{};
+    Playout::OnAir mid{};
     (void)play(playout, 12, [&](SampleTime now) {
-        if (now == 1920) mid = playout.framesOnAir();
+        if (now == 1920) mid = playout.onAir();
     });
     CHECK(mid.start == 1000 && mid.end == std::numeric_limits<SampleTime>::max());
     KeyDownReport report;
     CHECK(playout.takeReport(report));
-    const Playout::FramesOnAir done = playout.framesOnAir();
-    CHECK(done.start == report.frame_start && done.end == report.frame_end);
+    CHECK(report.on_air_start == report.frame_start && report.on_air_end == report.frame_end);
+    const Playout::OnAir done = playout.onAir();
+    CHECK(done.start == report.on_air_start && done.end == report.on_air_end);
 }
 
 ULTRA_TEST(reportedTimesAreAirTimes) {
@@ -91,7 +93,8 @@ ULTRA_TEST(aKeyDownHandedOverLateReportsItsLateKey) {
     // they start at 960 + 720; the scheduled start stays 720, so the late key reads 960.
     for (const std::size_t late_periods : {std::size_t{0}, std::size_t{2}}) {
         Playout playout(kCat, 2);
-        const auto handed = static_cast<SampleTime>(late_periods * kPeriod);
+        const auto handed =
+            static_cast<SampleTime>(late_periods) * static_cast<SampleTime>(kPeriod);
         KeyDown key_down = ones(0, 1000);
         key_down.decided = 0;
         bool submitted = false;

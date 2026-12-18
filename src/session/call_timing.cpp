@@ -45,7 +45,7 @@ void CallControl::leaveReplyTurn() {
 
 SampleTime CallControl::exchangeSamples() const {
     return 2 * longFrameSamples(settings_.band) + 2 * announced_ + 2 * kReplyGuard +
-           settings_.reply_slack;
+           settings_.reply_slack + link::kRoundTrip;
 }
 
 }  // namespace ultra::session

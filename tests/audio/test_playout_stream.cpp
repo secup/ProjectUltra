@@ -105,6 +105,10 @@ ULTRA_TEST(aVoxLeadInGrowsToFillTheRenderWait) {
     KeyDownReport report{};
     CHECK(playout.takeReport(report));
     CHECK(report.frame_start == 2400 && report.frame_end == 3200);
+    // The VOX keys 300 after the tone starts: the rest of the tone, the render wait's included,
+    // is radiated, and the live span agrees with the report.
+    CHECK(report.on_air_start == 1000 && report.on_air_end == 3200);
+    CHECK(playout.onAir().start == 1000 && playout.onAir().end == 3200);
     CHECK(report.released == 5600 && report.hears_again == 6560);
     CHECK(playout.deaf(700) && playout.deaf(6559) && !playout.deaf(6560));
 }
@@ -232,6 +236,7 @@ ULTRA_TEST(aVoxKeyDownClosedAfterItsLeadInSendsTheToneAndNoFrame) {
     CHECK(playout.takeReport(report));
     CHECK(!report.first_missing);
     CHECK(report.frame_start == 1200 && report.frame_end == 1200);
+    CHECK(report.on_air_start == 1000 && report.on_air_end == 1200);  // the tone past the attack
     CHECK(report.planned_end == 1200 + 800);
     CHECK(report.released == 1200 + 2400 && report.hears_again == 1200 + 2400 + 960);
 }
@@ -325,6 +330,8 @@ ULTRA_TEST(aFaultInsideTheVoxLeadInSendsNoFrame) {
     CHECK(playout.takeReport(report));
     CHECK(report.first_missing == std::optional<std::size_t>{100});
     CHECK(report.frame_start == 1200 && report.frame_end == 1200);
+    // The tone ended at 800, before the VOX's attack ran out at 1000: nothing radiated.
+    CHECK(report.on_air_start == 1000 && report.on_air_end == 1000);
     CHECK(report.released == 800 + 2400 && report.hears_again == 800 + 2400 + 960);
 }
 

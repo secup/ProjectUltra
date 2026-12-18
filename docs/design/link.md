@@ -89,8 +89,16 @@ what the receiver and the sender know on the air (review on #120):
   receiver keys its ACK at `link::replyNotBefore(e, d_sender)`, `d_sender` the deaf-after the
   sender announced, within `kMaxAnswerLateness` after that.
 - **The sender's window:** `link::replyWindow(e, d_me)` =
-  `[e + d_me, e + d_me + 2 kReplyGuard + kMaxAnswerLateness]` on its own clock (`rx::AckWindow`):
-  the receiver's reading of `e` is off by up to the guard either way. rx decides the window at its
+  `[e + d_me, e + d_me + 2 kReplyGuard + kMaxAnswerLateness + 2τ]` on its own clock
+  (`rx::AckWindow`): the receiver's reading of `e` is off by up to the guard either way, and the
+  path's round trip delays the ACK as heard by up to `link::kRoundTrip` = 2 `wire::kMaxPropagation`
+  on supported paths. The protocol allows 139 ms each way. Over a 40,030 km ground path, F2
+  hops of 4,000 km at 350 km virtual height give 138.6 ms. Hops of 3,000 km at the same height
+  give 140.3 ms, outside the supported envelope. The latest allowed reading and the full
+  keying delay can consume the entire window, leaving no guard for extra propagation.
+  Only the waiting station adds the round trip. The receiver times from what it heard,
+  which already includes the outward delay. `link::replyWindowStarts()` counts the starts a
+  search for the reply's first frame covers (sync's cost study). rx decides the window at its
   latest end plus `decisionLag()`; an event with `decoded == false` is "no ACK".
 - **The next burst's envelope:** the sender's burst answering an ACK is due at
   `replyNotBefore(ACK end, d_receiver)` and late past `kMaxAnswerLateness` after the later of
