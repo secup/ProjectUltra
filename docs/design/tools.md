@@ -1713,6 +1713,42 @@ geometry. Report up and down clusters separately. For zero pairs in t hours the
 one-sided 95% Poisson upper rate is −ln(0.05)/t. This stationary noise model
 excludes interference and impulsive noise.
 
+## lts_null
+
+S7's false-candidate study (docs/study/s7_structure/README.md, False candidates): reply windows
+of one scene alone, each searched as rx searches it, counted per window, never per start
+(neighbouring starts are correlated).
+
+```
+lts_null --seed S [--geometry wide|narrow] [--scene white|silence] [--windows 1250]
+         [--outcomes FILE]
+```
+
+- **A window.** Its own scene drawn from the child `window W` of the seed (under the geometry's
+  and the scene's names): white noise through the simulated radio's receiver (`sim::Receiver`,
+  unit noise 20 dB below the card's full scale, no IF filter) or digital silence, then rx's
+  analytic filter (`rx::kReceiverAnalytic`) from a fresh state. Before the window's first start:
+  the filter's whole response and the search's two pairs of context; no sample or filter history
+  is another window's. The window is the production width (`sweep::kReplyStarts`, link's reply
+  window), its threshold the search's union bound over it. Its CFO prior is uniform in +-20 Hz.
+- **Counts,** over the peaks that can place an origin in the window (its starts and the design
+  delay after the last): crossings (starts at or above the threshold), retained peaks (after
+  clusters and ghosts, their origin anywhere: one `LtsSearch::find` over the whole span) and reads
+  (candidates found as rx finds them: `sync::LtsWindowScan`, the stream arriving in 1024-sample
+  steps), and the largest statistic.
+- **Output.** One stdout line per run: the windows with any of each count and the largest
+  statistic. `--outcomes` writes one row per window (geometry, scene, seed, window, threshold,
+  CFO, the three counts, the largest statistic); nothing is written without it.
+- **The report,** `tools/lts_null/summarize.py TABLE.csv...`: per geometry and scene, the windows
+  with any of each count with exact (Clopper-Pearson) 95 % intervals, and the means per window
+  with 95 % intervals from 10,000 resamples of windows (a multinomial over the windows' values,
+  seed 0). White noise is judged: the claim P(a window reads a false candidate) <= 10^-3 is
+  rejected at the smallest count whose binomial tail under the claim is at most 2.5 % (121 of
+  100,000). A window that appears twice is an error.
+- **Tests.** Usage and output errors by exit code; `test_summarize.py` checks the report's exact
+  numbers against closed forms and reads the tool's own tables (two scenes apart, silence reads
+  nothing, a duplicate window refused).
+
 ## render_bound
 
 S4a's measurement of T (engine.md, Turn timing): how long after a key-down's decision its frames
