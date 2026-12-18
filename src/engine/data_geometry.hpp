@@ -5,6 +5,7 @@
 // here, so a rung's ends and windows agree on both stations by construction.
 
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "base/band.hpp"
@@ -13,6 +14,7 @@
 #include "link/turns.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/robust_receiver.hpp"
+#include "rx/rx_event.hpp"
 #include "tx/ack_tx.hpp"
 #include "wire/reply_timing.hpp"
 
@@ -53,10 +55,22 @@ inline SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members
     return dataBurstSamples(band, rung, members, true);
 }
 
-// A full burst at `rung` from its chirp's first sample to its rendered end: what a receiver that
-// heard the chirp keys the ACK from. A robust burst starts with its chirp; an OFDM burst's
-// precursor (tx::OfdmBurstLayout::lead) comes before it.
+// A burst of `members` at `rung` from its chirp's first sample to its rendered end: what a
+// receiver that heard the chirp keys the ACK from. A robust burst starts with its chirp; an OFDM
+// burst's precursor (tx::OfdmBurstLayout::lead) comes before it. Without `members`, a full burst
+// (a tail burst's descriptor announces fewer, link.md, The tail).
+SampleTime chirpToEndSamples(Band band, RungCode rung, std::size_t members);
 SampleTime chirpToEndSamples(Band band, RungCode rung);
+
+// The members a heard burst's decoded descriptor announced; none from any other head (a lost
+// descriptor's burst is read and answered as a full one, link.md, The tail).
+std::optional<std::size_t> announcedMembers(const rx::RxEvent& head);
+
+// A heard burst's chirp-to-end in the receiver's samples: chirpToEndSamples at its `members` (a
+// full burst without), converted once with the clock ratio rx measured at its chirp and rounded to
+// the nearest sample (Codex on f81feaf5: nominal was off 160 samples on a full burst at 200 ppm).
+SampleTime heardChirpToEnd(Band band, RungCode rung, std::optional<std::size_t> members,
+                           double clock_ratio);
 
 // Where a heard burst's anchor starts, or would have: rx's evidence.start is its chirp's first
 // sample, or for a burst found by its structure (no anchor) its descriptor's. Less the anchor it
@@ -74,6 +88,14 @@ rx::ReplyWindow chirplessWindow(Band band, SampleTime ack_end, SampleTime deaf_a
 // kMaxBurstSamples, the same at both ends (it reads no station's keying). A rung the band carries
 // fits one member, so the window is at least 1.
 std::size_t dataWindow(Band band, RungCode rung);
+
+// The fewest slots a tail burst at `rung` may carry (link::TailCosts::floor; link.md, The tail):
+// 5 on the wideband OFDM rungs, whose receiver's last verdict meets its answer's deadline from
+// five members (rx.md: four slots missed it by 6,311 samples, five left 54,745); dataWindow
+// elsewhere, so no other burst shortens (a robust burst has no descriptor to announce its count;
+// the 500 Hz geometry's floor is not yet measured).
+std::size_t tailFloor(Band band, RungCode rung);
+inline constexpr std::size_t kWideOfdmTailFloor = 5;
 
 // A full burst at `rung`: dataBurstSamples at dataWindow.
 SampleTime fullBurstSamples(Band band, RungCode rung);

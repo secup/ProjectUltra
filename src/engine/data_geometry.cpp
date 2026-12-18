@@ -66,11 +66,27 @@ SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members, bool 
     return tx::robustBurstSamples(band, shape.modulation, shape.code.air_bits, members);
 }
 
-SampleTime chirpToEndSamples(Band band, RungCode rung) {
-    const SampleTime full = fullBurstSamples(band, rung);
+SampleTime chirpToEndSamples(Band band, RungCode rung, std::size_t members) {
+    const SampleTime burst = dataBurstSamples(band, rung, members);
     if (const std::optional<rx::OfdmDataShape> data = ofdmData(band, rung))
-        return full - static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, 1, true).lead);
-    return full;
+        return burst - static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, 1, true).lead);
+    return burst;
+}
+
+SampleTime chirpToEndSamples(Band band, RungCode rung) {
+    return chirpToEndSamples(band, rung, dataWindow(band, rung));
+}
+
+std::optional<std::size_t> announcedMembers(const rx::RxEvent& head) {
+    if (head.kind != rx::RxEventKind::DescriptorDecoded || !head.descriptor) return std::nullopt;
+    return head.descriptor->frames;
+}
+
+SampleTime heardChirpToEnd(Band band, RungCode rung, std::optional<std::size_t> members,
+                           double clock_ratio) {
+    const SampleTime nominal =
+        chirpToEndSamples(band, rung, members.value_or(dataWindow(band, rung)));
+    return static_cast<SampleTime>(std::llround(static_cast<double>(nominal) * clock_ratio));
 }
 
 SampleTime anchorStart(const rx::FrameEvidence& evidence, Band band) {
@@ -97,6 +113,12 @@ std::size_t dataWindow(Band band, RungCode rung) {
            dataBurstSamples(band, rung, window + 1) <= kMaxBurstSamples)
         ++window;
     return window;
+}
+
+std::size_t tailFloor(Band band, RungCode rung) {
+    const std::size_t window = dataWindow(band, rung);
+    if (band != Band::Wide || !isOfdm(*rungOfCode(rung))) return window;
+    return std::min(kWideOfdmTailFloor, window);
 }
 
 SampleTime fullBurstSamples(Band band, RungCode rung) {

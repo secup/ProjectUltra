@@ -106,10 +106,11 @@ ULTRA_TEST(theSecondBurstGoesWithoutItsAnchorAndArrives) {
     // The first burst is anchored (no answer before it); its ACK says the next may not be.
     CHECK(keyed[0].anchor == TraceAnchor::Kept && acks[0].word.anchor_optional);
     CHECK(keyed[1].anchor == TraceAnchor::Omitted);
-    // B read the second burst whole, placed where A sent its descriptor, at the rung it named.
-    const std::size_t window = dataWindow(Band::Wide, kRung);
-    for (const CallTrace& burst : settled)
-        CHECK(burst.rung == kRung && burst.count == window && burst.failed == 0);
+    // B read the second burst whole (a tail's slots, link.md, The tail), placed where A sent its
+    // descriptor, at the rung it named.
+    for (std::size_t k = 0; k < 2; ++k)
+        CHECK(settled[k].rung == kRung && settled[k].count == keyed[k].count &&
+              settled[k].failed == 0);
     CHECK(std::llabs(settled[1].chirp_at - keyed[1].chirp_at) <= 48);
     // Its ACK lies after it, as the anchored burst's does.
     CHECK(acks[1].at > settled[1].at && settled[1].at > keyed[1].at);
@@ -181,9 +182,8 @@ ULTRA_TEST(behindAVoxLeadInABurstGoesWithoutItsAnchorOnlyWhereItIsSearched) {
         CHECK(keyed[0].anchor == TraceAnchor::Kept && acks[0].word.anchor_optional);
         CHECK(keyed[1].anchor == TraceAnchor::Omitted || keyed[1].anchor == TraceAnchor::Late);
         if (!slow) CHECK(keyed[1].anchor == TraceAnchor::Omitted);
-        const std::size_t window = dataWindow(Band::Wide, kRung);
-        for (const CallTrace& burst : settled)
-            CHECK(burst.count == window && burst.failed == 0);
+        for (std::size_t k = 0; k < 2; ++k)
+            CHECK(settled[k].count == keyed[k].count && settled[k].failed == 0);
         CHECK(std::llabs(settled[1].chirp_at - keyed[1].chirp_at) <= 48);
         CHECK(a.core.underruns() == 0);
         if (keyed[1].anchor == TraceAnchor::Omitted) {

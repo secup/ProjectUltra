@@ -20,9 +20,10 @@ void StationCore::Impl::renderAhead() {
     if (!data_tx) return;
     const std::optional<DataSender::Ahead> ahead = data_tx->ahead();
     if (!ahead) return;
-    // Every OFDM burst fills its W slots: the burst on the air is a full one at its rung.
+    // The time to render in is the burst on the air's, a tail burst's shorter (link.md, The tail).
+    const DataSender::SentBurst& on_air = data_tx->lastBurst();
     const std::size_t members =
-        framesRenderedAhead(fullBurstSamples(data_tx->band(), ahead->rung),
+        framesRenderedAhead(dataBurstSamples(data_tx->band(), on_air.rung, on_air.slots.size()),
                             settings.frame_render_bound, ahead->frames.size());
     if (members == 0) return;
     const std::optional<phy::OfdmShape> shape =

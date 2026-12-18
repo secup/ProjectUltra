@@ -16,6 +16,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "link/arq.hpp"
+#include "link/tail.hpp"
 #include "link/turn_timing.hpp"
 #include "wire/ack_word.hpp"
 
@@ -68,9 +69,19 @@ using CapacityRule = std::function<std::size_t(RungCode)>;
 // from the lowest OFDM rung to rung 3 on the way. `capacity`, if set, re-cuts the unacknowledged
 // bytes at a change between rungs of different capacities (ArqSender::recut); unset, every rung
 // carries the same frames.
+// What the tail rule weighs (link::tailSlots), the engine's per rung: a burst's air at n slots,
+// its ACK's, and the fewest slots a burst may carry (what the receiver can answer in time; W where
+// a burst never shortens). Unset, every burst fills its W slots.
+struct TailCosts {
+    std::function<SampleTime(RungCode, std::size_t)> burst{};
+    std::function<SampleTime(RungCode)> ack{};
+    std::function<std::size_t(RungCode)> floor{};
+};
+
 struct SenderRungs {
     RungCode first;
     CapacityRule capacity{};
+    TailCosts tail{};
 };
 
 // What one acked word did to the sender (an observer's record: the call trace).
@@ -122,10 +133,16 @@ class SenderTurns {
     bool mark() const { return mark_; }
     std::vector<std::uint16_t> ahead() const { return arq_.unsent(window_for_(rung_)); }
 
-    // The burst's air ended at `end`: its chirp's start plus tx's length for its shape and W, peak
-    // control's tail included, the same end the receiver keys from (RungCommander's BurstLength).
-    // Returns where its ACK may start (rx's AckWindow for this burst).
-    ReplyWindow sent(SampleTime end);
+    // The burst's air ended at `end`: its chirp's start plus tx's length for its shape and slots,
+    // peak control's tail included, the same end the receiver keys from (RungCommander's
+    // BurstLength). Returns where its ACK may start (rx's AckWindow for this burst). A tail burst
+    // shorter than W also passes `w_end`, where W slots would have ended: a receiver that lost its
+    // descriptor answers from there (link.md, The tail), so the burst's answer may also start in
+    // lateWindow(), and a miss is charged only past that window's latest.
+    ReplyWindow sent(SampleTime end, std::optional<SampleTime> w_end = std::nullopt);
+    const std::optional<ReplyWindow>& lateWindow() const { return late_; }
+    // The member loss measured at the current rung (the tail rule's p).
+    const MemberLoss& memberLoss() const { return loss_; }
 
     // The burst's one answer, which closes its window either way. `acked`: the window's decoded
     // word, whose air ended at `ack_end`; a word that cannot answer the burst (ArqSender::onAck
@@ -153,6 +170,13 @@ class SenderTurns {
     // False (nothing changes) if the re-cut it needs is refused.
     bool changeRung(RungCode rung);
     void unheard();
+    // The next burst's slots: W, or the tail's (tailSlots).
+    std::size_t slotsOfNext() const;
+    // The answered burst's members sent once, and of them those the transfer still owes.
+    void countLoss();
+    // The latest window the burst's answer may start in: the late one a tail burst has, else
+    // `window` (the burst's own).
+    ReplyWindow latestOf(const ReplyWindow& window) const { return late_ ? *late_ : window; }
 
     ArqSender& arq_;
     PeerTiming timing_;
@@ -160,12 +184,16 @@ class SenderTurns {
     // The robust rung an up-crossing left, while no usable word has answered at the new waveform.
     std::optional<RungCode> probation_;
     CapacityRule capacity_;
+    TailCosts tail_;
+    MemberLoss loss_;
+    std::vector<std::uint16_t> in_flight_;  // the burst awaiting its answer's slots
     bool mark_ = false;
     int unheard_ = 0;                 // windows in a row with no usable answer
     bool anchor_optional_ = false;    // the last window's applied answer said so
     SampleTime anchor_deadline_ = 0;  // BurstPlan::anchor_deadline of the next burst
     WindowRule window_for_;
     std::optional<ReplyWindow> window_;  // the burst on the air's, once its end is known
+    std::optional<ReplyWindow> late_;    // and from its W end, a tail burst shorter than W
     AckFate fate_ = AckFate::NoWindow;
     std::optional<RungMove> move_;
     SampleTime free_at_ = 0;  // when the peer hears again

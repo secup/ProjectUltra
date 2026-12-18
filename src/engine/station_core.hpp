@@ -245,8 +245,8 @@ struct StationEvent {
     // class, reply code), so a study can tell the wanted signature from one at the wrong fields.
     std::optional<wire::Signature> signature;
     session::ControlJob control;  // ControlSent's
-    // FrameSent's: the DATA frames the key-down carried, repeats in leftover slots included (0
-    // for control and ACK key-downs), so a burst missed whole still counts its frames as sent.
+    // FrameSent's: the DATA frames the key-down carried, repeats included, a burst missed whole too
+    // (0 for control and ACK key-downs); FrameHeard's: those its decoded descriptor announces.
     std::uint32_t data_frames;
     // Connected's and PeerIdentified's call seq. With it, Connected's setup, the same at both
     // ends: the first DATA rung and a short call's frame 4 code (short_call: it came up through

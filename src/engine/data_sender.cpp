@@ -63,7 +63,12 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
         arq_, timing,
         link::SenderRungs{
             .first = setup.first_rung,
-            .capacity = [band = band_](RungCode rung) { return capacityOf(band, rung); }},
+            .capacity = [band = band_](RungCode rung) { return capacityOf(band, rung); },
+            .tail = {
+                .burst = [band = band_](RungCode rung,
+                                        std::size_t n) { return dataBurstSamples(band, rung, n); },
+                .ack = [](RungCode rung) { return tx::ackShapeFor(rung).rendered_samples; },
+                .floor = [band = band_](RungCode rung) { return tailFloor(band, rung); }}},
         [band = band_](RungCode rung) { return dataWindow(band, rung); }, setup.peer_free_at);
 }
 
@@ -155,10 +160,11 @@ std::optional<DataSender::Ahead> DataSender::ahead() const {
     if (!isOfdm(rung) || !arq_.awaitingAck()) return std::nullopt;
     const fec::CodeSpec code = rx::ofdmDataCode(rung);
     const fec::Codec codec(code);
-    // The descriptor names W frames, as nextJob's does: every OFDM burst fills its W slots
-    // (repeats pad it), which theNextBurstIsTheOneRenderedAhead pins. Its anchor waits on the
-    // answer, so the head is rendered with one: a burst that then goes without it renders its
-    // descriptor frame when keyed (its members are the ones kept).
+    // The descriptor names W frames, a full burst's (repeats pad it), which
+    // theNextBurstIsTheOneRenderedAhead pins; a tail burst names fewer (link.md, The tail), so its
+    // head renders when keyed. Its anchor waits on the answer, so the head is rendered with one: a
+    // burst that then goes without it renders its descriptor frame when keyed (its members are the
+    // ones kept).
     Ahead out{.rung = rung.code,
               .order = orderOf(turns_->mark()),
               .descriptor_air = tx::ofdmDescriptorAir(
@@ -196,15 +202,32 @@ tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
 }
 
 rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz) {
-    const link::ReplyWindow window = turns_->sent(frame_end);
+    // A tail burst shorter than W: a receiver that lost its descriptor reads all W places and
+    // answers from where W would have ended (link.md, The tail).
+    const std::size_t slots = last_burst_.slots.size();
+    const std::size_t window = dataWindow(band_, last_burst_.rung);
+    std::optional<SampleTime> w_end;
+    if (last_burst_.descriptor && slots < window) {
+        const bool anchored = last_burst_.anchor != TraceAnchor::Omitted;
+        w_end = frame_end + dataBurstSamples(band_, last_burst_.rung, window, anchored) -
+                dataBurstSamples(band_, last_burst_.rung, slots, anchored);
+    }
+    const link::ReplyWindow early = turns_->sent(frame_end, w_end);
+    const auto starts = [input_latency](const link::ReplyWindow& w) {
+        return rx::AckStarts{.from = tx::ackSyncOfAudioStart(w.earliest) + input_latency,
+                             .to = tx::ackSyncOfAudioStart(w.latest) + input_latency};
+    };
+    const rx::AckStarts first = starts(early);
     const std::uint32_t key = ack_key_;
-    return rx::AckWindow{
-        .from = tx::ackSyncOfAudioStart(window.earliest) + input_latency,
-        .to = tx::ackSyncOfAudioStart(window.latest) + input_latency,
+    rx::AckWindow out{
+        .from = first.from,
+        .to = first.to,
         .cfo_hz = cfo_hz,
         .accepts = [key](std::span<const std::uint8_t> info,
                          const fec::CodeSpec&) { return wire::ackAccepts(info, &key); },
         .code = ackShape().code};
+    if (turns_->lateWindow()) out.late = starts(*turns_->lateWindow());
+    return out;
 }
 
 std::optional<wire::AckWord> ackWordOf(const rx::AckEvent& event) {

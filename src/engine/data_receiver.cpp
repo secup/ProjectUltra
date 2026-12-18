@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cmath>
 #include <optional>
 #include <utility>
 
@@ -119,13 +118,10 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       data_key_(wire::dataKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},
-      // The sender's burst in this station's samples: its nominal length converted once with the
-      // clock ratio rx captured at its chirp, rounded to the nearest sample (engine.md; Codex on
-      // f81feaf5: nominal was off 160 samples on a full rung-3 burst at 200 ppm).
+      // The sender's burst in this station's samples (heardChirpToEnd, engine.md).
       commander_(setup.first_rung,
                  [this](RungCode rung) {
-                     return static_cast<SampleTime>(std::llround(
-                         static_cast<double>(chirpToEndSamples(band_, rung)) * burst_clock_ratio_));
+                     return heardChirpToEnd(band_, rung, burst_members_, burst_clock_ratio_);
                  }),
       side_(setup.first_rung),
       rate_(sideFirst(setup.first_rung, false),
@@ -225,6 +221,7 @@ void DataReceiver::closeOnDescriptor(const rx::RxEvent& head, SampleTime input_l
     if (head.kind != rx::RxEventKind::DescriptorDecoded || !head.descriptor) return;
     const RungCode rung = head.descriptor->rung;
     burst_clock_ratio_ = head.evidence.clock_ratio;
+    burst_members_ = announcedMembers(head);
     static_cast<void>(commander_.burst(anchorStart(head.evidence, band_) - input_latency,
                                        head.evidence.chirp_order == sync::ChirpOrder::DownUp,
                                        rung));
@@ -251,6 +248,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const std::optional<RungCode> proven = provenRung(events, refused, *read_at);
     const rx::FrameEvidence& chirp = events.front().evidence;
     burst_clock_ratio_ = chirp.clock_ratio;
+    burst_members_ = announcedMembers(events.front());
     const RungCode highest = commander_.highestNamed();  // before the burst moves the commander
     const std::optional<SampleTime> end =
         commander_.burst(anchorStart(chirp, band_) - input_latency,

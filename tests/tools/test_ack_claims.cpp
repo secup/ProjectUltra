@@ -289,7 +289,9 @@ void checkRecut(const AuditCall& call, const SentData& data) {
     const auto burst = data.members.front().burst;
     const auto complete = std::count_if(data.members.begin(), data.members.end(),
                                         [burst](const auto& slot) { return slot.burst == burst; });
-    CHECK(complete == 4 && sender[burst].count == 13);
+    // 1,024 bytes at rung 4 are seven frames: the stopped burst is a tail of 7 to 13 slots
+    // (link.md, The tail).
+    CHECK(complete == 4 && sender[burst].count >= 7 && sender[burst].count <= 13);
     CHECK(std::any_of(sender.begin(), sender.end(), [](const CallTrace& row) {
         return row.kind == TraceKind::KeyedSpan && row.key == engine::TraceKey::Data &&
                row.begin == row.at;
@@ -306,7 +308,7 @@ void checkRecut(const AuditCall& call, const SentData& data) {
 
 }  // namespace
 
-// A stopped burst reserves the whole window. The receiver can still recover a member
+// A stopped burst reserves all its slots. The receiver can still recover a member
 // cut short by the stop. Its command re-cuts the rest under the next epoch.
 ULTRA_ISOLATED_TEST(aStoppedBurstKeepsItsSequenceNumbersAcrossARecut) {
     if (skipLiveCall()) return;
