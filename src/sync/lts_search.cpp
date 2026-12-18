@@ -4,8 +4,11 @@
 #include <cassert>
 #include <cmath>
 #include <complex>
+#include <map>
+#include <mutex>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 #include "base/units.hpp"
 
@@ -128,10 +131,25 @@ double pairThreshold(std::size_t degrees, double tail) {
     return high;
 }
 
-LtsSearch::LtsSearch(const phy::OfdmGeometry& geometry, std::size_t window_samples,
+namespace {
+
+// A station uses a few thresholds (two per geometry and window), each the same every call: computed
+// once per process, so a new expectation builds its search in microseconds (Codex on #360).
+double knownThreshold(std::size_t degrees, double tail) {
+    static std::mutex lock;
+    static std::map<std::pair<std::size_t, double>, double> known;
+    const std::scoped_lock hold(lock);
+    const auto [it, fresh] = known.try_emplace({degrees, tail}, 0.0);
+    if (fresh) it->second = pairThreshold(degrees, tail);
+    return it->second;
+}
+
+}  // namespace
+
+LtsSearch::LtsSearch(const phy::OfdmGeometry& geometry, std::size_t window_starts,
                      double false_per_window)
     : geometry_(geometry) {
-    if (!(false_per_window > 0.0 && false_per_window < 1.0) || window_samples == 0)
+    if (!(false_per_window > 0.0 && false_per_window < 1.0) || window_starts == 0)
         throw std::invalid_argument("LtsSearch: a window and a false rate in (0, 1)");
     const std::vector<dsp::Complex> cells = phy::ltsCells(geometry);
     const double n = static_cast<double>(geometry.fft_size);
@@ -140,11 +158,13 @@ LtsSearch::LtsSearch(const phy::OfdmGeometry& geometry, std::size_t window_sampl
         const double bin = static_cast<double>(phy::carrierBin(geometry, c));
         slide_.push_back(std::polar(1.0, 2.0 * std::numbers::pi * bin / n));
     }
-    // A union bound over every start scanned: no independence between neighbouring starts is
-    // assumed (Codex on #357). An earlier path is sought over the design delay's starts.
-    threshold_ = pairThreshold(degrees(), false_per_window / static_cast<double>(window_samples));
+    // A union bound over every peak time that can place an origin in the window: no independence
+    // between neighbouring starts is assumed (Codex on #357). An earlier path is sought over the
+    // design delay's starts.
+    const std::size_t peaks = window_starts + phy::kDesignDelaySamples;
+    threshold_ = knownThreshold(degrees(), false_per_window / static_cast<double>(peaks));
     path_threshold_ =
-        pairThreshold(degrees(), false_per_window / static_cast<double>(phy::kDesignDelaySamples));
+        knownThreshold(degrees(), false_per_window / static_cast<double>(phy::kDesignDelaySamples));
     main_lobe_ = (geometry.fft_size + geometry.carriers - 1) / geometry.carriers;
     sidelobe_ = 0.0;
     for (std::size_t tau = main_lobe_; tau <= phy::kDesignDelaySamples; ++tau)
@@ -232,10 +252,10 @@ LtsFind LtsSearch::find(std::span<const dsp::Complex> stream, SampleTime offset,
                         SampleTime from, SampleTime to) const {
     const std::vector<double> pair = statistic(stream, offset, cfo_hz);
     const std::size_t reach = phy::symbolSamples(geometry_) + phy::kDesignDelaySamples;
-    LtsFind out{.candidates = {}, .decided_through = std::min(from, offset) - 1};
+    LtsFind out{.candidates = {}, .peaks_through = std::min(from, offset) - 1};
     if (pair.size() <= reach) return out;
     const std::size_t decided = pair.size() - 1 - reach;
-    out.decided_through = offset + static_cast<SampleTime>(decided);
+    out.peaks_through = offset + static_cast<SampleTime>(decided);
     for (const Cluster& c : withoutGhosts(pair, clustersOf(pair, threshold_), reach)) {
         if (c.peak > decided) continue;
         const SampleTime origin = offset + static_cast<SampleTime>(firstArrival(pair, c.peak));

@@ -8,9 +8,12 @@ search finds that rung's frames as well as a perfectly placed reader does.
 ## The acquisition cost (sync_cost, paired)
 
 `sync_cost --acquire structure --tx-clip station`: one frame, rendered as the station sends it,
-after a whole reply window of noise (its latest start: every false candidate the window can make
-precedes it), the candidates read in airtime order until one is accepted (rx's rule), against the
-handed arm on the same recording. Every other setting is the tool's (tools.md, sync_cost): the
+after a whole reply window of noise. The search covers the reply window rx searches (72,961 starts,
+link::replyWindow at the protocol's envelope) in rx's filter and clock coordinates, ending at the
+frame's first arrival (its latest legal start: every false candidate the window can make precedes
+it), and reads the design delay past it for the peaks that place an origin there; the noise before
+the window is context only (Codex on #357). The candidates are read in airtime order until one is
+accepted (rx's rule), against the handed arm on the same recording. Every other setting is the tool's (tools.md, sync_cost): the
 channel SNR (PEP over the noise in 3 kHz), 7.3 Hz dial, no clock offset, wideband, frame f of a
 level is seed + f with the same seeds at every level. Built on the builder (ubuntu 24.04, gcc
 Release) from this branch's commit, recorded with the results.
@@ -33,9 +36,18 @@ The grid is every 1 dB from S6's handed 50 % FER point less 3 dB to its 10 % FER
 
 (Rung 13's 10 % point on fading lies past S6's 30 dB grid; the smoke read it near 35 on Good.)
 
-The prior error 4 Hz stands for a tracker at the edge of what the reader is told it may be off
-(the chirp's phantom bound, 4.8 Hz wideband, `sync::phantomBoundHz`; the tracker's certified
-bound is never wider); 0 for an exact one. The search and the reader are symmetric in its sign.
+The prior error 4 Hz stands for a tracker near the edge of what the reader is told it may be off
+(the chirp's phantom bound is 4.8 Hz wideband, `sync::phantomBoundHz`); 0 for an exact one. The
+search and the reader are symmetric in its sign. The tracker's certified bound has no cap (it grows
+with drift: 1.5 Hz of sigma and 20 s give 5.5 Hz, Codex on #357), so every verdict here holds only
+for a burst whose window opens with the tracker's bound at or under 4 Hz; link's anchor rule
+anchors any other (sync.md, CfoTracker).
+
+**The run of 60c605bf is void for the anchor rule** (Codex on #357): its structure arm searched the
+whole padded recording, threshold and range (0.3416 for 205,056 starts against the window's 0.3266),
+and lost an origin whose peak lay past a block's end. Its chirp and handed arms stand. The structure
+arm is rerun on the same seeds and grid from the commit that fixes both, recorded here before it
+runs.
 
 Judged by the tool's own rules (tools.md, Interpreting the paired sweep; High-SNR acquisition
 floor): per rung, channel and prior error, the acquired-minus-handed shift of the 50 % FER point
@@ -49,13 +61,32 @@ by whole dB on the same seeds and reported as extended.
 
 ## False candidates (null), separately recorded
 
-Seeds 78721-78800, both geometries, the search at the production threshold (10^-3 false
-candidates per reply window by the union bound). Recorded separately, each with its Wilson
-interval: raw exceedances, retained peaks, descriptor reads charged, and windows with any false
-read. Scenes: white noise (10^5 windows), digital silence, a narrow interferer just outside the
-band, a peak across two blocks, tone ACK trains (the 100-ACK set, 5-30 dB), robust frames (spread,
-DQPSK, 16-FSK, 0-30 dB) and a foreign call's OFDM burst (found, then refused by its CRC). The
-harness is built before it runs and registered here with its commit.
+Seeds 78721-78800. The harness and its commit are registered here before any run.
+
+**Calibration (white noise), per geometry.** 100,000 independent windows of the production width
+(72,961 starts, the threshold over 73,057 peak times: 0.32665 wideband, 0.79248 at 500 Hz), 1,250
+per seed. Each window is its own noise drawn from its own child of the seed, through the simulated
+radio's receiver (`sim::Receiver`) and rx's own analytic filter (`rx::kReceiverAnalytic`) from a
+fresh state, with the filter's and the search's context before the window: no two windows share a
+sample or filter history. The search runs block by block as rx runs it (`LtsWindowScan`, 1024-sample
+blocks) at the call's CFO prior, drawn uniformly in +-20 Hz per window.
+
+The claim: P(a window charges a false read) <= 10^-3 (the union bound's budget). One-sided test at
+2.5 % per geometry (5 % for the two together, Bonferroni): under P = 10^-3, 100,000 windows give 120
+or more positive windows with probability 0.0282 and 119 with 0.0348, so the claim is **rejected at
+120 or more** windows with a read, per geometry. Recorded per window, never per start: raw crossings
+(starts at or above the threshold), retained peaks (after clusters and ghosts) and reads (retained
+peaks whose origin lies in the window); reported as the number of windows with any, with exact
+binomial (Clopper-Pearson) 95 % intervals over windows, and as means per window with intervals from
+10,000 resamples of windows. No interval is taken over starts: neighbouring starts are correlated.
+
+**Other scenes, reported separately and never pooled with the calibration.** Each 2,000 windows per
+geometry and level, the same counts and window-level intervals, no pass rule: digital silence (no
+crossing expected; any is a defect), a narrow tone 1.5 carriers above the band at 0-30 dB over the
+noise, tone ACK trains (the 100-ACK set at 5-30 dB), robust frames (spread and DQPSK; 16-FSK is
+retired in v2) at 0-30 dB, and a foreign call's OFDM burst at 0-30 dB (found, then refused by its
+CRC under the call's key: its reads are counted, its acceptances must be zero). wire.md's
+candidate-rate margin is derived only from these.
 
 ## rx
 
@@ -64,7 +95,9 @@ them (rx.md, OFDM bursts without the anchor). Protocol added here before it runs
 
 ## Core time
 
-Each paired trial measured about 0.24 s of CPU on the Mac (the smoke: render, reply-window search
+Null: about 0.08 s of CPU per window (estimated; the harness's smoke measures it before the run):
+200,000 calibration windows and the other scenes' about 100,000, some 7 core-hours on the builder.
+Cost: each paired trial measured about 0.24 s of CPU on the Mac (the smoke: render, reply-window search
 and both reads). Cost: 164 levels x 2 prior errors x 200 frames = 65,600 trials; floor: 6 cells x
 2 x 400 = 4,800. About 4.7 core-hours, run as one process per rung, channel and prior error,
 10 at once on the builder (16 cores; under an hour).

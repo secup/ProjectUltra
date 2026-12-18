@@ -33,20 +33,22 @@ struct LtsCandidate {
 
 struct LtsFind {
     std::vector<LtsCandidate> candidates;  // earliest first
-    // Every start through this one has its verdict: a later call resumes after it. Below `from`
-    // when the span held no start to decide.
-    SampleTime decided_through;
+    // Every peak through this start has its verdict: a later call keeps only the peaks after it.
+    // Below `from` when the span held no start to decide. An origin lies up to the design delay
+    // before its peak, so origins are decided only through peaks_through - kDesignDelaySamples.
+    SampleTime peaks_through;
 };
 
 class LtsSearch {
    public:
-    // window_samples: the starts one reply window holds; false_per_window: the false candidates
-    // the null law allows in one, by a union bound over every one of its starts.
-    LtsSearch(const phy::OfdmGeometry& geometry, std::size_t window_samples,
+    // window_starts: the origins one reply window admits; false_per_window: the false candidates
+    // the null law allows in one, by a union bound over every peak that can place an origin there:
+    // the window's starts and the design delay after its last.
+    LtsSearch(const phy::OfdmGeometry& geometry, std::size_t window_starts,
               double false_per_window = 1e-3);
 
     // The candidates whose origin lies in [from, to], searched at `cfo_hz` over the analytic
-    // stream `stream`, whose first sample is stream sample `offset`. A start is decided once its
+    // stream `stream`, whose first sample is stream sample `offset`. A peak is decided once its
     // neighbourhood (a symbol and the design delay either side) lies in the span.
     LtsFind find(std::span<const dsp::Complex> stream, SampleTime offset, double cfo_hz,
                  SampleTime from, SampleTime to) const;

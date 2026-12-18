@@ -16,6 +16,7 @@
 #include "sim/receiver.hpp"
 #include "sync/burst_places.hpp"
 #include "sync/lts_search.hpp"
+#include "sync/lts_window_scan.hpp"
 #include "sync_cost/cpu.hpp"
 #include "sync_cost/noise.hpp"
 #include "tx/band_filter.hpp"
@@ -130,17 +131,22 @@ struct Recording {
     double filter_delay;
 };
 
+// S7: the starts of the reply window rx searches (link::replyWindow at the protocol's answer
+// envelope), inclusive.
+constexpr auto kReplyStarts =
+    static_cast<std::size_t>(2 * wire::kReplyGuard + wire::kMaxAnswerLateness + 1);
+
 // The receiver and transmitter analytic filters match the frame reader fixture.
 // Keep at least a symbol of lead and tail for the filters and the card resampler. A chirpless
-// frame (S7) comes after a whole reply window of noise, its latest start: every false candidate
-// the window can make precedes it.
+// frame (S7) comes after a whole reply window of noise, at its latest start, and the window after
+// the context the search reads before it: every false candidate the window can make precedes it.
 Recording render(const Setup& setup, const tx::OfdmKeyDown& job, double sigma, sim::Random random) {
     constexpr dsp::AnalyticDesign kDesign{.transition_hz = 100.0, .stopband_db = 60.0};
     dsp::AnalyticFilter tx_filter(kDesign, kSampleRateHz);
     dsp::AnalyticFilter rx_filter(kDesign, kSampleRateHz);
-    const auto lead = setup.acquire == Acquire::Structure
-                          ? static_cast<std::size_t>(wire::kMaxAnswerLateness)
-                          : phy::symbolSamples(setup.geometry);
+    const std::size_t symbol = phy::symbolSamples(setup.geometry);
+    const std::size_t lead =
+        setup.acquire == Acquire::Structure ? kReplyStarts + 5 * symbol : symbol;
     std::vector<float> played(lead, 0.0F);
     played.insert(played.end(), job.samples.begin(), job.samples.end());
     played.resize(played.size() + lead + tx_filter.delaySamples() + rx_filter.delaySamples());
@@ -202,16 +208,25 @@ std::vector<Lock> acquire(const Recording& recording, const phy::OfdmGeometry& g
     return locks;
 }
 
-// S7: every LTS pair the search finds over the whole recording, earliest first, each an origin
-// at the prior's CFO (the true dial off by the registered error) on a cold clock, as the chirp
-// arm's. The reader's phantom bound stays the chirp's: the tracker's own is never wider.
+// S7: every LTS pair the search finds in the reply window rx would search, earliest first, each an
+// origin at the prior's CFO (the true dial off by the registered error) on a cold clock, as the
+// chirp arm's. The window is the receiver's own (its filter's delay and its clock): it ends at the
+// frame's first arrival, the latest legal start, and the search reads the design delay past it
+// for the peaks that place an origin there (Codex on #357). The reader's phantom bound stays the
+// chirp's.
 std::vector<Lock> acquireStructure(const Recording& recording, const Setup& setup) {
-    const sync::LtsSearch search(setup.geometry, recording.analytic.size());
+    const sync::LtsSearch search(setup.geometry, kReplyStarts);
     const double rho = 1.0 + fractionFromPpm(setup.clock_ppm);
     const double prior = setup.dial_hz / rho + setup.prior_error_hz;
-    const auto end = static_cast<SampleTime>(recording.analytic.size());
+    const auto to = static_cast<SampleTime>(std::lround(recording.frame));
+    sync::LtsWindowScan scan(search, to - static_cast<SampleTime>(kReplyStarts) + 1, to);
+    if (scan.keepFrom() < 0) throw std::logic_error("sync_cost: the window's context is cut");
+    std::vector<sync::LtsCandidate> found;
+    scan.advance(recording.analytic, 0, prior, found);
+    if (!scan.complete()) throw std::logic_error("sync_cost: the recording ends inside the window");
     std::vector<Lock> locks;
-    for (const sync::LtsCandidate& c : search.find(recording.analytic, 0, prior, 0, end).candidates)
+    locks.reserve(found.size());
+    for (const sync::LtsCandidate& c : found)
         locks.push_back(
             {originOf(setup.geometry, static_cast<double>(c.origin), 1.0, prior), setup.order});
     return locks;
