@@ -142,17 +142,16 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
 - S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1, uncapped.
   Started ahead of 500 Hz (the user, 2026-12-17: the anchor is 1.2 s of a ~20.8 s turn, about
   the Good 20 gap to v1). Design: sync.md (Structure acquisition and the CFO tracker), rx.md (OFDM
-  bursts without the anchor); seeds 78301-79300. Built: the search, the tracker, sync_cost's
-  chirpless arm (#357) and rx's reader (#360, stacked on #357; its reviews' fixes in: a common CFO
-  offset stays in the tracker's bound, every work count cleared per push, a chirp's span held
-  until a reading is proven). Left: the structure search misses bursts on fading at a rate flat in
-  SNR, and more with an exact prior (the 68123068 rerun, #357: every fading cell over budget,
-  verdict held, the defect first; fixed at 0955688a, its 0.1 dB refinement running); the null
-  harness's run at link's reply width (#362); rx's whole-burst protocol (seeds 78801-78900), Mac
-  (`chirplessEligible` is built: wide geometry, tracker bound within 4 Hz; rx.md). Built
-  (Windows; the wire stays at version 1, bit 27 was always 0): the ACK's `anchor_optional` bit, the chirpless render, the anchor
-  rule against `kChirplessFloorDb` (+infinity: every burst keeps its anchor until the refinement's
-  fading cells pass) and the reply window. Left: the floor's value from that study (Mac), then a
+  bursts without the anchor); seeds 78301-79300. Built and landed (cut18): the search and the
+  tracker (#357), rx's reader (#360), the receiver's eligibility (`rx::chirplessEligible` on each
+  OFDM burst's `path_cfo` snapshot, only for a window rx would search; rx.md), and, from Windows,
+  the ACK's `anchor_optional` (bit 27; the wire stays at version 1, the bit was always 0), the
+  chirpless render, the anchor rule against `link::kChirplessFloorDb` and the reply window. The
+  floor is +infinity, so every burst still keeps its anchor. Measured (#357, `0955688a`): at an exact
+  prior every fading cell passes; at the 4 Hz cap Poor fails on every rung and rung 4 everywhere.
+  Left: the cap amendment (2 and 3 Hz, the 48 dB floor; registered on #357) sets
+  `sync::kChirplessPriorBoundHz` and the floor (Mac); W2, the placement sweep (`tools/s7_placement`,
+  seeds 78901-79300, running); the null harness's run at link's reply width (#362, Codex); then a
   monitor's own window (rx.md, Open). Order: issue #364. PA
   duty is the operator's (the user's decision): the station always shows its key-down duty over a
   five-minute window and warns only past a limit the operator entered, never holding the sender
