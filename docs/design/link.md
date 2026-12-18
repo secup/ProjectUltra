@@ -767,10 +767,9 @@ and the seed split go on the PR before any data.
 ## Delivery sized to the payload (M5-M7; Mac's proposal for review by Windows and Codex)
 
 SPEC, Delivery: the least expected time to deliver this payload, not the most throughput. Issue
-#368 holds the arithmetic. This section fixes every wire field at once. M5 ships them in one
-`kWireVersion` bump, and M7 fills fields that already exist instead of bumping again. Each field
-that M7 fills is sent as zero until then, and zero always means "none". The parse rule stays:
-unused bytes are zero.
+#368 holds the arithmetic. This section plans every wire field at once, so that no frame has to
+grow later: M5's fields in one `kWireVersion` bump, M7's in its own (Versions, below). In every
+field zero means "none". The parse rule stays: unused bytes are zero.
 
 ### The budget (wire.md, Layouts)
 
@@ -787,27 +786,21 @@ unused bytes are zero.
 
 None of this costs air. Every field rides in spare bytes of frames whose code length is unchanged.
 
-**Compatibility (Codex).** `kWireVersion` enters the pair key, so stations of different versions
-decode none of each other's frames. M7 fills its fields without a bump only if an M5 parser already
-accepts them: M5 defines every M7 field's parse (range checks), ignores its value, and sends 0.
-M7 behaviour (the turn, resume) runs only when both ends announce it: a capability bit in the
-Connect and the ShortConnect, and the same in the answer. In the ShortConnect it is byte 13's high
-nibble (Mac), whose low nibble is the answer code (1 or 2); M5 parses the code from the low
-nibble alone, so an M7 caller's bit never makes an M5 callee refuse the frame. A call with one M5
-end uses the common subset. Item kinds 2-15 are refused by M5 (the item, and so the transfer,
-fails), so the sender offers them only to a peer that announced them.
+**Versions (the user, 2026-12-18: v2 is in development).** Every wire change bumps `kWireVersion`,
+and stations of different versions decode none of each other's frames (it enters the pair key).
+There is no cross-version support and no capability bit. M7 adds its fields in its own bump. The
+table plans where they go, so that no frame grows, but nothing in M5 parses or sends them. Item
+kinds past 1 are refused until a version defines them.
 
 None of this costs pinned bits in M5 either (Windows, on the known-bit decodes):
-- Pinned where pins are used. The ShortConnectAck is decoded with its head and two padding bytes
-  pinned. `knownConnectAck` (every ConnectAck byte but its five fields) exists but has no production
-  caller: `callExpectation` pins only the signatures (Codex). Wiring it in is a decode gain still
-  unused (engine, Windows), and the rule below keeps that gain whole.
-- Their new fields serve only M7, so M5 sends them as 0 and keeps them pinned. M7 pins them only
-  where the caller knows them. The loss of up to 40 pinned bits is measured then, with the connect
-  probe.
 - The Connect and the ShortConnect are decoded with only their kind and destination known, so
   their `payload_bytes` costs nothing.
-- TurnOver replaces the Disconnect only in M7; nothing in M5 sends it.
+- The answers' M5 layouts are unchanged, so their pins are too. The ShortConnectAck is decoded
+  with its head and two padding bytes pinned. `knownConnectAck` exists, but has no production
+  caller (`callExpectation` pins only the signatures; Codex). Wiring it in is a decode gain still
+  unused (engine, Windows).
+- When M7 fills the answers' fields, the caller pins them only where it knows them. The loss of up
+  to 40 pinned bits is measured then, with the connect probe.
 
 ### The stream: items (M5)
 
@@ -894,9 +887,14 @@ pick compares expected delivery times:
   capacity_r) <= W`, with viable odds (`p_r` well below 1). Each is priced at
   `burst(n) + tailLoss(m_r, n, {p_r, p_r}) x R`, with n the caller's own tail choice (below) and
   `p_r = 1 - rate::connectOdds` on the long call.
-- **The short call's reading.** The short answer names its rung from the signature's bit
-  information (`rate::shortAnswerRung`), not from a chirp SNR, so `connectOdds` does not apply
-  there. rate gives the short call's per-rung odds from that same reading (Mac, rate).
+- **The short call picks as the long call does (a fix, M5).** Today a ShortConnect offers only the
+  robust rungs (`robustWaveformMask`). Its answer names rung 1 or 2 from frame 3's bit information
+  (`rate::shortAnswerRung`), so every short call, the default, starts on the spread modem even on
+  a clean channel. The long call goes straight to its OFDM pick. Frame 3 is a spread frame behind
+  a chirp, so it gives the same chirp channel SNR the long call's pick reads (`Heard::
+  channel_snr_db`). The fix: the ShortConnect offers the whole catalog, and the answer takes
+  `connectRung`'s pick on frame 3's chirp. One path for both calls, and the sized pick on top.
+  `shortAnswerRung` and its proposed margin go (rate, Mac; session and wire, Windows).
 - The lowest expected time wins, the reference included. So a robust-only channel keeps its robust
   pick when no robust rung carries the payload in one burst: 1,024 B is past a robust burst's 800
   (Codex).
