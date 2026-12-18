@@ -151,6 +151,9 @@ struct DataSetup {
     std::optional<std::size_t> ofdm_window_cap = std::nullopt;
     // A short call with content starts the caller's stream with its callsign item on every rung.
     bool callsign_item = false;
+    // The request's complete stream count, including any callsign item. Zero means unknown,
+    // 65535 means at least that many bytes (wire::announcedPayloadBytes).
+    std::uint16_t payload_bytes = 0;
 };
 
 // Reports arrive in the order jobs were taken, exactly once each (audio::Playout's order). A report
@@ -286,7 +289,7 @@ class CallControl {
     void notePeer(const Heard& heard, std::uint16_t deaf_after_ms);
     void timeOut(SampleTime deadline, SampleTime decided_through);  // the deadline that ran out
     void emit(CallEventKind kind);
-    void publishSetup(CallRole role);
+    void publishSetup(CallRole role, std::uint16_t payload_bytes);
     void encodingFailed();
     // A job of `bodies`' frames, in order, on one key-down. False ends the exchange.
     bool queue(ControlJob kind, std::initializer_list<wire::FrameBody> bodies,
@@ -296,6 +299,7 @@ class CallControl {
     void identifyAtEnd(SampleTime not_before);
     // The short call (call_short.cpp).
     void sendCallSignature(SampleTime not_before);
+    std::uint16_t shortPayloadBytes() const;
     void onCallSignature(const HeardSignature& heard);
     void onAnswerSignature(const HeardSignature& heard);
     void queueSignature(ControlJob kind, const wire::Signature& signature, SampleTime not_before);
@@ -331,6 +335,7 @@ class CallControl {
     std::uint32_t callee_key_;              // the call's callee: set by call() and by every answer
     std::optional<wire::Callsign> called_;  // the callsign this station called, while it calls
     std::size_t stream_bytes_ = 0;          // frozen at dial, before any callsign item
+    std::uint16_t accepted_bytes_ = 0;      // the first request this answerer accepted
     // This station keyed since its callsign was last on the air (a signature, a short frame, a
     // Disconnect alone, DATA, an ACK): it identifies when its call ends. Read from the reports,
     // in air order.

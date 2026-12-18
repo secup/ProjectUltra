@@ -44,6 +44,7 @@ ULTRA_TEST(aShortPayloadUsesTheItemOnEveryRungAndStillIdentifiesAtClose) {
         const auto answerer = b.control.takeSetup();
         CHECK(caller && caller->callsign_item && caller->first_rung == rung.code);
         CHECK(answerer && answerer->callsign_item && answerer->first_rung == rung.code);
+        CHECK(caller && answerer && caller->payload_bytes == 126 && answerer->payload_bytes == 126);
         CHECK(caller && !a.control.identifyCaller(caller->generation, callsignOf("VE2ABC")));
         CHECK(!a.control.nextJob());
         a.control.dataUnanswered();
@@ -112,6 +113,9 @@ ULTRA_TEST(theExactSizeDeterminesShortEligibilityEvenWhenTheCountSaturates) {
         const auto caller = a.control.takeSetup();
         const auto answerer = b.control.takeSetup();
         CHECK(caller && caller->callsign_item && answerer && answerer->callsign_item);
+        const auto announced = wire::announcedPayloadBytes(bytes + link::kCallsignItemBytes);
+        CHECK(caller && caller->payload_bytes == announced);
+        CHECK(answerer && answerer->payload_bytes == announced);
     }
     constexpr std::size_t kMaxLong = wire::kStreamLimit;
     for (const auto bytes : {kMaxShort + 1, kMaxLong}) {
@@ -121,6 +125,15 @@ ULTRA_TEST(theExactSizeDeterminesShortEligibilityEvenWhenTheCountSaturates) {
         const auto first = a.transmit(0, wire::hashCallsign(peer)).value_or(OnAir{});
         const auto* full = std::get_if<wire::Connect>(&first.frame.body);
         CHECK(first.decoded && full && full->payload_bytes == 65535);
+        auto b = shortStation("VE2ABC", 2);
+        b.control.takeCalls(true);
+        b.control.heard(heardOf(first));
+        const auto ack = b.transmit(first.end, a.hash).value_or(OnAir{});
+        a.control.heard(heardOf(ack));
+        const auto caller = a.control.takeSetup();
+        const auto answerer = b.control.takeSetup();
+        CHECK(caller && !caller->callsign_item && caller->payload_bytes == 65535);
+        CHECK(answerer && !answerer->callsign_item && answerer->payload_bytes == 65535);
     }
 }
 

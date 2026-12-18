@@ -204,6 +204,13 @@ that fits only without the item goes straight to a full call. Connect carries th
 count, including on fallback after a lost short frame. Each request saturates its own count
 at 65535 (wire.md, Control frames).
 
+Both ends publish that request's `payload_bytes` in `DataSetup`. Values from 1 through
+65534 give the exact stream length. Zero and 65535 leave the end unknown. The caller
+derives it from the frozen dial and the request type the peer answered.
+The answerer keeps the first accepted count for the sequence across repeated answers.
+A renewed sequence supplies its own count. When calls cross, both setups use the
+higher hash's request even if the lower hash also had data queued.
+
 | State | On | Then |
 | --- | --- | --- |
 | Idle | `call(B)` with this station's own 24-bit hash | CallFailed, stay Idle without keying. Stations with equal hashes cannot open a call in either direction. |
