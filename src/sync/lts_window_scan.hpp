@@ -6,6 +6,8 @@
 // up to the design delay before it, so the search reads past the window's end by that much (Codex
 // on #357: a delayed stronger path at the window's edge was lost between blocks).
 
+#include <algorithm>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -28,7 +30,8 @@ class LtsWindowScan {
                  std::vector<LtsCandidate>& found);
     // No more samples come: every origin is decided on what arrived.
     void finish() { finished_ = true; }
-    // Origins from `at` on are no longer this window's (a new call from then): it ends before.
+    // Origins from `at` on are no longer this window's (a new expectation from then): it ends
+    // before, and keeps the candidates `beforeCut` keeps; the earliest of repeated cuts holds.
     void endBefore(SampleTime at);
 
     // Every origin in the window has its verdict.
@@ -36,13 +39,14 @@ class LtsWindowScan {
     // The earliest stream sample a later advance reads.
     SampleTime keepFrom() const;
     SampleTime from() const { return from_; }
-    SampleTime to() const { return to_; }
+    SampleTime to() const { return std::min(to_, cut_ - 1); }
 
    private:
     const LtsSearch* search_;
     SampleTime from_;
-    SampleTime to_;
-    SampleTime peaks_through_;  // every peak through it judged
+    SampleTime to_;  // original last start: a logical cut must never move a peak
+    SampleTime cut_ = std::numeric_limits<SampleTime>::max();  // the earliest endBefore
+    SampleTime peaks_through_;                                 // every peak through it judged
     bool finished_ = false;
 };
 

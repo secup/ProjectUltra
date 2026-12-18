@@ -129,6 +129,73 @@ ULTRA_TEST(theOriginIsTheFirstArrival) {
                    static_cast<SampleTime>(phy::kDesignDelaySamples)) <= 2);
 }
 
+// For a lone path, D fits in the CP's early-read margin. The additional shoulder can run past
+// that margin. At full spread the margin itself falls by D (sync.md).
+ULTRA_TEST(theEndpointReachCanExceedThePrefixMargin) {
+    const auto tail = [](const phy::OfdmGeometry& g, std::size_t advance, std::size_t margin,
+                         std::size_t outside) {
+        const auto d = phy::kDesignDelaySamples;
+        CHECK(d + advance <= g.cp_samples);
+        CHECK(g.cp_samples == d + advance + margin);
+        CHECK(d + ltsMainLobe(g) - 1 + advance == g.cp_samples + outside);
+    };
+    tail(phy::kWideOfdm, phy::defaultOfdmAdvance(phy::kWideOfdm), 8, 9);
+    tail(phy::kWideOfdm, phy::centredAdvance(phy::kWideOfdm), 16, 1);
+    tail(phy::kNarrowOfdm, phy::defaultOfdmAdvance(phy::kNarrowOfdm), 48, 49);
+}
+
+// The burst's first path arrives at the window's last start and fades away: the strongest path,
+// up to the design delay later, places the origin at that start. A shoulder may still count eight
+// samples farther out, but a maximum more than a main lobe past the delay cannot place the origin.
+ULTRA_TEST(aFadedFirstPathAtTheWindowsEndPlacesTheOriginAtItsEnd) {
+    const LtsSearch search(phy::kWideOfdm, kReplyWindow);
+    const std::vector<float> frame = descriptorAudio(9);
+    Scene scene{.audio = std::vector<float>(60000, 0.0F), .snr_db = 20.0, .seed = 43};
+    const auto late = SampleTime{phy::kDesignDelaySamples / 2};
+    place(scene.audio, frame, 20000 + static_cast<std::size_t>(late), 0.707F);
+    std::size_t delay = 0;
+    const std::vector<dsp::Complex> stream = analyticOf(scene, 0.0, delay);
+    const auto to = SampleTime{20000} + static_cast<SampleTime>(delay);
+    const LtsFind found = search.find(stream, 0, 0.0, 0, to);
+    CHECK(found.candidates.size() == 1);
+    if (!found.candidates.empty()) {
+        CHECK(found.candidates[0].origin == to);
+        CHECK(std::abs(found.candidates[0].peak - to - late) <= 2);
+    }
+    const auto d = static_cast<SampleTime>(phy::kDesignDelaySamples);
+    const auto end = to + late - d - 8;
+    const auto shoulder = search.find(stream, 0, 0.0, 0, end).candidates;
+    CHECK(shoulder.size() == 1 && shoulder.front().at_window_end &&
+          shoulder.front().origin == end && shoulder.front().peak == end + d &&
+          shoulder.front().statistic >= search.threshold());
+    const auto& g = phy::kWideOfdm;
+    const auto beyond = d + static_cast<SampleTime>(ltsMainLobe(g)) + 1;
+    CHECK(search.find(stream, 0, 0.0, 0, to + late - beyond).candidates.empty());
+}
+
+// A faded first path before the window's end (Codex on 93b65985: gains 0.13 and 0.636, the design
+// delay apart): the window's end places the origin between the first arrival and the strongest
+// path, never later than the peak an unresolved first path reads at anywhere in a window. Exact
+// only for a first arrival at the end; the read here is half the design delay late on the faded
+// path, past the reader's 24-sample advance, so no decode is promised.
+ULTRA_TEST(aFadedFirstPathBeforeTheEndIsPlacedBetweenItAndThePeak) {
+    const LtsSearch search(phy::kWideOfdm, kReplyWindow);
+    const std::vector<float> frame = descriptorAudio(9);
+    Scene scene{.audio = std::vector<float>(60000, 0.0F), .snr_db = 25.0, .seed = 47};
+    place(scene.audio, frame, 20000, 0.13F);
+    place(scene.audio, frame, 20000 + phy::kDesignDelaySamples, 0.636F);
+    std::size_t delay = 0;
+    const std::vector<dsp::Complex> stream = analyticOf(scene, 0.0, delay);
+    const auto first = SampleTime{20000} + static_cast<SampleTime>(delay);
+    const auto design = static_cast<SampleTime>(phy::kDesignDelaySamples);
+    const LtsFind open = search.find(stream, 0, 0.0, 0, 60000);
+    CHECK(open.candidates.size() == 1);
+    if (!open.candidates.empty()) CHECK(std::abs(open.candidates[0].origin - first - design) <= 2);
+    const LtsFind edge = search.find(stream, 0, 0.0, 0, first + design / 2);
+    CHECK(edge.candidates.size() == 1);
+    if (!edge.candidates.empty()) CHECK(edge.candidates[0].origin == first + design / 2);
+}
+
 // A descriptor and the next frame back to back are two candidates, a frame apart.
 ULTRA_TEST(backToBackFramesAreTwoCandidates) {
     const LtsSearch search(phy::kWideOfdm, kReplyWindow);

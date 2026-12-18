@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -85,6 +86,109 @@ std::vector<dsp::Complex> exactPairs(const phy::OfdmGeometry& g,
 
 }  // namespace
 
+// Both paths are in range, but their measured maxima are D + 1 apart (Poor on #357). The raw
+// maximum's last possible ghost is still a sample away when a scan with only D reach would close.
+ULTRA_TEST(aResolvedPairAtTheDelayLimitSurvivesPeakDisplacement) {
+    const LtsSearch search(phy::kWideOfdm, test::kReplyWindow);
+    const std::vector<float> frame = test::descriptorAudio(9);
+    test::Scene scene{.audio = std::vector<float>(18000, 0.0F), .snr_db = 12.0, .seed = 80};
+    test::place(scene.audio, frame, 7600, 0.45F);
+    test::place(scene.audio, frame, 7600 + phy::kDesignDelaySamples, 0.636F);
+    std::size_t delay = 0;
+    const auto stream = test::analyticOf(scene, 0.0, delay);
+    const std::size_t f = 7600 + delay;
+    const std::size_t p = f + phy::kDesignDelaySamples;
+    const auto pair = search.statistic(stream, 0, 0.0);
+    CHECK(pair[f - 1] < pair[f] && pair[f] > pair[f + 1]);
+    CHECK(pair[p] < pair[p + 1] && pair[p + 1] > pair[p + 2]);
+    CHECK(pair[p] >= search.threshold());
+
+    const auto first = static_cast<SampleTime>(f);
+    const auto peak = static_cast<SampleTime>(p);
+    const auto reach = phy::symbolSamples(phy::kWideOfdm) + phy::kDesignDelaySamples;
+    LtsWindowScan scan(search, 0, first);
+    std::vector<LtsCandidate> found;
+    scan.advance(std::span(stream).first(p + reach + search.pairSamples()), 0, 0.0, found);
+    CHECK(!scan.complete() && found.empty());
+    scan.advance(stream, 0, 0.0, found);
+    CHECK(scan.complete() && found.size() == 1);
+    if (found.size() != 1) return;
+    const auto& candidate = found.front();
+    CHECK(candidate.origin == first && candidate.peak == peak);
+    CHECK_NEAR(candidate.statistic, pair[p], 1e-9);
+    CHECK(!candidate.at_window_end);
+    CHECK(beforeCut(candidate, first + 1) && !beforeCut(candidate, first));
+    CHECK(search.find(stream, 0, 0.0, 0, first - 1).candidates.empty());
+    CHECK(search.find(stream, 0, 0.0, first + 1, peak + 1).candidates.empty());
+    CHECK(sameCandidates(found, search.find(stream, 0, 0.0, first, peak + 1).candidates));
+    const auto phase = firstBlockDeciding(search, stream, peak - 1);
+    CHECK(sameCandidates(found, blockByBlock(search, stream, {0, first}, phase)));
+}
+
+// The late maximum is again D + 1 past the window, this time with no resolved first path.
+// Its shoulder may place a stand-in at the actual end, never one at a cut.
+ULTRA_TEST(aFadedEndpointNeedsSupportInsideTheWindowBudget) {
+    const auto& g = phy::kWideOfdm;
+    const LtsSearch search(g, test::kReplyWindow);
+    const auto frame = test::descriptorAudio(9);
+    const auto lobe = ltsMainLobe(g);
+    for (const float gain : {0.0F, 0.04F}) {
+        test::Scene scene{.audio = std::vector<float>(18000, 0.0F), .snr_db = 12.0, .seed = 80};
+        test::place(scene.audio, frame, 7600, gain);
+        test::place(scene.audio, frame, 7600 + phy::kDesignDelaySamples, 0.636F);
+        std::size_t delay = 0;
+        const auto stream = test::analyticOf(scene, 0.0, delay);
+        const std::size_t f = 7600 + delay;
+        const std::size_t p = f + phy::kDesignDelaySamples;
+        const auto pair = search.statistic(stream, 0, 0.0);
+        const auto first = static_cast<SampleTime>(f);
+        const auto peak = static_cast<SampleTime>(p);
+        const auto open = search.find(stream, 0, 0.0, 0, peak + 1).candidates;
+        CHECK(open.size() == 1 && open.front().peak == peak + 1 && open.front().origin == peak + 1);
+        CHECK(pair[p] >= search.threshold() && pair[p] < pair[p + 1]);
+        const auto phase = firstBlockDeciding(search, stream, peak - 1);
+        const auto found = blockByBlock(search, stream, {0, first}, phase);
+        CHECK(found.size() == 1);
+        if (found.size() != 1) continue;
+        const auto& c = found.front();
+        CHECK(c.origin == first && c.peak == peak && c.at_window_end);
+        CHECK_NEAR(c.statistic, pair[p], 1e-9);
+        CHECK(c.raw_peak == peak + 1);
+        CHECK(!beforeCut(c, peak + 1) && beforeCut(c, peak + 2));
+        for (const auto at : {peak, peak + 1, peak + 2}) {
+            LtsWindowScan cut(search, 0, first);
+            cut.endBefore(at);
+            std::vector<LtsCandidate> kept;
+            cut.advance(stream, 0, 0.0, kept);
+            CHECK(cut.complete() && kept.size() == (beforeCut(c, at) ? 1U : 0U));
+        }
+        const auto outside = first - static_cast<SampleTime>(phy::kDesignDelaySamples + lobe + 1);
+        CHECK(search.find(stream, 0, 0.0, 0, outside).candidates.empty());
+    }
+}
+
+// Same displacement, but the only support within D is below the window threshold. Counting
+// this maximum at the endpoint would spend a trial outside the W + D false-candidate budget.
+ULTRA_TEST(aLateMaximumNeedsFullThresholdSupportInsideTheDelay) {
+    const LtsSearch search(phy::kWideOfdm, test::kReplyWindow);
+    const auto frame = test::descriptorAudio(9);
+    test::Scene scene{.audio = std::vector<float>(18000, 0.0F), .snr_db = -2.5, .seed = 1332};
+    test::place(scene.audio, frame, 7600, 0.57F);
+    test::place(scene.audio, frame, 7600 + phy::kDesignDelaySamples, 0.636F);
+    std::size_t delay = 0;
+    const auto stream = test::analyticOf(scene, 0.0, delay);
+    const std::size_t f = 7600 + delay;
+    const std::size_t p = f + phy::kDesignDelaySamples;
+    const auto pair = search.statistic(stream, 0, 0.0);
+    CHECK(pair[f] > pair[f + 1] && pair[f + 1] > search.pathThreshold());
+    CHECK(pair[p] < search.threshold() && pair[p + 1] > search.threshold());
+    const auto first = static_cast<SampleTime>(f);
+    CHECK(search.find(stream, 0, 0.0, 0, first).candidates.empty());
+    const auto next = search.find(stream, 0, 0.0, 0, first + 1).candidates;
+    CHECK(next.size() == 1 && next.front().origin == first + 1 &&
+          next.front().peak == static_cast<SampleTime>(p + 1));
+}
+
 // Two paths the design delay apart, the later stronger, at each edge of the window: block by
 // block at every phase that puts a block's decision at the window's end or the peak, the search
 // returns what the whole trace returns (Codex on #357: an origin whose peak lay past the
@@ -118,7 +222,8 @@ ULTRA_TEST(aDelayedStrongerPathAtTheWindowsEdgesIsFoundBlockByBlock) {
 }
 
 // A pair above the threshold at its own start only, at starts off every grid of 2 or 4: the search
-// reads every start, and a window takes an origin at either end and none past it.
+// reads every start, and a window takes an origin at either end; a peak up to the design delay past
+// its end is placed at the end (its first path may have faded), none further, and none past a cut.
 ULTRA_TEST(aNarrowPeakIsFoundAtEveryStartAndTheWindowIsInclusive) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
         const std::vector<SampleTime> starts{8001, 20002, 32003};
@@ -147,7 +252,12 @@ ULTRA_TEST(aNarrowPeakIsFoundAtEveryStartAndTheWindowIsInclusive) {
             CHECK(search.find(stream, 0, 0.0, s, s).candidates.size() == 1);
             CHECK(search.find(stream, 0, 0.0, s - 1000, s).candidates.size() == 1);
             CHECK(search.find(stream, 0, 0.0, s + 1, s + 1000).candidates.empty());
-            CHECK(search.find(stream, 0, 0.0, s - 1000, s - 1).candidates.empty());
+            const std::vector<LtsCandidate> late =
+                search.find(stream, 0, 0.0, s - 1000, s - 1).candidates;
+            CHECK(late.size() == 1 && !late.empty() && late[0].origin == s - 1 &&
+                  late[0].peak == s);
+            const auto past = static_cast<SampleTime>(phy::kDesignDelaySamples) + 1;
+            CHECK(search.find(stream, 0, 0.0, s - 1000, s - past).candidates.empty());
         }
         // A window ended early (a new call from the second pair) keeps the first pair only.
         LtsWindowScan scan(search, 0, all);
@@ -156,7 +266,74 @@ ULTRA_TEST(aNarrowPeakIsFoundAtEveryStartAndTheWindowIsInclusive) {
         scan.advance(stream, 0, 0.0, before);
         CHECK(scan.complete() && scan.to() == starts[1] - 1);
         CHECK(before.size() == 1 && !before.empty() && before[0].origin == starts[0]);
+        // Cut just past a window's end (Codex on 93b65985): the next pair's peak, within the design
+        // delay of the end, is the new frame's, not placed at the end.
+        LtsWindowScan edge(search, 0, starts[1] - 1);
+        edge.endBefore(starts[1]);
+        std::vector<LtsCandidate> kept;
+        edge.advance(stream, 0, 0.0, kept);
+        CHECK(edge.complete() && kept.size() == 1 && !kept.empty() && kept[0].origin == starts[0]);
     }
+}
+
+namespace {
+
+// A two-path descriptor at F and F + D: the first path resolved (gain 0.45) or faded below its bar
+// (0.13), the stronger 0.636. Each window is scanned with its cuts made before detection, and
+// uncut with beforeCut applied to the pending candidates after: both give the same origins.
+std::vector<SampleTime> originsCut(float first_gain, SampleTime to,
+                                   const std::vector<SampleTime>& cuts) {
+    const LtsSearch search(phy::kWideOfdm, test::kReplyWindow);
+    test::Scene scene{.audio = std::vector<float>(60000, 0.0F), .snr_db = 25.0, .seed = 47};
+    const std::vector<float> frame = test::descriptorAudio(9);
+    test::place(scene.audio, frame, 20000, first_gain);
+    test::place(scene.audio, frame, 20000 + phy::kDesignDelaySamples, 0.636F);
+    std::size_t delay = 0;
+    const std::vector<dsp::Complex> stream = test::analyticOf(scene, 0.0, delay);
+    const auto f = SampleTime{20000} + static_cast<SampleTime>(delay);
+    LtsWindowScan scan(search, 0, f + to);
+    LtsWindowScan uncut(search, 0, f + to);
+    SampleTime earliest = std::numeric_limits<SampleTime>::max();
+    for (const SampleTime at : cuts) {
+        scan.endBefore(f + at);
+        earliest = std::min(earliest, f + at);
+    }
+    std::vector<LtsCandidate> found;
+    std::vector<LtsCandidate> pending;
+    scan.advance(stream, 0, 0.0, found);
+    uncut.advance(stream, 0, 0.0, pending);
+    std::erase_if(pending, [&](const LtsCandidate& c) { return !beforeCut(c, earliest); });
+    std::vector<SampleTime> origins;
+    origins.reserve(found.size());
+    for (const LtsCandidate& c : found)
+        origins.push_back(c.origin - f);
+    std::vector<SampleTime> kept;
+    kept.reserve(pending.size());
+    for (const LtsCandidate& c : pending)
+        kept.push_back(c.origin - f);
+    CHECK(scan.complete() && origins == kept);
+    return origins;
+}
+
+}  // namespace
+
+// A cut is a logical boundary (Codex on 93b65985): a resolved origin before it stays however far
+// past it the peak lies; the window's end standing in for a faded first path is vetoed once the
+// peak reaches the cut; the cut never places an origin; the earliest of repeated cuts holds.
+ULTRA_TEST(aCutKeepsResolvedOriginsAndVetoesOnlyTheEndsStandIn) {
+    const auto d = static_cast<SampleTime>(phy::kDesignDelaySamples);
+    using Origins = std::vector<SampleTime>;
+    for (const SampleTime at : {SampleTime{32}, d, d + 1, SampleTime{2048}})
+        CHECK(originsCut(0.45F, 1000, {at}) == Origins{0});
+    CHECK(originsCut(0.45F, 1000, {0}).empty());
+    CHECK(originsCut(0.45F, 1000, {2048, 32}) == Origins{0});
+    CHECK(originsCut(0.13F, 0, {}) == Origins{0});
+    CHECK(originsCut(0.13F, 0, {1}).empty());
+    CHECK(originsCut(0.13F, 0, {d}).empty());
+    CHECK(originsCut(0.13F, 0, {d + 1}) == Origins{0});
+    CHECK(originsCut(0.13F, 0, {d + 1, 1}).empty());
+    CHECK(originsCut(0.13F, 1000, {}) == Origins{d});
+    CHECK(originsCut(0.13F, 1000, {32}).empty());
 }
 
 }  // namespace ultra::sync

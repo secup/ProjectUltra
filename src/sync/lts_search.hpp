@@ -8,6 +8,7 @@
 // without phase.
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -16,6 +17,11 @@
 #include "phy/ofdm.hpp"
 
 namespace ultra::sync {
+
+// First whole sample at or beyond the first null of the contiguous carriers' cyclic response.
+constexpr std::size_t ltsMainLobe(const phy::OfdmGeometry& g) {
+    return (g.fft_size + g.carriers - 1) / g.carriers;
+}
 
 // The null law of one symbol's rho^2 with N degrees of freedom: Beta(1, N - 1), so
 // P(rho^2 > x) = (1 - x)^(N - 1).
@@ -27,9 +33,19 @@ double pairThreshold(std::size_t degrees, double tail);
 
 struct LtsCandidate {
     SampleTime origin;  // the first arrival: the first LTS symbol's CP start, in stream samples
-    SampleTime peak;    // the strongest path's start
+    SampleTime peak;    // strongest path's peak constrained to the design delay from the origin
     double statistic;   // the pair's statistic at the peak, 0 to 2
+    // The origin is the window's last start standing in for a first path faded below its bar: the
+    // strongest path lay up to the design delay past the window's end.
+    bool at_window_end = false;
+    SampleTime raw_peak = peak;  // unshifted cluster maximum for a cut's veto
 };
+
+// Whether a candidate stays in a window cut before `at` (a new expectation from then: a logical
+// boundary, not proof of another transmitter): its origin precedes the cut, unless the window's
+// end stood in for its first arrival and its raw peak lies from the cut on (Codex on #357). The cut
+// never places an origin; scans and pending candidates apply this one rule.
+bool beforeCut(const LtsCandidate& candidate, SampleTime at);
 
 struct LtsFind {
     std::vector<LtsCandidate> candidates;  // earliest first
@@ -48,8 +64,8 @@ class LtsSearch {
               double false_per_window = 1e-3);
 
     // The candidates whose origin lies in [from, to], searched at `cfo_hz` over the analytic
-    // stream `stream`, whose first sample is stream sample `offset`. A peak is decided once its
-    // neighbourhood (a symbol and the design delay either side) lies in the span.
+    // stream `stream`, whose first sample is stream sample `offset`. A peak is decided after the
+    // cluster maximum and its ghost neighbourhood, including any extra lobe context.
     LtsFind find(std::span<const dsp::Complex> stream, SampleTime offset, double cfo_hz,
                  SampleTime from, SampleTime to) const;
 
@@ -70,6 +86,8 @@ class LtsSearch {
     std::vector<double> bodyRho2(std::span<const dsp::Complex> stream,
                                  std::span<const std::complex<double>> y) const;
     std::size_t firstArrival(std::span<const double> pair, std::size_t peak) const;
+    std::optional<std::size_t> supportedPeak(std::span<const double> pair, std::size_t raw,
+                                             std::size_t excess) const;
 
     phy::OfdmGeometry geometry_;
     std::vector<std::complex<double>> cells_;  // the LTS cells, one per carrier

@@ -165,7 +165,7 @@ LtsSearch::LtsSearch(const phy::OfdmGeometry& geometry, std::size_t window_start
     threshold_ = knownThreshold(degrees(), false_per_window / static_cast<double>(peaks));
     path_threshold_ =
         knownThreshold(degrees(), false_per_window / static_cast<double>(phy::kDesignDelaySamples));
-    main_lobe_ = (geometry.fft_size + geometry.carriers - 1) / geometry.carriers;
+    main_lobe_ = ltsMainLobe(geometry);
     sidelobe_ = 0.0;
     for (std::size_t tau = main_lobe_; tau <= phy::kDesignDelaySamples; ++tau)
         sidelobe_ = std::max(sidelobe_, cyclicResponse(geometry, tau));
@@ -230,9 +230,8 @@ std::vector<double> LtsSearch::statistic(std::span<const dsp::Complex> stream, S
     return pair;
 }
 
-// The first arrival: the earliest start within the design delay before the peak that stands above
-// both the noise law's path threshold and what the peak's own sidelobes could make, moved to its
-// own lobe's top (an early path's peak, not its main lobe's edge).
+// The earliest significant path in the design delay before the strongest peak, moved to its
+// lobe's top. A lobe already falling at the left edge can have its top just outside the span.
 std::size_t LtsSearch::firstArrival(std::span<const double> pair, std::size_t peak) const {
     const std::size_t low = peak > phy::kDesignDelaySamples ? peak - phy::kDesignDelaySamples : 0;
     const double bar = std::max(path_threshold_, sidelobe_ * pair[peak]);
@@ -248,21 +247,70 @@ std::size_t LtsSearch::firstArrival(std::span<const double> pair, std::size_t pe
     return top;
 }
 
+// D bounds path delays, not the separation of measured maxima. The late lobe must pass the
+// window threshold at the last admissible start and rise from there to the raw maximum. Never
+// follow a shoulder as far as the first null or across a valley.
+std::optional<std::size_t> LtsSearch::supportedPeak(std::span<const double> pair, std::size_t raw,
+                                                    std::size_t excess) const {
+    const auto supported = [&](std::size_t s) {
+        return raw - s < main_lobe_ && pair[s] >= threshold_ && pair[s] < pair[s + 1];
+    };
+    if (excess > raw || excess >= main_lobe_) return std::nullopt;
+    const std::size_t last = raw - excess;
+    for (std::size_t i = raw; i > last; --i)
+        if (!supported(i - 1)) return std::nullopt;
+
+    // When a resolved early lobe is clipped at the left edge, its own top can constrain the
+    // peak further even inside a window. Require the same late-lobe support at that top + D.
+    constexpr std::size_t kDelay = phy::kDesignDelaySamples;
+    if (last <= kDelay || firstArrival(pair, last) != last - kDelay) return last;
+    std::size_t peak = last;
+    while (peak > kDelay && pair[peak - kDelay - 1] > pair[peak - kDelay]) {
+        if (!supported(peak - 1)) return last;
+        --peak;
+    }
+    return peak;
+}
+
+bool beforeCut(const LtsCandidate& candidate, SampleTime at) {
+    return candidate.origin < at && !(candidate.at_window_end && candidate.raw_peak >= at);
+}
+
 LtsFind LtsSearch::find(std::span<const dsp::Complex> stream, SampleTime offset, double cfo_hz,
                         SampleTime from, SampleTime to) const {
     const std::vector<double> pair = statistic(stream, offset, cfo_hz);
     const std::size_t reach = phy::symbolSamples(geometry_) + phy::kDesignDelaySamples;
     LtsFind out{.candidates = {}, .peaks_through = std::min(from, offset) - 1};
-    if (pair.size() <= reach) return out;
-    const std::size_t decided = pair.size() - 1 - reach;
+    const std::size_t lookahead = main_lobe_ - 1;
+    if (pair.size() <= reach + lookahead) return out;
+    const std::size_t decided = pair.size() - 1 - reach - lookahead;
     out.peaks_through = offset + static_cast<SampleTime>(decided);
     for (const Cluster& c : withoutGhosts(pair, clustersOf(pair, threshold_), reach)) {
-        if (c.peak > decided) continue;
-        const SampleTime origin = offset + static_cast<SampleTime>(firstArrival(pair, c.peak));
+        if (c.peak > decided + lookahead) continue;
+        const SampleTime raw = offset + static_cast<SampleTime>(c.peak);
+        const SampleTime past = raw - to;
+        constexpr auto kDelay = static_cast<SampleTime>(phy::kDesignDelaySamples);
+        const auto excess = past > kDelay ? static_cast<std::size_t>(past - kDelay) : 0;
+        const auto supported = supportedPeak(pair, c.peak, excess);
+        if (!supported || *supported > decided) continue;
+        const SampleTime peak = offset + static_cast<SampleTime>(*supported);
+        SampleTime origin = offset + static_cast<SampleTime>(firstArrival(pair, *supported));
+        // A distinct first path after the last legal start rules out moving the late lobe
+        // back into this window. Only an unresolved path needs the endpoint as a stand-in.
+        if (excess > 0 && origin > to && origin < peak) continue;
+        // A peak up to the design delay past the window's last start whose earlier path faded
+        // below its bar arrived by that start: its first arrival lies in [peak - D, to]. The read
+        // at `to` is exact for a first arrival there and never later than the peak otherwise;
+        // sync.md bounds when an earlier faded path is read too late. The threshold already
+        // counts these peaks.
+        const bool at_end = origin > to && peak - to <= kDelay;
+        if (at_end) origin = to;
         if (origin < from || origin > to) continue;
         out.candidates.push_back({.origin = origin,
-                                  .peak = offset + static_cast<SampleTime>(c.peak),
-                                  .statistic = pair[c.peak]});
+                                  .peak = peak,
+                                  .statistic = pair[*supported],
+                                  .at_window_end = at_end,
+                                  .raw_peak = raw});
     }
     return out;
 }
