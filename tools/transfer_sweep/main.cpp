@@ -10,6 +10,7 @@
 //   two_callers|two_calls|shared_hash] (scene.hpp), [--cell NAME] and [--outcomes FILE] (one CSV
 //   line per call per seed, study.hpp; exit 4 when it cannot be written).
 //   For OFDM add --arm hold|commands --rung N|auto --out DIRECTORY [--geometry wide].
+//   Whole calls accept --short-attempts C,R and require --contention none.
 //   [--slow-fade SIGMA_DB:TAU_S] instead of level scripts, [--wish BURST:RUNG[,...]] at
 //   the receiver (hold only), [--timeline 1] (each call's records too, <row>-<seed>.csv; by
 //   default only summary.csv and calls.csv, the climbs in calls.csv). The commands arm runs the

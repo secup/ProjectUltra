@@ -552,6 +552,7 @@ add_test(NAME transfer_sweep_accounting COMMAND test_transfer_sweep --shard 0/1)
 set_tests_properties(transfer_sweep_accounting PROPERTIES PROCESSORS 5 TIMEOUT 60)
 add_test(NAME transfer_sweep_swapped_call
          COMMAND test_transfer_sweep --isolated theFileGoesFromBToAWhenBSends
+                 aWholeCallTracksTheShortHandshakeAndItsFallback
                  aScriptedClimbReachesTheReceiverWhenBSends theHoldArmsFirstAckCommandsNothing
                  aStoppedBurstKeepsItsSequenceNumbersAcrossARecut)
 set_tests_properties(transfer_sweep_swapped_call PROPERTIES SKIP_RETURN_CODE 77

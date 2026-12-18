@@ -850,10 +850,22 @@ first rung to the answerer's connect pick, as for a station left to it (`data_ru
 is the caller's first `data_sent` (its timeline; #353 adds it per call), not the connect pick and
 not the first of `settled_rungs`: settlements are the receiver's evidence, which can be missing or
 come later, and no histogram orders the rungs (Codex on #348).
-Each arm measures one long call between two stations. The short handshake
-can choose its own first rung. Contention puts two calls on the air. Keep
-both in the separate short-call study. With `--arm`, only the defaults
-`--short-attempts 0,0` and `--contention none` are accepted.
+Each arm measures one call between two stations. Both handshakes use the request's
+chirp reading for the first DATA rung. A failed short attempt and its full Connect
+belong to the same call, so both count toward `elapsed_s`. Contention scenes stay in the
+short-call study. With `--arm`, keep `--contention none`.
+
+Use `--short-attempts 1,1` for the station defaults, `1,0` for a caller trying a peer that
+only answers a full Connect, or `0,0` for the sweep default. The numbers are by role even
+when B calls A. The summary records them as `caller_short` and `callee_short`. In `calls.csv`,
+`short_done` means the caller connected on the short exchange. `fallback` means a caller
+with short attempts keyed a full Connect, whether or not that connected. A timeout before
+either event leaves both zero. These are the short-call study's own observations.
+For short messages report the time from dialing through both verdicts (`elapsed_s`) as well
+as the sender's `transfer_s`, which leaves out setup. Keep failures in the denominator.
+Paired arms must have the same attempt settings. A report without either count or either
+outcome comes from a sweep that accepts long calls only.
+
 With no script, `hold` sends no receiver commands. The sender still steps
 down after two unheard turns. `commands` runs the receiver's controller on S5a's provisional
 policy (`provisionalOfdmPolicy`, calls.hpp; rate.md, S5a before the calibration), and
@@ -1011,8 +1023,9 @@ the effective window. It cannot distinguish an omitted cap from an explicit 13. 
 evaluation, compare the unset and explicit 13 sweeps byte for byte on seeds 79401–79405,
 including both tables, station logs and air timelines (`--timeline 1`). Use the same
 `--arm commands` for both. The hold-versus-commands checker serves a separate comparison.
-Record zero short attempts on both sides and no contention in the run manifest. The whole-call
-parser enforces these conditions but the tables omit them.
+Record zero short attempts on both sides and no contention in the run manifest. The
+window scorer rejects either station enabling short calls, including a run in which
+every attempt fell back. The registered build accepts only long calls.
 
 Publish the protocol with the source revision before measuring. Pin the commit, executable
 hash, compiler, build flags, radio settings and policy for every arm. Pair by seed within

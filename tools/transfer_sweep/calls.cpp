@@ -79,6 +79,8 @@ struct CellResult {
 
 struct CallDetail {
     CallStart start;
+    bool short_done = false;
+    bool fallback = false;
     std::string histogram;
     Climbs climbs;
     std::string level = "none";
@@ -110,7 +112,7 @@ void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
             detail << ',';
             if (rung != kNoRung) detail << static_cast<unsigned>(rung.value);
         }
-        detail << '\n';
+        detail << ',' << details[i].short_done << ',' << details[i].fallback << '\n';
     }
 }
 
@@ -150,6 +152,8 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
             plan.timeline ? plan.output / ("timeline-" + name) : std::filesystem::path{};
         const auto run = measuredTransfer(call, seed, details[i], events, path);
         details[i].start = run.start;
+        details[i].short_done = run.calls.front().short_done;
+        details[i].fallback = run.calls.front().fallback;
         details[i].histogram = rungHistogram(events);
         const auto climbs = climbsOf(run.receiver_trace, cell.file_bytes);
         if (!climbs) throw std::runtime_error("invalid call trace");
@@ -196,7 +200,7 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
     out << "shannon_bps,raw_bps,occupied_hz,arm,policy,trace,channel,snr_db,initial_rung,"
            "file_bytes,first_seed,seeds,mean_bps,mean_low95,mean_high95,pooled_bps,pooled_low95,"
            "pooled_high95,connect_s,transfer_bps,failures,failed_s,worst,geometry,peak,dial_hz,"
-           "clock_ppm,keying,timeout_samples,ofdm_window,"
+           "clock_ppm,keying,timeout_samples,ofdm_window,caller_short,callee_short,"
         << kCellColumns;
     writeAuditColumns(out);
     out << '\n' << std::setprecision(17);
@@ -221,7 +225,8 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
         out << ',' << s.failures << ',' << s.failed_s << ',' << (&rows[i] == &*worst) << ','
             << kGeometry << ',' << kPeak << ',' << radios.dial_hz << ',' << radios.clock_ppm << ','
             << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << ','
-            << callWindow(kOfdmRungCodes.front(), plan.cell.ofdm_window_cap) << ',';
+            << callWindow(kOfdmRungCodes.front(), plan.cell.ofdm_window_cap) << ','
+            << plan.cell.short_attempts[0] << ',' << plan.cell.short_attempts[1] << ',';
         writeCellColumns(out, plan.cells[i]);
         writeAuditTotals(out, rows[i].totals);
         out << '\n';
@@ -270,10 +275,9 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
     }
     if (!options.contains("rung") || !options.contains("out") || options.at("out").empty())
         return Refusal{"--arm needs --rung and --out"};
-    // The short handshake can name a different first rung. A contention scene
-    // has more than the one exchange that a whole-call row and its audit describe.
-    if (plan.cell.short_attempts != std::array{0, 0} || plan.cell.contention != Contention::None)
-        return Refusal{"--arm requires one long call: --short-attempts 0,0 and --contention none"};
+    // A short attempt and its fallback belong to the same call. The audit covers one pair.
+    if (plan.cell.contention != Contention::None)
+        return Refusal{"--arm requires one call: --contention none"};
     if (options.contains("geometry") && options.at("geometry") != kGeometry)
         return Refusal{"--geometry wide: the engine's calls are wideband"};
     plan.arm = options.at("arm");
@@ -324,7 +328,8 @@ int measureCalls(const Plan& plan) {
     detail << "cell,snr_db,seed,elapsed_s,connect_s,transfer_s,delivered_bytes,sent_rungs,climbs,"
               "judged_climbs,failed_climbs,repeated_climbs,drops,failed_climb_cost_bytes,"
               "repeated_climb_cost_bytes,settled_rungs,arm,policy,"
-           << kCellColumns << ",geometry,level_trace,picked_rung,first_sent_rung\n"
+           << kCellColumns
+           << ",geometry,level_trace,picked_rung,first_sent_rung,short_done,fallback\n"
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.cells.size(); ++i) {

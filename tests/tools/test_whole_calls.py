@@ -31,13 +31,23 @@ class SweepPlan(SweepCase):
                 run_arm(self.folder, 2, **case)
                 self.assertFalse(self.folder.exists())
 
-    def test_whole_calls_require_one_long_exchange(self):
-        for case in ({"short-attempts": "1,1"}, {"short-attempts": "1,0"},
-                     {"arm": "commands", "short-attempts": "0,1"},
-                     {"contention": "crossed"}, {"arm": "commands", "contention": "two_calls"}):
+    def test_whole_calls_require_a_single_call(self):
+        for case in ({"short-attempts": "1"}, {"short-attempts": "1,-1"},
+                     {"short-attempts": "1,1", "contention": "crossed"},
+                     {"arm": "commands", "contention": "two_calls"}):
             run_arm(self.folder, 2, **case)
             self.assertFalse(self.folder.exists())
-        run_arm(self.folder, contention="none", **{"short-attempts": "0,0"})
+
+    def test_attempts_are_by_role_even_before_the_caller_connects(self):
+        for attempt in (None, "0,0", "1,1", "1,0", "0,1", "2,1"):
+            folder = self.folder.with_name(f"attempt-{attempt}")
+            run_arm(folder, arm="commands", direction="ba", **{"short-attempts": attempt})
+            with (folder / "summary.csv").open(newline="") as stream:
+                plans = {(r["caller_short"], r["callee_short"]) for r in csv.DictReader(stream)}
+            self.assertEqual(plans, {tuple((attempt or "0,0").split(","))})
+            with (folder / "calls.csv").open(newline="") as stream:
+                flags = {(r["short_done"], r["fallback"]) for r in csv.DictReader(stream)}
+            self.assertEqual(flags, {("0", "0")})
 
     def test_fade_and_wish_options(self):
         for value in ("0:5", "1:0", "1:3", "3:5,2:6", "1:5,", "1:5:6", "1:260",
