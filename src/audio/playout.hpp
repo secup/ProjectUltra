@@ -194,9 +194,13 @@ class Playout {
     static constexpr SampleTime kOpen = std::numeric_limits<SampleTime>::max();
 
     bool ptt() const { return timing_.method == KeyingMethod::Ptt; }
-    // Of the current key-down's lead-in, what the radio radiates: a VOX swallows its attack
-    // (counted from the lead's first sample, so the rising ramp is counted, conservatively).
-    SampleTime radiatedLead() const;
+    // The current key-down's first radiated sample, on the air, for its lead's first sample at
+    // `lead_air`. PTT radiates the whole lead. A VOX swallows its attack from the sample that
+    // keyed it (the lead's first, so the rising ramp is counted, conservatively), and stays keyed
+    // through its hang: a lead that starts inside the last key-down's hang continues that key, its
+    // attack already spent (or still running). Never past the frames' first sample. Called once a
+    // key-down, at its keying: both publications use it.
+    SampleTime radiatedStart(SampleTime lead_air);
     void startNext(SampleTime now, SampleTime end);
     void playInto(SampleTime now, std::span<float> played);
     void endAudio(SampleTime next_card);  // the key-down's last sample played was before this
@@ -215,6 +219,8 @@ class Playout {
     bool keyed_ = false;                       // its PTT is up (Vox: its time has come)
     bool reporting_ = false;                   // report_ waits for room in reports_
     SampleTime audio_start_ = 0;               // card position of current_.audio[0]
+    SampleTime radiated_start_ = 0;            // radiatedStart's, for this key-down
+    SampleTime vox_keyed_at_ = 0;              // VOX: the air time the radio's key began
     std::size_t played_ = 0;                   // samples of current_ played
     bool audio_ended_ = false;                 // every sample played, or a fault ended it
     SampleTime audio_end_ = 0;                 // card position after the last sample played

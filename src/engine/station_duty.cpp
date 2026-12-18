@@ -17,7 +17,7 @@ void StationCore::Impl::meterKeyDown(const audio::KeyDownReport& report) {
     if (!settings.duty_limit || length <= settings.duty_limit->longest) return;
     StationEvent event{};
     event.kind = StationEventKind::KeyDownTooLong;
-    event.at = report.frame_end;
+    event.at = report.on_air_end;
     event.key_down = length;
     emit(event);
 }

@@ -776,7 +776,11 @@ the operator entered the rig's rating, warns; it never holds the sender.
   the station's audio was on the air. Each key-down counts the audio its radio radiates
   (`KeyDownReport::on_air_start` to `on_air_end`): the frames, and before them the lead-in a VOX
   does not swallow (past its attack, counted from the tone's first sample, so its rising ramp
-  counts, conservatively), which a render wait lengthens; a PTT lead whole. On SSB the PA
+  counts, conservatively), which a render wait lengthens; a PTT lead whole. A VOX stays keyed
+  through its hang: a key-down whose lead starts inside the last one's hang continues that key
+  and radiates from its first sample, its attack spent (or still running) from where the key
+  began (Codex on #359: counting a second attack under-metered a redial by one attack and missed
+  its `KeyDownTooLong`). On SSB the PA
   dissipates only while there is audio to send, so a keyed relay with no audio is not counted:
   the PTT command and relay lead, the VOX hang and the PTT tail. The longest single key-down
   (`KeyDownTooLong`) is that span too: the 19 s that sets the window is the nominal rendered
@@ -793,7 +797,8 @@ the operator entered the rig's rating, warns; it never holds the sender.
 - **The limit** (`StationSettings::duty_limit`, none by default): a fraction of the window and a
   longest single key-down. With it set, `DutyExceeded` fires when the reading goes past the
   fraction and `DutyCleared` when it comes back to it or under, each carrying the reading;
-  `KeyDownTooLong` fires for each key-down whose audio ran longer than the longest. No limit by
+  `KeyDownTooLong` fires for each key-down whose audio ran longer than the longest, at its
+  radiated span's end. No limit by
   default because the operator's power is the real control: data runs at about half power, where
   a PA rated 50 % at full power runs near continuously, and a file transfer keys at about 90 %, so
   a default limit would fire on every transfer and teach operators to ignore it.
@@ -808,7 +813,9 @@ warns with no limit; a 50 % limit warns once while the file goes and clears once
 sender keys exactly as without one; a longest of 10 s reports every DATA burst and nothing else.
 `test_playout_stream` pins the radiated span under VOX: a render wait's tone past the attack
 counted, the live span equal to the report's, and a lead-in cut before the attack ran out
-counting nothing.
+counting nothing; `test_playout_vox` a lead inside the last key-down's hang radiating whole and one
+a sample past it losing the attack again, at two output latencies, and an unspent attack carried
+into the next key-down.
 
 ## Invariants
 

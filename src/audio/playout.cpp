@@ -110,9 +110,8 @@ void Playout::startNext(SampleTime now, SampleTime end) {
     if (end + keyLead(timing_) <= wanted) return;
     audio_start_ =
         audioStart(timing_, current_.not_before, current_.lead_in, current_.frames_ready, now);
-    publishOnAir(audio_start_ + static_cast<SampleTime>(current_.lead_in) - radiatedLead() +
-                     timing_.output_latency,
-                 kOpen);
+    radiated_start_ = radiatedStart(audio_start_ + timing_.output_latency);
+    publishOnAir(radiated_start_, kOpen);
     goDeaf(ptt() ? now + timing_.command_latency : audio_start_ + timing_.output_latency);
     keyed_ = true;
 }
@@ -149,7 +148,7 @@ void Playout::endAudio(SampleTime next_card) {
                               lead_in + timing_.output_latency;
     // A fault inside a VOX lead-in sent no frame sample: the frames' span is empty.
     report_.frame_end = std::max(report_.frame_start, next_card + timing_.output_latency);
-    report_.on_air_start = report_.frame_start - radiatedLead();
+    report_.on_air_start = radiated_start_;
     report_.on_air_end = std::max(report_.on_air_start, next_card + timing_.output_latency);
     report_.planned_end = report_.frame_start +
                           static_cast<SampleTime>(current_.audio->capacity() - current_.lead_in);
@@ -161,9 +160,12 @@ void Playout::endAudio(SampleTime next_card) {
     audio_ended_ = true;
 }
 
-SampleTime Playout::radiatedLead() const {
-    const auto lead_in = static_cast<SampleTime>(current_.lead_in);
-    return ptt() ? lead_in : std::max<SampleTime>(0, lead_in - timing_.vox_attack);
+SampleTime Playout::radiatedStart(SampleTime lead_air) {
+    if (ptt()) return lead_air;
+    // The radio still hangs from the last key-down (keyed through its release, exclusive).
+    if (lead_air >= last_released_.load(std::memory_order_relaxed)) vox_keyed_at_ = lead_air;
+    const SampleTime frames = lead_air + static_cast<SampleTime>(current_.lead_in);
+    return std::min(frames, std::max(lead_air, vox_keyed_at_ + timing_.vox_attack));
 }
 
 void Playout::publishOnAir(SampleTime start, SampleTime end) {
