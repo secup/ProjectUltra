@@ -41,6 +41,9 @@ using Kind = StationEventKind;
 using Job = session::ControlJob;
 constexpr RungCode kRung{2};
 constexpr std::size_t kTraceSize = 128;
+constexpr const char* kCaller = "W1AW";
+constexpr const char* kCallee = "VE2ABC";
+constexpr const char* kTwin = "N15TJZU";  // same hash as W1AW
 
 StationSettings shortStation(const char* name, std::uint64_t seed) {
     auto settings = settingsFor(name, seed);
@@ -58,8 +61,8 @@ std::vector<CallTrace> traces(Station& station) {
 }
 
 struct Transfer {
-    Station a{shortStation("VE2ABC", 1)};
-    Station b{shortStation("W1AW", 2)};
+    Station a{shortStation(kCaller, 1)};
+    Station b{shortStation(kCallee, 2)};
     Air air{0, 11, 22};
     std::vector<std::uint8_t> file;
     SampleTime start = 0;
@@ -67,7 +70,7 @@ struct Transfer {
     bool begin(std::size_t bytes) {
         file = fileOf(bytes, 5);
         CHECK(a.core.sendFile(file));
-        CHECK(a.core.call(callsignOf("W1AW")));
+        CHECK(a.core.call(callsignOf(kCallee)));
         start = firstBurstStart(a, b, air);
         CHECK(start > 0 && a.connected.size() == 1 && b.connected.size() == 1);
         if (start <= 0 || a.connected.size() != 1 || b.connected.size() != 1) return false;
@@ -102,6 +105,7 @@ struct Transfer {
               }) >= 0);
         CHECK(a.connected.size() == 1 && b.connected.size() == 1);
         std::vector<Job> controls;
+        controls.reserve(a.controls_sent.size());
         for (const auto& event : a.controls_sent)
             controls.push_back(event.control);
         CHECK((controls == std::vector{Job::CallSignature, Job::ShortConnect, Job::Disconnect}));
@@ -142,10 +146,11 @@ bool loseFirstMember(Transfer& pair) {
     const auto length = dataBurstSamples(Band::Wide, kRung, 2) - one;
     const auto end = pair.start + one - static_cast<SampleTime>(tx::kPeakControlTailSamples);
     pair.replace(end - length, end);
-    while (!pair.a.saw(Kind::AckHeard) && pair.air.at < kLinkLost)
-        step(pair.a, pair.b, pair.air, kQuiet);
-    CHECK(pair.a.count(Kind::AckHeard) == 1 && pair.a.answered == 0);
-    CHECK(pair.b.sent == 2 && pair.b.identified.empty());
+    return true;
+}
+
+void checkPrefixGap(Transfer& pair) {
+    CHECK(pair.b.identified.empty());
     pair.noFile();
     std::vector<std::uint32_t> decoded;
     for (const auto& record : traces(pair.b)) {
@@ -154,13 +159,12 @@ bool loseFirstMember(Transfer& pair) {
             decoded.push_back(record.seq);
     }
     CHECK((decoded == std::vector<std::uint32_t>{1, 2}));
-    return true;
 }
 
-// The true caller and callee, in an otherwise valid public Ident.
-std::vector<float> publicIdent(std::uint16_t seq) {
-    const auto caller = callsignOf("VE2ABC");
-    const auto peer = callsignOf("W1AW");
+// Both the true caller and its twin can send an otherwise valid public Ident.
+std::vector<float> publicIdent(std::uint16_t seq, const wire::Callsign& caller) {
+    CHECK(wire::hashCallsign(caller) == wire::hashCallsign(callsignOf(kCaller)));
+    const auto peer = callsignOf(kCallee);
     const wire::ControlFrame ident{.seq = seq,
                                    .from = wire::hashCallsign(caller),
                                    .to = wire::hashCallsign(peer),
@@ -174,11 +178,8 @@ std::vector<float> publicIdent(std::uint16_t seq) {
     return tx::renderJob(job, StationSettings{}.peak, 0);
 }
 
-void publicIdentInstead(bool stale) {
-    Transfer pair;
-    if (!pair.begin(16)) return;
-    const auto seq = stale ? std::uint16_t{0} : pair.a.connected.front().seq;
-    const auto public_frame = publicIdent(seq);
+void publicIdentInstead(Transfer& pair, std::uint16_t seq, const char* name) {
+    const auto public_frame = publicIdent(seq, callsignOf(name));
     pair.replace(pair.start, pair.start + fullBurstSamples(Band::Wide, kRung), public_frame);
     const auto expected = pair.start + pair.b.keying.input_latency;
     CHECK(std::ranges::any_of(pair.b.frames_heard, [expected](const StationEvent& event) {
@@ -188,16 +189,13 @@ void publicIdentInstead(bool stale) {
                event.evidence.start <= expected + kTolerance;
     }));
     CHECK(pair.b.identified.empty());
-    pair.delivered(2, 1);
-    if (!pair.b.identified.empty())
-        CHECK(pair.b.identified.front().at > pair.a.timeOf(Kind::AckHeard));
 }
 
 // Send a well-formed file under this very call's DATA key. Either omit the prefix or
 // insert a different station's valid callsign (including the CRC of the packed name).
 std::vector<float> wrongStream(const Transfer& pair, bool conflict) {
-    const auto caller = wire::hashCallsign(callsignOf("VE2ABC"));
-    const auto peer = callsignOf("W1AW");
+    const auto caller = wire::hashCallsign(callsignOf(kCaller));
+    const auto peer = callsignOf(kCallee);
     session::DataSetup setup{};
     setup.role = session::CallRole::Caller;
     setup.peer = wire::hashCallsign(peer);
@@ -219,25 +217,25 @@ std::vector<float> wrongStream(const Transfer& pair, bool conflict) {
     return tx::renderJob(*job, StationSettings{}.peak, 0);
 }
 
-void checkClose(Transfer& pair, std::size_t turns) {
+void checkClose(Transfer& pair, std::size_t turns, std::size_t silent = 0) {
     pair.finish();
     pair.noFile();
     CHECK(pair.a.failed_why == std::vector{TransferEnd::PeerClosed});
     CHECK(pair.a.count(Kind::AckHeard) == static_cast<int>(turns) && pair.a.answered == 0);
-    CHECK(pair.b.sent == 3 + static_cast<int>(turns));  // Answer, frame 4, Close(s), Ident
+    CHECK(pair.b.sent == 3 + static_cast<int>(turns - silent));  // Answer, frame 4, Close(s), Ident
     const auto deaf = session::announcedDeafAfter(audio::deafAfterBound(pair.a.keying, kPeriod));
     std::size_t replies = 0;
     for (const auto& record : traces(pair.b)) {
         if (record.kind != TraceKind::AckSent) continue;
         CHECK(record.word_set && record.word.type == wire::AckType::Close);
-        const auto index = 2 + replies++;
+        const auto index = 2 + silent + replies++;
         CHECK(index < pair.a.sent_at.size());
         if (index >= pair.a.sent_at.size()) continue;
         const auto window = link::replyWindow(pair.a.sent_at[index], deaf);
         const auto start = record.at - tx::ackShapeFor(kRung).rendered_samples;
         CHECK(start >= window.earliest && start <= window.latest);
     }
-    CHECK(replies == turns);
+    CHECK(replies == turns - silent);
     for (const auto& record : traces(pair.a))
         CHECK(record.kind != TraceKind::Acknowledged);
 }
@@ -272,6 +270,10 @@ ULTRA_TEST(aShortCallIdentifiesFromItsFirstMemberBeforeAnswering) {
 ULTRA_TEST(aMissingShortCallPrefixHoldsTheAckUntilArqResendsIt) {
     Transfer pair;
     if (!loseFirstMember(pair)) return;
+    while (!pair.a.saw(Kind::AckHeard) && pair.air.at < kLinkLost)
+        step(pair.a, pair.b, pair.air, kQuiet);
+    CHECK(pair.a.count(Kind::AckHeard) == 1 && pair.a.answered == 0 && pair.b.sent == 2);
+    checkPrefixGap(pair);
     pair.delivered(2, 1);
     if (!pair.b.identified.empty())
         CHECK(pair.b.identified.front().at > pair.a.timeOf(Kind::AckHeard));
@@ -290,12 +292,34 @@ ULTRA_TEST(aLostShortCallAckDoesNotRepeatIdentificationOrDelivery) {
 }
 
 ULTRA_TEST(aPublicIdentCannotReplaceTheShortCallsPrefix) {
-    publicIdentInstead(true);
-    publicIdentInstead(false);
+    for (const bool stale : {true, false}) {
+        Transfer pair;
+        if (!pair.begin(16)) return;
+        // A stale name cannot constrain the current caller. Even a matching current
+        // name proves nothing until the actual prefix arrives in the retry.
+        if (stale)
+            publicIdentInstead(pair, 0, kTwin);
+        else
+            publicIdentInstead(pair, pair.a.connected.front().seq, kCaller);
+        pair.delivered(2, 1);
+        if (!pair.b.identified.empty())
+            CHECK(pair.b.identified.front().at > pair.a.timeOf(Kind::AckHeard));
+    }
+}
+
+// The retry's callsign passes the link hash check. Session also knows the full
+// name claimed in this very call: a conflict there must still close the transfer.
+ULTRA_TEST(aShortCallPrefixConflictingWithTheCurrentPublicNameGetsClose) {
+    Transfer pair;
+    if (!pair.begin(16)) return;
+    publicIdentInstead(pair, pair.a.connected.front().seq, kTwin);
+    checkClose(pair, 2, 1);
+    CHECK(pair.b.identified.empty());
+    CHECK(pair.b.failed_why == std::vector{TransferEnd::FileCorrupt});
 }
 
 ULTRA_TEST(aMissingOrConflictingCallsignAtOffsetZeroGetsOnlyClose) {
-    for (bool conflict : {false, true}) {
+    for (const bool conflict : {false, true}) {
         Transfer pair;
         if (!pair.begin(16)) return;
         pair.replace(pair.start, pair.start + fullBurstSamples(Band::Wide, kRung),
@@ -327,15 +351,17 @@ ULTRA_TEST(aLaterFullCallDoesNotReleaseAnEarlierUnidentifiedFile) {
     Station& a = pair.a;
     Station& b = pair.b;
     Air& air = pair.air;
+    // Cancel during the live burst. By the missed-ACK event a retry may already be committed.
     CHECK(a.core.hangUp());
     pair.finish();
+    CHECK(a.sent == 4 && b.sent == 3);
     CHECK(b.failed_why == std::vector{TransferEnd::PeerClosed});
-    pair.noFile();
+    checkPrefixGap(pair);
 
     const int sent = a.sent;
     const auto fresh = fileOf(16, 6);
     CHECK(a.core.sendFile(fresh));
-    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(a.core.call(callsignOf(kCallee)));
     b.deaf_to_peer = true;
     const SampleTime limit = air.at + kLinkLost;
     while (a.sent == sent && air.at < limit)
