@@ -53,9 +53,9 @@ class DataSender {
     // The next burst's job, keyed no earlier than `now` nor before the peer hears again; nullopt
     // while the last burst awaits its answer, or when nothing waits. A plan charges its frames'
     // sends, so the engine asks only when it will submit the job.
-    // `lateness`: the most this station's frames can reach the air after `now` (the answer envelope
-    // from the decision: a streamed burst's start is capped there); a burst that could start past
-    // the receiver's search keeps its anchor.
+    // `lateness`: the most this station's frames can reach the air after `now` (a streamed burst's
+    // start is capped at its decision's render allowance); a burst that could start past the
+    // receiver's search keeps its anchor.
     std::optional<tx::TxJob> nextJob(SampleTime now, SampleTime lateness = 0);
     // What the next burst would carry new if its answer keeps the rung and the epoch, rendered
     // ahead while this one is on the air (engine.md, Turn timing): its rung, chirp order,

@@ -24,7 +24,6 @@
 #include "tx/release_bound.hpp"
 #include "tx/signature_tx.hpp"
 #include "tx/tx_job.hpp"
-#include "wire/reply_timing.hpp"
 #include "wire/signature.hpp"
 
 namespace ultra::engine {
@@ -330,11 +329,14 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             if (senderEnded(from)) return;
             const std::optional<SampleTime> ready = data_tx->readyAt();
             if (!ready || !keysNow(std::max(*ready, from), take_until)) return;
-            // Its frames reach the air within the answer envelope of this period's decision
-            // (streamedStart caps the render there): what the anchor rule charges.
+            // Its frames reach the air by this period's decision plus the render allowance
+            // (streamedStart's cap), a period of keying rounding and one in hand, and the card's
+            // output latency: what the anchor rule charges. Capture and decoding are spent.
             const SampleTime decision = take_until - period_size;
-            const std::optional<tx::TxJob> job = data_tx->nextJob(
-                from, std::max<SampleTime>(0, decision - from) + wire::kMaxAnswerLateness);
+            const SampleTime on_air = decision + renderAllowance(settings, period_size) +
+                                      2 * period_size + settings.keying.output_latency;
+            const std::optional<tx::TxJob> job =
+                data_tx->nextJob(from, std::max<SampleTime>(0, on_air - from));
             if (!job) {
                 (void)senderEnded(from);  // planning found a frame's sends spent
                 return;
