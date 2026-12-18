@@ -27,8 +27,10 @@
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "tx/ack_tx.hpp"
+#include "tx/control_tx.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "tx/tx_job.hpp"
+#include "wire/control_frame.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
 #include "wire/station.hpp"
@@ -43,7 +45,13 @@ namespace {
 // the descriptor's QPSK even when all a station reports is the modulation.
 constexpr SampleTime kSecond = samplesFromMs(1000);
 constexpr RungCode kSettled{8};
-enum class FirstBurst : std::uint8_t { LoseFirstCopy, FadeSecondCopy, LoseDescriptor, OtherEpoch };
+enum class FirstBurst : std::uint8_t {
+    LoseFirstCopy,
+    FadeSecondCopy,
+    LoseDescriptor,
+    OtherEpoch,
+    HangUpWithLostDescriptor,
+};
 
 // A's first job with only the DATA epoch changed. Use the same call sequence
 // and seal again, so B really decodes the members. A bad CRC proves nothing.
@@ -154,25 +162,31 @@ void checkFadedCopy(const StationEvent& previous, const StationEvent& faded,
     }
 }
 
+// CONNECT and CONNECT_ACK announce the recovery rounded up to the next 10 ms.
+SampleTime announcedBy(const Station& station) {
+    constexpr SampleTime kTenMs = 480;
+    const auto bound = audio::deafAfterBound(station.keying, kPeriod);
+    return (bound + kTenMs - 1) / kTenMs * kTenMs;
+}
+
 void checkFirstAnswer(const Station& a, const Station& b, const FirstWindow& window) {
     const auto& layout = window.layout;
     const std::size_t n = layout.places.members;
-    // Without its descriptor (erased in both cases) B reads all W places: those past the tail's
-    // are empty air.
-    const bool headless =
-        window.loss == FirstBurst::LoseDescriptor || window.loss == FirstBurst::OtherEpoch;
-    const tx::OfdmBurstLayout& read = headless ? window.full : layout;
+    // Without its descriptor B reads all W places. Those past the tail are empty air.
+    const bool first = window.loss == FirstBurst::LoseFirstCopy;
+    const bool faded = window.loss == FirstBurst::FadeSecondCopy;
+    const tx::OfdmBurstLayout& read = first || faded ? layout : window.full;
     const std::size_t w = read.places.members;
     const auto before = window.before;
-    CHECK(a.answered == 1);  // heard in the late interval too, when B answered from the W end
+    CHECK(a.answered == (window.loss == FirstBurst::HangUpWithLostDescriptor ? 0 : 1));
     CHECK(a.sent_at.size() == 2 && b.sent_at.size() == 2);
     CHECK(b.frames_heard.size() == before + 1 + w);
     if (a.sent_at.size() != 2 || b.sent_at.size() != 2 || b.frames_heard.size() != before + 1 + w)
         return;
     CHECK(a.sent_at.back() == window.start + static_cast<SampleTime>(layout.total));
+    CHECK(a.data_frames_sent.back() == n && n == kWideOfdmTailFloor &&
+          n < window.full.places.members);
     const StationEvent& head = b.frames_heard[before];
-    const bool first = window.loss == FirstBurst::LoseFirstCopy;
-    const bool faded = window.loss == FirstBurst::FadeSecondCopy;
     CHECK(head.frame_kind ==
           (first || faded ? rx::RxEventKind::DescriptorDecoded : rx::RxEventKind::DescriptorLost));
     CHECK(head.evidence.data_evidence.carriers == 0);
@@ -196,14 +210,53 @@ void checkFirstAnswer(const Station& a, const Station& b, const FirstWindow& win
     }
     // A's long recovery leaves B ready before key-up. Its ACK can start
     // exactly at the announced bound. Count the filter tail once, no precursor.
-    const SampleTime bound = audio::deafAfterBound(a.keying, kPeriod);
-    constexpr SampleTime kTenMs = 480;
-    const SampleTime announced = (bound + kTenMs - 1) / kTenMs * kTenMs;
     const SampleTime chirp = head.evidence.start - b.keying.input_latency;
     const auto span = static_cast<double>(read.total - read.lead);
     const SampleTime end = chirp + std::llround(span * head.evidence.clock_ratio);
-    CHECK(b.sent_at.back() - tx::ackShapeFor(kNoRung).rendered_samples ==
-          link::replyNotBefore(end, announced));
+    CHECK(b.sent_at.back() - tx::ackShapeFor(kSettled).rendered_samples ==
+          link::replyNotBefore(end, announcedBy(a)));
+}
+
+// If A hangs up after key-down but before the DATA report, its sender is gone.
+// In that case wait for B's ACK on the air.
+void playFirstBurst(Station& a, Station& b, Air& air, const FirstWindow& window,
+                    const std::vector<float>& replacement) {
+    const bool held = window.loss == FirstBurst::HangUpWithLostDescriptor;
+    if (held) {
+        CHECK(a.sent == 1 && air.at > window.start);
+        CHECK(a.core.hangUp());
+    }
+    const auto answered = [&] { return held ? b.sent >= 2 : a.saw(StationEventKind::AckHeard); };
+    while (!answered() && air.at < window.start + 40 * kSecond) {
+        impairFirstBurst(a, air.at - b.keying.input_latency, window, replacement);
+        step(a, b, air, air.level);
+    }
+    checkFirstAnswer(a, b, window);
+}
+
+// The held Disconnect must clear the latest possible ACK, even when the one B actually
+// keys is prompt. Count from the layout's start to catch a wait for the uncapped W too.
+void checkHeldTail(const Station& a, const Station& b, const FirstWindow& window) {
+    CHECK(a.count(StationEventKind::Disconnected) == 1);
+    CHECK(b.count(StationEventKind::Disconnected) == 1);
+    CHECK(!a.saw(StationEventKind::FileSent) && !a.saw(StationEventKind::AckHeard));
+    CHECK(a.sent_at.size() == 3 && b.sent_at.size() == 3);
+    if (a.sent_at.size() != 3 || b.sent_at.size() != 3) return;
+    CHECK(a.timeOf(StationEventKind::Disconnected) < a.sent_at[1]);
+    CHECK(a.controls_sent.size() == 2 &&
+          a.controls_sent.back().control == session::ControlJob::Disconnect);
+    CHECK(b.controls_sent.size() == 2 &&
+          b.controls_sent.back().control == session::ControlJob::Ident);
+    const auto end = window.start + static_cast<SampleTime>(window.full.total);
+    const auto latest = link::replyWindow(end, announcedBy(a)).latest;
+    const auto ack_end = latest + tx::ackShapeFor(kSettled).rendered_samples;
+    const auto earliest = link::replyNotBefore(ack_end, announcedBy(b));
+    const auto code = tx::controlCode(tx::kControlModulation, wire::kShortContentBytes);
+    const auto disconnect =
+        tx::robustFrameSamples(Band::Wide, tx::kControlModulation, code.air_bits);
+    CHECK(a.sent_at.back() ==
+          earliest + disconnect + session::CallControl::longFrameSamples(Band::Wide));
+    checkDisconnectWaitsForB(a, b, audio::deafAfterBound(b.keying, kPeriod));
 }
 
 // Every key-down reports its rung: the data bursts the settled one, the rest none. Every decoded
@@ -226,8 +279,11 @@ struct Seeds {
     std::uint64_t caller, answerer, noise_a, noise_b, file;
 };
 
+constexpr Seeds kSeeds{21, 22, 111, 112, 23};
+constexpr std::size_t kCap = 8;
+
 // `cap`: both stations' OFDM window cap (StationSettings::ofdm_window_cap), none by default.
-void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23},
+void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds,
                      std::optional<std::size_t> cap = std::nullopt) {
     StationSettings caller = slowToHear("VE2ABC", seeds.caller);
     caller.data_rung = kSettled;
@@ -242,8 +298,8 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23},
     const auto shape = rx::ofdmDataShape(phy::kWideOfdm, kSettled);
     CHECK(shape.has_value());
     if (!shape) return;
-    const std::size_t w = callWindow(Band::Wide, kSettled, cap);
-    const auto layout = tx::ofdmBurstLayout(shape->shape, std::min(kWideOfdmTailFloor, w), true);
+    const std::size_t w = cap.value_or(dataWindow(Band::Wide, kSettled));
+    const auto layout = tx::ofdmBurstLayout(shape->shape, kWideOfdmTailFloor, true);
     const auto full = tx::ofdmBurstLayout(shape->shape, w, true);
     const bool foreign = loss == FirstBurst::OtherEpoch;
     std::vector<float> replacement;
@@ -258,25 +314,26 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23},
     CHECK(start > 0);
     if (start <= 0) return;
     const FirstWindow window{layout, full, loss, start, b.frames_heard.size()};
-    while (!a.saw(StationEventKind::AckHeard) && air.at < start + 40 * kSecond) {
-        impairFirstBurst(a, air.at - b.keying.input_latency, window, replacement);
-        step(a, b, air, air.level);
-    }
-    checkFirstAnswer(a, b, window);
+    playFirstBurst(a, b, air, window, replacement);
 
     // An answered ACK at epoch zero with no progress means a retry. The
     // genuine epoch-zero burst must then deliver the same single file.
     CHECK(b.saw(StationEventKind::FileReceived) == !foreign);
-    CHECK(a.saw(StationEventKind::FileSent) == !foreign);
+    const bool held = loss == FirstBurst::HangUpWithLostDescriptor;
+    CHECK(a.saw(StationEventKind::FileSent) == (!foreign && !held));
     CHECK(runUntil(a, b, air, 120.0, [&] {
-              return a.saw(StationEventKind::FileSent) && b.saw(StationEventKind::Disconnected);
+              return a.saw(StationEventKind::Disconnected) && b.saw(StationEventKind::Disconnected);
           }) > 0.0);
-    CHECK(a.answered == (foreign ? 2 : 1));
+    CHECK(a.failed_why.empty() && b.failed_why.empty());
+    if (held)
+        checkHeldTail(a, b, window);
+    else
+        CHECK(a.count(StationEventKind::FileSent) == 1 && a.answered == (foreign ? 2 : 1));
     CHECK(a.count(StationEventKind::AckHeard) == a.answered);
     CHECK(b.count(StationEventKind::FileReceived) == 1);
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
-    checkReportedRungs(a, b, loss != FirstBurst::LoseDescriptor);
+    checkReportedRungs(a, b, loss != FirstBurst::LoseDescriptor && !held);
 }
 
 }  // namespace
@@ -296,13 +353,18 @@ ULTRA_TEST(aLostDescriptorLeavesMembersAtTheSettledRung) {
 // Under a measurement's window cap a lost descriptor reads the capped W places and is answered
 // from where the capped burst would have ended; the sender hears it there.
 ULTRA_TEST(aLostDescriptorIsAnsweredAtTheCappedWindowsEnd) {
-    constexpr std::size_t kCap = 8;
     CHECK(dataWindow(Band::Wide, kSettled) > kCap);
-    checkShortBurst(FirstBurst::LoseDescriptor, {21, 22, 111, 112, 23}, kCap);
+    checkShortBurst(FirstBurst::LoseDescriptor, kSeeds, kCap);
 }
 
 ULTRA_TEST(membersAloneCannotMoveTheOfdmEpoch) {
     checkShortBurst(FirstBurst::OtherEpoch);
+}
+
+ULTRA_TEST(aHeldDisconnectClearsTheActualLateAckWithAndWithoutAWindowCap) {
+    CHECK(kWideOfdmTailFloor < kCap && kCap < dataWindow(Band::Wide, kSettled));
+    checkShortBurst(FirstBurst::HangUpWithLostDescriptor);
+    checkShortBurst(FirstBurst::HangUpWithLostDescriptor, kSeeds, kCap);
 }
 
 }  // namespace ultra::engine
