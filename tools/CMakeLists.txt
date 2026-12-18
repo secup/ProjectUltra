@@ -490,6 +490,9 @@ add_test(NAME transfer_sweep_whole_calls
 set_tests_properties(transfer_sweep_whole_calls PROPERTIES PROCESSORS 2 TIMEOUT 180)
 add_test(NAME transfer_sweep_paired_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
+# The Pi render timing's merge refuses an incomplete run (docs/study/pi_timing, Codex on #351).
+add_test(NAME pi_render_merge
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/docs/study/pi_timing/render/test_merge.py)
 
 # Robust DATA and call frames against the channel SNR through the production path, on the sweeps'
 # scale (docs/design/tools.md).
