@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <numbers>
+#include <stdexcept>
 #include <vector>
 
 #include "check.hpp"
@@ -52,6 +54,40 @@ ULTRA_TEST(fftMatchesDirectDft) {
             CHECK_NEAR(std::abs(data[k] - expected[k]), 0.0, kFftRoundOffBound);
         }
     }
+}
+
+// Whether every prime factor of n is 2, 3 or 5.
+bool smooth(std::size_t n) {
+    for (const std::size_t p : {2U, 3U, 5U})
+        while (n % p == 0)
+            n /= p;
+    return n == 1;
+}
+
+ULTRA_TEST(theFastLengthIsTheSmallestSmoothLengthAtLeastN) {
+    static_assert(fastLength(0) == 1 && fastLength(7) == 8 && fastLength(11) == 12);
+    CHECK(fastLength(1) == 1 && fastLength(13) == 15 && fastLength(17) == 18 &&
+          fastLength(31) == 32 && fastLength(97) == 100 && fastLength(1000) == 1000);
+    // The robust bursts' peak-control lengths: 2^12 * 11^2, 2^12 * 181 and 2^11 * 5 * 73.
+    CHECK(fastLength(495616) == 497664);
+    CHECK(fastLength(741376) == 746496);
+    CHECK(fastLength(747520) == 750000);
+    for (std::size_t n = 1; n <= 5000; ++n) {
+        const std::size_t m = fastLength(n);
+        bool smallest = m >= n && smooth(m);
+        for (std::size_t k = n; smallest && k < m; ++k)
+            smallest = !smooth(k);
+        if (!smallest) std::printf("fastLength(%zu) = %zu\n", n, m);
+        CHECK(smallest);
+    }
+    CHECK(fastLength(kMaxFastLength) == kMaxFastLength);
+    bool refused = false;
+    try {
+        (void)fastLength(kMaxFastLength + 1);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    CHECK(refused);
 }
 
 ULTRA_TEST(inverseFftUndoesForward) {

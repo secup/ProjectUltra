@@ -136,6 +136,13 @@ transition is not narrowed below 100 Hz.
     - Production reads the held table (`robustClip`); `theRobustClipIsTheRulesPick` re-derives it
       and prints the needs on a miss, and the engine's `everyShapedFrameAStationKeysHasAThreshold`
       ties the thresholds' rows to the frames a station keys.
+  - `controlPeak` (and `envelopePaprDb`) transform the signal padded with silence to
+    `dsp::fastLength`: a whole burst's length can carry a large prime factor (robust rung 2 x3,
+    2^12 * 181, rendered 3.8 times slower). Not an identity: the band edges fall on another bin
+    grid, and every render through peak control (robust frames and bursts, the control frames
+    and signatures among them, and tone ACKs) moved 57-74 dB below its signal, a frame's effective SNR at most
+    0.003 dB at 25 dB. The robust curves and S6's verdicts stand on it; OFDM and every other
+    render are byte for byte the same.
   - The band-limited payload spreads past its ends: `controlPeak` keeps 1024 samples each side,
     faded to zero. The lead-in lies on the last 1024 samples of the chirp's closing silence,
     so the symbols keep their timing; the tail follows the last symbol. The rest of both chirp
