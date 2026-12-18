@@ -33,9 +33,10 @@ struct BurstPlan {
     // it drops the anchor.
     bool anchor_optional = false;
     // The latest start of this burst's frames on the air the receiver still searches for it without
-    // its anchor (with anchor_optional): its ACK's reply window from that ACK's end as heard here.
-    // The window counts the round trip, the path's delay to here and back, so its latest less
-    // kRoundTrip holds on any path within kMaxPropagation.
+    // its anchor (with anchor_optional): the reply's not_before from that ACK's end as read here,
+    // plus the answer envelope. The receiver's window from its own end adds both guards and the
+    // round trip; here the ACK is heard a path's delay late and read within one guard, so a start
+    // by this deadline lies in it on any path within kMaxPropagation.
     SampleTime anchor_deadline = 0;
 };
 

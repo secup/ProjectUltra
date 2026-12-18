@@ -23,6 +23,7 @@
 #include "tx/tx_job.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/reply_timing.hpp"
 
 using namespace ultra;
 using namespace call_fixture;
@@ -132,8 +133,8 @@ ULTRA_TEST(aFloorAboveTheRungKeepsTheAnchor) {
 }
 
 // A burst whose frames could reach the air after the receiver stops searching its ACK's reply
-// window keeps its anchor (an ACK decided late, at the end of its search): the deadline is that
-// window's latest start from the ACK's end as heard here, less the round trip. Both sides of it.
+// window keeps its anchor (an ACK decided late, at the end of its search): the deadline is the
+// reply's not_before from the ACK's end as read here, plus the answer envelope. Both sides of it.
 ULTRA_TEST(aBurstThatCouldStartPastTheSearchKeepsItsAnchor) {
     SampleTime ack_end = 0;
     SampleTime deadline = 0;
@@ -141,8 +142,8 @@ ULTRA_TEST(aBurstThatCouldStartPastTheSearchKeepsItsAnchor) {
         engine::DataSender probe(setupAt(session::CallRole::Caller, kRung5), kA, fileOf(100000),
                                  kEveryRung);
         (void)sendBurst(probe, ackOf(13, true), 0, &ack_end);
-        deadline =
-            link::replyWindow(ack_end, probe.timing().peer_deaf_after).latest - link::kRoundTrip;
+        deadline = link::replyNotBefore(ack_end, probe.timing().peer_deaf_after) +
+                   wire::kMaxAnswerLateness;
         CHECK(!sendBurst(probe, ackOf(26, false)).anchored);  // planned at once: in time
     }
     for (const SampleTime late : {deadline, deadline + 1}) {

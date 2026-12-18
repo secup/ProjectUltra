@@ -150,7 +150,7 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   verdict held, the defect first; fixed at 0955688a, its 0.1 dB refinement running); the null
   harness's run at link's reply width (#362); rx's whole-burst protocol (seeds 78801-78900), Mac
   (`chirplessEligible` is built: wide geometry, tracker bound within 4 Hz; rx.md). Built
-  (Windows, wire version 2): the ACK's `anchor_optional` bit, the chirpless render, the anchor
+  (Windows; the wire stays at version 1, bit 27 was always 0): the ACK's `anchor_optional` bit, the chirpless render, the anchor
   rule against `kChirplessFloorDb` (+infinity: every burst keeps its anchor until the refinement's
   fading cells pass) and the reply window. Left: the floor's value from that study (Mac), then a
   monitor's own window (rx.md, Open). Order: issue #364. PA
