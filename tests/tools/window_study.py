@@ -15,7 +15,7 @@ from typing import NamedTuple, Optional
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_call_pair import check_totals  # noqa: E402
-from paired_calls import load, match, require, write  # noqa: E402
+from paired_calls import load, match, require, short_attempts, write  # noqa: E402
 
 
 # Wideband study plan (tools.md). The probe seeds never enter inference.
@@ -66,6 +66,7 @@ def check_plan(cell, window):
     snr, back = float(summary["snr_db"]), float(summary["snr_ba_db"])
     key = summary["channel"], snr, int(summary["file_bytes"])
     require(key in CELLS and snr == back, f"unregistered cell {key}")
+    require(short_attempts(summary) == (0, 0), f"short attempts outside window plan at {key}")
     expected = dict(geometry="wide", direction="ab", trace="station_only", initial_rung="auto",
                     level_ab="none", level_ba="none", keying="ptt", policy="provisional",
                     ofdm_window=str(window), timeout_samples=str(TIMEOUT_S * 48000))

@@ -88,6 +88,39 @@ class PairedCalls(unittest.TestCase):
             self.assertIn(error, result.stderr)
             self.assertFalse(self.out.exists())
 
+    def attempts(self, root, caller, callee):
+        summary, calls = root / "summary.csv", root / "calls.csv"
+        write(summary, [dict(row, caller_short=caller, callee_short=callee)
+                        for row in read(summary)])
+        write(calls, [dict(row, short_done=int(bool(caller and callee and row["connect_s"])),
+                           fallback=int(bool(caller and not callee))) for row in read(calls)])
+
+    def test_handshake_settings_must_match_by_role(self):
+        self.attempts(self.a, 1, 0)
+        self.attempts(self.b, 0, 1)
+        self.compare("different short attempt counts")
+
+    def test_matched_short_calls_can_have_different_fallback_outcomes(self):
+        for root in (self.a, self.b):
+            self.attempts(root, 1, 1)
+        path = self.b / "calls.csv"
+        write(path, [dict(row, short_done=0, fallback=1) for row in read(path)])
+        self.compare()
+        for row in read(self.out / "summary.csv"):
+            self.assertEqual((row["caller_short"], row["callee_short"]), ("1", "1"))
+
+    def test_impossible_or_missing_handshake_evidence_is_rejected(self):
+        for root in (self.a, self.b):
+            self.attempts(root, 1, 1)
+        path = self.a / "calls.csv"
+        calls = read(path)
+        for flags, why in (((1, 1), "invalid short connection"), ((0, 0), "unreported handshake"),
+                           (("", 0), "invalid handshake flags")):
+            with self.subTest(flags=flags):
+                write(path, [dict(row, short_done=flags[0], fallback=flags[1])
+                             if row["connect_s"] else row for row in calls])
+                self.compare(why)
+
     def test_matched_draws_and_failures(self):
         self.compare()
         first, second = read(self.out / "summary.csv")

@@ -97,8 +97,36 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
     CHECK(heard == sent);
 }
 
-// --direction ba: B calls A and sends the file. Each card is half the offset off, B fast, so the
-// sender's verdict reads on B's clock.
+// The same caller reaches a peer that answers short calls and one that waits for a full
+// Connect. Both handshakes name the first DATA rung. A fallback is still one delivery.
+ULTRA_ISOLATED_TEST(aWholeCallTracksTheShortHandshakeAndItsFallback) {
+    if (skipLiveCall()) return;
+    for (const int answers : {1, 0}) {
+        Plan plan;
+        plan.cell.short_attempts = {1, answers};
+        plan.cell.file_bytes = 73;
+        plan.cell.timeout_s = 130.0;
+        const Options options{{"arm", "commands"},
+                              {"rung", "auto"},
+                              {"snr-db", "20"},
+                              {"direction", "ba"},
+                              {"out", "unused"}};
+        CHECK(!configureCalls(plan, options));
+        CHECK(!configureCells(plan, options));
+        CHECK(plan.cells.size() == 1);
+        if (plan.cells.size() != 1) continue;
+        const TransferResult run = runTransfer(onSeed(plan.cells.front(), 1001), 1001);
+        CHECK(run.delivered && run.calls.size() == 1);
+        if (run.calls.size() != 1) continue;
+        const auto& call = run.calls.front();
+        CHECK(call.short_done == (answers == 1));
+        CHECK(call.fallback == (answers == 0));
+        CHECK(call.same_setup && call.delivered_once);
+        CHECK(isOfdm(run.start.picked_rung));
+        CHECK(run.start.picked_rung == run.start.first_sent_rung);
+    }
+}
+
 // The hold arm reaches the receiver's station (Codex on #348): on a clean 25 dB call from rung 3,
 // the first ACK commands rung 4 in the commands arm and nothing in hold. The scripted climb above
 // cannot tell: its script acts with the receiver's commands off or on. The CLI forces a whole
@@ -133,6 +161,8 @@ ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
     }
 }
 
+// --direction ba: B calls A and sends the file. Each card is half the offset off, B fast, so the
+// sender's verdict reads on B's clock.
 ULTRA_ISOLATED_TEST(theFileGoesFromBToAWhenBSends) {
     if (skipLiveCall()) return;
     TransferCell base;

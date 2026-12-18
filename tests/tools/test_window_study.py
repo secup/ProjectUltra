@@ -179,6 +179,15 @@ class WindowStudy(unittest.TestCase):
         sweep(self.eight / "only", SAMPLE, 8, varied)
         self.refuse("incomplete window")
 
+    def test_refuse_short_calls_even_with_valid_fallback_evidence(self):
+        self.eight.mkdir()
+        folder = self.eight / "only"
+        sweep(folder, SAMPLE, 8, varied)
+        plan, calls = folder / "summary.csv", folder / "calls.csv"
+        write(plan, [dict(row, caller_short=1, callee_short=0) for row in read(plan)])
+        write(calls, [dict(row, short_done=0, fallback=1) for row in read(calls)])
+        self.refuse("short attempts outside window plan")
+
     def test_refuse_malformed_data_before_writing(self):
         build(self.eight, 8, varied)
         folder = self.eight / "good-10-16384"

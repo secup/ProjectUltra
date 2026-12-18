@@ -146,8 +146,36 @@ def check_sent_rungs(call, summary, delivered):
         require(start in sent, f"initial rung absent from sent_rungs at seed {seed}")
 
 
+def short_attempts(summary):
+    # Reports without either count come from the long-call-only plan.
+    if "caller_short" not in summary and "callee_short" not in summary:
+        return 0, 0
+    counts = summary.get("caller_short", ""), summary.get("callee_short", "")
+    require(all(s.isascii() and s.isdecimal() and int(s) <= 2**31 - 1 for s in counts),
+            "invalid short attempt counts")
+    return int(counts[0]), int(counts[1])
+
+
+def check_handshake(call, summary):
+    caller, callee = short_attempts(summary)
+    if "caller_short" not in summary:
+        require("short_done" not in call and "fallback" not in call, "missing short attempt counts")
+        return
+    flags = call.get("short_done"), call.get("fallback")
+    require(all(f in ("0", "1") for f in flags), "invalid handshake flags")
+    short, fallback = (f == "1" for f in flags)
+    connected = bool(call["connect_s"])
+    if short:
+        require(caller and callee and connected and not fallback, "invalid short connection")
+    if fallback:
+        require(caller, "fallback without short attempt")
+    if caller and connected:
+        require(short or fallback, "unreported handshake")
+
+
 def call_values(call, summary):
     """Check the row against its own arm before comparing or scoring it."""
+    check_handshake(call, summary)
     for key in ("arm", "policy"):
         require(call.get(key) == summary[key], f"wrong call {key} at seed {call['seed']}")
     seconds = float(call["elapsed_s"])
@@ -241,6 +269,7 @@ def match(left, right, varying=None):
     """Match a cell by seed. Changing the window can change the automatic pick via fullRate."""
     _, a, calls_a = left
     _, b, calls_b = right
+    require(short_attempts(a) == short_attempts(b), "different short attempt counts")
     for key in SETTINGS:
         if key != varying:
             require(a[key] == b[key], f"different {key} at {cell_of(a)}")
@@ -272,7 +301,7 @@ def compare(hold, commands):
             rates.append(y.rate - x.rate)
             elapsed.append(y.elapsed_s - x.elapsed_s)
             pairs.append((snr, seed, rates[-1], elapsed[-1], audit, *cell))
-        summaries.append((snr, *(a[k] for k in SETTINGS), a["policy"], b["policy"],
+        summaries.append((snr, *(a[k] for k in SETTINGS), *short_attempts(a), a["policy"], b["policy"],
                           *estimate(rates), *estimate(elapsed), audit, *cell))
     return pairs, summaries
 
@@ -290,7 +319,8 @@ def report(hold, commands, out):
     write(out / "pairs.csv", ("snr_db", "seed", "delta_bps", "delta_elapsed_s", "audit", *CELL),
           pairs)
     write(out / "summary.csv",
-          ("snr_db", *SETTINGS, "hold_policy", "commands_policy", "mean_delta_bps",
+          ("snr_db", *SETTINGS, "caller_short", "callee_short",
+           "hold_policy", "commands_policy", "mean_delta_bps",
            "bps_low95", "bps_high95", "mean_delta_elapsed_s", "elapsed_low95_s",
            "elapsed_high95_s", "audit", *CELL), summaries)
 
