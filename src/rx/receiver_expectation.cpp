@@ -19,8 +19,8 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     // it may come in (Codex on #133: a DownUp burst sized by the UpDown one pushed each member's
     // copy out before its retry).
     assert(burstsAreShapes(expected));  // a burst of no shape the receiver reads is never read
-    const auto ofdm =
-        prepareOfdmBurst(expected.ofdm_burst, geometry_, priorPool(expected), expected.read_budget);
+    const auto ofdm = prepareOfdmBurst(expected.ofdm_burst, geometry_, priorPool(expected),
+                                       expected.read_budget, formats_.get());
     const std::size_t epoch = next_epoch_++;
     std::size_t members = 1;
     for (const std::optional<BurstExpectation>& burst : {expected.burst, expected.down_up_burst})
@@ -40,10 +40,14 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
             claimChirpSpan(candidate);
         }
     }
+    // A window keeps only the origins before the new acceptance; the new one's start there
+    // (Codex on #360: a window across a call change read the new call's burst at the old key).
     std::erase_if(chirpless_, [from](const ChirplessBurst& burst) {
         return !burst.placed() && burst.window().from >= from;
     });
-    armChirpless(ofdm, expected);
+    for (ChirplessBurst& burst : chirpless_)
+        burst.endBefore(from);
+    armChirpless(ofdm, expected, from);
     std::erase_if(acceptances_, [&](const ScheduledAcceptance& s) { return s.from >= from; });
     acceptances_.push_back(
         {.from = from, .expected = std::move(expected), .epoch = epoch, .ofdm = ofdm});
@@ -183,11 +187,14 @@ bool RobustReceiver::advanceOfdm(Candidate& candidate, std::vector<RxEvent>& eve
 }
 
 // rx.md, OFDM bursts without the anchor: the expectation's reply window searched at the path's
-// CFO, from a chirp of the call on (none before: no burst is warm yet).
+// CFO, from a chirp of the call on (none before: no burst is warm yet), and only from `from`, the
+// acceptance's own start.
 void RobustReceiver::armChirpless(const std::shared_ptr<OfdmBurstDecoder>& decoder,
-                                  const Expectation& expected) {
-    const std::optional<ChirplessPlan> plan = chirplessPlan(decoder);
+                                  const Expectation& expected, SampleTime from) {
+    std::optional<ChirplessPlan> plan = chirplessPlan(decoder);
     if (!plan) return;
+    plan->window.from = std::max(plan->window.from, from);
+    if (plan->window.from > plan->window.to) return;
     const std::optional<sync::CfoPrior> prior = plan->pool->cfo().prior(plan->window.from);
     if (!prior) return;
     chirpless_.emplace_back(
@@ -206,15 +213,23 @@ void RobustReceiver::claimChirpSpan(const Candidate& candidate) {
 }
 
 // Each window's search and reads, after the chirps of this step were taken; a burst's span joins
-// the decoded frames once a frame of it decodes (a chirp inside is its payload).
+// the decoded frames once a frame of it decodes (a chirp inside is its payload), and no other
+// window reads it (two windows meet only across a cut: an in-flight burst stays the old one's).
 void RobustReceiver::advanceChirpless(bool ended, std::vector<RxEvent>& events) {
     const SampleTime chirps = undetectedFrom();
-    std::erase_if(chirpless_, [&](ChirplessBurst& burst) {
-        const bool done = burst.advance(history_, history_start_, chirps, ended, events);
-        if (const std::optional<StreamSpan> span = burst.takeDecodedSpan())
-            occupied_.push_back({.start = span->start, .end = span->end});
-        return done;
-    });
+    std::vector<bool> done(chirpless_.size(), false);
+    for (std::size_t i = 0; i < chirpless_.size(); ++i) {
+        ChirplessBurst& burst = chirpless_[i];
+        done[i] = burst.advance(history_, history_start_, chirps, ended, events);
+        burst.drainWork(work_);
+        const std::optional<StreamSpan> span = burst.takeDecodedSpan();
+        if (!span) continue;
+        occupied_.push_back({.start = span->start, .end = span->end});
+        for (ChirplessBurst& other : chirpless_)
+            if (&other != &burst) other.dropInside(*span);
+    }
+    std::size_t next = 0;
+    std::erase_if(chirpless_, [&](const ChirplessBurst&) { return done[next++]; });
 }
 
 }  // namespace ultra::rx

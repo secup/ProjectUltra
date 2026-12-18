@@ -30,20 +30,34 @@ struct Format {
         : rung(code), tables(phy::ofdmTables(shape)), codec(spec) {}
 };
 
+// The formats a receiver has built, kept across its expectations: building a rung's code is most
+// of an expectation's cost (the data rungs' about 100 ms on the Mac, Codex measured 170-215 ms on
+// Windows), and a call's expectations ask for the same few. A receiver's decoders share it on the
+// receiver's thread, one decode at a time; it holds at most every rung's format per geometry.
+class FormatCache {
+   public:
+    std::shared_ptr<Format> get(RungCode rung, const phy::OfdmShape& shape,
+                                const fec::CodeSpec& spec);
+
+   private:
+    std::vector<std::shared_ptr<Format>> formats_;
+};
+
 struct OfdmBurstDecoder {
     phy::OfdmFrontEnd front;
     sync::OfdmBurstPlaces places;
     sync::OfdmBurstPlaces chirpless;  // the same burst without its anchor
     OfdmBurstExpectation expected;
     std::optional<ReadBudget> budget;  // the station's (rx.md, Read budget); none: every read runs
-    Format descriptor;
+    std::shared_ptr<Format> descriptor;
     wire::KnownBits head;
-    std::vector<Format> data;
+    std::vector<std::shared_ptr<Format>> data;
     std::shared_ptr<PriorPool> pool;
     std::optional<sync::LtsSearch> search;  // over the reply window, when there is one
 
     OfdmBurstDecoder(const phy::OfdmShape& settled, const OfdmBurstExpectation& burst,
-                     std::optional<ReadBudget> read_budget, std::shared_ptr<PriorPool> path_pool);
+                     std::optional<ReadBudget> read_budget, std::shared_ptr<PriorPool> path_pool,
+                     FormatCache& formats);
 
     // The descriptor's format for no rung, else that rung's (one the expectation prepared).
     Format& format(std::optional<RungCode> rung);

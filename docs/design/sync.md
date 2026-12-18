@@ -724,8 +724,15 @@ the chirp detector (`tools/sync_cost`).
 **`CfoTracker` (one per call and direction, in rx).**
 - A chirp of the call's peer (a robust frame, an anchored burst, the handshake) sets an
   uncertified prior: the chirp's reading, bounded by its phantom bound (`phantomBoundHz`).
-- A frame accepted at read CFO `f` certifies: the value is the burst's accepted reads averaged by
-  their LTS sigma^-2, the bound 3 sigma plus the drift allowance below.
+- A frame accepted at read CFO `f` certifies `f`, the grid its CRC passed on, never `f` plus its
+  LTS residual (Codex on #360: frames decoded at 7.3 Hz certified 7.333, a value no CRC tested; a
+  value that followed every residual would walk on noise). Its sigma is that claim's error:
+  `sqrt(sigma_r^2 + g^2)`, sigma_r the LTS reading's and `g` the grid's distance from the frame's
+  own reading (prior + r). A code tolerates some offset, so a CRC at `f` does not measure `f`: a
+  prior held 4 Hz low on which the descriptor still passed, its members passing only at prior + r,
+  averaged into 6.1 Hz with a 0.03 Hz bound; and a prior 3 Hz low on which every frame passed kept
+  a tight bound, so the next burst read at the prior again (a latch). The value is the burst's
+  reads averaged by their sigma^-2, the bound 3 sigma plus the drift allowance below.
 - A refused frame changes nothing (SPEC, CFO tracking). Nothing resets the value to 0: with
   nothing certified it is the last chirp's, the handshake's at worst (SPEC, CFO state).
 - A structure-acquired burst is read at the tracker's value, its bound in place of the chirp's

@@ -171,11 +171,11 @@ class RobustReceiver {
     // at construction for the largest frame whose passes run, so no decode allocates.
     std::array<std::size_t, 5> demapCapacities() const;
 
-   private:
     // The receiver decides at the end of every step of the stream, counted from its first sample,
     // so its events do not depend on how the stream is cut into pushes.
     static constexpr SampleTime kStepSamples = 1024;
 
+   private:
     struct Candidate {
         sync::ChirpDetection chirp;
         Expectation expected;
@@ -269,8 +269,8 @@ class RobustReceiver {
         std::span<float> posterior;
     };
     void reserveDemapping();
-    void armChirpless(const std::shared_ptr<OfdmBurstDecoder>& decoder,
-                      const Expectation& expected);
+    void armChirpless(const std::shared_ptr<OfdmBurstDecoder>& decoder, const Expectation& expected,
+                      SampleTime from);
     void claimChirpSpan(const Candidate& candidate);
     void advanceChirpless(bool ended, std::vector<RxEvent>& events);
     std::size_t passesOf(std::size_t shape) const;
@@ -310,10 +310,11 @@ class RobustReceiver {
     CopyCombiner combiner_;
     sync::ClockTracker clock_;
     SampleTime session_from_ = std::numeric_limits<SampleTime>::min();  // newSession's `from`
-    std::vector<float> reference_;       // a decoded member as phy modulates it, for its timing
-    SampleTime keep_;                    // the history a new chirp may need
-    SampleTime detection_span_;          // a chirp's start to its report, at most
-    std::vector<dsp::Complex> history_;  // analytic samples, the first at history_start_
+    std::vector<float> reference_;          // a decoded member as phy modulates it, for its timing
+    SampleTime keep_;                       // the history a new chirp may need
+    SampleTime detection_span_;             // a chirp's start to its report, at most
+    std::shared_ptr<FormatCache> formats_;  // every expectation's rung tables and codes, built once
+    std::vector<dsp::Complex> history_;     // analytic samples, the first at history_start_
     SampleTime history_start_ = 0;
     std::vector<Candidate> candidates_;
     std::vector<ChirplessBurst> chirpless_;  // reply windows being searched or read

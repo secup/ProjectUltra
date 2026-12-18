@@ -40,9 +40,17 @@ wire::KnownBits descriptorHead(const OfdmBurstExpectation& expected) {
 
 }  // namespace
 
+std::shared_ptr<Format> FormatCache::get(RungCode rung, const phy::OfdmShape& shape,
+                                         const fec::CodeSpec& spec) {
+    for (const std::shared_ptr<Format>& format : formats_)
+        if (format->rung == rung && format->tables.shape == shape && format->codec.spec() == spec)
+            return format;
+    return formats_.emplace_back(std::make_shared<Format>(rung, shape, spec));
+}
+
 OfdmBurstDecoder::OfdmBurstDecoder(const phy::OfdmShape& settled, const OfdmBurstExpectation& burst,
                                    std::optional<ReadBudget> read_budget,
-                                   std::shared_ptr<PriorPool> path_pool)
+                                   std::shared_ptr<PriorPool> path_pool, FormatCache& formats)
     : front(settled.geometry),
       places(
           sync::ofdmBurstPlaces(settled, burst.window, phy::frameSamples(burst.descriptor_shape))),
@@ -50,27 +58,28 @@ OfdmBurstDecoder::OfdmBurstDecoder(const phy::OfdmShape& settled, const OfdmBurs
                                           phy::frameSamples(burst.descriptor_shape))),
       expected(burst),
       budget(read_budget),
-      descriptor(kNoRung, burst.descriptor_shape, burst.descriptor_code),
+      descriptor(formats.get(kNoRung, burst.descriptor_shape, burst.descriptor_code)),
       head(descriptorHead(burst)),
       pool(std::move(path_pool)) {
     if (burst.reply_window)
         search.emplace(settled.geometry, static_cast<std::size_t>(burst.reply_window->to -
                                                                   burst.reply_window->from + 1));
-    // Build tables outside the stream loop. Only the active reader selects a rung,
-    // since other detections under this expectation can still be in flight.
+    // Every rung a member of this length can carry, from the receiver's formats: only the active
+    // reader selects a rung, since other detections under this expectation can still be in flight.
     data.reserve(kRungs.size());
     for (const auto& rung : kRungs) {
         const auto member = ofdmDataShape(settled.geometry, rung.code);
         if (member && phy::frameSamples(member->shape) == places.member_samples)
-            data.emplace_back(rung.code, member->shape, member->code);
+            data.push_back(formats.get(rung.code, member->shape, member->code));
     }
 }
 
 Format& OfdmBurstDecoder::format(std::optional<RungCode> rung) {
-    if (!rung) return descriptor;
-    const auto it = std::ranges::find(data, *rung, &Format::rung);
+    if (!rung) return *descriptor;
+    const auto it = std::ranges::find_if(
+        data, [&](const std::shared_ptr<Format>& format) { return format->rung == *rung; });
     assert(it != data.end());
-    return *it;
+    return **it;
 }
 
 std::optional<wire::Descriptor> OfdmBurstDecoder::parse(std::span<const std::uint8_t> info,
@@ -87,16 +96,17 @@ std::optional<wire::Descriptor> OfdmBurstDecoder::parse(std::span<const std::uin
     if (!body || body->full_anchor != anchored || body->frames != places.members)
         return std::nullopt;
     // Count short blocks of coded air bits, independent of the DATA code rate.
-    const auto it = std::ranges::find(data, body->rung, &Format::rung);
+    const auto it = std::ranges::find_if(
+        data, [&](const std::shared_ptr<Format>& format) { return format->rung == body->rung; });
     if (it == data.end() ||
-        body->codewords * expected.descriptor_code.air_bits != it->codec.spec().air_bits)
+        body->codewords * expected.descriptor_code.air_bits != (*it)->codec.spec().air_bits)
         return std::nullopt;
     return *body;
 }
 
 std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
     const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
-    std::shared_ptr<PriorPool> pool, std::optional<ReadBudget> budget) {
+    std::shared_ptr<PriorPool> pool, std::optional<ReadBudget> budget, FormatCache* formats) {
     if (!expected || !expected->geometry || !expected->accepts || expected->window == 0 ||
         expected->window > kMaxMembers)
         return {};
@@ -110,8 +120,9 @@ std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
         code.info_bits != 8 * wire::kShortBlockBytes || code.air_bits != shape.air_bits ||
         !fec::isValid(code) || (window && window->to < window->from))
         return {};
-    auto decoder =
-        std::make_shared<OfdmBurstDecoder>(data->shape, *expected, budget, std::move(pool));
+    FormatCache own;  // a caller with no cache: the decoder's formats are its own
+    auto decoder = std::make_shared<OfdmBurstDecoder>(data->shape, *expected, budget,
+                                                      std::move(pool), formats ? *formats : own);
     // rx.md, Read budget: a member's three reads fit its own airtime, so none waits on another.
     assert(!budget || 2 * budget->ofdm.read + budget->ofdm.reread <=
                           static_cast<SampleTime>(decoder->places.member_samples));

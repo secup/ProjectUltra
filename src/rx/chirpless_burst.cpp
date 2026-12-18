@@ -24,7 +24,7 @@ ChirplessBurst::ChirplessBurst(ChirplessPlan plan, sync::CfoPrior prior, AnchorC
       clock_(clock),
       delay_(filter_delay),
       ledger_(std::move(ledger)),
-      searched_(plan_.window.from + static_cast<SampleTime>(filter_delay) - 1) {}
+      scan_(*plan_.search, analytic(plan_.window.from), analytic(plan_.window.to)) {}
 
 SampleTime ChirplessBurst::analytic(SampleTime at) const {
     return at + static_cast<SampleTime>(delay_);
@@ -34,8 +34,17 @@ SampleTime ChirplessBurst::input(SampleTime at) const {
     return at - static_cast<SampleTime>(delay_);
 }
 
-bool ChirplessBurst::searched() const {
-    return searched_ >= analytic(plan_.window.to);
+bool ChirplessBurst::unheaded(const Found& found, SampleTime chirps_through, bool ended) const {
+    return ended || chirps_through > input(found.candidate.origin);
+}
+
+// The second hypothesis puts the descriptor one descriptor before the candidate: the window's
+// start is the earliest a descriptor may start, so that one must start inside it too (Codex on
+// #360: member 0 near the window's start backdated the burst before it).
+bool ChirplessBurst::zeroInWindow(SampleTime origin) const {
+    const double descriptor = clock_.ratio * static_cast<double>(plan_.places.memberStart(0));
+    return static_cast<double>(input(origin)) - descriptor >=
+           static_cast<double>(plan_.window.from);
 }
 
 OfdmBurstReader ChirplessBurst::reader(SampleTime origin, bool member_zero) const {
@@ -47,111 +56,120 @@ OfdmBurstReader ChirplessBurst::reader(SampleTime origin, bool member_zero) cons
 bool ChirplessBurst::advance(std::span<const dsp::Complex> history, SampleTime history_start,
                              SampleTime chirps_through, bool ended, std::vector<RxEvent>& events) {
     if (done_) return true;
-    search(history, history_start, ended);
-    if (!burst_) readCandidates(history, history_start, ended, events);
-    // The hypotheses once every candidate was refused as the descriptor, and once a chirp that
-    // would head the earliest has been reported (and its burst dropped here).
-    if (!burst_ && searched() && !reading_ && next_ >= found_.size()) {
+    if (!burst_) {  // once placed, the burst is read and the window no longer searched
+        search(history, history_start, ended);
+        readCandidates(history, history_start, chirps_through, ended, events);
+    }
+    // The hypotheses once the window is searched and every candidate was refused as the
+    // descriptor, and once a chirp that would head the earliest has been reported (and its burst
+    // dropped here).
+    const bool refused = std::ranges::all_of(found_, [](const Found& found) {
+        return found.verdict && found.verdict->kind != RxEventKind::DescriptorDecoded;
+    });
+    if (!burst_ && scan_.complete() && refused) {
         if (found_.empty()) {
             done_ = true;
             return true;
         }
-        if (!ended && chirps_through <= input(found_.front().origin)) return false;
+        if (!unheaded(found_.front(), chirps_through, ended)) return false;
         if (!weighHypotheses(history, history_start, ended, events)) return false;
     }
     if (burst_) readBurst(*burst_, history, history_start, ended, events);
     return done_;
 }
 
-// The window searched block by block: each call re-reads two pairs before what the last decided,
-// so a cluster or its ghost across the boundary is judged whole, and keeps only the peaks past it.
+// The window searched block by block (sync::LtsWindowScan); a candidate inside a chirp-found
+// burst is that burst's.
 void ChirplessBurst::search(std::span<const dsp::Complex> history, SampleTime history_start,
                             bool ended) {
-    if (searched()) return;
-    const SampleTime context = 2 * static_cast<SampleTime>(plan_.search->pairSamples());
-    const SampleTime from = analytic(plan_.window.from);
-    const SampleTime begin = std::max(history_start, std::max(from, searched_ + 1) - context);
-    const SampleTime end = history_start + static_cast<SampleTime>(history.size());
-    if (begin < end) {
-        const sync::LtsFind find =
-            plan_.search->find(history.subspan(static_cast<std::size_t>(begin - history_start)),
-                               begin, prior_.hz, from, analytic(plan_.window.to));
-        for (const sync::LtsCandidate& candidate : find.candidates) {
-            const bool chirped = std::ranges::any_of(
-                dropped_, [&](StreamSpan span) { return inside(span, input(candidate.origin)); });
-            if (candidate.peak > searched_ && !chirped) found_.push_back(candidate);
-        }
-        searched_ = std::max(searched_, find.decided_through);
+    std::vector<sync::LtsCandidate> fresh;
+    scan_.advance(history, history_start, prior_.hz, fresh);
+    if (ended) scan_.finish();
+    for (const sync::LtsCandidate& candidate : fresh) {
+        const bool chirped = std::ranges::any_of(
+            dropped_, [&](StreamSpan span) { return inside(span, input(candidate.origin)); });
+        if (chirped) continue;
+        found_.push_back({.candidate = candidate, .reader = std::nullopt, .verdict = std::nullopt});
+        ++work_.structure_candidates;
     }
-    if (ended) searched_ = std::max(searched_, analytic(plan_.window.to));
 }
 
-// Each candidate in turn as the descriptor; the first accepted places the burst. The earliest's
-// reader stays, its descriptor refused, for the first hypothesis.
+// Each candidate in turn, read once as the descriptor (its reader kept, so a refusal is never
+// read again). The first accepted places the burst once no chirp can head it (Codex on #360: a
+// burst a chirp also found was read twice).
 void ChirplessBurst::readCandidates(std::span<const dsp::Complex> history, SampleTime history_start,
-                                    bool ended, std::vector<RxEvent>& events) {
-    while (next_ < found_.size()) {
-        if (!reading_) reading_.emplace(reader(found_[next_].origin, false));
-        auto verdict = reading_->next(history, static_cast<std::size_t>(history_start), ended);
-        if (!verdict) return;
-        if (verdict->kind == RxEventKind::DescriptorDecoded) {
-            burst_ = std::move(reading_);
-            reading_.reset();
-            lost_ = {};
-            emit(std::move(*verdict), events);
-            return;
+                                    SampleTime chirps_through, bool ended,
+                                    std::vector<RxEvent>& events) {
+    const auto offset = static_cast<std::size_t>(history_start);
+    for (Found& found : found_) {
+        if (!found.verdict) {
+            if (!found.reader) ++work_.structure_reads;
+            OfdmBurstReader& read =
+                found.reader ? *found.reader
+                             : found.reader.emplace(reader(found.candidate.origin, false));
+            found.verdict = read.next(history, offset, ended);
+            if (!found.verdict) return;  // its samples are still to come
+            const std::size_t attempts = read.lastAttempts();
+            work_.structure_primaries += attempts > 0 ? 1 : 0;
+            work_.structure_retries += attempts > 0 ? attempts - 1 : 0;
         }
-        if (next_ == 0)
-            lost_ = {.first = std::move(reading_),
-                     .lost = std::move(verdict),
-                     .zero = std::nullopt,
-                     .first_zero = std::nullopt,
-                     .zero_zero = std::nullopt,
-                     .origin = found_.front().origin};
-        reading_.reset();
-        ++next_;
+        if (!found.reader || found.verdict->kind != RxEventKind::DescriptorDecoded) continue;
+        if (!unheaded(found, chirps_through, ended)) return;
+        RxEvent descriptor = std::move(*found.verdict);
+        place(std::move(*found.reader));
+        emit(std::move(descriptor), events);
+        return;
     }
 }
 
-// Member 0 under both hypotheses: the second wins only on its CRC alone. The descriptor's event
-// then takes the winner's start and end, so every event of the burst names one burst.
+// Member 0 under both hypotheses: the second wins only on its CRC alone, and only with its
+// descriptor inside the window. The descriptor's event then takes the winner's start and end, so
+// every event of the burst names one burst.
 bool ChirplessBurst::weighHypotheses(std::span<const dsp::Complex> history,
                                      SampleTime history_start, bool ended,
                                      std::vector<RxEvent>& events) {
-    const SampleTime origin = found_.front().origin;
+    Found& front = found_.front();
+    if (!front.reader || !front.verdict) return false;  // read and refused before any hypothesis
+    OfdmBurstReader& first = *front.reader;
+    RxEvent& refused = *front.verdict;
+    const SampleTime origin = front.candidate.origin;
     const auto offset = static_cast<std::size_t>(history_start);
-    if (!lost_.first || lost_.origin != origin) {  // the earliest was dropped since it was read
-        lost_ = Hypotheses{};
-        lost_.first.emplace(reader(origin, false));
+    if (lost_.origin != origin) {  // the earliest was dropped since: its own hypotheses
+        lost_ = {};
         lost_.origin = origin;
     }
-    OfdmBurstReader& first = *lost_.first;
-    if (!lost_.lost) lost_.lost = first.next(history, offset, ended);
-    if (!lost_.lost) return false;
-    if (lost_.lost->kind == RxEventKind::DescriptorDecoded) {  // only a re-read that ended
-        burst_ = std::move(lost_.first);
-        emit(std::move(*lost_.lost), events);
-        lost_ = {};
-        return true;
-    }
-    if (!lost_.zero) lost_.zero.emplace(reader(origin, true));
-    OfdmBurstReader& zero = *lost_.zero;
+    const bool zero_possible = zeroInWindow(origin);
     if (!lost_.first_zero) lost_.first_zero = first.next(history, offset, ended);
-    if (!lost_.zero_zero) lost_.zero_zero = zero.next(history, offset, ended);
-    if (!lost_.first_zero || !lost_.zero_zero) return false;
-    const bool second = lost_.zero_zero->kind == RxEventKind::FrameDecoded &&
-                        lost_.first_zero->kind != RxEventKind::FrameDecoded;
-    const OfdmBurstReader& winner = burst_.emplace(std::move(second ? zero : first));
-    RxEvent descriptor = std::move(*lost_.lost);
-    const SampleTime shift = winner.burstStart() - descriptor.evidence.start;
+    if (zero_possible && !lost_.zero) {
+        lost_.zero.emplace(reader(origin, true));
+        ++work_.structure_hypotheses;
+    }
+    if (lost_.zero && !lost_.zero_zero) lost_.zero_zero = lost_.zero->next(history, offset, ended);
+    if (!lost_.first_zero || (zero_possible && !lost_.zero_zero)) return false;
+    OfdmBurstReader* winner = &first;
+    RxEvent* zero_event = &*lost_.first_zero;
+    if (lost_.zero && lost_.zero_zero && lost_.zero_zero->kind == RxEventKind::FrameDecoded &&
+        lost_.first_zero->kind != RxEventKind::FrameDecoded) {
+        winner = &*lost_.zero;
+        zero_event = &*lost_.zero_zero;
+    }
+    RxEvent descriptor = std::move(refused);
+    RxEvent member_zero = std::move(*zero_event);
+    const OfdmBurstReader& placed = place(std::move(*winner));
+    const SampleTime shift = placed.burstStart() - descriptor.evidence.start;
     descriptor.evidence.start += shift;
     descriptor.evidence.end += shift;
-    descriptor.burst_end = winner.burstEnd();
-    RxEvent member_zero = std::move(second ? *lost_.zero_zero : *lost_.first_zero);
-    lost_ = {};
+    descriptor.burst_end = placed.burstEnd();
     emit(std::move(descriptor), events);
     emit(std::move(member_zero), events);
     return true;
+}
+
+OfdmBurstReader& ChirplessBurst::place(OfdmBurstReader&& burst) {
+    OfdmBurstReader& placed = burst_.emplace(std::move(burst));
+    found_.clear();
+    lost_ = {};
+    return placed;
 }
 
 void ChirplessBurst::readBurst(OfdmBurstReader& burst, std::span<const dsp::Complex> history,
@@ -173,13 +191,17 @@ void ChirplessBurst::emit(RxEvent event, std::vector<RxEvent>& events) {
 }
 
 void ChirplessBurst::dropInside(StreamSpan span) {
-    if (burst_) return;  // placed by its own descriptor or member 0: a chirp inside is payload
+    if (burst_) return;  // placed after every chirp before it: a chirp inside is its payload
     dropped_.push_back(span);
-    const auto before = found_.begin() + static_cast<std::ptrdiff_t>(next_);
-    const auto gone = [&](const sync::LtsCandidate& c) { return inside(span, input(c.origin)); };
-    next_ -= static_cast<std::size_t>(std::count_if(found_.begin(), before, gone));
-    if (reading_ && next_ < found_.size() && gone(found_[next_])) reading_.reset();
-    std::erase_if(found_, gone);
+    std::erase_if(found_,
+                  [&](const Found& found) { return inside(span, input(found.candidate.origin)); });
+}
+
+void ChirplessBurst::endBefore(SampleTime at) {
+    if (burst_) return;
+    plan_.window.to = std::min(plan_.window.to, at - 1);
+    scan_.endBefore(analytic(at));
+    std::erase_if(found_, [&](const Found& found) { return input(found.candidate.origin) >= at; });
 }
 
 std::optional<StreamSpan> ChirplessBurst::takeDecodedSpan() {
@@ -188,29 +210,31 @@ std::optional<StreamSpan> ChirplessBurst::takeDecodedSpan() {
     return StreamSpan{.start = burst_->burstStart(), .end = burst_->burstEnd()};
 }
 
-// Until it is placed, the second hypothesis may put the burst's start a descriptor before the
-// window's.
+// The window's start is the earliest a descriptor may start, under either hypothesis.
 SampleTime ChirplessBurst::pendingFrom() const {
     if (done_) return std::numeric_limits<SampleTime>::max();
     if (burst_) return burst_->burstStart();
-    const double descriptor = clock_.ratio * static_cast<double>(plan_.places.memberStart(0));
-    return plan_.window.from - static_cast<SampleTime>(std::ceil(descriptor));
+    return plan_.window.from;
 }
 
 SampleTime ChirplessBurst::keepFrom() const {
     SampleTime oldest = std::numeric_limits<SampleTime>::max();
     if (done_) return oldest;
     if (burst_) return burst_->keepFrom();
-    if (!searched())
-        oldest = std::max(analytic(plan_.window.from), searched_ + 1) -
-                 static_cast<SampleTime>(2 * plan_.search->pairSamples());
+    if (!scan_.complete()) oldest = scan_.keepFrom();
     // Both hypotheses start at the earliest candidate, read from a symbol before it at most.
     if (!found_.empty())
-        oldest = std::min(oldest, found_.front().origin -
+        oldest = std::min(oldest, found_.front().candidate.origin -
                                       static_cast<SampleTime>(phy::symbolSamples(*plan_.geometry)));
-    for (const auto* read : {&reading_, &lost_.first, &lost_.zero})
-        if (*read) oldest = std::min(oldest, (*read)->keepFrom());
+    for (const Found& found : found_)
+        if (found.reader) oldest = std::min(oldest, found.reader->keepFrom());
+    if (lost_.zero) oldest = std::min(oldest, lost_.zero->keepFrom());
     return oldest;
+}
+
+void ChirplessBurst::drainWork(DecodeWork& work) {
+    work += work_;
+    work_ = {};
 }
 
 }  // namespace ultra::rx

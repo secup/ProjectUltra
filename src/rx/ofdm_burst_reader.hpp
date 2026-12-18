@@ -55,15 +55,19 @@ struct OfdmBurstExpectation {
     std::optional<ReplyWindow> reply_window = std::nullopt;
 };
 
-// Tables and decoder workspace belong to an expectation. The receiver uses them serially,
-// including when two pending detections overlap.
+// An expectation's decoder: its places, its search and the rungs' tables and codes, the last from
+// the receiver's formats. The receiver uses them serially, including when two pending detections
+// overlap.
 struct OfdmBurstDecoder;
+class FormatCache;
 // pool: the call's prior evidence on this path (prior_pool.hpp), shared by every burst of the
 // call; none reads each frame alone. budget: the station's time to read (rx.md, Read budget);
-// none: every read runs.
+// none: every read runs. formats: the receiver's built formats (ofdm_burst_decoder.hpp); none:
+// the decoder builds its own.
 std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
     const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
-    std::shared_ptr<PriorPool> pool = nullptr, std::optional<ReadBudget> budget = std::nullopt);
+    std::shared_ptr<PriorPool> pool = nullptr, std::optional<ReadBudget> budget = std::nullopt,
+    FormatCache* formats = nullptr);
 
 // The drift model's clock when the anchor was found: its ratio, and whether it is significant
 // (each symbol's window then centred).
@@ -116,6 +120,9 @@ class OfdmBurstReader {
     std::optional<RxEvent> next(std::span<const dsp::Complex> stream, std::size_t offset,
                                 bool finish);
     std::size_t member() const { return member_; }
+    // The FEC decodes the last decided frame ran: 0 when refused before one, else the primary and
+    // any retries (the alternate CFO, the soft re-read).
+    std::size_t lastAttempts() const { return last_attempts_; }
     bool done() const;
     SampleTime keepFrom() const;
     // The primaries still to run, the frame being read's included until its own has run: what a
@@ -159,6 +166,7 @@ class OfdmBurstReader {
     std::shared_ptr<ReadLedger> ledger_;
     std::vector<sync::CfoReading> cfo_reads_;  // the decoded frames' own LTS readings
     bool decided_any_ = false;                 // a frame of the burst decoded
+    std::size_t last_attempts_ = 0;
 };
 
 }  // namespace ultra::rx

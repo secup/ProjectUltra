@@ -1,12 +1,13 @@
 #pragma once
 
 // A reply window's chirpless burst (docs/design/rx.md, OFDM bursts without the anchor): the window
-// searched for LTS pairs at the call's CFO (sync::LtsSearch), each candidate read as the
-// descriptor in airtime order, and the burst read on from the first one accepted. With none
-// accepted, the burst is read from the earliest candidate under two hypotheses: it is the
-// descriptor, or the descriptor was lost with its LTS and it is member 0. Member 0 is read at
-// both; the first CRC decides, and the later members follow it (with neither, the first).
-// Candidates are analytic samples (the receiver's history); the window, the spans and every
+// searched for LTS pairs at the call's CFO (sync::LtsWindowScan), each candidate read once as the
+// descriptor in airtime order, and the burst read on from the first one accepted, once no chirp
+// can head it (a span a chirp resolved is the chirp's). With none accepted, the burst is read from
+// the earliest candidate under two hypotheses: it is the descriptor, or the descriptor was lost
+// with its LTS and it is member 0 (only if that descriptor would start inside the window). Member 0
+// is read at both; the first CRC decides, and the later members follow it (with neither, the
+// first). Candidates are analytic samples (the receiver's history); the window, the spans and every
 // event are input samples, `filter_delay` earlier.
 
 #include <cstddef>
@@ -17,11 +18,13 @@
 
 #include "base/sample_time.hpp"
 #include "dsp/fft.hpp"
+#include "rx/decode_work.hpp"
 #include "rx/ofdm_burst_reader.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/cfo_tracker.hpp"
 #include "sync/lts_search.hpp"
+#include "sync/lts_window_scan.hpp"
 
 namespace ultra::rx {
 
@@ -41,12 +44,17 @@ class ChirplessBurst {
     // Searches and reads what the history holds (analytic samples, the first at history_start)
     // and appends its events: Acquired::Structure, the burst's last marked `last`. A window with
     // no candidate ends with none. `chirps_through`: every chirp that starts before it has been
-    // reported, and any burst it found dropped here (dropInside); the hypotheses wait for it, so
-    // no burst is read both by its chirp and by its structure. True once nothing more can come.
+    // reported, and any burst it found dropped here (dropInside); a candidate places the burst
+    // only after it, so no burst is read both by its chirp and by its structure. True once
+    // nothing more can come.
     bool advance(std::span<const dsp::Complex> history, SampleTime history_start,
                  SampleTime chirps_through, bool ended, std::vector<RxEvent>& events);
-    // A chirp found a burst over `span`: the LTS pairs inside it are that burst's.
+    // A chirp (or another window) found a burst over `span`: the LTS pairs inside it are that
+    // burst's.
     void dropInside(StreamSpan span);
+    // A new acceptance from input sample `at` on (a new call, a new key): the window keeps only the
+    // origins before it (Codex on #360). A burst it already placed stays: its events are out.
+    void endBefore(SampleTime at);
 
     const ReplyWindow& window() const { return plan_.window; }
     // A frame of the burst decoded: the window has its burst.
@@ -58,28 +66,39 @@ class ChirplessBurst {
     SampleTime pendingFrom() const;
     // The history it may still read (analytic samples).
     SampleTime keepFrom() const;
+    // Adds its reads since the last call to `work` (DecodeWork's structure counts).
+    void drainWork(DecodeWork& work);
 
    private:
+    // A candidate and its one read as the descriptor: the verdict once that read decided.
+    struct Found {
+        sync::LtsCandidate candidate;
+        std::optional<OfdmBurstReader> reader;
+        std::optional<RxEvent> verdict;
+    };
+    // Member 0 of the earliest candidate under each hypothesis (its descriptor refused).
     struct Hypotheses {
-        std::optional<OfdmBurstReader> first;  // the candidate is the descriptor
-        std::optional<RxEvent> lost;           // its refused descriptor
-        std::optional<OfdmBurstReader> zero;   // the candidate is member 0
-        std::optional<RxEvent> first_zero;     // member 0's verdict under each
+        std::optional<SampleTime> origin;
+        std::optional<RxEvent> first_zero;    // read on by the candidate's own reader
+        std::optional<OfdmBurstReader> zero;  // the candidate is member 0
         std::optional<RxEvent> zero_zero;
-        SampleTime origin = 0;
     };
 
     SampleTime analytic(SampleTime input) const;
     SampleTime input(SampleTime analytic) const;
-    bool searched() const;
+    // No chirp can head a burst at this candidate: every chirp before it has been reported.
+    bool unheaded(const Found& found, SampleTime chirps_through, bool ended) const;
+    // The second hypothesis's descriptor would start inside the window.
+    bool zeroInWindow(SampleTime origin) const;
     OfdmBurstReader reader(SampleTime origin, bool member_zero) const;
     void search(std::span<const dsp::Complex> history, SampleTime history_start, bool ended);
-    void readCandidates(std::span<const dsp::Complex> history, SampleTime history_start, bool ended,
-                        std::vector<RxEvent>& events);
+    void readCandidates(std::span<const dsp::Complex> history, SampleTime history_start,
+                        SampleTime chirps_through, bool ended, std::vector<RxEvent>& events);
     bool weighHypotheses(std::span<const dsp::Complex> history, SampleTime history_start,
                          bool ended, std::vector<RxEvent>& events);
     void readBurst(OfdmBurstReader& burst, std::span<const dsp::Complex> history,
                    SampleTime history_start, bool ended, std::vector<RxEvent>& events);
+    OfdmBurstReader& place(OfdmBurstReader&& burst);  // the burst, now the window's
     void emit(RxEvent event, std::vector<RxEvent>& events);
 
     ChirplessPlan plan_;
@@ -87,13 +106,12 @@ class ChirplessBurst {
     AnchorClock clock_;
     std::size_t delay_;
     std::shared_ptr<ReadLedger> ledger_;
-    SampleTime searched_;                     // the search's verdicts reach this analytic sample
-    std::vector<sync::LtsCandidate> found_;   // in the window, airtime order
-    std::vector<StreamSpan> dropped_;         // chirp-found bursts
-    std::size_t next_ = 0;                    // candidates before it were refused as descriptors
-    std::optional<OfdmBurstReader> reading_;  // found_[next_] read as the descriptor
-    Hypotheses lost_;                         // the earliest candidate, its descriptor refused
-    std::optional<OfdmBurstReader> burst_;    // the burst, placed
+    sync::LtsWindowScan scan_;
+    std::vector<Found> found_;              // in the window, airtime order
+    std::vector<StreamSpan> dropped_;       // chirp-found bursts
+    Hypotheses lost_;                       // once every candidate was refused
+    std::optional<OfdmBurstReader> burst_;  // the burst, placed
+    DecodeWork work_{};                     // structure counts since drainWork
     bool placed_ = false;
     bool span_taken_ = false;
     bool done_ = false;

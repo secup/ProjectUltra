@@ -145,10 +145,11 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   Started ahead of 500 Hz (the user, 2026-12-17: the anchor is 1.2 s of a ~20.8 s turn, about
   the Good 20 gap to v1). Design: sync.md (Structure acquisition and the CFO tracker), rx.md (OFDM
   bursts without the anchor); seeds 78301-78900. Built: the search, the tracker, sync_cost's
-  chirpless arm (#357) and rx's reader (v2-s7-rx, stacked on #357). Left: the null harness
-  (registered plan) and the structure arm's cost rerun from the window fix (60c605bf's structure
-  arm is void for the anchor rule), Mac; the chirpless render, the anchor rule and `reply_window`
-  (Windows), then a monitor's own window (rx.md, Open). PA
+  chirpless arm (#357) and rx's reader (#360, stacked on #357; its review's fixes in, a
+  receiver's rung codes built once). Left: the null harness (registered plan), the structure arm's
+  cost rerun from 68123068 (running; 60c605bf's structure arm is void for the anchor rule) and
+  rx's whole-burst protocol (seeds 78801-78900), Mac; the chirpless render, the anchor rule and
+  `reply_window` (Windows), then a monitor's own window (rx.md, Open). PA
   duty is the operator's (the user's decision): the station always shows its key-down duty over a
   five-minute window and warns only past a limit the operator entered, never holding the sender
   (session.md, Duty; engine.md, Duty). Per-turn rest cannot serve a 50 % rig: a wideband burst

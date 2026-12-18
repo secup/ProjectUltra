@@ -46,7 +46,11 @@ robust receiver; OFDM members (M4) join the same steps.
     found the burst's places kept from detection). Re-trying a tried one would join its held
     reception with itself, so set it before the frame can arrive: a
     station sets its reply's acceptance when it sends. Each call opens an epoch: refused
-    receptions join only within theirs (below).
+    receptions join only within theirs (below). An OFDM burst expectation's decoder takes its
+    rungs' tables and codes from the receiver's formats (`FormatCache`), each built the first time
+    a call asks for it: rebuilt on every call, the data rungs' codes were ~92 ms of each call on
+    the Mac (Codex measured 170-215 ms on Windows); from the cache a call takes under 0.1 ms on
+    the Mac, and a geometry's first call builds them (95-113 ms).
     The station supplies what it knows of the awaited frame, one `KnownBlock {code, values, mask}`
     per code. It holds the block as fec decodes it (whitened content, then the CRC, MSB-first,
     mask 1 = known), built by
@@ -1935,24 +1939,41 @@ origin, the CFO and the candidates.
   arrival), and the burst's places are `ofdmBurstPlaces` with no anchor. The clock ratio, the FFT
   advance and the member slicing are the anchored burst's.
 - **Candidates in airtime order.** Every member's LTS pair is a candidate too, so only a candidate
-  that starts inside the window is read as a descriptor. Each is read in turn. The first descriptor
-  the call's acceptance passes places the burst and drops every other candidate in its span (it
-  must say `full_anchor == false`; one that says true was found late, and its chirp is the
-  origin).
+  that starts inside the window is read as a descriptor. Each is read in turn, once: its reader and
+  verdict stay with it, so dropping another never makes it read again. The first descriptor the
+  call's acceptance passes places the burst and drops every other candidate in its span (it must
+  say `full_anchor == false`; one that says true was found late, and its chirp is the origin), but
+  only once every chirp that starts before it has been reported: a chirp there heads an anchored
+  burst, which claims the span, so one burst never has two dispositions (Codex on #360: an anchored
+  burst whose descriptor said `full_anchor == false` was read by both, its members twice).
 - **The descriptor lost.** With no candidate's descriptor accepted, the burst is read on the
   descriptor-lost path (the settled rung, W) from the earliest candidate under two hypotheses:
   the candidate is the descriptor (member 0 one descriptor later), or the descriptor's LTS was
-  lost too and the candidate is member 0. Member 0 is read at both; the first CRC decides, and the
-  later members follow it. With neither accepted, the members are read under the first. A member
-  found with nothing before it in the window stays wire.md's deferred case.
+  lost too and the candidate is member 0. The second needs its descriptor inside the window too
+  (the window's start is the earliest a descriptor may start; Codex on #360: a window opening after
+  the descriptor backdated the burst before it). Member 0 is read at both; the first CRC decides,
+  and the later members follow it. With neither accepted, the members are read under the first. A
+  member found with nothing before it in the window stays wire.md's deferred case.
 - **CFO.** Every frame of a structure-acquired burst is read at the tracker's value, its bound in
-  place of the chirp's phantom bound. The burst's accepted frames update the tracker.
+  place of the chirp's phantom bound. The burst's accepted frames update the tracker, each with the
+  CFO its accepted decode was read at (the prior's grid, or the retry's when only that passed its
+  CRC), as loosely as the frame's own LTS reading puts that grid from the truth (sync.md,
+  `CfoTracker`): the prior plus its LTS residual would teach a grid no CRC passed on (Codex on
+  #360: frames decoded at 7.3 Hz certified 7.333).
+- **A new acceptance.** `setExpectation(e, from)` is a cut: a window keeps only the origins before
+  `from` (`ChirplessBurst::endBefore`; a burst it already placed stays, its events out), and the new
+  expectation's window starts at `from` at the earliest, so the old key's search never reads the
+  new call's burst (Codex on #360). `newSession` goes through it, with the path's pools reset: the
+  new call has no prior, so it searches nothing until its first anchored burst.
 - **Events.** The descriptor's and members' events carry `acquired`, `Chirp` or `Structure`, so
   link and the traces count structure acquisitions. A window that ends with no candidate and no
   chirp produces no event: link's missing-burst path stands as for a lost chirp.
-- **Decision lag.** A candidate is known one LTS pair plus one search block (at most 8192
-  samples) after its first sample; the descriptor's read starts there. The read budget (rx.md,
-  Read budget) counts the candidates' descriptor reads.
+- **Decision lag.** A candidate is known once the search has decided its peak: a pair, a symbol
+  and the design delay after it, at the end of a 1024-sample step; the descriptor's read starts
+  there, and it places the burst once the chirp detector has reported past it. The read budget
+  (rx.md, Read budget) times the candidates' descriptor reads. `DecodeWork` counts them per push:
+  candidates admitted, descriptor reads (at most one each), their FEC decodes (the primary, then
+  retries) and second-hypothesis reads.
 - **Owners.** sync and rx (Mac): the search, the tracker, the reader taking a structure origin,
   the expectation's window, the events' `acquired`. tx, link and the engine (Windows): a chirpless
   render (the descriptor at the chirp's place in the answer rule, `full_anchor` false), the anchor
@@ -1961,14 +1982,16 @@ origin, the CFO and the candidates.
   `ChirplessBurst` per expectation with a window, only once the path's tracker has a prior (`PriorPool::
   cfo()`): an anchored burst teaches it, its chirp first and then its accepted frames' readings
   (`OfdmBurstReader::teachCfo`), so a call's first burst is never searched for. The window is in
-  input samples; the search runs block by block on the analytic history with two pairs of context.
+  input samples; the search runs block by block on the analytic history (`sync::LtsWindowScan`),
+  complete once its peaks are decided through the window's end plus the design delay, and stops
+  once the burst is placed.
   The places are `sync::ofdmChirplessPlaces` (`ofdmBurstPlaces` with no anchor). A candidate is read
   as the descriptor at once; the two hypotheses wait until every candidate was refused and the chirp
   detector has reported past the earliest one (a chirp there is an anchored burst, which drops the
   candidates in its span). Under the second hypothesis the descriptor-lost event is moved to the
   burst's start, one descriptor before member 0, so every event of the burst shares its `start`.
-  Until a burst is placed, `decidedThrough` holds at the window's start less member 0's offset; an
-  empty window ends with no event and releases it. Events read without a chirp carry NaN
+  Until a burst is placed, `decidedThrough` holds at the window's start; an empty window ends with
+  no event and releases it. Events read without a chirp carry NaN
   `chirp_strength` and `channel_snr_db`, and the expectation's chirp order.
 - **Open.** A monitor sets no `reply_window` (it sends no ACK), so it does not search for chirpless
   bursts and reads only the anchored ones; it needs its own window from the call's turn timing.

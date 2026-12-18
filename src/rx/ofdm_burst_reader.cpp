@@ -190,15 +190,25 @@ SampleTime OfdmBurstReader::burstEnd() const {
     return static_cast<SampleTime>(std::ceil(place(layout_->end())));
 }
 
-// A decoded frame's own CFO reading: the CFO its LTS was read at plus the LTS's residual, with the
-// residual's sigma (sync::CfoTracker). A frame without a reading adds none.
+// A decoded frame's own CFO reading: the CFO its accepted decode was read at (the prior's grid, or
+// the corrected one when only that passed its CRC), with its LTS residual's sigma
+// (sync::CfoTracker). The prior plus the residual would teach a grid no CRC passed on (Codex on
+// #360: frames decoded at 7.3 Hz certified 7.33). A frame without a reading adds none.
 void OfdmBurstReader::noteCfo(const OfdmDecision& decision) {
     decided_any_ = decided_any_ || decision.accepted.has_value();
-    if (!decision.accepted || !std::isfinite(decision.lts_residual_hz) ||
+    last_attempts_ = decision.fec_attempts;
+    if (!decision.accepted || !std::isfinite(decision.read_cfo_hz) ||
         !std::isfinite(decision.lts_residual_sigma_hz))
         return;
-    cfo_reads_.push_back({.read_hz = prior_.hz + decision.lts_residual_hz,
-                          .sigma_hz = decision.lts_residual_sigma_hz});
+    // The read certifies the grid its CRC passed on, with that claim's error: the LTS reading's
+    // sigma and the grid's distance from the frame's own reading (the code tolerated that offset,
+    // it did not measure it). A prior 4 Hz off that still passes certifies its grid only loosely,
+    // so the next burst reads at the LTS's value first; reads at two grids never average into a
+    // value between them with a tight bound (sync.md, CfoTracker).
+    const double gap = decision.read_cfo_hz - (decision.chirp_cfo_hz + decision.lts_residual_hz);
+    cfo_reads_.push_back(
+        {.read_hz = decision.read_cfo_hz,
+         .sigma_hz = std::hypot(decision.lts_residual_sigma_hz, std::isfinite(gap) ? gap : 0.0)});
 }
 
 void OfdmBurstReader::teachCfo() const {

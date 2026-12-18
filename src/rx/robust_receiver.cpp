@@ -11,6 +11,7 @@
 #include "rx/analytic_design.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
+#include "rx/ofdm_burst_decoder.hpp"
 #include "sync/chirp_level.hpp"
 
 namespace ultra::rx {
@@ -47,7 +48,8 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
       detector_(geometry, kFalseSweepsPerHour, max_report_lag),
       analytic_(kReceiverAnalytic, kSampleRateHz),
       keep_(0),
-      detection_span_(0) {
+      detection_span_(0),
+      formats_(std::make_shared<FormatCache>()) {
     std::stable_sort(shapes_.begin(), shapes_.end(),
                      [](const RobustShape& a, const RobustShape& b) {
                          return frameSamples(a) < frameSamples(b);
