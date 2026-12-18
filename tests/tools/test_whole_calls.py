@@ -13,6 +13,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from whole_call_fixtures import SweepCase, before_data, delivery, sweep, update_rows  # noqa: E402
+from check_call_pair import transfer_bps  # noqa: E402
 
 run_arm = partial(sweep, Path(sys.argv.pop(1)).resolve())
 CHECKER = Path(__file__).with_name("check_call_pair.py")
@@ -57,6 +58,21 @@ class SweepPlan(SweepCase):
         with (self.folder / "calls.csv").open(newline="") as stream:
             labels = {(call["arm"], call["policy"]) for call in csv.DictReader(stream)}
         self.assertEqual(labels, {("hold", row["policy"])})
+
+
+    def test_ofdm_window_caps_both_stations_and_reaches_the_summary(self):
+        for value in ("0", "7.5", "-1", "x"):
+            with self.subTest(window=value):
+                run_arm(self.folder, 2, **{"ofdm-window": value})
+                self.assertFalse(self.folder.exists())
+        # The call's window: the cap, never above the geometry's 13.
+        for cap, window in (("8", "8"), ("20", "13")):
+            root = self.folder.with_name("window" + cap)
+            run_arm(root, arm="commands", **{"ofdm-window": cap})
+            with (root / "summary.csv").open(newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertTrue(rows)
+            self.assertEqual({row["ofdm_window"] for row in rows}, {window})
 
 
 class SweepPaths(SweepCase):
@@ -184,7 +200,7 @@ class WholeCalls(unittest.TestCase):
         self.assertEqual(len(calls), 10)
         for call in calls:
             self.assertEqual(call["level_trace"], "none")
-            self.assertEqual(call["connect_s"], "")
+            self.assertEqual((call["connect_s"], call["transfer_s"]), ("", ""))
             self.assertEqual((call["picked_rung"], call["first_sent_rung"]), ("", ""))
             self.assertEqual(float(call["elapsed_s"]), 0.02)
             self.assertEqual(int(call["delivered_bytes"]), 0)
@@ -198,11 +214,13 @@ class WholeCalls(unittest.TestCase):
         self.assertEqual(sum(int(cell["worst"]) for cell in cells), 1)
         for cell in cells:
             self.assertEqual(cell["geometry"], "wide")
+            self.assertEqual(cell["ofdm_window"], "13")  # no --ofdm-window: the geometry's
             self.assertEqual(cell["keying"], "ptt")
             for field in ("dial_hz", "clock_ppm", "mean_bps", "pooled_bps"):
                 self.assertEqual(float(cell[field]), 0, field)
             self.assertEqual(int(cell["timeout_samples"]), 960)
             self.assertEqual(int(cell["failures"]), 5)
+            self.assertEqual(cell["transfer_bps"], "")
             self.assertAlmostEqual(float(cell["failed_s"]), 0.1)
             self.assertEqual(cell["policy"], "no_receiver_commands")
         previous = (left / "summary.csv").read_bytes()
@@ -367,6 +385,47 @@ class WholeCalls(unittest.TestCase):
         for folder in (left, right):
             delivery(folder, direction, credit, events)
         self.check_pair(left, right, error)
+
+    def test_the_transfer_span_is_the_senders_connected_to_its_file_sent(self):
+        for direction, sender, peer in (("ab", "A", "B"), ("ba", "B", "A")):
+            events = f"864000,{peer},file_received,,,,\n960000,{sender},file_sent,,,,\n"
+            self.check_credit(direction, 1024, events)
+            # A span that is not the sender's own; past the call's end (connected at 1 s of 20)
+            # the row alone already refuses it.
+            for seconds, error in ((18.99, "wrong transfer span"),
+                                   (19.01, "transfer ends after the call")):
+                with self.subTest(direction=direction, seconds=seconds):
+                    left, right = self.copy_pair()
+                    for folder in (left, right):
+                        delivery(folder, direction, 1024, events)
+                        update_rows(folder / "calls.csv", transfer_s=seconds)
+                    self.check_pair(left, right, error)
+
+    def test_the_transfer_rate_is_recomputed_from_the_spans(self):
+        # Codex on cut19: two summaries agreeing on a wrong rate passed. 409.6 bps is the
+        # whole-call rate (20 s); the transfer rate is 8 * 1024 bytes over the 19 s spans.
+        events = "864000,B,file_received,,,,\n960000,A,file_sent,,,,\n"
+        for rate, error in ((8 * 1024 / 19, None), (409.6, "wrong transfer rate"),
+                            ("", "wrong transfer rate")):
+            with self.subTest(rate=rate):
+                left, right = self.copy_pair()
+                for folder in (left, right):
+                    delivery(folder, "ab", 1024, events)
+                    update_rows(folder / "summary.csv", transfer_bps=rate)
+                self.check_pair(left, right, error)
+        # No delivery: the rate is blank, never a number.
+        left, right = self.copy_pair()
+        for folder in (left, right):
+            delivery(folder, "ab", 0, "")
+            update_rows(folder / "summary.csv", transfer_bps=1)
+        self.check_pair(left, right, "wrong transfer rate")
+
+    def test_the_transfer_rate_pools_the_spans(self):
+        # Spans of 8, 5 and 3 s: 2,400 bits over 16 s is 150 bps; the mean of the rates is not.
+        cell = [{"delivered_bytes": "100", "transfer_s": str(span)} for span in (8, 5, 3)]
+        cell.append({"delivered_bytes": "0", "transfer_s": ""})
+        self.assertEqual(transfer_bps(cell), 150)
+        self.assertIsNone(transfer_bps(cell[3:]))
 
     def test_a_timeout_cannot_hide_the_logged_first_transmission(self):
         self.check_credit("ba", 0, "96000,B,data_sent,4,,,\n", "first DATA rung disagrees")

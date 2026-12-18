@@ -145,6 +145,7 @@ struct StationCore::Impl {
     void flushRequests();
     std::optional<RxItem> receiverApply(const ReceiverRequest& request);
     void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
+    void reportAck(const KeyedJob& job, const audio::KeyDownReport& report);
     void submitData(SampleTime from, SampleTime take_until);
     void renderAhead();
     void checkLinkLost(SampleTime decided_through);
@@ -251,6 +252,7 @@ struct StationCore::Impl {
         std::uint32_t generation;
         link::PeerTiming timing;
         SampleTime ack_samples;  // the held burst's ACK, as rendered (its rung's shape)
+        SampleTime late_by;      // its answer's latest key past its end (DataSender::lateBy)
     };
     std::optional<HeldTeardown> held_teardown;
     // The receiver hung up: session's call is over and its Disconnect held, but the data receiver

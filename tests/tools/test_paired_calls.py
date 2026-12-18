@@ -36,7 +36,8 @@ def fixture(root, arm, cells=((3, "ab"), (12, "ab"))):
         summary.append(dict(arm=arm, policy=policy, channel="good",
                             trace="station_only", initial_rung=4, file_bytes=16,
                             geometry="wide", peak=0.5, clock_ppm=0, dial_hz=0, keying="ptt",
-                            timeout_samples=9600000, occupied_hz=2765.625, raw_bps=1229,
+                            timeout_samples=9600000, ofdm_window=13, occupied_hz=2765.625,
+                            raw_bps=1229,
                             shannon_bps=4596 if snr == 3 else 11575, first_seed=1001, seeds=9,
                             **cell))
         for seed, seconds in enumerate(SECONDS, 1001):
@@ -44,6 +45,7 @@ def fixture(root, arm, cells=((3, "ab"), (12, "ab"))):
                 seconds = 10  # All A calls in this cell fail.
             calls.append(dict(cell=index, seed=seed, arm=arm, policy=policy, geometry="wide",
                               elapsed_s=seconds, connect_s="" if seconds == 10 else 0.5,
+                              transfer_s="" if seconds == 10 else seconds / 2,
                               sent_rungs="" if seconds == 10 else "4=1",
                               delivered_bytes=0 if seconds == 10 else 16, level_trace="none", **cell))
     write(root / "summary.csv", summary)
@@ -136,6 +138,27 @@ class PairedCalls(unittest.TestCase):
                                 ({"seed": 1200}, "unexpected seed")):
             write(path, [dict(data[0], **changes)] + data[1:])
             self.compare(reason)
+
+    def test_the_transfer_span_agrees_with_its_own_row(self):
+        # A's first cell fails every call; every other call in the fixture delivers.
+        for root, delivered in ((self.b, True), (self.a, False)):
+            path = root / "calls.csv"
+            data = read(path)
+            at = next(i for i, row in enumerate(data)
+                      if (row["delivered_bytes"] != "0") == delivered)
+            seconds = float(data[at]["elapsed_s"])
+            if delivered:
+                bad = (({"transfer_s": ""}, "transfer_s disagrees"),
+                       ({"transfer_s": 0}, "invalid transfer_s"),
+                       ({"transfer_s": seconds + 1}, "invalid transfer_s"))
+            else:
+                bad = (({"transfer_s": seconds / 2}, "transfer_s disagrees"),)
+            for changes, reason in bad:
+                with self.subTest(delivered=delivered, changes=changes):
+                    write(path, data[:at] + [dict(data[at], **changes)] + data[at + 1:])
+                    self.compare(reason)
+            write(path, data)
+        self.compare()
 
     def test_a_known_histogram_must_include_the_declared_first_rung(self):
         audited(self.a)
@@ -240,10 +263,29 @@ class PairedCalls(unittest.TestCase):
                 self.out = path.parent / f"out-{value}"
                 write(path, [dict(calls[0], connect_s=value), *calls[1:]])
                 self.compare("connect_s")
-        # An endpoint is valid even if the connected call ultimately failed.
-        write(path, [dict(r, connect_s=r["elapsed_s"]) for r in calls])
+        # An endpoint is valid even if the connected call ultimately failed; a delivered call's
+        # connection and transfer may fill it exactly.
+        def boundary(row):
+            span = float(row["transfer_s"]) if row["transfer_s"] else 0.0
+            return dict(row, connect_s=float(row["elapsed_s"]) - span)
+        write(path, [boundary(r) for r in calls])
         self.out = self.b / "boundary"
         self.compare()
+
+    def test_the_transfer_ends_before_the_call(self):
+        # Codex on cut19: each field alone was range-checked, so connected at 1 s with a 20 s
+        # transfer passed in a 20 s call.
+        path = self.b / "calls.csv"
+        calls = read(path)
+        at = next(i for i, row in enumerate(calls) if row["delivered_bytes"] != "0")
+        seconds = float(calls[at]["elapsed_s"])
+        span = float(calls[at]["transfer_s"])
+        for connect, error in ((seconds - span, None), (seconds - span + 0.01, "transfer ends")):
+            with self.subTest(connect=connect):
+                self.out = path.parent / f"out-{connect}"
+                write(path, calls[:at] + [dict(calls[at], connect_s=connect)] + calls[at + 1:])
+                self.compare(error)
+        write(path, calls)
 
     def test_script_or_constant_needs_an_explicit_none_trace(self):
         path = self.b / "calls.csv"
@@ -389,7 +431,10 @@ class PairedCalls(unittest.TestCase):
         for arm, seconds, samples in ((self.a, 48003 / 48000, 48003),
                                       (self.b, math.nextafter(65543 / 48000, math.inf), 65544)):
             path = arm / "calls.csv"
-            write(path, [dict(call, elapsed_s=seconds) for call in read(path)])
+            # Shortening the calls shortens their transfers with them.
+            write(path, [dict(call, elapsed_s=seconds,
+                              transfer_s=seconds / 2 if call["transfer_s"] else "")
+                         for call in read(path)])
             summary = audited(arm)
             for row in summary:
                 row["audit_listen_samples"] = int(row["seeds"]) * samples

@@ -48,7 +48,11 @@ robust receiver; OFDM members (M4) join the same steps.
     found the burst's places kept from detection). Re-trying a tried one would join its held
     reception with itself, so set it before the frame can arrive: a
     station sets its reply's acceptance when it sends. Each call opens an epoch: refused
-    receptions join only within theirs (below).
+    receptions join only within theirs (below). An OFDM burst expectation's decoder takes its
+    rungs' tables and codes from the receiver's formats (`FormatCache`), each built the first time
+    a call asks for it: rebuilt on every call, the data rungs' codes were ~92 ms of each call on
+    the Mac (Codex measured 170-215 ms on Windows); from the cache a call takes under 0.1 ms on
+    the Mac, and a geometry's first call builds them (95-113 ms).
     The station supplies what it knows of the awaited frame, one `KnownBlock {code, values, mask}`
     per code. It holds the block as fec decodes it (whitened content, then the CRC, MSB-first,
     mask 1 = known), built by
@@ -1682,6 +1686,15 @@ earlier by exactly that amount, from 5.476 s to 2.020 s of lag. Neither full-win
 last verdict moved. At 500 Hz even the first member extends past the competing
 controls. Keep the control check so a retry can still win.
 
+Since 2026-12-18 a decoded frame of the burst ends that check: its descriptor or any member
+decoded proves the chirp heads the burst, so no control frame or robust burst shares the chirp
+(`readOfdm`; a robust burst's decoded member decides its chirp's frame the same way, `readAhead`).
+Its verdicts are then released as they are read, within `decisionLag()` (the analytic filter's
+delay plus one decision step) and one push of their frames. A retry still wins whenever its
+chirp heads a control: no frame of a burst decodes there. Only a chirp under which nothing of the
+burst decodes still waits out the longest control (test
+`aDecodedFrameReleasesAShortTailBeforeTheLongestControl`).
+
 **Reply budget.** At zero announced deaf-after the earliest ACK is the last symbol
 end plus the rendered tail (886 or 1,768 samples) and the 480-sample guard. With
 480-sample pushes, delivery relative to this earliest start ranged from 16.79 to
@@ -1696,9 +1709,16 @@ simulation to cover the longest competing control. With 1,024-sample pushes the
 wideband last verdict missed the zero-deaf-after answer deadline by 189,479, 128,423,
 67,367 and 6,311 samples at one through four slots. Five left 54,745 samples.
 Six through thirteen gave 1,597–2,493 samples of lag. The one-slot 500 Hz case
-gave 2,507. A short transfer still occupies W slots on the wire. Repeats preserve
-the known end on descriptor loss and avoid exposing the short wideband window to
-that control wait. Recheck this budget before changing W.
+gave 2,507. These lags were measured before a decoded frame ended the control check
+(Control arbitration, above): with the descriptor decoded, one through four slots now
+release within the decision lag and one push (the same test). The short tail's floor (link.md)
+was set from them: a transfer's last burst carries n = max(m, 5) wideband members, not W, so it
+never meets the control wait with fewer than the five slots that cleared it. Lowering it is
+link's, on a re-probe of the station's answer at the envelope's edge. Its descriptor announces n; the
+receiver ends the burst after member n and answers there. Without the descriptor
+it cannot see n: it reads every place of the window (the places past n fail) and
+answers at the window's end, so the sender listens at both (the tone ACK's late
+interval, below). Recheck this budget before changing W or the floor.
 
 ### DATA measurements and cost (M5 S5a)
 
@@ -1868,9 +1888,9 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   read costs (`OfdmReadBudget`; engine.md, Decode costs: `read` a front end and one refused decode
   on one grid, `reread` the soft re-read; the Pi 5 profile 1.6 x the loaded worst, the throttled
   clock's ratio). Frame m may spend B(m) = end(last) + decode_bound - end(m) after its own last
-  sample, where the last is the burst's last place: a burst fills every place (a descriptor is
-  accepted only for frames == places.members; a short transfer repeats to W), so the last member
-  is known whether or not the descriptor decoded. The primary always
+  sample, where the last is the burst's last member: the decoded descriptor's n-th (a descriptor
+  announces 1 to W members; a short transfer's tail fewer than W, link.md), or the window's last
+  place when the descriptor was lost, which the receiver then reads to and answers at. The primary always
   runs; the alternate and then the re-read each run only if what was spent plus its own cost is
   within B(m) (`FrameAllowance::trySpend`); the re-read is charged after any alternate already
   spent. Every member before the last has a member's airtime more, so on a slow station only the
@@ -1918,6 +1938,99 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   bound of one read only the last member runs no pass.
 - **Open.** The scale's calibration on common raw |L| bins ([0, 4), [4, 8), [8, inf) of |posterior -
   input|, shared by every arm); a map of |L| only if no single scale fits.
+
+## OFDM bursts without the anchor (S7)
+
+A warm burst may come without its chirp (link.md, The anchor; sync.md, Structure acquisition). rx
+then finds it by `sync::LtsSearch` and reads it as an anchored burst, with three differences: the
+origin, the CFO and the candidates.
+
+- **The expectation.** `OfdmBurstExpectation::reply_window`, optional `{from, to}` in stream
+  samples: the reply window of the ACK the engine just sent, taken from `link::replyWindow` (one
+  definition: `to` is the descriptor's latest start under the whole answer envelope, a VOX render
+  wait included). Set, rx searches it at the call's `CfoTracker` prior. The chirp detector keeps
+  running on every warm expectation: a sender that missed the ACK sends its next burst anchored, at
+  its own retry time and possibly outside the window, and it is found by its chirp as today (a
+  test: a missing-ACK anchored burst outside `reply_window` is still read). A chirp armed as an
+  OFDM burst only holds its span until one reading is proven (`RobustReceiver::settleSpan`; Codex
+  on #360: dropped at the chirp's detection, the warm burst behind a chirp later decoded as a
+  control was lost). Meanwhile the window's candidates there wait, neither read nor placed, and the
+  chirp's events wait too. A frame decoded under the chirp settles the span as the chirp's, and the
+  window drops its candidates there. A robust CRC on the chirp's own frame cancels the burst and
+  frees the span. A burst read to its end with none decoded leaves the span to the window when the
+  window holds a candidate there, and its own events go unreported (no frame is reported twice);
+  otherwise the span is the chirp's.
+- **Places.** A structure origin is the descriptor's first LTS CP start (the candidate's first
+  arrival), and the burst's places are `ofdmBurstPlaces` with no anchor. The clock ratio, the FFT
+  advance and the member slicing are the anchored burst's.
+- **Candidates in airtime order.** Every member's LTS pair is a candidate too, so only a candidate
+  that starts inside the window is read as a descriptor. Each is read in turn, once: its reader and
+  verdict stay with it, so dropping another never makes it read again. The first descriptor the
+  call's acceptance passes places the burst and drops every other candidate in its span (it must
+  say `full_anchor == false`; one that says true was found late, and its chirp is the origin), but
+  only once every chirp that starts before it has been reported and none holds a span over it: a
+  chirp there heads an anchored burst, which claims the span, so one burst never has two dispositions (Codex on #360: an anchored
+  burst whose descriptor said `full_anchor == false` was read by both, its members twice).
+- **The descriptor lost.** With no candidate's descriptor accepted, the burst is read on the
+  descriptor-lost path (the settled rung, W) from the earliest candidate under two hypotheses:
+  the candidate is the descriptor (member 0 one descriptor later), or the descriptor's LTS was
+  lost too and the candidate is member 0. The second needs its descriptor inside the window too
+  (the window's start is the earliest a descriptor may start; Codex on #360: a window opening after
+  the descriptor backdated the burst before it). Member 0 is read at both; the first CRC decides,
+  and the later members follow it. With neither accepted, the members are read under the first. A
+  member found with nothing before it in the window stays wire.md's deferred case.
+- **CFO.** Every frame of a structure-acquired burst is read at the tracker's value, its bound in
+  place of the chirp's phantom bound. The burst's accepted frames update the tracker, each with the
+  CFO its accepted decode was read at (the prior's grid, or the retry's when only that passed its
+  CRC), as loosely as the frame's own LTS reading puts that grid from the truth (sync.md,
+  `CfoTracker`): the prior plus its LTS residual would teach a grid no CRC passed on (Codex on
+  #360: frames decoded at 7.3 Hz certified 7.333).
+- **A new acceptance.** `setExpectation(e, from)` is a cut: a window keeps only the origins before
+  `from` (`ChirplessBurst::endBefore`; a burst it already placed stays, its events out), and the new
+  expectation's window starts at `from` at the earliest, so the old key's search never reads the
+  new call's burst (Codex on #360). `newSession` goes through it, with the path's pools reset: the
+  new call has no prior, so it searches nothing until its first anchored burst.
+- **Events.** The descriptor's and members' events carry `acquired`, `Chirp` or `Structure`, so
+  link and the traces count structure acquisitions. A window that ends with no candidate and no
+  chirp produces no event: link's missing-burst path stands as for a lost chirp.
+- **Decision lag.** A candidate is known once the search has decided its peak: a pair, a symbol
+  and the design delay after it, at the end of a 1024-sample step; the descriptor's read starts
+  there, and it places the burst once the chirp detector has reported past it. The read budget
+  (rx.md, Read budget) times the candidates' descriptor reads. `DecodeWork` counts them per push:
+  candidates admitted, descriptor reads (at most one each), their FEC decodes (the primary, then
+  retries) and second-hypothesis reads.
+- **Owners.** sync and rx (Mac): the search, the tracker, the reader taking a structure origin,
+  the expectation's window, the events' `acquired`. tx, link and the engine (Windows): a chirpless
+  render (the descriptor at the chirp's place in the answer rule, `full_anchor` false), the anchor
+  rule (link.md), and setting `reply_window` when an ACK is sent.
+- **As built** (`rx/chirpless_burst.hpp`, `RobustReceiver::armChirpless`). `setExpectation` arms one
+  `ChirplessBurst` per expectation with a window, only once the path's tracker has a prior (`PriorPool::
+  cfo()`): an anchored burst teaches it, its chirp first and then its accepted frames' readings
+  (`OfdmBurstReader::teachCfo`), so a call's first burst is never searched for. The window is in
+  input samples; the search runs block by block on the analytic history (`sync::LtsWindowScan`),
+  complete once its peaks are decided through the window's end plus the design delay, and stops
+  once the burst is placed.
+  The places are `sync::ofdmChirplessPlaces` (`ofdmBurstPlaces` with no anchor). A candidate is read
+  as the descriptor at once; the two hypotheses wait until every candidate was refused and the chirp
+  detector has reported past the earliest one (a chirp there is an anchored burst, which drops the
+  candidates in its span). Under the second hypothesis the descriptor-lost event is moved to the
+  burst's start, one descriptor before member 0, so every event of the burst shares its `start`.
+  Until a burst is placed, `decidedThrough` holds at the window's start; an empty window ends with
+  no event and releases it. Events read without a chirp carry NaN
+  `chirp_strength` and `channel_snr_db`, and the expectation's chirp order.
+- **Eligibility** (`RobustReceiver::chirplessEligible`, the ACK's `anchor_optional`, link.md, The
+  anchor): the receiver lets the sender omit the anchor only for a burst it could read at a CFO
+  error the cost study measured. That means an OFDM burst expectation with a reply window, on the wide geometry
+  (the only one measured), on a path whose tracker's bound at the window's last start is at most
+  `sync::kChirplessPriorBoundHz` (4 Hz, the study's larger prior error). The bound covers how the
+  prior was set: a chirp's own phantom bound (4.8 Hz wideband) is past it, so a path known only from
+  a chirp keeps the anchor until a CRC certifies, and drift past 4 Hz (80 s at 0.05 Hz/s) takes it
+  back. The rung's floor is the sender's. The ACK is decided on the engine's control thread, which
+  does not own the receiver: an OFDM burst's last event carries its path's tracker as the burst left
+  it (`RxEvent::path_cfo`), and the free `rx::chirplessEligible(expected, path_cfo)` judges the
+  next expectation on it (the member does the same on the receiver's own thread).
+- **Open.** A monitor sets no `reply_window` (it sends no ACK), so it does not search for chirpless
+  bursts and reads only the anchored ones; it needs its own window from the call's turn timing.
 
 ## The tone ACK receiver (M3)
 
@@ -2039,6 +2152,20 @@ block checks; otherwise once the latest ACK the window allows has ended, plus `d
   it, so a window opened up to 2 s back is searched whole, the same whenever `expect` was called.
   Kept to exactly 2 s, the start's first two search steps fell out of a window opened at the
   limit (Codex, #109).
+- **The late interval.** A short tail (link.md) is answered after its own last member by a
+  receiver that decoded its descriptor, or at the full window's end by one that lost it: the
+  window then has two intervals of starts (`AckWindow::late`), armed by one `expect`, so the late
+  one never depends on history older than `kIdleHistory` (one W-end interval opened separately
+  lies up to 98,976 samples back; Codex). The first interval is searched as above; when its
+  decision fails (no block checks, or digital silence) the late one is searched, and that decision
+  is the window's one event, flagged `late`. The noise bounds of both searches count both
+  intervals' starts: noise alone clears them anywhere in the window with probability at most
+  0.05, as in a one-interval window. The gap between them is never searched (an ACK there answers
+  no burst the receiver read). Intervals whose starts meet (n = W - 1 wideband: 61,056 samples
+  apart, each 86,305 wide) are one search from the first's start to the late one's end, with the
+  same events as that one window; `late` then marks a timing past every start of the first.
+  Tests: `test_ack_late.cpp` (both intervals' first and last starts, whatever the pushes; meeting
+  intervals; a refused first ACK and the late one; noise in both; a window set at the lookback).
 
 Measured before and after [M], with `tools/ack_probe` (docs/design/tools.md), paired by seed
 (seeds 57401-57600, 200 ACKs a point; before is the receiver timed on its sync alone, through the

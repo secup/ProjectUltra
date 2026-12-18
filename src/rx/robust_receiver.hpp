@@ -21,6 +21,7 @@
 #include "fec/codec.hpp"
 #include "phy/robust.hpp"
 #include "rx/acceptance.hpp"
+#include "rx/chirpless_burst.hpp"
 #include "rx/copy_combiner.hpp"
 #include "rx/decode_work.hpp"
 #include "rx/ofdm_burst_reader.hpp"
@@ -101,10 +102,18 @@ class RobustReceiver {
     // that code (a crossed Connect where a ConnectAck is awaited). Under a burst expectation, a
     // chirp whose frame decodes as the burst's shape, or as no shape (a lost first member), is
     // followed by its later members, each read as the burst's shape at its place and reported in
-    // turn with its index; one that decodes as another shape (a control frame) has none.
+    // turn with its index; one that decodes as another shape (a control frame) has none. An OFDM
+    // burst expectation with a reply window also searches the window for a chirpless burst, at the
+    // path's CFO (rx.md, OFDM bursts without the anchor); a window it replaces whose burst no frame
+    // has placed is dropped. With no CFO on the path yet (no chirp), there is no search.
     void setExpectation(Expectation expected, SampleTime from);
+    // chirplessEligible (below) at this receiver's tracker for `expected`'s path; false when it
+    // has none. Only for the thread that owns the receiver: another thread judges the snapshot
+    // on the burst's last event (RxEvent::path_cfo).
+    bool chirplessEligible(const Expectation& expected) const;
     // Every frame whose chirp starts before this stream sample has had its event: a frame expected
-    // to start by then with no event is missing, not late. Never decreases.
+    // to start by then with no event is missing, not late. Never decreases. A reply window being
+    // searched holds it before the window, its burst (once found) at the burst's start.
     SampleTime decidedThrough() const;
     // A robust frame accepted as a shape whose last symbol ends at stream sample e has its event by
     // the push that takes the stream to e + its read's tail (phy::RobustReader::tailSamples, 0
@@ -166,11 +175,11 @@ class RobustReceiver {
     // at construction for the largest frame whose passes run, so no decode allocates.
     std::array<std::size_t, 5> demapCapacities() const;
 
-   private:
     // The receiver decides at the end of every step of the stream, counted from its first sample,
     // so its events do not depend on how the stream is cut into pushes.
     static constexpr SampleTime kStepSamples = 1024;
 
+   private:
     struct Candidate {
         sync::ChirpDetection chirp;
         Expectation expected;
@@ -196,6 +205,7 @@ class RobustReceiver {
         double clock_span = sync::ClockTracker::kMaxPlausibleSlope;  // and its ratioSpan()
         std::vector<sync::ClockPoint> timed{};                       // its decoded members' places
         std::optional<OfdmBurstReader> ofdm{};
+        bool span_settled = false;  // its burst's span is its own (settleSpan)
         // Under an OFDM anchor with a read budget: every read's time on the station's one CPU,
         // the anchor's and the robust ones beside it (rx.md, Read budget).
         std::shared_ptr<ReadLedger> ledger{};
@@ -264,6 +274,13 @@ class RobustReceiver {
         std::span<float> posterior;
     };
     void reserveDemapping();
+    void armChirpless(const std::shared_ptr<OfdmBurstDecoder>& decoder, const Expectation& expected,
+                      SampleTime from);
+    // Who reads a span a chirp armed as an OFDM burst and a reply window may both claim.
+    enum class SpanOwner : unsigned char { Undecided, Chirp, Window };
+    SpanOwner settleSpan(Candidate& candidate);
+    static StreamSpan chirpSpan(const Candidate& candidate);
+    void advanceChirpless(bool ended, std::vector<RxEvent>& events);
     std::size_t passesOf(std::size_t shape) const;
     void startAllowance(const Candidate& candidate, std::size_t shape, std::size_t member);
     SampleTime worstWork(std::size_t shape) const;
@@ -301,13 +318,15 @@ class RobustReceiver {
     CopyCombiner combiner_;
     sync::ClockTracker clock_;
     SampleTime session_from_ = std::numeric_limits<SampleTime>::min();  // newSession's `from`
-    std::vector<float> reference_;       // a decoded member as phy modulates it, for its timing
-    SampleTime keep_;                    // the history a new chirp may need
-    SampleTime detection_span_;          // a chirp's start to its report, at most
-    std::vector<dsp::Complex> history_;  // analytic samples, the first at history_start_
+    std::vector<float> reference_;          // a decoded member as phy modulates it, for its timing
+    SampleTime keep_;                       // the history a new chirp may need
+    SampleTime detection_span_;             // a chirp's start to its report, at most
+    std::shared_ptr<FormatCache> formats_;  // every expectation's rung tables and codes, built once
+    std::vector<dsp::Complex> history_;     // analytic samples, the first at history_start_
     SampleTime history_start_ = 0;
     std::vector<Candidate> candidates_;
-    std::vector<Occupied> occupied_;  // decoded frames a later chirp may still lie inside
+    std::vector<ChirplessBurst> chirpless_;  // reply windows being searched or read
+    std::vector<Occupied> occupied_;         // decoded frames a later chirp may still lie inside
     std::vector<sync::ChirpDetection> found_;
     std::vector<dsp::Complex> block_;
     std::vector<float> llrs_;  // the frame's soft bits as read: every decode's first pass
@@ -325,5 +344,12 @@ class RobustReceiver {
     FrameAllowance allowance_;
     RobustReadCosts costs_{};
 };
+
+// Whether a burst under `expected` may come without its anchor (the ACK's anchor_optional,
+// link.md, The anchor): an OFDM burst expectation with a reply window, on the wide geometry (the
+// only one the cost study measured), with `path_cfo`'s bound at the window's last start within
+// sync::kChirplessPriorBoundHz. `path_cfo` must be the tracker of `expected`'s path (the call's
+// last burst's RxEvent::path_cfo). The rung's own floor is the sender's (link.md).
+bool chirplessEligible(const Expectation& expected, const sync::CfoTracker& path_cfo);
 
 }  // namespace ultra::rx

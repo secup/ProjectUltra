@@ -1,5 +1,7 @@
-// M5 S3. A single-frame file fills a whole OFDM window with copies. Exercise
-// the descriptor, epoch guard and ACK timing through two inline stations.
+// M5 S3. A single-frame file goes as a tail burst (link.md, The tail): its frame and copies of it,
+// the floor's five slots. Exercise the descriptor, epoch guard and ACK timing through two inline
+// stations: a receiver that hears the descriptor answers from the burst's own end, one that lost
+// it reads all W places and answers from where W would have ended, and the sender hears both.
 
 #include <algorithm>
 #include <cmath>
@@ -58,7 +60,7 @@ std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsig
     setup.keys = call.keys();
     DataSender sender(setup, me, file);
     std::optional<tx::TxJob> job = sender.nextJob(0);
-    CHECK(job && job->frames.size() == dataWindow(Band::Wide, kSettled));
+    CHECK(job && job->frames.size() == kWideOfdmTailFloor);
     if (!job || job->frames.empty()) return {};
 
     std::vector<std::uint8_t> block(dataBlockBytes(Band::Wide, kSettled));
@@ -86,7 +88,8 @@ std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsig
 }
 
 struct FirstWindow {
-    const tx::OfdmBurstLayout& layout;
+    const tx::OfdmBurstLayout& layout;  // the tail burst A sent
+    const tx::OfdmBurstLayout& full;    // the same with W members, as a lost descriptor reads it
     FirstBurst loss;
     SampleTime start;
     std::size_t before;  // B's frame count before the descriptor
@@ -153,9 +156,15 @@ void checkFadedCopy(const StationEvent& previous, const StationEvent& faded,
 
 void checkFirstAnswer(const Station& a, const Station& b, const FirstWindow& window) {
     const auto& layout = window.layout;
-    const std::size_t w = layout.places.members;
+    const std::size_t n = layout.places.members;
+    // Without its descriptor (erased in both cases) B reads all W places: those past the tail's
+    // are empty air.
+    const bool headless =
+        window.loss == FirstBurst::LoseDescriptor || window.loss == FirstBurst::OtherEpoch;
+    const tx::OfdmBurstLayout& read = headless ? window.full : layout;
+    const std::size_t w = read.places.members;
     const auto before = window.before;
-    CHECK(a.answered == 1);
+    CHECK(a.answered == 1);  // heard in the late interval too, when B answered from the W end
     CHECK(a.sent_at.size() == 2 && b.sent_at.size() == 2);
     CHECK(b.frames_heard.size() == before + 1 + w);
     if (a.sent_at.size() != 2 || b.sent_at.size() != 2 || b.frames_heard.size() != before + 1 + w)
@@ -175,7 +184,7 @@ void checkFirstAnswer(const Station& a, const Station& b, const FirstWindow& win
         CHECK(frame.modulation == Modulation::Psk8);
         CHECK(frame.evidence.start == head.evidence.start);
         CHECK(frame.evidence.end > b.frames_heard[before + k].evidence.end);
-        const bool lost = (first && k == 0) || (faded && k == 1);
+        const bool lost = (first && k == 0) || (faded && k == 1) || k >= n;
         CHECK(frame.frame_kind ==
               (lost ? rx::RxEventKind::FrameFailed : rx::RxEventKind::FrameDecoded));
     }
@@ -191,7 +200,7 @@ void checkFirstAnswer(const Station& a, const Station& b, const FirstWindow& win
     constexpr SampleTime kTenMs = 480;
     const SampleTime announced = (bound + kTenMs - 1) / kTenMs * kTenMs;
     const SampleTime chirp = head.evidence.start - b.keying.input_latency;
-    const auto span = static_cast<double>(layout.total - layout.lead);
+    const auto span = static_cast<double>(read.total - read.lead);
     const SampleTime end = chirp + std::llround(span * head.evidence.clock_ratio);
     CHECK(b.sent_at.back() - tx::ackShapeFor(kNoRung).rendered_samples ==
           link::replyNotBefore(end, announced));
@@ -217,11 +226,15 @@ struct Seeds {
     std::uint64_t caller, answerer, noise_a, noise_b, file;
 };
 
-void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23}) {
+// `cap`: both stations' OFDM window cap (StationSettings::ofdm_window_cap), none by default.
+void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23},
+                     std::optional<std::size_t> cap = std::nullopt) {
     StationSettings caller = slowToHear("VE2ABC", seeds.caller);
     caller.data_rung = kSettled;
+    caller.ofdm_window_cap = cap;
     StationSettings answerer = ofdmSettingsFor("W1AW", seeds.answerer, kSettled);
     answerer.keying.output_latency = 960;
+    answerer.ofdm_window_cap = cap;
     Station a(caller);
     Station b(answerer);
     Air air{0, seeds.noise_a, seeds.noise_b, 0.014};  // about 20 dB in 3 kHz (test_station_ofdm)
@@ -229,8 +242,9 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23}) {
     const auto shape = rx::ofdmDataShape(phy::kWideOfdm, kSettled);
     CHECK(shape.has_value());
     if (!shape) return;
-    const std::size_t w = dataWindow(Band::Wide, kSettled);
-    const auto layout = tx::ofdmBurstLayout(shape->shape, w, true);
+    const std::size_t w = callWindow(Band::Wide, kSettled, cap);
+    const auto layout = tx::ofdmBurstLayout(shape->shape, std::min(kWideOfdmTailFloor, w), true);
+    const auto full = tx::ofdmBurstLayout(shape->shape, w, true);
     const bool foreign = loss == FirstBurst::OtherEpoch;
     std::vector<float> replacement;
     if (foreign) {
@@ -243,7 +257,7 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23}) {
     const SampleTime start = firstBurstStart(a, b, air);
     CHECK(start > 0);
     if (start <= 0) return;
-    const FirstWindow window{layout, loss, start, b.frames_heard.size()};
+    const FirstWindow window{layout, full, loss, start, b.frames_heard.size()};
     while (!a.saw(StationEventKind::AckHeard) && air.at < start + 40 * kSecond) {
         impairFirstBurst(a, air.at - b.keying.input_latency, window, replacement);
         step(a, b, air, air.level);
@@ -267,7 +281,7 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23}) {
 
 }  // namespace
 
-ULTRA_TEST(aShortOfdmJobRepeatsThroughTheFullWindow) {
+ULTRA_TEST(aShortOfdmJobRepeatsThroughItsTail) {
     checkShortBurst(FirstBurst::LoseFirstCopy);
 }
 
@@ -277,6 +291,14 @@ ULTRA_TEST(aFailedOfdmMemberStillReportsItsOwnDataReadings) {
 
 ULTRA_TEST(aLostDescriptorLeavesMembersAtTheSettledRung) {
     checkShortBurst(FirstBurst::LoseDescriptor);
+}
+
+// Under a measurement's window cap a lost descriptor reads the capped W places and is answered
+// from where the capped burst would have ended; the sender hears it there.
+ULTRA_TEST(aLostDescriptorIsAnsweredAtTheCappedWindowsEnd) {
+    constexpr std::size_t kCap = 8;
+    CHECK(dataWindow(Band::Wide, kSettled) > kCap);
+    checkShortBurst(FirstBurst::LoseDescriptor, {21, 22, 111, 112, 23}, kCap);
 }
 
 ULTRA_TEST(membersAloneCannotMoveTheOfdmEpoch) {

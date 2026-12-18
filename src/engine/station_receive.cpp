@@ -30,10 +30,8 @@ wire::ControlCode namedCode(const rx::RxEvent& event) {
     for (std::size_t i = 0; i < options.size(); ++i)
         options[i] = {.info_bits = tx::kShortCallCodes[i].spec.info_bits,
                       .air_bits = tx::kShortCallCodes[i].spec.air_bits};
-    const rate::CallReading reading{.modulation = event.modulation,
-                                    .bit_information = event.evidence.bit_information,
-                                    .air_bits = event.code.air_bits};
-    return tx::kShortCallCodes.at(rate::shortControlCode(reading, options)).choice;
+    const std::size_t index = rate::shortControlCode(event.evidence.bit_information, options);
+    return tx::kShortCallCodes.at(index).choice;
 }
 
 // The signature kind whose code rx decoded `event` at: a call's or an answer's, none for any other
@@ -83,7 +81,10 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     heard_event.code = event.code;
     heard_event.signature = decodedSignature(event);
     heard_event.named = namedBy(event, heard_event.signature);
-    if (event.descriptor) heard_event.data_rung = event.descriptor->rung;
+    if (event.descriptor) {
+        heard_event.data_rung = event.descriptor->rung;
+        heard_event.data_frames = event.descriptor->frames;
+    }
     emit(heard_event);
     if (data_rx && DataReceiver::isData(event)) {
         deliverData(event, at);
@@ -97,7 +98,7 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     const session::Heard heard{
         *frame, airOf(event.evidence.start),
         tx::robustFrameSamples(settings.band, event.modulation, event.code.air_bits),
-        event.evidence.bit_information, event.evidence.channel_snr_db};
+        event.evidence.channel_snr_db};
     if (closingHeard(heard)) return;
     const std::uint32_t identified = calls->identifications();
     calls->heard(heard);

@@ -27,7 +27,7 @@ namespace {
 using engine::TraceKind;
 
 struct MemberLayout {
-    SampleTime first;  // from the chirp
+    SampleTime first;  // from chirp_at, the descriptor start when the anchor was omitted
     SampleTime stride;
 };
 
@@ -35,10 +35,13 @@ struct MemberLayout {
 MemberLayout layoutOf(const engine::CallTrace& burst) {
     const auto* rung = rungOfCode(burst.rung);
     if (!rung) throw std::invalid_argument("unknown DATA rung");
+    const bool anchored = burst.anchor != engine::TraceAnchor::Omitted;
+    if (!anchored && (!isOfdm(*rung) || !burst.flag))
+        throw std::invalid_argument("missing chirpless DATA descriptor");
     if (isOfdm(*rung)) {
         const auto data = rx::ofdmDataShape(phy::ofdmOf(kCallBand), burst.rung);
         if (!data) throw std::invalid_argument("invalid OFDM shape");
-        const auto layout = tx::ofdmBurstLayout(data->shape, burst.count, burst.flag);
+        const auto layout = tx::ofdmBurstLayout(data->shape, burst.count, burst.flag, anchored);
         return {static_cast<SampleTime>(layout.places.memberStart(0)),
                 static_cast<SampleTime>(layout.places.member_samples)};
     }
@@ -49,7 +52,7 @@ MemberLayout layoutOf(const engine::CallTrace& burst) {
 }
 
 // The engine reports its planned slots even when playout stops early. Only count frames
-// through their last sample, using the same chirp-relative boundaries as the renderer.
+// through their last sample, using the same frame boundaries as the renderer.
 void addBurst(SentData& result, const AuditCall& call, std::size_t index,
               const FileCoverage& known) {
     const auto records = call.sender.records;

@@ -1,14 +1,9 @@
 # The short call: study protocol
 
-Registered before any data. This study decides one setting: whether a station's default
-`short_attempts` goes from 0 to 1, so that a call first tries the short exchange and falls back to
-the full spread Connect. The default stays 0 until the user decides on this study's data.
-Along the way it fits each of the exchange's two provisional constants on its own:
-- `kShortCodeGap` names frame 3's and frame 4's code.
-- `kMarginZ` names the answer's first rung.
-
-The code pick does not use `kMarginZ` (rate.md, The short call's codes), so a fit of one never
-moves the other's decision.
+The study compares a full Connect with the station default of one short attempt followed by
+the full Connect on failure. Question 3 checks `kShortCodeGap`, which selects the codes of
+frames 3 and 4. Both call lengths use the same first DATA rung selection (rate.md, The
+connect pick). The registered seed ranges stay separate, including unused refit ranges.
 
 ## What is under test
 
@@ -16,7 +11,7 @@ moves the other's decision.
   - a call signature;
   - an answer signature naming frame 3's code;
   - frame 3 naming frame 4's code;
-  - frame 4 at the named rung;
+  - frame 4 at the named code, carrying the first DATA rung;
   - the caller's Ident ahead of data.
 
   One short attempt is made, then the full Connect under a fresh seq. The callee keys no DATA ACK
@@ -178,8 +173,9 @@ moves the other's decision.
      - how often the caller re-keys its Ident.
 5. **Is the first burst at the named rung covered?**
    - `transfer_sweep` runs, 4 KB, on question 4's two-station cells: the first data burst's
-     outcome at the rung the answer named. `kShortCodeGap` stays at question 3's value, since
-     frame 3's code decides which readings reach the rung pick.
+     outcome at the rung the answer named. Keep `kShortCodeGap` at question 3's value.
+     The current runner forces rung 1 in both arms. These trials check the first burst
+     there. Measuring the automatic pick requires leaving the rung unset at both stations.
    - Only bursts sent at a rung a short answer named count. Runs that fell back to the full
      Connect, or were forced full, do not.
    - **Passes if**, on every channel, at least 92 of the first 100 such bursts decode: a
@@ -187,9 +183,8 @@ moves the other's decision.
      range is inconclusive.
    - Also reported: delivered goodput over the whole call (connect included) against the full arm,
      with its bootstrap interval.
-   - If a channel fails, `kMarginZ` is refitted on fit streams. Question 5, and question 4's
-     first-message outcomes (which ride the first rung), are re-run on validation streams with
-     both constants frozen. The code pick is untouched.
+   - If a channel fails, report it with the observed first rungs. The shared connect pick
+     has no separate short-call margin to refit.
 6. **Does the Pi reply on time?**
    - On the Pi 5, wide geometry, against the station's own deadlines:
      - the read budget (`engine::kSlowestStationDecodeCosts`);
@@ -327,7 +322,8 @@ fields, for either file size.
   table order, assigning the next seed to each cell whose channel still needs bursts.
   Stop a channel as soon as it has 100 qualifying bursts. At 1,087,999 a channel still
   short is inconclusive.
-- After a rung refit, the range 1,089,000-1,090,999 supplies one set of transfers.
+- For replay of the original `after_margin` phase only, the range 1,089,000-1,090,999
+  supplies one set of transfers.
   Score both the burst and the first-message outcome from each transfer.
   Use the 14 eligible cells. A rung-margin change cannot affect a mixed pair
   that falls back to a full Connect. Check all the first-message conditions
@@ -356,8 +352,8 @@ This study's streams are 1,000,000-1,099,999, registered in README. A seed serve
 | 1,082,000-1,083,999 | Q3 refit | fit |
 | 1,084,000-1,085,999 | Q3-Q4 re-run after a refit | validation |
 | 1,086,000-1,087,999 | Q5 runs | validation |
-| 1,088,000-1,088,999 | Q5 refit | fit |
-| 1,089,000-1,090,999 | Q5 and Q4's first message, re-run | validation |
+| 1,088,000-1,088,999 | Reserved, Q5 refit | fit |
+| 1,089,000-1,090,999 | Reserved, `after_margin` replay | validation |
 | 1,091,000-1,092,999 | Q6, idle (1,000) and loaded (1,000) | validation |
 | 1,093,000-1,099,999 | bootstrap seeds, one per interval | - |
 

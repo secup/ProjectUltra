@@ -1,5 +1,7 @@
 // A sender that hangs up during DATA must remember that burst's ACK length after its
-// transfer has gone away. The key-down report comes later.
+// transfer has gone away. The key-down report comes later. The file is one tail burst, shorter
+// than W: a peer that lost its descriptor answers from where W would have ended, so the held
+// Disconnect waits past that answer (link.md, The tail).
 
 #include <cstddef>
 
@@ -55,7 +57,12 @@ void checkHeldDisconnect(RungCode rung) {
     const SampleTime end = caller.sent_at[1];
     // firstBurstStart finds the first nonzero sample. The burst may start in silence.
     CHECK(start >= end - fullBurstSamples(Band::Wide, rung) && start < hung && hung < end);
-    const auto window = link::replyWindow(end, announcedBy(caller));
+    const std::size_t slots = caller.data_frames_sent[1];
+    const std::size_t w = dataWindow(Band::Wide, rung);
+    CHECK(slots >= kWideOfdmTailFloor && slots < w);
+    const SampleTime w_end =
+        end + dataBurstSamples(Band::Wide, rung, w) - dataBurstSamples(Band::Wide, rung, slots);
+    const auto window = link::replyWindow(w_end, announcedBy(caller));
     const SampleTime ack_end = window.latest + tx::ackShapeFor(rung).rendered_samples;
     const SampleTime bound = link::replyNotBefore(ack_end, announcedBy(peer));
     // Count back from the exclusive frame end to include any leading silence: the Disconnect, then

@@ -12,23 +12,32 @@
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
 #include "phy/ofdm_evidence.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 #include "wire/control_frame.hpp"
 
 namespace ultra::rx {
 
 // One frame's measurements, whether it decoded or not.
+// How rx found a frame's burst: its dual chirp, or (S7) the descriptor's LTS pair inside the reply
+// window, with no chirp (rx.md, OFDM bursts without the anchor).
+enum class Acquired : std::uint8_t { Chirp, Structure };
+
 struct FrameEvidence {
-    SampleTime start;  // the frame's chirp: its first sweep's first sample in the stream
+    // The frame's chirp: its first sweep's first sample in the stream. A structure-acquired
+    // burst's: its descriptor's first sample, the burst's first, shared by all its frames.
+    SampleTime start;
     // One past the frame's last symbol in the stream: a member's own place; a frame that failed,
     // as the shape its event reports. The frame's, not the burst's end on the air (no tail, and a
     // failed frame's shape is the best reading's): link computes that from `start`.
     SampleTime end;
-    double cfo_hz;          // the chirp's reading plus what the demodulator removed beyond it
-    double channel_snr_db;  // the chirp's PEP over the noise in 3 kHz: the one SNR scale
+    double cfo_hz;  // the chirp's reading plus what the demodulator removed beyond it
+    // The chirp's PEP over the noise in 3 kHz: the one SNR scale. NaN without a chirp.
+    double channel_snr_db;
     double carrier_snr_db;  // the frame's signal over its noise, per used FFT bin; -inf: none
-    double chirp_strength;  // the detection's S * TB (its weaker sweep)
-    sync::ChirpOrder chirp_order;  // the chirp's sweep order: DownUp is link's mark
+    double chirp_strength;  // the detection's S * TB (its weaker sweep); NaN without a chirp
+    // The chirp's sweep order: DownUp is link's mark. Without a chirp, the expectation's.
+    sync::ChirpOrder chirp_order;
     // The frame's soft bits as read, before decoding: their mean information per coded bit
     // (phy::bitInformation), rate's decision statistic.
     double bit_information;
@@ -43,6 +52,7 @@ struct FrameEvidence {
     // stays the ordinary attempt's (rx.md, Soft re-read).
     bool reread_attempted = false;
     bool reread_accepted = false;
+    Acquired acquired = Acquired::Chirp;
 };
 
 // A chirp's own frame read as one of the receiver's shapes and refused: the measurements a
@@ -83,6 +93,10 @@ struct RxEvent {
     // verdicts give the exclusive end on the receiver clock, excluding the filter tail.
     std::optional<wire::Descriptor> descriptor{};
     std::optional<SampleTime> burst_end{};
+    // An OFDM burst's last event: its path's CFO tracker as the burst left it (after it taught
+    // it), so a thread that does not own the receiver can judge the next window
+    // (chirplessEligible). None on other events and when the expectation has no path pool.
+    std::optional<sync::CfoTracker> path_cfo{};
 };
 
 }  // namespace ultra::rx

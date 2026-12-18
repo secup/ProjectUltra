@@ -54,6 +54,10 @@ struct CallSample {
     double elapsed_s;
     std::optional<double> connect_s;
     std::size_t delivered_bytes;  // whole file verified at B and acknowledged at A, zero otherwise
+    // The sender's Connected to its FileSent (goodputBps's span, the one v1's gate reported): the
+    // file's transfer with every resend and turnaround in it, never the connect or the close.
+    // Exactly the delivered calls have one.
+    std::optional<double> transfer_s;
 };
 
 struct RateEstimate {
@@ -66,6 +70,8 @@ struct CallSummary {
     RateEstimate per_seed;
     RateEstimate per_airtime;
     std::optional<double> mean_connect_s;
+    // The delivered calls' file bits over their transfer spans, pooled: none without a delivery.
+    std::optional<double> transfer_bps;
     std::size_t failures;
     double failed_s;
 };

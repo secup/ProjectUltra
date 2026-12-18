@@ -118,6 +118,8 @@ std::optional<CallSummary> summarize(std::span<const CallSample> calls) {
     Totals total;
     double connect_s = 0.0;
     std::size_t connected = 0;
+    double transfer_bits = 0.0;
+    double transfer_s = 0.0;
     for (const auto& call : calls) {
         if (!(call.elapsed_s > 0.0) || !std::isfinite(call.elapsed_s) ||
             call.delivered_bytes > link::kMaxFileBytes)
@@ -129,7 +131,19 @@ std::optional<CallSummary> summarize(std::span<const CallSample> calls) {
         } else if (call.delivered_bytes != 0) {
             return std::nullopt;
         }
-        if (call.delivered_bytes == 0) {
+        if (call.transfer_s.has_value() != (call.delivered_bytes != 0) ||
+            (call.transfer_s && !(*call.transfer_s > 0.0 && *call.transfer_s <= call.elapsed_s)))
+            return std::nullopt;
+        // Connected plus the transfer is the sender's FileSent, which the call's end follows.
+        // Each is a count of samples, so their sum may exceed it only by rounding, far below
+        // half a sample.
+        if (call.transfer_s && call.connect_s &&  // a delivery has both (above)
+            !(*call.connect_s + *call.transfer_s <= call.elapsed_s + 0.5 / kSampleRateHz))
+            return std::nullopt;
+        if (call.transfer_s) {
+            transfer_bits += 8.0 * static_cast<double>(call.delivered_bytes);
+            transfer_s += *call.transfer_s;
+        } else {
             ++summary.failures;
             summary.failed_s += call.elapsed_s;
         }
@@ -137,6 +151,7 @@ std::optional<CallSummary> summarize(std::span<const CallSample> calls) {
     }
     if (!std::isfinite(total.seconds) || !std::isfinite(total.rates)) return std::nullopt;
     if (connected != 0) summary.mean_connect_s = connect_s / static_cast<double>(connected);
+    if (transfer_s > 0.0) summary.transfer_bps = transfer_bits / transfer_s;
     resample(summary, total, calls);
     return summary;
 }

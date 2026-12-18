@@ -12,6 +12,7 @@
 #include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "engine/controller_side.hpp"
+#include "engine/data_geometry.hpp"
 #include "engine/ofdm_wishes.hpp"
 #include "link/arq.hpp"
 #include "link/file_stream.hpp"
@@ -27,6 +28,7 @@
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "tx/ack_tx.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/station.hpp"
@@ -130,12 +132,32 @@ class DataReceiver {
     void closeCall() { closing_ = true; }
     const link::PeerTiming& timing() const { return timing_; }
 
+    // The ACK this station sent ended at `ack_end` (its announced end, air): the next OFDM burst's
+    // expectation searches its reply window for the burst without its anchor (chirplessWindow;
+    // rx.md, OFDM bursts without the anchor), until a burst closes.
+    void ackSent(SampleTime ack_end, SampleTime input_latency) {
+        reply_window_ = chirplessWindow(band_, ack_end, timing_.my_deaf_after, input_latency);
+    }
+    // The ACK's anchor_optional (link.md, The anchor): whether the next burst, as the commander
+    // now expects it, may come without its anchor after an ACK ending at `ack_end`, judged at the
+    // tracker the call's latest OFDM burst left (rx::chirplessEligible). None yet, or a Close: no.
+    bool anchorOptional(SampleTime ack_end, SampleTime input_latency) const {
+        if (closing_ || !path_cfo_) return false;
+        rx::Expectation next = expectation();
+        if (!next.ofdm_burst) return false;
+        next.ofdm_burst->reply_window =
+            chirplessWindow(band_, ack_end, timing_.my_deaf_after, input_latency);
+        return rx::chirplessEligible(next, *path_cfo_);
+    }
+
     link::FileAssembler::Status status() const { return file_.status(); }
     std::span<const std::uint8_t> file() const { return file_.file(); }
 
    private:
     MemberRead readMember(const rx::RxEvent& event);
     std::optional<AckJob> close(SampleTime input_latency, DataOutcome& outcome);
+    // close() of a burst with no member event: its decoded descriptor alone, if any.
+    void closeOnDescriptor(const rx::RxEvent& head, SampleTime input_latency, DataOutcome& outcome);
     // rate's wish from the closed burst, robust or OFDM, into the commander.
     void wish(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
               RungCode read_at, std::optional<RungCode> proven, DataOutcome& outcome);
@@ -149,6 +171,10 @@ class DataReceiver {
     wire::StationHash me_;
     wire::StationHash peer_;
     Band band_;  // the call's (session::DataSetup::band)
+    std::optional<std::size_t>
+        ofdm_window_cap_;  // the call's (session::DataSetup), a measurement's
+    // The call's window at `rung` (callWindow): the bursts it expects, and a lost descriptor's.
+    std::size_t windowAt(RungCode rung) const { return callWindow(band_, rung, ofdm_window_cap_); }
     session::ControlCheck control_;
     std::uint32_t data_key_;
     std::uint32_t ack_key_;
@@ -165,8 +191,13 @@ class DataReceiver {
     const rate::OfdmReducer* reducer_;
     std::optional<rx::ReadBudget> read_budget_;
     bool closing_ = false;
-    double burst_clock_ratio_ = 1.0;   // the closing burst's, read by the commander's BurstLength
-    std::uint32_t bursts_closed_ = 0;  // the call trace's rx_burst
+    double burst_clock_ratio_ = 1.0;  // the closing burst's, read by the commander's BurstLength
+    // and its members, when a decoded descriptor announced them (fewer than W on a tail burst);
+    // a full burst otherwise: a receiver that lost the descriptor answers from the W end.
+    std::optional<std::size_t> burst_members_;
+    std::uint32_t bursts_closed_ = 0;              // the call trace's rx_burst
+    std::optional<rx::ReplyWindow> reply_window_;  // the last ACK's, until a burst closes
+    std::optional<sync::CfoTracker> path_cfo_;     // the latest OFDM burst's (RxEvent::path_cfo)
     // The burst being read: its events (rx reports them in order, all at one shape), and whether a
     // member decoded but wire refused it (rate then counts it as not decoded).
     std::vector<rx::RxEvent> burst_;

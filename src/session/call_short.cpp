@@ -8,7 +8,6 @@
 #include <variant>
 
 #include "base/sample_time.hpp"
-#include "rate/short_answer.hpp"
 #include "session/call_control.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
@@ -91,33 +90,27 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_);
     short_code_ = heard.named;  // frame 4's
     const wire::ShortConnect request{
-        .waveform_mask = robustWaveformMask(),
-        .forced_rung = kNoRung,
+        .waveform_mask = catalogWaveformMask(),  // every rung's waveform, as the long Connect
+        .forced_rung = settings_.data_rung,      // as the Connect: kNoRung, the answerer picks
         .forced_codewords = 0,
         .deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs),
         .answer_code = heard.named};
     queue(ControlJob::ShortConnect, {request}, peer_free_at_, heard.signature.reply_code);
 }
 
-// Frame 3: the caller names itself; the answer's DATA rung is picked from its reading.
+// Frame 3: the caller names itself; the answer's DATA rung is the long call's pick (connectRung)
+// on frame 3's reading, its chirp's channel SNR.
 void CallControl::onShortConnect(const Heard& heard) {
     if (short_ != ShortStep::Answering || !short_code_) return;
     const wire::ControlFrame& frame = heard.frame;
     const auto& request = std::get<wire::ShortConnect>(frame.body);
-    const std::optional<fec::CodeSpec> code = tx::shortCallCode(*short_code_);
-    assert(code.has_value());
+    if (!mostRobustHeld(request.waveform_mask)) return;   // no rung offered: as the Connect
+    assert(tx::shortCallCode(*short_code_).has_value());  // frame 3's code, as the answer named
     peer_ = frame.from;
     seq_ = frame.seq;
     deadline_.reset();
     notePeer(heard, request.deaf_after_ms);
-    first_rung_ = configuredRung();
-    if (settings_.full_rate && code)
-        first_rung_ = rate::shortAnswerRung({.modulation = tx::kControlModulation,
-                                             .bit_information = heard.bit_information,
-                                             .air_bits = code->air_bits},
-                                            rate::ladderOf([this](RungCode rung) {
-                                                return settings_.full_rate(rung, peer_deaf_after_);
-                                            }));
+    first_rung_ = connectRung(heard, request.waveform_mask, request.forced_rung);
     short_ = ShortStep::Accepting;
     short_code_.reset();
     setup_code_ = request.answer_code;

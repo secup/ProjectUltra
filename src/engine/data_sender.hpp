@@ -16,6 +16,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/call_trace.hpp"
+#include "engine/data_geometry.hpp"
 #include "fec/codec.hpp"
 #include "link/arq.hpp"
 #include "link/turns.hpp"
@@ -38,8 +39,10 @@ std::optional<wire::AckWord> ackWordOf(const rx::AckEvent& event);
 class DataSender {
    public:
     // `setup`: the caller's DataSetup; `me`: this station. The file goes in one transfer.
+    // `chirpless_floor_db`: StationSettings::chirpless_floor_db.
     DataSender(const session::DataSetup& setup, wire::StationHash me,
-               std::span<const std::uint8_t> file);
+               std::span<const std::uint8_t> file,
+               double chirpless_floor_db = link::kChirplessFloorDb);
     // SenderTurns holds a reference to arq_: a moved sender would plan against the source's
     // queue (Codex on v2-engine-data). Built in place.
     DataSender(const DataSender&) = delete;
@@ -51,7 +54,10 @@ class DataSender {
     // The next burst's job, keyed no earlier than `now` nor before the peer hears again; nullopt
     // while the last burst awaits its answer, or when nothing waits. A plan charges its frames'
     // sends, so the engine asks only when it will submit the job.
-    std::optional<tx::TxJob> nextJob(SampleTime now);
+    // `lateness`: the most this station's frames can reach the air after `now` (a streamed burst's
+    // start is capped at its decision's render allowance); a burst that could start past the
+    // receiver's search keeps its anchor.
+    std::optional<tx::TxJob> nextJob(SampleTime now, SampleTime lateness = 0);
     // What the next burst would carry new if its answer keeps the rung and the epoch, rendered
     // ahead while this one is on the air (engine.md, Turn timing): its rung, chirp order,
     // descriptor and the frames never sent. Only an OFDM burst's, and only while one awaits its
@@ -75,6 +81,14 @@ class DataSender {
     // searches, in stream positions (`input_latency` later than the air), with the peer's CFO
     // and the call's ACK key. rx times the ACK's sync, which follows peak control's lead-in.
     rx::AckWindow sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz);
+    // The burst's report was not whole (a member missing, or its air cut short): its answer
+    // measures no member loss (link::SenderTurns::partlyAired). Before sent.
+    void partlyAired() { turns_->partlyAired(); }
+    // How much later than its own end the last burst's answer may key: a tail burst shorter than
+    // W with a descriptor is answered from where W would have ended by a receiver that lost the
+    // descriptor (link.md, The tail); zero for any other burst. Its window (sent) and a held
+    // teardown's Disconnect (the station's) both reach that far.
+    SampleTime lateBy() const;
 
     // Whether the window's word is the receiver's Close (it passed the call's ACK-key CRC, as rx
     // decodes only under that key): the receiver ended the call (docs/design/link.md, Close).
@@ -97,7 +111,8 @@ class DataSender {
         RungCode rung = kNoRung;
         std::uint8_t epoch = 0;
         bool descriptor = false;
-        SampleTime chirp_lead = 0;  // the key-down's frames' first sample to its chirp
+        TraceAnchor anchor = TraceAnchor::None;
+        SampleTime chirp_lead = 0;  // the key-down's frames' first sample to its first frame
         std::vector<SentSlot> slots;
     };
     const SentBurst& lastBurst() const { return last_burst_; }
@@ -119,10 +134,12 @@ class DataSender {
     std::uint16_t base() const { return arq_.base(); }
 
    private:
-    void noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape);
+    void noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape,
+                   TraceAnchor anchor);
+    TraceAnchor anchorOf(const link::BurstPlan& plan, SampleTime latest_start) const;
     tx::TxFrame frameOf(std::uint16_t seq, const Rung& rung, const fec::Codec& codec) const;
-    wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots,
-                                    const fec::CodeSpec& code) const;
+    wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots, const fec::CodeSpec& code,
+                                    bool anchored) const;
 
     link::ArqSender arq_;
     std::unique_ptr<link::SenderTurns> turns_;  // holds arq_
@@ -131,6 +148,11 @@ class DataSender {
     wire::StationHash me_;
     wire::StationHash peer_;
     Band band_;  // the call's (session::DataSetup::band)
+    std::optional<std::size_t>
+        ofdm_window_cap_;  // the call's (session::DataSetup), a measurement's
+    // The call's window at `rung` (callWindow).
+    std::size_t windowAt(RungCode rung) const { return callWindow(band_, rung, ofdm_window_cap_); }
+    double chirpless_floor_db_;
     SentBurst last_burst_;
     TraceDisposition disposition_ = TraceDisposition::None;
 };

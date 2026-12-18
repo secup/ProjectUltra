@@ -53,7 +53,7 @@ struct CallSettings {
     int short_attempts = 0;
     // The full rate of a rung (rate's LadderRate entry) given the caller's deaf-after (its Connect
     // or frame 3 announces it; the engine's turn arithmetic): the answerer's pick reads it, rate's
-    // connectPick on a long call and shortAnswerRung on a short one. Unset: no pick.
+    // connectPick on the call's chirp, long or short. Unset: no pick.
     std::function<double(RungCode, SampleTime caller_deaf_after)> full_rate = nullptr;
 };
 
@@ -78,9 +78,8 @@ struct Heard {
     wire::ControlFrame frame;
     SampleTime start;
     SampleTime samples;
-    double bit_information = 0.0;  // rx's FrameEvidence: the short call's rung pick reads it
-    // rx's FrameEvidence: the chirp's channel SNR, the long call's rung pick reads it. Not finite:
-    // no reading, and the pick leaves kFirstDataRung.
+    // Both call lengths use the request's chirp SNR for the first DATA rung. A nonfinite
+    // reading leaves the fallback to connectRung.
     double channel_snr_db = -std::numeric_limits<double>::infinity();
 };
 
@@ -178,6 +177,9 @@ struct DataSetup {
     SampleTime peer_frame_start;
     // The call's keys (CallControl::keys): its DATA and ACKs are sealed to the callee's callsign.
     CallKeys keys;
+    // A measurement's OFDM window cap (engine::StationSettings::ofdm_window_cap): the engine sets
+    // it on the setup it builds the call's data from; session leaves it unset.
+    std::optional<std::size_t> ofdm_window_cap = std::nullopt;
 };
 
 // Reports arrive in the order jobs were taken, exactly once each (audio::Playout's order). A report
@@ -296,7 +298,9 @@ class CallControl {
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();
-    RungCode connectRung(const Heard& heard, std::uint8_t offered) const;
+    // The call's first data rung, long or short (call_pick.cpp): `offered` the caller's mask,
+    // `forced` its forced rung (kNoRung: none).
+    RungCode connectRung(const Heard& heard, std::uint8_t offered, RungCode forced) const;
     // data_rung, or kFirstDataRung where the operator left the pick to the answerer.
     RungCode configuredRung() const {
         return settings_.data_rung == kNoRung ? kFirstDataRung : settings_.data_rung;
@@ -385,7 +389,7 @@ class CallControl {
     std::optional<wire::ControlCode> short_code_;  // the short frame awaited, at its code
     std::optional<wire::ControlCode> setup_code_;  // a short call's frame 4 code, once named
     std::optional<AnswerWindow> answer_window_;
-    RungCode first_rung_{1};   // the setup's: data_rung, or a short call's pick
+    RungCode first_rung_{1};   // the first DATA rung agreed during setup
     std::deque<Queued> jobs_;  // to take
     std::deque<Taken> taken_;  // taken, awaiting their report
     std::deque<CallEvent> events_;

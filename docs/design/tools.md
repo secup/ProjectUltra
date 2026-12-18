@@ -34,7 +34,7 @@ python3 -I -B tools/sweep_common/short_run.py --phase PHASE --tool BINARY
 | `messages` | 1080000 | 1093000 | Q3 and Q4 with the current constants |
 | `after_gap` | 1084000 | 1093025 | The same questions after a code-gap refit |
 | `bursts` | 1086000 | 1093050 | Q5 with the selected code gap |
-| `after_margin` | 1089000 | 1093054 | Q5 and Q4 delivery after a rung-margin refit |
+| `after_margin` | 1089000 | 1093054 | Reserved for replay of the original protocol |
 
 Each invocation uses a new directory. Save the full commit used for the build.
 The runner records that identifier, the binary's SHA-256, the phase, the worker
@@ -51,8 +51,8 @@ phase even if an earlier phase is skipped.
 - For 4096 bytes, visit the eligible cells repeatedly in table order.
   A pending pair may supply one qualifying burst. Stop scheduling when
   assigning the next seed would depend on the outcome of any pending pair.
-  Count eligible bursts even when they fail to decode. After a margin refit
-  the same pairs also supply the delivery checks, without a new speed test.
+  Count eligible bursts even when they fail to decode. The shared connect pick
+  has no separate margin to fit. End the burst study at `bursts`.
 
 Before each batch, append the plan to `manifest.csv` and the argument lists
 to `commands.jsonl`. Each command owns one output CSV and log. The job limit
@@ -73,7 +73,7 @@ inconsistent with the phase. It replays the planner from the saved observations.
 The cells, seeds and stopping point must agree with the plan even when the supplied
 manifest and tables agree with each other.
 In a message phase it scores question 4
-only when question 3 passes. A replay after a margin refit reports both question 4
+only when question 3 passes. A replay of `after_margin` reports both question 4
 delivery and question 5 coverage, even if one fails. Use the same starting state
 as the original run to reproduce its intervals.
 
@@ -790,15 +790,15 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
     bit: the callee's read of the call signature for frame 3, the caller's read of the answer for
     frame 4), the code named and sent (air bits) and the decode. Empty when the frame never went.
   - Question 5, from the caller's record: its first key-down carrying DATA after its Connected
-    (`FrameSent::data_frames` > 0). `burst1_rung` (the call's first rung, from Connected: frame 4
-    names it in a short call, `rate::shortAnswerRung`; a full Connect's is the stations'
-    configured rung), `burst1_named` (a short exchange set it) and `burst1_decoded` (the callee
-    decoded as many DATA members as it carried, repeats included, counting those that started on
-    the air between the caller's Connected and that key-down's end: sync start less the card's
-    input latency, on its clock). Members, not distinct frames: rate's pick claims a frame's decode
-    probability at the rung, each member one draw of it, and a repeat that rescues a lost copy
-    would hide a pick too bold. A burst the callee never found is sent and not decoded. Empty when
-    the caller sent none.
+    (`FrameSent::data_frames` > 0). `burst1_rung` records the rung from Connected, named in
+    frame 4 or ConnectAck. The short-call study sets `TransferCell::first_rung` to its default
+    of 1 in both arms. Thus `burst1_named` identifies a completed short exchange, even with
+    a forced rung. To test automatic selection both peers must leave the choice open.
+    `burst1_decoded` records whether the callee decoded as many DATA members as the burst
+    carried, repeats included. Count members that started on the air between the caller's
+    Connected and that key-down's end (sync start less the card's input latency, on its
+    clock). Each member counts so a repeat cannot hide a lost copy. A burst the callee
+    never found counts as a miss. Leave all three fields empty if the caller sent none.
 - **Tests.** `test_transfer_sweep` scores hand-made event logs: a clean short call passes every
   check with frames 3 and 4 read as above; a full Connect's proof before Connected counts; a
   proof after the first ACK, another station's copy or Connected, a FileSent for a file never
@@ -885,7 +885,9 @@ effect must come from the call trace.
   A lost descriptor and all other events leave the rung blank. A public ACK
   verdict alone cannot establish a command or a byte range.
 * `calls.csv` lists the zero-based cell index, SNR, seed, elapsed time,
-  connect time when known, confirmed file bytes and `sent_rungs` (DATA
+  connect time when known, `transfer_s` (a delivered call's sender Connected to its FileSent:
+  the file's transfer with every resend and turnaround in it, not the connect or the close;
+  the span v1's gate reported, `goodputBps`), confirmed file bytes and `sent_rungs` (DATA
   key-downs per rung, e.g. `4=2 5=1`, blank if none or any rung is unknown).
   Then the receiver's climbs from its call trace (`climbsOf`, trace.hpp): `climbs`,
   `judged_climbs` (those with a next run; the call's last climb cannot be judged),
@@ -908,7 +910,9 @@ effect must come from the call trace.
   require each call's arm and policy to match its own `summary.csv` row,
   including the full script for a scripted hold. Older tables missing either
   label cannot be paired. A delivery requires a connection time. When present
-  it must lie between zero and elapsed time, inclusive.
+  it must lie between zero and elapsed time, inclusive. A table with `transfer_s` has it
+  exactly on its delivered calls, above zero and at most the elapsed time; older tables
+  have no column.
   Each file counts once on whole delivery. Count
   through both verdicts on the air clock or charge the timeout. A handshake
   failure ends the call at the caller's failure. A peer that never accepted
@@ -924,7 +928,9 @@ effect must come from the call trace.
   or the descriptor. After a rung change the audit uses the capacity of each
   complete member at its transmitted rung. The mean gives each call equal weight.
   The pooled rate divides all delivered bits by all elapsed seconds.
-  Failures contribute zero bits and their full duration. The first lowest
+  Failures contribute zero bits and their full duration. `transfer_bps` divides
+  the delivered calls' bits by their `transfer_s`, pooled: the file's own rate, blank
+  without a delivery (failures are counted only in `failures` and `failed_s`). The first lowest
   pooled rate marks the worst cell in this run. Intervals are the central
   95% of 10,000 whole-seed bootstrap draws, using the same indices in each
   arm. A cell with identical outcomes has no observed spread. The settings
@@ -997,6 +1003,71 @@ central 95% intervals. Resample the paired differences in seed order with
 the same SplitMix64 draws and ranks as the individual arms. Comparing
 the two separate intervals would discard the pairing.
 
+#### Comparing OFDM window sizes
+
+Use a fresh output tree per window, with one directory per `transfer_sweep` invocation.
+Keep the exact build SHA, input commands and timing verdict with the run. The CSV records
+the effective window. It cannot distinguish an omitted cap from an explicit 13. Before
+evaluation, compare the unset and explicit 13 sweeps byte for byte on seeds 79401–79405,
+including both tables, station logs and air timelines (`--timeline 1`). Use the same
+`--arm commands` for both. The hold-versus-commands checker serves a separate comparison.
+Record zero short attempts on both sides and no contention in the run manifest. The whole-call
+parser enforces these conditions but the tables omit them.
+
+Publish the protocol with the source revision before measuring. Pin the commit, executable
+hash, compiler, build flags, radio settings and policy for every arm. Pair by seed within
+each cell. Keep the same file, station seeds and channel innovations on the sample clock.
+Do not realign fades at burst boundaries. The five A/A seeds also serve as independent
+timing and cost probes for each eligible window. There is no training. Keep all 14 cells.
+Stop for an A/A discrepancy, an invalid audit or a missing run. Preserve the evidence and
+repeat affected comparisons on a common corrected build before drawing conclusions.
+
+The production tail policy runs at every window. Four is timing-ineligible if the wideband
+floor exceeds four. To admit a lower floor on the pinned build, check the longest VOX lead,
+maximum permitted render allowance and the first ACK for the shorter bursts. Require the
+announced length, exact delivery, no underrun, no retry and both reply deadlines. Verify
+descriptor loss separately at full and capped windows, including the later ACK window and
+held teardown. A clean capped burst alone cannot qualify a shorter production tail.
+
+Run the evaluation with `--arm commands --rung auto --seed 79501 --seeds 64 --timeout-s 1800`,
+wideband, A calling B, PTT, peak 0.5, zero dial and card offsets, equal SNR both ways and
+constant levels. Each window covers 16,384 and 65,536 bytes on AWGN, Good and Moderate at
+10 and 20 dB and Poor at 15 dB. Leave the reference uncapped. Set `--ofdm-window 8` or
+`--ofdm-window 4` on the other arms. Run 4 only with prior timing clearance on the pinned build.
+
+```text
+python3 -I -B tests/tools/window_study.py W13 W8 W4 RESULTS
+python3 -I -B tests/tools/window_study.py W13 W8 timing-ineligible RESULTS
+```
+
+The scorer finds every pair of `summary.csv` and `calls.csv` under each input tree and
+requires the exact 14 cells, all 64 seeds per cell and clean audits. It shares the paired
+reader, varying only `ofdm_window`. Each call's first burst must agree with its own pick.
+Different windows can change the automatic pick through the full-turn rate.
+
+- `pairs.csv` gives each transfer's speed (8 × file bytes / `transfer_s`, zero on failure)
+  and the natural log of candidate speed divided by reference speed on joint deliveries only.
+- `cells.csv` reports both, reference only, candidate only and neither, plus each arm's
+  zero-inclusive mean speed. For n joint deliveries the mean log ratio has standard error
+  s/√n using the sample standard deviation and n−1 degrees of freedom.
+- `decision.csv` compares the equally weighted mean of all cell means. Delete one shared
+  seed across all cells at a time, retaining all cell weights. For the 64 deleted means
+  θᵢ with average θ̄ the standard error is √(63/64 × Σ(θᵢ − θ̄)²), with 63 degrees of freedom.
+  Each lower limit subtracts the one-sided Student quantile at 1 − 0.05/2 times its standard
+  error. Both comparisons stay in the divisor even when 4 is timing-ineligible.
+
+Any lost reference delivery, fewer than two joint deliveries in any full or deleted cell,
+or zero variance for a bound rules out that window. Each cell's lower limit must exceed
+−0.03 in log units. The overall lower limit must exceed zero. Take the highest qualifying
+overall mean, breaking exact ties toward the smaller window. Keep 13 if neither qualifies.
+
+Report the four delivery counts, uncertainty and failures for every cell. A recovered
+delivery affects completion only. The t bounds assume independent seeds and approximately
+normal mean errors. Report ties and skew. Never extend the sample after inspecting results.
+The evaluation requires 1,792 calls for two arms or 2,688 for three. Sum measured CPU seconds
+per probe call by arm and cell, multiply by 64 and divide by 3,600 for planned core-hours.
+Report the probes, A/A replay and any reruns separately.
+
 #### The air audit
 
 Every whole call runs the audit. The sweep prints a verdict per seed and
@@ -1020,8 +1091,10 @@ time. Subtract the scheduled frame start from the actual one, including for a
 closed empty span. Exactly the wire's maximum answer lateness is allowed. A key
 still open at cutoff has no report from which to measure a delay.
 
-Use each transmitted rung's member positions relative to its chirp. For OFDM the
-layout includes a descriptor when reported. Robust members start after the wide
+Use each transmitted rung's member positions relative to `chirp_at`. For OFDM
+include the descriptor when reported. Only `TraceAnchor::Omitted` puts its first
+sample at `chirp_at` and requires a descriptor. A late or below-floor burst
+still starts there with its chirp. Robust members start after the wide
 chirp, with a single peak-control tail after the final member. A crossing can
 change both frame lengths and capacity. Count capacity only for complete frames
 through the actual end and the call cutoff. Each contributes its rung's stream
@@ -1044,15 +1117,15 @@ require exactly one matching transmission between that turn's DATA end and the
 verdict, comparing both clocks on the air. Each newly acknowledged interval must
 belong to that word's claim.
 
-Pair a receiver's settled burst to a unique transmitted chirp within the reply
-guard, on the air clock. For this match advance the sent chirp by the radio
+Pair a receiver's settled burst to a unique transmitted start (chirp or first
+descriptor sample) within the reply guard on the air clock. Advance it by the radio
 filter delay from the simulator's first ray. Remove both card buffers from that
 offset since the trace timestamps already account for them. Keep the original
 transmit times for airtime. The two burst counters advance independently.
 
 Match slots only when the rung used to read the members agrees with the
 transmitted rung. A missing descriptor still allows this match. When a unique
-chirp matches but the receiver used a different rung, count the burst once in
+start matches but the receiver used a different rung, count the burst once in
 `audit_wrong_rung_bursts` and leave its reads unpaired. An unknown read rung
 also leaves the reads unpaired without counting a mismatch. On a decode, check
 the epoch and the wire sequence number.
@@ -1637,10 +1710,19 @@ sync_cost --rung 13 --geometry wide --order down-up --fading good --snr-db 22,27
 
 - Select `--geometry wide|narrow`, `--order down-up|up-down` and
   `--fading good|moderate|poor|awgn`. The first choice in each list is the default.
+- `--acquire structure [--prior-error-hz E]` (S7, `docs/study/s7_structure`): the frame goes alone,
+  with no chirp, at the last start of a reply window of noise (`link::replyWindowStarts()`),
+  and the acquired arm finds it with `sync::LtsSearch` at the prior the call's CFO tracker would
+  hold, the true dial off by E (|E| <= 10 Hz, inside the LTS pair's unambiguous range at 500 Hz),
+  reading the candidates in airtime order until one is accepted, as rx does. No candidate is a
+  miss; only candidates away from the frame, a wrong lock. Companions are a structure candidate's
+  ghosts, a symbol off. The outcomes columns `acquire` and `prior_error_hz` name the arm.
   The default dial is +7.3 Hz (range ±100), clock offset 0 ppm (±200), first seed 1
   and count 200. Use `--dial-hz`, `--clock-ppm`, `--seed` and `--frames` to vary them.
 - Give the clip ratio and integer passes with `--tx-clip ratio,passes` for unit data
   gain or use `--tx-clip off` for zero passes. Both paths apply the same band filter.
+  `--tx-clip station` renders each rung as the station sends it (`tx::ofdmAirSettings` at unit
+  peak: its held clip and final limit); the outcomes' `final_limit` is 0 otherwise.
 - Levels run in ascending order with the same consecutive seeds at every level.
   Average data Es/N0 in linear units. The two rows give each arm's correct blocks
   over transmissions and its extra events. `--outcomes FILE` appends one line per
@@ -1740,6 +1822,107 @@ controls the threshold. The operational budget is one false pair per hour per
 geometry. Report up and down clusters separately. For zero pairs in t hours the
 one-sided 95% Poisson upper rate is −ln(0.05)/t. This stationary noise model
 excludes interference and impulsive noise.
+
+## s7_placement
+
+One station-rendered wideband burst per seed, a chirpless descriptor and two distinct DATA
+blocks. The same padded recording and block phase serve all eight reply windows. The synthetic
+call uses stations 1 and 2, call sequence 1, base and epoch zero. The transmitter holds unit
+PEP. Divide the real taps at delays 0 and 96 by their Euclidean norm before the common dial
+offset. The pairs are (1, 0), (0.45, 0.636) and (0.19, 0.636) for single, resolved and weak.
+Noise refers to transmitted PEP over 3 kHz as in sync_cost. No fading or clock error.
+
+The placement transmitter uses `tx::holdUncertified`. A join over the reserved level that
+certifies at unit PEP keeps its gain, as it does in the station's stream. Before the study, run
+`test_s7_placement_render --only placementMatchesTheStreamAcrossTheGrid` for rungs 4, 7 and 13
+and seeds 78901 through 79300. Compare every sample, including the filter lead, before padding
+or channel processing. Count missed levels, certified misses, stream stops and non-unit gains.
+A stop, gain change or unequal sample fails the check. The short CTest includes a separate
+raised DATA member to exercise a certified miss even when the grid has none.
+
+An example outside the study, and the positive ends followed by the early control
+
+```
+s7_placement --geometry wide --order down-up --tx-clip station --members 2 --rung 4 \
+  --snr-db 40 --dial-hz 7.3 --clock-ppm 0 --prior-error-hz 4 --tap-set single \
+  --window-starts 72961 --end-offsets 0,24,25,48,72,96,36480,-115 \
+  --seed 1 --histories 1 --outcomes example.csv
+```
+
+For rungs 4, 7 and 13, priors 0 and +4 Hz off, give each window a fresh `rx::ChirplessBurst`
+and prior pool. The prior has the chirp's phantom bound. Advance at the receiver's step with
+no competing chirps or cuts. This isolates placement from arbitration. Receiver CPU includes
+preparation and the read loop. Total CPU also includes rendering, filtering, the independent
+trace, scoring and CSV output. Times are process CPU seconds per window on this host.
+
+Each row identifies the seed, real input fingerprint, input-clock first arrival F, window
+and end relative to F. The analytic delay is removed once. A second production scan checks
+the cumulative candidate count at every search step. Descriptor attempts form the ordered
+prefix counted by the reader, including refused attempts with no event. A discrepancy fails
+the run. In each trace, entries are separated by `|`, fields by `:`.
+
+- Candidate fields are raw and supported peak offsets from F, supported score, origin minus F,
+  endpoint stand-in flag and descriptor read flag. Counts include primaries and retries for
+  these descriptor attempts, and member-zero hypotheses.
+- Event fields are H (descriptor) or D (DATA), member index, accepted flag, event start minus F
+  and final flag. The recovered hypothesis can move this start. Seen counts include failures.
+  Exact requires one event in the slot and accepted bytes matching that slot. Report duplicates,
+  wrong acceptances and out-of-range members separately. Include misses in the denominator.
+- Read attribution uses the raw maximum. Pair means inside a main lobe of either possible tap,
+  ghost means the same one symbol away, noise means the entire pair precedes the transmitted
+  samples. Other offsets remain unclassified. Inspect all control reads, including refusals.
+  An ambiguous trace gives no clean exclusion. The control bounds a centred maximum only.
+
+`--self-test` pins displaced maxima for three first-path gains, a centred read, the negative
+control, byte mismatches and duplicates. The CSV test checks the paired windows and bad inputs.
+
+## lts_null
+
+S7's false-candidate study (docs/study/s7_structure/README.md, False candidates): reply windows
+of one scene alone, each searched as rx searches it, counted per window, never per start
+(neighbouring starts are correlated).
+
+```
+lts_null --seed S [--geometry wide|narrow] [--scene white|silence] [--windows 1250]
+         [--outcomes FILE]
+```
+
+- **A window.** Its own scene drawn from the child `window W` of the seed (under the geometry's
+  and the scene's names): white noise through the simulated radio's receiver (`sim::Receiver`,
+  unit noise 20 dB below the card's full scale, no IF filter) or digital silence, then rx's
+  analytic filter (`rx::kReceiverAnalytic`) from a fresh state. Before the window's first start:
+  the filter's whole response and the search's two pairs of context; no sample or filter history
+  is another window's. Both this tool and `sync_cost` take the width from
+  `link::replyWindowStarts()`, including the supported round trip. The threshold covers that
+  window and the design delay beyond it (sync.md). The CFO prior is uniform in +-20 Hz.
+- **Counts.** The peak budget runs from the first start through the last start plus the design
+  delay, inclusive. Record the largest statistic and the number of starts at or above threshold
+  there. For retained peaks, run `LtsSearch::find` once over the whole recording with the real
+  window end. Count reported peaks in the budget after clustering and ghost rejection, even
+  when the origin precedes the first start. A late maximum can have a supported shoulder inside
+  the budget that a search with an unrestricted end misses. Reads count candidates whose origins
+  are in the window as rx finds them with `sync::LtsWindowScan` in 1024-sample steps.
+- **Output.** One stdout line per run: the windows with any of each count and the largest
+  statistic. Each `--outcomes` row records the geometry, scene, seed, window index, width
+  (`starts`), budget (`false_per_window`), threshold, CFO, three counts and largest statistic.
+  Both budget and threshold retain enough digits to recover the original values.
+- **The report** from `tools/lts_null/summarize.py TABLE.csv...` separates geometry, scene,
+  width and budget. Each count has an exact 95 % Clopper-Pearson interval for the fraction
+  of positive windows and a 95 % interval for its mean from 10,000 resamples of windows.
+  Seed 0 drives sequential conditional binomial draws over the histogram. The sampler jumps
+  between successes using geometric waiting times and counts the rarer outcome. It uses
+  the same random stream on Python 3.11 and later.
+- **Registration.** Add `--registered FIRST-LAST:WINDOWS:STARTS:BUDGET` using the study's
+  declared values. Each seed from FIRST through LAST must supply window indices 0 through
+  WINDOWS minus one exactly once. A duplicate is an input error. Without registration,
+  for other scenes, for mismatched or incomplete groups, or for mixed widths, thresholds
+  or budgets within one geometry and scene, the report gives descriptive results and
+  explains why it withholds judgment. On complete white noise it rejects at the first count
+  whose binomial upper tail at the registered budget is at most 2.5 % (121 of 100,000 at
+  0.001, per geometry).
+- **Tests.** The report tests cover both tool scenes, mixed and constant histogram resampling,
+  binomial moments, a pinned draw sequence, exact limits, and complete and incomplete inputs.
+  Synthetic counts model the 40-seed split at each width without running the calibration.
 
 ## render_bound
 
