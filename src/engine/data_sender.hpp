@@ -80,6 +80,14 @@ class DataSender {
     // searches, in stream positions (`input_latency` later than the air), with the peer's CFO
     // and the call's ACK key. rx times the ACK's sync, which follows peak control's lead-in.
     rx::AckWindow sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz);
+    // The burst's report was not whole (a member missing, or its air cut short): its answer
+    // measures no member loss (link::SenderTurns::partlyAired). Before sent.
+    void partlyAired() { turns_->partlyAired(); }
+    // How much later than its own end the last burst's answer may key: a tail burst shorter than
+    // W with a descriptor is answered from where W would have ended by a receiver that lost the
+    // descriptor (link.md, The tail); zero for any other burst. Its window (sent) and a held
+    // teardown's Disconnect (the station's) both reach that far.
+    SampleTime lateBy() const;
 
     // Whether the window's word is the receiver's Close (it passed the call's ACK-key CRC, as rx
     // decodes only under that key): the receiver ended the call (docs/design/link.md, Close).

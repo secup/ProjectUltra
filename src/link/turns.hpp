@@ -141,6 +141,9 @@ class SenderTurns {
     // lateWindow(), and a miss is charged only past that window's latest.
     ReplyWindow sent(SampleTime end, std::optional<SampleTime> w_end = std::nullopt);
     const std::optional<ReplyWindow>& lateWindow() const { return late_; }
+    // The burst's air was cut short (its report not whole): which members reached the air is
+    // unknown, so its answer measures no member loss.
+    void partlyAired() { in_flight_whole_ = false; }
     // The member loss measured at the current rung (the tail rule's p).
     const MemberLoss& memberLoss() const { return loss_; }
 
@@ -172,8 +175,11 @@ class SenderTurns {
     void unheard();
     // The next burst's slots: W, or the tail's (tailSlots).
     std::size_t slotsOfNext() const;
-    // The answered burst's members sent once, and of them those the transfer still owes.
-    void countLoss();
+    // The answered burst's members whose air outcome `word` settles, and of them those the
+    // transfer still owes (link.md, The tail: the loss counts).
+    void countLoss(const wire::AckWord& word);
+    // The burst's sends unsettled: no usable answer in its epoch.
+    void unsettle();
     // The latest window the burst's answer may start in: the late one a tail burst has, else
     // `window` (the burst's own).
     ReplyWindow latestOf(const ReplyWindow& window) const { return late_ ? *late_ : window; }
@@ -187,6 +193,10 @@ class SenderTurns {
     TailCosts tail_;
     MemberLoss loss_;
     std::vector<std::uint16_t> in_flight_;  // the burst awaiting its answer's slots
+    std::uint8_t in_flight_epoch_ = 0;      // the epoch its frames went in
+    bool in_flight_whole_ = true;           // its air reported whole
+    // Seqs with a send no usable answer settled: a later answer cannot tell which send it heard.
+    std::vector<std::uint16_t> unsettled_;
     bool mark_ = false;
     int unheard_ = 0;                 // windows in a row with no usable answer
     bool anchor_optional_ = false;    // the last window's applied answer said so

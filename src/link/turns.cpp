@@ -27,6 +27,8 @@ std::optional<BurstPlan> SenderTurns::next(SampleTime now) {
     std::vector<std::uint16_t> seqs = arq_.nextBurst(slotsOfNext());
     if (seqs.empty()) return std::nullopt;
     in_flight_ = seqs;
+    in_flight_epoch_ = arq_.epoch();
+    in_flight_whole_ = true;
     window_.reset();
     late_.reset();
     return BurstPlan{.seqs = std::move(seqs),
@@ -52,16 +54,34 @@ std::size_t SenderTurns::slotsOfNext() const {
         [this](std::size_t n) { return tail_.burst(rung_, n); }, round);
 }
 
-void SenderTurns::countLoss() {
+void SenderTurns::countLoss(const wire::AckWord& word) {
+    // A word of another epoch cannot name the burst's seqs (their members may sit staged), and a
+    // burst cut short left members off the air: neither answer measures the air.
+    if (word.move_epoch != in_flight_epoch_ || !in_flight_whole_) {
+        unsettle();
+        return;
+    }
     std::vector<bool> known(in_flight_.size());
     std::vector<bool> lost(in_flight_.size());
     for (std::size_t j = 0; j < in_flight_.size(); ++j) {
         const std::uint16_t seq = in_flight_[j];
-        // A copied member's outcome is its pieces', not its own: only one sent once is read.
-        known[j] = std::count(in_flight_.begin(), in_flight_.end(), seq) == 1;
+        // A copied member's outcome is its pieces', not its own, and a seq with an unsettled
+        // earlier send may have arrived by that one: only a seq sent once, and first heard of
+        // here, is read.
+        known[j] = std::count(in_flight_.begin(), in_flight_.end(), seq) == 1 &&
+                   std::find(unsettled_.begin(), unsettled_.end(), seq) == unsettled_.end();
         lost[j] = known[j] && arq_.owes(seq);
     }
     loss_.count(known, lost);
+    // The word reaches every seq still owed (the window is within its mask): each one owed lost
+    // every send so far, each other one is retired. Every send is settled.
+    unsettled_.clear();
+}
+
+void SenderTurns::unsettle() {
+    for (const std::uint16_t seq : in_flight_)
+        if (std::find(unsettled_.begin(), unsettled_.end(), seq) == unsettled_.end())
+            unsettled_.push_back(seq);
 }
 
 SampleTime SenderTurns::peerFreeBound(SampleTime ack_samples) const {
@@ -95,11 +115,12 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
     anchor_optional_ = false;
     if (!arq_.onAck(word)) {
         fate_ = AckFate::Unusable;
+        unsettle();
         arq_.onNoAck();  // unusable: the window is closed all the same
         unheard();
         return false;
     }
-    countLoss();  // a usable mask: before a rung change resets the count
+    countLoss(word);  // a usable mask: before a rung change resets the count
     if (word.rung == rung_) {
         // Our own rung commanded: the receiver holds us at another rung (a tracking receiver never
         // commands the sender's rung), keyed this word from that rung's end, and it landed in our
@@ -159,6 +180,7 @@ void SenderTurns::missed(SampleTime ack_samples) {
     if (!window_ || !arq_.awaitingAck()) return;
     const ReplyWindow window = latestOf(*window_);
     anchor_optional_ = false;
+    unsettle();
     arq_.onNoAck();
     unheard();
     // An ACK keyed at the window's latest start may have failed its check: its sender is deaf

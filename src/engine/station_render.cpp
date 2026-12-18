@@ -20,11 +20,13 @@ void StationCore::Impl::renderAhead() {
     if (!data_tx) return;
     const std::optional<DataSender::Ahead> ahead = data_tx->ahead();
     if (!ahead) return;
-    // The time to render in is the burst on the air's, a tail burst's shorter (link.md, The tail).
+    // The time to render in is the burst on the air's, as it went: a tail burst's shorter (link.md,
+    // The tail), a chirpless one's without its anchor.
     const DataSender::SentBurst& on_air = data_tx->lastBurst();
+    const SampleTime air = dataBurstSamples(data_tx->band(), on_air.rung, on_air.slots.size(),
+                                            on_air.anchor != TraceAnchor::Omitted);
     const std::size_t members =
-        framesRenderedAhead(dataBurstSamples(data_tx->band(), on_air.rung, on_air.slots.size()),
-                            settings.frame_render_bound, ahead->frames.size());
+        framesRenderedAhead(air, settings.frame_render_bound, ahead->frames.size());
     if (members == 0) return;
     const std::optional<phy::OfdmShape> shape =
         phy::ofdmShape(phy::ofdmOf(data_tx->band()), ahead->rung,
