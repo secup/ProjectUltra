@@ -27,7 +27,7 @@ using link::LossChain;
 namespace {
 
 // A wideband OFDM burst's air at n members (anchor, descriptor, tail and n members), and its ACK.
-SampleTime wideBurst(std::size_t n) {
+constexpr SampleTime wideBurst(std::size_t n) {
     return 69'740 + 61'056 * static_cast<SampleTime>(n);
 }
 constexpr SampleTime kRound = 2'000'000;  // another round, of the order of the real one
@@ -51,7 +51,93 @@ link::SenderRungs withTail(RungCode first) {
                      .floor = [](RungCode) { return std::size_t{5}; }}};
 }
 
+// The fixture's rung 4 carries two stream bytes per frame. Its 13 slots take just under a
+// million samples, leaving the rest of the turn for the ACK and the wait to key again.
+link::SenderRungs wideRungs() {
+    link::SenderRungs rungs = withTail(RungCode{4});
+    rungs.capacity = capacityOf;
+    return rungs;
+}
+
+constexpr link::DeliveryInputs kEstimate{.full_turn = 1'000'000, .member_loss = 0.25};
+// The retry adds both deaf times, two reply guards and the answer envelope to burst and ACK.
+constexpr SampleTime kWait =
+    kAckSamples + kA.my_deaf_after + kA.peer_deaf_after + SampleTime{2} * 480 + 72000;
+
 }  // namespace
+
+ULTRA_TEST(withoutCopiesEveryMemberMustSurviveTheChain) {
+    // Half the first slots survive. After a success the chance of loss is 0.25.
+    const double bad = link::tailLoss(16, 16, {.p = 0.5, .q = 0.75});
+    CHECK(near(bad, 1.0 - 0.5 * std::pow(0.75, 15)));
+    CHECK(link::tailLoss(16, 16, {.p = 0, .q = 0}) == 0);
+    CHECK(link::tailLoss(16, 16, {.p = 1, .q = 1}) == 1);
+}
+
+ULTRA_TEST(theReceiverPricesTheSendersActualFirstTailAtItsOwnOdds) {
+    const link::SenderRungs rungs = wideRungs();
+    ArqSender arq = queued(3);
+    link::SenderTurns sender(arq, kA, rungs, fixedWindow(13), 0);
+    const auto plan = sender.next(0);
+    const auto cost = link::deliveryCost(6, rungs, 13, kA, kEstimate);
+    CHECK(cost.rounds == 1 && cost.last_slots == 5);
+    CHECK(plan && plan->seqs.size() == cost.last_slots);
+    // The receiver's loss would buy six slots. The sender's prior buys five, two copies
+    // of each of the first two frames and just one of the third.
+    constexpr SampleTime kRetry = wideBurst(5) + kWait;
+    CHECK(link::tailSlots({.due = 3, .window = 13, .floor = 5}, {.p = 0.25, .q = 0.25}, wideBurst,
+                          kRetry) == 6);
+    const double failed = 1.0 - std::pow(1.0 - 0.25 * 0.25, 2) * 0.75;
+    CHECK(near(cost.samples, wideBurst(5) + failed * kRetry));
+}
+
+ULTRA_TEST(onlyBurstsBeforeTheLastPayTheWaitForTheNextTurn) {
+    const link::SenderRungs rungs = wideRungs();
+    const auto cost = [&](std::size_t bytes) {
+        return link::deliveryCost(bytes, rungs, 13, kA, kEstimate);
+    };
+    const double resend = (1.0 - std::pow(0.75, 13)) * (wideBurst(5) + kWait);
+    const auto one = cost(26);
+    CHECK(one.rounds == 1 && one.last_slots == 13);
+    CHECK(near(one.samples, wideBurst(13) + resend));
+    const auto two = cost(52);
+    CHECK(two.rounds == 2 && two.last_slots == 13);
+    CHECK(near(two.samples, kEstimate.full_turn + resend + one.samples));
+    // The next byte opens one more turn, whose only frame goes five times.
+    const auto three = cost(53);
+    CHECK(three.rounds == 3 && three.last_slots == 5);
+    const double last = wideBurst(5) + std::pow(0.25, 5) * (wideBurst(5) + kWait);
+    CHECK(near(three.samples, 2 * (kEstimate.full_turn + resend) + last));
+}
+
+ULTRA_TEST(aCapBelowTheTailFloorAlsoCapsTheRetryCost) {
+    const link::SenderRungs rungs = wideRungs();
+    const auto cost = link::deliveryCost(4, rungs, 3, kA, kEstimate);
+    CHECK(cost.rounds == 1 && cost.last_slots == 3);
+    const double failed = 1.0 - (1.0 - 0.25 * 0.25) * 0.75;
+    CHECK(near(cost.samples, wideBurst(3) + failed * (wideBurst(3) + kWait)));
+    ArqSender arq = queued(2);
+    link::SenderTurns sender(arq, kA, rungs, fixedWindow(3), 0);
+    const auto plan = sender.next(0);
+    CHECK(plan && plan->seqs.size() == cost.last_slots);
+}
+
+ULTRA_TEST(aRobustReferenceKeepsItsWholeWindowEvenForOneLastByte) {
+    for (const RungCode rung : {kRung1, kRung2, kRung3}) {
+        const std::size_t window = windowOf(rung);
+        const link::SenderRungs rungs{
+            .first = rung,
+            .capacity = [](RungCode) { return std::size_t{50}; },
+            .tail = {.burst = [](RungCode r, std::size_t) { return lengthOf(r); },
+                     .ack = [](RungCode) { return kAckSamples; },
+                     .floor = windowOf}};
+        const auto cost = link::deliveryCost(50 * window + 1, rungs, window, kA, kEstimate);
+        CHECK(cost.rounds == 2 && cost.last_slots == window);
+        const double air = static_cast<double>(lengthOf(rung));
+        const double missed = 1.0 - std::pow(0.75, window) + std::pow(0.25, window);
+        CHECK(near(cost.samples, kEstimate.full_turn + air + missed * (air + kWait)));
+    }
+}
 
 // Independent losses: a piece lost in all c copies is p^c, and two pieces fail apart.
 ULTRA_TEST(independentLossesMultiplyPerCopy) {

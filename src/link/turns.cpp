@@ -4,7 +4,56 @@
 #include <cassert>
 #include <utility>
 
+#include "wire/reply_timing.hpp"
+
 namespace ultra::link {
+
+namespace {
+
+struct TailPlan {
+    std::size_t slots;
+    SampleTime retry;
+};
+
+// The sender and the receiver pricing its first turn share the same choice. A retry costs a
+// burst at the floor, its ACK, both turnarounds and the receiver's answer envelope.
+TailPlan planTail(RungCode rung, const TailCosts& costs, PeerTiming timing, TailBounds bounds,
+                  LossChain loss) {
+    const auto burst = [&costs, rung](std::size_t n) { return costs.burst(rung, n); };
+    const SampleTime retry = burst(std::min(bounds.floor, bounds.window)) + costs.ack(rung) +
+                             timing.my_deaf_after + timing.peer_deaf_after + 2 * wire::kReplyGuard +
+                             wire::kMaxAnswerLateness;
+    return {.slots = tailSlots(bounds, loss, burst, retry), .retry = retry};
+}
+
+}  // namespace
+
+DeliveryCost deliveryCost(std::size_t stream_bytes, const SenderRungs& rungs, std::size_t window,
+                          PeerTiming timing, DeliveryInputs inputs) {
+    assert(stream_bytes > 0 && window >= 1 && window <= kMaxWindow);
+    assert(inputs.member_loss >= 0.0 && inputs.member_loss <= 1.0);
+    const RungCode rung = rungs.first;
+    const TailCosts& costs = rungs.tail;
+    const std::size_t capacity = rungs.capacity(rung);
+    assert(capacity > 0);
+    // Leave the final frame in the tail even when the stream fills an exact number of windows.
+    const std::size_t before_last = (stream_bytes - 1) / capacity;
+    const std::size_t full = before_last / window;
+    const std::size_t due = before_last % window + 1;
+    const TailPlan tail =
+        planTail(rung, costs, timing, {.due = due, .window = window, .floor = costs.floor(rung)},
+                 MemberLoss{}.chain(window));
+    // The caller chooses slots at its own prior. The receiver prices that exact burst using
+    // its independent member loss estimate. Only preceding bursts wait for the next turn.
+    const LossChain loss{.p = inputs.member_loss, .q = inputs.member_loss};
+    const double retry = static_cast<double>(tail.retry);
+    double samples = static_cast<double>(costs.burst(rung, tail.slots)) +
+                     tailLoss(due, tail.slots, loss) * retry;
+    if (full > 0)
+        samples += static_cast<double>(full) *
+                   (static_cast<double>(inputs.full_turn) + tailLoss(window, window, loss) * retry);
+    return {.rounds = full + 1, .last_slots = tail.slots, .samples = samples};
+}
 
 bool crossesUp(RungCode from, RungCode to) {
     return !isOfdm(from) && isOfdm(to);
@@ -43,15 +92,8 @@ std::size_t SenderTurns::slotsOfNext() const {
     const std::size_t window = arq_.window();
     const std::optional<std::size_t> due = arq_.tailDue();
     if (!tail_.burst || !due) return window;
-    const std::size_t floor = std::min(tail_.floor(rung_), window);
-    // Another round: a burst of the fewest slots, its ACK, both turnarounds, and the receiver's
-    // answer envelope (how late its answer may start).
-    const SampleTime round = tail_.burst(rung_, floor) + tail_.ack(rung_) + timing_.my_deaf_after +
-                             timing_.peer_deaf_after + 2 * wire::kReplyGuard +
-                             wire::kMaxAnswerLateness;
-    return tailSlots(
-        {.due = *due, .window = window, .floor = floor}, loss_.chain(window),
-        [this](std::size_t n) { return tail_.burst(rung_, n); }, round);
+    const TailBounds bounds{.due = *due, .window = window, .floor = tail_.floor(rung_)};
+    return planTail(rung_, tail_, timing_, bounds, loss_.chain(window)).slots;
 }
 
 void SenderTurns::countLoss(const wire::AckWord& word) {
