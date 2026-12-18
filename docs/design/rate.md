@@ -1089,6 +1089,11 @@ call start at a measured rung.
   `shortAnswerRung`: a short call already names its rung from frame 3's information; the long
   call's pick reads its own frame's chirp the same way (none without a reading: the configured
   rung stands). The shifts are `kChirpShiftDb`, one per carrier scale.
+- `rate::connectOdds(connect_chirp_snr_db, rung) -> std::optional<double>`: the one member's
+  decode odds the pick weighs, for a rung on its own. A payload that fits one burst is picked on
+  these, not on full rate: every wideband OFDM member is the same air, so the rungs that carry it
+  in one burst differ in their losses and copies, not their rate. Session composes the pick:
+  link's tail cost over those rungs, with p = 1 - odds (issue #368, size-aware delivery).
 
 ### Dual listen (rx)
 

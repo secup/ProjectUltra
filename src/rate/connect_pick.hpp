@@ -20,4 +20,10 @@ namespace ultra::rate {
 // finite number): the call's configured rung then stands.
 std::optional<RungCode> connectPick(double connect_chirp_snr_db, const LadderRate& full_rate);
 
+// One member's decode odds at `rung` on the same reading: its carrier curve at the Connect's chirp
+// channel SNR carried onto the rung's scale, the odds connectPick weighs. nullopt without a
+// reading, or for a rung without a carrier curve or chirp shift. A payload that fits one burst is
+// picked on these against the burst it needs (rate.md, The connect pick).
+std::optional<double> connectOdds(double connect_chirp_snr_db, RungCode rung);
+
 }  // namespace ultra::rate
