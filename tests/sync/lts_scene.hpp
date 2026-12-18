@@ -12,18 +12,18 @@
 
 #include "base/units.hpp"
 #include "dsp/analytic.hpp"
+#include "link/turn_timing.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/analytic_design.hpp"
 #include "sim/random.hpp"
 #include "tx/ofdm_burst.hpp"
-#include "wire/reply_timing.hpp"
 
 namespace ultra::sync::test {
 
 inline constexpr double kRms = 0.1;
-// The reply window's starts (link::replyWindow at the protocol's answer envelope).
-inline constexpr auto kReplyWindow =
-    static_cast<std::size_t>(2 * wire::kReplyGuard + wire::kMaxAnswerLateness + 1);
+// The reply window's starts, as production's receiver searches it (link::replyWindowStarts: both
+// guards, the answer envelope and the path's round trip); never derived here by hand.
+inline constexpr auto kReplyWindow = static_cast<std::size_t>(link::replyWindowStarts());
 
 // One descriptor frame of random air on the wideband geometry, as real audio at kRms.
 inline std::vector<float> descriptorAudio(std::uint64_t seed) {

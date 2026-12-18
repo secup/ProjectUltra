@@ -172,7 +172,7 @@ ULTRA_TEST(aFadedEndpointNeedsSupportInsideTheWindowBudget) {
 ULTRA_TEST(aLateMaximumNeedsFullThresholdSupportInsideTheDelay) {
     const LtsSearch search(phy::kWideOfdm, test::kReplyWindow);
     const auto frame = test::descriptorAudio(9);
-    test::Scene scene{.audio = std::vector<float>(18000, 0.0F), .snr_db = -2.5, .seed = 1332};
+    test::Scene scene{.audio = std::vector<float>(18000, 0.0F), .snr_db = -2.45, .seed = 1332};
     test::place(scene.audio, frame, 7600, 0.57F);
     test::place(scene.audio, frame, 7600 + phy::kDesignDelaySamples, 0.636F);
     std::size_t delay = 0;
