@@ -94,8 +94,8 @@ ULTRA_TEST(aShortCallRequiresAnAssignedCodeAndTheAnswerNamesARealRung) {
         CHECK(acceptedWith(answer, 9, byte) == (rungOfCode(RungCode{byte}) != nullptr));
         CHECK(acceptedWith(answer, 12, byte) == (i <= 3));
     }
+    CHECK(!acceptedWith(answer, 14, 1) && !acceptedWith(answer, 15, 1));
     for (const auto& content : {call, answer}) {
-        CHECK(!acceptedWith(content, 14, 1) && !acceptedWith(content, 15, 1));
         Content crossed = content;
         std::copy_n(content.begin() + 3, 3, crossed.begin() + 6);
         CHECK(!parseControl(crossed));
@@ -130,11 +130,10 @@ ULTRA_TEST(theDeafTimeUsesTheWholeByteAndRoundsUpToTheFirstSafeClass) {
     }
 }
 
-// The kind and destination survive an unknown whitening seed. Even the two
-// padding bytes have to stay free without the sender and sequence.
+// The kind and destination survive an unknown whitening seed. The payload size varies by call.
 ULTRA_TEST(aShortRequestPinsOnlyThirtyTwoBits) {
     Content mask{};
-    mask[0] = mask[6] = mask[7] = mask[8] = mask[14] = mask[15] = 0xff;
+    mask[0] = mask[6] = mask[7] = mask[8] = 0xff;
     const KnownBits known = knownBlock(packed(kCall), mask, pairKey(kCaller, kAnswerer));
     const Block expected{0xff, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff};
     const Block values{0x59, 0, 0, 0, 0, 0, 0xa3, 0x0e, 0x75};
@@ -149,6 +148,7 @@ ULTRA_TEST(aShortRequestPinsOnlyThirtyTwoBits) {
         fields.forced_codewords = static_cast<std::uint8_t>(splitmix64Next(seed));
         fields.deaf_after_ms = static_cast<std::uint16_t>(10 * i);
         fields.answer_code = i % 2 == 0 ? ControlCode::Bits224 : ControlCode::Bits336;
+        fields.payload_bytes = static_cast<std::uint16_t>(splitmix64Next(seed));
         CHECK(agrees(known, call));
     }
     auto other = kCall;
