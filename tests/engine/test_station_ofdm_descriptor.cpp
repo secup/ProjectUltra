@@ -19,6 +19,7 @@
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "fec/codec.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
 #include "link/stream_piece.hpp"
 #include "link/turn_timing.hpp"
@@ -67,7 +68,7 @@ std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsig
     setup.seq = call.callSeq();
     setup.first_rung = kSettled;
     setup.keys = call.keys();
-    const auto stream = link::encodeFile(file).value();
+    const auto stream = link_fixture::encodedFile(file);
     DataSender sender(setup, me, stream);
     std::optional<tx::TxJob> job = sender.nextJob(0);
     CHECK(job && job->frames.size() == kWideOfdmTailFloor);

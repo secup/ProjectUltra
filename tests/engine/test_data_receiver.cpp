@@ -14,6 +14,7 @@
 #include "engine/call_fixture.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
 #include "link/stream_piece.hpp"
 #include "phy/ofdm_evidence.hpp"
@@ -215,7 +216,7 @@ ULTRA_TEST(theFileIsAssembledFromTheDeliveredFrames) {
     for (std::size_t i = 0; i < file.size(); ++i)
         file[i] = static_cast<std::uint8_t>(i);
     const std::vector<link::StreamPiece> pieces =
-        link::cutRun(0, link::encodeFile(file).value().bytes,
+        link::cutRun(0, link_fixture::encodedFile(file).bytes,
                      wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)));
     SampleTime start = 1000000;
     for (std::size_t seq = pieces.size(); seq-- > 0;) {  // out of order: held, then delivered

@@ -17,6 +17,7 @@
 #include "engine/data_receiver.hpp"
 #include "engine/data_sender.hpp"
 #include "link/arq.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
 #include "link/turn_timing.hpp"
 #include "link/turns.hpp"
@@ -232,7 +233,7 @@ ULTRA_TEST(aSilentAckWindowExpiresOnceAtTheLastPossibleWordEndPlusLag) {
     SampleTime at = 0;
     for (const auto rung : {kLower, kUpper, kLower}) {
         DataSender sender(setupFor(rung, session::CallRole::Caller), kSender,
-                          link::encodeFile(std::vector<std::uint8_t>(16)).value());
+                          link_fixture::encodedFile(std::vector<std::uint8_t>(16)));
         const auto job = sender.nextJob(0);
         CHECK(job && job->rung == rung);
         if (!job) return;
@@ -332,7 +333,7 @@ ULTRA_TEST(aHeardAckBreaksTheStreakAndTheNextTwoMissesStepDownOnce) {
     // One short file fits in one member on both rungs. A re-cut abandons seq 0 and
     // gives the bytes seq 1 in epoch 1. The receiver confirms both with next = 2.
     DataSender sender(setupFor(kUpper, session::CallRole::Caller), kSender,
-                      link::encodeFile(std::vector<std::uint8_t>(16)).value());
+                      link_fixture::encodedFile(std::vector<std::uint8_t>(16)));
     miss(sender, kUpper);
     answer(sender, kUpper, link::ArqReceiver{}.ack(kNoRung, wire::DriveAdvice::Hold));
     miss(sender, kUpper);
@@ -378,7 +379,7 @@ ULTRA_TEST(aLostMultiRungDropDoesNotSkipTheIntermediateReply) {
     CHECK(dropped && dropped->word.rung == kDropped);
     CHECK(dropped && dropped->shape && dropped->shape->code == tx::ackShapeFor(kUpper).code);
     DataSender sender(setupFor(kUpper, session::CallRole::Caller), kSender,
-                      link::encodeFile(std::vector<std::uint8_t>(16)).value());
+                      link_fixture::encodedFile(std::vector<std::uint8_t>(16)));
     for (const RungCode rung : {kUpper, kLower, kDropped, RungCode{3}, RungCode{2}})
         for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n)
             miss(sender, rung);

@@ -19,6 +19,7 @@
 #include "fec/codec.hpp"
 #include "fec/llr.hpp"
 #include "link/arq.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
 #include "rx/data_shape.hpp"
 #include "tx/ofdm_burst.hpp"
@@ -305,7 +306,7 @@ ULTRA_TEST(aCommandUpRecutsIntoFewerLargerFrames) {
     };
     CHECK(capacity(kRung6) > capacity(kRung5));
     const std::vector<std::uint8_t> file = fileOf(capacity(kRung5) * 30);
-    const auto stream = link::encodeFile(file).value();
+    const auto stream = link_fixture::encodedFile(file);
     CHECK(stream.bytes.size() == file.size() + link::kFileHeaderBytes);
     engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA, stream);
     engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung5), kB);

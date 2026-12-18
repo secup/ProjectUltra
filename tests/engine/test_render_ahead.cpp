@@ -15,6 +15,7 @@
 #include "engine/data_sender.hpp"
 #include "engine/station_core.hpp"
 #include "link/arq.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/data_shape.hpp"
@@ -140,7 +141,7 @@ ULTRA_TEST(aRungCommandLeavesTheAheadUnused) {
 // A robust call renders nothing ahead: its bursts render in milliseconds.
 ULTRA_TEST(aRobustCallRendersNothingAhead) {
     engine::DataSender sender(callerAt(session::kFirstDataRung), kA,
-                              link::encodeFile(fileOf(500)).value());
+                              link_fixture::encodedFile(fileOf(500)));
     (void)sender.nextJob(0);
     CHECK(!sender.ahead());
 }

@@ -14,6 +14,7 @@
 #include "engine/station_pair.hpp"
 #include "fec/codec.hpp"
 #include "fec/llr.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
 #include "session/call_control.hpp"
 #include "tx/tx_job.hpp"
@@ -52,7 +53,7 @@ inline std::vector<std::uint8_t> fileOf(std::size_t bytes) {
 }
 
 inline link::FileStream streamOf(std::size_t bytes) {
-    auto stream = link::encodeFile(fileOf(bytes)).value();
+    auto stream = link_fixture::encodedFile(fileOf(bytes));
     CHECK(stream.bytes.size() == bytes + link::kFileHeaderBytes);
     return stream;
 }
