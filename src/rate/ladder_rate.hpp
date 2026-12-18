@@ -23,7 +23,7 @@ constexpr std::size_t ladderIndex(RungCode rung) {
 
 // Each rung's full rate in kRungs order: file bytes per second of channel time when every frame
 // decodes, over one turn with the call's directional deaf-afters. The engine's to give (its
-// fullRate), the same table to both controllers, the connect pick and the short call's.
+// fullRate), the same table to both controllers and the shared connect pick.
 using LadderRate = std::array<double, kLadderRungs>;
 
 // The table of `rate_of(code)` over the catalog's rungs.

@@ -78,9 +78,8 @@ struct Heard {
     wire::ControlFrame frame;
     SampleTime start;
     SampleTime samples;
-    double bit_information = 0.0;  // rx's FrameEvidence: the short call's rung pick reads it
-    // rx's FrameEvidence: the chirp's channel SNR, the long call's rung pick reads it. Not finite:
-    // no reading, and the pick leaves kFirstDataRung.
+    // Both call lengths use the request's chirp SNR for the first DATA rung. A nonfinite
+    // reading leaves the fallback to connectRung.
     double channel_snr_db = -std::numeric_limits<double>::infinity();
 };
 
@@ -390,7 +389,7 @@ class CallControl {
     std::optional<wire::ControlCode> short_code_;  // the short frame awaited, at its code
     std::optional<wire::ControlCode> setup_code_;  // a short call's frame 4 code, once named
     std::optional<AnswerWindow> answer_window_;
-    RungCode first_rung_{1};   // the setup's: data_rung, or a short call's pick
+    RungCode first_rung_{1};   // the first DATA rung agreed during setup
     std::deque<Queued> jobs_;  // to take
     std::deque<Taken> taken_;  // taken, awaiting their report
     std::deque<CallEvent> events_;
