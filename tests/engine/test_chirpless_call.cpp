@@ -4,21 +4,28 @@
 // finds it by its structure in that ACK's reply window and the file arrives whole.
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 #include <vector>
 
 #include "audio/playout.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
+#include "engine/burst_pump.hpp"
 #include "engine/call_trace.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "link/file_stream.hpp"
+#include "phy/ofdm.hpp"
+#include "rx/data_shape.hpp"
 #include "session/call_control.hpp"
+#include "tx/burst_stream.hpp"
+#include "tx/ofdm_burst.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
@@ -100,20 +107,49 @@ ULTRA_TEST(theSecondBurstGoesWithoutItsAnchorAndArrives) {
     CHECK(acks[1].at > settled[1].at && settled[1].at > keyed[1].at);
 }
 
-// Behind a VOX lead-in the frames start after the fill the radio swallows: the anchor rule charges
-// it (the key-up fits the render allowance), so a burst after a flagged ACK either goes without its
-// anchor inside the receiver's search or keeps it (Late); none is sent unanchored and missed.
-// Quick: the fill fits and the anchor goes. Slowest render the envelope allows: whichever it is,
-// every burst arrives.
-ULTRA_TEST(behindAVoxLeadInABurstGoesWithoutItsAnchorOnlyWhereItIsSearched) {
+// The largest per-frame render bound whose unanchored burst at kRung still has its frames ready
+// by the render allowance less a period (streamedFramesReady from the decision, over the layout
+// tx::OfdmJobFeed streams): a station that renders that slowly starts its frames as late as the
+// cap lets it.
+SampleTime slowestFrameBound(const StationSettings& settings) {
     const auto period = static_cast<SampleTime>(kPeriod);
-    for (const bool slowest : {false, true}) {
+    const std::optional<phy::OfdmShape> shape =
+        phy::ofdmShape(phy::kWideOfdm, kRung, rx::ofdmDataCode(*rungOfCode(kRung)).air_bits);
+    CHECK(shape.has_value());
+    if (!shape) return settings.frame_render_bound;
+    const std::size_t members = dataWindow(Band::Wide, kRung);
+    const tx::OfdmBurstLayout layout = tx::ofdmBurstLayout(*shape, members, true, false);
+    std::vector<std::size_t> ends;
+    for (std::size_t k = 0; k <= members; ++k)
+        ends.push_back(layout.lead + layout.places.memberStart(k));
+    ends.back() = layout.total;
+    const std::size_t lookahead = tx::streamLookahead(tx::ofdmBurstTaps(phy::kWideOfdm).size());
+    const SampleTime limit = renderAllowance(settings, period) - period;
+    SampleTime lo = 1;
+    SampleTime hi = limit;
+    while (lo < hi) {  // ready grows with the bound: the largest that fits
+        const SampleTime mid = lo + (hi - lo + 1) / 2;
+        if (streamedFramesReady(0, ends, lookahead, mid, 2 * period) <= limit)
+            lo = mid;
+        else
+            hi = mid - 1;
+    }
+    return lo;
+}
+
+// Behind a VOX lead-in the frames start after the fill the radio swallows, and a slow renderer
+// starts them later still, up to streamedStart's cap: the anchor rule charges both (the key-up and
+// the streamed readiness each fit the render allowance it charges), so a burst after a flagged ACK
+// either goes without its anchor inside the receiver's search or keeps it (Late); none is sent
+// unanchored and missed. Quick: the anchor goes. Slow (its frames as late as the cap allows): A's
+// frames start later after B's ACK than the quick station's, and still every burst arrives whole
+// where A sent it.
+ULTRA_TEST(behindAVoxLeadInABurstGoesWithoutItsAnchorOnlyWhereItIsSearched) {
+    std::array<SampleTime, 2> after_ack{};
+    for (const bool slow : {false, true}) {
         StationSettings at_a = voxChirpless("VE2ABC", 1, 0);
-        if (slowest)
-            at_a.render_bound =
-                session::kMaxAnswerLateness -
-                (answerLateness(at_a, period) - tx::voxLeadInSamples(at_a.keying.vox_attack));
-        CHECK(validStationSettings(at_a, period));
+        if (slow) at_a.frame_render_bound = slowestFrameBound(at_a);
+        CHECK(validStationSettings(at_a, static_cast<SampleTime>(kPeriod)));
         Station a(at_a);
         Station b(voxChirpless("W1AW", 2, 0));
         const std::size_t payload =
@@ -122,18 +158,23 @@ ULTRA_TEST(behindAVoxLeadInABurstGoesWithoutItsAnchorOnlyWhereItIsSearched) {
         CHECK(a.core.sendFile(file) && a.core.call(callsignOf("W1AW")));
         CHECK(run(a, b, 300.0, kLevel) > 0.0);
         CHECK(a.saw(StationEventKind::FileSent) && b.saw(StationEventKind::FileReceived));
+        const std::vector<CallTrace> at_b = drain(b);
         const std::vector<CallTrace> keyed = ofKind(drain(a), TraceKind::DataKeyDown);
-        const std::vector<CallTrace> settled = ofKind(drain(b), TraceKind::Settled);
-        CHECK(keyed.size() == 2 && settled.size() == 2);
-        if (keyed.size() != 2 || settled.size() != 2) continue;
-        CHECK(keyed[0].anchor == TraceAnchor::Kept);
+        const std::vector<CallTrace> acks = ofKind(at_b, TraceKind::AckSent);
+        const std::vector<CallTrace> settled = ofKind(at_b, TraceKind::Settled);
+        CHECK(keyed.size() == 2 && settled.size() == 2 && acks.size() == 2);
+        if (keyed.size() != 2 || settled.size() != 2 || acks.size() != 2) continue;
+        CHECK(keyed[0].anchor == TraceAnchor::Kept && acks[0].word.anchor_optional);
         CHECK(keyed[1].anchor == TraceAnchor::Omitted || keyed[1].anchor == TraceAnchor::Late);
-        if (!slowest) CHECK(keyed[1].anchor == TraceAnchor::Omitted);
+        if (!slow) CHECK(keyed[1].anchor == TraceAnchor::Omitted);
         const std::size_t window = dataWindow(Band::Wide, kRung);
         for (const CallTrace& burst : settled)
             CHECK(burst.count == window && burst.failed == 0);
         CHECK(std::llabs(settled[1].chirp_at - keyed[1].chirp_at) <= 48);
+        after_ack[slow ? 1 : 0] = keyed[1].chirp_at - acks[0].at;
     }
+    // The slow station's frames waited on their render: its schedule is not the quick one's.
+    CHECK(after_ack[1] > after_ack[0] + static_cast<SampleTime>(kPeriod));
 }
 
 }  // namespace ultra::engine
