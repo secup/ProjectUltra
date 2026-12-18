@@ -311,8 +311,9 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
 // sender's verdict reads on B's clock.
 // The hold arm reaches the receiver's station (Codex on #348): on a clean 25 dB call from rung 3,
 // the first ACK commands rung 4 in the commands arm and nothing in hold. The scripted climb above
-// cannot tell: its script acts with the receiver's commands off or on. The CLI starts a whole call
-// only on an OFDM rung, so the plan is configured at rung 4 and the robust start set on its cell.
+// cannot tell: its script acts with the receiver's commands off or on. The CLI forces a whole
+// call's start only on an OFDM rung (auto may start robust, at the answerer's pick), so the plan is
+// configured at rung 4 and the robust start set on its cell.
 ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
     for (const std::string_view arm : {std::string_view{"hold"}, std::string_view{"commands"}}) {
         Plan plan;

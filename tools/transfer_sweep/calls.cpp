@@ -253,7 +253,7 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
     if (!validTimeout(plan.cell.timeout_s))
         return Refusal{"--timeout-s from one sample to the sample count's range"};
     const std::optional<RungCode> first = firstRungOf(options.at("rung"));
-    if (!first) return Refusal{"--rung: a rung's code, or auto"};
+    if (!first) return Refusal{"--rung: an OFDM rung's code, or auto"};
     if (const auto script = options.find("wish"); script != options.end()) {
         if (plan.arm != "hold") return Refusal{"--wish requires --arm hold"};
         const auto wishes = wishesOf(script->second);
