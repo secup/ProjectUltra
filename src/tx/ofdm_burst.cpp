@@ -123,7 +123,10 @@ OfdmBurst assembleBurst(const phy::OfdmShape& member, std::span<const OfdmFrameO
     assert(frames.size() == members + (descriptor ? 1 : 0));
     const double level = limitLevel(member.geometry, peak);
     OfdmMembers joined = assembleMembers(frames, level, ofdmBurstTaps(member.geometry));
-    if (!joined.join.reached) (void)holdPeak(joined.samples, level);
+    // A join the pass left over the level is sent as it is where every core certifies at the PEP,
+    // as the stream sends it; the one gain represents the stream's stop, where one would not.
+    if (!joined.join.reached && !certifyBurst(joined.samples, peak).certified)
+        (void)holdPeak(joined.samples, level);
     return {.samples = std::move(joined.samples),
             .layout = ofdmBurstLayout(member, members, descriptor, airs.anchored)};
 }

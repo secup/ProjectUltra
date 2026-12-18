@@ -757,13 +757,15 @@ thirteen members with no head, mostly on one seed):
    refused cleanly and named in the ACK's holes (an engine test with rx's real decode).
 10. Forced paths: the sum-limit refusal, a core that cannot certify and a late render are tested;
     the last correction iteration and run exhaustion are not. Where the pass cannot reach a join,
-    the batch burst holds its whole peak by one gain; released audio cannot be rescaled, so the
-    stream releases what each core's certified read allows (`limitReadyJoins` drops
-    limitStretch's outcome) and stops only where a core cannot certify. Measured on the
-    production heads (`test_burst_stream_heads.cpp`: every wideband rung, both heads, three
-    seeds): 8 of 780 stretches unreached, each in the reserve under the PEP (worst core 0.990 to
-    0.995 of it, the mask 12.6 dB or more inside); the stream sent the unheld sum whole, never
-    stopped, where the batch burst held it 0.04 dB or less lower.
+    released audio cannot be rescaled: the stream releases what each core's certified read
+    allows (`limitReadyJoins` drops limitStretch's outcome) and stops only where a core cannot
+    certify. Measured on the production heads (`test_burst_stream_heads.cpp`: every wideband
+    rung, both heads, three seeds): 8 of 780 stretches unreached, each in the reserve under the
+    PEP (worst core 0.990 to 0.995 of it, the mask 12.6 dB or more inside), each burst sent whole.
+    The batch burst follows the air: it keeps such a burst as it is when it certifies at the PEP,
+    and holds by one gain (holdPeak) only where it would not, which stands for the stream's stop
+    and is the hold's only use (until this, it held every such burst by up to 0.04 dB, a burst
+    never sent).
 11. Look-ahead, guards and checks charged to the first prefix and every deadline: covered
     wideband, to one sample; the certify reads' own cost is charged only through the frame bound
     (the timing probe measures it).

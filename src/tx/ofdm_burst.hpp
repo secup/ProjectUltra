@@ -80,8 +80,10 @@ struct OfdmBurstAirs {
 // chirp (ofdmKeyDown), the rest alone (ofdmFrameOnAir), and assembleMembers joins them with every
 // chirp and LTS a reference. `rung` names the members' clip; it must be an OFDM rung of
 // tables.shape's geometry.
-// A join whose limiter ran out of runs (LimitOutcome::reached false) keeps a PEP over `peak`;
-// holdPeak then brings the whole burst down by one common gain (Codex on 3df290a3).
+// A join whose limiter ran out of runs (LimitOutcome::reached false) stays over the level: the
+// burst goes as it is where every core certifies at `peak` (certifyBurst), as the stream sends it
+// (tx.md, Streaming is on); where one would not, the stream stops, and holdPeak's one common gain
+// stands for that stop here, the only place it is used.
 OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung, const OfdmBurstAirs& airs,
                     sync::ChirpOrder order, double peak);
 // A slice 1 burst: no descriptor.
