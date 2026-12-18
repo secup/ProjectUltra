@@ -12,6 +12,7 @@
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
 #include "phy/ofdm_evidence.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 #include "wire/control_frame.hpp"
 
@@ -92,6 +93,10 @@ struct RxEvent {
     // verdicts give the exclusive end on the receiver clock, excluding the filter tail.
     std::optional<wire::Descriptor> descriptor{};
     std::optional<SampleTime> burst_end{};
+    // An OFDM burst's last event: its path's CFO tracker as the burst left it (after it taught
+    // it), so a thread that does not own the receiver can judge the next window
+    // (chirplessEligible). None on other events and when the expectation has no path pool.
+    std::optional<sync::CfoTracker> path_cfo{};
 };
 
 }  // namespace ultra::rx

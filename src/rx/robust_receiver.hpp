@@ -107,11 +107,9 @@ class RobustReceiver {
     // path's CFO (rx.md, OFDM bursts without the anchor); a window it replaces whose burst no frame
     // has placed is dropped. With no CFO on the path yet (no chirp), there is no search.
     void setExpectation(Expectation expected, SampleTime from);
-    // Whether a burst under `expected` may come without its anchor (the ACK's anchor_optional,
-    // link.md, The anchor): an OFDM burst expectation with a reply window, on the wide geometry
-    // (the only one the cost study measured), on a path whose CFO tracker's bound at the window's
-    // last start is within sync::kChirplessPriorBoundHz. The rung's own floor is the sender's
-    // (link.md). Changes nothing: the engine asks before keying the ACK that sets `expected`.
+    // chirplessEligible (below) at this receiver's tracker for `expected`'s path; false when it
+    // has none. Only for the thread that owns the receiver: another thread judges the snapshot
+    // on the burst's last event (RxEvent::path_cfo).
     bool chirplessEligible(const Expectation& expected) const;
     // Every frame whose chirp starts before this stream sample has had its event: a frame expected
     // to start by then with no event is missing, not late. Never decreases. A reply window being
@@ -346,5 +344,12 @@ class RobustReceiver {
     FrameAllowance allowance_;
     RobustReadCosts costs_{};
 };
+
+// Whether a burst under `expected` may come without its anchor (the ACK's anchor_optional,
+// link.md, The anchor): an OFDM burst expectation with a reply window, on the wide geometry (the
+// only one the cost study measured), with `path_cfo`'s bound at the window's last start within
+// sync::kChirplessPriorBoundHz. `path_cfo` must be the tracker of `expected`'s path (the call's
+// last burst's RxEvent::path_cfo). The rung's own floor is the sender's (link.md).
+bool chirplessEligible(const Expectation& expected, const sync::CfoTracker& path_cfo);
 
 }  // namespace ultra::rx

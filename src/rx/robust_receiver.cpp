@@ -194,6 +194,7 @@ bool RobustReceiver::advanceClosing(Candidate& candidate, bool ended,
     const bool done = advance(candidate, ended, events);
     if (done && events.size() > before) {
         events.back().last = true;
+        if (candidate.ofdm) events.back().path_cfo = candidate.ofdm->pathCfo();  // taught by now
         // Only a burst proven its shape ages that shape's holds (Codex on #140): a chirp whose
         // frame decoded as a control frame, or that nothing decoded under, carried no copy anyone
         // can count on.

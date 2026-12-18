@@ -56,17 +56,21 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
         {.from = from, .expected = std::move(expected), .epoch = epoch, .ofdm = ofdm});
 }
 
-bool RobustReceiver::chirplessEligible(const Expectation& expected) const {
+bool chirplessEligible(const Expectation& expected, const sync::CfoTracker& path_cfo) {
     if (!expected.ofdm_burst || !expected.ofdm_burst->geometry ||
         !expected.ofdm_burst->reply_window || *expected.ofdm_burst->geometry != phy::kWideOfdm)
         return false;
+    const std::optional<sync::CfoPrior> prior =
+        path_cfo.prior(expected.ofdm_burst->reply_window->to);
+    return prior && prior->bound_hz <= sync::kChirplessPriorBoundHz;
+}
+
+bool RobustReceiver::chirplessEligible(const Expectation& expected) const {
+    if (!expected.ofdm_burst || !expected.ofdm_burst->geometry) return false;
     const OfdmBurstExpectation& burst = *expected.ofdm_burst;
     const PriorPath path{.from = burst.from, .to = burst.to, .carriers = burst.geometry->carriers};
-    for (const std::shared_ptr<PriorPool>& pool : prior_pools_) {
-        if (!pool || pool->path() != path) continue;
-        const std::optional<sync::CfoPrior> prior = pool->cfo().prior(burst.reply_window->to);
-        return prior && prior->bound_hz <= sync::kChirplessPriorBoundHz;
-    }
+    for (const std::shared_ptr<PriorPool>& pool : prior_pools_)
+        if (pool && pool->path() == path) return rx::chirplessEligible(expected, pool->cfo());
     return false;
 }
 

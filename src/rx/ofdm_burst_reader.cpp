@@ -207,6 +207,11 @@ void OfdmBurstReader::noteCfo(const OfdmDecision& decision) {
                           .sigma_hz = decision.lts_residual_sigma_hz});
 }
 
+std::optional<sync::CfoTracker> OfdmBurstReader::pathCfo() const {
+    if (!decoder_->pool) return std::nullopt;
+    return decoder_->pool->cfo();
+}
+
 void OfdmBurstReader::teachCfo() const {
     if (!decoder_->pool || !decided_any_) return;
     sync::CfoTracker& tracker = decoder_->pool->cfo();

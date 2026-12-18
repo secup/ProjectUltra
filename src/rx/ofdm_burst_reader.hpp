@@ -136,6 +136,9 @@ class OfdmBurstReader {
     // anchored burst any of whose frames decoded sets the chirp's prior first; the decoded frames'
     // LTS readings then certify. A burst nothing decoded teaches nothing.
     void teachCfo() const;
+    // The path's CFO tracker as it stands (after teachCfo: as the burst left it); none without a
+    // path pool.
+    std::optional<sync::CfoTracker> pathCfo() const;
 
    private:
     void startFrame();
