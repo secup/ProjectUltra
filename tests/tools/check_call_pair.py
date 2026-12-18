@@ -130,10 +130,24 @@ def check_logs(hold, commands, name, logged, audited):
                 require(all(x == y for x, y in zip_longest(left, right)), filename)
 
 
+def transfer_bps(cell):
+    """The delivered bits over the delivered calls' summed transfer spans; None without one."""
+    delivered = [call for call in cell if int(call["delivered_bytes"]) != 0]
+    span = sum(float(call["transfer_s"]) for call in delivered)
+    return 8 * sum(int(call["delivered_bytes"]) for call in delivered) / span if delivered else None
+
+
 def check_totals(summary, cell, elapsed):
     bits = 8 * sum(int(call["delivered_bytes"]) for call in cell)
     require(elapsed > 0 and math.isclose(bits / elapsed, float(summary["pooled_bps"])),
             "wrong pooled rate")
+    # Sweeps before the transfer span have neither column.
+    require(("transfer_bps" in summary) == all("transfer_s" in call for call in cell),
+            "transfer columns disagree")
+    if "transfer_bps" in summary:
+        rate = transfer_bps(cell)
+        require(summary["transfer_bps"] == "" if rate is None else
+                math.isclose(rate, float(summary["transfer_bps"])), "wrong transfer rate")
     failed = [call for call in cell if int(call["delivered_bytes"]) == 0]
     require(len(failed) == int(summary["failures"]) and
             math.isclose(sum(float(call["elapsed_s"]) for call in failed),
