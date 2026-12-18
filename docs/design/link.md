@@ -902,13 +902,26 @@ holding the turn).
   - nothing decodable within the turn span (below): no grant was taken; it re-sends TurnOver, up
     to session's Disconnect attempts, then ends the call as a lost Disconnect does today.
 - **The turn span.** A grantee that took the turn but went unheard keys again on its own ARQ
-  timing: its burst, its reply window, then its retry. A re-sent TurnOver must never land on that
-  retry. The span is: the answer envelope (`kMaxAnswerLateness` plus the detector's report lag), the
-  longest first key-down (the longest burst at the granted rung, or the Ident), the grantee's
-  announced deaf-after and guard, its whole reply window, then its retry's start. The re-send goes
-  after that. **Open (for Codex and Mac):** the granter cannot hear a retry it fades through either.
-  Whether a re-send placed after the first retry's start can still meet a second retry depends on
-  link's step-down timing, and that needs an explicit check before the span is fixed.
+  timing: its burst, its reply window, then its retry. The granter waits before any re-send: the
+  answer envelope (`kMaxAnswerLateness` plus the detector's report lag), the longest first key-down
+  (the longest burst at the granted rung, or the Ident), the grantee's announced deaf-after and
+  guard, its whole reply window, then its retry's start.
+- **No span can keep a re-send off every retry** (Mac, on the open question). The granter cannot
+  see the grantee's timing: a tail burst is shorter than W, and the grantee's retries go on while
+  the fade lasts. A short control frame runs longer than the grantee's quiet gap between a burst
+  and its retry, about one reply window. So the rule is made safe by what the granter can sense,
+  and convergent, rather than placed by timing:
+  - **Listen before the re-send.** The granter keys a re-sent TurnOver only when its carrier sense
+    (M7) finds the channel idle. A grantee on the air is heard as carrier well below the level
+    where its frames decode. So a re-send can meet a retry only when the granter could not even
+    sense it. That retry was lost to the fade already, and the collision costs nothing more.
+  - **A TurnOver heard by the turn's holder** means its peer heard none of its bursts. The holder
+    keeps the turn and treats the TurnOver as a missed answer: its sends stay charged, and it
+    retries at the next opportunity.
+  - The re-sends are bounded (session's Disconnect attempts), then the granter ends the call as a
+    lost Disconnect does today. A grantee still sending ends on the link-lost timer.
+  - Codex to check: carrier sense's detection level against the lowest rung's decode floor, so
+    that "sensed idle while the grantee keys" implies "the grantee's burst was lost".
 - **Option, priced later.** The final Ack and the TurnOver in one key-down would save a T/R
   turnaround. rx must read both from one key-down.
 
