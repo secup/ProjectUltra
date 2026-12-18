@@ -4,8 +4,9 @@
 # its answer while its receiver still reads. The decode is ofdm_fer's worst read (wideband rung 13,
 # ITU Poor at 12 dB, every first read refused, the decode-cost rows' load), restarted on new seeds
 # until the render ends. vcgencmd every 10 s and once after the run. pi_render_check.sh judges
-# the run (its header lists what VALID requires: a decoder beside the whole render, restarts
-# aside; never a claim of continuous load). Times are the monotonic /proc/uptime. A second run
+# the run under its registered policy (its header lists what VALID requires: a decoder present
+# beside the whole render, restarts aside; no claim of continuous load or of a deadline). Render
+# and batch times are the monotonic /proc/uptime, telemetry times wall clock. A second run
 # needs runs/ moved away first. R, T and VCGENCMD are overridable for test_pi_render_one.sh.
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 R=${R:-~/v2-render-s4b}

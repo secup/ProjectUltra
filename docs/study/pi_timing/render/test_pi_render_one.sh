@@ -2,10 +2,10 @@
 # Runs pi_render_one.sh against stand-in tools (Codex on #358): a decoder that always fails, one
 # that fails after a good batch, one that never starts, a throttle flag on the
 # last reading, a failing telemetry query and a mismatched render must each void the run; the
-# clean case must print VALID and exit 0. Its 1 s stand-in batches restart several times a second
-# of a 3 s render, so these runs allow MAX_UNCOVERED=0.5; the checker's own cases below, on
-# rewritten logs, hold the default 0.01: decode gaps, restarts, malformed or reversed times and
-# malformed readings. Usage:
+# clean case must print TEST-VALID and exit 0: its 1 s stand-in batches restart several times in
+# a 3 s render, so these runs judge under S4B_TEST_LIMITS="100 50". The checker's own cases below,
+# on rewritten logs, hold the registered policy: decode gaps and the boundary tick, restarts,
+# malformed, reversed or repeated records and malformed readings. Usage:
 # test_pi_render_one.sh PARENT_DIR: the cases run in a new directory under it, which only this
 # run creates and removes.
 set -u
@@ -51,10 +51,10 @@ EOT
   chmod +x "$dir/tools/"*
   local out status
   [ "$decoder" = missing ] && rm "$dir/tools/ofdm_fer"  # no decode ever starts
-  out=$(MAX_UNCOVERED=0.5 R="$dir" T="$dir/tools" VCGENCMD="$dir/tools/vcgencmd" \
+  out=$(S4B_TEST_LIMITS="100 50" R="$dir" T="$dir/tools" VCGENCMD="$dir/tools/vcgencmd" \
     bash "$here/pi_render_one.sh" 2>&1)
   status=$?
-  if { [ "$expected" = VALID ] && [[ "$out" == *VALID* ]] && [ $status -eq 0 ]; } ||
+  if { [ "$expected" = VALID ] && [[ "$out" == *TEST-VALID* ]] && [ $status -eq 0 ]; } ||
      { [ "$expected" = void ] && [[ "$out" == *void* ]] && [[ "$out" != *VALID* ]] &&
        [ $status -ne 0 ]; }; then
     echo "ok   $name"
@@ -71,16 +71,28 @@ run telemetry_query_fails ok fail ok void
 run render_mismatch ok ok mismatch void
 # The checker alone on a copy of the clean run, one file rewritten: the render [5, 75] and its
 # decode log, or a telemetry log.
-check() {  # name, expected (VALID or void), file, content
-  local dir="$scratch/check_$1"
+check() {  # name, expected (VALID or void), file, content[, VAR=value for the checker[, rc.txt]]
+  local dir="$scratch/check_$1" got out status
   cp -r "$scratch/clean/runs" "$dir"
-  echo "0 5 75" > "$dir/rc.txt"
+  printf '%b' "${6:-0 5 75\n}" > "$dir/rc.txt"
   printf '0 40 79001 0\n40 80 79101 0\n' > "$dir/decode.log"
   printf '%b' "$4" > "$dir/$3"
-  if bash "$here/pi_render_check.sh" "$dir" > "$dir/check.txt" 2>&1; then got=VALID; else got=void; fi
-  if [ "$got" = "$2" ]; then echo "ok   $1"
-  else echo "FAIL $1: $(cat "$dir/check.txt")"; failures=$((failures + 1)); fi
+  out=$(env ${5:-} bash "$here/pi_render_check.sh" "$dir" 2>&1)
+  status=$?
+  echo "$out" > "$dir/check.txt"
+  if [ $status -eq 0 ] && [ "$(tail -n 1 <<< "$out")" = VALID ]; then got=VALID; else got=void; fi
+  if [ "$got" = "$2" ]; then echo "ok   $1: $(tail -n 1 <<< "$out")"
+  else echo "FAIL $1: $out"; failures=$((failures + 1)); fi
 }
+check limits_from_the_environment_ignored void decode.log '0 10 79001 0\n60 80 79101 0\n' MAX_GAP_S=60
+check boundary_one_percent VALID decode.log '0 40 79001 0\n40.70 80 79101 0\n'
+check boundary_one_percent_later VALID decode.log '100 140 79001 0\n140.70 180 79101 0\n' '' '0 105 175\n'
+check boundary_one_tick_over void decode.log '0 40 79001 0\n40.71 80 79101 0\n'
+check boundary_one_tick_over_later void decode.log '100 140 79001 0\n140.71 180 79101 0\n' '' '0 105 175\n'
+check gap_one_second VALID decode.log '0 40 79001 0\n41 240 79101 0\n' '' '0 5 230\n'
+check gap_one_tick_over void decode.log '0 40 79001 0\n41.01 240 79101 0\n' '' '0 5 230\n'
+check rc_second_line void rc.txt '0 5 75\n1 5 75\n'
+check footer_then_mismatch void out_75601.md 'cold/hot pairs that played differently: 0\ncold/hot pairs that played differently: 1\n'
 check decode_back_to_back VALID decode.log '0 40 79001 0\n40 80 79101 0\n'
 check decode_tolerated_gap VALID decode.log '0 40 79001 0\n40.5 80 79101 0\n'
 check decode_gap void decode.log '0 10 79001 0\n60 80 79101 0\n'
