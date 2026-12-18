@@ -58,7 +58,7 @@ std::vector<float> staleIdent() {
     const wire::ControlFrame ident{.seq = 0,
                                    .from = wire::hashCallsign(caller),
                                    .to = wire::hashCallsign(callsignOf("W1AW")),
-                                   .body = wire::Ident{caller}};
+                                   .body = wire::Ident{caller, std::nullopt}};
     const auto frame = tx::controlTxFrame(ident, tx::kControlModulation, std::nullopt,
                                           wire::callsignKey(callsignOf("W1AW")));
     CHECK(frame.has_value());
@@ -116,12 +116,14 @@ struct Transfer {
 };
 
 // A keys Call, ShortConnect, one Ident and DATA per unanswered turn, then
-// Disconnect. B keys Answer, ShortConnectAck and only the ACKs after identification.
+// Disconnect. B keys Answer, ShortConnectAck, the ACKs after identification and a final Ident.
 void checkTurns(const Transfer& pair, int turns, int replies) {
     CHECK(pair.a.count(Kind::AckHeard) == turns);
     CHECK(pair.a.answered == 1);
     CHECK(pair.a.sent == 2 + 2 * turns + 1);
-    CHECK(pair.b.sent == 2 + replies);
+    CHECK(pair.b.sent == 2 + replies + 1);
+    CHECK(pair.b.controls_sent.size() == 3 &&
+          pair.b.controls_sent.back().control == session::ControlJob::Ident);
 }
 
 // The events a sweep reads: what each control frame was and its code, the code each short frame
@@ -143,7 +145,7 @@ void checkEvents(const Transfer& pair) {
     if (answer != pair.a.frames_heard.end() && answer->named && pair.a.controls_sent.size() > 1)
         CHECK(pair.a.controls_sent[1].short_code == answer->named);
     // B: Answer and ShortConnectAck are control; its next key-down is the DATA ACK.
-    CHECK(pair.b.controls_sent.size() == 2 && pair.b.sent_at.size() >= 3);
+    CHECK(pair.b.controls_sent.size() == 3 && pair.b.sent_at.size() == 4);
     CHECK(pair.b.identified.size() == 1);
     if (pair.b.identified.size() == 1 && pair.b.sent_at.size() >= 3)
         CHECK(pair.b.identified[0].at < pair.b.sent_at[2]);
@@ -239,7 +241,9 @@ ULTRA_TEST(aReceiverCanCloseBeforeTheCallersIdentArrives) {
     CHECK(runUntil(pair.a, pair.b, pair.air, 60, [&] { return pair.finished(); }) >= 0);
     CHECK(pair.a.failed_why == std::vector{TransferEnd::PeerClosed});
     CHECK(pair.a.count(Kind::AckHeard) == 1 && pair.a.answered == 0);
-    CHECK(pair.b.sent == 3);  // Answer, ShortConnectAck, Close
+    CHECK(pair.b.sent == 4);  // Answer, ShortConnectAck, Close, Ident
+    CHECK(pair.b.controls_sent.size() == 3 &&
+          pair.b.controls_sent.back().control == session::ControlJob::Ident);
     CHECK(!pair.a.saw(Kind::FileSent) && !pair.b.saw(Kind::FileReceived));
     std::vector<std::uint8_t> bytes;
     CHECK(!pair.b.core.takeFile(bytes));

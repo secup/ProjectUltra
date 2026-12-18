@@ -11,7 +11,8 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - `StationCore(StationSettings)`;
   - `period(heard, played) -> ptt`: the sound card's callback;
   - `start()` / `stop()`: Threads only;
-  - commands `call(to)` and `hangUp()`;
+  - commands `call(to)` and `hangUp()`. A false return means the command queue was full.
+    A queued call to this station's own hash produces `CallFailed` without a transmission.
   - `poll(events)` for `StationEvent`s;
   - `now()`.
 - **`StationSettings`:** callsign, transmit peak, keying (`audio::KeyingTiming`), threading, and
@@ -222,8 +223,11 @@ the time in; jobs and station events out. Its interface comes with its M2 PR.
 **Identification at the end of a contact** is session's (session.md, Identification); the engine
 tells it what session cannot see: every DATA and ACK key-down's report (`keyedWithoutCallsign`,
 neither carries a callsign), and, closing in its ACK turn, the sender's Disconnect, whose
-key-down ends one long frame later with the sender's Ident (`disconnectKeyDownEnd`: the jobs to
-that peer wait until it hears again after it).
+key-down ends one long frame later with the sender's Ident (`disconnectKeyDownEnd`). Every
+redial waits for that key-down and the sender's recovery, even to a different peer. A cut
+control report supplies the planned end as well as what played. A held Disconnect with no
+identification debt or other work permits `settled()`. An outstanding key-down report, an owed
+Ident behind that Disconnect or a deferred job keeps the station unsettled.
 
 ## The data path (M3, to agree before it is built)
 
@@ -516,7 +520,9 @@ control step until the burst is out or stopped.
 - **The turn is the announced one.** A stopped burst's span up to its announced end
   (`KeyDownReport::planned_end`) is still this station's turn: the peer heard the descriptor and
   waits for that end. The ACK window opens there and nothing of ours keys before it
-  (`turn_held_until`), a hang-up's Disconnect included.
+  (`turn_held_until`). If a hang-up drops the data sender before the report arrives,
+  `releaseTeardown` opens the same window from `planned_end` and holds the Disconnect through
+  the latest ACK of the committed shape and the peer's recovery.
 - **The render bound is learned** (Mac). Each burst is scheduled at the larger of the declared
   `frame_render_bound` and the longest frame render the last burst measured (the card's clock under
   Threads, to within a period; `RenderCosts` Inline; `StationCore::streamedFrameBound`). The last burst's, not the

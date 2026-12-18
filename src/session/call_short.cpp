@@ -38,7 +38,10 @@ void CallControl::queueSignature(ControlJob kind, const wire::Signature& signatu
     job.not_before = not_before;
     std::optional<tx::TxFrame> frame = tx::signatureTxFrame(signature);
     assert(frame.has_value());  // session's own fields: a valid signature
-    if (!frame) return;
+    if (!frame) {
+        encodingFailed();
+        return;
+    }
     job.frames.push_back(std::move(*frame));
     jobs_.push_back(Queued{kind, exchange_, std::move(job), std::nullopt, peer_});
 }
@@ -84,6 +87,7 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     peer_deaf_after_ = classSamples(heard.signature.deaf_after_class);
     peer_free_at_ = peerFreeAfter(heard.start + heard.samples);
     short_ = ShortStep::Requesting;
+    callee_ident_until_ = calleeIdentOver(heard.start + heard.samples, peer_deaf_after_);
     short_code_ = heard.named;  // frame 4's
     const wire::ShortConnect request{
         .waveform_mask = robustWaveformMask(),
@@ -133,10 +137,10 @@ void CallControl::onShortConnectAck(const Heard& heard) {
     notePeer(heard, ack.deaf_after_ms);
     first_rung_ = ack.rung;
     setup_code_ = frame4_code;
+    if (!queue(ControlJob::Ident, {ident()}, peer_free_at_)) return;
     state_ = CallState::Connected;
     publishSetup(CallRole::Caller);
     emit(CallEventKind::Connected);
-    queue(ControlJob::Ident, {ident()}, peer_free_at_);
     ident_unconfirmed_ = true;
 }
 
@@ -148,6 +152,7 @@ void CallControl::dataUnanswered() {
 }
 
 void CallControl::endShort() {
+    callee_ident_until_ = 0;
     short_ = ShortStep::None;
     short_code_.reset();
     setup_code_.reset();
@@ -158,11 +163,25 @@ void CallControl::endShort() {
 
 // A short frame's report opens the wait for the peer's reply: it starts by the class (a
 // signature's) or the announced deaf-after (frame 3's) past our frame's end, 2 G + slack at most.
-void CallControl::shortSent(ControlJob kind, const Sent& sent) {
+void CallControl::shortSent(const Taken& taken, const Sent& sent) {
+    const ControlJob kind = taken.kind;
     const bool signature = kind == ControlJob::CallSignature || kind == ControlJob::AnswerSignature;
     const SampleTime announced = signature ? classSamples(deafClass()) : announced_;
     const SampleTime deadline = replyLatest(sent, announced);
+    // Even a missed answer may have put the callee on the air. Until we hear it, use the
+    // latest possible answer start and the longest class for its wait for frame 3.
+    const SampleTime closing =
+        kind == ControlJob::CallSignature
+            ? calleeIdentOver(deadline + tx::signatureSamples(wire::SignatureKind::Answer),
+                              kMaxDeafAfter)
+            : 0;
+    if (taken.exchange != exchange_) {
+        if (signature || kind == ControlJob::ShortConnect)
+            holdJobsUntil(std::max(closing, missedAnswerOver(deadline)));
+        return;
+    }
     if (kind == ControlJob::CallSignature && short_ == ShortStep::Calling) {
+        callee_ident_until_ = closing;
         answer_window_ = AnswerWindow{sent.frame_end + announced, deadline, peer_};
         deadline_ = deadline;
     }
@@ -174,10 +193,11 @@ void CallControl::shortSent(ControlJob kind, const Sent& sent) {
     }
 }
 
-// A short step's deadline ran out. The callee gives up quietly; the caller tries again while its
+// A short step's deadline ran out. The callee identifies; the caller tries again while its
 // short attempts allow, then the full Connect series - never before a reply it missed could have
 // ended and its sender heard again (the wire's longest frame and deaf-after stand in for them).
 void CallControl::shortTimeOut(SampleTime deadline, SampleTime decided_through) {
+    leaveReplyTurn();
     deadline_.reset();
     answer_window_.reset();
     if (short_ == ShortStep::Answering) {

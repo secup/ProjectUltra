@@ -326,7 +326,8 @@ class StationCore {
 
     // Any thread: a key-down is on the air or waiting in the playout.
     bool transmitting() const;
-    // Any thread: every command so far carried out, nothing left to send, the PTT line returned
+    // Any thread: every command carried out, all key-downs reported, nothing left to send
+    // (including an Ident owed behind a held Disconnect), the PTT line returned
     // low, and the card past the radio's last release - its last frame has left the card and the
     // transmitter is down. What a frontend waits for after hangUp() before it stops the card.
     bool settled() const;

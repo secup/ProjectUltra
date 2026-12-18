@@ -8,12 +8,34 @@
 #include "base/sample_time.hpp"
 #include "call_harness.hpp"
 #include "check.hpp"
+#include "link/turn_timing.hpp"
 #include "session/call_control.hpp"
 #include "wire/control_frame.hpp"
 
 namespace ultra::session {
 
 using namespace harness;
+
+ULTRA_TEST(anEqualAddressFailsBeforeTheFirstJob) {
+    for (const bool reverse : {false, true}) {
+        const auto target = callsignOf(reverse ? "N15TJZU" : "W1AW");
+        for (const int attempts : {0, 1}) {
+            auto settings = settingsFor(reverse ? "W1AW" : "N15TJZU", 1);
+            settings.short_attempts = attempts;
+            CallControl control(settings);
+            CHECK(wire::hashCallsign(settings.me) == wire::hashCallsign(target));
+            control.call(target);
+            const auto refused = control.takeEvent();
+            CHECK(refused && refused->kind == CallEventKind::CallFailed &&
+                  refused->peer == wire::hashCallsign(target));
+            CHECK(control.state() == CallState::Idle && !control.nextJobAt());
+            control.advance(samplesFromMs(180'000));
+            CHECK(!control.takeEvent() && !control.nextJob() && !control.takeSetup());
+            control.call(callsignOf("VE2ABC"));
+            CHECK(control.state() == CallState::Calling && control.nextJobAt().has_value());
+        }
+    }
+}
 
 // A full exchange identifies both ends: the answerer by the caller's Connect, the caller by the
 // answer's ConnectAck (each carries its sender's callsign, which wire checks against its hash). A
@@ -160,12 +182,60 @@ ULTRA_TEST(aDisconnectCutShortKeysItsIdentAgainOnce) {
     c.a.control.hangUp();
     CHECK(c.a.control.takeJob().has_value());  // the Disconnect and its Ident
     const SampleTime cut = c.ack.end + 300'000;
-    c.a.control.sent(Sent{.frame_end = cut, .hears_again = cut + kDeafAfter, .whole = false});
+    // The Disconnect was heard. Its peer still waits out the promised Ident before returning
+    // its own. The retry must leave room for that entire turn.
+    const SampleTime planned = CallControl::disconnectKeyDownEnd(cut - 12'000);
+    c.a.control.sent(Sent{
+        .frame_end = cut, .hears_again = cut + kDeafAfter, .whole = false, .planned_end = planned});
     const auto next = c.a.control.nextJob();
     CHECK(next && next->kind == ControlJob::Ident);
-    CHECK(c.a.control.takeJob().has_value());
-    c.a.control.sent(Sent{.frame_end = cut + 1, .hears_again = cut + kDeafAfter, .whole = false});
+    const auto window = link::replyWindow(planned, kDeafAfter, kReplySlack);
+    const SampleTime free =
+        link::afterLatestAnswer(window, CallControl::longFrameSamples(), kMaxDeafAfter);
+    CHECK(c.a.control.nextJobAt() == free);
+    const auto retry = c.a.control.takeJob();
+    CHECK(retry && retry->not_before == free);
+    c.a.control.sent(Sent{.frame_end = free + 1, .hears_again = free + kDeafAfter, .whole = false});
     CHECK(!c.a.control.nextJob().has_value());
+}
+
+// A Connect still on the air can draw an answer after the call ends. The redial may have a
+// different peer and may already be queued when the report arrives.
+ULTRA_TEST(aRedialLeavesThePreviousConnectItsAnswerTurn) {
+    for (const bool early : {false, true}) {
+        Station a = stationOf("VE2ABC", 1);
+        a.control.call(callsignOf("W1AW"));
+        CHECK(a.control.takeJob().has_value());
+        const SampleTime end = CallControl::longFrameSamples();
+        const Sent sent{end, end + kDeafAfter};
+        if (!early) a.control.sent(sent);
+        a.control.hangUp();
+        a.control.call(callsignOf("K1ABC"));
+        if (early) a.control.sent(sent);
+        const auto window = link::replyWindow(end, kDeafAfter, kReplySlack);
+        const SampleTime free = link::afterLatestAnswer(window, end, kMaxDeafAfter);
+        CHECK(a.control.nextJobAt() == free);
+        const auto next = a.control.takeJob();
+        CHECK(next && next->not_before == free);
+    }
+}
+
+// The public Ident must agree with each callsign already known, even at a colliding hash.
+ULTRA_TEST(anIdentFromAHashTwinDoesNotRenewTheCall) {
+    Call c = connected();
+    const auto twin = callsignOf("N15TJZU");
+    CHECK(wire::hashCallsign(twin) == c.b.hash);
+    wire::ControlFrame frame{c.ack.frame.seq, c.b.hash, c.a.hash,
+                             wire::Ident{twin, callsignOf("VE2ABC")}};
+    const SampleTime start = c.ack.end + kDeafAfter;
+    c.a.control.heard(Heard{frame, start, CallControl::longFrameSamples()});
+    CHECK(c.a.control.lastPeerStart() == c.ack.start);
+    frame.body = wire::Ident{callsignOf("W1AW"), callsignOf("K1ABC")};
+    c.a.control.heard(Heard{frame, start, CallControl::longFrameSamples()});
+    CHECK(c.a.control.lastPeerStart() == c.ack.start);
+    frame.body = wire::Ident{callsignOf("W1AW"), callsignOf("VE2ABC")};
+    c.a.control.heard(Heard{frame, start, CallControl::longFrameSamples()});
+    CHECK(c.a.control.lastPeerStart() == start);
 }
 
 // A ConnectAck carries the station's callsign: queued while a closing Ident still waits, it

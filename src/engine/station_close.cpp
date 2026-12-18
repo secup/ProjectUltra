@@ -75,8 +75,7 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
     const SampleTime heard_end =
         session::CallControl::disconnectKeyDownEnd(heard.start + heard.samples);
     calls->dropDisconnect();
-    calls->holdJobsUntil(data_peer,
-                         link::replyNotBefore(heard_end, data_rx->timing().peer_deaf_after));
+    calls->holdJobsUntil(link::replyNotBefore(heard_end, data_rx->timing().peer_deaf_after));
     endClosing();
     return true;
 }
@@ -87,7 +86,7 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
 // 2bbb91b5: clearing it let a queued call key instead).
 bool StationCore::Impl::closingHolds(SampleTime decided_through) {
     if (!closing) return false;
-    if (decided_through > closing_until && acks_due.empty()) {
+    if (decided_through > closing_until && acks_due.empty() && keyed.empty()) {
         calls->dropDisconnect();
         endClosing();
     }
@@ -98,8 +97,8 @@ bool StationCore::Impl::closingHolds(SampleTime decided_through) {
 // closing call's held Disconnect never keys (closingHolds and closingHeard drop it), but a job
 // queued behind it (a redial) does (Codex on 0794985f).
 bool StationCore::Impl::jobsLeft() const {
-    if (!acks_due.empty()) return true;
-    return closing ? calls->jobsBesidesTeardown() : calls->nextJobAt().has_value();
+    if (!acks_due.empty() || !keyed.empty()) return true;
+    return closing ? calls->closingWork() : calls->nextJobAt().has_value();
 }
 
 }  // namespace ultra::engine

@@ -33,6 +33,7 @@ wire::Callsign callsignOf(const char* text) {
 
 StationSettings settingsFor(const char* callsign, std::uint64_t seed) {
     StationSettings settings{};
+    settings.short_attempts = 0;  // these timing oracles start with the long Connect
     settings.callsign = callsignOf(callsign);
     settings.keying.method = audio::KeyingMethod::Ptt;
     settings.keying.input_latency = kPeriod;  // a capture is delivered a period after it began
@@ -331,13 +332,15 @@ namespace {
 
 struct Redial {
     int rises = 0;               // PTT rising edges
-    int low_after_release = -1;  // periods PTT stayed down after the first key-down
+    int low_after_release = -1;  // periods PTT stayed down after the closing Ident
 };
 
-// A redials while keyed, so its new Connect is due when PTT falls; with `cancel` it hangs up
-// right after the period that starts at the release.
+// A cancels a signature, then redials during its closing Ident. The Ident solicits no reply,
+// so the redial really is due when PTT falls. Cancel it just after the release period.
 Redial redialThroughTheRelease(bool cancel) {
-    OnAir a(settingsFor("VE2ABC", 1));
+    StationSettings caller = settingsFor("VE2ABC", 1);
+    caller.short_attempts = 1;
+    OnAir a(caller);
     StationSettings quiet = settingsFor("W1AW", 2);
     quiet.take_calls = false;
     OnAir b(quiet);
@@ -345,7 +348,7 @@ Redial redialThroughTheRelease(bool cancel) {
     std::uint64_t noise = 7;
     Redial r;
     bool was = false;
-    for (std::size_t p = 0; p < 1100; ++p) {
+    for (std::size_t p = 0; p < 5000 && r.rises < 3; ++p) {
         const auto at = static_cast<SampleTime>(p) * static_cast<SampleTime>(kPeriod);
         capture(a, b, at, noise);
         capture(b, a, at, noise);
@@ -353,13 +356,13 @@ Redial redialThroughTheRelease(bool cancel) {
         a.transmit(at, ptt);
         b.transmit(at, b.core.period(b.heard, b.played));
         r.rises += ptt && !was ? 1 : 0;
-        if (ptt && r.rises == 1 && p % 100 == 0)
-            CHECK(a.core.hangUp() && a.core.call(callsignOf("W1AW")));
-        if (!ptt && was && r.low_after_release < 0) {
+        if (ptt && !was && r.rises == 1) CHECK(a.core.hangUp());
+        if (ptt && !was && r.rises == 2) CHECK(a.core.call(callsignOf("W1AW")));
+        if (!ptt && was && r.rises == 2) {
             r.low_after_release = 0;
             if (cancel) CHECK(a.core.hangUp());
         }
-        if (!ptt && r.rises == 1 && r.low_after_release >= 0) ++r.low_after_release;
+        if (!ptt && r.rises == 2 && r.low_after_release >= 0) ++r.low_after_release;
         was = ptt;
     }
     return r;
@@ -371,9 +374,9 @@ ULTRA_TEST(aRedialAfterAKeyDownDiesWithAHangUpInTheReleasePeriod) {
     // From Codex's review: PTT stays down for the period that starts at a release, and a hang-up
     // after that period must still stop a redial already due: session holds it until Playout can
     // key it. Not hung up, it keys after that one low period.
-    CHECK(redialThroughTheRelease(true).rises == 1);
+    CHECK(redialThroughTheRelease(true).rises == 2);
     const Redial kept = redialThroughTheRelease(false);
-    CHECK(kept.rises == 2 && kept.low_after_release == 1);
+    CHECK(kept.rises == 3 && kept.low_after_release == 1);
 }
 
 }  // namespace ultra::engine

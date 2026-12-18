@@ -156,7 +156,9 @@ ULTRA_TEST(aRedialWhileClosingReadsTheNewDescriptorLikeAFreshStation) {
     CHECK(a.core.sendFile(station_pair::fileOf(100, 7)));
     CHECK(a.core.call(station_pair::callsignOf("W1AW")));
     const SampleTime expiry = trained + samplesFromSeconds(rx::kPriorMemoryS);
-    while (!descriptorAfter(b, redial) && air.at < expiry) {
+    // History is queried at the descriptor's start. The burst containing it may finish after
+    // expiry, so allow its report to arrive and check the air time below.
+    while (!descriptorAfter(b, redial) && air.at < expiry + kMaxBurstSamples) {
         step(a, b, air, air.level);
         (void)fresh.core.period(b.heard, fresh.played);
         fresh.poll();

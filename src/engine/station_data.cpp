@@ -254,7 +254,8 @@ void StationCore::Impl::takeReports(SampleTime from) {
             calls->sent(session::Sent{
                 .frame_end = report.frame_end,
                 .hears_again = report.hears_again,
-                .whole = !report.first_missing && report.frame_end == report.planned_end});
+                .whole = !report.first_missing && report.frame_end == report.planned_end,
+                .planned_end = report.planned_end});
             if (job.control) {
                 StationEvent control_event{};
                 control_event.kind = StationEventKind::ControlSent;
@@ -279,14 +280,14 @@ void StationCore::Impl::takeReports(SampleTime from) {
     }
 }
 
-// The held burst's report: the Disconnect waits for its latest possible answer's end, plus the
-// peer's deaf-after and the guard (as SenderTurns::peerFreeBound, from the report's end).
+// The peer answers the descriptor's full span even if the renderer stops partway. A held
+// Disconnect waits for that answer and the peer's recovery, just as a continuing sender does.
 void StationCore::Impl::releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report) {
     if (!held_teardown || job.kind != KeyedJob::Kind::Data ||
         job.generation != held_teardown->generation)
         return;
     const link::ReplyWindow window =
-        link::replyWindow(report.frame_end, held_teardown->timing.my_deaf_after);
+        link::replyWindow(report.planned_end, held_teardown->timing.my_deaf_after);
     calls->retimeDisconnect(link::afterLatestAnswer(window, held_teardown->ack_samples,
                                                     held_teardown->timing.peer_deaf_after));
     held_teardown.reset();

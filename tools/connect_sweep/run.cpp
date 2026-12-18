@@ -146,8 +146,14 @@ void addReadings(const End& end, const Hearing& hearing, std::vector<TruthReadin
 RunResult runConnect(const Cell& cell, std::uint64_t seed) {
     const std::array<sim::StationConfig, 2> configs{stationConfig(radiosOf(cell), -1.0),
                                                     stationConfig(radiosOf(cell), 1.0)};
-    Station a(stationSettings("VE2ABC", configs[0], seed));
-    Station b(stationSettings("W1AW", configs[1], seed + 0x5EED));
+    // M2 counts one caller transmission per Connect attempt. Signatures and fallback belong
+    // to transfer_sweep's short-call trials, where the two legs are scored separately.
+    auto caller = stationSettings("VE2ABC", configs[0], seed);
+    auto answerer = stationSettings("W1AW", configs[1], seed + 0x5EED);
+    caller.short_attempts = 0;
+    answerer.short_attempts = 0;
+    Station a(caller);
+    Station b(answerer);
     const std::array<sim::PairConfig, 2> pairs{
         {{.from = 0, .to = 1, .snr_db = cell.snr_db, .fading = cell.fading},
          {.from = 1, .to = 0, .snr_db = cell.snr_db, .fading = cell.fading}}};

@@ -48,7 +48,9 @@ void checkHeldDisconnect(RungCode rung) {
     // CONNECT, the already playing burst and DISCONNECT.
     const auto mine = transmissions(caller);
     CHECK(mine.size() == 3 && caller.sent_at.size() == 3);
-    CHECK(peer.sent == 2);
+    CHECK(peer.sent == 3);  // ConnectAck, DATA ACK, closing Ident
+    CHECK(peer.controls_sent.size() == 2 &&
+          peer.controls_sent.back().control == session::ControlJob::Ident);
     if (mine.size() != 3 || caller.sent_at.size() != 3) return;
     const SampleTime end = caller.sent_at[1];
     // firstBurstStart finds the first nonzero sample. The burst may start in silence.

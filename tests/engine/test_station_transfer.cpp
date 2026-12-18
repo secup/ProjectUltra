@@ -17,6 +17,7 @@
 #include "check.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "session/call_control.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::engine {
@@ -36,9 +37,11 @@ ULTRA_TEST(aFileCrossesACleanChannel) {
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
     // One verdict per ACK window, each answering: A keyed its bursts and its Disconnect beside the
-    // call's Connect, and B keyed its ConnectAck and one ACK a burst.
+    // call's Connect, and B keyed its ConnectAck, one ACK a burst and a closing Ident.
     const std::ptrdiff_t acks = a.count(StationEventKind::AckHeard);
-    CHECK(acks >= 1 && acks == a.answered && acks == b.sent - 1);
+    CHECK(acks >= 1 && acks == a.answered && acks == b.sent - 2);
+    CHECK(b.controls_sent.size() == 2 &&
+          b.controls_sent.back().control == session::ControlJob::Ident);
     // A hung up once its file was acknowledged: B's call ends on A's Disconnect, well before its
     // link-lost timer could (180 s), and a received file is never a failure.
     CHECK(b.saw(StationEventKind::Disconnected) && !b.saw(StationEventKind::TransferFailed));
