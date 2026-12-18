@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <optional>
 
 #include "base/units.hpp"
 #include "link/arq.hpp"
 #include "link/turn_timing.hpp"
 #include "rx/data_shape.hpp"
+#include "sync/burst_places.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/ofdm_burst.hpp"
@@ -68,6 +70,23 @@ SampleTime chirpToEndSamples(Band band, RungCode rung) {
     if (const std::optional<rx::OfdmDataShape> data = ofdmData(band, rung))
         return full - static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, 1, true).lead);
     return full;
+}
+
+SampleTime anchorStart(const rx::FrameEvidence& evidence, Band band) {
+    if (evidence.acquired != rx::Acquired::Structure) return evidence.start;
+    const double anchor =
+        static_cast<double>(sync::anchorSamples(sync::ofdmChirp(phy::ofdmOf(band))));
+    return evidence.start - static_cast<SampleTime>(std::llround(anchor * evidence.clock_ratio));
+}
+
+rx::ReplyWindow chirplessWindow(Band band, SampleTime ack_end, SampleTime deaf_after,
+                                SampleTime input_latency) {
+    const link::ReplyWindow window = link::replyWindow(ack_end, deaf_after);
+    const tx::OfdmDescriptorShape descriptor = tx::ofdmDescriptorShape(phy::ofdmOf(band));
+    const auto lead =
+        static_cast<SampleTime>(tx::ofdmBurstLayout(descriptor.shape, 1, true, false).lead);
+    return {.from = window.earliest + lead + input_latency,
+            .to = window.latest + lead + input_latency};
 }
 
 std::size_t dataWindow(Band band, RungCode rung) {

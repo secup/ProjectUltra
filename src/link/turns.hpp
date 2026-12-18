@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -25,7 +26,19 @@ struct BurstPlan {
     SampleTime not_before;
     RungCode rung;
     bool mark;  // the chirp's mark: the parity of the sender's rung changes (link.md, Rung changes)
+    // The answer to the burst before this one was applied and said the receiver can find this one
+    // without its anchor (wire::AckWord::anchor_optional; link.md, The anchor). False on a call's
+    // first burst, after a missed or unusable answer (a resend included), and after one commanding
+    // the sender's own rung. The engine adds the floor (kChirplessFloorDb) before it drops the
+    // anchor.
+    bool anchor_optional = false;
 };
+
+// The lowest operating SNR (a rung's 10 % FER point on its carrier SNR curve, dB) at which a burst
+// may go without its anchor (link.md, The anchor). A station cannot tell a fading channel from a
+// flat one, so the floor is the worst channel class's: a rung passes only once every fading cell
+// of its acquisition study passes. None has yet, so no burst goes without its anchor.
+inline constexpr double kChirplessFloorDb = std::numeric_limits<double>::infinity();
 
 // A rung's window W, from its burst's length (the engine's, from tx's length function).
 using WindowRule = std::function<std::size_t(RungCode)>;
@@ -142,7 +155,8 @@ class SenderTurns {
     std::optional<RungCode> probation_;
     CapacityRule capacity_;
     bool mark_ = false;
-    int unheard_ = 0;  // windows in a row with no usable answer
+    int unheard_ = 0;               // windows in a row with no usable answer
+    bool anchor_optional_ = false;  // the last window's applied answer said so
     WindowRule window_for_;
     std::optional<ReplyWindow> window_;  // the burst on the air's, once its end is known
     AckFate fate_ = AckFate::NoWindow;

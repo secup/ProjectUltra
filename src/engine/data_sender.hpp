@@ -38,8 +38,10 @@ std::optional<wire::AckWord> ackWordOf(const rx::AckEvent& event);
 class DataSender {
    public:
     // `setup`: the caller's DataSetup; `me`: this station. The file goes in one transfer.
+    // `chirpless_floor_db`: StationSettings::chirpless_floor_db.
     DataSender(const session::DataSetup& setup, wire::StationHash me,
-               std::span<const std::uint8_t> file);
+               std::span<const std::uint8_t> file,
+               double chirpless_floor_db = link::kChirplessFloorDb);
     // SenderTurns holds a reference to arq_: a moved sender would plan against the source's
     // queue (Codex on v2-engine-data). Built in place.
     DataSender(const DataSender&) = delete;
@@ -97,7 +99,8 @@ class DataSender {
         RungCode rung = kNoRung;
         std::uint8_t epoch = 0;
         bool descriptor = false;
-        SampleTime chirp_lead = 0;  // the key-down's frames' first sample to its chirp
+        TraceAnchor anchor = TraceAnchor::None;
+        SampleTime chirp_lead = 0;  // the key-down's frames' first sample to its first frame
         std::vector<SentSlot> slots;
     };
     const SentBurst& lastBurst() const { return last_burst_; }
@@ -119,10 +122,12 @@ class DataSender {
     std::uint16_t base() const { return arq_.base(); }
 
    private:
-    void noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape);
+    void noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape,
+                   TraceAnchor anchor);
+    TraceAnchor anchorOf(const link::BurstPlan& plan) const;
     tx::TxFrame frameOf(std::uint16_t seq, const Rung& rung, const fec::Codec& codec) const;
-    wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots,
-                                    const fec::CodeSpec& code) const;
+    wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots, const fec::CodeSpec& code,
+                                    bool anchored) const;
 
     link::ArqSender arq_;
     std::unique_ptr<link::SenderTurns> turns_;  // holds arq_
@@ -131,6 +136,7 @@ class DataSender {
     wire::StationHash me_;
     wire::StationHash peer_;
     Band band_;  // the call's (session::DataSetup::band)
+    double chirpless_floor_db_;
     SentBurst last_burst_;
     TraceDisposition disposition_ = TraceDisposition::None;
 };

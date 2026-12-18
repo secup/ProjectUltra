@@ -12,6 +12,7 @@
 #include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "engine/controller_side.hpp"
+#include "engine/data_geometry.hpp"
 #include "engine/ofdm_wishes.hpp"
 #include "link/arq.hpp"
 #include "link/file_stream.hpp"
@@ -130,6 +131,13 @@ class DataReceiver {
     void closeCall() { closing_ = true; }
     const link::PeerTiming& timing() const { return timing_; }
 
+    // The ACK this station sent ended at `ack_end` (its announced end, air): the next OFDM burst's
+    // expectation searches its reply window for the burst without its anchor (chirplessWindow;
+    // rx.md, OFDM bursts without the anchor), until a burst closes.
+    void ackSent(SampleTime ack_end, SampleTime input_latency) {
+        reply_window_ = chirplessWindow(band_, ack_end, timing_.my_deaf_after, input_latency);
+    }
+
     link::FileAssembler::Status status() const { return file_.status(); }
     std::span<const std::uint8_t> file() const { return file_.file(); }
 
@@ -167,6 +175,7 @@ class DataReceiver {
     bool closing_ = false;
     double burst_clock_ratio_ = 1.0;   // the closing burst's, read by the commander's BurstLength
     std::uint32_t bursts_closed_ = 0;  // the call trace's rx_burst
+    std::optional<rx::ReplyWindow> reply_window_;  // the last ACK's, until a burst closes
     // The burst being read: its events (rx reports them in order, all at one shape), and whether a
     // member decoded but wire refused it (rate then counts it as not decoded).
     std::vector<rx::RxEvent> burst_;

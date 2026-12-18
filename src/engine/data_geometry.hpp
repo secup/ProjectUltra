@@ -53,6 +53,18 @@ SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members);
 // precursor (tx::OfdmBurstLayout::lead) comes before it.
 SampleTime chirpToEndSamples(Band band, RungCode rung);
 
+// Where a heard burst's anchor starts, or would have: rx's evidence.start is its chirp's first
+// sample, or for a burst found by its structure (no anchor) its descriptor's. Less the anchor it
+// went without, at the burst's clock ratio, the anchored burst's length gives its end (link.md,
+// The anchor).
+SampleTime anchorStart(const rx::FrameEvidence& evidence, Band band);
+
+// Where the next burst's descriptor may start if it comes without its anchor: the reply window of
+// the ACK this station sent, ending at `ack_end` (link::replyWindow, at this station's
+// `deaf_after`), past the band filter's lead, in stream samples (`input_latency` after the air).
+rx::ReplyWindow chirplessWindow(Band band, SampleTime ack_end, SampleTime deaf_after,
+                                SampleTime input_latency);
+
 // link's window at `rung`: the largest W <= link::kMaxWindow whose burst stays within
 // kMaxBurstSamples, the same at both ends (it reads no station's keying). A rung the band carries
 // fits one member, so the window is at least 1.

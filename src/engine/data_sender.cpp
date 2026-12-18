@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <vector>
@@ -11,6 +12,7 @@
 #include "link/file_stream.hpp"
 #include "link/stream_piece.hpp"
 #include "phy/ofdm.hpp"
+#include "rate/decode_odds.hpp"
 #include "rx/data_shape.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
@@ -24,6 +26,14 @@ namespace ultra::engine {
 
 namespace {
 
+// A rung's operating SNR (link.md, The anchor): its 10 % FER point, where its carrier SNR curve's
+// decode odds are 9 (x50 + width ln 9). NaN for a rung without a curve.
+double operatingSnrDb(RungCode rung) {
+    const std::optional<rate::DecodeCurve> curve = rate::carrierCurve(rung);
+    if (!curve) return std::nan("");
+    return curve->x50 + curve->width * std::log(9.0);
+}
+
 sync::ChirpOrder orderOf(bool mark) {
     return mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown;
 }
@@ -36,13 +46,14 @@ std::size_t capacityOf(Band band, RungCode rung) {
 }  // namespace
 
 DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
-                       std::span<const std::uint8_t> file)
+                       std::span<const std::uint8_t> file, double chirpless_floor_db)
     : arq_(1),
       data_key_(wire::dataKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       me_(me),
       peer_(setup.peer),
-      band_(setup.band) {
+      band_(setup.band),
+      chirpless_floor_db_(chirpless_floor_db) {
     assert(setup.role == session::CallRole::Caller);
     for (link::StreamPiece& piece : link::cutFile(file, capacityOf(band_, setup.first_rung)))
         arq_.push(std::move(piece));
@@ -57,10 +68,10 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
 }
 
 // The burst's descriptor (wire.md, The descriptor): frames is W, the burst's slot count (every
-// burst fills its slots with repeats); codewords counts a member's air in 648-bit codewords; the
-// anchor is full until chirpless bursts exist (S7).
+// burst fills its slots with repeats); codewords counts a member's air in 648-bit codewords;
+// full_anchor whether the anchor heads it.
 wire::ControlFrame DataSender::descriptorOf(RungCode rung, std::size_t slots,
-                                            const fec::CodeSpec& code) const {
+                                            const fec::CodeSpec& code, bool anchored) const {
     return {.seq = 0,
             .from = me_,
             .to = peer_,
@@ -68,9 +79,20 @@ wire::ControlFrame DataSender::descriptorOf(RungCode rung, std::size_t slots,
                 .frames = static_cast<std::uint8_t>(slots),
                 .codewords = static_cast<std::uint8_t>(code.air_bits / wire::kCodewordAirBits),
                 .rung = rung,
-                .full_anchor = true,
+                .full_anchor = anchored,
                 .window_base = static_cast<std::uint16_t>(arq_.origin() & wire::kWindowBaseMask),
                 .move_epoch = arq_.epoch()}};
+}
+
+// The anchor rule (link.md, The anchor): an OFDM burst goes without its anchor only when the
+// answer to the burst before it was applied and said so, and its rung operates at or above the
+// floor. Every other burst - a call's first, a resend, one after a missed or unusable answer -
+// keeps it.
+TraceAnchor DataSender::anchorOf(const link::BurstPlan& plan) const {
+    if (!plan.anchor_optional) return TraceAnchor::Kept;
+    // NaN (no curve) fails the comparison: the anchor stays.
+    if (!(operatingSnrDb(plan.rung) >= chirpless_floor_db_)) return TraceAnchor::BelowFloor;
+    return TraceAnchor::Omitted;
 }
 
 std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
@@ -85,26 +107,30 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     job.shape = ofdm ? tx::TxShape::OfdmBurst : tx::TxShape::RobustBurst;
     job.rung = rung.code;
     job.band = band_;
+    const TraceAnchor anchor = ofdm ? anchorOf(*plan) : TraceAnchor::None;
     if (ofdm) {
+        job.anchored = anchor != TraceAnchor::Omitted;
         job.descriptor_air =
-            tx::ofdmDescriptorAir(descriptorOf(rung.code, plan->seqs.size(), code));
+            tx::ofdmDescriptorAir(descriptorOf(rung.code, plan->seqs.size(), code, job.anchored));
     }
     job.order = orderOf(plan->mark);
     for (const std::uint16_t seq : plan->seqs)
         job.frames.push_back(frameOf(seq, rung, codec));
     noteBurst(*plan,
-              ofdm ? phy::ofdmShape(phy::ofdmOf(band_), rung.code, code.air_bits) : std::nullopt);
+              ofdm ? phy::ofdmShape(phy::ofdmOf(band_), rung.code, code.air_bits) : std::nullopt,
+              anchor);
     return job;
 }
 
 // The burst as the trace reports it: each slot's unwrapped seq and stream interval, a repeat
-// marked; an OFDM burst's chirp follows the band filter's precursor (tx's layout), a robust
-// burst's starts its audio.
-void DataSender::noteBurst(const link::BurstPlan& plan,
-                           const std::optional<phy::OfdmShape>& shape) {
+// marked; an OFDM burst's first frame (its chirp, or its descriptor without one) follows the band
+// filter's precursor (tx's layout), a robust burst's starts its audio.
+void DataSender::noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape,
+                           TraceAnchor anchor) {
     last_burst_.rung = plan.rung;
     last_burst_.epoch = arq_.epoch();
     last_burst_.descriptor = shape.has_value();
+    last_burst_.anchor = anchor;
     last_burst_.chirp_lead =
         shape ? static_cast<SampleTime>(tx::ofdmBurstLayout(*shape, plan.seqs.size(), true).lead)
               : 0;
@@ -127,11 +153,13 @@ std::optional<DataSender::Ahead> DataSender::ahead() const {
     const fec::CodeSpec code = rx::ofdmDataCode(rung);
     const fec::Codec codec(code);
     // The descriptor names W frames, as nextJob's does: every OFDM burst fills its W slots
-    // (repeats pad it), which theNextBurstIsTheOneRenderedAhead pins.
+    // (repeats pad it), which theNextBurstIsTheOneRenderedAhead pins. Its anchor waits on the
+    // answer, so the head is rendered with one: a burst that then goes without it renders its
+    // descriptor frame when keyed (its members are the ones kept).
     Ahead out{.rung = rung.code,
               .order = orderOf(turns_->mark()),
               .descriptor_air = tx::ofdmDescriptorAir(
-                  descriptorOf(rung.code, dataWindow(band_, rung.code), code)),
+                  descriptorOf(rung.code, dataWindow(band_, rung.code), code, true)),
               .frames = {}};
     for (const std::uint16_t seq : turns_->ahead())
         out.frames.push_back(frameOf(seq, rung, codec));

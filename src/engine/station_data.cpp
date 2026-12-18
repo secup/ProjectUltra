@@ -152,7 +152,9 @@ void StationCore::Impl::installSetups(SampleTime from) {
         data_cfo_hz = frame != control_cfo.end() ? frame->second : 0.0;
         last_evidence = setup->peer_frame_start;
         if (setup->role == session::CallRole::Caller) {
-            if (file_to_send) data_tx = std::make_unique<DataSender>(*setup, me, *file_to_send);
+            if (file_to_send)
+                data_tx = std::make_unique<DataSender>(*setup, me, *file_to_send,
+                                                       settings.chirpless_floor_db);
             file_to_send.reset();
             continue;
         }
@@ -266,6 +268,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
         } else {
             releaseTeardown(job, report);
             reportData(job, report, from);
+            reportAck(job, report);
             if (job.kind == KeyedJob::Kind::Ack) traceKeyDown(job, report);
         }
         StationEvent sent_event{};

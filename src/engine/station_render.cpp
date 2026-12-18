@@ -30,7 +30,7 @@ void StationCore::Impl::renderAhead() {
                        rx::ofdmDataCode(*rungOfCode(ahead->rung)).air_bits);
     if (!shape) return;
     const phy::OfdmTables tables = phy::ofdmTables(*shape);
-    render_cache.prepareHead(tables, ahead->descriptor_air, ahead->order);
+    render_cache.prepareHead(tables, ahead->descriptor_air, ahead->order, true);
     for (std::size_t k = 0; k < members; ++k)
         render_cache.prepare(tables, ahead->rung, ahead->frames[k].air);
 }

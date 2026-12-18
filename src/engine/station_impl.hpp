@@ -145,6 +145,7 @@ struct StationCore::Impl {
     void flushRequests();
     std::optional<RxItem> receiverApply(const ReceiverRequest& request);
     void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
+    void reportAck(const KeyedJob& job, const audio::KeyDownReport& report);
     void submitData(SampleTime from, SampleTime take_until);
     void renderAhead();
     void checkLinkLost(SampleTime decided_through);

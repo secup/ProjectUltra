@@ -85,4 +85,19 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
     request(std::move(next));
 }
 
+// An ACK that said anchor_optional left the air: the next burst may come without its anchor, in
+// the ACK's reply window, which the receiver searches from now on (rx.md, OFDM bursts without the
+// anchor). After any other ACK the sender keeps its anchor, and nothing is searched.
+void StationCore::Impl::reportAck(const KeyedJob& job, const audio::KeyDownReport& report) {
+    if (job.kind != KeyedJob::Kind::Ack || !job.word.anchor_optional || !data_rx ||
+        job.generation != data_generation)
+        return;
+    data_rx->ackSent(report.planned_end, settings.keying.input_latency);
+    ReceiverRequest next{};
+    next.kind = ReceiverRequest::Kind::Expectation;
+    next.expectation = data_rx->expectation();
+    next.from = step_from;
+    request(std::move(next));
+}
+
 }  // namespace ultra::engine

@@ -218,6 +218,7 @@ MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
 
 std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome& outcome) {
     const std::vector<rx::RxEvent> events = std::exchange(burst_, {});
+    reply_window_.reset();  // answered, or not: the window was that burst's
     const std::vector<bool> refused = std::exchange(refused_, {});
     outcome.settled = settlementOf(events, refused, ++bursts_closed_, input_latency);
     // An OFDM burst opens with its descriptor's verdict; the rung is its members' (M5 S3).
@@ -232,8 +233,9 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
             const RungCode rung = events.front().descriptor->rung;
             const rx::FrameEvidence& chirp = events.front().evidence;
             burst_clock_ratio_ = chirp.clock_ratio;
-            static_cast<void>(commander_.burst(
-                chirp.start - input_latency, chirp.chirp_order == sync::ChirpOrder::DownUp, rung));
+            static_cast<void>(commander_.burst(anchorStart(chirp, band_) - input_latency,
+                                               chirp.chirp_order == sync::ChirpOrder::DownUp,
+                                               rung));
             settle(rung, false);
             outcome.scripted = wishes_.descriptorOnly(commander_, rung);
             side_.commanded(commander_.ackRung());
@@ -247,8 +249,9 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const rx::FrameEvidence& chirp = events.front().evidence;
     burst_clock_ratio_ = chirp.clock_ratio;
     const RungCode highest = commander_.highestNamed();  // before the burst moves the commander
-    const std::optional<SampleTime> end = commander_.burst(
-        chirp.start - input_latency, chirp.chirp_order == sync::ChirpOrder::DownUp, proven);
+    const std::optional<SampleTime> end =
+        commander_.burst(anchorStart(chirp, band_) - input_latency,
+                         chirp.chirp_order == sync::ChirpOrder::DownUp, proven);
     // No end: the mark named no burst and no DATA decoded. rx read the chirp at its best guess of
     // a shape, which says nothing of the sender's rung; weighed, it could queue a command that a
     // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
@@ -374,14 +377,16 @@ rx::OfdmBurstExpectation DataReceiver::ofdmBurstExpectation(RungCode rung, bool 
         .to = me_,
         .order = mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown,
         .accepts = {},
-        .reducer = reducer_};
+        .reducer = reducer_,
+        .reply_window = reply_window_};
 }
 
 SampleTime DataReceiver::openBurstAnswerBound(SampleTime input_latency) const {
     if (burst_.empty()) return 0;
-    // The heard burst's first event, its anchor: the peer's lead is already behind it, and from it
-    // the burst ends within the longest RF burst (kMaxBurstSamples, not the wall span).
-    const SampleTime start = burst_.front().evidence.start - input_latency;
+    // The heard burst's first event, its anchor (or where it would start): the peer's lead is
+    // already behind it, and from it the burst ends within the longest RF burst
+    // (kMaxBurstSamples, not the wall span).
+    const SampleTime start = anchorStart(burst_.front().evidence, band_) - input_latency;
     return link::replyNotBefore(start + kMaxBurstSamples, timing_.peer_deaf_after);
 }
 

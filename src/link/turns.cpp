@@ -29,7 +29,8 @@ std::optional<BurstPlan> SenderTurns::next(SampleTime now) {
     return BurstPlan{.seqs = std::move(seqs),
                      .not_before = std::max(now, free_at_),
                      .rung = rung_,
-                     .mark = mark_};
+                     .mark = mark_,
+                     .anchor_optional = anchor_optional_};
 }
 
 SampleTime SenderTurns::peerFreeBound(SampleTime ack_samples) const {
@@ -56,6 +57,8 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
         return false;  // no window open: another window's event, or a duplicate
     }
     free_at_ = replyNotBefore(ack_end, timing_.peer_deaf_after);
+    // Only an applied answer speaks for the next burst's acquisition.
+    anchor_optional_ = false;
     if (!arq_.onAck(word)) {
         fate_ = AckFate::Unusable;
         arq_.onNoAck();  // unusable: the window is closed all the same
@@ -72,6 +75,7 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
         return true;
     }
     fate_ = AckFate::Applied;
+    anchor_optional_ = word.anchor_optional;
     unheard_ = 0;
     probation_.reset();
     // The peer heard us and moved the call (a fade at an up step ends in a command back).
@@ -117,6 +121,7 @@ void SenderTurns::missed(SampleTime ack_samples) {
     assert(window_.has_value());  // sent() reported the burst's end first
     if (!window_ || !arq_.awaitingAck()) return;
     const ReplyWindow window = *window_;
+    anchor_optional_ = false;
     arq_.onNoAck();
     unheard();
     // An ACK keyed at the window's latest start may have failed its check: its sender is deaf

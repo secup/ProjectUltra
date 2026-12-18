@@ -107,7 +107,7 @@ ULTRA_TEST(theNextBurstIsTheOneRenderedAhead) {
     CHECK(found.has_value());
     if (!found) return;
     const phy::OfdmTables& tables = *found;
-    cache.prepareHead(tables, ahead->descriptor_air, ahead->order);
+    cache.prepareHead(tables, ahead->descriptor_air, ahead->order, true);
     for (const tx::TxFrame& frame : ahead->frames)
         cache.prepare(tables, ahead->rung, frame.air);
     const std::size_t rendered = cache.renders();

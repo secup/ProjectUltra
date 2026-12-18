@@ -17,6 +17,7 @@
 #include "engine/call_trace.hpp"
 #include "engine/ofdm_wishes.hpp"
 #include "fec/codec.hpp"
+#include "link/turns.hpp"
 #include "rate/ofdm_controller.hpp"
 #include "rx/decode_work.hpp"
 #include "rx/read_budget.hpp"
@@ -113,8 +114,7 @@ struct StationSettings {
     // answerLateness charges the longer of R and the key-up. 0, the default, renders at once.
     SampleTime render_bound = 0;
     // The call trace's room (call_trace.hpp): 0, off, records nothing. A tool sizes it for what it
-    // drains between takeTraces calls; a record that finds it full is lost and latches
-    // traceOverflowed.
+    // drains between takeTraces calls; a record finding it full is lost, latching traceOverflowed.
     std::size_t trace_capacity = 0;
     // This platform's decode costs (docs/design/engine.md, Decode costs): rx runs a member's
     // alternate CFO read and its re-read only while they fit its budget. The default costs
@@ -134,10 +134,12 @@ struct StationSettings {
     // The operator's band (session::CallSettings::band): every call this station makes or answers
     // runs on it. Wide only until a 500 Hz call is built (engine.md, The 500 Hz call).
     Band band = Band::Wide;
-    // The operator's data rung for its calls (session::CallSettings::data_rung), kNoRung or a rung
-    // of the catalog: a call's Connect forces it on the answerer. kNoRung, the default: the
-    // answerer picks on the Connect's reading.
+    // The operator's data rung (session::CallSettings::data_rung), kNoRung or a catalog rung: a
+    // call's Connect forces it on the answerer; with kNoRung, the default, it picks on its reading.
     RungCode data_rung = kNoRung;
+    // The lowest rung operating SNR at which an OFDM burst may drop its anchor when the answer says
+    // so (link.md, The anchor): the production floor unless a test sets its own (-inf: any rung).
+    double chirpless_floor_db = link::kChirplessFloorDb;
     // Short calls tried before the full Connect series (session::CallSettings::short_attempts):
     // 0 until the signature detector is gated.
     int short_attempts = 0;

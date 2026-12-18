@@ -41,9 +41,9 @@ class OfdmRenderCache {
     // Renders and keeps a member before its burst is assembled (a frame planned ahead).
     void prepare(const phy::OfdmTables& tables, RungCode rung, std::span<const std::uint8_t> air);
     // Renders and keeps a burst's head ahead: the anchor in `order` with `descriptor` (not
-    // empty) on the geometry of `tables`.
+    // empty) on the geometry of `tables`, or the descriptor alone when not `anchored`.
     void prepareHead(const phy::OfdmTables& tables, std::span<const std::uint8_t> descriptor,
-                     sync::ChirpOrder order);
+                     sync::ChirpOrder order, bool anchored);
 
     double peak() const { return peak_; }
 
@@ -61,6 +61,7 @@ class OfdmRenderCache {
         std::size_t carriers;
         std::uint8_t rung;  // a member's, or a head without a descriptor's; kNoRung's otherwise
         sync::ChirpOrder order;
+        bool anchored;                  // a head's: whether it carries the anchor
         std::vector<std::uint8_t> air;  // the member's, or the head's first frame's
         bool operator==(const Key&) const = default;
     };
@@ -73,7 +74,7 @@ class OfdmRenderCache {
     template <class Render>
     const OfdmFrameOnAir& frame(const Key& key, Render render);
     static Key headKey(const phy::OfdmTables& tables, RungCode rung,
-                       std::span<const std::uint8_t> first, sync::ChirpOrder order);
+                       std::span<const std::uint8_t> first, sync::ChirpOrder order, bool anchored);
     static Key memberKey(const phy::OfdmTables& tables, RungCode rung,
                          std::span<const std::uint8_t> air);
 
