@@ -848,8 +848,9 @@ None of this costs pinned bits in M5 either (Windows, on the known-bit decodes):
 
 A transfer's stream is a sequence of items: messages, files, and the caller's callsign. Each item
 is its header, then its content:
-- bytes 0-3: the content length in bits 0-23; bit 31, compressed; bit 30, another item follows;
-  bits 24-27, the item kind; bits 28-29 zero;
+- bytes 0-3: the content length in bits 0-23; bit 31, compressed; bit 30, "more": this content
+  continues in the next item (the next chunk of the same message or file); bits 24-27, the item
+  kind; bits 28-29 zero;
 - bytes 4-7: CRC-32C of the content as sent;
 - bytes 8-11, only when compressed: the original length.
 
@@ -948,10 +949,20 @@ Rules:
     US 97.119(b)(3) allows identifying in the data emission). Anyone with the spec reads it: DATA's
     whitening is keyed by plain head bytes, and only the CRC needs the call's key. The public
     spread Ident stays for a station that only keys ACKs, and for closing.
-- **Unknown size** (a TNC stream, typed text): `payload_bytes` is 0, and each chunk the app hands
-  down is its own item, compressed alone. Since "another item follows" cannot predict future input,
-  such a stream sets it on every chunk and ends with an empty item (length 0, kind 0, the bit
-  clear) when the app closes the stream (Codex).
+- **"More" is the content's bit, not the stream's** (Mac, Windows). A finite item clears it. A
+  chunked content (a TNC stream, typed text: `payload_bytes` 0, each chunk the app hands down its
+  own item, compressed alone) sets it on every chunk, since no chunk can predict future input, and
+  ends with the terminator: an empty kind-0 item with "more" clear, sent when the app closes the
+  stream (Codex). The rule has one reading:
+  - an empty kind-0 item with "more" clear right after an item with "more" set is the
+    terminator: it ends that content and delivers nothing;
+  - any other item is content and is delivered, a lone empty item included (a real empty file or
+    message);
+  - only kind 0 may set "more", and the item after a set "more" must be kind 0 (the same content's
+    next chunk or its terminator); anything else fails the item.
+  - The stream encodes only two of the four endings Codex named, the empty file and the host's
+    end; "no mail queued" and "yielding the turn" are link events, never stream bytes (Turn
+    hand-over).
 
 ### The first rung (M5)
 
@@ -990,8 +1001,14 @@ holding the turn).
 
 - **Announced at the call.** Each station's call frame carries the payload it has queued for the
   other: the caller's Connect or ShortConnect, the callee's ConnectAck or ShortConnectAck.
-- **The grant is TurnOver, and it replaces the Disconnect on every call.** A sender that heard its
-  transfer's final Ack keys TurnOver where it keys its Disconnect today, with:
+- **The yield** (Mac). A sender yields when its queue is empty after an acknowledged burst,
+  whatever the last item's "more" says: a host that keeps its socket open after "K?" still lets
+  the peer reply, and a finite batch per turn with the host left open falls out of the same rule.
+  Input that arrives after the burst goes in the next turn. A content left open ("more" set) stays
+  open across turns: the receiver holds it undelivered until its terminator, and the delivery
+  record and the expansion cap span the turns.
+- **The grant is TurnOver, and it replaces the Disconnect on every call.** A sender that yields
+  keys TurnOver where it keys its Disconnect today, with:
   - `return_rung`: the rung it wants the peer's first burst at, as the next receiver: the sized
     pick on the peer's announced payload, read on the latest SNR of the peer's signal (its call
     frame's chirp as `connectPick` reads it, then its tone ACKs if rx can read a usable SNR from
@@ -1014,10 +1031,19 @@ holding the turn).
   A sender that never heard its final Ack holds the turn: it re-sends as today, and the peer, which
   holds no grant, only answers.
 - **The peer's answer to Turn.** A station keys only after it decodes the TurnOver: its first burst
-  if it has items (announced, or queued during the call), else its closing Ident. Today that Ident
-  follows the Disconnect anyway, so a call with nothing to return costs the same air as today. The
-  grantee is then the sender, with link's rules unchanged; one rate controller per direction, each
-  keeping its evidence across turns. The turns alternate while either side has items.
+  if it has items (announced, or queued during the call); else, with its host's stream closed
+  (no content open, the operator's batch done), its closing Ident, which ends the call as the
+  Disconnect does today, so a call with nothing to return costs the same air as today; else (its
+  host still open) a TurnOver handing the turn back. The grantee is then the sender, with link's
+  rules unchanged; one rate controller per direction, each keeping its evidence across turns. The
+  turns alternate while either side has items.
+- **Idle** (Mac, Windows). A station granted a turn with nothing queued hands it back once. After
+  one empty round each way the call is idle, and the last granter holds the turn: it sends as soon
+  as its host queues data, else it grants again at a bounded interval, the peer's identification
+  due time (Identify, below), so the grant that lets the peer identify is also its chance to
+  speak. No empty grant is ever answered by another empty grant past that round. An idle call
+  ends after the idle timeout, an operator setting (default to be set with the app), by the
+  holder's closing Ident. A lost first grant is the bounded grant's span (below).
 - **The granter listens.** From its TurnOver's end the granter holds a data receiver for the peer's
   return (engine, Windows) and hears, in order of what it may be:
   - the peer's Ident: the call ends (each side has identified);
