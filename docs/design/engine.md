@@ -804,11 +804,23 @@ the operator entered the rig's rating, warns; it never holds the sender.
 
 - **The meter** (`DutyMeter`, read through `StationCore::duty()`): the fraction of the last
   `duty_window` samples (five minutes by default, a heatsink's time scale and how rigs are rated)
-  the station's audio was on the air. Each key-down counts from its frames' first sample to its
-  last (`KeyDownReport::frame_start` to `frame_end`): on SSB the PA dissipates only while there is
-  audio to send, so a keyed relay with no audio is not counted. Control reads it at each step: the
-  key-downs reported, and the one still on the air (`Playout::framesOnAir`, its frames' start and,
-  once played, end), so the reading follows a burst as it goes. Counting a burst only at its
+  the station's audio was on the air. Each key-down counts the audio its radio radiates
+  (`KeyDownReport::on_air_start` to `on_air_end`): the frames, and before them the lead-in a VOX
+  does not swallow (past its attack, counted from the tone's first sample, so its rising ramp
+  counts, conservatively), which a render wait lengthens; a PTT lead whole. A VOX stays keyed
+  through its hang: a key-down whose lead starts inside the last one's hang, or at its release,
+  continues that key and radiates from its first sample, its attack spent (or still running) from
+  where the key began (Codex on #359: counting a second attack under-metered a redial by one attack
+  and missed its `KeyDownTooLong`). The boundary is the radio model's (`sim::Keying`: audio at the
+  release sample holds the key); a ramp's zero sample can move the radio's own edge by a sample,
+  and such ties keep the key, so the meter counts the longer span, never the shorter. On SSB the PA
+  dissipates only while there is audio to send, so a keyed relay with no audio is not counted:
+  the PTT command and relay lead, the VOX hang and the PTT tail. The longest single key-down
+  (`KeyDownTooLong`) is that span too: the 19 s that sets the window is the nominal rendered
+  burst (link.md, Window), not the PA's on-time, which is the operator's rating against this.
+  Control reads it at each step: the key-downs reported, and the one still on the air
+  (`Playout::onAir`, the same start and, once played, end), so the reading follows a burst as it
+  goes. Counting a burst only at its
   report let the reading fall below a limit in every burst's middle and the warning flap once per
   turn. It is read once the card has played the period it reads to (after `Playout::period`
   Inline; under Threads the card position is published after its period), so a reading never
@@ -818,7 +830,8 @@ the operator entered the rig's rating, warns; it never holds the sender.
 - **The limit** (`StationSettings::duty_limit`, none by default): a fraction of the window and a
   longest single key-down. With it set, `DutyExceeded` fires when the reading goes past the
   fraction and `DutyCleared` when it comes back to it or under, each carrying the reading;
-  `KeyDownTooLong` fires for each key-down whose audio ran longer than the longest. No limit by
+  `KeyDownTooLong` fires for each key-down whose audio ran longer than the longest, at its
+  radiated span's end. No limit by
   default because the operator's power is the real control: data runs at about half power, where
   a PA rated 50 % at full power runs near continuously, and a file transfer keys at about 90 %, so
   a default limit would fire on every transfer and teach operators to ignore it.
@@ -831,6 +844,12 @@ Tested by `test_duty_meter` (the window's arithmetic, the playing key-down count
 `test_station_duty`: a transfer of four full bursts over a 40 s window reads above 80 % and nothing
 warns with no limit; a 50 % limit warns once while the file goes and clears once after it, and the
 sender keys exactly as without one; a longest of 10 s reports every DATA burst and nothing else.
+`test_playout_stream` pins the radiated span under VOX: a render wait's tone past the attack
+counted, the live span equal to the report's, and a lead-in cut before the attack ran out
+counting nothing; `test_playout_vox`, against `sim::Keying` fed the very air played, a lead at the
+hang's last keyed sample or at its release radiating whole and one a sample past it losing the
+attack again, at two output latencies, a ramp's zero at the release never shortening the metered
+span, and an unspent attack carried into the next key-down.
 
 ## Invariants
 

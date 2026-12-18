@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "audio/playout.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
@@ -106,6 +107,39 @@ ULTRA_TEST(aKeyDownPastTheLimitsLongestIsReported) {
     CHECK(limited.delivered && limited.key_downs == free.key_downs);
     CHECK(limited.data_bursts > 1 && limited.too_long == limited.data_bursts);
     CHECK(limited.exceeded == 0);
+}
+
+// A VOX radio stays keyed through its hang: a call hung up and redialled at once keys its second
+// Connect inside the first one's hang, and the radio radiates it from its first sample (Codex on
+// #359: the meter took a second attack off it and missed its KeyDownTooLong). The span reported
+// is the air's: silent just before it (the hang), its lead audible from its first samples, and
+// its end the key-down's.
+ULTRA_TEST(aRedialInsideTheVoxHangIsMeteredWhole) {
+    StationSettings settings = settingsFor("VE2ABC", 41);
+    settings.keying.method = audio::KeyingMethod::Vox;
+    settings.keying.vox_attack = 4800;
+    settings.keying.vox_hang = 24000;
+    settings.duty_window = SampleTime{120} * 48'000;
+    settings.duty_limit = DutyLimit{.fraction = 1.0, .longest = 356'000};
+    Station a(settings);
+    Station b(settingsFor("K9XYZ", 43));  // not the station called: nothing answers
+    CHECK(a.core.call(callsignOf("W1AW")));
+    Air air{0, 11, 22, kQuiet};
+    for (int p = 0; p < 199; ++p)
+        step(a, b, air, air.level);
+    CHECK(a.core.hangUp());
+    CHECK(a.core.call(callsignOf("K1ABC")));
+    while (a.sent < 2 && air.at < SampleTime{60} * 48'000)
+        step(a, b, air, air.level);
+    CHECK(a.sent == 2 && a.too_long.size() == 1);
+    if (a.too_long.size() != 1) return;
+    const StationEvent& second = a.too_long.front();
+    const SampleTime start = second.at - second.key_down;
+    CHECK(a.airAt(start - 1) == 0.0F);  // the hang: keyed, nothing to radiate
+    CHECK(a.airAt(start) != 0.0F || a.airAt(start + 1) != 0.0F);
+    // The key-down's last sample closes its ramp at zero; the one before it is the last audible.
+    CHECK(a.airAt(second.at - 2) != 0.0F && a.airAt(second.at - 1) == 0.0F &&
+          a.airAt(second.at) == 0.0F);
 }
 
 }  // namespace ultra::engine

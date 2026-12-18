@@ -12,18 +12,18 @@
 namespace ultra::engine {
 
 void StationCore::Impl::meterKeyDown(const audio::KeyDownReport& report) {
-    duty_meter.keyed(report.frame_start, report.frame_end);
-    const SampleTime length = report.frame_end - report.frame_start;
+    duty_meter.keyed(report.on_air_start, report.on_air_end);
+    const SampleTime length = report.on_air_end - report.on_air_start;
     if (!settings.duty_limit || length <= settings.duty_limit->longest) return;
     StationEvent event{};
     event.kind = StationEventKind::KeyDownTooLong;
-    event.at = report.frame_end;
+    event.at = report.on_air_end;
     event.key_down = length;
     emit(event);
 }
 
 void StationCore::Impl::readDuty(SampleTime now) {
-    const audio::Playout::FramesOnAir on_air = playout.framesOnAir();
+    const audio::Playout::OnAir on_air = playout.onAir();
     const std::optional<DutyMeter::Span> playing =
         on_air.start < 0 ? std::nullopt
                          : std::optional(DutyMeter::Span{.start = on_air.start, .end = on_air.end});
