@@ -993,8 +993,11 @@ call start at a measured rung.
     side weighs, announced erasures kept at 0. A member without a carrier SNR casts no vote across,
     never 0 dB and never a failure: the meter reads none on a heard pair below its resolution (rx.md,
     What the LTS meter reads; two in three members at -10 dB AWGN, where spread decodes every
-    frame), which says nothing about a robust rung (S6 amendment 4). No evidence never makes a
-    drop.
+    frame), which says nothing about a robust rung (S6 amendment 4). A burst with no carrier
+    reading adds no robust evidence: alone it never drops, and in the window it counts 0 at the
+    robust rungs, so a vote earlier in the window still stands. One reading among a burst of nones
+    carries the burst's robust odds: a dead OFDM burst drops on it, the right move when nothing
+    OFDM carries.
   - Up, from a robust frame to rung 4: its carrier SNR + `shift(modem, OFDM)` on rung 4's carrier
     curve, a new curve fitted as the robust ones are (pooled over the four channels, uniform prior).
     A pair without a carrier shift reads the frame's chirp instead, the one every robust frame is

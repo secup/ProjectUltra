@@ -173,8 +173,12 @@ the Mac.
 
 Registered on #328 before its held-out run: an OFDM member whose LTS the meter reads none casts no
 vote at a robust rung (rate's `OfdmController::weigh` and `rate_curves.py` alike; announced
-erasures still count 0, a robust frame without a carrier SNR keeps odds 0, an all-none burst still
-never drops). In sample (the fit set) OFDM to spread is then 12-15 of 84 points off and OFDM to
+erasures still count 0, a robust frame without a carrier SNR keeps odds 0, an all-none burst adds
+no robust evidence of its own). That burst alone never drops; in the four-burst window it counts 0
+at the robust rungs, so a robust vote earlier in the window still stands, halved by it (Codex on
+#347: the registration's "never drops" holds on an empty window only). `rate_curves.py` scores
+single frames and cannot see a burst's erasures or the window; `test_ofdm_controller` tests those.
+In sample (the fit set) OFDM to spread is then 12-15 of 84 points off and OFDM to
 DQPSK 21-24 of 52. Held out on new seeds 78201-78290 (amendment 3's held set was seen; the OFDM,
 DQPSK and spread rung 2 sets at ec3d84c5 on the Windows desktop), scored with this rule:
 
