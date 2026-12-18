@@ -735,14 +735,46 @@ its members, from the render cache: `OfdmRenderCache::head` and `member`, one bu
 reach before it can be released, the larger of the certified guard and the stop's need, plus the
 join's read and its guard.
 
-**Before enabling streaming**, establish that stop and the numerical allowance.
-Test the chirp and descriptor head against the first DATA member, narrowband with
-its own filter support, all rungs, repeats and resends with changed neighbours, cold
-re-cuts, final tails and length changes across FFT sizes. Derive the read size per
-geometry. Merge intersecting correction regions before release. Compare full peaks,
-mask, carrier errors and paired near-threshold decodes. Force the last iteration,
-exhaustion, a sum-limit failure and a late append. Charge look-ahead, guards and checks
-to the first prefix and every subsequent deadline.
+**Streaming is on; these proofs are still owed.** The engine streams every OFDM burst
+(`StationCore::Impl::dataKeyDown` through `OfdmJobFeed` and the pump; there is no switch), so
+what follows is what the running code still has to prove, not a gate on turning it on. The list,
+with its state when the M5 S4 work began (every existing stream, stop and bound test used
+thirteen members with no head, mostly on one seed):
+
+1. The chirp and descriptor head against the first DATA member: only the engine pump runs a
+   head, bit for bit with batch at wideband rungs 4 and 9; no chirpless head, no certify, peak or
+   mask check at that join.
+2. All rungs: wideband 4-13 stream and certify (seeds 101, 202) but match batch only at 4 and 5.
+3. Repeats and resends with changed neighbours: batch only, wideband rung 4 (the render cache).
+4. Cold re-cuts: no streamed check.
+5. Final tails: covered.
+6. Length changes across transform sizes: one length only.
+7. The read size per geometry: not derived (`kCertifiedCore`, `kCertifiedGuard`,
+   `kJoinReadGuard`, whose justification is the wideband member only, `kAnalyticPadding`).
+8. Intersecting correction regions merged before release: merged (`joinStretches`), untested.
+9. Full peaks, mask, carrier errors and paired near-threshold decodes: wherever the stream is the
+   batch burst bit for bit these follow; owed for a stopped burst, whose cut member must be
+   refused cleanly and named in the ACK's holes (an engine test with rx's real decode).
+10. Forced paths: the sum-limit refusal, a core that cannot certify and a late render are tested;
+    the last correction iteration and run exhaustion are not. Where the pass cannot reach a join,
+    released audio cannot be rescaled: the stream releases what each core's certified read
+    allows (`limitReadyJoins` drops limitStretch's outcome) and stops only where a core cannot
+    certify. Measured on the production heads (`test_burst_stream_heads.cpp`: every wideband
+    rung, both heads, three seeds): 8 of 780 stretches unreached, each in the reserve under the
+    PEP (worst core 0.990 to 0.995 of it, the mask 12.6 dB or more inside), each burst sent whole.
+    The batch burst follows the air: it keeps such a burst as it is when it certifies at the PEP,
+    and holds by one gain (holdPeak) only where it would not, which stands for the stream's stop
+    and is the hold's only use (`holdUncertified`, the one rule every batch render of joined
+    members ends in) (until this, it held every such burst by up to 0.04 dB, a burst
+    never sent).
+11. Look-ahead, guards and checks charged to the first prefix and every deadline: covered
+    wideband, to one sample; the certify reads' own cost is charged only through the frame bound
+    (the timing probe measures it).
+
+M5 owes these on the wideband geometry (the M5 gate is the wideband matrix). Kept for M6 (the
+500 Hz call), named here so none is dropped: the narrowband head and every narrowband rung against
+batch; its final tails beyond rung 4; lengths across the 2048-point transform; the pump's
+narrowband timing; and the read guard and core derived for the 500 Hz member.
 
 ## The powers rate reads (M5 S5, agreed with Mac 2026-12-14)
 

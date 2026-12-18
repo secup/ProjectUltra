@@ -81,6 +81,11 @@ double holdPeak(std::vector<float>& audio, double peak) {
     return gain;
 }
 
+void holdUncertified(OfdmMembers& joined, const phy::OfdmGeometry& geometry, double peak) {
+    if (!joined.join.reached && !certifyBurst(joined.samples, peak).certified)
+        (void)holdPeak(joined.samples, limitLevel(geometry, peak));
+}
+
 OfdmAirSettings ofdmAirSettings(const phy::OfdmGeometry& geometry, RungCode rung, double peak) {
     const std::optional<OfdmClip> clip = ofdmClip(geometry, rung);
     if (!clip) throw std::invalid_argument("tx::ofdmBurst: not an OFDM rung of the geometry");
@@ -123,7 +128,7 @@ OfdmBurst assembleBurst(const phy::OfdmShape& member, std::span<const OfdmFrameO
     assert(frames.size() == members + (descriptor ? 1 : 0));
     const double level = limitLevel(member.geometry, peak);
     OfdmMembers joined = assembleMembers(frames, level, ofdmBurstTaps(member.geometry));
-    if (!joined.join.reached) (void)holdPeak(joined.samples, level);
+    holdUncertified(joined, member.geometry, peak);
     return {.samples = std::move(joined.samples),
             .layout = ofdmBurstLayout(member, members, descriptor, airs.anchored)};
 }

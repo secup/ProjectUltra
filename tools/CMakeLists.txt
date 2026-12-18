@@ -335,6 +335,15 @@ add_test(NAME s7_placement_self_test COMMAND s7_placement --self-test)
 add_test(NAME s7_placement_csv
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/s7_placement/test_outcomes.py
                  $<TARGET_FILE:s7_placement>)
+# The short comparison in CI. The complete transmitter grid is run before a placement study.
+add_executable(test_s7_placement_render ../tests/test_main.cpp
+                                       ../tests/tools/test_s7_placement_render.cpp
+                                       s7_placement/record.cpp)
+target_include_directories(test_s7_placement_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+                                                           ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(test_s7_placement_render PRIVATE ultra_rx ultra_sim ultra_tx)
+ultra_apply_standards(test_s7_placement_render)
+add_test(NAME s7_placement_render COMMAND test_s7_placement_render --only placementMatchesTheStream)
 
 # The cost of finding an OFDM frame, measured against the same samples with known timing.
 add_executable(sync_cost sync_cost/main.cpp sync_cost/report.cpp sync_cost/self_test.cpp
