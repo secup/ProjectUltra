@@ -1759,6 +1759,14 @@ PEP. Divide the real taps at delays 0 and 96 by their Euclidean norm before the 
 offset. The pairs are (1, 0), (0.45, 0.636) and (0.19, 0.636) for single, resolved and weak.
 Noise refers to transmitted PEP over 3 kHz as in sync_cost. No fading or clock error.
 
+The placement transmitter uses `tx::holdUncertified`. A join over the reserved level that
+certifies at unit PEP keeps its gain, as it does in the station's stream. Before the study, run
+`test_s7_placement_render --only placementMatchesTheStreamAcrossTheGrid` for rungs 4, 7 and 13
+and seeds 78901 through 79300. Compare every sample, including the filter lead, before padding
+or channel processing. Count missed levels, certified misses, stream stops and non-unit gains.
+A stop, gain change or unequal sample fails the check. The short CTest includes a separate
+raised DATA member to exercise a certified miss even when the grid has none.
+
 An example outside the study, and the positive ends followed by the early control
 
 ```

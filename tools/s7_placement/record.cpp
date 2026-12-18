@@ -7,8 +7,10 @@
 #include "rx/analytic_design.hpp"
 #include "rx/data_shape.hpp"
 #include "s7_placement/placement.hpp"
+#include "s7_placement/render.hpp"
 #include "sim/noise.hpp"
 #include "sim/path.hpp"
+#include "sim/random.hpp"
 #include "sim/receiver.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "tx/release_bound.hpp"
@@ -48,9 +50,12 @@ tx::OfdmFrameOnAir descriptor(RungCode rung, std::size_t bits, Block& block) {
     return frame(spec.shape, fec::Codec(spec.code), block, tx::kDescriptorRung);
 }
 
-tx::OfdmMembers burst(RungCode rung, Recording& rec, sim::Random data) {
+}  // namespace
+
+std::vector<tx::OfdmFrameOnAir> renderFrames(RungCode rung, Recording& rec) {
     const auto shape = rx::ofdmDataShape(kGeometry, rung);
     if (!shape) throw std::invalid_argument("invalid OFDM rung");
+    auto data = sim::Random(rec.seed).child("data");
     const fec::Codec codec(shape->code);
     std::vector<tx::OfdmFrameOnAir> frames;
     frames.push_back(descriptor(rung, shape->code.air_bits, rec.blocks.front()));
@@ -67,12 +72,18 @@ tx::OfdmMembers burst(RungCode rung, Recording& rec, sim::Random data) {
         wire::sealInfoBlock(content, dataKey(), block);
         frames.push_back(frame(shape->shape, codec, block, rung));
     }
+    return frames;
+}
+
+tx::OfdmMembers joinFrames(std::span<const tx::OfdmFrameOnAir> frames) {
     // All three heads are LTS pairs. The station's anchor layout would add a chirp here.
     const double level = tx::limitLevel(kGeometry, 1.0);
     auto joined = tx::assembleMembers(frames, level, tx::ofdmBurstTaps(kGeometry));
-    if (!joined.join.reached) (void)tx::holdPeak(joined.samples, level);
+    tx::holdUncertified(joined, kGeometry, 1.0);
     return joined;
 }
+
+namespace {
 
 // Fixed real taps add before the common dial offset. Normalize the tap powers, never the
 // received signal. The receiver gain keeps the unit peak or noise deviation 20 dB below clip.
@@ -101,7 +112,7 @@ Recording record(const Cell& cell, std::uint64_t seed) {
     Recording rec{};
     rec.seed = seed;
     const sim::Random random(seed);
-    const auto job = burst(cell.rung, rec, random.child("data"));
+    const auto job = joinFrames(renderFrames(cell.rung, rec));
     dsp::AnalyticFilter tx_filter(rx::kReceiverAnalytic, kSampleRateHz);
     dsp::AnalyticFilter rx_filter(rx::kReceiverAnalytic, kSampleRateHz);
     rec.filter_delay = rx_filter.delaySamples();
