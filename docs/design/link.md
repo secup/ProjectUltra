@@ -787,9 +787,19 @@ unused bytes are zero.
 
 None of this costs air. Every field rides in spare bytes of frames whose code length is unchanged.
 
+**Compatibility (Codex).** `kWireVersion` enters the pair key, so stations of different versions
+decode none of each other's frames. M7 fills its fields without a bump only if an M5 parser already
+accepts them: M5 defines every M7 field's parse (range checks), ignores its value, and sends 0.
+M7 behaviour (the turn, resume) runs only when both ends announce it: a capability bit in the
+Connect and the ShortConnect, and the same in the answer. A call with one M5 end uses the common
+subset. Item kinds 2-15 are refused by M5 (the item, and so the transfer, fails), so the sender
+offers them only to a peer that announced them.
+
 None of this costs pinned bits in M5 either (Windows, on the known-bit decodes):
-- The caller decodes the ConnectAck with every byte pinned but its five fields (`knownConnectAck`),
-  and the ShortConnectAck with its head and two padding bytes pinned.
+- Pinned where pins are used. The ShortConnectAck is decoded with its head and two padding bytes
+  pinned. `knownConnectAck` (every ConnectAck byte but its five fields) exists but has no production
+  caller: `callExpectation` pins only the signatures (Codex). Wiring it in is a decode gain still
+  unused (engine, Windows), and the rule below keeps that gain whole.
 - Their new fields serve only M7, so M5 sends them as 0 and keeps them pinned. M7 pins them only
   where the caller knows them. The loss of up to 40 pinned bits is measured then, with the connect
   probe.
@@ -833,10 +843,15 @@ Rules:
   - any failed: the answer is a Close. The transfer fails at both ends (`FileCorrupt` at the
     receiver; at the sender, a Close answering a burst after which nothing would be owed reads as
     the receiver's refusal, and its transfer ends failed, never `FileSent`).
-  The receiver keeps its verdict: a resend of that burst (its answer lost) gets the same answer. So
-  the sender's receipt for an item is the Ack whose cumulative next passes the item's last byte:
-  that answer was keyed only after the item was accepted. Mask bits past the cumulative next are
-  bytes held, never a receipt. No receipt field is needed.
+  The receiver keeps its verdict: a resend of that burst (its answer lost) gets the same answer.
+  Frames are acknowledged as they arrive, as today; only an item's completion is judged, so a long
+  item never holds the window.
+- **The receipt** is read from bytes, never seqs (seqs change at a re-cut; Codex). The sender keeps
+  the union of the stream intervals its Acks acknowledged (`ArqSender::newlyAcked`, the true claims
+  only: frames retired by an adoption claim nothing). An item is received once that union covers
+  `[0, its end)`, header included: the receiver then held the contiguous prefix when it keyed the
+  answer, so it parsed every header before it and judged the item. Bytes held past a hole are no
+  receipt. No receipt field is needed.
   - Today's file has the same gap: the receiver keys the completing burst's ACK before it checks
     the whole-file CRC, while the sender reports `FileSent` from ARQ completion alone. The M5 rule
     closes it for the single-file stream too.
@@ -845,9 +860,19 @@ Rules:
     answer envelope with the cap fixed (engine, Windows).
 - **The callsign item** opens a short call's stream, replacing the long Ident ahead of DATA. That
   Ident cost 7.37 s; the callsign costs 18 bytes of the first frame.
-  - Its rules are the Ident's (session.md, Identification). The callsign must hash to `from`. The
-    callee keys no DATA ACK before it holds it, and holds every other item until then. Frame 0 is
-    the oldest due, so it rides every burst until acknowledged.
+  - Its rules are the Ident's (session.md, Identification), bound to the call (Codex): the current
+    call's stream bytes `[0, 18)` must parse as a raw kind-1 item of length 10 with its CRC, a
+    canonical packed callsign that hashes to `from` (and equals the full name, if already known).
+    Until they do, the callee keeps DATA provisional: no Ack, no receipt, no resume entry, no
+    delivery. A conflicting prefix fails the call; a late public Ident does not release an absent
+    or malformed one. The short call's initial Ident and its re-keyed retry are retired for this
+    mode.
+  - Stream offset 0 is the oldest due, so it leads every burst until acknowledged; a re-cut gives
+    it another seq, so the rule is on the offset, never on seq 0. It is a first-DATA rule: once
+    acknowledged, later bursts and retries go without it. A lost prefix is resent like any frame;
+    the transfer fails only by link's progress rules.
+  - It identifies; it does not authenticate. The hash and the frame checks address and detect
+    errors; a displayed callsign is the peer's claim.
   - It is the station's on-air identification ahead of DATA (the user's decision, 2026-12-18, as
     US 97.119(b)(3) allows identifying in the data emission). Anyone with the spec reads it: DATA's
     whitening is keyed by plain head bytes, and only the CRC needs the call's key. The public
@@ -868,6 +893,10 @@ pick compares expected delivery times:
 - The lowest expected time wins, the reference included. So a robust-only channel keeps its robust
   pick when no robust rung carries the payload in one burst: 1,024 B is past a robust burst's 800
   (Codex).
+- **Price what the caller will send** (Codex). The caller's tail slots come from its own loss
+  chain, the fresh prior at a call's start, not from the callee's estimate. So each candidate's n
+  is the caller's choice at that prior, and its cost is evaluated at `p_r`: at m 3, W 13 and floor
+  5, a callee pricing at 0.25 would assume six slots where the caller sends five.
 - `payload_bytes` 0 (unknown) means the reference alone. A forced rung and the Connect's waveform
   mask bind as in `connectRung`.
 - Session composes this, for the long and the short call alike.
@@ -887,7 +916,8 @@ holding the turn).
     frame's chirp as `connectPick` reads it, then its tone ACKs if rx can read a usable SNR from
     them; Mac, rx). 0 means none: a robust peer's first burst goes at the robust rung the reading
     gives.
-  - `grant`: Turn (the peer may send) or Identify (below).
+  - `grant`: Turn (the peer may send) or Identify (below), with the turn's number, so a duplicate
+    grant is idempotent.
   A sender that never heard its final Ack holds the turn: it re-sends as today, and the peer, which
   holds no grant, only answers.
 - **The peer's answer to Turn.** A station keys only after it decodes the TurnOver: its first burst
@@ -901,14 +931,16 @@ holding the turn).
   - a burst: the peer holds the turn, and the granter answers as a receiver;
   - nothing decodable within the turn span (below): no grant was taken; it re-sends TurnOver, up
     to session's Disconnect attempts, then ends the call as a lost Disconnect does today.
-- **The turn span.** A grantee that took the turn but went unheard keys again on its own ARQ
-  timing: its burst, its reply window, then its retry. A re-sent TurnOver must never land on that
-  retry. The span is: the answer envelope (`kMaxAnswerLateness` plus the detector's report lag), the
-  longest first key-down (the longest burst at the granted rung, or the Ident), the grantee's
-  announced deaf-after and guard, its whole reply window, then its retry's start. The re-send goes
-  after that. **Open (for Codex and Mac):** the granter cannot hear a retry it fades through either.
-  Whether a re-send placed after the first retry's start can still meet a second retry depends on
-  link's step-down timing, and that needs an explicit check before the span is fixed.
+- **The grant is bounded** (Codex). A grantee keys unanswered only within its grant: its first
+  key-down, then link's retries, all inside the grant's span, fixed by the turn's rung (the longest
+  burst at it, or the Ident) and both deaf-afters: the answer envelope, its first key-down, its
+  reply window and one retry with its own window. A grantee that has heard no answer from the
+  granter when the span ends goes silent and listens: it cannot extend the grant on its own. Once
+  the granter answers any of its bursts, the turn runs on link's rules as any transfer does.
+- **Reclaiming.** The granter honours the whole span even when it heard nothing, a missed head
+  included. Only after the span, plus the grantee's deaf-after and guard, does it re-send TurnOver
+  (the same turn number), up to session's Disconnect attempts, then end the call as a lost
+  Disconnect does today. No re-send can meet a retry, because the grantee keys none past the span.
 - **Option, priced later.** The final Ack and the TurnOver in one key-down would save a T/R
   turnaround. rx must read both from one key-down.
 
@@ -977,7 +1009,9 @@ ours.
 
 1. Windows and Codex: this budget and the M5/M7 split. Is any field better elsewhere?
 2. The receipt's granularity for the app: per item (this proposal) or per stream.
-3. Codex and Mac: the turn span against a grantee's retries (Turn hand-over, Open).
+3. Mac and Codex: resume's identity (Codex P1-Q4): a short call has no `stream_id`, a whole-stream
+   CRC cannot come from a prefix, and the same CRC checked twice is no second check. Resume stays
+   open until its own section is redrawn.
 
 Decided: the callsign item is the caller's identification ahead of DATA, so the short call's
 saving reaches the data (the user, 2026-12-18).
