@@ -10,6 +10,7 @@
 //   two_callers|two_calls|shared_hash] (scene.hpp), [--cell NAME] and [--outcomes FILE] (one CSV
 //   line per call per seed, study.hpp; exit 4 when it cannot be written).
 //   For OFDM add --arm hold|commands --rung N|auto --out DIRECTORY [--geometry wide].
+//   Whole calls accept --short-attempts C,R and require --contention none.
 //   [--slow-fade SIGMA_DB:TAU_S] instead of level scripts, [--wish BURST:RUNG[,...]] at
 //   the receiver (hold only), [--timeline 1] (each call's records too, <row>-<seed>.csv; by
 //   default only summary.csv and calls.csv, the climbs in calls.csv). The commands arm runs the
@@ -38,6 +39,7 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -77,7 +79,8 @@ bool readSettings(Plan& plan, const Options& options) {
     read("jobs", plan.jobs, parseCount);
     read("require", plan.required, parseCount);
     plan.cell.radios.vox = vox == 1;
-    plan.cell.file_bytes = bytes;
+    if (!std::in_range<std::size_t>(bytes)) return false;
+    plan.cell.file_bytes = static_cast<std::size_t>(bytes);
     if (const auto found = options.find("short-attempts"); found != options.end()) {
         const auto roles = parseList(found->second);
         ok = ok && roles && roles->size() == 2;
@@ -95,9 +98,8 @@ bool readSettings(Plan& plan, const Options& options) {
     if (const auto found = options.find("cell"); found != options.end()) plan.label = found->second;
     if (const auto found = options.find("outcomes"); found != options.end())
         plan.outcomes = found->second;
-    // link's file stream carries the length in 32 bits.
-    return ok && vox <= 1 && bytes > 0 && bytes <= std::numeric_limits<std::uint32_t>::max() &&
-           plan.seeds > 0 && plan.jobs > 0 && plan.jobs <= kMaxJobs && plan.cell.timeout_s > 0.0 &&
+    return ok && vox <= 1 && bytes > 0 && plan.seeds > 0 && plan.jobs > 0 &&
+           plan.jobs <= kMaxJobs && plan.cell.timeout_s > 0.0 &&
            clockFits(plan.cell.radios.clock_ppm);
 }
 

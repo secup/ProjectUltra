@@ -12,6 +12,7 @@
 #include "sim/receiver.hpp"
 #include "sim/transmitter.hpp"
 #include "sweep_common/stations.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/air_timeline.hpp"
 #include "transfer_sweep/member_outcomes.hpp"
 #include "wire/reply_timing.hpp"
@@ -96,7 +97,7 @@ struct Link {
     }
 
     MemberOutcomes outcomes(double elapsed_s = 1.0) const {
-        return memberOutcomes({{sender}, {receiver}, 100, elapsed_s}, data, 0);
+        return memberOutcomes({{sender}, {receiver}, rawStream(100), elapsed_s}, data, 0);
     }
 };
 
@@ -270,7 +271,7 @@ ULTRA_TEST(theRadiosMoveTheChirpMatchButNeverTheTransmittedFrame) {
     link.read(expected + 1200, 0, TraceRead::Decoded);
     link.accept(expected + 1200, 9);
     link.settle(expected, 1);
-    const AuditCall call{{link.sender, 50}, {link.receiver, -50}, 100, 1};
+    const AuditCall call{{link.sender, 50}, {link.receiver, -50}, rawStream(100), 1};
     CHECK(memberOutcomes(call, link.data, reverse).unpaired_reads == 1);
     const auto result = memberOutcomes(call, link.data, delay);
     CHECK(result.unpaired_reads == 0 && result.unpaired_acceptances == 0);
@@ -285,8 +286,8 @@ ULTRA_TEST(aChirpMatchUsesBothCardClocksAndCeilsTheSampleEdgesOnce) {
     link.read(9599520 + 1500, 0, TraceRead::Decoded);
     link.accept(9599520 + 1500, 9);
     link.settle(9599520, 1);
-    const auto result =
-        memberOutcomes({{link.sender, 50}, {link.receiver, -50}, 100, 201}, link.data, 0);
+    const auto result = memberOutcomes(
+        {{link.sender, 50}, {link.receiver, -50}, rawStream(100), 201}, link.data, 0);
     CHECK(result.members.at(0).use(false) == MemberUse::Useful);
     CHECK((result.members.at(0).span == sim::AirSpan{9601000, 9601100}));
     CHECK(link.outcomes(201).unpaired_reads == 1);

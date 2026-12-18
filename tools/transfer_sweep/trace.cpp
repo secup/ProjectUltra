@@ -80,7 +80,7 @@ void writePrefix(std::ostream& out, const Record& event) {
     out << ',';
 }
 
-// A rung's settled bursts in a row: the first one's settling, and the new file bytes they
+// A rung's settled bursts in a row: the first one's settling, and the new encoded bytes they
 // delivered.
 struct Run {
     std::uint8_t rung;
@@ -91,10 +91,10 @@ struct Run {
 
 // The receiver's runs in order; none when a Covered range is not the file's stream.
 std::optional<std::vector<Run>> runsOf(std::span<const engine::CallTrace> receiver,
-                                       std::size_t file_bytes) {
+                                       StreamLayout stream) {
     std::vector<Run> runs;
-    FileCoverage file(file_bytes);
-    std::map<std::uint32_t, double> covered;  // new file bytes by rx_burst, until it settles
+    FileCoverage file(stream);
+    std::map<std::uint32_t, double> covered;  // new body bytes by rx_burst, until it settles
     for (const engine::CallTrace& record : receiver) {
         if (record.kind == engine::TraceKind::Covered) {
             const std::size_t before = file.covered();
@@ -177,16 +177,15 @@ std::string rungHistogram(std::span<const Record> records) {
     return out.str();
 }
 
-std::optional<Climbs> climbsOf(std::span<const engine::CallTrace> receiver,
-                               std::size_t file_bytes) {
-    const auto runs = runsOf(receiver, file_bytes);
+std::optional<Climbs> climbsOf(std::span<const engine::CallTrace> receiver, StreamLayout stream) {
+    const auto runs = runsOf(receiver, stream);
     if (!runs) return std::nullopt;
     return countClimbs(*runs);
 }
 
-bool writeRecords(std::ostream& output, std::span<const Record> records, std::size_t file_bytes) {
+bool writeRecords(std::ostream& output, std::span<const Record> records, StreamLayout stream) {
     output << "sample,station,event,rung,epoch,file_begin,file_end\n";
-    FileCoverage file(file_bytes);
+    FileCoverage file(stream);
     for (const auto& record : records) {
         if (record.kind == Observation::Covered) {
             const auto gaps = file.acknowledge(record.offset, record.length);

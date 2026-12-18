@@ -10,6 +10,7 @@
 #include "link/arq.hpp"
 #include "sweep_common/stations.hpp"
 #include "tools/live_call.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/ack_claims.hpp"
 #include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/run.hpp"
@@ -70,7 +71,7 @@ struct Exchange {
         tx.push_back(verdict);
     }
 
-    AckChecks check() const { return checkAcks({{tx}, {rx}, 1000, 1.0}, data); }
+    AckChecks check() const { return checkAcks({{tx}, {rx}, rawStream(1000), 1.0}, data); }
 };
 
 bool invalidHistory(const Exchange& call) {
@@ -234,7 +235,7 @@ ULTRA_TEST(anAckMustFitBetweenStationsOnTheAirClock) {
     call.rx.push_back(range(TraceKind::Accepted, 40, 0, 10));
     call.reply(95, cumulative(1));
     call.apply(cumulative(1));
-    AuditCall trace{{call.tx}, {call.rx}, 1000, 1.0};
+    AuditCall trace{{call.tx}, {call.rx}, rawStream(1000), 1.0};
     CHECK(!checkAcks(trace, call.data).false_ack_s);
     // Both clocks say 100. The slow receiver finishes after the sender applied the word.
     trace.receiver.clock_ppm = -50;
@@ -342,7 +343,7 @@ ULTRA_ISOLATED_TEST(aStoppedBurstKeepsItsSequenceNumbersAcrossARecut) {
     CHECK(delivered && b.core.takeFile(taken) && taken == file);
     const auto sender = recordsOf(a.core, tx.trace_capacity);
     const auto receiver = recordsOf(b.core, rx.trace_capacity);
-    const AuditCall call{{sender}, {receiver}, file.size(), airSeconds(air.now(), 0)};
+    const AuditCall call{{sender}, {receiver}, encodedLayout(file), airSeconds(air.now(), 0)};
     const auto limits = ceilingsOf(cell);
     CHECK(limits.has_value());
     if (!limits) return;

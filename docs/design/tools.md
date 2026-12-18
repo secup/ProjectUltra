@@ -721,9 +721,10 @@ transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-
 
 The command line is read as connect_sweep's: an unknown or repeated option, an empty SNR list, a
 value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exits 2, with a line
-naming what it refuses above the usage.
+naming what it refuses above the usage. Every mode rejects an original file larger than
+`link::kMaxFileBytes` before allocating it.
 
-- **Goodput** is the file's bits over A's Connected to its FileSent, on the air: the sender's
+- **Goodput** is the original file's bits over A's Connected to its FileSent, on the air: the sender's
   whole transfer, every burst, resend, ACK and turnaround in it. v1's gate reported the same span
   (the sender's transfer timer, start to done; the receiver's first-to-last decode over-reports).
   Each end's events are on its own card's clock, converted to the air's (`airSeconds`).
@@ -850,10 +851,22 @@ first rung to the answerer's connect pick, as for a station left to it (`data_ru
 is the caller's first `data_sent` (its timeline; #353 adds it per call), not the connect pick and
 not the first of `settled_rungs`: settlements are the receiver's evidence, which can be missing or
 come later, and no histogram orders the rungs (Codex on #348).
-Each arm measures one long call between two stations. The short handshake
-can choose its own first rung. Contention puts two calls on the air. Keep
-both in the separate short-call study. With `--arm`, only the defaults
-`--short-attempts 0,0` and `--contention none` are accepted.
+Each arm measures one call between two stations. Both handshakes use the request's
+chirp reading for the first DATA rung. A failed short attempt and its full Connect
+belong to the same call, so both count toward `elapsed_s`. Contention scenes stay in the
+short-call study. With `--arm`, keep `--contention none`.
+
+Use `--short-attempts 1,1` for the station defaults, `1,0` for a caller trying a peer that
+only answers a full Connect, or `0,0` for the sweep default. The numbers are by role even
+when B calls A. The summary records them as `caller_short` and `callee_short`. In `calls.csv`,
+`short_done` means the caller connected on the short exchange. `fallback` means a caller
+with short attempts keyed a full Connect, whether or not that connected. A timeout before
+either event leaves both zero. These are the short-call study's own observations.
+For short messages report the time from dialing through both verdicts (`elapsed_s`) as well
+as the sender's `transfer_s`, which leaves out setup. Keep failures in the denominator.
+Paired arms must have the same attempt settings. A report without either count or either
+outcome comes from a sweep that accepts long calls only.
+
 With no script, `hold` sends no receiver commands. The sender still steps
 down after two unheard turns. `commands` runs the receiver's controller on S5a's provisional
 policy (`provisionalOfdmPolicy`, calls.hpp; rate.md, S5a before the calibration), and
@@ -891,9 +904,9 @@ effect must come from the call trace.
   key-downs per rung, e.g. `4=2 5=1`, blank if none or any rung is unknown).
   Then the receiver's climbs from its call trace (`climbsOf`, trace.hpp): `climbs`,
   `judged_climbs` (those with a next run; the call's last climb cannot be judged),
-  `failed_climbs` (dropped from after serving fewer file bytes per second than the rung it left),
+  `failed_climbs` (dropped from after serving fewer encoded body bytes per second than the rung it left),
   `repeated_climbs` (back to a rung where a climb failed), `drops`, `failed_climb_cost_bytes`
-  (the file bytes failed climbs fell short of the left rung's rate), `repeated_climb_cost_bytes`
+  (the encoded body bytes failed climbs fell short of the left rung's rate), `repeated_climb_cost_bytes`
   (the failed repeats' share) and `settled_rungs`, each rung's run of settled bursts in order
   (`4x3 5x2`).
   Next come `arm` and `policy`, followed by the cell's direction, B-to-A SNR,
@@ -905,6 +918,11 @@ effect must come from the call trace.
   answer leaves it blank. The first FrameSent with a nonzero DATA frame count
   gives `first_sent_rung` in either mode. A call can connect and time out
   before that report, leaving only the pick.
+  After the handshake flags `short_done` and `fallback`, `stream_bytes` reports the
+  complete encoded item for each seed, even on failure. It includes `header_bytes`,
+  eight for raw or twelve for DEFLATE. The full item size is never saturated.
+  Paired calls must agree on both lengths by seed. Older reports without either
+  column pair only with reports that also omit both.
 
   Both comparison tools
   require each call's arm and policy to match its own `summary.csv` row,
@@ -918,8 +936,8 @@ effect must come from the call trace.
   failure ends the call at the caller's failure. A peer that never accepted
   DATA can disconnect without a transfer verdict. Count that disconnect as
   the peer's end and still wait for the sender. The trace tests subtract
-  the eight stream header bytes and check disjoint file intervals across
-  retransmissions and re-cuts.
+  the actual item header and check disjoint encoded body intervals across
+  retransmissions and re-cuts. A compressed interval has no direct original file offset.
 * `summary.csv` gives the ceilings first. For bandwidth B equal to carrier
   count times bin spacing, the optimistic Shannon bound in bits/s is
   B log2(1 + PEP/noise × 3000/B), using the specified 3 kHz noise reference.
@@ -1011,8 +1029,9 @@ the effective window. It cannot distinguish an omitted cap from an explicit 13. 
 evaluation, compare the unset and explicit 13 sweeps byte for byte on seeds 79401–79405,
 including both tables, station logs and air timelines (`--timeline 1`). Use the same
 `--arm commands` for both. The hold-versus-commands checker serves a separate comparison.
-Record zero short attempts on both sides and no contention in the run manifest. The whole-call
-parser enforces these conditions but the tables omit them.
+Record zero short attempts on both sides and no contention in the run manifest. The
+window scorer rejects either station enabling short calls, including a run in which
+every attempt fell back. The registered build accepts only long calls.
 
 Publish the protocol with the source revision before measuring. Pin the commit, executable
 hash, compiler, build flags, radio settings and policy for every arm. Pair by seed within
@@ -1098,9 +1117,12 @@ still starts there with its chirp. Robust members start after the wide
 chirp, with a single peak-control tail after the final member. A crossing can
 change both frame lengths and capacity. Count capacity only for complete frames
 through the actual end and the call cutoff. Each contributes its rung's stream
-capacity, repeats included. The whole delivered file must fit that sum.
-Its bits divided by the original elapsed
-seconds must also fit the seed's Shannon ceiling after drawing its channel.
+capacity, repeats included. Reproduce each sender's deterministic `link::encodeFile`
+offline, even after a lost handshake. Use its complete stream size and `headerBytes()`
+for all ranges. The full delivered stream, including the header, must fit the capacity
+sum. Its bits divided by the original elapsed seconds must fit the seed's Shannon
+ceiling after drawing its channel. A failed transfer earns zero bits. Application
+goodput measures the original bytes delivered after expansion.
 At a burst's start a member is a duplicate only if the sender already has every
 stream byte acknowledged. A slot repeated within this burst cannot establish that.
 
@@ -1163,8 +1185,8 @@ failure in air time decides the exit for a call. Ties use this order.
 | Check | Exit |
 | --- | --- |
 | False ACK or no unique origin | 5 |
-| Delivered bytes exceed sent capacity | 6 |
-| Goodput exceeds this seed's Shannon ceiling | 7 |
+| Delivered stream bytes exceed sent capacity | 6 |
+| Delivered stream bits per elapsed second exceed this seed's Shannon ceiling | 7 |
 | Both stations keyed | 8 |
 | Key later than the answer envelope | 9 |
 | Gap or overlap in the timeline | 10 |
@@ -1233,7 +1255,7 @@ transfer_sweep --arm hold --rung 4|auto --out DIR --snr-db 10 [--snr-ba-db 4[,..
 - **Geometry.** Wideband only: the engine runs no 500 Hz call yet (`StationSettings::band`
   accepts `Band::Wide` alone until one is built, engine.md, The 500 Hz call), so `--geometry`
   takes `wide` alone and every record says so.
-- **Records.** Every `calls.csv` ends with
+- **Records.** Every `calls.csv` includes
   `direction,snr_ba_db,level_ab,level_ba,geometry,level_trace`.
   In `summary.csv` the first four of these fields precede the audit totals.
   A level script's id is its points joined by spaces, or `none` for a
@@ -1246,8 +1268,12 @@ transfer_sweep --arm hold --rung 4|auto --out DIR --snr-db 10 [--snr-ba-db 4[,..
   in its truth and in the gains' ratio; two arms on one seed and script, one quiet and one keying
   tones at other times, meeting the same response on both paths at every quarter second (a
   third seed differs); and, isolated, a whole call with `ba` at 15 dB, 100 ppm, delivered B to A
-  with B's verdict on B's clock and B's key-downs and ACK windows as the result's sender's. Each
-  new option's malformed value, and each
+  with B's verdict on B's clock and B's key-downs and ACK windows as the result's sender's.
+  An isolated short call sends four hourly weather observations and a second call sends
+  256 seeded random bytes under the same settings. The bulletin compresses and the random
+  file stays raw. Both require exact delivery once, full stream coverage and a clean air
+  audit. Every command-line sweep keeps the seeded random file source.
+  Each new option's malformed value, and each
   without `--arm`, exits 2 naming it (`transfer_sweep_refuses_*`).
 
 ## robust_fer

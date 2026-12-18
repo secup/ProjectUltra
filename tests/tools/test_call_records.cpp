@@ -10,6 +10,7 @@
 #include "link/file_stream.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "rx/rx_event.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/calls.hpp"
 #include "transfer_sweep/run.hpp"
 #include "transfer_sweep/trace.hpp"
@@ -53,7 +54,7 @@ ULTRA_TEST(theTraceKeepsLostTurnsAndUniqueByteTimes) {
                            {11, 'A', Observation::Covered, {}, -1, kHeader, 5},
                            {12, 'A', Observation::Covered, {}, -1, kHeader, 5}};
     std::ostringstream out;
-    CHECK(writeRecords(out, records, 5));
+    CHECK(writeRecords(out, records, rawStream(5)));
     CHECK(rungHistogram(records) == "6=1 8=2");
     CHECK(out.str() ==
           "sample,station,event,rung,epoch,file_begin,file_end\n"
@@ -62,7 +63,7 @@ ULTRA_TEST(theTraceKeepsLostTurnsAndUniqueByteTimes) {
           "7,A,ack_answered,,,,\n7,A,covered,,,0,3\n8,A,recut,6,1,,\n"
           "9,A,data_sent,6,1,,\n10,B,ack_sent,0,1,,\n11,A,covered,,,3,5\n");
     std::ostringstream short_file;
-    CHECK(!writeRecords(short_file, records, 4));
+    CHECK(!writeRecords(short_file, records, rawStream(4)));
 }
 
 ULTRA_TEST(theTraceCountsDataKeyDownsAndKeepsTheTwoRungsIndependent) {
@@ -91,7 +92,7 @@ ULTRA_TEST(theTraceCountsDataKeyDownsAndKeepsTheTwoRungsIndependent) {
     const Record records[]{setup, control, burst, descriptor, observe(event, 'B')};
     CHECK(rungHistogram(records) == "5=1");
     std::ostringstream out;
-    CHECK(writeRecords(out, records, 5));
+    CHECK(writeRecords(out, records, rawStream(5)));
     CHECK(out.str() ==
           "sample,station,event,rung,epoch,file_begin,file_end\n"
           "0,A,connected,,,,\n1,A,sent,,,,\n2,A,data_sent,5,,,\n"
@@ -201,7 +202,7 @@ std::vector<engine::CallTrace> traceOf(std::span<const Burst> bursts) {
 ULTRA_TEST(aClimbFailsWhenItServesLessThanTheRungItLeft) {
     const Burst bursts[]{{4, 100}, {4, 100}, {5, 50},  {4, 100}, {5, 0},
                          {4, 100}, {4, 100}, {6, 300}, {5, 100}};
-    const auto climbs = climbsOf(traceOf(bursts), 950);
+    const auto climbs = climbsOf(traceOf(bursts), rawStream(950));
     CHECK(climbs.has_value());
     if (!climbs) return;
     CHECK(climbs->climbs == 3 && climbs->judged == 3 && climbs->failed == 2 &&
@@ -209,6 +210,21 @@ ULTRA_TEST(aClimbFailsWhenItServesLessThanTheRungItLeft) {
     // Short of 1 byte a sample: 0.5 over the first 5's 100 samples, 1 over the second's.
     CHECK(climbs->failed_cost == 150.0 && climbs->repeat_cost == 100.0);
     CHECK(climbs->path == "4x2 5x1 4x1 5x1 4x2 6x1 5x1");
+}
+
+ULTRA_TEST(aClimbMeasuresEncodedContentAfterTheOriginalLengthField) {
+    const std::vector<std::uint8_t> file(1024, 'x');
+    const auto stream = encodedLayout(file);
+    const auto header = static_cast<std::uint32_t>(stream.header_bytes);
+    CHECK(header > link::kFileHeaderBytes && stream.bytes >= header + 5);
+    std::vector<engine::CallTrace> trace;
+    cover(trace, 0, 0, header + 4);
+    settle(trace, 0, 4);
+    cover(trace, 1, header + 2, 3);  // Two old bytes and one new byte.
+    settle(trace, 1, 5);
+    settle(trace, 2, 4);
+    const auto result = climbsOf(trace, stream);
+    CHECK(result && result->failed == 1 && result->failed_cost == 3);
 }
 
 // A run serves file bytes, not stream bytes (Codex's counterexamples on 9145dda4): the header is
@@ -222,7 +238,7 @@ ULTRA_TEST(aRunServesNewFileBytesOnly) {
     settle(header, 1, 5);
     cover(header, 2, 212, 100);
     settle(header, 2, 4);
-    const auto paid = climbsOf(header, 400);
+    const auto paid = climbsOf(header, rawStream(400));
     CHECK(paid && paid->climbs == 1 && paid->failed == 0);
     // 4: [0,108); 5 after a re-cut: [0,128), 20 new; 4: [128,228). 20 < 100: failed.
     std::vector<engine::CallTrace> repeat;
@@ -232,12 +248,12 @@ ULTRA_TEST(aRunServesNewFileBytesOnly) {
     settle(repeat, 1, 5);
     cover(repeat, 2, 128, 100);
     settle(repeat, 2, 4);
-    const auto failed = climbsOf(repeat, 400);
+    const auto failed = climbsOf(repeat, rawStream(400));
     CHECK(failed && failed->climbs == 1 && failed->failed == 1);
     // A range past the file's stream is a fault.
     std::vector<engine::CallTrace> past;
     cover(past, 0, 0, 500);
-    CHECK(!climbsOf(past, 400));
+    CHECK(!climbsOf(past, rawStream(400)));
 }
 
 // A lost descriptor's burst counts at the rung its members were read at; one read at no rung is
@@ -249,10 +265,10 @@ ULTRA_TEST(aBurstOfNoKnownRungIsLeftOut) {
     settle(trace, 1, 0, 5);
     settle(trace, 2, 0);
     settle(trace, 3, 5);
-    const auto climbs = climbsOf(trace, 100);
+    const auto climbs = climbsOf(trace, rawStream(100));
     CHECK(climbs && climbs->climbs == 1 && climbs->judged == 0 && climbs->failed == 0 &&
           climbs->repeated == 0 && climbs->drops == 0 && climbs->path == "4x1 5x2");
-    const auto none = climbsOf({}, 100);
+    const auto none = climbsOf({}, rawStream(100));
     CHECK(none && none->path.empty());
 }
 

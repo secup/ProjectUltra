@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <span>
 #include <string>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "link/file_stream.hpp"
 #include "sweep_common/options.hpp"
 #include "tools/live_call.hpp"
 #include "transfer_sweep/calls.hpp"
@@ -20,6 +22,46 @@
 namespace ultra::sweep {
 
 namespace {
+
+// Four hourly observations, one 64-byte line each. Keep the labels and vary the readings.
+std::vector<std::uint8_t> bulletin(std::size_t, std::uint64_t, std::size_t) {
+    constexpr std::string_view kMessage =
+        "VE2ABC WX 1200Z SITE ALPHA WIND 270/12 TEMP +13 PRESS 1013 HPA\r\n"
+        "VE2ABC WX 1300Z SITE ALPHA WIND 280/10 TEMP +14 PRESS 1014 HPA\r\n"
+        "VE2ABC WX 1400Z SITE ALPHA WIND 280/11 TEMP +15 PRESS 1014 HPA\r\n"
+        "VE2ABC WX 1500Z SITE ALPHA WIND 290/08 TEMP +15 PRESS 1015 HPA\r\n";
+    static_assert(kMessage.size() == 256);
+    return {kMessage.begin(), kMessage.end()};
+}
+
+void checkShortDelivery(FileSource& source, bool compressed) {
+    TransferCell cell;
+    cell.file_bytes = 256;
+    cell.first_rung = kNoRung;
+    cell.paths[0].snr_db = cell.paths[1].snr_db = 20;
+    cell.short_attempts = {1, 1};
+    cell.timeout_s = 130;
+    const auto limits = ceilingsOf(cell);
+    CHECK(limits.has_value());
+    if (!limits) return;
+    RunAudit audit{*limits, nullptr};
+    const auto run = runTransfer(cell, 1001, nullptr, &audit, source);
+    CHECK(run.delivered && run.file_matches && run.calls.size() == 1);
+    if (!run.delivered || run.calls.size() != 1) return;
+    const auto& call = run.calls.front();
+    CHECK(call.short_done && !call.fallback && call.same_setup && call.delivered_once);
+    CHECK(audit.result.exitCode() == 0 && audit.result.totals.acks > 0);
+    CHECK(audit.result.totals.capacity_bytes >= audit.stream.bytes);
+    CHECK((audit.stream.header_bytes > link::kFileHeaderBytes) == compressed);
+    CHECK((audit.stream.bytes < cell.file_bytes + link::kFileHeaderBytes) == compressed);
+    FileCoverage received(audit.stream);
+    for (const auto& row : run.receiver_trace)
+        if (row.kind == engine::TraceKind::Covered)
+            CHECK(received.acknowledge(row.offset, row.length).has_value());
+    CHECK(received.holds(0, audit.stream.bytes));
+    CHECK(received.covered() == audit.stream.bytes - audit.stream.header_bytes);
+    CHECK(goodputBps(run, cell.file_bytes) == 8.0 * 256 / (run.sent_s - run.connected_s));
+}
 
 // The answerer's pick reaches the caller before its first DATA. Compare the logged key-down to
 // both runs, including the one that kept no station log.
@@ -50,6 +92,12 @@ void checkAirtime(const TransferResult& result, const TransferResult& plain) {
 }
 
 }  // namespace
+
+ULTRA_ISOLATED_TEST(aShortCallAuditsTheWeatherBulletinAndItsRawControl) {
+    if (skipLiveCall()) return;
+    checkShortDelivery(bulletin, true);
+    checkShortDelivery(callFile, false);
+}
 
 ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
     if (skipLiveCall()) return;
@@ -97,8 +145,36 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
     CHECK(heard == sent);
 }
 
-// --direction ba: B calls A and sends the file. Each card is half the offset off, B fast, so the
-// sender's verdict reads on B's clock.
+// The same caller reaches a peer that answers short calls and one that waits for a full
+// Connect. Both handshakes name the first DATA rung. A fallback is still one delivery.
+ULTRA_ISOLATED_TEST(aWholeCallTracksTheShortHandshakeAndItsFallback) {
+    if (skipLiveCall()) return;
+    for (const int answers : {1, 0}) {
+        Plan plan;
+        plan.cell.short_attempts = {1, answers};
+        plan.cell.file_bytes = 73;
+        plan.cell.timeout_s = 130.0;
+        const Options options{{"arm", "commands"},
+                              {"rung", "auto"},
+                              {"snr-db", "20"},
+                              {"direction", "ba"},
+                              {"out", "unused"}};
+        CHECK(!configureCalls(plan, options));
+        CHECK(!configureCells(plan, options));
+        CHECK(plan.cells.size() == 1);
+        if (plan.cells.size() != 1) continue;
+        const TransferResult run = runTransfer(onSeed(plan.cells.front(), 1001), 1001);
+        CHECK(run.delivered && run.calls.size() == 1);
+        if (run.calls.size() != 1) continue;
+        const auto& call = run.calls.front();
+        CHECK(call.short_done == (answers == 1));
+        CHECK(call.fallback == (answers == 0));
+        CHECK(call.same_setup && call.delivered_once);
+        CHECK(isOfdm(run.start.picked_rung));
+        CHECK(run.start.picked_rung == run.start.first_sent_rung);
+    }
+}
+
 // The hold arm reaches the receiver's station (Codex on #348): on a clean 25 dB call from rung 3,
 // the first ACK commands rung 4 in the commands arm and nothing in hold. The scripted climb above
 // cannot tell: its script acts with the receiver's commands off or on. The CLI forces a whole
@@ -133,6 +209,8 @@ ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
     }
 }
 
+// --direction ba: B calls A and sends the file. Each card is half the offset off, B fast, so the
+// sender's verdict reads on B's clock.
 ULTRA_ISOLATED_TEST(theFileGoesFromBToAWhenBSends) {
     if (skipLiveCall()) return;
     TransferCell base;

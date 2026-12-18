@@ -18,7 +18,7 @@ struct StationTrace {
 struct AuditCall {
     StationTrace sender;
     StationTrace receiver;
-    std::size_t file_bytes;
+    StreamLayout stream;
     double elapsed_s;
 };
 

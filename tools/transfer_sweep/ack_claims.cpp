@@ -175,7 +175,7 @@ AckChecks checkAcks(const AuditCall& call, const SentData& data) {
     AckChecks result;
     result.claims = replies(call);
     const auto uses = matchClaims(result, call);
-    FileCoverage held(call.file_bytes);
+    FileCoverage held(call.stream);
     History sent;
     std::size_t member = 0;
     std::size_t read = 0;

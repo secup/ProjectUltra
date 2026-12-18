@@ -7,12 +7,14 @@
 
 #include "check.hpp"
 #include "link/file_stream.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/accounting.hpp"
+#include "transfer_sweep/run.hpp"
 
 namespace ultra::sweep {
 
 ULTRA_TEST(recutAcrossHolesCountsEachFileByteOnce) {
-    FileCoverage ack(16);
+    FileCoverage ack(rawStream(16));
     constexpr std::size_t kHeader = link::kFileHeaderBytes;
     CHECK(ack.acknowledge(0, kHeader) == std::vector<FileRange>{});
     CHECK((ack.acknowledge(kHeader + 8, 4) == std::vector<FileRange>{{8, 12}}));
@@ -27,17 +29,45 @@ ULTRA_TEST(recutAcrossHolesCountsEachFileByteOnce) {
 }
 
 ULTRA_TEST(malformedStreamRangesNeverClaimBytes) {
-    FileCoverage ack(7);
+    FileCoverage ack(rawStream(7));
     constexpr auto kMax = std::numeric_limits<std::size_t>::max();
     CHECK(!ack.acknowledge(kMax, 1));
     CHECK(!ack.acknowledge(1, kMax));
     CHECK(!ack.acknowledge(link::kFileHeaderBytes, 8));
     CHECK(!ack.acknowledge(0, 0));
-    CHECK(!FileCoverage(link::kMaxFileBytes + 1).acknowledge(0, 1));
+    CHECK(!FileCoverage(rawStream(link::kMaxFileBytes + 1)).acknowledge(0, 1));
     CHECK(ack.covered() == 0);
-    FileCoverage largest(link::kMaxFileBytes);
+    FileCoverage largest(rawStream(link::kMaxFileBytes));
     CHECK(largest.acknowledge(wire::kStreamLimit - 1, 1).has_value());
     CHECK(largest.covered() == 1);
+}
+
+ULTRA_TEST(theRawStreamExtendsPastTheAdvertisedSizeLimit) {
+    // A seeded, incompressible 64 KiB file needs all its offsets past the 16-bit size hint.
+    const auto file = callFile(65536, 1001, 0);
+    const auto stream = encodedLayout(file);
+    CHECK(stream.header_bytes == link::kFileHeaderBytes);
+    CHECK(stream.bytes == file.size() + stream.header_bytes);
+    FileCoverage ack(stream);
+    CHECK(ack.acknowledge(stream.bytes - 1, 1).has_value());
+    CHECK(ack.holds(stream.bytes - 1, 1));
+    CHECK(!ack.acknowledge(stream.bytes, 1));
+}
+
+ULTRA_TEST(aCompressedHeaderIsHeldButOnlyBodyBytesAreServed) {
+    const std::vector<std::uint8_t> file(1024, 'A');
+    const auto stream = encodedLayout(file);
+    CHECK(stream.header_bytes == link::kFileHeaderBytes + sizeof(std::uint32_t));
+    CHECK(stream.bytes < file.size());
+    FileCoverage ack(stream);
+    const auto header = stream.header_bytes;
+    CHECK(ack.acknowledge(0, header - 1) == std::vector<FileRange>{});
+    CHECK(!ack.holds(0, header));
+    CHECK((ack.acknowledge(header - 1, 3) == std::vector<FileRange>{{0, 2}}));
+    CHECK(ack.holds(0, header));
+    CHECK((ack.acknowledge(0, stream.bytes) == std::vector<FileRange>{{2, stream.bytes - header}}));
+    CHECK(ack.holds(0, stream.bytes) && ack.covered() == stream.bytes - header);
+    CHECK(!ack.acknowledge(stream.bytes - 1, 2));
 }
 
 ULTRA_TEST(failureCostsItsEntireCallEvenWithNoConnect) {

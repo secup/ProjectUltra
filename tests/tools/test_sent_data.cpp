@@ -13,6 +13,7 @@
 #include "rx/data_shape.hpp"
 #include "sweep_common/stations.hpp"
 #include "sync/burst_places.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/ack_claims.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "tx/peak_control.hpp"
@@ -89,9 +90,10 @@ ULTRA_TEST(onlyAnOmittedAnchorMovesTheMemberUpToTheDescriptorEnd) {
         const auto begin = records[1].chirp_at + (anchor == TraceAnchor::Omitted ? 0 : chirp) +
                            static_cast<SampleTime>(phy::frameSamples(descriptor.shape));
         const auto end = begin + static_cast<SampleTime>(phy::frameSamples(data->shape));
-        AuditCall call{{records}, {}, payload(kLow), airSeconds(end, 0.0)};
+        AuditCall call{
+            {records}, {}, {payload(kLow), link::kFileHeaderBytes}, airSeconds(end, 0.0)};
         const auto sent = sentData(call, true, limits());
-        CHECK(!sent.over_capacity && sent.capacity_bytes == call.file_bytes);
+        CHECK(!sent.over_capacity && sent.capacity_bytes == call.stream.bytes);
         CHECK(sent.members.size() == 1 && sent.members.front().begin == begin &&
               sent.members.front().end == end);
         CHECK(sent.planned.size() == 1 && sent.planned.front().end == end);
@@ -108,7 +110,7 @@ ULTRA_TEST(anOmittedAnchorRequiresAnOfdmDescriptor) {
         records[1].flag = false;
         bool rejected = false;
         try {
-            (void)sentData({{records}, {}, 100, 60.0}, false, limits());
+            (void)sentData({{records}, {}, rawStream(100), 60.0}, false, limits());
         } catch (const std::invalid_argument&) {
             rejected = true;
         }
@@ -138,7 +140,7 @@ ULTRA_TEST(aCrossingUsesTheLayoutOfEachTransmittedRung) {
         repeat.flag = true;
         records.push_back(repeat);
         send(records, end, kLow);
-        const AuditCall call{{records}, {}, 100, 120.0};
+        const AuditCall call{{records}, {}, rawStream(100), 120.0};
         const auto sent = sentData(call, true, limits());
         CHECK(sent.members.size() == 4);
         if (sent.members.size() != 4) return;
@@ -157,12 +159,12 @@ ULTRA_TEST(theCapacityFollowsEachSentRungAndStopsAtTheLastCompleteFrame) {
     send(records, 0, kLow);
     send(records, records.back().at, kHigh);
     const auto bytes = payload(kLow) + payload(kHigh);
-    AuditCall call{{records}, {}, bytes, 60.0};
+    AuditCall call{{records}, {}, {bytes, link::kFileHeaderBytes}, 60.0};
     const auto full = sentData(call, true, limits());
     CHECK(full.members.size() == 2 && full.capacity_bytes == bytes);
     CHECK(!full.over_capacity && !full.over_shannon);
     if (full.members.size() != 2) return;
-    ++call.file_bytes;
+    ++call.stream.bytes;
     CHECK(sentData(call, true, limits()).over_capacity);
     CHECK(!sentData(call, false, limits()).over_capacity);
     const auto end = full.members.back().end;
@@ -183,7 +185,7 @@ ULTRA_TEST(aStoppedMemberCanBeAcknowledgedWithoutEarningCapacity) {
     std::vector<CallTrace> records;
     send(records, 0, kLow);
     std::vector<CallTrace> rx(3);
-    const AuditCall call{{records}, {rx}, 100, 60.0};
+    const AuditCall call{{records}, {rx}, rawStream(100), 60.0};
     const auto frame = sentData(call, false, limits()).members.at(0);
     const auto stop = frame.end - 1;
     records[0].at = records[1].at = records[2].at = stop;
@@ -211,13 +213,38 @@ ULTRA_TEST(aStoppedMemberCanBeAcknowledgedWithoutEarningCapacity) {
 ULTRA_TEST(theShannonCheckUsesOriginalElapsedSecondsAndNoPartialDelivery) {
     std::vector<CallTrace> records;
     send(records, 0, kLow);
-    const AuditCall call{{records}, {}, 100, 20.0};
+    const AuditCall call{{records}, {}, rawStream(100), 20.0};
     auto bounds = limits();
-    bounds.shannon_bps = 40;
+    bounds.shannon_bps = 8.0 * static_cast<double>(call.stream.bytes) / call.elapsed_s;
     CHECK(!sentData(call, true, bounds).over_shannon);
-    bounds.shannon_bps = std::nextafter(40.0, 0.0);
+    bounds.shannon_bps = std::nextafter(bounds.shannon_bps, 0.0);
     CHECK(sentData(call, true, bounds).over_shannon);
     CHECK(!sentData(call, false, bounds).over_shannon);
+}
+
+ULTRA_TEST(bothCeilingsChargeTheCompleteCompressedStream) {
+    std::vector<CallTrace> records;
+    send(records, 0, kLow);
+    const std::vector<std::uint8_t> file(4096, 'x');
+    const auto stream = encodedLayout(file);
+    CHECK(stream.bytes < payload(kLow) && file.size() > payload(kLow));
+    const AuditCall call{{records}, {}, stream, 20.0};
+    auto bounds = limits();
+    bounds.shannon_bps = 8.0 * static_cast<double>(stream.bytes) / call.elapsed_s;
+    const auto data = sentData(call, true, bounds);
+    CHECK(!data.over_capacity && !data.over_shannon);
+    bounds.shannon_bps = std::nextafter(bounds.shannon_bps, 0.0);
+    CHECK(sentData(call, true, bounds).over_shannon);
+    CHECK(!sentData(call, false, bounds).over_shannon);
+    // A range past the compressed end can still be well inside the original file.
+    records.back().offset = static_cast<std::uint32_t>(stream.bytes - 1);
+    bool refused = false;
+    try {
+        (void)sentData(call, false, bounds);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    CHECK(refused);
 }
 
 ULTRA_TEST(aDuplicateRequiresTheWholeRangeAcknowledgedBeforeTheKey) {
@@ -229,7 +256,7 @@ ULTRA_TEST(aDuplicateRequiresTheWholeRangeAcknowledgedBeforeTheKey) {
     ack.length = 16;
     records.push_back(ack);
     send(records, ack.at + 1, kLow);
-    const AuditCall call{{records}, {}, 100, 60.0};
+    const AuditCall call{{records}, {}, rawStream(100), 60.0};
     const auto repeated = sentData(call, false, limits());
     CHECK(repeated.members.size() == 2);
     if (repeated.members.size() != 2) return;
@@ -242,7 +269,7 @@ ULTRA_TEST(aDuplicateRequiresTheWholeRangeAcknowledgedBeforeTheKey) {
 }
 
 ULTRA_TEST(checkingAStreamHeaderNeverAddsFileBytes) {
-    FileCoverage coverage(12);
+    FileCoverage coverage(rawStream(12));
     CHECK(coverage.acknowledge(1, link::kFileHeaderBytes).has_value());
     CHECK(coverage.covered() == 1 && !coverage.holds(0, link::kFileHeaderBytes));
     CHECK(coverage.acknowledge(0, 1).has_value());

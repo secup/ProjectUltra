@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/write_timeline.hpp"
 
 namespace ultra::sweep {
@@ -65,7 +66,7 @@ struct Replay {
         }
     }
 
-    AuditCall call() const { return {{tx}, {rx}, 100, 1.0}; }
+    AuditCall call() const { return {{tx}, {rx}, rawStream(100), 1.0}; }
 
     std::string csv(std::size_t sender) const {
         std::ostringstream out;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <stdexcept>
 
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
@@ -10,12 +11,21 @@
 
 namespace ultra::sweep {
 
+bool StreamLayout::valid() const {
+    return header_bytes >= link::kFileHeaderBytes && header_bytes < bytes &&
+           bytes <= wire::kStreamLimit;
+}
+
+StreamLayout encodedLayout(std::span<const std::uint8_t> file) {
+    const auto stream = link::encodeFile(file);
+    if (!stream) throw std::runtime_error("cannot encode the audit file");
+    return {stream->bytes.size(), stream->headerBytes()};
+}
+
 // The wire offset is bounded to 24 bits. A bit per stream byte takes at most
 // 2 MiB per call and directly represents holes across changes of epoch.
-FileCoverage::FileCoverage(std::size_t file_bytes)
-    : seen_(file_bytes > 0 && file_bytes <= link::kMaxFileBytes
-                ? file_bytes + link::kFileHeaderBytes
-                : 0) {}
+FileCoverage::FileCoverage(StreamLayout stream)
+    : seen_(stream.valid() ? stream.bytes : 0), header_bytes_(stream.header_bytes) {}
 
 bool FileCoverage::valid(std::size_t offset, std::size_t length) const {
     return length > 0 && offset <= seen_.size() && length <= seen_.size() - offset;
@@ -30,12 +40,11 @@ bool FileCoverage::holds(std::size_t offset, std::size_t length) const {
 
 std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offset,
                                                                 std::size_t length) {
-    constexpr std::size_t kHeader = link::kFileHeaderBytes;
     if (!valid(offset, length)) return std::nullopt;
     std::vector<FileRange> gaps;
     std::size_t i = offset;
     const std::size_t end = offset + length;
-    while (i < end && i < kHeader)
+    while (i < end && i < header_bytes_)
         seen_[i++] = true;
     while (i < end) {
         if (seen_[i]) {
@@ -45,7 +54,7 @@ std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offs
         const std::size_t begin = i;
         while (i < end && !seen_[i])
             seen_[i++] = true;
-        gaps.push_back({begin - kHeader, i - kHeader});
+        gaps.push_back({begin - header_bytes_, i - header_bytes_});
         covered_ += i - begin;
     }
     return gaps;

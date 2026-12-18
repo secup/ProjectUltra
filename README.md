@@ -158,8 +158,11 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   interval). rx is built (`v2-rx-short-tail`, Mac); link and engine (`v2-short-tail`, Windows),
   then Codex's review. Then the burst-length measurement: W 8 against 13 (4 only if its timing
   probe clears every case, else ineligible), with the tail on, AWGN/Good/Moderate at 10 and 20 dB
-  and Poor at 15, files of 100, 16,384 and 65,536 bytes, goodput over the transfer span; Codex's
-  registration, its core-hours stated to the user before it runs. Order: issue #364.
+  and Poor at 15, files of 16,384 and 65,536 bytes, goodput over the transfer span
+  ([registration](https://github.com/secup/ProjectUltra/issues/368#issuecomment-7851650096)).
+  The 100-byte message is a separate check including call setup. Whole-call sweeps accept
+  the station's short handshake and record fallback to a full Connect (tools.md, Whole OFDM
+  calls). The registered window comparison stays on the full exchange. Order: issue #364.
 - Delivery sized to the payload (SPEC, Delivery; issue #368, which holds the arithmetic and the
   corrections). A 100-byte text costs a whole call today: 36.6 s at Good 20, 3.5 % of it useful
   air. With the short last burst it should take about 26.4 s, if it goes in one round. Up to about
