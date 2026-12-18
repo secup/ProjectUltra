@@ -47,7 +47,9 @@ anchors any other (sync.md, CfoTracker).
 whole padded recording, threshold and range (0.3416 for 205,056 starts against the window's 0.3266),
 and lost an origin whose peak lay past a block's end. Its chirp and handed arms stand. The structure
 arm is rerun on the same seeds and grid from the commit that fixes both, recorded here before it
-runs.
+runs: 68123068 (`sync::LtsWindowScan`; the trial searches rx's reply window, `kReplyStarts`
+origins), the 60c605bf run's 44 jobs unchanged, built and run as that one was. The 60c605bf
+tables are not reported.
 
 Judged by the tool's own rules (tools.md, Interpreting the paired sweep; High-SNR acquisition
 floor): per rung, channel and prior error, the acquired-minus-handed shift of the 50 % FER point
