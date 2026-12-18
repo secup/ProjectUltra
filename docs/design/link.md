@@ -942,14 +942,25 @@ holding the turn).
   included. Only after the span, plus the grantee's deaf-after and guard, does it re-send TurnOver
   (the same turn number). No re-send can meet a retry, because the grantee keys none past the
   span: this holds whatever the granter could hear, a tail shorter than W or a deep fade included.
+  - **Why a span suffices** (Mac's objection, answered). The granter cannot see the grantee's
+    timing: a tail is shorter than W, and an unbounded grantee would retry through the whole fade,
+    its quiet gap about one reply window, shorter than any control frame. Under the bounded grant
+    those retries end with the span, so the granter needs no view of the grantee's timing, only
+    the span's bound, which both ends compute from the grant.
   - **Listen before the re-send** (Mac) stays as a second guard: the granter keys a re-sent
     TurnOver only when its carrier sense (M7) finds the channel idle. It catches what the span
-    does not model (another station, a grantee outside the protocol) and costs nothing.
+    does not model (another station, a grantee outside the protocol) and costs nothing. Safety
+    does not rest on it: v1's numbers put sense below every OFDM rung's floor (OFDM heard to about
+    -4 dB) but not at the bottom (16-FSK sensed to -8 dB, decoded to -12), so on the robust rungs
+    it is a guard only until it integrates longer or uses the grantee's chirp. To measure (Mac,
+    sync and rx), not to assume.
   - **A TurnOver heard by the turn's holder** means its peer heard none of its bursts. The holder
     keeps the turn only within its span; past it, it is already silent and takes the TurnOver as
     a fresh grant (the turn number tells a duplicate).
   - The re-sends are bounded (session's Disconnect attempts), then the granter ends the call as a
     lost Disconnect does today. A grantee that took the turn ends on the link-lost timer.
+  - To check (Codex): the span's bound against link's retry and step-down timing, for every rung
+    and both deaf-afters, so that a bounded grantee provably keys nothing past it.
 - **Option, priced later.** The final Ack and the TurnOver in one key-down would save a T/R
   turnaround. rx must read both from one key-down.
 
