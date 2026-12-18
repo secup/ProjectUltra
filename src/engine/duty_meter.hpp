@@ -26,7 +26,7 @@ class DutyMeter {
     };
 
     // The fraction of [now - window, now) on the air, in [0, 1]: the key-downs reported, and
-    // `playing`, the one still on the air or not yet reported (Playout::framesOnAir, its end
+    // `playing`, the one still on the air or not yet reported (Playout::onAir, its end
     // clipped to `now`), unless it is the last one reported.
     double duty(SampleTime now, std::optional<Span> playing = std::nullopt) const;
 

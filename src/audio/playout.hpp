@@ -98,6 +98,12 @@ struct KeyDown {
 
 // What happened to one key-down, in air time on the station's clock.
 struct KeyDownReport {
+    // The audio the radio radiates, [on_air_start, on_air_end): from the lead-in past a VOX's
+    // attack (a render wait's tone included; a PTT lead whole) to the last sample played. On SSB
+    // the PA dissipates only while there is audio, so this is the key-down's load (the duty
+    // meter's span). on_air_end is frame_end unless the audio ended inside the lead-in.
+    SampleTime on_air_start;
+    SampleTime on_air_end;
     SampleTime frame_start;  // the frames' first sample on the air
     // Where its producer scheduled that sample: audioStart at the decision (KeyDown::decided),
     // plus the lead-in and output latency. frame_start is later only when Playout keyed it later
@@ -168,15 +174,15 @@ class Playout {
     // Set before busy() turns false.
     SampleTime lastReleased() const { return last_released_.load(std::memory_order_acquire); }
 
-    // Any thread: the latest keyed key-down's frames on the air, [start, end) in air time (its
-    // report's frame_start and frame_end), end at the largest SampleTime while they still play;
+    // Any thread: the latest keyed key-down's radiated audio, [start, end) in air time (its
+    // report's on_air_start and on_air_end), end at the largest SampleTime while it still plays;
     // start -1 before the first. It stays until the next key-down keys, so a reader that has the
     // report sees the same span again (the duty meter matches them by start).
-    struct FramesOnAir {
+    struct OnAir {
         SampleTime start;
         SampleTime end;
     };
-    FramesOnAir framesOnAir() const;
+    OnAir onAir() const;
 
     static constexpr std::size_t kDeafSpans = 8;
 
@@ -188,6 +194,9 @@ class Playout {
     static constexpr SampleTime kOpen = std::numeric_limits<SampleTime>::max();
 
     bool ptt() const { return timing_.method == KeyingMethod::Ptt; }
+    // Of the current key-down's lead-in, what the radio radiates: a VOX swallows its attack
+    // (counted from the lead's first sample, so the rising ramp is counted, conservatively).
+    SampleTime radiatedLead() const;
     void startNext(SampleTime now, SampleTime end);
     void playInto(SampleTime now, std::span<float> played);
     void endAudio(SampleTime next_card);  // the key-down's last sample played was before this
@@ -212,12 +221,12 @@ class Playout {
     SampleTime ptt_until_ = 0;                 // card position PTT may fall at
     std::atomic<SampleTime> released_at_{-1};  // card position PTT last fell at
     std::atomic<SampleTime> last_released_{-1};
-    // framesOnAir's, a seqlock: the callback makes the version odd, writes the pair, then makes it
+    // onAir's, a seqlock: the callback makes the version odd, writes the pair, then makes it
     // even; a reader retries while it is odd or has moved. The callback never waits on a reader.
-    void publishFrames(SampleTime start, SampleTime end);
-    std::atomic<std::uint64_t> frames_version_{0};
-    std::atomic<SampleTime> frames_start_{-1};
-    std::atomic<SampleTime> frames_end_{-1};
+    void publishOnAir(SampleTime start, SampleTime end);
+    std::atomic<std::uint64_t> on_air_version_{0};
+    std::atomic<SampleTime> on_air_start_{-1};
+    std::atomic<SampleTime> on_air_end_{-1};
     std::atomic<bool> line_up_{false};
     std::array<DeafSpan, kDeafSpans> deaf_{};  // a ring; deaf_last_ is the newest
     std::size_t deaf_last_ = 0;

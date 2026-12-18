@@ -773,11 +773,17 @@ the operator entered the rig's rating, warns; it never holds the sender.
 
 - **The meter** (`DutyMeter`, read through `StationCore::duty()`): the fraction of the last
   `duty_window` samples (five minutes by default, a heatsink's time scale and how rigs are rated)
-  the station's audio was on the air. Each key-down counts from its frames' first sample to its
-  last (`KeyDownReport::frame_start` to `frame_end`): on SSB the PA dissipates only while there is
-  audio to send, so a keyed relay with no audio is not counted. Control reads it at each step: the
-  key-downs reported, and the one still on the air (`Playout::framesOnAir`, its frames' start and,
-  once played, end), so the reading follows a burst as it goes. Counting a burst only at its
+  the station's audio was on the air. Each key-down counts the audio its radio radiates
+  (`KeyDownReport::on_air_start` to `on_air_end`): the frames, and before them the lead-in a VOX
+  does not swallow (past its attack, counted from the tone's first sample, so its rising ramp
+  counts, conservatively), which a render wait lengthens; a PTT lead whole. On SSB the PA
+  dissipates only while there is audio to send, so a keyed relay with no audio is not counted:
+  the PTT command and relay lead, the VOX hang and the PTT tail. The longest single key-down
+  (`KeyDownTooLong`) is that span too: the 19 s that sets the window is the nominal rendered
+  burst (link.md, Window), not the PA's on-time, which is the operator's rating against this.
+  Control reads it at each step: the key-downs reported, and the one still on the air
+  (`Playout::onAir`, the same start and, once played, end), so the reading follows a burst as it
+  goes. Counting a burst only at its
   report let the reading fall below a limit in every burst's middle and the warning flap once per
   turn. It is read once the card has played the period it reads to (after `Playout::period`
   Inline; under Threads the card position is published after its period), so a reading never
@@ -800,6 +806,9 @@ Tested by `test_duty_meter` (the window's arithmetic, the playing key-down count
 `test_station_duty`: a transfer of four full bursts over a 40 s window reads above 80 % and nothing
 warns with no limit; a 50 % limit warns once while the file goes and clears once after it, and the
 sender keys exactly as without one; a longest of 10 s reports every DATA burst and nothing else.
+`test_playout_stream` pins the radiated span under VOX: a render wait's tone past the attack
+counted, the live span equal to the report's, and a lead-in cut before the attack ran out
+counting nothing.
 
 ## Invariants
 
