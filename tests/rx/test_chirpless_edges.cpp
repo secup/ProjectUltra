@@ -85,6 +85,38 @@ ULTRA_TEST(aCallCutInsideTheWindowEndsItsSearch) {
     }
 }
 
+// The ACK's anchor_optional (link.md, The anchor): a reply window is eligible once a burst has
+// taught the path its CFO and the tracker's bound at the window's last start is within the cost
+// study's 4 Hz. Before any burst, with no window, or a window far enough out for the drift
+// allowance alone to pass 4 Hz, the sender keeps the anchor.
+ULTRA_TEST(aWindowIsChirplessOnlyWithinTheStudiedCfoBound) {
+    const auto& g = phy::kWideOfdm;
+    const Turns sent = turns(g, {.chirpless = true});
+    const auto heard =
+        test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = kDialHz, .seed = 57913});
+    const ReplyWindow window = windowAround(sent.second.descriptor, heard);
+    const auto drifted = static_cast<SampleTime>(sync::kChirplessPriorBoundHz /
+                                                 sync::kDialDriftHzPerS * kSampleRateHz);
+    const auto under = [&](std::optional<ReplyWindow> reply) {
+        Expectation expected = expect(g, kOrder, kMembers);
+        if (expected.ofdm_burst) expected.ofdm_burst->reply_window = reply;
+        return expected;
+    };
+    const RobustReceiver fresh(sync::ofdmChirp(g), kShapes, under(window).accepts);
+    CHECK(!fresh.chirplessEligible(under(window)));
+    bool asked = false;
+    (void)receiveTurns(
+        heard.audio, g, window,
+        {.piece = 1024, .cut_at = 0, .cut = [&](RobustReceiver& receiver, SampleTime) {
+             asked = true;
+             CHECK(receiver.chirplessEligible(under(window)));
+             CHECK(!receiver.chirplessEligible(under(std::nullopt)));
+             CHECK(!receiver.chirplessEligible(
+                 under(ReplyWindow{window.from + drifted, window.to + drifted})));
+         }});
+    CHECK(asked);
+}
+
 // The descriptor starts one sample past the last legal start. Without a cut its peak can place
 // it at the window's end. A new acceptance starting at the peak keeps it out of the old call,
 // even when scheduled before any part of the descriptor arrives.

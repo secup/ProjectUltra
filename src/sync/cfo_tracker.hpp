@@ -16,6 +16,11 @@ namespace ultra::sync {
 // margin of two. The rig's own logs measure it before alpha.
 inline constexpr double kDialDriftHzPerS = 0.05;
 
+// The largest prior error the chirpless cost study read bursts at (its 0 and 4 Hz arms, sync.md,
+// Structure acquisition and the CFO tracker): its verdict holds only for a burst whose window
+// opens with the tracker's bound within it, so no burst is sent chirpless past it.
+inline constexpr double kChirplessPriorBoundHz = 4.0;
+
 struct CfoPrior {
     double hz;        // the sender's signal arrives this far up
     double bound_hz;  // how far the truth may lie from it now

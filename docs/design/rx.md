@@ -2000,6 +2000,15 @@ origin, the CFO and the candidates.
   Until a burst is placed, `decidedThrough` holds at the window's start; an empty window ends with
   no event and releases it. Events read without a chirp carry NaN
   `chirp_strength` and `channel_snr_db`, and the expectation's chirp order.
+- **Eligibility** (`RobustReceiver::chirplessEligible`, the ACK's `anchor_optional`, link.md, The
+  anchor): the receiver lets the sender omit the anchor only for a burst it could read at a CFO
+  error the cost study measured. That means an OFDM burst expectation with a reply window, on the wide geometry
+  (the only one measured), on a path whose tracker's bound at the window's last start is at most
+  `sync::kChirplessPriorBoundHz` (4 Hz, the study's larger prior error). The bound covers how the
+  prior was set: a chirp's own phantom bound (4.8 Hz wideband) is past it, so a path known only from
+  a chirp keeps the anchor until a CRC certifies, and drift past 4 Hz (80 s at 0.05 Hz/s) takes it
+  back. The rung's floor is the sender's. Asked before the engine keys the ACK that sets the
+  expectation; it changes nothing.
 - **Open.** A monitor sets no `reply_window` (it sends no ACK), so it does not search for chirpless
   bursts and reads only the anchored ones; it needs its own window from the call's turn timing.
 

@@ -4,10 +4,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 
+#include "phy/ofdm.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/prior_pool.hpp"
 #include "rx/robust_receiver.hpp"
+#include "sync/cfo_tracker.hpp"
 
 namespace ultra::rx {
 
@@ -50,6 +54,20 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     std::erase_if(acceptances_, [&](const ScheduledAcceptance& s) { return s.from >= from; });
     acceptances_.push_back(
         {.from = from, .expected = std::move(expected), .epoch = epoch, .ofdm = ofdm});
+}
+
+bool RobustReceiver::chirplessEligible(const Expectation& expected) const {
+    if (!expected.ofdm_burst || !expected.ofdm_burst->geometry ||
+        !expected.ofdm_burst->reply_window || *expected.ofdm_burst->geometry != phy::kWideOfdm)
+        return false;
+    const OfdmBurstExpectation& burst = *expected.ofdm_burst;
+    const PriorPath path{.from = burst.from, .to = burst.to, .carriers = burst.geometry->carriers};
+    for (const std::shared_ptr<PriorPool>& pool : prior_pools_) {
+        if (!pool || pool->path() != path) continue;
+        const std::optional<sync::CfoPrior> prior = pool->cfo().prior(burst.reply_window->to);
+        return prior && prior->bound_hz <= sync::kChirplessPriorBoundHz;
+    }
+    return false;
 }
 
 std::shared_ptr<PriorPool> RobustReceiver::priorPool(const Expectation& expected) {
