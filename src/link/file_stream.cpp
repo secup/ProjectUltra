@@ -73,6 +73,11 @@ bool inflateExact(std::span<const std::uint8_t> source, std::span<std::uint8_t> 
 
 }  // namespace
 
+std::size_t FileStream::headerBytes() const {
+    assert(bytes.size() >= kFileHeaderBytes);
+    return (readBigEndian(bytes) & kCompressed) != 0 ? kCompressedHeader : kFileHeaderBytes;
+}
+
 std::optional<FileStream> encodeFile(std::span<const std::uint8_t> file) {
     if (file.size() > kMaxFileBytes) return std::nullopt;
     FileStream stream;
