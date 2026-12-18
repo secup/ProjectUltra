@@ -23,6 +23,7 @@
 #include "rx/prior_pool.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/cfo_tracker.hpp"
+#include "sync/lts_search.hpp"
 
 namespace ultra::rx::burst_test {
 
@@ -137,7 +138,7 @@ ULTRA_TEST(aBurstStartedBeforeAnAcceptanceIsNotItsBurst) {
 }
 
 // The descriptor and both members wholly before the window, or wholly after it: not its burst. The
-// windows end the design delay and 8 samples before the descriptor's pair, and start 8 after the
+// windows end beyond the design delay and the late lobe's shoulder, and start 8 after the
 // last member's, inside the search's context, so only the origin limits keep them out. A window
 // ending only 8 samples before the pair reads it: a peak up to the design delay past a window's end
 // is placed at the end, since its first path may have faded.
@@ -150,7 +151,8 @@ ULTRA_TEST(aBurstOutsideTheWindowIsNotItsBurst) {
     const SampleTime at = static_cast<SampleTime>(sent.second.descriptor) + delay;
     const SampleTime last = static_cast<SampleTime>(sent.second.boundaries[kMembers - 1]) + delay;
     const auto design = static_cast<SampleTime>(phy::kDesignDelaySamples);
-    for (const ReplyWindow window : {ReplyWindow{.from = at - 30000, .to = at - design - 8},
+    const auto lobe = static_cast<SampleTime>((g.fft_size + g.carriers - 1) / g.carriers);
+    for (const ReplyWindow window : {ReplyWindow{.from = at - 30000, .to = at - design - lobe - 1},
                                      ReplyWindow{.from = last + 8, .to = last + 30000}})
         CHECK(secondTurnOf(receiveTurns(heard.audio, g, window, {.piece = 1024})).empty());
     const std::vector<RxEvent> late = secondTurnOf(receiveTurns(
@@ -262,11 +264,14 @@ ULTRA_TEST(aDelayedStrongerEchoAtTheWindowsEndIsFound) {
     Turns base = turns(g, {.chirpless = true});
     addStrongerEcho(base);
     // The pad that ends a 1024-sample step with the search's peaks decided half a design delay
-    // past the window's end (sync.md, Block by block: a span decides its peaks a pair and a
-    // symbol plus the design delay before its end).
-    const auto symbol = static_cast<SampleTime>(phy::symbolSamples(g));
+    // past the window's end. Read the decision lag from the scan so it includes all the
+    // context needed for the raw maximum and its ghosts (sync.md, Block by block).
+    const sync::LtsSearch search(g, 1);
+    const std::vector<dsp::Complex> probe(4 * search.pairSamples());
+    const auto end = static_cast<SampleTime>(probe.size());
+    const auto decided = search.find(probe, 0, 0.0, 0, end).peaks_through;
     const auto design = static_cast<SampleTime>(phy::kDesignDelaySamples);
-    const SampleTime lag = 3 * symbol + design + design / 2;
+    const SampleTime lag = end - decided + design / 2;
     const SampleTime filter = static_cast<SampleTime>(
         dsp::AnalyticFilter(kReceiverAnalytic, kSampleRateHz).delaySamples());
     const SampleTime step = RobustReceiver::kStepSamples;
