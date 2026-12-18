@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -144,6 +145,16 @@ ULTRA_TEST(theAnchorFlagLeavesTheRungAlone) {
             CHECK(opened && opened->rung == rung.code && opened->anchor_optional == optional);
         }
     }
+}
+
+// A word sealed before bit 27 was the anchor's (the five-bit rung field): every catalog code is
+// under 16, so the bit was 0, and the word opens as it was, its anchor kept. The wire stays at
+// version 1 (wire.md: before the first release a format change keeps it).
+ULTRA_TEST(aWordSealedBeforeTheFlagKeepsTheAnchor) {
+    const std::array<std::uint8_t, kAckBlockBytes> before{0xc7, 0x2b, 0xce, 0x69, 0x2e, 0xfb, 0xbb};
+    const std::optional<AckWord> opened = openAck(before);
+    CHECK(opened.has_value() && *opened == kWord && !opened->anchor_optional);
+    CHECK(kWireVersion == 1);
 }
 
 }  // namespace ultra::wire
