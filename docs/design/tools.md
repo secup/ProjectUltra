@@ -1731,11 +1731,13 @@ lts_null --seed S [--geometry wide|narrow] [--scene white|silence] [--windows 12
   the filter's whole response and the search's two pairs of context; no sample or filter history
   is another window's. The window is the production width (`sweep::kReplyStarts`, link's reply
   window), its threshold the search's union bound over it. Its CFO prior is uniform in +-20 Hz.
-- **Counts,** over the peaks that can place an origin in the window (its starts and the design
-  delay after the last): crossings (starts at or above the threshold), retained peaks (after
-  clusters and ghosts, their origin anywhere: one `LtsSearch::find` over the whole span) and reads
-  (candidates found as rx finds them: `sync::LtsWindowScan`, the stream arriving in 1024-sample
-  steps), and the largest statistic.
+- **Counts.** The peak budget runs from the first start through the last start plus the design
+  delay, inclusive. Record the largest statistic and the number of starts at or above threshold
+  there. For retained peaks, run `LtsSearch::find` once over the whole recording with the real
+  window end. Count reported peaks in the budget after clustering and ghost rejection, even
+  when the origin precedes the first start. A late maximum can have a supported shoulder inside
+  the budget that a search with an unrestricted end misses. Reads count candidates whose origins
+  are in the window as rx finds them with `sync::LtsWindowScan` in 1024-sample steps.
 - **Output.** One stdout line per run: the windows with any of each count and the largest
   statistic. Each `--outcomes` row records the geometry, scene, seed, window index, width
   (`starts`), budget (`false_per_window`), threshold, CFO, three counts and largest statistic.

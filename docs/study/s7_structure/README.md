@@ -73,7 +73,9 @@ by whole dB on the same seeds and reported as extended.
 
 Seeds 78721-78800. The harness and its commit are registered here before any run.
 
-**Harness: e4fd55f9** (`tools/lts_null`, docs/design/tools.md). Each seed, geometry `G` in
+**Initial harness: e4fd55f9** (`tools/lts_null`, docs/design/tools.md). The final harness
+revision must include the supported-peak search and the window end in the retained count.
+Each seed, geometry `G` in
 {wide, narrow}: `lts_null --seed S --geometry G --scene white --windows 1250 --outcomes F`, the 160
 tables reported by `tools/lts_null/summarize.py` (its `rejected`: 119 and 120 retain, 121 rejects).
 Digital silence, the first of the other scenes: seeds 78721-78722, `--scene silence --windows 1000`
@@ -99,9 +101,12 @@ or more positive windows with probability 0.0226 and 120 or more with 0.0282, so
 **rejected at 121 or more** windows with a read, per geometry (the registration and harness are
 #362's, at `link::replyWindowStarts()` once #365 lands; corrected before any run: the plan said
 120, whose size, 2.82 %, is over the 2.5 % it states). Recorded per window, never per start: raw
-crossings (starts at or above the threshold), retained peaks (after clusters and ghosts) and
-reads (candidates rx's block-by-block search finds in the window); reported as the number of windows with any, with exact
-binomial (Clopper-Pearson) 95 % intervals over windows, and as means per window with intervals from
+crossings (starts at or above the threshold), retained peaks and reads. The whole-recording
+search uses the real window end and counts reported peaks from the first start through the last
+start plus the design delay, including peaks whose origin precedes the window. Reads count
+candidates rx's block-by-block search finds with an origin in the window. Report each as the
+number of windows with any, with exact binomial (Clopper-Pearson) 95 % intervals over windows,
+and as means per window with intervals from
 10,000 resamples of windows. No interval is taken over starts: neighbouring starts are correlated.
 
 **Other scenes, reported separately and never pooled with the calibration.** Each 2,000 windows per

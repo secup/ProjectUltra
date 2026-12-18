@@ -369,6 +369,12 @@ add_executable(lts_null lts_null/main.cpp lts_null/window.cpp sweep_common/optio
 target_include_directories(lts_null PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(lts_null PRIVATE ultra_rx ultra_sim)
 ultra_apply_standards(lts_null)
+add_executable(test_lts_null ../tests/test_main.cpp ../tests/tools/test_lts_null.cpp
+                             lts_null/window.cpp)
+target_include_directories(test_lts_null PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(test_lts_null PRIVATE ultra_rx ultra_sim ultra_tx)
+ultra_apply_standards(test_lts_null)
+add_test(NAME lts_null_counts COMMAND test_lts_null)
 function(lts_null_expect name code pattern)
   string(JOIN "|" args ${ARGN})
   add_test(NAME lts_null_${name}

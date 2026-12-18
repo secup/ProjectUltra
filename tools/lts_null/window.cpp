@@ -1,8 +1,8 @@
 #include "lts_null/window.hpp"
 
 #include <algorithm>
-#include <limits>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 #include "base/sample_time.hpp"
@@ -64,20 +64,28 @@ WindowCounts nullWindow(const sync::LtsSearch& search, Scene scene, const sim::R
     std::vector<dsp::Complex> analytic(samples);
     filter.process(audio, analytic);
 
-    WindowCounts counts;
     sim::Random prior = random.child("prior");
-    counts.cfo_hz = kPriorSpanHz * (2.0 * prior.uniform() - 1.0);
-    const std::vector<double> statistic = search.statistic(analytic, 0, counts.cfo_hz);
+    return countWindow(search, analytic, kPriorSpanHz * (2.0 * prior.uniform() - 1.0), from, to);
+}
+
+WindowCounts countWindow(const sync::LtsSearch& search, std::span<const dsp::Complex> analytic,
+                         double cfo_hz, SampleTime from, SampleTime to) {
+    WindowCounts counts{.cfo_hz = cfo_hz};
+    const auto delay = static_cast<SampleTime>(phy::kDesignDelaySamples);
+    const std::vector<double> statistic = search.statistic(analytic, 0, cfo_hz);
+    if (from < 0 || to < from || to >= static_cast<SampleTime>(statistic.size()) - delay)
+        throw std::invalid_argument("countWindow: missing window or peak statistic");
+    const SampleTime last_peak = to + delay;
     for (SampleTime peak = from; peak <= last_peak; ++peak) {
         const double value = statistic[static_cast<std::size_t>(peak)];
         counts.crossings += value >= search.threshold() ? 1 : 0;
         counts.max_statistic = std::max(counts.max_statistic, value);
     }
-    constexpr SampleTime kAnywhere = std::numeric_limits<SampleTime>::max() / 4;
-    for (const sync::LtsCandidate& c :
-         search.find(analytic, 0, counts.cfo_hz, -kAnywhere, kAnywhere).candidates)
+    // The real end lets a late maximum report its supported shoulder. Admit origins back
+    // to the start of the recording since the peak alone must be in the window's budget.
+    for (const sync::LtsCandidate& c : search.find(analytic, 0, cfo_hz, 0, to).candidates)
         counts.retained += c.peak >= from && c.peak <= last_peak ? 1 : 0;
-    counts.reads = readsAsRx(search, analytic, counts.cfo_hz, from, to);
+    counts.reads = readsAsRx(search, analytic, cfo_hz, from, to);
     return counts;
 }
 
