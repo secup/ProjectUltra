@@ -162,6 +162,9 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   `fc2bc3c2`): a short-call station's detector is now bounded to the call's end plus
   `kAnalyticDelayBound` (#282, `session::maxReportLag`), pinned through the engine's push path
   (tests/engine/test_short_report.cpp, #286).
+- The reply window carries the path's round trip: `wire::kMaxPropagation` (139 ms, the long path
+  through its hops) twice on every waiting station's latest, and `link::replyWindowStarts()` for a
+  search of it (Windows). Next: sync_cost's reply window and the null harness read it (Mac).
 - link.md, Open: the step-down count (2 against 3) measured on whole calls; turn hand-over after
   a file; the PA duty bound measured on a radio (Windows). (The link-lost timer across real bursts
   is pinned: tests/engine/test_burst_link_lost.cpp.)

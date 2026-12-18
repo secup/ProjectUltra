@@ -15,6 +15,7 @@
 #include "engine/call_trace.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
+#include "link/turn_timing.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
@@ -36,8 +37,9 @@ StationSettings radio(Side side, RungCode rung) {
     auto settings = sender ? settingsFor("VE2ABC", 13) : settingsFor("W1AW", 14);
     settings.data_rung = rung;
     // Put the tenth rung-one ACK window over the 180 s point. Each unanswered turn
-    // adds both recovery times (2.8 s) to the burst, the reply window and the ACK.
-    settings.keying.rx_recovery = sender ? 5 * kSecond / 2 : 3 * kSecond / 10;
+    // adds both recovery times (2.8 s less the path's round trip, which the reply
+    // window carries) to the burst, the reply window and the ACK.
+    settings.keying.rx_recovery = sender ? 5 * kSecond / 2 - link::kRoundTrip : 3 * kSecond / 10;
     // The sender's decode takes longer than the peer's recovery. It keys on a period
     // boundary, so moving the ConnectAck one sample does not move the ACK search grid.
     if (sender) settings.decode_bound = kSecond / 3;

@@ -119,7 +119,8 @@ ULTRA_TEST(theAckWindowIsWhereRxFindsTheSync) {
     // the input latency later than the air.
     const SampleTime earliest = kEnd + 4800;
     CHECK(window.from == earliest + static_cast<SampleTime>(tx::kAckLeadSamples) + kLatency);
-    CHECK(window.to - window.from == 2 * wire::kReplyGuard + wire::kMaxAnswerLateness);
+    CHECK(window.to - window.from ==
+          2 * wire::kReplyGuard + wire::kMaxAnswerLateness + link::kRoundTrip);
     CHECK(window.cfo_hz == 7.5);
     const std::array<std::uint8_t, wire::kAckBlockBytes> ours =
         wire::sealAck(wire::AckWord{.type = wire::AckType::Ack,

@@ -11,6 +11,7 @@
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "link/arq.hpp"
+#include "link/turn_timing.hpp"
 #include "rx/data_shape.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/robust_frame.hpp"
@@ -66,10 +67,10 @@ ULTRA_TEST(aTurnWaitsForTheLaterOfTheAckersReadinessAndTheSendersDecision) {
     constexpr SampleTime kAcker = 9600;
     const SampleTime ready =
         kSender + 480 + tx::ackShapeFor(kRung1).rendered_samples + kAcker + 480;
-    const SampleTime decided = kSender + SampleTime{2} * 480 + 72000 +
+    const SampleTime decided = kSender + SampleTime{2} * 480 + 72000 + link::kRoundTrip +
                                static_cast<SampleTime>(tx::kAckLeadSamples) +
                                tx::ackShapeFor(kRung1).sync_to_end;
-    CHECK(ready == 91136 && decided == 153536);
+    CHECK(ready == 91136 && decided == 166880);
     CHECK(engine::turnSamples(kRung1, kSender, kAcker) == 550144 + decided);
     // Reversed, the sender's longer deaf-after delays both.
     CHECK(engine::turnSamples(kRung1, kAcker, kSender) == 550144 + decided + kAcker - kSender);

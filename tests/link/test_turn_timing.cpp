@@ -10,19 +10,27 @@ ULTRA_TEST(aReplyKeysAfterTheDeafAfterAndTheGuard) {
 }
 
 ULTRA_TEST(aReplyLandsInTheWaitersWindowWhateverTheReadingsError) {
-    // The replier reads the end up to the guard off, either way, and starts anywhere within its
-    // envelope: every such start lies in the waiter's window, and none while it is deaf.
+    // The replier hears the end τ after it left (0 up to the longest path), reads it up to the
+    // guard off either way and starts anywhere within its envelope; the waiter hears that start τ
+    // later. Every such start, as heard, lies in the waiter's window, and none while it is deaf.
     const SampleTime end = 2000000;
     const SampleTime deaf = 9600;
     const link::ReplyWindow window = link::replyWindow(end, deaf);
-    for (const SampleTime error : {-wire::kReplyGuard, SampleTime{0}, wire::kReplyGuard}) {
-        const SampleTime not_before = link::replyNotBefore(end + error, deaf);
-        for (const SampleTime late : {SampleTime{0}, wire::kMaxAnswerLateness}) {
-            CHECK(not_before + late >= window.earliest);
-            CHECK(not_before + late <= window.latest);
+    for (const SampleTime tau : {SampleTime{0}, SampleTime{1}, wire::kMaxPropagation})
+        for (const SampleTime error : {-wire::kReplyGuard, SampleTime{0}, wire::kReplyGuard}) {
+            const SampleTime not_before = link::replyNotBefore(end + tau + error, deaf);
+            for (const SampleTime late : {SampleTime{0}, wire::kMaxAnswerLateness}) {
+                CHECK(not_before + late + tau >= window.earliest);
+                CHECK(not_before + late + tau <= window.latest);
+            }
         }
-    }
     CHECK(window.earliest == end + deaf);
+    // The window ends at the latest a reply is heard: the longest path, the latest reading, the
+    // whole envelope.
+    CHECK(link::replyNotBefore(end + wire::kMaxPropagation + wire::kReplyGuard, deaf) +
+              wire::kMaxAnswerLateness + wire::kMaxPropagation ==
+          window.latest);
+    CHECK(link::replyWindowStarts() == window.latest - window.earliest + 1);
 }
 
 ULTRA_TEST(aRepliersSlackBoundsTheWindowsEnd) {
@@ -33,7 +41,8 @@ ULTRA_TEST(aRepliersSlackBoundsTheWindowsEnd) {
     const SampleTime deaf = 9600;
     for (const SampleTime slack : {SampleTime{0}, SampleTime{4800}, wire::kMaxAnswerLateness}) {
         const link::ReplyWindow window = link::replyWindow(end, deaf, slack);
-        CHECK(link::replyNotBefore(end + wire::kReplyGuard, deaf) + slack == window.latest);
+        CHECK(link::replyNotBefore(end + wire::kReplyGuard, deaf) + slack + link::kRoundTrip ==
+              window.latest);
         CHECK(window.earliest == end + deaf);
     }
     CHECK(link::replyWindow(end, deaf).latest ==

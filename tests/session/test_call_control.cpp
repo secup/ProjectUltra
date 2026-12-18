@@ -9,6 +9,7 @@
 #include "base/rung.hpp"
 #include "call_harness.hpp"
 #include "check.hpp"
+#include "link/turn_timing.hpp"
 #include "session/call_control.hpp"
 
 namespace ultra::session {
@@ -84,9 +85,11 @@ ULTRA_TEST(aMissedAnswerIsRepeatedIdentically) {
 // another 2550 ms. Both retry slots start only after that window plus the guard.
 ULTRA_TEST(aRetryWaitsForTheFullSpreadAnswer) {
     constexpr SampleTime kFrame = 353536;
-    constexpr SampleTime kDeadline = kFrame + kDeafAfter + 2 * kReplyGuard + kReplySlack;
+    constexpr SampleTime kDeadline =
+        kFrame + kDeafAfter + 2 * kReplyGuard + kReplySlack + link::kRoundTrip;
     constexpr SampleTime kFirst = kDeadline + kFrame + SampleTime{2550} * 48 + kReplyGuard;
-    constexpr SampleTime kSlot = 2 * kFrame + 2 * kDeafAfter + 2 * kReplyGuard + kReplySlack;
+    constexpr SampleTime kSlot =
+        2 * kFrame + 2 * kDeafAfter + 2 * kReplyGuard + kReplySlack + link::kRoundTrip;
     std::set<SampleTime> starts;
     for (std::uint64_t seed = 1; seed <= 16; ++seed) {
         Station a = stationOf("VE2ABC", seed);
