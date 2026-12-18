@@ -286,8 +286,10 @@ link, not a gate on the default.
 3. **ShortConnect** (caller): a control frame at the named code, CRC under the pair key bound to the
    callee's callsign (a twin of its hash, which answered the signature too, fails it), naming
    frame 4's code from the answer's reading.
-4. **ShortConnectAck** (callee): at frame 4's code, naming the first DATA rung
-   (`rate::shortAnswerRung` on frame 3's reading). Both are connected.
+4. **ShortConnectAck** (callee): at frame 4's code, naming the first DATA rung: the long call's
+   pick (`connectRung`, rate's `connectPick` on frame 3's chirp SNR) within the ShortConnect's
+   mask, which offers every rung's waveform as the Connect does. A short call starts its DATA on
+   OFDM when the reading allows it. Both are connected.
 
 The callee waits for frame 3 from any caller and still takes a full Connect. A callee that never
 receives frame 3 returns to Idle and identifies to every station. Before retry or fallback the
