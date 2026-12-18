@@ -780,7 +780,8 @@ unused bytes are zero.
 | ConnectAck | 24 of 36 | 12 | `payload_bytes` (2, the answerer's own queue); `resume_from` (3, M7) |
 | ShortConnect | 14 of 16 | 2 | `payload_bytes` (2) |
 | ShortConnectAck | 14 of 16 | 2 | `payload_bytes` (2, the answerer's own queue) |
-| Descriptor | 15 of 16; flags bits 1-7 | 1 byte, 7 bits | `return_rung` (1, M7 turn hand-over) |
+| Descriptor | 15 of 16; flags bits 1-7 | 1 byte, 7 bits | none: kept spare |
+| TurnOver | 9 of 16 (no fields today) | 7 | `return_rung` (1); `grant` (1): turn or identify (M7) |
 | Tone ACK | 32 of 32 bits | none | unchanged: nothing here needs an ACK bit |
 | Stream header | 8 bytes: length, CRC-32C | length bits 24-31 (`kStreamLimit` is 2^24) | the item flags and kind |
 
@@ -794,7 +795,7 @@ None of this costs pinned bits in M5 either (Windows, on the known-bit decodes):
   probe.
 - The Connect and the ShortConnect are decoded with only their kind and destination known, so
   their `payload_bytes` costs nothing.
-- rx pins only the descriptor's 9 head bytes, so `return_rung` costs nothing.
+- TurnOver replaces the Disconnect only in M7; nothing in M5 sends it.
 
 ### The stream: items (M5)
 
@@ -817,9 +818,31 @@ Rules:
   the original length; anything else fails the transfer. Before any allocation, the original length
   is bounded by a fixed ratio times the content length and by a hard cap.
 - **Batching.** The items queued for one peer when the call opens share one stream, so one setup
-  serves them all. An item is delivered, and its receipt reported to the sender, once its bytes and
-  CRC are complete. The sender knows when that happens from the ACK masks alone, since a seq maps to
-  stream bytes. No receipt field is needed.
+  serves them all.
+- **The stream's size (Codex P2-b).** The sender plans the exact encoded stream, every header and
+  the callsign item included, before it accepts a batch: it never exceeds `kStreamLimit` (2^24, the
+  frames' offset reach), so no offset wraps. Items join in queue order while they fit; the first
+  that does not waits for the next stream, and the items behind it wait with it (no reordering). An
+  item too large to fit even alone, with its headers and the callsign, is refused when it is
+  queued, never cut. `payload_bytes` saturates at 65,535 and plays no part in this limit.
+- **Acceptance and receipts (Codex P1-b).** An item is accepted when its bytes are complete and
+  every earlier item's are too (its header parsed, so its boundary is known), its CRC passes, and
+  a compressed item inflates to exactly its original length. The receiver judges every item the
+  burst completes before it keys that burst's answer:
+  - all accepted: the answer is an Ack, as today;
+  - any failed: the answer is a Close. The transfer fails at both ends (`FileCorrupt` at the
+    receiver; at the sender, a Close answering a burst after which nothing would be owed reads as
+    the receiver's refusal, and its transfer ends failed, never `FileSent`).
+  The receiver keeps its verdict: a resend of that burst (its answer lost) gets the same answer. So
+  the sender's receipt for an item is the Ack whose cumulative next passes the item's last byte:
+  that answer was keyed only after the item was accepted. Mask bits past the cumulative next are
+  bytes held, never a receipt. No receipt field is needed.
+  - Today's file has the same gap: the receiver keys the completing burst's ACK before it checks
+    the whole-file CRC, while the sender reports `FileSent` from ARQ completion alone. The M5 rule
+    closes it for the single-file stream too.
+  - Judging inflates an item inside the answer's deadline. Inflate runs at hundreds of MB/s, and an
+    item's original length is capped before any allocation, so the bound is measured against the
+    answer envelope with the cap fixed (engine, Windows).
 - **The callsign item** opens a short call's stream, replacing the long Ident ahead of DATA. That
   Ident cost 7.37 s; the callsign costs 18 bytes of the first frame.
   - Its rules are the Ident's (session.md, Identification). The callsign must hash to `from`. The
@@ -851,25 +874,43 @@ pick compares expected delivery times:
 
 ### Turn hand-over (M7): both stations send within one call
 
+A station keys only in a turn it holds. The caller holds the first; a turn passes only by a grant
+the granter knows it gave (Codex P1-a: a final ACK lost at the sender alone left both stations
+holding the turn).
+
 - **Announced at the call.** Each station's call frame carries the payload it has queued for the
   other: the caller's Connect or ShortConnect, the callee's ConnectAck or ShortConnectAck.
-- **The order.** The caller sends first; the callee sends after the caller's final ACK. Then the
-  turns alternate while either side has items. Data queued during the call joins the queuing
-  station's next turn.
-- **The return rung.** Every DATA burst's descriptor carries `return_rung`: the rung this sender, as
-  the next receiver, wants the peer's first burst at. It is the sized pick on the peer's announced
-  payload, read on the latest channel SNR of the peer's signal. That is first the chirp of its call
-  frame, as `connectPick` reads it, then its tone ACKs if rx can measure a usable reading on them
-  (Mac, rx, to measure). 0 means none. From then on the receiver of each
-  direction commands as today: one controller per direction, each keeping its evidence across
-  turns.
-- **No new frame and no ACK bit.** After a transfer's final ACK, its sender listens one answer
-  envelope (`kMaxAnswerLateness` plus the detector's report lag) before its Disconnect. A peer with
-  items keys its first burst after the final ACK, at `return_rung`. The burst's chirp and
-  descriptor are the turn request. If nothing comes, the Disconnect goes as today. That costs one
-  envelope of quiet at the end of a call, not of the message's delivery.
-- **Option, priced later.** The final ACK and the first return burst in one key-down would save a
-  T/R turnaround. rx must read both from one key-down.
+- **The grant is TurnOver, and it replaces the Disconnect on every call.** A sender that heard its
+  transfer's final Ack keys TurnOver where it keys its Disconnect today, with:
+  - `return_rung`: the rung it wants the peer's first burst at, as the next receiver: the sized
+    pick on the peer's announced payload, read on the latest SNR of the peer's signal (its call
+    frame's chirp as `connectPick` reads it, then its tone ACKs if rx can read a usable SNR from
+    them; Mac, rx). 0 means none: a robust peer's first burst goes at the robust rung the reading
+    gives.
+  - `grant`: Turn (the peer may send) or Identify (below).
+  A sender that never heard its final Ack holds the turn: it re-sends as today, and the peer, which
+  holds no grant, only answers.
+- **The peer's answer to Turn.** A station keys only after it decodes the TurnOver: its first burst
+  if it has items (announced, or queued during the call), else its closing Ident. Today that Ident
+  follows the Disconnect anyway, so a call with nothing to return costs the same air as today. The
+  grantee is then the sender, with link's rules unchanged; one rate controller per direction, each
+  keeping its evidence across turns. The turns alternate while either side has items.
+- **The granter listens.** From its TurnOver's end the granter holds a data receiver for the peer's
+  return (engine, Windows) and hears, in order of what it may be:
+  - the peer's Ident: the call ends (each side has identified);
+  - a burst: the peer holds the turn, and the granter answers as a receiver;
+  - nothing decodable within the turn span (below): no grant was taken; it re-sends TurnOver, up
+    to session's Disconnect attempts, then ends the call as a lost Disconnect does today.
+- **The turn span.** A grantee that took the turn but went unheard keys again on its own ARQ
+  timing: its burst, its reply window, then its retry. A re-sent TurnOver must never land on that
+  retry. The span is: the answer envelope (`kMaxAnswerLateness` plus the detector's report lag), the
+  longest first key-down (the longest burst at the granted rung, or the Ident), the grantee's
+  announced deaf-after and guard, its whole reply window, then its retry's start. The re-send goes
+  after that. **Open (for Codex and Mac):** the granter cannot hear a retry it fades through either.
+  Whether a re-send placed after the first retry's start can still meet a second retry depends on
+  link's step-down timing, and that needs an explicit check before the span is fixed.
+- **Option, priced later.** The final Ack and the TurnOver in one key-down would save a T/R
+  turnaround. rx must read both from one key-down.
 
 ### Resume (M7)
 
@@ -889,9 +930,20 @@ pick compares expected delivery times:
 ### Periodic identification (M7)
 
 Each station identifies at least once per `T_id` of its own transmissions in a contact: an
-operator setting, ten minutes by default, the rule where the user operates. A sender identifies
-with a callsign item in its stream. A station that only keys ACKs identifies with the public Ident
-after an ACK when one falls due: 7.37 s every ten minutes, about 1.2 %.
+operator setting, ten minutes by default, the rule where the user operates. Only the mechanism is
+ours.
+- **A sender** identifies with a callsign item in its stream, where it already holds the turn.
+- **A station that only keys ACKs** cannot key an Ident on its own clock: that lands in the
+  sender's retry (the same hole as P1-a). It identifies only when granted. The sender keeps the
+  peer's due time: it knows when the peer first keyed. When the peer's identification falls due,
+  the sender's next turn boundary is a TurnOver with `grant` Identify: after the burst's Ack,
+  mid-transfer. The peer keys its Ident and nothing else; the sender holds the turn again once it
+  hears that Ident, or once the turn span for an Ident has passed (heard or missed). A lost grant
+  costs one span at most, and the sender grants again at its next boundary.
+- **One mechanism.** The same frame and rules serve robust and OFDM calls alike. A descriptor flag
+  ("ID slot after this answer") would save the TurnOver's air on OFDM, but it would give OFDM and
+  robust calls two paths. The TurnOver costs one short robust frame per `T_id`: priced on the
+  probe before M7, and the flag is taken only if that price matters.
 
 ### Expected time and giving up (M8)
 
@@ -901,10 +953,31 @@ after an ACK when one falls due: 7.37 s every ten minutes, about 1.2 %.
 - Giving up stays link's progress rules (Timeouts and failure), which already scale with what is
   left. The operator's cancel is `FileCancel`.
 
+### Acceptance checks for the build (Codex's list)
+
+- The turn:
+  - drop only the last forward Ack, then separately the TurnOver, the return head and the return
+    Ident;
+  - repeat on a robust-only call, and with an identification grant due;
+  - check the keyed intervals, deaf-afters included, for overlap; recovery within the retry budget;
+    and exactly-once delivery each way.
+- Acceptance:
+  - an item whose CRC passes but which inflates short or long;
+  - a lost first item header with later bytes held;
+  - the Close answering a failed item lost, then the resend;
+  - an Ack lost after a successful acceptance.
+  Each must show no false success and no duplicate delivery.
+- The pick: unknown size; 1,024 B on a robust-only channel; a clean OFDM case; a restricted
+  waveform mask; each compared with the original pick on time to delivery and failures.
+- The stream's size: an exact fit; one byte over; the largest raw file plus the callsign item;
+  two valid items that overflow together. No wrapped offset, no truncation, no duplicate after a
+  deferral.
+
 ### To decide
 
 1. Windows and Codex: this budget and the M5/M7 split. Is any field better elsewhere?
 2. The receipt's granularity for the app: per item (this proposal) or per stream.
+3. Codex and Mac: the turn span against a grantee's retries (Turn hand-over, Open).
 
 Decided: the callsign item is the caller's identification ahead of DATA, so the short call's
 saving reaches the data (the user, 2026-12-18).
