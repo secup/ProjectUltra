@@ -206,7 +206,8 @@ big-endian and whitened like every block's content:
 | 0-5 | group: the low 6 bits of the receiver's next expected seq |
 | 6-21 | frame mask: bit i, it holds seq next + i |
 | 22 | type |
-| 23-27 | rung |
+| 23-26 | rung (`kAckRungBits`; every catalog code fits, asserted at compile time) |
+| 27 | anchor optional: the receiver can find the next burst without its anchor (link.md, The anchor) |
 | 28-29 | drive |
 | 30-31 | move epoch |
 

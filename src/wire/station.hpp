@@ -15,8 +15,9 @@
 namespace ultra::wire {
 
 // The air format's version. It seeds every CRC, so stations of different
-// versions never act on each other's frames.
-inline constexpr std::uint8_t kWireVersion = 1;
+// versions never act on each other's frames. 2: the ACK's rung field is 4 bits and bit 27 is its
+// anchor_optional (a version-1 peer would read it as a rung bit).
+inline constexpr std::uint8_t kWireVersion = 2;
 
 // A callsign: a base of 3..11 characters of A-Z, 0-9 and '/', and an optional SSID 0..15
 // ("K1ABC-10"). On the air it takes 10 bytes: 6 bits per character, then 4 for the SSID.

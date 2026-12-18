@@ -6,8 +6,10 @@
 #include <cstdint>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "check.hpp"
 #include "wire/ack_word.hpp"
+#include "wire/field_widths.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::wire {
@@ -45,6 +47,12 @@ ULTRA_TEST(aSealedAckMatchesThePinnedVector) {
     CHECK(sealAck(AckWord{}, 0) == zero);
     const std::array<std::uint8_t, kAckBlockBytes> word{0xc7, 0x2b, 0xce, 0x69, 0x2e, 0xfb, 0xbb};
     CHECK(sealAck(kWord, 0x12345678U) == word);
+    // Bit 27, anchor optional: the first content byte's bit 3, before whitening.
+    AckWord anchor_optional = kWord;
+    anchor_optional.anchor_optional = true;
+    const std::array<std::uint8_t, kAckBlockBytes> optional{0xcf, 0x2b, 0xce, 0x69,
+                                                            0x18, 0xfd, 0xd0};
+    CHECK(sealAck(anchor_optional, 0x12345678U) == optional);
     CHECK(ackKey(0x12345678U, 0x1234) == 0x77069701U);
 }
 
@@ -55,7 +63,8 @@ ULTRA_TEST(everyFieldRoundTripsAtItsExtremes) {
                                                .frame_mask = 0xFFFF,
                                                .rung = {13},
                                                .drive = DriveAdvice::SteadyHold,
-                                               .move_epoch = 3},
+                                               .move_epoch = 3,
+                                               .anchor_optional = true},
                                        AckWord{.type = AckType::Ack,
                                                .group = 0,
                                                .frame_mask = 0,
@@ -113,13 +122,28 @@ ULTRA_TEST(aBlockOfAnotherSizeIsRefused) {
     CHECK(!accepts(longer, key));
 }
 
-// A sender only commands catalog rungs: a CRC-valid word naming another code is refused.
+// A sender only commands catalog rungs: a CRC-valid word naming another code the field can carry
+// is refused.
 ULTRA_TEST(aRungTheCatalogDoesNotHoldIsRefused) {
     AckWord word = kWord;
-    word.rung = {kMaxRungCode};
+    word.rung = {static_cast<std::uint8_t>((1U << kAckRungBits) - 1U)};
+    CHECK(rungOfCode(word.rung) == nullptr);
     const auto block = sealAck(word, 0);
     CHECK(accepts(block, 0));
     CHECK(!openAck(block).has_value());
+}
+
+// Bit 27 is the anchor flag, never a rung bit: a word with it set opens on its own rung.
+ULTRA_TEST(theAnchorFlagLeavesTheRungAlone) {
+    for (const Rung& rung : kRungs) {
+        for (const bool optional : {false, true}) {
+            AckWord word = kWord;
+            word.rung = rung.code;
+            word.anchor_optional = optional;
+            const auto opened = openAck(sealAck(word, 0));
+            CHECK(opened && opened->rung == rung.code && opened->anchor_optional == optional);
+        }
+    }
 }
 
 }  // namespace ultra::wire

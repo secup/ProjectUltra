@@ -74,8 +74,8 @@ ULTRA_TEST(hashesAvoidTheReservedValues) {
 ULTRA_TEST(theKeyDependsOnTheDirection) {
     const StationHash a = hashOf("VE2ABC");
     const StationHash b = hashOf("W1AW");
-    CHECK(pairKey(a, b) == 0x034F7875U);
-    CHECK(pairKey(b, a) == 0x77E4D5B8U);
+    CHECK(pairKey(a, b) == 0xBF38E8E8U);
+    CHECK(pairKey(b, a) == 0x0907F1D8U);
 }
 
 }  // namespace ultra::wire
