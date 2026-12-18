@@ -18,6 +18,7 @@
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "fec/codec.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
 #include "link/stream_piece.hpp"
 #include "link/turn_timing.hpp"
@@ -57,7 +58,7 @@ std::vector<float> corruptBurst(const StationSettings& caller, const wire::Calls
     setup.band = Band::Wide;
     setup.first_rung = kRung;
     setup.keys.callee = wire::callsignKey(peer);
-    const auto stream = link::encodeFile(file).value();
+    const auto stream = link_fixture::encodedFile(file);
     CHECK(stream.bytes.size() == file.size() + link::kFileHeaderBytes);
     DataSender sender(setup, me, stream);
     auto job = sender.nextJob(0);

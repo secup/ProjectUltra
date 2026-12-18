@@ -15,6 +15,7 @@
 #include "fec/codec.hpp"
 #include "fec/llr.hpp"
 #include "link/arq.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
 #include "rx/data_shape.hpp"
 #include "tx/ack_tx.hpp"
@@ -90,7 +91,7 @@ static_assert(!std::is_move_constructible_v<engine::DataSender> &&
 
 ULTRA_TEST(aBurstIsTheCallsDataSealedAtItsRung) {
     const std::vector<std::uint8_t> file = fileOf(120);
-    engine::DataSender sender(callerSetup(), kA, link::encodeFile(file).value());
+    engine::DataSender sender(callerSetup(), kA, link_fixture::encodedFile(file));
     const std::optional<tx::TxJob> job = sender.nextJob(0);
     CHECK(job.has_value());
     if (!job) return;
@@ -112,7 +113,7 @@ ULTRA_TEST(aBurstIsTheCallsDataSealedAtItsRung) {
 }
 
 ULTRA_TEST(theAckWindowIsWhereRxFindsTheSync) {
-    engine::DataSender sender(callerSetup(), kA, link::encodeFile(fileOf(10)).value());
+    engine::DataSender sender(callerSetup(), kA, link_fixture::encodedFile(fileOf(10)));
     (void)sender.nextJob(0);
     constexpr SampleTime kEnd = 1200000;
     constexpr SampleTime kLatency = 300;
@@ -147,7 +148,7 @@ ULTRA_TEST(theAckWindowIsWhereRxFindsTheSync) {
 
 ULTRA_TEST(onlyAnAckThatAnswersTheBurstIsEvidence) {
     engine::DataSender sender(callerSetup(), kA,
-                              link::encodeFile(fileOf(120)).value());  // 3 frames
+                              link_fixture::encodedFile(fileOf(120)));  // 3 frames
     link::ArqReceiver receiver;
     std::optional<tx::TxJob> job = sender.nextJob(0);
     (void)sender.sent(1200000, 0, 0.0);
