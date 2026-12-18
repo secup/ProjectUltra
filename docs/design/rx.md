@@ -2553,3 +2553,10 @@ final channel estimate. On this draw the combiner retains the training
 reading on every carrier. Check both the first pass and the final noise. Recompute
 the bit information on that grid and require the primary to deliver the
 original bytes in one attempt, within the reference decode's five iterations.
+
+The iteration bound belongs to a specific coded frame. For the reference replay,
+wire format 1, pair (1, 2) and call 11 give DATA key `0xFA6F4AED`. Check CRC-32C
+`0xB10FB09D` over the 5184 coded air bits before comparing iterations. A different
+wire version changes the block CRC, coded symbols and clipping even with identical
+payload and noise. A second test uses the current wire key on the same draw and
+checks the estimates, residuals and byte-exact primary decode in one attempt.
