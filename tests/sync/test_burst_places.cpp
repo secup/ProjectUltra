@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
 
 #include "base/band.hpp"
 #include "base/rung.hpp"
@@ -31,6 +32,24 @@ ULTRA_TEST(eachBandsChirpIsItsOfdmAnchor) {
           &phy::ofdmOf(Band::Narrow) == &phy::kNarrowOfdm);
     for (const Band band : kBands)
         CHECK(&ofdmChirp(phy::ofdmOf(band)) == &chirpOf(band));
+}
+
+// A value outside the enum maps to no band's row.
+ULTRA_TEST(aValueOutsideTheBandsHasNoRow) {
+    const auto stray = static_cast<Band>(2);
+    bool chirp_refused = false;
+    bool ofdm_refused = false;
+    try {
+        (void)chirpOf(stray);
+    } catch (const std::invalid_argument&) {
+        chirp_refused = true;
+    }
+    try {
+        (void)phy::ofdmOf(stray);
+    } catch (const std::invalid_argument&) {
+        ofdm_refused = true;
+    }
+    CHECK(chirp_refused && ofdm_refused);
 }
 
 // The members follow the anchor and the descriptor back to back, each phy's frame long, and the
