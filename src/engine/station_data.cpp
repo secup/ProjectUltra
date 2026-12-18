@@ -254,7 +254,8 @@ void StationCore::Impl::takeReports(SampleTime from) {
             calls->sent(session::Sent{
                 .frame_end = report.frame_end,
                 .hears_again = report.hears_again,
-                .whole = !report.first_missing && report.frame_end == report.planned_end});
+                .whole = !report.first_missing && report.frame_end == report.planned_end,
+                .planned_end = report.planned_end});
             if (job.control) {
                 StationEvent control_event{};
                 control_event.kind = StationEventKind::ControlSent;

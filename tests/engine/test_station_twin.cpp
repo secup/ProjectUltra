@@ -1,7 +1,6 @@
 // A station whose callsign shares the called station's 24-bit hash - a twin - hears every frame
 // addressed by that hash. The keys bound to the called station's callsign (wire::callPairKey) keep
-// it out of the call: it never connects, and never keys more than a short call's answer signature,
-// which names only the hash.
+// it out of the call. It may answer the signature and identify when it gives up.
 
 #include <cstdint>
 #include <vector>
@@ -50,13 +49,17 @@ ULTRA_TEST(theShortCallIsRefusedByTheCalledStationsHashTwin) {
     Station a(withShortAttempts("VE2ABC", 1, 1));
     Station twin(withShortAttempts(kTwin, 2, 1));
     callTheTwin(a, twin);
-    // The twin may answer the call signature, which names W1AW's hash alone, and then, having
-    // keyed without its callsign, identify once its wait is over; never more.
-    CHECK(twin.controls_sent.size() <= 2);
-    if (!twin.controls_sent.empty())
-        CHECK(twin.controls_sent[0].control == session::ControlJob::AnswerSignature);
-    if (twin.controls_sent.size() == 2)
-        CHECK(twin.controls_sent[1].control == session::ControlJob::Ident);
+    // The twin answers the signature but cannot open frame 3. Its closing Ident must finish
+    // before the caller falls back to a full Connect.
+    CHECK(twin.controls_sent.size() == 2 &&
+          twin.controls_sent[0].control == session::ControlJob::AnswerSignature &&
+          twin.controls_sent[1].control == session::ControlJob::Ident);
+    CHECK(a.controls_sent.size() >= 3 &&
+          a.controls_sent[2].control == session::ControlJob::Connect);
+    const auto calls = transmissions(a);
+    const auto answers = transmissions(twin);
+    CHECK(calls.size() >= 3 && answers.size() == 2);
+    if (calls.size() >= 3 && answers.size() == 2) CHECK(calls[2].first > answers[1].second);
     CHECK(!twin.saw(Kind::Connected) && !a.saw(Kind::Connected));
 }
 

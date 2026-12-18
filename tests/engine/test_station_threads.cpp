@@ -47,6 +47,7 @@ StationSettings threaded(const char* callsign, const sim::StationConfig& config,
     Silent silent;
     const sim::VirtualCard probe(config.card, silent);
     StationSettings settings{};
+    settings.short_attempts = 0;  // the threaded full Connect exchange
     settings.callsign = wire::makeCallsign(callsign).value_or(wire::Callsign{});
     settings.threading = Threading::Threads;
     settings.peak = kPeak;

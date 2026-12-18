@@ -52,6 +52,7 @@ void checkOnlyCloses(const Station& b, SampleTime hung) {
         CHECK(i + 1 == spans.size() && isOneLongFrame(spans[i]));
     }
     CHECK(turns >= 1);
+    CHECK(!b.controls_sent.empty() && b.controls_sent.back().control == session::ControlJob::Ident);
 }
 
 // A calls B with a new file: delivered once, whole.

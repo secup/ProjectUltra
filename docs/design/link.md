@@ -151,11 +151,12 @@ what the receiver and the sender know on the air (review on #120):
   long that can happen. A burst begun inside the lifetime keeps its Close: the closing ends only
   once no Close is left to key. The key itself is tested: a Close sealed for another call is noise
   (`tests/engine/test_station_close_key.cpp`). A station whose only job is that held Disconnect is
-  settled (`StationCore::settled`); a job queued behind it, or an answer planned, is not.
+  settled (`StationCore::settled`) if it owes no Ident and has no key-down report pending.
+  An owed Ident, a job queued behind the Disconnect or an answer planned keeps it unsettled.
 - **A new call ends the closing one.** A Connect from the peer under a new seq ends the closing at
   once and is answered as any call. A redial queued while closing waits behind the held
-  Disconnect. On the confirming Disconnect, every job to that peer, queued or issued later, keys
-  no earlier than its end plus the peer's announced deaf time and the guard
+  Disconnect. On the confirming Disconnect, every job, even a call to another peer, keys
+  no earlier than the trailing Ident's end plus the peer's announced deaf time and the guard
   (`CallControl::holdJobsUntil`). A call to another station also waits behind the held
   Disconnect, up to the closing's end (rx decided past the 237 s cutoff and every Close planned
   by then handed to playout, with the confirmation lost), then for playout to be free: the

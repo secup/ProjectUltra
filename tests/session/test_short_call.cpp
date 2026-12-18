@@ -193,6 +193,8 @@ ULTRA_TEST(aCalleeWithoutFrame3GoesBackToIdle) {
     b.control.advance(answer.end + 400 * kReplySlack);
     CHECK(b.control.state() == CallState::Idle && b.control.takesSignatureCalls());
     CHECK(eventsOf(b.control).empty());
+    const auto pending = b.control.nextJob();
+    CHECK(pending && pending->kind == ControlJob::Ident && pending->to == wire::kEveryStation);
     const OnAir ident =
         b.transmit(answer.end + 400 * kReplySlack, wire::kEveryStation).value_or(OnAir{});
     const auto* body = std::get_if<wire::Ident>(&ident.frame.body);

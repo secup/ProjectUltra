@@ -92,7 +92,8 @@ ULTRA_TEST(aHangUpAndRedialInTheFinalAcksStepLeaveTheNewCallAlone) {
     const std::size_t controls_before = a.controls_sent.size();
     CHECK(a.core.hangUp());
     CHECK(a.core.call(callsignOf("K1ABC")));
-    (void)runUntil(a, b, air, 30.0, [] { return false; });
+    // Wait for the Disconnect with its Ident, the possible return Ident and the new Connect.
+    (void)runUntil(a, b, air, 40.0, [&] { return a.sent >= sent_before + 2; });
     const wire::StationHash c = wire::hashCallsign(callsignOf("K1ABC"));
     for (std::size_t i = 0; i < a.events.size(); ++i)
         CHECK(a.peers[i] != c || a.events[i] == StationEventKind::Calling);

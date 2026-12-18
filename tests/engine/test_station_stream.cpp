@@ -180,14 +180,11 @@ ULTRA_TEST(aHangUpInsideAStoppedBurstWaitsForTheAck) {
 // the last audio sample and the end the descriptor promises are different. B's ACK owns the
 // turn after that promised end even though session has already dropped A's data sender.
 ULTRA_TEST(aHangUpBeforeTheStopReportWaitsForTheAnnouncedTurn) {
-    StationSettings caller = sender(0, RenderStall{.burst = 0, .frame = 11, .cost = 960'000});
-    StationSettings peer = ofdmSettingsFor("W1AW", 44, kRung);
-    caller.short_attempts = peer.short_attempts = 0;  // full call, then the first burst
-    Station a(caller);
-    Station b(peer);
+    Station a(sender(0, RenderStall{.burst = 0, .frame = 11, .cost = 960'000}));
+    Station b(ofdmSettingsFor("W1AW", 44, kRung));
     Air air{0, 46, 47};
     CHECK(a.core.sendFile(fileOf(kFileBytes, 45)));
-    CHECK(a.core.call(peer.callsign));
+    CHECK(a.core.call(callsignOf("W1AW")));
     const SampleTime start = firstBurstStart(a, b, air);
     CHECK(start > 0 && a.sent == 1 && a.core.transmitting());
     CHECK(a.core.hangUp());

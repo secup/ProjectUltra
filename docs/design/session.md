@@ -205,9 +205,10 @@ engine's control step feeds it and carries out what it asks.
 | any but Idle | Disconnect from the peer, the call's seq | Disconnected, Idle |
 | any | `hangUp()` | Disconnect (when Connected) once the peer hears again, Idle (M3: acknowledged) |
 
-Every call and every answer is a new exchange: the jobs it queues carry its generation, and a
-report of an ended exchange's job changes nothing (it only keeps the reports in order). The
-caller's deadline is `D = max(hears_again, frame_end + d_A) + 2G + slack`, with `d_A` the
+Every call and every answer starts a new exchange. Queued jobs carry its generation. A late
+report cannot connect an ended exchange, but still records callsign debt and reserves the
+possible reply turn. Let `end` be the later of the actual and planned frame ends. The
+caller's deadline is `D = max(hears_again, end + d_A) + 2G + slack`, with `d_A` the
 deaf-after it announced, since the peer waits for that one. One reception delivered twice is
 answered once, and a Connect older than the exchange's latest frame from the peer reopens nothing.
 
@@ -282,9 +283,9 @@ link, not a gate on the default.
 4. **ShortConnectAck** (callee): at frame 4's code, naming the first DATA rung
    (`rate::shortAnswerRung` on frame 3's reading). Both are connected.
 
-The callee waits for frame 3 from any caller, and still takes a full Connect. Any failed step
-sends the caller to the full Connect series once a missed reply could have ended; a callee
-without frame 3 goes back to Idle, naming itself (Identification).
+The callee waits for frame 3 from any caller and still takes a full Connect. A callee that never
+receives frame 3 returns to Idle and identifies to every station. Before retry or fallback the
+caller leaves room for both a missed reply and that possible Ident.
 
 ### Identification
 
@@ -302,7 +303,10 @@ itself before it leaves the frequency. Signatures, short frames, DATA and ACKs c
 a Connect, a ConnectAck and an Ident do. Session reads that from the reports, in air order (the
 engine reports its DATA and ACK key-downs, `keyedWithoutCallsign`). The Ident names both ends
 ("VE2ABC TO W1AW") and is public (wire.md, An Ident is public), so a monitor learns the two
-callsigns from it.
+callsigns from it. Session checks the sender against the full peer callsign once known, and any
+named recipient against its own callsign. A conflicting Ident cannot refresh the link timer.
+An Ident heard before the peer's callsign is known can only be checked against its hash, the
+call addresses and the sequence. The public frame does not authenticate its sender.
 
 - **The closer** keys its Ident on the Disconnect's own key-down, right behind it: one key-down,
   no extra turnaround, and a Disconnect never leaves without it.
@@ -323,7 +327,30 @@ callsigns from it.
   ConnectAck queued while one waits replaces it (it carries the callsign, and the Ident ahead of
   an answer would push it past the caller's reply window), and one already queued means none is
   queued (a receiver that hung up and redialled at once, its Connect behind its held Disconnect).
-- Every Ident still passes carrier sense like any key-down.
+
+**Air time still owed to the previous call.** Session keeps the latest end of these reservations
+in sample time. Both the advertised job time and the job handed to playout respect it. Replacing
+an Ident with a full Connect, changing peers and starting another signature all preserve it.
+
+- Hearing a Disconnect reserves its trailing Ident through the closer's recovery and guard.
+  Sending one reserves the possible return Ident through its latest start, one long frame and
+  the longest recovery and guard. A missed ACK may have left the peer owing an Ident. Even
+  when playout cuts the key-down, the peer may use its planned end, so the retry waits too.
+- Leaving an exchange with a reply pending reserves through `missedAnswerOver` of the reply's
+  deadline. An outstanding report supplies that deadline even after hang-up. A whole callsign
+  clears the debt, while an unreported signature can still require an Ident.
+- A short caller uses the answer signature's end and deaf-after class to find the last possible
+  start of frame 3. For an unheard answer it uses the latest answer start plus the signature
+  length and the largest class. The callee waits through `missedAnswerOver` of the frame 3
+  deadline. From there allow a reply window for keying its Ident, one long frame, its recovery
+  and the guard. Apply this only when leaving the attempt so frame 3 can go on time.
+
+This bound assumes a station meeting the reply envelope. Before setup, a candidate at the
+deadline can need at most one long frame to read. The short-call detector's `maxReportLag`
+fits within that read. The remaining decision and output costs fit the answer envelope and
+the maximum deaf-after already allowed after that frame exceeds the envelope. A stalled
+receiver can advance its decision cursor arbitrarily late. These timing rules cannot bound
+such a stall or detect an unrelated transmission. Carrier sense remains to be implemented.
 
 Why the closer's Ident rides its Disconnect: the Disconnect is sent once and never acknowledged,
 so the two frames cost one transmission, and the station that heard it identifies alone after it;

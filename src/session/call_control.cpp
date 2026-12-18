@@ -91,14 +91,15 @@ void CallControl::hangUp() {
         state_ == CallState::Answered &&
         (onAir(ControlJob::ConnectAck) || onAir(ControlJob::ShortConnectAck));
     const bool connected = state_ == CallState::Connected || answer_on_air;
+    leaveReplyTurn();
     endExchange();
+    state_ = CallState::Idle;
     // The Disconnect names this station behind it: it leaves the frequency identified.
     if (connected)
         queue(ControlJob::Disconnect, {wire::Disconnect{}, ident()}, peer_free_at_);
     else
         identifyAtEnd(peer_free_at_);
     emit(CallEventKind::Disconnected);
-    state_ = CallState::Idle;
 }
 
 // A new call takes a new seq, never the last exchange's: a late answer to it opens nothing.
@@ -136,7 +137,10 @@ void CallControl::heard(const Heard& heard) {
 void CallControl::onIdent(const Heard& heard) {
     const bool in_call = state_ == CallState::Answered || state_ == CallState::Connected;
     if (!in_call || heard.frame.from != peer_ || heard.frame.seq != seq_) return;
-    identify(std::get<wire::Ident>(heard.frame.body).station);
+    const auto& proof = std::get<wire::Ident>(heard.frame.body);
+    if (peer_callsign_ && proof.station != *peer_callsign_) return;
+    if (proof.peer && *proof.peer != settings_.me) return;
+    identify(proof.station);
     last_peer_start_ = std::max(last_peer_start_, heard.start);
 }
 
@@ -270,7 +274,8 @@ void CallControl::onDisconnect(const Heard& heard) {
     state_ = CallState::Idle;
     // The closer's Ident follows its Disconnect on the same key-down: this station's waits until
     // the closer hears again after it.
-    identifyAtEnd(peerFreeAfter(disconnectKeyDownEnd(heard.start + heard.samples)));
+    holdJobsUntil(peerFreeAfter(disconnectKeyDownEnd(heard.start + heard.samples)));
+    identifyAtEnd(0);
 }
 
 void CallControl::sent(const Sent& sent) {
@@ -285,9 +290,18 @@ void CallControl::sent(const Sent& sent) {
     owes_ident_ = !names_me || !sent.whole;
     // A Disconnect cut short may have lost its Ident: it goes once more, alone. A closing Ident
     // cut short is not retried (a fault that persists would loop): the next end owes it.
-    if (taken.kind == ControlJob::Disconnect && !sent.whole) identifyAtEnd(sent.hears_again);
-    if (taken.exchange != exchange_) return;  // an ended exchange's: only the order is kept
-    shortSent(taken.kind, sent);
+    if (taken.kind == ControlJob::Disconnect) {
+        holdJobsUntil(missedAnswerOver(replyLatest(sent, announced_)));
+        if (!sent.whole) identifyAtEnd(sent.hears_again);
+        return;
+    }
+    shortSent(taken, sent);
+    if (taken.exchange != exchange_) {
+        if (taken.kind == ControlJob::Connect)
+            holdJobsUntil(missedAnswerOver(replyLatest(sent, announced_)));
+        if (state_ == CallState::Idle && taken.kind != ControlJob::Ident) identifyAtEnd(0);
+        return;
+    }
     if (taken.kind == ControlJob::Connect && state_ == CallState::Calling) {
         // The peer waits for the deaf-after the Connect announced, which may exceed the actual;
         // its answer starts inside link's reply window past that. A crossed wait already set
@@ -316,6 +330,7 @@ void CallControl::advance(SampleTime decided_through) {
 }
 
 void CallControl::timeOut(SampleTime deadline, SampleTime decided_through) {
+    leaveReplyTurn();
     deadline_.reset();
     if (attempt_ >= settings_.attempts) {
         endExchange();
@@ -344,23 +359,16 @@ void CallControl::retimeDisconnect(SampleTime not_before) {
 
 void CallControl::dropDisconnect() {
     std::erase_if(jobs_, [](const Queued& q) { return q.kind == ControlJob::Disconnect; });
-    identifyAtEnd(0);  // jobs to a peer still deaf wait for it (holdJobsUntil)
+    identifyAtEnd(0);
 }
 
-void CallControl::holdJobsUntil(wire::StationHash peer, SampleTime free_at) {
-    deaf_peer_ = peer;
-    deaf_peer_until_ = free_at;
-    for (Queued& queued : jobs_)
-        if (queued.to == peer) queued.job.not_before = std::max(queued.job.not_before, free_at);
-}
-
-bool CallControl::jobsBesidesTeardown() const {
-    return std::any_of(jobs_.begin(), jobs_.end(), [](const Queued& q) { return !q.teardown; });
+bool CallControl::closingWork() const {
+    return owes_ident_ || std::ranges::any_of(jobs_, [](const Queued& q) { return !q.teardown; });
 }
 
 std::optional<SampleTime> CallControl::nextJobAt() const {
     if (jobs_.empty()) return std::nullopt;
-    return jobs_.front().job.not_before;
+    return std::max(jobs_.front().job.not_before, air_free_at_);
 }
 
 void CallControl::publishSetup(CallRole role) {

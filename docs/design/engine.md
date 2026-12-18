@@ -222,8 +222,11 @@ the time in; jobs and station events out. Its interface comes with its M2 PR.
 **Identification at the end of a contact** is session's (session.md, Identification); the engine
 tells it what session cannot see: every DATA and ACK key-down's report (`keyedWithoutCallsign`,
 neither carries a callsign), and, closing in its ACK turn, the sender's Disconnect, whose
-key-down ends one long frame later with the sender's Ident (`disconnectKeyDownEnd`: the jobs to
-that peer wait until it hears again after it).
+key-down ends one long frame later with the sender's Ident (`disconnectKeyDownEnd`). Every
+redial waits for that key-down and the sender's recovery, even to a different peer. A cut
+control report supplies the planned end as well as what played. A held Disconnect with no
+identification debt or other work permits `settled()`. An outstanding key-down report, an owed
+Ident behind that Disconnect or a deferred job keeps the station unsettled.
 
 ## The data path (M3, to agree before it is built)
 

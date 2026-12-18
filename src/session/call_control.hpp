@@ -107,6 +107,7 @@ struct Sent {
     // Every sample of its frames played: no fault, no stop short. Only a whole frame carrying the
     // callsign identifies the station.
     bool whole = true;
+    SampleTime planned_end = 0;  // a peer may time its reply from the whole key-down even if cut
 };
 
 enum class CallState : std::uint8_t { Idle, Calling, Answered, Connected };
@@ -176,7 +177,7 @@ struct DataSetup {
 };
 
 // Reports arrive in the order jobs were taken, exactly once each (audio::Playout's order). A report
-// of a job from an earlier exchange (a call or an answer since ended) only keeps that order.
+// of an ended exchange still determines identification and the peer's possible reply turn.
 class CallControl {
    public:
     explicit CallControl(const CallSettings& settings);
@@ -198,12 +199,10 @@ class CallControl {
     // A key-down of the engine's (DATA, an ACK) reached the air: it carried no callsign, so this
     // station owes an Ident at the end of the call.
     void keyedWithoutCallsign() { owes_ident_ = true; }
-    // `peer` just transmitted and is deaf until `free_at`: every job to it, queued now or later,
-    // keys no earlier (a redial one control step after its Disconnect too; Codex on 0794985f).
-    void holdJobsUntil(wire::StationHash peer, SampleTime free_at);
-    // Whether a queued job other than the teardown waits (a Disconnect, a closing Ident): work
-    // remains.
-    bool jobsBesidesTeardown() const;
+    // Air still owed to a previous turn, even across a redial to another station.
+    void holdJobsUntil(SampleTime free_at) { air_free_at_ = std::max(air_free_at_, free_at); }
+    // A held Disconnect never keys, but dropping it may release an Ident or a redial.
+    bool closingWork() const;
 
     void heard(const Heard& heard);
     // A call addressed to this station (rx expects one while takesSignatureCalls()), or the
@@ -320,7 +319,9 @@ class CallControl {
     void identify(const wire::Callsign& peer);
     wire::Ident ident() const { return wire::Ident{settings_.me, peer_callsign_}; }
     void drawSeq();
-    void shortSent(ControlJob kind, const Sent& sent);
+    void shortSent(const Taken& taken, const Sent& sent);
+    SampleTime calleeIdentOver(SampleTime answer_end, SampleTime deaf_after) const;
+    void leaveReplyTurn();
     // The latest start of the peer's reply to a frame this station sent (link::replyWindow): past
     // the later of when it hears again and the deaf-after it announced, at this call's slack.
     SampleTime replyLatest(const Sent& sent, SampleTime announced) const;
@@ -361,13 +362,12 @@ class CallControl {
     wire::StationHash peer_ = wire::kNoStation;
     std::uint16_t seq_ = 0;
     int attempt_ = 0;
-    std::optional<SampleTime> deadline_;  // Calling: the ConnectAck's chirp starts by then
-    std::optional<SampleTime> retry_at_;  // Calling: the back-off's retry, not yet queued
-    SampleTime last_peer_start_ = -1;     // the latest frame heard from the peer this exchange
-    SampleTime peer_free_at_ = 0;         // the peer hears again (its last frame + deaf-after)
-    // A station deaf after a frame outside any exchange (holdJobsUntil): jobs to it wait.
-    wire::StationHash deaf_peer_{};
-    SampleTime deaf_peer_until_ = 0;
+    std::optional<SampleTime> deadline_;     // Calling: the ConnectAck's chirp starts by then
+    std::optional<SampleTime> retry_at_;     // Calling: the back-off's retry, not yet queued
+    SampleTime last_peer_start_ = -1;        // the latest frame heard from the peer this exchange
+    SampleTime peer_free_at_ = 0;            // the peer hears again (its last frame + deaf-after)
+    SampleTime air_free_at_ = 0;             // independent of the current peer, exchange and queue
+    SampleTime callee_ident_until_ = 0;      // only if abandoning a short attempt
     SampleTime peer_deaf_after_ = 0;         // as the peer's latest frame announced it
     bool setup_published_ = false;           // this exchange's DataSetup
     std::optional<SampleTime> connect_end_;  // Calling: our latest Connect's end on the air
