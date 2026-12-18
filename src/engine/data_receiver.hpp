@@ -174,8 +174,8 @@ class DataReceiver {
     wire::StationHash me_;
     wire::StationHash peer_;
     Band band_;  // the call's (session::DataSetup::band)
-    std::optional<std::size_t>
-        ofdm_window_cap_;  // the call's (session::DataSetup), a measurement's
+    // The measurement cap from DataSetup must match the sender's even if the descriptor is lost.
+    std::optional<std::size_t> ofdm_window_cap_;
     // The call's window at `rung` (callWindow): the bursts it expects, and a lost descriptor's.
     std::size_t windowAt(RungCode rung) const { return callWindow(band_, rung, ofdm_window_cap_); }
     session::ControlCheck control_;
