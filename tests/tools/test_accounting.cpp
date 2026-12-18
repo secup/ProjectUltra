@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "link/callsign_item.hpp"
 #include "link/file_stream.hpp"
 #include "tools/raw_stream.hpp"
 #include "transfer_sweep/accounting.hpp"
@@ -45,29 +46,60 @@ ULTRA_TEST(malformedStreamRangesNeverClaimBytes) {
 ULTRA_TEST(theRawStreamExtendsPastTheAdvertisedSizeLimit) {
     // A seeded, incompressible 64 KiB file needs all its offsets past the 16-bit size hint.
     const auto file = callFile(65536, 1001, 0);
-    const auto stream = encodedLayout(file);
+    const auto stream = encodedLayout(file, DataSetup::Full);
     CHECK(stream.header_bytes == link::kFileHeaderBytes);
-    CHECK(stream.bytes == file.size() + stream.header_bytes);
+    CHECK(stream.bytes() == file.size() + stream.header_bytes);
     FileCoverage ack(stream);
-    CHECK(ack.acknowledge(stream.bytes - 1, 1).has_value());
-    CHECK(ack.holds(stream.bytes - 1, 1));
-    CHECK(!ack.acknowledge(stream.bytes, 1));
+    CHECK(ack.acknowledge(stream.bytes() - 1, 1).has_value());
+    CHECK(ack.holds(stream.bytes() - 1, 1));
+    CHECK(!ack.acknowledge(stream.bytes(), 1));
 }
 
 ULTRA_TEST(aCompressedHeaderIsHeldButOnlyBodyBytesAreServed) {
     const std::vector<std::uint8_t> file(1024, 'A');
-    const auto stream = encodedLayout(file);
+    const auto stream = encodedLayout(file, DataSetup::Full);
     CHECK(stream.header_bytes == link::kFileHeaderBytes + sizeof(std::uint32_t));
-    CHECK(stream.bytes < file.size());
+    CHECK(stream.bytes() < file.size());
     FileCoverage ack(stream);
     const auto header = stream.header_bytes;
     CHECK(ack.acknowledge(0, header - 1) == std::vector<FileRange>{});
     CHECK(!ack.holds(0, header));
     CHECK((ack.acknowledge(header - 1, 3) == std::vector<FileRange>{{0, 2}}));
     CHECK(ack.holds(0, header));
-    CHECK((ack.acknowledge(0, stream.bytes) == std::vector<FileRange>{{2, stream.bytes - header}}));
-    CHECK(ack.holds(0, stream.bytes) && ack.covered() == stream.bytes - header);
-    CHECK(!ack.acknowledge(stream.bytes - 1, 2));
+    CHECK((ack.acknowledge(0, stream.bytes()) ==
+           std::vector<FileRange>{{2, stream.bytes() - header}}));
+    CHECK(ack.holds(0, stream.bytes()) && ack.covered() == stream.bytes() - header);
+    CHECK(!ack.acknowledge(stream.bytes() - 1, 2));
+}
+
+ULTRA_TEST(aShortCallsRangeIncludesItsCallsignButCreditsOnlyTheEncodedBody) {
+    const std::vector<std::uint8_t> file(1024, 'x');
+    const auto sent = encodedLayout(file, DataSetup::Short);
+    const auto full = encodedLayout(file, DataSetup::Full);
+    const auto lost = encodedLayout(file, DataSetup::Failed);
+    CHECK(sent.item_bytes == full.item_bytes && full.item_bytes == lost.item_bytes);
+    CHECK(sent.header_bytes == full.header_bytes && sent.header_bytes > link::kFileHeaderBytes);
+    CHECK(lost.bytes() == 0 && full.bytes() == full.item_bytes);
+    CHECK(!FileCoverage(lost).acknowledge(0, 1));
+    CHECK(sent.bytes() == full.bytes() + link::kCallsignItemBytes);
+    CHECK(sent.callsignBytes() == 18);
+    FileCoverage held(sent);
+    const auto body = sent.callsignBytes() + sent.header_bytes;
+    CHECK(held.acknowledge(0, 12) == std::vector<FileRange>{});
+    CHECK(!held.holds(0, sent.callsignBytes()));
+    CHECK((held.acknowledge(9, body + 2 - 9) == std::vector<FileRange>{{0, 2}}));
+    CHECK(held.holds(0, body) && held.covered() == 2);
+    CHECK(held.acknowledge(0, sent.bytes()).has_value());
+    CHECK(held.covered() == sent.item_bytes - sent.header_bytes);
+    CHECK(!held.acknowledge(sent.bytes() - 1, 2));
+}
+
+ULTRA_TEST(theShortStreamMustFitItsCallsignEvenWhenSetupSizeSaturates) {
+    const auto largest = link::kMaxFileBytes - link::kCallsignItemBytes;
+    const auto fits = rawStream(largest, DataSetup::Short);
+    CHECK(fits.valid() && fits.bytes() == wire::kStreamLimit);
+    CHECK(!rawStream(largest + 1, DataSetup::Short).valid());
+    CHECK(rawStream(largest + 1, DataSetup::Full).valid());
 }
 
 ULTRA_TEST(failureCostsItsEntireCallEvenWithNoConnect) {

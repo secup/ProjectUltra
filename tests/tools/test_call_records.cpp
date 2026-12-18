@@ -212,19 +212,21 @@ ULTRA_TEST(aClimbFailsWhenItServesLessThanTheRungItLeft) {
     CHECK(climbs->path == "4x2 5x1 4x1 5x1 4x2 6x1 5x1");
 }
 
-ULTRA_TEST(aClimbMeasuresEncodedContentAfterTheOriginalLengthField) {
+ULTRA_TEST(aClimbExcludesTheCallsignAndCompressedItemHeader) {
     const std::vector<std::uint8_t> file(1024, 'x');
-    const auto stream = encodedLayout(file);
-    const auto header = static_cast<std::uint32_t>(stream.header_bytes);
-    CHECK(header > link::kFileHeaderBytes && stream.bytes >= header + 5);
-    std::vector<engine::CallTrace> trace;
-    cover(trace, 0, 0, header + 4);
-    settle(trace, 0, 4);
-    cover(trace, 1, header + 2, 3);  // Two old bytes and one new byte.
-    settle(trace, 1, 5);
-    settle(trace, 2, 4);
-    const auto result = climbsOf(trace, stream);
-    CHECK(result && result->failed == 1 && result->failed_cost == 3);
+    for (const auto setup : {DataSetup::Full, DataSetup::Short}) {
+        const auto stream = encodedLayout(file, setup);
+        const auto body = static_cast<std::uint32_t>(stream.header_bytes + stream.callsignBytes());
+        CHECK(stream.header_bytes > link::kFileHeaderBytes && stream.bytes() >= body + 5);
+        std::vector<engine::CallTrace> trace;
+        cover(trace, 0, 0, body + 4);
+        settle(trace, 0, 4);
+        cover(trace, 1, body + 2, 3);  // Two old bytes and one new byte.
+        settle(trace, 1, 5);
+        settle(trace, 2, 4);
+        const auto result = climbsOf(trace, stream);
+        CHECK(result && result->failed == 1 && result->failed_cost == 3);
+    }
 }
 
 // A run serves file bytes, not stream bytes (Codex's counterexamples on 9145dda4): the header is

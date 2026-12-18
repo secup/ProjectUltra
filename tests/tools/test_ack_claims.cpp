@@ -127,6 +127,41 @@ ULTRA_TEST(aSelectiveClaimCanCrossAHoleButCannotInventAFrame) {
     CHECK(call.check().false_ack_s.has_value());
 }
 
+ULTRA_TEST(aDeliveryRequiresTheSameCompleteStreamOnBothCards) {
+    // A two-byte file with an eight-byte header, after the 18-byte callsign.
+    const std::array tx{range(TraceKind::Acknowledged, 50, 0, 20),
+                        range(TraceKind::Acknowledged, 70, 19, 9)};
+    std::array rx{range(TraceKind::Covered, 45, 18, 10), range(TraceKind::Covered, 60, 0, 18)};
+    AuditCall call{{tx}, {rx}, rawStream(2, DataSetup::Short), airSeconds(70, 0)};
+    CHECK(completeDelivery(call));
+    call.elapsed_s = airSeconds(69, 0);
+    CHECK(!completeDelivery(call));
+    call.elapsed_s = airSeconds(70, 0);
+    --rx.back().length;
+    CHECK(!completeDelivery(call));
+    ++rx.back().length;
+    call.stream.setup = DataSetup::Full;
+    CHECK(!completeDelivery(call));
+}
+
+ULTRA_TEST(anEmptyShortAckRequiresTheWholeCallsignAndItsProofBeforeKeying) {
+    Exchange call;
+    call.send(0, 0, 30);
+    call.rx.push_back(range(TraceKind::Accepted, 35, 0, 18));
+    call.reply(50, cumulative(0));
+    AuditCall audit{{call.tx}, {call.rx}, rawStream(24, DataSetup::Short), 1.0};
+    CHECK(checkAcks(audit, call.data).false_ack_s.has_value());
+    audit.identified_at = 51;  // inside the ACK, before its FrameSent report
+    CHECK(checkAcks(audit, call.data).false_ack_s.has_value());
+    audit.identified_at = 49;
+    CHECK(!checkAcks(audit, call.data).false_ack_s);
+    --call.rx.front().length;
+    CHECK(checkAcks(audit, call.data).false_ack_s.has_value());
+    audit.stream.setup = DataSetup::Full;
+    audit.identified_at.reset();
+    CHECK(!checkAcks(audit, call.data).false_ack_s);
+}
+
 // A later attempt may make an unplayed reservation claimable. It cannot change
 // the range, justify an earlier ACK or erase an earlier transmission.
 ULTRA_TEST(aReservedSlotNeedsAnAttemptBeforeItsSelectiveAck) {
@@ -343,7 +378,8 @@ ULTRA_ISOLATED_TEST(aStoppedBurstKeepsItsSequenceNumbersAcrossARecut) {
     CHECK(delivered && b.core.takeFile(taken) && taken == file);
     const auto sender = recordsOf(a.core, tx.trace_capacity);
     const auto receiver = recordsOf(b.core, rx.trace_capacity);
-    const AuditCall call{{sender}, {receiver}, encodedLayout(file), airSeconds(air.now(), 0)};
+    const AuditCall call{
+        {sender}, {receiver}, encodedLayout(file, DataSetup::Full), airSeconds(air.now(), 0)};
     const auto limits = ceilingsOf(cell);
     CHECK(limits.has_value());
     if (!limits) return;

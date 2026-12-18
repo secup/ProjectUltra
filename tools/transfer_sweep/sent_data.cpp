@@ -68,8 +68,9 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
         const auto& member = records[index + slot + 1];
         if (member.kind != TraceKind::Member || member.turn != burst.turn ||
             member.call != burst.call || member.slot != slot || member.at != burst.at ||
-            member.length == 0 || member.length > capacity || member.offset >= call.stream.bytes ||
-            member.length > call.stream.bytes - member.offset)
+            member.length == 0 || member.length > capacity ||
+            member.offset >= call.stream.bytes() ||
+            member.length > call.stream.bytes() - member.offset)
             throw std::invalid_argument("invalid DATA member");
         const auto begin = burst.chirp_at + first + static_cast<SampleTime>(slot) * stride;
         const auto end = begin + stride;
@@ -84,8 +85,22 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
 
 }  // namespace
 
+bool completeDelivery(const AuditCall& call) {
+    const auto complete = [&call](const StationTrace& station, TraceKind kind) {
+        FileCoverage file(call.stream);
+        for (const auto& row : station.records)
+            if (row.kind == kind && airSeconds(row.at, station.clock_ppm) <= call.elapsed_s &&
+                !file.acknowledge(row.offset, row.length))
+                return false;
+        return file.holds(0, call.stream.bytes());
+    };
+    return complete(call.sender, TraceKind::Acknowledged) &&
+           complete(call.receiver, TraceKind::Covered);
+}
+
 SentData sentData(const AuditCall& call, bool delivered, const Ceilings& limits) {
-    if (!call.stream.valid() || !std::isfinite(call.elapsed_s) || call.elapsed_s <= 0 ||
+    if (!call.stream.valid() || (delivered && call.stream.bytes() == 0) ||
+        !std::isfinite(call.elapsed_s) || call.elapsed_s <= 0 ||
         !std::isfinite(limits.shannon_bps) || limits.shannon_bps <= 0)
         throw std::invalid_argument("invalid call bounds");
     SentData result;
@@ -109,8 +124,8 @@ SentData sentData(const AuditCall& call, bool delivered, const Ceilings& limits)
         }
         addBurst(result, call, i, known);
     }
-    // Both physical ceilings apply to the complete transmitted item, header included.
-    const auto bytes = delivered ? call.stream.bytes : 0;
+    // Both physical ceilings include the callsign item and file header.
+    const auto bytes = delivered ? call.stream.bytes() : 0;
     result.over_capacity = bytes > result.capacity_bytes;
     result.over_shannon = 8.0 * static_cast<double>(bytes) / call.elapsed_s > limits.shannon_bps;
     return result;

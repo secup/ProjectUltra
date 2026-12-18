@@ -15,6 +15,15 @@
 
 namespace ultra::sweep {
 
+// The caller's effective selection when the answerer picks, and the first DATA
+// key-down it actually reported. Either can be absent at the timeout.
+struct CallStart {
+    RungCode picked_rung = kNoRung;
+    RungCode first_sent_rung = kNoRung;
+};
+
+CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller);
+
 // Offline call records. A missing rung or epoch is unknown. An ACK request
 // with no requested change carries kNoRung explicitly.
 enum class Observation : std::uint8_t {
@@ -66,7 +75,7 @@ std::string rungHistogram(std::span<const Record> records);
 // members were read at; a burst with neither is left out. A climb is a burst at a higher rung than
 // the burst before it, a drop one at a lower. A run (a rung's bursts in a row) serves the encoded
 // body bytes its bursts newly delivered (Covered, through one FileCoverage for the call, excluding
-// the header and any range repeated after a re-cut) over the time from its first
+// the callsign, file header and any range repeated after a re-cut) over the time from its first
 // settled burst to the next run's. A climb fails when the next move drops from its rung and its run
 // served less than the run it left: it did not pay, and cost the bytes its run fell short of the
 // left run's rate. Only a climb with a next run can be judged; the call's last cannot. A repeated

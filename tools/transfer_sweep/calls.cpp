@@ -114,7 +114,8 @@ void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
             if (rung != kNoRung) detail << static_cast<unsigned>(rung.value);
         }
         detail << ',' << details[i].short_done << ',' << details[i].fallback << ','
-               << details[i].stream.bytes << ',' << details[i].stream.header_bytes << '\n';
+               << details[i].stream.bytes() << ',' << details[i].stream.header_bytes << ','
+               << details[i].stream.item_bytes << '\n';
     }
 }
 
@@ -333,7 +334,7 @@ int measureCalls(const Plan& plan) {
               "repeated_climb_cost_bytes,settled_rungs,arm,policy,"
            << kCellColumns
            << ",geometry,level_trace,picked_rung,first_sent_rung,short_done,fallback,"
-              "stream_bytes,header_bytes\n"
+              "stream_bytes,header_bytes,item_bytes\n"
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.cells.size(); ++i) {

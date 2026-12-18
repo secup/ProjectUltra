@@ -7,25 +7,35 @@
 
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
+#include "link/callsign_item.hpp"
 #include "link/file_stream.hpp"
 
 namespace ultra::sweep {
 
-bool StreamLayout::valid() const {
-    return header_bytes >= link::kFileHeaderBytes && header_bytes < bytes &&
-           bytes <= wire::kStreamLimit;
+std::size_t StreamLayout::callsignBytes() const {
+    return setup == DataSetup::Short ? link::kCallsignItemBytes : 0;
 }
 
-StreamLayout encodedLayout(std::span<const std::uint8_t> file) {
+std::size_t StreamLayout::bytes() const {
+    return setup == DataSetup::Failed ? 0 : callsignBytes() + item_bytes;
+}
+
+bool StreamLayout::valid() const {
+    return header_bytes >= link::kFileHeaderBytes && header_bytes < item_bytes &&
+           item_bytes <= wire::kStreamLimit - callsignBytes();
+}
+
+StreamLayout encodedLayout(std::span<const std::uint8_t> file, DataSetup setup) {
     const auto stream = link::encodeFile(file);
     if (!stream) throw std::runtime_error("cannot encode the audit file");
-    return {stream->bytes.size(), stream->headerBytes()};
+    return {stream->bytes.size(), stream->headerBytes(), setup};
 }
 
 // The wire offset is bounded to 24 bits. A bit per stream byte takes at most
 // 2 MiB per call and directly represents holes across changes of epoch.
 FileCoverage::FileCoverage(StreamLayout stream)
-    : seen_(stream.valid() ? stream.bytes : 0), header_bytes_(stream.header_bytes) {}
+    : seen_(stream.valid() ? stream.bytes() : 0),
+      body_start_(stream.callsignBytes() + stream.header_bytes) {}
 
 bool FileCoverage::valid(std::size_t offset, std::size_t length) const {
     return length > 0 && offset <= seen_.size() && length <= seen_.size() - offset;
@@ -44,7 +54,7 @@ std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offs
     std::vector<FileRange> gaps;
     std::size_t i = offset;
     const std::size_t end = offset + length;
-    while (i < end && i < header_bytes_)
+    while (i < end && i < body_start_)
         seen_[i++] = true;
     while (i < end) {
         if (seen_[i]) {
@@ -54,7 +64,7 @@ std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offs
         const std::size_t begin = i;
         while (i < end && !seen_[i])
             seen_[i++] = true;
-        gaps.push_back({begin - header_bytes_, i - header_bytes_});
+        gaps.push_back({begin - body_start_, i - body_start_});
         covered_ += i - begin;
     }
     return gaps;

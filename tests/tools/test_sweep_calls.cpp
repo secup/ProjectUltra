@@ -6,11 +6,13 @@
 #include <cstdint>
 #include <initializer_list>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "check.hpp"
+#include "link/callsign_item.hpp"
 #include "link/file_stream.hpp"
 #include "sweep_common/options.hpp"
 #include "tools/live_call.hpp"
@@ -44,22 +46,26 @@ void checkShortDelivery(FileSource& source, bool compressed) {
     const auto limits = ceilingsOf(cell);
     CHECK(limits.has_value());
     if (!limits) return;
-    RunAudit audit{*limits, nullptr};
+    std::ostringstream timeline;
+    RunAudit audit{*limits, &timeline};
     const auto run = runTransfer(cell, 1001, nullptr, &audit, source);
     CHECK(run.delivered && run.file_matches && run.calls.size() == 1);
     if (!run.delivered || run.calls.size() != 1) return;
     const auto& call = run.calls.front();
     CHECK(call.short_done && !call.fallback && call.same_setup && call.delivered_once);
+    CHECK(call.caller_identified && !call.transfer_ident);
+    CHECK(timeline.str().find("callsign=0..18") != std::string::npos);
     CHECK(audit.result.exitCode() == 0 && audit.result.totals.acks > 0);
-    CHECK(audit.result.totals.capacity_bytes >= audit.stream.bytes);
+    CHECK(audit.result.totals.capacity_bytes >= audit.stream.bytes());
     CHECK((audit.stream.header_bytes > link::kFileHeaderBytes) == compressed);
-    CHECK((audit.stream.bytes < cell.file_bytes + link::kFileHeaderBytes) == compressed);
+    CHECK(audit.stream.bytes() == audit.stream.item_bytes + link::kCallsignItemBytes);
+    CHECK((audit.stream.item_bytes < cell.file_bytes + link::kFileHeaderBytes) == compressed);
     FileCoverage received(audit.stream);
     for (const auto& row : run.receiver_trace)
         if (row.kind == engine::TraceKind::Covered)
             CHECK(received.acknowledge(row.offset, row.length).has_value());
-    CHECK(received.holds(0, audit.stream.bytes));
-    CHECK(received.covered() == audit.stream.bytes - audit.stream.header_bytes);
+    CHECK(received.holds(0, audit.stream.bytes()));
+    CHECK(received.covered() == audit.stream.item_bytes - audit.stream.header_bytes);
     CHECK(goodputBps(run, cell.file_bytes) == 8.0 * 256 / (run.sent_s - run.connected_s));
 }
 
@@ -163,12 +169,19 @@ ULTRA_ISOLATED_TEST(aWholeCallTracksTheShortHandshakeAndItsFallback) {
         CHECK(!configureCells(plan, options));
         CHECK(plan.cells.size() == 1);
         if (plan.cells.size() != 1) continue;
-        const TransferResult run = runTransfer(onSeed(plan.cells.front(), 1001), 1001);
+        const auto cell = onSeed(plan.cells.front(), 1001);
+        const auto limits = ceilingsOf(cell);
+        CHECK(limits.has_value());
+        if (!limits) continue;
+        RunAudit audit{*limits, nullptr};
+        const TransferResult run = runTransfer(cell, 1001, nullptr, &audit);
         CHECK(run.delivered && run.calls.size() == 1);
         if (run.calls.size() != 1) continue;
         const auto& call = run.calls.front();
         CHECK(call.short_done == (answers == 1));
         CHECK(call.fallback == (answers == 0));
+        CHECK(audit.result.exitCode() == 0);
+        CHECK(audit.stream.bytes() == audit.stream.item_bytes + (answers ? 18 : 0));
         CHECK(call.same_setup && call.delivered_once);
         CHECK(isOfdm(run.start.picked_rung));
         CHECK(run.start.picked_rung == run.start.first_sent_rung);

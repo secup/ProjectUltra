@@ -93,7 +93,7 @@ ULTRA_TEST(onlyAnOmittedAnchorMovesTheMemberUpToTheDescriptorEnd) {
         AuditCall call{
             {records}, {}, {payload(kLow), link::kFileHeaderBytes}, airSeconds(end, 0.0)};
         const auto sent = sentData(call, true, limits());
-        CHECK(!sent.over_capacity && sent.capacity_bytes == call.stream.bytes);
+        CHECK(!sent.over_capacity && sent.capacity_bytes == call.stream.bytes());
         CHECK(sent.members.size() == 1 && sent.members.front().begin == begin &&
               sent.members.front().end == end);
         CHECK(sent.planned.size() == 1 && sent.planned.front().end == end);
@@ -164,7 +164,7 @@ ULTRA_TEST(theCapacityFollowsEachSentRungAndStopsAtTheLastCompleteFrame) {
     CHECK(full.members.size() == 2 && full.capacity_bytes == bytes);
     CHECK(!full.over_capacity && !full.over_shannon);
     if (full.members.size() != 2) return;
-    ++call.stream.bytes;
+    ++call.stream.item_bytes;
     CHECK(sentData(call, true, limits()).over_capacity);
     CHECK(!sentData(call, false, limits()).over_capacity);
     const auto end = full.members.back().end;
@@ -215,7 +215,7 @@ ULTRA_TEST(theShannonCheckUsesOriginalElapsedSecondsAndNoPartialDelivery) {
     send(records, 0, kLow);
     const AuditCall call{{records}, {}, rawStream(100), 20.0};
     auto bounds = limits();
-    bounds.shannon_bps = 8.0 * static_cast<double>(call.stream.bytes) / call.elapsed_s;
+    bounds.shannon_bps = 8.0 * static_cast<double>(call.stream.bytes()) / call.elapsed_s;
     CHECK(!sentData(call, true, bounds).over_shannon);
     bounds.shannon_bps = std::nextafter(bounds.shannon_bps, 0.0);
     CHECK(sentData(call, true, bounds).over_shannon);
@@ -226,18 +226,39 @@ ULTRA_TEST(bothCeilingsChargeTheCompleteCompressedStream) {
     std::vector<CallTrace> records;
     send(records, 0, kLow);
     const std::vector<std::uint8_t> file(4096, 'x');
-    const auto stream = encodedLayout(file);
-    CHECK(stream.bytes < payload(kLow) && file.size() > payload(kLow));
+    const auto stream = encodedLayout(file, DataSetup::Full);
+    CHECK(stream.bytes() < payload(kLow) && file.size() > payload(kLow));
     const AuditCall call{{records}, {}, stream, 20.0};
     auto bounds = limits();
-    bounds.shannon_bps = 8.0 * static_cast<double>(stream.bytes) / call.elapsed_s;
+    bounds.shannon_bps = 8.0 * static_cast<double>(stream.bytes()) / call.elapsed_s;
     const auto data = sentData(call, true, bounds);
     CHECK(!data.over_capacity && !data.over_shannon);
     bounds.shannon_bps = std::nextafter(bounds.shannon_bps, 0.0);
     CHECK(sentData(call, true, bounds).over_shannon);
     CHECK(!sentData(call, false, bounds).over_shannon);
     // A range past the compressed end can still be well inside the original file.
-    records.back().offset = static_cast<std::uint32_t>(stream.bytes - 1);
+    records.back().offset = static_cast<std::uint32_t>(stream.bytes() - 1);
+    bool refused = false;
+    try {
+        (void)sentData(call, false, bounds);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
+ULTRA_TEST(onlyAShortConnectionChargesTheCallsignAgainstCapacityAndShannon) {
+    std::vector<CallTrace> records;
+    send(records, 0, kLow);
+    AuditCall call{{records}, {}, rawStream(payload(kLow) - link::kFileHeaderBytes), 60.0};
+    auto bounds = limits();
+    bounds.shannon_bps = 8.0 * static_cast<double>(payload(kLow)) / call.elapsed_s;
+    const auto full = sentData(call, true, bounds);
+    CHECK(!full.over_capacity && !full.over_shannon);
+    call.stream.setup = DataSetup::Short;
+    const auto short_call = sentData(call, true, bounds);
+    CHECK(short_call.over_capacity && short_call.over_shannon);
+    call.stream.setup = DataSetup::Failed;
     bool refused = false;
     try {
         (void)sentData(call, false, bounds);
