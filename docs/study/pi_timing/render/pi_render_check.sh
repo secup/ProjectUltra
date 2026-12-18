@@ -28,7 +28,7 @@ if [ -n "${S4B_TEST_LIMITS:-}" ]; then
   verdict=TEST-VALID
 fi
 time_re='^[0-9]+([.][0-9]{1,2})?$'
-[ "$(wc -l < "$runs/rc.txt")" -eq 1 ] || void "rc.txt is not one line"
+awk 'END { exit NR != 1 }' "$runs/rc.txt" || void "rc.txt is not one record"
 read -r rc render_start render_end extra < "$runs/rc.txt" || void "no rc.txt"
 [[ $rc =~ ^-?[0-9]+$ && $render_start =~ $time_re && $render_end =~ $time_re && -z $extra ]] ||
   void "rc.txt is not rc start end"

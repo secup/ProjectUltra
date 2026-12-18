@@ -45,6 +45,9 @@ case \$1 in
       ok) echo "throttled=0x0" ;;
       fail) exit 1 ;;
       last) [ -e "$dir/runs/done" ] && echo "throttled=0x50000" || echo "throttled=0x0" ;;
+      # The final reading's log cannot be appended to (a directory in its place).
+      unwritable) [ -e "$dir/runs/done" ] && rm "$dir/runs/vcgencmd.log" &&
+                    mkdir "$dir/runs/vcgencmd.log"; echo "throttled=0x0" ;;
     esac ;;
 esac
 EOT
@@ -69,9 +72,11 @@ run decoder_never_starts missing ok ok void
 run throttle_on_the_last_reading ok last ok void
 run telemetry_query_fails ok fail ok void
 run render_mismatch ok ok mismatch void
+run final_reading_not_written ok unwritable ok void
 # The checker alone on a copy of the clean run, one file rewritten: the render [5, 75] and its
 # decode log, or a telemetry log.
-check() {  # name, expected (VALID or void), file, content[, VAR=value for the checker[, rc.txt]]
+# expected: VALID, void, or void:TEXT, a refusal that must name TEXT.
+check() {  # name, expected, file, content[, VAR=value for the checker[, rc.txt]]
   local dir="$scratch/check_$1" got out status
   cp -r "$scratch/clean/runs" "$dir"
   printf '%b' "${6:-0 5 75\n}" > "$dir/rc.txt"
@@ -81,10 +86,12 @@ check() {  # name, expected (VALID or void), file, content[, VAR=value for the c
   status=$?
   echo "$out" > "$dir/check.txt"
   if [ $status -eq 0 ] && [ "$(tail -n 1 <<< "$out")" = VALID ]; then got=VALID; else got=void; fi
-  if [ "$got" = "$2" ]; then echo "ok   $1: $(tail -n 1 <<< "$out")"
+  if [ "$got" = "${2%%:*}" ] && { [[ $2 != void:* ]] || [[ $out == *"${2#void:}"*void ]]; }; then
+    echo "ok   $1: $(tail -n 1 <<< "$out")"
   else echo "FAIL $1: $out"; failures=$((failures + 1)); fi
 }
-check limits_from_the_environment_ignored void decode.log '0 10 79001 0\n60 80 79101 0\n' MAX_GAP_S=60
+check old_gap_limit_ignored void:"beyond the policy" decode.log '0 40 79001 0\n41.01 240 79101 0\n' MAX_GAP_S=2 '0 5 230\n'
+check old_uncovered_limit_ignored void:"beyond the policy" decode.log '0 40 79001 0\n40.71 80 79101 0\n' MAX_UNCOVERED=0.5
 check boundary_one_percent VALID decode.log '0 40 79001 0\n40.70 80 79101 0\n'
 check boundary_one_percent_later VALID decode.log '100 140 79001 0\n140.70 180 79101 0\n' '' '0 105 175\n'
 check boundary_one_tick_over void decode.log '0 40 79001 0\n40.71 80 79101 0\n'
@@ -92,6 +99,7 @@ check boundary_one_tick_over_later void decode.log '100 140 79001 0\n140.71 180 
 check gap_one_second VALID decode.log '0 40 79001 0\n41 240 79101 0\n' '' '0 5 230\n'
 check gap_one_tick_over void decode.log '0 40 79001 0\n41.01 240 79101 0\n' '' '0 5 230\n'
 check rc_second_line void rc.txt '0 5 75\n1 5 75\n'
+check rc_second_line_unterminated void:"not one record" rc.txt '0 5 75\n1 5 75'
 check footer_then_mismatch void out_75601.md 'cold/hot pairs that played differently: 0\ncold/hot pairs that played differently: 1\n'
 check decode_back_to_back VALID decode.log '0 40 79001 0\n40 80 79101 0\n'
 check decode_tolerated_gap VALID decode.log '0 40 79001 0\n40.5 80 79101 0\n'

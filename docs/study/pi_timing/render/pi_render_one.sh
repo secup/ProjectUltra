@@ -16,14 +16,16 @@ VCGENCMD=${VCGENCMD:-vcgencmd}
 [ -e runs ] && { echo "runs/ exists: move it away first" >&2; exit 1; }
 mkdir runs || exit 1
 uptime_s() { local up rest; read -r up rest < /proc/uptime && echo "$up"; }
-reading() {  # one telemetry line, or a FAILED line if any query fails
+# One telemetry line, or a FAILED line if any query fails; fails itself only if neither line
+# could be written, which voids the run (the log would hold only the readings that came before).
+reading() {
   local temp clock throttled
   temp=$("$VCGENCMD" measure_temp) && clock=$("$VCGENCMD" measure_clock arm) &&
     throttled=$("$VCGENCMD" get_throttled) &&
     echo "$(date +%s) $temp $clock $throttled" >> runs/vcgencmd.log ||
     echo "$(date +%s) FAILED" >> runs/vcgencmd.log
 }
-( while [ ! -e runs/done ]; do reading; sleep 10; done ) &
+( while [ ! -e runs/done ]; do reading || exit 1; sleep 10; done ) &
 telemetry=$!
 ( s=79001
   while [ ! -e runs/done ]; do
@@ -44,6 +46,6 @@ render_end=$(uptime_s)
 echo "$rc $render_start $render_end" > runs/rc.txt  # rc, render start, render end
 date +%s > runs/done
 wait "$decode"  # the batch in flight ends
-wait "$telemetry"
-reading  # the reading after the run
+wait "$telemetry" || { echo "a telemetry reading was not written: void" >&2; exit 1; }
+reading || { echo "the reading after the run was not written: void" >&2; exit 1; }
 bash "$here/pi_render_check.sh" runs
