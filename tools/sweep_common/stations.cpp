@@ -84,6 +84,7 @@ sim::StationConfig stationConfig(const Radios& radios, double sign) {
     config.transmitter.pep_amplitude = kPeak;
     config.receiver.noise_sigma = kNoiseSigma;
     config.dial_error_hz = sign * radios.dial_hz / 2.0;
+    if (sign > 0.0) config.dial_change = radios.dial_change;
     return config;
 }
 

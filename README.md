@@ -156,6 +156,15 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   per 100 at 10-30 dB against 1.4-3.2 today; what such a chirp does at the station hearing the
   ACK (rx reads it, link sees a failed event); then the port to v2 and robust_fer on the spread
   rung, both rules, fading -12 to -4 dB (Mac, sync).
+- CFO swings in a call: the simulator's dials move (`sim::DialProfile`, a radio's step or drift
+  over air time; sim.md, Dial changes), and whole calls through a 4 Hz step of one radio (wideband
+  QPSK R1/2 at 20 dB, the spread rung at 0 dB) and a 0.05 Hz/s drift deliver
+  (`tests/tools/test_dial_swing.cpp`). Every OFDM burst still carries its chirp anchor, so each
+  measures its CFO afresh; the same calls are S7's to keep once chirpless bursts are read at the
+  CfoTracker value. Left: steps past the chirp's 4.8 Hz phantom bound and toward the +-100 Hz
+  acquisition, steps on fading channels, at the 500 Hz geometry and on the receiving side's radio
+  alone, a drift at the rig's measured rate, and a sweep option for the profile (its records need
+  the profile's column first; Mac).
 - First arrival on multipath (the split lock): a resolution-aware channel-response model and a
   session CFO reference, then a fresh pre-registered run on seeds 54201-55400 (sync.md, Open; Mac).
 - The live sync report lagged a short call's end by about 657 ms (Codex's timing finding, derived at
