@@ -33,6 +33,8 @@
 
 namespace ultra::rx {
 
+struct AckEvent;
+
 // Bits a station knows of an expected frame before decoding it, for one code: the block as
 // fec decodes it (whitened content, then the CRC), MSB-first; a mask bit of 1 marks a known bit.
 // A caller awaiting its ConnectAck knows 248 of its 320 bits. Pinned bits are certain, so the
@@ -94,6 +96,10 @@ class RobustReceiver {
 
     // How long after a chirp's start the detector reports it: within max_report_lag, if given.
     SampleTime chirpReportLag() const { return detection_span_; }
+
+    // A decoded tone ACK holds its own span as a decoded frame does. Supply the verdict before
+    // pushing the audio that completes it. Chirps already found but still pending see the hold.
+    void noteAck(const AckEvent& event);
 
     // Frames whose chirp starts at or after stream sample `from` are judged by `expected`. A frame
     // whose first shape was already tried keeps the expectation it was tried with: set it before
