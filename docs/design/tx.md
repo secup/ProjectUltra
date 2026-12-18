@@ -764,7 +764,8 @@ thirteen members with no head, mostly on one seed):
     PEP (worst core 0.990 to 0.995 of it, the mask 12.6 dB or more inside), each burst sent whole.
     The batch burst follows the air: it keeps such a burst as it is when it certifies at the PEP,
     and holds by one gain (holdPeak) only where it would not, which stands for the stream's stop
-    and is the hold's only use (until this, it held every such burst by up to 0.04 dB, a burst
+    and is the hold's only use (`holdUncertified`, the one rule every batch render of joined
+    members ends in) (until this, it held every such burst by up to 0.04 dB, a burst
     never sent).
 11. Look-ahead, guards and checks charged to the first prefix and every deadline: covered
     wideband, to one sample; the certify reads' own cost is charged only through the frame bound

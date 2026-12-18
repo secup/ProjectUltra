@@ -124,4 +124,10 @@ OfdmAirSettings ofdmAirSettings(const phy::OfdmGeometry& geometry, RungCode rung
 // length holds; audio at or under `peak` is left as it is. Returns the gain applied (1 if none).
 double holdPeak(std::vector<float>& audio, double peak);
 
+// The batch form of the stream's send-or-stop for joined members on `geometry` at `peak` (the
+// PEP): a join the pass left over its level goes as it is where every core certifies at the PEP,
+// as the stream sends it; where one would not, the stream stops, and holdPeak's one gain to the
+// level stands for that stop. Every batch render of joined members ends here.
+void holdUncertified(OfdmMembers& joined, const phy::OfdmGeometry& geometry, double peak);
+
 }  // namespace ultra::tx

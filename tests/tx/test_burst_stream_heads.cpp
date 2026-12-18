@@ -16,9 +16,9 @@
 #include "check.hpp"
 #include "ofdm_frames.hpp"
 #include "phy/ofdm.hpp"
+#include "streamed_burst.hpp"
 #include "sync/chirp.hpp"
 #include "tx/band_filter.hpp"
-#include "tx/burst_stream.hpp"
 #include "tx/envelope_detail.hpp"
 #include "tx/ofdm_air.hpp"
 #include "tx/ofdm_burst.hpp"
@@ -94,36 +94,6 @@ StretchCount countStretches(std::span<const OfdmFrameOnAir> frames, double level
     return out;
 }
 
-// The stream fed the frames one at a time and drained after each: its samples, and whether it
-// stopped.
-struct Streamed {
-    std::vector<float> samples;
-    bool stopped = false;
-};
-Streamed streamed(std::span<const OfdmFrameOnAir> frames, const phy::OfdmGeometry& g,
-                  std::span<const float> taps) {
-    BurstStream s(kPeak, g, taps);
-    Streamed out;
-    auto drain = [&] {
-        for (BurstStream::Next n = s.next();
-             n.step != BurstStream::Step::Wait && n.step != BurstStream::Step::End; n = s.next()) {
-            out.samples.insert(out.samples.end(), n.samples.begin(), n.samples.end());
-            if (n.step == BurstStream::Step::Stop) {
-                out.stopped = true;
-                return;
-            }
-        }
-    };
-    for (const OfdmFrameOnAir& frame : frames) {
-        s.add(frame);
-        drain();
-        if (out.stopped) return out;
-    }
-    s.finish();
-    drain();
-    return out;
-}
-
 }  // namespace
 
 // Every wideband OFDM rung, both heads, three seeds: each burst's stretches counted. The stream
@@ -153,7 +123,7 @@ ULTRA_TEST(aStreamWithItsHeadIsTheBatchBurstOnEveryWidebandRung) {
                         static_cast<unsigned long long>(seed), count.unreached, count.stretches);
                 const OfdmBurst batch =
                     assembleBurst(frame->tables.shape, b.frames, b.airs(), kPeak);
-                const Streamed s = streamed(b.frames, g, taps);
+                const Streamed s = streamed(b.frames, kPeak, g, taps);
                 CHECK(!s.stopped && s.samples == batch.samples);
                 CHECK(certifyBurst(s.samples, kPeak).certified);
                 CHECK(adjacentChannelDbc(s.samples, g) <= kMaskDbc);
@@ -180,7 +150,7 @@ ULTRA_TEST(aBurstThatCannotCertifyStopsTheStreamAndHoldsTheBatch) {
     CHECK(!certifyBurst(unheld.samples, kPeak).certified);
     const OfdmBurst batch = assembleBurst(frame->tables.shape, b.frames, b.airs(), kPeak);
     CHECK(batch.samples != unheld.samples && certifyBurst(batch.samples, kPeak).certified);
-    const Streamed s = streamed(b.frames, g, taps);
+    const Streamed s = streamed(b.frames, kPeak, g, taps);
     CHECK(s.stopped && s.samples.size() < batch.samples.size());
     CHECK(s.samples.empty() || certifyBurst(s.samples, kPeak).certified);
 }
