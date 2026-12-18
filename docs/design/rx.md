@@ -1924,10 +1924,13 @@ then finds it by `sync::LtsSearch` and reads it as an anchored burst, with three
 origin, the CFO and the candidates.
 
 - **The expectation.** `OfdmBurstExpectation::reply_window`, optional `{from, to}` in stream
-  samples: the reply window of the ACK the engine just sent, in the coordinates it already
-  computes the reply deadline in. Set, rx searches it at the call's `CfoTracker` prior. The chirp
-  detector keeps running: an anchored burst is found by its chirp as today, and a structure
-  candidate inside a chirp-found burst's span is dropped.
+  samples: the reply window of the ACK the engine just sent, taken from `link::replyWindow` (one
+  definition: `to` is the descriptor's latest start under the whole answer envelope, a VOX render
+  wait included). Set, rx searches it at the call's `CfoTracker` prior. The chirp detector keeps
+  running on every warm expectation: a sender that missed the ACK sends its next burst anchored, at
+  its own retry time and possibly outside the window, and it is found by its chirp as today (a
+  test: a missing-ACK anchored burst outside `reply_window` is still read). A structure candidate
+  inside a chirp-found burst's span is dropped.
 - **Places.** A structure origin is the descriptor's first LTS CP start (the candidate's first
   arrival), and the burst's places are `ofdmBurstPlaces` with no anchor. The clock ratio, the FFT
   advance and the member slicing are the anchored burst's.
