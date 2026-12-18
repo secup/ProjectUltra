@@ -6,6 +6,8 @@
 #include <initializer_list>
 #include <numbers>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/units.hpp"
@@ -274,7 +276,10 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
     CHECK(plan.cells.size() == 1);
     if (plan.cells.size() != 1) return;
     const auto& scripted = plan.cells.front();
-    CHECK(!scripted.ofdm_rate && scripted.wishes.size() == 1);
+    CHECK(!scripted.ofdm_rate && !scripted.receiver_commands && scripted.wishes.size() == 1);
+    Plan commands;
+    CHECK(!configureCalls(commands, {{"arm", "commands"}, {"rung", "4"}, {"out", "unused"}}));
+    CHECK(commands.cell.ofdm_rate && commands.cell.receiver_commands);
     TransferCell hold = scripted;
     hold.wishes.clear();
     const auto a = runTransfer(hold, 1001);
@@ -304,6 +309,39 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
 
 // --direction ba: B calls A and sends the file. Each card is half the offset off, B fast, so the
 // sender's verdict reads on B's clock.
+// The hold arm reaches the receiver's station (Codex on #348): on a clean 25 dB call from rung 3,
+// the first ACK commands rung 4 in the commands arm and nothing in hold. The scripted climb above
+// cannot tell: its script acts with the receiver's commands off or on. The CLI forces a whole
+// call's start only on an OFDM rung (auto may start robust, at the answerer's pick), so the plan is
+// configured at rung 4 and the robust start set on its cell.
+ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
+    for (const std::string_view arm : {std::string_view{"hold"}, std::string_view{"commands"}}) {
+        Plan plan;
+        plan.cell.file_bytes = 150;
+        plan.cell.timeout_s = 120.0;
+        const Options options{{"arm", std::string(arm)},
+                              {"rung", "4"},
+                              {"snr-db", "25"},
+                              {"direction", "ba"},
+                              {"out", "unused"}};
+        CHECK(!configureCalls(plan, options));
+        CHECK(!configureCells(plan, options));
+        CHECK(plan.cells.size() == 1);
+        if (plan.cells.size() != 1) continue;
+        TransferCell cell = plan.cells.front();
+        cell.first_rung = RungCode{3};
+        const TransferResult run = runTransfer(onSeed(cell, 1001), 1001);
+        CHECK(run.delivered);
+        const auto ack = std::ranges::find_if(run.receiver_trace, [](const engine::CallTrace& r) {
+            return r.kind == engine::TraceKind::AckSent;
+        });
+        CHECK(ack != run.receiver_trace.end());
+        if (ack == run.receiver_trace.end()) continue;
+        CHECK(ack->word_set);
+        CHECK(ack->word.rung == (arm == "hold" ? kNoRung : RungCode{4}));
+    }
+}
+
 ULTRA_ISOLATED_TEST(theFileGoesFromBToAWhenBSends) {
     TransferCell base;
     base.radios.clock_ppm = 100.0;

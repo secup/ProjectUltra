@@ -105,7 +105,7 @@ def check_sent_rungs(call, summary):
         require(all(s.isascii() and s.isdecimal() and int(s) > 0 for s in (rung, count))
                 and int(rung) not in sent, f"invalid sent_rungs at seed {call['seed']}")
         sent.add(int(rung))
-    if sent:
+    if sent and summary["initial_rung"] != "auto":
         require(int(summary["initial_rung"]) in sent,
                 f"initial rung absent from sent_rungs at seed {call['seed']}")
 
@@ -132,7 +132,9 @@ def load(root, arm):
         cell = cell_of(row)
         require(cell not in cells, "duplicate cell")
         require(row["arm"] == arm and row["policy"], "wrong arm or missing policy")
-        require(all(row[k] for k in SETTINGS), "missing settings")
+        auto = row["initial_rung"] == "auto"  # the answerer picks: no first rung's raw rate
+        require(all(row[k] for k in SETTINGS if k != "raw_bps" or not auto), "missing settings")
+        require(auto == (row["raw_bps"] == ""), "raw_bps is the first rung's, none for auto")
         require(int(row["file_bytes"]) > 0 and int(row["seeds"]) >= 5, "invalid plan")
         cells[cell] = (index, row, {})
     require(cells, "no cells")

@@ -53,7 +53,7 @@ std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offs
 
 std::optional<Ceilings> ceilings(const phy::OfdmGeometry& geometry, RungCode code, double snr_db) {
     const Rung* rung = rungOfCode(code);
-    if (rung == nullptr || !isOfdm(*rung) ||
+    if ((code != kNoRung && (rung == nullptr || !isOfdm(*rung))) ||
         (geometry != phy::kWideOfdm && geometry != phy::kNarrowOfdm))
         return std::nullopt;
     // Channel SNR is PEP over 3 kHz of noise. Scale the noise to the occupied
@@ -65,7 +65,9 @@ std::optional<Ceilings> ceilings(const phy::OfdmGeometry& geometry, RungCode cod
     // All carriers carry coded data for every symbol, including the CP time.
     const double cells =
         carriers * kSampleRateHz / static_cast<double>(phy::symbolSamples(geometry));
-    return Ceilings{band, band * std::log2(1.0 + snr), cells * infoBitsPerSymbol(*rung)};
+    std::optional<double> raw;
+    if (rung != nullptr) raw = cells * infoBitsPerSymbol(*rung);
+    return Ceilings{band, band * std::log2(1.0 + snr), raw};
 }
 
 namespace {

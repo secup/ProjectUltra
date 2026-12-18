@@ -81,18 +81,25 @@ ULTRA_TEST(noDeliveriesStillHaveAirtime) {
 ULTRA_TEST(ofdmCeilingsUseTheOccupiedBandAndPrefix) {
     // At 0 dB the signal equals the noise in 3000 Hz. Rung 4 conveys
     // half an information bit per carrier per symbol at its raw ceiling.
+    CHECK(!ceilings(phy::kWideOfdm, RungCode{1}, 0));
+    CHECK(!ceilings(phy::kWideOfdm, RungCode{4}, std::numeric_limits<double>::infinity()));
     const auto w = ceilings(phy::kWideOfdm, RungCode{4}, 0.0);
     const auto n = ceilings(phy::kNarrowOfdm, RungCode{4}, 0.0);
-    CHECK(w && n);
-    if (!w || !n) return;
+    const auto picked = ceilings(phy::kWideOfdm, kNoRung, 0.0);
+    CHECK(w && n && picked);
+    if (!w || !n || !picked) return;
     CHECK(w->occupied_hz == 2765.625 && n->occupied_hz == 492.1875);
     CHECK_NEAR(w->shannon_bps, 2765.625 * std::log2(1 + 3000 / 2765.625), 1e-9);
     CHECK_NEAR(n->shannon_bps, 492.1875 * std::log2(1 + 3000 / 492.1875), 1e-9);
-    CHECK_NEAR(w->raw_bps, 59.0 * 0.5 * 48000 / 1152, 1e-9);
-    CHECK_NEAR(n->raw_bps, 21.0 * 0.5 * 48000 / 2240, 1e-9);
-    CHECK(!ceilings(phy::kWideOfdm, kNoRung, 0));
-    CHECK(!ceilings(phy::kWideOfdm, RungCode{1}, 0));
-    CHECK(!ceilings(phy::kWideOfdm, RungCode{4}, std::numeric_limits<double>::infinity()));
+    // The answerer's pick (--rung auto): the band's ceilings, no first rung's raw rate.
+    CHECK(!picked->raw_bps && picked->shannon_bps == w->shannon_bps &&
+          picked->occupied_hz == w->occupied_hz);
+    const std::optional<double> w_raw = w->raw_bps;
+    const std::optional<double> n_raw = n->raw_bps;
+    CHECK(w_raw && n_raw);
+    if (!w_raw || !n_raw) return;
+    CHECK_NEAR(*w_raw, 59.0 * 0.5 * 48000 / 1152, 1e-9);
+    CHECK_NEAR(*n_raw, 21.0 * 0.5 * 48000 / 2240, 1e-9);
 }
 
 }  // namespace ultra::sweep

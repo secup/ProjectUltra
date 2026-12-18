@@ -186,11 +186,15 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& limit = rows[i].limits;
         const auto& s = rows[i].summary;
-        out << limit.shannon_bps << ',' << limit.raw_bps << ',' << limit.occupied_hz << ','
-            << plan.arm << ',' << policyOf(plan.cell) << ",station_only," << plan.fading_name << ','
-            << plan.cells[i].paths[0].snr_db << ','
-            << static_cast<unsigned>(plan.cell.first_rung.value) << ',' << plan.cell.file_bytes
-            << ',' << plan.first_seed << ',' << plan.seeds << ',';
+        out << limit.shannon_bps << ',';
+        if (limit.raw_bps) out << *limit.raw_bps;  // none when the answerer picks (--rung auto)
+        out << ',' << limit.occupied_hz << ',' << plan.arm << ',' << policyOf(plan.cell)
+            << ",station_only," << plan.fading_name << ',' << plan.cells[i].paths[0].snr_db << ',';
+        if (plan.cell.first_rung == kNoRung)
+            out << "auto";
+        else
+            out << static_cast<unsigned>(plan.cell.first_rung.value);
+        out << ',' << plan.cell.file_bytes << ',' << plan.first_seed << ',' << plan.seeds << ',';
         for (const auto& rate : {s.per_seed, s.per_airtime})
             out << rate.bps << ',' << rate.lower_bps << ',' << rate.upper_bps << ',';
         if (s.mean_connect_s) out << *s.mean_connect_s;
@@ -205,6 +209,15 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
 }
 
 }  // namespace
+
+// --rung's value: a rung's code, or auto for the answerer's pick (rate's connect pick, kNoRung, as
+// for a station left to it). None if it names neither.
+std::optional<RungCode> firstRungOf(const std::string& name) {
+    if (name == "auto") return kNoRung;
+    const auto code = parseCount(name);
+    if (!code || *code == 0 || *code > kMaxRungCode) return std::nullopt;
+    return RungCode{static_cast<std::uint8_t>(*code)};
+}
 
 std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
     if (!options.contains("arm")) {
@@ -239,8 +252,8 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
         return Refusal{"--file-bytes past link's largest file"};
     if (!validTimeout(plan.cell.timeout_s))
         return Refusal{"--timeout-s from one sample to the sample count's range"};
-    const auto code = parseCount(options.at("rung"));
-    if (!code || *code > kMaxRungCode) return Refusal{"--rung: a rung's code"};
+    const std::optional<RungCode> first = firstRungOf(options.at("rung"));
+    if (!first) return Refusal{"--rung: an OFDM rung's code, or auto"};
     if (const auto script = options.find("wish"); script != options.end()) {
         if (plan.arm != "hold") return Refusal{"--wish requires --arm hold"};
         const auto wishes = wishesOf(script->second);
@@ -248,8 +261,9 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
             return Refusal{"--wish BURST:RUNG[,...]: increasing bursts from 1, OFDM rungs"};
         plan.cell.wishes = *wishes;
     }
-    plan.cell.first_rung = RungCode{static_cast<std::uint8_t>(*code)};
+    plan.cell.first_rung = *first;
     if (plan.arm == "commands") plan.cell.ofdm_rate = provisionalOfdmPolicy();
+    plan.cell.receiver_commands = plan.arm == "commands";
     return std::nullopt;
 }
 
