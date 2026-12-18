@@ -784,13 +784,32 @@ it (the time FrameHeard, AckHeard and FileReceived carry). Only `chirp_at` names
 air, and the two ends pair on it. Byte
 ranges address the encoded stream. The header occupies 8 bytes for raw data or 12 for
 compressed data. Offsets into a DEFLATE block have no direct mapping to original file offsets.
-The frontend prepares that stream in `sendFile` before queueing it. When session accepts a
-dial, the caller freezes the pending stream and advertises its byte count including the
-header, saturated at 65,535. Zero means no size is known. A short attempt and its full
-fallback use the same bytes. The control step cuts those bytes at the negotiated capacity.
-If setup fails, the frozen stream cannot move to a different peer. A later `sendFile`
-replaces only the pending file for a future accepted dial. This low-level slot does not
-provide the operator's peer-addressed message queue.
+
+**One queue per full callsign.** The frontend calls `queueItem(to, metadata, bytes)` for each
+message, file or opaque item. It checks the name and prepares that content before handing it
+to control. The queue compares the complete callsign, including its SSID. The 24-bit address
+alone cannot distinguish two stations with the same hash. `sendFile` retains its one pending
+slot, replaced on another `sendFile`. An idle dial to a different station than this one appends
+that slot behind any items addressed to the dialled peer. A busy dial leaves both queues alone.
+
+An accepted dial takes its batch in order, subject to both of link's size bounds. Items queued
+later wait for a future dial. The request advertises the total with headers, saturated at
+65,535. Zero means unknown. Only the successful short setup adds the callsign item to DATA.
+Fallback keeps the exact prepared content. A failed or cancelled setup cannot move the frozen
+items to a different peer. Items that did not fit remain queued for their original peer.
+
+The sender reports `FileSent` once for each end covered by the acknowledged byte prefix. A
+single ACK can report several. At the receiver the entire burst must pass before any new item
+is released. `FileReceived` accompanies each insertion into the frontend queue. If that queue
+fills, control keeps the remaining accepted items in order. An ACK confirms acceptance even
+when the frontend has yet to read the content. Match the two events by call seq and `item_end`,
+the exclusive stream offset. `takeItem` returns the content, metadata, offset, peer and seq.
+`takeFile` consumes the same oldest item and returns only its bytes.
+
+The frontend event queue has 4,096 slots. When it fills, control keeps call transitions,
+identification, receipts and transfer failures in order and retries them on the next control
+steps. Their sample times remain those of the original events. Monitoring readings may be
+dropped while the frontend catches up. The audio callback never waits for a poll.
 
 The sender (A) records:
 - **DataKeyDown**, at each DATA burst's key-down report: its turn (one per key-down), the chirp's

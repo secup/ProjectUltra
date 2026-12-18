@@ -1,0 +1,89 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <span>
+#include <utility>
+
+#include "audio/spsc_queue.hpp"
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
+#include "engine/station_core.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::engine {
+
+// Control produces and retries. The frontend only sees the published SPSC queue.
+// A single ACK can release many item ends together when it closes a gap.
+class FrontendEvents {
+   public:
+    explicit FrontendEvents(std::size_t capacity) : ready_(capacity) {}
+
+    void emit(StationEvent&& event) {
+        if (held_.empty() && ready_.tryPush(std::move(event))) return;
+        if (keep(event.kind)) held_.emplace_back(event);
+    }
+
+    void flush() {
+        while (!held_.empty() && ready_.tryPush(held_.front().event()))
+            held_.pop_front();
+    }
+
+    std::size_t poll(std::span<StationEvent> events) { return ready_.popSome(events); }
+
+   private:
+    // Drop monitoring data on overflow. Keep call boundaries and results in their
+    // original order even if polling resumes midway through a control step.
+    static bool keep(StationEventKind kind) {
+        using Kind = StationEventKind;
+        return kind == Kind::Calling || kind == Kind::Connected || kind == Kind::CallFailed ||
+               kind == Kind::Disconnected || kind == Kind::PeerIdentified ||
+               kind == Kind::FileSent || kind == Kind::FileReceived || kind == Kind::TransferFailed;
+    }
+
+    // No frame evidence or decoder work is attached to a call or item result.
+    struct Held {
+        explicit Held(const StationEvent& e)
+            : kind(e.kind),
+              at(e.at),
+              peer(e.peer),
+              reason(e.transfer_end),
+              seq(e.seq),
+              rung(e.data_rung),
+              code(e.short_code),
+              short_call(e.short_call),
+              end(e.item_end) {}
+
+        StationEvent event() const {
+            StationEvent e{};
+            e.kind = kind;
+            e.at = at;
+            e.peer = peer;
+            e.transfer_end = reason;
+            e.seq = seq;
+            e.data_rung = rung;
+            e.short_code = code;
+            e.short_call = short_call;
+            e.item_end = end;
+            return e;
+        }
+
+        StationEventKind kind;
+        SampleTime at;
+        wire::StationHash peer;
+        TransferEnd reason;
+        std::uint16_t seq;
+        RungCode rung;
+        std::optional<wire::ControlCode> code;
+        bool short_call;
+        std::uint32_t end;
+    };
+
+    audio::SpscQueue<StationEvent> ready_;
+    std::deque<Held> held_;
+};
+
+}  // namespace ultra::engine

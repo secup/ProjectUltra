@@ -199,11 +199,10 @@ void StationCore::Impl::peerEndedTransfer(SampleTime at) {
     emit(event);
 }
 
-// The transfer's end (FileSent, TransferFailed), named for its own peer: the call ends, once the
-// peer hears again. (A received file keeps the call: a lost final ACK's resend is answered again.)
-void StationCore::Impl::endTransfer(StationEventKind kind, SampleTime at, TransferEnd why) {
+// Failure names the peer of this transfer, even if a different call has since started.
+void StationCore::Impl::failTransfer(SampleTime at, TransferEnd why) {
     StationEvent event{};
-    event.kind = kind;
+    event.kind = StationEventKind::TransferFailed;
     event.transfer_end = why;
     event.at = at;
     event.peer = data_peer;
@@ -374,8 +373,7 @@ void StationCore::Impl::checkLinkLost(SampleTime decided_through) {
 // the answerer cannot tell from the handshake whether a file was meant).
 void StationCore::Impl::linkLost(SampleTime at) {
     if (data_tx || (data_rx && data_heard && !file_received)) {
-        endTransfer(StationEventKind::TransferFailed, at,
-                    file_unidentified ? TransferEnd::PeerUnidentified : TransferEnd::LinkLost);
+        failTransfer(at, file_unidentified ? TransferEnd::PeerUnidentified : TransferEnd::LinkLost);
         return;
     }
     hangUpCall(false);

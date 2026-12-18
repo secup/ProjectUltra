@@ -123,7 +123,7 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       data_key_(wire::dataKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},
-      file_(setup.callsign_item ? setup.peer : wire::kNoStation),
+      file_(setup.callsign_item ? setup.peer : wire::kNoStation, setup.payload_bytes),
       // The sender's burst in this station's samples (heardChirpToEnd, engine.md).
       commander_(setup.first_rung,
                  [this](RungCode rung) {

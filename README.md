@@ -32,7 +32,7 @@ widths.
 
 ## Status
 
-Updated 2026-12-16. Every PR that finishes an M5 slice or passes a milestone gate updates this
+Updated 2026-12-18. Every PR that finishes an M5 slice or passes a milestone gate updates this
 section in the same PR. The gates are SPEC's (Build order); each result is in the design note named.
 
 | Milestone | State | Gate result |
@@ -75,7 +75,7 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 | Item | State and next step | Owner |
 | --- | --- | --- |
 | Code hygiene | The 2026-12-16 sweep of all of src/ found copies, two already drifted apart. The register, its owners and each item's state (struck with its PR) are in `docs/audit/hygiene_2026_12_16.md`, the only place progress is tracked (this row names no items, so hygiene PRs do not collide here). Order: section 1 (the drifted copies) with a test each, then the single definitions in base and wire, then each module's duplicates and dead code. Repeated before each milestone gate. | Mac, Windows |
-| The short call | On by default (`StationSettings::short_attempts` 1: one short attempt, then the full spread exchange; the user's decision). A call signature, RS(14,7) over GF(16), distance eight; an answer signature, RS(14,8), naming frame 3's code; frame 3 (ShortConnect) naming frame 4's; frame 4 (ShortConnectAck) naming the first DATA rung: the long call's pick on frame 3's chirp reading (session's `connectRung`, rate's `connectPick`), within frame 3's mask, which offers every rung's waveform as the Connect does, so a short call starts its DATA on OFDM when the reading allows (until then every short call started on the spread modem; Windows, Mac found it). Each signature symbol goes as a 14-bit inner word, 196 air bits and 14 spread blocks, the length the chirp detector's report lag needs; each kind is offset by its own coset, so a call and an answer differ in at least six symbols. They decode only against the awaited station's hash, and rx reads them only then (`fec/rs16.hpp`, Mac). The codes for frames 3 and 4 come from `rate::shortControlCode` on the signature's reading (Mac). Session (Windows): the four-frame exchange, one short attempt then the full Connect under a fresh seq, the caller's Ident ahead of data; the callee keys no DATA ACK before the caller is identified and the caller re-keys the Ident until one is heard; a held file is released only by its own call. Engine (Windows): the signature shapes and pinned hashes, frames 3-4 at both codes, the detector bounded by `session::maxReportLag` when short calls are on (refused if it cannot). tx renders the signatures through fec (Windows, Codex's vectors). A station that keyed without its callsign identifies at the end of the call. Redials and fallback leave room for both closing Idents, even across a change of peer. Pending reports and owed closing frames delay shutdown (session.md, Identification). The acknowledged Disconnect will change the timing in M3. Not built: the periodic Ident; 500 Hz (its minimum report lag is 4.45 s). Built for the study (#279, docs/study/short_call): transfer_sweep scores each call (`--short-attempts`, `--contention`, `--outcomes`, `--timeout-s 300`; Mac), `short_call.py` the questions, Q3's top-up source checked (Codex); a frame of a call is sealed to its callee's callsign key, so a station sharing the callee's hash takes nothing (`wire::callPairKey`, Windows; Codex's twin test). Next: the study's questions as acceptance checks on the built link, not a gate on the default (runner: Codex; question 1 first). | Codex, Windows, Mac |
+| The short call | On by default (`StationSettings::short_attempts` 1: one short attempt, then the full spread exchange; the user's decision). A call signature, RS(14,7) over GF(16), distance eight; an answer signature, RS(14,8), naming frame 3's code; frame 3 (ShortConnect) naming frame 4's; frame 4 (ShortConnectAck) naming the first DATA rung: the long call's pick on frame 3's chirp reading (session's `connectRung`, rate's `connectPick`), within frame 3's mask, which offers every rung's waveform as the Connect does, so a short call starts its DATA on OFDM when the reading allows (until then every short call started on the spread modem; Windows, Mac found it). Each signature symbol goes as a 14-bit inner word, 196 air bits and 14 spread blocks, the length the chirp detector's report lag needs; each kind is offset by its own coset, so a call and an answer differ in at least six symbols. They decode only against the awaited station's hash, and rx reads them only then (`fec/rs16.hpp`, Mac). The codes for frames 3 and 4 come from `rate::shortControlCode` on the signature's reading (Mac). Session tries the four-frame exchange once before falling back to a full Connect under a fresh seq. A short caller with content sends its name at offset zero in DATA. Without content it sends an Ident. The callee verifies the name before acknowledging DATA. Only the current call can release its items. Engine (Windows): the signature shapes and pinned hashes, frames 3-4 at both codes, the detector bounded by `session::maxReportLag` when short calls are on (refused if it cannot). tx renders the signatures through fec (Windows, Codex's vectors). A station that keyed without its callsign identifies at the end of the call. Redials and fallback leave room for both closing Idents, even across a change of peer. Pending reports and owed closing frames delay shutdown (session.md, Identification). The acknowledged Disconnect will change the timing in M3. Not built: the periodic Ident; 500 Hz (its minimum report lag is 4.45 s). Built for the study (#279, docs/study/short_call): transfer_sweep scores each call (`--short-attempts`, `--contention`, `--outcomes`, `--timeout-s 300`; Mac), `short_call.py` the questions, Q3's top-up source checked (Codex); a frame of a call is sealed to its callee's callsign key, so a station sharing the callee's hash takes nothing (`wire::callPairKey`, Windows; Codex's twin test). Next: the study's questions as acceptance checks on the built link, not a gate on the default (runner: Codex; question 1 first). | Codex, Windows, Mac |
 | A shorter fast-mode ACK | User approved; one ACK shape per rung, keyed to the acknowledged burst's rung (Mac's review; link.md, The ACK's length follows the acknowledged burst). Built as identity, every rung the full ACK, calls byte-identical: tx's shape table (Codex), rx's one-code window with the code required at compile time and `ack_probe --ack full\|short` (Mac), link and engine callers (Windows), the shape-aware engine tests (Codex: lengths across rung changes, a lost command, a blocked recut, a usable ACK between misses, a lost multi-rung drop, a held teardown). With the first admitted rung, the shared-shape judgment narrows to the call's own rungs (link.md). Next: the protocol on its PR before any data (seeds 58001-61000): ack_probe loss and noise curves per shape at r and r - 1, then one paired 16 KB transfer A/B on the four channels and the falling ramp. The first admitted rung bumps `kWireVersion`. Adopted only if no channel's lower limit is below -1 % and the pooled one is above 0 | Windows, Mac |
 | The OFDM window | The W measurement: a window of 8 against the geometry's 13, and 4 if its probe clears, with the short last burst on (link.md, The tail). The seam is built: `StationSettings::ofdm_window_cap` caps every OFDM burst of a call at both stations (`engine::callWindow`: the window rule, the tail floor, the descriptor, a lost descriptor's end, the receiver's expectation and the rate ladder's full rate), unset changes nothing; a measurement seam only, never in settings.ini, the TNC or the GUI (two stations with different caps lose the call). transfer_sweep sets it per cell (`--ofdm-window`, Mac). Next: the probe, then the measurement; the geometry takes the winner and the seam is deleted | Windows, Mac |
 | The air audit | Every sample of a call charged to one category, each ACK's claim checked, delivered bytes against the raw and Shannon ceilings, and a per-call timeline (`timeline-<row>-<seed>.csv`) the audit sums (Mac's rulings: members duplicate > useful > redundant > refused > deaf > lost; silence as turnaround in link's reply window, else dead air; "listen before call" inside elapsed). Engine observers in the call trace (Accepted, MemberRead, KeyedSpan with its late key; Windows), the sim's air spans (#294; Mac, Codex's tests), the climb reader then the audit and timeline in tools (Codex). Built and on v2: the observers, the air spans, the climb reader, the audit and the timeline; each delivered call's transfer span in `calls.csv` (`transfer_s`, the sender's Connected to FileSent, checked against the events) and the pooled `transfer_bps` in `summary.csv` (Mac). Next: every M5 acceptance cell runs audit clean, and the two-lane timeline picture | Windows, Mac, Codex |
@@ -148,52 +148,35 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   4 Hz cap Poor fails on every rung and rung 4 everywhere. Stopped unfinished: the cap amendment
   (2 and 3 Hz, the 48 dB floor), W2 (the placement sweep, seeds 78901-79300) and the null harness's
   run at link's reply width (#362). Design: sync.md, rx.md (OFDM bursts without the anchor).
-- The short last burst (the user's lean plan, 2026-12-18): a fixed W-member burst padded a short
-  transfer's last burst with copies (the air audit: 10-17 % of a call's air; a 100-byte file took
-  36.6 s with 3 % useful air). The last burst now carries n = max(m, 5) members for m pieces left
-  (five: the fewest that clear the answer deadline, rx.md, Short-window diagnostic), its copies
-  spread round-robin and counted from the session's own member loss (prior 0.1, the operating
-  point's odds). The descriptor announces n; a receiver that lost it reads all W places and
-  answers at the window's end, so the sender listens at both (`AckWindow::late`, rx.md, The late
-  interval). rx is built (`v2-rx-short-tail`, Mac); link and engine (`v2-short-tail`, Windows),
-  then Codex's review. Then the burst-length measurement: W 8 against 13 (4 only if its timing
-  probe clears every case, else ineligible), with the tail on, AWGN/Good/Moderate at 10 and 20 dB
-  and Poor at 15, files of 16,384 and 65,536 bytes, goodput over the transfer span
-  ([registration](https://github.com/secup/ProjectUltra/issues/368#issuecomment-7851650096)).
-  The 100-byte message is a separate check including call setup. Whole-call sweeps accept
-  the station's short handshake and record fallback to a full Connect (tools.md, Whole OFDM
-  calls). The registered window comparison stays on the full exchange. Order: issue #364.
-- Delivery sized to the payload (SPEC, Delivery; issue #368, which holds the arithmetic and the
-  corrections). A 100-byte text costs a whole call today: 36.6 s at Good 20, 3.5 % of it useful
-  air. With the short last burst it should take about 26.4 s, if it goes in one round. Up to about
-  2 KB, a message is one 5-member burst at every OFDM rung from R6 up. In order:
-  1. The short last burst (above).
-  2. Compression (the user's decision: always). Deflate on each item of the stream before link
-     cuts it (link.md, The stream: items), miniz vendored under thirdparty/. The item header's
-     length carries a compressed flag in its top bit, plus a 4-byte original length when
-     compressed. The receiver inflates to exactly that
-     size after the CRC; any mismatch fails the transfer. Sent raw unless compressed + 4 < raw.
-     The preset dictionary for short text is measured on a sample corpus first, then fixed by the
-     wire version and published (Windows).
-  3. `payload_bytes`, 16 bits, in Connect and ShortConnect: the compressed stream's bytes, 0
-     unknown, 65,535 saturated. It takes spare bytes, so no air cost, and bumps `kWireVersion`.
-     Built with compression, after the window cap (Windows).
-  4. The sized first rung. The candidates are every rung that carries the payload in one burst
-     (m <= W). Each costs the tail's minimum over n of burst(n) + tailLoss(m, n, p, q = p) x R,
-     with p = 1 - `rate::connectOdds` (built, `v2-rate-connect-odds`). A payload past one burst
-     at every rung keeps the goodput pick. Session composes it, for the long and the short call
-     (Windows; rate, Mac).
-  5. The callsign in the first fast burst, not the long Ident, so the short call pays for data:
-     with the long Ident it costs 16.1-17.1 s before turns against the full exchange's 14.73
-     (Windows).
-  6. Several messages to one peer share one call: message boundaries and a receipt per message;
-     the metadata item (kind 2: message, file or opaque bytes, and a name), so the app's Send
-     needs no later wire change (link.md, The stream: items; Windows).
-  7. Below the 5-member floor. rx is built on `v2-rx-descriptor-release`: a decoded frame of the
-     burst ends the chirp's control check, and 1-4 members answer within the decision lag. Left:
-     link lowers the floor after a re-probe of the answer at the envelope's edge (#368; Windows).
-  8. The robust rungs: packing, where 108 B needs three 50 B slots and 92 B two, and a short last
-     burst, which needs the count announced, since a robust burst has no descriptor (Windows).
+- Short last burst. A fixed full window padded the end of a short transfer with copies. In the
+  original air audit a 100-byte file took 36.6 s. The current wideband OFDM sender chooses a
+  slot count from `max(5, pieces due)` through the window size. It uses
+  the cost of a retry and observed member loss to price extra copies and spreads them round-robin.
+  The descriptor announces the count. A receiver that loses it reads the full window and answers
+  at its end. The sender listens at both possible ends (`AckWindow::late`, rx.md).
+  The [registered window comparison](https://github.com/secup/ProjectUltra/issues/368#issuecomment-7851650096)
+  uses W13 and W8 with the full handshake on a fixed build. W4 is ineligible with a floor of
+  five. The separate 100-byte check will include setup and any fallback to a full Connect.
+- Payload-sized delivery (SPEC, Delivery and issue #368). Wire version 2 changes the call and
+  stream together. Both ends must use the same version.
+  1. Each finite message or file is prepared before the dial. Raw DEFLATE from vendored miniz
+     is used when the result plus its four-byte original length saves space. The receiver
+     checks the item CRC and exact expansion length. No preset dictionary has been selected.
+  2. Connect and ShortConnect announce the encoded stream length including headers in
+     `payload_bytes`. Zero means unknown and 65,535 means saturated. A successful short call
+     with content carries its 18-byte caller identification at the head of DATA. A full
+     handshake carries the name in Connect. Both keep closing identification.
+  3. With an exact size the answerer compares the expected airtime of its usual first rung
+     against offered rungs that can finish in one burst and have at least even odds per
+     member. It changes only for a lower cost, including turns, tail copies and retry risk.
+     A forced rung takes precedence. Unknown and saturated counts keep the ordinary pick.
+  4. Several items for the same callsign share one dial. Each has its own metadata and receipt.
+     A burst that completes multiple items must pass every check before any of them is
+     released. See [stream items](docs/design/link.md) and [the engine](docs/design/engine.md).
+  5. Pending work includes probing the reply deadline for one to four OFDM members with and
+     without a descriptor. A shorter robust burst also needs a way to announce its count.
+     Robust has no descriptor. For example, with 50-byte slots, 108 encoded bytes need
+     three slots and 92 need two.
 - The M5 gate matrix against v1, uncapped, after the short tail and the W measurement.
 - PA duty is the operator's (the user's decision): the station always shows its key-down duty
   over a five-minute window and warns only past a limit the operator entered, never holding the

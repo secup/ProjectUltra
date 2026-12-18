@@ -125,9 +125,7 @@ void StationCore::Impl::startSession(SampleTime period) {
 }
 
 void StationCore::Impl::emit(StationEvent event) {
-    // A frontend that never polls loses the newest. Moved in: a DecodeWork's readings are not
-    // copied again.
-    (void)events_out.tryPush(std::move(event));
+    events_out.emit(std::move(event));
 }
 
 // The operator's commands, in their order.
@@ -135,12 +133,12 @@ void StationCore::Impl::takeCommands() {
     Command command;
     while (commands.tryPop(command)) {
         switch (command.kind) {
-            case Command::Kind::Call: {
-                const auto count = pending_file ? pending_file->bytes.size() : std::size_t{0};
-                if (calls->call(command.to, count))
-                    file_to_send = std::exchange(pending_file, std::nullopt);
+            case Command::Kind::Call:
+                dial(command.to);
                 break;
-            }
+            case Command::Kind::QueueItem:
+                appendItem(command.to, std::move(command.file));
+                break;
             case Command::Kind::HangUp:
                 hangUpCall(true);
                 break;
@@ -161,6 +159,7 @@ void StationCore::Impl::takeCommands() {
 void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
                                     SampleTime take_until) {
     step_from = from;
+    events_out.flush();
     takeReports(from);
     takeCommands();
     // A hang-up or call just carried out ends the exchange: nothing after it reaches its data.
@@ -195,7 +194,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     submitJobs(take_until);
     installSetups(from);  // the answerer's, published as its ConnectAck was taken
     // An abandoned dial never hands its stream to a later peer.
-    if (calls->state() != session::CallState::Calling) file_to_send.reset();
+    if (calls->state() != session::CallState::Calling) batch_to_send.reset();
     flushFiles(from);
     while (const std::optional<session::CallEvent> call_event = calls->takeEvent()) {
         StationEvent event{};
@@ -329,8 +328,8 @@ bool StationCore::period(std::span<const float> heard, std::span<float> played) 
     return s.periodInline(heard, played);
 }
 
-bool StationCore::Impl::command(const Command& given) {
-    const bool queued = commands.pushSome(std::span<const Command>(&given, 1)) == 1;
+bool StationCore::Impl::command(Command given) {
+    const bool queued = commands.tryPush(std::move(given));
     if (queued) commands_sent.fetch_add(1, std::memory_order_release);
     wakeControl();
     return queued;
@@ -347,16 +346,6 @@ bool StationCore::hangUp() {
 bool StationCore::takeCalls(bool on) {
     return impl_->command(
         Command{on ? Command::Kind::TakeCalls : Command::Kind::RefuseCalls, {}, {}});
-}
-
-bool StationCore::sendFile(std::vector<std::uint8_t> file) {
-    auto stream = link::encodeFile(file);
-    if (!stream) return false;
-    return impl_->command(Command{Command::Kind::SendFile, {}, std::move(*stream)});
-}
-
-bool StationCore::takeFile(std::vector<std::uint8_t>& file) {
-    return impl_->files_out.tryPop(file);
 }
 
 bool StationCore::transmitting() const {
@@ -379,7 +368,7 @@ bool StationCore::settled() const {
 }
 
 std::size_t StationCore::poll(std::span<StationEvent> events) {
-    return impl_->events_out.popSome(events);
+    return impl_->events_out.poll(events);
 }
 
 SampleTime StationCore::now() const {

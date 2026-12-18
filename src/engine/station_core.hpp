@@ -18,6 +18,8 @@
 #include "engine/ofdm_wishes.hpp"
 #include "engine/station_settings.hpp"
 #include "fec/codec.hpp"
+#include "link/file_stream.hpp"
+#include "link/item_metadata.hpp"
 #include "link/turns.hpp"
 #include "rate/ofdm_controller.hpp"
 #include "rx/decode_work.hpp"
@@ -39,10 +41,8 @@ enum class StationEventKind : std::uint8_t {
     Disconnected = static_cast<std::uint8_t>(session::CallEventKind::Disconnected),  // it ended
     FrameHeard,  // any frame the receiver demodulated, decoded or not (monitoring, tests)
     FrameSent,   // a key-down left the air: `at` is its frames' end on the air
-    // A transfer (M3: the caller sends, the answerer receives; docs/design/engine.md, The data
-    // path). The sender's file was acknowledged whole; the receiver's arrived whole and checked
-    // (takeFile); either end's failed: its send limits ran out, the file did not check, or nothing
-    // came from the peer for kLinkLostSamples. The call ends after each.
+    // One FileSent per acknowledged logical item. One FileReceived per item available
+    // to takeItem or takeFile. A subsequent failure does not revoke earlier receipts.
     FileSent,
     FileReceived,
     TransferFailed,
@@ -136,6 +136,14 @@ struct StationEvent {
     rx::DecodeWork work;  // DecodeWork's
     double duty;          // DutyExceeded's and DutyCleared's: the duty over the window
     SampleTime key_down;  // KeyDownTooLong's
+    // FileSent and FileReceived: exclusive stream end of this item in the call named by seq.
+    std::uint32_t item_end = 0;
+};
+
+struct ReceivedItem {
+    wire::StationHash peer{};
+    std::uint16_t seq = 0;
+    link::DeliveredItem content{};
 };
 
 // Control's completed work and the targets it sees. The pairs are sampled independently.
@@ -180,6 +188,13 @@ class StationCore {
     // False above link::kMaxFileBytes, on encoder failure or for a full command queue.
     bool sendFile(std::vector<std::uint8_t> file);
 
+    // Append one finite item to this exact callsign's queue. A later call(to) takes as
+    // many as fit, in order. Preparation runs here on the frontend, before any dial.
+    bool queueItem(const wire::Callsign& to, const link::ItemMetadata& metadata,
+                   std::span<const std::uint8_t> bytes);
+    // The oldest received item, with its metadata, peer, call sequence and receipt offset.
+    bool takeItem(ReceivedItem& item);
+
     // Frontend: the oldest file received whole and not yet taken (after FileReceived).
     bool takeFile(std::vector<std::uint8_t>& file);
 
@@ -192,6 +207,8 @@ class StationCore {
     bool settled() const;
 
     // Frontend, one thread: moves the events since the last poll into `events`; returns how many.
+    // Control retries call and item results on later steps if the frontend falls behind.
+    // Monitoring events can be lost when the queue fills.
     std::size_t poll(std::span<StationEvent> events);
 
     // The call trace (StationSettings::trace_capacity), frontend thread: moves the records since

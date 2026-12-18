@@ -15,16 +15,17 @@
 namespace ultra::engine {
 
 void StationCore::Impl::installSender(const session::DataSetup& setup) {
-    if (!file_to_send) return;
+    if (!batch_to_send) return;
     link::CallsignItem item{};
     std::span<const std::uint8_t> prefix;
     if (setup.callsign_item) {
         item = link::encodeCallsignItem(settings.callsign);
         prefix = item;
     }
-    data_tx =
-        std::make_unique<DataSender>(setup, me, *file_to_send, settings.chirpless_floor_db, prefix);
-    file_to_send.reset();
+    data_tx = std::make_unique<DataSender>(setup, me, batch_to_send->stream,
+                                           settings.chirpless_floor_db, prefix);
+    data_tx->trackItems(batch_to_send->ends);
+    batch_to_send.reset();
 }
 
 // The window's one event: only the open window's turn closes it (an event of a dropped call, or of
@@ -56,7 +57,7 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
         traceAnswer(turn, at, TraceDisposition::Closed, event);
         emit(heard);
         noteEvidence(airOf(event.start));
-        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::PeerClosed);
+        failTransfer(at, TransferEnd::PeerClosed);
         return;
     }
     heard.ack_answered = data_tx->answered(event, settings.keying.input_latency);
@@ -68,21 +69,34 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
         calls->dataUnanswered();
     traceAnswer(turn, at, data_tx->lastDisposition(), event);
     emit(heard);
+    emitReceipts(at);
     if (heard.ack_answered) noteEvidence(airOf(event.start));
     peer_ready = std::max(peer_ready, data_tx->peerFreeAt());
     (void)senderEnded(at);
+}
+
+void StationCore::Impl::emitReceipts(SampleTime at) {
+    for (const auto end : data_tx->newlyReceived()) {
+        StationEvent receipt{};
+        receipt.kind = StationEventKind::FileSent;
+        receipt.at = at;
+        receipt.peer = data_peer;
+        receipt.seq = calls->callSeq();
+        receipt.item_end = end;
+        emit(receipt);
+    }
 }
 
 // The sender's transfer is over: acknowledged whole, or failed (on an answer, or when planning the
 // next burst finds a frame's sends spent).
 bool StationCore::Impl::senderEnded(SampleTime at) {
     if (data_tx->done()) {
-        endTransfer(StationEventKind::FileSent, at);
+        hangUpCall(false);  // each item already has its own receipt
         return true;
     }
     if (!data_tx->failed()) return false;
-    endTransfer(StationEventKind::TransferFailed, at,
-                data_tx->withoutProgress() ? TransferEnd::NoProgress : TransferEnd::SendsSpent);
+    failTransfer(at,
+                 data_tx->withoutProgress() ? TransferEnd::NoProgress : TransferEnd::SendsSpent);
     return true;
 }
 

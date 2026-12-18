@@ -162,7 +162,6 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     // with Close (Codex on 0794985f), past the live call's 180 s bound too; none extends it.
     const SampleTime air = airOf(event.evidence.start);
     if (closing ? air > closing_until : pastLinkLost(air)) return;
-    const link::FileAssembler::Status before = data_rx->status();
     DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
     identifyPrefix(outcome, at);
     // Timed when control decided it, as FrameHeard and FileReceived are: `air` is the burst's
@@ -187,38 +186,41 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
         next.from = step_from;
         request(std::move(next));
     }
-    const link::FileAssembler::Status status = data_rx->status();
     if (closing) return;
+    if (data_rx->status() != link::FileAssembler::Status::Complete) file_received = false;
     if (data_rx->mustClose()) {
-        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::FileCorrupt);
-    } else if (status != before && status == link::FileAssembler::Status::Complete) {
-        const std::span<const std::uint8_t> file = data_rx->file();
-        file_unidentified.emplace(file.begin(), file.end());
+        failTransfer(at, TransferEnd::FileCorrupt);
+    } else if (event.last) {
+        auto group = data_rx->finishBurst();
+        if (!group.empty()) file_unidentified = std::move(group);
         deliverIdentified(at);
     }
 }
 
-// A whole file goes to the operator only from a peer that proved its callsign; until then it is
-// held, and the transfer stays under way (a call that ends first fails it as PeerUnidentified).
+// A completed group goes to the operator only after the sender's callsign is known.
 void StationCore::Impl::deliverIdentified(SampleTime at) {
     // Only its own call's identification releases it: a later call's Connect proves another
     // exchange (Codex on 8b26917b).
     const bool own_call = data_generation && calls->setupGeneration() == data_generation;
     if (!file_unidentified || !own_call || !calls->peerIdentified()) return;
     // Kept until the frontend's queue has room: FileReceived means takeFile() has it.
-    files_waiting.emplace_back(data_peer, std::move(*file_unidentified));
+    for (auto& item : *file_unidentified)
+        files_waiting.push_back(
+            {.peer = data_peer, .seq = calls->callSeq(), .content = std::move(item)});
     file_unidentified.reset();
-    file_received = true;
+    file_received = data_rx->status() == link::FileAssembler::Status::Complete;
     flushFiles(at);
 }
 
 void StationCore::Impl::flushFiles(SampleTime at) {
     while (!files_waiting.empty()) {
-        if (!files_out.tryPush(std::move(files_waiting.front().second))) return;
         StationEvent event{};
         event.kind = StationEventKind::FileReceived;
         event.at = at;
-        event.peer = files_waiting.front().first;
+        event.peer = files_waiting.front().peer;
+        event.seq = files_waiting.front().seq;
+        event.item_end = files_waiting.front().content.end;
+        if (!files_out.tryPush(std::move(files_waiting.front()))) return;
         emit(event);
         files_waiting.pop_front();
     }
