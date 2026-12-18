@@ -182,8 +182,9 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   5. The callsign in the first fast burst, not the long Ident, so the short call pays for data:
      with the long Ident it costs 16.1-17.1 s before turns against the full exchange's 14.73
      (Windows).
-  6. Several messages to one peer share one call: message boundaries and a receipt per message
-     (Windows).
+  6. Several messages to one peer share one call: message boundaries and a receipt per message;
+     the metadata item (kind 2: message, file or opaque bytes, and a name), so the app's Send
+     needs no later wire change (link.md, The stream: items; Windows).
   7. Below the 5-member floor. rx is built on `v2-rx-descriptor-release`: a decoded frame of the
      burst ends the chirp's control check, and 1-4 members answer within the decision lag. Left:
      link lowers the floor after a re-probe of the answer at the envelope's edge (#368; Windows).

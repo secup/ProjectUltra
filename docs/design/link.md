@@ -790,7 +790,7 @@ None of this costs air. Every field rides in spare bytes of frames whose code le
 and stations of different versions decode none of each other's frames (it enters the pair key).
 There is no cross-version support and no capability bit. M7 adds its fields in its own bump. The
 table plans where they go, so that no frame grows, but nothing in M5 parses or sends them. Item
-kinds past 1 are refused until a version defines them.
+kinds past 2 are refused until a version defines them.
 
 None of this costs pinned bits in M5 either (Windows, on the known-bit decodes):
 - The Connect and the ShortConnect are decoded with only their kind and destination known, so
@@ -814,16 +814,34 @@ is its header, then its content:
 - bytes 8-11, only when compressed: the original length.
 
 Kinds:
-- 0: content, a message or a file;
+- 0: content: a message, unless a metadata item before it says otherwise;
 - 1: callsign, the sender's 10 packed bytes (wire.md, Callsign). It is never compressed, so it is
   always 18 B; a parser refuses kind 1 with bit 31 set;
-- 2-15: reserved. The app's metadata, such as a file name, is M8's to define.
+- 2: metadata for the content item that follows (below). It is in the M5 bump so that the app's
+  Send (M8) needs no wire change;
+- 3-15: reserved, refused.
 
 Rules:
 - **Compression.** Each content item is deflated (miniz), with a published preset dictionary if the
   sample-corpus measurement keeps one, and sent raw unless `compressed + 4 < raw`. The receiver checks the CRC, then inflates into exactly
   the original length; anything else fails the transfer. Before any allocation, the original length
   is bounded by a fixed ratio times the content length and by a hard cap.
+- **Metadata (kind 2; Mac, with Windows' constraints).** It describes the content item that follows
+  it, and only that one:
+  - Its content: a type byte (0 message, 1 file, 2 opaque bytes; any other value is refused), a
+    name-length byte, then the name, at most 255 bytes of UTF-8. A file needs a name; a message or
+    opaque bytes may have none.
+  - The name is checked as UTF-8 and must hold no path separator (`/`, `\`), no control character
+    (U+0000-U+001F, U+007F), and must not be `.` or `..`. The app writes files from it, so a name
+    that fails is the item's failure, not something to sanitize.
+  - It is never compressed: it is tiny, and it is parsed before its item. A parser refuses kind 2
+    with bit 31 set.
+  - The item after it must be content (kind 0). Two metadata items in a row, a metadata item
+    before a callsign item, or one at the stream's end fails the stream. A content item sent in
+    chunks has one metadata item, before its first chunk.
+  - It is judged with its content item, so they are accepted together, and a failure of either is
+    the answer's Close (Acceptance, below). A content item with no metadata is a message.
+  - It costs 10 B of header plus 2 B plus the name: a 20-byte file name adds 30 B.
 - **Batching.** The items queued for one peer when the call opens share one stream, so one setup
   serves them all.
 - **The stream's size (Codex P2-b).** The sender plans the exact encoded stream, every header and
