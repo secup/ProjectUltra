@@ -53,7 +53,7 @@ struct CallSettings {
     int short_attempts = 0;
     // The full rate of a rung (rate's LadderRate entry) given the caller's deaf-after (its Connect
     // or frame 3 announces it; the engine's turn arithmetic): the answerer's pick reads it, rate's
-    // connectPick on a long call and shortAnswerRung on a short one. Unset: no pick.
+    // connectPick on the call's chirp, long or short. Unset: no pick.
     std::function<double(RungCode, SampleTime caller_deaf_after)> full_rate = nullptr;
 };
 
@@ -299,7 +299,9 @@ class CallControl {
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();
-    RungCode connectRung(const Heard& heard, std::uint8_t offered) const;
+    // The call's first data rung, long or short (call_pick.cpp): `offered` the caller's mask,
+    // `forced` its forced rung (kNoRung: none).
+    RungCode connectRung(const Heard& heard, std::uint8_t offered, RungCode forced) const;
     // data_rung, or kFirstDataRung where the operator left the pick to the answerer.
     RungCode configuredRung() const {
         return settings_.data_rung == kNoRung ? kFirstDataRung : settings_.data_rung;

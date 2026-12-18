@@ -194,8 +194,8 @@ void CallControl::onConnect(const Heard& heard) {
     seq_ = frame.seq;
     notePeer(heard, std::get<wire::Connect>(frame.body).deaf_after_ms);
     identify(std::get<wire::Connect>(frame.body).caller);  // a Connect carries it
-    first_rung_ = connectRung(heard, offered);  // once a call: a repeated answer repeats it
-    queueAck();
+    first_rung_ = connectRung(heard, offered, std::get<wire::Connect>(frame.body).forced_rung);
+    queueAck();  // the rung is picked once a call: a repeated answer repeats it
 }
 
 // This station answers a call to it: the call's frames are sealed to its own callsign.
