@@ -1686,6 +1686,15 @@ earlier by exactly that amount, from 5.476 s to 2.020 s of lag. Neither full-win
 last verdict moved. At 500 Hz even the first member extends past the competing
 controls. Keep the control check so a retry can still win.
 
+Since 2026-12-18 a decoded frame of the burst ends that check: its descriptor or any member
+decoded proves the chirp heads the burst, so no control frame or robust burst shares the chirp
+(`readOfdm`; a robust burst's decoded member decides its chirp's frame the same way, `readAhead`).
+Its verdicts are then released as they are read, within `decisionLag()` (the analytic filter's
+delay plus one decision step) and one push of their frames. A retry still wins whenever its
+chirp heads a control: no frame of a burst decodes there. Only a chirp under which nothing of the
+burst decodes still waits out the longest control (test
+`aDecodedFrameReleasesAShortTailBeforeTheLongestControl`).
+
 **Reply budget.** At zero announced deaf-after the earliest ACK is the last symbol
 end plus the rendered tail (886 or 1,768 samples) and the 480-sample guard. With
 480-sample pushes, delivery relative to this earliest start ranged from 16.79 to
@@ -1700,9 +1709,12 @@ simulation to cover the longest competing control. With 1,024-sample pushes the
 wideband last verdict missed the zero-deaf-after answer deadline by 189,479, 128,423,
 67,367 and 6,311 samples at one through four slots. Five left 54,745 samples.
 Six through thirteen gave 1,597–2,493 samples of lag. The one-slot 500 Hz case
-gave 2,507. This sets the short tail's floor (link.md): a transfer's last burst
-carries n = max(m, 5) wideband members, not W, so it never meets the control wait
-with fewer than the five slots that cleared it. Its descriptor announces n; the
+gave 2,507. These lags were measured before a decoded frame ended the control check
+(Control arbitration, above): with the descriptor decoded, one through four slots now
+release within the decision lag and one push (the same test). The short tail's floor (link.md)
+was set from them: a transfer's last burst carries n = max(m, 5) wideband members, not W, so it
+never meets the control wait with fewer than the five slots that cleared it. Lowering it is
+link's, on a re-probe of the station's answer at the envelope's edge. Its descriptor announces n; the
 receiver ends the burst after member n and answers there. Without the descriptor
 it cannot see n: it reads every place of the window (the places past n fail) and
 answers at the window's end, so the sender listens at both (the tone ACK's late
