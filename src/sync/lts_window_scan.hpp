@@ -6,6 +6,7 @@
 // up to the design delay before it, so the search reads past the window's end by that much (Codex
 // on #357: a delayed stronger path at the window's edge was lost between blocks).
 
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -44,7 +45,8 @@ class LtsWindowScan {
     const LtsSearch* search_;
     SampleTime from_;
     SampleTime to_;
-    bool cut_ = false;          // ended early by endBefore
+    // endBefore's cut, exclusive: a peak from it on is not this window's, whatever `to_` admits.
+    SampleTime peak_end_ = std::numeric_limits<SampleTime>::max();
     SampleTime peaks_through_;  // every peak through it judged
     bool finished_ = false;
 };

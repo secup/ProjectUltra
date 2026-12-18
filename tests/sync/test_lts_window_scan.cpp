@@ -162,6 +162,13 @@ ULTRA_TEST(aNarrowPeakIsFoundAtEveryStartAndTheWindowIsInclusive) {
         scan.advance(stream, 0, 0.0, before);
         CHECK(scan.complete() && scan.to() == starts[1] - 1);
         CHECK(before.size() == 1 && !before.empty() && before[0].origin == starts[0]);
+        // Cut just past a window's end (Codex on 93b65985): the next pair's peak, within the design
+        // delay of the end, is the new frame's, not placed at the end.
+        LtsWindowScan edge(search, 0, starts[1] - 1);
+        edge.endBefore(starts[1]);
+        std::vector<LtsCandidate> kept;
+        edge.advance(stream, 0, 0.0, kept);
+        CHECK(edge.complete() && kept.size() == 1 && !kept.empty() && kept[0].origin == starts[0]);
     }
 }
 
