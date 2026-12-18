@@ -92,19 +92,18 @@ std::optional<rate::OfdmController> ofdmController(
     return controller;
 }
 
-// The rung a closed burst proved: a decoded descriptor names it (sealed with the pair key, link.md:
-// the descriptor settles), else a decoded member's shape `read_at`; none without either.
+// A valid descriptor proves its rung. Otherwise a decoded member proves the rung read.
 std::optional<RungCode> provenRung(const std::vector<rx::RxEvent>& events,
                                    const std::vector<bool>& refused, RungCode read_at) {
-    if (events.front().kind == rx::RxEventKind::DescriptorDecoded && events.front().descriptor)
-        return events.front().descriptor->rung;
+    const auto& head = events.front();
+    if (head.kind == rx::RxEventKind::DescriptorDecoded && head.descriptor)
+        return head.descriptor->rung;
     for (std::size_t i = 0; i < events.size(); ++i)
         if (events[i].kind == rx::RxEventKind::FrameDecoded && !refused[i]) return read_at;
     return std::nullopt;
 }
 
-// The ACK the burst's sender listens for: its own rung's shape, or without proof the one every
-// rung it can be on shares (unprovenAckShape); none, and the sender's unheard windows step it down.
+// Without proof, answer only if every possible sender rung has the same ACK shape.
 const tx::AckShape* ackShapeOf(Band band, std::optional<std::size_t> ofdm_cap,
                                std::optional<RungCode> proven, RungCode highest) {
     return proven ? &tx::ackShapeFor(*proven) : unprovenAckShape(band, highest, ofdm_cap);

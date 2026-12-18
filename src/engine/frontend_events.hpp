@@ -23,8 +23,12 @@ class FrontendEvents {
     explicit FrontendEvents(std::size_t capacity) : ready_(capacity) {}
 
     void emit(StationEvent&& event) {
-        if (held_.empty() && ready_.tryPush(std::move(event))) return;
-        if (keep(event.kind)) held_.emplace_back(event);
+        if (!keep(event.kind)) {
+            if (held_.empty()) (void)ready_.tryPush(std::move(event));
+            return;
+        }
+        const Held result(event);
+        if (!held_.empty() || !ready_.tryPush(std::move(event))) held_.push_back(result);
     }
 
     void flush() {
