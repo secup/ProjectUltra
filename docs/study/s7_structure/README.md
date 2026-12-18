@@ -65,6 +65,17 @@ by whole dB on the same seeds and reported as extended.
 
 Seeds 78721-78800. The harness and its commit are registered here before any run.
 
+**Harness: e4fd55f9** (`tools/lts_null`, docs/design/tools.md). Each seed, geometry `G` in
+{wide, narrow}: `lts_null --seed S --geometry G --scene white --windows 1250 --outcomes F`, the 160
+tables reported by `tools/lts_null/summarize.py` (its `rejected`: 119 and 120 retain, 121 rejects).
+Digital silence, the first of the other scenes: seeds 78721-78722, `--scene silence --windows 1000`
+per geometry (2,000 windows each). Measured cost on the Mac: 0.15-0.19 s per window, about 9
+core-hours for the calibration's 200,000 windows; run on the builder, 8 processes.
+
+The width is the one registered (72,961 starts). The reply window widens by the 2-tau propagation
+allowance (6,672 starts more: 86,305, thresholds 0.32908 and 0.79754) when link's PR lands; the
+calibration then reruns at that width on the same seeds and harness, the same rule, reported apart.
+
 **Calibration (white noise), per geometry.** 100,000 independent windows of the production width
 (72,961 starts, the threshold over 73,057 peak times: 0.32665 wideband, 0.79248 at 500 Hz), 1,250
 per seed. Each window is its own noise drawn from its own child of the seed, through the simulated
@@ -74,11 +85,12 @@ sample or filter history. The search runs block by block as rx runs it (`LtsWind
 blocks) at the call's CFO prior, drawn uniformly in +-20 Hz per window.
 
 The claim: P(a window charges a false read) <= 10^-3 (the union bound's budget). One-sided test at
-2.5 % per geometry (5 % for the two together, Bonferroni): under P = 10^-3, 100,000 windows give 120
-or more positive windows with probability 0.0282 and 119 with 0.0348, so the claim is **rejected at
-120 or more** windows with a read, per geometry. Recorded per window, never per start: raw crossings
-(starts at or above the threshold), retained peaks (after clusters and ghosts) and reads (retained
-peaks whose origin lies in the window); reported as the number of windows with any, with exact
+2.5 % per geometry (5 % for the two together, Bonferroni): under P = 10^-3, 100,000 windows give 121
+or more positive windows with probability 0.0226 and 120 or more with 0.0282, so the claim is
+**rejected at 121 or more** windows with a read, per geometry. (Corrected before any run: the plan
+said 120, whose size, 2.82 %, is over the 2.5 % it states.) Recorded per window, never per start:
+raw crossings (starts at or above the threshold), retained peaks (after clusters and ghosts) and
+reads (candidates rx's block-by-block search finds in the window); reported as the number of windows with any, with exact
 binomial (Clopper-Pearson) 95 % intervals over windows, and as means per window with intervals from
 10,000 resamples of windows. No interval is taken over starts: neighbouring starts are correlated.
 
