@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <span>
 #include <thread>
 #include <vector>
@@ -61,13 +63,22 @@ StationSettings threaded(const char* callsign, const sim::StationConfig& config,
     return settings;
 }
 
-// Whether the station catches up within a bound of yields: a stuck worker fails, not hangs.
+// Whether the station catches up within a wall-clock bound: a stuck worker fails, not hangs. The
+// cards are lock-stepped (each period waits here), so this bounds a stall, not real time: it must
+// cover one unoptimized decode on a loaded runner. Until 2026-12-18 it counted 200 million yields,
+// about 10 s where a yield returns in 50 ns, which cut15's hosted Windows Debug run tripped.
 bool waitCaughtUp(const StationCore& core) {
-    for (long spins = 0; spins < 200'000'000L; ++spins) {
-        if (core.caughtUp()) return true;
+    constexpr auto kStall = std::chrono::minutes(10);
+    const auto deadline = std::chrono::steady_clock::now() + kStall;
+    while (!core.caughtUp()) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            std::printf("station stalled: not caught up 10 min after card sample %lld\n",
+                        static_cast<long long>(core.now()));
+            return false;
+        }
         std::this_thread::yield();
     }
-    return false;
+    return true;
 }
 
 // The card's callback: the period, then a wait until the station's threads have taken it all.
@@ -125,17 +136,6 @@ struct End {
         }
     }
 };
-
-// A whole transfer between threaded stations is real-time: both stations' threads must keep pace
-// with the cards' clock, which unoptimized code on a shared runner cannot promise (cut15's hosted
-// Windows Debug run tripped a station's stuck watchdog with no sample dropped). It runs in Release
-// and sanitizer builds.
-bool skipRealTimeTransfer() {
-    constexpr bool kSkip = !test::kMeasuringBuild && !test::kSanitizerSized;
-    if constexpr (kSkip)
-        test::skip("a real-time threaded transfer runs in Release and sanitizer builds");
-    return kSkip;
-}
 
 }  // namespace
 
@@ -249,7 +249,6 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
     // M3 in Threads (Codex on 90b2681a: the Inline transfer proves nothing of the threads): the
     // receiver thread applies the data expectation and every ACK window from control's request
     // queue, and hands DATA and ACK events back; the file arrives whole and the call ends.
-    if (skipRealTimeTransfer()) return;
     const std::array<sim::StationConfig, 2> configs{radio(), radio()};
     Card a(threaded("VE2ABC", configs[0], 1));
     Card b(threaded("W1AW", configs[1], 2));
@@ -257,8 +256,9 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
         {{.from = 0, .to = 1, .snr_db = 10.0}, {.from = 1, .to = 0, .snr_db = 10.0}}};
     const std::array<sim::CardClient*, 2> clients{&a, &b};
     sim::Air air(configs, pairs, clients, 3);
-    // Sanitizer-sized: 120 bytes, still several frames (asserted below) and an answered ACK.
-    std::vector<std::uint8_t> file(test::kSanitizerSized ? 120 : 300);
+    // Debug and sanitizer builds: 120 bytes, still several frames (asserted below) and an
+    // answered ACK.
+    std::vector<std::uint8_t> file(test::kMeasuringBuild ? 300 : 120);
     for (std::size_t i = 0; i < file.size(); ++i)
         file[i] = static_cast<std::uint8_t>(i * 7 + 3);
     CHECK(a.core.sendFile(file));
