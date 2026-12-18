@@ -344,8 +344,13 @@ ULTRA_TEST(aClosingCallsLifetimeIsFixedAtTheHangUp) {
                 span.second - span.first > tx::ackShapeFor(kNoRung).rendered_samples)
                 connect = span.first;
     }
-    const SampleTime lifetime = SampleTime{180} * kSecond + 3 * kMaxKeyDownSpanSamples;
-    CHECK(connect >= hung + lifetime - kSecond && connect <= hung + lifetime + 10 * kSecond);
+    // Each of the three turns can take the full 1.5 s lead before its 19 s burst.
+    // A queued call may wait longer for decided silence, but must never key early.
+    constexpr SampleTime kSpan = samplesFromMs(1500) + 19 * kSecond;
+    constexpr SampleTime kLifetime = 180 * kSecond + 3 * kSpan;
+    static_assert(kMaxKeyDownSpanSamples == kSpan);
+    CHECK(connect >= hung + kLifetime);
+    CHECK(connect <= hung + kLifetime + 10 * kSecond);
     // B answered A's retries in the meantime, each with Close.
     int closes = 0;
     for (const auto& span : transmissions(b))

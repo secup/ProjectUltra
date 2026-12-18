@@ -9,6 +9,7 @@
 
 #include "base/band.hpp"
 #include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
@@ -34,6 +35,9 @@ ULTRA_TEST(theRobustDataRungsAreTheCatalogsThree) {
 }
 
 ULTRA_TEST(eachRungsWindowIsTheLargestWithin19Seconds) {
+    // The nominal burst sets W at both stations, independent of either station's lead.
+    constexpr SampleTime kNominal = samplesFromMs(19'000);
+    static_assert(engine::kMaxBurstSamples == kNominal);
     // Codex's check values on #141: W 1, 3, 6 and the full bursts' lengths.
     CHECK(engine::dataWindow(Band::Wide, kRung1) == 1 &&
           engine::dataWindow(Band::Wide, kRung2) == 3 &&
@@ -41,11 +45,34 @@ ULTRA_TEST(eachRungsWindowIsTheLargestWithin19Seconds) {
     CHECK(engine::fullBurstSamples(Band::Wide, kRung1) == 550144);
     CHECK(engine::fullBurstSamples(Band::Wide, kRung2) == 795904);
     CHECK(engine::fullBurstSamples(Band::Wide, kRung3) == 802048);
-    for (const RungCode rung : kRobustRungCodes) {
-        const std::size_t w = engine::dataWindow(Band::Wide, rung);
-        CHECK(engine::fullBurstSamples(Band::Wide, rung) <= engine::kMaxBurstSamples);
-        CHECK(w == link::kMaxWindow ||
-              engine::dataBurstSamples(Band::Wide, rung, w + 1) > engine::kMaxBurstSamples);
+    for (const Band band : kBands)
+        for (const Rung& rung : kRungs) {
+            if (!engine::bandCarries(band, rung.code)) continue;
+            const auto w = engine::dataWindow(band, rung.code);
+            CHECK(w >= 1 && w <= link::kMaxWindow);
+            if (w == 0 || w > link::kMaxWindow) continue;
+            const auto full = engine::dataBurstSamples(band, rung.code, w);
+            CHECK(engine::fullBurstSamples(band, rung.code) == full);
+            CHECK(full <= kNominal);
+            if (w < link::kMaxWindow)
+                CHECK(engine::dataBurstSamples(band, rung.code, w + 1) > kNominal);
+        }
+}
+
+// link.md, Window: the anchor, descriptor and filter support occur once per burst.
+// Check both sides of the boundary independently of the engine's choice of W.
+ULTRA_TEST(theOfdmWindowCountsTheFilterSupportOnceOnEachBand) {
+    constexpr SampleTime kWideOverhead = 57'600 + 10'368 + 1'772;
+    constexpr SampleTime kNarrowOverhead = 105'600 + 47'040 + 3'536;
+    constexpr SampleTime kWideMember = 61'056;
+    constexpr SampleTime kNarrowMember = 338'240;
+    for (const RungCode rung : kOfdmRungCodes) {
+        CHECK(engine::dataBurstSamples(Band::Wide, rung, 13) == kWideOverhead + 13 * kWideMember);
+        CHECK(engine::dataBurstSamples(Band::Wide, rung, 14) == kWideOverhead + 14 * kWideMember);
+        CHECK(engine::dataBurstSamples(Band::Narrow, rung, 2) ==
+              kNarrowOverhead + 2 * kNarrowMember);
+        CHECK(engine::dataBurstSamples(Band::Narrow, rung, 3) ==
+              kNarrowOverhead + 3 * kNarrowMember);
     }
 }
 
