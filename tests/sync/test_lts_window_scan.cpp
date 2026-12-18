@@ -86,6 +86,109 @@ std::vector<dsp::Complex> exactPairs(const phy::OfdmGeometry& g,
 
 }  // namespace
 
+// Both paths are in range, but their measured maxima are D + 1 apart (Poor on #357). The raw
+// maximum's last possible ghost is still a sample away when a scan with only D reach would close.
+ULTRA_TEST(aResolvedPairAtTheDelayLimitSurvivesPeakDisplacement) {
+    const LtsSearch search(phy::kWideOfdm, test::kReplyWindow);
+    const std::vector<float> frame = test::descriptorAudio(9);
+    test::Scene scene{.audio = std::vector<float>(18000, 0.0F), .snr_db = 12.0, .seed = 80};
+    test::place(scene.audio, frame, 7600, 0.45F);
+    test::place(scene.audio, frame, 7600 + phy::kDesignDelaySamples, 0.636F);
+    std::size_t delay = 0;
+    const auto stream = test::analyticOf(scene, 0.0, delay);
+    const std::size_t f = 7600 + delay;
+    const std::size_t p = f + phy::kDesignDelaySamples;
+    const auto pair = search.statistic(stream, 0, 0.0);
+    CHECK(pair[f - 1] < pair[f] && pair[f] > pair[f + 1]);
+    CHECK(pair[p] < pair[p + 1] && pair[p + 1] > pair[p + 2]);
+    CHECK(pair[p] >= search.threshold());
+
+    const auto first = static_cast<SampleTime>(f);
+    const auto peak = static_cast<SampleTime>(p);
+    const auto reach = phy::symbolSamples(phy::kWideOfdm) + phy::kDesignDelaySamples;
+    LtsWindowScan scan(search, 0, first);
+    std::vector<LtsCandidate> found;
+    scan.advance(std::span(stream).first(p + reach + search.pairSamples()), 0, 0.0, found);
+    CHECK(!scan.complete() && found.empty());
+    scan.advance(stream, 0, 0.0, found);
+    CHECK(scan.complete() && found.size() == 1);
+    if (found.size() != 1) return;
+    const auto& candidate = found.front();
+    CHECK(candidate.origin == first && candidate.peak == peak);
+    CHECK_NEAR(candidate.statistic, pair[p], 1e-9);
+    CHECK(!candidate.at_window_end);
+    CHECK(beforeCut(candidate, first + 1) && !beforeCut(candidate, first));
+    CHECK(search.find(stream, 0, 0.0, 0, first - 1).candidates.empty());
+    CHECK(search.find(stream, 0, 0.0, first + 1, peak + 1).candidates.empty());
+    CHECK(sameCandidates(found, search.find(stream, 0, 0.0, first, peak + 1).candidates));
+    const auto phase = firstBlockDeciding(search, stream, peak - 1);
+    CHECK(sameCandidates(found, blockByBlock(search, stream, {0, first}, phase)));
+}
+
+// The late maximum is again D + 1 past the window, this time with no resolved first path.
+// Its shoulder may place a stand-in at the actual end, never one at a cut.
+ULTRA_TEST(aFadedEndpointNeedsSupportInsideTheWindowBudget) {
+    const auto& g = phy::kWideOfdm;
+    const LtsSearch search(g, test::kReplyWindow);
+    const auto frame = test::descriptorAudio(9);
+    const auto lobe = ltsMainLobe(g);
+    for (const float gain : {0.0F, 0.04F}) {
+        test::Scene scene{.audio = std::vector<float>(18000, 0.0F), .snr_db = 12.0, .seed = 80};
+        test::place(scene.audio, frame, 7600, gain);
+        test::place(scene.audio, frame, 7600 + phy::kDesignDelaySamples, 0.636F);
+        std::size_t delay = 0;
+        const auto stream = test::analyticOf(scene, 0.0, delay);
+        const std::size_t f = 7600 + delay;
+        const std::size_t p = f + phy::kDesignDelaySamples;
+        const auto pair = search.statistic(stream, 0, 0.0);
+        const auto first = static_cast<SampleTime>(f);
+        const auto peak = static_cast<SampleTime>(p);
+        const auto open = search.find(stream, 0, 0.0, 0, peak + 1).candidates;
+        CHECK(open.size() == 1 && open.front().peak == peak + 1 && open.front().origin == peak + 1);
+        CHECK(pair[p] >= search.threshold() && pair[p] < pair[p + 1]);
+        const auto phase = firstBlockDeciding(search, stream, peak - 1);
+        const auto found = blockByBlock(search, stream, {0, first}, phase);
+        CHECK(found.size() == 1);
+        if (found.size() != 1) continue;
+        const auto& c = found.front();
+        CHECK(c.origin == first && c.peak == peak && c.at_window_end);
+        CHECK_NEAR(c.statistic, pair[p], 1e-9);
+        CHECK(c.raw_peak == peak + 1);
+        CHECK(!beforeCut(c, peak + 1) && beforeCut(c, peak + 2));
+        for (const auto at : {peak, peak + 1, peak + 2}) {
+            LtsWindowScan cut(search, 0, first);
+            cut.endBefore(at);
+            std::vector<LtsCandidate> kept;
+            cut.advance(stream, 0, 0.0, kept);
+            CHECK(cut.complete() && kept.size() == (beforeCut(c, at) ? 1U : 0U));
+        }
+        const auto outside = first - static_cast<SampleTime>(phy::kDesignDelaySamples + lobe + 1);
+        CHECK(search.find(stream, 0, 0.0, 0, outside).candidates.empty());
+    }
+}
+
+// Same displacement, but the only support within D is below the window threshold. Counting
+// this maximum at the endpoint would spend a trial outside the W + D false-candidate budget.
+ULTRA_TEST(aLateMaximumNeedsFullThresholdSupportInsideTheDelay) {
+    const LtsSearch search(phy::kWideOfdm, test::kReplyWindow);
+    const auto frame = test::descriptorAudio(9);
+    test::Scene scene{.audio = std::vector<float>(18000, 0.0F), .snr_db = -2.5, .seed = 1332};
+    test::place(scene.audio, frame, 7600, 0.57F);
+    test::place(scene.audio, frame, 7600 + phy::kDesignDelaySamples, 0.636F);
+    std::size_t delay = 0;
+    const auto stream = test::analyticOf(scene, 0.0, delay);
+    const std::size_t f = 7600 + delay;
+    const std::size_t p = f + phy::kDesignDelaySamples;
+    const auto pair = search.statistic(stream, 0, 0.0);
+    CHECK(pair[f] > pair[f + 1] && pair[f + 1] > search.pathThreshold());
+    CHECK(pair[p] < search.threshold() && pair[p + 1] > search.threshold());
+    const auto first = static_cast<SampleTime>(f);
+    CHECK(search.find(stream, 0, 0.0, 0, first).candidates.empty());
+    const auto next = search.find(stream, 0, 0.0, 0, first + 1).candidates;
+    CHECK(next.size() == 1 && next.front().origin == first + 1 &&
+          next.front().peak == static_cast<SampleTime>(p + 1));
+}
+
 // Two paths the design delay apart, the later stronger, at each edge of the window: block by
 // block at every phase that puts a block's decision at the window's end or the peak, the search
 // returns what the whole trace returns (Codex on #357: an origin whose peak lay past the

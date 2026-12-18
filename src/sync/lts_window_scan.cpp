@@ -25,13 +25,12 @@ void LtsWindowScan::advance(std::span<const dsp::Complex> stream, SampleTime off
 }
 
 void LtsWindowScan::endBefore(SampleTime at) {
-    to_ = std::min(to_, at - 1);
     cut_ = std::min(cut_, at);
 }
 
 bool LtsWindowScan::complete() const {
-    return finished_ || to_ < from_ ||
-           peaks_through_ >= to_ + static_cast<SampleTime>(phy::kDesignDelaySamples);
+    return finished_ || to() < from_ ||
+           peaks_through_ >= to() + static_cast<SampleTime>(phy::kDesignDelaySamples);
 }
 
 SampleTime LtsWindowScan::keepFrom() const {

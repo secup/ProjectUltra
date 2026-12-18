@@ -60,7 +60,12 @@ with its one-sided 95 % bounds from 10,000 seed-history resamples passes at an u
 most +0.5 dB and fails when its lower bound exceeds it (Good, Moderate and Poor; AWGN reports
 only); the floor passes when acquisition alone loses at most 2 % at 48 dB. A rung that passes
 on a channel at both prior errors may go chirpless there (link.md, The anchor); one that fails
-keeps the anchor. Rungs 5, 6, 8 and 10-12 take the verdict of the nearest measured rung below
+keeps the anchor. **Scope (Codex on d1fc5f2d):** every trial ends its window at the burst's true
+first arrival, where a late peak's placement is exact, so a pass judges acquisition at the window's
+end only. Before a verdict lifts the anchor, a paired placement sweep on the same padded recordings
+ends the window at F + 0, 24, 25, 48, 72, 96 and beyond 96 samples, each with a weak first tap, a
+resolved one and a single path, and records the timing error, the descriptor's CRC and exact DATA
+delivery by position (registered before it runs). Rungs 5, 6, 8 and 10-12 take the verdict of the nearest measured rung below
 them in SNR, the conservative side. A cell left unjudged (a crossing the grid missed) is extended
 by whole dB on the same seeds and reported as extended.
 
