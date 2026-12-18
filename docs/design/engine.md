@@ -596,6 +596,14 @@ remaining allowance before adding a term so excessive settings cannot wrap.
   row. The ratio includes compiler and host effects. Applying a decode ratio assumes
   rendering scales like decoding. Re-time rendering on the Pi with
   the next decode-cost calibration before claiming a supported hardware bound.
+  **Re-timed** (Mac, #276, seeds 75601-75800, tree c2314649, never throttled, every cold/hot pair
+  equal; `docs/study/pi_timing/render/`): under the loaded method (four renders at once) no case
+  fits 27,488 samples; the worst whole job is 6.7 s warm (robust rung 2, three frames) and 18.9 s
+  cold (500 Hz rung 7, four members), and per frame a warm wideband member is 149 ms, a cold one
+  810 ms, a cold 500 Hz one 5.1 s. One render on an idle Pi is 5-10 times faster (robust rung 2:
+  0.80 s, wideband rung 8 cold 2.1 s and warm 0.19 s), 4.7-6.6 times an M4's on the same tree: the
+  render is memory-bound, and four concurrent renders model no station. A supported-host claim
+  needs one render timed beside the receiver's decode (S4b's worker).
 - Every later prefix must be available before the callback that consumes its first
   sample. Check cumulative deadlines and report the smallest slack in samples. A mean
   rate faster than airtime can still starve one callback. If the measured first prefix
