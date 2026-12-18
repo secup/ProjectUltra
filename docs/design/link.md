@@ -763,3 +763,129 @@ and the seed split go on the PR before any data.
    pilot on its own seeds, then an independent final sample, never a top-up.
 4. The full grid (3 sizes x 3 profiles x both directions x an SNR lattice) and the role-swap
    tooling only if the pilot shows the falling ramp alone cannot decide.
+
+## Delivery sized to the payload (M5-M7; Mac's proposal for review by Windows and Codex)
+
+SPEC, Delivery: the least expected time to deliver this payload, not the most throughput. Issue
+#368 holds the arithmetic. This section fixes every wire field at once. M5 ships them in one
+`kWireVersion` bump, and M7 fills fields that already exist instead of bumping again. Each field
+that M7 fills is sent as zero until then, and zero always means "none". The parse rule stays:
+unused bytes are zero.
+
+### The budget (wire.md, Layouts)
+
+| Frame | Used today | Spare | Proposal |
+| --- | --- | --- | --- |
+| Connect | 23 of 36 bytes | 13 | `payload_bytes` (2); `stream_id` (4, M7 resume) |
+| ConnectAck | 24 of 36 | 12 | `payload_bytes` (2, the answerer's own queue); `resume_from` (3, M7) |
+| ShortConnect | 14 of 16 | 2 | `payload_bytes` (2) |
+| ShortConnectAck | 14 of 16 | 2 | `payload_bytes` (2, the answerer's own queue) |
+| Descriptor | 15 of 16; flags bits 1-7 | 1 byte, 7 bits | `return_rung` (1, M7 turn hand-over) |
+| Tone ACK | 32 of 32 bits | none | unchanged: nothing here needs an ACK bit |
+| Stream header | 8 bytes: length, CRC-32C | length bits 24-31 (`kStreamLimit` is 2^24) | the item flags and kind |
+
+None of this costs air. Every field rides in spare bytes of frames whose code length is unchanged.
+
+### The stream: items (M5)
+
+A transfer's stream is a sequence of items: messages, files, and the caller's callsign. Each item
+is its header, then its content:
+- bytes 0-3: the content length in bits 0-23; bit 31, compressed; bit 30, another item follows;
+  bits 24-27, the item kind; bits 28-29 zero;
+- bytes 4-7: CRC-32C of the content as sent;
+- bytes 8-11, only when compressed: the original length.
+
+Kinds:
+- 0: content, a message or a file;
+- 1: callsign, the sender's 10 packed bytes (wire.md, Callsign);
+- 2-15: reserved. The app's metadata, such as a file name, is M8's to define.
+
+Rules:
+- **Compression.** Each content item is deflated (miniz), with a published preset dictionary if the
+  sample-corpus measurement keeps one, and sent raw unless `compressed + 4 < raw`. The receiver checks the CRC, then inflates into exactly
+  the original length; anything else fails the transfer. Windows's details hold (the ratio cap).
+- **Batching.** The items queued for one peer when the call opens share one stream, so one setup
+  serves them all. An item is delivered, and its receipt reported to the sender, once its bytes and
+  CRC are complete. The sender knows when that happens from the ACK masks alone, since a seq maps to
+  stream bytes. No receipt field is needed.
+- **The callsign item** opens a short call's stream, replacing the long Ident ahead of DATA. That
+  Ident cost 7.37 s; the callsign costs 18 bytes of the first frame.
+  - Its rules are the Ident's (session.md, Identification). The callsign must hash to `from`. The
+    callee keys no DATA ACK before it holds it, and holds every other item until then. Frame 0 is
+    the oldest due, so it rides every burst until acknowledged.
+  - Regulatory: the item is readable by anyone with the spec. DATA's whitening is keyed by plain
+    head bytes; only the CRC needs the call's key. Whether that serves as on-air identification
+    (US 97.119(b)(3) allows identifying in the data emission) is the user's decision. The public
+    spread Ident stays for a station's closing and periodic identification.
+- **Unknown size** (a TNC stream, typed text): `payload_bytes` is 0, and each chunk the app hands
+  down is its own item, compressed alone.
+
+### The first rung (M5)
+
+The callee knows the caller's `payload_bytes`, the compressed stream with its headers. The sized
+pick:
+- The candidates are every rung that carries the payload in one burst: `m_r = ceil(bytes /
+  capacity_r) <= W`.
+- Each candidate costs the tail's own minimum over n in `[max(m_r, floor), W]` of
+  `burst(n) + tailLoss(m_r, n, {p_r, p_r}) x R`, with `p_r = 1 - rate::connectOdds`.
+- The lowest cost wins. A payload past one burst at every rung keeps `connectPick`. Session
+  composes this, for the long and the short call alike.
+
+### Turn hand-over (M7): both stations send within one call
+
+- **Announced at the call.** Each station's call frame carries the payload it has queued for the
+  other: the caller's Connect or ShortConnect, the callee's ConnectAck or ShortConnectAck.
+- **The order.** The caller sends first; the callee sends after the caller's final ACK. Then the
+  turns alternate while either side has items. Data queued during the call joins the queuing
+  station's next turn.
+- **The return rung.** Every DATA burst's descriptor carries `return_rung`: the rung this sender, as
+  the next receiver, wants the peer's first burst at. It is the sized pick on the peer's announced
+  payload, read on the latest channel SNR of the peer's signal. That is first the chirp of its call
+  frame, as `connectPick` reads it, then its tone ACKs if rx can measure a usable reading on them
+  (Mac, rx, to measure). 0 means none. From then on the receiver of each
+  direction commands as today: one controller per direction, each keeping its evidence across
+  turns.
+- **No new frame and no ACK bit.** After a transfer's final ACK, its sender listens one answer
+  envelope (`kMaxAnswerLateness` plus the detector's report lag) before its Disconnect. A peer with
+  items keys its first burst after the final ACK, at `return_rung`. The burst's chirp and
+  descriptor are the turn request. If nothing comes, the Disconnect goes as today. That costs one
+  envelope of quiet at the end of a call, not of the message's delivery.
+- **Option, priced later.** The final ACK and the first return burst in one key-down would save a
+  T/R turnaround. rx must read both from one key-down.
+
+### Resume (M7)
+
+- `stream_id` = the CRC-32C of the whole stream as sent. Deflate is deterministic for one
+  dictionary and version, so the same items give the same id.
+- A receiver keeps an unfinished stream's bytes, keyed by the peer's callsign and `stream_id`,
+  within an operator-set size and age.
+- A caller holding a resumable stream calls with the long call: a resumed transfer is large, so the
+  long call's extra seconds are small beside it. Its Connect carries the id. A callee holding
+  that stream answers `resume_from`: the offset of its first missing byte (24 bits, the frames'
+  offset scale). The sender then starts its seqs over at that offset, since every DATA frame
+  already carries its stream offset (wire.md, Data frame).
+- Holes past `resume_from` are sent again: a mask is not worth its bytes.
+- The stream's CRC over every byte at the end catches an id collision or a stale stream. That
+  transfer fails, and the receiver drops the stream it held.
+
+### Periodic identification (M7)
+
+Each station identifies at least once per `T_id` of its own transmissions in a contact: an
+operator setting, ten minutes by default, the rule where the user operates. A sender identifies
+with a callsign item in its stream. A station that only keys ACKs identifies with the public Ident
+after an ACK when one falls due: 7.37 s every ten minutes, about 1.2 %.
+
+### Expected time and giving up (M8)
+
+- After the call's pick, the engine gives the expected delivery time: setup plus each burst plus
+  P(failed round) x R. The app shows it before and during the send, and warns on a large file at
+  a low SNR.
+- Giving up stays link's progress rules (Timeouts and failure), which already scale with what is
+  left. The operator's cancel is `FileCancel`.
+
+### To decide
+
+1. Windows and Codex: this budget and the M5/M7 split. Is any field better elsewhere?
+2. The user: whether the callsign item counts as on-air identification, or the public Ident stays
+   ahead of DATA. If it stays, the short call saves nothing on data (#368).
+3. The receipt's granularity for the app: per item (this proposal) or per stream.
