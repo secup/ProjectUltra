@@ -11,11 +11,12 @@
 #include <span>
 #include <vector>
 
+#include "link/item_header.hpp"
 #include "wire/data_frame.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::link {
 
-inline constexpr std::size_t kFileHeaderBytes = 8;
 // The largest file a stream carries: the offset field's reach less the header.
 inline constexpr std::size_t kMaxFileBytes = wire::kStreamLimit - kFileHeaderBytes;
 
@@ -33,6 +34,11 @@ class FileAssembler {
    public:
     enum class Status : std::uint8_t { Receiving, Complete, Corrupt };
 
+    FileAssembler() = default;
+    // A short call with content must open with its caller's callsign item.
+    explicit FileAssembler(wire::StationHash caller) : expected_(caller) {}
+    std::optional<wire::Callsign> caller() const { return caller_; }
+
     // A piece ARQ delivered, placed at its offset. Corrupt on a byte past the stream's end, or on
     // a byte held already with another value (a bug or a false CRC pass: Mac, S2); a byte held
     // already with the same value is placed once.
@@ -47,6 +53,10 @@ class FileAssembler {
     // mismatch.
     bool place(std::size_t offset, std::span<const std::uint8_t> bytes);
     void settle();
+    void settleContent(std::size_t prefix, std::size_t covered);
+
+    wire::StationHash expected_ = wire::kNoStation;
+    std::optional<wire::Callsign> caller_;
 
     std::vector<std::uint8_t> stream_;
     std::vector<std::uint8_t> expanded_;       // only for a complete compressed item

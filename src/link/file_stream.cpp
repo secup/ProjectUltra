@@ -11,27 +11,13 @@
 #include <span>
 #include <vector>
 
-#include "wire/info_block.hpp"
+#include "link/callsign_item.hpp"
+#include "link/item_header.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::link {
 
 namespace {
-
-constexpr int kByteBits = 8;
-
-// Into four bytes already in place: no push_back after a reserve, which GCC 14 at -O2 reports as
-// a free of a non-heap object (-Wfree-nonheap-object, a false positive on vector's growth path).
-void putBigEndian(std::uint32_t value, std::span<std::uint8_t> out) {
-    for (std::size_t i = 0; i < 4; ++i)
-        out[i] = static_cast<std::uint8_t>(value >> ((3 - i) * kByteBits));
-}
-
-std::uint32_t readBigEndian(std::span<const std::uint8_t> bytes) {
-    std::uint32_t value = 0;
-    for (std::size_t i = 0; i < 4; ++i)
-        value = (value << kByteBits) | bytes[i];
-    return value;
-}
 
 constexpr std::uint32_t kCompressed = std::uint32_t{1} << 31;
 constexpr std::uint32_t kLengthMask = wire::kStreamLimit - 1;
@@ -40,7 +26,7 @@ constexpr std::size_t kCompressedHeader = kFileHeaderBytes + kOriginalBytes;
 
 // A DEFLATE match represents at most 258 bytes and needs a length code and a distance
 // code of at least one bit each. The item limit bounds the allocation independently.
-constexpr std::size_t kMaxExpansion = 258 * kByteBits / 2;
+constexpr std::size_t kMaxExpansion = 258 * item::kByteBits / 2;
 
 struct Trial {
     std::span<std::uint8_t> remaining;
@@ -75,7 +61,7 @@ bool inflateExact(std::span<const std::uint8_t> source, std::span<std::uint8_t> 
 
 std::size_t FileStream::headerBytes() const {
     assert(bytes.size() >= kFileHeaderBytes);
-    return (readBigEndian(bytes) & kCompressed) != 0 ? kCompressedHeader : kFileHeaderBytes;
+    return (item::readBigEndian(bytes) & kCompressed) != 0 ? kCompressedHeader : kFileHeaderBytes;
 }
 
 std::optional<FileStream> encodeFile(std::span<const std::uint8_t> file) {
@@ -91,14 +77,14 @@ std::optional<FileStream> encodeFile(std::span<const std::uint8_t> file) {
         if (!compressed && !trial.full) return std::nullopt;
         if (compressed) {
             bytes = bytes.first(bytes.size() - trial.remaining.size());
-            putBigEndian(static_cast<std::uint32_t>(file.size()), bytes.subspan(kFileHeaderBytes));
+            item::putBigEndian(static_cast<std::uint32_t>(file.size()),
+                               bytes.subspan(kFileHeaderBytes));
         }
     }
     if (!compressed) std::ranges::copy(file, bytes.subspan(kFileHeaderBytes).begin());
     const auto content = bytes.subspan(compressed ? kCompressedHeader : kFileHeaderBytes);
     const auto flags = compressed ? kCompressed : std::uint32_t{0};
-    putBigEndian(flags | static_cast<std::uint32_t>(content.size()), bytes.first(4));
-    putBigEndian(wire::crc32c(content), bytes.subspan(4, 4));
+    item::seal(bytes, flags, content);
     stream.bytes.resize(bytes.size());
     return stream;
 }
@@ -143,16 +129,36 @@ bool FileAssembler::place(std::size_t offset, std::span<const std::uint8_t> byte
 }
 
 void FileAssembler::settle() {
-    const auto covered = [this](std::size_t bytes) {
-        return !held_.empty() && held_.begin()->first == 0 && held_.begin()->second >= bytes;
-    };
-    if (!covered(kFileHeaderBytes)) return;
-    const std::span<const std::uint8_t> stream(stream_);
-    const std::uint32_t word = readBigEndian(stream.first(4));
+    if (held_.empty() || held_.begin()->first != 0) return;
+    const auto covered = held_.begin()->second;
+    if (expected_ == wire::kNoStation) {
+        settleContent(0, covered);
+        return;
+    }
+    if (!caller_) {
+        const std::span<const std::uint8_t> head(stream_.data(), covered);
+        if (!matchesCallsignHead(head)) {
+            status_ = Status::Corrupt;
+            return;
+        }
+        if (covered < kCallsignItemBytes) return;
+        caller_ = decodeCallsignItem(head.first<kCallsignItemBytes>(), expected_);
+        if (!caller_) {
+            status_ = Status::Corrupt;
+            return;
+        }
+    }
+    settleContent(kCallsignItemBytes, covered);
+}
+
+void FileAssembler::settleContent(std::size_t prefix, std::size_t covered) {
+    if (covered < prefix + kFileHeaderBytes) return;
+    const auto stream = std::span<const std::uint8_t>(stream_).subspan(prefix);
+    const std::uint32_t word = item::readBigEndian(stream.first(4));
     const bool compressed = (word & kCompressed) != 0;
     const std::size_t header = compressed ? kCompressedHeader : kFileHeaderBytes;
     const std::size_t stored = word & kLengthMask;
-    const std::size_t total = header + stored;
+    const std::size_t total = prefix + header + stored;
     if ((word & ~(kCompressed | kLengthMask)) != 0 || total > wire::kStreamLimit ||
         stream_.size() > total || (compressed && stored == 0)) {
         status_ = Status::Corrupt;
@@ -160,13 +166,13 @@ void FileAssembler::settle() {
     }
     // An overlapping retransmission must compare against the encoded bytes, but a complete
     // file pays for the CRC and inflate once.
-    if (status_ == Status::Complete || !covered(total)) return;
+    if (status_ == Status::Complete || covered < total) return;
     const auto content = stream.subspan(header);
     status_ = Status::Corrupt;
-    if (wire::crc32c(content) != readBigEndian(stream.subspan(4, 4))) return;
+    if (!item::crcMatches(stream, content)) return;
     if (compressed) {
         const std::size_t original =
-            readBigEndian(stream.subspan(kFileHeaderBytes, kOriginalBytes));
+            item::readBigEndian(stream.subspan(kFileHeaderBytes, kOriginalBytes));
         if (original > kMaxFileBytes || original <= stored + kOriginalBytes ||
             original > static_cast<std::uint64_t>(stored) * kMaxExpansion)
             return;
@@ -179,7 +185,8 @@ void FileAssembler::settle() {
 std::span<const std::uint8_t> FileAssembler::file() const {
     assert(status_ == Status::Complete);
     if (!expanded_.empty()) return expanded_;
-    return std::span<const std::uint8_t>(stream_).subspan(kFileHeaderBytes);
+    const std::size_t prefix = caller_ ? kCallsignItemBytes : 0;
+    return std::span<const std::uint8_t>(stream_).subspan(prefix + kFileHeaderBytes);
 }
 
 }  // namespace ultra::link
