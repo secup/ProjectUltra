@@ -117,13 +117,15 @@ OfdmFrameOnAir ofdmBurstMember(const phy::OfdmTables& tables, RungCode rung,
 }
 
 OfdmBurst assembleBurst(const phy::OfdmShape& member, std::span<const OfdmFrameOnAir> frames,
-                        std::size_t members, bool descriptor, bool anchored, double peak) {
+                        const OfdmBurstAirs& airs, double peak) {
+    const std::size_t members = airs.members.size();
+    const bool descriptor = !airs.descriptor.empty();
     assert(frames.size() == members + (descriptor ? 1 : 0));
     const double level = limitLevel(member.geometry, peak);
     OfdmMembers joined = assembleMembers(frames, level, ofdmBurstTaps(member.geometry));
     if (!joined.join.reached) (void)holdPeak(joined.samples, level);
     return {.samples = std::move(joined.samples),
-            .layout = ofdmBurstLayout(member, members, descriptor, anchored)};
+            .layout = ofdmBurstLayout(member, members, descriptor, airs.anchored)};
 }
 
 OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung, const OfdmBurstAirs& airs,
@@ -135,8 +137,7 @@ OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung, const OfdmBurs
     frames.push_back(ofdmBurstHead(tables, rung, airs, order, peak));
     for (std::size_t k = descriptor ? 0 : 1; k < airs.members.size(); ++k)
         frames.push_back(ofdmBurstMember(tables, rung, airs.members[k], peak));
-    return assembleBurst(tables.shape, frames, airs.members.size(), descriptor, airs.anchored,
-                         peak);
+    return assembleBurst(tables.shape, frames, airs, peak);
 }
 
 }  // namespace ultra::tx

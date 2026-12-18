@@ -156,6 +156,8 @@ class DataReceiver {
    private:
     MemberRead readMember(const rx::RxEvent& event);
     std::optional<AckJob> close(SampleTime input_latency, DataOutcome& outcome);
+    // close() of a burst with no member event: its decoded descriptor alone, if any.
+    void closeOnDescriptor(const rx::RxEvent& head, SampleTime input_latency, DataOutcome& outcome);
     // rate's wish from the closed burst, robust or OFDM, into the commander.
     void wish(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
               RungCode read_at, std::optional<RungCode> proven, DataOutcome& outcome);

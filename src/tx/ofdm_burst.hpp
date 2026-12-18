@@ -103,11 +103,11 @@ OfdmFrameOnAir ofdmBurstHead(const phy::OfdmTables& tables, RungCode rung,
 // A member after the head, alone, at `rung`'s held clip and limit.
 OfdmFrameOnAir ofdmBurstMember(const phy::OfdmTables& tables, RungCode rung,
                                std::span<const std::uint8_t> air, double peak);
-// The frames joined (the head first, then the members after it) and held at `peak`: `members`
-// counts the burst's members, the head's included when there is no descriptor; `anchored` whether
-// the head carries the anchor.
+// The frames of `airs` joined (the head first, then the members after it) and held at `peak`:
+// one per member, plus the descriptor when there is one; the head carries the anchor if
+// airs.anchored.
 OfdmBurst assembleBurst(const phy::OfdmShape& member, std::span<const OfdmFrameOnAir> frames,
-                        std::size_t members, bool descriptor, bool anchored, double peak);
+                        const OfdmBurstAirs& airs, double peak);
 
 // The held band's taps of `geometry` (phy::kWideOfdm or phy::kNarrowOfdm): every OFDM burst's.
 const std::vector<float>& ofdmBurstTaps(const phy::OfdmGeometry& geometry);

@@ -218,6 +218,21 @@ MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     return read;
 }
 
+// A decoded descriptor alone still settles its rung (rule (b), engine.md): the commander follows
+// it as it follows a member, so the next burst is expected there. Nothing is measured or answered.
+void DataReceiver::closeOnDescriptor(const rx::RxEvent& head, SampleTime input_latency,
+                                     DataOutcome& outcome) {
+    if (head.kind != rx::RxEventKind::DescriptorDecoded || !head.descriptor) return;
+    const RungCode rung = head.descriptor->rung;
+    burst_clock_ratio_ = head.evidence.clock_ratio;
+    static_cast<void>(commander_.burst(anchorStart(head.evidence, band_) - input_latency,
+                                       head.evidence.chirp_order == sync::ChirpOrder::DownUp,
+                                       rung));
+    settle(rung, false);
+    outcome.scripted = wishes_.descriptorOnly(commander_, rung);
+    side_.commanded(commander_.ackRung());
+}
+
 std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome& outcome) {
     const std::vector<rx::RxEvent> events = std::exchange(burst_, {});
     reply_window_.reset();  // answered, or not: the window was that burst's
@@ -227,21 +242,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const auto first_member = std::find_if(events.begin(), events.end(),
                                            [](const rx::RxEvent& e) { return !isDescriptor(e); });
     if (first_member == events.end()) {
-        // A decoded descriptor alone still settles its rung (rule (b), engine.md): the commander
-        // follows it, as it follows a decoded member, so the next burst is expected there.
-        // Nothing is measured or answered.
-        if (events.front().kind == rx::RxEventKind::DescriptorDecoded &&
-            events.front().descriptor) {
-            const RungCode rung = events.front().descriptor->rung;
-            const rx::FrameEvidence& chirp = events.front().evidence;
-            burst_clock_ratio_ = chirp.clock_ratio;
-            static_cast<void>(commander_.burst(anchorStart(chirp, band_) - input_latency,
-                                               chirp.chirp_order == sync::ChirpOrder::DownUp,
-                                               rung));
-            settle(rung, false);
-            outcome.scripted = wishes_.descriptorOnly(commander_, rung);
-            side_.commanded(commander_.ackRung());
-        }
+        closeOnDescriptor(events.front(), input_latency, outcome);
         return std::nullopt;
     }
     const std::optional<RungCode> read_at =

@@ -93,8 +93,7 @@ OfdmBurst OfdmRenderCache::burst(const phy::OfdmTables& tables, RungCode rung,
     frames.push_back(head(tables, rung, airs, order));
     for (std::size_t k = descriptor ? 0 : 1; k < airs.members.size(); ++k)
         frames.push_back(member(tables, rung, airs.members[k]));
-    return assembleBurst(tables.shape, frames, airs.members.size(), descriptor, airs.anchored,
-                         peak_);
+    return assembleBurst(tables.shape, frames, airs, peak_);
 }
 
 }  // namespace ultra::tx
