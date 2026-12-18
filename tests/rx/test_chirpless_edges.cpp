@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "air.hpp"
@@ -207,23 +208,64 @@ ULTRA_TEST(aWindowOpeningAfterTheDescriptorNeverBackdatesTheBurst) {
         CHECK(e.evidence.start >= window.from);
 }
 
-// The second turn over two paths, the later the design delay after and 3 dB stronger, its first
-// arrival at the window's last start: read whole, whichever block decides the stronger path's peak
-// (Codex on #357 and #360).
-ULTRA_TEST(aDelayedStrongerEchoAtTheWindowsEndIsFound) {
-    const auto& g = phy::kWideOfdm;
-    Turns base = turns(g, {.chirpless = true});
+namespace {
+
+// The second turn over two paths, the later the design delay after and 3 dB stronger.
+void addStrongerEcho(Turns& base) {
     const std::size_t d = phy::kDesignDelaySamples;
     std::vector<float> echoed(base.audio);
     for (std::size_t n = base.second.anchor; n < echoed.size(); ++n)
         echoed[n] = 0.45F * base.audio[n] +
                     (n >= base.second.anchor + d ? 0.636F * base.audio[n - d] : 0.0F);
     base.audio = std::move(echoed);
+}
+
+}  // namespace
+
+// The first path arrives before the change of key, the stronger echo at or beyond it. The
+// old window owns the whole burst, even if another window could read its members.
+ULTRA_TEST(aResolvedFirstPathKeepsTheBurstAcrossACut) {
+    const auto& g = phy::kWideOfdm;
+    Turns sent = turns(g, {.chirpless = true}, static_cast<std::size_t>(kSampleRateHz));
+    addStrongerEcho(sent);
+    const auto heard =
+        test::overTheAir(sent.audio, {.snr_db = 25.0, .dial_offset_hz = kDialHz, .seed = 57912});
+    const SampleTime first = heardAt(sent.second.descriptor, heard);
+    const ReplyWindow window = windowAround(sent.second.descriptor, heard);
+    constexpr auto kDelay = static_cast<SampleTime>(phy::kDesignDelaySamples);
+    // Eight steps after the origin the pair is decided but the descriptor is still arriving.
+    constexpr SampleTime kLead = 8 * RobustReceiver::kStepSamples;
+    const auto check = [&](SampleTime boundary, SampleTime announce, bool replace) {
+        bool applied = false;
+        const auto cut = [&](RobustReceiver& receiver, SampleTime pushed) {
+            CHECK(announce < first ? pushed < first : pushed > boundary);
+            Expectation other = expect(g, kOrder, kMembers, kOtherCall);
+            if (replace && other.ofdm_burst) other.ofdm_burst->reply_window = window;
+            receiver.setExpectation(other, boundary);
+            applied = true;
+        };
+        const Received result =
+            receiveTurns(heard.audio, g, window, {.cut_at = announce, .cut = cut});
+        CHECK(applied);
+        checkStructureBurst(secondTurn(result), sent, heard, RxEventKind::DescriptorDecoded);
+    };
+    for (const auto offset : {kDelay / 3, kDelay})
+        for (const bool replace : {false, true}) {
+            check(first + offset, first - kLead, replace);
+            check(first + offset, first + kLead, replace);
+        }
+}
+
+// A first arrival at the window's last start is read whole whichever block decides the peak.
+ULTRA_TEST(aDelayedStrongerEchoAtTheWindowsEndIsFound) {
+    const auto& g = phy::kWideOfdm;
+    Turns base = turns(g, {.chirpless = true});
+    addStrongerEcho(base);
     // The pad that ends a 1024-sample step with the search's peaks decided half a design delay
     // past the window's end (sync.md, Block by block: a span decides its peaks a pair and a
     // symbol plus the design delay before its end).
     const auto symbol = static_cast<SampleTime>(phy::symbolSamples(g));
-    const auto design = static_cast<SampleTime>(d);
+    const auto design = static_cast<SampleTime>(phy::kDesignDelaySamples);
     const SampleTime lag = 3 * symbol + design + design / 2;
     const SampleTime filter = static_cast<SampleTime>(
         dsp::AnalyticFilter(kReceiverAnalytic, kSampleRateHz).delaySamples());
