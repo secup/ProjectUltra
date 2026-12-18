@@ -237,12 +237,11 @@ void CallControl::waitForCrossedAnswer(const Heard& heard) {
         return q.kind == ControlJob::Connect && q.exchange == exchange_;
     });
     attempt_ -= static_cast<int>(untaken);
-    // The lower hash answers right after its own Connect if it heard ours. A Connect it started
-    // later than an answer could, it called instead of answering: it never heard ours. Ours
-    // goes again once it hears again, if the attempts allow; otherwise wait for its answer from
-    // the end of the Connect just heard, with no retry before it. A Connect of ours taken but not
-    // yet reported is on the air now, after the one heard began: the peer may be answering it.
-    // Ours on the air: its report sets the deadline, from its end - none may run out before.
+    // The lower hash answers right after its own Connect if it heard ours; one it started later
+    // than an answer could never heard ours. Ours goes again once it hears again, if attempts
+    // allow; else wait for its answer from the end of the Connect heard, with no retry before.
+    // Ours taken but not yet reported is on the air, after the heard one began (the peer may be
+    // answering it): its report sets the deadline from its end, and none may run out before.
     if (onAir(ControlJob::Connect)) {
         deadline_.reset();
         return;
