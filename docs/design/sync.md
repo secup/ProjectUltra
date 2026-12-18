@@ -705,7 +705,9 @@ re-reads two pairs before the last peak it decided and keeps only the peaks afte
 reported once. A window is complete only once its peaks are decided through `to + D`: until then
 an origin at its end can still be placed by a later, stronger path (Codex on #357: a two-path
 descriptor whose peak lay past the window's end was lost between 1024-sample blocks). A window
-ended early (a new call) keeps only the origins before the cut (`endBefore`). A retained candidate
+ended early (a new call) keeps only the bursts wholly before the cut (`endBefore`): a peak from the
+cut on is the new frame's, since two bursts do not overlap on one channel, so no late peak is placed
+at a cut's end. A retained candidate
 whose origin lies in the window is charged one descriptor read; the descriptor's CRC under the
 call's key refuses a false one.
 
@@ -713,8 +715,13 @@ call's key refuses a false one.
 path. On Poor the strongest can be the second, 96 samples late, which a CP of 128 opened 24 early
 cannot hold. The origin is therefore the earliest start in `[t_peak - D, t_peak]` (D the design
 delay) whose single-symbol pair passes a per-start significance test of the same null law (a path
-that is there). The chirp's lock error (Chirp lock error, measured) is the bar: structure
-acquisition must be no worse on Good, Moderate and Poor.
+that is there). A peak up to D past the window's last start whose earlier path faded below that
+test is placed at the last start: by the window's definition its first arrival lies in
+`[t_peak - D, to]`, a read at `to` holds every path inside the CP, and the threshold already counts
+those peaks. Until 2026-12-18 such a peak placed its origin at itself, past the window, and was
+dropped: the S7 cost rerun lost up to 47 % of the fading bursts it placed at the window's end, at any SNR. The chirp's
+lock error (Chirp lock error, measured) is the bar: structure acquisition must be no worse on Good,
+Moderate and Poor.
 
 **Its cost.** A sliding DFT of the N carrier bins: N complex multiply-adds per start and symbol,
 the bins computed afresh every 1024 starts, so a wideband window is about 9 million complex
