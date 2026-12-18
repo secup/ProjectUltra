@@ -144,8 +144,8 @@ ULTRA_TEST(aConnectMatchesThePinnedBytes) {
     const ControlFrame frame = connectFrom("VE2ABC", "W1AW");
     CHECK(packed(frame) ==
           hex("000102b4dc2ceffaa8585741083000000000000a00002d00000000000000000000000000"));
-    CHECK(sealed(frame, pairKey(frame.from, frame.to)) ==
-          hex("53c3bc389d6ca30e75db01cd339102ffef9d69c16606ce3c69db9774a288344bc2cf1a1e6f3740aa"));
+    CHECK(sealed(frame, controlKey(frame, stationOf("W1AW").key)) ==
+          hex("53c3bc389d6ca30e75db01cd339102ffef9d69c16606ce3c69db9774a288344bc2cf1a1e1c7e3c7c"));
 }
 
 ULTRA_TEST(everyKindRoundTrips) {
@@ -306,7 +306,7 @@ ULTRA_TEST(aDescriptorHasTheKnownHeader) {
     Bytes bytes = packed(d);
     CHECK(bytes == hex("090000b4dc2ceffaa807020901538800"));
     CHECK(parseControl(bytes).has_value());
-    CHECK(sealed(d, pairKey(d.from, d.to)) == hex("5ac2be389d6ca30e75e50e8d574b70e912a394da"));
+    CHECK(sealed(d, pairKey(d.from, d.to)) == hex("5ac2be389d6ca30e75e50e8d574b70e9aed40447"));
     bytes[2] = 1;  // seq 1
     CHECK(!parseControl(bytes));
     bytes[2] = 0;

@@ -1,10 +1,8 @@
 """Independent reference for wire's information-block sealing (docs/design/wire.md, Layouts).
 
-Pure integer arithmetic and a bitwise CRC-32C, sharing no code with src/wire. It derives the
-pinned vectors in tests/wire/test_info_block.cpp and test_control_frame.cpp. It first checks
-that it reproduces the old fixed-stream vector exactly, then prints the vectors under the
-current rule: the head (the first 9 content bytes) under the fixed stream, the body under a
-stream keyed by the head.
+Pure integer arithmetic and a bitwise CRC-32C, sharing no code with src/wire. Derive the
+directional and public seeds from the station names and version. Print the counting block,
+controls and public Idents for both the version refusal tests and the current wire.
 
     python -I tests/wire/whitening_reference.py
 """
@@ -12,6 +10,7 @@ stream keyed by the head.
 MASK64 = (1 << 64) - 1
 WHITENING_SEED = 0x57484954454E3031  # "WHITEN01"
 HEAD_BYTES = 9
+WIRE_VERSION = 2
 
 
 def splitmix64_next(state):
@@ -75,42 +74,104 @@ def old_vector_key():
     return key
 
 
-def reseal(old_hex):
-    """A block pinned under the fixed-stream rule, resealed under the keyed rule."""
-    old = list(bytes.fromhex(old_hex))
-    n = len(old) - 4
-    content = whiten_fixed(old[:n])
-    key = crc32c(old[:n]) ^ int.from_bytes(bytes(old[n:]), "big")
-    assert seal(content, key, whiten_fixed) == old
-    return bytes(seal(content, key, whiten_keyed)).hex()
+def low32(state):
+    return splitmix64_next(state)[1] & 0xFFFFFFFF
 
 
-def reseal_with(old_hex, at, value):
-    """reseal, with content byte `at` set to `value` before the keyed seal (same pair key)."""
-    old = list(bytes.fromhex(old_hex))
-    n = len(old) - 4
-    content = whiten_fixed(old[:n])
-    key = crc32c(old[:n]) ^ int.from_bytes(bytes(old[n:]), "big")
-    assert seal(content, key, whiten_fixed) == old
-    content[at] = value
-    return bytes(content).hex(), bytes(seal(content, key, whiten_keyed)).hex()
+def callsign_state(name):
+    """FNV-1a over the 11-character field and SSID zero for the test stations."""
+    state = 0xCBF29CE484222325
+    for byte in name.encode("ascii").ljust(12, b"\0"):
+        state = ((state ^ byte) * 0x100000001B3) & MASK64
+    return state
+
+
+def address(name):
+    top = splitmix64_next(callsign_state(name))[1] >> 40
+    return min(max(top, 1), 0xFFFFFE)
+
+
+def packed_name(name):
+    alphabet = "\0ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/"
+    word = 0
+    for char in name.ljust(11, "\0"):
+        word = (word << 6) | alphabet.index(char)
+    return (word << 14).to_bytes(10, "big")  # zero SSID and ten spare bits
+
+
+def pair(version, sender, receiver):
+    return low32(version << 48 | sender << 24 | receiver)
+
+
+def called_key(direction):
+    callee = low32(callsign_state("W1AW") ^ int.from_bytes(b"CALLEEKY", "big"))
+    return low32(direction << 32 | callee)
+
+
+def call_key(direction, domain, seq):
+    tag = int.from_bytes(domain, "big")
+    return low32(tag << 48 | called_key(direction) << 16 | seq)
+
+
+def empty_ack(key):
+    """ACK at group zero with no claims, CRC-24 over four whitened bytes."""
+    content = bytes(whiten_fixed(bytes(4)))
+    crc = 0xB704CE
+    for byte in content:
+        crc ^= byte << 16
+        for _ in range(8):
+            crc = ((crc << 1) ^ (0x864CFB if crc & 0x800000 else 0)) & 0xFFFFFF
+    return content + ((crc ^ key) & 0xFFFFFF).to_bytes(3, "big")
+
+
+def header(kind, seq, sender, receiver):
+    return (bytes([kind]) + seq.to_bytes(2, "big") + sender.to_bytes(3, "big")
+            + receiver.to_bytes(3, "big"))
+
+
+def vectors(version):
+    caller, callee = address("VE2ABC"), address("W1AW")
+    forward = pair(version, caller, callee)
+    reverse = pair(version, callee, caller)
+    public = pair(version, 0, 0)
+    seq = 0x0102
+    fields = bytes([0x0A, 0, 0, 45])  # mask, rung, codewords, deaf-after
+    long_call = header(0, seq, caller, callee) + packed_name("VE2ABC") + fields + bytes(13)
+    short = header(10, seq, caller, callee) + fields + bytes([1, 0, 0])
+    reply = header(11, seq, callee, caller) + bytes([1, 1, 80, 0, 17, 0, 0])
+    descriptor = header(9, 0, caller, callee) + bytes([7, 2, 9, 1, 0x53, 0x88, 0])
+    print(f"version {version}, pair {forward:08x}, reverse {reverse:08x}, public {public:08x}")
+    print(f"called {called_key(forward):08x}, reply {called_key(reverse):08x}")
+    data_key = call_key(forward, b"DK", seq)
+    ack_key = call_key(reverse, b"AK", seq)
+    print(f"DATA {data_key:08x}, ACK {ack_key:08x}")
+    data = bytes.fromhex("84beef12345600800180000000")  # test_data_frame.cpp's partial frame
+    print("DATA block", bytes(seal(data, data_key, whiten_keyed)).hex())
+    print("ACK block", empty_ack(ack_key).hex())
+    print("counting 16:", bytes(seal(range(16), forward, whiten_keyed)).hex())
+    print("Connect content:", long_call.hex())
+    for kind, content, key in (("Connect", long_call, called_key(forward)),
+                               ("ShortConnect", short, called_key(forward)),
+                               ("ShortConnectAck", reply, called_key(reverse)),
+                               ("descriptor", descriptor, forward)):
+        print(kind, bytes(seal(content, key, whiten_keyed)).hex())
+    for peer in ("W1AW", "K1ABC"):
+        ident = (header(2, 43760, caller, address(peer)) + packed_name("VE2ABC")
+                 + packed_name(peer) + bytes(7))
+        print(f"Ident to {peer}", bytes(seal(ident, public, whiten_keyed)).hex())
 
 
 def main():
-    key = old_vector_key()
+    assert crc32c(b"123456789") == 0xE3069283
+    assert empty_ack(0).hex() == "53c2be8c5b8906"
+    assert address("VE2ABC") == 0xB4DC2C and address("W1AW") == 0xEFFAA8
+    assert pair(1, address("VE2ABC"), address("W1AW")) == old_vector_key()
     print("zero stream, 16:", bytes(seal([0] * 16, 0, whiten_keyed)[:16]).hex())
-    print("counting 16:    ", bytes(seal(list(range(16)), key, whiten_keyed)).hex())
     ten = list(range(10))
     print("counting 10, k0:", bytes(seal(ten, 0, whiten_keyed)).hex())
     print("  byte 8 = 9:   ", bytes(seal(ten[:8] + [9, 9], 0, whiten_keyed)).hex())
-    connect = "53c3bc389d6ca30e7570e2dc3d9ce02415a596ed34546b965006911395a6aa72be14160ee805ebcb"
-    print("Connect:        ", reseal(connect))
-    # The Connect's waveform mask (content byte 19) as senders build it: DPSK and spread, bit 0
-    # reserved.
-    content, block = reseal_with(connect, 19, 0x0A)
-    print("Connect content:", content)
-    print("Connect, 0x0A:  ", block)
-    print("descriptor:     ", reseal("5ac2be389d6ca30e752fb79434ff6824e30911a6"))
+    vectors(1)
+    vectors(WIRE_VERSION)
 
 
 if __name__ == "__main__":

@@ -56,8 +56,8 @@ Multi-byte fields are big-endian. A frame's content is whitened, then followed b
   becomes 0xFFFFFE, so neither reserved value occurs.
 - **Pair key:** the low 32 bits of `splitmix64Next` with the state
   `version << 48 | from << 24 | to`.
-- **Public key:** the pair key of the reserved no-station on both ends, `pairKey(0, 0)`
-  (0xDEB63750 at version 1): no frame between stations has it. It seals the Ident.
+- **The public key** seals the Ident. It is the pair key of the reserved no-station on
+  both ends, `pairKey(0, 0)` (0x79B18EC1 at version 2).
 
 The tests pin these against an independent implementation.
 
@@ -345,18 +345,16 @@ Moderate. rx's and phy's to choose.
 
 ## Invariants
 
-- **Every CRC is seeded with the pair key:** control frames and the descriptor with the pair key
-  itself, data frames and the tone ACK with their call's key, the pair key mixed with the call's seq.
-  `pairKey(from, to)` mixes both hashes, the direction and `kWireVersion` through the SplitMix64
-  finaliser. A frame of another pair of hashes, direction or version fails like noise: 2^-32 per
-  check for frames, 2^-24 for the ACK. Two sessions between the same pair of stations share a key:
-  `session` tells them apart (seq). There are no magic bytes.
-- **The version rides every frame in its CRC seed.** A frame of another version fails like noise, so
-  no frame spends a field on it. Until the first release a format change keeps version 1: no
-  station or recording outlives it, and the stations are replaced together. Then a block of the
-  old format under the same key still passes the CRC (the CRC is over the received whitened
-  content) and opens to wrong content, so from the first release every format change takes a new
-  version (SPEC: every v2 frame carries one), with a test that refuses an old sealed block.
+- **Every CRC seed depends on the wire version.** `pairKey(from, to)` mixes both hashes, the
+  direction and `kWireVersion` through SplitMix64. The descriptor uses that pair key directly.
+  Private controls bind it to the called callsign. DATA and ACKs further mix in the call's
+  sequence and their own domain. An Ident uses the version's public key.
+- **Wire version 2** covers the M5 size announcement and stream format. Each format change
+  takes a new version (link.md, Versions). Both stations must agree even when the content
+  bytes have the same meaning. The CRC checks reject another version like noise, with false
+  acceptance probability 2^-32 for frames and 2^-24 for the tone ACK. The short signatures
+  carry no CRC, so the version check follows on ShortConnect. Independent vectors in
+  `tests/wire/whitening_reference.py` pin both versions for the refusal tests.
 - **One information-block layout** for every coded frame, and one whitening rule.
 - **Distinct frames are far apart on the air.** Whitening, the CRC and the code are linear, so
   under one fixed stream two frames of equal payload differing in a few bits (seqs a and a+1, a
