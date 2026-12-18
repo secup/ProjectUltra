@@ -171,6 +171,10 @@ class DataReceiver {
     wire::StationHash me_;
     wire::StationHash peer_;
     Band band_;  // the call's (session::DataSetup::band)
+    std::optional<std::size_t>
+        ofdm_window_cap_;  // the call's (session::DataSetup), a measurement's
+    // The call's window at `rung` (callWindow): the bursts it expects, and a lost descriptor's.
+    std::size_t windowAt(RungCode rung) const { return callWindow(band_, rung, ofdm_window_cap_); }
     session::ControlCheck control_;
     std::uint32_t data_key_;
     std::uint32_t ack_key_;
@@ -187,8 +191,11 @@ class DataReceiver {
     const rate::OfdmReducer* reducer_;
     std::optional<rx::ReadBudget> read_budget_;
     bool closing_ = false;
-    double burst_clock_ratio_ = 1.0;   // the closing burst's, read by the commander's BurstLength
-    std::uint32_t bursts_closed_ = 0;  // the call trace's rx_burst
+    double burst_clock_ratio_ = 1.0;  // the closing burst's, read by the commander's BurstLength
+    // and its members, when a decoded descriptor announced them (fewer than W on a tail burst);
+    // a full burst otherwise: a receiver that lost the descriptor answers from the W end.
+    std::optional<std::size_t> burst_members_;
+    std::uint32_t bursts_closed_ = 0;              // the call trace's rx_burst
     std::optional<rx::ReplyWindow> reply_window_;  // the last ACK's, until a burst closes
     std::optional<sync::CfoTracker> path_cfo_;     // the latest OFDM burst's (RxEvent::path_cfo)
     // The burst being read: its events (rx reports them in order, all at one shape), and whether a

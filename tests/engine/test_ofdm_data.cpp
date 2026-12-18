@@ -210,21 +210,22 @@ struct ExpectedBurst {
     std::uint16_t origin;
     std::uint8_t epoch;
     std::vector<std::uint16_t> due;  // before padding
+    std::size_t slots = 13;          // W, or a tail's (link.md, The tail)
 };
 
-// Check the descriptor and the actual members separately. Even with holes or a short
-// final burst the sender fills W slots, repeating the frames due in order.
+// Check the descriptor and the actual members separately. Even with holes the sender fills W
+// slots, repeating the frames due in order; a short final burst (the tail) fills its own slots.
 std::vector<std::uint8_t> sendBurst(engine::DataSender& sender, const ExpectedBurst& expected,
                                     const std::optional<wire::AckWord>& reply) {
     const std::optional<tx::TxJob> job = sender.nextJob(0);
     CHECK(job && job->shape == tx::TxShape::OfdmBurst && job->rung == expected.rung);
     CHECK(!expected.due.empty());
     if (!job || job->rung != expected.rung || expected.due.empty()) return {};
-    const std::size_t window = engine::dataWindow(Band::Wide, expected.rung);
-    CHECK(job->frames.size() == window);
+    CHECK(expected.slots <= engine::dataWindow(Band::Wide, expected.rung));
+    CHECK(job->frames.size() == expected.slots);
     const std::vector<rx::RxEvent> events = heardBurst(*job, job->not_before);
     const auto& descriptor = events.front().descriptor;
-    CHECK(descriptor && descriptor->frames == window && descriptor->rung == expected.rung &&
+    CHECK(descriptor && descriptor->frames == expected.slots && descriptor->rung == expected.rung &&
           descriptor->window_base == expected.origin && descriptor->move_epoch == expected.epoch);
     for (std::size_t i = 1; i < events.size(); ++i) {
         const auto& block = events[i].info;
@@ -235,7 +236,8 @@ std::vector<std::uint8_t> sendBurst(engine::DataSender& sender, const ExpectedBu
         CHECK(frame && frame->header.seq == expected.due[(i - 1) % expected.due.size()] &&
               frame->header.move_epoch == expected.epoch);
     }
-    const SampleTime end = job->not_before + engine::fullBurstSamples(Band::Wide, job->rung);
+    const SampleTime end =
+        job->not_before + engine::dataBurstSamples(Band::Wide, job->rung, job->frames.size());
     const rx::AckWindow ack = sender.sent(end, 0, 0.0);
     if (reply) {
         CHECK(sender.answered(ackEventOf(*reply, ack.from), 0));
@@ -271,9 +273,12 @@ ULTRA_TEST(anOfdmDescriptorSurvivesPartialAcksAndResends) {
     CHECK(sendBurst(sender, {kRung5, 0, 0, windowFrom(13)}, ackAt(14, 2)) == first);
     const ExpectedBurst partial{kRung5, 0, 0, {14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26}};
     CHECK(sendBurst(sender, partial, ackAt(27)) == first);
-    const ExpectedBurst last{kRung5, 0, 0, {27, 28}};
-    CHECK(sendBurst(sender, last, std::nullopt) == first);
-    CHECK(sendBurst(sender, last, ackAt(29)) == first);
+    // The last two frames: a tail at the floor of five slots (nothing lost so far), its
+    // descriptor the same origin and epoch, naming five frames.
+    const ExpectedBurst last{kRung5, 0, 0, {27, 28}, 5};
+    const auto tail = sendBurst(sender, last, std::nullopt);
+    CHECK(tail != first);
+    CHECK(sendBurst(sender, last, ackAt(29)) == tail);
     CHECK(sender.done());
 }
 

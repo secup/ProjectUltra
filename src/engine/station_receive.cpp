@@ -83,7 +83,10 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     heard_event.code = event.code;
     heard_event.signature = decodedSignature(event);
     heard_event.named = namedBy(event, heard_event.signature);
-    if (event.descriptor) heard_event.data_rung = event.descriptor->rung;
+    if (event.descriptor) {
+        heard_event.data_rung = event.descriptor->rung;
+        heard_event.data_frames = event.descriptor->frames;
+    }
     emit(heard_event);
     if (data_rx && DataReceiver::isData(event)) {
         deliverData(event, at);

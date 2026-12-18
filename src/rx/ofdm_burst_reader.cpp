@@ -59,7 +59,7 @@ OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
 }
 
 bool OfdmBurstReader::done() const {
-    return member_ == layout_->members;
+    return member_ == members_;
 }
 
 double OfdmBurstReader::place(std::size_t samples) const {
@@ -72,14 +72,12 @@ SampleTime OfdmBurstReader::frameEnd() const {
 }
 
 // rx.md, Read budget: what this frame's reads may spend after its last sample, when the answer
-// needs the burst's last member read by its end + decode_bound. A burst fills every place (parse
-// accepts a descriptor only for frames == places.members; a short transfer repeats to W), so its
-// last member is the last place, the descriptor decoded or not.
+// needs the burst's last member read by its end + decode_bound: the decoded descriptor's last
+// member, or the window's last place when the descriptor was lost.
 std::optional<SampleTime> OfdmBurstReader::readBudget() const {
     const std::optional<ReadBudget>& budget = decoder_->budget;
     if (!budget) return std::nullopt;
-    const auto last_end = static_cast<SampleTime>(std::ceil(place(layout_->end())));
-    return frameBudget(*budget, last_end - frameEnd());
+    return frameBudget(*budget, burstEnd() - frameEnd());
 }
 
 // The primaries of frame `frame` on (0 the descriptor, k + 1 member k), each one read at its
@@ -88,9 +86,8 @@ Reservation OfdmBurstReader::primariesFrom(std::size_t frame) const {
     const std::optional<ReadBudget>& budget = decoder_->budget;
     if (!budget) return {};
     const auto& layout = *layout_;
-    Reservation reserved{.deadline = static_cast<SampleTime>(std::ceil(place(layout.end()))) +
-                                     budget->decode_bound};
-    for (std::size_t k = frame; k <= layout.members; ++k)
+    Reservation reserved{.deadline = burstEnd() + budget->decode_bound};
+    for (std::size_t k = frame; k <= members_; ++k)
         reserved.reads.push_back(
             {.ready = static_cast<SampleTime>(std::ceil(place(layout.memberStart(k)))),
              .cost = budget->ofdm.read});
@@ -187,7 +184,7 @@ SampleTime OfdmBurstReader::burstStart() const {
 }
 
 SampleTime OfdmBurstReader::burstEnd() const {
-    return static_cast<SampleTime>(std::ceil(place(layout_->end())));
+    return static_cast<SampleTime>(std::ceil(place(layout_->memberStart(members_))));
 }
 
 // A decoded frame's own CFO reading: the CFO its accepted decode was read at (the prior's grid, or
@@ -262,6 +259,7 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
         if (decision.accepted) event.descriptor = decoder_->parse(event.info, anchor_.has_value());
         commitPrior(decision, event.descriptor.has_value());
         sent_ = event.descriptor ? event.descriptor->frames : 0;
+        members_ = event.descriptor ? sent_ : layout_->members;
         event.kind =
             event.descriptor ? RxEventKind::DescriptorDecoded : RxEventKind::DescriptorLost;
         event.burst_end = burstEnd();

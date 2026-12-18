@@ -77,6 +77,7 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
     next.kind = ReceiverRequest::Kind::AckWindow;
     // The announced end, not the audio's: a burst stopped early (or cut by a fault) is answered
     // where its descriptor said it ends.
+    if (report.first_missing || report.frame_end != report.planned_end) data_tx->partlyAired();
     next.window = data_tx->sent(report.planned_end, settings.keying.input_latency, data_cfo_hz);
     turn_held_until = std::max(turn_held_until, report.planned_end);
     open_turn = ++ack_turn;

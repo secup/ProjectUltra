@@ -100,6 +100,7 @@ class Card : public sim::CardClient {
 struct Watch {
     std::vector<SampleTime> bounds;
     std::vector<std::size_t> members;
+    std::vector<std::size_t> announced;  // each descriptor's: W, or a tail's (link.md, The tail)
     bool sent = false;
     bool received = false;
     // A's Connected, and its first DATA burst's first frame sample on the air (whole bursts only).
@@ -128,13 +129,16 @@ struct Watch {
         sent = sent || event.kind == StationEventKind::FileSent;
         if (event.kind == StationEventKind::Connected && connected < 0) connected = event.at;
         if (event.kind == StationEventKind::FrameSent && event.data_frames > 0 && first_burst < 0)
-            first_burst = event.at - fullBurstSamples(Band::Wide, kRung);
+            first_burst = event.at - dataBurstSamples(Band::Wide, kRung, event.data_frames);
     }
 
     void heard(const StationEvent& event) {
         received = received || event.kind == StationEventKind::FileReceived;
         if (event.kind != StationEventKind::FrameHeard) return;
-        if (event.frame_kind == rx::RxEventKind::DescriptorDecoded) members.push_back(0);
+        if (event.frame_kind == rx::RxEventKind::DescriptorDecoded) {
+            members.push_back(0);
+            announced.push_back(event.data_frames);
+        }
         if (event.frame_kind == rx::RxEventKind::FrameDecoded &&
             event.modulation == rungOfCode(kRung)->modulation && !members.empty())
             ++members.back();
@@ -168,7 +172,8 @@ bool meetsItsDeclarations(const std::vector<std::uint8_t>& file) {
     sim::Air air(configs, pairs, clients, 3);
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
-    Watch watch{.bounds = {a.core.streamedFrameBound()}, .members = {}, .late_keys = {}};
+    Watch watch{
+        .bounds = {a.core.streamedFrameBound()}, .members = {}, .announced = {}, .late_keys = {}};
     const auto began = std::chrono::steady_clock::now();
     while (air.now() < samplesFromSeconds(150.0) && !(watch.sent && watch.received)) {
         air.run(480);
@@ -213,8 +218,10 @@ ThreadedRun runThreaded(const std::vector<std::uint8_t>& file, std::optional<Ren
     sim::Air air(configs, pairs, clients, 3);
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(wire::makeCallsign("W1AW").value_or(wire::Callsign{})));
-    ThreadedRun run{
-        .watch = {.bounds = {a.core.streamedFrameBound()}, .members = {}, .late_keys = {}}};
+    ThreadedRun run{.watch = {.bounds = {a.core.streamedFrameBound()},
+                              .members = {},
+                              .announced = {},
+                              .late_keys = {}}};
     const auto began = std::chrono::steady_clock::now();
     while (air.now() < samplesFromSeconds(150.0) && !(run.watch.sent && run.watch.received)) {
         air.run(480);
@@ -270,9 +277,7 @@ ULTRA_ISOLATED_TEST(aThreadedStallStopsOneBurstAndTheStationLearnsItInRealTime) 
     CHECK(bounds.size() >= 3 && bounds.front() == declared && bounds.back() == declared);
     CHECK(bounds.size() >= 2 && bounds[1] >= 3 * declared);
     // B heard no descriptor of the stopped burst; every burst it heard went whole.
-    CHECK(!run.watch.members.empty());
-    for (const std::size_t m : run.watch.members)
-        CHECK(m == dataWindow(Band::Wide, kRung));
+    CHECK(!run.watch.members.empty() && run.watch.members == run.watch.announced);
     CHECK(run.underruns == 0 && run.dropped == 0);
     checkLateKeys(run.watch);
 }
@@ -294,9 +299,7 @@ ULTRA_ISOLATED_TEST(aStalledLaterMemberLeavesTheBurstOnTime) {
     CHECK(run.watch.first_burst <= run.watch.connected + wire::kMaxAnswerLateness);
     // The stall stopped nothing and moved nothing: one schedule, every burst whole.
     CHECK(run.watch.bounds.front() == declared);
-    CHECK(!run.watch.members.empty());
-    for (const std::size_t m : run.watch.members)
-        CHECK(m == dataWindow(Band::Wide, kRung));
+    CHECK(!run.watch.members.empty() && run.watch.members == run.watch.announced);
     CHECK(run.underruns == 0 && run.dropped == 0);
     checkLateKeys(run.watch);
 }

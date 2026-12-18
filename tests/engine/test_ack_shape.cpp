@@ -223,7 +223,8 @@ ULTRA_TEST(theAckLengthBelongsToTheBurstBeforeTheRecut) {
 }
 
 // Reuse one stream across both changes of length. A silent window expires exactly
-// when the latest word and the receiver's decision lag have passed.
+// when the latest word and the receiver's decision lag have passed: a short file's tail burst
+// (link.md, The tail) may still be answered from where W would have ended, so its late interval's.
 ULTRA_TEST(aSilentAckWindowExpiresOnceAtTheLastPossibleWordEndPlusLag) {
     rx::AckReceiver reader;
     SampleTime at = 0;
@@ -236,8 +237,9 @@ ULTRA_TEST(aSilentAckWindowExpiresOnceAtTheLastPossibleWordEndPlusLag) {
         const auto window = sender.sent(at, kLatency, 0.0);
         const auto code = tx::ackShapeFor(rung).code;
         CHECK(window.code == code);
+        CHECK(window.late.has_value());  // 16 bytes: one frame, a tail burst shorter than W
         reader.expect(window);
-        const SampleTime deadline = window.to +
+        const SampleTime deadline = (window.late ? window.late->to : window.to) +
                                     static_cast<SampleTime>(phy::ackSamples(code.air_bits)) +
                                     reader.decisionLag();
         CHECK(deadline > at);
@@ -280,17 +282,20 @@ ULTRA_TEST(aLostCommandCannotSelectTheShapeOfTheNextReply) {
 namespace {
 
 // Erase a complete reply, including any command it carried. The latest legal start
-// and the transmitted burst's ACK length determine when the peer can hear again.
+// and the transmitted burst's ACK length determine when the peer can hear again: a tail burst's
+// latest start is from where W would have ended (link.md, The tail).
 void miss(DataSender& sender, RungCode sent) {
     const SampleTime ready = sender.peerFreeBound();
     const auto job = sender.nextJob(0);
     CHECK(job && job->rung == sent && job->not_before == ready);
     if (!job) return;
-    const auto end = ready + fullBurstSamples(Band::Wide, sent);
+    const SampleTime burst = dataBurstSamples(Band::Wide, sent, job->frames.size());
+    const auto end = ready + burst;
     const auto window = sender.sent(end, kLatency, 0.0);
     const auto& shape = tx::ackShapeFor(sent);
     CHECK(window.code == shape.code);
-    const SampleTime last = link::replyWindow(end, kSenderDeaf).latest;
+    const SampleTime w_end = end + fullBurstSamples(Band::Wide, sent) - burst;
+    const SampleTime last = link::replyWindow(w_end, kSenderDeaf).latest;
     const auto bound = link::replyNotBefore(last + shape.rendered_samples, kPeerDeaf);
     CHECK(sender.peerFreeBound() == bound);
     CHECK(!sender.answered(rx::AckEvent{}, kLatency));

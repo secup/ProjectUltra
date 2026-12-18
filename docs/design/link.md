@@ -399,7 +399,8 @@ Pure, on seqs, words and sample times: no audio, no waveform.
 
 ## OFDM bursts (M5, agreed with Mac 2026-12-13; measurements pending)
 
-The robust burst's rules carry over: every burst has exactly `W` slots, holes go first, a frame's
+The robust burst's rules carry over: every burst has `W` slots (but a short transfer's last, The
+tail, below), holes go first, a frame's
 content never depends on its slot, leftover slots repeat the oldest unacknowledged frames, the
 tone ACK is the same word. What differs follows from two facts of the OFDM frame (phy.md, OFDM):
 
@@ -496,6 +497,45 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   The cost is CPU: an OFDM member decode is not yet measured (robust: 10-20 ms on one Mac core).
   Gated on the measured P(descriptor lost | anchor heard) on the M5 gate: if it is small, one
   hypothesis (the current rung) may do.
+
+### The tail
+
+- **When.** Once every frame the transfer still owes lies within `W` of the oldest
+  (`ArqSender::tailDue`), the burst carries those m frames and their copies, n slots in all, n
+  in [max(m, f), W]. The floor f is `engine::tailFloor`: 5 on the wideband OFDM rungs, where the
+  receiver's last verdict meets its answer's deadline from five members (rx.md: four missed it by
+  6,311 samples, five left 54,745); `W` elsewhere (a robust burst has no descriptor to announce
+  n; the 500 Hz floor is not measured, and its `W` is 2). The copies go round-robin, oldest
+  first (A B C A B C ...), so a piece's copies sit as far apart as the burst allows.
+- **n.** The one minimising B(n) + P(n) x R (`link::tailSlots`; ties go to fewer slots): B the
+  burst's air at n slots, R another round (a burst at the floor, the ACK at the rung, both
+  stations' deaf-afters, two reply guards and the 72,000-sample answer envelope), P the chance
+  some piece is lost in every copy.
+- **P, assumption [C]: member losses along a burst are a first-order two-state chain.** p the
+  chance a member is lost, q the chance it is lost when the member before it was. Then
+  P(lost d slots later | lost) = p + (1 - p) x l^d with l = (q - p) / (1 - p), so adjacent
+  copies share a fade and distant ones tend to p. P is exact for the chain (`link::tailLoss`: a
+  pass over the slots carrying the last slot's state and the set of pieces kept). On a flat
+  channel q = p and P is the independent product. Mac's ITU Good 20 dB demos (100 B, one piece
+  in 13 copies, five seeds) lost members in runs of 3-11 (4-14 s, the channel's coherence time):
+  p = 22/65 = 0.34, q = 17/20 = 0.85. Five adjacent copies are then all lost with
+  0.34 x 0.85^4 = 0.18, where independence says 0.34^5 = 0.0045. Acceptance (M5 matrix, Good and
+  Moderate): how often a tail piece is lost in every copy, against the chain's P. No
+  correlation model beyond the first order.
+- **p and q are the session's own** (`link::MemberLoss`, counted in `SenderTurns`). Each usable
+  answer at the sender's rung counts the burst's slots whose frame went once in it: lost if the
+  transfer still owes the frame once the answer is applied; q from neighbouring pairs of such
+  slots. A copied slot says nothing about its own loss. The prior is the operating point's: a
+  rung runs where its decode odds are 9 (rate's x50 + width ln 9), so p0 = q0 = 1/10, each
+  weighted as `W` observations, one burst, the controller's unit of evidence. A rung change
+  resets both. No call into rate.
+- **The answer.** A receiver that decodes the descriptor reads n members and answers from the
+  n end. One that lost it reads all `W` places (Descriptor lost, anchor heard) and answers from
+  where `W` would have ended. So for a tail burst with n < W the sender searches two intervals
+  (`rx::AckWindow::late`): the n end's reply window, then the `W` end's, the second only if the
+  first's decision fails; the gap between them is never searched (rx.md). One miss is charged,
+  at the late window's event, and the peer is free only past its latest start
+  (`SenderTurns::sent(end, w_end)`).
 
 ### Rung changes and crossings
 

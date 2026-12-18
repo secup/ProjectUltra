@@ -134,7 +134,7 @@ class OfdmBurstReader {
     // further read beside the burst must leave on time (rx.md, Read budget).
     Reservation pending() const;
     // Its events' evidence.start (the anchor's first sample, or a chirpless burst's descriptor's)
-    // and burst_end: the burst's last place's end.
+    // and burst_end: its last member's end, the decoded descriptor's count or else the window's.
     SampleTime burstStart() const;
     SampleTime burstEnd() const;
     // Once done: what the burst teaches the path's CFO tracker (sync.md, the CFO tracker). An
@@ -166,7 +166,11 @@ class OfdmBurstReader {
     std::size_t delay_;
     std::optional<RungCode> rung_;  // unset while reading the descriptor
     std::size_t member_ = 0;
-    std::size_t sent_ = 0;      // the members the decoded descriptor announced; 0 without one
+    std::size_t sent_ = 0;  // the members the decoded descriptor announced; 0 without one
+    // The members the burst holds: its decoded descriptor's count (a short transfer's tail sends
+    // fewer than the window, link.md), else the expectation's window, whose end a sender of a
+    // short burst also listens at (rx.md, OFDM bursts: the burst's length).
+    std::size_t members_ = layout_->members;
     double frame_start_ = 0.0;  // the frame being read's first sample, for the pool
     double channel_snr_db_ = kOfdmNaN;
     std::optional<OfdmFrameReader> reader_;

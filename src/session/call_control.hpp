@@ -178,6 +178,9 @@ struct DataSetup {
     SampleTime peer_frame_start;
     // The call's keys (CallControl::keys): its DATA and ACKs are sealed to the callee's callsign.
     CallKeys keys;
+    // A measurement's OFDM window cap (engine::StationSettings::ofdm_window_cap): the engine sets
+    // it on the setup it builds the call's data from; session leaves it unset.
+    std::optional<std::size_t> ofdm_window_cap = std::nullopt;
 };
 
 // Reports arrive in the order jobs were taken, exactly once each (audio::Playout's order). A report
