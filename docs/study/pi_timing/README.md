@@ -19,6 +19,7 @@ x 1.6, the throttled clock's ratio (2.4 GHz to 1.5 GHz), at 48 samples a ms, rou
 | 16-FSK `read`, `pass` | ef5d4757, `robust_fer` | `fsk16/` | robust_fer's own longest push (`tools/robust_fer/frame.cpp`); the build variants come from `pi_patch.py`. |
 | DQPSK `read`, `pass` | 6ec79d2f, `robust_fer` | `dqpsk/` | The same, at rung 3. |
 | spread `read`, `pass` | 3eb99138, `robust_fer` | `spread/` | The same, with `--modem spread` at rung 1. |
+| render (no row: a verdict, engine.md) | c2314649, `render_bound` | `render/` | `pi_render_run.sh` runs four loaded instances of 50 seeds each from 75601 (vcgencmd every 10 s); `merge.py --registered 75601-75650,75651-75700,75701-75750,75751-75800 out_*.md` takes each case's worst over the four and its R. The runner exits non-zero unless every worker returned 0 and no throttle flag was set, and merge.py refuses any output that is not complete (each registered interval once, one row per case, the zero-mismatch footer; `test_merge.py`, CTest `pi_render_merge`; Codex on #351). |
 
 **OFDM.** `cold_points.sh` is the first, cold survey (100 frames a point, the tool's default
 seed). The rows come from the loaded run, which was typed by hand and is recorded here exactly.

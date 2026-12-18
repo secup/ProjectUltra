@@ -508,6 +508,15 @@ foreach(suite IN ITEMS SweepPlan SweepPaths SweepAudit WholeCalls)
 endforeach()
 add_test(NAME transfer_sweep_paired_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
+# The Pi render timing's merge refuses an incomplete run (docs/study/pi_timing, Codex on #351).
+add_test(NAME pi_render_merge
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/docs/study/pi_timing/render/test_merge.py)
+# The Pi runner against stand-in tools: it is a bash script, so where bash runs it.
+if(UNIX)
+  add_test(NAME pi_render_runner
+           COMMAND ${Python3_EXECUTABLE} -I -B
+                   ${CMAKE_SOURCE_DIR}/docs/study/pi_timing/render/test_pi_render_run.py)
+endif()
 
 # Robust DATA and call frames against the channel SNR through the production path, on the sweeps'
 # scale (docs/design/tools.md).
