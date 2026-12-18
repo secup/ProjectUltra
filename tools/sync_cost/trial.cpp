@@ -15,12 +15,16 @@
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
 #include "sync/burst_places.hpp"
+#include "sync/lts_search.hpp"
+#include "sync/lts_window_scan.hpp"
 #include "sync_cost/cpu.hpp"
 #include "sync_cost/noise.hpp"
 #include "tx/band_filter.hpp"
 #include "tx/ofdm_air.hpp"
+#include "tx/ofdm_burst.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
+#include "wire/reply_timing.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::synccost {
@@ -127,13 +131,22 @@ struct Recording {
     double filter_delay;
 };
 
+// S7: the starts of the reply window rx searches (link::replyWindow at the protocol's answer
+// envelope), inclusive.
+constexpr auto kReplyStarts =
+    static_cast<std::size_t>(2 * wire::kReplyGuard + wire::kMaxAnswerLateness + 1);
+
 // The receiver and transmitter analytic filters match the frame reader fixture.
-// Keep at least a symbol of lead and tail for the filters and the card resampler.
+// Keep at least a symbol of lead and tail for the filters and the card resampler. A chirpless
+// frame (S7) comes after a whole reply window of noise, at its latest start, and the window after
+// the context the search reads before it: every false candidate the window can make precedes it.
 Recording render(const Setup& setup, const tx::OfdmKeyDown& job, double sigma, sim::Random random) {
     constexpr dsp::AnalyticDesign kDesign{.transition_hz = 100.0, .stopband_db = 60.0};
     dsp::AnalyticFilter tx_filter(kDesign, kSampleRateHz);
     dsp::AnalyticFilter rx_filter(kDesign, kSampleRateHz);
-    const auto lead = phy::symbolSamples(setup.geometry);
+    const std::size_t symbol = phy::symbolSamples(setup.geometry);
+    const std::size_t lead =
+        setup.acquire == Acquire::Structure ? kReplyStarts + 5 * symbol : symbol;
     std::vector<float> played(lead, 0.0F);
     played.insert(played.end(), job.samples.begin(), job.samples.end());
     played.resize(played.size() + lead + tx_filter.delaySamples() + rx_filter.delaySamples());
@@ -195,6 +208,45 @@ std::vector<Lock> acquire(const Recording& recording, const phy::OfdmGeometry& g
     return locks;
 }
 
+// S7: every LTS pair the search finds in the reply window rx would search, earliest first, each an
+// origin at the prior's CFO (the true dial off by the registered error) on a cold clock, as the
+// chirp arm's. The window is the receiver's own (its filter's delay and its clock): it ends at the
+// frame's first arrival, the latest legal start, and the search reads the design delay past it
+// for the peaks that place an origin there (Codex on #357). The reader's phantom bound stays the
+// chirp's.
+std::vector<Lock> acquireStructure(const Recording& recording, const Setup& setup) {
+    const sync::LtsSearch search(setup.geometry, kReplyStarts);
+    const double rho = 1.0 + fractionFromPpm(setup.clock_ppm);
+    const double prior = setup.dial_hz / rho + setup.prior_error_hz;
+    const auto to = static_cast<SampleTime>(std::lround(recording.frame));
+    sync::LtsWindowScan scan(search, to - static_cast<SampleTime>(kReplyStarts) + 1, to);
+    if (scan.keepFrom() < 0) throw std::logic_error("sync_cost: the window's context is cut");
+    std::vector<sync::LtsCandidate> found;
+    scan.advance(recording.analytic, 0, prior, found);
+    if (!scan.complete()) throw std::logic_error("sync_cost: the recording ends inside the window");
+    std::vector<Lock> locks;
+    locks.reserve(found.size());
+    for (const sync::LtsCandidate& c : found)
+        locks.push_back(
+            {originOf(setup.geometry, static_cast<double>(c.origin), 1.0, prior), setup.order});
+    return locks;
+}
+
+// The frame on the air: after its dual chirp, or alone for a chirpless burst's frame (S7).
+tx::OfdmKeyDown keyDown(const Setup& setup, const phy::OfdmTables& tables,
+                        std::span<const std::uint8_t> air, std::span<const float> taps) {
+    const tx::OfdmAirSettings settings =
+        setup.station ? tx::ofdmAirSettings(setup.geometry, setup.rung.code, 1.0)
+                      : tx::OfdmAirSettings{.peak = 1.0, .control = setup.control, .taps = taps};
+    if (setup.acquire == Acquire::Chirp) return tx::ofdmKeyDown(tables, air, setup.order, settings);
+    tx::OfdmFrameOnAir frame = tx::ofdmFrameOnAir(tables, air, settings);
+    return {.samples = std::move(frame.samples),
+            .chirp_start = frame.frame_start,
+            .frame_start = frame.frame_start,
+            .frame_samples = frame.frame_samples,
+            .chirp_amplitude = 0.0};
+}
+
 phy::OfdmTables tablesFor(const Setup& setup) {
     const auto shape =
         phy::ofdmShape(setup.geometry, setup.rung.code, rx::ofdmDataCode(setup.rung).air_bits);
@@ -238,25 +290,51 @@ Trial Runner::run(std::uint64_t seed, double snr_db) {
     const auto block = blockFor(codec_, random.child("data"));
     std::vector<std::uint8_t> air(codec_.spec().air_bits / 8);
     codec_.encode(block, air);
-    const auto job = tx::ofdmKeyDown(tables_, air, setup_.order, {1.0, setup_.control, taps_});
+    const auto job = keyDown(setup_, tables_, air, taps_);
     const double sigma = sim::noiseSigmaForSnr(snr_db, 1.0);
     const Recording recording = render(setup_, job, sigma, random);
     const double rho = 1.0 + fractionFromPpm(setup_.clock_ppm);
     const auto known = originOf(setup_.geometry, recording.frame, rho, setup_.dial_hz / rho);
-    const auto spacing =
-        static_cast<double>(sync::sweepSpacingSamples(sync::ofdmChirp(setup_.geometry)));
+    // A chirp's companions sit a sweep spacing off; a structure candidate's ghosts a symbol off,
+    // with no chirp spacing to undo.
+    const bool structure = setup_.acquire == Acquire::Structure;
+    const double spacing =
+        structure
+            ? static_cast<double>(phy::symbolSamples(setup_.geometry))
+            : static_cast<double>(sync::sweepSpacingSamples(sync::ofdmChirp(setup_.geometry)));
     const Truth truth{{known, setup_.order},
                       block,
                       static_cast<double>(setup_.geometry.cp_samples) * rho,
                       spacing * rho,
-                      spacing * (rho - 1.0)};
+                      structure ? 0.0 : spacing * (rho - 1.0)};
     const double start = cpuSeconds();
-    const auto locks = acquire(recording, setup_.geometry);
+    const auto locks =
+        structure ? acquireStructure(recording, setup_) : acquire(recording, setup_.geometry);
     const double search = cpuSeconds() - start;
-    Arm acquired = read(recording.analytic, truth, locks);
+    Arm acquired = structure ? readInOrder(recording.analytic, truth, locks)
+                             : read(recording.analytic, truth, locks);
     acquired.seconds += search;
     const Arm handed = read(recording.analytic, truth, std::span(&truth.sent, 1));
     return {acquired, handed, extras(truth, locks), dataSnr(tables_, air, job, sigma)};
+}
+
+// rx's rule for structure candidates (rx.md, OFDM bursts without the anchor): each read in
+// airtime order until one is accepted. Not found at all is a miss; only candidates away from the
+// frame, a wrong lock; the frame's own candidate refused, a decode failure.
+Arm Runner::readInOrder(std::span<const dsp::Complex> stream, const Truth& truth,
+                        std::span<const Lock> locks) {
+    Arm total{};
+    bool found = false;
+    for (const Lock& lock : locks) {
+        Arm arm = read(stream, truth, std::span(&lock, 1));
+        arm.attempts += total.attempts;
+        arm.seconds += total.seconds;
+        if (arm.result == Result::Success || arm.result == Result::WrongAccept) return arm;
+        found = found || arm.result == Result::DecodeFailure;
+        total = arm;
+    }
+    if (!locks.empty()) total.result = found ? Result::DecodeFailure : Result::WrongLock;
+    return total;
 }
 
 }  // namespace ultra::synccost

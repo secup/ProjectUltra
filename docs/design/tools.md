@@ -1633,10 +1633,19 @@ sync_cost --rung 13 --geometry wide --order down-up --fading good --snr-db 22,27
 
 - Select `--geometry wide|narrow`, `--order down-up|up-down` and
   `--fading good|moderate|poor|awgn`. The first choice in each list is the default.
+- `--acquire structure [--prior-error-hz E]` (S7, `docs/study/s7_structure`): the frame goes alone,
+  with no chirp, after a whole reply window of noise (`wire::kMaxAnswerLateness`, its latest start),
+  and the acquired arm finds it with `sync::LtsSearch` at the prior the call's CFO tracker would
+  hold, the true dial off by E (|E| <= 10 Hz, inside the LTS pair's unambiguous range at 500 Hz),
+  reading the candidates in airtime order until one is accepted, as rx does. No candidate is a
+  miss; only candidates away from the frame, a wrong lock. Companions are a structure candidate's
+  ghosts, a symbol off. The outcomes columns `acquire` and `prior_error_hz` name the arm.
   The default dial is +7.3 Hz (range ±100), clock offset 0 ppm (±200), first seed 1
   and count 200. Use `--dial-hz`, `--clock-ppm`, `--seed` and `--frames` to vary them.
 - Give the clip ratio and integer passes with `--tx-clip ratio,passes` for unit data
   gain or use `--tx-clip off` for zero passes. Both paths apply the same band filter.
+  `--tx-clip station` renders each rung as the station sends it (`tx::ofdmAirSettings` at unit
+  peak: its held clip and final limit); the outcomes' `final_limit` is 0 otherwise.
 - Levels run in ascending order with the same consecutive seeds at every level.
   Average data Es/N0 in linear units. The two rows give each arm's correct blocks
   over transmissions and its extra events. `--outcomes FILE` appends one line per
