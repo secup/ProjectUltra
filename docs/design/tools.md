@@ -1048,10 +1048,11 @@ announced length, exact delivery, no underrun, no retry and both reply deadlines
 descriptor loss separately at full and capped windows, including the later ACK window and
 held teardown. A clean capped burst alone cannot qualify a shorter production tail.
 
-Run the evaluation with `--arm commands --rung auto --seed 79501 --seeds 64 --timeout-s 1800`,
-wideband, A calling B, PTT, peak 0.5, zero dial and card offsets, equal SNR both ways and
-constant levels. Each window covers 16,384 and 65,536 bytes on AWGN, Good and Moderate at
-10 and 20 dB and Poor at 15 dB. Leave the reference uncapped. Set `--ofdm-window 8` or
+Run the evaluation with `--arm commands --rung auto --seed 79501 --seeds 64 --timeout-s 1800`
+and `--timeline 1`. Use wideband, A calling B, PTT, peak 0.5, zero dial and card offsets,
+equal SNR both ways and constant levels. Each window covers 16,384 and 65,536 bytes on
+AWGN, Good and Moderate at 10 and 20 dB and Poor at 15 dB. Leave the reference uncapped.
+Set `--ofdm-window 8` or
 `--ofdm-window 4` on the other arms. Run 4 only with prior timing clearance on the pinned build.
 
 ```text
@@ -1063,6 +1064,16 @@ The scorer finds every pair of `summary.csv` and `calls.csv` under each input tr
 requires the exact 14 cells, all 64 seeds per cell and clean audits. It shares the paired
 reader, varying only `ofdm_window`. Each call's first burst must agree with its own pick.
 Different windows can change the automatic pick through the full-turn rate.
+
+Each invocation directory must contain exactly the two tables and the `CELL-SEED.csv`
+and `timeline-CELL-SEED.csv` pair for every call. Keep other CSVs outside that directory.
+The scorer checks connection time, DATA rungs, sender transfer span, delivery verdicts
+and elapsed time against the station events, including the full timeout for an unfinished
+call. The air slices must tile that duration, reproduce the cell's audit category totals
+and agree with the station's DATA end samples and rungs. Zero credit alongside two success
+verdicts stops the comparison. Investigate any file mismatch in the sweep itself.
+The trace filenames carry the seed. Their contents omit both seed and file hash, so the
+scorer cannot detect exchanges with identical observations or independently verify bytes.
 
 - `pairs.csv` gives each transfer's speed (8 × file bytes / `transfer_s`, zero on failure)
   and the natural log of candidate speed divided by reference speed on joint deliveries only.

@@ -4,6 +4,7 @@ Run window_study.py W13 W8 W4|timing-ineligible NEW_DIRECTORY.
 Each input tree holds the sweep directories for one effective window.
 """
 
+from collections import Counter
 import csv
 from functools import lru_cache
 import math
@@ -14,8 +15,10 @@ from typing import NamedTuple, Optional
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_call_pair import check_totals  # noqa: E402
-from paired_calls import load, match, require, short_attempts, write  # noqa: E402
+from check_call_pair import (card_rates, check_delivery, check_start, check_totals,  # noqa: E402
+                             check_transfer, verdict_time)
+from paired_calls import (CATEGORIES, air_samples, audit_status, load, match, require,  # noqa: E402
+                          rows, short_attempts, write)
 
 
 # Wideband study plan (tools.md). The probe seeds never enter inference.
@@ -26,6 +29,14 @@ CELLS = frozenset((channel, snr, size) for size in (16384, 65536)
                   for snr in ((15,) if channel == "poor" else (10, 20)))
 ALPHA = 0.05 / 2  # Two challengers, including a timing-ineligible one.
 CELL_FLOOR = -0.03  # Strict lower limit on the mean log speed ratio in every cell.
+SAMPLE_RATE = 48000  # Simulator air clock. The registered plan has two synchronous cards.
+# The public station events in transfer_sweep/trace.cpp and DATA charges in air_cost.cpp.
+EVENTS = frozenset("""
+    calling connected call_failed disconnected sent decoded failed descriptor descriptor_lost
+    file_sent file_received transfer_failed ack_answered ack_missed ack_rejected ack_late
+    data_sent control_sent peer_identified render_late duty_exceeded duty_cleared key_down_too_long
+""".split())
+DATA = {"data_head", "duplicate", "useful", "redundant", "refused", "deaf", "lost"}
 
 
 def student_tail(t, df):
@@ -69,7 +80,7 @@ def check_plan(cell, window):
     require(short_attempts(summary) == (0, 0), f"short attempts outside window plan at {key}")
     expected = dict(geometry="wide", direction="ab", trace="station_only", initial_rung="auto",
                     level_ab="none", level_ba="none", keying="ptt", policy="provisional",
-                    ofdm_window=str(window), timeout_samples=str(TIMEOUT_S * 48000))
+                    ofdm_window=str(window), timeout_samples=str(TIMEOUT_S * SAMPLE_RATE))
     for name, value in expected.items():
         require(summary[name] == value, f"wrong {name} at {key}")
     require(float(summary["peak"]) == 0.5 and float(summary["clock_ppm"]) == 0 and
@@ -86,18 +97,135 @@ def check_plan(cell, window):
                 f"unknown transmitted rung at {key}, seed {seed}")
     records = [calls[seed].record for seed in SEEDS]
     check_totals(summary, records, math.fsum(v.elapsed_s for v in calls.values()))
+    require(audit_status(summary, (v.elapsed_s for v in calls.values())) == "clean",
+            "window study requires audited calls")
     return key
 
 
+def station_events(path):
+    # trace.cpp's station_only records. Poll order need not be sample order across cards.
+    events = list(rows(path))
+    seen = Counter()
+    connected = {}
+    for event in events:
+        at = int(event["sample"])
+        station, kind = event["station"], event["event"]
+        require(station in ("A", "B") and kind in EVENTS and at >= 0 and
+                not any(event[k] for k in ("epoch", "file_begin", "file_end")),
+                path.name + " invalid station event")
+        require(bool(event["rung"]) == (kind in ("data_sent", "descriptor")),
+                path.name + " invalid station rung")
+        seen[station, kind] += 1
+        if kind in ("calling", "call_failed", "file_sent", "data_sent"):
+            require(station == "A", path.name + " wrong sender")
+        if kind == "file_received":
+            require(station == "B", path.name + " wrong receiver")
+        if kind == "connected":
+            require(station not in connected, path.name + " duplicate connection")
+            connected[station] = at
+        if kind == "disconnected":
+            connected.pop(station, None)
+        if kind in ("file_sent", "file_received", "data_sent"):
+            require(station in connected and connected[station] < at,
+                    path.name + " transfer without connection")
+        if kind in ("file_sent", "file_received", "transfer_failed", "call_failed", "calling"):
+            require(seen[station, kind] == 1, path.name + " duplicate " + kind)
+    require(seen["A", "calling"] == 1 and seen["A", "connected"] + seen["A", "call_failed"] <= 1,
+            path.name + " missing or duplicate setup")
+    for station, end in (("A", "file_sent"), ("B", "file_received")):
+        require(seen[station, end] + seen[station, "transfer_failed"] +
+                seen[station, "call_failed"] <= 1, path.name + " contradictory verdicts")
+    return events
+
+
+def check_station(path, call):
+    name, record = path.name, call.record
+    events = station_events(path)
+    rates = card_rates(0)
+    check_start(events, record, "A", rates, name)
+    credit = int(record["delivered_bytes"])
+    check_delivery(events, credit, "A", name)
+    check_transfer(events, record, "A", rates, name)
+    kinds = {e["event"] for e in events}
+    require(credit or not {"file_received", "file_sent"}.issubset(kinds),
+            name + " zero credit despite delivery verdicts")
+    end = verdict_time(events, rates, "A")
+    expected = TIMEOUT_S * SAMPLE_RATE if end is None else end
+    require(abs(call.elapsed_s * SAMPLE_RATE - expected) < 0.5, name + " wrong elapsed time")
+    bursts = [(int(e["sample"]), e["rung"]) for e in events if e["event"] == "data_sent"]
+    counts = Counter(rung for _, rung in bursts)
+    reported = {r: int(n) for r, n in (x.split("=") for x in record["sent_rungs"].split())}
+    require(counts == reported, name + " wrong DATA histogram")
+    return bursts
+
+
+def check_timeline(path, elapsed, bursts, totals):
+    # The zero-offset cards report DATA ends on the same clock as the air slices.
+    # Several member and radio slices can describe a single burst.
+    end, rung = 0, ""
+    observed = []
+    for row in rows(path):
+        start, stop = int(row["start"]), int(row["end"])
+        category = row["category"]
+        require(start == end and start < stop <= elapsed and category in CATEGORIES and
+                row["station"] in ("", "A", "B", "AB") and row["detail"] and
+                row["kind"] in ("", "control", "DATA", "ACK") and
+                bool(row["rung"]) == (row["kind"] == "DATA"),
+                path.name + " invalid air slice")
+        data = category in DATA
+        require(data == (row["kind"] == "DATA" and category != "late"),
+                path.name + " wrong DATA category")
+        if rung and not data:
+            observed.append((end, rung))
+        if data:
+            require(row["station"] == "A" and row["rung"] and (not rung or rung == row["rung"]),
+                    path.name + " invalid DATA")
+        end, rung = stop, row["rung"] if data else ""
+        totals[category] += stop - start
+    require(end == elapsed, path.name + " incomplete timeline")
+    if rung:
+        observed.append((end, rung))
+    require(observed == bursts, path.name + " DATA differs from station log")
+
+
+def check_evidence(folder, cell):
+    index, summary, calls = cell
+    totals = Counter()
+    for seed, call in calls.items():
+        path = folder / f"{index}-{seed}.csv"
+        bursts = check_station(path, call)
+        check_timeline(folder / ("timeline-" + path.name), air_samples(call.elapsed_s),
+                       bursts, totals)
+    for category in CATEGORIES:
+        require(totals[category] == int(summary[f"audit_{category}_samples"]),
+                f"{folder} cell {index} inconsistent {category} airtime")
+
+
 def load_window(root, window):
-    folders = {p.parent for p in root.rglob("summary.csv")}
-    require(folders == {p.parent for p in root.rglob("calls.csv")}, "incomplete sweep")
+    folders = {}
+    for path in root.rglob("*.csv"):
+        if path.is_file():
+            folders.setdefault(path.parent, set()).add(path.name)
     cells = {}
-    for folder in sorted(folders):
-        for cell in load(folder, "commands").values():
+    tables = {"summary.csv", "calls.csv"}
+    for folder, actual in sorted(folders.items()):
+        if not tables.intersection(actual):
+            require(not any(name.startswith("timeline-") or name.split("-")[0].isdecimal()
+                            for name in actual), f"{folder} orphaned traces")
+            continue
+        require(tables <= actual, f"{folder} incomplete sweep")
+        sweep = load(folder, "commands")
+        expected = tables.copy()
+        for cell in sweep.values():
             key = check_plan(cell, window)
             require(key not in cells, f"duplicate window cell {key}")
             cells[key] = cell
+            for seed in SEEDS:
+                expected.update((f"{cell[0]}-{seed}.csv", f"timeline-{cell[0]}-{seed}.csv"))
+        difference = expected ^ actual
+        require(not difference, f"{folder} missing or stale trace: {min(difference, default='')}")
+        for cell in sweep.values():
+            check_evidence(folder, cell)
     require(cells.keys() == CELLS, f"incomplete window {window} grid")
     return cells
 

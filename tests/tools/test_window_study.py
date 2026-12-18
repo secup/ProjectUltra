@@ -7,6 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,12 +26,35 @@ def call(cell, seed, window, gain):
     pick = 4 if window == 13 else 5
     speed = 1024 * math.exp(gain) if sent else 0
     size = cell["file_bytes"] if sent else 0
+    span = 8 * size / speed if sent else 0
     return dict(cell=0, arm="commands", policy="provisional", geometry="wide",
                 snr_db=cell["snr_db"], snr_ba_db=cell["snr_db"], direction="ab",
                 level_ab="none", level_ba="none", level_trace="none", seed=seed,
-                elapsed_s=1000, connect_s=1 if sent else "", delivered_bytes=size,
-                transfer_s=8 * size / speed if sent else "", picked_rung=pick if sent else "",
+                elapsed_s=1000, connect_s=1000 - span if sent else "", delivered_bytes=size,
+                transfer_s=span if sent else "", picked_rung=pick if sent else "",
                 first_sent_rung=pick if sent else "", sent_rungs=f"{pick}=1" if sent else "")
+
+
+def traces(folder, record):
+    seed = record["seed"]
+    name = f"0-{seed}.csv"
+    station = "sample,station,event,rung,epoch,file_begin,file_end\n0,A,calling,,,,\n"
+    timeline = "start,end,station,category,kind,rung,detail\n"
+    if record["delivered_bytes"]:
+        rung = record["picked_rung"]
+        up = round(record["connect_s"] * 48000)
+        # Seed-specific DATA ends expose interchanged logs even for identical rates.
+        end = up + seed
+        station += (f"{up - 50},B,connected,,,,\n{up},A,connected,,,,\n"
+                    f"{end},A,data_sent,{rung},,,\n47999900,B,file_received,,,,\n"
+                    "48000000,A,file_sent,,,,\n")
+        timeline += (f"0,{end - 100},,listen,,,-\n{end - 100},{end},A,useful,DATA,{rung},turn=1\n"
+                     f"{end},48000000,,listen,,,-\n")
+    else:
+        station += "48000000,A,call_failed,,,,\n"
+        timeline += "0,48000000,,listen,,,-\n"
+    (folder / name).write_text(station, encoding="utf-8")
+    (folder / ("timeline-" + name)).write_text(timeline, encoding="utf-8")
 
 
 def sweep(folder, key, window, gain):
@@ -51,7 +75,12 @@ def sweep(folder, key, window, gain):
                    failures=failed, transfer_bps=bits / transfer if delivered else "")
     write(folder / "summary.csv", [summary])
     write(folder / "calls.csv", logs if window == 13 else logs[::-1])
-    audited(folder)
+    summary, = audited(folder)
+    summary["audit_useful_samples"] = 100 * len(delivered)
+    summary["audit_listen_samples"] -= summary["audit_useful_samples"]
+    write(folder / "summary.csv", [summary])
+    for record in logs:
+        traces(folder, record)
 
 
 def varied(key, seed):
@@ -63,7 +92,9 @@ def build(folder, window, gain):
     for channel in ("awgn", "good", "moderate", "poor"):
         for snr in ([15] if channel == "poor" else [10, 20]):
             for size in [16384, 65536]:
-                sweep(folder / f"{channel}-{snr}-{size}", (channel, snr, size), window, gain)
+                key = (channel, snr, size)
+                if key in study.CELLS:
+                    sweep(folder / f"{channel}-{snr}-{size}", key, window, gain)
 
 
 class Statistics(unittest.TestCase):
@@ -105,24 +136,42 @@ class Statistics(unittest.TestCase):
 
 
 class WindowStudy(unittest.TestCase):
+    full_grid = False
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.ref, self.eight, self.four, self.out = [Path(temp.name) / name
                                                     for name in ("w13", "w8", "w4", "result")]
+        # Cover the full grid through the CLI once. Keep two cells for focused checks
+        # to avoid creating several thousand files per mutation on Windows.
+        if not self.full_grid:
+            plan = patch.object(study, "CELLS", {SAMPLE, ("poor", 15, 65536)})
+            plan.start()
+            self.addCleanup(plan.stop)
         build(self.ref, 13, lambda key, seed: 0.0)
 
     def compare(self, four="timing-ineligible"):
-        program = Path(__file__).with_name("window_study.py")
-        result = subprocess.run([sys.executable, "-I", "-B", program, self.ref, self.eight,
-                                 four, self.out], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        study.study(self.ref, self.eight, Path(four), self.out)
         return read(self.out / "decision.csv")
+
+    def refuse(self, problem):
+        with self.assertRaisesRegex(ValueError, problem):
+            study.study(self.ref, self.eight, Path("timing-ineligible"), self.out)
+        self.assertFalse(self.out.exists())
+
+
+class FullGrid(WindowStudy):
+    full_grid = True
 
     def test_shared_seed_uncertainty_and_tie(self):
         build(self.eight, 8, varied)
         build(self.four, 4, varied)
-        decisions = self.compare(self.four)
+        program = Path(__file__).with_name("window_study.py")
+        result = subprocess.run([sys.executable, "-I", "-B", program, self.ref, self.eight,
+                                 self.four, self.out], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        decisions = read(self.out / "decision.csv")
         self.assertEqual(len(decisions), 2)
         cells = read(self.out / "cells.csv")
         self.assertEqual(len(cells), 28)
@@ -134,6 +183,8 @@ class WindowStudy(unittest.TestCase):
             self.assertAlmostEqual(float(row["lower"]), 0.1 - 1.998341 * 0.02 / math.sqrt(63))
         self.assertEqual([r["selected_window"] for r in decisions], ["4", "4"])
 
+
+class Decisions(WindowStudy):
     def test_mixed_outcomes_and_timing_ineligible_arm(self):
         self.ref = self.ref.with_name("reference-with-failures")
         build(self.ref, 13, lambda key, seed: None if key == SAMPLE and seed < 79503 else 0.0)
@@ -218,10 +269,99 @@ class WindowStudy(unittest.TestCase):
         shutil.copytree(folder, self.eight / "extra")
         self.refuse("duplicate window cell")
 
-    def refuse(self, problem):
-        with self.assertRaisesRegex(ValueError, problem):
-            study.study(self.ref, self.eight, Path("timing-ineligible"), self.out)
-        self.assertFalse(self.out.exists())
+
+class Evidence(WindowStudy):
+    def setUp(self):
+        super().setUp()
+        self.folder = self.ref / "good-10-16384"
+        self.log = self.folder / "0-79501.csv"
+        self.air = self.folder / "timeline-0-79501.csv"
+
+    def test_refuse_missing_stale_and_swapped_logs(self):
+        for path in (self.log, self.air):
+            original = path.read_bytes()
+            path.unlink()
+            self.refuse("missing or stale")
+            other = path.with_name(path.name.replace("79501", "79502"))
+            path.write_bytes(other.read_bytes())
+            other.write_bytes(original)
+            self.refuse("DATA differs")
+            other.write_bytes(path.read_bytes())
+            path.write_bytes(original)
+            extra = path.with_name(path.name.replace("79501", "79401"))
+            extra.write_bytes(original)
+            self.refuse("missing or stale")
+            extra.unlink()
+
+    def test_require_the_stations_to_back_the_report(self):
+        original = read(self.log)
+        for kind, field, value, problem in (
+                ("file_sent", "sample", 47999998, "transfer span"),
+                ("connected", "sample", 0, "connection time"),
+                ("file_received", "station", "A", "wrong receiver"),
+                ("data_sent", "rung", "5", "first DATA rung"),
+                ("file_received", "event", "transfer_failed", "unconfirmed delivery")):
+            with self.subTest(kind=kind, field=field):
+                write(self.log, [dict(e, **{field: value}) if e["event"] == kind else e
+                                 for e in original])
+                self.refuse(problem)
+        write(self.log, original[:-1])
+        self.refuse("unconfirmed delivery")
+        write(self.log, original + [original[-1]])
+        self.refuse("duplicate file_sent")
+        write(self.log, original + [original[3]])
+        self.refuse("DATA histogram")
+        self.log.write_text("", encoding="utf-8")
+        self.refuse("missing or duplicate setup")
+
+    def test_require_a_complete_consistent_timeline(self):
+        a, b, c = read(self.air)
+        # Splits at a member or clipping edge still describe just one DATA burst.
+        middle = int(b["start"]) + 50
+        write(self.air, [a, dict(b, end=middle, category="data_head"), dict(b, start=middle), c])
+        totals = {category: 0 for category in study.CATEGORIES}
+        study.check_timeline(self.air, 48000000, [(int(b["end"]), "4")], totals)
+        self.assertEqual((totals["data_head"], totals["useful"]), (50, 50))
+        for rows, problem in (([a, b], "incomplete timeline"), ([a, b, b, c], "invalid air"),
+                              ([a, dict(b, rung="6"), c], "DATA differs"),
+                              ([a, b, dict(c, category="dead")], "inconsistent listen")):
+            with self.subTest(problem=problem):
+                write(self.air, rows)
+                self.refuse(problem)
+        self.air.write_text("", encoding="utf-8")
+        self.refuse("incomplete timeline")
+
+    def test_receiver_delivery_alone_gets_no_credit(self):
+        # A loses the last ACK. End the call at A's later failure or, without it, at timeout.
+        events = read(self.log)
+        _, _, calls = next(iter(study.load(self.folder, "commands").values()))
+        original = calls[79501]
+        bursts = study.check_station(self.log, original)
+        for terminal, elapsed in (([dict(events[-1], event="transfer_failed")], 1000),
+                                  ([], 1800)):
+            write(self.log, events[:-1] + terminal)
+            record = dict(original.record, delivered_bytes="0", transfer_s="", elapsed_s=str(elapsed))
+            call = original._replace(record=record, elapsed_s=elapsed)
+            self.assertEqual(study.check_station(self.log, call), bursts)
+
+    def test_failure_needs_its_verdict_or_the_whole_timeout(self):
+        self.eight.mkdir()
+        folder = self.eight / "failures"
+        sweep(folder, SAMPLE, 8, lambda key, seed: None)
+        path = folder / self.log.name
+        setup, failed = read(path)
+        write(path, [setup])
+        self.refuse("wrong elapsed")
+        write(path, [setup, dict(failed, sample=47999999)])
+        self.refuse("wrong elapsed")
+        # A completed call cannot disappear from credit even if totals agree.
+        events = read(self.log)
+        write(path, events)
+        # Give the row its actual start and DATA but keep the failure totals.
+        calls = read(folder / "calls.csv")
+        calls[-1].update(connect_s=872, picked_rung=4, first_sent_rung=4, sent_rungs="4=1")
+        write(folder / "calls.csv", calls)
+        self.refuse("zero credit")
 
 
 if __name__ == "__main__":
