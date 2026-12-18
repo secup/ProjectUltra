@@ -118,7 +118,8 @@ ULTRA_TEST(aDelayedStrongerPathAtTheWindowsEdgesIsFoundBlockByBlock) {
 }
 
 // A pair above the threshold at its own start only, at starts off every grid of 2 or 4: the search
-// reads every start, and a window takes an origin at either end and none past it.
+// reads every start, and a window takes an origin at either end; a peak up to the design delay past
+// its end is placed at the end (its first path may have faded), none further, and none past a cut.
 ULTRA_TEST(aNarrowPeakIsFoundAtEveryStartAndTheWindowIsInclusive) {
     for (const phy::OfdmGeometry& g : {phy::kWideOfdm, phy::kNarrowOfdm}) {
         const std::vector<SampleTime> starts{8001, 20002, 32003};
@@ -147,7 +148,12 @@ ULTRA_TEST(aNarrowPeakIsFoundAtEveryStartAndTheWindowIsInclusive) {
             CHECK(search.find(stream, 0, 0.0, s, s).candidates.size() == 1);
             CHECK(search.find(stream, 0, 0.0, s - 1000, s).candidates.size() == 1);
             CHECK(search.find(stream, 0, 0.0, s + 1, s + 1000).candidates.empty());
-            CHECK(search.find(stream, 0, 0.0, s - 1000, s - 1).candidates.empty());
+            const std::vector<LtsCandidate> late =
+                search.find(stream, 0, 0.0, s - 1000, s - 1).candidates;
+            CHECK(late.size() == 1 && !late.empty() && late[0].origin == s - 1 &&
+                  late[0].peak == s);
+            const auto past = static_cast<SampleTime>(phy::kDesignDelaySamples) + 1;
+            CHECK(search.find(stream, 0, 0.0, s - 1000, s - past).candidates.empty());
         }
         // A window ended early (a new call from the second pair) keeps the first pair only.
         LtsWindowScan scan(search, 0, all);

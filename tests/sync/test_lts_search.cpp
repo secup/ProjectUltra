@@ -129,6 +129,27 @@ ULTRA_TEST(theOriginIsTheFirstArrival) {
                    static_cast<SampleTime>(phy::kDesignDelaySamples)) <= 2);
 }
 
+// The burst's first path arrives at the window's last start and fades away: the strongest path,
+// up to the design delay later, places the origin at that start; a peak beyond it is no candidate.
+ULTRA_TEST(aFadedFirstPathAtTheWindowsEndPlacesTheOriginAtItsEnd) {
+    const LtsSearch search(phy::kWideOfdm, kReplyWindow);
+    const std::vector<float> frame = descriptorAudio(9);
+    Scene scene{.audio = std::vector<float>(60000, 0.0F), .snr_db = 20.0, .seed = 43};
+    const auto late = SampleTime{phy::kDesignDelaySamples / 2};
+    place(scene.audio, frame, 20000 + static_cast<std::size_t>(late), 0.707F);
+    std::size_t delay = 0;
+    const std::vector<dsp::Complex> stream = analyticOf(scene, 0.0, delay);
+    const auto to = SampleTime{20000} + static_cast<SampleTime>(delay);
+    const LtsFind found = search.find(stream, 0, 0.0, 0, to);
+    CHECK(found.candidates.size() == 1);
+    if (!found.candidates.empty()) {
+        CHECK(found.candidates[0].origin == to);
+        CHECK(std::abs(found.candidates[0].peak - to - late) <= 2);
+    }
+    const auto beyond = static_cast<SampleTime>(phy::kDesignDelaySamples) + 8;
+    CHECK(search.find(stream, 0, 0.0, 0, to + late - beyond).candidates.empty());
+}
+
 // A descriptor and the next frame back to back are two candidates, a frame apart.
 ULTRA_TEST(backToBackFramesAreTwoCandidates) {
     const LtsSearch search(phy::kWideOfdm, kReplyWindow);

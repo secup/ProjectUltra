@@ -28,7 +28,9 @@ class LtsWindowScan {
                  std::vector<LtsCandidate>& found);
     // No more samples come: every origin is decided on what arrived.
     void finish() { finished_ = true; }
-    // Origins from `at` on are no longer this window's (a new call from then): it ends before.
+    // Origins from `at` on are no longer this window's (a new call from then): it ends before, and
+    // keeps only bursts wholly before `at` (a peak from `at` on is the new frame's: two bursts do
+    // not overlap on one channel), so no late peak is placed at its end.
     void endBefore(SampleTime at);
 
     // Every origin in the window has its verdict.
@@ -42,6 +44,7 @@ class LtsWindowScan {
     const LtsSearch* search_;
     SampleTime from_;
     SampleTime to_;
+    bool cut_ = false;          // ended early by endBefore
     SampleTime peaks_through_;  // every peak through it judged
     bool finished_ = false;
 };

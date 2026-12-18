@@ -258,11 +258,15 @@ LtsFind LtsSearch::find(std::span<const dsp::Complex> stream, SampleTime offset,
     out.peaks_through = offset + static_cast<SampleTime>(decided);
     for (const Cluster& c : withoutGhosts(pair, clustersOf(pair, threshold_), reach)) {
         if (c.peak > decided) continue;
-        const SampleTime origin = offset + static_cast<SampleTime>(firstArrival(pair, c.peak));
+        const SampleTime peak = offset + static_cast<SampleTime>(c.peak);
+        SampleTime origin = offset + static_cast<SampleTime>(firstArrival(pair, c.peak));
+        // A peak up to the design delay past the window's last start whose earlier path faded
+        // below its bar arrived by that start: its first arrival lies in [peak - D, to], and a
+        // read at `to` holds every path inside the CP. The threshold already counts these peaks.
+        if (origin > to && peak - to <= static_cast<SampleTime>(phy::kDesignDelaySamples))
+            origin = to;
         if (origin < from || origin > to) continue;
-        out.candidates.push_back({.origin = origin,
-                                  .peak = offset + static_cast<SampleTime>(c.peak),
-                                  .statistic = pair[c.peak]});
+        out.candidates.push_back({.origin = origin, .peak = peak, .statistic = pair[c.peak]});
     }
     return out;
 }
