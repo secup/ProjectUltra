@@ -219,7 +219,7 @@ std::optional<FrameBody> parseConnectAck(Reader& r) {
 }
 
 std::optional<FrameBody> parseShortConnect(Reader& r) {
-    ShortConnect f{};
+    ShortConnect f{0, kNoRung, 0, 0, ControlCode::Bits224};
     if (!readRequest(r, f)) return std::nullopt;
     f.answer_code = static_cast<ControlCode>(r.byte());
     f.payload_bytes = r.u16();

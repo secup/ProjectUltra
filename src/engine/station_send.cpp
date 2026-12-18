@@ -4,11 +4,28 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
 #include <utility>
 
 #include "engine/station_impl.hpp"
+#include "link/callsign_item.hpp"
 
 namespace ultra::engine {
+
+void StationCore::Impl::installSender(const session::DataSetup& setup) {
+    if (!file_to_send) return;
+    link::CallsignItem item{};
+    std::span<const std::uint8_t> prefix;
+    if (setup.callsign_item) {
+        item = link::encodeCallsignItem(settings.callsign);
+        prefix = item;
+    }
+    data_tx =
+        std::make_unique<DataSender>(setup, me, *file_to_send, settings.chirpless_floor_db, prefix);
+    file_to_send.reset();
+}
 
 // The window's one event: only the open window's turn closes it (an event of a dropped call, or of
 // a window set too late and already answered, is no answer).

@@ -67,7 +67,7 @@ Transmission sendAutomatically(const Bytes& content, int attempts) {
 
 ULTRA_TEST(theSameByteCountCanNeedOneOrSeveralBurstsOnAnAutomaticCall) {
     constexpr std::size_t kBytes = 12'288;
-    for (int attempts : {0, 1}) {
+    for (const int attempts : {0, 1}) {
         const auto small = sendAutomatically(Bytes(kBytes, 'A'), attempts);
         const auto large = sendAutomatically(fileOf(kBytes, 5), attempts);
         CHECK(small.bursts.size() == 1 && small.bursts.front() == kWideOfdmTailFloor);

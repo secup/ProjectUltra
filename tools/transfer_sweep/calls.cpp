@@ -140,42 +140,44 @@ TransferResult measuredTransfer(const TransferCell& cell, std::uint64_t seed, Ca
     return result;
 }
 
+void measureSeed(const Plan& plan, std::size_t row, std::size_t i, CallSample& sample,
+                 CallDetail& detail) {
+    const TransferCell& cell = plan.cells[row];
+    const auto seed = plan.first_seed + i;
+    std::vector<Record> events;
+    const auto call = onSeed(cell, seed);
+    if (cell.slow_fade) detail.level = levelId(call.paths[0].level);
+    const auto name = std::to_string(row) + "-" + std::to_string(seed) + ".csv";
+    const auto path = plan.timeline ? plan.output / ("timeline-" + name) : std::filesystem::path{};
+    const auto run = measuredTransfer(call, seed, detail, events, path);
+    detail.start = run.start;
+    detail.short_done = run.calls.front().short_done;
+    detail.fallback = run.calls.front().fallback;
+    detail.histogram = rungHistogram(events);
+    const auto climbs = climbsOf(run.receiver_trace, detail.stream);
+    if (!climbs) throw std::runtime_error("invalid call trace");
+    detail.climbs = *climbs;
+    sample.elapsed_s = run.elapsed_s;
+    if (run.connected_s > 0.0) sample.connect_s = run.connected_s;
+    if (run.delivered) {
+        sample.delivered_bytes = cell.file_bytes;
+        sample.transfer_s = run.sent_s - run.connected_s;
+    }
+    if (!plan.timeline) return;
+    std::ofstream log(plan.output / name);
+    if (!writeRecords(log, events, detail.stream)) throw std::runtime_error("invalid call log");
+    log.close();
+    if (!log) throw std::runtime_error("incomplete call log");
+}
+
 std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::ostream& detail) {
     const TransferCell& cell = plan.cells[row];
     auto limits = ceilingsOf(cell);
     if (!limits) return std::nullopt;
     std::vector<CallSample> samples(plan.seeds);
     std::vector<CallDetail> details(plan.seeds);
-    runSeeds(samples.size(), plan.jobs, [&](std::size_t i) {
-        const auto seed = plan.first_seed + i;
-        std::vector<Record> events;
-        const auto call = onSeed(cell, seed);
-        if (cell.slow_fade) details[i].level = levelId(call.paths[0].level);
-        const auto name = std::to_string(row) + "-" + std::to_string(seed) + ".csv";
-        const auto path =
-            plan.timeline ? plan.output / ("timeline-" + name) : std::filesystem::path{};
-        const auto run = measuredTransfer(call, seed, details[i], events, path);
-        details[i].start = run.start;
-        details[i].short_done = run.calls.front().short_done;
-        details[i].fallback = run.calls.front().fallback;
-        details[i].histogram = rungHistogram(events);
-        const auto climbs = climbsOf(run.receiver_trace, details[i].stream);
-        if (!climbs) throw std::runtime_error("invalid call trace");
-        details[i].climbs = *climbs;
-        auto& sample = samples[i];
-        sample.elapsed_s = run.elapsed_s;
-        if (run.connected_s > 0.0) sample.connect_s = run.connected_s;
-        if (run.delivered) {
-            sample.delivered_bytes = cell.file_bytes;
-            sample.transfer_s = run.sent_s - run.connected_s;
-        }
-        if (!plan.timeline) return;
-        std::ofstream log(plan.output / name);
-        if (!writeRecords(log, events, details[i].stream))
-            throw std::runtime_error("invalid call log");
-        log.close();
-        if (!log) throw std::runtime_error("incomplete call log");
-    });
+    runSeeds(samples.size(), plan.jobs,
+             [&](std::size_t i) { measureSeed(plan, row, i, samples[i], details[i]); });
     const auto summary = summarize(samples);
     if (!summary) return std::nullopt;
     if (cell.slow_fade)

@@ -9,7 +9,6 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <span>
 #include <utility>
 #include <vector>
 
@@ -17,7 +16,6 @@
 #include "engine/burst_pump.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
-#include "link/callsign_item.hpp"
 #include "link/turn_timing.hpp"
 #include "phy/ofdm.hpp"
 #include "tx/ack_tx.hpp"
@@ -155,17 +153,7 @@ void StationCore::Impl::installSetups(SampleTime from) {
         data_cfo_hz = frame != control_cfo.end() ? frame->second : 0.0;
         last_evidence = setup->peer_frame_start;
         if (setup->role == session::CallRole::Caller) {
-            if (file_to_send) {
-                link::CallsignItem item{};
-                std::span<const std::uint8_t> prefix;
-                if (setup->callsign_item) {
-                    item = link::encodeCallsignItem(settings.callsign);
-                    prefix = item;
-                }
-                data_tx = std::make_unique<DataSender>(*setup, me, *file_to_send,
-                                                       settings.chirpless_floor_db, prefix);
-            }
-            file_to_send.reset();
+            installSender(*setup);
             continue;
         }
         data_rx = std::make_unique<DataReceiver>(
