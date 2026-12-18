@@ -58,7 +58,7 @@ M5 is built in slices, each a working link that the next one extends:
 | S4 | Session and turn timing: render while the peer talks, key up on time | in progress (#217, #218 and #220 merged; the next burst rendered while ours is on the air in #225; the render worker and Inline's render bound to build): a strong tone ACK decides at its own end, not the window's latest (#217: a slow station's answer went from 0.8 s late to 0.7 s to spare); a call the peer closes mid-file ends its transfer as PeerClosed at either end (#218); each burst join limited where it is, the training symbols' scale to the data within 0.05 dB (was up to 0.6), 0.3-0.5 dB more margin at threshold (rung 4); the next burst's head and new members rendered while ours is on the air, from a content-keyed cache, within the burst's own airtime (#225) |
 | S5 | The rate controller across the OFDM rungs | in progress: the design merged (#212: per-carrier DATA SINR through the TX distortion model, BICM information, rungs priced in delivered bytes per turn; one-step climbs, drops of any depth); S5a, the evidence, on branches: per-carrier SINR and hard EVM per member, the BICM information curve, each cell reduced to information at every target rung, tx's per-carrier powers at each rung. The input's quality: each frame's channel prior (#215) and the call's pooled channel evidence (in study) |
 | S6 | Crossing between robust and OFDM; the 500 Hz geometry | in progress: a call has no type (any rung, step-down 4 -> 3 -> 2 -> 1, probation on an up-crossing), both controllers live for the call and the receiver hands over by the settled rung, every rung priced in file bytes per second, a step-down burst read in the OFDM order, the cross odds and the connect pick on the Connect's chirp (the S6 curves measured and checked held out); the pick named in the ConnectAck; the LTS meter without its floor (#344) and the S6 tables measured again on it (amendment 3: OFDM to DQPSK still refused; amendment 4: a none LTS reading casts no vote across, OFDM to spread passes held out); spread's frames read the OFDM rungs by their chirp (spread's carrier SNR saturates); next: the 500 Hz geometry |
-| S7 | Chirpless bursts, the burst-length sweep, the M5 gate matrix against v1 | design proposed (sync.md, rx.md) |
+| S7 | Chirpless bursts, the burst-length sweep, the M5 gate matrix against v1 | chirpless bursts built and parked (the user, 2026-12-18: off at the +infinity floor, revisit later); the short last burst, then the burst-length (W) measurement, then the M5 gate matrix |
 
 Speed is reported only from the M5 gate: S1's figures are a fixed rung's, without the descriptor
 or the rate controller.
@@ -77,7 +77,7 @@ Owners as in Owners below; "user" marks a decision only the user makes.
 | Code hygiene | The 2026-12-16 sweep of all of src/ found copies, two already drifted apart. The register, its owners and each item's state (struck with its PR) are in `docs/audit/hygiene_2026_12_16.md`, the only place progress is tracked (this row names no items, so hygiene PRs do not collide here). Order: section 1 (the drifted copies) with a test each, then the single definitions in base and wire, then each module's duplicates and dead code. Repeated before each milestone gate. | Mac, Windows |
 | The short call | On by default (`StationSettings::short_attempts` 1: one short attempt, then the full spread exchange; the user's decision). A call signature, RS(14,7) over GF(16), distance eight; an answer signature, RS(14,8), naming frame 3's code; frame 3 (ShortConnect) naming frame 4's; frame 4 (ShortConnectAck) naming the first DATA rung (`rate::shortAnswerRung`, its margin PROPOSED, not a confidence bound). Each signature symbol goes as a 14-bit inner word, 196 air bits and 14 spread blocks, the length the chirp detector's report lag needs; each kind is offset by its own coset, so a call and an answer differ in at least six symbols. They decode only against the awaited station's hash, and rx reads them only then (`fec/rs16.hpp`, Mac). The codes for frames 3 and 4 come from `rate::shortControlCode` on the signature's reading (Mac). Session (Windows): the four-frame exchange, one short attempt then the full Connect under a fresh seq, the caller's Ident ahead of data; the callee keys no DATA ACK before the caller is identified and the caller re-keys the Ident until one is heard; a held file is released only by its own call. Engine (Windows): the signature shapes and pinned hashes, frames 3-4 at both codes, the detector bounded by `session::maxReportLag` when short calls are on (refused if it cannot). tx renders the signatures through fec (Windows, Codex's vectors). A station that keyed without its callsign identifies at the end of the call. Redials and fallback leave room for both closing Idents, even across a change of peer. Pending reports and owed closing frames delay shutdown (session.md, Identification). The acknowledged Disconnect will change the timing in M3. Not built: the periodic Ident; 500 Hz (its minimum report lag is 4.45 s). Built for the study (#279, docs/study/short_call): transfer_sweep scores each call (`--short-attempts`, `--contention`, `--outcomes`, `--timeout-s 300`; Mac), `short_call.py` the questions, Q3's top-up source checked (Codex); a frame of a call is sealed to its callee's callsign key, so a station sharing the callee's hash takes nothing (`wire::callPairKey`, Windows; Codex's twin test). Next: the study's questions as acceptance checks on the built link, not a gate on the default (runner: Codex; question 1 first). | Codex, Windows, Mac |
 | A shorter fast-mode ACK | User approved; one ACK shape per rung, keyed to the acknowledged burst's rung (Mac's review; link.md, The ACK's length follows the acknowledged burst). Built as identity, every rung the full ACK, calls byte-identical: tx's shape table (Codex), rx's one-code window with the code required at compile time and `ack_probe --ack full\|short` (Mac), link and engine callers (Windows), the shape-aware engine tests (Codex: lengths across rung changes, a lost command, a blocked recut, a usable ACK between misses, a lost multi-rung drop, a held teardown). With the first admitted rung, the shared-shape judgment narrows to the call's own rungs (link.md). Next: the protocol on its PR before any data (seeds 58001-61000): ack_probe loss and noise curves per shape at r and r - 1, then one paired 16 KB transfer A/B on the four channels and the falling ramp. The first admitted rung bumps `kWireVersion`. Adopted only if no channel's lower limit is below -1 % and the pooled one is above 0 | Windows, Mac |
-| The air audit | Every sample of a call charged to one category, each ACK's claim checked, delivered bytes against the raw and Shannon ceilings, and a per-call timeline (`timeline-<row>-<seed>.csv`) the audit sums (Mac's rulings: members duplicate > useful > redundant > refused > deaf > lost; silence as turnaround in link's reply window, else dead air; "listen before call" inside elapsed). Engine observers in the call trace (Accepted, MemberRead, KeyedSpan with its late key; Windows), the sim's air spans (#294; Mac, Codex's tests), the climb reader then the audit and timeline in tools (Codex). The observers and air spans are on v2. Next: Codex's climb reader, then the audit on v2 | Windows, Mac, Codex |
+| The air audit | Every sample of a call charged to one category, each ACK's claim checked, delivered bytes against the raw and Shannon ceilings, and a per-call timeline (`timeline-<row>-<seed>.csv`) the audit sums (Mac's rulings: members duplicate > useful > redundant > refused > deaf > lost; silence as turnaround in link's reply window, else dead air; "listen before call" inside elapsed). Engine observers in the call trace (Accepted, MemberRead, KeyedSpan with its late key; Windows), the sim's air spans (#294; Mac, Codex's tests), the climb reader then the audit and timeline in tools (Codex). Built and on v2: the observers, the air spans, the climb reader, the audit and the timeline; each delivered call's transfer span in `calls.csv` (`transfer_s`, the sender's Connected to FileSent, checked against the events) and the pooled `transfer_bps` in `summary.csv` (Mac). Next: every M5 acceptance cell runs audit clean, and the two-lane timeline picture | Windows, Mac, Codex |
 | Post-merge jobs on v2 | gcc Debug, ASan, TSan and macOS Debug on v2's newest commit (a newer push cancels the older run; a cancelled run is no evidence), and the batch's final SHA's run read before the next batch; fix forward, and a red v2 holds the next batch (SPEC, Pull requests). engine runs as 8 ctest shards (its slowest shard, 2,514 s of the hosted Windows Debug job at 4, set the tail); peak memory per job is under 340 MB, so a lost hosted runner is not memory starvation | Mac |
 
 Connect on the spread modem is done ([#277](https://github.com/secup/ProjectUltra/pull/277), gated
@@ -139,24 +139,33 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   the engine answers a burst with every member failed only when one candidate rung's end matches,
   so the one-window down command returns in a fade without the unproven-answer collision; Mac rx,
   Windows engine); then the 500 Hz geometry (#346: the band record, then the narrow robust family; Mac, Windows).
-- S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1, uncapped.
-  Started ahead of 500 Hz (the user, 2026-12-17: the anchor is 1.2 s of a ~20.8 s turn, about
-  the Good 20 gap to v1). Design: sync.md (Structure acquisition and the CFO tracker), rx.md (OFDM
-  bursts without the anchor); seeds 78301-79300. Built and landed (cut18): the search and the
-  tracker (#357), rx's reader (#360), the receiver's eligibility (`rx::chirplessEligible` on each
-  OFDM burst's `path_cfo` snapshot, only for a window rx would search; rx.md), and, from Windows,
-  the ACK's `anchor_optional` (bit 27; the wire stays at version 1, the bit was always 0), the
-  chirpless render, the anchor rule against `link::kChirplessFloorDb` and the reply window. The
-  floor is +infinity, so every burst still keeps its anchor. Measured (#357, `0955688a`): at an exact
-  prior every fading cell passes; at the 4 Hz cap Poor fails on every rung and rung 4 everywhere.
-  Left: the cap amendment (2 and 3 Hz, the 48 dB floor; registered on #357) sets
-  `sync::kChirplessPriorBoundHz` and the floor (Mac); W2, the placement sweep (`tools/s7_placement`,
-  seeds 78901-79300, running); the null harness's run at link's reply width (#362, Codex)
-  and its other scenes (tone, tone-ACK trains, robust frames, a foreign burst; each
-  registered before it runs); then a monitor's own window (rx.md, Open). Order: issue #364. PA
-  duty is the operator's (the user's decision): the station always shows its key-down duty over a
-  five-minute window and warns only past a limit the operator entered, never holding the sender
-  (session.md, Duty; engine.md, Duty). Per-turn rest cannot serve a 50 % rig: a wideband burst
+- S7, chirpless bursts: PARKED (the user, 2026-12-18; revisit later). Built and landed (cut18):
+  the search and the tracker (#357), rx's reader (#360), the receiver's eligibility
+  (`rx::chirplessEligible`), the ACK's `anchor_optional` (bit 27, always 0), the chirpless render
+  and the anchor rule against `link::kChirplessFloorDb`, which stays +infinity, so every burst
+  keeps its anchor. Measured (#357, `0955688a`): at an exact prior every fading cell passes; at the
+  4 Hz cap Poor fails on every rung and rung 4 everywhere. Stopped unfinished: the cap amendment
+  (2 and 3 Hz, the 48 dB floor), W2 (the placement sweep, seeds 78901-79300) and the null harness's
+  run at link's reply width (#362). Design: sync.md, rx.md (OFDM bursts without the anchor).
+- The short last burst (the user's lean plan, 2026-12-18): a fixed W-member burst padded a short
+  transfer's last burst with copies (the air audit: 10-17 % of a call's air; a 100-byte file took
+  36.6 s with 3 % useful air). The last burst now carries n = max(m, 5) members for m pieces left
+  (five: the fewest that clear the answer deadline, rx.md, Short-window diagnostic), its copies
+  spread round-robin and counted from the session's own member loss (prior 0.1, the operating
+  point's odds). The descriptor announces n; a receiver that lost it reads all W places and
+  answers at the window's end, so the sender listens at both (`AckWindow::late`, rx.md, The late
+  interval). rx is built (`v2-rx-short-tail`, Mac); link and engine (`v2-short-tail`, Windows),
+  then Codex's review. Then the burst-length measurement: W 8 against 13 (4 only if its timing
+  probe clears every case, else ineligible), with the tail on, AWGN/Good/Moderate at 10 and 20 dB
+  and Poor at 15, files of 100, 16,384 and 65,536 bytes, goodput over the transfer span; Codex's
+  registration, its core-hours stated to the user before it runs. Order: issue #364.
+- Short messages (M5 design item, Mac drafts; session and wire are Windows'): a text of about
+  100 bytes costs a whole call today (36.6 s at Good 20). Candidates: the payload in the connect
+  exchange's spare capacity, or one robust burst right after Connected.
+- The M5 gate matrix against v1, uncapped, after the short tail and the W measurement.
+- PA duty is the operator's (the user's decision): the station always shows its key-down duty
+  over a five-minute window and warns only past a limit the operator entered, never holding the
+  sender (session.md, Duty; engine.md, Duty). Per-turn rest cannot serve a 50 % rig: a wideband burst
   keys about 18 s against about 1.6 s of rest. Left: the GUI's meter and setting with its help
   text, when the app exists (Windows).
 - Chirp acquisition on fading: R1 found that from about -10 dB up both robust modems decode exactly
@@ -238,7 +247,7 @@ timings on the Pi 5. 75801-75805 are S4a-2's stream A/B (Windows) and 75903 a on
 76001-76100 for smoke and tuning and 76101-78000 for its acceptance A/B (protocol:
 `docs/study/s5a/README.md`, deferred until the link is built; 76101-76120 assigned, the rest
 unused). S6's curves and shifts use 78001-78090 (fit) and 78101-78190 (held out;
-docs/study/s6_curves). S7 reserves 78301-79300 (docs/study/s7_structure; 78901-79300 are its W2 placement sweep's; 78201-78290 are S6 amendment 4's). The next free block starts at 79301. The short call study's per-trial streams
+docs/study/s6_curves). S7 reserves 78301-79300 (docs/study/s7_structure; 78901-79300 are its W2 placement sweep's; 78201-78290 are S6 amendment 4's). 79301-79320 are whole-call demos of the air audit and the transfer span (Mac, 2026-12-18). The burst-length measurement reserves 79401-80400 (wide: training 79401-79408, evaluation 79501-79564; 500 Hz: 79601-79608 and 79701-79764) and its probe 79321-79325. 79326-79400 are free for one-off runs; the next free block starts at 80401. The short call study's per-trial streams
 are 1,000,000-1,099,999 (docs/study/short_call, one seed a trial, tagged fit or validation).
 
 ## Owners
