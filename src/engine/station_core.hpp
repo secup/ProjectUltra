@@ -175,6 +175,8 @@ class StationCore {
     // Whether an incoming call is answered (StationSettings::take_calls, until changed).
     bool takeCalls(bool on);
     // Prepare the stream here on the caller's thread, ahead of any radio deadline.
+    // Replaces the pending file. The next accepted dial takes it even if setup later fails.
+    // Queuing a file during setup leaves the active dial's stream and advertised size intact.
     // False above link::kMaxFileBytes, on encoder failure or for a full command queue.
     bool sendFile(std::vector<std::uint8_t> file);
 

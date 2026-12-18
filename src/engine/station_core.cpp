@@ -126,9 +126,13 @@ void StationCore::Impl::takeCommands() {
     Command command;
     while (commands.tryPop(command)) {
         switch (command.kind) {
-            case Command::Kind::Call:
-                calls->call(command.to);
+            case Command::Kind::Call: {
+                const auto count = wire::announcedPayloadBytes(
+                    pending_file ? pending_file->bytes.size() : std::size_t{0});
+                if (calls->call(command.to, count))
+                    file_to_send = std::exchange(pending_file, std::nullopt);
                 break;
+            }
             case Command::Kind::HangUp:
                 hangUpCall(true);
                 break;
@@ -137,7 +141,7 @@ void StationCore::Impl::takeCommands() {
                 calls->takeCalls(command.kind == Command::Kind::TakeCalls);
                 break;
             case Command::Kind::SendFile:
-                file_to_send = std::move(command.file);
+                pending_file = std::move(command.file);
                 break;
         }
     }
@@ -182,6 +186,8 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     }
     submitJobs(take_until);
     installSetups(from);  // the answerer's, published as its ConnectAck was taken
+    // An abandoned dial never hands its stream to a later peer.
+    if (calls->state() != session::CallState::Calling) file_to_send.reset();
     flushFiles(from);
     while (const std::optional<session::CallEvent> call_event = calls->takeEvent()) {
         StationEvent event{};

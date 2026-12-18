@@ -238,6 +238,9 @@ struct StationCore::Impl {
     std::size_t streamed_bursts = 0;  // the station's streamed bursts so far (RenderStall's count)
     std::unique_ptr<DataReceiver> data_rx;
     double data_cfo_hz = 0.0;
+    // A later queue command can replace only the pending stream. The current dial owns
+    // exactly the bytes it announced, through retries and short-to-long fallback.
+    std::optional<link::FileStream> pending_file;
     std::optional<link::FileStream> file_to_send;
     std::deque<AckJob> acks_due;
     SampleTime last_evidence = 0;

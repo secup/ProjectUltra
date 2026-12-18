@@ -766,8 +766,13 @@ it (the time FrameHeard, AckHeard and FileReceived carry). Only `chirp_at` names
 air, and the two ends pair on it. Byte
 ranges address the encoded stream. The header occupies 8 bytes for raw data or 12 for
 compressed data. Offsets into a DEFLATE block have no direct mapping to original file offsets.
-The frontend prepares that stream in `sendFile` before queueing it. The control step cuts
-the same bytes at the negotiated frame capacity.
+The frontend prepares that stream in `sendFile` before queueing it. When session accepts a
+dial, the caller freezes the pending stream and advertises its byte count including the
+header, saturated at 65,535. Zero means no size is known. A short attempt and its full
+fallback use the same bytes. The control step cuts those bytes at the negotiated capacity.
+If setup fails, the frozen stream cannot move to a different peer. A later `sendFile`
+replaces only the pending file for a future accepted dial. This low-level slot does not
+provide the operator's peer-addressed message queue.
 
 The sender (A) records:
 - **DataKeyDown**, at each DATA burst's key-down report: its turn (one per key-down), the chirp's
