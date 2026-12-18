@@ -37,8 +37,13 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
             candidate.expected = expected;
             candidate.epoch = epoch;
             armBurst(candidate, ofdm);  // link may name it after its chirp was found
+            claimChirpSpan(candidate);
         }
     }
+    std::erase_if(chirpless_, [from](const ChirplessBurst& burst) {
+        return !burst.placed() && burst.window().from >= from;
+    });
+    armChirpless(ofdm, expected);
     std::erase_if(acceptances_, [&](const ScheduledAcceptance& s) { return s.from >= from; });
     acceptances_.push_back(
         {.from = from, .expected = std::move(expected), .epoch = epoch, .ofdm = ofdm});
@@ -172,8 +177,44 @@ bool RobustReceiver::advanceOfdm(Candidate& candidate, std::vector<RxEvent>& eve
     }
     candidate.ahead.clear();
     if (!burst.done()) return false;
+    burst.teachCfo();
     combiner_.confirm(candidate.held);  // only a wholly unproven burst has holds left
     return true;
+}
+
+// rx.md, OFDM bursts without the anchor: the expectation's reply window searched at the path's
+// CFO, from a chirp of the call on (none before: no burst is warm yet).
+void RobustReceiver::armChirpless(const std::shared_ptr<OfdmBurstDecoder>& decoder,
+                                  const Expectation& expected) {
+    const std::optional<ChirplessPlan> plan = chirplessPlan(decoder);
+    if (!plan) return;
+    const std::optional<sync::CfoPrior> prior = plan->pool->cfo().prior(plan->window.from);
+    if (!prior) return;
+    chirpless_.emplace_back(
+        *plan, *prior, AnchorClock{.ratio = clock_.ratio(), .significant = clock_.significant()},
+        analytic_.delaySamples(), expected.read_budget ? std::make_shared<ReadLedger>() : nullptr);
+    for (const Candidate& candidate : candidates_)
+        claimChirpSpan(candidate);
+}
+
+// A chirp armed as an OFDM burst holds that burst's span: its LTS pairs are not a chirpless
+// burst's candidates (and a chirpless burst already placed keeps its own).
+void RobustReceiver::claimChirpSpan(const Candidate& candidate) {
+    if (!candidate.ofdm) return;
+    for (ChirplessBurst& burst : chirpless_)
+        burst.dropInside({.start = candidate.chirp.start, .end = candidate.ofdm->burstEnd()});
+}
+
+// Each window's search and reads, after the chirps of this step were taken; a burst's span joins
+// the decoded frames once a frame of it decodes (a chirp inside is its payload).
+void RobustReceiver::advanceChirpless(bool ended, std::vector<RxEvent>& events) {
+    const SampleTime chirps = undetectedFrom();
+    std::erase_if(chirpless_, [&](ChirplessBurst& burst) {
+        const bool done = burst.advance(history_, history_start_, chirps, ended, events);
+        if (const std::optional<StreamSpan> span = burst.takeDecodedSpan())
+            occupied_.push_back({.start = span->start, .end = span->end});
+        return done;
+    });
 }
 
 }  // namespace ultra::rx

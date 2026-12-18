@@ -21,6 +21,7 @@
 #include "fec/codec.hpp"
 #include "phy/robust.hpp"
 #include "rx/acceptance.hpp"
+#include "rx/chirpless_burst.hpp"
 #include "rx/copy_combiner.hpp"
 #include "rx/decode_work.hpp"
 #include "rx/ofdm_burst_reader.hpp"
@@ -101,10 +102,14 @@ class RobustReceiver {
     // that code (a crossed Connect where a ConnectAck is awaited). Under a burst expectation, a
     // chirp whose frame decodes as the burst's shape, or as no shape (a lost first member), is
     // followed by its later members, each read as the burst's shape at its place and reported in
-    // turn with its index; one that decodes as another shape (a control frame) has none.
+    // turn with its index; one that decodes as another shape (a control frame) has none. An OFDM
+    // burst expectation with a reply window also searches the window for a chirpless burst, at the
+    // path's CFO (rx.md, OFDM bursts without the anchor); a window it replaces whose burst no frame
+    // has placed is dropped. With no CFO on the path yet (no chirp), there is no search.
     void setExpectation(Expectation expected, SampleTime from);
     // Every frame whose chirp starts before this stream sample has had its event: a frame expected
-    // to start by then with no event is missing, not late. Never decreases.
+    // to start by then with no event is missing, not late. Never decreases. A reply window being
+    // searched holds it before the window, its burst (once found) at the burst's start.
     SampleTime decidedThrough() const;
     // A robust frame accepted as a shape whose last symbol ends at stream sample e has its event by
     // the push that takes the stream to e + its read's tail (phy::RobustReader::tailSamples, 0
@@ -264,6 +269,10 @@ class RobustReceiver {
         std::span<float> posterior;
     };
     void reserveDemapping();
+    void armChirpless(const std::shared_ptr<OfdmBurstDecoder>& decoder,
+                      const Expectation& expected);
+    void claimChirpSpan(const Candidate& candidate);
+    void advanceChirpless(bool ended, std::vector<RxEvent>& events);
     std::size_t passesOf(std::size_t shape) const;
     void startAllowance(const Candidate& candidate, std::size_t shape, std::size_t member);
     SampleTime worstWork(std::size_t shape) const;
@@ -307,7 +316,8 @@ class RobustReceiver {
     std::vector<dsp::Complex> history_;  // analytic samples, the first at history_start_
     SampleTime history_start_ = 0;
     std::vector<Candidate> candidates_;
-    std::vector<Occupied> occupied_;  // decoded frames a later chirp may still lie inside
+    std::vector<ChirplessBurst> chirpless_;  // reply windows being searched or read
+    std::vector<Occupied> occupied_;         // decoded frames a later chirp may still lie inside
     std::vector<sync::ChirpDetection> found_;
     std::vector<dsp::Complex> block_;
     std::vector<float> llrs_;  // the frame's soft bits as read: every decode's first pass

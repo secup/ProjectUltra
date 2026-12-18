@@ -20,4 +20,11 @@ OfdmBurstPlaces ofdmBurstPlaces(const phy::OfdmShape& member, std::size_t member
             .members = members};
 }
 
+OfdmBurstPlaces ofdmChirplessPlaces(const phy::OfdmShape& member, std::size_t members,
+                                    std::size_t descriptor_samples) {
+    OfdmBurstPlaces places = ofdmBurstPlaces(member, members, descriptor_samples);
+    places.anchor_samples = 0;
+    return places;
+}
+
 }  // namespace ultra::sync
