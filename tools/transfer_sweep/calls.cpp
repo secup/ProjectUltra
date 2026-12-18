@@ -79,6 +79,7 @@ struct CellResult {
 
 struct CallDetail {
     CallStart start;
+    StreamLayout stream{};
     bool short_done = false;
     bool fallback = false;
     std::string histogram;
@@ -133,6 +134,7 @@ TransferResult measuredTransfer(const TransferCell& cell, std::uint64_t seed, Ca
         if (!timeline) throw std::runtime_error("cannot close air timeline");
     }
     detail.audit = audit.result;
+    detail.stream = audit.stream;
     return result;
 }
 
@@ -155,7 +157,7 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         details[i].short_done = run.calls.front().short_done;
         details[i].fallback = run.calls.front().fallback;
         details[i].histogram = rungHistogram(events);
-        const auto climbs = climbsOf(run.receiver_trace, cell.file_bytes);
+        const auto climbs = climbsOf(run.receiver_trace, details[i].stream);
         if (!climbs) throw std::runtime_error("invalid call trace");
         details[i].climbs = *climbs;
         auto& sample = samples[i];
@@ -167,7 +169,7 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         }
         if (!plan.timeline) return;
         std::ofstream log(plan.output / name);
-        if (!writeRecords(log, events, cell.file_bytes))
+        if (!writeRecords(log, events, details[i].stream))
             throw std::runtime_error("invalid call log");
         log.close();
         if (!log) throw std::runtime_error("incomplete call log");
@@ -263,6 +265,8 @@ std::optional<RungCode> firstRungOf(const std::string& name) {
 }
 
 std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
+    if (plan.cell.file_bytes > link::kMaxFileBytes)
+        return Refusal{"--file-bytes past link's largest file"};
     if (!options.contains("arm")) {
         const bool stray = std::ranges::any_of(
             kCallOptions, [&options](const char* key) { return options.contains(key); });
@@ -291,8 +295,6 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
     if (!options.contains("seed")) plan.first_seed = 1001;
     if (!validCallSeeds(plan.first_seed, plan.seeds))
         return Refusal{"--seeds 5 or more, from a --seed whose block misses 54201-55400"};
-    if (plan.cell.file_bytes > link::kMaxFileBytes)
-        return Refusal{"--file-bytes past link's largest file"};
     if (!validTimeout(plan.cell.timeout_s))
         return Refusal{"--timeout-s from one sample to the sample count's range"};
     const std::optional<RungCode> first = firstRungOf(options.at("rung"));

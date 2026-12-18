@@ -214,8 +214,7 @@ std::vector<std::uint8_t> callFile(std::size_t bytes, std::uint64_t seed, std::s
     std::uint64_t state = 0xF11E ^ seed;
     if (call > 0) {
         std::uint64_t tag = (std::uint64_t{0xCA11} << 48) ^ call;
-        state ^=
-            splitmix64Next(tag);  // the call's own stream (run.hpp: which seeds it stays apart)
+        state ^= splitmix64Next(tag);  // The call's own stream (seed separation in run.hpp).
     }
     std::vector<std::uint8_t> file(bytes);
     for (std::uint8_t& byte : file)
@@ -382,9 +381,10 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
     result.receiver_trace = std::move(ends[receiver].traces);
     result.elapsed_s = elapsedS(result, ends[sender], ends[receiver], ppm[1], limit);
     if (audit) {
+        audit->stream = encodedLayout(files.front());
         const AuditCall call{{ends[sender].traces, ppm[0]},
                              {result.receiver_trace, ppm[1]},
-                             cell.file_bytes,
+                             audit->stream,
                              result.elapsed_s};
         const auto radios = auditRadios(on_air, configs, air, sender, receiver);
         const auto evidence = auditEvidence(call, radios, audit->limits, result.delivered);

@@ -721,9 +721,10 @@ transfer_sweep --snr-db -10[,-8,...] [--fading awgn|good|moderate|poor] [--dial-
 
 The command line is read as connect_sweep's: an unknown or repeated option, an empty SNR list, a
 value that does not parse whole, zero bytes, seeds or jobs, or over 64 jobs exits 2, with a line
-naming what it refuses above the usage.
+naming what it refuses above the usage. Every mode rejects an original file larger than
+`link::kMaxFileBytes` before allocating it.
 
-- **Goodput** is the file's bits over A's Connected to its FileSent, on the air: the sender's
+- **Goodput** is the original file's bits over A's Connected to its FileSent, on the air: the sender's
   whole transfer, every burst, resend, ACK and turnaround in it. v1's gate reported the same span
   (the sender's transfer timer, start to done; the receiver's first-to-last decode over-reports).
   Each end's events are on its own card's clock, converted to the air's (`airSeconds`).
@@ -903,9 +904,9 @@ effect must come from the call trace.
   key-downs per rung, e.g. `4=2 5=1`, blank if none or any rung is unknown).
   Then the receiver's climbs from its call trace (`climbsOf`, trace.hpp): `climbs`,
   `judged_climbs` (those with a next run; the call's last climb cannot be judged),
-  `failed_climbs` (dropped from after serving fewer file bytes per second than the rung it left),
+  `failed_climbs` (dropped from after serving fewer encoded body bytes per second than the rung it left),
   `repeated_climbs` (back to a rung where a climb failed), `drops`, `failed_climb_cost_bytes`
-  (the file bytes failed climbs fell short of the left rung's rate), `repeated_climb_cost_bytes`
+  (the encoded body bytes failed climbs fell short of the left rung's rate), `repeated_climb_cost_bytes`
   (the failed repeats' share) and `settled_rungs`, each rung's run of settled bursts in order
   (`4x3 5x2`).
   Next come `arm` and `policy`, followed by the cell's direction, B-to-A SNR,
@@ -930,8 +931,8 @@ effect must come from the call trace.
   failure ends the call at the caller's failure. A peer that never accepted
   DATA can disconnect without a transfer verdict. Count that disconnect as
   the peer's end and still wait for the sender. The trace tests subtract
-  the eight stream header bytes and check disjoint file intervals across
-  retransmissions and re-cuts.
+  the actual item header and check disjoint encoded body intervals across
+  retransmissions and re-cuts. A compressed interval has no direct original file offset.
 * `summary.csv` gives the ceilings first. For bandwidth B equal to carrier
   count times bin spacing, the optimistic Shannon bound in bits/s is
   B log2(1 + PEP/noise × 3000/B), using the specified 3 kHz noise reference.
@@ -1111,9 +1112,12 @@ still starts there with its chirp. Robust members start after the wide
 chirp, with a single peak-control tail after the final member. A crossing can
 change both frame lengths and capacity. Count capacity only for complete frames
 through the actual end and the call cutoff. Each contributes its rung's stream
-capacity, repeats included. The whole delivered file must fit that sum.
-Its bits divided by the original elapsed
-seconds must also fit the seed's Shannon ceiling after drawing its channel.
+capacity, repeats included. Reproduce each sender's deterministic `link::encodeFile`
+offline, even after a lost handshake. Use its complete stream size and `headerBytes()`
+for all ranges. The full delivered stream, including the header, must fit the capacity
+sum. Its bits divided by the original elapsed seconds must fit the seed's Shannon
+ceiling after drawing its channel. A failed transfer earns zero bits. Application
+goodput measures the original bytes delivered after expansion.
 At a burst's start a member is a duplicate only if the sender already has every
 stream byte acknowledged. A slot repeated within this burst cannot establish that.
 
@@ -1176,8 +1180,8 @@ failure in air time decides the exit for a call. Ties use this order.
 | Check | Exit |
 | --- | --- |
 | False ACK or no unique origin | 5 |
-| Delivered bytes exceed sent capacity | 6 |
-| Goodput exceeds this seed's Shannon ceiling | 7 |
+| Delivered stream bytes exceed sent capacity | 6 |
+| Delivered stream bits per elapsed second exceed this seed's Shannon ceiling | 7 |
 | Both stations keyed | 8 |
 | Key later than the answer envelope | 9 |
 | Gap or overlap in the timeline | 10 |

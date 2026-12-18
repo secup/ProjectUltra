@@ -20,6 +20,13 @@ CHECKER = Path(__file__).with_name("check_call_pair.py")
 
 
 class SweepPlan(SweepCase):
+    def test_file_limit_applies_before_any_seed_runs(self):
+        # A 24-bit stream offset leaves eight bytes for the raw item header.
+        too_large = {"file-bytes": str((1 << 24) - 8 + 1)}
+        run_arm(self.folder, 2, **too_large)
+        run_arm(self.folder, 2, arm=None, rung=None, out=None, **too_large)
+        self.assertFalse(self.folder.exists())
+
     def test_rejects_an_unsupported_or_ambiguous_plan(self):
         for case in ({"geometry": "narrow"}, {"rung": "3"}, {"rung": None},
                      {"rung": "260"}, {"seeds": "4"}, {"seed": "54197"},

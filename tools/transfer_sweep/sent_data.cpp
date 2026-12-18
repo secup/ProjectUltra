@@ -8,7 +8,6 @@
 #include "base/rung.hpp"
 #include "engine/data_geometry.hpp"
 #include "link/arq.hpp"
-#include "link/file_stream.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/data_shape.hpp"
 #include "sweep_common/stations.hpp"
@@ -69,9 +68,8 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
         const auto& member = records[index + slot + 1];
         if (member.kind != TraceKind::Member || member.turn != burst.turn ||
             member.call != burst.call || member.slot != slot || member.at != burst.at ||
-            member.length == 0 || member.length > capacity ||
-            member.offset >= call.file_bytes + link::kFileHeaderBytes ||
-            member.length > call.file_bytes + link::kFileHeaderBytes - member.offset)
+            member.length == 0 || member.length > capacity || member.offset >= call.stream.bytes ||
+            member.length > call.stream.bytes - member.offset)
             throw std::invalid_argument("invalid DATA member");
         const auto begin = burst.chirp_at + first + static_cast<SampleTime>(slot) * stride;
         const auto end = begin + stride;
@@ -87,13 +85,12 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
 }  // namespace
 
 SentData sentData(const AuditCall& call, bool delivered, const Ceilings& limits) {
-    if (call.file_bytes == 0 || call.file_bytes > link::kMaxFileBytes ||
-        !std::isfinite(call.elapsed_s) || call.elapsed_s <= 0 ||
+    if (!call.stream.valid() || !std::isfinite(call.elapsed_s) || call.elapsed_s <= 0 ||
         !std::isfinite(limits.shannon_bps) || limits.shannon_bps <= 0)
         throw std::invalid_argument("invalid call bounds");
     SentData result;
     const auto records = call.sender.records;
-    FileCoverage known(call.file_bytes);
+    FileCoverage known(call.stream);
     std::size_t next = 0;
     for (std::size_t i = 0; i < records.size(); ++i) {
         const auto& burst = records[i];
@@ -112,7 +109,8 @@ SentData sentData(const AuditCall& call, bool delivered, const Ceilings& limits)
         }
         addBurst(result, call, i, known);
     }
-    const auto bytes = delivered ? call.file_bytes : 0;
+    // Both physical ceilings apply to the complete transmitted item, header included.
+    const auto bytes = delivered ? call.stream.bytes : 0;
     result.over_capacity = bytes > result.capacity_bytes;
     result.over_shannon = 8.0 * static_cast<double>(bytes) / call.elapsed_s > limits.shannon_bps;
     return result;

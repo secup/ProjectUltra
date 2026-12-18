@@ -159,6 +159,7 @@ struct RunAudit {
     Ceilings limits;
     std::ostream* timeline;
     AuditResult result{};
+    StreamLayout stream{};
 };
 
 TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed,
