@@ -56,8 +56,9 @@ ULTRA_TEST(fftMatchesDirectDft) {
     }
 }
 
-// Whether every prime factor of n is 2, 3 or 5.
+// Whether every prime factor of n is 2, 3 or 5 (0 is not: it has no factorisation).
 bool smooth(std::size_t n) {
+    if (n == 0) return false;
     for (const std::size_t p : {2U, 3U, 5U})
         while (n % p == 0)
             n /= p;
