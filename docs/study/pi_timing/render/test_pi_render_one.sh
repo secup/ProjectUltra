@@ -14,7 +14,7 @@ parent=$(cd "$1" && pwd) || exit 2
 scratch=$(mktemp -d "$parent/pi_render_one.XXXXXX") || exit 2
 trap 'rm -rf "$scratch"' EXIT
 failures=0
-# case: decoder mode, telemetry mode, render mode, expected (VALID or void)
+# case: decoder mode, telemetry mode, render mode, expected (VALID, void or void:TEXT)
 run() {
   local name=$1 decoder=$2 telemetry=$3 render=$4 expected=$5 dir="$scratch/$1"
   mkdir "$dir" "$dir/tools" || exit 2
@@ -58,7 +58,8 @@ EOT
     bash "$here/pi_render_one.sh" 2>&1)
   status=$?
   if { [ "$expected" = VALID ] && [[ "$out" == *TEST-VALID* ]] && [ $status -eq 0 ]; } ||
-     { [ "$expected" = void ] && [[ "$out" == *void* ]] && [[ "$out" != *VALID* ]] &&
+     { [ "${expected%%:*}" = void ] && [[ "$out" == *void* ]] && [[ "$out" != *VALID* ]] &&
+       { [[ $expected != void:* ]] || [[ $out == *"${expected#void:}"* ]]; } &&
        [ $status -ne 0 ]; }; then
     echo "ok   $name"
   else
@@ -72,7 +73,7 @@ run decoder_never_starts missing ok ok void
 run throttle_on_the_last_reading ok last ok void
 run telemetry_query_fails ok fail ok void
 run render_mismatch ok ok mismatch void
-run final_reading_not_written ok unwritable ok void
+run final_reading_not_written ok unwritable ok void:"the reading after the run was not written: void"
 # The checker alone on a copy of the clean run, one file rewritten: the render [5, 75] and its
 # decode log, or a telemetry log.
 # expected: VALID, void, or void:TEXT, a refusal that must name TEXT.
