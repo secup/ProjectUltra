@@ -764,7 +764,10 @@ Every record carries the call's generation and a time on the recording station's
 key-down's records the frames' end of its report, every other record the control step that decided
 it (the time FrameHeard, AckHeard and FileReceived carry). Only `chirp_at` names the anchor on the
 air, and the two ends pair on it. Byte
-ranges are stream-relative: the 8-byte stream header at offsets 0 to 7, file byte i at 8 + i.
+ranges address the encoded stream. The header occupies 8 bytes for raw data or 12 for
+compressed data. Offsets into a DEFLATE block have no direct mapping to original file offsets.
+The frontend prepares that stream in `sendFile` before queueing it. The control step cuts
+the same bytes at the negotiated frame capacity.
 
 The sender (A) records:
 - **DataKeyDown**, at each DATA burst's key-down report: its turn (one per key-down), the chirp's

@@ -1,17 +1,16 @@
 #pragma once
 
-// A file as a stream (docs/design/link.md): an 8-byte header, the file's length and its CRC-32C
-// (both big-endian), then its bytes, cut into pieces of a frame's capacity, each carrying its
-// offset in the stream (docs/design/wire.md). Only the stream's last piece may be short (wire pads
-// it). The receiver places each piece ARQ delivers at its offset and checks the length and the CRC.
+// A file as one content item (docs/design/link.md). The caller measures the encoded stream
+// before setup. Each piece and each re-cut names an offset in those same bytes. The receiver
+// checks the CRC of the transmitted content before expanding it.
 
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <vector>
 
-#include "link/stream_piece.hpp"
 #include "wire/data_frame.hpp"
 
 namespace ultra::link {
@@ -20,9 +19,13 @@ inline constexpr std::size_t kFileHeaderBytes = 8;
 // The largest file a stream carries: the offset field's reach less the header.
 inline constexpr std::size_t kMaxFileBytes = wire::kStreamLimit - kFileHeaderBytes;
 
-// The pieces of `file` (file.size() <= kMaxFileBytes), each `capacity` bytes (> 0) but the last,
-// at their offsets from 0.
-std::vector<StreamPiece> cutFile(std::span<const std::uint8_t> file, std::size_t capacity);
+struct FileStream {
+    std::vector<std::uint8_t> bytes;  // header included, ready to cut at the negotiated capacity
+};
+
+// Off the audio path. None on a size or compressor error. Raw when deflate plus its
+// original-length field cannot save a byte.
+std::optional<FileStream> encodeFile(std::span<const std::uint8_t> file);
 
 class FileAssembler {
    public:
@@ -44,6 +47,7 @@ class FileAssembler {
     void settle();
 
     std::vector<std::uint8_t> stream_;
+    std::vector<std::uint8_t> expanded_;       // only for a complete compressed item
     std::map<std::size_t, std::size_t> held_;  // the held intervals, start -> end, disjoint
     Status status_ = Status::Receiving;
 };

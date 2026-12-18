@@ -223,9 +223,15 @@ what the receiver and the sender know on the air (review on #120):
   a duplicate and is not stored again; a seq below the base is acknowledged again, not delivered.
 - An epoch change from the sender: deliver what is held in order, then re-anchor on the frame
   marked `epoch_rebase`, acknowledging nothing until it arrives.
-- **File transfer:** the stream's first 8 payload bytes are the file's length and CRC-32C
-  (big-endian); the transfer is complete when that many bytes are delivered and the CRC matches.
-  A name and a transfer id wait for a control frame (later milestone).
+- **File transfer.** One content item carries the file. Its first two big-endian words
+  hold the stored byte count with bit 31 set for compression, then CRC-32C of the stored
+  content. Only the low 24 bits hold length. A compressed item adds a third word for the
+  original size. The sender uses raw DEFLATE only if it saves more than this extra word.
+  The receiver checks the CRC before allocating the expanded buffer. It requires exactly
+  one complete DEFLATE stream, all input consumed and exactly the declared output.
+  The original size fits a raw item in the 24-bit stream and may be at most 1,032 times
+  the stored length (a 258-byte match costs at least two bits). Overlaps compare the
+  original encoded bytes even after delivery. A duplicate cannot trigger a second inflate.
 
 ## Rung changes
 
@@ -323,7 +329,7 @@ Pure, on seqs, words and sample times: no audio, no waveform.
 - `link::ArqSender` / `ArqReceiver` (`link/arq.hpp`): the no-progress bound
   (`burstsWithoutProgress`, `kMaxBurstsWithoutProgress`), W slots with repeats, the cumulative word,
   one answer per burst.
-- `link::cutFile` / `FileAssembler` (`link/file_stream.hpp`).
+- `link::encodeFile` and `FileAssembler` (`link/file_stream.hpp`). `cutRun` cuts the prepared bytes.
 - `link::replyNotBefore` / `replyWindow` (`link/turn_timing.hpp`), on `wire/reply_timing.hpp`.
 - `link::SenderTurns` / `planAck` (`link/turns.hpp`): each burst's plan (slots, not_before, rung,
   mark), its ACK window, its answer; the window per rung from the engine's `WindowRule`.

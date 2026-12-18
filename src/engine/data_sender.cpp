@@ -46,7 +46,7 @@ std::size_t capacityOf(Band band, RungCode rung) {
 }  // namespace
 
 DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
-                       std::span<const std::uint8_t> file, double chirpless_floor_db)
+                       const link::FileStream& file, double chirpless_floor_db)
     : arq_(1),
       data_key_(wire::dataKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
@@ -56,7 +56,8 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       ofdm_window_cap_(setup.ofdm_window_cap),
       chirpless_floor_db_(chirpless_floor_db) {
     assert(setup.role == session::CallRole::Caller);
-    for (link::StreamPiece& piece : link::cutFile(file, capacityOf(band_, setup.first_rung)))
+    for (link::StreamPiece& piece :
+         link::cutRun(0, file.bytes, capacityOf(band_, setup.first_rung)))
         arq_.push(std::move(piece));
     const link::PeerTiming timing{.my_deaf_after = setup.deaf_after,
                                   .peer_deaf_after = setup.peer_deaf_after};

@@ -336,8 +336,9 @@ bool StationCore::takeCalls(bool on) {
 }
 
 bool StationCore::sendFile(std::vector<std::uint8_t> file) {
-    if (file.size() > link::kMaxFileBytes) return false;
-    return impl_->command(Command{Command::Kind::SendFile, {}, std::move(file)});
+    auto stream = link::encodeFile(file);
+    if (!stream) return false;
+    return impl_->command(Command{Command::Kind::SendFile, {}, std::move(*stream)});
 }
 
 bool StationCore::takeFile(std::vector<std::uint8_t>& file) {

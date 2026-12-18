@@ -19,6 +19,7 @@
 #include "engine/data_geometry.hpp"
 #include "fec/codec.hpp"
 #include "link/arq.hpp"
+#include "link/file_stream.hpp"
 #include "link/turns.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/ack_receiver.hpp"
@@ -40,8 +41,7 @@ class DataSender {
    public:
     // `setup`: the caller's DataSetup; `me`: this station. The file goes in one transfer.
     // `chirpless_floor_db`: StationSettings::chirpless_floor_db.
-    DataSender(const session::DataSetup& setup, wire::StationHash me,
-               std::span<const std::uint8_t> file,
+    DataSender(const session::DataSetup& setup, wire::StationHash me, const link::FileStream& file,
                double chirpless_floor_db = link::kChirplessFloorDb);
     // SenderTurns holds a reference to arq_: a moved sender would plan against the source's
     // queue (Codex on v2-engine-data). Built in place.

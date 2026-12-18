@@ -25,6 +25,7 @@
 #include "engine/data_sender.hpp"
 #include "engine/duty_meter.hpp"
 #include "engine/station_core.hpp"
+#include "link/file_stream.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/robust_receiver.hpp"
 #include "session/call_control.hpp"
@@ -111,8 +112,8 @@ bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b);
 struct Command {
     enum class Kind : std::uint8_t { Call, HangUp, TakeCalls, RefuseCalls, SendFile };
     Kind kind = Kind::HangUp;
-    wire::Callsign to{};             // Call's
-    std::vector<std::uint8_t> file;  // SendFile's
+    wire::Callsign to{};    // Call's
+    link::FileStream file;  // SendFile's prepared bytes
 };
 
 // A held Disconnect's time until the engine sets it: never, in any call's span. Jobs queued
@@ -237,7 +238,7 @@ struct StationCore::Impl {
     std::size_t streamed_bursts = 0;  // the station's streamed bursts so far (RenderStall's count)
     std::unique_ptr<DataReceiver> data_rx;
     double data_cfo_hz = 0.0;
-    std::optional<std::vector<std::uint8_t>> file_to_send;
+    std::optional<link::FileStream> file_to_send;
     std::deque<AckJob> acks_due;
     SampleTime last_evidence = 0;
     wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
