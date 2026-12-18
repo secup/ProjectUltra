@@ -1,8 +1,11 @@
 #!/bin/bash
 # Runs pi_render_one.sh against stand-in tools (Codex on #358): a decoder that always fails, one
 # that fails after a good batch, one that never starts, a throttle flag on the
-# last reading, a failing telemetry query, a gap between decode batches and a mismatched render
-# must each void the run; the clean case must print VALID and exit 0. Usage:
+# last reading, a failing telemetry query and a mismatched render must each void the run; the
+# clean case must print VALID and exit 0. Its 1 s stand-in batches restart several times a second
+# of a 3 s render, so these runs allow MAX_UNCOVERED=0.5; the checker's own cases below, on
+# rewritten logs, hold the default 0.01: decode gaps, restarts, malformed or reversed times and
+# malformed readings. Usage:
 # test_pi_render_one.sh PARENT_DIR: the cases run in a new directory under it, which only this
 # run creates and removes.
 set -u
@@ -48,7 +51,8 @@ EOT
   chmod +x "$dir/tools/"*
   local out status
   [ "$decoder" = missing ] && rm "$dir/tools/ofdm_fer"  # no decode ever starts
-  out=$(R="$dir" T="$dir/tools" VCGENCMD="$dir/tools/vcgencmd" bash "$here/pi_render_one.sh" 2>&1)
+  out=$(MAX_UNCOVERED=0.5 R="$dir" T="$dir/tools" VCGENCMD="$dir/tools/vcgencmd" \
+    bash "$here/pi_render_one.sh" 2>&1)
   status=$?
   if { [ "$expected" = VALID ] && [[ "$out" == *VALID* ]] && [ $status -eq 0 ]; } ||
      { [ "$expected" = void ] && [[ "$out" == *void* ]] && [[ "$out" != *VALID* ]] &&
@@ -65,17 +69,26 @@ run decoder_never_starts missing ok ok void
 run throttle_on_the_last_reading ok last ok void
 run telemetry_query_fails ok fail ok void
 run render_mismatch ok ok mismatch void
-# The checker alone on the clean run's directory, its decode log rewritten: a 50 s gap between
-# two batches inside the render voids it; the same batches back to back pass.
-gap() {  # first batch's end, second batch's start
-  local dir="$scratch/gap_$1_$2"
+# The checker alone on a copy of the clean run, one file rewritten: the render [5, 75] and its
+# decode log, or a telemetry log.
+check() {  # name, expected (VALID or void), file, content
+  local dir="$scratch/check_$1"
   cp -r "$scratch/clean/runs" "$dir"
   echo "0 5 75" > "$dir/rc.txt"
-  printf '0 %s 79001 0\n%s 80 79101 0\n' "$1" "$2" > "$dir/decode.log"
-  bash "$here/pi_render_check.sh" "$dir" > "$dir/check.txt" 2>&1
+  printf '0 40 79001 0\n40 80 79101 0\n' > "$dir/decode.log"
+  printf '%b' "$4" > "$dir/$3"
+  if bash "$here/pi_render_check.sh" "$dir" > "$dir/check.txt" 2>&1; then got=VALID; else got=void; fi
+  if [ "$got" = "$2" ]; then echo "ok   $1"
+  else echo "FAIL $1: $(cat "$dir/check.txt")"; failures=$((failures + 1)); fi
 }
-if gap 10 60; then echo "FAIL decode_gap: $(cat "$scratch/gap_10_60/check.txt")"; failures=$((failures + 1))
-else echo "ok   decode_gap"; fi
-if gap 40 40.5; then echo "ok   decode_contiguous"
-else echo "FAIL decode_contiguous: $(cat "$scratch/gap_40_40.5/check.txt")"; failures=$((failures + 1)); fi
+check decode_back_to_back VALID decode.log '0 40 79001 0\n40 80 79101 0\n'
+check decode_tolerated_gap VALID decode.log '0 40 79001 0\n40.5 80 79101 0\n'
+check decode_gap void decode.log '0 10 79001 0\n60 80 79101 0\n'
+check decode_restarts_over_the_cap void decode.log '0 40 79001 0\n40.9 41 79101 0\n41.9 80 79201 0\n'
+check decode_mostly_absent void decode.log "$(for i in $(seq 0 75); do printf '%s %s.01 %s 0\\n' $i $i $((79001 + i)); done)"
+check decode_line_malformed void decode.log '0 40 79001\n40 80 79101 0\n'
+check decode_out_of_order void decode.log '40 80 79101 0\n0 40 79001 0\n'
+check render_reversed void rc.txt '0 75 5\n'
+check reading_malformed void vcgencmd.log "1 temp=?'C frequency(0)=? throttled=0x0\n2 temp=50.0'C frequency(0)=2400000000 throttled=0x0\n"
+check reading_bad_temp void vcgencmd.log "1 temp=.'C frequency(0)=1 throttled=0x0\n2 temp=50..0'C frequency(0)=1 throttled=0x0\n"
 exit $((failures > 0))
