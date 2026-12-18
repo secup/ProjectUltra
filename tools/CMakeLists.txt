@@ -324,6 +324,18 @@ connect_sweep_exits(connect_sweep_timeout_counts 3 --snr-db -12 --seeds 1 --time
 connect_sweep_exits(connect_sweep_good_unjudged 3 --snr-db -8 --fading good --seeds 1 --require 1
                     --require-judged 1)
 
+# The same chirpless W2 recording at each reply-window end.
+add_executable(s7_placement s7_placement/main.cpp s7_placement/record.cpp s7_placement/receive.cpp
+               s7_placement/score.cpp s7_placement/self_test.cpp sync_cost/cpu.cpp
+               sweep_common/options.cpp)
+target_include_directories(s7_placement PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(s7_placement PRIVATE ultra_rx ultra_sim ultra_tx)
+ultra_apply_standards(s7_placement)
+add_test(NAME s7_placement_self_test COMMAND s7_placement --self-test)
+add_test(NAME s7_placement_csv
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/s7_placement/test_outcomes.py
+                 $<TARGET_FILE:s7_placement>)
+
 # The cost of finding an OFDM frame, measured against the same samples with known timing.
 add_executable(sync_cost sync_cost/main.cpp sync_cost/report.cpp sync_cost/self_test.cpp
                          sync_cost/trial.cpp sync_cost/statistics.cpp sync_cost/cpu.cpp
