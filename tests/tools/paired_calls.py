@@ -174,23 +174,36 @@ def check_handshake(call, summary):
 
 
 def check_layout(call, summary):
-    # An older sweep has neither length. Validate the report contract, including
-    # the original-length field and the strict saving needed to send DEFLATE.
-    if "stream_bytes" not in call and "header_bytes" not in call:
+    # The earliest sweeps omit lengths. Before callsign items, stream_bytes
+    # reports the encoded file alone even when the caller never connected.
+    if not {"stream_bytes", "item_bytes", "header_bytes"}.intersection(call):
         return
-    require(positive(call.get("stream_bytes", "")) and positive(call.get("header_bytes", "")),
-            "incomplete stream layout")
-    stream, header = int(call["stream_bytes"]), int(call["header_bytes"])
+    size = call.get("item_bytes", call.get("stream_bytes", ""))
+    require(positive(size) and positive(call.get("header_bytes", "")), "incomplete stream layout")
+    item, header = int(size), int(call["header_bytes"])
     raw = int(summary["file_bytes"]) + 8  # Content length and CRC, four bytes each.
-    require(8 < raw <= 1 << 24 and ((header == 8 and stream == raw) or
-                                   (header == 12 and header < stream < raw)),
+    require(8 < raw <= 1 << 24 and ((header == 8 and item == raw) or
+                                   (header == 12 and header < item < raw)),
             "invalid stream layout")
+    if "item_bytes" in call:
+        require("short_done" in call, "missing handshake for stream layout")
+        # link.md, The stream. The short caller prepends an 8-byte header and 10 packed bytes.
+        prefix = 18 if call["short_done"] == "1" else 0
+        total = item + prefix if call["connect_s"] else 0
+        require(total <= 1 << 24 and call.get("stream_bytes") == str(total),
+                "stream layout disagrees with setup")
+        require(total or not call["sent_rungs"], "DATA without a connection")
+
+
+def paired_layout(record):
+    # Match the source item even when one arm takes a fallback or fails setup.
+    field = "item_bytes" if "item_bytes" in record else "stream_bytes"
+    return field, record.get(field), record.get("header_bytes")
 
 
 def call_values(call, summary):
     """Check the row against its own arm before comparing or scoring it."""
     check_handshake(call, summary)
-    check_layout(call, summary)
     for key in ("arm", "policy"):
         require(call.get(key) == summary[key], f"wrong call {key} at seed {call['seed']}")
     seconds = float(call["elapsed_s"])
@@ -211,6 +224,7 @@ def call_values(call, summary):
             # (each a count of 48 kHz samples: half a sample covers rounding).
             require(float(call["connect_s"]) + float(call["transfer_s"]) <= seconds + 0.5 / 48000,
                     "transfer ends after the call")
+    check_layout(call, summary)
     check_sent_rungs(call, summary, size)
     return seconds, size
 
@@ -295,10 +309,15 @@ def match(left, right, varying=None):
     matched = []
     for seed in sorted(calls_a):
         x, y = calls_a[seed], calls_b[seed]
-        require(all(x.record.get(k) == y.record.get(k) for k in ("stream_bytes", "header_bytes")),
+        require(paired_layout(x.record) == paired_layout(y.record),
                 f"different stream layout at seed {seed}")
         require(x.trace == y.trace, f"different slow-fade trace at seed {seed}")
-        if varying != "ofdm_window" and x.pick is not None and y.pick is not None:
+        # A fallback reads a different chirp and its one-burst pick prices a shorter stream.
+        # Only a checked callsign layout can explain this difference in paired auto starts.
+        changed_setup = ("item_bytes" in x.record and
+                         x.record["short_done"] != y.record["short_done"])
+        if (varying != "ofdm_window" and not changed_setup and
+                x.pick is not None and y.pick is not None):
             require(x.pick == y.pick, f"different picks at seed {seed}")
         matched.append((seed, x, y))
     return audit, matched

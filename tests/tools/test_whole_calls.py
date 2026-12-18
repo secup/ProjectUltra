@@ -30,9 +30,10 @@ class SweepPlan(SweepCase):
     def test_a_failed_setup_still_reports_the_complete_raw_item(self):
         run_arm(self.folder, **{"file-bytes": "65536"})
         with (self.folder / "calls.csv").open(newline="") as source:
-            sizes = {(row["delivered_bytes"], row["stream_bytes"], row["header_bytes"])
+            sizes = {(row["delivered_bytes"], row["stream_bytes"], row["header_bytes"],
+                      row["item_bytes"])
                      for row in csv.DictReader(source)}
-        self.assertEqual(sizes, {("0", "65544", "8")})
+        self.assertEqual(sizes, {("0", "0", "8", "65544")})
 
     def test_rejects_an_unsupported_or_ambiguous_plan(self):
         for case in ({"geometry": "narrow"}, {"rung": "3"}, {"rung": None},

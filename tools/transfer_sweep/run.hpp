@@ -77,15 +77,6 @@ struct FrameCount {
     int decoded = 0;
 };
 
-// The caller's effective selection when the answerer picks, and the first DATA
-// key-down it actually reported. Either can be absent at the timeout.
-struct CallStart {
-    RungCode picked_rung = kNoRung;
-    RungCode first_sent_rung = kNoRung;
-};
-
-CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller);
-
 struct TransferResult {
     CallStart start;
     double elapsed_s = 0.0;  // call start through both verdicts, or the timeout

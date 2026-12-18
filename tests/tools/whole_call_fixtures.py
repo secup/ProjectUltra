@@ -55,7 +55,7 @@ def before_data(folder, direction, connected, reported):
     update_rows(folder / "summary.csv", direction=direction, clock_ppm=100, initial_rung="auto",
                 raw_bps="", timeout_samples=48000, failed_s=5, connect_s=seconds)
     update_rows(folder / "calls.csv", direction=direction, elapsed_s=1, connect_s=seconds,
-                picked_rung=4 if reported else "")
+                picked_rung=4 if reported else "", stream_bytes=1032 if reported else 0)
 
 
 def delivery(folder, direction, credit, events):
@@ -67,7 +67,7 @@ def delivery(folder, direction, credit, events):
     # The sender connects at 1 s and its verdict is at 20 s: a 19 s transfer.
     update_rows(folder / "calls.csv", direction=direction, elapsed_s=20,
                 connect_s=1 if credit else "", transfer_s=19 if credit else "",
-                delivered_bytes=credit,
+                delivered_bytes=credit, stream_bytes=1032 if credit else 0,
                 sent_rungs="4=1" if credit else "", first_sent_rung="4" if credit else "")
     if credit:
         sender = direction[0].upper()

@@ -1,5 +1,6 @@
 #include "transfer_sweep/trace.hpp"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <ostream>
@@ -154,6 +155,20 @@ Climbs countClimbs(std::span<const Run> runs) {
 }
 
 }  // namespace
+
+CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller) {
+    using Kind = engine::StationEventKind;
+    CallStart start;
+    if (initial == kNoRung) {
+        const auto up = std::ranges::find(caller, Kind::Connected, &engine::StationEvent::kind);
+        if (up != caller.end()) start.picked_rung = up->data_rung;
+    }
+    const auto sent = std::ranges::find_if(caller, [](const auto& event) {
+        return event.kind == Kind::FrameSent && event.data_frames > 0;
+    });
+    if (sent != caller.end()) start.first_sent_rung = sent->data_rung;
+    return start;
+}
 
 Record observe(const engine::StationEvent& event, char station) {
     const auto kind = kindOf(event);

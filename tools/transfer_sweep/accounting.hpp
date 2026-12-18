@@ -14,17 +14,22 @@
 
 namespace ultra::sweep {
 
-// The complete item, including its header. Stream offsets retain their full width even
-// when the payload size advertised during setup saturates.
-struct StreamLayout {
-    std::size_t bytes;
-    std::size_t header_bytes;
+// Only the caller's actual setup determines whether DATA starts with a callsign.
+// The file item itself is the same even on a failed setup.
+enum class DataSetup : std::uint8_t { Failed, Full, Short };
 
+struct StreamLayout {
+    std::size_t item_bytes;  // includes the file header
+    std::size_t header_bytes;
+    DataSetup setup = DataSetup::Full;
+
+    std::size_t callsignBytes() const;
+    std::size_t bytes() const;  // complete stream, before any saturation of the setup hint
     bool valid() const;
 };
 
 // Reproduce the sender's deterministic encoding offline, even if no DATA reached the peer.
-StreamLayout encodedLayout(std::span<const std::uint8_t> file);
+StreamLayout encodedLayout(std::span<const std::uint8_t> file, DataSetup setup);
 
 struct FileRange {
     std::size_t begin;
@@ -33,14 +38,14 @@ struct FileRange {
     bool operator==(const FileRange&) const = default;
 };
 
-// ACKs name stream bytes, including the file header. A re-cut can overlap
+// ACKs name stream bytes, including the callsign and file header. A re-cut can overlap
 // previously acknowledged bytes and can fill several gaps in one event.
 class FileCoverage {
    public:
     explicit FileCoverage(StreamLayout stream);
 
     // Newly covered half-open encoded body intervals in increasing order. Empty for a
-    // duplicate or header only. No result if the stream range is invalid.
+    // duplicate or overhead only. No result if the stream range is invalid.
     std::optional<std::vector<FileRange>> acknowledge(std::size_t offset, std::size_t length);
     // Unlike the file totals, claims must account for the stream header too.
     bool holds(std::size_t offset, std::size_t length) const;
@@ -49,7 +54,7 @@ class FileCoverage {
    private:
     bool valid(std::size_t offset, std::size_t length) const;
     std::vector<bool> seen_;
-    std::size_t header_bytes_;
+    std::size_t body_start_;
     std::size_t covered_ = 0;
 };
 

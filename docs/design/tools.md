@@ -919,10 +919,14 @@ effect must come from the call trace.
   gives `first_sent_rung` in either mode. A call can connect and time out
   before that report, leaving only the pick.
   After the handshake flags `short_done` and `fallback`, `stream_bytes` reports the
-  complete encoded item for each seed, even on failure. It includes `header_bytes`,
-  eight for raw or twelve for DEFLATE. The full item size is never saturated.
-  Paired calls must agree on both lengths by seed. Older reports without either
-  column pair only with reports that also omit both.
+  complete stream selected at the caller's connection. It is zero when the caller
+  never connected. The next columns describe the queued file even on a failed setup.
+  Its `item_bytes` includes `header_bytes`, eight for raw or twelve for DEFLATE.
+  A full Connect, including a fallback, uses that item alone. A short connection
+  prepends the caller's 18-byte callsign item. Neither size saturates.
+  Paired calls must agree on the file item and its header by seed. Each arm's stream
+  must agree with its own setup. Reports pair only within one layout. Older tables
+  give the file item as `stream_bytes` even on setup failure, or omit all lengths.
 
   Both comparison tools
   require each call's arm and policy to match its own `summary.csv` row,
@@ -936,7 +940,7 @@ effect must come from the call trace.
   failure ends the call at the caller's failure. A peer that never accepted
   DATA can disconnect without a transfer verdict. Count that disconnect as
   the peer's end and still wait for the sender. The trace tests subtract
-  the actual item header and check disjoint encoded body intervals across
+  the callsign and the actual file header and check disjoint encoded body intervals across
   retransmissions and re-cuts. A compressed interval has no direct original file offset.
 * `summary.csv` gives the ceilings first. For bandwidth B equal to carrier
   count times bin spacing, the optimistic Shannon bound in bits/s is
@@ -989,7 +993,9 @@ the caller connected. For a fixed start the pick must be blank. A first DATA
 report must agree with the pick or fixed setting for that seed, even on a
 failed transfer. A nonempty histogram or a delivery requires a first report.
 When both arms received a pick for the same cell and seed, those picks must
-agree. An unheard reply still counts as a failed call in the comparison.
+agree unless one used a short connection and one a fallback, each verified against
+its stream size. The fallback reads a different chirp and prices a shorter stream.
+An unheard reply still counts as a failed call in the comparison.
 With station logs, the identical-call check verifies `connect_s` against the
 caller's first `connected` event on the air clock, even before any DATA.
 The answerer can connect while its reply goes unheard. The caller's log
@@ -1129,17 +1135,24 @@ chirp, with a single peak-control tail after the final member. A crossing can
 change both frame lengths and capacity. Count capacity only for complete frames
 through the actual end and the call cutoff. Each contributes its rung's stream
 capacity, repeats included. Reproduce each sender's deterministic `link::encodeFile`
-offline, even after a lost handshake. Use its complete stream size and `headerBytes()`
-for all ranges. The full delivered stream, including the header, must fit the capacity
-sum. Its bits divided by the original elapsed seconds must fit the seed's Shannon
-ceiling after drawing its channel. A failed transfer earns zero bits. Application
+offline, even after a lost handshake. Select the stream by the caller's final
+Connected and match the answerer's setup by sequence. A short file identifies
+the caller inside DATA. A public caller Ident during the transfer fails the audit.
+The closing Ident remains separate. The member timeline keeps stream offsets and
+marks the half-open `callsign=begin..end` intersection on every copy carrying one.
+By the delivery verdict the sender's Acknowledged ranges and receiver's Covered
+ranges must each span that complete stream. Its size, including headers, must fit
+the capacity sum. Its bits divided by the original elapsed seconds must fit the
+seed's Shannon ceiling after drawing its channel. A failed transfer earns zero bits. Application
 goodput measures the original bytes delivered after expansion.
 At a burst's start a member is a duplicate only if the sender already has every
 stream byte acknowledged. A slot repeated within this burst cannot establish that.
 
 Check every ACK as sent, including replies the sender missed. At its frame start
 take the union of earlier Accepted ranges on the receiver clock. It includes
-out-of-order pieces and the stream header. Covered can lag across a hole. A staged
+out-of-order pieces and all headers. On a short file, even an empty Ack requires the
+entire callsign item accepted and the callee's PeerIdentified for this caller and
+sequence strictly before the Ack starts. Covered can lag across a hole. A staged
 frame counts at adoption. Unwrap the ACK's group against the planned sequence
 numbers of its epoch. A stopped burst reserves its whole window. An ACK can
 claim a member cut short on air if the receiver accepted all its bytes. A slot

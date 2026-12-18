@@ -319,6 +319,21 @@ std::vector<StationRun> stationRuns(SceneStations& scene, std::vector<End>& ends
     return runs;
 }
 
+std::vector<std::vector<std::uint8_t>> queueFiles(const Scene& scene, SceneStations& on_air,
+                                                  std::size_t bytes, std::uint64_t seed,
+                                                  FileSource& source) {
+    std::vector<std::vector<std::uint8_t>> files;
+    for (std::size_t k = 0; k < scene.calls.size(); ++k) {
+        const SceneCall& call = scene.calls[k];
+        const auto& file = files.emplace_back(source(bytes, seed, k));
+        auto& caller = on_air.stations[call.caller]->core;
+        if (file.size() != bytes || !caller.sendFile(file) ||
+            !caller.call(on_air.settings[call.callee].callsign))
+            throw std::runtime_error("station refused file or call");
+    }
+    return files;
+}
+
 AuditRadios auditRadios(const SceneStations& on_air, std::span<const sim::StationConfig> configs,
                         const sim::Air& air, std::size_t sender, std::size_t receiver) {
     const auto radio = [&](std::size_t i) {
@@ -331,20 +346,6 @@ AuditRadios auditRadios(const SceneStations& on_air, std::span<const sim::Statio
 
 }  // namespace
 
-CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller) {
-    using Kind = engine::StationEventKind;
-    CallStart start;
-    if (initial == kNoRung) {
-        const auto up = std::ranges::find(caller, Kind::Connected, &engine::StationEvent::kind);
-        if (up != caller.end()) start.picked_rung = up->data_rung;
-    }
-    const auto sent = std::ranges::find_if(caller, [](const auto& event) {
-        return event.kind == Kind::FrameSent && event.data_frames > 0;
-    });
-    if (sent != caller.end()) start.first_sent_rung = sent->data_rung;
-    return start;
-}
-
 TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::vector<Record>* log,
                            RunAudit* audit, FileSource& source) {
     assert(cell.sender < 2);
@@ -352,15 +353,7 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
     const std::vector<sim::StationConfig> configs = configsOf(cell, scene.callsigns.size());
     SceneStations on_air = stationsOf(cell, scene, configs, seed);
     sim::Air air = airOf(cell, on_air.clients, seed);
-    std::vector<std::vector<std::uint8_t>> files;
-    for (std::size_t k = 0; k < scene.calls.size(); ++k) {
-        const SceneCall& call = scene.calls[k];
-        const auto& file = files.emplace_back(source(cell.file_bytes, seed, k));
-        auto& caller = on_air.stations[call.caller]->core;
-        if (file.size() != cell.file_bytes || !caller.sendFile(file) ||
-            !caller.call(on_air.settings[call.callee].callsign))
-            throw std::runtime_error("station refused file or call");
-    }
+    const auto files = queueFiles(scene, on_air, cell.file_bytes, seed, source);
     std::vector<End> ends(scene.callsigns.size());
     const SampleTime limit = samplesOf(cell.timeout_s);
     Settling settling;
@@ -380,20 +373,26 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
     result.start = callStart(cell.first_rung, runs[sender].events);
     result.receiver_trace = std::move(ends[receiver].traces);
     result.elapsed_s = elapsedS(result, ends[sender], ends[receiver], ppm[1], limit);
+    for (std::size_t k = 0; k < scene.calls.size(); ++k)
+        result.calls.push_back(studyCall(runs, scene.calls[k], files[k]));
     if (audit) {
-        audit->stream = encodedLayout(files.front());
+        const auto& setup = result.calls.front();
+        const auto mode =
+            auditedSetup(setup, ends[sender].connected_at >= 0, result.receiver_received);
+        audit->stream = encodedLayout(files.front(), mode);
         const AuditCall call{{ends[sender].traces, ppm[0]},
                              {result.receiver_trace, ppm[1]},
                              audit->stream,
-                             result.elapsed_s};
+                             result.elapsed_s,
+                             setup.identified_at};
+        if (result.delivered && !completeDelivery(call))
+            throw std::runtime_error("delivery does not cover the selected stream");
         const auto radios = auditRadios(on_air, configs, air, sender, receiver);
         const auto evidence = auditEvidence(call, radios, audit->limits, result.delivered);
         audit->result = auditResult(call, evidence);
         if (audit->timeline && !writeTimeline(*audit->timeline, call, evidence, sender))
             throw std::runtime_error("incomplete air timeline");
     }
-    for (std::size_t k = 0; k < scene.calls.size(); ++k)
-        result.calls.push_back(studyCall(runs, scene.calls[k], files[k]));
     return result;
 }
 

@@ -147,6 +147,71 @@ class PairedCalls(unittest.TestCase):
                              if row["connect_s"] else row for row in calls])
                 self.compare(why)
 
+    def layouts(self, root, fallback):
+        self.attempts(root, 1, 1)
+        records = read(root / "calls.csv")
+        for row in records:
+            # The same 16-byte file compresses on this seed in both arms.
+            item, header = (19, 12) if row["seed"] == "1001" else (24, 8)
+            connected = bool(row["connect_s"])
+            short = connected and not fallback
+            row.update(item_bytes=item, header_bytes=header, short_done=int(short),
+                       fallback=int(fallback), stream_bytes=item + 18 * short if connected else 0)
+        write(root / "calls.csv", records)
+
+    def test_a_short_connection_pairs_with_a_fallback_or_a_failed_setup(self):
+        self.layouts(self.a, False)
+        self.layouts(self.b, True)
+        path = self.b / "calls.csv"
+        calls = read(path)
+        write(path, [dict(r, item_bytes=20, stream_bytes=20) if r["seed"] == "1001" else r
+                     for r in calls])
+        self.compare("different stream layout")  # includes a setup failure in hold
+        write(path, calls)
+        self.compare()
+
+    def test_only_an_actual_short_setup_includes_a_callsign(self):
+        self.layouts(self.a, False)
+        self.layouts(self.b, True)
+        for root, connected, wrong in ((self.a, True, 24), (self.b, True, 42),
+                                       (self.a, False, 24), (self.b, False, 42)):
+            with self.subTest(root=root, connected=connected):
+                path = root / "calls.csv"
+                calls = read(path)
+                row = next(r for r in calls if bool(r["connect_s"]) == connected
+                           and r["header_bytes"] == "8")
+                write(path, [dict(r, stream_bytes=wrong) if r is row else r for r in calls])
+                self.compare("stream layout disagrees with setup")
+                write(path, calls)
+
+    def test_only_a_verified_change_of_setup_explains_different_auto_picks(self):
+        for root, pick in ((self.a, 4), (self.b, 5)):
+            self.layouts(root, False)
+            summary = root / "summary.csv"
+            write(summary, [dict(r, initial_rung="auto", raw_bps="") for r in read(summary)])
+            calls = root / "calls.csv"
+            write(calls, [dict(r, picked_rung=pick if r["connect_s"] else "",
+                               first_sent_rung=pick if r["sent_rungs"] else "",
+                               sent_rungs=f"{pick}=1" if r["sent_rungs"] else "")
+                          for r in read(calls)])
+        self.compare("different picks")
+        self.layouts(self.b, True)
+        self.compare()
+
+    def test_a_partial_or_mixed_layout_cannot_explain_a_prefix(self):
+        self.layouts(self.a, False)
+        self.layouts(self.b, True)
+        path = self.b / "calls.csv"
+        calls = read(path)
+        for field in ("header_bytes", "stream_bytes", "short_done"):
+            write(path, [{k: v for k, v in r.items() if k != field} for r in calls])
+            self.compare("handshake" if field == "short_done" else "stream layout")
+        old = [dict(r, stream_bytes=r["item_bytes"]) for r in calls]
+        for row in old:
+            del row["item_bytes"]
+        write(path, old)
+        self.compare("different stream layout")
+
     def test_matched_draws_and_failures(self):
         self.compare()
         first, second = read(self.out / "summary.csv")
