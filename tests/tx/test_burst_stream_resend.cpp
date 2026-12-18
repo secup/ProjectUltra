@@ -45,23 +45,30 @@ std::optional<RungPool> rungPool(RungCode rung, std::size_t size, std::uint64_t&
     return RungPool{.frame = std::move(*frame), .rung = rung, .pool = std::move(pool)};
 }
 
+// A burst's head: its descriptor, whether the anchor goes, the anchor's chirp order.
+struct Head {
+    std::span<const std::uint8_t> descriptor;
+    bool anchored = true;
+    sync::ChirpOrder order = sync::ChirpOrder::UpDown;
+};
+
 // The burst of `members` (indices into the pool) streamed from the cache as the engine feeds it,
 // against ofdmBurst rendered from nothing: the same samples, no stop, every core certified, the
 // mask kept.
 bool streamsAsFresh(OfdmRenderCache& cache, const RungPool& p, std::span<const std::size_t> members,
-                    std::span<const std::uint8_t> descriptor, bool anchored,
-                    sync::ChirpOrder order) {
+                    const Head& head) {
     Airs airs;
     for (const std::size_t k : members)
         airs.push_back(p.pool[k]);
-    const OfdmBurstAirs burst{.descriptor = descriptor, .members = airs, .anchored = anchored};
+    const OfdmBurstAirs burst{
+        .descriptor = head.descriptor, .members = airs, .anchored = head.anchored};
     cache.beginBurst();
-    std::vector<OfdmFrameOnAir> frames{cache.head(p.frame.tables, p.rung, burst, order)};
+    std::vector<OfdmFrameOnAir> frames{cache.head(p.frame.tables, p.rung, burst, head.order)};
     for (const std::vector<std::uint8_t>& air : airs)
         frames.push_back(cache.member(p.frame.tables, p.rung, air));
     const phy::OfdmGeometry& g = phy::kWideOfdm;
     const Streamed s = streamed(frames, kPeak, g, ofdmBurstTaps(g));
-    const OfdmBurst fresh = ofdmBurst(p.frame.tables, p.rung, burst, order, kPeak);
+    const OfdmBurst fresh = ofdmBurst(p.frame.tables, p.rung, burst, head.order, kPeak);
     return !s.stopped && s.samples == fresh.samples && certifyBurst(s.samples, kPeak).certified &&
            adjacentChannelDbc(s.samples, g) <= kMaskDbc;
 }
@@ -80,19 +87,21 @@ ULTRA_TEST(aStreamedResendOrRecutIsTheFreshBurst) {
     CHECK(r9.has_value() && r5.has_value());
     if (!r9 || !r5) return;
     const std::vector<std::uint8_t> descriptor = seededAir(kDescriptorAirBits / 8, state);
-    const auto up = sync::ChirpOrder::UpDown;
+    const Head up{.descriptor = descriptor};
+    const Head chirpless{.descriptor = descriptor, .anchored = false};
+    const Head down{.descriptor = descriptor, .order = sync::ChirpOrder::DownUp};
     OfdmRenderCache cache(kPeak);
     const std::size_t first[] = {0, 1, 2, 3};
-    CHECK(streamsAsFresh(cache, *r9, first, descriptor, true, up));
+    CHECK(streamsAsFresh(cache, *r9, first, up));
     const std::size_t resend[] = {2, 4, 0};
-    CHECK(streamsAsFresh(cache, *r9, resend, descriptor, true, up));
-    CHECK(streamsAsFresh(cache, *r9, resend, descriptor, false, up));
+    CHECK(streamsAsFresh(cache, *r9, resend, up));
+    CHECK(streamsAsFresh(cache, *r9, resend, chirpless));
     const std::size_t doubled[] = {4, 4, 1};  // a hole's two copies side by side
-    CHECK(streamsAsFresh(cache, *r9, doubled, descriptor, true, up));
+    CHECK(streamsAsFresh(cache, *r9, doubled, up));
     const std::size_t recut[] = {0, 1, 2, 3, 4};
-    CHECK(streamsAsFresh(cache, *r5, recut, descriptor, true, sync::ChirpOrder::DownUp));
+    CHECK(streamsAsFresh(cache, *r5, recut, down));
     const std::size_t again[] = {5, 3, 1};
-    CHECK(streamsAsFresh(cache, *r9, again, descriptor, true, up));
+    CHECK(streamsAsFresh(cache, *r9, again, up));
 }
 
 }  // namespace ultra::tx
