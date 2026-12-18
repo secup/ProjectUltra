@@ -49,7 +49,10 @@ and lost an origin whose peak lay past a block's end. Its chirp and handed arms 
 arm is rerun on the same seeds and grid from the commit that fixes both, recorded here before it
 runs: 68123068 (`sync::LtsWindowScan`; the trial searches rx's reply window, `kReplyStarts`
 origins), the 60c605bf run's 44 jobs unchanged, built and run as that one was. The 60c605bf
-tables are not reported.
+tables are not reported. That rerun failed every fading cell on acquisition misses, a defect: a
+first path faded below its bar left an origin past the window's end, dropped. The fix is 5a94f128,
+and the 24 fading cost jobs rerun from it unchanged at the 72,961-start width (registered on #357,
+2026-12-18).
 
 Judged by the tool's own rules (tools.md, Interpreting the paired sweep; High-SNR acquisition
 floor): per rung, channel and prior error, the acquired-minus-handed shift of the 50 % FER point
@@ -74,9 +77,10 @@ sample or filter history. The search runs block by block as rx runs it (`LtsWind
 blocks) at the call's CFO prior, drawn uniformly in +-20 Hz per window.
 
 The claim: P(a window charges a false read) <= 10^-3 (the union bound's budget). One-sided test at
-2.5 % per geometry (5 % for the two together, Bonferroni): under P = 10^-3, 100,000 windows give 120
-or more positive windows with probability 0.0282 and 119 with 0.0348, so the claim is **rejected at
-120 or more** windows with a read, per geometry. Recorded per window, never per start: raw crossings
+2.5 % per geometry (5 % for the two together, Bonferroni): under P = 10^-3, 100,000 windows give 121
+or more positive windows with probability 0.0226 and 120 or more with 0.0282, so the claim is
+**rejected at 121 or more** windows with a read, per geometry (the registration and harness are
+#362's, at `link::replyWindowStarts()` once #365 lands). Recorded per window, never per start: raw crossings
 (starts at or above the threshold), retained peaks (after clusters and ghosts) and reads (retained
 peaks whose origin lies in the window); reported as the number of windows with any, with exact
 binomial (Clopper-Pearson) 95 % intervals over windows, and as means per window with intervals from

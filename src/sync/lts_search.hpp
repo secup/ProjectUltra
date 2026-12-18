@@ -29,7 +29,16 @@ struct LtsCandidate {
     SampleTime origin;  // the first arrival: the first LTS symbol's CP start, in stream samples
     SampleTime peak;    // the strongest path's start
     double statistic;   // the pair's statistic at the peak, 0 to 2
+    // The origin is the window's last start standing in for a first path faded below its bar: the
+    // strongest path lay up to the design delay past the window's end.
+    bool at_window_end = false;
 };
+
+// Whether a candidate stays in a window cut before `at` (a new expectation from then: a logical
+// boundary, not proof of another transmitter): its origin precedes the cut, unless the window's
+// end stood in for its first arrival and its peak lies from the cut on (Codex on #357). The cut
+// never places an origin; scans and pending candidates apply this one rule.
+bool beforeCut(const LtsCandidate& candidate, SampleTime at);
 
 struct LtsFind {
     std::vector<LtsCandidate> candidates;  // earliest first

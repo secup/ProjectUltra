@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -170,6 +171,63 @@ ULTRA_TEST(aNarrowPeakIsFoundAtEveryStartAndTheWindowIsInclusive) {
         edge.advance(stream, 0, 0.0, kept);
         CHECK(edge.complete() && kept.size() == 1 && !kept.empty() && kept[0].origin == starts[0]);
     }
+}
+
+namespace {
+
+// A two-path descriptor at F and F + D: the first path resolved (gain 0.45) or faded below its bar
+// (0.13), the stronger 0.636. Each window is scanned with its cuts made before detection, and
+// uncut with beforeCut applied to the pending candidates after: both give the same origins.
+std::vector<SampleTime> originsCut(float first_gain, SampleTime to, std::vector<SampleTime> cuts) {
+    const LtsSearch search(phy::kWideOfdm, test::kReplyWindow);
+    test::Scene scene{.audio = std::vector<float>(60000, 0.0F), .snr_db = 25.0, .seed = 47};
+    const std::vector<float> frame = test::descriptorAudio(9);
+    test::place(scene.audio, frame, 20000, first_gain);
+    test::place(scene.audio, frame, 20000 + phy::kDesignDelaySamples, 0.636F);
+    std::size_t delay = 0;
+    const std::vector<dsp::Complex> stream = test::analyticOf(scene, 0.0, delay);
+    const auto f = SampleTime{20000} + static_cast<SampleTime>(delay);
+    LtsWindowScan scan(search, 0, f + to);
+    LtsWindowScan uncut(search, 0, f + to);
+    SampleTime earliest = std::numeric_limits<SampleTime>::max();
+    for (const SampleTime at : cuts) {
+        scan.endBefore(f + at);
+        earliest = std::min(earliest, f + at);
+    }
+    std::vector<LtsCandidate> found;
+    std::vector<LtsCandidate> pending;
+    scan.advance(stream, 0, 0.0, found);
+    uncut.advance(stream, 0, 0.0, pending);
+    std::erase_if(pending, [&](const LtsCandidate& c) { return !beforeCut(c, earliest); });
+    std::vector<SampleTime> origins;
+    for (const LtsCandidate& c : found)
+        origins.push_back(c.origin - f);
+    std::vector<SampleTime> kept;
+    for (const LtsCandidate& c : pending)
+        kept.push_back(c.origin - f);
+    CHECK(scan.complete() && origins == kept);
+    return origins;
+}
+
+}  // namespace
+
+// A cut is a logical boundary (Codex on 93b65985): a resolved origin before it stays however far
+// past it the peak lies; the window's end standing in for a faded first path is vetoed once the
+// peak reaches the cut; the cut never places an origin; the earliest of repeated cuts holds.
+ULTRA_TEST(aCutKeepsResolvedOriginsAndVetoesOnlyTheEndsStandIn) {
+    const auto d = static_cast<SampleTime>(phy::kDesignDelaySamples);
+    using Origins = std::vector<SampleTime>;
+    for (const SampleTime at : {SampleTime{32}, d, d + 1, SampleTime{2048}})
+        CHECK(originsCut(0.45F, 1000, {at}) == Origins{0});
+    CHECK(originsCut(0.45F, 1000, {0}).empty());
+    CHECK(originsCut(0.45F, 1000, {2048, 32}) == Origins{0});
+    CHECK(originsCut(0.13F, 0, {}) == Origins{0});
+    CHECK(originsCut(0.13F, 0, {1}).empty());
+    CHECK(originsCut(0.13F, 0, {d}).empty());
+    CHECK(originsCut(0.13F, 0, {d + 1}) == Origins{0});
+    CHECK(originsCut(0.13F, 0, {d + 1, 1}).empty());
+    CHECK(originsCut(0.13F, 1000, {}) == Origins{d});
+    CHECK(originsCut(0.13F, 1000, {32}).empty());
 }
 
 }  // namespace ultra::sync
