@@ -967,28 +967,40 @@ Rules:
 
 ### The first rung (M5)
 
-The callee knows the caller's `payload_bytes`, the compressed stream with its headers. The sized
-pick compares expected delivery times:
-- **The reference** is `connectPick`'s own rung, priced by the same arithmetic: its rounds
-  (`ceil(m / W)` bursts and their expected resends), not one burst.
-- **The candidates** are the rungs that carry the payload in one burst, `m_r = ceil(bytes /
-  capacity_r) <= W`, with viable odds (`p_r` well below 1). Each is priced at
-  `burst(n) + tailLoss(m_r, n, {p_r, p_r}) x R`, with n the caller's own tail choice (below) and
-  `p_r = 1 - rate::connectOdds` on the long call.
+The callee reads the caller's `payload_bytes`, the compressed stream with its headers.
+- **The reference** is `connectPick`'s own rung, priced for every burst of the stream.
+- **The candidates** are offered rungs that carry the stream in one burst with viable odds
+  (`p` well below 1). On either call length, session takes the estimated member loss
+  `p = 1 - rate::connectOdds` at that rung from the request's chirp SNR.
 - **The short and long calls share a pick.** Both offer the catalog and the caller's configured
   rung. The answerer applies `connectRung` to the request's chirp SNR and offered mask. It
   refuses an empty offer. The caller's offered forced rung takes precedence over the answerer's
   setting and the automatic estimate. Apply the size comparison only to an automatic pick.
-- The lowest expected time wins, the reference included. So a robust-only channel keeps its robust
-  pick when no robust rung carries the payload in one burst: 1,024 B is past a robust burst's 800
-  (Codex).
-- **Price what the caller will send** (Codex). The caller's tail slots come from its own loss
-  chain, the fresh prior at a call's start, not from the callee's estimate. So each candidate's n
-  is the caller's choice at that prior, and its cost is evaluated at `p_r`: at m 3, W 13 and floor
-  5, a callee pricing at 0.25 would assume six slots where the caller sends five.
-- `payload_bytes` 0 (unknown) means the reference alone. A forced rung and the Connect's waveform
-  mask bind as in `connectRung`.
-- Session composes this, for the long and the short call alike.
+- Session compares expected times, including the reference. A robust-only offer keeps the
+  reference for a 1,024-byte stream. Each robust frame carries 50 stream bytes (60 less 4 for
+  the CRC and 6 for the DATA header), so the windows of 1, 3 and 6 carry at most 300 bytes.
+  An unknown count (0) leaves only the reference. A saturated count (65,535) already exceeds
+  every single burst in the catalog.
+
+`link::deliveryCost` prices one rung in samples. For `m = ceil(bytes / capacity)` frames and
+the call's window W at that rung, including any measurement cap, there are
+`f = floor((m - 1) / W)` full turns before the last burst. The last burst owes
+`d = m - f × W` frames, a full W for an exact multiple.
+
+The caller chooses the last burst's n slots with `tailSlots` and its own fresh
+`MemberLoss{}.chain(W)` prior. This is exact for a first burst and an estimate for a later
+tail, where the caller will have learned from ACKs. The callee prices those n slots at its
+estimate p. With three frames, W 13 and floor 5, the sender can choose five slots when a
+choice at p = 0.25 would have bought six.
+
+Let `P(d, n) = tailLoss(d, n, {p, p})` for independent member losses. A retry costs R as in
+The tail, with its floor bounded by W. The full turn T includes the wait to start another
+burst. Delivery ends at the final burst, so the estimate charges that wait only between bursts.
+
+`f × (T + P(W, W) × R) + burst(n) + P(d, n) × R`
+
+With each frame sent once, every member must survive and `P(W, W) = 1 - (1 - p)^W`.
+The loss calculation follows that single path without allocating a table of received subsets.
 
 ### Turn hand-over (M7): both stations send within one call
 

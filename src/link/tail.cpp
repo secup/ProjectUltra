@@ -35,6 +35,14 @@ double tailLoss(std::size_t due, std::size_t slots, LossChain loss) {
     const double q = std::clamp(loss.q, 0.0, 1.0);
     // The chain's other transition, P(lost | kept), from its stationary loss p.
     const double r = p < 1.0 ? std::clamp(p * (1.0 - q) / (1.0 - p), 0.0, 1.0) : 1.0;
+    // Without copies the only success path keeps every slot. Follow its transitions in the
+    // same order as the mask pass below, without allocating the other states.
+    if (due == slots) {
+        double all_kept = 1.0 - p;
+        for (std::size_t j = 1; j < slots; ++j)
+            all_kept *= 1.0 - r;
+        return 1.0 - all_kept;
+    }
     const std::size_t masks = std::size_t{1} << due;
     // prob[state][kept]: the last slot lost (state 1) or kept (0), `kept` the pieces with a copy
     // decoded so far.

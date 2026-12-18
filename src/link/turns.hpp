@@ -84,6 +84,25 @@ struct SenderRungs {
     TailCosts tail{};
 };
 
+// The receiver's estimate at one rung (link.md, The first rung). A full turn runs from one
+// burst's start to the next. The request's chirp gives the loss probability of one DATA frame.
+struct DeliveryInputs {
+    SampleTime full_turn;
+    double member_loss;
+};
+
+struct DeliveryCost {
+    std::size_t rounds;      // bursts before resends
+    std::size_t last_slots;  // the caller's tail choice at its fresh loss prior
+    double samples;          // expected time through the final burst, including priced resends
+};
+
+// Price a known nonempty stream at rungs.first. Supply the sender's capacity and tail costs,
+// its effective window (1..kMaxWindow, including any cap) and its timing, with the caller as
+// sender.
+DeliveryCost deliveryCost(std::size_t stream_bytes, const SenderRungs& rungs, std::size_t window,
+                          PeerTiming timing, DeliveryInputs inputs);
+
 // What one acked word did to the sender (an observer's record: the call trace).
 enum class AckFate : std::uint8_t {
     Applied,   // a usable word: its mask counted, and its command obeyed or none asked
