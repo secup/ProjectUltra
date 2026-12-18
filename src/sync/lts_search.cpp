@@ -265,8 +265,10 @@ LtsFind LtsSearch::find(std::span<const dsp::Complex> stream, SampleTime offset,
         const SampleTime peak = offset + static_cast<SampleTime>(c.peak);
         SampleTime origin = offset + static_cast<SampleTime>(firstArrival(pair, c.peak));
         // A peak up to the design delay past the window's last start whose earlier path faded
-        // below its bar arrived by that start: its first arrival lies in [peak - D, to], and a
-        // read at `to` holds every path inside the CP. The threshold already counts these peaks.
+        // below its bar arrived by that start: its first arrival lies in [peak - D, to]. The read
+        // at `to` is exact for a first arrival there and never later than the peak otherwise;
+        // sync.md bounds when an earlier faded path is read too late. The threshold already
+        // counts these peaks.
         const bool at_end =
             origin > to && peak - to <= static_cast<SampleTime>(phy::kDesignDelaySamples);
         if (at_end) origin = to;
