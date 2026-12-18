@@ -262,10 +262,29 @@ class PairedCalls(unittest.TestCase):
                 self.out = path.parent / f"out-{value}"
                 write(path, [dict(calls[0], connect_s=value), *calls[1:]])
                 self.compare("connect_s")
-        # An endpoint is valid even if the connected call ultimately failed.
-        write(path, [dict(r, connect_s=r["elapsed_s"]) for r in calls])
+        # An endpoint is valid even if the connected call ultimately failed; a delivered call's
+        # connection and transfer may fill it exactly.
+        def boundary(row):
+            span = float(row["transfer_s"]) if row["transfer_s"] else 0.0
+            return dict(row, connect_s=float(row["elapsed_s"]) - span)
+        write(path, [boundary(r) for r in calls])
         self.out = self.b / "boundary"
         self.compare()
+
+    def test_the_transfer_ends_before_the_call(self):
+        # Codex on cut19: each field alone was range-checked, so connected at 1 s with a 20 s
+        # transfer passed in a 20 s call.
+        path = self.b / "calls.csv"
+        calls = read(path)
+        at = next(i for i, row in enumerate(calls) if row["delivered_bytes"] != "0")
+        seconds = float(calls[at]["elapsed_s"])
+        span = float(calls[at]["transfer_s"])
+        for connect, error in ((seconds - span, None), (seconds - span + 0.01, "transfer ends")):
+            with self.subTest(connect=connect):
+                self.out = path.parent / f"out-{connect}"
+                write(path, calls[:at] + [dict(calls[at], connect_s=connect)] + calls[at + 1:])
+                self.compare(error)
+        write(path, calls)
 
     def test_script_or_constant_needs_an_explicit_none_trace(self):
         path = self.b / "calls.csv"

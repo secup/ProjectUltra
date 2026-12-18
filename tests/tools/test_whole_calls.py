@@ -13,6 +13,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from whole_call_fixtures import SweepCase, before_data, delivery, sweep, update_rows  # noqa: E402
+from check_call_pair import transfer_bps  # noqa: E402
 
 run_arm = partial(sweep, Path(sys.argv.pop(1)).resolve())
 CHECKER = Path(__file__).with_name("check_call_pair.py")
@@ -373,13 +374,42 @@ class WholeCalls(unittest.TestCase):
         for direction, sender, peer in (("ab", "A", "B"), ("ba", "B", "A")):
             events = f"864000,{peer},file_received,,,,\n960000,{sender},file_sent,,,,\n"
             self.check_credit(direction, 1024, events)
-            for seconds in (18.99, 19.01):  # a span that is not the sender's own
+            # A span that is not the sender's own; past the call's end (connected at 1 s of 20)
+            # the row alone already refuses it.
+            for seconds, error in ((18.99, "wrong transfer span"),
+                                   (19.01, "transfer ends after the call")):
                 with self.subTest(direction=direction, seconds=seconds):
                     left, right = self.copy_pair()
                     for folder in (left, right):
                         delivery(folder, direction, 1024, events)
                         update_rows(folder / "calls.csv", transfer_s=seconds)
-                    self.check_pair(left, right, "wrong transfer span")
+                    self.check_pair(left, right, error)
+
+    def test_the_transfer_rate_is_recomputed_from_the_spans(self):
+        # Codex on cut19: two summaries agreeing on a wrong rate passed. 409.6 bps is the
+        # whole-call rate (20 s); the transfer rate is 8 * 1024 bytes over the 19 s spans.
+        events = "864000,B,file_received,,,,\n960000,A,file_sent,,,,\n"
+        for rate, error in ((8 * 1024 / 19, None), (409.6, "wrong transfer rate"),
+                            ("", "wrong transfer rate")):
+            with self.subTest(rate=rate):
+                left, right = self.copy_pair()
+                for folder in (left, right):
+                    delivery(folder, "ab", 1024, events)
+                    update_rows(folder / "summary.csv", transfer_bps=rate)
+                self.check_pair(left, right, error)
+        # No delivery: the rate is blank, never a number.
+        left, right = self.copy_pair()
+        for folder in (left, right):
+            delivery(folder, "ab", 0, "")
+            update_rows(folder / "summary.csv", transfer_bps=1)
+        self.check_pair(left, right, "wrong transfer rate")
+
+    def test_the_transfer_rate_pools_the_spans(self):
+        # Spans of 8, 5 and 3 s: 2,400 bits over 16 s is 150 bps; the mean of the rates is not.
+        cell = [{"delivered_bytes": "100", "transfer_s": str(span)} for span in (8, 5, 3)]
+        cell.append({"delivered_bytes": "0", "transfer_s": ""})
+        self.assertEqual(transfer_bps(cell), 150)
+        self.assertIsNone(transfer_bps(cell[3:]))
 
     def test_a_timeout_cannot_hide_the_logged_first_transmission(self):
         self.check_credit("ba", 0, "96000,B,data_sent,4,,,\n", "first DATA rung disagrees")

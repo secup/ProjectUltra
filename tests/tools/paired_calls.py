@@ -163,6 +163,10 @@ def call_values(call, summary):
         require((call["transfer_s"] != "") == (size != 0), "transfer_s disagrees with delivery")
         if size:
             require(0 < float(call["transfer_s"]) <= seconds, "invalid transfer_s")
+            # Connected plus the transfer is the sender's FileSent, which the call's end follows
+            # (each a count of 48 kHz samples: half a sample covers rounding).
+            require(float(call["connect_s"]) + float(call["transfer_s"]) <= seconds + 0.5 / 48000,
+                    "transfer ends after the call")
     check_sent_rungs(call, summary, size)
     return seconds, size
 

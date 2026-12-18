@@ -79,6 +79,10 @@ ULTRA_TEST(noDeliveriesStillHaveAirtime) {
     CHECK(!summarize(calls));
     calls[0] = {15, 16, 1, 5};  // connected after the call ended
     CHECK(!summarize(calls));
+    calls[0] = {15, 10, 1, 5};  // its transfer ends exactly at the call's end
+    CHECK(summarize(calls).has_value());
+    calls[0] = {15, 11, 1, 5};  // its transfer ends after the call did
+    CHECK(!summarize(calls));
     calls[0] = {15, 2, 1, {}};  // a delivery without its transfer span
     CHECK(!summarize(calls));
     calls[0] = {15, 2, 0, 5};  // a transfer span without a delivery
