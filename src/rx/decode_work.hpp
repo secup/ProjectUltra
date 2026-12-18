@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "fec/codec.hpp"
@@ -51,9 +52,13 @@ struct DecodeWork {
         return *this;
     }
 
+    // Every count to 0 (a count added later included: Codex on #360, the structure counts were
+    // left out and every push re-charged the earlier ones), the readings' storage kept.
     void clear() {
-        reads = rereads = chirps = candidates = 0;
-        signatures.clear();
+        std::vector<SignatureReading> kept = std::move(signatures);
+        kept.clear();
+        *this = DecodeWork{};
+        signatures = std::move(kept);
     }
 };
 

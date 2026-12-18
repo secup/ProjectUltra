@@ -15,6 +15,10 @@ bool inside(StreamSpan span, SampleTime at) {
     return at >= span.start && at < span.end;
 }
 
+bool held(const ChirpClaims& claims, SampleTime at) {
+    return std::ranges::any_of(claims.held, [at](StreamSpan span) { return inside(span, at); });
+}
+
 }  // namespace
 
 ChirplessBurst::ChirplessBurst(ChirplessPlan plan, sync::CfoPrior prior, AnchorClock clock,
@@ -34,8 +38,9 @@ SampleTime ChirplessBurst::input(SampleTime at) const {
     return at - static_cast<SampleTime>(delay_);
 }
 
-bool ChirplessBurst::unheaded(const Found& found, SampleTime chirps_through, bool ended) const {
-    return ended || chirps_through > input(found.candidate.origin);
+bool ChirplessBurst::unheaded(const Found& found, const ChirpClaims& claims, bool ended) const {
+    const SampleTime at = input(found.candidate.origin);
+    return ended || (claims.through > at && !held(claims, at));
 }
 
 // The second hypothesis puts the descriptor one descriptor before the candidate: the window's
@@ -54,11 +59,11 @@ OfdmBurstReader ChirplessBurst::reader(SampleTime origin, bool member_zero) cons
 }
 
 bool ChirplessBurst::advance(std::span<const dsp::Complex> history, SampleTime history_start,
-                             SampleTime chirps_through, bool ended, std::vector<RxEvent>& events) {
+                             const ChirpClaims& claims, bool ended, std::vector<RxEvent>& events) {
     if (done_) return true;
     if (!burst_) {  // once placed, the burst is read and the window no longer searched
         search(history, history_start, ended);
-        readCandidates(history, history_start, chirps_through, ended, events);
+        readCandidates(history, history_start, claims, ended, events);
     }
     // The hypotheses once the window is searched and every candidate was refused as the
     // descriptor, and once a chirp that would head the earliest has been reported (and its burst
@@ -71,7 +76,7 @@ bool ChirplessBurst::advance(std::span<const dsp::Complex> history, SampleTime h
             done_ = true;
             return true;
         }
-        if (!unheaded(found_.front(), chirps_through, ended)) return false;
+        if (!unheaded(found_.front(), claims, ended)) return false;
         if (!weighHypotheses(history, history_start, ended, events)) return false;
     }
     if (burst_) readBurst(*burst_, history, history_start, ended, events);
@@ -96,12 +101,14 @@ void ChirplessBurst::search(std::span<const dsp::Complex> history, SampleTime hi
 
 // Each candidate in turn, read once as the descriptor (its reader kept, so a refusal is never
 // read again). The first accepted places the burst once no chirp can head it (Codex on #360: a
-// burst a chirp also found was read twice).
+// burst a chirp also found was read twice). A candidate in a span a chirp holds waits unread, and
+// every later one with it.
 void ChirplessBurst::readCandidates(std::span<const dsp::Complex> history, SampleTime history_start,
-                                    SampleTime chirps_through, bool ended,
+                                    const ChirpClaims& claims, bool ended,
                                     std::vector<RxEvent>& events) {
     const auto offset = static_cast<std::size_t>(history_start);
     for (Found& found : found_) {
+        if (held(claims, input(found.candidate.origin))) return;
         if (!found.verdict) {
             if (!found.reader) ++work_.structure_reads;
             OfdmBurstReader& read =
@@ -114,7 +121,7 @@ void ChirplessBurst::readCandidates(std::span<const dsp::Complex> history, Sampl
             work_.structure_retries += attempts > 0 ? attempts - 1 : 0;
         }
         if (!found.reader || found.verdict->kind != RxEventKind::DescriptorDecoded) continue;
-        if (!unheaded(found, chirps_through, ended)) return;
+        if (!unheaded(found, claims, ended)) return;
         RxEvent descriptor = std::move(*found.verdict);
         place(std::move(*found.reader));
         emit(std::move(descriptor), events);
@@ -195,6 +202,16 @@ void ChirplessBurst::dropInside(StreamSpan span) {
     dropped_.push_back(span);
     std::erase_if(found_,
                   [&](const Found& found) { return inside(span, input(found.candidate.origin)); });
+}
+
+bool ChirplessBurst::mayRead(StreamSpan span) const {
+    return !done_ && !burst_ && span.start <= plan_.window.to && span.end > plan_.window.from;
+}
+
+bool ChirplessBurst::holdsCandidateIn(StreamSpan span) const {
+    return !burst_ && std::ranges::any_of(found_, [&](const Found& found) {
+        return inside(span, input(found.candidate.origin));
+    });
 }
 
 void ChirplessBurst::endBefore(SampleTime at) {

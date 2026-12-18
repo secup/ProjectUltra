@@ -79,6 +79,8 @@ struct Schedule {
     std::size_t piece = 1024;
     SampleTime cut_at = 0;
     std::function<void(RobustReceiver&, SampleTime)> cut{};
+    // The second turn's expectation, its reply window then set (none: the first turn's).
+    std::function<Expectation()> second{};
 };
 
 // The engine's part: once the first burst has its last event, the next expectation goes with
@@ -105,7 +107,7 @@ inline Received receiveTurns(std::span<const float> audio, const phy::OfdmGeomet
         const auto last = std::ranges::find(out.events, true, &RxEvent::last);
         if (answered || last == out.events.end()) continue;
         answered = true;
-        Expectation next = expected;
+        Expectation next = schedule.second ? schedule.second() : expected;
         if (next.ofdm_burst) next.ofdm_burst->reply_window = window;
         receiver.setExpectation(next, last->evidence.end);
     }

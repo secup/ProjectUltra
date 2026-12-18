@@ -724,21 +724,24 @@ the chirp detector (`tools/sync_cost`).
 **`CfoTracker` (one per call and direction, in rx).**
 - A chirp of the call's peer (a robust frame, an anchored burst, the handshake) sets an
   uncertified prior: the chirp's reading, bounded by its phantom bound (`phantomBoundHz`).
-- A frame accepted at read CFO `f` certifies `f`, the grid its CRC passed on, never `f` plus its
-  LTS residual (Codex on #360: frames decoded at 7.3 Hz certified 7.333, a value no CRC tested; a
-  value that followed every residual would walk on noise). Its sigma is that claim's error:
-  `sqrt(sigma_r^2 + g^2)`, sigma_r the LTS reading's and `g` the grid's distance from the frame's
-  own reading (prior + r). A code tolerates some offset, so a CRC at `f` does not measure `f`: a
-  prior held 4 Hz low on which the descriptor still passed, its members passing only at prior + r,
-  averaged into 6.1 Hz with a 0.03 Hz bound; and a prior 3 Hz low on which every frame passed kept
-  a tight bound, so the next burst read at the prior again (a latch). The value is the burst's
-  reads averaged by their sigma^-2, the bound 3 sigma plus the drift allowance below.
+- A burst's accepted frames certify a grid their CRC passed on, never a value no CRC tested (Codex
+  on #360: frames decoded at 7.3 Hz certified 7.333; a value that followed every residual would
+  walk on noise). Each frame brings its read grid `f`, its own measurement `m` (prior + r, its LTS
+  residual) and that reading's sigma_r. The burst's measurement `m_hat` is the m's averaged by their
+  sigma_r^-2, with sigma `s`. The value is the read grid nearest `m_hat`; the bound is
+  `|f - m_hat| + 3 s`. A code tolerates some offset, so a CRC at `f` does not measure `f`, and the
+  grid's distance from what the frames measured is a common offset, not noise: it stays in the
+  bound however many frames passed there (Codex on #360: taken as each frame's independent error,
+  a common 3 Hz offset over 14 frames certified 2.41 Hz). A prior held 3 Hz low on which every
+  frame passed keeps its grid with a bound over 3 Hz, so the next burst reads at prior + r first
+  (no latch); a prior 4 Hz low on which the descriptor passed and its members only at prior + r
+  certifies the members' grid, never a mean between the two.
 - A refused frame changes nothing (SPEC, CFO tracking). Nothing resets the value to 0: with
   nothing certified it is the last chirp's, the handshake's at worst (SPEC, CFO state).
 - A structure-acquired burst is read at the tracker's value, its bound in place of the chirp's
   phantom bound. A certified value moves only on a CRC: the reader's retry at the other CFO (rx.md,
   OFDM step 5) is that hypothesis, and an accepted read at prior + r moves the tracker.
-- Drift allowance: `bound(t) = 3 sigma + R dt`, R a dial's drift rate. The design value is 0.05
+- Drift allowance: `bound(t) = |f - m_hat| + 3 s + R dt`, R a dial's drift rate. The design value is 0.05
   Hz/s (a 0.5 ppm TCXO's warm-up at 30 MHz is 15 Hz over 600 s), so 20 s between bursts adds 1 Hz,
   far inside the LTS pair's unambiguous range (+-20.8 Hz wideband, +-10.7 Hz at 500 Hz). The rig's
   own logs measure R before alpha.

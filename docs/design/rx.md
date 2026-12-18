@@ -1933,8 +1933,15 @@ origin, the CFO and the candidates.
   wait included). Set, rx searches it at the call's `CfoTracker` prior. The chirp detector keeps
   running on every warm expectation: a sender that missed the ACK sends its next burst anchored, at
   its own retry time and possibly outside the window, and it is found by its chirp as today (a
-  test: a missing-ACK anchored burst outside `reply_window` is still read). A structure candidate
-  inside a chirp-found burst's span is dropped.
+  test: a missing-ACK anchored burst outside `reply_window` is still read). A chirp armed as an
+  OFDM burst only holds its span until one reading is proven (`RobustReceiver::settleSpan`; Codex
+  on #360: dropped at the chirp's detection, the warm burst behind a chirp later decoded as a
+  control was lost). Meanwhile the window's candidates there wait, neither read nor placed, and the
+  chirp's events wait too. A frame decoded under the chirp settles the span as the chirp's, and the
+  window drops its candidates there. A robust CRC on the chirp's own frame cancels the burst and
+  frees the span. A burst read to its end with none decoded leaves the span to the window when the
+  window holds a candidate there, and its own events go unreported (no frame is reported twice);
+  otherwise the span is the chirp's.
 - **Places.** A structure origin is the descriptor's first LTS CP start (the candidate's first
   arrival), and the burst's places are `ofdmBurstPlaces` with no anchor. The clock ratio, the FFT
   advance and the member slicing are the anchored burst's.
@@ -1943,8 +1950,8 @@ origin, the CFO and the candidates.
   verdict stay with it, so dropping another never makes it read again. The first descriptor the
   call's acceptance passes places the burst and drops every other candidate in its span (it must
   say `full_anchor == false`; one that says true was found late, and its chirp is the origin), but
-  only once every chirp that starts before it has been reported: a chirp there heads an anchored
-  burst, which claims the span, so one burst never has two dispositions (Codex on #360: an anchored
+  only once every chirp that starts before it has been reported and none holds a span over it: a
+  chirp there heads an anchored burst, which claims the span, so one burst never has two dispositions (Codex on #360: an anchored
   burst whose descriptor said `full_anchor == false` was read by both, its members twice).
 - **The descriptor lost.** With no candidate's descriptor accepted, the burst is read on the
   descriptor-lost path (the settled rung, W) from the earliest candidate under two hypotheses:

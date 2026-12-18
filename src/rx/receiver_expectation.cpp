@@ -37,7 +37,6 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
             candidate.expected = expected;
             candidate.epoch = epoch;
             armBurst(candidate, ofdm);  // link may name it after its chirp was found
-            claimChirpSpan(candidate);
         }
     }
     // A window keeps only the origins before the new acceptance; the new one's start there
@@ -72,6 +71,7 @@ void RobustReceiver::armBurst(Candidate& candidate,
                               const std::shared_ptr<OfdmBurstDecoder>& decoder) const {
     if (candidate.ofdm) candidate.ahead.clear();
     candidate.ofdm.reset();
+    candidate.span_settled = false;
     const auto& expected = candidate.expected.ofdm_burst;
     if (decoder && expected && expected->order == candidate.chirp.order) {
         if (!candidate.ledger && candidate.expected.read_budget)
@@ -167,6 +167,16 @@ bool RobustReceiver::advanceOfdm(Candidate& candidate, std::vector<RxEvent>& eve
     if (!candidate.ofdm) return true;  // advance() reads the burst and calls this only when armed
     const auto& burst = *candidate.ofdm;
     if (!candidate.first_decided) return false;
+    switch (settleSpan(candidate)) {
+        case SpanOwner::Undecided:
+            return false;
+        case SpanOwner::Window:  // read to its end with none decoded: the window reports the span
+            candidate.ahead.clear();
+            combiner_.confirm(candidate.held);
+            return true;
+        case SpanOwner::Chirp:
+            break;
+    }
     for (RxEvent& event : candidate.ahead) {
         if (event.kind == RxEventKind::FrameDecoded ||
             event.kind == RxEventKind::DescriptorDecoded) {
@@ -201,26 +211,57 @@ void RobustReceiver::armChirpless(const std::shared_ptr<OfdmBurstDecoder>& decod
         *plan, *prior, AnchorClock{.ratio = clock_.ratio(), .significant = clock_.significant()},
         analytic_.delaySamples(), expected.read_budget ? std::make_shared<ReadLedger>() : nullptr);
     for (const Candidate& candidate : candidates_)
-        claimChirpSpan(candidate);
+        if (candidate.ofdm && candidate.span_settled)
+            chirpless_.back().dropInside(chirpSpan(candidate));
 }
 
-// A chirp armed as an OFDM burst holds that burst's span: its LTS pairs are not a chirpless
-// burst's candidates (and a chirpless burst already placed keeps its own).
-void RobustReceiver::claimChirpSpan(const Candidate& candidate) {
-    if (!candidate.ofdm) return;
+StreamSpan RobustReceiver::chirpSpan(const Candidate& candidate) {
+    const SampleTime start = candidate.chirp.start;
+    return {.start = start, .end = candidate.ofdm ? candidate.ofdm->burstEnd() : start};
+}
+
+// A chirp armed as an OFDM burst and a reply window's structure search may claim one span, and
+// neither settles it before a reading is proven (Codex on #360: dropped at the chirp's detection,
+// the warm burst behind a chirp later decoded as a control was lost). A frame decoded under the
+// chirp proves its burst: the span is the chirp's and every window drops its candidates there.
+// Unproven while a window may still read the span, the chirp's events wait (and the window waits
+// on the span, ChirpClaims). Read to its end with none decoded, the span is the window's if it
+// holds a candidate there (the chirp's events are not reported: no frame is reported twice), else
+// the chirp's. A chirp decoded as a robust frame cancels its burst, and the span with it.
+RobustReceiver::SpanOwner RobustReceiver::settleSpan(Candidate& candidate) {
+    if (candidate.span_settled || !candidate.ofdm) return SpanOwner::Chirp;
+    const OfdmBurstReader& anchored = *candidate.ofdm;
+    const StreamSpan span = chirpSpan(candidate);
+    const bool proven = std::ranges::any_of(candidate.ahead, [](const RxEvent& event) {
+        return event.kind == RxEventKind::FrameDecoded ||
+               event.kind == RxEventKind::DescriptorDecoded;
+    });
+    if (!proven) {
+        const auto window = [&](auto&& test) { return std::ranges::any_of(chirpless_, test); };
+        if (!anchored.done() &&
+            window([&](const ChirplessBurst& burst) { return burst.mayRead(span); }))
+            return SpanOwner::Undecided;
+        if (window([&](const ChirplessBurst& burst) { return burst.holdsCandidateIn(span); }))
+            return SpanOwner::Window;
+    }
+    candidate.span_settled = true;
     for (ChirplessBurst& burst : chirpless_)
-        burst.dropInside({.start = candidate.chirp.start, .end = candidate.ofdm->burstEnd()});
+        burst.dropInside(span);
+    return SpanOwner::Chirp;
 }
 
 // Each window's search and reads, after the chirps of this step were taken; a burst's span joins
 // the decoded frames once a frame of it decodes (a chirp inside is its payload), and no other
 // window reads it (two windows meet only across a cut: an in-flight burst stays the old one's).
 void RobustReceiver::advanceChirpless(bool ended, std::vector<RxEvent>& events) {
-    const SampleTime chirps = undetectedFrom();
+    std::vector<StreamSpan> held;
+    for (const Candidate& candidate : candidates_)
+        if (candidate.ofdm && !candidate.span_settled) held.push_back(chirpSpan(candidate));
+    const ChirpClaims claims{.through = undetectedFrom(), .held = held};
     std::vector<bool> done(chirpless_.size(), false);
     for (std::size_t i = 0; i < chirpless_.size(); ++i) {
         ChirplessBurst& burst = chirpless_[i];
-        done[i] = burst.advance(history_, history_start_, chirps, ended, events);
+        done[i] = burst.advance(history_, history_start_, claims, ended, events);
         burst.drainWork(work_);
         const std::optional<StreamSpan> span = burst.takeDecodedSpan();
         if (!span) continue;

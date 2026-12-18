@@ -167,7 +167,6 @@ void RobustReceiver::takeChirps() {
                                .clock_ratio = clock_.ratio(),
                                .clock_span = clock_.ratioSpan()});
         armBurst(candidates_.back(), in_force.ofdm);
-        claimChirpSpan(candidates_.back());
     }
     found_.clear();
     // Acceptances no future frame can start under: all but the last one in force by then.

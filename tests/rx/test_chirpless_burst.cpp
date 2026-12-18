@@ -10,6 +10,7 @@
 #include "chirpless_turns.hpp"
 #include "ofdm_burst_air.hpp"
 #include "phy/ofdm.hpp"
+#include "rx/decode_work.hpp"
 #include "rx/robust_receiver.hpp"
 
 namespace ultra::rx::burst_test {
@@ -29,6 +30,46 @@ ULTRA_TEST(aChirplessBurstInTheReplyWindowIsReadByItsStructure) {
         CHECK(whole.events[k].evidence.end == split.events[k].evidence.end);
         CHECK(whole.events[k].evidence.bit_information == split.events[k].evidence.bit_information);
     }
+}
+
+// A push reports its own work: the structure search's counts are the same however the audio
+// arrives, and the finish after one whole push adds none (Codex on #360: clear() kept the
+// structure counts, so 256-sample pushes charged 683 descriptor reads for one).
+ULTRA_TEST(theStructureWorkIsTheSameHoweverTheAudioArrives) {
+    const auto& g = phy::kWideOfdm;
+    const Turns sent = turns(g, {.chirpless = true});
+    const auto heard =
+        test::overTheAir(sent.audio, {.snr_db = 20.0, .dial_offset_hz = kDialHz, .seed = 57901});
+    const ReplyWindow window = windowAround(sent.second.descriptor, heard);
+    const Received whole = receiveTurns(heard.audio, g, window, {.piece = heard.audio.size()});
+    CHECK(whole.work.structure_reads == 1 && whole.work.structure_primaries == 1);
+    CHECK(whole.work.structure_candidates >= 1);
+    for (const std::size_t piece : {256U, 1024U, 4096U}) {
+        const Received split = receiveTurns(heard.audio, g, window, {.piece = piece});
+        checkStructureBurst(secondTurn(split), sent, heard, RxEventKind::DescriptorDecoded);
+        CHECK(split.work.structure_candidates == whole.work.structure_candidates);
+        CHECK(split.work.structure_reads == whole.work.structure_reads);
+        CHECK(split.work.structure_primaries == whole.work.structure_primaries);
+        CHECK(split.work.structure_retries == whole.work.structure_retries);
+        CHECK(split.work.structure_hypotheses == whole.work.structure_hypotheses);
+    }
+}
+
+ULTRA_TEST(clearingTheWorkZeroesEveryCount) {
+    DecodeWork work{.reads = 1,
+                    .rereads = 2,
+                    .chirps = 3,
+                    .candidates = 4,
+                    .structure_candidates = 5,
+                    .structure_reads = 6,
+                    .structure_primaries = 7,
+                    .structure_retries = 8,
+                    .structure_hypotheses = 9,
+                    .signatures = {SignatureReading{}}};
+    const std::size_t capacity = work.signatures.capacity();
+    work.clear();
+    CHECK(work == DecodeWork{});
+    CHECK(work.signatures.capacity() == capacity);
 }
 
 ULTRA_TEST(withNoChirpOnThePathThereIsNoSearch) {

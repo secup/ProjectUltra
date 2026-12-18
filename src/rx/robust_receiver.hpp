@@ -201,6 +201,7 @@ class RobustReceiver {
         double clock_span = sync::ClockTracker::kMaxPlausibleSlope;  // and its ratioSpan()
         std::vector<sync::ClockPoint> timed{};                       // its decoded members' places
         std::optional<OfdmBurstReader> ofdm{};
+        bool span_settled = false;  // its burst's span is its own (settleSpan)
         // Under an OFDM anchor with a read budget: every read's time on the station's one CPU,
         // the anchor's and the robust ones beside it (rx.md, Read budget).
         std::shared_ptr<ReadLedger> ledger{};
@@ -271,7 +272,10 @@ class RobustReceiver {
     void reserveDemapping();
     void armChirpless(const std::shared_ptr<OfdmBurstDecoder>& decoder, const Expectation& expected,
                       SampleTime from);
-    void claimChirpSpan(const Candidate& candidate);
+    // Who reads a span a chirp armed as an OFDM burst and a reply window may both claim.
+    enum class SpanOwner : unsigned char { Undecided, Chirp, Window };
+    SpanOwner settleSpan(Candidate& candidate);
+    static StreamSpan chirpSpan(const Candidate& candidate);
     void advanceChirpless(bool ended, std::vector<RxEvent>& events);
     std::size_t passesOf(std::size_t shape) const;
     void startAllowance(const Candidate& candidate, std::size_t shape, std::size_t member);

@@ -34,6 +34,16 @@ struct StreamSpan {
     SampleTime end;
 };
 
+// What the step's chirps say to a window: every chirp that starts before `through` has been
+// reported, and `held` are the spans of the bursts chirps armed that nothing has proven or
+// cancelled yet. A candidate inside one waits, neither read nor placed: the span is settled
+// either way only once one reading is proven (RobustReceiver::settleSpan; Codex on #360, a chirp
+// later decoded as a control had erased the warm burst behind it).
+struct ChirpClaims {
+    SampleTime through;
+    std::span<const StreamSpan> held;
+};
+
 class ChirplessBurst {
    public:
     // plan: an expectation with a reply window (chirplessPlan's); prior: the path's CFO at the
@@ -43,15 +53,18 @@ class ChirplessBurst {
 
     // Searches and reads what the history holds (analytic samples, the first at history_start)
     // and appends its events: Acquired::Structure, the burst's last marked `last`. A window with
-    // no candidate ends with none. `chirps_through`: every chirp that starts before it has been
-    // reported, and any burst it found dropped here (dropInside); a candidate places the burst
-    // only after it, so no burst is read both by its chirp and by its structure. True once
-    // nothing more can come.
+    // no candidate ends with none. A candidate places the burst only once `claims.through` is
+    // past it and no held span covers it, so no burst is read both by its chirp and by its
+    // structure. True once nothing more can come.
     bool advance(std::span<const dsp::Complex> history, SampleTime history_start,
-                 SampleTime chirps_through, bool ended, std::vector<RxEvent>& events);
-    // A chirp (or another window) found a burst over `span`: the LTS pairs inside it are that
+                 const ChirpClaims& claims, bool ended, std::vector<RxEvent>& events);
+    // A chirp's proven burst (or another window's) over `span`: the LTS pairs inside it are that
     // burst's.
     void dropInside(StreamSpan span);
+    // Could still place a burst in `span`: searching, unplaced, and the span meets the window.
+    bool mayRead(StreamSpan span) const;
+    // Holds a candidate whose origin lies in `span`.
+    bool holdsCandidateIn(StreamSpan span) const;
     // A new acceptance from input sample `at` on (a new call, a new key): the window keeps only the
     // origins before it (Codex on #360). A burst it already placed stays: its events are out.
     void endBefore(SampleTime at);
@@ -86,14 +99,15 @@ class ChirplessBurst {
 
     SampleTime analytic(SampleTime input) const;
     SampleTime input(SampleTime analytic) const;
-    // No chirp can head a burst at this candidate: every chirp before it has been reported.
-    bool unheaded(const Found& found, SampleTime chirps_through, bool ended) const;
+    // No chirp can head a burst at this candidate: every chirp before it has been reported, and
+    // none holds a span over it.
+    bool unheaded(const Found& found, const ChirpClaims& claims, bool ended) const;
     // The second hypothesis's descriptor would start inside the window.
     bool zeroInWindow(SampleTime origin) const;
     OfdmBurstReader reader(SampleTime origin, bool member_zero) const;
     void search(std::span<const dsp::Complex> history, SampleTime history_start, bool ended);
     void readCandidates(std::span<const dsp::Complex> history, SampleTime history_start,
-                        SampleTime chirps_through, bool ended, std::vector<RxEvent>& events);
+                        const ChirpClaims& claims, bool ended, std::vector<RxEvent>& events);
     bool weighHypotheses(std::span<const dsp::Complex> history, SampleTime history_start,
                          bool ended, std::vector<RxEvent>& events);
     void readBurst(OfdmBurstReader& burst, std::span<const dsp::Complex> history,
@@ -108,7 +122,7 @@ class ChirplessBurst {
     std::shared_ptr<ReadLedger> ledger_;
     sync::LtsWindowScan scan_;
     std::vector<Found> found_;              // in the window, airtime order
-    std::vector<StreamSpan> dropped_;       // chirp-found bursts
+    std::vector<StreamSpan> dropped_;       // bursts proven by a chirp or another window
     Hypotheses lost_;                       // once every candidate was refused
     std::optional<OfdmBurstReader> burst_;  // the burst, placed
     DecodeWork work_{};                     // structure counts since drainWork
