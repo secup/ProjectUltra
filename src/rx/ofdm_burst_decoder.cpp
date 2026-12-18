@@ -93,7 +93,9 @@ std::optional<wire::Descriptor> OfdmBurstDecoder::parse(std::span<const std::uin
     const auto frame = wire::parseControl(content);
     if (!frame || frame->from != expected.from || frame->to != expected.to) return std::nullopt;
     const auto* body = std::get_if<wire::Descriptor>(&frame->body);
-    if (!body || body->full_anchor != anchored || body->frames != places.members)
+    // A short transfer's tail may announce fewer members than the window (link.md), never more.
+    if (!body || body->full_anchor != anchored || body->frames == 0 ||
+        body->frames > places.members)
         return std::nullopt;
     // Count short blocks of coded air bits, independent of the DATA code rate.
     const auto it = std::ranges::find_if(

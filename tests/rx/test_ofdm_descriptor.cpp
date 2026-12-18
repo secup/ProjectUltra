@@ -161,7 +161,9 @@ ULTRA_TEST(aSealedDescriptorMustMatchThePairAndLayout) {
     auto frame = announce(2, kRung);
     auto& body = std::get<wire::Descriptor>(frame.body);
     const auto valid = body;
-    body.frames = 1;
+    body.frames = 3;  // more members than the window holds
+    refuse(frame);
+    body.frames = 0;
     refuse(frame);
     body = valid;
     ++body.codewords;
@@ -175,6 +177,57 @@ ULTRA_TEST(aSealedDescriptorMustMatchThePairAndLayout) {
     body = valid;
     frame.from = {3};
     refuse(frame);
+}
+
+// A short transfer's tail (link.md): the descriptor announces fewer members than the window, and
+// the burst ends after its own last member, where its sender listens for the ACK first.
+ULTRA_TEST(aShortTailEndsAtItsOwnLastMember) {
+    struct Tail {
+        const phy::OfdmGeometry* geometry;
+        std::size_t window;
+        std::size_t members;
+    };
+    for (const Tail tail : {Tail{&phy::kWideOfdm, 13, 5}, Tail{&phy::kWideOfdm, 13, 12},
+                            Tail{&phy::kNarrowOfdm, 2, 1}}) {
+        const auto sent = render(*tail.geometry, kOrder, tail.members);
+        const auto heard = test::overTheAir(sent.audio, {.snr_db = 20.0, .seed = 52013});
+        const auto events = receive(heard.audio, expect(*tail.geometry, kOrder, tail.window), 480);
+        checkWindow(sent, heard.delay, events, RxEventKind::DescriptorDecoded);
+        if (!events.empty() && events.front().descriptor)
+            CHECK(events.front().descriptor->frames == tail.members);
+    }
+}
+
+// Without its descriptor a short tail cannot show its count: the receiver reads every place of the
+// window and ends the burst at the window's end, where its sender listens too (link.md). The
+// empty places fail; none decodes.
+ULTRA_TEST(aShortTailsLostDescriptorIsReadToTheWindowEnd) {
+    const auto& g = phy::kWideOfdm;
+    constexpr std::size_t kSent = 5;
+    constexpr std::size_t kWindow = 13;
+    auto sent = render(g, kOrder, kSent);
+    eraseDescriptor(sent);
+    const std::size_t member = sent.boundaries[1] - sent.boundaries[0];
+    sent.audio.resize(sent.audio.size() + (kWindow - kSent + 1) * member, 0.0F);
+    const auto heard = test::overTheAir(sent.audio, {.snr_db = 20.0, .seed = 52014});
+    const auto events = receive(heard.audio, expect(g, kOrder, kWindow), 480);
+    CHECK(events.size() == kWindow + 1);
+    if (events.size() != kWindow + 1) return;
+    const auto& lost = events.front();
+    CHECK(lost.kind == RxEventKind::DescriptorLost);
+    const std::size_t end_sample =
+        heard.delay + sent.boundaries.back() + (kWindow - kSent) * member;
+    const auto end = static_cast<SampleTime>(end_sample);
+    CHECK(lost.burst_end.has_value() && std::abs(lost.burst_end.value_or(0) - end) <= 3);
+    CHECK(lost.burst_end == events.back().evidence.end);
+    for (std::size_t k = 0; k < kWindow; ++k) {
+        const auto& slot = events[k + 1];
+        CHECK(slot.member == k && slot.last == (k + 1 == kWindow));
+        if (k < kSent)
+            CHECK(slot.kind == RxEventKind::FrameDecoded && slot.info == sent.blocks[k]);
+        else
+            CHECK(slot.kind == RxEventKind::FrameFailed && slot.info.empty());
+    }
 }
 
 ULTRA_TEST(aShortTransferRepeatsSequencesToTheFullWindowEnd) {

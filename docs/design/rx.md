@@ -1700,9 +1700,13 @@ simulation to cover the longest competing control. With 1,024-sample pushes the
 wideband last verdict missed the zero-deaf-after answer deadline by 189,479, 128,423,
 67,367 and 6,311 samples at one through four slots. Five left 54,745 samples.
 Six through thirteen gave 1,597–2,493 samples of lag. The one-slot 500 Hz case
-gave 2,507. A short transfer still occupies W slots on the wire. Repeats preserve
-the known end on descriptor loss and avoid exposing the short wideband window to
-that control wait. Recheck this budget before changing W.
+gave 2,507. This sets the short tail's floor (link.md): a transfer's last burst
+carries n = max(m, 5) wideband members, not W, so it never meets the control wait
+with fewer than the five slots that cleared it. Its descriptor announces n; the
+receiver ends the burst after member n and answers there. Without the descriptor
+it cannot see n: it reads every place of the window (the places past n fail) and
+answers at the window's end, so the sender listens at both (the tone ACK's late
+interval, below). Recheck this budget before changing W or the floor.
 
 ### DATA measurements and cost (M5 S5a)
 
@@ -1872,9 +1876,9 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   read costs (`OfdmReadBudget`; engine.md, Decode costs: `read` a front end and one refused decode
   on one grid, `reread` the soft re-read; the Pi 5 profile 1.6 x the loaded worst, the throttled
   clock's ratio). Frame m may spend B(m) = end(last) + decode_bound - end(m) after its own last
-  sample, where the last is the burst's last place: a burst fills every place (a descriptor is
-  accepted only for frames == places.members; a short transfer repeats to W), so the last member
-  is known whether or not the descriptor decoded. The primary always
+  sample, where the last is the burst's last member: the decoded descriptor's n-th (a descriptor
+  announces 1 to W members; a short transfer's tail fewer than W, link.md), or the window's last
+  place when the descriptor was lost, which the receiver then reads to and answers at. The primary always
   runs; the alternate and then the re-read each run only if what was spent plus its own cost is
   within B(m) (`FrameAllowance::trySpend`); the re-read is charged after any alternate already
   spent. Every member before the last has a member's airtime more, so on a slow station only the
@@ -2136,6 +2140,20 @@ block checks; otherwise once the latest ACK the window allows has ended, plus `d
   it, so a window opened up to 2 s back is searched whole, the same whenever `expect` was called.
   Kept to exactly 2 s, the start's first two search steps fell out of a window opened at the
   limit (Codex, #109).
+- **The late interval.** A short tail (link.md) is answered after its own last member by a
+  receiver that decoded its descriptor, or at the full window's end by one that lost it: the
+  window then has two intervals of starts (`AckWindow::late`), armed by one `expect`, so the late
+  one never depends on history older than `kIdleHistory` (one W-end interval opened separately
+  lies up to 98,976 samples back; Codex). The first interval is searched as above; when its
+  decision fails (no block checks, or digital silence) the late one is searched, and that decision
+  is the window's one event, flagged `late`. The noise bounds of both searches count both
+  intervals' starts: noise alone clears them anywhere in the window with probability at most
+  0.05, as in a one-interval window. The gap between them is never searched (an ACK there answers
+  no burst the receiver read). Intervals whose starts meet (n = W - 1 wideband: 61,056 samples
+  apart, each 86,305 wide) are one search from the first's start to the late one's end, with the
+  same events as that one window; `late` then marks a timing past every start of the first.
+  Tests: `test_ack_late.cpp` (both intervals' first and last starts, whatever the pushes; meeting
+  intervals; a refused first ACK and the late one; noise in both; a window set at the lookback).
 
 Measured before and after [M], with `tools/ack_probe` (docs/design/tools.md), paired by seed
 (seeds 57401-57600, 200 ACKs a point; before is the receiver timed on its sync alone, through the
