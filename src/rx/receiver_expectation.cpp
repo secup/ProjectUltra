@@ -8,12 +8,17 @@
 #include <utility>
 
 #include "phy/ofdm.hpp"
+#include "rx/ack_receiver.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/prior_pool.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/cfo_tracker.hpp"
 
 namespace ultra::rx {
+
+void RobustReceiver::noteAck(const AckEvent& event) {
+    if (event.decoded) occupied_.push_back({.start = event.start, .end = event.end});
+}
 
 void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     // A new epoch: a reception refused under the earlier acceptance belongs to an exchange that

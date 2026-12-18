@@ -303,6 +303,11 @@ missed    = turns.missed(shape.rendered_samples)
 chirp_air = evidence.start - I
 ```
 Both receivers take the same deaf-masked stream from one origin, idle periods included.
+The ACK reader runs first for each chunk. Before the chirp reader takes those samples,
+`noteAck` gives it each decoded word's span in capture positions (rx.md, A decoded frame
+holds the channel). This covers both a chirp found in the same chunk and one still pending
+from a previous chunk. It does not retract an event already delivered. `AckEvent::end`
+excludes the transmit filter tail, which the turn timing above includes.
 `AckReceiver::expect` must be applied before the stream passes `from` by `kIdleHistory`; later is
 a fault, reported, and the window closes once as a miss. The window's outcome is the event for
 `to` plus the ACK's length plus `decisionLag()` (and Inline's decode hold); a chirp receiver's

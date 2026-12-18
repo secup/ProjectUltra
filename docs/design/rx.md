@@ -326,6 +326,20 @@ A decoded burst member holds its own span the same way. A chirp inside a member 
 for it without a rule of its own: its candidate decides only once its longest shape has arrived,
 and the burst's shape is one of the shapes.
 
+A tone ACK that passes its window's check also holds the channel. Its span starts at the
+refined sync time and ends one sample past the last tone, `phy::ackSamples(code.air_bits)`
+samples later. The same rule applies to a pending chirp and one found later. Its start must
+be strictly inside the span and more than `kGapGuardSamples` from the end. It then gives no
+frame event and leaves no copy for combining. The detector still counts the chirp. A
+refused ACK claims nothing. End times exclude the transmit filter tail.
+
+At 48 kHz the longest VOX lead test on rung 1 puts the first ACK at air samples
+[1,530,784, 1,604,512). A chirp reading at 1,548,279 comes from that word even without
+noise. With PTT, a reading begins 11,168 samples **before** the sync. That candidate can
+still give a failed frame. Extending the hold back to every overlapping sweep would lose
+a real control at that offset. In `tests/rx/test_ack_span.cpp` both that control and the
+ACK decode, as does a control starting at the end of a word in a separate trial.
+
 **Decisions on a fixed step.** The receiver advances its candidates only when the stream reaches a
 multiple of 1024 samples, counted from its first sample. The detector and the history have then
 seen exactly the same samples however the audio was cut into pushes, so the events are the same

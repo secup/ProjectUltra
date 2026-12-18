@@ -42,7 +42,10 @@ AckEvent AckReceiver::decodeAt(const AckWindow& window, SampleTime start, Sample
     std::vector<std::uint8_t> info(fec::infoBytes(code_));
     event.outcome = CheckedDecoder{codecs_[codec_], window.accepts}.decode(llrs_, info);
     event.decoded = event.outcome.stop == fec::DecodeStop::Accepted;
-    if (event.decoded) event.info = std::move(info);
+    if (event.decoded) {
+        event.info = std::move(info);
+        event.end = event.start + static_cast<SampleTime>(phy::ackSamples(code_.air_bits));
+    }
     return event;
 }
 

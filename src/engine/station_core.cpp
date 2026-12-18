@@ -276,10 +276,12 @@ void StationCore::Impl::receiveInline(SampleTime at, std::span<const float> hear
 }
 
 void StationCore::Impl::receiveStep(std::span<const float> samples, SampleTime at) {
-    fresh.clear();
-    receiver.push(samples, fresh);
     fresh_acks.clear();
     acks.push(samples, fresh_acks);
+    for (const auto& ack : fresh_acks)
+        receiver.noteAck(ack);
+    fresh.clear();
+    receiver.push(samples, fresh);
     rx_consumed += static_cast<SampleTime>(samples.size());
     step.clear();
     for (rx::RxEvent& event : fresh)

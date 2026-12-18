@@ -62,6 +62,7 @@ struct AckEvent {
     bool early = false;        // decided before the window's latest, at a sync's word end
     bool late = false;         // timed in the late interval, past every start of the first
     std::size_t attempts = 0;  // the window's decodes, this one included
+    SampleTime end = 0;        // decoded: one past the last tone, on the same clock as start
 };
 
 class AckReceiver {
