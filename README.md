@@ -184,8 +184,9 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
      (Windows).
   6. Several messages to one peer share one call: message boundaries and a receipt per message
      (Windows).
-  7. Below the 5-member floor: a decoded descriptor ends the chirp's control check. Four members
-     fail at the envelope's edge today (#368; Mac, rx).
+  7. Below the 5-member floor. rx is built on `v2-rx-descriptor-release`: a decoded frame of the
+     burst ends the chirp's control check, and 1-4 members answer within the decision lag. Left:
+     link lowers the floor after a re-probe of the answer at the envelope's edge (#368; Windows).
   8. The robust rungs: packing, where 108 B needs three 50 B slots and 92 B two, and a short last
      burst, which needs the count announced, since a robust burst has no descriptor (Windows).
 - The M5 gate matrix against v1, uncapped, after the short tail and the W measurement.
