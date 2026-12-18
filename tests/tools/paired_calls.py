@@ -173,9 +173,24 @@ def check_handshake(call, summary):
         require(short or fallback, "unreported handshake")
 
 
+def check_layout(call, summary):
+    # An older sweep has neither length. Validate the report contract, including
+    # the original-length field and the strict saving needed to send DEFLATE.
+    if "stream_bytes" not in call and "header_bytes" not in call:
+        return
+    require(positive(call.get("stream_bytes", "")) and positive(call.get("header_bytes", "")),
+            "incomplete stream layout")
+    stream, header = int(call["stream_bytes"]), int(call["header_bytes"])
+    raw = int(summary["file_bytes"]) + 8  # Content length and CRC, four bytes each.
+    require(8 < raw <= 1 << 24 and ((header == 8 and stream == raw) or
+                                   (header == 12 and header < stream < raw)),
+            "invalid stream layout")
+
+
 def call_values(call, summary):
     """Check the row against its own arm before comparing or scoring it."""
     check_handshake(call, summary)
+    check_layout(call, summary)
     for key in ("arm", "policy"):
         require(call.get(key) == summary[key], f"wrong call {key} at seed {call['seed']}")
     seconds = float(call["elapsed_s"])
@@ -280,6 +295,8 @@ def match(left, right, varying=None):
     matched = []
     for seed in sorted(calls_a):
         x, y = calls_a[seed], calls_b[seed]
+        require(all(x.record.get(k) == y.record.get(k) for k in ("stream_bytes", "header_bytes")),
+                f"different stream layout at seed {seed}")
         require(x.trace == y.trace, f"different slow-fade trace at seed {seed}")
         if varying != "ofdm_window" and x.pick is not None and y.pick is not None:
             require(x.pick == y.pick, f"different picks at seed {seed}")

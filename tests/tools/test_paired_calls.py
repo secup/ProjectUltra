@@ -88,6 +88,32 @@ class PairedCalls(unittest.TestCase):
             self.assertIn(error, result.stderr)
             self.assertFalse(self.out.exists())
 
+    def test_layouts_must_match_by_seed_even_for_failed_calls(self):
+        a, b = self.a / "calls.csv", self.b / "calls.csv"
+        # A 16-byte source. One seed uses a shorter stream in both directions.
+        def layout(row):
+            if row["seed"] == "1001":
+                return dict(row, stream_bytes=19, header_bytes=12)
+            return dict(row, stream_bytes=24, header_bytes=8)
+        write(a, [layout(r) for r in read(a)])
+        self.compare("different stream layout")
+        original = [layout(r) for r in read(b)]
+        write(b, [dict(r, stream_bytes=20) if r["seed"] == "1001" else r for r in original])
+        self.compare("different stream layout")
+        write(b, original)
+        self.compare()
+
+    def test_partial_layout_impossible_header_or_deflate_tie_is_refused(self):
+        path = self.a / "calls.csv"
+        original = read(path)
+        for stream, header in ((24, None), (24, 12), (12, 12), (22, 8), (20, 9)):
+            with self.subTest(stream=stream, header=header):
+                fields = dict(stream_bytes=stream)
+                if header is not None:
+                    fields["header_bytes"] = header
+                write(path, [dict(r, **fields) for r in original])
+                self.compare("stream layout")
+
     def attempts(self, root, caller, callee):
         summary, calls = root / "summary.csv", root / "calls.csv"
         write(summary, [dict(row, caller_short=caller, callee_short=callee)

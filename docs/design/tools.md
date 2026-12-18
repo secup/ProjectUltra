@@ -918,6 +918,11 @@ effect must come from the call trace.
   answer leaves it blank. The first FrameSent with a nonzero DATA frame count
   gives `first_sent_rung` in either mode. A call can connect and time out
   before that report, leaving only the pick.
+  After the handshake flags `short_done` and `fallback`, `stream_bytes` reports the
+  complete encoded item for each seed, even on failure. It includes `header_bytes`,
+  eight for raw or twelve for DEFLATE. The full item size is never saturated.
+  Paired calls must agree on both lengths by seed. Older reports without either
+  column pair only with reports that also omit both.
 
   Both comparison tools
   require each call's arm and policy to match its own `summary.csv` row,
@@ -1250,7 +1255,7 @@ transfer_sweep --arm hold --rung 4|auto --out DIR --snr-db 10 [--snr-ba-db 4[,..
 - **Geometry.** Wideband only: the engine runs no 500 Hz call yet (`StationSettings::band`
   accepts `Band::Wide` alone until one is built, engine.md, The 500 Hz call), so `--geometry`
   takes `wide` alone and every record says so.
-- **Records.** Every `calls.csv` ends with
+- **Records.** Every `calls.csv` includes
   `direction,snr_ba_db,level_ab,level_ba,geometry,level_trace`.
   In `summary.csv` the first four of these fields precede the audit totals.
   A level script's id is its points joined by spaces, or `none` for a
