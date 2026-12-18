@@ -1,12 +1,14 @@
 #pragma once
 
-// One anchored burst. The descriptor and each member have independent LTS pairs and
-// decisions. All places share the clock captured at acquisition.
+// One OFDM burst, found by its anchor or (S7) by its descriptor's LTS pair. The descriptor and
+// each member have independent LTS pairs and decisions. All places share the clock captured at
+// acquisition.
 
 #include <cstddef>
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
@@ -19,11 +21,22 @@
 #include "rx/prior_pool.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
+#include "sync/burst_places.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
+#include "sync/lts_search.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::rx {
+
+// The reply window of the ACK the station just sent (link::replyWindow), in stream samples: a
+// chirpless burst's descriptor starts in [from, to], `to` its latest start under the whole answer
+// envelope (rx.md, OFDM bursts without the anchor).
+struct ReplyWindow {
+    SampleTime from;
+    SampleTime to;
+};
 
 struct OfdmBurstExpectation {
     const phy::OfdmGeometry* geometry;
@@ -36,6 +49,10 @@ struct OfdmBurstExpectation {
     sync::ChirpOrder order;
     Acceptance accepts;                    // DATA under the call key, at any announced OFDM rung
     const DataReducer* reducer = nullptr;  // alive until the last pending reader is gone
+    // Set: the window is also searched for a chirpless burst, at the call's CFO on this path
+    // (PriorPool::cfo). The chirp detector runs either way: a sender that missed the ACK anchors
+    // its next burst, at its own retry time.
+    std::optional<ReplyWindow> reply_window = std::nullopt;
 };
 
 // Tables and decoder workspace belong to an expectation. The receiver uses them serially,
@@ -55,11 +72,41 @@ struct AnchorClock {
     bool significant = false;
 };
 
+// What a chirpless burst's search needs of a prepared expectation: the decoder its readers share,
+// its reply window, the search over it (one per window: its threshold is the window's union
+// bound), the burst's places without the anchor, and the path's pool, whose CFO tracker it is read
+// at. None without a reply window.
+struct ChirplessPlan {
+    std::shared_ptr<OfdmBurstDecoder> decoder;
+    const phy::OfdmGeometry* geometry;
+    ReplyWindow window;
+    const sync::LtsSearch* search;
+    sync::OfdmBurstPlaces places;
+    std::shared_ptr<PriorPool> pool;
+};
+std::optional<ChirplessPlan> chirplessPlan(const std::shared_ptr<OfdmBurstDecoder>& decoder);
+
+// A chirpless burst found by its structure (rx.md, OFDM bursts without the anchor). `first`, a
+// candidate's first arrival (sync::LtsCandidate::origin, analytic stream samples), is the
+// descriptor's first LTS CP start; with `member_zero` it is member 0's instead (the descriptor
+// lost with its LTS: the second hypothesis). Every frame is read at the prior's CFO, its bound in
+// place of a chirp's phantom bound.
+struct StructureOrigin {
+    SampleTime first;
+    sync::CfoPrior prior;
+    bool member_zero = false;
+};
+
 class OfdmBurstReader {
    public:
     // ledger: the candidate's, timing every read beside its robust reads (rx.md, Read budget);
     // none without a budget.
     OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder, const sync::ChirpDetection& anchor,
+                    AnchorClock clock, std::size_t filter_delay,
+                    std::shared_ptr<ReadLedger> ledger = nullptr);
+    // A structure-acquired burst: a descriptor read must say full_anchor false (one that says
+    // true has a chirp, which heads it), and its events say Acquired::Structure.
+    OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder, const StructureOrigin& origin,
                     AnchorClock clock, std::size_t filter_delay,
                     std::shared_ptr<ReadLedger> ledger = nullptr);
 
@@ -74,6 +121,14 @@ class OfdmBurstReader {
     // The primaries still to run, the frame being read's included until its own has run: what a
     // further read beside the burst must leave on time (rx.md, Read budget).
     Reservation pending() const;
+    // Its events' evidence.start (the anchor's first sample, or a chirpless burst's descriptor's)
+    // and burst_end: the burst's last place's end.
+    SampleTime burstStart() const;
+    SampleTime burstEnd() const;
+    // Once done: what the burst teaches the path's CFO tracker (sync.md, the CFO tracker). An
+    // anchored burst any of whose frames decoded sets the chirp's prior first; the decoded frames'
+    // LTS readings then certify. A burst nothing decoded teaches nothing.
+    void teachCfo() const;
 
    private:
     void startFrame();
@@ -83,10 +138,14 @@ class OfdmBurstReader {
     Reservation primariesFrom(std::size_t frame) const;
     RxEvent takeDecision(OfdmDecision decision);
     void commitPrior(const OfdmDecision& decision, bool accepted) const;
+    void noteCfo(const OfdmDecision& decision);
 
     std::shared_ptr<OfdmBurstDecoder> decoder_;
-    sync::ChirpDetection anchor_;
-    double start_;  // corrected anchor, without the analytic filter delay
+    const sync::OfdmBurstPlaces* layout_;         // the decoder's anchored or chirpless places
+    std::optional<sync::ChirpDetection> anchor_;  // none: found by its structure
+    sync::CfoPrior prior_;                        // what every frame is read at
+    sync::ChirpOrder order_;                      // the anchor's, else the expectation's
+    double start_;  // the burst's first sample (anchor or descriptor), without the filter delay
     double ratio_;
     std::size_t advance_;
     std::size_t delay_;
@@ -98,6 +157,8 @@ class OfdmBurstReader {
     std::optional<OfdmFrameReader> reader_;
     std::optional<OfdmDecision> decision_;
     std::shared_ptr<ReadLedger> ledger_;
+    std::vector<sync::CfoReading> cfo_reads_;  // the decoded frames' own LTS readings
+    bool decided_any_ = false;                 // a frame of the burst decoded
 };
 
 }  // namespace ultra::rx

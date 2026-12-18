@@ -1917,7 +1917,7 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
 - **Open.** The scale's calibration on common raw |L| bins ([0, 4), [4, 8), [8, inf) of |posterior -
   input|, shared by every arm); a map of |L| only if no single scale fits.
 
-## OFDM bursts without the anchor (S7, proposed: to agree before it is built)
+## OFDM bursts without the anchor (S7)
 
 A warm burst may come without its chirp (link.md, The anchor; sync.md, Structure acquisition). rx
 then finds it by `sync::LtsSearch` and reads it as an anchored burst, with three differences: the
@@ -1957,6 +1957,21 @@ origin, the CFO and the candidates.
   the expectation's window, the events' `acquired`. tx, link and the engine (Windows): a chirpless
   render (the descriptor at the chirp's place in the answer rule, `full_anchor` false), the anchor
   rule (link.md), and setting `reply_window` when an ACK is sent.
+- **As built** (`rx/chirpless_burst.hpp`, `RobustReceiver::armChirpless`). `setExpectation` arms one
+  `ChirplessBurst` per expectation with a window, only once the path's tracker has a prior (`PriorPool::
+  cfo()`): an anchored burst teaches it, its chirp first and then its accepted frames' readings
+  (`OfdmBurstReader::teachCfo`), so a call's first burst is never searched for. The window is in
+  input samples; the search runs block by block on the analytic history with two pairs of context.
+  The places are `sync::ofdmChirplessPlaces` (`ofdmBurstPlaces` with no anchor). A candidate is read
+  as the descriptor at once; the two hypotheses wait until every candidate was refused and the chirp
+  detector has reported past the earliest one (a chirp there is an anchored burst, which drops the
+  candidates in its span). Under the second hypothesis the descriptor-lost event is moved to the
+  burst's start, one descriptor before member 0, so every event of the burst shares its `start`.
+  Until a burst is placed, `decidedThrough` holds at the window's start less member 0's offset; an
+  empty window ends with no event and releases it. Events read without a chirp carry NaN
+  `chirp_strength` and `channel_snr_db`, and the expectation's chirp order.
+- **Open.** A monitor sets no `reply_window` (it sends no ACK), so it does not search for chirpless
+  bursts and reads only the anchored ones; it needs its own window from the call's turn timing.
 
 ## The tone ACK receiver (M3)
 

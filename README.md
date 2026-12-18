@@ -143,9 +143,11 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   rung 4 (Mac rx); then the 500 Hz geometry (Mac, Windows).
 - S7: chirpless bursts, the burst-length sweep, then the M5 gate matrix against v1, uncapped.
   Started ahead of 500 Hz (the user, 2026-12-17: the anchor is 1.2 s of a ~20.8 s turn, about
-  the Good 20 gap to v1). Design proposed: sync.md (Structure acquisition and the CFO tracker),
-  rx.md (OFDM bursts without the anchor); Mac builds the search, the tracker and rx, Windows
-  the chirpless render, the anchor rule and the reply window; seeds 78301-78900. PA
+  the Good 20 gap to v1). Design: sync.md (Structure acquisition and the CFO tracker), rx.md (OFDM
+  bursts without the anchor); seeds 78301-78900. Built: the search, the tracker, sync_cost's
+  chirpless arm (#357; its paired cost running on the builder) and rx's reader (v2-s7-rx, stacked on
+  #357). Left: the chirpless render, the anchor rule and `reply_window` (Windows), then a monitor's
+  own window (rx.md, Open). PA
   duty is the operator's (the user's decision): the station always shows its key-down duty over a
   five-minute window and warns only past a limit the operator entered, never holding the sender
   (session.md, Duty; engine.md, Duty). Per-turn rest cannot serve a 50 % rig: a wideband burst
