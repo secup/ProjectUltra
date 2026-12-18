@@ -376,6 +376,33 @@ add_test(NAME sync_cost_csv
          COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/sync_cost/test_outcomes.py
                  $<TARGET_FILE:sync_cost>)
 
+# lts_null: S7's false-candidate study, reply windows of one scene searched as rx searches them.
+add_executable(lts_null lts_null/main.cpp lts_null/window.cpp sweep_common/options.cpp)
+target_include_directories(lts_null PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(lts_null PRIVATE ultra_rx ultra_sim)
+ultra_apply_standards(lts_null)
+add_executable(test_lts_null ../tests/test_main.cpp ../tests/tools/test_lts_null.cpp
+                             lts_null/window.cpp)
+target_include_directories(test_lts_null PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(test_lts_null PRIVATE ultra_rx ultra_sim ultra_tx)
+ultra_apply_standards(test_lts_null)
+add_test(NAME lts_null_counts COMMAND test_lts_null)
+function(lts_null_expect name code pattern)
+  string(JOIN "|" args ${ARGN})
+  add_test(NAME lts_null_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:lts_null> "-DARGS=${args}"
+                   -DEXIT=${code} "-DPATTERN=${pattern}"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+endfunction()
+lts_null_expect(no_seed 2 "usage: lts_null" --windows 1)
+lts_null_expect(no_windows 2 "usage: lts_null" --seed 1 --windows 0)
+lts_null_expect(unknown_scene 2 "usage: lts_null" --seed 1 --scene tone)
+lts_null_expect(output_error 1 "lts_null: cannot open" --seed 1 --windows 1
+                --outcomes ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME lts_null_report
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/lts_null/test_summarize.py
+                 $<TARGET_FILE:lts_null>)
+
 # station_live: one station on a real sound card. CI has no card: it checks the command line.
 add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
 target_include_directories(station_live PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

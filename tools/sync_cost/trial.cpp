@@ -14,6 +14,7 @@
 #include "sim/noise.hpp"
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
+#include "sweep_common/reply_window.hpp"
 #include "sync/burst_places.hpp"
 #include "sync/lts_search.hpp"
 #include "sync/lts_window_scan.hpp"
@@ -131,10 +132,7 @@ struct Recording {
     double filter_delay;
 };
 
-// S7: the starts of the reply window rx searches (link::replyWindow at the protocol's answer
-// envelope), inclusive.
-constexpr auto kReplyStarts =
-    static_cast<std::size_t>(2 * wire::kReplyGuard + wire::kMaxAnswerLateness + 1);
+using sweep::kReplyStarts;
 
 // The receiver and transmitter analytic filters match the frame reader fixture.
 // Keep at least a symbol of lead and tail for the filters and the card resampler. A chirpless

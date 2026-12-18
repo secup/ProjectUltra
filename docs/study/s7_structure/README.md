@@ -84,6 +84,20 @@ reads nothing of the injected pair.
 
 Seeds 78721-78800. The harness and its commit are registered here before any run.
 
+**Initial harness: e4fd55f9** (`tools/lts_null`, docs/design/tools.md). The final harness
+revision must include the supported-peak search and the window end in the retained count.
+Each seed, geometry `G` in
+{wide, narrow}: `lts_null --seed S --geometry G --scene white --windows 1250 --outcomes F`, the 160
+tables reported by `tools/lts_null/summarize.py` (its `rejected`: 119 and 120 retain, 121 rejects).
+Digital silence, the first of the other scenes: seeds 78721-78722, `--scene silence --windows 1000`
+per geometry (2,000 windows each). Measured cost on the Mac: 0.15-0.19 s per window, about 9
+core-hours for the calibration's 200,000 windows; run on the builder, 8 processes.
+
+The original width is 72,961 starts. The round trip adds 13,344 starts (2 × 6,672).
+When link's change lands, source the width in `tools/sweep_common/reply_window.hpp` from
+`link::replyWindowStarts()` and move both threshold fixtures to 0.32908 and 0.79754 for
+86,305 starts. Record the final width and harness commit before calibration. Never pool widths.
+
 **Calibration (white noise), per geometry.** 100,000 independent windows of the production width
 (72,961 starts, the threshold over 73,057 peak times: 0.32665 wideband, 0.79248 at 500 Hz), 1,250
 per seed. Each window is its own noise drawn from its own child of the seed, through the simulated
@@ -96,10 +110,14 @@ The claim: P(a window charges a false read) <= 10^-3 (the union bound's budget).
 2.5 % per geometry (5 % for the two together, Bonferroni): under P = 10^-3, 100,000 windows give 121
 or more positive windows with probability 0.0226 and 120 or more with 0.0282, so the claim is
 **rejected at 121 or more** windows with a read, per geometry (the registration and harness are
-#362's, at `link::replyWindowStarts()` once #365 lands). Recorded per window, never per start: raw crossings
-(starts at or above the threshold), retained peaks (after clusters and ghosts) and reads (retained
-peaks whose origin lies in the window); reported as the number of windows with any, with exact
-binomial (Clopper-Pearson) 95 % intervals over windows, and as means per window with intervals from
+#362's, at `link::replyWindowStarts()` once #365 lands; corrected before any run: the plan said
+120, whose size, 2.82 %, is over the 2.5 % it states). Recorded per window, never per start: raw
+crossings (starts at or above the threshold), retained peaks and reads. The whole-recording
+search uses the real window end and counts reported peaks from the first start through the last
+start plus the design delay, including peaks whose origin precedes the window. Reads count
+candidates rx's block-by-block search finds with an origin in the window. Report each as the
+number of windows with any, with exact binomial (Clopper-Pearson) 95 % intervals over windows,
+and as means per window with intervals from
 10,000 resamples of windows. No interval is taken over starts: neighbouring starts are correlated.
 
 **Other scenes, reported separately and never pooled with the calibration.** Each 2,000 windows per
