@@ -825,10 +825,10 @@ Rules:
   - Its rules are the Ident's (session.md, Identification). The callsign must hash to `from`. The
     callee keys no DATA ACK before it holds it, and holds every other item until then. Frame 0 is
     the oldest due, so it rides every burst until acknowledged.
-  - Regulatory: the item is readable by anyone with the spec. DATA's whitening is keyed by plain
-    head bytes; only the CRC needs the call's key. Whether that serves as on-air identification
-    (US 97.119(b)(3) allows identifying in the data emission) is the user's decision. The public
-    spread Ident stays for a station's closing and periodic identification.
+  - It is the station's on-air identification ahead of DATA (the user's decision, 2026-12-18, as
+    US 97.119(b)(3) allows identifying in the data emission). Anyone with the spec reads it: DATA's
+    whitening is keyed by plain head bytes, and only the CRC needs the call's key. The public
+    spread Ident stays for a station that only keys ACKs, and for closing.
 - **Unknown size** (a TNC stream, typed text): `payload_bytes` is 0, and each chunk the app hands
   down is its own item, compressed alone.
 
@@ -898,6 +898,7 @@ after an ACK when one falls due: 7.37 s every ten minutes, about 1.2 %.
 ### To decide
 
 1. Windows and Codex: this budget and the M5/M7 split. Is any field better elsewhere?
-2. The user: whether the callsign item counts as on-air identification, or the public Ident stays
-   ahead of DATA. If it stays, the short call saves nothing on data (#368).
-3. The receipt's granularity for the app: per item (this proposal) or per stream.
+2. The receipt's granularity for the app: per item (this proposal) or per stream.
+
+Decided: the callsign item is the caller's identification ahead of DATA, so the short call's
+saving reaches the data (the user, 2026-12-18).

@@ -21,3 +21,4 @@ One line per decision, newest first, with the measurement or reason behind it.
 - 2026-12-12: v2 lives on the orphan branch `v2`; v1 (`main`) is frozen except for fixes to on-air harm.
 - 2026-12-12: one code family, turbo, for every frame. Measured against the girth-8 LDPC with its min-sum factor swept (fec PR #42), turbo leads at 1 % FER by 0.25 dB (short control frame), 0.05 dB (long, R1/2) and 0.75 dB (robust long). The LDPC family and its second decoder are not built.
 - 2026-12-18: every payload is compressed before link cuts it (deflate, raw when smaller; a published preset dictionary only if a sample corpus shows it pays); the user's decision. Delivery is sized to the payload (SPEC, Delivery; #368).
+- 2026-12-18: the callsign carried in the DATA stream (an item readable with the spec) is the station's on-air identification, as US 97.119(b)(3) allows; the public spread Ident stays for ACK-only stations and closing (the user's decision).
