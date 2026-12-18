@@ -1020,8 +1020,10 @@ time. Subtract the scheduled frame start from the actual one, including for a
 closed empty span. Exactly the wire's maximum answer lateness is allowed. A key
 still open at cutoff has no report from which to measure a delay.
 
-Use each transmitted rung's member positions relative to its chirp. For OFDM the
-layout includes a descriptor when reported. Robust members start after the wide
+Use each transmitted rung's member positions relative to `chirp_at`. For OFDM
+include the descriptor when reported. Only `TraceAnchor::Omitted` puts its first
+sample at `chirp_at` and requires a descriptor. A late or below-floor burst
+still starts there with its chirp. Robust members start after the wide
 chirp, with a single peak-control tail after the final member. A crossing can
 change both frame lengths and capacity. Count capacity only for complete frames
 through the actual end and the call cutoff. Each contributes its rung's stream
@@ -1044,15 +1046,15 @@ require exactly one matching transmission between that turn's DATA end and the
 verdict, comparing both clocks on the air. Each newly acknowledged interval must
 belong to that word's claim.
 
-Pair a receiver's settled burst to a unique transmitted chirp within the reply
-guard, on the air clock. For this match advance the sent chirp by the radio
+Pair a receiver's settled burst to a unique transmitted start (chirp or first
+descriptor sample) within the reply guard on the air clock. Advance it by the radio
 filter delay from the simulator's first ray. Remove both card buffers from that
 offset since the trace timestamps already account for them. Keep the original
 transmit times for airtime. The two burst counters advance independently.
 
 Match slots only when the rung used to read the members agrees with the
 transmitted rung. A missing descriptor still allows this match. When a unique
-chirp matches but the receiver used a different rung, count the burst once in
+start matches but the receiver used a different rung, count the burst once in
 `audit_wrong_rung_bursts` and leave its reads unpaired. An unknown read rung
 also leaves the reads unpaired without counting a mismatch. On a decode, check
 the epoch and the wire sequence number.

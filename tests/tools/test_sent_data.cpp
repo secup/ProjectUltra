@@ -8,6 +8,7 @@
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "link/file_stream.hpp"
+#include "phy/ofdm.hpp"
 #include "phy/robust.hpp"
 #include "rx/data_shape.hpp"
 #include "sweep_common/stations.hpp"
@@ -23,29 +24,34 @@ namespace ultra::sweep {
 namespace {
 
 using engine::CallTrace;
+using engine::TraceAnchor;
 using engine::TraceKind;
 
 constexpr RungCode kLow{4};
 constexpr RungCode kHigh{13};
 
 // One reported frame, at the renderer's actual offsets. Each burst sends the same range.
-void send(std::vector<CallTrace>& records, SampleTime start, RungCode rung) {
+void send(std::vector<CallTrace>& records, SampleTime start, RungCode rung,
+          TraceAnchor anchor = TraceAnchor::Kept) {
     const auto data = rx::ofdmDataShape(phy::kWideOfdm, rung);
+    const bool anchored = anchor != TraceAnchor::Omitted;
     CallTrace key{};
     key.kind = TraceKind::KeyedSpan;
     key.key = engine::TraceKey::Data;
     key.begin = start;
     key.scheduled = start;
-    key.at = start + engine::dataBurstSamples(Band::Wide, rung, 1);
+    key.at = start + engine::dataBurstSamples(Band::Wide, rung, 1, anchored);
     records.push_back(key);
     CallTrace burst{};
     burst.kind = TraceKind::DataKeyDown;
     burst.rung = rung;
     burst.epoch = 0;
     burst.flag = data.has_value();
+    burst.anchor = data ? anchor : TraceAnchor::None;
     burst.chirp_at = start;
     if (data)
-        burst.chirp_at += static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, 1, true).lead);
+        burst.chirp_at +=
+            static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, 1, true, anchored).lead);
     burst.at = key.at;
     burst.count = 1;
     records.push_back(burst);
@@ -67,6 +73,48 @@ Ceilings limits() {
 }
 
 }  // namespace
+
+// The trace marks the descriptor itself when the chirp was omitted. Count a frame through
+// its last sample, without charging the filter tail or a chirp that never went on the air.
+ULTRA_TEST(onlyAnOmittedAnchorMovesTheMemberUpToTheDescriptorEnd) {
+    const auto data = rx::ofdmDataShape(phy::kWideOfdm, kLow);
+    CHECK(data.has_value());
+    if (!data) return;
+    const auto descriptor = tx::ofdmDescriptorShape(phy::kWideOfdm);
+    const auto chirp = static_cast<SampleTime>(sync::anchorSamples(sync::kWideChirp));
+    for (const auto anchor :
+         {TraceAnchor::Kept, TraceAnchor::BelowFloor, TraceAnchor::Late, TraceAnchor::Omitted}) {
+        std::vector<CallTrace> records;
+        send(records, 0, kLow, anchor);
+        const auto begin = records[1].chirp_at + (anchor == TraceAnchor::Omitted ? 0 : chirp) +
+                           static_cast<SampleTime>(phy::frameSamples(descriptor.shape));
+        const auto end = begin + static_cast<SampleTime>(phy::frameSamples(data->shape));
+        AuditCall call{{records}, {}, payload(kLow), airSeconds(end, 0.0)};
+        const auto sent = sentData(call, true, limits());
+        CHECK(!sent.over_capacity && sent.capacity_bytes == call.file_bytes);
+        CHECK(sent.members.size() == 1 && sent.members.front().begin == begin &&
+              sent.members.front().end == end);
+        CHECK(sent.planned.size() == 1 && sent.planned.front().end == end);
+        call.elapsed_s = airSeconds(end - 1, 0.0);
+        CHECK(sentData(call, true, limits()).over_capacity);
+    }
+}
+
+ULTRA_TEST(anOmittedAnchorRequiresAnOfdmDescriptor) {
+    for (const auto rung : {kLow, kRobustRungCodes.front()}) {
+        std::vector<CallTrace> records;
+        send(records, 0, rung);
+        records[1].anchor = TraceAnchor::Omitted;
+        records[1].flag = false;
+        bool rejected = false;
+        try {
+            (void)sentData({{records}, {}, 100, 60.0}, false, limits());
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        CHECK(rejected);
+    }
+}
 
 // The same transfer crosses down and back up. Each robust burst uses two members
 // so a tail between members or an OFDM descriptor on this side moves a tested edge.
