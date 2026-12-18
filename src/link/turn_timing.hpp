@@ -21,8 +21,7 @@ struct ReplyWindow {
     SampleTime latest;
 };
 
-// The path's round trip at its longest: the waiting station hears a reply up to this much later
-// than its own clock alone would place it (wire::kMaxPropagation, each way).
+// The supported path's round trip. Only the waiting station adds it to the latest start.
 inline constexpr SampleTime kRoundTrip = 2 * wire::kMaxPropagation;
 
 // Where the waiting station looks for the reply's start: `end` is its own transmission's end on its

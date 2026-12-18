@@ -38,9 +38,10 @@ void checkExpiry(const Station& station, SampleTime last, SampleTime reported,
     CHECK(reported < step + decode_bound + kCard);
 }
 
-// After one good exchange pass only the two sweeps of each further robust burst.
-// A's key-down report separates bursts even when it changes rung and duration.
+// After one good exchange pass only the two sweeps. A's key-down report separates bursts
+// even when it changes rung. Leave room for a complete read before the timer expires.
 struct ChirpsOnly {
+    SampleTime deadline;
     int sent = 0;
     SampleTime start = -1;
 
@@ -56,7 +57,7 @@ struct ChirpsOnly {
             const SampleTime t = air.at + static_cast<SampleTime>(i) - b.keying.input_latency;
             const float sample = a.airAt(t);
             if (start < 0 && sample != 0.0F) start = t;
-            if (start >= 0 && t < start + chirp)
+            if (start >= 0 && start + kMaxBurstSamples < deadline && t < start + chirp)
                 b.heard[i] += static_cast<float>(kPathGain * sample);
         }
         playCaptured(a, b, air);
@@ -129,8 +130,8 @@ ULTRA_TEST(chirpsAloneDoNotRenewTheDataTimer) {
     auto& b = call.b;
     const int sent = b.sent;
     const int decoded = b.decoded;
-    ChirpsOnly path;
-    const SampleTime limit = call.data + kLinkLost + kMaxBurstSamples;
+    ChirpsOnly path{call.data + kLinkLost};
+    const SampleTime limit = path.deadline + kMaxBurstSamples;
     while (call.air.at < limit && !b.saw(Event::TransferFailed))
         path.advance(a, b, call.air);
     // B hears chirps and nothing proves their rung, so it answers none (link.md, The reply must
@@ -138,6 +139,12 @@ ULTRA_TEST(chirpsAloneDoNotRenewTheDataTimer) {
     // last one.
     CHECK(b.sent == sent && a.answered == 1);
     CHECK(b.decoded == decoded);
+    // A late failed read proves chirps still got through. Its verdict must precede expiry,
+    // so no read can mask the first receiver step past the original deadline.
+    const auto& last = b.frames_heard.back();
+    CHECK(last.frame_kind == rx::RxEventKind::FrameFailed);
+    CHECK(last.evidence.start - b.keying.input_latency > call.data + kLinkLost / 2);
+    CHECK(last.at < path.deadline);
     checkExpiry(b, call.data, call.air.at, call.answerer.decode_bound);
 }
 
