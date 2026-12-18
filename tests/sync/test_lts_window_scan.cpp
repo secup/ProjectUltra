@@ -178,7 +178,8 @@ namespace {
 // A two-path descriptor at F and F + D: the first path resolved (gain 0.45) or faded below its bar
 // (0.13), the stronger 0.636. Each window is scanned with its cuts made before detection, and
 // uncut with beforeCut applied to the pending candidates after: both give the same origins.
-std::vector<SampleTime> originsCut(float first_gain, SampleTime to, std::vector<SampleTime> cuts) {
+std::vector<SampleTime> originsCut(float first_gain, SampleTime to,
+                                   const std::vector<SampleTime>& cuts) {
     const LtsSearch search(phy::kWideOfdm, test::kReplyWindow);
     test::Scene scene{.audio = std::vector<float>(60000, 0.0F), .snr_db = 25.0, .seed = 47};
     const std::vector<float> frame = test::descriptorAudio(9);
@@ -200,9 +201,11 @@ std::vector<SampleTime> originsCut(float first_gain, SampleTime to, std::vector<
     uncut.advance(stream, 0, 0.0, pending);
     std::erase_if(pending, [&](const LtsCandidate& c) { return !beforeCut(c, earliest); });
     std::vector<SampleTime> origins;
+    origins.reserve(found.size());
     for (const LtsCandidate& c : found)
         origins.push_back(c.origin - f);
     std::vector<SampleTime> kept;
+    kept.reserve(pending.size());
     for (const LtsCandidate& c : pending)
         kept.push_back(c.origin - f);
     CHECK(scan.complete() && origins == kept);
