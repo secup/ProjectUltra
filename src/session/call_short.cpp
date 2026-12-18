@@ -173,8 +173,9 @@ void CallControl::shortSent(const Taken& taken, const Sent& sent) {
     // latest possible answer start and the longest class for its wait for frame 3.
     const SampleTime closing =
         kind == ControlJob::CallSignature
-            ? calleeIdentOver(deadline + tx::signatureSamples(wire::SignatureKind::Answer),
-                              kMaxDeafAfter)
+            ? calleeIdentOver(
+                  deadline + tx::signatureSamples(settings_.band, wire::SignatureKind::Answer),
+                  kMaxDeafAfter)
             : 0;
     if (taken.exchange != exchange_) {
         if (signature || kind == ControlJob::ShortConnect)

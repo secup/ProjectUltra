@@ -195,7 +195,8 @@ ULTRA_TEST(aHangUpBeforeTheStopReportWaitsForTheAnnouncedTurn) {
     CHECK(mine.size() == 3 && theirs.size() >= 2);
     if (mine.size() != 3 || theirs.size() < 2) return;
     // The stop cuts off whole members, well beyond a silent ramp at either edge.
-    CHECK(mine[1].second + static_cast<SampleTime>(kPeriod) < start + fullBurstSamples(kRung));
+    CHECK(mine[1].second + static_cast<SampleTime>(kPeriod) <
+          start + fullBurstSamples(Band::Wide, kRung));
     CHECK(theirs[1].first > mine[1].second);
     CHECK(mine[2].first > theirs[1].second);
 }

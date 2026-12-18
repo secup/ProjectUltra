@@ -300,7 +300,7 @@ void checkTwinContact(const char* listener, const char* caller, bool awaiting_re
     b.control.takeCalls(true);
     if (awaiting_request) {
         const wire::Signature signature{wire::SignatureKind::Call, b.hash, 1, std::nullopt};
-        const auto duration = tx::signatureSamples(signature.kind);
+        const auto duration = tx::signatureSamples(Band::Wide, signature.kind);
         b.control.heardSignature({signature, 0, duration, wire::ControlCode::Bits224});
         CHECK(b.transmit(duration, wire::kNoStation).has_value());
         CHECK(b.control.acceptanceCode() == wire::ControlCode::Bits224);

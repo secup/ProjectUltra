@@ -110,7 +110,7 @@ ULTRA_TEST(aKeyDownPastTheLimitsLongestIsReported) {
     CHECK(limited.delivered && limited.key_downs == free.key_downs);
     const SampleTime closing =
         tx::robustFrameSamples(
-            tx::kControlModulation,
+            Band::Wide, tx::kControlModulation,
             tx::controlCode(tx::kControlModulation, wire::kShortContentBytes).air_bits) +
         session::CallControl::longFrameSamples(Band::Wide);
     CHECK(closing > SampleTime{10} * 48'000);

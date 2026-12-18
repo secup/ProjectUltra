@@ -51,7 +51,8 @@ void checkHeardTheDisconnect(const Station& a, const Station& b, const StationSe
     CHECK(!mine.empty() && b.saw(StationEventKind::Disconnected));
     if (mine.empty()) return;
     const auto& disconnect = mine.back();
-    const SampleTime frame_last = disconnect.second - session::CallControl::longFrameSamples(Band::Wide);
+    const SampleTime frame_last =
+        disconnect.second - session::CallControl::longFrameSamples(Band::Wide);
     const SampleTime closed = b.timeOf(StationEventKind::Disconnected);
     CHECK(closed >= frame_last + heard_by.keying.input_latency);
     CHECK(closed <= frame_last + 1 + decidedWithin(heard_by));
