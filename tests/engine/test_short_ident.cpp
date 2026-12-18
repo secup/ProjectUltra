@@ -7,6 +7,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
@@ -29,6 +30,8 @@ using Kind = StationEventKind;
 StationSettings shortStation(const char* name, std::uint64_t seed) {
     auto settings = settingsFor(name, seed);
     settings.short_attempts = 1;
+    // Rung 2 gives the one-frame file repeat slots for checkEvents to count.
+    settings.data_rung = RungCode{2};
     return settings;
 }
 
