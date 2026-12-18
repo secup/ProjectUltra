@@ -18,6 +18,7 @@
 #include "base/sample_time.hpp"
 #include "sim/air_spans.hpp"
 #include "sim/card.hpp"
+#include "sim/dial_profile.hpp"
 #include "sim/keying.hpp"
 #include "sim/level_profile.hpp"
 #include "sim/path.hpp"
@@ -32,6 +33,9 @@ struct StationConfig {
     TransmitterConfig transmitter;
     ReceiverConfig receiver;     // its noise_sigma must be above 0 for any pair into it
     double dial_error_hz = 0.0;  // how far this radio's dial sits above the true frequency
+    // How the dial moves over air time, on top of dial_error_hz (t = 0 at the Air's first
+    // sample): a warm-up drift, a clock's jump. None: it holds.
+    DialProfile dial_change{};
 };
 
 // One sender heard by one receiver. Pairs not listed do not hear each other.
@@ -49,9 +53,11 @@ struct PairConfig {
 // What the air did to one sender's signal on its way to one receiver: the truth that estimators
 // are tested against.
 struct LinkTruth {
-    double snr_db;          // the sender's output PEP over the receiver's noise in 3 kHz, before
-                            // the level profile: at air time t it is snr_db + level.dbAt(t)
-    double dial_offset_hz;  // the receiver hears the sender this far up
+    double snr_db;  // the sender's output PEP over the receiver's noise in 3 kHz, before
+                    // the level profile: at air time t it is snr_db + level.dbAt(t)
+    // The receiver hears the sender this far up, before the dials move: at air time t it hears it
+    // dial_offset_hz + dial_change.hzAt(t) up (Path::dialOffsetHz() the value in force).
+    double dial_offset_hz;
     // The sender's software's k-th output sample (it plays its card's output buffer later) is
     // heard by the receiver's software at its k' = clock_ratio * k + offset_samples (the first
     // ray), both counted from each software's first period.
@@ -59,6 +65,7 @@ struct LinkTruth {
     double offset_samples;
     std::optional<FadingProfile> fading;
     LevelProfile level;
+    DialProfile dial_change;  // the sender's dial change less the receiver's (heardChange)
 };
 
 class Air {

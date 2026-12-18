@@ -31,6 +31,7 @@ struct Air::Station {
           transmitter(config.transmitter),
           receiver(config.receiver, random),
           dial_error_hz(config.dial_error_hz),
+          dial_change(config.dial_change),
           noise_sigma(config.receiver.noise_sigma) {}
 
     VirtualCard card;
@@ -39,6 +40,7 @@ struct Air::Station {
     Transmitter transmitter;
     Receiver receiver;
     double dial_error_hz;
+    DialProfile dial_change;
     double noise_sigma;
     std::vector<PlayedSample> played;
     std::vector<std::complex<double>> analytic;  // this sender's signal on the air
@@ -66,7 +68,8 @@ Air::Air(std::span<const StationConfig> stations, std::span<const PairConfig> pa
                 pathGainForSnr(pair.snr_db, from.transmitter.outputPepAmplitude(), to.noise_sigma),
             .level = pair.level,
             .fading = pair.fading,
-            .dial_offset_hz = from.dial_error_hz - to.dial_error_hz};
+            .dial_offset_hz = from.dial_error_hz - to.dial_error_hz,
+            .dial_change = heardChange(from.dial_change, to.dial_change)};
         const std::string name =
             "path " + std::to_string(pair.from) + "->" + std::to_string(pair.to);
         links_.push_back({pair, Path(config, random.child(name))});
@@ -148,7 +151,8 @@ LinkTruth Air::truth(std::size_t from, std::size_t to) const {
             static_cast<double>(sender.card.outputLatencySamples()) * receiver_rate / sender_rate +
             air_delay * receiver_rate + static_cast<double>(receiver.card.inputLatencySamples()),
         .fading = found->pair.fading,
-        .level = found->pair.level};
+        .level = found->pair.level,
+        .dial_change = heardChange(sender.dial_change, receiver.dial_change)};
 }
 
 const VirtualCard& Air::card(std::size_t station) const {

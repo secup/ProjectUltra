@@ -1138,8 +1138,13 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
   scripts at their air times on both paths, in the level and in the gain; each direction's SNR
   in its truth and in the gains' ratio; two arms on one seed and script, one quiet and one keying
   tones at other times, meeting the same response on both paths at every quarter second (a
-  third seed differs); and, isolated, a whole call with `ba` at 15 dB, 100 ppm, delivered B to A
-  with B's verdict on B's clock and B's key-downs and ACK windows as the result's sender's. Each
+  third seed differs); B's dial change (`Radios::dial_change`) on both paths, A hearing B move up
+  and B hearing A move down; and, isolated, a whole call with `ba` at 15 dB, 100 ppm, delivered B
+  to A with B's verdict on B's clock and B's key-downs and ACK windows as the result's sender's.
+  `test_dial_swing` (its own isolated job, `transfer_sweep_dial_swing`) runs whole calls through
+  B's dial moving mid-call (sim.md, Dial changes): a 4 Hz step during the data on wideband QPSK
+  R1/2 at 20 dB (4 KiB) and on the spread rung at 0 dB (300 bytes), and a 0.05 Hz/s drift over a
+  wideband call; each delivers, the dial having moved between Connected and FileSent. Each
   new option's malformed value, and each
   without `--arm`, exits 2 naming it (`transfer_sweep_refuses_*`).
 

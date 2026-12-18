@@ -8,8 +8,9 @@
 
 namespace ultra::sim {
 
-Path::Path(const PathConfig& config, const Random& random) : config_(config) {
-    updateLevel();
+Path::Path(const PathConfig& config, const Random& random)
+    : config_(config), offset_hz_(config.dial_offset_hz) {
+    updateProfiles();
     if (!config_.fading) return;
     taps_.emplace_back(config_.fading->spread_hz, random.child("fading:path1"));
     taps_.emplace_back(config_.fading->spread_hz, random.child("fading:path2"));
@@ -19,14 +20,17 @@ Path::Path(const PathConfig& config, const Random& random) : config_(config) {
     delayed_.assign(delay, 0.0);
 }
 
-void Path::updateLevel() {
+void Path::updateProfiles() {
+    const double t_s = static_cast<double>(sample_) / kSampleRateHz;
+    if (!config_.dial_change.constant())
+        offset_hz_ = config_.dial_offset_hz + config_.dial_change.hzAt(t_s);
     if (config_.level.constant()) return;
-    level_db_ = config_.level.dbAt(static_cast<double>(sample_) / kSampleRateHz);
+    level_db_ = config_.level.dbAt(t_s);
     level_gain_ = amplitudeRatioFromDb(level_db_);
 }
 
 float Path::step(std::complex<double> analytic) {
-    if (sample_ % kLevelStepSamples == 0) updateLevel();
+    if (sample_ % kLevelStepSamples == 0) updateProfiles();
     ++sample_;
     std::complex<double> out = analytic;
     if (!taps_.empty()) {
@@ -36,9 +40,9 @@ float Path::step(std::complex<double> analytic) {
         out = (taps_[0].step() * analytic + taps_[1].step() * delayed) / std::numbers::sqrt2;
     }
     out *= config_.gain * level_gain_ * std::polar(1.0, offset_phase_);
-    offset_phase_ = std::remainder(
-        offset_phase_ + 2.0 * std::numbers::pi * config_.dial_offset_hz / kSampleRateHz,
-        2.0 * std::numbers::pi);
+    offset_phase_ =
+        std::remainder(offset_phase_ + 2.0 * std::numbers::pi * offset_hz_ / kSampleRateHz,
+                       2.0 * std::numbers::pi);
     return static_cast<float>(out.real());
 }
 
