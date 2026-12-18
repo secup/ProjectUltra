@@ -820,7 +820,7 @@ field zero means "none". The parse rule stays: unused bytes are zero.
 | ShortConnect | 14 of 16 | 2 | `payload_bytes` (2) |
 | ShortConnectAck | 14 of 16 | 2 | `payload_bytes` (2, the answerer's own queue) |
 | Descriptor | 15 of 16; flags bits 1-7 | 1 byte, 7 bits | none: kept spare |
-| TurnOver | 9 of 16 (no fields today) | 7 | `return_rung` (1); `grant` (1): turn or identify (M7) |
+| TurnOver | 9 of 16 (no fields today) | 7 | `return_rung` (1), `grant` (1, Turn, Identify or Idle), turn and attempt identifiers (M7 proposal) |
 | Tone ACK | 32 of 32 bits | none | unchanged: nothing here needs an ACK bit |
 | Stream header | 8 bytes: length, CRC-32C | length bits 24-31 (`kStreamLimit` is 2^24) | the item flags and kind |
 
@@ -867,8 +867,8 @@ Rules:
   sample-corpus measurement keeps one, and sent raw unless `compressed + 4 < raw`. The receiver checks the CRC, then inflates into exactly
   the original length; anything else fails the transfer. Before any allocation, the original length
   is bounded by a fixed ratio times the content length and by a hard cap.
-- **Metadata (kind 2; Mac, with Windows' constraints).** It describes the content item that follows
-  it, and only that one:
+- **Metadata (kind 2).** One record describes the next logical content, including every chunk
+  through its terminator. It never applies to the following message or file.
   - Its content: a type byte (0 message, 1 file, 2 opaque bytes; any other value is refused), a
     name-length byte, then the name, at most 255 bytes of UTF-8. A file needs a name; a message or
     opaque bytes may have none.
@@ -880,9 +880,10 @@ Rules:
   - The item after it must be content (kind 0). Two metadata items in a row, a metadata item
     before a callsign item, or one at the stream's end fails the stream. A content item sent in
     chunks has one metadata item, before its first chunk.
-  - It is judged with its content item, so they are accepted together, and a failure of either is
-    the answer's Close (Acceptance, below). A content item with no metadata is a message.
-  - It costs 10 B of header plus 2 B plus the name: a 20-byte file name adds 30 B.
+  - Judge metadata with the first content record. Reject either failure with Close. Bind the
+    type and name across chunks, turns and retries. Only the start of a new content without
+    metadata defaults to a message. Queue the metadata and its content as a unit.
+  - Its 8-byte header, type and name length cost 10 bytes plus the name. A 20-byte name adds 30.
 - **Batching.** The items queued for one peer when the call opens share one stream, so one setup
   serves them all.
 - **The stream's size (Codex P2-b).** The sender plans the exact encoded stream, every header and
@@ -949,20 +950,20 @@ Rules:
     US 97.119(b)(3) allows identifying in the data emission). Anyone with the spec reads it: DATA's
     whitening is keyed by plain head bytes, and only the CRC needs the call's key. The public
     spread Ident stays for a station that only keys ACKs, and for closing.
-- **"More" is the content's bit, not the stream's** (Mac, Windows). A finite item clears it. A
-  chunked content (a TNC stream, typed text: `payload_bytes` 0, each chunk the app hands down its
-  own item, compressed alone) sets it on every chunk, since no chunk can predict future input, and
-  ends with the terminator: an empty kind-0 item with "more" clear, sent when the app closes the
-  stream (Codex). The rule has one reading:
-  - an empty kind-0 item with "more" clear right after an item with "more" set is the
-    terminator: it ends that content and delivers nothing;
-  - any other item is content and is delivered, a lone empty item included (a real empty file or
-    message);
-  - only kind 0 may set "more", and the item after a set "more" must be kind 0 (the same content's
-    next chunk or its terminator); anything else fails the item.
-  - The stream encodes only two of the four endings Codex named, the empty file and the host's
-    end; "no mail queued" and "yielding the turn" are link events, never stream bytes (Turn
-    hand-over).
+- **Content boundaries.** Only kind 0 may set bit 30 ("more"). A finite message or file clears it.
+  A live sender sets it on each independently compressed chunk. The next record must then be
+  kind 0. An empty, raw kind-0 record with the bit clear after a set bit terminates that content.
+  Reject a nonempty or compressed terminator. An empty finite item outside a continuation is a
+  real payload. Reassemble these records by offset before interpreting any flags.
+  - A host may finish a message and leave its connection open. A typed "K?" can be a complete
+    message. Publish a message or file only after all its records pass acceptance.
+  - An opaque byte stream (`payload_bytes` unknown) exposes each accepted contiguous chunk to the
+    host once, before yielding. Keep a delivered-byte cursor across duplicate frames and turns.
+    Signal end at the terminator and report interruption explicitly. An earlier chunk already
+    read by the host cannot be rolled back. A live stream has no cross-call resume.
+  - A delivery receipt confirms receiver acceptance, independent of application reads. Track
+    chunk progress separately from the final receipt for the logical content. Keep the expansion
+    limit across turns. An empty queue and a turn yield produce no user bytes.
 
 ### The first rung (M5)
 
@@ -974,14 +975,10 @@ pick compares expected delivery times:
   capacity_r) <= W`, with viable odds (`p_r` well below 1). Each is priced at
   `burst(n) + tailLoss(m_r, n, {p_r, p_r}) x R`, with n the caller's own tail choice (below) and
   `p_r = 1 - rate::connectOdds` on the long call.
-- **The short call picks as the long call does (a fix, M5).** Today a ShortConnect offers only the
-  robust rungs (`robustWaveformMask`). Its answer names rung 1 or 2 from frame 3's bit information
-  (`rate::shortAnswerRung`), so every short call, the default, starts on the spread modem even on
-  a clean channel. The long call goes straight to its OFDM pick. Frame 3 is a spread frame behind
-  a chirp, so it gives the same chirp channel SNR the long call's pick reads (`Heard::
-  channel_snr_db`). The fix: the ShortConnect offers the whole catalog, and the answer takes
-  `connectRung`'s pick on frame 3's chirp. One path for both calls, and the sized pick on top.
-  `shortAnswerRung` and its proposed margin go (rate, Mac; session and wire, Windows).
+- **The short and long calls share a pick.** Both offer the catalog and the caller's configured
+  rung. The answerer applies `connectRung` to the request's chirp SNR and offered mask. It
+  refuses an empty offer. The caller's offered forced rung takes precedence over the answerer's
+  setting and the automatic estimate. Apply the size comparison only to an automatic pick.
 - The lowest expected time wins, the reference included. So a robust-only channel keeps its robust
   pick when no robust rung carries the payload in one burst: 1,024 B is past a robust burst's 800
   (Codex).
@@ -1001,23 +998,22 @@ holding the turn).
 
 - **Announced at the call.** Each station's call frame carries the payload it has queued for the
   other: the caller's Connect or ShortConnect, the callee's ConnectAck or ShortConnectAck.
-- **The yield** (Mac). A sender yields when its queue is empty after an acknowledged burst,
-  whatever the last item's "more" says: a host that keeps its socket open after "K?" still lets
-  the peer reply, and a finite batch per turn with the host left open falls out of the same rule.
-  Input that arrives after the burst goes in the next turn. A content left open ("more" set) stays
-  open across turns: the receiver holds it undelivered until its terminator, and the delivery
-  record and the expansion cap span the turns.
+- **Yield.** Freeze a finite batch at turn start. Yield after its last acknowledged burst, even
+  with a live content open. New input waits for the next turn. Keep the open content's metadata,
+  byte cursor and expansion budget. A caller polling with no queued data may grant immediately
+  after long setup. On a short call it first sends just the caller identification record and
+  waits for its ACK. Neither poll creates an empty application message.
 - **The grant is TurnOver, and it replaces the Disconnect on every call.** A sender that yields
   keys TurnOver where it keys its Disconnect today, with:
   - `return_rung`: the rung it wants the peer's first burst at, as the next receiver: the sized
     pick on the peer's announced payload, read on the latest SNR of the peer's signal (its call
     frame's chirp as `connectPick` reads it, then its tone ACKs if rx can read a usable SNR from
-    them; Mac, rx). 0 means none: a robust peer's first burst goes at the robust rung the reading
-    gives.
-  - `grant`: Turn (the peer may send) or Identify (below), with the turn's number, so a duplicate
-    grant is idempotent.
+    them). Every Turn, including the first reverse turn and every retry, names a nonzero
+    permitted rung. Without a reading choose the most robust common rung in the call's band.
+    Decline a Turn with zero or an unsupported rung. Idle and Identify use zero.
+  - `grant` names Turn, Identify or Idle. Bind each to this call, turn number and grant attempt.
   The grant's rung wins (Mac): on every Turn grant, a re-sent one included, the grantee's first
-  burst goes at `return_rung` when it is nonzero, whatever its own sender stepped to in an earlier
+  burst goes at `return_rung`, whatever its own sender stepped to in an earlier
   span (the receiver commands the rung), so both ends agree on the shape of the next first burst.
   A re-grant never resets ARQ (Codex: two misses recut 9 to 8, a re-grant back to 9, two more to
   8, leaves four epochs open, and the next return to 9 is refused at `kMaxOpenEpochs`):
@@ -1025,28 +1021,27 @@ holding the turn).
   - the sender keeps its byte coverage, unresolved claims, epoch, seqs, verdicts and send
     budgets; only the shape estimator and anchor probation restart;
   - a recut the new grant needs but ARQ refuses leaves the grantee silent; the call recovers by
-    the bounded re-grants or a new call, and never sends a shape other than the one granted;
-  - `return_rung` 0 means the grantee's current rung, so both ends know it.
+    the bounded re-grants or a new call, and never sends a shape other than the one granted.
   Tests: repeated grants through a fade, a lost reverse Ack, a duplicate grant.
   A sender that never heard its final Ack holds the turn: it re-sends as today, and the peer, which
   holds no grant, only answers.
-- **The peer's answer to Turn.** A station keys only after it decodes the TurnOver: its first burst
-  if it has items (announced, or queued during the call); else, with its host's stream closed
-  (no content open, the operator's batch done), its closing Ident, which ends the call as the
-  Disconnect does today, so a call with nothing to return costs the same air as today; else (its
-  host still open) a TurnOver handing the turn back. The grantee is then the sender, with link's
-  rules unchanged; one rate controller per direction, each keeping its evidence across turns. The
-  turns alternate while either side has items.
-- **Idle** (Mac, Windows). A station granted a turn with nothing queued hands it back once. After
-  one empty round each way the call is idle, and the last granter holds the turn: it sends as soon
-  as its host queues data, else it grants again at a bounded interval, the peer's identification
-  due time (Identify, below), so the grant that lets the peer identify is also its chance to
-  speak. No empty grant is ever answered by another empty grant past that round. An idle call
-  ends after the idle timeout, an operator setting (default to be set with the app), by the
-  holder's closing Ident. A lost first grant is the bounded grant's span (below).
+- **The peer's answer to Turn.** On a valid grant the peer sends queued DATA, its closing
+  Ident if finished, or one Idle response when it wishes to keep the connection open. Keep an
+  incomplete incoming content open across an empty turn. An Idle response echoes the Turn's
+  identifiers with rung zero. It conveys no permission to transmit further. The responder
+  remains silent until another grant, even if its own queue fills or it hears no reply.
+- **Idle (proposal for measurement).** Transmit Idle only inside the first reply envelope, never
+  retry it autonomously. On receiving a matching Idle, the original granter cancels its scheduled
+  re-grant, waits through peer recovery and the guard, and retains the turn. A lost Idle costs
+  the normal bounded grant span. A duplicate attempt cannot renew permission.
+  The holder sends queued data or polls with a fresh Turn on a bounded idle timer independent of
+  the Identify grant. An Identify grant permits only identification. Set the polling interval
+  below the idle timeout and the identification interval, and measure reply latency and duty
+  before choosing it. On expiry only the holder may close, outside any outstanding grant.
 - **The granter listens.** From its TurnOver's end the granter holds a data receiver for the peer's
   return (engine, Windows) and hears, in order of what it may be:
-  - the peer's Ident: the call ends (each side has identified);
+  - the peer's Ident ends the call once both stations have identified,
+  - a matching Idle returns control as above,
   - a burst: the peer holds the turn, and the granter answers as a receiver;
   - nothing decodable within the turn span (below): no grant was taken; it re-sends TurnOver, up
     to session's Disconnect attempts, then ends the call as a lost Disconnect does today.
@@ -1118,10 +1113,9 @@ message, and shifts every offset when a redial drops the callsign item. Resume s
 things: the transfer's identity, the held prefix's agreement, and the content's check.
 
 - **Which transfers.** Only the caller's initial stream on a long call, with its size known, can
-  resume; a later turn's stream cannot unless it carries a token too. A payload past one burst at
-  the reference pick starts on the long call: its extra seconds are small beside such a transfer,
-  and the long call's Connect identifies, so the stream has no callsign item. A short-call
-  transfer is small; a redial sends it again from the start.
+  resume. Choose the long call before setup whenever the application requests resume. Its Connect
+  identifies, so the stream has no callsign item. Later turns have no token. A short-call
+  transfer starts again on redial. The remote rate estimate arrives too late to select a call type.
 - **Identity: a token.** A nonzero 64-bit `transfer_token`, drawn at random when the transfer is
   queued, rides every Connect of that transfer; 0 means "not resumable". It is independent of the
   content, so two sends of one message are two transfers. Its scope is the pair of callsigns. The
@@ -1201,6 +1195,12 @@ ours.
   left. The operator's cancel is `FileCancel`.
 
 ### Acceptance checks for the build (Codex's list)
+
+- With both hosts open, send a question and require a reply generated by a host read before
+  either socket closes. Repeat with a lost ACK. Pass opaque chunks once and in order. Queue
+  a named file, a plain message and a real empty file. Split within metadata and force a recut.
+- Poll from an empty queue, then lose an Idle response. Queue a reply at the non-holder just
+  before and after identification. Check exclusive keying and bounded time to a DATA grant.
 
 - The turn:
   - drop only the last forward Ack, then separately the TurnOver, the return head and the return
