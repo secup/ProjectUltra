@@ -534,7 +534,9 @@ add_test(NAME robust_fer_writes_its_outcomes
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/robust_fer/test_outcomes.py
                  $<TARGET_FILE:robust_fer> ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/paired_outcomes.py
                  ${CMAKE_CURRENT_BINARY_DIR}/robust_fer_outcomes)
-set_tests_properties(robust_fer_writes_its_outcomes PROPERTIES PROCESSORS 4 TIMEOUT 120)
+# A hang bound: 48 DQPSK frames rendered and read took 103-120 s on the hosted Windows Debug runner
+# (run 50141815648 timed out at 120 s), a few seconds in Release.
+set_tests_properties(robust_fer_writes_its_outcomes PROPERTIES PROCESSORS 4 TIMEOUT 300)
 # rate's decode curves from those outcomes (rate.md, The curves): a curve and an offset of known
 # truth come back inside their whole-seed intervals; one curve predicts another through two offsets,
 # a frame without a carrier SNR at odds 0; a shift pools a modem's curves, the modems robust_fer's.
