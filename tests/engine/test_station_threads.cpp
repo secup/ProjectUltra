@@ -126,6 +126,17 @@ struct End {
     }
 };
 
+// A whole transfer between threaded stations is real-time: both stations' threads must keep pace
+// with the cards' clock, which unoptimized code on a shared runner cannot promise (cut15's hosted
+// Windows Debug run tripped a station's stuck watchdog with no sample dropped). It runs in Release
+// and sanitizer builds.
+bool skipRealTimeTransfer() {
+    constexpr bool kSkip = !test::kMeasuringBuild && !test::kSanitizerSized;
+    if constexpr (kSkip)
+        test::skip("a real-time threaded transfer runs in Release and sanitizer builds");
+    return kSkip;
+}
+
 }  // namespace
 
 ULTRA_TEST(twoThreadedStationsConnect) {
@@ -238,6 +249,7 @@ ULTRA_TEST(aFileCrossesBetweenThreadedStations) {
     // M3 in Threads (Codex on 90b2681a: the Inline transfer proves nothing of the threads): the
     // receiver thread applies the data expectation and every ACK window from control's request
     // queue, and hands DATA and ACK events back; the file arrives whole and the call ends.
+    if (skipRealTimeTransfer()) return;
     const std::array<sim::StationConfig, 2> configs{radio(), radio()};
     Card a(threaded("VE2ABC", configs[0], 1));
     Card b(threaded("W1AW", configs[1], 2));
