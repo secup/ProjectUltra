@@ -29,9 +29,9 @@ namespace ultra::sweep {
 namespace {
 
 // The options of whole calls alone.
-constexpr std::array<const char*, 10> kCallOptions{"rung",      "geometry", "out",      "snr-ba-db",
-                                                   "direction", "level",    "level-ba", "slow-fade",
-                                                   "wish",      "timeline"};
+constexpr std::array<const char*, 11> kCallOptions{
+    "rung",     "geometry",  "out",  "snr-ba-db", "direction",  "level",
+    "level-ba", "slow-fade", "wish", "timeline",  "ofdm-window"};
 
 std::optional<std::vector<engine::ScriptedWish>> wishesOf(const std::string& text) {
     const auto items = parseList(text);
@@ -180,13 +180,18 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
     return result;
 }
 
+// The call's window at an OFDM rung (engine::callWindow): every wideband rung's is the same.
+std::size_t callWindow(RungCode rung, std::optional<std::size_t> ofdm_window_cap) {
+    return engine::callWindow(kCallBand, rung, ofdm_window_cap);
+}
+
 void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream& out) {
     const auto worst = std::ranges::min_element(
         rows, {}, [](const CellResult& row) { return row.summary.per_airtime.bps; });
     out << "shannon_bps,raw_bps,occupied_hz,arm,policy,trace,channel,snr_db,initial_rung,"
            "file_bytes,first_seed,seeds,mean_bps,mean_low95,mean_high95,pooled_bps,pooled_low95,"
            "pooled_high95,connect_s,failures,failed_s,worst,geometry,peak,dial_hz,clock_ppm,"
-           "keying,timeout_samples,"
+           "keying,timeout_samples,ofdm_window,"
         << kCellColumns;
     writeAuditColumns(out);
     out << '\n' << std::setprecision(17);
@@ -208,11 +213,30 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
         const auto& radios = plan.cell.radios;
         out << ',' << s.failures << ',' << s.failed_s << ',' << (&rows[i] == &*worst) << ','
             << kGeometry << ',' << kPeak << ',' << radios.dial_hz << ',' << radios.clock_ppm << ','
-            << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << ',';
+            << (radios.vox ? "vox" : "ptt") << ',' << samplesOf(plan.cell.timeout_s) << ','
+            << callWindow(kOfdmRungCodes.front(), plan.cell.ofdm_window_cap) << ',';
         writeCellColumns(out, plan.cells[i]);
         writeAuditTotals(out, rows[i].totals);
         out << '\n';
     }
+}
+
+// What a whole call's stations take beyond their arm: the receiver's scripted wishes (--wish, the
+// hold arm only) and both stations' OFDM window cap (--ofdm-window).
+std::optional<Refusal> configureStations(Plan& plan, const Options& options) {
+    if (const auto script = options.find("wish"); script != options.end()) {
+        if (plan.arm != "hold") return Refusal{"--wish requires --arm hold"};
+        const auto wishes = wishesOf(script->second);
+        if (!wishes)
+            return Refusal{"--wish BURST:RUNG[,...]: increasing bursts from 1, OFDM rungs"};
+        plan.cell.wishes = *wishes;
+    }
+    if (const auto window = options.find("ofdm-window"); window != options.end()) {
+        const auto cap = parseCount(window->second);
+        if (!cap || *cap == 0) return Refusal{"--ofdm-window N: a window of 1 or more members"};
+        plan.cell.ofdm_window_cap = static_cast<std::size_t>(*cap);
+    }
+    return std::nullopt;
 }
 
 }  // namespace
@@ -233,7 +257,8 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
         if (stray)
             return Refusal{
                 "--rung, --geometry, --out, --snr-ba-db, --direction, --level, --level-ba, "
-                "--slow-fade, --wish and --timeline belong to whole calls: they need --arm"};
+                "--slow-fade, --wish, --timeline and --ofdm-window belong to whole calls: they "
+                "need --arm"};
         return std::nullopt;
     }
     if (!options.contains("rung") || !options.contains("out") || options.at("out").empty())
@@ -261,23 +286,19 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
         return Refusal{"--timeout-s from one sample to the sample count's range"};
     const std::optional<RungCode> first = firstRungOf(options.at("rung"));
     if (!first) return Refusal{"--rung: an OFDM rung's code, or auto"};
-    if (const auto script = options.find("wish"); script != options.end()) {
-        if (plan.arm != "hold") return Refusal{"--wish requires --arm hold"};
-        const auto wishes = wishesOf(script->second);
-        if (!wishes)
-            return Refusal{"--wish BURST:RUNG[,...]: increasing bursts from 1, OFDM rungs"};
-        plan.cell.wishes = *wishes;
-    }
+    if (std::optional<Refusal> refused = configureStations(plan, options)) return refused;
     plan.cell.first_rung = *first;
-    if (plan.arm == "commands") plan.cell.ofdm_rate = provisionalOfdmPolicy();
+    if (plan.arm == "commands")
+        plan.cell.ofdm_rate = provisionalOfdmPolicy(plan.cell.ofdm_window_cap);
     plan.cell.receiver_commands = plan.arm == "commands";
     return std::nullopt;
 }
 
-rate::OfdmRatePolicy provisionalOfdmPolicy() {
+rate::OfdmRatePolicy provisionalOfdmPolicy(std::optional<std::size_t> ofdm_window_cap) {
     const RungCode rung = kOfdmRungCodes.front();  // every wideband rung's member is the same
-    const double member_s = secondsFromSamples(engine::fullBurstSamples(kCallBand, rung)) /
-                            static_cast<double>(engine::dataWindow(kCallBand, rung));
+    const std::size_t window = callWindow(rung, ofdm_window_cap);
+    const double member_s = secondsFromSamples(engine::dataBurstSamples(kCallBand, rung, window)) /
+                            static_cast<double>(window);
     return {.horizon_s = 60.0,
             .cost = {.up_s = member_s, .down_s = member_s, .retry_up_s = member_s},
             .bound = {}};
