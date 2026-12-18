@@ -64,6 +64,11 @@ class FormatCache;
 // call; none reads each frame alone. budget: the station's time to read (rx.md, Read budget);
 // none: every read runs. formats: the receiver's built formats (ofdm_burst_decoder.hpp); none:
 // the decoder builds its own.
+// The expectation's own checks, which prepareOfdmBurst makes before building anything: a geometry
+// with a DATA shape at the settled rung, a DATA acceptance, 1..kMaxMembers members, the
+// descriptor's shape and code, and a reply window, if any, not inverted. prepareOfdmBurst adds
+// that the receiver's chirp is the geometry's.
+bool isPreparable(const OfdmBurstExpectation& expected);
 std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
     const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
     std::shared_ptr<PriorPool> pool = nullptr, std::optional<ReadBudget> budget = std::nullopt,

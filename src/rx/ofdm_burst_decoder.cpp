@@ -104,23 +104,29 @@ std::optional<wire::Descriptor> OfdmBurstDecoder::parse(std::span<const std::uin
     return *body;
 }
 
+bool isPreparable(const OfdmBurstExpectation& expected) {
+    if (!expected.geometry || !expected.accepts || expected.window == 0 ||
+        expected.window > kMaxMembers)
+        return false;
+    const auto& g = *expected.geometry;
+    const auto& shape = expected.descriptor_shape;
+    const auto& code = expected.descriptor_code;
+    const auto& window = expected.reply_window;
+    return ofdmDataShape(g, expected.settled_rung) && shape.geometry == g && phy::isValid(shape) &&
+           shape.modulation == Modulation::Qpsk && code.info_bits == 8 * wire::kShortBlockBytes &&
+           code.air_bits == shape.air_bits && fec::isValid(code) &&
+           !(window && window->to < window->from);
+}
+
 std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
     const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
     std::shared_ptr<PriorPool> pool, std::optional<ReadBudget> budget, FormatCache* formats) {
-    if (!expected || !expected->geometry || !expected->accepts || expected->window == 0 ||
-        expected->window > kMaxMembers)
+    if (!expected || !isPreparable(*expected) ||
+        !sameChirp(chirp, sync::ofdmChirp(*expected->geometry)))
         return {};
-    const auto& g = *expected->geometry;
-    const auto data = ofdmDataShape(g, expected->settled_rung);
-    const auto& shape = expected->descriptor_shape;
-    const auto& code = expected->descriptor_code;
-    const auto& window = expected->reply_window;
-    if (!data || !sameChirp(chirp, sync::ofdmChirp(g)) || shape.geometry != g ||
-        !phy::isValid(shape) || shape.modulation != Modulation::Qpsk ||
-        code.info_bits != 8 * wire::kShortBlockBytes || code.air_bits != shape.air_bits ||
-        !fec::isValid(code) || (window && window->to < window->from))
-        return {};
-    FormatCache own;  // a caller with no cache: the decoder's formats are its own
+    const auto data = ofdmDataShape(*expected->geometry, expected->settled_rung);
+    if (!data) return {};  // isPreparable checked it
+    FormatCache own;       // a caller with no cache: the decoder's formats are its own
     auto decoder = std::make_shared<OfdmBurstDecoder>(data->shape, *expected, budget,
                                                       std::move(pool), formats ? *formats : own);
     // rx.md, Read budget: a member's three reads fit its own airtime, so none waits on another.

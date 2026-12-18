@@ -57,7 +57,9 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
 }
 
 bool chirplessEligible(const Expectation& expected, const sync::CfoTracker& path_cfo) {
-    if (!expected.ofdm_burst || !expected.ofdm_burst->geometry ||
+    // Only a window the receiver will search (Codex on #360): what prepareOfdmBurst refuses is
+    // never searched.
+    if (!expected.ofdm_burst || !isPreparable(*expected.ofdm_burst) ||
         !expected.ofdm_burst->reply_window || *expected.ofdm_burst->geometry != phy::kWideOfdm)
         return false;
     const std::optional<sync::CfoPrior> prior =
