@@ -154,13 +154,35 @@ ULTRA_TEST(anUnansweredShortCallFallsBackToTheFullConnect) {
     CHECK(next && window && next->start > window->to);
 }
 
+ULTRA_TEST(aRepeatedSignatureKeepsTheDialledSizeForFrameThree) {
+    CallSettings settings = settingsFor("VE2ABC", 1);
+    settings.short_attempts = 2;
+    Station a{CallControl(settings), wire::hashCallsign(settings.me)};
+    Station b = shortStation("W1AW", 2);
+    b.control.takeCalls(true);
+    CHECK(a.control.call(callsignOf("W1AW"), 257));
+    const OnAir lost = a.transmit(0, b.hash).value_or(OnAir{});
+    const auto window = a.control.answerWindow();
+    CHECK(window.has_value());
+    if (!window) return;
+    a.control.advance(window->to + 1);
+    CHECK(!a.control.call(callsignOf("W1AW"), 42));
+    const ShortExchange retry = sendShortRequest(a, b);
+    CHECK(retry.call.air == lost.air);
+    const auto* request = std::get_if<wire::ShortConnect>(&retry.request.frame.body);
+    CHECK(request && request->payload_bytes == 257);
+}
+
 // A lost frame 4 sends the caller to the full Connect; the callee takes it as a renewed call.
 ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
     b.control.takeCalls(true);
-    a.control.call(callsignOf("W1AW"));
+    CHECK(a.control.call(callsignOf("W1AW"), 0x1234));
     const OnAir request = sendShortRequest(a, b).request;
+    const auto* brief = std::get_if<wire::ShortConnect>(&request.frame.body);
+    CHECK(brief && brief->payload_bytes == 0x1234);
+    CHECK(!a.control.call(callsignOf("K1JT"), 0));
     b.control.heard(heardOf(request));
     const OnAir lost = b.transmit(request.end, a.hash).value_or(OnAir{});  // never heard by A
     const std::optional<OnAir> next = nextFrame(a, lost.end, b.hash);
@@ -173,6 +195,8 @@ ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
     CHECK(a.control.state() == CallState::Connected && b.control.state() == CallState::Connected);
     // B renewed the call: the caller is identified and both hold the full call's setup.
     CHECK(next->frame.seq != request.frame.seq);
+    const auto* full = std::get_if<wire::Connect>(&next->frame.body);
+    CHECK(full && full->payload_bytes == 0x1234);
     CHECK(b.control.peerIdentified());
     std::optional<DataSetup> at_a;
     std::optional<DataSetup> at_b;

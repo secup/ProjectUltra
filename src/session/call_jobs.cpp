@@ -119,4 +119,11 @@ void CallControl::emit(CallEventKind kind) {
     events_.push_back(CallEvent{kind, peer_, seq_, first_rung_, setup_code_});
 }
 
+std::optional<CallEvent> CallControl::takeEvent() {
+    if (events_.empty()) return std::nullopt;
+    const CallEvent event = events_.front();
+    events_.pop_front();
+    return event;
+}
+
 }  // namespace ultra::session

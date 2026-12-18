@@ -94,7 +94,8 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
         .forced_rung = settings_.data_rung,      // as the Connect: kNoRung, the answerer picks
         .forced_codewords = 0,
         .deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs),
-        .answer_code = heard.named};
+        .answer_code = heard.named,
+        .payload_bytes = payload_bytes_};
     queue(ControlJob::ShortConnect, {request}, peer_free_at_, heard.signature.reply_code);
 }
 

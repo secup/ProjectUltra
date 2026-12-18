@@ -189,8 +189,8 @@ class CallControl {
     explicit CallControl(const CallSettings& settings);
 
     void takeCalls(bool on);
-    // Calls `peer` (Idle only), on spread. An equal address fails before any transmission.
-    void call(const wire::Callsign& peer);
+    // True when an idle station starts a call to a distinct address and queues its first job.
+    bool call(const wire::Callsign& peer, std::uint16_t payload_bytes = 0);
     // Ends the call: a Disconnect once the peer hears again if it was connected, with this
     // station's Ident behind it on the same key-down; work not yet taken is dropped. A station not
     // yet connected identifies if it owes it (session.md, Identification).
@@ -355,6 +355,7 @@ class CallControl {
     std::uint32_t own_key_;                 // callsignKey(settings.me)
     std::uint32_t callee_key_;              // the call's callee: set by call() and by every answer
     std::optional<wire::Callsign> called_;  // the callsign this station called, while it calls
+    std::uint16_t payload_bytes_ = 0;       // frozen at dial for both requests and all retries
     // This station keyed since its callsign was last on the air (a signature, a short frame, a
     // Disconnect alone, DATA, an ACK): it identifies when its call ends. Read from the reports,
     // in air order.
