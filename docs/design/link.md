@@ -925,9 +925,10 @@ Rules:
   `[0, its end)`, header included: the receiver then held the contiguous prefix when it keyed the
   answer, so it parsed every header before it and judged the item. Bytes held past a hole are no
   receipt. No receipt field is needed.
-  - Today's file has the same gap: the receiver keys the completing burst's ACK before it checks
-    the whole-file CRC, while the sender reports `FileSent` from ARQ completion alone. The M5 rule
-    closes it for the single-file stream too.
+  - The single-file receiver checks the CRC as soon as the last missing bytes arrive. On
+    failure it answers the completing burst and its retries with Close. This includes a file
+    completed partway through a burst. The sender ignores the mask on Close and reports
+    `PeerClosed`. A valid file keeps its ordinary ACK when the sender retries.
   - Judging inflates an item inside the answer's deadline. Inflate runs at hundreds of MB/s, and an
     item's original length is capped before any allocation, so the bound is measured against the
     answer envelope with the cap fixed (engine, Windows).

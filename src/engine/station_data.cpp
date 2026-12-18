@@ -223,8 +223,9 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
         return;
     }
     const bool own_call = data_generation && calls->setupGeneration() == data_generation;
-    // A receiver is heard only in its ACK turn: its teardown rides there (link.md, Close).
-    if (operator_command && own_call && data_rx) {
+    // The sender listens for an ACK. Keep the receiver and its key for a retry if the
+    // file's rejection or the operator's hang-up is lost on the air (link.md, Close).
+    if (own_call && data_rx && (operator_command || data_rx->mustClose())) {
         enterClosing();
         return;
     }

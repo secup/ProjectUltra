@@ -266,7 +266,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     if (shape == nullptr) return std::nullopt;
     link::AckPlan plan =
         link::planAck(arq_, *end, timing_, commander_.ackRung(), wire::DriveAdvice::Hold);
-    if (closing_) plan.word.type = wire::AckType::Close;
+    if (mustClose()) plan.word.type = wire::AckType::Close;
     // Judged at the latest end the ACK can have (keyed within the answer envelope of its
     // not_before): the tracker's bound only grows, so the bit holds wherever it actually ends.
     plan.word.anchor_optional = anchorOptional(

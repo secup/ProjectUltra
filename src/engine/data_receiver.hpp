@@ -127,9 +127,12 @@ class DataReceiver {
     // hang-up that cannot wait for the burst to close (Codex on f6541dd6).
     SampleTime openBurstAnswerBound(SampleTime input_latency) const;
 
-    // The call is ended here (the operator hung up): every later burst's answer is a Close, timed
-    // as its ACK would be (docs/design/link.md, Close).
+    // A local hang-up or a rejected file makes this burst's answer and every retry a Close,
+    // timed as its ACK would be (docs/design/link.md, Close).
     void closeCall() { closing_ = true; }
+    // The assembler's terminal verdict is available before this burst's ACK is planned,
+    // including a file whose last missing piece arrives before the last slot.
+    bool mustClose() const { return closing_ || status() == link::FileAssembler::Status::Corrupt; }
     const link::PeerTiming& timing() const { return timing_; }
 
     // The ACK this station sent ended at `ack_end` (its announced end, air): the next OFDM burst's
@@ -142,7 +145,7 @@ class DataReceiver {
     // now expects it, may come without its anchor after an ACK ending at `ack_end`, judged at the
     // tracker the call's latest OFDM burst left (rx::chirplessEligible). None yet, or a Close: no.
     bool anchorOptional(SampleTime ack_end, SampleTime input_latency) const {
-        if (closing_ || !path_cfo_) return false;
+        if (mustClose() || !path_cfo_) return false;
         rx::Expectation next = expectation();
         if (!next.ofdm_burst) return false;
         next.ofdm_burst->reply_window =
