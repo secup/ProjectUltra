@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <span>
 #include <string>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "link/file_stream.hpp"
 #include "sweep_common/options.hpp"
 #include "tools/live_call.hpp"
 #include "transfer_sweep/calls.hpp"
@@ -20,6 +22,46 @@
 namespace ultra::sweep {
 
 namespace {
+
+// Four hourly observations, one 64-byte line each. Keep the labels and vary the readings.
+std::vector<std::uint8_t> bulletin(std::size_t, std::uint64_t, std::size_t) {
+    constexpr std::string_view kMessage =
+        "VE2ABC WX 1200Z SITE ALPHA WIND 270/12 TEMP +13 PRESS 1013 HPA\r\n"
+        "VE2ABC WX 1300Z SITE ALPHA WIND 280/10 TEMP +14 PRESS 1014 HPA\r\n"
+        "VE2ABC WX 1400Z SITE ALPHA WIND 280/11 TEMP +15 PRESS 1014 HPA\r\n"
+        "VE2ABC WX 1500Z SITE ALPHA WIND 290/08 TEMP +15 PRESS 1015 HPA\r\n";
+    static_assert(kMessage.size() == 256);
+    return {kMessage.begin(), kMessage.end()};
+}
+
+void checkShortDelivery(FileSource& source, bool compressed) {
+    TransferCell cell;
+    cell.file_bytes = 256;
+    cell.first_rung = kNoRung;
+    cell.paths[0].snr_db = cell.paths[1].snr_db = 20;
+    cell.short_attempts = {1, 1};
+    cell.timeout_s = 130;
+    const auto limits = ceilingsOf(cell);
+    CHECK(limits.has_value());
+    if (!limits) return;
+    RunAudit audit{*limits, nullptr};
+    const auto run = runTransfer(cell, 1001, nullptr, &audit, source);
+    CHECK(run.delivered && run.file_matches && run.calls.size() == 1);
+    if (!run.delivered || run.calls.size() != 1) return;
+    const auto& call = run.calls.front();
+    CHECK(call.short_done && !call.fallback && call.same_setup && call.delivered_once);
+    CHECK(audit.result.exitCode() == 0 && audit.result.totals.acks > 0);
+    CHECK(audit.result.totals.capacity_bytes >= audit.stream.bytes);
+    CHECK((audit.stream.header_bytes > link::kFileHeaderBytes) == compressed);
+    CHECK((audit.stream.bytes < cell.file_bytes + link::kFileHeaderBytes) == compressed);
+    FileCoverage received(audit.stream);
+    for (const auto& row : run.receiver_trace)
+        if (row.kind == engine::TraceKind::Covered)
+            CHECK(received.acknowledge(row.offset, row.length).has_value());
+    CHECK(received.holds(0, audit.stream.bytes));
+    CHECK(received.covered() == audit.stream.bytes - audit.stream.header_bytes);
+    CHECK(goodputBps(run, cell.file_bytes) == 8.0 * 256 / (run.sent_s - run.connected_s));
+}
 
 // The answerer's pick reaches the caller before its first DATA. Compare the logged key-down to
 // both runs, including the one that kept no station log.
@@ -50,6 +92,12 @@ void checkAirtime(const TransferResult& result, const TransferResult& plain) {
 }
 
 }  // namespace
+
+ULTRA_ISOLATED_TEST(aShortCallAuditsTheWeatherBulletinAndItsRawControl) {
+    if (skipLiveCall()) return;
+    checkShortDelivery(bulletin, true);
+    checkShortDelivery(callFile, false);
+}
 
 ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
     if (skipLiveCall()) return;

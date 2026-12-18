@@ -1268,8 +1268,12 @@ transfer_sweep --arm hold --rung 4|auto --out DIR --snr-db 10 [--snr-ba-db 4[,..
   in its truth and in the gains' ratio; two arms on one seed and script, one quiet and one keying
   tones at other times, meeting the same response on both paths at every quarter second (a
   third seed differs); and, isolated, a whole call with `ba` at 15 dB, 100 ppm, delivered B to A
-  with B's verdict on B's clock and B's key-downs and ACK windows as the result's sender's. Each
-  new option's malformed value, and each
+  with B's verdict on B's clock and B's key-downs and ACK windows as the result's sender's.
+  An isolated short call sends four hourly weather observations and a second call sends
+  256 seeded random bytes under the same settings. The bulletin compresses and the random
+  file stays raw. Both require exact delivery once, full stream coverage and a clean air
+  audit. Every command-line sweep keeps the seeded random file source.
+  Each new option's malformed value, and each
   without `--arm`, exits 2 naming it (`transfer_sweep_refuses_*`).
 
 ## robust_fer

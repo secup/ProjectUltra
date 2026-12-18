@@ -346,7 +346,7 @@ CallStart callStart(RungCode initial, std::span<const engine::StationEvent> call
 }
 
 TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::vector<Record>* log,
-                           RunAudit* audit) {
+                           RunAudit* audit, FileSource& source) {
     assert(cell.sender < 2);
     const Scene scene = sceneOf(cell.contention, cell.sender);
     const std::vector<sim::StationConfig> configs = configsOf(cell, scene.callsigns.size());
@@ -355,10 +355,10 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
     std::vector<std::vector<std::uint8_t>> files;
     for (std::size_t k = 0; k < scene.calls.size(); ++k) {
         const SceneCall& call = scene.calls[k];
-        files.push_back(callFile(cell.file_bytes, seed, k));
-        Station& caller = *on_air.stations[call.caller];
-        if (!caller.core.sendFile(files.back()) ||
-            !caller.core.call(on_air.settings[call.callee].callsign))
+        const auto& file = files.emplace_back(source(cell.file_bytes, seed, k));
+        auto& caller = on_air.stations[call.caller]->core;
+        if (file.size() != cell.file_bytes || !caller.sendFile(file) ||
+            !caller.call(on_air.settings[call.callee].callsign))
             throw std::runtime_error("station refused file or call");
     }
     std::vector<End> ends(scene.callsigns.size());
