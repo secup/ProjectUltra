@@ -193,9 +193,10 @@ engine's control step feeds it and carries out what it asks.
 
 | State | On | Then |
 | --- | --- | --- |
-| Idle | `call(B)` with this station's own 24-bit hash | CallFailed, stay Idle without keying. Equal-hash stations cannot call each other. |
+| Idle | `call(B)` with this station's own 24-bit hash | CallFailed, stay Idle without keying. Stations with equal hashes cannot open a call in either direction. |
+| Idle or awaiting short frame 3 | Full Connect from this station's own hash | Ignore it, preserving the current state and any pending reply window. |
 | Idle | `call(B)` with a distinct hash | start the configured call series with a new seq, Calling |
-| Idle, taking calls | Connect to me from A | send ConnectAck (A's seq) at `e + d_A + G`, Answered |
+| Idle, taking calls | Connect to me from A with a distinct hash | send ConnectAck (A's seq) at `e + d_A + G`, Answered |
 | Calling B | ConnectAck from B, my seq | Connected; a retry waiting for its slot is cancelled |
 | Calling B | `decidedThrough() > D`, no ACK | a retry timer in a back-off slot, or CallFailed after the last |
 | Calling B | the retry timer is due | the identical Connect, at the slot's start |
@@ -306,9 +307,12 @@ it reports.
 itself before it leaves the frequency. Signatures, short frames, DATA and ACKs carry no callsign;
 a Connect, a ConnectAck and an Ident do. Session reads that from the reports, in air order (the
 engine reports its DATA and ACK key-downs, `keyedWithoutCallsign`). The Ident names both ends
-("VE2ABC TO W1AW") and is public (wire.md, An Ident is public), so a monitor learns the two
-callsigns from it. Session checks the sender against the full peer callsign once known, and any
-named recipient against its own callsign. A conflicting Ident cannot refresh the link timer.
+("VE2ABC TO W1AW") once known and is public (wire.md, An Ident is public). Frame 3 gives
+the callee the caller's address. If the caller's Ident is lost, the callee still addresses
+its Ident to that hash and leaves the peer name empty. Only a callee without the address
+identifies to every station. Session checks the sender against the full peer callsign once
+known, and any named recipient against its own callsign. A conflicting Ident cannot refresh
+the link timer.
 An Ident heard before the peer's callsign is known can only be checked against its hash, the
 call addresses and the sequence. The public frame does not authenticate its sender.
 

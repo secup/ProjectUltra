@@ -161,6 +161,8 @@ void CallControl::notePeer(const Heard& heard, std::uint16_t deaf_after_ms) {
 
 void CallControl::onConnect(const Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
+    // A full Connect can pass its CRC even when a named Ident cannot address the pair.
+    if (frame.from == me_) return;
     const bool from_peer = frame.from == peer_;
     const bool answering = state_ == CallState::Answered || state_ == CallState::Connected;
     if (from_peer && answering && frame.seq == seq_) {
