@@ -793,9 +793,9 @@ accepts them: M5 defines every M7 field's parse (range checks), ignores its valu
 M7 behaviour (the turn, resume) runs only when both ends announce it: a capability bit in the
 Connect and the ShortConnect, and the same in the answer. In the ShortConnect it is byte 13's high
 nibble (Mac), whose low nibble is the answer code (1 or 2); M5 parses the code from the low
-nibble alone, so an M7 caller's bit never makes an M5 callee refuse the frame. A call with one M5 end uses the common
-subset. Item kinds 2-15 are refused by M5 (the item, and so the transfer, fails), so the sender
-offers them only to a peer that announced them.
+nibble alone, so an M7 caller's bit never makes an M5 callee refuse the frame. A call with one M5
+end uses the common subset. Item kinds 2-15 are refused by M5 (the item, and so the transfer,
+fails), so the sender offers them only to a peer that announced them.
 
 None of this costs pinned bits in M5 either (Windows, on the known-bit decodes):
 - Pinned where pins are used. The ShortConnectAck is decoded with its head and two padding bytes
