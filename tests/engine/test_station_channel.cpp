@@ -22,6 +22,7 @@
 #include "rx/prior_pool.hpp"
 #include "rx/robust_receiver.hpp"
 #include "session/call_control.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/ofdm_burst.hpp"
@@ -137,16 +138,14 @@ const StationEvent* descriptorAfter(const Station& station, SampleTime start) {
     return nullptr;
 }
 
-// Where the last member of the burst anchored at `start` starts: the newest frame B's prior pool
-// holds once it decoded them all (each frame is kept rx::kPriorMemoryS from its own start).
-SampleTime lastMemberOf(SampleTime start) {
+// The places of an anchored burst at kFirst, from its anchor's start (the evidence's start).
+sync::OfdmBurstPlaces placesOfFirst() {
     const std::size_t window = dataWindow(Band::Wide, kFirst);
     const std::optional<phy::OfdmShape> shape =
         phy::ofdmShape(phy::kWideOfdm, kFirst, rx::ofdmDataCode(*rungOfCode(kFirst)).air_bits);
     CHECK(shape.has_value());
-    if (!shape) return start;
-    return start + static_cast<SampleTime>(
-                       tx::ofdmBurstLayout(*shape, window, true).places.memberStart(window - 1));
+    if (!shape) return {};
+    return tx::ofdmBurstLayout(*shape, window, true).places;
 }
 
 }  // namespace
@@ -161,8 +160,11 @@ ULTRA_TEST(aRedialWhileClosingReadsTheNewDescriptorLikeAFreshStation) {
     CHECK(first != nullptr);
     if (!first) return;
     // The redial's descriptor must arrive while B still holds the old call's frames, or a fresh
-    // reading would be trivial.
-    const SampleTime trained = lastMemberOf(first->evidence.start);
+    // reading would be trivial: B keeps each frame rx::kPriorMemoryS from its own start, and the
+    // newest it decoded is the old burst's last member.
+    const sync::OfdmBurstPlaces places = placesOfFirst();
+    const SampleTime trained =
+        first->evidence.start + static_cast<SampleTime>(places.memberStart(places.members - 1));
 
     // The reference station hears silence until the redial, then exactly B's
     // capture. Run its clock to the same sample without transmitting on the air.
@@ -188,7 +190,8 @@ ULTRA_TEST(aRedialWhileClosingReadsTheNewDescriptorLikeAFreshStation) {
     const StationEvent* cold = descriptorAfter(fresh, redial);
     CHECK(next && cold);
     if (!next || !cold) return;
-    CHECK(next->evidence.start < expiry);
+    // History is asked for at the descriptor's start, the anchor's length after the evidence's.
+    CHECK(next->evidence.start + static_cast<SampleTime>(places.anchor_samples) < expiry);
     CHECK(next->evidence.start == cold->evidence.start);
     CHECK(std::isfinite(next->evidence.bit_information));
     CHECK(next->evidence.bit_information == cold->evidence.bit_information);
