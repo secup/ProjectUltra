@@ -48,7 +48,7 @@ Capture captureCall(const StationSettings& settings, ChirpOrder order, int ppm, 
     job.order = order;
     job.frames.push_back(*call);
     const auto audio = tx::renderJob(job, settings.peak, 0);
-    CHECK(static_cast<SampleTime>(audio.size()) == tx::signatureSamples(kCall));
+    CHECK(static_cast<SampleTime>(audio.size()) == tx::signatureSamples(Band::Wide, kCall));
     std::vector<float> played(static_cast<std::size_t>(lead));
     played.insert(played.end(), audio.begin(), audio.end());
     const double ratio = 1.0 + fractionFromPpm(static_cast<double>(ppm));

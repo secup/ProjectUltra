@@ -116,7 +116,7 @@ RateSetup requestMove(RungCode command) {
 }
 
 rx::AckEvent hearAck(rx::AckWindow window, const AckJob& ack) {
-    const auto audio = tx::renderAck(ack.word, ack.key, *ack.shape, 0.5);
+    const auto audio = tx::renderAck(Band::Wide, ack.word, ack.key, *ack.shape, 0.5);
     CHECK(static_cast<SampleTime>(audio.size()) == ack.shape->rendered_samples);
     const SampleTime origin = window.from - tx::ackSyncOfAudioStart(0);
     window.from -= origin;

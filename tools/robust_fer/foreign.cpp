@@ -106,7 +106,7 @@ struct Arrival {
 };
 
 bool timely(const Event& event, const Arrival& signal, wire::SignatureKind role) {
-    const auto end = signal.start + tx::signatureSamples(role);
+    const auto end = signal.start + tx::signatureSamples(Band::Wide, role);
     const auto due = end + engine::kReceiverStep + engine::kAnalyticDelayBound + signal.period;
     const auto error = static_cast<double>(event.evidence.start - signal.start);
     // Inline releases a frame at push end plus the station's CPU hold.
@@ -151,7 +151,7 @@ void checkStationReports() {
     event.code = tx::signatureCode(kRole);
     event.signature = wire::Signature{kRole, {0xABCDEF}, 3, std::nullopt};
     event.evidence.start = kSignal.start;
-    event.at = kSignal.start + tx::signatureSamples(kRole) + engine::kReceiverStep +
+    event.at = kSignal.start + tx::signatureSamples(Band::Wide, kRole) + engine::kReceiverStep +
                engine::kAnalyticDelayBound + kSignal.period + kSignal.hold;
     observe(out, event, false, kSignal);
     if (!out.first || out.work != event.work)

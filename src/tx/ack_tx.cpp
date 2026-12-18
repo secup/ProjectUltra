@@ -43,14 +43,14 @@ const AckShape& shortAckShape() {
     return shape;
 }
 
-std::vector<float> renderAck(const wire::AckWord& word, std::uint32_t key, const AckShape& shape,
-                             double peak) {
+std::vector<float> renderAck(Band band, const wire::AckWord& word, std::uint32_t key,
+                             const AckShape& shape, double peak) {
     const std::array<std::uint8_t, wire::kAckBlockBytes> block = wire::sealAck(word, key);
     std::vector<std::uint8_t> air(fec::airBytes(shape.code));
     fec::Codec(shape.code).encode(block, air);
     std::vector<float> tones;
     phy::ackModulate(phy::airBitsOf(air, shape.code.air_bits), 1.0, tones);
-    return controlPeak(tones, constantEnvelopeControl(), peak).samples;
+    return controlPeak(tones, constantEnvelopeControl(band), peak).samples;
 }
 
 }  // namespace ultra::tx

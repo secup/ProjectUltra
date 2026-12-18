@@ -66,8 +66,8 @@ ProbeAudio probeAudio(const std::vector<PlannedFrame>& plan, double peak, double
         std::vector<std::uint8_t> air(shape.code.air_bits / 8);
         codecs[frame.shape].encode(frame.info, air);
         const std::vector<std::vector<std::uint8_t>> member{std::move(air)};
-        const std::vector<float> samples =
-            tx::robustBurst(shape.modulation, member, shape.code.air_bits, peak, frame.order);
+        const std::vector<float> samples = tx::robustBurst(
+            shape.modulation, member, shape.code.air_bits, peak, {Band::Wide, frame.order});
         for (std::size_t copy = 0; copy < copies; ++copy) {
             if (!audio.frame_starts.empty())
                 audio.samples.resize(audio.samples.size() +

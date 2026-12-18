@@ -8,8 +8,10 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/design_channel.hpp"
 #include "base/rung.hpp"
 #include "base/units.hpp"
@@ -41,6 +43,16 @@ inline constexpr std::size_t kWideGuardSamples = 16;
 inline constexpr OfdmGeometry kWideOfdm{
     .fft_size = 1024, .cp_samples = kDesignDelaySamples + 2 * kWideGuardSamples, .carriers = 59};
 inline constexpr OfdmGeometry kNarrowOfdm{.fft_size = 2048, .cp_samples = 192, .carriers = 21};
+// A band's OFDM geometry. Throws std::invalid_argument for a value outside the enum.
+constexpr const OfdmGeometry& ofdmOf(Band band) {
+    switch (band) {
+        case Band::Wide:
+            return kWideOfdm;
+        case Band::Narrow:
+            return kNarrowOfdm;
+    }
+    throw std::invalid_argument("not a band");
+}
 inline constexpr std::size_t kLtsSymbols = 2;  // the pair: channel, noise and residual CFO
 
 constexpr std::size_t symbolSamples(const OfdmGeometry& geometry) {

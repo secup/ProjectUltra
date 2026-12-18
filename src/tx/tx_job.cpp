@@ -35,9 +35,9 @@ std::vector<float> voxLeadIn(std::size_t samples, double peak) {
 namespace {
 
 OfdmJobFrames ofdmJobFrames(const TxJob& job) {
-    assert(job.geometry != nullptr);
     const std::size_t air_bits = job.frames.front().air_bits;
-    const std::optional<phy::OfdmShape> shape = phy::ofdmShape(*job.geometry, job.rung, air_bits);
+    const std::optional<phy::OfdmShape> shape =
+        phy::ofdmShape(phy::ofdmOf(job.band), job.rung, air_bits);
     assert(shape);
     OfdmJobFrames out{.tables = phy::ofdmTables(*shape), .airs = {}};
     out.airs.reserve(job.frames.size());
@@ -76,7 +76,7 @@ OfdmJobFeed::OfdmJobFeed(const TxJob& job, OfdmRenderCache& cache, OfdmJobFrames
       airs_(std::move(frames.airs)),
       descriptor_(job.descriptor_air),
       order_(job.order),
-      job_geometry_(job.geometry),
+      band_(job.band),
       cache_(&cache) {
     assert(job.shape == TxShape::OfdmBurst && !job.frames.empty());
     const bool descriptor = !descriptor_.empty();
@@ -118,13 +118,13 @@ std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in)
             members.push_back(frame.air);
         }
         const std::vector<float> rendered =
-            robustBurst(first.modulation, members, first.air_bits, peak, job.order);
+            robustBurst(first.modulation, members, first.air_bits, peak, {job.band, job.order});
         audio.insert(audio.end(), rendered.begin(), rendered.end());
         return audio;
     }
     for (const TxFrame& frame : job.frames) {
         const std::vector<float> rendered =
-            robustFrame(frame.modulation, frame.air, frame.air_bits, peak);
+            robustFrame(job.band, frame.modulation, frame.air, frame.air_bits, peak);
         audio.insert(audio.end(), rendered.begin(), rendered.end());
     }
     return audio;

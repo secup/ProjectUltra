@@ -122,6 +122,7 @@ void CallControl::queue(ControlJob kind, const wire::FrameBody& body, SampleTime
     frame.to = peer_;
     frame.body = body;
     tx::TxJob job;
+    job.band = settings_.band;
     job.not_before = peer_ == deaf_peer_ ? std::max(not_before, deaf_peer_until_) : not_before;
     auto encoded = tx::controlTxFrame(frame, tx::kControlModulation, code, callee_key_);
     assert(encoded.has_value());

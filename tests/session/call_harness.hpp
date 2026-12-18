@@ -89,7 +89,7 @@ inline OnAir airOf(const tx::TxJob& job, SampleTime start, std::uint32_t key) {
     }
     air.modulation = f.modulation;
     air.start = start;
-    air.end = start + tx::robustFrameSamples(f.modulation, f.air_bits);
+    air.end = start + tx::robustFrameSamples(Band::Wide, f.modulation, f.air_bits);
     air.air = f.air;
     return air;
 }

@@ -5,8 +5,10 @@
 // and its order is one bit the receiver reads wherever it finds the chirp (docs/design/sync.md).
 
 #include <cstdint>
+#include <stdexcept>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "dsp/fir.hpp"
 #include "phy/ofdm.hpp"
@@ -41,6 +43,18 @@ inline constexpr ChirpGeometry kNarrowChirp{.low_hz = 1250.0,
                                             .gap_s = 0.1,
                                             .ramp_s = 0.01,
                                             .lock_spread_samples = 47.0};
+
+// A band's chirp: every chirp a call on it sends, control frames and anchors alike. Throws
+// std::invalid_argument for a value outside the enum.
+constexpr const ChirpGeometry& chirpOf(Band band) {
+    switch (band) {
+        case Band::Wide:
+            return kWideChirp;
+        case Band::Narrow:
+            return kNarrowChirp;
+    }
+    throw std::invalid_argument("not a band");
+}
 
 // The dual chirp's sweep order: UpDown on every frame, DownUp a burst's mark (link: the sender's
 // rung epoch).

@@ -1,6 +1,8 @@
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "phy/ofdm.hpp"
@@ -20,6 +22,34 @@ ULTRA_TEST(theAnchorIsTheRenderedDualChirp) {
 ULTRA_TEST(eachGeometryHasItsChirp) {
     CHECK(&ofdmChirp(phy::kWideOfdm) == &kWideChirp);
     CHECK(&ofdmChirp(phy::kNarrowOfdm) == &kNarrowChirp);
+}
+
+// A band's rows agree: its OFDM anchor is its chirp, wideband today's constants, 500 Hz the
+// narrow ones.
+ULTRA_TEST(eachBandsChirpIsItsOfdmAnchor) {
+    CHECK(&chirpOf(Band::Wide) == &kWideChirp && &phy::ofdmOf(Band::Wide) == &phy::kWideOfdm);
+    CHECK(&chirpOf(Band::Narrow) == &kNarrowChirp &&
+          &phy::ofdmOf(Band::Narrow) == &phy::kNarrowOfdm);
+    for (const Band band : kBands)
+        CHECK(&ofdmChirp(phy::ofdmOf(band)) == &chirpOf(band));
+}
+
+// A value outside the enum maps to no band's row.
+ULTRA_TEST(aValueOutsideTheBandsHasNoRow) {
+    const auto stray = static_cast<Band>(2);
+    bool chirp_refused = false;
+    bool ofdm_refused = false;
+    try {
+        (void)chirpOf(stray);
+    } catch (const std::invalid_argument&) {
+        chirp_refused = true;
+    }
+    try {
+        (void)phy::ofdmOf(stray);
+    } catch (const std::invalid_argument&) {
+        ofdm_refused = true;
+    }
+    CHECK(chirp_refused && ofdm_refused);
 }
 
 // The members follow the anchor and the descriptor back to back, each phy's frame long, and the

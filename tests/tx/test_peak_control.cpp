@@ -71,7 +71,8 @@ bool shortFrameSurvives(double snr_db, sim::Random& random) {
         b = static_cast<std::uint8_t>(random.uniform() * 256.0);
     std::vector<std::uint8_t> air(spec.air_bits / 8);
     codec.encode(block, air);
-    std::vector<float> audio = robustFrame(kControlModulation, air, spec.air_bits, kPeak);
+    std::vector<float> audio =
+        robustFrame(Band::Wide, kControlModulation, air, spec.air_bits, kPeak);
     audio.resize(audio.size() + 8192, 0.0F);
     sim::TransmitterConfig transmitter_config;
     transmitter_config.pep_amplitude = kPeak;

@@ -128,8 +128,8 @@ ULTRA_TEST(bothShortFramesDecodeOnEitherSelectedCode) {
             const auto encoded = tx::controlTxFrame(frame, kControl, choice, meKey());
             CHECK(selected && encoded);
             if (!selected || !encoded) continue;
-            const auto signal =
-                tx::robustFrame(kControl, encoded->air, encoded->air_bits, rx::test::kPeak);
+            const auto signal = tx::robustFrame(Band::Wide, kControl, encoded->air,
+                                                encoded->air_bits, rx::test::kPeak);
             std::vector<float> audio(static_cast<std::size_t>(kSampleRateHz), 0.0F);
             audio.insert(audio.end(), signal.begin(), signal.end());
             const auto heard = rx::test::overTheAir(std::move(audio), {.snr_db = 30.0});

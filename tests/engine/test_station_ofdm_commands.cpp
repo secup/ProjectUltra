@@ -246,8 +246,8 @@ struct Transfer {
         auto word = readAck(audio, key);
         CHECK(word.has_value());
         if (!word || word->type != wire::AckType::Ack) return false;
-        CHECK(std::ranges::equal(
-            audio, tx::renderAck(*word, key, tx::ackShapeFor(kNoRung), call.peer.peak)));
+        CHECK(std::ranges::equal(audio, tx::renderAck(Band::Wide, *word, key,
+                                                      tx::ackShapeFor(kNoRung), call.peer.peak)));
         CHECK(word->move_epoch == turn.epoch && word->frame_mask == 0);
         if (turn.lose_members) {
             // B adopted the epoch from the descriptor; on the air its word becomes one that
@@ -259,7 +259,8 @@ struct Transfer {
             CHECK(word->group == (stream.receiver_next & 0x3FU));
         }
         word->rung = turn.command;
-        const auto reply = tx::renderAck(*word, key, tx::ackShapeFor(kNoRung), call.peer.peak);
+        const auto reply =
+            tx::renderAck(Band::Wide, *word, key, tx::ackShapeFor(kNoRung), call.peer.peak);
         if (reply.size() != audio.size()) return false;
         std::ranges::copy(reply, audio.begin());
         if (turn.lose_ack) std::ranges::fill(audio, 0.0F);

@@ -29,7 +29,7 @@ inline tx::TxJob ofdmJob(RungCode rung, std::size_t members, std::uint64_t seed)
     const std::size_t air_bits = rx::ofdmDataCode(*rungOfCode(rung)).air_bits;
     tx::TxJob job;
     job.shape = tx::TxShape::OfdmBurst;
-    job.geometry = &phy::kWideOfdm;
+    job.band = Band::Wide;
     job.rung = rung;
     std::uint64_t state = seed;
     job.descriptor_air = bytesOf(tx::kDescriptorAirBits / 8, state);

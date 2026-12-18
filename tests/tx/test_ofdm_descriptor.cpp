@@ -208,7 +208,7 @@ ULTRA_TEST(anOfdmBurstJobCarriesItsDescriptor) {
         airs.push_back(seededAir(member->air.size(), state));
     TxJob job;
     job.shape = TxShape::OfdmBurst;
-    job.geometry = &phy::kWideOfdm;
+    job.band = Band::Wide;
     job.rung = rung;
     job.descriptor_air = ofdmDescriptorAir(descriptorFrame());
     for (const std::vector<std::uint8_t>& air : airs)

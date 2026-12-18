@@ -122,7 +122,7 @@ ULTRA_TEST(theAnswerStartsAtTheDecodeAndTheRenderEachRoundedToACallback) {
         if (origin) CHECK(capture == *origin);
         origin = capture;
         const SampleTime length = tx::robustFrameSamples(
-            decoded->modulation,
+            Band::Wide, decoded->modulation,
             tx::controlCode(decoded->modulation, wire::kLongContentBytes).air_bits);
         CHECK(b.sent_at.front() - length - capture == edge.frames_from_capture);
     }

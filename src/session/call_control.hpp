@@ -12,6 +12,7 @@
 #include <limits>
 #include <optional>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "session/control_check.hpp"
@@ -31,6 +32,8 @@ struct CallSettings {
     // from its clock: a call's ACK key holds its seq (wire.md), so a restart on the same seed
     // would give its first call the last run's first key.
     std::uint64_t seed = 0;
+    // The call's band (engine.md, The 500 Hz call): every frame this station keys goes on it.
+    Band band = Band::Wide;
     int attempts = 6;  // Connects per call, the first included: at least 1
     // How long after its frames end on the air this station hears again (audio's deafAfterBound):
     // announced, rounded up to 10 ms, in its Connect and ConnectAck. At most 2550 ms.
@@ -315,8 +318,8 @@ class CallControl {
     // When an answer this station may have missed, started by `deadline`, has surely ended and
     // its sender hears again: a long frame, then the wire's longest deaf-after (the sender's is
     // unknown, unheard).
-    static SampleTime missedAnswerOver(SampleTime deadline);
-    static SampleTime longFrameSamples();  // the wire's longest control frame on the air
+    SampleTime missedAnswerOver(SampleTime deadline) const;
+    SampleTime longFrameSamples() const;  // the wire's longest control frame on the call's air
 
     CallSettings settings_;
     wire::StationHash me_;

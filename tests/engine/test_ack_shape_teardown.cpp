@@ -57,7 +57,8 @@ void checkHeldDisconnect(RungCode rung) {
     const SampleTime bound = link::replyNotBefore(ack_end, announcedBy(peer));
     // Count back from the exclusive frame end to include any leading silence.
     const auto code = tx::controlCode(tx::kControlModulation, wire::kShortContentBytes);
-    const SampleTime duration = tx::robustFrameSamples(tx::kControlModulation, code.air_bits);
+    const SampleTime duration =
+        tx::robustFrameSamples(Band::Wide, tx::kControlModulation, code.air_bits);
     CHECK(caller.sent_at.back() - duration == bound);
     CHECK(mine.back().first >= bound);
     checkDisconnectWaitsForB(caller, peer, audio::deafAfterBound(peer.keying, kPeriod));

@@ -72,7 +72,7 @@ ULTRA_TEST(anOfdmCallSendsOneOfdmBurst) {
     CHECK(job.has_value());
     if (!job) return;
     CHECK(job->shape == tx::TxShape::OfdmBurst && job->rung == kRung5);
-    CHECK(job->geometry == &engine::kDataOfdmGeometry);
+    CHECK(job->band == engine::kDataBand);
     CHECK(job->frames.size() == 13);
     const std::uint32_t key = wire::dataKey(wire::callPairKey(kA, kB, kKeys.callee), kSeq);
     for (std::size_t k = 0; k < job->frames.size(); ++k) {

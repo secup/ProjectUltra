@@ -84,7 +84,7 @@ void checkSignature(const Signature& signature, const Word& expected) {
     const auto frame = signatureTxFrame(signature);
     CHECK(frame.has_value());
     if (!frame) return;
-    CHECK(signatureSamples(signature.kind) == 101'632);
+    CHECK(signatureSamples(Band::Wide, signature.kind) == 101'632);
     checkAudio(*frame, expected);
 }
 }  // namespace

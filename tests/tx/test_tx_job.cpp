@@ -22,9 +22,9 @@ ULTRA_TEST(aJobIsItsFramesBackToBack) {
     job.frames.push_back(
         {Modulation::Dqpsk, std::vector<std::uint8_t>(dpsk_bits / 8, 0xA5), dpsk_bits});
     std::vector<float> expected =
-        robustFrame(Modulation::Spread, job.frames[0].air, spread_bits, 0.5);
+        robustFrame(Band::Wide, Modulation::Spread, job.frames[0].air, spread_bits, 0.5);
     const std::vector<float> second =
-        robustFrame(Modulation::Dqpsk, job.frames[1].air, dpsk_bits, 0.5);
+        robustFrame(Band::Wide, Modulation::Dqpsk, job.frames[1].air, dpsk_bits, 0.5);
     expected.insert(expected.end(), second.begin(), second.end());
     CHECK(renderJob(job, 0.5, 0) == expected);
     CHECK(renderJob(TxJob{}, 0.5, 0).empty());
@@ -46,10 +46,12 @@ ULTRA_TEST(aBurstJobIsOneChirpAndItsMembers) {
         members.emplace_back(bits / 8, fill);
         job.frames.push_back({Modulation::Dqpsk, members.back(), bits});
     }
-    const std::vector<float> expected = robustBurst(Modulation::Dqpsk, members, bits, 0.5);
+    const std::vector<float> expected =
+        robustBurst(Modulation::Dqpsk, members, bits, 0.5, {Band::Wide});
     CHECK(renderJob(job, 0.5, 0) == expected);
     // One chirp: shorter than three framed members by two chirps' worth.
-    const std::vector<float> framed = robustFrame(Modulation::Dqpsk, members[0], bits, 0.5);
+    const std::vector<float> framed =
+        robustFrame(Band::Wide, Modulation::Dqpsk, members[0], bits, 0.5);
     CHECK(expected.size() < 3 * framed.size());
     const std::vector<float> with_lead_in = renderJob(job, 0.5, 960);
     CHECK(with_lead_in.size() == expected.size() + 960);
@@ -57,7 +59,8 @@ ULTRA_TEST(aBurstJobIsOneChirpAndItsMembers) {
     job.shape = TxShape::RobustFrames;
     std::vector<float> chirped;
     for (const std::vector<std::uint8_t>& member : members) {
-        const std::vector<float> one = robustFrame(Modulation::Dqpsk, member, bits, 0.5);
+        const std::vector<float> one =
+            robustFrame(Band::Wide, Modulation::Dqpsk, member, bits, 0.5);
         chirped.insert(chirped.end(), one.begin(), one.end());
     }
     CHECK(renderJob(job, 0.5, 0) == chirped);
@@ -74,11 +77,11 @@ ULTRA_TEST(aBurstJobCarriesItsChirpOrder) {
     for (const std::vector<std::uint8_t>& member : members)
         job.frames.push_back({Modulation::Dqpsk, member, bits});
     const std::vector<float> down_up =
-        robustBurst(Modulation::Dqpsk, members, bits, 0.5, sync::ChirpOrder::DownUp);
+        robustBurst(Modulation::Dqpsk, members, bits, 0.5, {Band::Wide, sync::ChirpOrder::DownUp});
     CHECK(renderJob(job, 0.5, 0) == down_up);
     job.order = sync::ChirpOrder::UpDown;
     const std::vector<float> up_down = renderJob(job, 0.5, 0);
-    CHECK(up_down == robustBurst(Modulation::Dqpsk, members, bits, 0.5));
+    CHECK(up_down == robustBurst(Modulation::Dqpsk, members, bits, 0.5, {Band::Wide}));
     CHECK(up_down.size() == down_up.size() && up_down != down_up);
 }
 

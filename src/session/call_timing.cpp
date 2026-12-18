@@ -9,9 +9,9 @@
 
 namespace ultra::session {
 
-SampleTime CallControl::longFrameSamples() {
+SampleTime CallControl::longFrameSamples() const {
     constexpr Modulation kModulation = tx::kControlModulation;
-    return tx::robustFrameSamples(kModulation,
+    return tx::robustFrameSamples(settings_.band, kModulation,
                                   tx::controlCode(kModulation, wire::kLongContentBytes).air_bits);
 }
 
@@ -19,7 +19,7 @@ SampleTime CallControl::peerFreeAfter(SampleTime heard_end) const {
     return link::replyNotBefore(heard_end, peer_deaf_after_);
 }
 
-SampleTime CallControl::missedAnswerOver(SampleTime deadline) {
+SampleTime CallControl::missedAnswerOver(SampleTime deadline) const {
     return link::replyNotBefore(deadline + longFrameSamples(), kMaxDeafAfter);
 }
 

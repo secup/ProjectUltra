@@ -50,7 +50,7 @@ SampleTime dataBurstSamples(RungCode rung, std::size_t members) {
     if (const std::optional<rx::OfdmDataShape> data = ofdmData(rung))
         return static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, members, true).total);
     const rx::RobustShape shape = rx::robustDataShape(robustRung(rung));
-    return tx::robustBurstSamples(shape.modulation, shape.code.air_bits, members);
+    return tx::robustBurstSamples(kDataBand, shape.modulation, shape.code.air_bits, members);
 }
 
 SampleTime chirpToEndSamples(RungCode rung) {

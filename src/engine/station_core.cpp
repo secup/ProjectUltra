@@ -73,7 +73,7 @@ StationCore::Impl::Impl(const StationSettings& s)
       me(wire::hashCallsign(s.callsign)),
       playout(s.keying, kQueuedKeyDowns),
       shapes(stationShapes()),
-      receiver(sync::kWideChirp, shapes,
+      receiver(sync::chirpOf(s.band), shapes,
                session::ControlCheck(session::Acceptance::None, me, me, std::nullopt,
                                      session::CallKeys{}),
                shortCallReportLag(s)),
@@ -99,6 +99,7 @@ void StationCore::Impl::startSession(SampleTime period) {
     session::CallSettings call{};
     call.me = settings.callsign;
     call.seed = settings.seed;
+    call.band = settings.band;
     call.deaf_after = audio::deafAfterBound(settings.keying, period);
     // The caller cannot know its peer's timing: both keep to the protocol's envelope.
     call.reply_slack = session::kMaxAnswerLateness;
