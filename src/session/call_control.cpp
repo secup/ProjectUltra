@@ -62,6 +62,7 @@ void CallControl::endExchange() {
     retry_at_.reset();
     connect_end_.reset();
     stream_bytes_ = 0;
+    accepted_bytes_ = 0;
     endShort();
     last_peer_start_ = -1;
     identified_ = false;
@@ -205,6 +206,7 @@ void CallControl::onConnect(const Heard& heard) {
     seq_ = frame.seq;
     notePeer(heard, request.deaf_after_ms);
     identify(request.caller);
+    accepted_bytes_ = request.payload_bytes;
     first_rung_ =
         connectRung(heard, request.waveform_mask, request.forced_rung, request.payload_bytes);
     queueAck();  // the rung is picked once a call: a repeated answer repeats it
@@ -280,13 +282,14 @@ void CallControl::onConnectAck(const Heard& heard) {
     const wire::ConnectAck& ack = std::get<wire::ConnectAck>(frame.body);
     if (ack.answerer != called_) return;
     // The call is answered: a retry waiting for its slot, or queued, is dropped.
+    const auto bytes = wire::announcedPayloadBytes(stream_bytes_);
     endExchange();
     notePeer(heard, ack.deaf_after_ms);
     // The answer's rung; an answer naming none of the catalog's leaves this station's.
     first_rung_ = rungOfCode(ack.rung) != nullptr ? ack.rung : configuredRung();
     identify(ack.answerer);  // a ConnectAck carries the answerer's callsign
     state_ = CallState::Connected;
-    publishSetup(CallRole::Caller);
+    publishSetup(CallRole::Caller, bytes);
     emit(CallEventKind::Connected);
 }
 
