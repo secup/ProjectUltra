@@ -156,10 +156,12 @@ void StationCore::Impl::installSetups(SampleTime from) {
             file_to_send.reset();
             continue;
         }
-        data_rx = std::make_unique<DataReceiver>(
-            *setup, me, reducers.reducerFor(kDataOfdmGeometry),
-            OfdmRateSetup{.policy = settings.ofdm_rate, .scripted = settings.scripted_ofdm_wishes},
-            readBudget(settings));
+        data_rx =
+            std::make_unique<DataReceiver>(*setup, me, reducers.reducerFor(kDataOfdmGeometry),
+                                           RateSetup{.commands = settings.receiver_commands,
+                                                     .policy = settings.ofdm_rate,
+                                                     .scripted = settings.scripted_ofdm_wishes},
+                                           readBudget(settings));
         ReceiverRequest next{};
         next.kind = ReceiverRequest::Kind::Expectation;
         next.expectation = data_rx->expectation();

@@ -681,10 +681,17 @@ The render-ahead cache cannot outrun the retirement: it is keyed by rung and air
 burst is cut by `nextJob` only after the ACK is decided.
 
 - **The policy.** `StationSettings::ofdm_rate`, a `std::optional<rate::OfdmRatePolicy>` (H, C_sr,
-  the bound): absent, an OFDM call holds its first rung. src holds no value; the app's comes from
+  the bound): absent, the OFDM controller wishes nothing. The call is not held by that: the sender
+  still steps down on unheard turns, and the robust controller still commands the climb back
+  (`receiver_commands` below turns both controllers off). src holds no value; the app's comes from
   the campaigns, with its provenance in rate.md. `full_rate` per rung is `fullRate` (file bytes
   per second, every rung's on one scale: the robust controller reads the same function) from the
   call's announced deaf-afters, the peer sending.
+- **No commands (a study's hold arm).** `StationSettings::receiver_commands`, true by default:
+  false, neither side's controller wishes (the robust one would otherwise command a climb back
+  after the sender's own step down), so the ACKs carry no rung but a script's. Proofs, ACK timing
+  and the sender's own recovery (its step down on unheard turns) are unchanged. Leaving out the
+  policy is not this switch: an ordinary call still runs the robust controller.
 - **Scripted wishes (harness only).** `StationSettings::scripted_ofdm_wishes`, for campaign C_sr:
   at the call's n-th settled burst (one that proved a rung, counted from 1), the scripted rung
   goes to `want` in place of the controller's wish, which the controller still computes so its
@@ -693,11 +700,15 @@ burst is cut by `nextJob` only after the ACK is decided.
   StationCore asserts it.
 - **Never silent.** Every scripted wish is traced (`TraceKind::Scripted`, after its burst's
   Settled): Taken (the outstanding command), Ignored (link refused it), then for a taken one
-  Carried (a burst settled at its rung) or Retired (a descriptor settled another rung first). A
+  Carried (a burst settled at its rung) or Retired (link abandoned it first: a descriptor settled
+  another rung, or the sender stepped down on its own, proven by a robust burst or by a flipped
+  mark a second burst confirmed, with no rung decoded; a provisional step that may still flip
+  back ends nothing). Retired says link gave the wish up, not that a robust burst decoded. A
   campaign classes a script with no trace record as no trigger, and a taken one with neither
   ending as unresolved.
 - Pinned by `test_ofdm_wishes`: the order, retirement, each outcome, and the controller's wish
-  replaced by a script.
+  replaced by a script; by `test_receiver_scripts` and `test_crossing` through the DataReceiver
+  (no commands, the provisional step, the sender's own step down).
 
 ## The call trace (M5)
 
