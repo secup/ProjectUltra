@@ -137,12 +137,10 @@ struct StationSettings {
     // The operator's data rung (session::CallSettings::data_rung), kNoRung or a catalog rung: a
     // call's Connect forces it on the answerer; with kNoRung, the default, it picks on its reading.
     RungCode data_rung = kNoRung;
-    // The lowest rung operating SNR at which an OFDM burst may drop its anchor when the answer says
-    // so (link.md, The anchor): the production floor unless a test sets its own (-inf: any rung).
+    // The lowest rung operating SNR at which a burst may drop its anchor (link.md, The anchor).
     double chirpless_floor_db = link::kChirplessFloorDb;
-    // Short calls tried before the full Connect series (session::CallSettings::short_attempts):
-    // one, then the full series; 0 keys the full series only (a station whose detector cannot
-    // report a signature in time to answer it, or a test of the full exchange alone).
+    // Short calls before the full Connect series (session::CallSettings::short_attempts); 0 keys
+    // the full series only (a detector too slow to answer one, or a test of the full exchange).
     int short_attempts = 1;
     // The OFDM rung command at the receiver (docs/design/engine.md, The OFDM rung command): the
     // controller's measured H, C_sr and bound. Absent (the default), the OFDM controller wishes
