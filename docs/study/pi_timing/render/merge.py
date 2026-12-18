@@ -2,11 +2,14 @@
 
 Per case, T is the largest maximum (integer ns) over the outputs and the Pi's
 R = ceil(T x 48 / 10^6 x 1.6) + 759: 1.6 the throttle allowance, 759 the Pi pass jitter.
-Usage: python3 -I merge.py --registered 75601-75650,75651-75700,75701-75750,75751-75800 OUT...
+Usage: python3 -I merge.py --registered 75601-75650,75651-75700,75701-75750,75751-75800
+                            --cases cases_c2314649.txt OUT...
 
 No verdict is given unless every output is complete (Codex on #351): each registered seed
-interval exactly once, one row per case, the same cases in every output, and every output ending
-with its zero-mismatch footer. A run with any worker failed or cut short is refused, never read.
+interval exactly once, one row per case, every output holding exactly the measurement tree's
+registered cases (its cases file: a run's own outputs cannot show a case none of them printed),
+and every output ending with its zero-mismatch footer. A run with any worker failed or cut short
+is refused, never read.
 """
 
 import re
@@ -51,16 +54,32 @@ def read(path):
     return (int(match.group(1)), int(match.group(2))), rows
 
 
-def gather(registered, paths):
+def cases(path):
+    """A measurement tree's registered cases: one a line, the six key cells, # comments."""
+    keys = set()
+    for line in open(path, encoding="utf-8").read().splitlines():
+        if line and not line.startswith("#"):
+            key = tuple(cell.strip() for cell in line.split("|"))
+            if len(key) != 6 or key in keys:
+                raise Refused(f"{path}: not one six-cell case a line: {line!r}")
+            keys.add(key)
+    if not keys:
+        raise Refused(f"{path}: no cases")
+    return keys
+
+
+def gather(registered, expected, paths):
     """Every output read and checked against the registration; refuses on any gap."""
-    outputs = [read(p) for p in paths]
-    seen = sorted(seeds for seeds, _ in outputs)
+    outputs = [(path, read(path)) for path in paths]
+    seen = sorted(seeds for _, (seeds, _) in outputs)
     if seen != sorted(registered):
         raise Refused(f"seed intervals {seen} are not the registered {sorted(registered)}")
-    keys = set(outputs[0][1])
-    if any(set(rows) != keys for _, rows in outputs):
-        raise Refused("the outputs do not hold the same cases")
-    return [rows for _, rows in outputs]
+    for path, (_, rows) in outputs:
+        missing, extra = expected - set(rows), set(rows) - expected
+        if missing or extra:
+            raise Refused(f"{path}: {len(missing)} registered cases missing "
+                          f"{sorted(missing)[:3]}, {len(extra)} unregistered {sorted(extra)[:3]}")
+    return [rows for _, (_, rows) in outputs]
 
 
 def allowance(t_ns):
@@ -90,11 +109,11 @@ def report(runs):
 
 
 def main(argv):
-    if len(argv) < 3 or argv[0] != "--registered":
-        sys.exit("usage: merge.py --registered A-B[,A-B...] OUT...")
+    if len(argv) < 5 or argv[0] != "--registered" or argv[2] != "--cases":
+        sys.exit("usage: merge.py --registered A-B[,A-B...] --cases FILE OUT...")
     try:
         registered = [interval(part) for part in argv[1].split(",")]
-        report(gather(registered, argv[2:]))
+        report(gather(registered, cases(argv[3]), argv[4:]))
     except Refused as refusal:
         sys.exit(f"refused: {refusal}")
 
