@@ -154,7 +154,7 @@ ULTRA_TEST(aWordSealedBeforeTheFlagKeepsTheAnchor) {
     const std::array<std::uint8_t, kAckBlockBytes> before{0xc7, 0x2b, 0xce, 0x69, 0x2e, 0xfb, 0xbb};
     const std::optional<AckWord> opened = openAck(before);
     CHECK(opened.has_value() && *opened == kWord && !opened->anchor_optional);
-    CHECK(kWireVersion == 1);
+    static_assert(kWireVersion == 1);
 }
 
 }  // namespace ultra::wire
