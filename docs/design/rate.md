@@ -1000,6 +1000,10 @@ call start at a measured rung.
     OFDM carries.
   - Up, from a robust frame to rung 4: its carrier SNR + `shift(modem, OFDM)` on rung 4's carrier
     curve, a new curve fitted as the robust ones are (pooled over the four channels, uniform prior).
+    A pair without a carrier shift reads the frame's chirp instead, the one every robust frame is
+    found by: its channel SNR + the chirp's shift onto the target's scale (`kChirpShiftDb`, the
+    connect pick's), so a spread frame reads every OFDM rung, spread's own carrier SNR saturating
+    with the channel's. An OFDM member has no chirp.
   - The OFDM side's own rungs keep their per-carrier reduction (`OfdmReducer`); only the
     crossing reads an aggregate carrier SNR, because the robust frame has no per-carrier
     information to give.
@@ -1052,14 +1056,13 @@ call start at a measured rung.
   `predict --by chirp` from spread to every rung, each channel's predicted odds against the
   decoded share within its Wilson interval (as the robust pairs, Validation); a pair that reads
   over or under is reported, not hidden.
-- **Measured** (docs/study/s6_curves/RESULTS.md): DQPSK to rung 4 and every OFDM rung to spread
-  pass; OFDM to DQPSK does not (the LTS reading floors near -9 dB, where DQPSK's decodes begin),
-  nor spread to rung 4 (spread's carrier SNR saturates). Those two have no shift, so no odds: a
-  drop lands on spread and the robust controller climbs. A spread frame in the robust window
-  counts as no decode at rung 4, so the crossing waits until rung 4's full rate times the window's
-  mean odds beats rung 3's: at the engine's rates (rung 4 746 bps, rung 3 121) one strong
-  DQPSK burst does, the spread burst still in the window (Codex on 94322e16); probation answers a
-  crossing that fails, and the acceptance measures it.
+- **Measured** (docs/study/s6_curves/RESULTS.md, amendments 3 and 4): DQPSK to rung 4 and every
+  OFDM rung to spread pass by carrier SNR; OFDM to DQPSK does not (DQPSK's decodes begin inside one
+  LTS pair's resolution), nor spread to rung 4 (spread's carrier SNR saturates). Spread reads the
+  OFDM rungs by its chirp instead, which passes at every rung; OFDM to DQPSK has no odds, so a
+  drop lands on spread and the robust controller climbs. A spread frame in the robust window reads
+  rung 4 at its chirp's odds; the crossing waits until rung 4's full rate times the window's mean
+  odds beats rung 3's, and probation answers a crossing that fails; the acceptance measures it.
 
 ### The connect pick
 

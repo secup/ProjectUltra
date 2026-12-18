@@ -195,7 +195,10 @@ DQPSK and spread rung 2 sets at ec3d84c5 on the Windows desktop), scored with th
   from there; a spread frame in the robust window counts as no decode at rung 4, and at the
   engine's rates one strong DQPSK burst crosses (rate.md).
 - `kChirpShiftDb`: the chirp onto every scale; `connectPick` reads the Connect's chirp channel SNR.
-- Open: spread's saturation, after which spread to rung 4 is measured again. OFDM to DQPSK stays
-  out on the floorless meter (amendment 3): a drop reaches DQPSK through spread and the climb from
-  2 to 3. The chirp reads Poor slightly over (4-5 of 21 points at
+- Spread's frames read the OFDM rungs by their chirp (`decodeOdds`: a pair without a carrier shift
+  reads the frame's chirp through `kChirpShiftDb`), the pairs amendment 3 passed held out at every
+  rung; spread's carrier SNR still saturates (it tracks the channel to about 0 dB, then flattens
+  near 26 dB on its scale), which no pair it carries reads: spread to DQPSK's waterfall lies below.
+  OFDM to DQPSK stays out on the floorless meter: a drop reaches DQPSK through spread and the climb
+  from 2 to 3. The chirp reads Poor slightly over (4-5 of 21 points at
   the upper rungs, pooled shift 0.8 dB above Poor's own): within the rule, reported.

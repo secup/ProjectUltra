@@ -17,7 +17,8 @@ std::optional<FrameReading> readingOf(const rx::RxEvent& event, RungCode rung) {
     return FrameReading{.rung = rung,
                         .bit_information = event.evidence.bit_information,
                         .carrier_snr_db = event.evidence.carrier_snr_db,
-                        .decoded = event.kind == rx::RxEventKind::FrameDecoded};
+                        .decoded = event.kind == rx::RxEventKind::FrameDecoded,
+                        .chirp_snr_db = event.evidence.channel_snr_db};
 }
 
 double DecodeCurve::at(double x) const {
@@ -68,11 +69,20 @@ double decodeOdds(const FrameReading& frame, RungCode target) {
     // One robust modulation: its bit information reads every rung of it.
     const std::optional<RobustCurves> robust = robustCurves(target);
     if (robust && source == aim) return robust->information.at(frame.bit_information);
-    const std::optional<double> shift = carrierShiftDb(*source, *aim);
     const std::optional<DecodeCurve> curve = carrierCurve(target);
-    // A pair with no shift, or no carrier SNR (no payload symbol heard): no odds.
-    if (!shift || !curve || !std::isfinite(frame.carrier_snr_db)) return 0.0;
-    return curve->at(frame.carrier_snr_db + *shift);
+    if (!curve) return 0.0;
+    // A pair with a carrier shift reads the carrier SNR (none, no payload symbol heard: no odds).
+    if (const std::optional<double> shift = carrierShiftDb(*source, *aim))
+        return std::isfinite(frame.carrier_snr_db) ? curve->at(frame.carrier_snr_db + *shift) : 0.0;
+    // Any other pair reads the frame's chirp, the one every robust frame is found by and the
+    // connect pick reads (spread's carrier SNR saturates with the channel's; S6 checked spread's
+    // chirps against every rung held out). Any robust frame's chirp is that one measurement
+    // (DQPSK's and spread's agree to 0.0001 dB on paired frames, Codex on #349); only spread's is
+    // asked for, the robust controller climbing no higher than rung 4. An OFDM member has no chirp:
+    // no odds.
+    const std::optional<double> chirp = chirpShiftDb(*aim);
+    if (source->ofdm != kNoRung || !chirp || !std::isfinite(frame.chirp_snr_db)) return 0.0;
+    return curve->at(frame.chirp_snr_db + *chirp);
 }
 
 }  // namespace ultra::rate
