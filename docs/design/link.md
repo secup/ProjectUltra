@@ -835,13 +835,19 @@ Rules:
 ### The first rung (M5)
 
 The callee knows the caller's `payload_bytes`, the compressed stream with its headers. The sized
-pick:
-- The candidates are every rung that carries the payload in one burst: `m_r = ceil(bytes /
-  capacity_r) <= W`.
-- Each candidate costs the tail's own minimum over n in `[max(m_r, floor), W]` of
-  `burst(n) + tailLoss(m_r, n, {p_r, p_r}) x R`, with `p_r = 1 - rate::connectOdds`.
-- The lowest cost wins. A payload past one burst at every rung keeps `connectPick`. Session
-  composes this, for the long and the short call alike.
+pick compares expected delivery times:
+- **The reference** is `connectPick`'s own rung, priced by the same arithmetic: its rounds
+  (`ceil(m / W)` bursts and their expected resends), not one burst.
+- **The candidates** are the rungs that carry the payload in one burst, `m_r = ceil(bytes /
+  capacity_r) <= W`, with viable odds (`p_r` well below 1). Each is priced at the tail's own
+  minimum over n in `[max(m_r, floor), W]` of `burst(n) + tailLoss(m_r, n, {p_r, p_r}) x R`,
+  where `p_r = 1 - rate::connectOdds`.
+- The lowest expected time wins, the reference included. So a robust-only channel keeps its robust
+  pick when no robust rung carries the payload in one burst: 1,024 B is past a robust burst's 800
+  (Codex).
+- `payload_bytes` 0 (unknown) means the reference alone. A forced rung and the Connect's waveform
+  mask bind as in `connectRung`.
+- Session composes this, for the long and the short call alike.
 
 ### Turn hand-over (M7): both stations send within one call
 
