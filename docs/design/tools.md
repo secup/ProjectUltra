@@ -1737,17 +1737,26 @@ lts_null --seed S [--geometry wide|narrow] [--scene white|silence] [--windows 12
   (candidates found as rx finds them: `sync::LtsWindowScan`, the stream arriving in 1024-sample
   steps), and the largest statistic.
 - **Output.** One stdout line per run: the windows with any of each count and the largest
-  statistic. `--outcomes` writes one row per window (geometry, scene, seed, window, threshold,
-  CFO, the three counts, the largest statistic); nothing is written without it.
-- **The report,** `tools/lts_null/summarize.py TABLE.csv...`: per geometry and scene, the windows
-  with any of each count with exact (Clopper-Pearson) 95 % intervals, and the means per window
-  with 95 % intervals from 10,000 resamples of windows (a multinomial over the windows' values,
-  seed 0). White noise is judged: the claim P(a window reads a false candidate) <= 10^-3 is
-  rejected at the smallest count whose binomial tail under the claim is at most 2.5 % (121 of
-  100,000). A window that appears twice is an error.
-- **Tests.** Usage and output errors by exit code; `test_summarize.py` checks the report's exact
-  numbers against closed forms and reads the tool's own tables (two scenes apart, silence reads
-  nothing, a duplicate window refused).
+  statistic. Each `--outcomes` row records the geometry, scene, seed, window index, width
+  (`starts`), budget (`false_per_window`), threshold, CFO, three counts and largest statistic.
+  Both budget and threshold retain enough digits to recover the original values.
+- **The report** from `tools/lts_null/summarize.py TABLE.csv...` separates geometry, scene,
+  width and budget. Each count has an exact 95 % Clopper-Pearson interval for the fraction
+  of positive windows and a 95 % interval for its mean from 10,000 resamples of windows.
+  Seed 0 drives sequential conditional binomial draws over the histogram. The sampler jumps
+  between successes using geometric waiting times and counts the rarer outcome. It uses
+  the same random stream on Python 3.11 and later.
+- **Registration.** Add `--registered FIRST-LAST:WINDOWS:STARTS:BUDGET` using the study's
+  declared values. Each seed from FIRST through LAST must supply window indices 0 through
+  WINDOWS minus one exactly once. A duplicate is an input error. Without registration,
+  for other scenes, for mismatched or incomplete groups, or for mixed widths, thresholds
+  or budgets within one geometry and scene, the report gives descriptive results and
+  explains why it withholds judgment. On complete white noise it rejects at the first count
+  whose binomial upper tail at the registered budget is at most 2.5 % (121 of 100,000 at
+  0.001, per geometry).
+- **Tests.** The report tests cover both tool scenes, mixed and constant histogram resampling,
+  binomial moments, a pinned draw sequence, exact limits, and complete and incomplete inputs.
+  Synthetic counts model the 40-seed split at each width without running the calibration.
 
 ## render_bound
 

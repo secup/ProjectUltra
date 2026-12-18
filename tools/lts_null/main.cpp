@@ -17,6 +17,7 @@
 
 #include "lts_null/window.hpp"
 #include "sweep_common/options.hpp"
+#include "sweep_common/reply_window.hpp"
 
 namespace ultra::ltsnull {
 
@@ -76,8 +77,8 @@ void run(const Plan& plan) {
     if (!plan.outcomes.empty()) {
         table.open(plan.outcomes);
         if (!table) throw std::runtime_error("cannot open " + plan.outcomes);
-        table << "geometry,scene,seed,window,threshold,cfo_hz,crossings,retained,reads,"
-                 "max_statistic\n";
+        table << "geometry,scene,seed,window,starts,false_per_window,threshold,cfo_hz,"
+                 "crossings,retained,reads,max_statistic\n";
     }
     const sim::Random root =
         sim::Random(plan.seed).child(plan.geometry_name).child(plan.scene_name);
@@ -89,10 +90,12 @@ void run(const Plan& plan) {
         tally.retained += c.retained > 0 ? 1 : 0;
         tally.reads += c.reads > 0 ? 1 : 0;
         tally.max_statistic = std::max(tally.max_statistic, c.max_statistic);
+        // Default floating-point formatting round-trips the budget and threshold.
         if (table.is_open())
-            table << std::format("{},{},{},{},{:.5f},{:.6f},{},{},{},{:.6f}\n", plan.geometry_name,
-                                 plan.scene_name, plan.seed, w, search.threshold(), c.cfo_hz,
-                                 c.crossings, c.retained, c.reads, c.max_statistic);
+            table << std::format("{},{},{},{},{},{},{},{:.6f},{},{},{},{:.6f}\n",
+                                 plan.geometry_name, plan.scene_name, plan.seed, w,
+                                 sweep::kReplyStarts, plan.false_per_window, search.threshold(),
+                                 c.cfo_hz, c.crossings, c.retained, c.reads, c.max_statistic);
     }
     if (table.is_open() && !table.flush())
         throw std::runtime_error("cannot write " + plan.outcomes);

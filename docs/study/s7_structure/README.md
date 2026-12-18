@@ -72,9 +72,10 @@ Digital silence, the first of the other scenes: seeds 78721-78722, `--scene sile
 per geometry (2,000 windows each). Measured cost on the Mac: 0.15-0.19 s per window, about 9
 core-hours for the calibration's 200,000 windows; run on the builder, 8 processes.
 
-The width is the one registered (72,961 starts). The reply window widens by the 2-tau propagation
-allowance (6,672 starts more: 86,305, thresholds 0.32908 and 0.79754) when link's PR lands; the
-calibration then reruns at that width on the same seeds and harness, the same rule, reported apart.
+The original width is 72,961 starts. The round trip adds 13,344 starts (2 × 6,672).
+When link's change lands, source the width in `tools/sweep_common/reply_window.hpp` from
+`link::replyWindowStarts()` and move both threshold fixtures to 0.32908 and 0.79754 for
+86,305 starts. Record the final width and harness commit before calibration. Never pool widths.
 
 **Calibration (white noise), per geometry.** 100,000 independent windows of the production width
 (72,961 starts, the threshold over 73,057 peak times: 0.32665 wideband, 0.79248 at 500 Hz), 1,250
