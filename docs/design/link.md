@@ -931,6 +931,15 @@ Rules:
   `[0, its end)`, header included: the receiver then held the contiguous prefix when it keyed the
   answer, so it parsed every header before it and judged the item. Bytes held past a hole are no
   receipt. No receipt field is needed.
+  - `link::ReceiptTracker` takes the logical items' exclusive ends in the encoded stream. They
+    increase strictly from above zero up to the stream limit. An empty file still has its header.
+    An empty list tracks only the prefix. Keep one tracker per transfer across all its epochs.
+  - After a usable ACK, give `acknowledge` the sender's `newlyAcked()`, including the claims
+    of an ACK commanding the sender's own rung. A miss or a Close supplies no claims. The
+    tracker merges overlapping and adjacent runs above the prefix. Filling a hole can advance
+    the prefix through several runs and return several item ends, each once and in order.
+    A late claim from an older open epoch can overlap a re-cut. Both claims count the same
+    bytes once.
   - The single-file receiver checks the CRC as soon as the last missing bytes arrive. On
     failure it answers the completing burst and its retries with Close. This includes a file
     completed partway through a burst. The sender ignores the mask on Close and reports
