@@ -285,10 +285,26 @@ struct Seeds {
 constexpr Seeds kSeeds{21, 22, 111, 112, 23};
 constexpr std::size_t kCap = 8;
 
+// The OFDM filter's precursor can begin with exact zeros. Find the first audible
+// period, then count back the PTT audio samples already played, including those
+// zeros. The meter window covers only this burst, not the earlier Connect.
+SampleTime firstLayoutStart(Station& a, Station& b, Air& air, SampleTime meter_window) {
+    const SampleTime audible = firstBurstStart(a, b, air);
+    CHECK(audible > 0);
+    if (audible <= 0) return audible;
+    CHECK(a.sent_at.size() == 1 && a.sent_at.front() <= air.at - meter_window);
+    const auto played = std::llround(a.core.duty() * static_cast<double>(meter_window));
+    CHECK(played > 0 && played < meter_window);
+    const SampleTime start = air.at - played;
+    CHECK(start > 0 && start <= audible);
+    return start;
+}
+
 // `cap`: both stations' OFDM window cap (StationSettings::ofdm_window_cap), none by default.
 void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds,
                      std::optional<std::size_t> cap = std::nullopt) {
     StationSettings caller = slowToHear("VE2ABC", seeds.caller);
+    caller.duty_window = kSecond;
     caller.data_rung = kSettled;
     caller.ofdm_window_cap = cap;
     StationSettings answerer = ofdmSettingsFor("W1AW", seeds.answerer, kSettled);
@@ -313,8 +329,7 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds,
     }
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(answerer.callsign));
-    const SampleTime start = firstBurstStart(a, b, air);
-    CHECK(start > 0);
+    const SampleTime start = firstLayoutStart(a, b, air, caller.duty_window);
     if (start <= 0) return;
     const FirstWindow window{layout, full, loss, start, b.frames_heard.size()};
     playFirstBurst(a, b, air, window, replacement);
