@@ -22,8 +22,9 @@ namespace {
 // ends its transfer, so only an answer from before the hang-up can have restarted it. Such an
 // answer starts within a burst of the hang-up (one already committed keys after the burst it
 // answers); the timer then runs 180 s, and the last burst the sender began before giving up ends
-// within the longest burst after it, decided within one more.
-constexpr SampleTime kClosingLifetime = kLinkLostSamples + 3 * kMaxBurstSamples;
+// within the longest key-down after it, decided within one more. Wall time: each key-down counts
+// its lead as well as its burst (kMaxKeyDownSpanSamples).
+constexpr SampleTime kClosingLifetime = kLinkLostSamples + 3 * kMaxKeyDownSpanSamples;
 
 }  // namespace
 

@@ -379,6 +379,8 @@ rx::OfdmBurstExpectation DataReceiver::ofdmBurstExpectation(RungCode rung, bool 
 
 SampleTime DataReceiver::openBurstAnswerBound(SampleTime input_latency) const {
     if (burst_.empty()) return 0;
+    // The heard burst's first event, its anchor: the peer's lead is already behind it, and from it
+    // the burst ends within the longest RF burst (kMaxBurstSamples, not the wall span).
     const SampleTime start = burst_.front().evidence.start - input_latency;
     return link::replyNotBefore(start + kMaxBurstSamples, timing_.peer_deaf_after);
 }

@@ -14,12 +14,21 @@
 #include "phy/ofdm.hpp"
 #include "rx/robust_receiver.hpp"
 #include "tx/ack_tx.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
 
-// The longest burst a sender keys: 19 s (912,000 samples), v1's continuous key-down bound, kept
-// as the PA duty limit until measured (docs/design/link.md, Window).
+// The longest burst a sender renders: 19 s (912,000 samples), v1's continuous key-down bound,
+// kept until measured (docs/design/link.md, Window). The nominal rendered burst that sets the
+// window, protocol geometry the same at both ends: not a bound on the PA's on-time, which a
+// station's lead (a render wait's tone) lengthens and the duty meter reads against the operator's
+// rating (engine.md, Duty).
 inline constexpr SampleTime kMaxBurstSamples = 912'000;
+
+// The longest wall span of one key-down a peer can take: its lead (a VOX attack, a render wait),
+// which the answer envelope bounds (wire::kMaxAnswerLateness), then the longest burst. A timer that
+// waits on the peer in wall time counts this, not kMaxBurstSamples.
+inline constexpr SampleTime kMaxKeyDownSpanSamples = wire::kMaxAnswerLateness + kMaxBurstSamples;
 
 // Every function below reads a rung on the call's band (session::DataSetup::band): an OFDM rung
 // on phy::ofdmOf(band), a robust one after its band's chirp. The robust modems are wideband only
@@ -45,8 +54,8 @@ SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members);
 SampleTime chirpToEndSamples(Band band, RungCode rung);
 
 // link's window at `rung`: the largest W <= link::kMaxWindow whose burst stays within
-// kMaxBurstSamples. A rung the band carries fits one member (validStationSettings checks it with
-// the station's lead-in), so the window is at least 1.
+// kMaxBurstSamples, the same at both ends (it reads no station's keying). A rung the band carries
+// fits one member, so the window is at least 1.
 std::size_t dataWindow(Band band, RungCode rung);
 
 // A full burst at `rung`: dataBurstSamples at dataWindow.

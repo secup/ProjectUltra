@@ -318,8 +318,8 @@ ULTRA_TEST(aClosingCallsLifetimeIsFixedAtTheHangUp) {
     // Codex on b691c307: no DATA event extends the closing (a failed decode of a foreign chirp on
     // the expected mark is one). A never hears B after its first ACK, so it retries until its own
     // link-lost timer ends its side; each retry is answered with Close. B misses A's Disconnect,
-    // so its queued call to another station keys at the hang-up + 180 s + 3 x kMaxBurstSamples,
-    // not at A's last burst + that.
+    // so its queued call to another station keys at the hang-up + 180 s + 3 x
+    // kMaxKeyDownSpanSamples, not at A's last burst + that.
     Station a(settingsFor("VE2ABC", 41));
     Station b(settingsFor("W1AW", 42));
     Air air{0, 97, 98};
@@ -344,7 +344,7 @@ ULTRA_TEST(aClosingCallsLifetimeIsFixedAtTheHangUp) {
                 span.second - span.first > tx::ackShapeFor(kNoRung).rendered_samples)
                 connect = span.first;
     }
-    const SampleTime lifetime = SampleTime{180} * kSecond + 3 * kMaxBurstSamples;
+    const SampleTime lifetime = SampleTime{180} * kSecond + 3 * kMaxKeyDownSpanSamples;
     CHECK(connect >= hung + lifetime - kSecond && connect <= hung + lifetime + 10 * kSecond);
     // B answered A's retries in the meantime, each with Close.
     int closes = 0;

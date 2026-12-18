@@ -250,9 +250,9 @@ the burst; never read live from rx on the control thread), rounded to the neares
 **The call's band.** Every length, window, shape and expectation of the data path takes the
 call's band (`session::DataSetup::band`, from `CallSettings::band`): both ends compute them from
 the band and the rung alone, so the window agrees at both ends. A band carries every rung
-wideband and the OFDM rungs at 500 Hz (`bandCarries`), and every rung it carries keys one member,
-the station's VOX lead-in first, within the longest burst (`validStationSettings`): the window is
-at least 1. The descriptor's code is the same on both bands (`tx::kDescriptorCode`); its cells
+wideband and the OFDM rungs at 500 Hz (`bandCarries`), and every rung it carries renders one
+member within the nominal longest burst (`kMaxBurstSamples`, link.md, Window): the window is at
+least 1. The descriptor's code is the same on both bands (`tx::kDescriptorCode`); its cells
 are the band's geometry's. A station accepts `Band::Wide` alone until a 500 Hz call is built.
 
 **ACK times** (Codex on #141): link bounds when the rendered ACK audio starts; rx times its sync;

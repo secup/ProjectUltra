@@ -433,7 +433,14 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   the wide symbol is 1,152 samples since the CP became 128, phy.md, Mac 2026-12-13: the 9-symbol
   descriptor 10,368, the 53-symbol member 61,056; at CP 96 it was 14), 2 at 500 Hz (105,600 +
   47,040 + 2 x 338,240 + 3,536 = 832,656; 3 would be 1,170,896: the 500 Hz anchor's sweeps last
-  1 s, `sync::kNarrowChirp`, 2 x 1.1 s; Codex). The VOX lead-in counts too:
+  1 s, `sync::kNarrowChirp`, 2 x 1.1 s; Codex). The 19 s bounds the nominal rendered burst:
+  protocol geometry that sets `W`, the same at both ends, reading no station's keying. It is not
+  the PA's on-time: a station's lead before the burst (a VOX attack, then the lead tone, which a
+  render wait lengthens and which is on the air once the VOX trips) adds to it, and the duty meter
+  reads that against the operator's rating (engine.md, Duty). A PA has no cliff at 19 s; its
+  thermal load is duty over minutes. The lead lengthens the key-down's wall span
+  (`engine::kMaxKeyDownSpanSamples`, the answer envelope's 72,000 plus the burst), which every
+  timer that waits on the peer counts.
   `tx::ofdmBurstSamples` is the rendered key-down (precursor and tail included), and the
   burst's end that link keys the ACK from is the rendered end, `e` above, the tail counted once. v1 capped wideband
   OFDM bursts at 8.6 s, raised to 11.5 s on clean groups (an env-clamped tuning, 5-12 s, never a
