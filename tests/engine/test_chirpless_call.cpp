@@ -116,12 +116,11 @@ ULTRA_TEST(theSecondBurstGoesWithoutItsAnchorAndArrives) {
     CHECK(acks[1].at > settled[1].at && settled[1].at > keyed[1].at);
 }
 
-std::vector<std::size_t> unanchoredEnds() {
+std::vector<std::size_t> unanchoredEnds(std::size_t members) {
     const std::optional<phy::OfdmShape> shape =
         phy::ofdmShape(phy::kWideOfdm, kRung, rx::ofdmDataCode(*rungOfCode(kRung)).air_bits);
     CHECK(shape.has_value());
     if (!shape) return {};
-    const std::size_t members = dataWindow(Band::Wide, kRung);
     const tx::OfdmBurstLayout layout = tx::ofdmBurstLayout(*shape, members, true, false);
     std::vector<std::size_t> ends;
     for (std::size_t k = 0; k <= members; ++k)
@@ -136,7 +135,7 @@ std::vector<std::size_t> unanchoredEnds() {
 // cap lets it.
 SampleTime slowestFrameBound(const StationSettings& settings) {
     const auto period = static_cast<SampleTime>(kPeriod);
-    const auto ends = unanchoredEnds();
+    const auto ends = unanchoredEnds(dataWindow(Band::Wide, kRung));
     if (ends.empty()) return settings.frame_render_bound;
     const std::size_t lookahead = tx::streamLookahead(tx::ofdmBurstTaps(phy::kWideOfdm).size());
     const SampleTime limit = renderAllowance(settings, period) - period;
@@ -228,10 +227,15 @@ void fadedAnswer(Station& a, Station& b, Air& air) {
     CHECK(first >= 0 && a.answered == 1);
 }
 
-// A real ACK can decode after the point where the remaining streamed render fits the
-// peer's window on the longest path. The second burst still needs its anchor.
-ULTRA_TEST(aLateFlaggedAckKeepsTheAnchorOnTheStreamedBurst) {
-    const StationSettings settings = chirpless("VE2ABC", 1);
+// Fading sync need not delay a real ACK to the very last read. Exercise both the
+// ordinary renderer and one that spends the supported render allowance.
+void checkFlaggedAck(bool slow) {
+    StationSettings settings = chirpless("VE2ABC", 1);
+    if (slow) {
+        settings.frame_render_bound = slowestFrameBound(settings);
+        settings.render_costs.frame = settings.frame_render_bound;
+    }
+    CHECK(validStationSettings(settings, static_cast<SampleTime>(kPeriod)));
     Station a(settings);
     Station b(chirpless("W1AW", 2));
     CHECK(a.core.sendFile(twoBursts()));
@@ -255,14 +259,27 @@ ULTRA_TEST(aLateFlaggedAckKeepsTheAnchorOnTheStreamedBurst) {
     const auto decision = a.timeOf(StationEventKind::AckHeard) - period;
     const auto recovery = session::announcedDeafAfter(audio::deafAfterBound(b.keying, period));
     const auto deadline = link::replyNotBefore(acks[0].at, recovery) + wire::kMaxAnswerLateness;
-    const auto ends = unanchoredEnds();
+    const auto ends = unanchoredEnds(keyed[1].count);
     if (ends.empty()) return;
     const auto lookahead = tx::streamLookahead(tx::ofdmBurstTaps(phy::kWideOfdm).size());
     CHECK(decision + answerLateness(settings, period) < deadline);
-    CHECK(streamedFramesReady(decision, ends, lookahead, settings.frame_render_bound, 2 * period) >
+    CHECK(decision + renderAllowance(settings, period) + 2 * period +
+              settings.keying.output_latency >
           deadline);
+    if (slow) {
+        CHECK(streamedFramesReady(decision, ends, lookahead, settings.frame_render_bound,
+                                  2 * period) > deadline);
+    }
     CHECK(keyed[1].anchor == TraceAnchor::Late);
     CHECK(a.core.underruns() == 0);
+}
+
+ULTRA_TEST(aLateFlaggedAckKeepsTheAnchorOnTheStreamedBurst) {
+    checkFlaggedAck(true);
+}
+
+ULTRA_TEST(aFadedAckAtTheOrdinaryRenderBoundStillKeepsItsAnchor) {
+    checkFlaggedAck(false);
 }
 
 }  // namespace ultra::engine
