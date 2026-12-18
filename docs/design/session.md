@@ -178,10 +178,10 @@ frames it can accept and which key it uses.
 `session::CallControl` is a pure step machine: no audio, no threads, no clock of its own. The
 engine's control step feeds it and carries out what it asks.
 
-- **In:** `call(peer)`, `hangUp()`, `takeCalls(bool)` from the operator; `heard(Heard)`, each
-  decoded control frame parsed by the engine, with its chirp start; `sent(Sent)`, each
-  `audio::KeyDownReport` as its frame end and hears-again (session may not depend on audio); and
-  `advance(decided_through)`, `rx`'s `decidedThrough()`, the only clock it reads.
+- **Inputs** include the operator's `call(peer, payload_bytes)`, `hangUp()` and `takeCalls(bool)`.
+  The engine passes each decoded control frame and its chirp start to `heard(Heard)`, and the
+  frame end and hears-again from each `audio::KeyDownReport` to `sent(Sent)`. Session has no
+  audio dependency. Its only clock is `rx`'s `decidedThrough()`, via `advance(decided_through)`.
 - **Settings:** the station's callsign, the back-off seed, the attempts per call (6), its own
   deaf-after (Playout's bound, announced in its frames) and the reply slack
   (`kMaxAnswerLateness`, from the engine).
@@ -191,6 +191,16 @@ engine's control step feeds it and carries out what it asks.
   the acceptance decide, so a short Disconnect can be heard in every state.
 - **Deterministic:** the back-off slot comes from a `SplitMix64` seeded by the station, so a
   simulated run replays exactly.
+
+`CallControl::call` returns true when the dial starts and its first job is queued. Only then
+does the engine commit the stream to that call. A busy station ignores the dial and returns
+false. An equal address or an immediate encoding failure returns false and reports CallFailed.
+
+The caller keeps the accepted dial's `payload_bytes` (wire.md, Control frames) through every
+attempt. Connect and ShortConnect both carry that count. A repeated signature keeps it for
+frame 3, and a fallback to the full Connect keeps it even though the seq changes. The short
+call's separate Ident contributes no stream bytes. Each new dial supplies its own count,
+defaulting to zero for an unknown size.
 
 | State | On | Then |
 | --- | --- | --- |
@@ -285,7 +295,7 @@ link, not a gate on the default.
    are disjoint codes (fec's cosets: any call differs from any answer in at least 6 symbols).
 3. **ShortConnect** (caller): a control frame at the named code, CRC under the pair key bound to the
    callee's callsign (a twin of its hash, which answered the signature too, fails it), naming
-   frame 4's code from the answer's reading.
+   frame 4's code from the answer's reading and carrying the caller's `payload_bytes`.
 4. **ShortConnectAck** (callee): at frame 4's code, naming the first DATA rung: the long call's
    pick (`connectRung`, rate's `connectPick` on frame 3's chirp SNR) within the ShortConnect's
    mask, which offers every rung's waveform as the Connect does. A short call starts its DATA on

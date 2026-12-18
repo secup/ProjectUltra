@@ -59,6 +59,7 @@ void CallControl::endExchange() {
     deadline_.reset();
     retry_at_.reset();
     connect_end_.reset();
+    payload_bytes_ = 0;
     endShort();
     last_peer_start_ = -1;
     identified_ = false;
@@ -66,20 +67,21 @@ void CallControl::endExchange() {
     setup_.reset();  // a setup not yet taken belongs to the exchange that ended
 }
 
-void CallControl::call(const wire::Callsign& peer) {
-    if (state_ != CallState::Idle) return;
+bool CallControl::call(const wire::Callsign& peer, std::uint16_t payload_bytes) {
+    if (state_ != CallState::Idle) return false;
     const auto address = wire::hashCallsign(peer);
     if (address == me_) {
         // Even two distinct callsigns can have the same address. Refuse before taking a
         // sequence number or disturbing the previous call's closing identification.
         events_.push_back(
             CallEvent{CallEventKind::CallFailed, address, 0, configuredRung(), std::nullopt});
-        return;
+        return false;
     }
     endExchange();
     state_ = CallState::Calling;
     peer_ = address;
     called_ = peer;
+    payload_bytes_ = payload_bytes;
     peer_callsign_ = peer;
     callee_key_ = wire::callsignKey(peer);
     drawSeq();
@@ -90,6 +92,7 @@ void CallControl::call(const wire::Callsign& peer) {
         sendCallSignature(0);
     else
         sendConnect(0);
+    return state_ == CallState::Calling;  // encoding failure returns to Idle
 }
 
 void CallControl::hangUp() {
@@ -126,6 +129,7 @@ void CallControl::sendConnect(SampleTime not_before) {
     connect.waveform_mask = catalogWaveformMask();  // every rung's waveform: a call has no type
     connect.forced_rung = settings_.data_rung;      // kNoRung: the answerer picks
     connect.deaf_after_ms = deafMs(settings_.deaf_after);
+    connect.payload_bytes = payload_bytes_;
     ++attempt_;
     queue(ControlJob::Connect, {connect}, not_before);
 }
@@ -388,13 +392,6 @@ void CallControl::publishSetup(CallRole role) {
                        .peer_free_at = peer_free_at_,
                        .peer_frame_start = last_peer_start_,
                        .keys = keys()};
-}
-
-std::optional<CallEvent> CallControl::takeEvent() {
-    if (events_.empty()) return std::nullopt;
-    const CallEvent event = events_.front();
-    events_.pop_front();
-    return event;
 }
 
 }  // namespace ultra::session
