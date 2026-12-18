@@ -34,7 +34,9 @@ struct KeyingConfig {
 };
 
 struct KeyState {
-    bool keyed;          // the transmitter is keyed: the PA is on, whether or not audio passes
+    // The transmitter is keyed: T/R in transmit, the receiver muted. On SSB the PA radiates and
+    // dissipates only while audio passes (on_air); keyed with no audio, it sends nothing.
+    bool keyed;
     bool on_air;         // this sample of the station's audio reaches the air
     bool receiver_deaf;  // the station's receiver hears nothing
 };
