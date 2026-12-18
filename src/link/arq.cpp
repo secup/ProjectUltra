@@ -83,6 +83,8 @@ std::optional<std::size_t> ArqSender::tailDue() const {
     while (first < frames_.size() && (frames_[first].acked || frames_[first].abandoned))
         ++first;
     if (first + window_ < frames_.size()) return std::nullopt;
+    // No frame past `first` is abandoned: a re-cut abandons only frames sent before every new
+    // one (recut), and `first` has passed them all. nextBurst relies on the same.
     std::size_t due = 0;
     for (std::size_t i = first; i < frames_.size(); ++i)
         if (!frames_[i].acked) ++due;
