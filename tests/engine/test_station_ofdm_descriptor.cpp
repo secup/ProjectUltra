@@ -20,6 +20,7 @@
 #include "engine/station_pair.hpp"
 #include "fec/codec.hpp"
 #include "link/file_stream.hpp"
+#include "link/stream_piece.hpp"
 #include "link/turn_timing.hpp"
 #include "phy/ofdm.hpp"
 #include "phy/ofdm_evidence.hpp"
@@ -66,14 +67,15 @@ std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsig
     setup.seq = call.callSeq();
     setup.first_rung = kSettled;
     setup.keys = call.keys();
-    DataSender sender(setup, me, file);
+    const auto stream = link::encodeFile(file).value();
+    DataSender sender(setup, me, stream);
     std::optional<tx::TxJob> job = sender.nextJob(0);
     CHECK(job && job->frames.size() == kWideOfdmTailFloor);
     if (!job || job->frames.empty()) return {};
 
     std::vector<std::uint8_t> block(dataBlockBytes(Band::Wide, kSettled));
     std::vector<std::uint8_t> content(wire::contentBytes(block.size()));
-    const auto pieces = link::cutFile(file, wire::dataCapacityBytes(content.size()));
+    const auto pieces = link::cutRun(0, stream.bytes, wire::dataCapacityBytes(content.size()));
     CHECK(pieces.size() == 1);
     if (pieces.size() != 1) return {};
     const std::uint32_t key =

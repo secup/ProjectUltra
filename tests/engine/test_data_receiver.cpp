@@ -204,7 +204,8 @@ ULTRA_TEST(theFileIsAssembledFromTheDeliveredFrames) {
     for (std::size_t i = 0; i < file.size(); ++i)
         file[i] = static_cast<std::uint8_t>(i);
     const std::vector<link::StreamPiece> pieces =
-        link::cutFile(file, wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)));
+        link::cutRun(0, link::encodeFile(file).value().bytes,
+                     wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)));
     SampleTime start = 1000000;
     for (std::size_t seq = pieces.size(); seq-- > 0;) {  // out of order: held, then delivered
         (void)receiver.event(rung1Event(start, dataBlock(static_cast<std::uint16_t>(seq),

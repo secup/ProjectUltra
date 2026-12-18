@@ -10,8 +10,11 @@
 #include <vector>
 
 #include "base/rung.hpp"
+#include "check.hpp"
+#include "engine/station_pair.hpp"
 #include "fec/codec.hpp"
 #include "fec/llr.hpp"
+#include "link/file_stream.hpp"
 #include "session/call_control.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/info_block.hpp"
@@ -42,11 +45,16 @@ inline session::DataSetup setupAt(session::CallRole role, RungCode rung) {
                               .keys = kKeys};
 }
 
+// These senders need the full number of frames at each rung. A repeating file would
+// compress into a tail burst before link cuts it.
 inline std::vector<std::uint8_t> fileOf(std::size_t bytes) {
-    std::vector<std::uint8_t> file(bytes);
-    for (std::size_t i = 0; i < bytes; ++i)
-        file[i] = static_cast<std::uint8_t>(i * 7 + 3);
-    return file;
+    return engine::station_pair::fileOf(bytes, 77);
+}
+
+inline link::FileStream streamOf(std::size_t bytes) {
+    auto stream = link::encodeFile(fileOf(bytes)).value();
+    CHECK(stream.bytes.size() == bytes + link::kFileHeaderBytes);
+    return stream;
 }
 
 // The frame's information block as a receiver decodes it at `code` under `key`, or nothing.

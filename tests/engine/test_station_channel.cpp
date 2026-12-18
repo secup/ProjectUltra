@@ -16,6 +16,7 @@
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
 #include "engine/station_pair.hpp"
+#include "link/file_stream.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/data_shape.hpp"
@@ -52,7 +53,7 @@ constexpr std::size_t kSlots = kWideOfdmTailFloor;
 
 std::vector<float> trainingBurst() {
     DataSender sender(setup(session::CallRole::Caller, kFirst, kSeq), kCaller,
-                      station_pair::fileOf(100, 7));
+                      link::encodeFile(station_pair::fileOf(100, 7)).value());
     const auto job = sender.nextJob(0);
     CHECK(job && job->frames.size() == kSlots);
     if (!job) return {};

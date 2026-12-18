@@ -10,10 +10,12 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "engine/call_fixture.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_sender.hpp"
 #include "engine/station_core.hpp"
 #include "link/arq.hpp"
+#include "link/file_stream.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/data_shape.hpp"
 #include "session/call_control.hpp"
@@ -82,7 +84,7 @@ std::optional<phy::OfdmTables> tablesAt(RungCode rung) {
 // An answer that keeps the rung: the next burst's descriptor, order and new members are the ones
 // named ahead, and with them rendered ahead the burst renders nothing new and is the same audio.
 ULTRA_TEST(theNextBurstIsTheOneRenderedAhead) {
-    engine::DataSender sender(callerAt(kRung5), kA, fileOf(60000));
+    engine::DataSender sender(callerAt(kRung5), kA, call_fixture::streamOf(60000));
     CHECK(!sender.ahead());  // nothing on the air yet
     const std::optional<tx::TxJob> first = sender.nextJob(0);
     CHECK(first.has_value());
@@ -119,7 +121,7 @@ ULTRA_TEST(theNextBurstIsTheOneRenderedAhead) {
 // A command to another rung re-cuts the stream: nothing named ahead is the next burst's, and the
 // cache renders that burst whole.
 ULTRA_TEST(aRungCommandLeavesTheAheadUnused) {
-    engine::DataSender sender(callerAt(kRung5), kA, fileOf(60000));
+    engine::DataSender sender(callerAt(kRung5), kA, call_fixture::streamOf(60000));
     (void)sender.nextJob(0);
     const std::optional<engine::DataSender::Ahead> ahead = sender.ahead();
     CHECK(ahead.has_value());
@@ -137,7 +139,8 @@ ULTRA_TEST(aRungCommandLeavesTheAheadUnused) {
 
 // A robust call renders nothing ahead: its bursts render in milliseconds.
 ULTRA_TEST(aRobustCallRendersNothingAhead) {
-    engine::DataSender sender(callerAt(session::kFirstDataRung), kA, fileOf(500));
+    engine::DataSender sender(callerAt(session::kFirstDataRung), kA,
+                              link::encodeFile(fileOf(500)).value());
     (void)sender.nextJob(0);
     CHECK(!sender.ahead());
 }

@@ -12,10 +12,12 @@
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
+#include "engine/call_fixture.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_sender.hpp"
 #include "link/arq.hpp"
+#include "link/file_stream.hpp"
 #include "link/turn_timing.hpp"
 #include "link/turns.hpp"
 #include "phy/ack_tone.hpp"
@@ -151,7 +153,7 @@ void checkMove(RungCode sent, RungCode command, bool closing) {
     CHECK(ack->shape->code == shape.code);
     CHECK(ack->word.rung == command);
     DataSender sender(setupFor(sent, session::CallRole::Caller), kSender,
-                      std::vector<std::uint8_t>(100000));
+                      call_fixture::streamOf(100000));
     const auto job = sender.nextJob(0);
     CHECK(job && job->rung == sent);
     if (!job) return;
@@ -230,7 +232,7 @@ ULTRA_TEST(aSilentAckWindowExpiresOnceAtTheLastPossibleWordEndPlusLag) {
     SampleTime at = 0;
     for (const auto rung : {kLower, kUpper, kLower}) {
         DataSender sender(setupFor(rung, session::CallRole::Caller), kSender,
-                          std::vector<std::uint8_t>(16));
+                          link::encodeFile(std::vector<std::uint8_t>(16)).value());
         const auto job = sender.nextJob(0);
         CHECK(job && job->rung == rung);
         if (!job) return;
@@ -330,7 +332,7 @@ ULTRA_TEST(aHeardAckBreaksTheStreakAndTheNextTwoMissesStepDownOnce) {
     // One short file fits in one member on both rungs. A re-cut abandons seq 0 and
     // gives the bytes seq 1 in epoch 1. The receiver confirms both with next = 2.
     DataSender sender(setupFor(kUpper, session::CallRole::Caller), kSender,
-                      std::vector<std::uint8_t>(16));
+                      link::encodeFile(std::vector<std::uint8_t>(16)).value());
     miss(sender, kUpper);
     answer(sender, kUpper, link::ArqReceiver{}.ack(kNoRung, wire::DriveAdvice::Hold));
     miss(sender, kUpper);
@@ -352,7 +354,7 @@ ULTRA_TEST(aBlockedRecutKeepsTheUnconfirmedBurstsAckLength) {
     // Without an epoch confirmation the sender can move 9 -> 8 -> 7 -> 6.
     // The fourth change cannot open another epoch. Even a command does not admit it.
     DataSender sender(setupFor(RungCode{9}, session::CallRole::Caller), kSender,
-                      std::vector<std::uint8_t>(100000));
+                      call_fixture::streamOf(100000));
     for (const RungCode rung : {RungCode{9}, RungCode{8}, RungCode{7}, kUpper}) {
         for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n)
             miss(sender, rung);
@@ -376,7 +378,7 @@ ULTRA_TEST(aLostMultiRungDropDoesNotSkipTheIntermediateReply) {
     CHECK(dropped && dropped->word.rung == kDropped);
     CHECK(dropped && dropped->shape && dropped->shape->code == tx::ackShapeFor(kUpper).code);
     DataSender sender(setupFor(kUpper, session::CallRole::Caller), kSender,
-                      std::vector<std::uint8_t>(16));
+                      link::encodeFile(std::vector<std::uint8_t>(16)).value());
     for (const RungCode rung : {kUpper, kLower, kDropped, RungCode{3}, RungCode{2}})
         for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n)
             miss(sender, rung);
