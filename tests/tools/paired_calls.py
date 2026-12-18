@@ -157,6 +157,12 @@ def call_values(call, summary):
         require(size == 0, "missing connect_s for delivery")
     else:
         require(0 <= float(call["connect_s"]) <= seconds, "invalid connect_s")
+    # Sweeps before the transfer span have no column; a row that has it carries it exactly
+    # when the file was delivered.
+    if "transfer_s" in call:
+        require((call["transfer_s"] != "") == (size != 0), "transfer_s disagrees with delivery")
+        if size:
+            require(0 < float(call["transfer_s"]) <= seconds, "invalid transfer_s")
     check_sent_rungs(call, summary, size)
     return seconds, size
 

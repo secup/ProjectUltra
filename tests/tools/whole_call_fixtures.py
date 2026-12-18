@@ -62,9 +62,12 @@ def delivery(folder, direction, credit, events):
     # Put the sender's verdict or the timeout at exactly 20 s.
     update_rows(folder / "summary.csv", direction=direction, file_bytes=1024,
                 timeout_samples=20 * 48000, pooled_bps=8 * credit / 20,
+                transfer_bps=8 * credit / 19 if credit else "",
                 failures=0 if credit else 5, failed_s=0 if credit else 5 * 20)
+    # The sender connects at 1 s and its verdict is at 20 s: a 19 s transfer.
     update_rows(folder / "calls.csv", direction=direction, elapsed_s=20,
-                connect_s=1 if credit else "", delivered_bytes=credit,
+                connect_s=1 if credit else "", transfer_s=19 if credit else "",
+                delivered_bytes=credit,
                 sent_rungs="4=1" if credit else "", first_sent_rung="4" if credit else "")
     if credit:
         sender = direction[0].upper()

@@ -71,6 +71,20 @@ def check_start(events, call, sender, rates, name):
         require(first == call["first_sent_rung"], name + " first DATA rung disagrees with log")
 
 
+def check_transfer(events, call, sender, rates, name):
+    # After the delivery check: the sender's own Connected to its FileSent, the span
+    # goodputBps reports.
+    if not call.get("transfer_s"):
+        return
+    def first(kind):
+        return next((int(row["sample"]) for row in events
+                     if row["station"] == sender and row["event"] == kind), None)
+    at, sent = first("connected"), first("file_sent")
+    require(at is not None and sent is not None, name + " transfer span without its events")
+    require(abs(float(call["transfer_s"]) * 48000 - (sent - at) / rates[sender]) < 1,
+            name + " wrong transfer span")
+
+
 def check_delivery(events, credit, sender, name):
     # The logs do not say whether the received file matched the original.
     if credit == 0:
@@ -164,6 +178,7 @@ def check_pair(hold, commands):
                 events = rows(hold / name)
                 check_start(events, call, sender, rates, name)
                 check_delivery(events, credit, sender, name)
+                check_transfer(events, call, sender, rates, name)
                 end = verdict_time(events, rates, sender)
                 elapsed_samples = seconds * 48000
                 if end is None:

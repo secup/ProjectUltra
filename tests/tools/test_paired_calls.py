@@ -44,6 +44,7 @@ def fixture(root, arm, cells=((3, "ab"), (12, "ab"))):
                 seconds = 10  # All A calls in this cell fail.
             calls.append(dict(cell=index, seed=seed, arm=arm, policy=policy, geometry="wide",
                               elapsed_s=seconds, connect_s="" if seconds == 10 else 0.5,
+                              transfer_s="" if seconds == 10 else seconds / 2,
                               sent_rungs="" if seconds == 10 else "4=1",
                               delivered_bytes=0 if seconds == 10 else 16, level_trace="none", **cell))
     write(root / "summary.csv", summary)
@@ -136,6 +137,27 @@ class PairedCalls(unittest.TestCase):
                                 ({"seed": 1200}, "unexpected seed")):
             write(path, [dict(data[0], **changes)] + data[1:])
             self.compare(reason)
+
+    def test_the_transfer_span_agrees_with_its_own_row(self):
+        # A's first cell fails every call; every other call in the fixture delivers.
+        for root, delivered in ((self.b, True), (self.a, False)):
+            path = root / "calls.csv"
+            data = read(path)
+            at = next(i for i, row in enumerate(data)
+                      if (row["delivered_bytes"] != "0") == delivered)
+            seconds = float(data[at]["elapsed_s"])
+            if delivered:
+                bad = (({"transfer_s": ""}, "transfer_s disagrees"),
+                       ({"transfer_s": 0}, "invalid transfer_s"),
+                       ({"transfer_s": seconds + 1}, "invalid transfer_s"))
+            else:
+                bad = (({"transfer_s": seconds / 2}, "transfer_s disagrees"),)
+            for changes, reason in bad:
+                with self.subTest(delivered=delivered, changes=changes):
+                    write(path, data[:at] + [dict(data[at], **changes)] + data[at + 1:])
+                    self.compare(reason)
+            write(path, data)
+        self.compare()
 
     def test_a_known_histogram_must_include_the_declared_first_rung(self):
         audited(self.a)
@@ -389,7 +411,10 @@ class PairedCalls(unittest.TestCase):
         for arm, seconds, samples in ((self.a, 48003 / 48000, 48003),
                                       (self.b, math.nextafter(65543 / 48000, math.inf), 65544)):
             path = arm / "calls.csv"
-            write(path, [dict(call, elapsed_s=seconds) for call in read(path)])
+            # Shortening the calls shortens their transfers with them.
+            write(path, [dict(call, elapsed_s=seconds,
+                              transfer_s=seconds / 2 if call["transfer_s"] else "")
+                         for call in read(path)])
             summary = audited(arm)
             for row in summary:
                 row["audit_listen_samples"] = int(row["seeds"]) * samples
