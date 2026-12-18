@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/call_trace.hpp"
@@ -130,6 +131,9 @@ struct StationSettings {
     // The session's back-off and seq draws: a simulated run replays exactly. A real station seeds
     // it from its clock: a restart on the same seed repeats its calls' seqs, and so their ACK keys.
     std::uint64_t seed = 0;
+    // The operator's band (session::CallSettings::band): every call this station makes or answers
+    // runs on it. Wide only until a 500 Hz call is built (engine.md, The 500 Hz call).
+    Band band = Band::Wide;
     // The operator's data rung for its calls (session::CallSettings::data_rung), kNoRung or a rung
     // of the catalog: a call's Connect forces it on the answerer. kNoRung, the default: the
     // answerer picks on the Connect's reading.
@@ -139,9 +143,15 @@ struct StationSettings {
     // report a signature in time to answer it, or a test of the full exchange alone).
     int short_attempts = 1;
     // The OFDM rung command at the receiver (docs/design/engine.md, The OFDM rung command): the
-    // controller's measured H, C_sr and bound. Absent (the default), an OFDM call holds its first
-    // rung. No value exists in src: the app's is set from the campaigns (rate.md).
+    // controller's measured H, C_sr and bound. Absent (the default), the OFDM controller wishes
+    // nothing; the sender still steps down on its own and the robust controller still commands
+    // (receiver_commands turns both off). No value exists in src: the app's is set from the
+    // campaigns (rate.md).
     std::optional<rate::OfdmRatePolicy> ofdm_rate;
+    // Whether this station, receiving, commands the sender's rung (both sides' controllers). Off,
+    // a study's hold arm: the ACKs carry no wish but a script's, and the sender moves only on its
+    // own recovery (steps down on lost answers).
+    bool receiver_commands = true;
     // A harness's scripted wishes (campaign C_sr, never the app's): see ScriptedWish.
     std::vector<ScriptedWish> scripted_ofdm_wishes;
 };

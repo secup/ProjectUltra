@@ -114,7 +114,7 @@ bool readOne(const Sent& sent, const TrialStations& stations, const FrameSetup& 
 bool shortDecoded(const Reception& heard, const fec::CodeSpec& code,
                   std::span<const std::uint8_t> sent, SampleTime period) {
     const auto end = static_cast<SampleTime>(std::floor(heard.chirp_start)) +
-                     tx::robustFrameSamples(tx::kControlModulation, code.air_bits);
+                     tx::robustFrameSamples(Band::Wide, tx::kControlModulation, code.air_bits);
     const auto due = end + engine::kReceiverStep + engine::kAnalyticDelayBound + period;
     for (std::size_t i = 0; i < heard.live.size(); ++i) {
         const auto& event = heard.events.at(i);

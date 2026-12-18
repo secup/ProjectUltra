@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "base/rung.hpp"
 #include "base/units.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/ofdm_wishes.hpp"
@@ -60,9 +61,8 @@ std::string policyOf(const TransferCell& cell) {
     return policy;
 }
 
-// The engine's call geometry, by the name --geometry and the records give it.
+// kCallBand, by the name --geometry and the records give it.
 constexpr const char* kGeometry = "wide";
-static_assert(engine::kDataOfdmGeometry == phy::kWideOfdm, "name the engine's call geometry");
 
 // A deadline of one sample at least, whose sample count a long holds.
 bool validTimeout(double timeout_s) {
@@ -78,6 +78,7 @@ struct CellResult {
 };
 
 struct CallDetail {
+    CallStart start;
     std::string histogram;
     Climbs climbs;
     std::string level = "none";
@@ -102,7 +103,12 @@ void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
                << climbs.repeat_cost << ',' << climbs.path << ',' << plan.arm << ',' << policy
                << ',';
         writeCellColumns(detail, cell);
-        detail << ',' << kGeometry << ',' << details[i].level << '\n';
+        detail << ',' << kGeometry << ',' << details[i].level;
+        for (const auto rung : {details[i].start.picked_rung, details[i].start.first_sent_rung}) {
+            detail << ',';
+            if (rung != kNoRung) detail << static_cast<unsigned>(rung.value);
+        }
+        detail << '\n';
     }
 }
 
@@ -141,6 +147,7 @@ std::optional<CellResult> measureCell(const Plan& plan, std::size_t row, std::os
         const auto path =
             plan.timeline ? plan.output / ("timeline-" + name) : std::filesystem::path{};
         const auto run = measuredTransfer(call, seed, details[i], events, path);
+        details[i].start = run.start;
         details[i].histogram = rungHistogram(events);
         const auto climbs = climbsOf(run.receiver_trace, cell.file_bytes);
         if (!climbs) throw std::runtime_error("invalid call trace");
@@ -186,11 +193,15 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const auto& limit = rows[i].limits;
         const auto& s = rows[i].summary;
-        out << limit.shannon_bps << ',' << limit.raw_bps << ',' << limit.occupied_hz << ','
-            << plan.arm << ',' << policyOf(plan.cell) << ",station_only," << plan.fading_name << ','
-            << plan.cells[i].paths[0].snr_db << ','
-            << static_cast<unsigned>(plan.cell.first_rung.value) << ',' << plan.cell.file_bytes
-            << ',' << plan.first_seed << ',' << plan.seeds << ',';
+        out << limit.shannon_bps << ',';
+        if (limit.raw_bps) out << *limit.raw_bps;  // none when the answerer picks (--rung auto)
+        out << ',' << limit.occupied_hz << ',' << plan.arm << ',' << policyOf(plan.cell)
+            << ",station_only," << plan.fading_name << ',' << plan.cells[i].paths[0].snr_db << ',';
+        if (plan.cell.first_rung == kNoRung)
+            out << "auto";
+        else
+            out << static_cast<unsigned>(plan.cell.first_rung.value);
+        out << ',' << plan.cell.file_bytes << ',' << plan.first_seed << ',' << plan.seeds << ',';
         for (const auto& rate : {s.per_seed, s.per_airtime})
             out << rate.bps << ',' << rate.lower_bps << ',' << rate.upper_bps << ',';
         if (s.mean_connect_s) out << *s.mean_connect_s;
@@ -205,6 +216,15 @@ void report(const Plan& plan, const std::vector<CellResult>& rows, std::ostream&
 }
 
 }  // namespace
+
+// --rung's value: a rung's code, or auto for the answerer's pick (rate's connect pick, kNoRung, as
+// for a station left to it). None if it names neither.
+std::optional<RungCode> firstRungOf(const std::string& name) {
+    if (name == "auto") return kNoRung;
+    const auto code = parseCount(name);
+    if (!code || *code == 0 || *code > kMaxRungCode) return std::nullopt;
+    return RungCode{static_cast<std::uint8_t>(*code)};
+}
 
 std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
     if (!options.contains("arm")) {
@@ -239,8 +259,8 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
         return Refusal{"--file-bytes past link's largest file"};
     if (!validTimeout(plan.cell.timeout_s))
         return Refusal{"--timeout-s from one sample to the sample count's range"};
-    const auto code = parseCount(options.at("rung"));
-    if (!code || *code > kMaxRungCode) return Refusal{"--rung: a rung's code"};
+    const std::optional<RungCode> first = firstRungOf(options.at("rung"));
+    if (!first) return Refusal{"--rung: an OFDM rung's code, or auto"};
     if (const auto script = options.find("wish"); script != options.end()) {
         if (plan.arm != "hold") return Refusal{"--wish requires --arm hold"};
         const auto wishes = wishesOf(script->second);
@@ -248,15 +268,16 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
             return Refusal{"--wish BURST:RUNG[,...]: increasing bursts from 1, OFDM rungs"};
         plan.cell.wishes = *wishes;
     }
-    plan.cell.first_rung = RungCode{static_cast<std::uint8_t>(*code)};
+    plan.cell.first_rung = *first;
     if (plan.arm == "commands") plan.cell.ofdm_rate = provisionalOfdmPolicy();
+    plan.cell.receiver_commands = plan.arm == "commands";
     return std::nullopt;
 }
 
 rate::OfdmRatePolicy provisionalOfdmPolicy() {
     const RungCode rung = kOfdmRungCodes.front();  // every wideband rung's member is the same
-    const double member_s = secondsFromSamples(engine::fullBurstSamples(rung)) /
-                            static_cast<double>(engine::dataWindow(rung));
+    const double member_s = secondsFromSamples(engine::fullBurstSamples(kCallBand, rung)) /
+                            static_cast<double>(engine::dataWindow(kCallBand, rung));
     return {.horizon_s = 60.0,
             .cost = {.up_s = member_s, .down_s = member_s, .retry_up_s = member_s},
             .bound = {}};
@@ -275,7 +296,7 @@ int measureCalls(const Plan& plan) {
     detail << "cell,snr_db,seed,elapsed_s,connect_s,delivered_bytes,sent_rungs,climbs,"
               "judged_climbs,failed_climbs,repeated_climbs,drops,failed_climb_cost_bytes,"
               "repeated_climb_cost_bytes,settled_rungs,arm,policy,"
-           << kCellColumns << ",geometry,level_trace\n"
+           << kCellColumns << ",geometry,level_trace,picked_rung,first_sent_rung\n"
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.cells.size(); ++i) {

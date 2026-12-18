@@ -9,9 +9,9 @@
 
 namespace ultra::session {
 
-SampleTime CallControl::longFrameSamples() {
+SampleTime CallControl::longFrameSamples(Band band) {
     constexpr Modulation kModulation = tx::kControlModulation;
-    return tx::robustFrameSamples(kModulation,
+    return tx::robustFrameSamples(band, kModulation,
                                   tx::controlCode(kModulation, wire::kLongContentBytes).air_bits);
 }
 
@@ -19,8 +19,8 @@ SampleTime CallControl::peerFreeAfter(SampleTime heard_end) const {
     return link::replyNotBefore(heard_end, peer_deaf_after_);
 }
 
-SampleTime CallControl::missedAnswerOver(SampleTime deadline) {
-    return link::replyNotBefore(deadline + longFrameSamples(), kMaxDeafAfter);
+SampleTime CallControl::missedAnswerOver(SampleTime deadline) const {
+    return link::replyNotBefore(deadline + longFrameSamples(settings_.band), kMaxDeafAfter);
 }
 
 SampleTime CallControl::replyLatest(const Sent& sent, SampleTime announced) const {
@@ -35,7 +35,7 @@ SampleTime CallControl::calleeIdentOver(SampleTime answer_end, SampleTime deaf_a
     const auto third = link::replyWindow(answer_end, deaf_after, settings_.reply_slack);
     const auto closing =
         link::replyWindow(missedAnswerOver(third.latest), 0, settings_.reply_slack);
-    return link::afterLatestAnswer(closing, longFrameSamples(), deaf_after);
+    return link::afterLatestAnswer(closing, longFrameSamples(settings_.band), deaf_after);
 }
 
 void CallControl::leaveReplyTurn() {
@@ -44,7 +44,7 @@ void CallControl::leaveReplyTurn() {
 }
 
 SampleTime CallControl::exchangeSamples() const {
-    return 2 * longFrameSamples() + 2 * announced_ + 2 * kReplyGuard + settings_.reply_slack;
+    return 2 * longFrameSamples(settings_.band) + 2 * announced_ + 2 * kReplyGuard + settings_.reply_slack;
 }
 
 }  // namespace ultra::session

@@ -1,7 +1,10 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <cstdint>
+#include <numbers>
+#include <utility>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -71,7 +74,8 @@ bool shortFrameSurvives(double snr_db, sim::Random& random) {
         b = static_cast<std::uint8_t>(random.uniform() * 256.0);
     std::vector<std::uint8_t> air(spec.air_bits / 8);
     codec.encode(block, air);
-    std::vector<float> audio = robustFrame(kControlModulation, air, spec.air_bits, kPeak);
+    std::vector<float> audio =
+        robustFrame(Band::Wide, kControlModulation, air, spec.air_bits, kPeak);
     audio.resize(audio.size() + 8192, 0.0F);
     sim::TransmitterConfig transmitter_config;
     transmitter_config.pep_amplitude = kPeak;
@@ -103,7 +107,58 @@ bool shortFrameSurvives(double snr_db, sim::Random& random) {
     return info == block;
 }
 
+// Two tones at bins `high` and `low` of the transform envelopePaprDb pads `samples` to: `length`
+// points, the signal behind its guard of 2 x kPeakControlTailSamples.
+std::vector<float> twoTones(std::size_t samples, std::size_t length, std::size_t high,
+                            std::size_t low) {
+    std::vector<float> audio(samples);
+    for (std::size_t t = 0; t < samples; ++t) {
+        const double phase =
+            2.0 * std::numbers::pi * static_cast<double>(t) / static_cast<double>(length);
+        audio[t] = static_cast<float>(std::cos(phase * static_cast<double>(high)) +
+                                      0.4 * std::cos(phase * static_cast<double>(low)));
+    }
+    return audio;
+}
+
+// The envelope's PAPR from a direct DFT in double over the same padded transform, every
+// positive bin kept: the meter's independent reference.
+double referencePaprDb(const std::vector<float>& audio, std::size_t length) {
+    const std::size_t guard = 2 * kPeakControlTailSamples;
+    const double step = -2.0 * std::numbers::pi / static_cast<double>(length);
+    const std::size_t positive_end = length / 2 + (length % 2);  // one past the last positive bin
+    std::vector<std::complex<double>> spectrum(positive_end);
+    for (std::size_t k = 1; k < positive_end; ++k)
+        for (std::size_t t = 0; t < audio.size(); ++t)
+            spectrum[k] += static_cast<double>(audio[t]) *
+                           std::polar(1.0, step * static_cast<double>(k * (t + guard) % length));
+    double largest = 0.0;
+    double energy = 0.0;
+    for (std::size_t t = 0; t < audio.size(); ++t) {
+        std::complex<double> z{};
+        for (std::size_t k = 1; k < positive_end; ++k)
+            z += spectrum[k] *
+                 std::polar(1.0, -step * static_cast<double>(k * (t + guard) % length));
+        const double magnitude = 2.0 * std::abs(z) / static_cast<double>(length);
+        largest = std::max(largest, magnitude);
+        energy += magnitude * magnitude;
+    }
+    return 20.0 * std::log10(largest / std::sqrt(energy / static_cast<double>(audio.size())));
+}
+
 }  // namespace
+
+ULTRA_TEST(theMeterKeepsEveryPositiveBinAtAnOddLength) {
+    // 1,400 samples pad to 5,625 points (odd): bin 2,812 is its last positive one. Its even
+    // control, 1,304 samples to 5,400 points, has bin 2,699 below its Nyquist bin.
+    const std::size_t guard = 2 * kPeakControlTailSamples;
+    for (const auto& [samples, high] :
+         {std::pair<std::size_t, std::size_t>{1400, 2812}, {1304, 2699}}) {
+        const std::size_t length = dsp::fastLength(samples + 2 * guard);
+        const std::vector<float> audio = twoTones(samples, length, high, 173);
+        CHECK(std::abs(envelopePaprDb(audio) - referencePaprDb(audio, length)) < 0.01);
+    }
+}
 
 ULTRA_TEST(clippingBuysTheAveragePower) {
     // Measured: 9.3 dB plain, 3.7 dB controlled.

@@ -54,15 +54,17 @@ void checkHeldDisconnect(RungCode rung) {
     if (mine.size() != 3 || caller.sent_at.size() != 3) return;
     const SampleTime end = caller.sent_at[1];
     // firstBurstStart finds the first nonzero sample. The burst may start in silence.
-    CHECK(start >= end - fullBurstSamples(rung) && start < hung && hung < end);
+    CHECK(start >= end - fullBurstSamples(Band::Wide, rung) && start < hung && hung < end);
     const auto window = link::replyWindow(end, announcedBy(caller));
     const SampleTime ack_end = window.latest + tx::ackShapeFor(rung).rendered_samples;
     const SampleTime bound = link::replyNotBefore(ack_end, announcedBy(peer));
     // Count back from the exclusive frame end to include any leading silence: the Disconnect, then
     // the caller's Ident behind it on the same key-down.
     const auto code = tx::controlCode(tx::kControlModulation, wire::kShortContentBytes);
-    const SampleTime duration = tx::robustFrameSamples(tx::kControlModulation, code.air_bits);
-    CHECK(caller.sent_at.back() - session::CallControl::longFrameSamples() - duration == bound);
+    const SampleTime duration =
+        tx::robustFrameSamples(Band::Wide, tx::kControlModulation, code.air_bits);
+    CHECK(caller.sent_at.back() - session::CallControl::longFrameSamples(Band::Wide) - duration ==
+          bound);
     CHECK(mine.back().first >= bound);
     checkDisconnectWaitsForB(caller, peer, audio::deafAfterBound(peer.keying, kPeriod));
 }

@@ -28,9 +28,9 @@ sync::ChirpOrder orderOf(bool mark) {
     return mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown;
 }
 
-// The stream bytes one DATA frame at `rung` carries.
-std::size_t capacityOf(RungCode rung) {
-    return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung)));
+// The stream bytes one DATA frame at `rung` on `band` carries.
+std::size_t capacityOf(Band band, RungCode rung) {
+    return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(band, rung)));
 }
 
 }  // namespace
@@ -41,15 +41,19 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       data_key_(wire::dataKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       me_(me),
-      peer_(setup.peer) {
+      peer_(setup.peer),
+      band_(setup.band) {
     assert(setup.role == session::CallRole::Caller);
-    for (link::StreamPiece& piece : link::cutFile(file, capacityOf(setup.first_rung)))
+    for (link::StreamPiece& piece : link::cutFile(file, capacityOf(band_, setup.first_rung)))
         arq_.push(std::move(piece));
     const link::PeerTiming timing{.my_deaf_after = setup.deaf_after,
                                   .peer_deaf_after = setup.peer_deaf_after};
     turns_ = std::make_unique<link::SenderTurns>(
-        arq_, timing, link::SenderRungs{.first = setup.first_rung, .capacity = &capacityOf},
-        &dataWindow, setup.peer_free_at);
+        arq_, timing,
+        link::SenderRungs{
+            .first = setup.first_rung,
+            .capacity = [band = band_](RungCode rung) { return capacityOf(band, rung); }},
+        [band = band_](RungCode rung) { return dataWindow(band, rung); }, setup.peer_free_at);
 }
 
 // The burst's descriptor (wire.md, The descriptor): frames is W, the burst's slot count (every
@@ -80,8 +84,8 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     job.not_before = plan->not_before;
     job.shape = ofdm ? tx::TxShape::OfdmBurst : tx::TxShape::RobustBurst;
     job.rung = rung.code;
+    job.band = band_;
     if (ofdm) {
-        job.geometry = &kDataOfdmGeometry;
         job.descriptor_air =
             tx::ofdmDescriptorAir(descriptorOf(rung.code, plan->seqs.size(), code));
     }
@@ -89,7 +93,7 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now) {
     for (const std::uint16_t seq : plan->seqs)
         job.frames.push_back(frameOf(seq, rung, codec));
     noteBurst(*plan,
-              ofdm ? phy::ofdmShape(kDataOfdmGeometry, rung.code, code.air_bits) : std::nullopt);
+              ofdm ? phy::ofdmShape(phy::ofdmOf(band_), rung.code, code.air_bits) : std::nullopt);
     return job;
 }
 
@@ -126,8 +130,8 @@ std::optional<DataSender::Ahead> DataSender::ahead() const {
     // (repeats pad it), which theNextBurstIsTheOneRenderedAhead pins.
     Ahead out{.rung = rung.code,
               .order = orderOf(turns_->mark()),
-              .descriptor_air =
-                  tx::ofdmDescriptorAir(descriptorOf(rung.code, dataWindow(rung.code), code)),
+              .descriptor_air = tx::ofdmDescriptorAir(
+                  descriptorOf(rung.code, dataWindow(band_, rung.code), code)),
               .frames = {}};
     for (const std::uint16_t seq : turns_->ahead())
         out.frames.push_back(frameOf(seq, rung, codec));
@@ -137,7 +141,7 @@ std::optional<DataSender::Ahead> DataSender::ahead() const {
 // DATA frame `seq` at `rung`, sealed under the call's key and encoded by `codec` (the rung's).
 tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
                                 const fec::Codec& codec) const {
-    const std::size_t block_bytes = dataBlockBytes(rung.code);
+    const std::size_t block_bytes = dataBlockBytes(band_, rung.code);
     std::vector<std::uint8_t> content(wire::contentBytes(block_bytes));
     std::vector<std::uint8_t> block(block_bytes);
     const link::StreamPiece& piece = arq_.piece(seq);

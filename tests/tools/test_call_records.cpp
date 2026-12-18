@@ -11,9 +11,31 @@
 #include "phy/ofdm_evidence.hpp"
 #include "rx/rx_event.hpp"
 #include "transfer_sweep/calls.hpp"
+#include "transfer_sweep/run.hpp"
 #include "transfer_sweep/trace.hpp"
 
 namespace ultra::sweep {
+
+ULTRA_TEST(thePickAndTheFirstTransmissionAreIndependentCallerObservations) {
+    using Kind = engine::StationEventKind;
+    engine::StationEvent events[4]{};
+    events[0].kind = Kind::FrameSent;  // the Connect, no DATA
+    events[1].kind = Kind::Connected;
+    events[1].data_rung = RungCode{5};
+    events[2].kind = Kind::FrameSent;
+    events[2].data_frames = 2;
+    events[2].data_rung = RungCode{4};  // even a disagreement must survive
+    events[3] = events[2];
+    events[3].data_rung = RungCode{3};
+    const auto lost = callStart(kNoRung, std::span(events).first(1));
+    CHECK(lost.picked_rung == kNoRung && lost.first_sent_rung == kNoRung);
+    const auto waiting = callStart(kNoRung, std::span(events).first(2));
+    CHECK(waiting.picked_rung == RungCode{5} && waiting.first_sent_rung == kNoRung);
+    const auto picked = callStart(kNoRung, events);
+    CHECK(picked.picked_rung == RungCode{5} && picked.first_sent_rung == RungCode{4});
+    const auto fixed = callStart(RungCode{4}, events);
+    CHECK(fixed.picked_rung == kNoRung && fixed.first_sent_rung == RungCode{4});
+}
 
 ULTRA_TEST(theTraceKeepsLostTurnsAndUniqueByteTimes) {
     constexpr std::size_t kHeader = link::kFileHeaderBytes;
@@ -109,8 +131,8 @@ ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
     settings.ofdm_rate = policy;
     CHECK(engine::validStationSettings(settings));
     for (const RungCode rung : kOfdmRungCodes) {
-        const double member_s = secondsFromSamples(engine::fullBurstSamples(rung)) /
-                                static_cast<double>(engine::dataWindow(rung));
+        const double member_s = secondsFromSamples(engine::fullBurstSamples(Band::Wide, rung)) /
+                                static_cast<double>(engine::dataWindow(Band::Wide, rung));
         CHECK(std::abs(member_s - policy.cost.up_s) < 1e-9);
     }
     CHECK(policy.cost.down_s == policy.cost.up_s && policy.cost.retry_up_s == policy.cost.up_s);
@@ -225,6 +247,17 @@ ULTRA_TEST(aBurstOfNoKnownRungIsLeftOut) {
           climbs->repeated == 0 && climbs->drops == 0 && climbs->path == "4x1 5x2");
     const auto none = climbsOf({}, 100);
     CHECK(none && none->path.empty());
+}
+
+// --rung auto leaves the first rung to the answerer's connect pick (kNoRung, as for a station left
+// to it); 0 names no rung and is refused.
+ULTRA_TEST(autoLeavesTheFirstRungToTheAnswerersPick) {
+    Plan picked;
+    CHECK(!configureCalls(picked, {{"arm", "commands"}, {"rung", "auto"}, {"out", "unused"}}));
+    CHECK(picked.cell.first_rung == kNoRung);
+    Plan zero;
+    CHECK(
+        configureCalls(zero, {{"arm", "commands"}, {"rung", "0"}, {"out", "unused"}}).has_value());
 }
 
 }  // namespace ultra::sweep

@@ -52,13 +52,14 @@ rx::AckEvent ackEventOf(const wire::AckWord& word, SampleTime sync_start) {
 ULTRA_TEST(anOfdmRungsBurstIsTxsLayout) {
     for (const Rung& rung : kRungs) {
         if (rung.waveform != Waveform::Ofdm) continue;
-        CHECK(engine::dataWindow(rung.code) == 13);
-        CHECK(engine::fullBurstSamples(rung.code) == 863468);
-        CHECK(engine::dataBurstSamples(rung.code, 14) > engine::kMaxBurstSamples);
-        CHECK(engine::chirpToEndSamples(rung.code) == 863468 - 886);
-        CHECK(engine::dataBlockBytes(rung.code) == rx::ofdmDataCode(rung).info_bits / 8);
+        CHECK(engine::dataWindow(Band::Wide, rung.code) == 13);
+        CHECK(engine::fullBurstSamples(Band::Wide, rung.code) == 863468);
+        CHECK(engine::dataBurstSamples(Band::Wide, rung.code, 14) > engine::kMaxBurstSamples);
+        CHECK(engine::chirpToEndSamples(Band::Wide, rung.code) == 863468 - 886);
+        CHECK(engine::dataBlockBytes(Band::Wide, rung.code) ==
+              rx::ofdmDataCode(rung).info_bits / 8);
     }
-    CHECK(engine::dataBlockBytes(RungCode{1}) == rx::kDataInfoBits / 8);
+    CHECK(engine::dataBlockBytes(Band::Wide, RungCode{1}) == rx::kDataInfoBits / 8);
 }
 
 // The sender cuts the file at the rung's block, and keys one OFDM burst of the window's frames,
@@ -72,7 +73,7 @@ ULTRA_TEST(anOfdmCallSendsOneOfdmBurst) {
     CHECK(job.has_value());
     if (!job) return;
     CHECK(job->shape == tx::TxShape::OfdmBurst && job->rung == kRung5);
-    CHECK(job->geometry == &engine::kDataOfdmGeometry);
+    CHECK(job->band == Band::Wide);
     CHECK(job->frames.size() == 13);
     const std::uint32_t key = wire::dataKey(wire::callPairKey(kA, kB, kKeys.callee), kSeq);
     for (std::size_t k = 0; k < job->frames.size(); ++k) {
@@ -88,7 +89,7 @@ ULTRA_TEST(anOfdmCallSendsOneOfdmBurst) {
     const tx::TxFrame head{.modulation = Modulation::Qpsk,
                            .air = job->descriptor_air,
                            .air_bits = tx::kDescriptorAirBits};
-    const fec::CodeSpec descriptor_code = tx::ofdmDescriptorShape(engine::kDataOfdmGeometry).code;
+    const fec::CodeSpec descriptor_code = tx::ofdmDescriptorShape(phy::kWideOfdm).code;
     const std::optional<std::vector<std::uint8_t>> content =
         decodeFrame(head, descriptor_code, wire::pairKey(kA, kB));
     CHECK(content.has_value());
@@ -131,8 +132,8 @@ ULTRA_TEST(anOfdmCallRecutsAtAnotherOfdmRung) {
     const tx::TxFrame head{.modulation = Modulation::Qpsk,
                            .air = job->descriptor_air,
                            .air_bits = tx::kDescriptorAirBits};
-    const std::optional<std::vector<std::uint8_t>> descriptor = decodeFrame(
-        head, tx::ofdmDescriptorShape(engine::kDataOfdmGeometry).code, wire::pairKey(kA, kB));
+    const std::optional<std::vector<std::uint8_t>> descriptor =
+        decodeFrame(head, tx::ofdmDescriptorShape(phy::kWideOfdm).code, wire::pairKey(kA, kB));
     CHECK(descriptor.has_value());
     if (!descriptor) return;
     const std::optional<wire::ControlFrame> parsed = wire::parseControl(*descriptor);
@@ -155,10 +156,11 @@ ULTRA_TEST(anOfdmCallsReceiverKnowsItsBlock) {
     CHECK(expected.ofdm_burst && expected.ofdm_burst->settled_rung == kRung5 &&
           expected.ofdm_burst->order == sync::ChirpOrder::UpDown);
     // Rung 3 across the order; rung 2, two flips down, under the OFDM burst's own order.
-    CHECK(expected.burst &&
-          expected.burst->member.code == engine::burstExpectation(RungCode{2}).member.code);
+    CHECK(expected.burst && expected.burst->member.code ==
+                                engine::burstExpectation(Band::Wide, RungCode{2}).member.code);
     CHECK(expected.down_up_burst &&
-          expected.down_up_burst->member.code == engine::burstExpectation(RungCode{3}).member.code);
+          expected.down_up_burst->member.code ==
+              engine::burstExpectation(Band::Wide, RungCode{3}).member.code);
     CHECK(expected.other_bursts.size() == kRobustRungCodes.size());
 }
 
@@ -171,8 +173,8 @@ std::vector<rx::RxEvent> heardBurst(const tx::TxJob& job, SampleTime start) {
     const tx::TxFrame head{.modulation = Modulation::Qpsk,
                            .air = job.descriptor_air,
                            .air_bits = tx::kDescriptorAirBits};
-    const std::optional<std::vector<std::uint8_t>> content = decodeFrame(
-        head, tx::ofdmDescriptorShape(engine::kDataOfdmGeometry).code, wire::pairKey(kA, kB));
+    const std::optional<std::vector<std::uint8_t>> content =
+        decodeFrame(head, tx::ofdmDescriptorShape(phy::kWideOfdm).code, wire::pairKey(kA, kB));
     CHECK(content.has_value());
     rx::RxEvent descriptor{};
     descriptor.kind = rx::RxEventKind::DescriptorDecoded;
@@ -218,7 +220,7 @@ std::vector<std::uint8_t> sendBurst(engine::DataSender& sender, const ExpectedBu
     CHECK(job && job->shape == tx::TxShape::OfdmBurst && job->rung == expected.rung);
     CHECK(!expected.due.empty());
     if (!job || job->rung != expected.rung || expected.due.empty()) return {};
-    const std::size_t window = engine::dataWindow(expected.rung);
+    const std::size_t window = engine::dataWindow(Band::Wide, expected.rung);
     CHECK(job->frames.size() == window);
     const std::vector<rx::RxEvent> events = heardBurst(*job, job->not_before);
     const auto& descriptor = events.front().descriptor;
@@ -233,7 +235,7 @@ std::vector<std::uint8_t> sendBurst(engine::DataSender& sender, const ExpectedBu
         CHECK(frame && frame->header.seq == expected.due[(i - 1) % expected.due.size()] &&
               frame->header.move_epoch == expected.epoch);
     }
-    const SampleTime end = job->not_before + engine::fullBurstSamples(job->rung);
+    const SampleTime end = job->not_before + engine::fullBurstSamples(Band::Wide, job->rung);
     const rx::AckWindow ack = sender.sent(end, 0, 0.0);
     if (reply) {
         CHECK(sender.answered(ackEventOf(*reply, ack.from), 0));
@@ -260,7 +262,7 @@ wire::AckWord ackAt(std::uint8_t next, std::uint16_t mask = 0, RungCode command 
 // M5 S4: a sliding base changes the members, but the descriptor carries the epoch's origin.
 ULTRA_TEST(anOfdmDescriptorSurvivesPartialAcksAndResends) {
     const std::size_t capacity =
-        wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(kRung5)));
+        wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(Band::Wide, kRung5)));
     // The file header pushes the stream into a 29th frame.
     engine::DataSender sender(setupAt(session::CallRole::Caller, kRung5), kA,
                               fileOf(28 * capacity));
@@ -293,7 +295,8 @@ ULTRA_TEST(anOfdmDescriptorChangesWhenTheSenderReturnsToItsRung) {
 ULTRA_TEST(aCommandUpRecutsIntoFewerLargerFrames) {
     constexpr RungCode kRung6{6};  // QPSK R2/3: a third more bytes a frame
     const auto capacity = [](RungCode rung) {
-        return wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(rung)));
+        return wire::dataCapacityBytes(
+            wire::contentBytes(engine::dataBlockBytes(Band::Wide, rung)));
     };
     CHECK(capacity(kRung6) > capacity(kRung5));
     const std::vector<std::uint8_t> file = fileOf(capacity(kRung5) * 30);
@@ -315,7 +318,7 @@ ULTRA_TEST(aCommandUpRecutsIntoFewerLargerFrames) {
         if (!ack) return;
         wire::AckWord word = ack->word;
         word.rung = kRung6;  // the forced command
-        const SampleTime end = at + engine::fullBurstSamples(job->rung);
+        const SampleTime end = at + engine::fullBurstSamples(Band::Wide, job->rung);
         (void)sender.sent(end, 0, 0.0);
         CHECK(sender.answered(ackEventOf(word, end + 10000), 0));
         at = end + 200000;

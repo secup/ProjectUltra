@@ -81,8 +81,8 @@ ULTRA_TEST(sixWidthsOverTheRungAbovesX50GiveItNearlyItsFullRate) {
 
 // On a channel that carries everything the receiver climbs one rung a burst, and from the top
 // robust rung crosses to the first OFDM one; without an OFDM rate it stays on top. A spread frame
-// carries no odds to rung 4 (the held-out check refused the pair), so on this ladder, each rung
-// twice the one below, the first DQPSK burst beside a spread one only ties rung 3 and the
+// without a chirp reading carries no odds to rung 4 (no carrier shift), so on this ladder, each
+// rung twice the one below, the first DQPSK burst beside a spread one only ties rung 3 and the
 // crossing waits a burst; at the engine's rates it does not (below).
 ULTRA_TEST(aStrongChannelClimbsOneRungABurst) {
     RobustRate rate(RungCode{1}, kFullRate);
@@ -94,11 +94,11 @@ ULTRA_TEST(aStrongChannelClimbsOneRungABurst) {
     CHECK(robust.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
 }
 
-// A spread frame in the window counts as no decode at rung 4, yet at the engine's rates it does
-// not hold the crossing for a DQPSK-only window (Codex on 94322e16): from rung 2, three strong
-// spread frames wish rung 3, and the first burst of six DQPSK frames at 16.34 dB carrier (rung 4
-// at 0.9975 through the shift) wishes rung 4 with the spread burst still in the window: 746 bps x
-// 6 / 9 x 0.9975 = 496 against rung 3's 121.
+// A spread frame without a chirp reading counts as no decode at rung 4, yet at the engine's rates
+// it does not hold the crossing for a DQPSK-only window (Codex on 94322e16): from rung 2, three
+// strong spread frames wish rung 3, and the first burst of six DQPSK frames at 16.34 dB carrier
+// (rung 4 at 0.9975 through the shift) wishes rung 4 with the spread burst still in the window: 746
+// bps x 6 / 9 x 0.9975 = 496 against rung 3's 121.
 ULTRA_TEST(atTheEnginesRatesOneStrongDqpskBurstCrossesBesideASpreadBurst) {
     const RungCode four = kOfdmRungCodes.front();
     RobustRate rate(RungCode{2}, kEngineRate);
@@ -111,6 +111,25 @@ ULTRA_TEST(atTheEnginesRatesOneStrongDqpskBurstCrossesBesideASpreadBurst) {
     CHECK_NEAR(rate.goodput(four),
                kEngineRate[ladderIndex(four)] * 6.0 / 9.0 * decodeOdds(dqpsk.front(), four), 1e-9);
     CHECK(rate.goodput(four) > 4.0 * rate.goodput(RungCode{3}));
+}
+
+// A spread frame reads rung 4 by its chirp (decodeOdds): a strong spread burst left in the window
+// counts there beside the DQPSK burst, at its chirp's odds, instead of as no decode. Rung 2 still
+// climbs to rung 3 first: the up step is the neighbour.
+ULTRA_TEST(aSpreadBurstInTheWindowReadsRungFourByItsChirp) {
+    const RungCode four = kOfdmRungCodes.front();
+    std::vector<FrameReading> spread = burstAt(2, 0.95, 30.0, true);
+    for (FrameReading& frame : spread)
+        frame.chirp_snr_db = 30.0;
+    RobustRate rate(RungCode{2}, kEngineRate);
+    CHECK(rate.burst(RungCode{2}, spread) == RungCode{3});
+    const std::vector<FrameReading> dqpsk = burstAt(3, 0.95, 16.34, true);
+    CHECK(rate.burst(RungCode{3}, dqpsk) == four);
+    const double chirp = decodeOdds(spread.front(), four);
+    CHECK(chirp > 0.99);
+    CHECK_NEAR(rate.goodput(four),
+               kEngineRate[ladderIndex(four)] * (chirp + decodeOdds(dqpsk.front(), four)) / 2.0,
+               1e-9);
 }
 
 // A long clean run on AWGN at -11 dB, where rung 2 decodes all its frames, at the readings measured
@@ -171,15 +190,16 @@ ULTRA_TEST(anOverratedRungIsTriedLessAndLessOften) {
 }
 
 // Codex on the rate branch: a fade that leaves only the bottom rung usable sent the receiver one
-// rung down a burst, through a dead middle rung. DQPSK frames at -12 dB carrier read -0.63 dB on
-// the spread modem's scale (the pair's shift, +11.37 dB): rung 1 0.20, rung 2 0.6 % (goodput 0.20
-// against 0.012), so the second look goes straight to rung 1.
+// rung down a burst, through a dead middle rung. DQPSK frames at -12 dB carrier read -1.60 dB on
+// the spread modem's scale (the pair's shift, +10.40 dB): rung 1 0.031, rung 2 0.16 %, so the
+// second look goes straight to rung 1, the best rung.
 ULTRA_TEST(aDeepFadeStepsDownToTheBestRungAtOnce) {
     RobustRate rate(RungCode{3}, kRobustOnly);
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.95, 30.0, true)) == RungCode{3});
     rate.burst(RungCode{3}, burstAt(3, 0.05, -12.0, false));
     CHECK(rate.burst(RungCode{3}, burstAt(3, 0.05, -12.0, false)) == RungCode{1});
-    CHECK(rate.goodput(RungCode{1}) > 10.0 * rate.goodput(RungCode{2}));
+    CHECK(rate.goodput(RungCode{1}) > rate.goodput(RungCode{2}));
+    CHECK(rate.goodput(RungCode{1}) > rate.goodput(RungCode{3}));
 }
 
 // Active again after the OFDM side (rate.md, The crossing and the connect pick): the window starts

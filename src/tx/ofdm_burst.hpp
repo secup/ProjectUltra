@@ -14,6 +14,7 @@
 #include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ofdm_air.hpp"
+#include "wire/control_frame.hpp"
 
 namespace ultra::tx {
 
@@ -35,6 +36,9 @@ struct OfdmDescriptorShape {
     fec::CodeSpec code;
 };
 inline constexpr std::size_t kDescriptorAirBits = 648;
+// Its code, the same on every geometry: only its cells' layout depends on the band.
+inline constexpr fec::CodeSpec kDescriptorCode{.info_bits = wire::kShortBlockBytes * 8,
+                                               .air_bits = kDescriptorAirBits};
 inline constexpr RungCode kDescriptorRung = kOfdmRungCodes.front();  // the slowest OFDM rung
 OfdmDescriptorShape ofdmDescriptorShape(const phy::OfdmGeometry& geometry);
 

@@ -13,6 +13,7 @@
 #include <limits>
 #include <optional>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "session/control_check.hpp"
@@ -32,6 +33,8 @@ struct CallSettings {
     // from its clock: a call's ACK key holds its seq (wire.md), so a restart on the same seed
     // would give its first call the last run's first key.
     std::uint64_t seed = 0;
+    // The call's band (engine.md, The 500 Hz call): every frame this station keys goes on it.
+    Band band = Band::Wide;
     int attempts = 6;  // Connects per call, the first included: at least 1
     // How long after its frames end on the air this station hears again (audio's deafAfterBound):
     // announced, rounded up to 10 ms, in its Connect and ConnectAck. At most 2550 ms.
@@ -163,6 +166,7 @@ struct DataSetup {
     std::uint16_t seq;
     // Changes with every exchange: a later setup, or an event of a later call, supersedes this.
     std::uint32_t generation;
+    Band band;  // the call's (CallSettings::band): every DATA burst and ACK of the call is on it
     RungCode first_rung;
     SampleTime deaf_after;       // this station's, as its frames announced it (whole 10 ms)
     SampleTime peer_deaf_after;  // the peer's, as its latest frame announced it
@@ -214,10 +218,13 @@ class CallControl {
     // The next job's not_before, if one waits. A job stays revocable (hang-up, an answer, a new
     // exchange) until taken, so the engine takes it only when its transmitter would key it.
     std::optional<SampleTime> nextJobAt() const;
-    // The wire's longest control frame on the air: a long frame (Connect, ConnectAck, Ident).
-    static SampleTime longFrameSamples();
-    // When the key-down of a Disconnect heard ending at `end` ends: its sender's Ident follows it.
-    static SampleTime disconnectKeyDownEnd(SampleTime end) { return end + longFrameSamples(); }
+    // The wire's longest control frame on `band`'s air: a long frame (Connect, ConnectAck, Ident).
+    static SampleTime longFrameSamples(Band band);
+    // When the key-down of a Disconnect heard ending at `end` ends: its sender's Ident follows it,
+    // on the call's band.
+    SampleTime disconnectKeyDownEnd(SampleTime end) const {
+        return end + longFrameSamples(settings_.band);
+    }
     // When the peer hears again after the latest frame heard from it (its end, its announced
     // deaf-after, the guard): link's first data burst after Connected keys no earlier.
     SampleTime peerFreeAt() const { return peer_free_at_; }
@@ -337,7 +344,7 @@ class CallControl {
     // When an answer this station may have missed, started by `deadline`, has surely ended and
     // its sender hears again: a long frame, then the wire's longest deaf-after (the sender's is
     // unknown, unheard).
-    static SampleTime missedAnswerOver(SampleTime deadline);
+    SampleTime missedAnswerOver(SampleTime deadline) const;
 
     CallSettings settings_;
     wire::StationHash me_;

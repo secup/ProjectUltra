@@ -257,6 +257,14 @@ robust rung (wideband check values: W 1, 3, 6 for rungs 1, 2, 3; lengths 550,144
 with the clock ratio rx captured at the chirp (`FrameEvidence::clock_ratio`, on every event of
 the burst; never read live from rx on the control thread), rounded to the nearest sample.
 
+**The call's band.** Every length, window, shape and expectation of the data path takes the
+call's band (`session::DataSetup::band`, from `CallSettings::band`): both ends compute them from
+the band and the rung alone, so the window agrees at both ends. A band carries every rung
+wideband and the OFDM rungs at 500 Hz (`bandCarries`), and every rung it carries renders one
+member within the nominal longest burst (`kMaxBurstSamples`, link.md, Window): the window is at
+least 1. The descriptor's code is the same on both bands (`tx::kDescriptorCode`); its cells
+are the band's geometry's. A station accepts `Band::Wide` alone until a 500 Hz call is built.
+
 **ACK times** (Codex on #141): link bounds when the rendered ACK audio starts; rx times its sync;
 the burst sender's report is in air time, rx's stream in capture positions (input latency I):
 ```
@@ -608,6 +616,14 @@ remaining allowance before adding a term so excessive settings cannot wrap.
   row. The ratio includes compiler and host effects. Applying a decode ratio assumes
   rendering scales like decoding. Re-time rendering on the Pi with
   the next decode-cost calibration before claiming a supported hardware bound.
+  **Re-timed** (Mac, #276, seeds 75601-75800, tree c2314649, never throttled, every cold/hot pair
+  equal; `docs/study/pi_timing/render/`): under the loaded method (four renders at once) no case
+  fits 27,488 samples; the worst whole job is 6.7 s warm (robust rung 2, three frames) and 18.9 s
+  cold (500 Hz rung 7, four members), and per frame a warm wideband member is 149 ms, a cold one
+  810 ms, a cold 500 Hz one 5.1 s. One render on an idle Pi is 5-10 times faster (robust rung 2:
+  0.80 s, wideband rung 8 cold 2.1 s and warm 0.19 s), 4.7-6.6 times an M4's on the same tree: the
+  render is memory-bound, and four concurrent renders model no station. A supported-host claim
+  needs one render timed beside the receiver's decode (S4b's worker).
 - Every later prefix must be available before the callback that consumes its first
   sample. Check cumulative deadlines and report the smallest slack in samples. A mean
   rate faster than airtime can still starve one callback. If the measured first prefix
@@ -693,10 +709,17 @@ The render-ahead cache cannot outrun the retirement: it is keyed by rung and air
 burst is cut by `nextJob` only after the ACK is decided.
 
 - **The policy.** `StationSettings::ofdm_rate`, a `std::optional<rate::OfdmRatePolicy>` (H, C_sr,
-  the bound): absent, an OFDM call holds its first rung. src holds no value; the app's comes from
+  the bound): absent, the OFDM controller wishes nothing. The call is not held by that: the sender
+  still steps down on unheard turns, and the robust controller still commands the climb back
+  (`receiver_commands` below turns both controllers off). src holds no value; the app's comes from
   the campaigns, with its provenance in rate.md. `full_rate` per rung is `fullRate` (file bytes
   per second, every rung's on one scale: the robust controller reads the same function) from the
   call's announced deaf-afters, the peer sending.
+- **No commands (a study's hold arm).** `StationSettings::receiver_commands`, true by default:
+  false, neither side's controller wishes (the robust one would otherwise command a climb back
+  after the sender's own step down), so the ACKs carry no rung but a script's. Proofs, ACK timing
+  and the sender's own recovery (its step down on unheard turns) are unchanged. Leaving out the
+  policy is not this switch: an ordinary call still runs the robust controller.
 - **Scripted wishes (harness only).** `StationSettings::scripted_ofdm_wishes`, for campaign C_sr:
   at the call's n-th settled burst (one that proved a rung, counted from 1), the scripted rung
   goes to `want` in place of the controller's wish, which the controller still computes so its
@@ -705,11 +728,15 @@ burst is cut by `nextJob` only after the ACK is decided.
   StationCore asserts it.
 - **Never silent.** Every scripted wish is traced (`TraceKind::Scripted`, after its burst's
   Settled): Taken (the outstanding command), Ignored (link refused it), then for a taken one
-  Carried (a burst settled at its rung) or Retired (a descriptor settled another rung first). A
+  Carried (a burst settled at its rung) or Retired (link abandoned it first: a descriptor settled
+  another rung, or the sender stepped down on its own, proven by a robust burst or by a flipped
+  mark a second burst confirmed, with no rung decoded; a provisional step that may still flip
+  back ends nothing). Retired says link gave the wish up, not that a robust burst decoded. A
   campaign classes a script with no trace record as no trigger, and a taken one with neither
   ending as unresolved.
 - Pinned by `test_ofdm_wishes`: the order, retirement, each outcome, and the controller's wish
-  replaced by a script.
+  replaced by a script; by `test_receiver_scripts` and `test_crossing` through the DataReceiver
+  (no commands, the provisional step, the sender's own step down).
 
 ## The call trace (M5)
 

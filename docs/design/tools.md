@@ -843,8 +843,13 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
 
 ### Whole OFDM calls
 
-For the S5 comparison add `--arm hold|commands --rung N --out DIRECTORY` to
-`transfer_sweep`. Use a fresh directory for each arm, built separately.
+For the S5 comparison add `--arm hold|commands --rung N|auto --out DIRECTORY` to
+`transfer_sweep`. Use a fresh directory for each arm, built separately. `--rung auto` leaves the
+first rung to the answerer's connect pick, as for a station left to it (`data_rung` kNoRung):
+`summary.csv` then reads `initial_rung` auto with no `raw_bps`. The rung a call's DATA first went at
+is the caller's first `data_sent` (its timeline; #353 adds it per call), not the connect pick and
+not the first of `settled_rungs`: settlements are the receiver's evidence, which can be missing or
+come later, and no histogram orders the rungs (Codex on #348).
 Each arm measures one long call between two stations. The short handshake
 can choose its own first rung. Contention puts two calls on the air. Keep
 both in the separate short-call study. With `--arm`, only the defaults
@@ -890,7 +895,16 @@ effect must come from the call trace.
   (the failed repeats' share) and `settled_rungs`, each rung's run of settled bursts in order
   (`4x3 5x2`).
   Next come `arm` and `policy`, followed by the cell's direction, B-to-A SNR,
-  level scripts, geometry and level trace (Paths, below). Both comparison tools
+  level scripts, geometry and level trace (Paths, below), then `picked_rung`
+  and `first_sent_rung`. Both observations come from the file sender, whichever
+  station called, even when the sweep writes no logs. For an automatic start
+  (`first_rung` set to `kNoRung`), `picked_rung` is the effective rung the caller
+  reports at Connected, including its fallback. A fixed start or an unheard
+  answer leaves it blank. The first FrameSent with a nonzero DATA frame count
+  gives `first_sent_rung` in either mode. A call can connect and time out
+  before that report, leaving only the pick.
+
+  Both comparison tools
   require each call's arm and policy to match its own `summary.csv` row,
   including the full script for a scripted hold. Older tables missing either
   label cannot be paired. A delivery requires a connection time. When present
@@ -944,6 +958,19 @@ Check each call against its declared first rung, including timeouts. A nonempty
 `sent_rungs` must include that rung exactly once with a positive count. The list
 is sorted by rung, so it can disprove a declared start but cannot establish the
 order of transmissions. An empty list gives no evidence either way.
+
+Read the two start columns together. Older fixed-rung tables may omit both.
+For `initial_rung=auto` both columns are required, with a pick exactly when
+the caller connected. For a fixed start the pick must be blank. A first DATA
+report must agree with the pick or fixed setting for that seed, even on a
+failed transfer. A nonempty histogram or a delivery requires a first report.
+When both arms received a pick for the same cell and seed, those picks must
+agree. An unheard reply still counts as a failed call in the comparison.
+With station logs, the identical-call check verifies `connect_s` against the
+caller's first `connected` event on the air clock, even before any DATA.
+The answerer can connect while its reply goes unheard. The caller's log
+establishes receipt and its time, but omits the rung at connection. The
+first `data_sent` in that log independently checks `first_sent_rung`.
 
 Both this report and the identical-call check read the audit even if the sweep's
 exit was ignored. Each audited cell must cover all seeds, pass each hard check
@@ -1007,9 +1034,12 @@ stream byte acknowledged. A slot repeated within this burst cannot establish tha
 Check every ACK as sent, including replies the sender missed. At its frame start
 take the union of earlier Accepted ranges on the receiver clock. It includes
 out-of-order pieces and the stream header. Covered can lag across a hole. A staged
-frame counts at adoption. Unwrap the ACK's group against the sent frames of its
-epoch and check the cumulative prefix and each mask bit against that union. A
-re-cut abandons earlier holes without claiming them. When the sender uses a word,
+frame counts at adoption. Unwrap the ACK's group against the planned sequence
+numbers of its epoch. A stopped burst reserves its whole window. An ACK can
+claim a member cut short on air if the receiver accepted all its bytes. A slot
+that never started must first be transmitted in a repeat. Check the cumulative
+prefix and each mask bit against the accepted union. A re-cut abandons earlier
+holes without claiming them. When the sender uses a word,
 require exactly one matching transmission between that turn's DATA end and the
 verdict, comparing both clocks on the air. Each newly acknowledged interval must
 belong to that word's claim.
@@ -1088,7 +1118,7 @@ A whole call's two directions are set apart, for A/Bs whose effect depends on wh
 goes (an ACK that follows the burst's rung) or on a channel that moves during the call:
 
 ```
-transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
+transfer_sweep --arm hold --rung 4|auto --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
                [--direction ab[,ba]] [--level 0:0,60:0,120:-15] [--level-ba T:DB[,...]]
 ```
 
@@ -1127,9 +1157,9 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
   of nesting; with none of the new options, cell i is the i-th SNR as before. Two cells alike, or
   an SNR either way outside SPEC's -12 to 25 dB, are refused. A cell's ceilings are at the
   highest SNR its data direction reaches (its script's highest point).
-- **Geometry.** Wideband only: the engine runs no 500 Hz call yet (`engine::kDataOfdmGeometry`,
-  M5 S6), so `--geometry` takes `wide` alone and every record says so; a static assert names the
-  geometry again when the engine's changes.
+- **Geometry.** Wideband only: the engine runs no 500 Hz call yet (`StationSettings::band`
+  accepts `Band::Wide` alone until one is built, engine.md, The 500 Hz call), so `--geometry`
+  takes `wide` alone and every record says so.
 - **Records.** Every `calls.csv` ends with
   `direction,snr_ba_db,level_ab,level_ba,geometry,level_trace`.
   In `summary.csv` the first four of these fields precede the audit totals.
@@ -1372,7 +1402,9 @@ SNR grid, as AWGN's on OFDM: shown, never used, so it refuses nothing), and
   `predict --by information|carrier|chirp --from RUNG/ARM --to RUNG/ARM --fit
   FILES FILE...` reads every frame of one curve at another through the curves and shift fitted on
   `--fit` (rate's `decodeOdds`: its bit information on the target's information curve, or its
-  carrier SNR plus the modems' shift on the target's carrier curve, odds 0 without a carrier SNR;
+  carrier SNR plus the modems' shift on the target's carrier curve; without a carrier SNR, odds 0
+  from a robust frame and no vote from an OFDM member, whose LTS the meter reads none below its
+  resolution, as rate's OFDM controller counts it;
   by chirp, its chirp's channel SNR plus the chirp's shift on the target's carrier curve, a frame
   without one left out, as the connect pick then keeps the configured rung; a frame with no
   reading is one rate never sees; only the target's pooled curve on that axis is
@@ -1387,7 +1419,8 @@ SNR grid, as AWGN's on OFDM: shown, never used, so it refuses nothing), and
   `rate_curves_self_test` (`test_rate_curves.py`) fits a curve and an offset of known truth back
   inside their intervals, checks that a channel's frame count does not move a pooled curve and
   that a pair's shift is its channels' mean, predicts one curve from another through an exact
-  shift, counts a frame without a carrier SNR at odds 0, pools two curves of one modem into one
+  shift, counts a frame without a carrier SNR at odds 0 and an OFDM member without one as no vote,
+  pools two curves of one modem into one
   shift, checks `ROBUST_MODEMS` against the modem robust_fer's rows name for each rung and every
   OFDM rung its own, refuses a mean with a channel missing, pairs frames only at one dial, carries
   a chirp's reading onto a carrier scale through its own shift and predicts there, reads a file of

@@ -16,6 +16,8 @@
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_sender.hpp"
+#include "engine/ofdm_wishes.hpp"
+#include "engine/scripted_outcome.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/rx_event.hpp"
 #include "sync/chirp.hpp"
@@ -103,8 +105,8 @@ ULTRA_TEST(anOfdmSendersStepDownAcrossIsHeard) {
     // other: the two waveforms never share an order.
     const rx::Expectation expected = receiver.expectation();
     CHECK(expected.ofdm_burst && expected.ofdm_burst->order == sync::ChirpOrder::UpDown);
-    CHECK(expected.down_up_burst &&
-          expected.down_up_burst->member.code == engine::burstExpectation(kRung3).member.code);
+    CHECK(expected.down_up_burst && expected.down_up_burst->member.code ==
+                                        engine::burstExpectation(Band::Wide, kRung3).member.code);
     std::optional<engine::AckJob> ack;
     std::size_t covered = 0;
     for (const rx::RxEvent& event : heardRobustBurst(*job, 5000000)) {
@@ -116,8 +118,8 @@ ULTRA_TEST(anOfdmSendersStepDownAcrossIsHeard) {
     CHECK(ack && ack->shape && ack->shape->code == tx::ackShapeFor(kRung3).code);
     // Followed onto the robust side: rung 3 under its order.
     const rx::Expectation after = receiver.expectation();
-    CHECK(after.down_up_burst &&
-          after.down_up_burst->member.code == engine::burstExpectation(kRung3).member.code);
+    CHECK(after.down_up_burst && after.down_up_burst->member.code ==
+                                     engine::burstExpectation(Band::Wide, kRung3).member.code);
 }
 
 // Codex on #328: both rung-3 turns lost whole, chirps too, then rung 2 under UpDown while the
@@ -144,10 +146,11 @@ void stepDownPastUnheardRung3(std::optional<std::size_t> lost) {
     CHECK(expected.ofdm_burst && expected.ofdm_burst->settled_rung == kRung4 &&
           expected.ofdm_burst->order == sync::ChirpOrder::UpDown);
     CHECK(expected.burst &&
-          expected.burst->member.code == engine::burstExpectation(kRung2).member.code);
+          expected.burst->member.code == engine::burstExpectation(Band::Wide, kRung2).member.code);
     bool listed = false;
     for (const rx::BurstExpectation& other : expected.other_bursts)
-        listed = listed || other.member.code == engine::burstExpectation(kRung2).member.code;
+        listed =
+            listed || other.member.code == engine::burstExpectation(Band::Wide, kRung2).member.code;
     CHECK(listed);
     at += 1000000;
     (void)sender.sent(at, 0, 0.0);
@@ -177,4 +180,140 @@ void stepDownPastUnheardRung3(std::optional<std::size_t> lost) {
 ULTRA_TEST(aStepDownPastAnUnheardRung3IsHeardAtRung2) {
     stepDownPastUnheardRung3(std::nullopt);
     stepDownPastUnheardRung3(0);
+}
+
+// Codex on 94322e16: a station that commands nothing (a study's hold arm) still steps down on its
+// lost answers, and its peer follows; the robust side's controller must not then command the
+// climb back on a strong rung-3 burst. With commands, the same bursts request rung 4.
+namespace {
+
+// The rungs the receiver's ACKs command over strong rung-3 bursts after two lost answers: two held
+// (the sender hears the first answer), the first only with commands.
+std::vector<RungCode> commandedAfterStepDown(bool commands) {
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, fileOf(4000));
+    engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung4), kB, nullptr,
+                                  {.commands = commands, .policy = std::nullopt, .scripted = {}});
+    SampleTime at = 0;
+    for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n) {
+        at += 1000000;
+        (void)sendUnanswered(sender, at);
+    }
+    std::vector<RungCode> commanded;
+    for (int burst = 0; burst < (commands ? 1 : 2); ++burst) {
+        const std::optional<tx::TxJob> job = sender.nextJob(0);
+        CHECK(job && job->rung == kRung3);
+        if (!job) break;
+        at += 1000000;
+        (void)sender.sent(at, 0, 0.0);
+        std::optional<engine::AckJob> ack;
+        for (rx::RxEvent& event : heardRobustBurst(*job, at)) {
+            event.evidence.bit_information = 0.95;  // a strong DQPSK burst
+            event.evidence.carrier_snr_db = 16.34;
+            const engine::DataOutcome outcome = receiver.event(event, 0);
+            if (outcome.ack) ack = outcome.ack;
+        }
+        CHECK(ack.has_value());
+        if (!ack) break;
+        commanded.push_back(ack->word.rung);
+        CHECK(sender.answered(heardAck(*ack, at + 10000), 0));
+    }
+    return commanded;
+}
+
+}  // namespace
+
+ULTRA_TEST(aStationThatCommandsNothingNeverCommandsTheClimbBack) {
+    const std::vector<RungCode> held{kNoRung, kNoRung};
+    const std::vector<RungCode> climbing{kRung4};
+    CHECK(commandedAfterStepDown(false) == held);
+    CHECK(commandedAfterStepDown(true) == climbing);
+}
+
+// Codex on 1112da0d: a scripted wish taken on the OFDM side whose ACK is lost, the sender then
+// stepping down on its own: the robust burst that proves rung 3 ends the script (Retired, link
+// dropped it), commands nothing, and the next burst ends nothing again.
+namespace {
+
+// An OFDM burst at `rung` whose descriptor decoded and whose every member failed.
+std::vector<rx::RxEvent> heardOfdmBurstFailed(RungCode rung, SampleTime start) {
+    const Rung& shape = *rungOfCode(rung);
+    const std::size_t frames = engine::dataWindow(Band::Wide, rung);
+    rx::RxEvent descriptor{};
+    descriptor.kind = rx::RxEventKind::DescriptorDecoded;
+    descriptor.evidence.start = start;
+    descriptor.evidence.clock_ratio = 1.0;
+    descriptor.descriptor =
+        wire::Descriptor{static_cast<std::uint8_t>(frames),
+                         static_cast<std::uint8_t>(rx::ofdmDataCode(shape).air_bits / 648),
+                         rung,
+                         true,
+                         0,
+                         0};
+    std::vector<rx::RxEvent> events{descriptor};
+    for (std::size_t k = 0; k < frames; ++k) {
+        rx::RxEvent member{};
+        member.kind = rx::RxEventKind::FrameFailed;
+        member.evidence.start = start;
+        member.evidence.clock_ratio = 1.0;
+        member.member = k;
+        member.last = k + 1 == frames;
+        member.modulation = shape.modulation;
+        member.code = rx::ofdmDataCode(shape);
+        events.push_back(member);
+    }
+    return events;
+}
+
+// The scripted events and the ACK of one burst's events.
+struct Closed {
+    std::vector<engine::ScriptedEvent> scripted;
+    std::optional<engine::AckJob> ack;
+};
+
+Closed closeBurst(engine::DataReceiver& receiver, const std::vector<rx::RxEvent>& events) {
+    Closed closed;
+    for (const rx::RxEvent& event : events) {
+        engine::DataOutcome outcome = receiver.event(event, 0);
+        closed.scripted.insert(closed.scripted.end(), outcome.scripted.begin(),
+                               outcome.scripted.end());
+        if (outcome.ack) closed.ack = outcome.ack;
+    }
+    return closed;
+}
+
+}  // namespace
+
+ULTRA_TEST(aScriptLinkDroppedOnTheSendersOwnStepDownIsRetired) {
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, fileOf(4000));
+    engine::DataReceiver receiver(
+        setupAt(session::CallRole::Answerer, kRung4), kB, nullptr,
+        {.commands = false, .policy = std::nullopt, .scripted = {{2, kRung5}}});
+    SampleTime at = 0;
+    std::vector<engine::ScriptedEvent> scripted;
+    for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n) {
+        at += 1000000;
+        (void)sendUnanswered(sender, at);
+        const Closed closed = closeBurst(receiver, heardOfdmBurstFailed(kRung4, at));
+        scripted.insert(scripted.end(), closed.scripted.begin(), closed.scripted.end());
+    }
+    CHECK(scripted.size() == 1 && scripted[0].outcome == engine::ScriptedOutcome::Taken &&
+          scripted[0].rung == kRung5);
+    for (int burst = 0; burst < 2; ++burst) {
+        const std::optional<tx::TxJob> job = sender.nextJob(0);
+        CHECK(job && job->rung == kRung3);
+        if (!job) return;
+        at += 1000000;
+        (void)sender.sent(at, 0, 0.0);
+        const Closed closed = closeBurst(receiver, heardRobustBurst(*job, at));
+        CHECK(closed.ack && closed.ack->word.rung == kNoRung);
+        if (!closed.ack) return;
+        if (burst == 0) {
+            CHECK(closed.scripted.size() == 1 &&
+                  closed.scripted[0].outcome == engine::ScriptedOutcome::Retired &&
+                  closed.scripted[0].rung == kRung5 && closed.scripted[0].settled_burst == 2);
+        } else {
+            CHECK(closed.scripted.empty());
+        }
+        CHECK(sender.answered(heardAck(*closed.ack, at + 10000), 0));
+    }
 }

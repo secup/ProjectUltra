@@ -27,7 +27,7 @@ namespace ultra::engine {
 
 std::optional<SampleTime> shortCallReportLag(const StationSettings& settings) {
     if (settings.short_attempts == 0) return std::nullopt;
-    return session::maxReportLag(tx::signatureSamples(wire::SignatureKind::Call),
+    return session::maxReportLag(tx::signatureSamples(settings.band, wire::SignatureKind::Call),
                                  sync::ClockTracker::kMaxPlausibleSlope, kAnalyticDelayBound);
 }
 
@@ -62,17 +62,20 @@ bool validStationSettings(const StationSettings& settings) {
     if (!validScriptedWishes(settings.scripted_ofdm_wishes)) return false;
     // The pick (kNoRung) or a rung of the catalog: a session publishes its call's first rung.
     if (settings.data_rung != kNoRung && rungOfCode(settings.data_rung) == nullptr) return false;
+    // A 500 Hz call is not built: its robust family, ACK and data path are wideband only.
+    if (settings.band != Band::Wide) return false;
     // A station answering short calls must report a signature's chirp in time to answer it.
     if (const auto lag = shortCallReportLag(settings);
-        lag && !sync::ChirpDetector::reportLagWithin(sync::kWideChirp, *lag))
+        lag && !sync::ChirpDetector::reportLagWithin(sync::chirpOf(settings.band), *lag))
         return false;
     if (!settings.ofdm_rate) return true;
     // rate's own check, on inputs otherwise valid: the engine keeps no copy of its rules.
-    const rate::OfdmReducer* reducer = DataReducers::shared().reducerFor(kDataOfdmGeometry);
+    const phy::OfdmGeometry& geometry = phy::ofdmOf(settings.band);
+    const rate::OfdmReducer* reducer = DataReducers::shared().reducerFor(geometry);
     if (reducer == nullptr) return false;
     rate::LadderRate full_rate{};
     full_rate.fill(1.0);
-    return rate::OfdmController::make(*reducer, {.geometry = kDataOfdmGeometry,
+    return rate::OfdmController::make(*reducer, {.geometry = geometry,
                                                  .first = kOfdmRungCodes.front(),
                                                  .full_rate = full_rate,
                                                  .policy = *settings.ofdm_rate})

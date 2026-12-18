@@ -47,7 +47,8 @@ what the receiver and the sender know on the air (review on #120):
   robust rung, so a rung change never re-cuts the stream and a hole resends at any rung as it is.
 - **Window** `W`: the largest N <= 16 (the ACK's mask) with `tx::burstSamples(modulation,
   air_bits, N)` (one chirp, N members each with its own reference, the tail) at most 19 s
-  (912,000 samples): v1's continuous key-down bound, kept as the PA duty limit until measured.
+  (912,000 samples): v1's continuous key-down bound, kept as the nominal rendered burst (the
+  OFDM Window below says what it bounds and what it does not).
   v1 capped it at 3; the larger windows are measured against 3. A rung change recomputes it at the
   next burst.
 - **Contents:** the unacknowledged frames among the `W` oldest (holes, then frames whose ACK was
@@ -426,7 +427,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   descriptor) and are never in it: adding the full key-down length to an observed chirp would
   count the precursor twice.
 - **Window** `W`: the largest N <= 16 with `tx::ofdmBurstSamples` at most 19 s (912,000 samples,
-  the same PA duty bound as the robust burst), counted with the anchor so that `W` is one number
+  the same nominal bound as the robust burst), counted with the anchor so that `W` is one number
   per geometry, counted as rendered (anchor, descriptor, members, and the in-band filter's
   support once, taps - 1: its precursor and tail, 1,772 samples wideband at T 100, 3,536 at 500 Hz at T 50;
   `tx::filterBand`, Codex): 13 wideband (57,600 + 10,368 + 13 x 61,056 + 1,772 = 863,468; 14
@@ -434,11 +435,18 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   the wide symbol is 1,152 samples since the CP became 128, phy.md, Mac 2026-12-13: the 9-symbol
   descriptor 10,368, the 53-symbol member 61,056; at CP 96 it was 14), 2 at 500 Hz (105,600 +
   47,040 + 2 x 338,240 + 3,536 = 832,656; 3 would be 1,170,896: the 500 Hz anchor's sweeps last
-  1 s, `sync::kNarrowChirp`, 2 x 1.1 s; Codex). The VOX lead-in counts too:
+  1 s, `sync::kNarrowChirp`, 2 x 1.1 s; Codex). The 19 s bounds the nominal rendered burst:
+  protocol geometry that sets `W`, the same at both ends, reading no station's keying. It is not
+  the PA's on-time: a station's lead before the burst (a VOX attack, then the lead tone, which a
+  render wait lengthens and which is on the air once the VOX trips) adds to it, and the duty meter
+  reads that against the operator's rating (engine.md, Duty). A PA has no cliff at 19 s; its
+  thermal load is duty over minutes. The lead lengthens the key-down's wall span
+  (`engine::kMaxKeyDownSpanSamples`, the answer envelope's 72,000 plus the burst), which every
+  timer that waits on the peer counts.
   `tx::ofdmBurstSamples` is the rendered key-down (precursor and tail included), and the
   burst's end that link keys the ACK from is the rendered end, `e` above, the tail counted once. v1 capped wideband
   OFDM bursts at 8.6 s, raised to 11.5 s on clean groups (an env-clamped tuning, 5-12 s, never a
-  duty measurement); v2 starts from the duty bound and measures `W` against goodput on the M5
+  duty measurement); v2 starts from the nominal 19 s bound and measures `W` against goodput on the M5
   gate (a lost descriptor or ACK costs the whole burst's round, so the optimum on fading may be
   below 13): `W` of 4, 8 and 13 wideband, 1 and 2 at 500 Hz, on AWGN, Good and Moderate at two
   SNRs each, chosen by goodput with no case losing.
@@ -585,7 +593,7 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 
 | v1 | v2 | Why |
 | --- | --- | --- |
-| Window 8 or 16 by rate, bursts of 6-16 frames by an airtime ceiling of 8.6-12 s | `W` slots per geometry from the 19 s duty bound, every burst full | The ACK end follows from the geometry alone; the ceiling was a tuning |
+| Window 8 or 16 by rate, bursts of 6-16 frames by an airtime ceiling of 8.6-12 s | `W` slots per geometry from the nominal 19 s burst, every burst full | The ACK end follows from the geometry alone; the ceiling was a tuning |
 | Frame index and count in every data header | Dropped | The descriptor gives the start; slot-independent content lets copies combine |
 | Descriptor N, modulation, rate, codewords, flags | Kept as wire's short frame under the pair key | One control frame format |
 | 82 pinned bits on a retry decode | Head plus structural zeros, then per-rung templates (wire.md) | Every bit the receiver knows is a code gain |

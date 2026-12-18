@@ -64,7 +64,7 @@ ULTRA_TEST(aShortCallConnectsInFourFrames) {
     Station b = shortStation("W1AW", 2);
     const Exchange x = runShortCall(a, b);
     // Each signature is one 196-bit spread frame; each reply waits for the other to hear again.
-    CHECK(x.call.end - x.call.start == tx::signatureSamples(wire::SignatureKind::Call));
+    CHECK(x.call.end - x.call.start == tx::signatureSamples(Band::Wide, wire::SignatureKind::Call));
     CHECK(x.answer.start >= x.call.end + kDeafAfter);
     CHECK(x.request.decoded && std::holds_alternative<wire::ShortConnect>(x.request.frame.body));
     CHECK(x.request.start >= x.answer.end + kDeafAfter);
@@ -96,10 +96,10 @@ ULTRA_TEST(aPublicIdentNamesTheCallerOnlyForItsOwnAddressee) {
     if (!other || !right) return;
     CHECK(!accepts(wire::ident_vector::kToK1abc, code));
     const SampleTime at = x.accept.end + kDeafAfter;
-    b.control.heard(Heard{*other, at, CallControl::longFrameSamples()});
+    b.control.heard(Heard{*other, at, CallControl::longFrameSamples(Band::Wide)});
     CHECK(!b.control.peerIdentified());
     CHECK(accepts(wire::ident_vector::kToW1aw, code));
-    b.control.heard(Heard{*right, at, CallControl::longFrameSamples()});
+    b.control.heard(Heard{*right, at, CallControl::longFrameSamples(Band::Wide)});
     CHECK(b.control.peerIdentified());
 }
 

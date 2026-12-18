@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "fec/codec.hpp"
@@ -39,10 +40,11 @@ constexpr SampleTime ackSyncOfAudioStart(SampleTime audio_start) {
     return audio_start + static_cast<SampleTime>(kAckLeadSamples);
 }
 
-// The ACK's audio: `word` sealed under `key` (wire::ackKey for the call), coded, then the sync and
-// its tone symbols. Their constant envelope sets a unity clip ratio. Peak control removes
-// the analytic overshoot at the tone boundaries and scales the result to the requested peak.
-std::vector<float> renderAck(const wire::AckWord& word, std::uint32_t key, const AckShape& shape,
-                             double peak);
+// The ACK's audio on `band` (its peak control's; the tones are wideband only so far): `word` sealed
+// under `key` (wire::ackKey for the call), coded, then the sync and its tone symbols. Their
+// constant envelope sets a unity clip ratio. Peak control removes the analytic overshoot at the
+// tone boundaries and scales the result to the requested peak.
+std::vector<float> renderAck(Band band, const wire::AckWord& word, std::uint32_t key,
+                             const AckShape& shape, double peak);
 
 }  // namespace ultra::tx

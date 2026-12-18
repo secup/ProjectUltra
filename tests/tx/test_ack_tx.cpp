@@ -74,27 +74,27 @@ ULTRA_TEST(theToneAckKeepsItsBandAndUnityClip) {
     phy::ackModulate(phy::airBitsOf(air, kFullCode.air_bits), 1.0, tones);
     constexpr PeakControl kControl{
         .low_hz = 300.0, .high_hz = 2700.0, .clip_ratio = 1.0, .iterations = 4};
-    CHECK(renderAck(kWord, kKey, ackShapeFor(kNoRung), kPeak) ==
+    CHECK(renderAck(Band::Wide, kWord, kKey, ackShapeFor(kNoRung), kPeak) ==
           controlPeak(tones, kControl, kPeak).samples);
 }
 
 // Recorded full ACK across the lead, sync, word and tail.
 // Allow the float FFT's platform rounding, as for robust PHY soft bits.
 ULTRA_TEST(theToneAckKeepsItsRecordedSamples) {
-    const auto audio = renderAck(kWord, kKey, ackShapeFor(kNoRung), kPeak);
+    const auto audio = renderAck(Band::Wide, kWord, kKey, ackShapeFor(kNoRung), kPeak);
     CHECK(audio.size() == 75776);
     if (audio.size() != 75776) return;
     constexpr double kTolerance = 1e-5;
-    CHECK_NEAR(audio[943], -0.01278324239, kTolerance);
-    CHECK_NEAR(audio[1131], -0.2286414206, kTolerance);
-    CHECK_NEAR(audio[5439], 0.2911602259, kTolerance);
-    CHECK_NEAR(audio[13312], 0.4196759164, kTolerance);
-    CHECK_NEAR(audio[13731], -0.07794265449, kTolerance);
-    CHECK_NEAR(audio[32105], 0.4747509658, kTolerance);
-    CHECK_NEAR(audio[58411], 0.1496473104, kTolerance);
-    CHECK_NEAR(audio[74613], 0.01007645577, kTolerance);
-    CHECK_NEAR(audio[74752], 0.2181555033, kTolerance);
-    CHECK_NEAR(audio[75147], -0.0006986862281, kTolerance);
+    CHECK_NEAR(audio[943], -0.01272512693, kTolerance);
+    CHECK_NEAR(audio[1131], -0.2284748703, kTolerance);
+    CHECK_NEAR(audio[5439], 0.2911955416, kTolerance);
+    CHECK_NEAR(audio[13312], 0.419773221, kTolerance);
+    CHECK_NEAR(audio[13731], -0.07796242088, kTolerance);
+    CHECK_NEAR(audio[32105], 0.4747440219, kTolerance);
+    CHECK_NEAR(audio[58411], 0.1496711671, kTolerance);
+    CHECK_NEAR(audio[74613], 0.01017933711, kTolerance);
+    CHECK_NEAR(audio[74752], 0.2178352922, kTolerance);
+    CHECK_NEAR(audio[75147], -0.0004885454546, kTolerance);
 }
 
 ULTRA_TEST(everyAcknowledgedRungTakesTheFullAck) {
@@ -116,7 +116,7 @@ ULTRA_TEST(anAcksLengthIsItsLeadInSymbolsAndTail) {
     CHECK(candidate.rendered_samples == 42 * 1024 + 2048);
     CHECK(candidate.sync_to_end == 42 * 1024 + 1024);
     for (const auto& shape : {ackShapeFor(kNoRung), candidate}) {
-        const auto audio = renderAck(kWord, kKey, shape, kPeak);
+        const auto audio = renderAck(Band::Wide, kWord, kKey, shape, kPeak);
         CHECK(static_cast<SampleTime>(audio.size()) == shape.rendered_samples);
         CHECK(ackSyncOfAudioStart(0) + shape.sync_to_end == shape.rendered_samples);
     }
@@ -133,7 +133,7 @@ ULTRA_TEST(theSyncAndTheEndFollowFromTheAudiosStart) {
     CHECK(kSync + shape.sync_to_end == kAudioStart + shape.rendered_samples);
     // The rendered audio's sync really starts there: its first lead-in samples are quieter than
     // its sync's first symbol.
-    const std::vector<float> audio = renderAck(kWord, kKey, shape, kPeak);
+    const std::vector<float> audio = renderAck(Band::Wide, kWord, kKey, shape, kPeak);
     double lead = 0.0;
     double first = 0.0;
     for (std::size_t n = 0; n < kAckLeadSamples / 2; ++n)
@@ -147,7 +147,8 @@ ULTRA_TEST(anAckLeavesAtThePeak) {
     for (const auto& shape : {ackShapeFor(kNoRung), shortAckShape()}) {
         std::size_t delay = 0;
         double largest = 0.0;
-        for (const dsp::Complex& z : analyticOf(renderAck(kWord, kKey, shape, kPeak), delay))
+        for (const dsp::Complex& z :
+             analyticOf(renderAck(Band::Wide, kWord, kKey, shape, kPeak), delay))
             largest = std::max(largest, static_cast<double>(std::abs(z)));
         CHECK(std::abs(largest - kPeak) < 0.01 * kPeak);
     }
@@ -155,7 +156,7 @@ ULTRA_TEST(anAckLeavesAtThePeak) {
 
 ULTRA_TEST(anAckRoundTripsToItsWordUnderItsKey) {
     for (const auto& shape : {ackShapeFor(kNoRung), shortAckShape()}) {
-        const auto audio = renderAck(kWord, kKey, shape, kPeak);
+        const auto audio = renderAck(Band::Wide, kWord, kKey, shape, kPeak);
         const auto word = readBack(audio, shape.code, kKey);
         CHECK(word.has_value() && *word == kWord);
         CHECK(!readBack(audio, shape.code, kKey ^ 0x1U).has_value());

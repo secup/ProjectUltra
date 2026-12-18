@@ -19,6 +19,8 @@
 // replayed on the same audio with both station lists at cde692b5, then over 64 perturbations
 // on MSVC. Passes, not iterations (a pass's iterations move first);
 // the soft bits' sums match within kSoftTolerance.
+// The spread goldens' sums were re-pinned when tx's peak control padded its transform to a fast
+// length (its render moved 46-76 dB below the signal): the same decodes, passes and joins.
 
 #include <algorithm>
 #include <cmath>
@@ -220,8 +222,8 @@ ULTRA_TEST(goldenSpreadOnAwgn) {
     const Hearings actual =
         receive(frames(dataShape(1), 7100, 4), Air{.snr_db = -16.25, .seed = 4});
     checkGolden(actual, {.pins = {{true, 2, 1}, {true, {}, 1}, {true, 1, 1}, {true, 1, 1}},
-                         .information = 1.0827895826,
-                         .carrier_snr_db = 3.0341541520});
+                         .information = 1.0825553557,
+                         .carrier_snr_db = 2.9756967181});
 }
 
 // Rung 2's DATA frames (the spread modem, R3/7) at -13 dB AWGN, near its single decode's floor:
@@ -229,8 +231,8 @@ ULTRA_TEST(goldenSpreadOnAwgn) {
 ULTRA_TEST(goldenHalfSlotSpreadOnAwgn) {
     const Hearings actual = receive(frames(dataShape(2), 7200, 4), Air{.snr_db = -13.0, .seed = 1});
     checkGolden(actual, {.pins = {{false, 8, 1}, {false, 8, 1}, {true, 1, 1}, {true, 2, 1}},
-                         .information = 4.8066044912,
-                         .carrier_snr_db = 1.6635631088});
+                         .information = 4.8065777154,
+                         .carrier_snr_db = 1.6612799264});
 }
 
 // Rung 1's DATA frames (the spread modem) on ITU Good at -13.5 dB: three decode at once, the last
@@ -239,8 +241,8 @@ ULTRA_TEST(goldenSpreadOnGood) {
     const Hearings actual = receive(frames(dataShape(1), 7300, 4),
                                     Air{.snr_db = -13.5, .fading = sim::kItuGood, .seed = 2});
     checkGolden(actual, {.pins = {{true, 1, 1}, {true, 1, 1}, {true, 1, 1}, {false, 8, 1}},
-                         .information = 2.1095431272,
-                         .carrier_snr_db = 9.9019056153});
+                         .information = 2.1094235885,
+                         .carrier_snr_db = 9.8883931902});
 }
 
 // DQPSK R1/4 DATA frames at -4.25 dB AWGN, the other CFO's reading on each refused one: on one air
@@ -275,8 +277,8 @@ ULTRA_TEST(goldenPinnedAndJoinedSpread) {
         known.mask[b] = 0xFF;
     const Hearings actual = receive(sent, Air{.snr_db = -17.5, .seed = 1}, {known});
     checkGolden(actual, {.pins = {{false, 8, 1}, {true, 1, 2}},
-                         .information = 1.1071636153,
-                         .carrier_snr_db = -24.3412870697});
+                         .information = 1.1071750025,
+                         .carrier_snr_db = -24.3396819300});
 }
 
 }  // namespace ultra::rx

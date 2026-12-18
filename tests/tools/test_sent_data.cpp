@@ -30,13 +30,13 @@ constexpr RungCode kHigh{13};
 
 // One reported frame, at the renderer's actual offsets. Each burst sends the same range.
 void send(std::vector<CallTrace>& records, SampleTime start, RungCode rung) {
-    const auto data = rx::ofdmDataShape(engine::kDataOfdmGeometry, rung);
+    const auto data = rx::ofdmDataShape(phy::kWideOfdm, rung);
     CallTrace key{};
     key.kind = TraceKind::KeyedSpan;
     key.key = engine::TraceKey::Data;
     key.begin = start;
     key.scheduled = start;
-    key.at = start + engine::dataBurstSamples(rung, 1);
+    key.at = start + engine::dataBurstSamples(Band::Wide, rung, 1);
     records.push_back(key);
     CallTrace burst{};
     burst.kind = TraceKind::DataKeyDown;
@@ -57,11 +57,11 @@ void send(std::vector<CallTrace>& records, SampleTime start, RungCode rung) {
 }
 
 std::size_t payload(RungCode rung) {
-    return wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(rung)));
+    return wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(Band::Wide, rung)));
 }
 
 Ceilings limits() {
-    const auto bounds = ceilings(engine::kDataOfdmGeometry, kLow, 20);
+    const auto bounds = ceilings(phy::kWideOfdm, kLow, 20);
     if (!bounds) throw std::logic_error("test needs valid channel bounds");
     return *bounds;
 }
@@ -83,7 +83,7 @@ ULTRA_TEST(aCrossingUsesTheLayoutOfEachTransmittedRung) {
         const SampleTime start = records.back().at;
         send(records, start, code);
         records[4].count = 2;
-        const SampleTime end = start + engine::dataBurstSamples(code, 2);
+        const SampleTime end = start + engine::dataBurstSamples(Band::Wide, code, 2);
         records[3].at = records[4].at = records[5].at = end;
         auto repeat = records[5];
         repeat.slot = 1;
@@ -127,6 +127,37 @@ ULTRA_TEST(theCapacityFollowsEachSentRungAndStopsAtTheLastCompleteFrame) {
     for (std::size_t i = 3; i < records.size(); ++i)
         records[i].at = end - 1;
     CHECK(sentData(call, true, limits()).capacity_bytes == payload(kLow));
+}
+
+// The decoder can recover a frame cut short on air. Only a complete frame earns
+// capacity, and even a fully held byte range cannot prove a slot that never started.
+ULTRA_TEST(aStoppedMemberCanBeAcknowledgedWithoutEarningCapacity) {
+    std::vector<CallTrace> records;
+    send(records, 0, kLow);
+    std::vector<CallTrace> rx(3);
+    const AuditCall call{{records}, {rx}, 100, 60.0};
+    const auto frame = sentData(call, false, limits()).members.at(0);
+    const auto stop = frame.end - 1;
+    records[0].at = records[1].at = records[2].at = stop;
+    rx[0].kind = TraceKind::Accepted;
+    rx[0].at = stop + 1;
+    rx[0].length = records[2].length;
+    rx[1].kind = TraceKind::KeyedSpan;
+    rx[1].key = engine::TraceKey::Ack;
+    rx[1].begin = stop + 2;
+    rx[1].at = stop + 3;
+    rx[2].kind = TraceKind::AckSent;
+    rx[2].at = rx[1].at;
+    rx[2].word_set = true;
+    rx[2].word.group = 1;
+    const auto partial = sentData(call, false, limits());
+    CHECK(partial.members.empty() && partial.capacity_bytes == 0);
+    CHECK(!checkAcks(call, partial).false_ack_s);
+    --rx[0].length;
+    CHECK(checkAcks(call, partial).false_ack_s.has_value());
+    ++rx[0].length;
+    records[0].at = records[1].at = records[2].at = frame.begin;
+    CHECK(checkAcks(call, sentData(call, false, limits())).false_ack_s.has_value());
 }
 
 ULTRA_TEST(theShannonCheckUsesOriginalElapsedSecondsAndNoPartialDelivery) {

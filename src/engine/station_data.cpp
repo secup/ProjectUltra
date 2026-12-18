@@ -157,8 +157,10 @@ void StationCore::Impl::installSetups(SampleTime from) {
             continue;
         }
         data_rx = std::make_unique<DataReceiver>(
-            *setup, me, reducers.reducerFor(kDataOfdmGeometry),
-            OfdmRateSetup{.policy = settings.ofdm_rate, .scripted = settings.scripted_ofdm_wishes},
+            *setup, me, reducers.reducerFor(phy::ofdmOf(setup->band)),
+            RateSetup{.commands = settings.receiver_commands,
+                      .policy = settings.ofdm_rate,
+                      .scripted = settings.scripted_ofdm_wishes},
             readBudget(settings));
         ReceiverRequest next{};
         next.kind = ReceiverRequest::Kind::Expectation;
@@ -321,7 +323,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             key_down = keyDownAt(ack.not_before, take_until);
             std::vector<float> audio = tx::voxLeadIn(key_down.lead_in, settings.peak);
             const std::vector<float> ack_audio =
-                tx::renderAck(ack.word, ack.key, *ack.shape, settings.peak);
+                tx::renderAck(settings.band, ack.word, ack.key, *ack.shape, settings.peak);
             audio.insert(audio.end(), ack_audio.begin(), ack_audio.end());
             key_down.audio = std::make_unique<audio::KeyDownAudio>(std::move(audio));
             acks_due.pop_front();

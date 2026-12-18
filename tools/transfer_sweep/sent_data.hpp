@@ -30,8 +30,18 @@ struct SentMember {
     bool duplicate;  // all stream bytes acknowledged before the burst started
 };
 
+// A stop can leave the last played member incomplete and later slots silent.
+// All of them still reserve sequence numbers for the next burst.
+struct PlannedMember {
+    std::size_t burst;
+    std::size_t record;
+    SampleTime end;  // end of this member or the stop, whichever comes first
+    bool started;
+};
+
 struct SentData {
-    std::vector<SentMember> members;  // complete frames through the verdict, repeats included
+    std::vector<PlannedMember> planned;  // ACK history, including unplayed slots
+    std::vector<SentMember> members;     // complete frames through the verdict, repeats included
     std::size_t capacity_bytes = 0;
     bool over_capacity = false;
     bool over_shannon = false;

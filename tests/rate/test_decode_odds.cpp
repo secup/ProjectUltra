@@ -37,9 +37,11 @@ ULTRA_TEST(aReadingIsItsEventsEvidenceAtTheMarkedShape) {
     event.code = shape.code;
     event.evidence.bit_information = 0.42;
     event.evidence.carrier_snr_db = 7.5;
+    event.evidence.channel_snr_db = 3.5;
     const std::optional<FrameReading> reading = readingOf(event, RungCode{2});
     CHECK(reading && reading->rung == RungCode{2} && reading->decoded);
     CHECK(reading && reading->bit_information == 0.42 && reading->carrier_snr_db == 7.5);
+    CHECK(reading && reading->chirp_snr_db == 3.5);
     event.kind = rx::RxEventKind::FrameFailed;
     const std::optional<FrameReading> failed = readingOf(event, RungCode{2});
     CHECK(failed && !failed->decoded);
@@ -104,6 +106,42 @@ ULTRA_TEST(anotherScaleReadsTheCarrierSnrThroughThePairsShift) {
         }
     }
     CHECK(pairs > 0);
+}
+
+// A pair without a carrier shift reads the frame's chirp through kChirpShiftDb: a spread frame
+// whose chirp reads an OFDM rung's carrier x50 less the chirp's shift decodes there half the time,
+// at every OFDM rung, whatever its saturated carrier SNR; without a chirp, never. An OFDM member
+// never crosses by a chirp (it has none), and a pair with a carrier shift reads the carrier SNR
+// whatever the chirp says.
+ULTRA_TEST(aPairWithoutACarrierShiftReadsTheChirp) {
+    for (const RungCode to : kOfdmRungCodes) {
+        const std::optional<DecodeCurve> curve = carrierCurve(to);
+        const std::optional<CarrierScale> scale = carrierScale(to);
+        CHECK(curve && scale);
+        if (!curve || !scale) continue;
+        const std::optional<double> chirp = chirpShiftDb(*scale);
+        CHECK(chirp.has_value() && !carrierShiftDb(kSpreadScale, *scale));
+        if (!chirp) continue;
+        FrameReading spread = readAt(2, 0.9, 30.0);
+        spread.chirp_snr_db = curve->x50 - *chirp;
+        CHECK_NEAR(decodeOdds(spread, to), 0.5, 1e-9);
+        spread.chirp_snr_db = std::numeric_limits<double>::quiet_NaN();
+        CHECK(decodeOdds(spread, to) == 0.0);
+    }
+    FrameReading member = readAt(4, 0.9, 30.0);
+    member.chirp_snr_db = 30.0;
+    CHECK(decodeOdds(member, RungCode{3}) == 0.0);
+    const RungCode four = kOfdmRungCodes.front();
+    const std::optional<CarrierScale> scale = carrierScale(four);
+    const std::optional<DecodeCurve> curve = carrierCurve(four);
+    CHECK(scale && curve);
+    if (!scale || !curve) return;
+    const std::optional<double> across = carrierShiftDb(kDqpskScale, *scale);
+    CHECK(across.has_value());
+    if (!across) return;
+    FrameReading dqpsk = readAt(3, 0.9, 5.0);
+    dqpsk.chirp_snr_db = -40.0;
+    CHECK_NEAR(decodeOdds(dqpsk, four), curve->at(5.0 + *across), 1e-12);
 }
 
 // A shift is keyed by scale, as rate_curves.py pools a scale's frames: a robust modulation's

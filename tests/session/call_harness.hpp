@@ -92,10 +92,10 @@ inline OnAir airOf(const tx::TxJob& job, SampleTime start, std::uint32_t key) {
     }
     air.modulation = f.modulation;
     air.start = start;
-    air.first_end = start + tx::robustFrameSamples(f.modulation, f.air_bits);
+    air.first_end = start + tx::robustFrameSamples(job.band, f.modulation, f.air_bits);
     air.end = start;
     for (const tx::TxFrame& each : job.frames)
-        air.end += tx::robustFrameSamples(each.modulation, each.air_bits);
+        air.end += tx::robustFrameSamples(job.band, each.modulation, each.air_bits);
     for (std::size_t i = 1; i < job.frames.size(); ++i) {
         const tx::TxFrame& behind = job.frames[i];
         const auto frame =

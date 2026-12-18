@@ -29,8 +29,13 @@ bool sameBytes(const CallTrace& a, const CallTrace& b) {
 // Index by the sender's unwrapped seq, so neither a group wrap nor a repeated slot
 // can give one mask bit two byte ranges.
 struct Epoch {
+    struct Frame {
+        const CallTrace* member;
+        bool started;
+    };
+
     std::size_t first = 0;
-    std::vector<const CallTrace*> frames;
+    std::vector<Frame> frames;
     std::size_t proved = 0;  // cumulative prefix already checked against a smaller accepted union
 
     bool check(const wire::AckWord& word, const FileCoverage& held,
@@ -43,8 +48,8 @@ struct Epoch {
         const auto behind = (first + frames.size() + kGroups - word.group) % kGroups;
         if (behind > frames.size()) return false;
         const auto next = frames.size() - behind;
-        const auto accepted = [&held](const CallTrace* frame) {
-            return held.holds(frame->offset, frame->length);
+        const auto accepted = [&held](const Frame& frame) {
+            return frame.started && held.holds(frame.member->offset, frame.member->length);
         };
         for (std::size_t i = proved; i < next; ++i)
             if (!accepted(frames[i])) return false;
@@ -61,7 +66,7 @@ struct Epoch {
             return bit < wire::kAckMaskBits && ((word.frame_mask >> bit) & 1U) != 0;
         };
         for (std::size_t i = 0; i < frames.size() && !newly.empty(); ++i) {
-            if (claimed(i) && sameBytes(*frames[i], newly.front())) newly = newly.subspan(1);
+            if (claimed(i) && sameBytes(*frames[i].member, newly.front())) newly = newly.subspan(1);
         }
         return newly.empty();
     }
@@ -72,7 +77,7 @@ struct History {
     std::uint8_t current = engine::kTraceUnsetEpoch;
     std::size_t next = 0;
 
-    void add(const CallTrace& burst, const CallTrace& member) {
+    void add(const CallTrace& burst, const CallTrace& member, bool started) {
         auto& epoch = epochs.at(burst.epoch);
         if (current != burst.epoch) {
             current = burst.epoch;
@@ -80,12 +85,17 @@ struct History {
             epoch.first = next;
         }
         if (member.seq == next) {
-            epoch.frames.push_back(&member);
+            epoch.frames.push_back({&member, started});
             ++next;
-        } else if (member.seq < epoch.first || member.seq > next ||
-                   !sameBytes(*epoch.frames.at(member.seq - epoch.first), member)) {
-            throw std::invalid_argument("ambiguous sent sequence");
+            return;
         }
+        if (member.seq < epoch.first || member.seq > next)
+            throw std::invalid_argument("ambiguous sent sequence");
+        auto& frame = epoch.frames.at(member.seq - epoch.first);
+        if (!sameBytes(*frame.member, member))
+            throw std::invalid_argument("ambiguous sent sequence");
+        // A repeat may be the first attempt to reach the air, or itself be stopped.
+        frame.started = frame.started || started;
     }
 };
 
@@ -172,10 +182,11 @@ AckChecks checkAcks(const AuditCall& call, const SentData& data) {
     for (std::size_t i = 0; i < result.claims.size(); ++i) {
         auto& claim = result.claims[i];
         const double start = airSeconds(claim.begin, call.receiver.clock_ppm);
-        while (member < data.members.size() &&
-               airSeconds(data.members[member].end, call.sender.clock_ppm) <= start) {
-            const auto& slot = data.members[member++];
-            sent.add(call.sender.records[slot.burst], call.sender.records[slot.record]);
+        while (member < data.planned.size() &&
+               airSeconds(data.planned[member].end, call.sender.clock_ppm) <= start) {
+            const auto& slot = data.planned[member++];
+            sent.add(call.sender.records[slot.burst], call.sender.records[slot.record],
+                     slot.started);
         }
         while (read < claim.record && call.receiver.records[read].at < claim.begin) {
             const auto& row = call.receiver.records[read++];

@@ -22,8 +22,9 @@ namespace {
 // ends its transfer, so only an answer from before the hang-up can have restarted it. Such an
 // answer starts within a burst of the hang-up (one already committed keys after the burst it
 // answers); the timer then runs 180 s, and the last burst the sender began before giving up ends
-// within the longest burst after it, decided within one more.
-constexpr SampleTime kClosingLifetime = kLinkLostSamples + 3 * kMaxBurstSamples;
+// within the longest key-down after it, decided within one more. Wall time: each key-down counts
+// its lead as well as its burst (kMaxKeyDownSpanSamples).
+constexpr SampleTime kClosingLifetime = kLinkLostSamples + 3 * kMaxKeyDownSpanSamples;
 
 }  // namespace
 
@@ -72,8 +73,7 @@ bool StationCore::Impl::closingHeard(const session::Heard& heard) {
     if (!std::holds_alternative<wire::Disconnect>(frame.body) || frame.seq != closing_seq)
         return true;
     // The peer's Ident follows its Disconnect on the same key-down.
-    const SampleTime heard_end =
-        session::CallControl::disconnectKeyDownEnd(heard.start + heard.samples);
+    const SampleTime heard_end = calls->disconnectKeyDownEnd(heard.start + heard.samples);
     calls->dropDisconnect();
     calls->holdJobsUntil(link::replyNotBefore(heard_end, data_rx->timing().peer_deaf_after));
     endClosing();

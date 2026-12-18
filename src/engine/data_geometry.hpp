@@ -7,46 +7,62 @@
 #include <cstddef>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "link/turns.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/robust_receiver.hpp"
 #include "tx/ack_tx.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
 
-// The longest burst a sender keys: 19 s (912,000 samples), v1's continuous key-down bound, kept
-// as the PA duty limit until measured (docs/design/link.md, Window).
+// The longest burst a sender renders: 19 s (912,000 samples), v1's continuous key-down bound,
+// kept until measured (docs/design/link.md, Window). The nominal rendered burst that sets the
+// window, protocol geometry the same at both ends: not a bound on the PA's on-time, which a
+// station's lead (a render wait's tone) lengthens and the duty meter reads against the operator's
+// rating (engine.md, Duty).
 inline constexpr SampleTime kMaxBurstSamples = 912'000;
 
-// The geometry an OFDM data rung runs on: wideband until a call can be 500 Hz (M5 S6).
-inline constexpr const phy::OfdmGeometry& kDataOfdmGeometry = phy::kWideOfdm;
+// The longest wall span of one key-down a peer can take: its lead (a VOX attack, a render wait),
+// which the answer envelope bounds (wire::kMaxAnswerLateness), then the longest burst. A timer that
+// waits on the peer in wall time counts this, not kMaxBurstSamples.
+inline constexpr SampleTime kMaxKeyDownSpanSamples = wire::kMaxAnswerLateness + kMaxBurstSamples;
+
+// Every function below reads a rung on the call's band (session::DataSetup::band): an OFDM rung
+// on phy::ofdmOf(band), a robust one after its band's chirp. The robust modems are wideband only
+// so far: a robust rung is read on Band::Wide only (engine.md, The 500 Hz call).
+
+// Whether a call on `band` carries data at `rung`: every rung wideband; at 500 Hz the OFDM rungs
+// (the narrow robust family is not built).
+bool bandCarries(Band band, RungCode rung);
 
 // A data block's bytes at `rung` (wire's sealed block, header and CRC included): rx::kDataInfoBits
 // on every robust rung, rx::ofdmDataShape's code on an OFDM rung. A frame cut for one rung goes as
 // it is at any rung with the same block.
-std::size_t dataBlockBytes(RungCode rung);
+std::size_t dataBlockBytes(Band band, RungCode rung);
 
 // A burst of `members` data frames at `rung` as rendered, on the sender's clock: robust, one
 // chirp, every member, peak control's tail (tx::robustBurstSamples of rx::robustDataShape); OFDM,
 // tx::ofdmBurstLayout's total (the band filter's precursor, the anchor, the members, its tail).
-SampleTime dataBurstSamples(RungCode rung, std::size_t members);
+SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members);
 
 // A full burst at `rung` from its chirp's first sample to its rendered end: what a receiver that
 // heard the chirp keys the ACK from. A robust burst starts with its chirp; an OFDM burst's
 // precursor (tx::OfdmBurstLayout::lead) comes before it.
-SampleTime chirpToEndSamples(RungCode rung);
+SampleTime chirpToEndSamples(Band band, RungCode rung);
 
 // link's window at `rung`: the largest W <= link::kMaxWindow whose burst stays within
-// kMaxBurstSamples (at least 1).
-std::size_t dataWindow(RungCode rung);
+// kMaxBurstSamples, the same at both ends (it reads no station's keying). A rung the band carries
+// fits one member, so the window is at least 1.
+std::size_t dataWindow(Band band, RungCode rung);
 
 // A full burst at `rung`: dataBurstSamples at dataWindow.
-SampleTime fullBurstSamples(RungCode rung);
+SampleTime fullBurstSamples(Band band, RungCode rung);
 
 // The receiver's expectation of a burst at a robust `rung`: its data shape and window.
-rx::BurstExpectation burstExpectation(RungCode rung);
+rx::BurstExpectation burstExpectation(Band band, RungCode rung);
 
 // How many of `candidates` frames to render ahead while a burst of `air` samples is on the air,
 // at `frame_render_bound` per frame (StationSettings): the head first, then members, all done
@@ -59,7 +75,7 @@ std::size_t framesRenderedAhead(SampleTime air, SampleTime frame_render_bound,
 // commander's highest named rung) or a rung below. Only when every such rung shares one ACK shape
 // and one chirp-to-end does the reply key from the sender's true end in the length it listens
 // for; nullptr otherwise, and the burst goes unanswered (link.md, The reply must fit).
-const tx::AckShape* unprovenAckShape(RungCode highest);
+const tx::AckShape* unprovenAckShape(Band band, RungCode highest);
 
 // A turn at `rung`: the burst, then the later of two waits that overlap (Codex on
 // v2-engine-data): the ACK sender ready for the next burst (the data sender's deaf-after and the
@@ -67,11 +83,13 @@ const tx::AckShape* unprovenAckShape(RungCode highest);
 // ACK's sync may start anywhere in its window, so the decision waits for the latest one's end;
 // rx's decision lag, a few ms, is left out). Deaf-afters as announced: `sender` the data sender's,
 // `acker` the ACK sender's.
-SampleTime turnSamples(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after);
+SampleTime turnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
+                       SampleTime acker_deaf_after);
 // A rung's full rate, every rung's on one scale (rate.md, The crossing and the connect pick): the
 // stream bytes a full burst carries (its window of frames, each its block's capacity) over one
 // turn, in file bytes per second. Both rate controllers and the short call's pick read it, so a
 // robust and an OFDM rung compare without a conversion.
-double fullRate(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after);
+double fullRate(Band band, RungCode rung, SampleTime sender_deaf_after,
+                SampleTime acker_deaf_after);
 
 }  // namespace ultra::engine

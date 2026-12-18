@@ -135,7 +135,7 @@ ULTRA_TEST(aDisconnectCarriesItsSendersIdent) {
     CHECK(bye.idents_behind.size() == 1);
     CHECK(!bye.idents_behind.empty() &&
           isIdent(bye.idents_behind[0], "VE2ABC", callsignOf("W1AW")));
-    CHECK(bye.end - bye.start > CallControl::longFrameSamples());
+    CHECK(bye.end - bye.start > CallControl::longFrameSamples(Band::Wide));
 }
 
 // The station that hears the Disconnect identifies once the closer hears again after its Ident -
@@ -154,7 +154,7 @@ ULTRA_TEST(theStationHearingADisconnectIdentifiesIfItKeyedSince) {
         if (!ident) continue;
         CHECK(isIdent(ident->frame, "W1AW", callsignOf("VE2ABC")));
         // The closer's Ident follows its Disconnect: B waits until A hears again after both.
-        CHECK(CallControl::disconnectKeyDownEnd(bye.first_end) == bye.end);
+        CHECK(c.b.control.disconnectKeyDownEnd(bye.first_end) == bye.end);
         CHECK(ident->start >= bye.end + kDeafAfter);
     }
 }
@@ -184,14 +184,14 @@ ULTRA_TEST(aDisconnectCutShortKeysItsIdentAgainOnce) {
     const SampleTime cut = c.ack.end + 300'000;
     // The Disconnect was heard. Its peer still waits out the promised Ident before returning
     // its own. The retry must leave room for that entire turn.
-    const SampleTime planned = CallControl::disconnectKeyDownEnd(cut - 12'000);
+    const SampleTime planned = c.b.control.disconnectKeyDownEnd(cut - 12'000);
     c.a.control.sent(Sent{
         .frame_end = cut, .hears_again = cut + kDeafAfter, .whole = false, .planned_end = planned});
     const auto next = c.a.control.nextJob();
     CHECK(next && next->kind == ControlJob::Ident);
     const auto window = link::replyWindow(planned, kDeafAfter, kReplySlack);
     const SampleTime free =
-        link::afterLatestAnswer(window, CallControl::longFrameSamples(), kMaxDeafAfter);
+        link::afterLatestAnswer(window, CallControl::longFrameSamples(Band::Wide), kMaxDeafAfter);
     CHECK(c.a.control.nextJobAt() == free);
     const auto retry = c.a.control.takeJob();
     CHECK(retry && retry->not_before == free);
@@ -206,7 +206,7 @@ ULTRA_TEST(aRedialLeavesThePreviousConnectItsAnswerTurn) {
         Station a = stationOf("VE2ABC", 1);
         a.control.call(callsignOf("W1AW"));
         CHECK(a.control.takeJob().has_value());
-        const SampleTime end = CallControl::longFrameSamples();
+        const SampleTime end = CallControl::longFrameSamples(Band::Wide);
         const Sent sent{end, end + kDeafAfter};
         if (!early) a.control.sent(sent);
         a.control.hangUp();
@@ -228,13 +228,13 @@ ULTRA_TEST(anIdentFromAHashTwinDoesNotRenewTheCall) {
     wire::ControlFrame frame{c.ack.frame.seq, c.b.hash, c.a.hash,
                              wire::Ident{twin, callsignOf("VE2ABC")}};
     const SampleTime start = c.ack.end + kDeafAfter;
-    c.a.control.heard(Heard{frame, start, CallControl::longFrameSamples()});
+    c.a.control.heard(Heard{frame, start, CallControl::longFrameSamples(Band::Wide)});
     CHECK(c.a.control.lastPeerStart() == c.ack.start);
     frame.body = wire::Ident{callsignOf("W1AW"), callsignOf("K1ABC")};
-    c.a.control.heard(Heard{frame, start, CallControl::longFrameSamples()});
+    c.a.control.heard(Heard{frame, start, CallControl::longFrameSamples(Band::Wide)});
     CHECK(c.a.control.lastPeerStart() == c.ack.start);
     frame.body = wire::Ident{callsignOf("W1AW"), callsignOf("VE2ABC")};
-    c.a.control.heard(Heard{frame, start, CallControl::longFrameSamples()});
+    c.a.control.heard(Heard{frame, start, CallControl::longFrameSamples(Band::Wide)});
     CHECK(c.a.control.lastPeerStart() == start);
 }
 

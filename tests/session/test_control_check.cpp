@@ -129,8 +129,8 @@ ULTRA_TEST(bothShortFramesDecodeOnEitherSelectedCode) {
             const auto encoded = tx::controlTxFrame(frame, kControl, choice, meKey());
             CHECK(selected && encoded);
             if (!selected || !encoded) continue;
-            const auto signal =
-                tx::robustFrame(kControl, encoded->air, encoded->air_bits, rx::test::kPeak);
+            const auto signal = tx::robustFrame(Band::Wide, kControl, encoded->air,
+                                                encoded->air_bits, rx::test::kPeak);
             std::vector<float> audio(static_cast<std::size_t>(kSampleRateHz), 0.0F);
             audio.insert(audio.end(), signal.begin(), signal.end());
             const auto heard = rx::test::overTheAir(std::move(audio), {.snr_db = 30.0});
@@ -320,10 +320,10 @@ void checkTwinContact(const char* listener, const char* caller, bool awaiting_re
     CHECK(frame.has_value());
     if (!frame) return;
     const auto start = b.ready + kReplyGuard;
-    b.control.heard({*frame, start, CallControl::longFrameSamples()});
+    b.control.heard({*frame, start, CallControl::longFrameSamples(Band::Wide)});
     CHECK(b.control.state() == state && b.control.acceptanceCode() == code);
     CHECK(b.control.lastPeerStart() == last && b.control.identifications() == 0);
-    const auto end = start + CallControl::longFrameSamples();
+    const auto end = start + CallControl::longFrameSamples(Band::Wide);
     CHECK(!b.transmit(end, b.hash));
     CHECK(!b.control.takeSetup());
     CHECK(!b.control.takeEvent());

@@ -53,7 +53,7 @@ StationSettings slowCaller() {
 }
 
 std::size_t payload(RungCode rung) {
-    return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung)));
+    return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, rung)));
 }
 
 // A key-down at a time: while one station keys, the peer has nothing to send.
@@ -144,21 +144,21 @@ struct Stream {
     std::size_t receiver_next = 0;
 
     bool inspect(const Turn& turn, std::span<const rx::RxEvent> frames) {
-        const std::size_t slots = dataWindow(turn.sent);
+        const std::size_t slots = dataWindow(Band::Wide, turn.sent);
         if (frames.size() != slots + 1 || !frames.front().descriptor) return false;
         const auto& head = *frames.front().descriptor;
         CHECK(frames.front().evidence.chirp_order == sync::ChirpOrder::UpDown);
         CHECK(head.rung == turn.sent && head.move_epoch == turn.epoch);
         CHECK(head.frames == slots);
         // Every change here follows exactly one window of fresh seqs in that epoch.
-        const std::size_t origin = turn.epoch * dataWindow(kFirst);
+        const std::size_t origin = turn.epoch * dataWindow(Band::Wide, kFirst);
         CHECK(head.window_base == origin);
         const std::size_t first = std::max(origin, next);
         const std::size_t capacity = payload(turn.sent);
         for (std::size_t i = 0; i < slots; ++i) {
             const auto& event = frames[i + 1];
             if (event.kind != rx::RxEventKind::FrameDecoded ||
-                event.info.size() != dataBlockBytes(turn.sent))
+                event.info.size() != dataBlockBytes(Band::Wide, turn.sent))
                 return false;
             std::vector<std::uint8_t> content(wire::contentBytes(event.info.size()));
             wire::openInfoBlock(event.info, content);
@@ -185,8 +185,8 @@ struct Transfer {
     Air air{0, 1003, 1004};
     // One full window on the initial rung, then two at the new capacity.
     std::vector<std::uint8_t> file =
-        fileOf(dataWindow(kFirst) * payload(kFirst) + 2 * dataWindow(kUp) * payload(kUp) -
-                   link::kFileHeaderBytes,
+        fileOf(dataWindow(Band::Wide, kFirst) * payload(kFirst) +
+                   2 * dataWindow(Band::Wide, kUp) * payload(kUp) - link::kFileHeaderBytes,
                1005);
 
     bool start() {
@@ -196,9 +196,10 @@ struct Transfer {
 
     bool burst(const Turn& turn) {
         if (!nextKey(a, b, air.noise_a)) return false;
-        const auto shape = rx::ofdmDataShape(kDataOfdmGeometry, turn.sent);
+        const auto shape = rx::ofdmDataShape(phy::kWideOfdm, turn.sent);
         if (!shape) return false;
-        const auto layout = tx::ofdmBurstLayout(shape->shape, dataWindow(turn.sent), true);
+        const auto layout =
+            tx::ofdmBurstLayout(shape->shape, dataWindow(Band::Wide, turn.sent), true);
         const SampleTime end = a.sent_at.back();
         const SampleTime start = end - static_cast<SampleTime>(layout.total);
         if (start < kSecond || end > static_cast<SampleTime>(a.air.size())) return false;
@@ -222,7 +223,7 @@ struct Transfer {
         constexpr SampleTime kTenMs = kSecond / 100;
         const SampleTime announced = (bound + kTenMs - 1) / kTenMs * kTenMs;
         const SampleTime chirp = head.evidence.start - b.keying.input_latency;
-        const double span = static_cast<double>(chirpToEndSamples(rung));
+        const double span = static_cast<double>(chirpToEndSamples(Band::Wide, rung));
         const SampleTime end = chirp + std::llround(span * head.evidence.clock_ratio);
         CHECK(start == link::replyNotBefore(end, announced));
         CHECK(start >= a.core.now() - a.keying.input_latency);
@@ -231,8 +232,8 @@ struct Transfer {
     bool answer(const Turn& turn) {
         const auto before = b.frames_heard.size();
         if (!nextKey(b, a, air.noise_b)) return false;
-        CHECK(b.frames_heard.size() == before + 1 + dataWindow(turn.sent));
-        if (b.frames_heard.size() != before + 1 + dataWindow(turn.sent)) return false;
+        CHECK(b.frames_heard.size() == before + 1 + dataWindow(Band::Wide, turn.sent));
+        if (b.frames_heard.size() != before + 1 + dataWindow(Band::Wide, turn.sent)) return false;
         const auto& head = b.frames_heard[before];
         CHECK(head.frame_kind == rx::RxEventKind::DescriptorDecoded);
         const SampleTime end = b.sent_at.back();
@@ -246,20 +247,21 @@ struct Transfer {
         auto word = readAck(audio, key);
         CHECK(word.has_value());
         if (!word || word->type != wire::AckType::Ack) return false;
-        CHECK(std::ranges::equal(
-            audio, tx::renderAck(*word, key, tx::ackShapeFor(kNoRung), call.peer.peak)));
+        CHECK(std::ranges::equal(audio, tx::renderAck(Band::Wide, *word, key,
+                                                      tx::ackShapeFor(kNoRung), call.peer.peak)));
         CHECK(word->move_epoch == turn.epoch && word->frame_mask == 0);
         if (turn.lose_members) {
             // B adopted the epoch from the descriptor; on the air its word becomes one that
             // confirms nothing (the old epoch, its next, no member), as a lost burst's would.
-            CHECK(word->group == ((turn.epoch * dataWindow(kFirst)) & 0x3FU));
+            CHECK(word->group == ((turn.epoch * dataWindow(Band::Wide, kFirst)) & 0x3FU));
             word->move_epoch = 0;
             word->group = stream.receiver_next & 0x3FU;
         } else {
             CHECK(word->group == (stream.receiver_next & 0x3FU));
         }
         word->rung = turn.command;
-        const auto reply = tx::renderAck(*word, key, tx::ackShapeFor(kNoRung), call.peer.peak);
+        const auto reply =
+            tx::renderAck(Band::Wide, *word, key, tx::ackShapeFor(kNoRung), call.peer.peak);
         if (reply.size() != audio.size()) return false;
         std::ranges::copy(reply, audio.begin());
         if (turn.lose_ack) std::ranges::fill(audio, 0.0F);

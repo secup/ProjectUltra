@@ -128,7 +128,7 @@ struct Watch {
         sent = sent || event.kind == StationEventKind::FileSent;
         if (event.kind == StationEventKind::Connected && connected < 0) connected = event.at;
         if (event.kind == StationEventKind::FrameSent && event.data_frames > 0 && first_burst < 0)
-            first_burst = event.at - fullBurstSamples(kRung);
+            first_burst = event.at - fullBurstSamples(Band::Wide, kRung);
     }
 
     void heard(const StationEvent& event) {
@@ -150,7 +150,7 @@ bool meetsItsDeclarations(const std::vector<std::uint8_t>& file) {
     StationSettings sender = threaded("VE2ABC", configs[0], 1);
     StationSettings receiver = threaded("W1AW", configs[1], 2);
     tx::OfdmRenderCache cache(kPeak);
-    tx::OfdmJobFeed feed(ofdmJob(kRung, dataWindow(kRung), 7), cache);
+    tx::OfdmJobFeed feed(ofdmJob(kRung, dataWindow(Band::Wide, kRung), 7), cache);
     std::chrono::duration<double> slowest{0.0};
     while (!feed.done()) {
         const auto began = std::chrono::steady_clock::now();
@@ -272,7 +272,7 @@ ULTRA_ISOLATED_TEST(aThreadedStallStopsOneBurstAndTheStationLearnsItInRealTime) 
     // B heard no descriptor of the stopped burst; every burst it heard went whole.
     CHECK(!run.watch.members.empty());
     for (const std::size_t m : run.watch.members)
-        CHECK(m == dataWindow(kRung));
+        CHECK(m == dataWindow(Band::Wide, kRung));
     CHECK(run.underruns == 0 && run.dropped == 0);
     checkLateKeys(run.watch);
 }
@@ -296,7 +296,7 @@ ULTRA_ISOLATED_TEST(aStalledLaterMemberLeavesTheBurstOnTime) {
     CHECK(run.watch.bounds.front() == declared);
     CHECK(!run.watch.members.empty());
     for (const std::size_t m : run.watch.members)
-        CHECK(m == dataWindow(kRung));
+        CHECK(m == dataWindow(Band::Wide, kRung));
     CHECK(run.underruns == 0 && run.dropped == 0);
     checkLateKeys(run.watch);
 }

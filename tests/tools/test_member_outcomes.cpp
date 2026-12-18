@@ -7,6 +7,9 @@
 
 #include "base/rung.hpp"
 #include "check.hpp"
+#include "sim/if_filter.hpp"
+#include "sim/random.hpp"
+#include "sim/receiver.hpp"
 #include "sim/transmitter.hpp"
 #include "sweep_common/stations.hpp"
 #include "transfer_sweep/air_timeline.hpp"
@@ -249,17 +252,26 @@ ULTRA_TEST(theRadiosMoveTheChirpMatchButNeverTheTransmittedFrame) {
     std::array stations{stationConfig(radios, -1), stationConfig(radios, 1)};
     stations[1].card.output_latency_samples = 2400;
     stations[0].card.period_samples = 240;
-    const sim::PairConfig paths[]{{.from = 1, .to = 0, .snr_db = 25}};
+    // Only A filters its input. Reversing the path must miss the match.
+    stations[0].receiver.if_filter = sim::IfFilter::design({.low_hz = 100, .high_hz = 2900});
+    const sim::PairConfig paths[]{{.from = 1, .to = 0, .snr_db = 25},
+                                  {.from = 0, .to = 1, .snr_db = 25}};
     const sim::Air air(stations, paths, clients, 1001);
     const auto delay = radioDelay(air, 1, 0);
     const sim::Transmitter tx(stations[1].transmitter);
-    CHECK(delay == static_cast<SampleTime>(tx.latencySamples()));
+    const sim::Receiver rx(stations[0].receiver, sim::Random(1001));
+    const auto expected = static_cast<SampleTime>(tx.latencySamples() + rx.latencySamples());
+    CHECK(static_cast<SampleTime>(rx.latencySamples()) > wire::kReplyGuard);
+    CHECK(delay == expected);
+    const auto reverse = radioDelay(air, 0, 1);
+    CHECK(reverse == static_cast<SampleTime>(tx.latencySamples()));
     Link link;
     link.send(0, 1);
-    link.read(delay + 1200, 0, TraceRead::Decoded);
-    link.accept(delay + 1200, 9);
-    link.settle(delay, 1);
+    link.read(expected + 1200, 0, TraceRead::Decoded);
+    link.accept(expected + 1200, 9);
+    link.settle(expected, 1);
     const AuditCall call{{link.sender, 50}, {link.receiver, -50}, 100, 1};
+    CHECK(memberOutcomes(call, link.data, reverse).unpaired_reads == 1);
     const auto result = memberOutcomes(call, link.data, delay);
     CHECK(result.unpaired_reads == 0 && result.unpaired_acceptances == 0);
     CHECK(result.members.at(0).use(false) == MemberUse::Useful);

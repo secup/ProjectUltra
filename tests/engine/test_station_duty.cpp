@@ -112,7 +112,7 @@ ULTRA_TEST(aKeyDownPastTheLimitsLongestIsReported) {
         tx::robustFrameSamples(
             tx::kControlModulation,
             tx::controlCode(tx::kControlModulation, wire::kShortContentBytes).air_bits) +
-        session::CallControl::longFrameSamples();
+        session::CallControl::longFrameSamples(Band::Wide);
     CHECK(closing > SampleTime{10} * 48'000);
     CHECK(limited.data_bursts > 1 && limited.too_long == limited.data_bursts + 1);
     CHECK(limited.exceeded == 0);

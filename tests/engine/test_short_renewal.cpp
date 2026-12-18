@@ -66,7 +66,7 @@ ULTRA_TEST(aLostShortConnectAckIdentifiesTheRenewedCall) {
     CHECK(b.identified[0].at < renewed.at);
 
     // A keys the signature, ShortConnect, Connect, one full window of DATA, then Disconnect.
-    const auto window = static_cast<std::uint32_t>(dataWindow(renewed.data_rung));
+    const auto window = static_cast<std::uint32_t>(dataWindow(Band::Wide, renewed.data_rung));
     CHECK((a.data_frames_sent == std::vector<std::uint32_t>{0, 0, 0, window, 0}));
     CHECK(std::ranges::all_of(b.data_frames_sent, [](std::uint32_t n) { return n == 0; }));
     CHECK(a.count(Kind::FileSent) == 1 && b.count(Kind::FileReceived) == 1);

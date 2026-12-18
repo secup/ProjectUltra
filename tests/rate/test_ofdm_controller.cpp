@@ -321,8 +321,10 @@ namespace ultra::rate {
 // Below rung 4 the OFDM side weighs the robust rungs from each member's carrier SNR (rate.md, The
 // crossing and the connect pick): a burst nothing OFDM would carry, whose members' LTS reads spread
 // R3/7 six widths over its x50 through the rung's shift, drops across to spread; DQPSK, which no
-// OFDM reading reaches (the held-out check refused the pair), reads nothing. The same burst without
-// a carrier SNR (no LTS heard) never drops: no evidence is never a drop.
+// OFDM reading reaches (the held-out check refused the pair), reads nothing. A member whose LTS the
+// meter reads none (below its resolution) casts no vote across, so half the members without one
+// leave spread's odds as they were; the burst with none at all, alone, never drops: no evidence is
+// never a drop.
 ULTRA_TEST(aDeadOfdmBurstDropsAcrossOnItsCarrierSnr) {
     const RungCode four = kOfdmRungCodes.front();
     const std::optional<CarrierScale> scale = carrierScale(four);
@@ -344,10 +346,52 @@ ULTRA_TEST(aDeadOfdmBurstDropsAcrossOnItsCarrierSnr) {
                    spread->carrier_snr_db.at(carrier + *shift),
                1e-9);
     CHECK(controller.expected(RungCode{3}) == 0.0);
+    auto halved = controllerFor(config(four));
+    Burst half(four, -20.0, false);
+    for (std::size_t i = 0; i < half.slots.size(); i += 2)
+        half.slots[i].carrier_snr_db = carrier;
+    CHECK(halved.burst(half.view) == wish);
+    CHECK_NEAR(halved.expected(RungCode{2}), controller.expected(RungCode{2}), 1e-9);
     auto blind = controllerFor(config(four));
     const Burst unheard(four, -20.0, false);
     CHECK(blind.burst(unheard.view) == kNoRung);
     CHECK(blind.expected(RungCode{3}) == 0.0);
+}
+
+// A burst whose members' LTS all read none adds no robust evidence of its own (Codex on #347): it
+// counts 0 at the robust rungs in the window's mean, so alone it never drops, but after a burst
+// with one robust vote the window still holds that vote, halved, and the wish stands. One reading
+// among thirteen members carries the burst's robust odds; announced members rx never reported count
+// 0: one read member of three announced reads a third.
+ULTRA_TEST(aBurstWithoutAReadingAddsNoRobustEvidence) {
+    const RungCode four = kOfdmRungCodes.front();
+    const std::optional<CarrierScale> scale = carrierScale(four);
+    const std::optional<RobustCurves> spread = robustCurves(RungCode{2});
+    CHECK(scale && spread);
+    if (!scale || !spread) return;
+    const std::optional<double> shift = carrierShiftDb(*scale, kSpreadScale);
+    CHECK(shift.has_value());
+    if (!shift) return;
+    const double carrier = spread->carrier_snr_db.x50 + 6.0 * spread->carrier_snr_db.width - *shift;
+    const double one = config(four).full_rate[ladderIndex(RungCode{2})] *
+                       spread->carrier_snr_db.at(carrier + *shift);
+    auto controller = controllerFor(config(four));
+    Burst voted(four, -20.0, false);
+    voted.slots.front().carrier_snr_db = carrier;
+    const RungCode wish = controller.burst(voted.view);
+    CHECK(wish.value >= 1 && wish.value <= 2);
+    CHECK_NEAR(controller.expected(RungCode{2}), one, 1e-9);
+    const Burst blind(four, -20.0, false);
+    CHECK(controller.burst(blind.view) == wish);
+    CHECK_NEAR(controller.expected(RungCode{2}), one / 2.0, 1e-9);
+    auto alone = controllerFor(config(four));
+    CHECK(alone.burst(blind.view) == kNoRung);
+    auto erased = controllerFor(config(four));
+    Burst few(four, -20.0, false, 1);
+    few.slots.front().carrier_snr_db = carrier;
+    few.view.announced = 3;
+    erased.burst(few.view);
+    CHECK_NEAR(erased.expected(RungCode{2}), one / 3.0, 1e-9);
 }
 
 }  // namespace ultra::rate

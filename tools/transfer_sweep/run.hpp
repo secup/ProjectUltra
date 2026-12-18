@@ -52,9 +52,13 @@ struct TransferCell {
     std::size_t file_bytes = 1024;
     double timeout_s = 1800.0;
     RungCode first_rung{1};
-    // The receiver's OFDM rung commands (engine::StationSettings::ofdm_rate): none holds the first
-    // rung, as the hold arm does.
+    // The receiver's OFDM rung commands (engine::StationSettings::ofdm_rate): none, the OFDM
+    // controller wishes nothing.
     std::optional<rate::OfdmRatePolicy> ofdm_rate;
+    // Whether the receiver commands the sender's rung at all (engine::StationSettings::
+    // receiver_commands): off in the hold arm, so neither controller commands and the sender moves
+    // only on its own recovery; a script's wishes still go out.
+    bool receiver_commands = true;
     // The short calls each station tries (engine::StationSettings::short_attempts): a caller's,
     // then a station that only answers. 0 for both: the full Connect alone.
     std::array<int, 2> short_attempts{};
@@ -70,7 +74,17 @@ struct FrameCount {
     int decoded = 0;
 };
 
+// The caller's effective selection when the answerer picks, and the first DATA
+// key-down it actually reported. Either can be absent at the timeout.
+struct CallStart {
+    RungCode picked_rung = kNoRung;
+    RungCode first_sent_rung = kNoRung;
+};
+
+CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller);
+
 struct TransferResult {
+    CallStart start;
     double elapsed_s = 0.0;  // call start through both verdicts, or the timeout
     // The only success: the receiver took a file equal to the sender's, the sender had it
     // acknowledged (FileSent), and neither end reported TransferFailed, by the timeout.

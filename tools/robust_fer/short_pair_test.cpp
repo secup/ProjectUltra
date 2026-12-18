@@ -34,7 +34,7 @@ void checkDeadline() {
     capture.events.push_back(frame);
     const auto scored = [&] { return shortDecoded(capture, kCode, sent, kPeriod); };
     require(!scored(), "a finish-only signature is late");
-    const auto due = kPeriod + tx::signatureSamples(wire::SignatureKind::Call) +
+    const auto due = kPeriod + tx::signatureSamples(Band::Wide, wire::SignatureKind::Call) +
                      engine::kReceiverStep + engine::kAnalyticDelayBound + kPeriod;
     capture.live.push_back({due, 0.0, {}});
     require(scored(), "a live signature exactly at the bound counts");

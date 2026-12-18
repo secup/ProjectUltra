@@ -4,6 +4,7 @@
 #include <limits>
 #include <optional>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
@@ -83,6 +84,14 @@ ULTRA_TEST(aDataRungIsThePickOrARungOfTheCatalog) {
         station.data_rung = code;
         CHECK(!validStationSettings(station) && !validStationSettings(station, kCardPeriod));
     }
+}
+
+// A station runs wideband only until a 500 Hz call is built (engine.md, The 500 Hz call).
+ULTRA_TEST(aStationIsWidebandUntilA500HzCallIsBuilt) {
+    StationSettings station = station_pair::settingsFor("W1AW", 1);
+    CHECK(station.band == Band::Wide && validStationSettings(station));
+    station.band = Band::Narrow;
+    CHECK(!validStationSettings(station) && !validStationSettings(station, kCardPeriod));
 }
 
 ULTRA_TEST(decodeCostsAreCheckedAgainstTheDecodeBound) {

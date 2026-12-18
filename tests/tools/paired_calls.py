@@ -96,25 +96,59 @@ def trace_of(call, summary):
     return trace
 
 
-def check_sent_rungs(call, summary):
+def positive(text):
+    return text.isascii() and text.isdecimal() and int(text) > 0
+
+
+def rung_code(text):
+    # wire.md: a five-bit code, with zero reserved for no rung.
+    return positive(text) and int(text) < 1 << 5
+
+
+def declared_start(call, initial):
+    seed = call["seed"]
+    pick = call.get("picked_rung", "")
+    if initial != "auto":
+        require(not pick, f"unexpected picked_rung at seed {seed}")
+        require(rung_code(initial), f"invalid initial_rung at seed {seed}")
+        return int(initial)
+    if not call["connect_s"]:
+        require(not pick, f"pick without a connection at seed {seed}")
+        return None
+    require(pick, f"missing picked_rung at seed {seed}")
+    require(rung_code(pick), f"invalid picked_rung at seed {seed}")
+    return int(pick)
+
+
+def check_sent_rungs(call, summary, delivered):
     # A blank histogram means no DATA or an unknown rung. A nonempty one
     # lists all transmitted rungs, but cannot tell us their order.
     sent = set()
     for entry in call["sent_rungs"].split():
         rung, _, count = entry.partition("=")
-        require(all(s.isascii() and s.isdecimal() and int(s) > 0 for s in (rung, count))
-                and int(rung) not in sent, f"invalid sent_rungs at seed {call['seed']}")
+        require(rung_code(rung) and positive(count) and int(rung) not in sent,
+                f"invalid sent_rungs at seed {call['seed']}")
         sent.add(int(rung))
+    seed = call["seed"]
+    initial = summary["initial_rung"]
+    start = declared_start(call, initial)
+    # Older fixed sweeps give only the histogram. Never infer order from it.
+    if initial == "auto" or "picked_rung" in call or "first_sent_rung" in call:
+        require("picked_rung" in call and "first_sent_rung" in call,
+                f"incomplete starting rung columns at seed {seed}")
+        first = call["first_sent_rung"]
+        require(first or not (sent or delivered), f"missing first_sent_rung at seed {seed}")
+        if first:
+            require(call["connect_s"], f"DATA without a connection at seed {seed}")
+            require(rung_code(first) and int(first) == start, f"wrong first DATA rung at seed {seed}")
     if sent:
-        require(int(summary["initial_rung"]) in sent,
-                f"initial rung absent from sent_rungs at seed {call['seed']}")
+        require(start in sent, f"initial rung absent from sent_rungs at seed {seed}")
 
 
 def call_values(call, summary):
     """Check the row against its own arm before comparing or scoring it."""
     for key in ("arm", "policy"):
         require(call.get(key) == summary[key], f"wrong call {key} at seed {call['seed']}")
-    check_sent_rungs(call, summary)
     seconds = float(call["elapsed_s"])
     size = int(call["delivered_bytes"])
     require(size in (0, int(summary["file_bytes"])), "invalid delivery size or partial file")
@@ -123,6 +157,7 @@ def call_values(call, summary):
         require(size == 0, "missing connect_s for delivery")
     else:
         require(0 <= float(call["connect_s"]) <= seconds, "invalid connect_s")
+    check_sent_rungs(call, summary, size)
     return seconds, size
 
 
@@ -132,7 +167,9 @@ def load(root, arm):
         cell = cell_of(row)
         require(cell not in cells, "duplicate cell")
         require(row["arm"] == arm and row["policy"], "wrong arm or missing policy")
-        require(all(row[k] for k in SETTINGS), "missing settings")
+        auto = row["initial_rung"] == "auto"  # the answerer picks: no first rung's raw rate
+        require(all(row[k] for k in SETTINGS if k != "raw_bps" or not auto), "missing settings")
+        require(auto == (row["raw_bps"] == ""), "raw_bps is the first rung's, none for auto")
         require(int(row["file_bytes"]) > 0 and int(row["seeds"]) >= 5, "invalid plan")
         cells[cell] = (index, row, {})
     require(cells, "no cells")
@@ -149,7 +186,8 @@ def load(root, arm):
         seconds, size = call_values(call, row)
         rate = 8 * size / seconds
         require(math.isfinite(rate), "invalid rate")
-        calls[seed] = (rate, seconds, trace_of(call, row))
+        pick = int(call["picked_rung"]) if call.get("picked_rung") else None
+        calls[seed] = (rate, seconds, trace_of(call, row), pick)
     for _, row, calls in cells.values():
         require(len(calls) == int(row["seeds"]), "missing seed")
     return cells
@@ -195,9 +233,11 @@ def compare(hold, commands):
         require(audit == other, "cannot mix preview and audited runs")
         rates, elapsed = [], []
         for seed in sorted(calls_a):
-            rate_a, time_a, trace_a = calls_a[seed]
-            rate_b, time_b, trace_b = calls_b[seed]
+            rate_a, time_a, trace_a, pick_a = calls_a[seed]
+            rate_b, time_b, trace_b, pick_b = calls_b[seed]
             require(trace_a == trace_b, f"different slow-fade trace at seed {seed}")
+            if pick_a is not None and pick_b is not None:
+                require(pick_a == pick_b, f"different picks at seed {seed}")
             rates.append(rate_b - rate_a)
             elapsed.append(time_b - time_a)
             pairs.append((snr, seed, rates[-1], elapsed[-1], audit, *cell))

@@ -153,7 +153,8 @@ void checkEvents(const Transfer& pair) {
     // file's one frame and its repeats in the leftover slots (link::ArqSender::nextBurst).
     CHECK(pair.a.connected.size() == 1);
     if (pair.a.connected.size() == 1) {
-        const auto window = static_cast<std::uint32_t>(dataWindow(pair.a.connected[0].data_rung));
+        const auto window =
+            static_cast<std::uint32_t>(dataWindow(Band::Wide, pair.a.connected[0].data_rung));
         CHECK(window > 1);  // a rung with repeats: the count is the key-down's, not the file's
         CHECK((pair.a.data_frames_sent == std::vector<std::uint32_t>{0, 0, 0, window, 0}));
     }

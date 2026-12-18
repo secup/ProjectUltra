@@ -63,7 +63,7 @@ ULTRA_TEST(aFrameIsTheChirpThenItsSymbols) {
     for (const Modulation m : phy::kRobustModulations) {
         const std::size_t air_bits = controlCode(m, wire::kShortContentBytes).air_bits;
         const std::vector<std::uint8_t> air(air_bits / 8, 0x6C);
-        const std::vector<float> audio = robustFrame(m, air, air_bits, kPeak);
+        const std::vector<float> audio = robustFrame(Band::Wide, m, air, air_bits, kPeak);
         // The band-limited payload's faded tail follows the last symbol; its lead-in lies on the
         // chirp's closing silence.
         CHECK(audio.size() == chirpSamples() +
@@ -79,9 +79,10 @@ ULTRA_TEST(aMarkedBurstLeadsWithTheReversedChirp) {
     const std::size_t air_bits = phy::robustAirBits(Modulation::Dqpsk, 648);
     const std::vector<std::vector<std::uint8_t>> members(
         3, std::vector<std::uint8_t>(air_bits / 8, 0x3A));
-    const std::vector<float> plain = robustBurst(Modulation::Dqpsk, members, air_bits, kPeak);
-    const std::vector<float> marked =
-        robustBurst(Modulation::Dqpsk, members, air_bits, kPeak, sync::ChirpOrder::DownUp);
+    const std::vector<float> plain =
+        robustBurst(Modulation::Dqpsk, members, air_bits, kPeak, {Band::Wide});
+    const std::vector<float> marked = robustBurst(Modulation::Dqpsk, members, air_bits, kPeak,
+                                                  {Band::Wide, sync::ChirpOrder::DownUp});
     const std::vector<float> chirp =
         sync::dualChirp(sync::kWideChirp, kPeak, sync::ChirpOrder::DownUp);
     CHECK(marked.size() == plain.size());
@@ -104,7 +105,8 @@ ULTRA_TEST(everyModulationLeavesAtThePeak) {
         std::vector<std::uint8_t> air(air_bits / 8);
         for (auto& b : air)
             b = static_cast<std::uint8_t>(splitmix64Next(state));
-        CHECK_NEAR(largestEnvelope(robustFrame(m, air, air_bits, kPeak)), kPeak, 0.01 * kPeak);
+        CHECK_NEAR(largestEnvelope(robustFrame(Band::Wide, m, air, air_bits, kPeak)), kPeak,
+                   0.01 * kPeak);
     }
 }
 
@@ -121,7 +123,7 @@ ULTRA_TEST(aCodedFrameDecodesThroughTheDemodulators) {
         std::vector<std::uint8_t> air(spec.air_bits / 8);
         codec.encode(block, air);
         const std::vector<float> llrs =
-            demodulate(m, robustFrame(m, air, spec.air_bits, kPeak), spec.air_bits);
+            demodulate(m, robustFrame(Band::Wide, m, air, spec.air_bits, kPeak), spec.air_bits);
         std::vector<std::uint8_t> info(block.size());
         const fec::DecodeOutcome out = codec.decode(llrs, {acceptsExpected, &block}, info);
         CHECK(out.stop == fec::DecodeStop::Accepted);

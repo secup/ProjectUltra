@@ -1,0 +1,256 @@
+# render_bound's cases at c2314649 (tools/render_bound/jobs.cpp casesFor, main.cpp's arms):
+# keying PTT then VOX, order up-down then down-up, rungs 1-13 in turn: a robust rung one
+# direct row at its window (1, 3, 6); an OFDM rung wide at W 13 and 500 Hz at 2 and 4 members,
+# each cold and hot. 4 x (3 + 10 x 3 x 2) = 252. One case a line, the table's six key cells.
+robust | 1 | 1 | PTT | up-down | direct
+robust | 2 | 3 | PTT | up-down | direct
+robust | 3 | 6 | PTT | up-down | direct
+wide | 4 | 13 | PTT | up-down | cold
+wide | 4 | 13 | PTT | up-down | hot
+500 Hz | 4 | 2 | PTT | up-down | cold
+500 Hz | 4 | 2 | PTT | up-down | hot
+500 Hz | 4 | 4 | PTT | up-down | cold
+500 Hz | 4 | 4 | PTT | up-down | hot
+wide | 5 | 13 | PTT | up-down | cold
+wide | 5 | 13 | PTT | up-down | hot
+500 Hz | 5 | 2 | PTT | up-down | cold
+500 Hz | 5 | 2 | PTT | up-down | hot
+500 Hz | 5 | 4 | PTT | up-down | cold
+500 Hz | 5 | 4 | PTT | up-down | hot
+wide | 6 | 13 | PTT | up-down | cold
+wide | 6 | 13 | PTT | up-down | hot
+500 Hz | 6 | 2 | PTT | up-down | cold
+500 Hz | 6 | 2 | PTT | up-down | hot
+500 Hz | 6 | 4 | PTT | up-down | cold
+500 Hz | 6 | 4 | PTT | up-down | hot
+wide | 7 | 13 | PTT | up-down | cold
+wide | 7 | 13 | PTT | up-down | hot
+500 Hz | 7 | 2 | PTT | up-down | cold
+500 Hz | 7 | 2 | PTT | up-down | hot
+500 Hz | 7 | 4 | PTT | up-down | cold
+500 Hz | 7 | 4 | PTT | up-down | hot
+wide | 8 | 13 | PTT | up-down | cold
+wide | 8 | 13 | PTT | up-down | hot
+500 Hz | 8 | 2 | PTT | up-down | cold
+500 Hz | 8 | 2 | PTT | up-down | hot
+500 Hz | 8 | 4 | PTT | up-down | cold
+500 Hz | 8 | 4 | PTT | up-down | hot
+wide | 9 | 13 | PTT | up-down | cold
+wide | 9 | 13 | PTT | up-down | hot
+500 Hz | 9 | 2 | PTT | up-down | cold
+500 Hz | 9 | 2 | PTT | up-down | hot
+500 Hz | 9 | 4 | PTT | up-down | cold
+500 Hz | 9 | 4 | PTT | up-down | hot
+wide | 10 | 13 | PTT | up-down | cold
+wide | 10 | 13 | PTT | up-down | hot
+500 Hz | 10 | 2 | PTT | up-down | cold
+500 Hz | 10 | 2 | PTT | up-down | hot
+500 Hz | 10 | 4 | PTT | up-down | cold
+500 Hz | 10 | 4 | PTT | up-down | hot
+wide | 11 | 13 | PTT | up-down | cold
+wide | 11 | 13 | PTT | up-down | hot
+500 Hz | 11 | 2 | PTT | up-down | cold
+500 Hz | 11 | 2 | PTT | up-down | hot
+500 Hz | 11 | 4 | PTT | up-down | cold
+500 Hz | 11 | 4 | PTT | up-down | hot
+wide | 12 | 13 | PTT | up-down | cold
+wide | 12 | 13 | PTT | up-down | hot
+500 Hz | 12 | 2 | PTT | up-down | cold
+500 Hz | 12 | 2 | PTT | up-down | hot
+500 Hz | 12 | 4 | PTT | up-down | cold
+500 Hz | 12 | 4 | PTT | up-down | hot
+wide | 13 | 13 | PTT | up-down | cold
+wide | 13 | 13 | PTT | up-down | hot
+500 Hz | 13 | 2 | PTT | up-down | cold
+500 Hz | 13 | 2 | PTT | up-down | hot
+500 Hz | 13 | 4 | PTT | up-down | cold
+500 Hz | 13 | 4 | PTT | up-down | hot
+robust | 1 | 1 | PTT | down-up | direct
+robust | 2 | 3 | PTT | down-up | direct
+robust | 3 | 6 | PTT | down-up | direct
+wide | 4 | 13 | PTT | down-up | cold
+wide | 4 | 13 | PTT | down-up | hot
+500 Hz | 4 | 2 | PTT | down-up | cold
+500 Hz | 4 | 2 | PTT | down-up | hot
+500 Hz | 4 | 4 | PTT | down-up | cold
+500 Hz | 4 | 4 | PTT | down-up | hot
+wide | 5 | 13 | PTT | down-up | cold
+wide | 5 | 13 | PTT | down-up | hot
+500 Hz | 5 | 2 | PTT | down-up | cold
+500 Hz | 5 | 2 | PTT | down-up | hot
+500 Hz | 5 | 4 | PTT | down-up | cold
+500 Hz | 5 | 4 | PTT | down-up | hot
+wide | 6 | 13 | PTT | down-up | cold
+wide | 6 | 13 | PTT | down-up | hot
+500 Hz | 6 | 2 | PTT | down-up | cold
+500 Hz | 6 | 2 | PTT | down-up | hot
+500 Hz | 6 | 4 | PTT | down-up | cold
+500 Hz | 6 | 4 | PTT | down-up | hot
+wide | 7 | 13 | PTT | down-up | cold
+wide | 7 | 13 | PTT | down-up | hot
+500 Hz | 7 | 2 | PTT | down-up | cold
+500 Hz | 7 | 2 | PTT | down-up | hot
+500 Hz | 7 | 4 | PTT | down-up | cold
+500 Hz | 7 | 4 | PTT | down-up | hot
+wide | 8 | 13 | PTT | down-up | cold
+wide | 8 | 13 | PTT | down-up | hot
+500 Hz | 8 | 2 | PTT | down-up | cold
+500 Hz | 8 | 2 | PTT | down-up | hot
+500 Hz | 8 | 4 | PTT | down-up | cold
+500 Hz | 8 | 4 | PTT | down-up | hot
+wide | 9 | 13 | PTT | down-up | cold
+wide | 9 | 13 | PTT | down-up | hot
+500 Hz | 9 | 2 | PTT | down-up | cold
+500 Hz | 9 | 2 | PTT | down-up | hot
+500 Hz | 9 | 4 | PTT | down-up | cold
+500 Hz | 9 | 4 | PTT | down-up | hot
+wide | 10 | 13 | PTT | down-up | cold
+wide | 10 | 13 | PTT | down-up | hot
+500 Hz | 10 | 2 | PTT | down-up | cold
+500 Hz | 10 | 2 | PTT | down-up | hot
+500 Hz | 10 | 4 | PTT | down-up | cold
+500 Hz | 10 | 4 | PTT | down-up | hot
+wide | 11 | 13 | PTT | down-up | cold
+wide | 11 | 13 | PTT | down-up | hot
+500 Hz | 11 | 2 | PTT | down-up | cold
+500 Hz | 11 | 2 | PTT | down-up | hot
+500 Hz | 11 | 4 | PTT | down-up | cold
+500 Hz | 11 | 4 | PTT | down-up | hot
+wide | 12 | 13 | PTT | down-up | cold
+wide | 12 | 13 | PTT | down-up | hot
+500 Hz | 12 | 2 | PTT | down-up | cold
+500 Hz | 12 | 2 | PTT | down-up | hot
+500 Hz | 12 | 4 | PTT | down-up | cold
+500 Hz | 12 | 4 | PTT | down-up | hot
+wide | 13 | 13 | PTT | down-up | cold
+wide | 13 | 13 | PTT | down-up | hot
+500 Hz | 13 | 2 | PTT | down-up | cold
+500 Hz | 13 | 2 | PTT | down-up | hot
+500 Hz | 13 | 4 | PTT | down-up | cold
+500 Hz | 13 | 4 | PTT | down-up | hot
+robust | 1 | 1 | VOX | up-down | direct
+robust | 2 | 3 | VOX | up-down | direct
+robust | 3 | 6 | VOX | up-down | direct
+wide | 4 | 13 | VOX | up-down | cold
+wide | 4 | 13 | VOX | up-down | hot
+500 Hz | 4 | 2 | VOX | up-down | cold
+500 Hz | 4 | 2 | VOX | up-down | hot
+500 Hz | 4 | 4 | VOX | up-down | cold
+500 Hz | 4 | 4 | VOX | up-down | hot
+wide | 5 | 13 | VOX | up-down | cold
+wide | 5 | 13 | VOX | up-down | hot
+500 Hz | 5 | 2 | VOX | up-down | cold
+500 Hz | 5 | 2 | VOX | up-down | hot
+500 Hz | 5 | 4 | VOX | up-down | cold
+500 Hz | 5 | 4 | VOX | up-down | hot
+wide | 6 | 13 | VOX | up-down | cold
+wide | 6 | 13 | VOX | up-down | hot
+500 Hz | 6 | 2 | VOX | up-down | cold
+500 Hz | 6 | 2 | VOX | up-down | hot
+500 Hz | 6 | 4 | VOX | up-down | cold
+500 Hz | 6 | 4 | VOX | up-down | hot
+wide | 7 | 13 | VOX | up-down | cold
+wide | 7 | 13 | VOX | up-down | hot
+500 Hz | 7 | 2 | VOX | up-down | cold
+500 Hz | 7 | 2 | VOX | up-down | hot
+500 Hz | 7 | 4 | VOX | up-down | cold
+500 Hz | 7 | 4 | VOX | up-down | hot
+wide | 8 | 13 | VOX | up-down | cold
+wide | 8 | 13 | VOX | up-down | hot
+500 Hz | 8 | 2 | VOX | up-down | cold
+500 Hz | 8 | 2 | VOX | up-down | hot
+500 Hz | 8 | 4 | VOX | up-down | cold
+500 Hz | 8 | 4 | VOX | up-down | hot
+wide | 9 | 13 | VOX | up-down | cold
+wide | 9 | 13 | VOX | up-down | hot
+500 Hz | 9 | 2 | VOX | up-down | cold
+500 Hz | 9 | 2 | VOX | up-down | hot
+500 Hz | 9 | 4 | VOX | up-down | cold
+500 Hz | 9 | 4 | VOX | up-down | hot
+wide | 10 | 13 | VOX | up-down | cold
+wide | 10 | 13 | VOX | up-down | hot
+500 Hz | 10 | 2 | VOX | up-down | cold
+500 Hz | 10 | 2 | VOX | up-down | hot
+500 Hz | 10 | 4 | VOX | up-down | cold
+500 Hz | 10 | 4 | VOX | up-down | hot
+wide | 11 | 13 | VOX | up-down | cold
+wide | 11 | 13 | VOX | up-down | hot
+500 Hz | 11 | 2 | VOX | up-down | cold
+500 Hz | 11 | 2 | VOX | up-down | hot
+500 Hz | 11 | 4 | VOX | up-down | cold
+500 Hz | 11 | 4 | VOX | up-down | hot
+wide | 12 | 13 | VOX | up-down | cold
+wide | 12 | 13 | VOX | up-down | hot
+500 Hz | 12 | 2 | VOX | up-down | cold
+500 Hz | 12 | 2 | VOX | up-down | hot
+500 Hz | 12 | 4 | VOX | up-down | cold
+500 Hz | 12 | 4 | VOX | up-down | hot
+wide | 13 | 13 | VOX | up-down | cold
+wide | 13 | 13 | VOX | up-down | hot
+500 Hz | 13 | 2 | VOX | up-down | cold
+500 Hz | 13 | 2 | VOX | up-down | hot
+500 Hz | 13 | 4 | VOX | up-down | cold
+500 Hz | 13 | 4 | VOX | up-down | hot
+robust | 1 | 1 | VOX | down-up | direct
+robust | 2 | 3 | VOX | down-up | direct
+robust | 3 | 6 | VOX | down-up | direct
+wide | 4 | 13 | VOX | down-up | cold
+wide | 4 | 13 | VOX | down-up | hot
+500 Hz | 4 | 2 | VOX | down-up | cold
+500 Hz | 4 | 2 | VOX | down-up | hot
+500 Hz | 4 | 4 | VOX | down-up | cold
+500 Hz | 4 | 4 | VOX | down-up | hot
+wide | 5 | 13 | VOX | down-up | cold
+wide | 5 | 13 | VOX | down-up | hot
+500 Hz | 5 | 2 | VOX | down-up | cold
+500 Hz | 5 | 2 | VOX | down-up | hot
+500 Hz | 5 | 4 | VOX | down-up | cold
+500 Hz | 5 | 4 | VOX | down-up | hot
+wide | 6 | 13 | VOX | down-up | cold
+wide | 6 | 13 | VOX | down-up | hot
+500 Hz | 6 | 2 | VOX | down-up | cold
+500 Hz | 6 | 2 | VOX | down-up | hot
+500 Hz | 6 | 4 | VOX | down-up | cold
+500 Hz | 6 | 4 | VOX | down-up | hot
+wide | 7 | 13 | VOX | down-up | cold
+wide | 7 | 13 | VOX | down-up | hot
+500 Hz | 7 | 2 | VOX | down-up | cold
+500 Hz | 7 | 2 | VOX | down-up | hot
+500 Hz | 7 | 4 | VOX | down-up | cold
+500 Hz | 7 | 4 | VOX | down-up | hot
+wide | 8 | 13 | VOX | down-up | cold
+wide | 8 | 13 | VOX | down-up | hot
+500 Hz | 8 | 2 | VOX | down-up | cold
+500 Hz | 8 | 2 | VOX | down-up | hot
+500 Hz | 8 | 4 | VOX | down-up | cold
+500 Hz | 8 | 4 | VOX | down-up | hot
+wide | 9 | 13 | VOX | down-up | cold
+wide | 9 | 13 | VOX | down-up | hot
+500 Hz | 9 | 2 | VOX | down-up | cold
+500 Hz | 9 | 2 | VOX | down-up | hot
+500 Hz | 9 | 4 | VOX | down-up | cold
+500 Hz | 9 | 4 | VOX | down-up | hot
+wide | 10 | 13 | VOX | down-up | cold
+wide | 10 | 13 | VOX | down-up | hot
+500 Hz | 10 | 2 | VOX | down-up | cold
+500 Hz | 10 | 2 | VOX | down-up | hot
+500 Hz | 10 | 4 | VOX | down-up | cold
+500 Hz | 10 | 4 | VOX | down-up | hot
+wide | 11 | 13 | VOX | down-up | cold
+wide | 11 | 13 | VOX | down-up | hot
+500 Hz | 11 | 2 | VOX | down-up | cold
+500 Hz | 11 | 2 | VOX | down-up | hot
+500 Hz | 11 | 4 | VOX | down-up | cold
+500 Hz | 11 | 4 | VOX | down-up | hot
+wide | 12 | 13 | VOX | down-up | cold
+wide | 12 | 13 | VOX | down-up | hot
+500 Hz | 12 | 2 | VOX | down-up | cold
+500 Hz | 12 | 2 | VOX | down-up | hot
+500 Hz | 12 | 4 | VOX | down-up | cold
+500 Hz | 12 | 4 | VOX | down-up | hot
+wide | 13 | 13 | VOX | down-up | cold
+wide | 13 | 13 | VOX | down-up | hot
+500 Hz | 13 | 2 | VOX | down-up | cold
+500 Hz | 13 | 2 | VOX | down-up | hot
+500 Hz | 13 | 4 | VOX | down-up | cold
+500 Hz | 13 | 4 | VOX | down-up | hot

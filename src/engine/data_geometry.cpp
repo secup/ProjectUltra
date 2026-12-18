@@ -19,88 +19,104 @@ namespace ultra::engine {
 
 namespace {
 
-const Rung& robustRung(RungCode code) {
+// A robust rung's catalog entry, on the one band its modems exist for.
+const Rung& robustRung(Band band, RungCode code) {
     const Rung* rung = rungOfCode(code);
-    assert(rung != nullptr && !isOfdm(*rung));
+    assert(rung != nullptr && !isOfdm(*rung) && band == Band::Wide);
+    (void)band;
     return *rung;
 }
 
-}  // namespace
-
-namespace {
-
-std::optional<rx::OfdmDataShape> ofdmData(RungCode rung) {
+std::optional<rx::OfdmDataShape> ofdmData(Band band, RungCode rung) {
     const Rung* entry = rungOfCode(rung);
     assert(entry != nullptr);
     if (!isOfdm(*entry)) return std::nullopt;
-    const std::optional<rx::OfdmDataShape> data = rx::ofdmDataShape(kDataOfdmGeometry, rung);
+    const std::optional<rx::OfdmDataShape> data = rx::ofdmDataShape(phy::ofdmOf(band), rung);
     assert(data.has_value());
     return data;
 }
 
 }  // namespace
 
-std::size_t dataBlockBytes(RungCode rung) {
-    if (const std::optional<rx::OfdmDataShape> data = ofdmData(rung))
+bool bandCarries(Band band, RungCode rung) {
+    const Rung* entry = rungOfCode(rung);
+    if (entry == nullptr) return false;
+    switch (band) {
+        case Band::Wide:
+            return true;
+        case Band::Narrow:
+            return isOfdm(*entry);
+    }
+    return false;
+}
+
+std::size_t dataBlockBytes(Band band, RungCode rung) {
+    if (const std::optional<rx::OfdmDataShape> data = ofdmData(band, rung))
         return fec::infoBytes(data->code);
     return rx::kDataInfoBits / 8;
 }
 
-SampleTime dataBurstSamples(RungCode rung, std::size_t members) {
-    if (const std::optional<rx::OfdmDataShape> data = ofdmData(rung))
+SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members) {
+    if (const std::optional<rx::OfdmDataShape> data = ofdmData(band, rung))
         return static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, members, true).total);
-    const rx::RobustShape shape = rx::robustDataShape(robustRung(rung));
-    return tx::robustBurstSamples(shape.modulation, shape.code.air_bits, members);
+    const rx::RobustShape shape = rx::robustDataShape(robustRung(band, rung));
+    return tx::robustBurstSamples(band, shape.modulation, shape.code.air_bits, members);
 }
 
-SampleTime chirpToEndSamples(RungCode rung) {
-    const SampleTime full = fullBurstSamples(rung);
-    if (const std::optional<rx::OfdmDataShape> data = ofdmData(rung))
+SampleTime chirpToEndSamples(Band band, RungCode rung) {
+    const SampleTime full = fullBurstSamples(band, rung);
+    if (const std::optional<rx::OfdmDataShape> data = ofdmData(band, rung))
         return full - static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, 1, true).lead);
     return full;
 }
 
-std::size_t dataWindow(RungCode rung) {
+std::size_t dataWindow(Band band, RungCode rung) {
+    assert(bandCarries(band, rung) && dataBurstSamples(band, rung, 1) <= kMaxBurstSamples);
     std::size_t window = 1;
-    while (window < link::kMaxWindow && dataBurstSamples(rung, window + 1) <= kMaxBurstSamples)
+    while (window < link::kMaxWindow &&
+           dataBurstSamples(band, rung, window + 1) <= kMaxBurstSamples)
         ++window;
     return window;
 }
 
-SampleTime fullBurstSamples(RungCode rung) {
-    return dataBurstSamples(rung, dataWindow(rung));
+SampleTime fullBurstSamples(Band band, RungCode rung) {
+    return dataBurstSamples(band, rung, dataWindow(band, rung));
 }
 
-rx::BurstExpectation burstExpectation(RungCode rung) {
-    return {.member = rx::robustDataShape(robustRung(rung)), .members = dataWindow(rung)};
+rx::BurstExpectation burstExpectation(Band band, RungCode rung) {
+    return {.member = rx::robustDataShape(robustRung(band, rung)),
+            .members = dataWindow(band, rung)};
 }
 
-SampleTime turnSamples(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after) {
+SampleTime turnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
+                       SampleTime acker_deaf_after) {
     const tx::AckShape& ack = tx::ackShapeFor(rung);
     const SampleTime acker_ready = sender_deaf_after + wire::kReplyGuard + ack.rendered_samples +
                                    acker_deaf_after + wire::kReplyGuard;
     const link::ReplyWindow window = link::replyWindow(0, sender_deaf_after);
     const SampleTime decided = tx::ackSyncOfAudioStart(window.latest) + ack.sync_to_end;
-    return fullBurstSamples(rung) + std::max(acker_ready, decided);
+    return fullBurstSamples(band, rung) + std::max(acker_ready, decided);
 }
 
-const tx::AckShape* unprovenAckShape(RungCode highest) {
+const tx::AckShape* unprovenAckShape(Band band, RungCode highest) {
     if (highest == kNoRung) return nullptr;
     const tx::AckShape& shape = tx::ackShapeFor(highest);
-    const SampleTime end = chirpToEndSamples(highest);
+    const SampleTime end = chirpToEndSamples(band, highest);
     for (const Rung& rung : kRungs)
-        if (rung.code.value < highest.value &&
-            (tx::ackShapeFor(rung.code).code != shape.code || chirpToEndSamples(rung.code) != end))
+        if (rung.code.value < highest.value && bandCarries(band, rung.code) &&
+            (tx::ackShapeFor(rung.code).code != shape.code ||
+             chirpToEndSamples(band, rung.code) != end))
             return nullptr;
     return &shape;
 }
 
-double fullRate(RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after) {
+double fullRate(Band band, RungCode rung, SampleTime sender_deaf_after,
+                SampleTime acker_deaf_after) {
     const std::size_t frame_bytes =
-        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung)));
-    const double bytes = static_cast<double>(dataWindow(rung) * frame_bytes);
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(band, rung)));
+    const double bytes = static_cast<double>(dataWindow(band, rung) * frame_bytes);
     return bytes * kSampleRateHz /
-           static_cast<double>(turnSamples(rung, sender_deaf_after, acker_deaf_after));
+           static_cast<double>(turnSamples(band, rung, sender_deaf_after, acker_deaf_after));
 }
 
 std::size_t framesRenderedAhead(SampleTime air, SampleTime frame_render_bound,

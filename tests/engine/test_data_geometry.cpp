@@ -7,6 +7,9 @@
 #include <utility>
 #include <vector>
 
+#include "base/band.hpp"
+#include "base/rung.hpp"
+#include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
@@ -32,30 +35,70 @@ ULTRA_TEST(theRobustDataRungsAreTheCatalogsThree) {
 }
 
 ULTRA_TEST(eachRungsWindowIsTheLargestWithin19Seconds) {
+    // The nominal burst sets W at both stations, independent of either station's lead.
+    constexpr SampleTime kNominal = samplesFromMs(19'000);
+    static_assert(engine::kMaxBurstSamples == kNominal);
     // Codex's check values on #141: W 1, 3, 6 and the full bursts' lengths.
-    CHECK(engine::dataWindow(kRung1) == 1 && engine::dataWindow(kRung2) == 3 &&
-          engine::dataWindow(kRung3) == 6);
-    CHECK(engine::fullBurstSamples(kRung1) == 550144);
-    CHECK(engine::fullBurstSamples(kRung2) == 795904);
-    CHECK(engine::fullBurstSamples(kRung3) == 802048);
-    for (const RungCode rung : kRobustRungCodes) {
-        const std::size_t w = engine::dataWindow(rung);
-        CHECK(engine::fullBurstSamples(rung) <= engine::kMaxBurstSamples);
-        CHECK(w == link::kMaxWindow ||
-              engine::dataBurstSamples(rung, w + 1) > engine::kMaxBurstSamples);
+    CHECK(engine::dataWindow(Band::Wide, kRung1) == 1 &&
+          engine::dataWindow(Band::Wide, kRung2) == 3 &&
+          engine::dataWindow(Band::Wide, kRung3) == 6);
+    CHECK(engine::fullBurstSamples(Band::Wide, kRung1) == 550144);
+    CHECK(engine::fullBurstSamples(Band::Wide, kRung2) == 795904);
+    CHECK(engine::fullBurstSamples(Band::Wide, kRung3) == 802048);
+    for (const Band band : kBands)
+        for (const Rung& rung : kRungs) {
+            if (!engine::bandCarries(band, rung.code)) continue;
+            const auto w = engine::dataWindow(band, rung.code);
+            CHECK(w >= 1 && w <= link::kMaxWindow);
+            if (w == 0 || w > link::kMaxWindow) continue;
+            const auto full = engine::dataBurstSamples(band, rung.code, w);
+            CHECK(engine::fullBurstSamples(band, rung.code) == full);
+            CHECK(full <= kNominal);
+            if (w < link::kMaxWindow)
+                CHECK(engine::dataBurstSamples(band, rung.code, w + 1) > kNominal);
+        }
+}
+
+// link.md, Window: the anchor, descriptor and filter support occur once per burst.
+// Check both sides of the boundary independently of the engine's choice of W.
+ULTRA_TEST(theOfdmWindowCountsTheFilterSupportOnceOnEachBand) {
+    constexpr SampleTime kWideOverhead = 57'600 + 10'368 + 1'772;
+    constexpr SampleTime kNarrowOverhead = 105'600 + 47'040 + 3'536;
+    constexpr SampleTime kWideMember = 61'056;
+    constexpr SampleTime kNarrowMember = 338'240;
+    for (const RungCode rung : kOfdmRungCodes) {
+        CHECK(engine::dataBurstSamples(Band::Wide, rung, 13) == kWideOverhead + 13 * kWideMember);
+        CHECK(engine::dataBurstSamples(Band::Wide, rung, 14) == kWideOverhead + 14 * kWideMember);
+        CHECK(engine::dataBurstSamples(Band::Narrow, rung, 2) ==
+              kNarrowOverhead + 2 * kNarrowMember);
+        CHECK(engine::dataBurstSamples(Band::Narrow, rung, 3) ==
+              kNarrowOverhead + 3 * kNarrowMember);
     }
+}
+
+// Every rung a band carries keys one member within the longest burst, so its window is at least
+// 1: every rung wideband, the OFDM rungs at 500 Hz, whose windows are 2 (link.md, Window).
+ULTRA_TEST(everyRungABandCarriesFitsOneMember) {
+    for (const Band band : kBands)
+        for (const Rung& rung : kRungs) {
+            CHECK(engine::bandCarries(band, rung.code) == (band == Band::Wide || isOfdm(rung)));
+            if (!engine::bandCarries(band, rung.code)) continue;
+            CHECK(engine::dataBurstSamples(band, rung.code, 1) <= engine::kMaxBurstSamples);
+            CHECK(engine::dataWindow(band, rung.code) >= 1);
+            if (band == Band::Narrow) CHECK(engine::dataWindow(band, rung.code) == 2);
+        }
 }
 
 ULTRA_TEST(theLengthIsTheRenderedBurstsLength) {
     // One length function: what tx renders for the shape at W members.
     for (const RungCode rung : kRobustRungCodes) {
-        const rx::BurstExpectation e = engine::burstExpectation(rung);
-        CHECK(e.members == engine::dataWindow(rung));
+        const rx::BurstExpectation e = engine::burstExpectation(Band::Wide, rung);
+        CHECK(e.members == engine::dataWindow(Band::Wide, rung));
         const std::vector<std::vector<std::uint8_t>> members(
             e.members, std::vector<std::uint8_t>(e.member.code.air_bits / 8, 0x5A));
-        const std::vector<float> audio =
-            tx::robustBurst(e.member.modulation, members, e.member.code.air_bits, 0.5);
-        CHECK(static_cast<SampleTime>(audio.size()) == engine::fullBurstSamples(rung));
+        const std::vector<float> audio = tx::robustBurst(e.member.modulation, members,
+                                                         e.member.code.air_bits, 0.5, {Band::Wide});
+        CHECK(static_cast<SampleTime>(audio.size()) == engine::fullBurstSamples(Band::Wide, rung));
     }
 }
 
@@ -70,13 +113,15 @@ ULTRA_TEST(aTurnWaitsForTheLaterOfTheAckersReadinessAndTheSendersDecision) {
                                static_cast<SampleTime>(tx::kAckLeadSamples) +
                                tx::ackShapeFor(kRung1).sync_to_end;
     CHECK(ready == 91136 && decided == 153536);
-    CHECK(engine::turnSamples(kRung1, kSender, kAcker) == 550144 + decided);
+    CHECK(engine::turnSamples(Band::Wide, kRung1, kSender, kAcker) == 550144 + decided);
     // Reversed, the sender's longer deaf-after delays both.
-    CHECK(engine::turnSamples(kRung1, kAcker, kSender) == 550144 + decided + kAcker - kSender);
-    const double rate = engine::fullRate(kRung1, kSender, kAcker);
+    CHECK(engine::turnSamples(Band::Wide, kRung1, kAcker, kSender) ==
+          550144 + decided + kAcker - kSender);
+    const double rate = engine::fullRate(Band::Wide, kRung1, kSender, kAcker);
     CHECK(std::abs(rate - 50 * kSampleRateHz / static_cast<double>(550144 + decided)) < 1e-9);
-    CHECK(engine::fullRate(kRung3, kSender, kAcker) > engine::fullRate(kRung2, kSender, kAcker));
-    CHECK(engine::fullRate(kRung2, kSender, kAcker) > rate);
+    CHECK(engine::fullRate(Band::Wide, kRung3, kSender, kAcker) >
+          engine::fullRate(Band::Wide, kRung2, kSender, kAcker));
+    CHECK(engine::fullRate(Band::Wide, kRung2, kSender, kAcker) > rate);
 }
 
 // One scale on both sides of the crossing (rate.md): at rung 3, the last robust rung, and rung 4,
@@ -85,13 +130,16 @@ ULTRA_TEST(aTurnWaitsForTheLaterOfTheAckersReadinessAndTheSendersDecision) {
 ULTRA_TEST(theFullRateIsTheBytesOfAFullBurstOverItsTurnOnBothSides) {
     for (const RungCode rung : {RungCode{3}, RungCode{4}}) {
         const std::size_t frame_bytes =
-            wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(rung)));
-        const double burst_bytes = static_cast<double>(engine::dataWindow(rung) * frame_bytes);
+            wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(Band::Wide, rung)));
+        const double burst_bytes =
+            static_cast<double>(engine::dataWindow(Band::Wide, rung) * frame_bytes);
         for (const auto& [sender, acker] : {std::pair<SampleTime, SampleTime>{4800, 9600},
                                             std::pair<SampleTime, SampleTime>{9600, 4800}}) {
             const double turn_s =
-                static_cast<double>(engine::turnSamples(rung, sender, acker)) / kSampleRateHz;
-            CHECK(std::abs(engine::fullRate(rung, sender, acker) * turn_s - burst_bytes) < 1e-6);
+                static_cast<double>(engine::turnSamples(Band::Wide, rung, sender, acker)) /
+                kSampleRateHz;
+            CHECK(std::abs(engine::fullRate(Band::Wide, rung, sender, acker) * turn_s -
+                           burst_bytes) < 1e-6);
         }
     }
 }
@@ -99,8 +147,8 @@ ULTRA_TEST(theFullRateIsTheBytesOfAFullBurstOverItsTurnOnBothSides) {
 // A burst with no proven rung is answered only where every rung its sender can be on (the one
 // named or below) ends alike and takes one ACK shape: at the floor alone, as the catalog stands.
 ULTRA_TEST(anUnprovenBurstIsAnsweredOnlyWhereEveryLowerRungEndsAlike) {
-    CHECK(engine::unprovenAckShape(kNoRung) == nullptr);
-    CHECK(engine::unprovenAckShape(kRung1) == &tx::ackShapeFor(kRung1));
+    CHECK(engine::unprovenAckShape(Band::Wide, kNoRung) == nullptr);
+    CHECK(engine::unprovenAckShape(Band::Wide, kRung1) == &tx::ackShapeFor(kRung1));
     for (const Rung& rung : kRungs)
-        if (rung.code != kRung1) CHECK(engine::unprovenAckShape(rung.code) == nullptr);
+        if (rung.code != kRung1) CHECK(engine::unprovenAckShape(Band::Wide, rung.code) == nullptr);
 }

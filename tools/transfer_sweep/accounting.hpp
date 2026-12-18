@@ -42,9 +42,12 @@ class FileCoverage {
 struct Ceilings {
     double occupied_hz;
     double shannon_bps;
-    double raw_bps;
+    std::optional<double> raw_bps;  // the first rung's; none when the answerer picks it
 };
 
+// A call's ceilings on its geometry at an SNR: Shannon over the occupied band, and the raw rate of
+// its first rung, an OFDM rung's code, or kNoRung when the answerer picks (no raw rate). A robust
+// or unknown code has none.
 std::optional<Ceilings> ceilings(const phy::OfdmGeometry& geometry, RungCode code, double snr_db);
 
 struct CallSample {
