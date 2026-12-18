@@ -10,11 +10,15 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
+#include "engine/call_fixture.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_sender.hpp"
 #include "link/arq.hpp"
+#include "link/file_fixture.hpp"
+#include "link/file_stream.hpp"
 #include "link/turn_timing.hpp"
 #include "link/turns.hpp"
 #include "phy/ack_tone.hpp"
@@ -22,6 +26,7 @@
 #include "rx/data_shape.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "tx/ack_tx.hpp"
 #include "wire/ack_word.hpp"
 #include "wire/control_frame.hpp"
@@ -71,7 +76,8 @@ std::vector<std::uint8_t> memberBlock(RungCode rung) {
 }
 
 // Close a complete window. Its final member always fails, so the answer must use earlier proof.
-DataOutcome reportBurst(DataReceiver& receiver, RungCode sent, SampleTime start, Proof proof) {
+DataOutcome reportBurst(DataReceiver& receiver, RungCode sent, SampleTime start, Proof proof,
+                        std::optional<sync::CfoTracker> tracker = std::nullopt) {
     const Rung& rung = *rungOfCode(sent);
     const auto code = rx::ofdmDataCode(rung);
     const auto count = dataWindow(Band::Wide, sent);
@@ -103,6 +109,7 @@ DataOutcome reportBurst(DataReceiver& receiver, RungCode sent, SampleTime start,
         event.code = code;
         event.member = i;
         event.last = i + 1 == count;
+        if (event.last) event.path_cfo = tracker;
         auto outcome = receiver.event(event, kLatency);
         if (event.last) return outcome;
         CHECK(!outcome.ack);
@@ -147,7 +154,7 @@ void checkMove(RungCode sent, RungCode command, bool closing) {
     CHECK(ack->shape->code == shape.code);
     CHECK(ack->word.rung == command);
     DataSender sender(setupFor(sent, session::CallRole::Caller), kSender,
-                      std::vector<std::uint8_t>(100000));
+                      call_fixture::streamOf(100000));
     const auto job = sender.nextJob(0);
     CHECK(job && job->rung == sent);
     if (!job) return;
@@ -175,6 +182,42 @@ void checkMove(RungCode sent, RungCode command, bool closing) {
 }
 }  // namespace
 
+// The word precedes the radio's actual key-up. Its permission must still hold at the last
+// descriptor start after the latest legal ACK, even when the receiver could have keyed sooner.
+ULTRA_TEST(theAckCertifiesTheLastStartAfterItsLatestKeyUp) {
+    constexpr SampleTime kStart = 100000;
+    const auto setup = setupFor(kLower, session::CallRole::Answerer);
+    const SampleTime end = kStart - kLatency + chirpToEndSamples(setup.band, kLower);
+    const SampleTime due = link::replyNotBefore(end, setup.peer_deaf_after);
+    const SampleTime earliest = due + tx::ackShapeFor(kLower).rendered_samples;
+    const SampleTime latest = earliest + wire::kMaxAnswerLateness;
+    const auto last = chirplessWindow(setup.band, latest, setup.deaf_after, kLatency).to;
+    // One CRC-certified grid. Its gap to the measurement plus three sigmas, grown by the
+    // allowed dial drift through the last start, is exactly the acquisition limit.
+    // A binary fraction keeps the weight exact and leaves room for drift even at a 2 Hz cap.
+    constexpr double kSigma = 0.125;
+    const double drift = sync::kDialDriftHzPerS * secondsFromSamples(last - kStart);
+    const double gap = sync::kChirplessPriorBoundHz - drift - 3.0 * kSigma;
+    CHECK(gap >= 0.0);
+    const std::array<sync::CfoReading, 1> reads{
+        sync::CfoReading{.read_hz = 0.0, .measured_hz = gap, .sigma_hz = kSigma}};
+    sync::CfoTracker tracker;
+    tracker.accepted(reads, kStart);
+    const auto edge = tracker.prior(last);
+    CHECK(edge && edge->bound_hz == sync::kChirplessPriorBoundHz);
+    // Hold the timestamp of that reading fixed and move the burst forward one sample.
+    for (const SampleTime shift : {0, 1}) {
+        DataReceiver receiver(setup, kPeer);
+        const auto ack =
+            reportBurst(receiver, kLower, kStart + shift, Proof::FirstMember, tracker).ack;
+        CHECK(ack && ack->not_before == due + shift);
+        if (!ack) continue;
+        CHECK(receiver.anchorOptional(earliest + shift, kLatency));
+        CHECK(ack->word.anchor_optional == (shift == 0));
+        CHECK(receiver.anchorOptional(latest + shift, kLatency) == (shift == 0));
+    }
+}
+
 ULTRA_TEST(theAckLengthBelongsToTheBurstBeforeTheRecut) {
     checkMove(kLower, kUpper, false);
     checkMove(kUpper, kLower, false);
@@ -183,21 +226,23 @@ ULTRA_TEST(theAckLengthBelongsToTheBurstBeforeTheRecut) {
 }
 
 // Reuse one stream across both changes of length. A silent window expires exactly
-// when the latest word and the receiver's decision lag have passed.
+// when the latest word and the receiver's decision lag have passed: a short file's tail burst
+// (link.md, The tail) may still be answered from where W would have ended, so its late interval's.
 ULTRA_TEST(aSilentAckWindowExpiresOnceAtTheLastPossibleWordEndPlusLag) {
     rx::AckReceiver reader;
     SampleTime at = 0;
     for (const auto rung : {kLower, kUpper, kLower}) {
         DataSender sender(setupFor(rung, session::CallRole::Caller), kSender,
-                          std::vector<std::uint8_t>(16));
+                          link_fixture::encodedFile(std::vector<std::uint8_t>(16)));
         const auto job = sender.nextJob(0);
         CHECK(job && job->rung == rung);
         if (!job) return;
         const auto window = sender.sent(at, kLatency, 0.0);
         const auto code = tx::ackShapeFor(rung).code;
         CHECK(window.code == code);
+        CHECK(window.late.has_value());  // 16 bytes: one frame, a tail burst shorter than W
         reader.expect(window);
-        const SampleTime deadline = window.to +
+        const SampleTime deadline = (window.late ? window.late->to : window.to) +
                                     static_cast<SampleTime>(phy::ackSamples(code.air_bits)) +
                                     reader.decisionLag();
         CHECK(deadline > at);
@@ -225,7 +270,7 @@ ULTRA_TEST(aLostCommandCannotSelectTheShapeOfTheNextReply) {
     CHECK(unproven.settled && unproven.settled->decoded == 0);
     // Unanswered: the sender may be on any rung at or below the one named, robust ones among
     // them, whose ends differ (link.md, The reply must fit).
-    CHECK(engine::unprovenAckShape(Band::Wide, kUpper) == nullptr);
+    CHECK(engine::unprovenAckShape(Band::Wide, kUpper, std::nullopt) == nullptr);
     CHECK(!unproven.ack);
     const auto proved = reportBurst(receiver, kUpper, 2100000, Proof::FirstMember);
     CHECK(proved.settled && proved.settled->decoded == 1);
@@ -240,17 +285,20 @@ ULTRA_TEST(aLostCommandCannotSelectTheShapeOfTheNextReply) {
 namespace {
 
 // Erase a complete reply, including any command it carried. The latest legal start
-// and the transmitted burst's ACK length determine when the peer can hear again.
+// and the transmitted burst's ACK length determine when the peer can hear again: a tail burst's
+// latest start is from where W would have ended (link.md, The tail).
 void miss(DataSender& sender, RungCode sent) {
     const SampleTime ready = sender.peerFreeBound();
     const auto job = sender.nextJob(0);
     CHECK(job && job->rung == sent && job->not_before == ready);
     if (!job) return;
-    const auto end = ready + fullBurstSamples(Band::Wide, sent);
+    const SampleTime burst = dataBurstSamples(Band::Wide, sent, job->frames.size());
+    const auto end = ready + burst;
     const auto window = sender.sent(end, kLatency, 0.0);
     const auto& shape = tx::ackShapeFor(sent);
     CHECK(window.code == shape.code);
-    const SampleTime last = link::replyWindow(end, kSenderDeaf).latest;
+    const SampleTime w_end = end + fullBurstSamples(Band::Wide, sent) - burst;
+    const SampleTime last = link::replyWindow(w_end, kSenderDeaf).latest;
     const auto bound = link::replyNotBefore(last + shape.rendered_samples, kPeerDeaf);
     CHECK(sender.peerFreeBound() == bound);
     CHECK(!sender.answered(rx::AckEvent{}, kLatency));
@@ -285,7 +333,7 @@ ULTRA_TEST(aHeardAckBreaksTheStreakAndTheNextTwoMissesStepDownOnce) {
     // One short file fits in one member on both rungs. A re-cut abandons seq 0 and
     // gives the bytes seq 1 in epoch 1. The receiver confirms both with next = 2.
     DataSender sender(setupFor(kUpper, session::CallRole::Caller), kSender,
-                      std::vector<std::uint8_t>(16));
+                      link_fixture::encodedFile(std::vector<std::uint8_t>(16)));
     miss(sender, kUpper);
     answer(sender, kUpper, link::ArqReceiver{}.ack(kNoRung, wire::DriveAdvice::Hold));
     miss(sender, kUpper);
@@ -307,7 +355,7 @@ ULTRA_TEST(aBlockedRecutKeepsTheUnconfirmedBurstsAckLength) {
     // Without an epoch confirmation the sender can move 9 -> 8 -> 7 -> 6.
     // The fourth change cannot open another epoch. Even a command does not admit it.
     DataSender sender(setupFor(RungCode{9}, session::CallRole::Caller), kSender,
-                      std::vector<std::uint8_t>(100000));
+                      call_fixture::streamOf(100000));
     for (const RungCode rung : {RungCode{9}, RungCode{8}, RungCode{7}, kUpper}) {
         for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n)
             miss(sender, rung);
@@ -331,7 +379,7 @@ ULTRA_TEST(aLostMultiRungDropDoesNotSkipTheIntermediateReply) {
     CHECK(dropped && dropped->word.rung == kDropped);
     CHECK(dropped && dropped->shape && dropped->shape->code == tx::ackShapeFor(kUpper).code);
     DataSender sender(setupFor(kUpper, session::CallRole::Caller), kSender,
-                      std::vector<std::uint8_t>(16));
+                      link_fixture::encodedFile(std::vector<std::uint8_t>(16)));
     for (const RungCode rung : {kUpper, kLower, kDropped, RungCode{3}, RungCode{2}})
         for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n)
             miss(sender, rung);

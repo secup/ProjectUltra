@@ -75,7 +75,8 @@ Coverage coverageOf(const std::vector<CallTrace>& intervals) {
     return out;
 }
 
-// 20 frames' worth (the stream's header rides in the first): 13 + 7, two bursts at rung 5.
+// 20 frames' worth (the stream's header rides in the first): 13 + 7, two bursts at rung 5, the
+// second a tail (link.md, The tail): its 7 frames and copies of them, 7 to 13 slots.
 std::vector<std::uint8_t> twoBurstFile() {
     const std::size_t payload =
         wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kRung)));
@@ -91,21 +92,26 @@ std::pair<std::vector<CallTrace>, std::vector<CallTrace>> checkSender(
     const std::vector<CallTrace> members = ofKind(at_a, TraceKind::Member);
     const std::vector<CallTrace> verdicts = ofKind(at_a, TraceKind::AckDisposition);
     const std::size_t window = dataWindow(Band::Wide, kRung);
-    CHECK(keyed.size() == 2 && verdicts.size() == 2 && members.size() == 2 * window);
-    if (keyed.size() != 2 || verdicts.size() != 2 || members.size() != 2 * window) return {};
+    CHECK(keyed.size() == 2 && verdicts.size() == 2);
+    if (keyed.size() != 2 || verdicts.size() != 2) return {};
+    const std::size_t tail = keyed[1].count;
+    CHECK(keyed[0].count == window && tail >= 7 && tail <= window);
+    CHECK(members.size() == window + tail);
+    if (members.size() != window + tail) return {};
     for (std::size_t k = 0; k < 2; ++k) {
         CHECK(keyed[k].turn == k + 1 && keyed[k].rung == kRung && keyed[k].epoch == 0);
-        CHECK(keyed[k].flag && keyed[k].count == window && keyed[k].call != 0);
+        CHECK(keyed[k].flag && keyed[k].call != 0);
         CHECK(verdicts[k].turn == keyed[k].turn && verdicts[k].at > keyed[k].at);
-        // A full-window key-down's chirp: its frames' end less the rung's chirp-to-end (the
-        // anchor follows the band filter's precursor, never the key-down's first sample).
-        CHECK(keyed[k].chirp_at == keyed[k].at - chirpToEndSamples(Band::Wide, kRung));
+        // A key-down's chirp: its frames' end less the chirp-to-end of its own slots (the anchor
+        // follows the band filter's precursor, never the key-down's first sample).
+        CHECK(keyed[k].chirp_at ==
+              keyed[k].at - chirpToEndSamples(Band::Wide, kRung, keyed[k].count));
         CHECK(verdicts[k].disposition == TraceDisposition::Applied && verdicts[k].word_set);
     }
-    // Burst 1: seqs 0..12, no repeat. Burst 2: seqs 13..19, then 13..18 again as repeats.
-    for (std::size_t i = 0; i < 2 * window; ++i) {
-        const std::size_t slot = i % window;
+    // Burst 1: seqs 0..12, no repeat. Burst 2: seqs 13..19, then 13.. again as repeats.
+    for (std::size_t i = 0; i < members.size(); ++i) {
         const bool second = i >= window;
+        const std::size_t slot = second ? i - window : i;
         const std::size_t seq = second ? window + slot % 7 : slot;
         CHECK(members[i].turn == (second ? 2U : 1U) && members[i].slot == slot);
         CHECK(members[i].seq == seq && members[i].flag == (second && slot >= 7));
@@ -123,10 +129,12 @@ std::pair<std::vector<CallTrace>, std::vector<CallTrace>> checkSender(
 void checkReads(const std::vector<CallTrace>& at_b) {
     const std::vector<CallTrace> reads = ofKind(at_b, TraceKind::MemberRead);
     const std::size_t window = dataWindow(Band::Wide, kRung);
-    CHECK(reads.size() == 2 * window);
+    CHECK(reads.size() > window && reads.size() <= 2 * window);  // the second burst a tail
     std::vector<std::pair<std::uint8_t, std::uint32_t>> first;
     for (std::size_t i = 0; i < reads.size(); ++i) {
-        CHECK(reads[i].rx_burst == i / window + 1 && reads[i].slot == i % window);
+        const bool second = i >= window;
+        CHECK(reads[i].rx_burst == (second ? 2U : 1U) &&
+              reads[i].slot == (second ? i - window : i));
         CHECK(reads[i].read == TraceRead::Decoded);
         const std::pair<std::uint8_t, std::uint32_t> frame{reads[i].epoch, reads[i].seq};
         if (std::find(first.begin(), first.end(), frame) == first.end()) first.push_back(frame);
@@ -177,7 +185,7 @@ void checkReceiver(const Station& b, const std::vector<CallTrace>& at_b,
     for (std::size_t k = 0; k < 2; ++k) {
         CHECK(settled[k].rx_burst == k + 1 && acks[k].rx_burst == k + 1);
         CHECK(settled[k].read_rung == kRung && settled[k].rung == kRung && settled[k].epoch == 0);
-        CHECK(settled[k].count == dataWindow(Band::Wide, kRung) && settled[k].failed == 0);
+        CHECK(settled[k].count == keyed[k].count && settled[k].failed == 0);
         CHECK(acks[k].word_set && acks[k].word == verdicts[k].word);
         std::printf("burst %zu: A's chirp at %lld, B's at %lld\n", k + 1,
                     static_cast<long long>(keyed[k].chirp_at),

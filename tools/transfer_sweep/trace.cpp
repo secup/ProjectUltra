@@ -1,5 +1,6 @@
 #include "transfer_sweep/trace.hpp"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <ostream>
@@ -80,7 +81,7 @@ void writePrefix(std::ostream& out, const Record& event) {
     out << ',';
 }
 
-// A rung's settled bursts in a row: the first one's settling, and the new file bytes they
+// A rung's settled bursts in a row: the first one's settling, and the new encoded bytes they
 // delivered.
 struct Run {
     std::uint8_t rung;
@@ -91,10 +92,10 @@ struct Run {
 
 // The receiver's runs in order; none when a Covered range is not the file's stream.
 std::optional<std::vector<Run>> runsOf(std::span<const engine::CallTrace> receiver,
-                                       std::size_t file_bytes) {
+                                       StreamLayout stream) {
     std::vector<Run> runs;
-    FileCoverage file(file_bytes);
-    std::map<std::uint32_t, double> covered;  // new file bytes by rx_burst, until it settles
+    FileCoverage file(stream);
+    std::map<std::uint32_t, double> covered;  // new body bytes by rx_burst, until it settles
     for (const engine::CallTrace& record : receiver) {
         if (record.kind == engine::TraceKind::Covered) {
             const std::size_t before = file.covered();
@@ -155,6 +156,20 @@ Climbs countClimbs(std::span<const Run> runs) {
 
 }  // namespace
 
+CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller) {
+    using Kind = engine::StationEventKind;
+    CallStart start;
+    if (initial == kNoRung) {
+        const auto up = std::ranges::find(caller, Kind::Connected, &engine::StationEvent::kind);
+        if (up != caller.end()) start.picked_rung = up->data_rung;
+    }
+    const auto sent = std::ranges::find_if(caller, [](const auto& event) {
+        return event.kind == Kind::FrameSent && event.data_frames > 0;
+    });
+    if (sent != caller.end()) start.first_sent_rung = sent->data_rung;
+    return start;
+}
+
 Record observe(const engine::StationEvent& event, char station) {
     const auto kind = kindOf(event);
     const bool has_rung = kind == Observation::DataSent || kind == Observation::Descriptor;
@@ -177,16 +192,15 @@ std::string rungHistogram(std::span<const Record> records) {
     return out.str();
 }
 
-std::optional<Climbs> climbsOf(std::span<const engine::CallTrace> receiver,
-                               std::size_t file_bytes) {
-    const auto runs = runsOf(receiver, file_bytes);
+std::optional<Climbs> climbsOf(std::span<const engine::CallTrace> receiver, StreamLayout stream) {
+    const auto runs = runsOf(receiver, stream);
     if (!runs) return std::nullopt;
     return countClimbs(*runs);
 }
 
-bool writeRecords(std::ostream& output, std::span<const Record> records, std::size_t file_bytes) {
+bool writeRecords(std::ostream& output, std::span<const Record> records, StreamLayout stream) {
     output << "sample,station,event,rung,epoch,file_begin,file_end\n";
-    FileCoverage file(file_bytes);
+    FileCoverage file(stream);
     for (const auto& record : records) {
         if (record.kind == Observation::Covered) {
             const auto gaps = file.acknowledge(record.offset, record.length);

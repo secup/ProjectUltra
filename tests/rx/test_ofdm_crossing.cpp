@@ -156,9 +156,10 @@ ULTRA_TEST(aStepDownBurstWithItsFirstMemberLostKeepsItsLaterMembers) {
         events, [](const RxEvent& e) { return e.kind == RxEventKind::FrameDecoded; }));
 }
 
-// A real OFDM burst whose descriptor is lost is still the anchor's: the robust DATA read is
-// refused and its readings withdrawn once a member decodes; with the step-down burst named, its
-// members read beside the anchor's are dropped with their holds (receiveAll: none left).
+// A real OFDM burst whose descriptor is lost is still the anchor's: its first decoded member
+// decides the chirp's own frame before the step-down shape's frame has arrived, so that robust
+// DATA read is never made (rx.md, Control arbitration), and with the step-down burst named no
+// member is read beside the anchor's (receiveAll: no holds left).
 ULTRA_TEST(anOfdmBurstWithItsDescriptorLostStaysOfdm) {
     auto sent = render(phy::kWideOfdm, kOrder, 3);
     const auto length = sent.boundaries.front() - sent.descriptor;
@@ -171,7 +172,7 @@ ULTRA_TEST(anOfdmBurstWithItsDescriptorLostStaysOfdm) {
     named.burst = BurstExpectation{.member = kStepDown, .members = 3};
     for (const Expectation& expected : {listing(anchored), named}) {
         const auto listed = receiveAll(heard.audio, expected);
-        CHECK(listed.work.candidates > plain.work.candidates);  // the step-down shape was tried
+        CHECK(listed.work.candidates == plain.work.candidates);  // the step-down shape untried
         CHECK(listed.events.size() == sent.blocks.size() + 1);
         CHECK(listed.events.size() == plain.events.size());
         for (std::size_t k = 0; k < std::min(listed.events.size(), plain.events.size()); ++k) {

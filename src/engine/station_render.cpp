@@ -20,17 +20,20 @@ void StationCore::Impl::renderAhead() {
     if (!data_tx) return;
     const std::optional<DataSender::Ahead> ahead = data_tx->ahead();
     if (!ahead) return;
-    // Every OFDM burst fills its W slots: the burst on the air is a full one at its rung.
+    // The time to render in is the burst on the air's, as it went: a tail burst's shorter (link.md,
+    // The tail), a chirpless one's without its anchor.
+    const DataSender::SentBurst& on_air = data_tx->lastBurst();
+    const SampleTime air = dataBurstSamples(data_tx->band(), on_air.rung, on_air.slots.size(),
+                                            on_air.anchor != TraceAnchor::Omitted);
     const std::size_t members =
-        framesRenderedAhead(fullBurstSamples(data_tx->band(), ahead->rung),
-                            settings.frame_render_bound, ahead->frames.size());
+        framesRenderedAhead(air, settings.frame_render_bound, ahead->frames.size());
     if (members == 0) return;
     const std::optional<phy::OfdmShape> shape =
         phy::ofdmShape(phy::ofdmOf(data_tx->band()), ahead->rung,
                        rx::ofdmDataCode(*rungOfCode(ahead->rung)).air_bits);
     if (!shape) return;
     const phy::OfdmTables tables = phy::ofdmTables(*shape);
-    render_cache.prepareHead(tables, ahead->descriptor_air, ahead->order);
+    render_cache.prepareHead(tables, ahead->descriptor_air, ahead->order, true);
     for (std::size_t k = 0; k < members; ++k)
         render_cache.prepare(tables, ahead->rung, ahead->frames[k].air);
 }

@@ -37,6 +37,9 @@ struct AckWord {
     RungCode rung;  // the rung the receiver commands; kNoRung keeps the current one
     DriveAdvice drive;
     std::uint8_t move_epoch;  // 0..3
+    // The receiver can find the next burst without its anchor (link.md, The anchor): the sender
+    // may omit it. Only the latest decoded ACK's flag counts; a lost ACK keeps the anchor.
+    bool anchor_optional = false;
     friend constexpr bool operator==(const AckWord&, const AckWord&) = default;
 };
 

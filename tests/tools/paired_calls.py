@@ -11,10 +11,11 @@ from functools import lru_cache
 import math
 from pathlib import Path
 import sys
+from typing import NamedTuple, Optional
 
 
 SETTINGS = ("channel", "geometry", "initial_rung", "file_bytes", "peak", "dial_hz",
-            "clock_ppm", "keying", "timeout_samples", "first_seed", "seeds", "trace",
+            "clock_ppm", "keying", "timeout_samples", "ofdm_window", "first_seed", "seeds", "trace",
             "occupied_hz", "raw_bps", "shannon_bps")
 # A cell beyond its A-to-B SNR: who sends, the B-to-A SNR and each way's level script.
 CELL = ("direction", "snr_ba_db", "level_ab", "level_ba")
@@ -145,8 +146,64 @@ def check_sent_rungs(call, summary, delivered):
         require(start in sent, f"initial rung absent from sent_rungs at seed {seed}")
 
 
+def short_attempts(summary):
+    # Reports without either count come from the long-call-only plan.
+    if "caller_short" not in summary and "callee_short" not in summary:
+        return 0, 0
+    counts = summary.get("caller_short", ""), summary.get("callee_short", "")
+    require(all(s.isascii() and s.isdecimal() and int(s) <= 2**31 - 1 for s in counts),
+            "invalid short attempt counts")
+    return int(counts[0]), int(counts[1])
+
+
+def check_handshake(call, summary):
+    caller, callee = short_attempts(summary)
+    if "caller_short" not in summary:
+        require("short_done" not in call and "fallback" not in call, "missing short attempt counts")
+        return
+    flags = call.get("short_done"), call.get("fallback")
+    require(all(f in ("0", "1") for f in flags), "invalid handshake flags")
+    short, fallback = (f == "1" for f in flags)
+    connected = bool(call["connect_s"])
+    if short:
+        require(caller and callee and connected and not fallback, "invalid short connection")
+    if fallback:
+        require(caller, "fallback without short attempt")
+    if caller and connected:
+        require(short or fallback, "unreported handshake")
+
+
+def check_layout(call, summary):
+    # The earliest sweeps omit lengths. Before callsign items, stream_bytes
+    # reports the encoded file alone even when the caller never connected.
+    if not {"stream_bytes", "item_bytes", "header_bytes"}.intersection(call):
+        return
+    size = call.get("item_bytes", call.get("stream_bytes", ""))
+    require(positive(size) and positive(call.get("header_bytes", "")), "incomplete stream layout")
+    item, header = int(size), int(call["header_bytes"])
+    raw = int(summary["file_bytes"]) + 8  # Content length and CRC, four bytes each.
+    require(8 < raw <= 1 << 24 and ((header == 8 and item == raw) or
+                                   (header == 12 and header < item < raw)),
+            "invalid stream layout")
+    if "item_bytes" in call:
+        require("short_done" in call, "missing handshake for stream layout")
+        # link.md, The stream. The short caller prepends an 8-byte header and 10 packed bytes.
+        prefix = 18 if call["short_done"] == "1" else 0
+        total = item + prefix if call["connect_s"] else 0
+        require(total <= 1 << 24 and call.get("stream_bytes") == str(total),
+                "stream layout disagrees with setup")
+        require(total or not call["sent_rungs"], "DATA without a connection")
+
+
+def paired_layout(record):
+    # Match the source item even when one arm takes a fallback or fails setup.
+    field = "item_bytes" if "item_bytes" in record else "stream_bytes"
+    return field, record.get(field), record.get("header_bytes")
+
+
 def call_values(call, summary):
     """Check the row against its own arm before comparing or scoring it."""
+    check_handshake(call, summary)
     for key in ("arm", "policy"):
         require(call.get(key) == summary[key], f"wrong call {key} at seed {call['seed']}")
     seconds = float(call["elapsed_s"])
@@ -157,8 +214,27 @@ def call_values(call, summary):
         require(size == 0, "missing connect_s for delivery")
     else:
         require(0 <= float(call["connect_s"]) <= seconds, "invalid connect_s")
+    # Sweeps before the transfer span have no column; a row that has it carries it exactly
+    # when the file was delivered.
+    if "transfer_s" in call:
+        require((call["transfer_s"] != "") == (size != 0), "transfer_s disagrees with delivery")
+        if size:
+            require(0 < float(call["transfer_s"]) <= seconds, "invalid transfer_s")
+            # Connected plus the transfer is the sender's FileSent, which the call's end follows
+            # (each a count of 48 kHz samples: half a sample covers rounding).
+            require(float(call["connect_s"]) + float(call["transfer_s"]) <= seconds + 0.5 / 48000,
+                    "transfer ends after the call")
+    check_layout(call, summary)
     check_sent_rungs(call, summary, size)
     return seconds, size
+
+
+class Call(NamedTuple):
+    rate: float
+    elapsed_s: float
+    trace: str
+    pick: Optional[int]
+    record: dict
 
 
 def load(root, arm):
@@ -187,7 +263,7 @@ def load(root, arm):
         rate = 8 * size / seconds
         require(math.isfinite(rate), "invalid rate")
         pick = int(call["picked_rung"]) if call.get("picked_rung") else None
-        calls[seed] = (rate, seconds, trace_of(call, row), pick)
+        calls[seed] = Call(rate, seconds, trace_of(call, row), pick, call)
     for _, row, calls in cells.values():
         require(len(calls) == int(row["seeds"]), "missing seed")
     return cells
@@ -218,30 +294,50 @@ def estimate(values):
     return sum(values) / n, draws[DRAWS // 40 - 1], draws[DRAWS - DRAWS // 40 - 1]
 
 
+def match(left, right, varying=None):
+    """Match a cell by seed. Changing the window can change the automatic pick via fullRate."""
+    _, a, calls_a = left
+    _, b, calls_b = right
+    require(short_attempts(a) == short_attempts(b), "different short attempt counts")
+    for key in SETTINGS:
+        if key != varying:
+            require(a[key] == b[key], f"different {key} at {cell_of(a)}")
+    require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
+    audit = audit_status(a, (v.elapsed_s for v in calls_a.values()))
+    other = audit_status(b, (v.elapsed_s for v in calls_b.values()))
+    require(audit == other, "cannot mix preview and audited runs")
+    matched = []
+    for seed in sorted(calls_a):
+        x, y = calls_a[seed], calls_b[seed]
+        require(paired_layout(x.record) == paired_layout(y.record),
+                f"different stream layout at seed {seed}")
+        require(x.trace == y.trace, f"different slow-fade trace at seed {seed}")
+        # A fallback reads a different chirp and its one-burst pick prices a shorter stream.
+        # Only a checked callsign layout can explain this difference in paired auto starts.
+        changed_setup = ("item_bytes" in x.record and
+                         x.record["short_done"] != y.record["short_done"])
+        if (varying != "ofdm_window" and not changed_setup and
+                x.pick is not None and y.pick is not None):
+            require(x.pick == y.pick, f"different picks at seed {seed}")
+        matched.append((seed, x, y))
+    return audit, matched
+
+
 def compare(hold, commands):
     left = load(hold, "hold")
     right = load(commands, "commands")
     require(left.keys() == right.keys(), "different cells")
     pairs, summaries = [], []
-    for (snr, *cell), (_, a, calls_a) in left.items():
-        _, b, calls_b = right[(snr, *cell)]
-        for key in SETTINGS:
-            require(a[key] == b[key], f"different {key} at {snr} dB, {cell}")
-        require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
-        audit = audit_status(a, (v[1] for v in calls_a.values()))
-        other = audit_status(b, (v[1] for v in calls_b.values()))
-        require(audit == other, "cannot mix preview and audited runs")
+    for key in left:
+        snr, *cell = key
+        a, b = left[key][1], right[key][1]
+        audit, matched = match(left[key], right[key])
         rates, elapsed = [], []
-        for seed in sorted(calls_a):
-            rate_a, time_a, trace_a, pick_a = calls_a[seed]
-            rate_b, time_b, trace_b, pick_b = calls_b[seed]
-            require(trace_a == trace_b, f"different slow-fade trace at seed {seed}")
-            if pick_a is not None and pick_b is not None:
-                require(pick_a == pick_b, f"different picks at seed {seed}")
-            rates.append(rate_b - rate_a)
-            elapsed.append(time_b - time_a)
+        for seed, x, y in matched:
+            rates.append(y.rate - x.rate)
+            elapsed.append(y.elapsed_s - x.elapsed_s)
             pairs.append((snr, seed, rates[-1], elapsed[-1], audit, *cell))
-        summaries.append((snr, *(a[k] for k in SETTINGS), a["policy"], b["policy"],
+        summaries.append((snr, *(a[k] for k in SETTINGS), *short_attempts(a), a["policy"], b["policy"],
                           *estimate(rates), *estimate(elapsed), audit, *cell))
     return pairs, summaries
 
@@ -259,7 +355,8 @@ def report(hold, commands, out):
     write(out / "pairs.csv", ("snr_db", "seed", "delta_bps", "delta_elapsed_s", "audit", *CELL),
           pairs)
     write(out / "summary.csv",
-          ("snr_db", *SETTINGS, "hold_policy", "commands_policy", "mean_delta_bps",
+          ("snr_db", *SETTINGS, "caller_short", "callee_short",
+           "hold_policy", "commands_policy", "mean_delta_bps",
            "bps_low95", "bps_high95", "mean_delta_elapsed_s", "elapsed_low95_s",
            "elapsed_high95_s", "audit", *CELL), summaries)
 
