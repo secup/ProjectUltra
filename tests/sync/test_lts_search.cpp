@@ -129,8 +129,24 @@ ULTRA_TEST(theOriginIsTheFirstArrival) {
                    static_cast<SampleTime>(phy::kDesignDelaySamples)) <= 2);
 }
 
+// For a lone path, D fits in the CP's early-read margin. The additional shoulder can run past
+// that margin. At full spread the margin itself falls by D (sync.md).
+ULTRA_TEST(theEndpointReachCanExceedThePrefixMargin) {
+    const auto tail = [](const phy::OfdmGeometry& g, std::size_t advance, std::size_t margin,
+                         std::size_t outside) {
+        const auto d = phy::kDesignDelaySamples;
+        CHECK(d + advance <= g.cp_samples);
+        CHECK(g.cp_samples == d + advance + margin);
+        CHECK(d + ltsMainLobe(g) - 1 + advance == g.cp_samples + outside);
+    };
+    tail(phy::kWideOfdm, phy::defaultOfdmAdvance(phy::kWideOfdm), 8, 9);
+    tail(phy::kWideOfdm, phy::centredAdvance(phy::kWideOfdm), 16, 1);
+    tail(phy::kNarrowOfdm, phy::defaultOfdmAdvance(phy::kNarrowOfdm), 48, 49);
+}
+
 // The burst's first path arrives at the window's last start and fades away: the strongest path,
-// up to the design delay later, places the origin at that start; a peak beyond it is no candidate.
+// up to the design delay later, places the origin at that start. A shoulder may still count eight
+// samples farther out, but a maximum more than a main lobe past the delay cannot place the origin.
 ULTRA_TEST(aFadedFirstPathAtTheWindowsEndPlacesTheOriginAtItsEnd) {
     const LtsSearch search(phy::kWideOfdm, kReplyWindow);
     const std::vector<float> frame = descriptorAudio(9);
@@ -146,7 +162,14 @@ ULTRA_TEST(aFadedFirstPathAtTheWindowsEndPlacesTheOriginAtItsEnd) {
         CHECK(found.candidates[0].origin == to);
         CHECK(std::abs(found.candidates[0].peak - to - late) <= 2);
     }
-    const auto beyond = static_cast<SampleTime>(phy::kDesignDelaySamples) + 8;
+    const auto d = static_cast<SampleTime>(phy::kDesignDelaySamples);
+    const auto end = to + late - d - 8;
+    const auto shoulder = search.find(stream, 0, 0.0, 0, end).candidates;
+    CHECK(shoulder.size() == 1 && shoulder.front().at_window_end &&
+          shoulder.front().origin == end && shoulder.front().peak == end + d &&
+          shoulder.front().statistic >= search.threshold());
+    const auto& g = phy::kWideOfdm;
+    const auto beyond = d + static_cast<SampleTime>(ltsMainLobe(g)) + 1;
     CHECK(search.find(stream, 0, 0.0, 0, to + late - beyond).candidates.empty());
 }
 

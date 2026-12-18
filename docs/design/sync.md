@@ -702,22 +702,60 @@ study's interferer scenes measure it.
 **Block by block** (`LtsWindowScan`). The receiver's history arrives a block at a time. Each call
 re-reads two pairs before the last peak it decided and keeps only the peaks after it
 (`LtsFind::peaks_through`), so a cluster or its ghost across a boundary is judged whole and
-reported once. A window is complete only once its peaks are decided through `to + D`: until then
+reported once. A reported peak can precede its cluster maximum by up to 17 samples wideband
+or 97 at 500 Hz (below), so its verdict waits those extra samples beyond the usual ghost
+neighbourhood. A window is complete only once its peaks are decided through `to + D`: until then
 an origin at its end can still be placed by a later, stronger path (Codex on #357: a two-path
 descriptor whose peak lay past the window's end was lost between 1024-sample blocks). A window
 ended early (a new expectation) keeps the candidates `beforeCut` keeps (`endBefore`; the earliest
 cut holds). A cut is a logical boundary, not proof of another transmitter, so a resolved origin
 before it stays however far past it its strongest path lies; only the window's end standing in for a
-faded first path is vetoed once the peak reaches the cut, and the cut never itself places an origin.
-Pending and future candidates apply the same rule (Codex on 93b65985). A retained candidate
+faded first path is vetoed once the raw maximum reaches the cut. Moving the reported peak before
+the cut must never move a new burst into the old call.
+Pending and future candidates apply the same rule (Codex on 93b65985). A cut shortens the scan
+but leaves the original last start in force for peak placement. A retained candidate
 whose origin lies in the window is charged one descriptor read; the descriptor's CRC under the
 call's key refuses a false one.
 
-**The origin: first arrival, not the strongest path.** The peak of `Lambda` is the strongest
-path. On Poor the strongest can be the second, 96 samples late, which a CP of 128 opened 24 early
-cannot hold. The origin is therefore the earliest start in `[t_peak - D, t_peak]` (D the design
-delay) whose single-symbol pair passes a per-start significance test of the same null law (a path
-that is there). A peak up to D past the window's last start whose earlier path faded below that
+**The origin: first arrival, not the strongest path.** On Poor the strongest path can be the
+second, 96 samples late, which a CP of 128 opened 24 early cannot hold. D bounds the paths'
+physical separation. Their measured maxima can be farther apart. The two delayed carrier sums
+add before squaring, so their cross term, noise and residual CFO can move either maximum. On
+Poor (#357) the late maximum could lie at F + 97 with the early one at F.
+
+The **raw maximum** P of each cluster decides ghost comparisons and the `beforeCut` veto
+for a window-end stand-in (`raw_peak`). On a surviving lobe take
+the strongest start no later than `to + D`. If this lies before P, require the shoulder there
+to pass the full window threshold and rise strictly to P, inside the first null of the occupied
+carriers' cyclic response. Otherwise drop the candidate. In the D starts before that supported
+peak, the earliest start above both the path threshold (the same null law over D starts) and
+the strongest path's sidelobes locates a lobe. Its top places the origin. If the top is clipped
+at the left edge, follow the same early lobe strictly uphill to Q and constrain the peak further
+to Q + D only if that shoulder meets the same requirements. A distinct early path after the
+window cannot bring an out-of-range maximum back into it.
+
+This **reported peak** and its own statistic are `LtsCandidate::peak` and `statistic`. It
+sets the final `firstArrival` lookback, window-end placement and `peaks_through`.
+Every report still requires a full-threshold crossing in the original W + D starts. A lone
+maximum at `to + D + 8` can now place an origin at the end if its shoulder qualifies. Such a
+recording cannot distinguish a faded first path from a later transmission on timing alone.
+
+With M = `ceil(fft_size / carriers)` (18 wideband, 98 at 500 Hz), the shift is at most M - 1.
+The latest raw maximum that can contribute is `to + 113` or `to + 193` respectively. Both
+scans close on reported peaks through `to + 96`, counting the extra context once. The no-read
+control ends at `F - (D + M + 1)` (F - 115 or F - 195), beyond shoulder support for a maximum
+centred at F. This bound is relative to the measured maximum. It cannot rule out a displaced
+maximum, sidelobes or unrelated noise. Score the injected pair and other alarms separately.
+
+A frame starting y samples past `to` with its own spread d is read y early. Its FFT opens at
+`to + CP - A`, inside the usable interval `[to + y + d, to + y + CP]` iff `y <= CP - A - d`
+before filter margin and clock walk. A single path (d = 0) allows 104 samples wideband
+(128 - 24), 112 with a tracked clock (128 - 16), and 144 at 500 Hz (192 - 48). All cover D,
+but the last 9, 1 and 49 samples of the respective raw reaches fall outside. At full spread
+(d = D) only 8, 16 and 48 samples fit. A start beyond the window is already late. Spending a
+CRC-guarded read there, possibly refused, avoids dropping a legal burst with a faded first path.
+
+A peak up to D past the window's last start whose earlier path faded below that
 test is placed at the last start: by the window's definition its first arrival F lies in
 `[t_peak - D, to]`, and the threshold already counts those peaks. The read is exact for F = `to`
 (the end-of-window case the cost trial measures). For an earlier F it lies between F and the
