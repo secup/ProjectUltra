@@ -10,8 +10,10 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "base/splitmix64.hpp"
+#include "link/callsign_item.hpp"
 #include "link/turn_timing.hpp"
 #include "tx/control_tx.hpp"
+#include "wire/data_frame.hpp"
 
 namespace ultra::session {
 
@@ -59,7 +61,7 @@ void CallControl::endExchange() {
     deadline_.reset();
     retry_at_.reset();
     connect_end_.reset();
-    payload_bytes_ = 0;
+    stream_bytes_ = 0;
     endShort();
     last_peer_start_ = -1;
     identified_ = false;
@@ -67,10 +69,10 @@ void CallControl::endExchange() {
     setup_.reset();  // a setup not yet taken belongs to the exchange that ended
 }
 
-bool CallControl::call(const wire::Callsign& peer, std::uint16_t payload_bytes) {
+bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes) {
     if (state_ != CallState::Idle) return false;
     const auto address = wire::hashCallsign(peer);
-    if (address == me_) {
+    if (address == me_ || stream_bytes > wire::kStreamLimit) {
         // Even two distinct callsigns can have the same address. Refuse before taking a
         // sequence number or disturbing the previous call's closing identification.
         events_.push_back(
@@ -81,14 +83,15 @@ bool CallControl::call(const wire::Callsign& peer, std::uint16_t payload_bytes) 
     state_ = CallState::Calling;
     peer_ = address;
     called_ = peer;
-    payload_bytes_ = payload_bytes;
+    stream_bytes_ = stream_bytes;
     peer_callsign_ = peer;
     callee_key_ = wire::callsignKey(peer);
     drawSeq();
     attempt_ = 0;
     short_attempt_ = 0;
     emit(CallEventKind::Calling);
-    if (settings_.short_attempts > 0)
+    if (settings_.short_attempts > 0 &&
+        stream_bytes <= wire::kStreamLimit - link::kCallsignItemBytes)
         sendCallSignature(0);
     else
         sendConnect(0);
@@ -129,7 +132,7 @@ void CallControl::sendConnect(SampleTime not_before) {
     connect.waveform_mask = catalogWaveformMask();  // every rung's waveform: a call has no type
     connect.forced_rung = settings_.data_rung;      // kNoRung: the answerer picks
     connect.deaf_after_ms = deafMs(settings_.deaf_after);
-    connect.payload_bytes = payload_bytes_;
+    connect.payload_bytes = wire::announcedPayloadBytes(stream_bytes_);
     ++attempt_;
     queue(ControlJob::Connect, {connect}, not_before);
 }
@@ -154,7 +157,11 @@ void CallControl::onIdent(const Heard& heard) {
     const auto& proof = std::get<wire::Ident>(heard.frame.body);
     if (peer_callsign_ && proof.station != *peer_callsign_) return;
     if (proof.peer && *proof.peer != settings_.me) return;
-    identify(proof.station);
+    // A public name constrains a required callsign item. Only the item releases provisional DATA.
+    if (short_ == ShortStep::Accepting && callsign_item_)
+        peer_callsign_ = proof.station;
+    else
+        identify(proof.station);
     last_peer_start_ = std::max(last_peer_start_, heard.start);
 }
 
@@ -207,7 +214,7 @@ void CallControl::onConnect(const Heard& heard) {
 void CallControl::becomeAnswerer() {
     state_ = CallState::Answered;
     called_.reset();
-    peer_callsign_.reset();  // a short call's caller names itself only in its Ident
+    peer_callsign_.reset();  // a short call's caller names itself after frame 4
     callee_key_ = own_key_;
 }
 
@@ -377,22 +384,6 @@ void CallControl::retimeDisconnect(SampleTime not_before) {
 void CallControl::dropDisconnect() {
     std::erase_if(jobs_, [](const Queued& q) { return q.kind == ControlJob::Disconnect; });
     identifyAtEnd(0);
-}
-
-void CallControl::publishSetup(CallRole role) {
-    if (setup_published_) return;  // a repeated answer, same call
-    setup_published_ = true;
-    setup_ = DataSetup{.role = role,
-                       .peer = peer_,
-                       .seq = seq_,
-                       .generation = exchange_,
-                       .band = settings_.band,
-                       .first_rung = first_rung_,
-                       .deaf_after = announced_,
-                       .peer_deaf_after = peer_deaf_after_,
-                       .peer_free_at = peer_free_at_,
-                       .peer_frame_start = last_peer_start_,
-                       .keys = keys()};
 }
 
 }  // namespace ultra::session

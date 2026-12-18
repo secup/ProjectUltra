@@ -143,6 +143,13 @@ inline Station stationOf(const char* callsign, std::uint64_t seed) {
     return Station{CallControl(settings), wire::hashCallsign(settings.me)};
 }
 
+inline Station shortStation(const char* callsign, std::uint64_t seed, RungCode rung = kNoRung) {
+    CallSettings settings = settingsFor(callsign, seed);
+    settings.short_attempts = 1;
+    settings.data_rung = rung;
+    return Station{CallControl(settings), wire::hashCallsign(settings.me)};
+}
+
 inline Heard heardOf(const OnAir& air) {
     return Heard{air.frame, air.start, air.first_end - air.start};
 }

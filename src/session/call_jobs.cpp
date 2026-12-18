@@ -101,13 +101,39 @@ std::optional<std::uint32_t> CallControl::setupGeneration() const {
     return exchange_;
 }
 
+void CallControl::publishSetup(CallRole role) {
+    if (setup_published_) return;  // a repeated answer, same call
+    setup_published_ = true;
+    setup_ = DataSetup{.role = role,
+                       .peer = peer_,
+                       .seq = seq_,
+                       .generation = exchange_,
+                       .band = settings_.band,
+                       .first_rung = first_rung_,
+                       .deaf_after = announced_,
+                       .peer_deaf_after = peer_deaf_after_,
+                       .peer_free_at = peer_free_at_,
+                       .peer_frame_start = last_peer_start_,
+                       .keys = keys(),
+                       .callsign_item = callsign_item_};
+}
+
 std::optional<DataSetup> CallControl::takeSetup() {
     std::optional<DataSetup> setup = setup_;
     setup_.reset();
     return setup;
 }
 
-// A peer proved its callsign: counted once per exchange (a re-keyed Ident adds nothing).
+bool CallControl::identifyCaller(std::uint32_t generation, const wire::Callsign& caller) {
+    if (!callsign_item_ || short_ != ShortStep::Accepting || setupGeneration() != generation)
+        return false;
+    if (wire::hashCallsign(caller) != peer_ || (peer_callsign_ && *peer_callsign_ != caller))
+        return false;
+    identify(caller);
+    return true;
+}
+
+// A peer proved its callsign: counted once per exchange, including repeated DATA.
 void CallControl::identify(const wire::Callsign& peer) {
     peer_callsign_ = peer;
     if (identified_) return;

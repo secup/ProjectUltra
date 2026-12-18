@@ -149,6 +149,8 @@ struct DataSetup {
     // A measurement's OFDM window cap (engine::StationSettings::ofdm_window_cap): the engine sets
     // it on the setup it builds the call's data from; session leaves it unset.
     std::optional<std::size_t> ofdm_window_cap = std::nullopt;
+    // A short call with content starts the caller's stream with its callsign item on every rung.
+    bool callsign_item = false;
 };
 
 // Reports arrive in the order jobs were taken, exactly once each (audio::Playout's order). A report
@@ -159,7 +161,8 @@ class CallControl {
 
     void takeCalls(bool on);
     // True when an idle station starts a call to a distinct address and queues its first job.
-    bool call(const wire::Callsign& peer, std::uint16_t payload_bytes = 0);
+    // Supply the exact encoded byte count before any short-call callsign item, zero if unknown.
+    bool call(const wire::Callsign& peer, std::size_t stream_bytes = 0);
     // Ends the call: a Disconnect once the peer hears again if it was connected, with this
     // station's Ident behind it on the same key-down; work not yet taken is dropped. A station not
     // yet connected identifies if it owes it (session.md, Identification).
@@ -202,13 +205,15 @@ class CallControl {
     // The air start of the latest frame accepted from the peer this exchange (a Connect's retry
     // included, ignored controls not); -1 before any.
     SampleTime lastPeerStart() const { return last_peer_start_; }
-    // Whether the exchange's peer has proven its callsign (its Connect, ConnectAck or Ident): a
-    // received file is delivered only then (session.md, Identification).
+    // Bind the parsed callsign item to the live short answer's setup (session.md, Identification).
+    // Repeated proof of the same name succeeds and counts once.
+    bool identifyCaller(std::uint32_t generation, const wire::Callsign& caller);
+    // A received file is delivered only once the exchange's peer has proven its callsign.
     bool peerIdentified() const { return identified_; }
     // How many times a peer proved its callsign in this station's exchanges: it moves once per
     // exchange, when peerIdentified becomes true (an engine event; a re-keyed Ident adds none).
     std::uint32_t identifications() const { return identifications_; }
-    // The data path's ACK turns, for a short caller's Ident (session.md, Identification): the
+    // The data path's ACK turns, for a short caller without a callsign item: the
     // callee keys no DATA ACK before it identified this station, so a heard one confirms the
     // Ident, and an unanswered turn before any keys the Ident again ahead of the next burst.
     void dataAnswered() { ident_unconfirmed_ = false; }
@@ -325,19 +330,17 @@ class CallControl {
     std::uint32_t own_key_;                 // callsignKey(settings.me)
     std::uint32_t callee_key_;              // the call's callee: set by call() and by every answer
     std::optional<wire::Callsign> called_;  // the callsign this station called, while it calls
-    std::uint16_t payload_bytes_ = 0;       // frozen at dial for both requests and all retries
+    std::size_t stream_bytes_ = 0;          // frozen at dial, before any callsign item
     // This station keyed since its callsign was last on the air (a signature, a short frame, a
     // Disconnect alone, DATA, an ACK): it identifies when its call ends. Read from the reports,
     // in air order.
     bool owes_ident_ = false;
-    // The peer's callsign once this station knows it: the one it called, or the one the peer
-    // proved (its Connect, ConnectAck or Ident). An Ident names it.
+    // The name dialled or heard. A public Ident can constrain a required callsign item.
     std::optional<wire::Callsign> peer_callsign_;
     SampleTime announced_;  // the deaf-after as the frames carry it (whole 10 ms)
     std::uint64_t rng_;
     bool taking_calls_ = false;
-    // The peer's callsign is proven: a long frame of the exchange carried it (wire refuses one
-    // whose callsign does not hash to its sender), its Connect, ConnectAck or Ident.
+    // The peer has met this exchange's identification requirement.
     bool identified_ = false;
     std::uint32_t identifications_ = 0;
     CallState state_ = CallState::Idle;
@@ -356,6 +359,7 @@ class CallControl {
     std::optional<SampleTime> connect_end_;  // Calling: our latest Connect's end on the air
     ShortStep short_ = ShortStep::None;
     int short_attempt_ = 0;
+    bool callsign_item_ = false;      // the short caller identifies in the stream
     bool ident_unconfirmed_ = false;  // a short caller's Ident, until a DATA ACK is heard
     std::optional<wire::ControlCode> short_code_;  // the short frame awaited, at its code
     std::optional<wire::ControlCode> setup_code_;  // a short call's frame 4 code, once named
