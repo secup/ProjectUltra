@@ -86,6 +86,7 @@ std::optional<FileStream> encodeFile(std::span<const std::uint8_t> file) {
     const auto flags = compressed ? kCompressed : std::uint32_t{0};
     item::seal(bytes, flags, content);
     stream.bytes.resize(bytes.size());
+    stream.original_bytes = file.size();
     return stream;
 }
 

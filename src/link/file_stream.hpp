@@ -22,6 +22,7 @@ inline constexpr std::size_t kMaxFileBytes = wire::kStreamLimit - kFileHeaderByt
 
 struct FileStream {
     std::vector<std::uint8_t> bytes;  // header included, ready to cut at the negotiated capacity
+    std::size_t original_bytes = 0;   // uncompressed content only, summed across a batch
     // Offset of the first encoded content byte in a stream from encodeFile.
     std::size_t headerBytes() const;
 };

@@ -33,7 +33,8 @@ class ContentQueue {
     bool push(FileStream content);
     bool empty() const { return items_.empty(); }
 
-    // Price the largest ordered prefix that fits. Take it only after accepting the dial.
+    // Encoded bytes in the largest ordered prefix that fits the stream and the receiver's
+    // original-byte budget. Take it only after accepting the dial.
     std::size_t plannedBytes() const;
     PreparedBatch take();
 

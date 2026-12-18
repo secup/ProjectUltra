@@ -18,13 +18,19 @@ namespace {
 constexpr std::uint32_t kMetadataKind = std::uint32_t{2} << 24;
 
 // Both the dial and the accepted batch stop at the first item that cannot fit.
-std::size_t plan(const std::deque<FileStream>& items, std::vector<std::uint32_t>* ends) {
+std::size_t plan(const std::deque<FileStream>& items, PreparedBatch* batch) {
     std::size_t total = 0;
+    std::size_t original = 0;
     for (const auto& content : items) {
-        if (content.bytes.size() > wire::kStreamLimit - total) break;
+        // Filling one hole can release every original in the batch at once.
+        if (content.bytes.size() > wire::kStreamLimit - total ||
+            content.original_bytes > wire::kStreamLimit - original)
+            break;
         total += content.bytes.size();
-        if (ends) ends->push_back(static_cast<std::uint32_t>(total));
+        original += content.original_bytes;
+        if (batch) batch->ends.push_back(static_cast<std::uint32_t>(total));
     }
+    if (batch) batch->stream.original_bytes = original;
     return total;
 }
 
@@ -43,6 +49,7 @@ std::optional<FileStream> encodeItem(const ItemMetadata& metadata,
     const auto prefix = kFileHeaderBytes + description->size();
     if (stream->bytes.size() > wire::kStreamLimit - prefix) return std::nullopt;
     FileStream combined;
+    combined.original_bytes = stream->original_bytes;
     combined.bytes.resize(prefix + stream->bytes.size());
     const auto bytes = std::span(combined.bytes);
     item::seal(bytes, kMetadataKind, *description);
@@ -52,7 +59,8 @@ std::optional<FileStream> encodeItem(const ItemMetadata& metadata,
 }
 
 bool ContentQueue::push(FileStream content) {
-    if (content.bytes.size() < kFileHeaderBytes || content.bytes.size() > wire::kStreamLimit)
+    if (content.bytes.size() < kFileHeaderBytes || content.bytes.size() > wire::kStreamLimit ||
+        content.original_bytes > wire::kStreamLimit)
         return false;
     // Compression can leave a small queued item holding space for its entire original.
     content.bytes.shrink_to_fit();
@@ -66,7 +74,7 @@ std::size_t ContentQueue::plannedBytes() const {
 
 PreparedBatch ContentQueue::take() {
     PreparedBatch batch;
-    const auto total = plan(items_, &batch.ends);
+    const auto total = plan(items_, &batch);
     if (batch.ends.empty()) return batch;
     if (batch.ends.size() == 1) {
         batch.stream = std::move(items_.front());

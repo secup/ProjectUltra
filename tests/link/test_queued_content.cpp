@@ -29,6 +29,7 @@ FileStream prepared(const ItemMetadata& metadata, const Bytes& content) {
 FileStream rawRecord(std::size_t bytes) {
     FileStream record{Bytes(bytes)};
     const auto content = std::span(record.bytes).subspan(kFileHeaderBytes);
+    record.original_bytes = content.size();
     item::seal(record.bytes, 0, content);
     return record;
 }
@@ -52,6 +53,7 @@ ULTRA_TEST(metadataAndItsContentHaveSeparateHeadersAndOneReceipt) {
     CHECK(queue.plannedBytes() == 46 && !queue.empty());
     const auto batch = queue.take();
     CHECK((batch.ends == Ends{20, 38, 46}));
+    CHECK(batch.stream.original_bytes == 1);
     CHECK(ReceiptTracker::make(batch.ends).has_value());
     auto all = expected;
     all.insert(all.end(), empty.begin(), empty.end());
@@ -63,6 +65,7 @@ ULTRA_TEST(aNamedMessageKeepsTheSameCompressedContentAsAnUnnamedOne) {
     const Bytes original(4096, 'A');
     const auto plain = prepared({}, original);
     CHECK(plain.bytes == link_fixture::encodedFile(original).bytes);
+    CHECK(plain.original_bytes == original.size());
     CHECK(plain.bytes.size() < original.size());
     const auto named = prepared({ContentType::Message, "Q?"}, original);
     Bytes expected{2, 0, 0, 4, 0xba, 0x88, 0xc3, 0xad, 0, 2, 'Q', '?'};
@@ -73,6 +76,7 @@ ULTRA_TEST(aNamedMessageKeepsTheSameCompressedContentAsAnUnnamedOne) {
     CHECK(queue.plannedBytes() == expected.size());
     const auto batch = queue.take();
     CHECK(batch.stream.bytes == expected);
+    CHECK(batch.stream.original_bytes == original.size());
     CHECK(batch.ends == Ends{static_cast<std::uint32_t>(expected.size())});
 }
 
@@ -99,6 +103,7 @@ ULTRA_TEST(impossibleItemsCannotStallTheQueue) {
     CHECK(!queue.push({}));
     CHECK(!queue.push(FileStream{Bytes(kFileHeaderBytes - 1)}));
     CHECK(!queue.push(FileStream{Bytes(wire::kStreamLimit + 1)}));
+    CHECK(!queue.push(FileStream{Bytes(kFileHeaderBytes), wire::kStreamLimit + 1}));
     CHECK(queue.empty() && queue.plannedBytes() == 0);
     const auto batch = queue.take();
     CHECK(batch.stream.bytes.empty() && batch.ends.empty());
@@ -139,6 +144,35 @@ ULTRA_TEST(theFirstItemOneByteOverDefersItsMetadataAndEverythingBehindIt) {
     expected.insert(expected.end(), 8, 0);
     CHECK((second.ends == Ends{20, 28}));
     CHECK(second.stream.bytes == expected && queue.empty());
+}
+
+ULTRA_TEST(compressedItemsShareAnOriginalByteBudgetAcrossEachBatch) {
+    const auto file = prepared({ContentType::File, "x"}, Bytes(kMaxFileBytes, 'A'));
+    const auto fill = prepared({}, Bytes(wire::kStreamLimit - kMaxFileBytes, 'B'));
+    const auto extra = prepared({}, {'Q'});
+    const auto empty = prepared({}, {});
+    CHECK(file.original_bytes == kMaxFileBytes);
+    CHECK(2 * file.bytes.size() + fill.bytes.size() + extra.bytes.size() + empty.bytes.size() <=
+          wire::kStreamLimit);
+
+    ContentQueue queue;
+    CHECK(queue.push(file) && queue.push(file) && queue.push(fill));
+    CHECK(queue.push(extra) && queue.push(empty));
+    CHECK(queue.plannedBytes() == file.bytes.size());
+    const auto first = queue.take();
+    CHECK(first.stream.bytes == file.bytes && first.stream.original_bytes == kMaxFileBytes);
+    const auto encoded = file.bytes.size() + fill.bytes.size();
+    CHECK(queue.plannedBytes() == encoded);
+    const auto second = queue.take();
+    CHECK(second.stream.bytes.size() == encoded &&
+          second.stream.original_bytes == wire::kStreamLimit);
+    CHECK((second.ends == Ends{static_cast<std::uint32_t>(file.bytes.size()),
+                               static_cast<std::uint32_t>(encoded)}));
+    // The next byte defers the zero-length item behind it too.
+    CHECK(queue.plannedBytes() == extra.bytes.size() + empty.bytes.size());
+    const auto third = queue.take();
+    CHECK((third.ends == Ends{9, 17}));
+    CHECK(third.stream.original_bytes == 1 && queue.empty());
 }
 
 }  // namespace ultra::link
