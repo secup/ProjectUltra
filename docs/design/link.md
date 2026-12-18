@@ -786,6 +786,16 @@ unused bytes are zero.
 
 None of this costs air. Every field rides in spare bytes of frames whose code length is unchanged.
 
+None of this costs pinned bits in M5 either (Windows, on the known-bit decodes):
+- The caller decodes the ConnectAck with every byte pinned but its five fields (`knownConnectAck`),
+  and the ShortConnectAck with its head and two padding bytes pinned.
+- Their new fields serve only M7, so M5 sends them as 0 and keeps them pinned. M7 pins them only
+  where the caller knows them. The loss of up to 40 pinned bits is measured then, with the connect
+  probe.
+- The Connect and the ShortConnect are decoded with only their kind and destination known, so
+  their `payload_bytes` costs nothing.
+- rx pins only the descriptor's 9 head bytes, so `return_rung` costs nothing.
+
 ### The stream: items (M5)
 
 A transfer's stream is a sequence of items: messages, files, and the caller's callsign. Each item
@@ -797,13 +807,15 @@ is its header, then its content:
 
 Kinds:
 - 0: content, a message or a file;
-- 1: callsign, the sender's 10 packed bytes (wire.md, Callsign);
+- 1: callsign, the sender's 10 packed bytes (wire.md, Callsign). It is never compressed, so it is
+  always 18 B; a parser refuses kind 1 with bit 31 set;
 - 2-15: reserved. The app's metadata, such as a file name, is M8's to define.
 
 Rules:
 - **Compression.** Each content item is deflated (miniz), with a published preset dictionary if the
   sample-corpus measurement keeps one, and sent raw unless `compressed + 4 < raw`. The receiver checks the CRC, then inflates into exactly
-  the original length; anything else fails the transfer. Windows's details hold (the ratio cap).
+  the original length; anything else fails the transfer. Before any allocation, the original length
+  is bounded by a fixed ratio times the content length and by a hard cap.
 - **Batching.** The items queued for one peer when the call opens share one stream, so one setup
   serves them all. An item is delivered, and its receipt reported to the sender, once its bytes and
   CRC are complete. The sender knows when that happens from the ACK masks alone, since a seq maps to
