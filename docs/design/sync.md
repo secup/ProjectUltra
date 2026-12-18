@@ -653,6 +653,83 @@ rounded up, is `ChirpGeometry::lock_spread_samples`: 27 samples wideband and 47 
 (`frame_probe` and rx's read spans take three of it).
 Doppler can move a lock outside the path-delay interval.
 
+## Structure acquisition and the CFO tracker (S7, proposed: to agree before it is built)
+
+A warm OFDM burst may drop its dual chirp (1.2 s wideband, 2.2 s at 500 Hz; link.md, The anchor).
+The receiver then finds the burst from its own structure: the descriptor's LTS pair, two identical
+symbols at a time the receiver can bound, read at a CFO it already holds. Two pieces, both sync's:
+the search (`LtsSearch`) and the CFO it searches and reads at (`CfoTracker`). rx runs both
+(rx.md, OFDM bursts without the anchor); tx, link and the engine decide when the anchor goes
+(link.md).
+
+**Where it looks.** A reply starts on the air in `[h, h + L]` (SPEC, Answer timing: h is the
+receiver's ACK end plus its deaf-after plus G, L = 1.5 s). A chirpless burst's descriptor takes the
+chirp's place in that rule (tx). The search runs only inside that window, widened by the clock
+ratio's span and the analytic filter's delay, never free-running: its false candidates are counted
+per reply window, not per second of audio.
+
+**The statistic (level-free).** For each start `t`, each LTS symbol's body (the FFT span after its
+CP: 1024 samples wideband, 2048 at 500 Hz) is correlated with the LTS's analytic waveform `s` at
+the tracker's CFO `f`, normalised by the template's energy and the band's received energy over the
+same body:
+
+    rho_i^2(t) = |sum_n r(t+n) conj(s(n)) exp(-j 2 pi f n / fs)|^2 / (sum |s|^2 * sum_n |r_b(t+n)|^2)
+
+`r_b` is the stream through the OFDM band (the template's carriers), so out-of-band noise and
+the receiver's level cancel (INV-RX-LEVEL-001). Under noise alone `rho^2` is Beta(1, N - 1), N the
+band's degrees of freedom over one body (the carriers: 59 wideband, 21 at 500 Hz):
+`P(rho^2 > x) = (1 - x)^(N - 1)`. One path at per-carrier SNR g gives `rho^2 ~ g / (1 + g)`. The
+two symbols add without phase: `Lambda(t) = rho_0^2(t) + rho_1^2(t)`, so the pair needs no phase
+coherence and a CFO error `d` costs only `sinc^2(d T_body)`: 4 % at 5 Hz, 14 % at 10 Hz wideband.
+Its null tail is the convolution of the two Beta laws, computed once per geometry.
+
+**Threshold.** A false candidate costs one descriptor read, and the descriptor's CRC under the
+call's key refuses it. The threshold puts the false candidates at 10^-3 per reply window under the
+null law. The window's independent starts are counted as its length times the band over fs
+(about 4,200 wideband for 1.5 s plus margins), so a start's tail is about 2.4e-7. Digital silence
+(the station's own key-down zeros, SPEC Own transmission) has no band energy and is no candidate.
+
+**The origin: first arrival, not the strongest path.** The peak of `Lambda` is the strongest
+path. On Poor the strongest can be the second, 96 samples late, which a CP of 128 opened 24 early
+cannot hold. The origin is therefore the earliest start in `[t_peak - D, t_peak]` (D the design
+delay) whose single-symbol pair passes a per-start significance test of the same null law (a path
+that is there). The chirp's lock error (Chirp lock error, measured) is the bar: structure
+acquisition must be no worse on Good, Moderate and Poor.
+
+**Its cost.** One overlap-save correlation of the window at one CFO, with the band energy from the
+same FFT (a band mask and a running sum): about 25 FFTs of 8192 points for a 1.6 s window. Measured
+on the Pi beside the chirp detector (`tools/sync_cost`).
+
+**`CfoTracker` (one per call and direction, in rx).**
+- A chirp of the call's peer (a robust frame, an anchored burst, the handshake) sets an
+  uncertified prior: the chirp's reading, bounded by its phantom bound (`phantomBoundHz`).
+- A frame accepted at read CFO `f` certifies: the value is the burst's accepted reads averaged by
+  their LTS sigma^-2, the bound 3 sigma plus the drift allowance below.
+- A refused frame changes nothing (SPEC, CFO tracking). Nothing resets the value to 0: with
+  nothing certified it is the last chirp's, the handshake's at worst (SPEC, CFO state).
+- A structure-acquired burst is read at the tracker's value, its bound in place of the chirp's
+  phantom bound. A certified value moves only on a CRC: the reader's retry at the other CFO (rx.md,
+  OFDM step 5) is that hypothesis, and an accepted read at prior + r moves the tracker.
+- Drift allowance: `bound(t) = 3 sigma + R dt`, R a dial's drift rate. The design value is 0.05
+  Hz/s (a 0.5 ppm TCXO's warm-up at 30 MHz is 15 Hz over 600 s), so 20 s between bursts adds 1 Hz,
+  far inside the LTS pair's unambiguous range (+-20.8 Hz wideband, +-10.7 Hz at 500 Hz). The rig's
+  own logs measure R before alpha.
+- A step beyond the bound fails the burst. The sender's missing ACK puts the anchor on its next
+  burst (link.md), and that chirp sets a new prior.
+
+**Measurements before link's rule ships** (seeds 78301-78700, `docs/study/s7_structure`, protocol
+registered on the PR before any run):
+1. Null: false candidates per reply window on white noise (10^5 windows: the closed-form law), on
+   tone ACK trains (the 100-ACK set, 5-30 dB), on robust frames (spread, DQPSK, 16-FSK, 0-30 dB),
+   and a foreign call's OFDM burst (found, then refused by its CRC).
+2. Detection: P(miss) and the origin's error against the true first arrival on AWGN, Good,
+   Moderate and Poor, -12 to +6 dB in 3 dB steps, prior CFO error 0, +-2 and +-5 Hz, clock
+   +-100 ppm, 200 trials a cell. The floor is the lowest SNR with P(miss) <= 1 % per channel; link's
+   anchor rule compares it with each rung's 10 % FER point.
+3. rx: bursts read structure-acquired against chirp-acquired on the same seeds and channels;
+   member FER equal within the CI.
+Items 1-2 are about 20 core-minutes on the Mac; item 3 about one core-hour on the builder.
+
 ## Open
 
 ### First arrival for OFDM (proposal, no receiver change)
