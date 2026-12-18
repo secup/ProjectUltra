@@ -198,6 +198,48 @@ ULTRA_TEST(aShortTailEndsAtItsOwnLastMember) {
     }
 }
 
+// A decoded frame of the burst rules out a control frame behind the chirp, so a short tail's
+// verdicts are released within the decision lag of their frames, not after the longest control
+// (rx.md, Control arbitration): with its descriptor the last member's, and without it the first
+// member's (the rest are read to the window's end). The answer deadline then holds below five.
+ULTRA_TEST(aDecodedFrameReleasesAShortTailBeforeTheLongestControl) {
+    const auto& g = phy::kWideOfdm;
+    constexpr std::size_t kWindow = 13;
+    constexpr std::size_t kPiece = 1024;
+    for (const bool lost : {false, true}) {
+        for (const std::size_t members : {1U, 2U, 3U, 4U}) {
+            auto sent = render(g, kOrder, members);
+            if (lost) eraseDescriptor(sent);
+            auto audio = sent.audio;
+            audio.resize(audio.size() + 400'000, 0.0F);  // quiet past the longest control's end
+            const auto heard = test::overTheAir(audio, {.snr_db = 20.0, .seed = 52013});
+            const auto expected = expect(g, kOrder, kWindow);
+            RobustReceiver receiver(sync::ofdmChirp(g), test::kControlShapes, expected.accepts);
+            receiver.setExpectation(expected, 0);
+            // Lost: the descriptor's report and the first member's; else the whole tail.
+            const std::size_t wanted = lost ? 2 : members + 1;
+            std::vector<RxEvent> events;
+            std::span<const float> rest(heard.audio);
+            std::size_t pushed = 0;
+            while (events.size() < wanted && !rest.empty()) {
+                const std::size_t take = std::min(kPiece, rest.size());
+                receiver.push(rest.first(take), events);
+                rest = rest.subspan(take);
+                pushed += take;
+            }
+            CHECK(events.size() >= wanted);
+            if (events.size() < wanted) continue;
+            CHECK(events.front().kind ==
+                  (lost ? RxEventKind::DescriptorLost : RxEventKind::DescriptorDecoded));
+            const RxEvent& verdict = events[wanted - 1];
+            CHECK(verdict.kind == RxEventKind::FrameDecoded);
+            CHECK(verdict.last == !lost);
+            const std::size_t frame_end = heard.delay + sent.boundaries[wanted - 1];
+            CHECK(pushed <= frame_end + static_cast<std::size_t>(receiver.decisionLag()) + kPiece);
+        }
+    }
+}
+
 // Without its descriptor a short tail cannot show its count: the receiver reads every place of the
 // window and ends the burst at the window's end, where its sender listens too (link.md). The
 // empty places fail; none decodes.
