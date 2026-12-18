@@ -16,6 +16,7 @@
 #include "sim/path.hpp"
 #include "sweep_common/options.hpp"
 #include "sweep_common/stations.hpp"
+#include "tools/live_call.hpp"
 #include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/run.hpp"
 #include "transfer_sweep/trace.hpp"
@@ -265,6 +266,7 @@ ULTRA_TEST(aSweepFadePreservesTheStationaryLawAndCorrelationTime) {
 }
 
 ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
+    if (skipLiveCall()) return;
     Plan plan;
     // Four KiB spans the first window and needs fewer turns if the climb takes effect.
     plan.cell.file_bytes = 4096;
@@ -314,6 +316,7 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
 // cannot tell: its script acts with the receiver's commands off or on. The CLI starts a whole call
 // only on an OFDM rung, so the plan is configured at rung 4 and the robust start set on its cell.
 ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
+    if (skipLiveCall()) return;
     for (const std::string_view arm : {std::string_view{"hold"}, std::string_view{"commands"}}) {
         Plan plan;
         plan.cell.file_bytes = 150;
@@ -342,6 +345,7 @@ ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
 }
 
 ULTRA_ISOLATED_TEST(theFileGoesFromBToAWhenBSends) {
+    if (skipLiveCall()) return;
     TransferCell base;
     base.radios.clock_ppm = 100.0;
     base.file_bytes = 150;

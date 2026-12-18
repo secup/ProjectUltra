@@ -9,6 +9,7 @@
 #include "check.hpp"
 #include "link/arq.hpp"
 #include "sweep_common/stations.hpp"
+#include "tools/live_call.hpp"
 #include "transfer_sweep/ack_claims.hpp"
 #include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/run.hpp"
@@ -308,6 +309,7 @@ void checkRecut(const AuditCall& call, const SentData& data) {
 // A stopped burst reserves the whole window. The receiver can still recover a member
 // cut short by the stop. Its command re-cuts the rest under the next epoch.
 ULTRA_ISOLATED_TEST(aStoppedBurstKeepsItsSequenceNumbersAcrossARecut) {
+    if (skipLiveCall()) return;
     constexpr std::uint64_t kSeed = 1001;
     TransferCell cell;
     cell.paths[0].snr_db = cell.paths[1].snr_db = 25;
