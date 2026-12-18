@@ -159,9 +159,34 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
   probe clears every case, else ineligible), with the tail on, AWGN/Good/Moderate at 10 and 20 dB
   and Poor at 15, files of 100, 16,384 and 65,536 bytes, goodput over the transfer span; Codex's
   registration, its core-hours stated to the user before it runs. Order: issue #364.
-- Short messages (M5 design item, Mac drafts; session and wire are Windows'): a text of about
-  100 bytes costs a whole call today (36.6 s at Good 20). Candidates: the payload in the connect
-  exchange's spare capacity, or one robust burst right after Connected.
+- Delivery sized to the payload (SPEC, Delivery; issue #368, which holds the arithmetic and the
+  corrections). A 100-byte text costs a whole call today: 36.6 s at Good 20, 3.5 % of it useful
+  air. With the short last burst it should take about 26.4 s, if it goes in one round. Up to about
+  2 KB, a message is one 5-member burst at every OFDM rung from R6 up. In order:
+  1. The short last burst (above).
+  2. Compression (the user's decision: always). Deflate on the whole stream before link cuts it,
+     miniz vendored under thirdparty/. The file header's length carries a compressed flag in its
+     top bit, plus a 4-byte original length when compressed. The receiver inflates to exactly that
+     size after the CRC; any mismatch fails the transfer. Sent raw unless compressed + 4 < raw.
+     The preset dictionary for short text is measured on a sample corpus first, then fixed by the
+     wire version and published (Windows).
+  3. `payload_bytes`, 16 bits, in Connect and ShortConnect: the compressed stream's bytes, 0
+     unknown, 65,535 saturated. It takes spare bytes, so no air cost, and bumps `kWireVersion`.
+     Built with compression, after the window cap (Windows).
+  4. The sized first rung. The candidates are every rung that carries the payload in one burst
+     (m <= W). Each costs the tail's minimum over n of burst(n) + tailLoss(m, n, p, q = p) x R,
+     with p = 1 - `rate::connectOdds` (built, `v2-rate-connect-odds`). A payload past one burst
+     at every rung keeps the goodput pick. Session composes it, for the long and the short call
+     (Windows; rate, Mac).
+  5. The callsign in the first fast burst, not the long Ident, so the short call pays for data:
+     with the long Ident it costs 16.1-17.1 s before turns against the full exchange's 14.73
+     (Windows).
+  6. Several messages to one peer share one call: message boundaries and a receipt per message
+     (Windows).
+  7. Below the 5-member floor: a decoded descriptor ends the chirp's control check. Four members
+     fail at the envelope's edge today (#368; Mac, rx).
+  8. The robust rungs: packing, where 108 B needs three 50 B slots and 92 B two, and a short last
+     burst, which needs the count announced, since a robust burst has no descriptor (Windows).
 - The M5 gate matrix against v1, uncapped, after the short tail and the W measurement.
 - PA duty is the operator's (the user's decision): the station always shows its key-down duty
   over a five-minute window and warns only past a limit the operator entered, never holding the
@@ -203,7 +228,12 @@ configuration of the same code; the narrow robust modulation is not built; the n
 Gate: a three-station monitor test; file transfers with 500 ms VOX. Station ID, monitor mode (a
 call's DATA and ACKs are sealed to the callee's full callsign, wire.md: a monitor reads a full call
 from its Connect and ConnectAck, but a short call carries only hashes, so the monitor needs the
-callee's callsign from elsewhere), VOX handling, carrier sense, manual accept (the operator keeps it). From session.md, Open: a hang-up
+callee's callsign from elsewhere), VOX handling, carrier sense, manual accept (the operator keeps it). The periodic Ident inside a long
+contact: a long transfer passes the ten-minute rule (session.md: not built; Windows). Turn
+hand-over, so both stations send within one call: today data goes caller to callee only, and a
+reply costs a new call (link.md, Open; Windows). Resume: an interrupted transfer continues in a
+later call from the pieces the receiver holds (Windows). The give-up time scales with the payload's
+expected time (Windows). From session.md, Open: a hang-up
 while the answer is on the air; the connect time against SPEC's 11.0 s (user decides whether the
 target changes; the spread Connect study moves it); `C_max` measured on a Pi 5; the VOX attack bound
 in `K_max`.
@@ -211,7 +241,9 @@ in `K_max`.
 ### M8 Frontends
 
 Gate: the TNC compatibility suite and a GUI smoke run. GUI, TNC API and CLI on `engine` only; the
-operator's setup note on the radio's IF filter (link.md, Open).
+operator's setup note on the radio's IF filter (link.md, Open). The expected time shown before a
+send, with a warning on a large file at a low SNR. The TNC's stream (unknown size, typed text)
+goes in compressed chunks, after a short wait to batch keystrokes (Windows).
 
 ### M9 Parity and cut-over
 
@@ -236,6 +268,11 @@ air.
   on fading.
 - dsp: an allocation-free FFT before the real-time receive path uses PocketFFT.
 - #199 (overlap-add) waits for M5's timing residual.
+- The sized pick for medium files (5-50 KB): such a transfer ends before the controller settles,
+  so the first rung matters there too; generalise the one-burst pick to the least expected total
+  time (Mac, rate; Windows, session).
+- The short last burst at 500 Hz: its floor is not measured (M6; Mac, rx).
+- A target for a short message's delivery time, beside SPEC's throughput targets (user).
 
 ### Seeds
 
