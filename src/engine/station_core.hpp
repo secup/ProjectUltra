@@ -135,8 +135,9 @@ struct StationSettings {
     // answerer picks on the Connect's reading.
     RungCode data_rung = kNoRung;
     // Short calls tried before the full Connect series (session::CallSettings::short_attempts):
-    // 0 until the signature detector is gated.
-    int short_attempts = 0;
+    // one, then the full series; 0 keys the full series only (a station whose detector cannot
+    // report a signature in time to answer it, or a test of the full exchange alone).
+    int short_attempts = 1;
     // The OFDM rung command at the receiver (docs/design/engine.md, The OFDM rung command): the
     // controller's measured H, C_sr and bound. Absent (the default), an OFDM call holds its first
     // rung. No value exists in src: the app's is set from the campaigns (rate.md).

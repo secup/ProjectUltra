@@ -44,9 +44,9 @@ struct CallSettings {
     // kNoRung, the default: the answerer picks (rate's connect pick), kFirstDataRung where it
     // cannot.
     RungCode data_rung = kNoRung;
-    // Short calls tried before the full Connect series (session.md, A short call): 0, full only,
-    // until the signature detector is gated; the target is 1, pending the owner. Any short step
-    // that fails goes straight to the full Connect.
+    // Short calls tried before the full Connect series (session.md, A short call): 0 here, full
+    // only, for session's own tests; a station's default is one (engine::StationSettings). Any
+    // short step that fails goes straight to the full Connect.
     int short_attempts = 0;
     // The full rate of a rung (rate's LadderRate entry) given the caller's deaf-after (its Connect
     // or frame 3 announces it; the engine's turn arithmetic): the answerer's pick reads it, rate's

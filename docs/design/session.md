@@ -264,8 +264,10 @@ then start the call at the named rung. A configured `data_rung` is kNoRung or a 
 
 ## A short call
 
-Off until its detector is gated (`CallSettings::short_attempts`, 0); the target is one short
-attempt, then the full Connect series.
+On by default: one short attempt, then the full Connect series (`engine::StationSettings::
+short_attempts`, 1; the user's decision. `CallSettings` keeps 0, the full exchange alone, for
+session's own tests). The short-call study's questions (#279) are acceptance checks on the built
+link, not a gate on the default.
 
 1. **Call signature** (caller): one spread frame behind the chirp, an RS(14, 7) code over GF(16)
    with each symbol sent as a 14-bit simplex word: 196 air bits, 101,632 samples. Its info is
