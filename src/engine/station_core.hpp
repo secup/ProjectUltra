@@ -59,8 +59,8 @@ enum class StationEventKind : std::uint8_t {
     // for frames 3 and 4 the code it went at (`short_code`); one per frame, FrameSent following for
     // the same key-down. A sweep counts retries and re-keys here.
     ControlSent,
-    // The call's peer proved its callsign (its Connect, ConnectAck or Ident), once per call: a
-    // short call's callee hears its caller's Ident, which must come before its first DATA ACK.
+    // The peer's callsign was accepted once in this call. On a short call carrying content
+    // the answerer verifies the caller's stream prefix before its first DATA ACK.
     // `seq` names the call: on a renewed call it is emitted at the decode, ahead of the old
     // call's Disconnected and the new one's Connected, so match it by seq, not by order.
     PeerIdentified,

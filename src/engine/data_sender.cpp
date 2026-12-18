@@ -5,11 +5,13 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
 #include "engine/data_geometry.hpp"
 #include "fec/codec.hpp"
+#include "link/callsign_item.hpp"
 #include "link/file_stream.hpp"
 #include "link/stream_piece.hpp"
 #include "phy/ofdm.hpp"
@@ -42,7 +44,8 @@ sync::ChirpOrder orderOf(bool mark) {
 }  // namespace
 
 DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
-                       const link::FileStream& file, double chirpless_floor_db)
+                       const link::FileStream& file, double chirpless_floor_db,
+                       std::span<const std::uint8_t> prefix)
     : arq_(1),
       data_key_(wire::dataKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
@@ -52,8 +55,11 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       ofdm_window_cap_(setup.ofdm_window_cap),
       chirpless_floor_db_(chirpless_floor_db) {
     assert(setup.role == session::CallRole::Caller);
+    assert(prefix.size() == (setup.callsign_item ? link::kCallsignItemBytes : 0));
+    assert(file.bytes.size() <= wire::kStreamLimit - prefix.size());
     auto rungs = senderRungs(band_, setup.first_rung, ofdm_window_cap_);
-    for (link::StreamPiece& piece : link::cutRun(0, file.bytes, rungs.capacity(setup.first_rung)))
+    for (link::StreamPiece& piece :
+         link::cutRun(0, file.bytes, rungs.capacity(setup.first_rung), prefix))
         arq_.push(std::move(piece));
     const link::PeerTiming timing{.my_deaf_after = setup.deaf_after,
                                   .peer_deaf_after = setup.peer_deaf_after};

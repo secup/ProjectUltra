@@ -43,8 +43,8 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
         return;
     }
     heard.ack_answered = data_tx->answered(event, settings.keying.input_latency);
-    // An ACK proves the peer identified this station; an unanswered turn before one keys a short
-    // caller's Ident again ahead of the next burst.
+    // For a short call with content ARQ retries the unacknowledged prefix with its frame.
+    // Only a separate Ident can be re-keyed by session.
     if (heard.ack_answered)
         calls->dataAnswered();
     else

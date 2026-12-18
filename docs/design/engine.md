@@ -27,8 +27,8 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - `ControlSent`: one per control frame on the air, with its `session::ControlJob` kind. Frames
     3 and 4 carry the short code they went at. A retried Connect and a re-keyed Ident each get
     their own.
-  - `PeerIdentified`: once per call, when the peer proves its callsign, with the call's seq (a
-    renewed call emits it ahead of the old call's Disconnected: match by seq, not by order).
+  - `PeerIdentified`: once per call, when the peer's callsign is accepted, with the call's seq.
+    A renewed call emits it ahead of the old call's Disconnected. Match events by seq.
   - `FrameHeard`: the code rx read the frame at. A decoded answer signature or ShortConnect also
     carries the code it names for the next frame, and a decoded call or answer signature its
     fields (`signature`: kind, station, deaf-after class, reply code), parsed once and shared with
@@ -244,13 +244,25 @@ A call's transfer runs from caller to answerer (M3 sends in one direction; link.
 module keeps its own rule; the engine moves evidence between them, converts clocks once at the
 boundary and gives every module the same lengths. Nothing here decides a rung, a window or a time.
 
+**The short caller's first DATA.** Session sees the exact size of the prepared content. A short
+call with a payload includes the 18-byte callsign item when choosing the first rung. On fallback
+the full Connect identifies the caller and advertises just the content stream. Only after setup
+does the engine supply the prefix to the first cut. Link cuts the prefix and content together
+without copying the entire file to add those bytes. A re-cut keeps their original offsets.
+
+The answerer holds DATA until the prefix is complete. Link checks its layout, CRC, canonical
+callsign and hash. Session checks the generation and any previously heard full name. Only then
+does the engine emit `PeerIdentified` and allow an ordinary ACK. A conflicting name gives
+`FileCorrupt` and a timed Close, including on a retry after the Close is lost. A short call with
+no payload keeps its separate Ident. Both approaches retain closing identification.
+
 **The call's data setup, published before DATA can come** (Codex on #141). The answerer is
 Connected only on its ConnectAck's report, a period or more after the audio played, and a fast
 caller may start its first burst at the ConnectAck's end plus the announced deaf-after and the
 guard: under control's acceptance, that burst would be lost. So session publishes, when it commits
 the ConnectAck (the answerer) or accepts it (the caller), one `DataSetup`: the role, the call (its
-peer, seq and a local generation that changes on every new call), the first rung (robust rung 1
-until a connect-time pick exists: the ConnectAck's rung word is `kNoRung` today), both announced
+peer, seq and a local generation that changes on every new call), the chosen first rung,
+whether the caller must supply the callsign item, both announced
 deaf-afters, the peer-free time and the peer's CFO from the accepted frame. The answerer installs
 its data expectation from it at once, effective at a stream position before the earliest legal
 first chirp; the caller builds `SenderTurns` with `peerFreeAt()` and mark 0. A changed

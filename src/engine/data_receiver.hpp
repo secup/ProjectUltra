@@ -154,6 +154,7 @@ class DataReceiver {
     }
 
     link::FileAssembler::Status status() const { return file_.status(); }
+    std::optional<wire::Callsign> caller() const { return file_.caller(); }
     std::span<const std::uint8_t> file() const { return file_.file(); }
 
    private:

@@ -102,14 +102,7 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     if (closingHeard(heard)) return;
     const std::uint32_t identified = calls->identifications();
     calls->heard(heard);
-    if (calls->identifications() != identified) {
-        StationEvent identified_event{};
-        identified_event.kind = StationEventKind::PeerIdentified;
-        identified_event.at = at;
-        identified_event.peer = calls->peer();
-        identified_event.seq = calls->callSeq();
-        emit(identified_event);
-    }
+    emitIdentification(identified, at);
     // A control session accepted from the peer (a Connect's retry the answer did not reach) is
     // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first. A
     // frame that ended the call under a live transfer ends the transfer too.
@@ -133,6 +126,34 @@ bool StationCore::Impl::deliverSignature(const rx::RxEvent& event,
     return true;
 }
 
+void StationCore::Impl::emitIdentification(std::uint32_t before, SampleTime at) {
+    if (calls->identifications() == before) return;
+    StationEvent event{};
+    event.kind = StationEventKind::PeerIdentified;
+    event.at = at;
+    event.peer = calls->peer();
+    event.seq = calls->callSeq();
+    emit(event);
+}
+
+// Link has checked the prefix bytes and hash. Session also knows the call's generation and
+// any full name already heard. A disagreement rejects this burst before its answer can key.
+void StationCore::Impl::identifyPrefix(DataOutcome& outcome, SampleTime at) {
+    if (closing || calls->peerIdentified() || !data_generation) return;
+    const auto caller = data_rx->caller();
+    if (!caller) return;
+    const auto before = calls->identifications();
+    if (calls->identifyCaller(*data_generation, *caller)) {
+        emitIdentification(before, at);
+        return;
+    }
+    data_rx->closeCall();
+    if (outcome.ack) {
+        outcome.ack->word.type = wire::AckType::Close;
+        outcome.ack->word.anchor_optional = false;
+    }
+}
+
 void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     // Past the deadline it is no evidence and has no effect: an earlier burst rx has not yet
     // decided may still refresh the timer, so only decided progress ends the call (Codex on
@@ -142,7 +163,8 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     const SampleTime air = airOf(event.evidence.start);
     if (closing ? air > closing_until : pastLinkLost(air)) return;
     const link::FileAssembler::Status before = data_rx->status();
-    const DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
+    DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
+    identifyPrefix(outcome, at);
     // Timed when control decided it, as FrameHeard and FileReceived are: `air` is the burst's
     // anchor, which Settled carries apart as chirp_at.
     traceReceived(outcome, at);
@@ -150,8 +172,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
         noteEvidence(air);
         data_heard = true;
     }
-    // No ACK to a peer that has not proven its callsign: the ACK is its proof that its Ident was
-    // heard (a short caller keys it again on an unanswered turn), and a file it completes waits.
+    // A short caller's first ACK confirms its callsign item reached this exchange.
     // A Close proves nothing and ends the peer's transfer: it always goes (a hang-up has already
     // ended the exchange whose identification it would wait for; Codex on cec34421).
     const bool close = outcome.ack && outcome.ack->word.type == wire::AckType::Close;
@@ -167,13 +188,13 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
         request(std::move(next));
     }
     const link::FileAssembler::Status status = data_rx->status();
-    if (status == before || closing) return;  // a closed call delivers and fails nothing
-    if (status == link::FileAssembler::Status::Complete) {
+    if (closing) return;
+    if (data_rx->mustClose()) {
+        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::FileCorrupt);
+    } else if (status != before && status == link::FileAssembler::Status::Complete) {
         const std::span<const std::uint8_t> file = data_rx->file();
         file_unidentified.emplace(file.begin(), file.end());
         deliverIdentified(at);
-    } else if (status == link::FileAssembler::Status::Corrupt) {
-        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::FileCorrupt);
     }
 }
 

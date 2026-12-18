@@ -27,8 +27,7 @@ bool isDescriptor(const rx::RxEvent& event) {
            event.kind == rx::RxEventKind::DescriptorLost;
 }
 
-// The burst as the trace reports it: the descriptor's verdict, the members' shape, and how many
-// decoded (a member wire refused counts as not decoded, as rate counts it).
+// The trace counts members wire refused as undecoded, as rate does.
 BurstSettled settlementOf(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
                           std::uint32_t rx_burst, SampleTime input_latency) {
     assert(!events.empty());
@@ -124,6 +123,7 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       data_key_(wire::dataKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},
+      file_(setup.callsign_item ? setup.peer : wire::kNoStation),
       // The sender's burst in this station's samples (heardChirpToEnd, engine.md).
       commander_(setup.first_rung,
                  [this](RungCode rung) {
