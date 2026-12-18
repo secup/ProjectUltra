@@ -39,6 +39,7 @@ session::DataSetup callerAt(RungCode rung) {
                               .peer = kB,
                               .seq = kSeq,
                               .generation = 1,
+                              .band = Band::Wide,
                               .first_rung = rung,
                               .deaf_after = 4800,
                               .peer_deaf_after = 9600,
@@ -70,8 +71,8 @@ rx::AckEvent ackHolding(std::uint16_t held, RungCode rung) {
 
 // The rung's data tables on the call's geometry; none if phy has no shape for it.
 std::optional<phy::OfdmTables> tablesAt(RungCode rung) {
-    const std::optional<phy::OfdmShape> shape = phy::ofdmShape(
-        engine::kDataOfdmGeometry, rung, rx::ofdmDataCode(*rungOfCode(rung)).air_bits);
+    const std::optional<phy::OfdmShape> shape =
+        phy::ofdmShape(phy::kWideOfdm, rung, rx::ofdmDataCode(*rungOfCode(rung)).air_bits);
     if (!shape) return std::nullopt;
     return phy::ofdmTables(*shape);
 }
@@ -88,7 +89,7 @@ ULTRA_TEST(theNextBurstIsTheOneRenderedAhead) {
     const std::optional<engine::DataSender::Ahead> ahead = sender.ahead();
     CHECK(ahead.has_value());
     if (!first || !ahead) return;
-    const std::size_t window = engine::dataWindow(kRung5);
+    const std::size_t window = engine::dataWindow(Band::Wide, kRung5);
     CHECK(ahead->rung == kRung5 && ahead->frames.size() == window);
     (void)sender.sent(1200000, 0, 0.0);
     CHECK(sender.answered(ackHolding(static_cast<std::uint16_t>(window), kNoRung), 0));
@@ -153,8 +154,8 @@ ULTRA_TEST(renderingAheadFitsInTheBurstOnTheAir) {
     CHECK(engine::framesRenderedAhead(100 * kBound, kBound, 13) == 13);
     for (const Rung& rung : kRungs) {
         if (rung.waveform != Waveform::Ofdm) continue;
-        const std::size_t window = engine::dataWindow(rung.code);
-        CHECK(engine::framesRenderedAhead(engine::fullBurstSamples(rung.code), kBound, window) ==
-              window);
+        const std::size_t window = engine::dataWindow(Band::Wide, rung.code);
+        CHECK(engine::framesRenderedAhead(engine::fullBurstSamples(Band::Wide, rung.code), kBound,
+                                          window) == window);
     }
 }

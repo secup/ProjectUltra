@@ -21,11 +21,13 @@ void StationCore::Impl::renderAhead() {
     const std::optional<DataSender::Ahead> ahead = data_tx->ahead();
     if (!ahead) return;
     // Every OFDM burst fills its W slots: the burst on the air is a full one at its rung.
-    const std::size_t members = framesRenderedAhead(
-        fullBurstSamples(ahead->rung), settings.frame_render_bound, ahead->frames.size());
+    const std::size_t members =
+        framesRenderedAhead(fullBurstSamples(data_tx->band(), ahead->rung),
+                            settings.frame_render_bound, ahead->frames.size());
     if (members == 0) return;
-    const std::optional<phy::OfdmShape> shape = phy::ofdmShape(
-        kDataOfdmGeometry, ahead->rung, rx::ofdmDataCode(*rungOfCode(ahead->rung)).air_bits);
+    const std::optional<phy::OfdmShape> shape =
+        phy::ofdmShape(phy::ofdmOf(data_tx->band()), ahead->rung,
+                       rx::ofdmDataCode(*rungOfCode(ahead->rung)).air_bits);
     if (!shape) return;
     const phy::OfdmTables tables = phy::ofdmTables(*shape);
     render_cache.prepareHead(tables, ahead->descriptor_air, ahead->order);

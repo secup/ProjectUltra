@@ -70,14 +70,13 @@ std::vector<engine::ScriptedEvent> take(OfdmWishes& wishes, link::RungCommander&
 }
 
 std::optional<rate::OfdmController> controllerAt(RungCode first) {
-    const rate::OfdmReducer* reducer =
-        engine::DataReducers::shared().reducerFor(engine::kDataOfdmGeometry);
+    const rate::OfdmReducer* reducer = engine::DataReducers::shared().reducerFor(phy::kWideOfdm);
     CHECK(reducer != nullptr);
     if (reducer == nullptr) return std::nullopt;
     const rate::LadderRate full_rate =
-        rate::ladderOf([](RungCode rung) { return engine::fullRate(rung, 0, 0); });
+        rate::ladderOf([](RungCode rung) { return engine::fullRate(Band::Wide, rung, 0, 0); });
     return rate::OfdmController::make(
-        *reducer, {.geometry = engine::kDataOfdmGeometry,
+        *reducer, {.geometry = phy::kWideOfdm,
                    .first = first,
                    .full_rate = full_rate,
                    .policy = {.horizon_s = 60.0,

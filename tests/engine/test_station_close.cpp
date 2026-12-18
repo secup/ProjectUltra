@@ -318,8 +318,8 @@ ULTRA_TEST(aClosingCallsLifetimeIsFixedAtTheHangUp) {
     // Codex on b691c307: no DATA event extends the closing (a failed decode of a foreign chirp on
     // the expected mark is one). A never hears B after its first ACK, so it retries until its own
     // link-lost timer ends its side; each retry is answered with Close. B misses A's Disconnect,
-    // so its queued call to another station keys at the hang-up + 180 s + 3 x kMaxBurstSamples,
-    // not at A's last burst + that.
+    // so its queued call to another station keys at the hang-up + 180 s + 3 x
+    // kMaxKeyDownSpanSamples, not at A's last burst + that.
     Station a(settingsFor("VE2ABC", 41));
     Station b(settingsFor("W1AW", 42));
     Air air{0, 97, 98};
@@ -344,8 +344,13 @@ ULTRA_TEST(aClosingCallsLifetimeIsFixedAtTheHangUp) {
                 span.second - span.first > tx::ackShapeFor(kNoRung).rendered_samples)
                 connect = span.first;
     }
-    const SampleTime lifetime = SampleTime{180} * kSecond + 3 * kMaxBurstSamples;
-    CHECK(connect >= hung + lifetime - kSecond && connect <= hung + lifetime + 10 * kSecond);
+    // Each of the three turns can take the full 1.5 s lead before its 19 s burst.
+    // A queued call may wait longer for decided silence, but must never key early.
+    constexpr SampleTime kSpan = samplesFromMs(1500) + 19 * kSecond;
+    constexpr SampleTime kLifetime = 180 * kSecond + 3 * kSpan;
+    static_assert(kMaxKeyDownSpanSamples == kSpan);
+    CHECK(connect >= hung + kLifetime);
+    CHECK(connect <= hung + kLifetime + 10 * kSecond);
     // B answered A's retries in the meantime, each with Close.
     int closes = 0;
     for (const auto& span : transmissions(b))

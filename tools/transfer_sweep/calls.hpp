@@ -7,10 +7,15 @@
 #include <string>
 #include <vector>
 
+#include "base/band.hpp"
 #include "sweep_common/options.hpp"
 #include "transfer_sweep/run.hpp"
 
 namespace ultra::sweep {
+
+// The calls' band: the stations' default, the only one validStationSettings accepts until a 500 Hz
+// call is built (engine.md). Every geometry the sweep reads is this band's.
+inline constexpr Band kCallBand = Band::Wide;
 
 // Five calls minimum per SPEC cell. Keep the reserved block in rate.md
 // untouched even if a requested range would span it or wrap around.

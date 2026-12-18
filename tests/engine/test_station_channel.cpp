@@ -46,7 +46,7 @@ std::vector<float> trainingBurst() {
     DataSender sender(setup(session::CallRole::Caller, kFirst, kSeq), kCaller,
                       station_pair::fileOf(100, 7));
     const auto job = sender.nextJob(0);
-    CHECK(job && job->frames.size() == dataWindow(kFirst));
+    CHECK(job && job->frames.size() == dataWindow(Band::Wide, kFirst));
     if (!job) return {};
     const auto burst = tx::renderJob(*job, 0.5, 0);
     // Quiet on either side for acquisition and the last frame's decision.
@@ -84,13 +84,13 @@ ULTRA_TEST(aRateChangeKeepsChannelEvidenceButARedialDropsIt) {
     receiver.push(audio, events);
     const auto end = static_cast<SampleTime>(audio.size());
     CHECK(end < samplesFromSeconds(rx::kPriorMemoryS));
-    CHECK(receiver.channelEvidenceFrames() == 1 + dataWindow(kFirst));
+    CHECK(receiver.channelEvidenceFrames() == 1 + dataWindow(Band::Wide, kFirst));
     CHECK(std::ranges::count(events, rx::RxEventKind::DescriptorDecoded, &rx::RxEvent::kind) == 1);
 
     // Only the rung changes. The next Connect changes only the call sequence.
     constexpr RungCode kNext{8};
     CHECK(applyRequest(receiver, acks, listen(kNext, kSeq, end), {.me = kAnswerer}, end));
-    CHECK(receiver.channelEvidenceFrames() == 1 + dataWindow(kFirst));
+    CHECK(receiver.channelEvidenceFrames() == 1 + dataWindow(Band::Wide, kFirst));
     ReceiverRequest redial{};
     redial.acceptance = {session::Acceptance::FromPeer, kCaller, end, kSeq + 1};
     CHECK(!sameAcceptance(call.acceptance, redial.acceptance));

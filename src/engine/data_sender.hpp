@@ -12,6 +12,7 @@
 #include <span>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/call_trace.hpp"
@@ -100,6 +101,7 @@ class DataSender {
         std::vector<SentSlot> slots;
     };
     const SentBurst& lastBurst() const { return last_burst_; }
+    Band band() const { return band_; }  // the call's
     // The ACK the latest burst gets: the shape its rung's (tx::ackShapeFor), the full one before
     // any burst.
     const tx::AckShape& ackShape() const { return tx::ackShapeFor(last_burst_.rung); }
@@ -128,6 +130,7 @@ class DataSender {
     std::uint32_t ack_key_;
     wire::StationHash me_;
     wire::StationHash peer_;
+    Band band_;  // the call's (session::DataSetup::band)
     SentBurst last_burst_;
     TraceDisposition disposition_ = TraceDisposition::None;
 };

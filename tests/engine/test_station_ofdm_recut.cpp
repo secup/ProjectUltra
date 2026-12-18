@@ -29,7 +29,7 @@ constexpr RungCode kFirst{8};
 constexpr RungCode kStepped{7};
 
 std::size_t capacityOf(RungCode rung) {
-    return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung)));
+    return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, rung)));
 }
 
 // B enters the third burst expecting 8PSK. The descriptor changes it to QPSK.
@@ -47,11 +47,11 @@ void checkFirstSteppedWindow(const Station& b) {
         ++members;
         CHECK(event.modulation == rungOfCode(kStepped)->modulation);
         const auto& data = event.evidence.data_evidence;
-        CHECK(data.carriers == kDataOfdmGeometry.carriers);
+        CHECK(data.carriers == phy::kWideOfdm.carriers);
         for (const double value : data.information.per_bit)
             CHECK(std::isfinite(value) && value >= 0.0 && value <= 1.0);
     }
-    CHECK(members == dataWindow(kStepped));
+    CHECK(members == dataWindow(Band::Wide, kStepped));
 }
 
 }  // namespace

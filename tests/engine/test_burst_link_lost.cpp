@@ -77,7 +77,8 @@ struct Transfer {
 
     bool exchange() {
         const auto rung = caller.data_rung;
-        CHECK(a.core.sendFile(fileOf(2 * dataWindow(rung) * dataBlockBytes(rung), 4)));
+        CHECK(a.core.sendFile(
+            fileOf(2 * dataWindow(Band::Wide, rung) * dataBlockBytes(Band::Wide, rung), 4)));
         CHECK(a.core.call(callsignOf("W1AW")));
         while (a.answered == 0 && air.at < kLinkLost)
             step(a, b, air, air.level);

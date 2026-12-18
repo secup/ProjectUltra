@@ -4,6 +4,7 @@
 #include <limits>
 #include <optional>
 
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"

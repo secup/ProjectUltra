@@ -38,6 +38,7 @@ session::DataSetup callerSetup() {
                               .peer = kB,
                               .seq = kSeq,
                               .generation = 1,
+                              .band = Band::Wide,
                               .first_rung = session::kFirstDataRung,
                               .deaf_after = 4800,
                               .peer_deaf_after = 9600,

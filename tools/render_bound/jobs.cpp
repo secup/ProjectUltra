@@ -168,7 +168,7 @@ std::vector<Case> casesFor(bool wide, bool narrow, bool ptt, bool vox) {
                 const bool ofdm = isOfdm(rung);
                 if (wide)
                     cases.push_back({ofdm ? Geometry::Wide : Geometry::Robust, rung.code,
-                                     engine::dataWindow(rung.code), keying, order});
+                                     engine::dataWindow(Band::Wide, rung.code), keying, order});
                 if (narrow && ofdm)
                     for (const std::size_t members : kNarrowMembers)
                         cases.push_back({Geometry::Narrow, rung.code, members, keying, order});

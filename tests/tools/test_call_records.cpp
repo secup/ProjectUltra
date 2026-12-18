@@ -109,8 +109,8 @@ ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
     settings.ofdm_rate = policy;
     CHECK(engine::validStationSettings(settings));
     for (const RungCode rung : kOfdmRungCodes) {
-        const double member_s = secondsFromSamples(engine::fullBurstSamples(rung)) /
-                                static_cast<double>(engine::dataWindow(rung));
+        const double member_s = secondsFromSamples(engine::fullBurstSamples(Band::Wide, rung)) /
+                                static_cast<double>(engine::dataWindow(Band::Wide, rung));
         CHECK(std::abs(member_s - policy.cost.up_s) < 1e-9);
     }
     CHECK(policy.cost.down_s == policy.cost.up_s && policy.cost.retry_up_s == policy.cost.up_s);

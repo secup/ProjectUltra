@@ -47,7 +47,7 @@ struct Trial {
 
     void send() {
         constexpr RungCode kRung{3};
-        const auto end = engine::dataBurstSamples(kRung, 1);
+        const auto end = engine::dataBurstSamples(Band::Wide, kRung, 1);
         tx.push_back(report(TraceKey::Data, 0, end));
         CallTrace burst{};
         burst.kind = TraceKind::DataKeyDown;

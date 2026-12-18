@@ -60,9 +60,8 @@ std::string policyOf(const TransferCell& cell) {
     return policy;
 }
 
-// The engine's call geometry, by the name --geometry and the records give it.
+// kCallBand, by the name --geometry and the records give it.
 constexpr const char* kGeometry = "wide";
-static_assert(engine::kDataOfdmGeometry == phy::kWideOfdm, "name the engine's call geometry");
 
 // A deadline of one sample at least, whose sample count a long holds.
 bool validTimeout(double timeout_s) {
@@ -269,8 +268,8 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
 
 rate::OfdmRatePolicy provisionalOfdmPolicy() {
     const RungCode rung = kOfdmRungCodes.front();  // every wideband rung's member is the same
-    const double member_s = secondsFromSamples(engine::fullBurstSamples(rung)) /
-                            static_cast<double>(engine::dataWindow(rung));
+    const double member_s = secondsFromSamples(engine::fullBurstSamples(kCallBand, rung)) /
+                            static_cast<double>(engine::dataWindow(kCallBand, rung));
     return {.horizon_s = 60.0,
             .cost = {.up_s = member_s, .down_s = member_s, .retry_up_s = member_s},
             .bound = {}};

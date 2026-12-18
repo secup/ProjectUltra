@@ -33,6 +33,7 @@ inline session::DataSetup setupAt(session::CallRole role, RungCode rung) {
                               .peer = role == session::CallRole::Caller ? kB : kA,
                               .seq = kSeq,
                               .generation = 1,
+                              .band = Band::Wide,
                               .first_rung = rung,
                               .deaf_after = 4800,
                               .peer_deaf_after = 9600,

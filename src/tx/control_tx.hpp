@@ -59,7 +59,7 @@ std::optional<TxFrame> controlTxFrame(const wire::ControlFrame& frame, Modulatio
                                       std::uint32_t callee_key);
 
 // An OFDM burst's descriptor ready for TxJob::descriptor_air: `frame` (a Descriptor body, seq 0)
-// packed, sealed with pairKey(from, to) and encoded with ofdmDescriptorShape's code, the same on
+// packed, sealed with pairKey(from, to) and encoded with kDescriptorCode, the same on
 // both geometries.
 std::vector<std::uint8_t> ofdmDescriptorAir(const wire::ControlFrame& frame);
 

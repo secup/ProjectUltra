@@ -82,7 +82,8 @@ ULTRA_TEST(everyStationBorrowsTheProcesssOneSetOfReducers) {
 // for the A/B against a build where each station built its own set).
 ULTRA_TEST(aCleanOfdmCallsAirIsTheSameWithTheSharedReducers) {
     constexpr RungCode kRung{5};
-    const std::size_t payload = wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(kRung)));
+    const std::size_t payload =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kRung)));
     const std::vector<std::uint8_t> file = fileOf(payload * 20 - link::kFileHeaderBytes, 5);
     std::vector<std::uint64_t> hashes;
     for (int pass = 0; pass < 2; ++pass) {
