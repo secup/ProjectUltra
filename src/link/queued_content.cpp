@@ -15,8 +15,6 @@
 namespace ultra::link {
 namespace {
 
-constexpr std::uint32_t kMetadataKind = std::uint32_t{2} << 24;
-
 // Both the dial and the accepted batch stop at the first item that cannot fit.
 std::size_t plan(const std::deque<FileStream>& items, PreparedBatch* batch) {
     std::size_t total = 0;
@@ -52,7 +50,7 @@ std::optional<FileStream> encodeItem(const ItemMetadata& metadata,
     combined.original_bytes = stream->original_bytes;
     combined.bytes.resize(prefix + stream->bytes.size());
     const auto bytes = std::span(combined.bytes);
-    item::seal(bytes, kMetadataKind, *description);
+    item::seal(bytes, item::kMetadataKind, *description);
     std::ranges::copy(*description, bytes.subspan(kFileHeaderBytes).begin());
     std::ranges::copy(stream->bytes, bytes.subspan(prefix).begin());
     return combined;

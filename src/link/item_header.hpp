@@ -14,6 +14,7 @@ inline constexpr std::size_t kFileHeaderBytes = 8;
 namespace item {
 
 inline constexpr int kByteBits = 8;
+inline constexpr std::uint32_t kMetadataKind = std::uint32_t{2} << 24;
 
 // Into four bytes already in place: no push_back after a reserve, which GCC 14 at -O2 reports as
 // a free of a non-heap object (-Wfree-nonheap-object, a false positive on vector's growth path).

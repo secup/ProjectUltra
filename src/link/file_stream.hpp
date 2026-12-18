@@ -1,6 +1,6 @@
 #pragma once
 
-// A file as one content item (docs/design/link.md). The caller measures the encoded stream
+// Finite stream items (docs/design/link.md). The caller measures the encoded stream
 // before setup. Each piece and each re-cut names an offset in those same bytes. The receiver
 // checks the CRC of the transmitted content before expanding it.
 
@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "link/item_header.hpp"
+#include "link/item_metadata.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/station.hpp"
 
@@ -31,13 +32,22 @@ struct FileStream {
 // original-length field cannot save a byte.
 std::optional<FileStream> encodeFile(std::span<const std::uint8_t> file);
 
+struct DeliveredItem {
+    ItemMetadata metadata;
+    std::vector<std::uint8_t> bytes;
+    std::uint32_t end;  // exclusive encoded offset, including any callsign and metadata
+};
+
 class FileAssembler {
    public:
     enum class Status : std::uint8_t { Receiving, Complete, Corrupt };
 
     FileAssembler() = default;
     // A short call with content must open with its caller's callsign item.
-    explicit FileAssembler(wire::StationHash caller) : expected_(caller) {}
+    // A finite count names the whole encoded stream. Zero leaves a single self-delimiting
+    // content item. The saturated count names a lower bound, never an offset limit.
+    explicit FileAssembler(wire::StationHash caller, std::uint16_t payload_bytes = 0)
+        : expected_(caller), advertised_(payload_bytes) {}
     std::optional<wire::Callsign> caller() const { return caller_; }
 
     // A piece ARQ delivered, placed at its offset. Corrupt on a byte past the stream's end, or on
@@ -46,7 +56,10 @@ class FileAssembler {
     void add(std::uint32_t offset, std::span<const std::uint8_t> bytes);
 
     Status status() const { return status_; }
-    // The file's bytes, once Complete.
+    // Release everything this burst completed together. A failure in the same burst
+    // invalidates the entire pending group. Earlier groups stay delivered.
+    std::vector<DeliveredItem> finishBurst();
+    // Single-item view after completion and before finishBurst().
     std::span<const std::uint8_t> file() const;
 
    private:
@@ -54,13 +67,19 @@ class FileAssembler {
     // mismatch.
     bool place(std::size_t offset, std::span<const std::uint8_t> bytes);
     void settle();
-    void settleContent(std::size_t prefix, std::size_t covered);
+    bool accept(std::span<const std::uint8_t> record, std::uint32_t flags);
+    bool settleContent(std::size_t covered);
+    std::size_t limit() const;
 
     wire::StationHash expected_ = wire::kNoStation;
     std::optional<wire::Callsign> caller_;
 
+    std::uint16_t advertised_ = 0;
+    std::size_t cursor_ = 0;          // first unparsed byte
+    std::size_t original_bytes_ = 0;  // checked before each allocation, across bursts
+    std::optional<ItemMetadata> metadata_;
+    std::vector<DeliveredItem> pending_;
     std::vector<std::uint8_t> stream_;
-    std::vector<std::uint8_t> expanded_;       // only for a complete compressed item
     std::map<std::size_t, std::size_t> held_;  // the held intervals, start -> end, disjoint
     Status status_ = Status::Receiving;
 };

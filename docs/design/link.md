@@ -892,6 +892,20 @@ Rules:
   - Its 8-byte header, type and name length cost 10 bytes plus the name. A 20-byte name adds 30.
 - **Batching.** The items queued for one peer when the call opens share one stream, so one setup
   serves them all.
+  - For a finite batch, `encodeItem` prepares each logical item before the dial. `ContentQueue`
+    uses the same FIFO walk to plan its encoded size and to take that prefix. The accepted dial
+    gets the exclusive end of each logical item. Session adds the caller item only on a short
+    connection and the sender shifts the ends by that prefix once.
+  - Bound the sum of original content bytes in a batch at `kStreamLimit` as well. A single
+    missing header can otherwise release many large compressed items in one reply turn. Defer
+    the first item exceeding either budget and everything behind it to the next call. The
+    receiver checks the running original-byte sum before allocation, even across bursts.
+  - `FileAssembler` interprets the contiguous prefix once, in offset order. It keeps encoded
+    bytes for overlapping retries. It stages each completed item through the end of its burst.
+    A failure discards that group. A previously released group is never repeated or revoked.
+    An exact count must end on a content boundary. A saturated count permits more records after
+    the first such boundary at or beyond 65,535. Each additional byte reopens the parser.
+    A single finite item without an announcement gets its end from its own header.
 - **The stream's size (Codex P2-b).** The sender plans the exact encoded stream, every header and
   the callsign item included, before it accepts a batch: it never exceeds `kStreamLimit` (2^24, the
   frames' offset reach), so no offset wraps. Items join in queue order while they fit; the first
