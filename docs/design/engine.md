@@ -510,7 +510,9 @@ control step until the burst is out or stopped.
 - **The turn is the announced one.** A stopped burst's span up to its announced end
   (`KeyDownReport::planned_end`) is still this station's turn: the peer heard the descriptor and
   waits for that end. The ACK window opens there and nothing of ours keys before it
-  (`turn_held_until`), a hang-up's Disconnect included.
+  (`turn_held_until`). If a hang-up drops the data sender before the report arrives,
+  `releaseTeardown` opens the same window from `planned_end` and holds the Disconnect through
+  the latest ACK of the committed shape and the peer's recovery.
 - **The render bound is learned** (Mac). Each burst is scheduled at the larger of the declared
   `frame_render_bound` and the longest frame render the last burst measured (the card's clock under
   Threads, to within a period; `RenderCosts` Inline; `StationCore::streamedFrameBound`). The last burst's, not the
