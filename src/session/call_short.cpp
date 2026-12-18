@@ -91,7 +91,7 @@ void CallControl::onAnswerSignature(const HeardSignature& heard) {
     short_code_ = heard.named;  // frame 4's
     const wire::ShortConnect request{
         .waveform_mask = catalogWaveformMask(),  // every rung's waveform, as the long Connect
-        .forced_rung = kNoRung,
+        .forced_rung = settings_.data_rung,      // as the Connect: kNoRung, the answerer picks
         .forced_codewords = 0,
         .deaf_after_ms = static_cast<std::uint16_t>(announced_ / kSamplesPerMs),
         .answer_code = heard.named};
@@ -104,6 +104,7 @@ void CallControl::onShortConnect(const Heard& heard) {
     if (short_ != ShortStep::Answering || !short_code_) return;
     const wire::ControlFrame& frame = heard.frame;
     const auto& request = std::get<wire::ShortConnect>(frame.body);
+    if (!mostRobustHeld(request.waveform_mask)) return;   // no rung offered: as the Connect
     assert(tx::shortCallCode(*short_code_).has_value());  // frame 3's code, as the answer named
     peer_ = frame.from;
     seq_ = frame.seq;
