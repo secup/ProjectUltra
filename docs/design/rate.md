@@ -1069,7 +1069,9 @@ call start at a measured rung.
   decode odds the pick weighs, for a rung on its own. A payload that fits one burst is picked on
   these, not on full rate: every wideband OFDM member is the same air, so the rungs that carry it
   in one burst differ in their losses and copies, not their rate. Session composes the pick:
-  link's tail cost over those rungs, with p = 1 - odds (issue #368, size-aware delivery).
+  link's delivery cost over those rungs with p = 1 - odds, compared with delivering the whole
+  stream at the full-rate pick (link.md, The first rung). The sender chooses copies with its own
+  prior. The answerer uses its chirp reading to price the resulting burst.
 
 ### Dual listen (rx)
 

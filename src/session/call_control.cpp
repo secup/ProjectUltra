@@ -188,17 +188,18 @@ void CallControl::onConnect(const Heard& heard) {
     // exchange's latest frame from it.
     const bool renewed = answering && from_peer && heard.start > last_peer_start_;
     // A caller that receives no rung of the catalog cannot be served: no answer.
-    const std::uint8_t offered = std::get<wire::Connect>(frame.body).waveform_mask;
-    if ((!idle_call && !crossed && !renewed) || !mostRobustHeld(offered)) return;
+    const auto& request = std::get<wire::Connect>(frame.body);
+    if ((!idle_call && !crossed && !renewed) || !mostRobustHeld(request.waveform_mask)) return;
     // A renewed call ends the session the operator saw open.
     if (renewed && state_ == CallState::Connected) emit(CallEventKind::Disconnected);
     endExchange();
     becomeAnswerer();
     peer_ = frame.from;
     seq_ = frame.seq;
-    notePeer(heard, std::get<wire::Connect>(frame.body).deaf_after_ms);
-    identify(std::get<wire::Connect>(frame.body).caller);  // a Connect carries it
-    first_rung_ = connectRung(heard, offered, std::get<wire::Connect>(frame.body).forced_rung);
+    notePeer(heard, request.deaf_after_ms);
+    identify(request.caller);
+    first_rung_ =
+        connectRung(heard, request.waveform_mask, request.forced_rung, request.payload_bytes);
     queueAck();  // the rung is picked once a call: a repeated answer repeats it
 }
 

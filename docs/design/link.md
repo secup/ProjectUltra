@@ -976,9 +976,13 @@ Rules:
 
 The callee reads the caller's `payload_bytes`, the compressed stream with its headers.
 - **The reference** is `connectPick`'s own rung, priced for every burst of the stream.
-- **The candidates** are offered rungs that carry the stream in one burst with viable odds
-  (`p` well below 1). On either call length, session takes the estimated member loss
-  `p = 1 - rate::connectOdds` at that rung from the request's chirp SNR.
+- **The candidates** are offered rungs that carry the stream in one burst. On either call length,
+  session takes the estimated member loss `p = 1 - rate::connectOdds` at that rung from the
+  request's chirp SNR. The estimate below charges at most one retry per burst. A challenger must
+  therefore at least have one member's success as likely as loss. Otherwise an independently
+  retried member alone expects more than one retry, `p / (1 - p) > 1`. This is a provisional
+  limit of the model. It gives no guarantee of success for a burst with several members. The
+  reference remains available on any reading, and keeps an exact tie.
 - **The short and long calls share a pick.** Both offer the catalog and the caller's configured
   rung. The answerer applies `connectRung` to the request's chirp SNR and offered mask. It
   refuses an empty offer. The caller's offered forced rung takes precedence over the answerer's

@@ -101,6 +101,9 @@ std::size_t callWindow(Band band, RungCode rung, std::optional<std::size_t> ofdm
 std::size_t tailFloor(Band band, RungCode rung, std::size_t window);
 inline constexpr std::size_t kWideOfdmTailFloor = 5;
 
+// The answerer prices exactly the frame cuts, tail floor and air the caller will use.
+link::SenderRungs senderRungs(Band band, RungCode first, std::optional<std::size_t> ofdm_cap);
+
 // A full burst at `rung`: dataBurstSamples at dataWindow.
 SampleTime fullBurstSamples(Band band, RungCode rung);
 

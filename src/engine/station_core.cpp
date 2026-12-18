@@ -14,6 +14,7 @@
 #include "engine/data_geometry.hpp"
 #include "engine/station_impl.hpp"
 #include "link/file_stream.hpp"
+#include "link/turns.hpp"
 #include "rx/data_shape.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
@@ -109,6 +110,14 @@ void StationCore::Impl::startSession(SampleTime period) {
     call.full_rate = [band = settings.band, acker = call.deaf_after,
                       cap = settings.ofdm_window_cap](RungCode rung, SampleTime caller_deaf_after) {
         return fullRate(band, rung, caller_deaf_after, acker, cap);
+    };
+    call.delivery_cost = [band = settings.band, cap = settings.ofdm_window_cap](
+                             RungCode rung, std::size_t bytes, link::PeerTiming timing,
+                             double loss) {
+        const auto full =
+            turnSamples(band, rung, timing.my_deaf_after, timing.peer_deaf_after, cap);
+        return link::deliveryCost(bytes, senderRungs(band, rung, cap), callWindow(band, rung, cap),
+                                  timing, {.full_turn = full, .member_loss = loss});
     };
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.take_calls);

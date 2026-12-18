@@ -3,6 +3,7 @@
 // on the request's chirp SNR. Every choice must be in the caller's offer.
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -11,6 +12,7 @@
 #include "base/rung.hpp"
 #include "call_harness.hpp"
 #include "check.hpp"
+#include "link/turns.hpp"
 #include "rate/connect_pick.hpp"
 #include "rate/ladder_rate.hpp"
 #include "session/call_control.hpp"
@@ -45,12 +47,14 @@ struct Pair {
     Station a;
     Station b;
     explicit Pair(RungCode caller = kNoRung, RungCode answerer = kNoRung, int short_attempts = 0)
-        : a{CallControl(configured("VE2ABC", 1, caller, short_attempts)),
+        : Pair(caller, configured("W1AW", 2, answerer, short_attempts), 0) {}
+
+    Pair(RungCode caller, const CallSettings& answerer, std::uint16_t bytes)
+        : a{CallControl(configured("VE2ABC", 1, caller, answerer.short_attempts)),
             wire::hashCallsign(callsignOf("VE2ABC"))},
-          b{CallControl(configured("W1AW", 2, answerer, short_attempts)),
-            wire::hashCallsign(callsignOf("W1AW"))} {
+          b{CallControl(answerer), wire::hashCallsign(callsignOf("W1AW"))} {
         b.control.takeCalls(true);
-        a.control.call(callsignOf("W1AW"));
+        CHECK(a.control.call(callsignOf("W1AW"), bytes));
     }
 };
 
@@ -123,6 +127,87 @@ void checkPicks(RungCode caller, RungCode answerer, double snr_db, RungCode expe
 }
 
 }  // namespace
+
+// Give a two-burst rung the lowest price, a one-burst rung the next. Only the latter can
+// displace the goodput reference. The caller and answerer announce distinct deaf-afters.
+ULTRA_TEST(bothCallsPriceThePromisedBytesOnTheCallersClock) {
+    constexpr RungCode kSingle{5};
+    constexpr RungCode kSeveral{4};
+    for (int attempts : {0, 1}) {
+        auto settings = configured("W1AW", 2, kNoRung, attempts);
+        settings.deaf_after = kDeafAfter + 1;
+        const auto reference = expectedPick(kClean, catalogWaveformMask());
+        CHECK(reference != kSingle && reference != kSeveral);
+        bool priced_reference = false;
+        settings.delivery_cost = [&](RungCode rung, std::size_t bytes, link::PeerTiming timing,
+                                     double loss) -> link::DeliveryCost {
+            CHECK(bytes == 108 && timing.my_deaf_after == kDeafAfter);
+            CHECK(timing.peer_deaf_after == announcedDeafAfter(kDeafAfter + 1));
+            CHECK(loss == 1.0 - rate::connectOdds(kClean, rung).value_or(-1.0));
+            if (rung == reference) priced_reference = true;
+            if (rung == kSeveral) return {2, 1, 1.0};
+            if (rung == kSingle) return {1, 5, 2.0};
+            return {1, 5, 3.0};
+        };
+        Pair pair(kNoRung, settings, 108);
+        auto ack = attempts == 0 ? answerAt(pair, kClean) : shortAnswerAt(pair, kNoRung, kClean);
+        checkBothStartAt(pair, ack, kSingle);
+        CHECK(priced_reference);
+    }
+}
+
+ULTRA_TEST(sizingPreservesTheReferenceOnTiesOrWithoutASingleBurst) {
+    for (int attempts : {0, 1}) {
+        auto settings = configured("W1AW", 2, kNoRung, attempts);
+        for (const auto mask : {catalogWaveformMask(), robustWaveformMask()}) {
+            const auto reference = expectedPick(kClean, mask);
+            settings.delivery_cost = [=](RungCode rung, std::size_t bytes, link::PeerTiming,
+                                         double) -> link::DeliveryCost {
+                CHECK(maskHolds(mask, rung) && bytes == 1024);
+                if (isRobust(rung)) return {4, 1, rung == reference ? 10.0 : 1.0};
+                return {1, 5, 10.0};
+            };
+            Pair pair(kNoRung, settings, 1024);
+            auto ack = attempts == 0 ? answerAt(pair, kClean, mask)
+                                     : shortAnswerAt(pair, kNoRung, kClean, mask);
+            checkBothStartAt(pair, ack, reference);
+        }
+    }
+}
+
+ULTRA_TEST(anUnknownOrSaturatedCountOrAFixedRungNeverRunsTheSizeComparison) {
+    auto settings = configured("W1AW", 2, kNoRung, 0);
+    settings.delivery_cost = [](RungCode, std::size_t, link::PeerTiming, double) {
+        CHECK(false);
+        return link::DeliveryCost{};
+    };
+    const auto reference = expectedPick(kClean, catalogWaveformMask());
+    Pair unknown(kNoRung, settings, 0);
+    checkBothStartAt(unknown, answerAt(unknown, kClean), reference);
+    Pair saturated(kNoRung, settings, std::numeric_limits<std::uint16_t>::max());
+    checkBothStartAt(saturated, answerAt(saturated, kClean), reference);
+    Pair missing(kNoRung, settings, 72);
+    checkBothStartAt(missing, answerAt(missing, kNoReading), kFirstDataRung);
+    Pair forced(RungCode{2}, settings, 72);
+    checkBothStartAt(forced, answerAt(forced, kClean), RungCode{2});
+    settings.data_rung = RungCode{3};
+    Pair fixed(kNoRung, settings, 72);
+    checkBothStartAt(fixed, answerAt(fixed, kClean), RungCode{3});
+}
+
+ULTRA_TEST(aCheapButUnlikelyRungCannotWinOnAWeakReading) {
+    const auto reference = expectedPick(kWeak, catalogWaveformMask());
+    const auto unlikely = kOfdmRungCodes.back();
+    CHECK(reference != unlikely && rate::connectOdds(kWeak, unlikely).value_or(1.0) < 0.5);
+    auto settings = configured("W1AW", 2, kNoRung, 1);
+    settings.delivery_cost = [=](RungCode rung, std::size_t, link::PeerTiming,
+                                 double) -> link::DeliveryCost {
+        if (rung == unlikely) return {1, 5, 1.0};
+        return {3, 1, 10.0};
+    };
+    Pair pair(kNoRung, settings, 108);
+    checkBothStartAt(pair, shortAnswerAt(pair, kNoRung, kWeak), reference);
+}
 
 ULTRA_TEST(aShortCallPicksItsFirstRungAsTheLongCallDoes) {
     for (const double snr_db : {kWeak, 5.0, kClean}) {

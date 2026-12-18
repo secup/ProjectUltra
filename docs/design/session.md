@@ -279,6 +279,14 @@ answer names no rung of the catalog keeps its own (`kFirstDataRung` when it pick
 then start the call at the named rung. A configured `data_rung` is kNoRung or a rung of the catalog
 (`validStationSettings`).
 
+On both calls the automatic pick is the reference. For an exact nonzero `payload_bytes`,
+`connectRung` compares it with offered rungs that can finish in one burst (link.md, The first
+rung). The engine's `CallSettings::delivery_cost` uses the same frame capacity, effective window,
+tail floor and air lengths as the sender. The caller's announcement is the sender's deaf-after,
+the answerer's rounded announcement the receiver's. Keep the reference on a tie, when the count
+is saturated or unknown, or when there is no geometry to price. Manual choices never enter the
+comparison. A repeated answer keeps the original choice even if the next chirp sounds different.
+
 ## A short call
 
 On by default: one short attempt, then the full Connect series (`engine::StationSettings::

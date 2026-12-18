@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <optional>
@@ -16,6 +15,7 @@
 #include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "session/call_settings.hpp"
 #include "session/control_check.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
@@ -25,37 +25,6 @@
 #include "wire/station.hpp"
 
 namespace ultra::session {
-
-struct CallSettings {
-    wire::Callsign me;
-    // The run's seed; each station's back-off and seq stream mixes in its own hash, so stations
-    // given one seed still draw apart, and a simulated run replays exactly. A real station seeds
-    // from its clock: a call's ACK key holds its seq (wire.md), so a restart on the same seed
-    // would give its first call the last run's first key.
-    std::uint64_t seed = 0;
-    // The call's band (engine.md, The 500 Hz call): every frame this station keys goes on it.
-    Band band = Band::Wide;
-    int attempts = 6;  // Connects per call, the first included: at least 1
-    // How long after its frames end on the air this station hears again (audio's deafAfterBound):
-    // announced, rounded up to 10 ms, in its Connect and ConnectAck. At most 2550 ms.
-    SampleTime deaf_after = 0;
-    // How late after its not_before a reply's chirp may start: the engine gives
-    // kMaxAnswerLateness, the protocol's envelope (tests may give less).
-    SampleTime reply_slack = 0;
-    // The operator's data rung for its calls, kNoRung or a rung of the catalog: a caller's Connect
-    // names it (its forced rung) and an answerer names a Connect's forced rung, else this one.
-    // kNoRung, the default: the answerer picks (rate's connect pick), kFirstDataRung where it
-    // cannot.
-    RungCode data_rung = kNoRung;
-    // Short calls tried before the full Connect series (session.md, A short call): 0 here, full
-    // only, for session's own tests; a station's default is one (engine::StationSettings). Any
-    // short step that fails goes straight to the full Connect.
-    int short_attempts = 0;
-    // The full rate of a rung (rate's LadderRate entry) given the caller's deaf-after (its Connect
-    // or frame 3 announces it; the engine's turn arithmetic): the answerer's pick reads it, rate's
-    // connectPick on the call's chirp, long or short. Unset: no pick.
-    std::function<double(RungCode, SampleTime caller_deaf_after)> full_rate = nullptr;
-};
 
 // The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.
 inline constexpr SampleTime kReplyGuard = wire::kReplyGuard;
@@ -300,7 +269,8 @@ class CallControl {
     void queueAck();
     // The call's first data rung, long or short (call_pick.cpp): `offered` the caller's mask,
     // `forced` its forced rung (kNoRung: none).
-    RungCode connectRung(const Heard& heard, std::uint8_t offered, RungCode forced) const;
+    RungCode connectRung(const Heard& heard, std::uint8_t offered, RungCode forced,
+                         std::uint16_t payload_bytes) const;
     // data_rung, or kFirstDataRung where the operator left the pick to the answerer.
     RungCode configuredRung() const {
         return settings_.data_rung == kNoRung ? kFirstDataRung : settings_.data_rung;

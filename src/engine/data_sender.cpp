@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "engine/data_geometry.hpp"
@@ -38,11 +39,6 @@ sync::ChirpOrder orderOf(bool mark) {
     return mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown;
 }
 
-// The stream bytes one DATA frame at `rung` on `band` carries.
-std::size_t capacityOf(Band band, RungCode rung) {
-    return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(band, rung)));
-}
-
 }  // namespace
 
 DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
@@ -56,22 +52,14 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       ofdm_window_cap_(setup.ofdm_window_cap),
       chirpless_floor_db_(chirpless_floor_db) {
     assert(setup.role == session::CallRole::Caller);
-    for (link::StreamPiece& piece :
-         link::cutRun(0, file.bytes, capacityOf(band_, setup.first_rung)))
+    auto rungs = senderRungs(band_, setup.first_rung, ofdm_window_cap_);
+    for (link::StreamPiece& piece : link::cutRun(0, file.bytes, rungs.capacity(setup.first_rung)))
         arq_.push(std::move(piece));
     const link::PeerTiming timing{.my_deaf_after = setup.deaf_after,
                                   .peer_deaf_after = setup.peer_deaf_after};
     turns_ = std::make_unique<link::SenderTurns>(
-        arq_, timing,
-        link::SenderRungs{
-            .first = setup.first_rung,
-            .capacity = [band = band_](RungCode rung) { return capacityOf(band, rung); },
-            .tail = {
-                .burst = [band = band_](RungCode rung,
-                                        std::size_t n) { return dataBurstSamples(band, rung, n); },
-                .ack = [](RungCode rung) { return tx::ackShapeFor(rung).rendered_samples; },
-                .floor = [this](RungCode rung) { return tailFloor(band_, rung, windowAt(rung)); }}},
-        [this](RungCode rung) { return windowAt(rung); }, setup.peer_free_at);
+        arq_, timing, std::move(rungs), [this](RungCode rung) { return windowAt(rung); },
+        setup.peer_free_at);
 }
 
 // The burst's descriptor (wire.md, The descriptor): frames is W, the burst's slot count (every

@@ -111,7 +111,8 @@ void CallControl::onShortConnect(const Heard& heard) {
     seq_ = frame.seq;
     deadline_.reset();
     notePeer(heard, request.deaf_after_ms);
-    first_rung_ = connectRung(heard, request.waveform_mask, request.forced_rung);
+    first_rung_ =
+        connectRung(heard, request.waveform_mask, request.forced_rung, request.payload_bytes);
     short_ = ShortStep::Accepting;
     short_code_.reset();
     setup_code_ = request.answer_code;

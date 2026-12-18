@@ -21,6 +21,10 @@ namespace ultra::engine {
 
 namespace {
 
+std::size_t capacityOf(Band band, RungCode rung) {
+    return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(band, rung)));
+}
+
 // A robust rung's catalog entry, on the one band its modems exist for.
 const Rung& robustRung(Band band, RungCode code) {
     const Rung* rung = rungOfCode(code);
@@ -125,6 +129,19 @@ std::size_t tailFloor(Band band, RungCode rung, std::size_t window) {
     return std::min(kWideOfdmTailFloor, window);
 }
 
+link::SenderRungs senderRungs(Band band, RungCode first, std::optional<std::size_t> ofdm_cap) {
+    return {
+        .first = first,
+        .capacity = [band](RungCode rung) { return capacityOf(band, rung); },
+        .tail = {.burst = [band](RungCode rung,
+                                 std::size_t slots) { return dataBurstSamples(band, rung, slots); },
+                 .ack = [](RungCode rung) { return tx::ackShapeFor(rung).rendered_samples; },
+                 .floor =
+                     [band, ofdm_cap](RungCode rung) {
+                         return tailFloor(band, rung, callWindow(band, rung, ofdm_cap));
+                     }}};
+}
+
 SampleTime fullBurstSamples(Band band, RungCode rung) {
     return dataBurstSamples(band, rung, dataWindow(band, rung));
 }
@@ -162,8 +179,7 @@ const tx::AckShape* unprovenAckShape(Band band, RungCode highest,
 
 double fullRate(Band band, RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after,
                 std::optional<std::size_t> ofdm_cap) {
-    const std::size_t frame_bytes =
-        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(band, rung)));
+    const std::size_t frame_bytes = capacityOf(band, rung);
     const double bytes = static_cast<double>(callWindow(band, rung, ofdm_cap) * frame_bytes);
     return bytes * kSampleRateHz /
            static_cast<double>(
