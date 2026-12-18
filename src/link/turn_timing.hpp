@@ -21,15 +21,26 @@ struct ReplyWindow {
     SampleTime latest;
 };
 
+// The supported path's round trip. Only the waiting station adds it to the latest start.
+inline constexpr SampleTime kRoundTrip = 2 * wire::kMaxPropagation;
+
 // Where the waiting station looks for the reply's start: `end` is its own transmission's end on its
 // own clock, `deaf_after` what it announced. The replier read that end within the guard either way
-// and starts within `slack` of its not_before, so the start lies in
-// [end + deaf_after, end + deaf_after + 2 G + slack]. The slack is the protocol's answer envelope;
-// session's tests give less (session::CallSettings::reply_slack).
+// and starts within `slack` of its not_before, and the path adds its round trip (0 to kRoundTrip),
+// so the start, as heard, lies in [end + deaf_after, end + deaf_after + 2 G + slack + kRoundTrip].
+// The slack is the protocol's answer envelope; session's tests give less
+// (session::CallSettings::reply_slack).
 constexpr ReplyWindow replyWindow(SampleTime end, SampleTime deaf_after,
                                   SampleTime slack = wire::kMaxAnswerLateness) {
     return {.earliest = end + deaf_after,
-            .latest = end + deaf_after + 2 * wire::kReplyGuard + slack};
+            .latest = end + deaf_after + 2 * wire::kReplyGuard + slack + kRoundTrip};
+}
+
+// How many starts the protocol's reply window holds (its latest less its earliest, plus one): what
+// a receiver searching it for a reply's first frame covers.
+constexpr SampleTime replyWindowStarts(SampleTime slack = wire::kMaxAnswerLateness) {
+    const ReplyWindow window = replyWindow(0, 0, slack);
+    return window.latest - window.earliest + 1;
 }
 
 // When a station that may have answered as late as `window` allows hears again: an answer of

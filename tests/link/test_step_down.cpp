@@ -282,10 +282,10 @@ ULTRA_TEST(aStaleCommandCanStepAWorkingLinkDown) {
     // Codex on #137: a word commanding the sender's own rung shows the two ends disagree, not
     // that the sender flipped. Both at 2: B decodes and asks for 3, the ACK is lost; A's next
     // burst at 2 is undecoded and its mark misread, so B takes it for an uncarried up step and
-    // commands 2 back, from 3's end, which lands in 2's window (up to 66,336 samples late). The
+    // commands 2 back, from 3's end, which lands in 2's window (up to 79,680 samples late). The
     // cumulative word still retires the three frames delivered; as the second unheard window it
     // steps A to 1, where a decode brings B back: one rung lost, rate's to win back.
-    for (const SampleTime lateness : {SampleTime{0}, SampleTime{66336}, SampleTime{66337}}) {
+    for (const SampleTime lateness : {SampleTime{0}, SampleTime{79680}, SampleTime{79681}}) {
         Call call(kRung2, 9);
         call.lateness = lateness;
         const std::optional<link::BurstPlan> first = call.turn(kRung2, false, true, kRung3);
@@ -294,7 +294,7 @@ ULTRA_TEST(aStaleCommandCanStepAWorkingLinkDown) {
         CHECK(second && second->rung == kRung2 && !second->mark);
         CHECK(call.commander.current() == kRung3 && call.commander.ackRung() == kRung2);
         const bool heard = call.heard;
-        CHECK(heard == (lateness <= 66336));
+        CHECK(heard == (lateness <= 79680));
         const std::optional<link::BurstPlan> third = call.turn(kRung1, false, false, kRung1);
         CHECK(third && third->rung == kRung1 && third->mark);
         CHECK(third && third->seqs.front() == (heard ? 3 : 0));  // retired only by a word heard

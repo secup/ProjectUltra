@@ -29,7 +29,8 @@ SampleTime CallControl::replyLatest(const Sent& sent, SampleTime announced) cons
 }
 
 SampleTime CallControl::exchangeSamples() const {
-    return 2 * longFrameSamples() + 2 * announced_ + 2 * kReplyGuard + settings_.reply_slack;
+    return 2 * longFrameSamples() + 2 * announced_ + 2 * kReplyGuard + settings_.reply_slack +
+           link::kRoundTrip;
 }
 
 }  // namespace ultra::session
