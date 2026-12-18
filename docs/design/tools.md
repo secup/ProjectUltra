@@ -34,7 +34,7 @@ python3 -I -B tools/sweep_common/short_run.py --phase PHASE --tool BINARY
 | `messages` | 1080000 | 1093000 | Q3 and Q4 with the current constants |
 | `after_gap` | 1084000 | 1093025 | The same questions after a code-gap refit |
 | `bursts` | 1086000 | 1093050 | Q5 with the selected code gap |
-| `after_margin` | 1089000 | 1093054 | Q5 and Q4 delivery after a rung-margin refit |
+| `after_margin` | 1089000 | 1093054 | Reserved for replay of the original protocol |
 
 Each invocation uses a new directory. Save the full commit used for the build.
 The runner records that identifier, the binary's SHA-256, the phase, the worker
@@ -51,8 +51,8 @@ phase even if an earlier phase is skipped.
 - For 4096 bytes, visit the eligible cells repeatedly in table order.
   A pending pair may supply one qualifying burst. Stop scheduling when
   assigning the next seed would depend on the outcome of any pending pair.
-  Count eligible bursts even when they fail to decode. After a margin refit
-  the same pairs also supply the delivery checks, without a new speed test.
+  Count eligible bursts even when they fail to decode. The shared connect pick
+  has no separate margin to fit. End the burst study at `bursts`.
 
 Before each batch, append the plan to `manifest.csv` and the argument lists
 to `commands.jsonl`. Each command owns one output CSV and log. The job limit
@@ -73,7 +73,7 @@ inconsistent with the phase. It replays the planner from the saved observations.
 The cells, seeds and stopping point must agree with the plan even when the supplied
 manifest and tables agree with each other.
 In a message phase it scores question 4
-only when question 3 passes. A replay after a margin refit reports both question 4
+only when question 3 passes. A replay of `after_margin` reports both question 4
 delivery and question 5 coverage, even if one fails. Use the same starting state
 as the original run to reproduce its intervals.
 
@@ -790,15 +790,15 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
     bit: the callee's read of the call signature for frame 3, the caller's read of the answer for
     frame 4), the code named and sent (air bits) and the decode. Empty when the frame never went.
   - Question 5, from the caller's record: its first key-down carrying DATA after its Connected
-    (`FrameSent::data_frames` > 0). `burst1_rung` (the call's first rung, from Connected: frame 4
-    names it in a short call, `rate::shortAnswerRung`; a full Connect's is the stations'
-    configured rung), `burst1_named` (a short exchange set it) and `burst1_decoded` (the callee
-    decoded as many DATA members as it carried, repeats included, counting those that started on
-    the air between the caller's Connected and that key-down's end: sync start less the card's
-    input latency, on its clock). Members, not distinct frames: rate's pick claims a frame's decode
-    probability at the rung, each member one draw of it, and a repeat that rescues a lost copy
-    would hide a pick too bold. A burst the callee never found is sent and not decoded. Empty when
-    the caller sent none.
+    (`FrameSent::data_frames` > 0). `burst1_rung` records the rung from Connected, named in
+    frame 4 or ConnectAck. The short-call study sets `TransferCell::first_rung` to its default
+    of 1 in both arms. Thus `burst1_named` identifies a completed short exchange, even with
+    a forced rung. To test automatic selection both peers must leave the choice open.
+    `burst1_decoded` records whether the callee decoded as many DATA members as the burst
+    carried, repeats included. Count members that started on the air between the caller's
+    Connected and that key-down's end (sync start less the card's input latency, on its
+    clock). Each member counts so a repeat cannot hide a lost copy. A burst the callee
+    never found counts as a miss. Leave all three fields empty if the caller sent none.
 - **Tests.** `test_transfer_sweep` scores hand-made event logs: a clean short call passes every
   check with frames 3 and 4 read as above; a full Connect's proof before Connected counts; a
   proof after the first ACK, another station's copy or Connected, a FileSent for a file never
