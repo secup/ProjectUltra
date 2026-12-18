@@ -199,8 +199,9 @@ void transfer(std::uint64_t seed, int faded_turns, Collision* collision = nullpt
     Air air{0, 11 + seed, 22 + seed};
     // A full window at the top and one more at the middle leave data to
     // transmit on the return climb, even if some members cross in the fade.
-    const auto slots = dataWindow(kTop) + dataWindow(RungCode{2});
-    const auto per_slot = wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(kTop)));
+    const auto slots = dataWindow(Band::Wide, kTop) + dataWindow(Band::Wide, RungCode{2});
+    const auto per_slot =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kTop)));
     const auto file = fileOf(slots * per_slot - link::kFileHeaderBytes, 5);
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(callsignOf("W1AW")));

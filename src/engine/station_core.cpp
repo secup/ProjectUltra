@@ -106,8 +106,9 @@ void StationCore::Impl::startSession(SampleTime period) {
     call.data_rung = settings.data_rung;
     call.short_attempts = settings.short_attempts;
     // The callee acks: the caller sends the bursts at its own deaf-after, this station answers.
-    call.full_rate = [acker = call.deaf_after](RungCode rung, SampleTime caller_deaf_after) {
-        return fullRate(rung, caller_deaf_after, acker);
+    call.full_rate = [band = settings.band, acker = call.deaf_after](RungCode rung,
+                                                                     SampleTime caller_deaf_after) {
+        return fullRate(band, rung, caller_deaf_after, acker);
     };
     calls = std::make_unique<session::CallControl>(call);
     calls->takeCalls(settings.take_calls);

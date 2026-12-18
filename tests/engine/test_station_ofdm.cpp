@@ -59,7 +59,7 @@ ULTRA_TEST(aFileCrossesInOfdmBursts) {
     Station a(ofdmSettingsFor("VE2ABC", 1, kOfdmRung));
     Station b(ofdmSettingsFor("W1AW", 2, kOfdmRung));
     const std::size_t payload =
-        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(kOfdmRung)));
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kOfdmRung)));
     // 20 frames exactly (the stream's header rides in the first): 13 + 7, two bursts.
     const std::vector<std::uint8_t> file = fileOf(payload * 20 - link::kFileHeaderBytes, 5);
     CHECK(a.core.sendFile(file));

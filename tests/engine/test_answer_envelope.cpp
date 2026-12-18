@@ -1,12 +1,16 @@
 // The slowest supported station's reply budget (docs/design/engine.md).
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <limits>
 #include <optional>
 
+#include "audio/playout.hpp"
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
 #include "engine/station_pair.hpp"
@@ -83,6 +87,21 @@ ULTRA_TEST(aDataRungIsThePickOrARungOfTheCatalog) {
         station.data_rung = code;
         CHECK(!validStationSettings(station) && !validStationSettings(station, kCardPeriod));
     }
+}
+
+// A VOX station's lead-in keys ahead of every burst: the longest one-member burst its band
+// carries, lead-in first, must fit the longest key-down, or the station is refused.
+ULTRA_TEST(aLeadInThatPushesOneMemberPastTheLongestBurstIsRefused) {
+    SampleTime longest_member = 0;
+    for (const Rung& rung : kRungs)
+        longest_member =
+            std::max(longest_member, engine::dataBurstSamples(Band::Wide, rung.code, 1));
+    StationSettings station = station_pair::settingsFor("W1AW", 1);
+    station.keying.method = audio::KeyingMethod::Vox;
+    station.keying.vox_attack = engine::kMaxBurstSamples - longest_member - tx::voxLeadInSamples(0);
+    CHECK(validStationSettings(station));
+    ++station.keying.vox_attack;
+    CHECK(!validStationSettings(station));
 }
 
 // A station runs wideband only until a 500 Hz call is built (engine.md, The 500 Hz call).

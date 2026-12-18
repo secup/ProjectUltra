@@ -32,7 +32,7 @@ MemberLayout layoutOf(const engine::CallTrace& burst) {
     const auto* rung = rungOfCode(burst.rung);
     if (!rung) throw std::invalid_argument("unknown DATA rung");
     if (isOfdm(*rung)) {
-        const auto data = rx::ofdmDataShape(engine::kDataOfdmGeometry, burst.rung);
+        const auto data = rx::ofdmDataShape(phy::kWideOfdm, burst.rung);
         if (!data) throw std::invalid_argument("invalid OFDM shape");
         const auto layout = tx::ofdmBurstLayout(data->shape, burst.count, burst.flag);
         return {static_cast<SampleTime>(layout.places.memberStart(0)),
@@ -40,7 +40,7 @@ MemberLayout layoutOf(const engine::CallTrace& burst) {
     }
     // Robust members follow the wide chirp directly. One peak-control tail closes the burst.
     const auto first = static_cast<SampleTime>(sync::anchorSamples(sync::kWideChirp));
-    return {first, engine::dataBurstSamples(burst.rung, 1) - first -
+    return {first, engine::dataBurstSamples(Band::Wide, burst.rung, 1) - first -
                        static_cast<SampleTime>(tx::kPeakControlTailSamples)};
 }
 
@@ -57,7 +57,7 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
     if (burst.chirp_at > std::numeric_limits<SampleTime>::max() - first - burst.count * stride)
         throw std::invalid_argument("invalid DATA time");
     const auto capacity =
-        wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(burst.rung)));
+        wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(Band::Wide, burst.rung)));
     for (std::size_t slot = 0; slot < burst.count; ++slot) {
         const auto& member = records[index + slot + 1];
         if (member.kind != TraceKind::Member || member.turn != burst.turn ||

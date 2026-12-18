@@ -368,6 +368,7 @@ void CallControl::publishSetup(CallRole role) {
                        .peer = peer_,
                        .seq = seq_,
                        .generation = exchange_,
+                       .band = settings_.band,
                        .first_rung = first_rung_,
                        .deaf_after = announced_,
                        .peer_deaf_after = peer_deaf_after_,

@@ -44,6 +44,7 @@ session::DataSetup answererAt(RungCode rung) {
             .peer = wire::StationHash{0x1234},
             .seq = 77,
             .generation = 1,
+            .band = Band::Wide,
             .first_rung = rung,
             .deaf_after = 4800,
             .peer_deaf_after = 9600,
@@ -59,7 +60,7 @@ rx::RxEvent descriptorAt(RungCode rung, SampleTime start, bool alone) {
     event.evidence.start = start;
     event.evidence.clock_ratio = 1.0;
     event.last = alone;
-    const auto frames = static_cast<std::uint8_t>(engine::dataWindow(rung));
+    const auto frames = static_cast<std::uint8_t>(engine::dataWindow(Band::Wide, rung));
     const auto codewords =
         static_cast<std::uint8_t>(rx::ofdmDataCode(*rungOfCode(rung)).air_bits / 648);
     event.descriptor = wire::Descriptor{frames, codewords, rung, true, 0, 0};
@@ -73,7 +74,7 @@ rx::RxEvent failedMember(RungCode rung, SampleTime start, std::size_t slot) {
     event.evidence.start = start;
     event.evidence.clock_ratio = 1.0;
     event.member = slot;
-    event.last = slot + 1 == engine::dataWindow(rung);
+    event.last = slot + 1 == engine::dataWindow(Band::Wide, rung);
     event.modulation = shape.modulation;
     event.code = rx::ofdmDataCode(shape);
     return event;
@@ -90,7 +91,7 @@ ULTRA_TEST(aDescriptorAloneMovesTheExpectedRungAndAnswersNothing) {
         {.commands = true, .policy = std::nullopt, .scripted = {{1, kSeven}, {2, kSix}}});
     constexpr SampleTime kFirst = 1000000;
     engine::DataOutcome outcome = receiver.event(descriptorAt(kSix, kFirst, false), 0);
-    for (std::size_t i = 0; i < engine::dataWindow(kSix); ++i)
+    for (std::size_t i = 0; i < engine::dataWindow(Band::Wide, kSix); ++i)
         outcome = receiver.event(failedMember(kSix, kFirst, i), 0);
     CHECK(outcome.ack.has_value());
     CHECK(outcome.scripted.size() == 1 && outcome.scripted[0].outcome == ScriptedOutcome::Taken);
@@ -124,8 +125,7 @@ struct Commanded {
 // Two bursts at 6 then 7, every member failed and read at 0 dB, where the controller wants a step
 // down; the script asks 7 at the first.
 Commanded commandedOverTwoBursts(bool commands) {
-    const rate::OfdmReducer* reducer =
-        engine::DataReducers::shared().reducerFor(engine::kDataOfdmGeometry);
+    const rate::OfdmReducer* reducer = engine::DataReducers::shared().reducerFor(phy::kWideOfdm);
     CHECK(reducer != nullptr);
     engine::DataReceiver receiver(
         answererAt(kSix), wire::StationHash{0x5678}, reducer,
@@ -138,7 +138,7 @@ Commanded commandedOverTwoBursts(bool commands) {
     SampleTime start = 1000000;
     for (const RungCode rung : {kSix, kSeven}) {
         engine::DataOutcome outcome = receiver.event(descriptorAt(rung, start, false), 0);
-        for (std::size_t i = 0; i < engine::dataWindow(rung); ++i) {
+        for (std::size_t i = 0; i < engine::dataWindow(Band::Wide, rung); ++i) {
             rx::RxEvent member = failedMember(rung, start, i);
             member.evidence.data_evidence.information = flat(0.0);
             member.evidence.carrier_snr_db = 0.0;
@@ -179,7 +179,7 @@ namespace {
 std::vector<rx::RxEvent> flippedRobustFailed(SampleTime start) {
     constexpr RungCode kRobust{3};
     const Rung& shape = *rungOfCode(kRobust);
-    const std::size_t members = engine::dataWindow(kRobust);
+    const std::size_t members = engine::dataWindow(Band::Wide, kRobust);
     std::vector<rx::RxEvent> events;
     for (std::size_t k = 0; k < members; ++k) {
         rx::RxEvent member{};
@@ -203,7 +203,7 @@ std::vector<rx::RxEvent> ofdmFailed(RungCode rung, SampleTime start, bool descri
         events.front().kind = rx::RxEventKind::DescriptorLost;
         events.front().descriptor.reset();
     }
-    for (std::size_t i = 0; i < engine::dataWindow(rung); ++i)
+    for (std::size_t i = 0; i < engine::dataWindow(Band::Wide, rung); ++i)
         events.push_back(failedMember(rung, start, i));
     return events;
 }

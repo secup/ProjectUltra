@@ -1123,9 +1123,9 @@ transfer_sweep --arm hold --rung 4 --out DIR --snr-db 10 [--snr-ba-db 4[,...]]
   of nesting; with none of the new options, cell i is the i-th SNR as before. Two cells alike, or
   an SNR either way outside SPEC's -12 to 25 dB, are refused. A cell's ceilings are at the
   highest SNR its data direction reaches (its script's highest point).
-- **Geometry.** Wideband only: the engine runs no 500 Hz call yet (`engine::kDataOfdmGeometry`,
-  M5 S6), so `--geometry` takes `wide` alone and every record says so; a static assert names the
-  geometry again when the engine's changes.
+- **Geometry.** Wideband only: the engine runs no 500 Hz call yet (`StationSettings::band`
+  accepts `Band::Wide` alone until one is built, engine.md, The 500 Hz call), so `--geometry`
+  takes `wide` alone and every record says so.
 - **Records.** Every `calls.csv` ends with
   `direction,snr_ba_db,level_ab,level_ba,geometry,level_trace`.
   In `summary.csv` the first four of these fields precede the audit totals.

@@ -30,13 +30,13 @@ constexpr RungCode kHigh{13};
 
 // One reported frame, at the renderer's actual offsets. Each burst sends the same range.
 void send(std::vector<CallTrace>& records, SampleTime start, RungCode rung) {
-    const auto data = rx::ofdmDataShape(engine::kDataOfdmGeometry, rung);
+    const auto data = rx::ofdmDataShape(phy::kWideOfdm, rung);
     CallTrace key{};
     key.kind = TraceKind::KeyedSpan;
     key.key = engine::TraceKey::Data;
     key.begin = start;
     key.scheduled = start;
-    key.at = start + engine::dataBurstSamples(rung, 1);
+    key.at = start + engine::dataBurstSamples(Band::Wide, rung, 1);
     records.push_back(key);
     CallTrace burst{};
     burst.kind = TraceKind::DataKeyDown;
@@ -57,11 +57,11 @@ void send(std::vector<CallTrace>& records, SampleTime start, RungCode rung) {
 }
 
 std::size_t payload(RungCode rung) {
-    return wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(rung)));
+    return wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(Band::Wide, rung)));
 }
 
 Ceilings limits() {
-    const auto bounds = ceilings(engine::kDataOfdmGeometry, kLow, 20);
+    const auto bounds = ceilings(phy::kWideOfdm, kLow, 20);
     if (!bounds) throw std::logic_error("test needs valid channel bounds");
     return *bounds;
 }
@@ -83,7 +83,7 @@ ULTRA_TEST(aCrossingUsesTheLayoutOfEachTransmittedRung) {
         const SampleTime start = records.back().at;
         send(records, start, code);
         records[4].count = 2;
-        const SampleTime end = start + engine::dataBurstSamples(code, 2);
+        const SampleTime end = start + engine::dataBurstSamples(Band::Wide, code, 2);
         records[3].at = records[4].at = records[5].at = end;
         auto repeat = records[5];
         repeat.slot = 1;

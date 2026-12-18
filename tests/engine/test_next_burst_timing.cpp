@@ -109,12 +109,12 @@ void checkTiming(const Station& a, const Station& b, AckTiming ack, const Statio
     // FrameSent is the exclusive end of the full burst, including the filter's precursor.
     // Its first sample can be zero. Check the air independently up to the chirp start.
     const auto end_of_burst = a.sent_at[2];
-    const auto start = end_of_burst - fullBurstSamples(kRung);
+    const auto start = end_of_burst - fullBurstSamples(Band::Wide, kRung);
     const auto keyed = transmissions(a);
     CHECK(keyed.size() >= 3);
     if (keyed.size() >= 3) {
         CHECK(keyed[2].first >= start);
-        CHECK(keyed[2].first <= end_of_burst - chirpToEndSamples(kRung));
+        CHECK(keyed[2].first <= end_of_burst - chirpToEndSamples(Band::Wide, kRung));
         CHECK(keyed[2].second < end_of_burst);
     }
     CHECK(start >= due);
@@ -133,6 +133,11 @@ StationSettings slowDecoder() {
     return settings;
 }
 
+// The stream bytes one DATA frame at kRung carries.
+std::size_t payloadBytes() {
+    return wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kRung)));
+}
+
 void checkTurn(const StationSettings& caller, Decision decision_path) {
     Station a(caller);
     const StationSettings answerer = slowDecoder();
@@ -140,7 +145,7 @@ void checkTurn(const StationSettings& caller, Decision decision_path) {
     std::vector<float> foreign;
     phy::ackModulate({}, answerer.peak * kForeign, foreign);
     Air air{0, 11, 22, 0.014};  // Same clean forward path as aFileCrossesInOfdmBursts.
-    const auto payload = wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(kRung)));
+    const auto payload = payloadBytes();
     const auto file = fileOf(payload * 20 - link::kFileHeaderBytes, 5);  // 13 + 7 members.
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(callsignOf("W1AW")));

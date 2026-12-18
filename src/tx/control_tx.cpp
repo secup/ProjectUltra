@@ -73,7 +73,7 @@ std::vector<std::uint8_t> ofdmDescriptorAir(const wire::ControlFrame& frame) {
     wire::packControl(frame, content);
     std::vector<std::uint8_t> block(wire::kShortBlockBytes);
     wire::sealInfoBlock(content, wire::pairKey(frame.from, frame.to), block);
-    const fec::CodeSpec spec = ofdmDescriptorShape(phy::kWideOfdm).code;
+    const fec::CodeSpec spec = kDescriptorCode;
     std::vector<std::uint8_t> air(fec::airBytes(spec));
     fec::Codec(spec).encode(block, air);
     return air;

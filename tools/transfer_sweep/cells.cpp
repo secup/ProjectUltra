@@ -148,8 +148,7 @@ TransferCell onSeed(const TransferCell& cell, std::uint64_t seed) {
 }
 
 std::optional<Ceilings> ceilingsOf(const TransferCell& cell) {
-    return ceilings(engine::kDataOfdmGeometry, cell.first_rung,
-                    peakSnrDb(cell.paths.at(cell.sender)));
+    return ceilings(phy::kWideOfdm, cell.first_rung, peakSnrDb(cell.paths.at(cell.sender)));
 }
 
 std::optional<Refusal> callCellsRefusal(const std::vector<TransferCell>& cells) {

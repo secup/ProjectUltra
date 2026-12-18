@@ -42,6 +42,16 @@ bool validDuty(const StationSettings& settings) {
     return limit.fraction > 0.0 && limit.fraction <= 1.0 && limit.longest > 0;
 }
 
+// Every rung the station's band carries keys one member, its VOX lead-in first, within the
+// longest burst: link's window is then at least 1 (dataWindow).
+bool everyRungFitsOneMember(const StationSettings& settings) {
+    const SampleTime lead_in = leadInOf(settings.keying);
+    return std::ranges::all_of(kRungs, [&](const Rung& rung) {
+        return !bandCarries(settings.band, rung.code) ||
+               lead_in + dataBurstSamples(settings.band, rung.code, 1) <= kMaxBurstSamples;
+    });
+}
+
 }  // namespace
 
 bool validStationSettings(const StationSettings& settings) {
@@ -63,18 +73,19 @@ bool validStationSettings(const StationSettings& settings) {
     // The pick (kNoRung) or a rung of the catalog: a session publishes its call's first rung.
     if (settings.data_rung != kNoRung && rungOfCode(settings.data_rung) == nullptr) return false;
     // A 500 Hz call is not built: its robust family, ACK and data path are wideband only.
-    if (settings.band != Band::Wide) return false;
+    if (settings.band != Band::Wide || !everyRungFitsOneMember(settings)) return false;
     // A station answering short calls must report a signature's chirp in time to answer it.
     if (const auto lag = shortCallReportLag(settings);
         lag && !sync::ChirpDetector::reportLagWithin(sync::chirpOf(settings.band), *lag))
         return false;
     if (!settings.ofdm_rate) return true;
     // rate's own check, on inputs otherwise valid: the engine keeps no copy of its rules.
-    const rate::OfdmReducer* reducer = DataReducers::shared().reducerFor(kDataOfdmGeometry);
+    const phy::OfdmGeometry& geometry = phy::ofdmOf(settings.band);
+    const rate::OfdmReducer* reducer = DataReducers::shared().reducerFor(geometry);
     if (reducer == nullptr) return false;
     rate::LadderRate full_rate{};
     full_rate.fill(1.0);
-    return rate::OfdmController::make(*reducer, {.geometry = kDataOfdmGeometry,
+    return rate::OfdmController::make(*reducer, {.geometry = geometry,
                                                  .first = kOfdmRungCodes.front(),
                                                  .full_rate = full_rate,
                                                  .policy = *settings.ofdm_rate})

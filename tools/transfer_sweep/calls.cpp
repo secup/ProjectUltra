@@ -60,9 +60,9 @@ std::string policyOf(const TransferCell& cell) {
     return policy;
 }
 
-// The engine's call geometry, by the name --geometry and the records give it.
+// The calls' band, by the name --geometry and the records give it: the stations' default, the
+// only one validStationSettings accepts until a 500 Hz call is built (engine.md).
 constexpr const char* kGeometry = "wide";
-static_assert(engine::kDataOfdmGeometry == phy::kWideOfdm, "name the engine's call geometry");
 
 // A deadline of one sample at least, whose sample count a long holds.
 bool validTimeout(double timeout_s) {
@@ -255,8 +255,8 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
 
 rate::OfdmRatePolicy provisionalOfdmPolicy() {
     const RungCode rung = kOfdmRungCodes.front();  // every wideband rung's member is the same
-    const double member_s = secondsFromSamples(engine::fullBurstSamples(rung)) /
-                            static_cast<double>(engine::dataWindow(rung));
+    const double member_s = secondsFromSamples(engine::fullBurstSamples(Band::Wide, rung)) /
+                            static_cast<double>(engine::dataWindow(Band::Wide, rung));
     return {.horizon_s = 60.0,
             .cost = {.up_s = member_s, .down_s = member_s, .retry_up_s = member_s},
             .bound = {}};

@@ -105,8 +105,8 @@ ULTRA_TEST(anOfdmSendersStepDownAcrossIsHeard) {
     // other: the two waveforms never share an order.
     const rx::Expectation expected = receiver.expectation();
     CHECK(expected.ofdm_burst && expected.ofdm_burst->order == sync::ChirpOrder::UpDown);
-    CHECK(expected.down_up_burst &&
-          expected.down_up_burst->member.code == engine::burstExpectation(kRung3).member.code);
+    CHECK(expected.down_up_burst && expected.down_up_burst->member.code ==
+                                        engine::burstExpectation(Band::Wide, kRung3).member.code);
     std::optional<engine::AckJob> ack;
     std::size_t covered = 0;
     for (const rx::RxEvent& event : heardRobustBurst(*job, 5000000)) {
@@ -118,8 +118,8 @@ ULTRA_TEST(anOfdmSendersStepDownAcrossIsHeard) {
     CHECK(ack && ack->shape && ack->shape->code == tx::ackShapeFor(kRung3).code);
     // Followed onto the robust side: rung 3 under its order.
     const rx::Expectation after = receiver.expectation();
-    CHECK(after.down_up_burst &&
-          after.down_up_burst->member.code == engine::burstExpectation(kRung3).member.code);
+    CHECK(after.down_up_burst && after.down_up_burst->member.code ==
+                                     engine::burstExpectation(Band::Wide, kRung3).member.code);
 }
 
 // Codex on #328: both rung-3 turns lost whole, chirps too, then rung 2 under UpDown while the
@@ -146,10 +146,11 @@ void stepDownPastUnheardRung3(std::optional<std::size_t> lost) {
     CHECK(expected.ofdm_burst && expected.ofdm_burst->settled_rung == kRung4 &&
           expected.ofdm_burst->order == sync::ChirpOrder::UpDown);
     CHECK(expected.burst &&
-          expected.burst->member.code == engine::burstExpectation(kRung2).member.code);
+          expected.burst->member.code == engine::burstExpectation(Band::Wide, kRung2).member.code);
     bool listed = false;
     for (const rx::BurstExpectation& other : expected.other_bursts)
-        listed = listed || other.member.code == engine::burstExpectation(kRung2).member.code;
+        listed =
+            listed || other.member.code == engine::burstExpectation(Band::Wide, kRung2).member.code;
     CHECK(listed);
     at += 1000000;
     (void)sender.sent(at, 0, 0.0);
@@ -236,7 +237,7 @@ namespace {
 // An OFDM burst at `rung` whose descriptor decoded and whose every member failed.
 std::vector<rx::RxEvent> heardOfdmBurstFailed(RungCode rung, SampleTime start) {
     const Rung& shape = *rungOfCode(rung);
-    const std::size_t frames = engine::dataWindow(rung);
+    const std::size_t frames = engine::dataWindow(Band::Wide, rung);
     rx::RxEvent descriptor{};
     descriptor.kind = rx::RxEventKind::DescriptorDecoded;
     descriptor.evidence.start = start;

@@ -42,6 +42,7 @@ session::DataSetup answererSetup() {
                               .peer = kA,
                               .seq = kSeq,
                               .generation = 1,
+                              .band = Band::Wide,
                               .first_rung = session::kFirstDataRung,
                               .deaf_after = 4800,
                               .peer_deaf_after = 9600,
@@ -99,8 +100,9 @@ ULTRA_TEST(aDecodedBurstIsAnsweredFromItsEnd) {
     CHECK(outcome.ack->key == wire::ackKey(wire::callPairKey(kB, kA, kKeys.callee), kSeq));
     // From the burst's end on the air: its chirp's air time plus a full rung-1 burst, then A's
     // deaf-after and the guard.
-    CHECK(outcome.ack->not_before ==
-          kStart - kLatency + engine::fullBurstSamples(RungCode{1}) + 9600 + wire::kReplyGuard);
+    CHECK(outcome.ack->not_before == kStart - kLatency +
+                                         engine::fullBurstSamples(Band::Wide, RungCode{1}) + 9600 +
+                                         wire::kReplyGuard);
 }
 
 ULTRA_TEST(theAnswerTimeConvertsTheBurstWithItsChirpsClockRatio) {
@@ -115,8 +117,8 @@ ULTRA_TEST(theAnswerTimeConvertsTheBurstWithItsChirpsClockRatio) {
         const engine::DataOutcome outcome = receiver.event(event, kLatency);
         CHECK(outcome.ack.has_value());
         if (!outcome.ack) continue;
-        const auto heard = static_cast<SampleTime>(
-            std::llround(static_cast<double>(engine::fullBurstSamples(RungCode{1})) * ratio));
+        const auto heard = static_cast<SampleTime>(std::llround(
+            static_cast<double>(engine::fullBurstSamples(Band::Wide, RungCode{1})) * ratio));
         CHECK(outcome.ack->not_before == kStart - kLatency + heard + 9600 + wire::kReplyGuard);
     }
 }
@@ -253,7 +255,7 @@ ULTRA_TEST(aRepeatedMarkCannotTimeAnUnprovenLongerBurst) {
     setup.first_rung = RungCode{3};
     engine::DataReceiver receiver(setup, kB);
     constexpr SampleTime kStart = 4661040;
-    const auto slots = engine::dataWindow(setup.first_rung);
+    const auto slots = engine::dataWindow(Band::Wide, setup.first_rung);
     for (std::size_t i = 0; i < slots; ++i) {
         auto event = eventAt(setup.first_rung, kStart, std::nullopt);
         event.last = i + 1 == slots;
@@ -268,8 +270,8 @@ ULTRA_TEST(aRepeatedMarkCannotTimeAnUnprovenLongerBurst) {
     const auto retry = rung1Event(kStart + 725760, dataBlock(0, payload));
     const auto recovered = receiver.event(retry, kLatency);
     CHECK(recovered.evidence && recovered.ack && recovered.ack->word.group == 1);
-    CHECK(recovered.ack && recovered.ack->not_before == retry.evidence.start - kLatency +
-                                                            engine::fullBurstSamples(RungCode{1}) +
-                                                            setup.peer_deaf_after +
-                                                            wire::kReplyGuard);
+    CHECK(recovered.ack &&
+          recovered.ack->not_before == retry.evidence.start - kLatency +
+                                           engine::fullBurstSamples(Band::Wide, RungCode{1}) +
+                                           setup.peer_deaf_after + wire::kReplyGuard);
 }

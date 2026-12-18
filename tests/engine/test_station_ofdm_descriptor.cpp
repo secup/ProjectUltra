@@ -58,10 +58,10 @@ std::vector<float> otherEpochAudio(const StationSettings& a, const wire::Callsig
     setup.keys = call.keys();
     DataSender sender(setup, me, file);
     std::optional<tx::TxJob> job = sender.nextJob(0);
-    CHECK(job && job->frames.size() == dataWindow(kSettled));
+    CHECK(job && job->frames.size() == dataWindow(Band::Wide, kSettled));
     if (!job || job->frames.empty()) return {};
 
-    std::vector<std::uint8_t> block(dataBlockBytes(kSettled));
+    std::vector<std::uint8_t> block(dataBlockBytes(Band::Wide, kSettled));
     std::vector<std::uint8_t> content(wire::contentBytes(block.size()));
     const auto pieces = link::cutFile(file, wire::dataCapacityBytes(content.size()));
     CHECK(pieces.size() == 1);
@@ -107,7 +107,7 @@ Erasure erasureOf(const FirstWindow& window) {
     if (window.loss == FirstBurst::FadeSecondCopy) {
         // Keep the training pair and half the whole DATA symbols. Rung 8 codes at
         // rate 2/3, so the copy can be measured but has too few cells to decode.
-        const auto stride = phy::symbolSamples(kDataOfdmGeometry);
+        const auto stride = phy::symbolSamples(phy::kWideOfdm);
         const auto symbols = places.member_samples / stride - phy::kLtsSymbols;
         const auto kept = (phy::kLtsSymbols + symbols / 2) * stride;
         return {member(1) + static_cast<SampleTime>(kept), member(2)};
@@ -137,7 +137,7 @@ void impairFirstBurst(Station& a, SampleTime heard, const FirstWindow& window,
 void checkFadedCopy(const StationEvent& previous, const StationEvent& faded,
                     const StationEvent& following) {
     const auto& data = faded.evidence.data_evidence;
-    CHECK(data.carriers == kDataOfdmGeometry.carriers);
+    CHECK(data.carriers == phy::kWideOfdm.carriers);
     std::size_t cells = 0;
     for (const auto& bin : data.bins)
         cells += bin.coded;
@@ -226,10 +226,10 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = {21, 22, 111, 112, 23}) {
     Station b(answerer);
     Air air{0, seeds.noise_a, seeds.noise_b, 0.014};  // about 20 dB in 3 kHz (test_station_ofdm)
     const auto file = fileOf(67, seeds.file);
-    const auto shape = rx::ofdmDataShape(kDataOfdmGeometry, kSettled);
+    const auto shape = rx::ofdmDataShape(phy::kWideOfdm, kSettled);
     CHECK(shape.has_value());
     if (!shape) return;
-    const std::size_t w = dataWindow(kSettled);
+    const std::size_t w = dataWindow(Band::Wide, kSettled);
     const auto layout = tx::ofdmBurstLayout(shape->shape, w, true);
     const bool foreign = loss == FirstBurst::OtherEpoch;
     std::vector<float> replacement;

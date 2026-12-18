@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "engine/controller_side.hpp"
 #include "engine/ofdm_wishes.hpp"
@@ -147,6 +148,7 @@ class DataReceiver {
 
     wire::StationHash me_;
     wire::StationHash peer_;
+    Band band_;  // the call's (session::DataSetup::band)
     session::ControlCheck control_;
     std::uint32_t data_key_;
     std::uint32_t ack_key_;

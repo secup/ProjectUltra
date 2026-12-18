@@ -47,6 +47,7 @@ session::DataSetup setupFor(RungCode rung, session::CallRole role) {
             .peer = sender ? kPeer : kSender,
             .seq = kSeq,
             .generation = 1,
+            .band = Band::Wide,
             .first_rung = rung,
             .deaf_after = sender ? kSenderDeaf : kPeerDeaf,
             .peer_deaf_after = sender ? kPeerDeaf : kSenderDeaf,
@@ -59,7 +60,7 @@ enum class Proof : std::uint8_t { Descriptor, FirstMember, None };
 
 // A valid second stream piece, held behind the hole at seq 0.
 std::vector<std::uint8_t> memberBlock(RungCode rung) {
-    std::vector<std::uint8_t> block(dataBlockBytes(rung));
+    std::vector<std::uint8_t> block(dataBlockBytes(Band::Wide, rung));
     std::vector<std::uint8_t> content(wire::contentBytes(block.size()));
     constexpr std::array<std::uint8_t, 1> kPayload{0x42};
     wire::packData({.seq = 1, .offset = 1, .epoch_rebase = false, .move_epoch = 0}, kPayload,
@@ -73,7 +74,7 @@ std::vector<std::uint8_t> memberBlock(RungCode rung) {
 DataOutcome reportBurst(DataReceiver& receiver, RungCode sent, SampleTime start, Proof proof) {
     const Rung& rung = *rungOfCode(sent);
     const auto code = rx::ofdmDataCode(rung);
-    const auto count = dataWindow(sent);
+    const auto count = dataWindow(Band::Wide, sent);
     rx::RxEvent head{};
     head.kind = rx::RxEventKind::DescriptorLost;
     head.evidence.start = start;
@@ -150,7 +151,7 @@ void checkMove(RungCode sent, RungCode command, bool closing) {
     const auto job = sender.nextJob(0);
     CHECK(job && job->rung == sent);
     if (!job) return;
-    const auto end = 100000 - kLatency + chirpToEndSamples(sent);
+    const auto end = 100000 - kLatency + chirpToEndSamples(Band::Wide, sent);
     CHECK(ack->not_before == link::replyNotBefore(end, kSenderDeaf));
     auto window = sender.sent(end, kLatency, 0.0);
     CHECK(window.code == shape.code);
@@ -169,7 +170,7 @@ void checkMove(RungCode sent, RungCode command, bool closing) {
     CHECK(next && next->rung == command && next->not_before == ready);
     if (!next) return;
     CHECK(sender.lastBurst().epoch == 1);
-    CHECK(sender.sent(ready + fullBurstSamples(command), kLatency, 0.0).code ==
+    CHECK(sender.sent(ready + fullBurstSamples(Band::Wide, command), kLatency, 0.0).code ==
           tx::ackShapeFor(command).code);
 }
 }  // namespace
@@ -224,7 +225,7 @@ ULTRA_TEST(aLostCommandCannotSelectTheShapeOfTheNextReply) {
     CHECK(unproven.settled && unproven.settled->decoded == 0);
     // Unanswered: the sender may be on any rung at or below the one named, robust ones among
     // them, whose ends differ (link.md, The reply must fit).
-    CHECK(engine::unprovenAckShape(kUpper) == nullptr);
+    CHECK(engine::unprovenAckShape(Band::Wide, kUpper) == nullptr);
     CHECK(!unproven.ack);
     const auto proved = reportBurst(receiver, kUpper, 2100000, Proof::FirstMember);
     CHECK(proved.settled && proved.settled->decoded == 1);
@@ -245,7 +246,7 @@ void miss(DataSender& sender, RungCode sent) {
     const auto job = sender.nextJob(0);
     CHECK(job && job->rung == sent && job->not_before == ready);
     if (!job) return;
-    const auto end = ready + fullBurstSamples(sent);
+    const auto end = ready + fullBurstSamples(Band::Wide, sent);
     const auto window = sender.sent(end, kLatency, 0.0);
     const auto& shape = tx::ackShapeFor(sent);
     CHECK(window.code == shape.code);
@@ -263,7 +264,7 @@ void answer(DataSender& sender, RungCode sent, const wire::AckWord& word) {
     const auto job = sender.nextJob(0);
     CHECK(job && job->rung == sent);
     if (!job) return;
-    const auto end = job->not_before + fullBurstSamples(sent);
+    const auto end = job->not_before + fullBurstSamples(Band::Wide, sent);
     const auto window = sender.sent(end, kLatency, 0.0);
     const auto& shape = tx::ackShapeFor(sent);
     CHECK(window.code == shape.code);

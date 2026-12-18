@@ -91,7 +91,7 @@ Transfer transfer(const StationSettings& settings) {
 // later one goes whole at the learned bound. Both deliver, no sample ever missing.
 ULTRA_TEST(aSteadilySlowStationLearnsItsRenderAndDelivers) {
     const SampleTime declared = sender(0).frame_render_bound;
-    const std::size_t window = dataWindow(kRung);
+    const std::size_t window = dataWindow(Band::Wide, kRung);
     const std::vector<std::size_t> whole(kFileBytes / 3000, window);
     const Transfer on_time = transfer(sender(0));
     CHECK(on_time.delivered && on_time.members == whole && on_time.underruns == 0);
@@ -125,7 +125,7 @@ ULTRA_TEST(aStallPastTheAnswerEnvelopeIsReportedAndForgotten) {
     const SampleTime stall = 480'000;
     const Transfer stalled =
         transfer(sender(0, RenderStall{.burst = 0, .frame = 5, .cost = stall}));
-    const std::size_t window = dataWindow(kRung);
+    const std::size_t window = dataWindow(Band::Wide, kRung);
     CHECK(stalled.delivered);
     CHECK(!stalled.members.empty() && stalled.members.front() > 0 &&
           stalled.members.front() < window);
@@ -153,7 +153,7 @@ ULTRA_TEST(aHangUpInsideAStoppedBurstWaitsForTheAck) {
         step(a, b, air, air.level);
     CHECK(descriptor_start().has_value());
     const std::vector<std::size_t> members = membersPerBurst(b);
-    CHECK(members.size() == 1 && members.front() < dataWindow(kRung));
+    CHECK(members.size() == 1 && members.front() < dataWindow(Band::Wide, kRung));
     const SampleTime stopped = a.sent_at.back();
     CHECK(a.core.hangUp());
     CHECK(runUntil(a, b, air, kSeconds, [&] {

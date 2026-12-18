@@ -185,10 +185,11 @@ ULTRA_TEST(anOfdmBurstWithItsFirstMemberErasedIsAnsweredOnTime) {
     Station b(b_settings);
     Air air{0, 95, 96, kLevel};
     const RungCode rung{5};
-    const std::optional<rx::OfdmDataShape> data = rx::ofdmDataShape(kDataOfdmGeometry, rung);
+    const std::optional<rx::OfdmDataShape> data = rx::ofdmDataShape(phy::kWideOfdm, rung);
     CHECK(data.has_value());
     if (!data) return;
-    const tx::OfdmBurstLayout layout = tx::ofdmBurstLayout(data->shape, dataWindow(rung), true);
+    const tx::OfdmBurstLayout layout =
+        tx::ofdmBurstLayout(data->shape, dataWindow(Band::Wide, rung), true);
     const std::vector<std::uint8_t> file = fileOf(6000, 9);
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(callsignOf("W1AW")));
@@ -196,7 +197,7 @@ ULTRA_TEST(anOfdmBurstWithItsFirstMemberErasedIsAnsweredOnTime) {
     CHECK(start > 0);
     answerWithMemberZeroErased(a, b, air, start, layout);
     checkOnlyMemberZeroLost(b, start, start + static_cast<SampleTime>(layout.total),
-                            dataWindow(rung));
+                            dataWindow(Band::Wide, rung));
     const auto theirs = transmissions(b);
     CHECK(theirs.size() >= 2);
     if (theirs.size() >= 2) {
@@ -213,9 +214,10 @@ ULTRA_TEST(anOfdmBurstWithItsFirstMemberErasedIsAnsweredOnTime) {
     // The file fills more than one window and less than two (20 frames of 314 bytes at rung 5):
     // the hole at seq 0 pins the window, so seq 0 goes alone in a second burst and the rest in a
     // third; a clean run takes two.
-    const std::size_t payload = wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(rung)));
+    const std::size_t payload =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, rung)));
     const std::size_t frames = (file.size() + link::kFileHeaderBytes + payload - 1) / payload;
-    CHECK(frames > dataWindow(rung) && frames < 2 * dataWindow(rung));
+    CHECK(frames > dataWindow(Band::Wide, rung) && frames < 2 * dataWindow(Band::Wide, rung));
     CHECK(a.answered == 3);
 }
 
