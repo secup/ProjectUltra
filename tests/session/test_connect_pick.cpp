@@ -1,9 +1,6 @@
-// The long call's first data rung (docs/design/session.md, The connect pick): the answerer names
-// the caller's forced rung, else its own, else rate's pick on the Connect's chirp channel SNR, in
-// its ConnectAck, and both stations' setups start the call there. Without a reading the pick
-// leaves the most robust rung offered; a caller whose answer names none keeps its own; a rung
-// whose waveform the caller does not receive is never named, on any path, and a Connect offering
-// no rung is not answered; a repeated answer repeats the call's rung.
+// The first data rung on long and short calls (docs/design/session.md, The connect pick).
+// Both stations start at the caller's forced rung, else the answerer's, else rate's pick
+// on the request's chirp SNR. Every choice must be in the caller's offer.
 
 #include <array>
 #include <cstdint>
@@ -25,6 +22,7 @@ using namespace harness;
 namespace {
 
 constexpr double kNoReading = -std::numeric_limits<double>::infinity();
+constexpr double kWeak = -10.0;  // dB: the pick stays robust
 constexpr double kClean = 30.0;  // dB: the pick reaches OFDM there
 
 // A full rate that grows with the rung, as the engine's does over the catalog.
@@ -32,9 +30,11 @@ double fullRateOf(RungCode rung, SampleTime /*caller_deaf_after*/) {
     return static_cast<double>(rung.value);
 }
 
-CallSettings configured(const char* callsign, std::uint64_t seed, RungCode rung) {
+CallSettings configured(const char* callsign, std::uint64_t seed, RungCode rung,
+                        int short_attempts) {
     CallSettings settings = settingsFor(callsign, seed);
     settings.data_rung = rung;
+    settings.short_attempts = short_attempts;
     settings.full_rate = fullRateOf;
     return settings;
 }
@@ -44,9 +44,11 @@ CallSettings configured(const char* callsign, std::uint64_t seed, RungCode rung)
 struct Pair {
     Station a;
     Station b;
-    explicit Pair(RungCode caller = kNoRung, RungCode answerer = kNoRung)
-        : a{CallControl(configured("VE2ABC", 1, caller)), wire::hashCallsign(callsignOf("VE2ABC"))},
-          b{CallControl(configured("W1AW", 2, answerer)), wire::hashCallsign(callsignOf("W1AW"))} {
+    explicit Pair(RungCode caller = kNoRung, RungCode answerer = kNoRung, int short_attempts = 0)
+        : a{CallControl(configured("VE2ABC", 1, caller, short_attempts)),
+            wire::hashCallsign(callsignOf("VE2ABC"))},
+          b{CallControl(configured("W1AW", 2, answerer, short_attempts)),
+            wire::hashCallsign(callsignOf("W1AW"))} {
         b.control.takeCalls(true);
         a.control.call(callsignOf("W1AW"));
     }
@@ -61,6 +63,7 @@ RungCode expectedPick(double snr_db, std::uint8_t mask) {
 }
 
 RungCode namedRung(const OnAir& ack) {
+    if (const auto* brief = std::get_if<wire::ShortConnectAck>(&ack.frame.body)) return brief->rung;
     const auto* body = std::get_if<wire::ConnectAck>(&ack.frame.body);
     return body != nullptr ? body->rung : kNoRung;
 }
@@ -94,13 +97,38 @@ void checkBothStartAt(Pair& pair, const OnAir& ack, RungCode rung) {
     CHECK(firstRungOf(pair.a) == rung && firstRungOf(pair.b) == rung);
 }
 
+// Inspect frame 3 as transmitted before simulating a caller with a narrower offer.
+OnAir shortAnswerAt(Pair& pair, RungCode caller, double snr_db,
+                    std::uint8_t mask = catalogWaveformMask()) {
+    const OnAir sent = sendShortRequest(pair.a, pair.b).request;
+    Heard heard = heardOf(sent);
+    auto* request = std::get_if<wire::ShortConnect>(&heard.frame.body);
+    if (!request) return {};
+    CHECK(request->forced_rung == caller && request->waveform_mask == catalogWaveformMask());
+    request->waveform_mask = mask;
+    heard.channel_snr_db = snr_db;
+    pair.b.control.heard(heard);
+    const OnAir ack = pair.b.transmit(sent.end, pair.a.hash).value_or(OnAir{});
+    CHECK(std::holds_alternative<wire::ShortConnectAck>(ack.frame.body));
+    return ack;
+}
+
+// The same two stations on the same reading must start at the same rung, whichever
+// handshake succeeds.
+void checkPicks(RungCode caller, RungCode answerer, double snr_db, RungCode expected) {
+    Pair full(caller, answerer);
+    checkBothStartAt(full, answerAt(full, snr_db), expected);
+    Pair brief(caller, answerer, 1);
+    checkBothStartAt(brief, shortAnswerAt(brief, caller, snr_db), expected);
+}
+
 }  // namespace
 
-ULTRA_TEST(theAnswerNamesTheConnectPickAndBothStartThere) {
-    for (const double snr_db : {-10.0, 5.0, kClean}) {
-        Pair pair;
-        checkBothStartAt(pair, answerAt(pair, snr_db), expectedPick(snr_db, catalogWaveformMask()));
+ULTRA_TEST(aShortCallPicksItsFirstRungAsTheLongCallDoes) {
+    for (const double snr_db : {kWeak, 5.0, kClean}) {
+        checkPicks(kNoRung, kNoRung, snr_db, expectedPick(snr_db, catalogWaveformMask()));
     }
+    CHECK(isRobust(expectedPick(kWeak, catalogWaveformMask())));
     CHECK(isOfdm(expectedPick(kClean, catalogWaveformMask())));  // the reading moved it
 }
 
@@ -109,15 +137,18 @@ ULTRA_TEST(withoutAReadingTheAnswerNamesTheFirstDataRung) {
     checkBothStartAt(pair, answerAt(pair, kNoReading), kFirstDataRung);
 }
 
-// The operator's rung: the caller's goes in its Connect and wins; the answerer's, when the caller
-// leaves it the pick. Both whatever the reading.
+// The caller's choice wins. The answerer's choice applies when the caller leaves the pick open.
 ULTRA_TEST(aForcedRungIsNamedWhateverTheReading) {
-    constexpr RungCode kCallers{3};
-    constexpr RungCode kAnswerers{2};
-    Pair both(kCallers, kAnswerers);
-    checkBothStartAt(both, answerAt(both, kClean), kCallers);
-    Pair answerer_only(kNoRung, kAnswerers);
-    checkBothStartAt(answerer_only, answerAt(answerer_only, kClean), kAnswerers);
+    constexpr RungCode kRobust = kRobustRungCodes.front();
+    constexpr RungCode kFast = kOfdmRungCodes.front();
+    for (const double snr_db : {kWeak, kClean}) {
+        checkPicks(kRobust, kFast, snr_db, kRobust);
+        checkPicks(kFast, kRobust, snr_db, kFast);
+        checkPicks(kRobust, kNoRung, snr_db, kRobust);
+        checkPicks(kFast, kNoRung, snr_db, kFast);
+        checkPicks(kNoRung, kFast, snr_db, kFast);
+        checkPicks(kNoRung, kRobust, snr_db, kRobust);
+    }
 }
 
 ULTRA_TEST(anAnswerNamingNoRungLeavesTheCallersOwn) {
@@ -142,6 +173,13 @@ ULTRA_TEST(aRungTheCallerDoesNotReceiveIsNeverNamed) {
     CHECK(namedRung(refused) == expectedPick(kClean, robustWaveformMask()));
 }
 
+ULTRA_TEST(aShortAnswerHonoursTheOfferEvenWithAForcedRung) {
+    constexpr RungCode kFast = kOfdmRungCodes.front();
+    Pair pair(kFast, kNoRung, 1);
+    const auto ack = shortAnswerAt(pair, kFast, kClean, robustWaveformMask());
+    checkBothStartAt(pair, ack, expectedPick(kClean, robustWaveformMask()));
+}
+
 // The answerer's own fixed rung and the no-reading fallback are held to the offer too: the most
 // robust rung the caller receives.
 ULTRA_TEST(everyPathNamesARungTheCallerReceives) {
@@ -159,6 +197,38 @@ ULTRA_TEST(aConnectOfferingNoRungIsNotAnswered) {
     pair.b.control.heard(connectHeard(connect, kClean, 0));
     CHECK(!pair.b.transmit(connect.end, pair.a.hash).has_value());
     CHECK(pair.b.control.state() == CallState::Idle && !pair.b.control.takeSetup());
+}
+
+// A frame 3 with an empty offer leaves B waiting for a usable request. B still owes
+// identification to everyone and A can still fall back on its selected rung.
+ULTRA_TEST(aShortConnectOfferingNoRungPreservesIdentificationAndFallback) {
+    constexpr RungCode kCaller = kOfdmRungCodes.front();
+    Pair pair(kCaller, kFirstDataRung, 1);
+    const OnAir sent = sendShortRequest(pair.a, pair.b).request;
+    Heard empty = heardOf(sent);
+    auto* request = std::get_if<wire::ShortConnect>(&empty.frame.body);
+    CHECK(request && request->forced_rung == kCaller);
+    if (!request) return;
+    request->waveform_mask = 0;
+    pair.b.control.heard(empty);
+    CHECK(!pair.b.control.nextJob() && !pair.b.control.takeSetup());
+    CHECK(pair.b.control.acceptanceCode() == kFrame3 && pair.b.control.peer() == wire::kNoStation);
+    pair.b.control.advance(sent.end);
+    CHECK(pair.b.control.takesSignatureCalls() && eventsOf(pair.b.control).empty());
+    const OnAir ident = pair.b.transmit(sent.end, wire::kEveryStation).value_or(OnAir{});
+    const auto* name = std::get_if<wire::Ident>(&ident.frame.body);
+    CHECK(ident.decoded && ident.frame.to == wire::kEveryStation);
+    CHECK(name && name->station == callsignOf("W1AW") && !name->peer);
+
+    const auto fallback = nextFrame(pair.a, sent.end, pair.b.hash);
+    CHECK(fallback && fallback->decoded && fallback->start >= ident.end + kDeafAfter + kReplyGuard);
+    if (!fallback) return;
+    const auto* connect = std::get_if<wire::Connect>(&fallback->frame.body);
+    CHECK(connect && connect->forced_rung == kCaller && fallback->frame.seq != sent.frame.seq);
+    pair.b.control.heard(heardOf(*fallback));
+    const OnAir ack = pair.b.transmit(fallback->end, pair.a.hash).value_or(OnAir{});
+    checkBothStartAt(pair, ack, kCaller);
+    CHECK(pair.a.control.peerIdentified() && pair.b.control.peerIdentified());
 }
 
 // The caller missed the answer and calls again, heard this time with no reading: the answer is
