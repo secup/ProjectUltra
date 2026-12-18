@@ -471,8 +471,8 @@ foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0 slow-fad
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
 endforeach()
 
-# Accounting runs on completed calls, independent of the receiver policy; the cells' paths on the
-# simulated air; and, isolated with ctest's default timeout, one whole call from B to A.
+# Accounting and the cells' paths run on every build. The isolated calls run two whole
+# stations and take 546 s on an unoptimised Windows build, too close to the hang bound.
 add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_accounting.cpp
                                    ../tests/tools/test_jobs.cpp ../tests/tools/test_call_records.cpp
                                    ../tests/tools/test_ack_claims.cpp ../tests/tools/test_air_timeline.cpp
@@ -484,11 +484,20 @@ add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_ac
 target_include_directories(test_transfer_sweep PRIVATE ${CMAKE_SOURCE_DIR}/tests)
 target_link_libraries(test_transfer_sweep PRIVATE transfer_sweep_calls)
 ultra_apply_standards(test_transfer_sweep)
+set(transfer_sweep_call_timeout 600)
+if(ULTRA_SANITIZE OR ULTRA_TSAN OR ULTRA_SANITIZER_SIZED)
+  target_compile_definitions(test_transfer_sweep PRIVATE ULTRA_SANITIZER_SIZED=1)
+  # MSVC AddressSanitizer takes over 600 s for the four calls in series.
+  set(transfer_sweep_call_timeout 1200)
+endif()
 add_test(NAME transfer_sweep_accounting COMMAND test_transfer_sweep --shard 0/1)
 set_tests_properties(transfer_sweep_accounting PROPERTIES PROCESSORS 5 TIMEOUT 60)
 add_test(NAME transfer_sweep_swapped_call
          COMMAND test_transfer_sweep --isolated theFileGoesFromBToAWhenBSends
-                 aScriptedClimbReachesTheReceiverWhenBSends theHoldArmsFirstAckCommandsNothing)
+                 aScriptedClimbReachesTheReceiverWhenBSends theHoldArmsFirstAckCommandsNothing
+                 aStoppedBurstKeepsItsSequenceNumbersAcrossARecut)
+set_tests_properties(transfer_sweep_swapped_call PROPERTIES SKIP_RETURN_CODE 77
+                     TIMEOUT ${transfer_sweep_call_timeout})
 # Split by fixture so each sanitizer job has its own hang bound. All comparisons
 # share a single pair of real sweeps inside WholeCalls.
 foreach(suite IN ITEMS SweepPlan SweepPaths SweepAudit WholeCalls)

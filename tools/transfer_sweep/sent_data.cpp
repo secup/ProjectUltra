@@ -1,5 +1,6 @@
 #include "transfer_sweep/sent_data.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -68,7 +69,9 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
             throw std::invalid_argument("invalid DATA member");
         const auto begin = burst.chirp_at + first + static_cast<SampleTime>(slot) * stride;
         const auto end = begin + stride;
-        if (end > burst.at || airSeconds(end, call.sender.clock_ppm) > call.elapsed_s) break;
+        result.planned.push_back(
+            {index, index + slot + 1, std::min(end, burst.at), begin < burst.at});
+        if (end > burst.at || airSeconds(end, call.sender.clock_ppm) > call.elapsed_s) continue;
         result.members.push_back(
             {index, index + slot + 1, begin, end, known.holds(member.offset, member.length)});
         result.capacity_bytes += capacity;

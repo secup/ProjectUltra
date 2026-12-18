@@ -1008,9 +1008,12 @@ stream byte acknowledged. A slot repeated within this burst cannot establish tha
 Check every ACK as sent, including replies the sender missed. At its frame start
 take the union of earlier Accepted ranges on the receiver clock. It includes
 out-of-order pieces and the stream header. Covered can lag across a hole. A staged
-frame counts at adoption. Unwrap the ACK's group against the sent frames of its
-epoch and check the cumulative prefix and each mask bit against that union. A
-re-cut abandons earlier holes without claiming them. When the sender uses a word,
+frame counts at adoption. Unwrap the ACK's group against the planned sequence
+numbers of its epoch. A stopped burst reserves its whole window. An ACK can
+claim a member cut short on air if the receiver accepted all its bytes. A slot
+that never started must first be transmitted in a repeat. Check the cumulative
+prefix and each mask bit against the accepted union. A re-cut abandons earlier
+holes without claiming them. When the sender uses a word,
 require exactly one matching transmission between that turn's DATA end and the
 verdict, comparing both clocks on the air. Each newly acknowledged interval must
 belong to that word's claim.
