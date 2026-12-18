@@ -749,12 +749,26 @@ thirteen members with no head, mostly on one seed):
 4. Cold re-cuts: no streamed check.
 5. Final tails: covered.
 6. Length changes across transform sizes: one length only.
-7. The read size per geometry: not derived (`kCertifiedCore`, `kCertifiedGuard`,
-   `kJoinReadGuard`, whose justification is the wideband member only, `kAnalyticPadding`).
+7. The read size per geometry: derived, unchanged. Every truncation term is B/(pi G) a side
+   (What a local read can certify), and B is set by the band's distance from DC (the ordinary
+   prefix sum, 1/sin(pi f/fs) for a unit tone) and from Nyquist (the alternating sum,
+   1/cos(pi f/fs)), not by a burst's length: a tone at the low carrier gives 108.7 wideband
+   (140.6 Hz) and 12.1 at 500 Hz (1,265.6 Hz); the high edge 1.018 and 1.007. The certified read
+   (`kCertifiedCore` = `kCertifiedGuard` = 16,384) is already per geometry where it matters: the
+   level reserve is `spreadDesign` (131 wideband, 13.3 at 500 Hz) times its C, and
+   `ReleaseBound::append` refuses any sample that would take B past a core's allowance, so a
+   larger B than designed stops the stream and never releases over the PEP. `kJoinReadGuard`
+   (24,576) is accuracy only: 2 x 44 / (pi x 24,576) = 1.1e-3 of the PEP at wideband's measured
+   B, 23 % of kLimitTolerance; it fits inside a neighbouring member of either geometry (61,056
+   and 338,240 samples). M6 measures B on 500 Hz members; lowering the join guard (16,384 would
+   read 1.7e-3 and save 8,192 samples of lookahead) is a render-time question for R.
 8. Intersecting correction regions merged before release: merged (`joinStretches`), untested.
 9. Full peaks, mask, carrier errors and paired near-threshold decodes: wherever the stream is the
-   batch burst bit for bit these follow; owed for a stopped burst, whose cut member must be
-   refused cleanly and named in the ACK's holes (an engine test with rx's real decode).
+   batch burst bit for bit these follow. A stopped burst, read by rx's real decode
+   (`test_station_stream_stop.cpp`, a ten-second stall on member 5 of the first burst): the
+   receiver decodes the members wholly on the air (4 of 13), never refuses one, accepts exactly the
+   sender's seqs in those slots once each, and its ACK claims exactly them, so every member from
+   the cut on is a hole; the resend starts there and the file arrives whole.
 10. Forced paths: the sum-limit refusal, a core that cannot certify and a late render are tested;
     the last correction iteration and run exhaustion are not. Where the pass cannot reach a join,
     released audio cannot be rescaled: the stream releases what each core's certified read
