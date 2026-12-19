@@ -108,8 +108,8 @@ set(ULTRA_TEST_SOURCES_phy fec wire sync)
 # rx's tests receive frames as tx builds them (peak control included).
 set(ULTRA_TEST_SOURCES_rx tx)
 # sync's chirp-gap test reads tx's key-down (its band filter's tails in the gaps) through rx's
-# analytic filter.
-set(ULTRA_TEST_SOURCES_sync tx rx)
+# analytic filter; its LTS search tests add sim's portable noise.
+set(ULTRA_TEST_SOURCES_sync tx rx sim)
 
 foreach(module IN LISTS ULTRA_MODULE_ORDER)
   if(TARGET ultra_${module})

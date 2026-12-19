@@ -58,6 +58,7 @@ void StationCore::Impl::traceKeyDown(const KeyedJob& job, const audio::KeyDownRe
     record.rung = burst.rung;
     record.epoch = burst.epoch;
     record.flag = burst.descriptor;
+    record.anchor = burst.anchor;
     record.count = static_cast<std::uint16_t>(burst.slots.size());
     trace(record);
     for (std::size_t i = 0; i < burst.slots.size(); ++i) {

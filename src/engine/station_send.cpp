@@ -4,11 +4,29 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
 #include <utility>
 
 #include "engine/station_impl.hpp"
+#include "link/callsign_item.hpp"
 
 namespace ultra::engine {
+
+void StationCore::Impl::installSender(const session::DataSetup& setup) {
+    if (!batch_to_send) return;
+    link::CallsignItem item{};
+    std::span<const std::uint8_t> prefix;
+    if (setup.callsign_item) {
+        item = link::encodeCallsignItem(settings.callsign);
+        prefix = item;
+    }
+    data_tx = std::make_unique<DataSender>(setup, me, batch_to_send->stream,
+                                           settings.chirpless_floor_db, prefix);
+    data_tx->trackItems(batch_to_send->ends);
+    batch_to_send.reset();
+}
 
 // The window's one event: only the open window's turn closes it (an event of a dropped call, or of
 // a window set too late and already answered, is no answer).
@@ -39,33 +57,46 @@ void StationCore::Impl::deliverAck(const rx::AckEvent& event, std::uint32_t turn
         traceAnswer(turn, at, TraceDisposition::Closed, event);
         emit(heard);
         noteEvidence(airOf(event.start));
-        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::PeerClosed);
+        failTransfer(at, TransferEnd::PeerClosed);
         return;
     }
     heard.ack_answered = data_tx->answered(event, settings.keying.input_latency);
-    // An ACK proves the peer identified this station; an unanswered turn before one keys a short
-    // caller's Ident again ahead of the next burst.
+    // For a short call with content ARQ retries the unacknowledged prefix with its frame.
+    // Only a separate Ident can be re-keyed by session.
     if (heard.ack_answered)
         calls->dataAnswered();
     else
         calls->dataUnanswered();
     traceAnswer(turn, at, data_tx->lastDisposition(), event);
     emit(heard);
+    emitReceipts(at);
     if (heard.ack_answered) noteEvidence(airOf(event.start));
     peer_ready = std::max(peer_ready, data_tx->peerFreeAt());
     (void)senderEnded(at);
+}
+
+void StationCore::Impl::emitReceipts(SampleTime at) {
+    for (const auto end : data_tx->newlyReceived()) {
+        StationEvent receipt{};
+        receipt.kind = StationEventKind::FileSent;
+        receipt.at = at;
+        receipt.peer = data_peer;
+        receipt.seq = calls->callSeq();
+        receipt.item_end = end;
+        emit(receipt);
+    }
 }
 
 // The sender's transfer is over: acknowledged whole, or failed (on an answer, or when planning the
 // next burst finds a frame's sends spent).
 bool StationCore::Impl::senderEnded(SampleTime at) {
     if (data_tx->done()) {
-        endTransfer(StationEventKind::FileSent, at);
+        hangUpCall(false);  // each item already has its own receipt
         return true;
     }
     if (!data_tx->failed()) return false;
-    endTransfer(StationEventKind::TransferFailed, at,
-                data_tx->withoutProgress() ? TransferEnd::NoProgress : TransferEnd::SendsSpent);
+    failTransfer(at,
+                 data_tx->withoutProgress() ? TransferEnd::NoProgress : TransferEnd::SendsSpent);
     return true;
 }
 
@@ -77,11 +108,27 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
     next.kind = ReceiverRequest::Kind::AckWindow;
     // The announced end, not the audio's: a burst stopped early (or cut by a fault) is answered
     // where its descriptor said it ends.
+    if (report.first_missing || report.frame_end != report.planned_end) data_tx->partlyAired();
     next.window = data_tx->sent(report.planned_end, settings.keying.input_latency, data_cfo_hz);
     turn_held_until = std::max(turn_held_until, report.planned_end);
     open_turn = ++ack_turn;
     next.turn = *open_turn;
     traceKeyDown(job, report);  // before the request: Inline may answer a late window at once
+    request(std::move(next));
+}
+
+// An ACK that said anchor_optional left the air: the next burst may come without its anchor, in
+// the ACK's reply window, which the receiver searches from now on (rx.md, OFDM bursts without the
+// anchor). After any other ACK the sender keeps its anchor, and nothing is searched.
+void StationCore::Impl::reportAck(const KeyedJob& job, const audio::KeyDownReport& report) {
+    if (job.kind != KeyedJob::Kind::Ack || !job.word.anchor_optional || !data_rx ||
+        job.generation != data_generation)
+        return;
+    data_rx->ackSent(report.planned_end, settings.keying.input_latency);
+    ReceiverRequest next{};
+    next.kind = ReceiverRequest::Kind::Expectation;
+    next.expectation = data_rx->expectation();
+    next.from = step_from;
     request(std::move(next));
 }
 

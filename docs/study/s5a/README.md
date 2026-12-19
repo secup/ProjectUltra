@@ -112,3 +112,40 @@ the crossing turn included):
 then per cell both arms' goodput and intervals, the paired difference and its interval, lost
 deliveries, floor cells, connect time, failures and their airtime, the worst cell, and the climb
 exposure and costs; the audit's verdict per run. Raw `calls.csv` files stay off GitHub.
+
+## Checking the fixed-start results
+
+The table above specifies 48 cells and 795 pairs before the crossing cases.
+Use 65,536 and 1,024 file bytes, the sweep's default full setup on both ends
+and the full wideband window. Register the extra crossing cases and freeze
+their CSV before measuring any acceptance seed. Its header is
+
+```csv
+channel,snr_db,initial_rung,file_bytes,level
+```
+
+List only additional cases. Include starts in both the robust and OFDM families.
+The reader accepts the channels above, equal SNRs both ways, a fixed initial
+rung and either `none` or the existing step profile
+`0:0 60:0 70:-20 190:-20 200:0` for both paths. These rows describe planned
+starts. Each arm's `both_families` column counts calls that sent DATA on
+both robust and OFDM rungs. The histogram cannot order later switches or
+attribute them to commands. Check those in the traces.
+
+Keep one subdirectory per invocation under each arm, containing only the
+two sweep tables. Store commands, build identifiers, hashes and exit statuses
+alongside the arm directories. Check them against the registration before scoring.
+
+```sh
+python3 -I -B tests/tools/s5a_report.py crossings.csv hold commands report.csv
+```
+
+The reader expects a new output file. It checks plan coverage, pairs the
+calls, requires a clean air audit and applies the rules above. A zero exit
+means a report was produced. Inspect every verdict, loss seed and campaign
+flag. `worst_delta` marks all ties for the lowest paired mean outside floor
+cells. Intervals are per cell. Shortfalls use the sweep's byte amounts.
+The reader checks whether the climb counts fit the reported rung sequence,
+which omits the per-run service measurements needed to reconstruct those
+amounts. The comparison of an automatic start with a robust start and the
+wideband v1 comparison have separate designs.

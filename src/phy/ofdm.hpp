@@ -95,6 +95,8 @@ struct OfdmShape {
     Modulation modulation;
     std::size_t pilot_spacing;
     std::size_t air_bits;
+
+    friend constexpr bool operator==(const OfdmShape&, const OfdmShape&) = default;
 };
 
 // A transmitter's powers on an OFDM frame's cells at unit peak envelope power, linear, one per

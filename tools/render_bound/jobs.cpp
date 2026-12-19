@@ -193,7 +193,7 @@ Timed timeCase(const Case& c, std::uint64_t seed) {
     // Rendered ahead as StationCore's renderAhead does: the head, then every member.
     tx::OfdmRenderCache ahead(kPeak);
     const phy::OfdmTables tables = phy::ofdmTables(ofdmShapeOf(c).shape);
-    ahead.prepareHead(tables, job.descriptor_air, job.order);
+    ahead.prepareHead(tables, job.descriptor_air, job.order, job.anchored);
     for (const tx::TxFrame& frame : job.frames)
         ahead.prepare(tables, c.rung, frame.air);
     std::unique_ptr<audio::KeyDownAudio> hot;

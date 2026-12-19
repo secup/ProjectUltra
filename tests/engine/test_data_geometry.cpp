@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -114,15 +115,16 @@ ULTRA_TEST(aTurnWaitsForTheLaterOfTheAckersReadinessAndTheSendersDecision) {
                                static_cast<SampleTime>(tx::kAckLeadSamples) +
                                tx::ackShapeFor(kRung1).sync_to_end;
     CHECK(ready == 91136 && decided == 166880);
-    CHECK(engine::turnSamples(Band::Wide, kRung1, kSender, kAcker) == 550144 + decided);
+    CHECK(engine::turnSamples(Band::Wide, kRung1, kSender, kAcker, std::nullopt) ==
+          550144 + decided);
     // Reversed, the sender's longer deaf-after delays both.
-    CHECK(engine::turnSamples(Band::Wide, kRung1, kAcker, kSender) ==
+    CHECK(engine::turnSamples(Band::Wide, kRung1, kAcker, kSender, std::nullopt) ==
           550144 + decided + kAcker - kSender);
-    const double rate = engine::fullRate(Band::Wide, kRung1, kSender, kAcker);
+    const double rate = engine::fullRate(Band::Wide, kRung1, kSender, kAcker, std::nullopt);
     CHECK(std::abs(rate - 50 * kSampleRateHz / static_cast<double>(550144 + decided)) < 1e-9);
-    CHECK(engine::fullRate(Band::Wide, kRung3, kSender, kAcker) >
-          engine::fullRate(Band::Wide, kRung2, kSender, kAcker));
-    CHECK(engine::fullRate(Band::Wide, kRung2, kSender, kAcker) > rate);
+    CHECK(engine::fullRate(Band::Wide, kRung3, kSender, kAcker, std::nullopt) >
+          engine::fullRate(Band::Wide, kRung2, kSender, kAcker, std::nullopt));
+    CHECK(engine::fullRate(Band::Wide, kRung2, kSender, kAcker, std::nullopt) > rate);
 }
 
 // One scale on both sides of the crossing (rate.md): at rung 3, the last robust rung, and rung 4,
@@ -136,20 +138,40 @@ ULTRA_TEST(theFullRateIsTheBytesOfAFullBurstOverItsTurnOnBothSides) {
             static_cast<double>(engine::dataWindow(Band::Wide, rung) * frame_bytes);
         for (const auto& [sender, acker] : {std::pair<SampleTime, SampleTime>{4800, 9600},
                                             std::pair<SampleTime, SampleTime>{9600, 4800}}) {
-            const double turn_s =
-                static_cast<double>(engine::turnSamples(Band::Wide, rung, sender, acker)) /
-                kSampleRateHz;
-            CHECK(std::abs(engine::fullRate(Band::Wide, rung, sender, acker) * turn_s -
-                           burst_bytes) < 1e-6);
+            const SampleTime turn =
+                engine::turnSamples(Band::Wide, rung, sender, acker, std::nullopt);
+            const double rate = engine::fullRate(Band::Wide, rung, sender, acker, std::nullopt);
+            const double turn_s = static_cast<double>(turn) / kSampleRateHz;
+            CHECK(std::abs(rate * turn_s - burst_bytes) < 1e-6);
         }
     }
+}
+
+ULTRA_TEST(aWindowCapReducesTurnTimeAndPayloadOnlyOnOfdm) {
+    constexpr std::size_t kCap = 5;  // Below even the six members of robust rung 3.
+    const RungCode rung = kOfdmRungCodes.front();
+    const SampleTime full = engine::turnSamples(Band::Wide, rung, 0, 0, std::nullopt);
+    const SampleTime capped = engine::turnSamples(Band::Wide, rung, 0, 0, kCap);
+    const SampleTime saved = engine::fullBurstSamples(Band::Wide, rung) -
+                             engine::dataBurstSamples(Band::Wide, rung, kCap);
+    CHECK(full - capped == saved);
+    const std::size_t frame_bytes =
+        wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(Band::Wide, rung)));
+    const double turn_s = static_cast<double>(capped) / kSampleRateHz;
+    CHECK(std::abs(engine::fullRate(Band::Wide, rung, 0, 0, kCap) * turn_s -
+                   static_cast<double>(kCap * frame_bytes)) < 1e-6);
+    CHECK(engine::turnSamples(Band::Wide, kRung3, 0, 0, kCap) ==
+          engine::turnSamples(Band::Wide, kRung3, 0, 0, std::nullopt));
+    CHECK(engine::fullRate(Band::Wide, kRung3, 0, 0, kCap) ==
+          engine::fullRate(Band::Wide, kRung3, 0, 0, std::nullopt));
 }
 
 // A burst with no proven rung is answered only where every rung its sender can be on (the one
 // named or below) ends alike and takes one ACK shape: at the floor alone, as the catalog stands.
 ULTRA_TEST(anUnprovenBurstIsAnsweredOnlyWhereEveryLowerRungEndsAlike) {
-    CHECK(engine::unprovenAckShape(Band::Wide, kNoRung) == nullptr);
-    CHECK(engine::unprovenAckShape(Band::Wide, kRung1) == &tx::ackShapeFor(kRung1));
+    CHECK(engine::unprovenAckShape(Band::Wide, kNoRung, std::nullopt) == nullptr);
+    CHECK(engine::unprovenAckShape(Band::Wide, kRung1, std::nullopt) == &tx::ackShapeFor(kRung1));
     for (const Rung& rung : kRungs)
-        if (rung.code != kRung1) CHECK(engine::unprovenAckShape(Band::Wide, rung.code) == nullptr);
+        if (rung.code != kRung1)
+            CHECK(engine::unprovenAckShape(Band::Wide, rung.code, std::nullopt) == nullptr);
 }

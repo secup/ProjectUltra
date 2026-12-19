@@ -10,7 +10,9 @@
 #include "link/file_stream.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "rx/rx_event.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/calls.hpp"
+#include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/run.hpp"
 #include "transfer_sweep/trace.hpp"
 
@@ -53,7 +55,7 @@ ULTRA_TEST(theTraceKeepsLostTurnsAndUniqueByteTimes) {
                            {11, 'A', Observation::Covered, {}, -1, kHeader, 5},
                            {12, 'A', Observation::Covered, {}, -1, kHeader, 5}};
     std::ostringstream out;
-    CHECK(writeRecords(out, records, 5));
+    CHECK(writeRecords(out, records, rawStream(5)));
     CHECK(rungHistogram(records) == "6=1 8=2");
     CHECK(out.str() ==
           "sample,station,event,rung,epoch,file_begin,file_end\n"
@@ -62,7 +64,7 @@ ULTRA_TEST(theTraceKeepsLostTurnsAndUniqueByteTimes) {
           "7,A,ack_answered,,,,\n7,A,covered,,,0,3\n8,A,recut,6,1,,\n"
           "9,A,data_sent,6,1,,\n10,B,ack_sent,0,1,,\n11,A,covered,,,3,5\n");
     std::ostringstream short_file;
-    CHECK(!writeRecords(short_file, records, 4));
+    CHECK(!writeRecords(short_file, records, rawStream(4)));
 }
 
 ULTRA_TEST(theTraceCountsDataKeyDownsAndKeepsTheTwoRungsIndependent) {
@@ -91,7 +93,7 @@ ULTRA_TEST(theTraceCountsDataKeyDownsAndKeepsTheTwoRungsIndependent) {
     const Record records[]{setup, control, burst, descriptor, observe(event, 'B')};
     CHECK(rungHistogram(records) == "5=1");
     std::ostringstream out;
-    CHECK(writeRecords(out, records, 5));
+    CHECK(writeRecords(out, records, rawStream(5)));
     CHECK(out.str() ==
           "sample,station,event,rung,epoch,file_begin,file_end\n"
           "0,A,connected,,,,\n1,A,sent,,,,\n2,A,data_sent,5,,,\n"
@@ -124,9 +126,11 @@ ULTRA_TEST(theStationVerdictDoesNotInventAMissingRung) {
 }
 
 // S5a's provisional policy (calls.hpp): one the station accepts, its cost one member's airtime
-// on every wideband rung, and the same for every direction.
+// (a full burst's at the call's window, over that window) on every wideband rung, and the same
+// for every direction. A capped window spreads the anchor over fewer members.
 ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
-    const rate::OfdmRatePolicy policy = provisionalOfdmPolicy();
+    const rate::OfdmRatePolicy policy = provisionalOfdmPolicy(std::nullopt);
+    const rate::OfdmRatePolicy capped = provisionalOfdmPolicy(8);
     engine::StationSettings settings = stationSettings("N0CALL", {}, 1);
     settings.ofdm_rate = policy;
     CHECK(engine::validStationSettings(settings));
@@ -134,7 +138,12 @@ ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
         const double member_s = secondsFromSamples(engine::fullBurstSamples(Band::Wide, rung)) /
                                 static_cast<double>(engine::dataWindow(Band::Wide, rung));
         CHECK(std::abs(member_s - policy.cost.up_s) < 1e-9);
+        const double capped_s =
+            secondsFromSamples(engine::dataBurstSamples(Band::Wide, rung, 8)) / 8.0;
+        CHECK(std::abs(capped_s - capped.cost.up_s) < 1e-9);
     }
+    CHECK(capped.cost.up_s > policy.cost.up_s);
+    CHECK(provisionalOfdmPolicy(20).cost.up_s == policy.cost.up_s);  // never above the window
     CHECK(policy.cost.down_s == policy.cost.up_s && policy.cost.retry_up_s == policy.cost.up_s);
     CHECK(policy.cost.up_s > 1.0 && policy.cost.up_s < 2.0 && policy.horizon_s == 60.0);
     CHECK(std::ranges::all_of(policy.bound, [](double b) { return b == 0.0; }));
@@ -194,7 +203,7 @@ std::vector<engine::CallTrace> traceOf(std::span<const Burst> bursts) {
 ULTRA_TEST(aClimbFailsWhenItServesLessThanTheRungItLeft) {
     const Burst bursts[]{{4, 100}, {4, 100}, {5, 50},  {4, 100}, {5, 0},
                          {4, 100}, {4, 100}, {6, 300}, {5, 100}};
-    const auto climbs = climbsOf(traceOf(bursts), 950);
+    const auto climbs = climbsOf(traceOf(bursts), rawStream(950));
     CHECK(climbs.has_value());
     if (!climbs) return;
     CHECK(climbs->climbs == 3 && climbs->judged == 3 && climbs->failed == 2 &&
@@ -202,6 +211,23 @@ ULTRA_TEST(aClimbFailsWhenItServesLessThanTheRungItLeft) {
     // Short of 1 byte a sample: 0.5 over the first 5's 100 samples, 1 over the second's.
     CHECK(climbs->failed_cost == 150.0 && climbs->repeat_cost == 100.0);
     CHECK(climbs->path == "4x2 5x1 4x1 5x1 4x2 6x1 5x1");
+}
+
+ULTRA_TEST(aClimbExcludesTheCallsignAndCompressedItemHeader) {
+    const std::vector<std::uint8_t> file(1024, 'x');
+    for (const auto setup : {DataSetup::Full, DataSetup::Short}) {
+        const auto stream = encodedLayout(file, setup);
+        const auto body = static_cast<std::uint32_t>(stream.header_bytes + stream.callsignBytes());
+        CHECK(stream.header_bytes > link::kFileHeaderBytes && stream.bytes() >= body + 5);
+        std::vector<engine::CallTrace> trace;
+        cover(trace, 0, 0, body + 4);
+        settle(trace, 0, 4);
+        cover(trace, 1, body + 2, 3);  // Two old bytes and one new byte.
+        settle(trace, 1, 5);
+        settle(trace, 2, 4);
+        const auto result = climbsOf(trace, stream);
+        CHECK(result && result->failed == 1 && result->failed_cost == 3);
+    }
 }
 
 // A run serves file bytes, not stream bytes (Codex's counterexamples on 9145dda4): the header is
@@ -215,7 +241,7 @@ ULTRA_TEST(aRunServesNewFileBytesOnly) {
     settle(header, 1, 5);
     cover(header, 2, 212, 100);
     settle(header, 2, 4);
-    const auto paid = climbsOf(header, 400);
+    const auto paid = climbsOf(header, rawStream(400));
     CHECK(paid && paid->climbs == 1 && paid->failed == 0);
     // 4: [0,108); 5 after a re-cut: [0,128), 20 new; 4: [128,228). 20 < 100: failed.
     std::vector<engine::CallTrace> repeat;
@@ -225,12 +251,12 @@ ULTRA_TEST(aRunServesNewFileBytesOnly) {
     settle(repeat, 1, 5);
     cover(repeat, 2, 128, 100);
     settle(repeat, 2, 4);
-    const auto failed = climbsOf(repeat, 400);
+    const auto failed = climbsOf(repeat, rawStream(400));
     CHECK(failed && failed->climbs == 1 && failed->failed == 1);
     // A range past the file's stream is a fault.
     std::vector<engine::CallTrace> past;
     cover(past, 0, 0, 500);
-    CHECK(!climbsOf(past, 400));
+    CHECK(!climbsOf(past, rawStream(400)));
 }
 
 // A lost descriptor's burst counts at the rung its members were read at; one read at no rung is
@@ -242,11 +268,42 @@ ULTRA_TEST(aBurstOfNoKnownRungIsLeftOut) {
     settle(trace, 1, 0, 5);
     settle(trace, 2, 0);
     settle(trace, 3, 5);
-    const auto climbs = climbsOf(trace, 100);
+    const auto climbs = climbsOf(trace, rawStream(100));
     CHECK(climbs && climbs->climbs == 1 && climbs->judged == 0 && climbs->failed == 0 &&
           climbs->repeated == 0 && climbs->drops == 0 && climbs->path == "4x1 5x2");
-    const auto none = climbsOf({}, 100);
+    const auto none = climbsOf({}, rawStream(100));
     CHECK(none && none->path.empty());
+}
+
+ULTRA_TEST(bothArmsAcceptTheSameFixedRobustStart) {
+    for (const auto rung : kRobustRungCodes) {
+        for (const bool commands : {false, true}) {
+            Plan plan;
+            const Options options{{"arm", commands ? "commands" : "hold"},
+                                  {"rung", std::to_string(rung.value)},
+                                  {"snr-db", "10"},
+                                  {"out", "unused"}};
+            CHECK(!configureCalls(plan, options));
+            CHECK(!configureCells(plan, options));
+            CHECK(!callCellsRefusal(plan.cells));
+            CHECK(plan.cells.size() == 1);
+            if (plan.cells.size() != 1) continue;
+            const auto& cell = plan.cells.front();
+            CHECK(cell.first_rung == rung && cell.wishes.empty());
+            CHECK(cell.receiver_commands == commands);
+            CHECK(cell.ofdm_rate.has_value() == commands);
+            engine::StationEvent events[2]{};
+            events[0].kind = engine::StationEventKind::Connected;
+            events[0].data_rung = rung;
+            const auto waiting = callStart(cell.first_rung, std::span(events).first(1));
+            CHECK(waiting.picked_rung == kNoRung && waiting.first_sent_rung == kNoRung);
+            events[1].kind = engine::StationEventKind::FrameSent;
+            events[1].data_frames = 1;
+            events[1].data_rung = rung;
+            const auto sent = callStart(cell.first_rung, events);
+            CHECK(sent.picked_rung == kNoRung && sent.first_sent_rung == rung);
+        }
+    }
 }
 
 // --rung auto leaves the first rung to the answerer's connect pick (kNoRung, as for a station left
