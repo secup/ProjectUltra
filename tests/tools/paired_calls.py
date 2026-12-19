@@ -299,8 +299,9 @@ def match(left, right, varying=None):
     _, a, calls_a = left
     _, b, calls_b = right
     require(short_attempts(a) == short_attempts(b), "different short attempt counts")
+    # The first rung determines its raw ceiling. An automatic start has no fixed ceiling.
     for key in SETTINGS:
-        if key != varying:
+        if key != varying and not (varying == "initial_rung" and key == "raw_bps"):
             require(a[key] == b[key], f"different {key} at {cell_of(a)}")
     require(calls_a.keys() == calls_b.keys(), "unmatched seeds")
     audit = audit_status(a, (v.elapsed_s for v in calls_a.values()))

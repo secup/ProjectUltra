@@ -1032,6 +1032,49 @@ central 95% intervals. Resample the paired differences in seed order with
 the same SplitMix64 draws and ranks as the individual arms. Comparing
 the two separate intervals would discard the pairing.
 
+#### Comparing automatic and robust starts
+
+To isolate the first rung, keep the provisional receiver commands on in
+both arms. Compare a fixed robust start (`--rung 1`, `2` or `3`) with
+`--rung auto`. Neither start pins the later DATA rate. Register the
+comparison, including the robust rung, cell list, seeds, binaries and
+decision rule, before running it. Use the same production build and input
+settings in each pair. This question is separate from the held-rung
+comparison in S5a.
+
+Use one directory per invocation. Run `--arm commands --timeline 1` with
+the same short attempt counts and the same file bytes. Use the wideband
+window of 13, A to B, PTT, peak 0.5, zero dial and clock offsets, equal
+stationary SNRs from -12 to 25 dB, and the 1800 s deadline. Keep the logs
+and both tables together, with no other CSVs. Check the process exits,
+command lines, hashes and cell coverage against the registration.
+
+```sh
+python3 -I -B tests/tools/start_study.py ROBUST_DIRECTORY AUTO_DIRECTORY NEW_DIRECTORY
+```
+
+The reader checks each air audit and station log, pairs by cell and seed,
+and compares the encoded file item even if a setup falls back. It checks
+each first transmission against its own start. The summary's
+`initial_rung` and `raw_bps` describe the fixed start only. Both arms
+share the channel ceiling. The first rung alone cannot bound a call
+that changes rates.
+
+Each arm separates no caller connection, connection without a completed
+DATA burst, a first burst with no member credited by the air audit, and
+a first burst with at least one credited member. A later adoption can
+credit a member of the first burst. This measure cannot tell when the
+receiver accepted it or whether the sender heard an ACK. A missed first
+burst and a missed delivery are separate outcomes.
+
+`pairs.csv` retains the observed first rung, fallback, delivery, elapsed
+seconds and unique file bits per elapsed second for each seed. Charge
+1800 s for a missed delivery in the separate time comparison even if the
+call failed early. `summary.csv` reports delivery gains and losses by seed
+and paired mean differences (automatic minus fixed) with the whole-seed
+bootstrap above. Intervals are per cell. Check losses separately before
+interpreting a speed gain. This report makes no acceptance decision.
+
 #### Comparing OFDM window sizes
 
 Use a fresh output tree per window, with one directory per `transfer_sweep` invocation.
