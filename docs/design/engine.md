@@ -814,14 +814,23 @@ The sender (A) records:
 - **AckDisposition**, exactly one per turn: Applied, OwnRung (a usable word commanding the
   sender's own rung), Unusable (decoded but refused, by wire or by ARQ; a word naming no catalog
   rung is wire's refusal: a call has no type, so every catalog rung is obeyed), Missed (nothing decoded), Closed (the receiver's Close), Expired (decoded past the
-  link-lost deadline), or Pending (still open when the trace was finished), with the word when one
-  decoded.
+  link-lost deadline), Cancelled (the sender retired before its turn was decided), or Pending
+  (still open when the trace was finished), with the word when one decoded.
 - **Acknowledged**: each stream interval that verdict newly acknowledged.
 - **Recut**: the rung move it caused (a command obeyed, or the sender's own step down): the rung
   asked for, whether the move was accepted (a re-cut can be refused by the epoch cap), and the rung
   and epoch after it.
 - **LateAck**: a decoded word for a turn no longer open. This is a diagnostic, outside the one
   verdict per turn.
+
+A DATA or ACK key already handed to Playout can finish after its call ended.
+Its span and report keep the generation that submitted it. If the sender retires
+with DATA still playing, the job keeps a copy of the burst plan for the trace.
+Only the actual report supplies the end time, turn and member records. Cancelled
+follows those members at the reported end. No ACK window opens for that turn.
+If the window was already open, cancellation is recorded when control drops the
+sender. Neither path acknowledges bytes, changes the next call or moves the
+peer's reserved reply time. A trace finished before the report has no such turn.
 
 The receiver (B) records:
 - **MemberRead**: each DATA member of a burst as it was read, before that event's Accepted: the

@@ -18,8 +18,10 @@
 #include "engine/station_core.hpp"
 #include "engine/station_pair.hpp"
 #include "link/file_stream.hpp"
+#include "session/call_control.hpp"
 #include "wire/data_frame.hpp"
 #include "wire/info_block.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::engine {
 
@@ -29,6 +31,8 @@ namespace {
 
 constexpr RungCode kRung{5};
 constexpr double kLevel = 0.014;
+// Full setup advances CallControl's exchange when dialling and again on ConnectAck.
+constexpr std::uint32_t kFirstCall = 2;
 
 StationSettings traced(const char* callsign, std::uint64_t seed, std::size_t capacity) {
     StationSettings settings = ofdmSettingsFor(callsign, seed, kRung);
@@ -212,6 +216,37 @@ void checkReceiver(const Station& b, const std::vector<CallTrace>& at_b,
     checkReads(at_b);
 }
 
+// The air audit reads the burst immediately after its span, followed by its slots in order.
+void checkRetiredBurst(const Station& a, const std::vector<CallTrace>& records) {
+    const auto span = std::ranges::find(records, TraceKey::Data, &CallTrace::key);
+    const auto index = static_cast<std::size_t>(span - records.begin());
+    const std::size_t slots = dataWindow(Band::Wide, kRung);
+    CHECK(ofKind(records, TraceKind::DataKeyDown).size() == 1);
+    CHECK(ofKind(records, TraceKind::Member).size() == slots);
+    CHECK(index + 1 + slots < records.size() && a.sent_at.size() > 1);
+    if (index + 1 + slots >= records.size() || a.sent_at.size() <= 1) return;
+    CHECK(span->kind == TraceKind::KeyedSpan && span->call == kFirstCall &&
+          span->at == a.sent_at[1]);
+    const SampleTime ended = a.timeOf(StationEventKind::Disconnected);
+    CHECK(span->begin < ended && ended < span->at);
+    CHECK(span->at - span->begin == dataBurstSamples(Band::Wide, kRung, slots));
+    const CallTrace& burst = records[index + 1];
+    CHECK(burst.kind == TraceKind::DataKeyDown && burst.call == span->call && burst.turn == 1);
+    CHECK(burst.at == span->at && burst.rung == kRung && burst.epoch == 0 && burst.count == slots);
+    CHECK(burst.flag && burst.anchor == TraceAnchor::Kept);
+    CHECK(burst.chirp_at == burst.at - chirpToEndSamples(Band::Wide, kRung, slots));
+    CHECK(a.rungs_sent[1] == burst.rung && a.data_frames_sent[1] == slots);
+    const std::size_t payload =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kRung)));
+    for (std::size_t i = 0; i < slots; ++i) {
+        const CallTrace& member = records[index + 2 + i];
+        CHECK(member.kind == TraceKind::Member && member.call == burst.call);
+        CHECK(member.turn == burst.turn && member.at == burst.at);
+        CHECK(member.slot == i && member.seq == i && !member.flag);
+        CHECK(member.offset == i * payload && member.length == payload);
+    }
+}
+
 }  // namespace
 
 // A clean two-burst call, both ends traced, is what the call did (checkSender, checkReceiver).
@@ -230,6 +265,74 @@ ULTRA_TEST(aCleanCallsTraceIsWhatTheCallDid) {
     checkReceiver(b, at_b, keyed, verdicts, stream);
     checkSpans(a, at_a);
     checkSpans(b, at_b);
+}
+
+ULTRA_TEST(aHangUpDuringDataKeepsTheBurstInItsOriginalCallsTrace) {
+    const auto redial = [](Station& a, Station& b) {
+        Air air{0, 11, 22, kLevel};
+        CHECK(a.core.sendFile(twoBurstFile()) && a.core.call(callsignOf("W1AW")));
+        const SampleTime start = firstBurstStart(a, b, air);
+        CHECK(start > 0 && a.sent == 1);
+        if (start <= 0 || a.sent != 1) return;
+        // Retire the sender before Playout reports the DATA, then redial in the same control step.
+        const auto next = callsignOf("K1ABC");
+        const auto peer = wire::hashCallsign(next);
+        CHECK(a.core.hangUp() && a.core.call(next));
+        CHECK(runUntil(a, b, air, 120.0, [&] {
+                  return !a.controls_sent.empty() && a.controls_sent.back().peer == peer;
+              }) > 0.0);
+        CHECK(!a.controls_sent.empty() &&
+              a.controls_sent.back().control == session::ControlJob::Connect);
+        CHECK(a.count(StationEventKind::Calling) == 2 &&
+              a.count(StationEventKind::Disconnected) == 1);
+        CHECK(a.connected.size() == 1 && !a.saw(StationEventKind::CallFailed));
+        CHECK(!a.saw(StationEventKind::TransferFailed) && !a.saw(StationEventKind::FileSent));
+        CHECK(!a.saw(StationEventKind::AckHeard) && !b.saw(StationEventKind::FileReceived));
+    };
+    Station a(traced("VE2ABC", 1, 4096));
+    Station b(traced("W1AW", 2, 4096));
+    Station plain_a(traced("VE2ABC", 1, 0));
+    Station plain_b(traced("W1AW", 2, 0));
+    redial(a, b);
+    redial(plain_a, plain_b);
+    CHECK(a.air == plain_a.air && b.air == plain_b.air);
+    CHECK(a.events == plain_a.events && b.events == plain_b.events);
+    const auto sender = drain(a);
+    CHECK(!a.core.traceOverflowed() && !b.core.traceOverflowed());
+    CHECK(ofKind(drain(b), TraceKind::Accepted).size() == dataWindow(Band::Wide, kRung));
+    checkSpans(a, sender);
+    checkRetiredBurst(a, sender);
+    const auto verdicts = ofKind(sender, TraceKind::AckDisposition);
+    CHECK(verdicts.size() == 1);
+    if (verdicts.size() == 1) {
+        CHECK(verdicts[0].call == kFirstCall && verdicts[0].turn == 1 && !verdicts[0].word_set);
+        CHECK(verdicts[0].disposition == TraceDisposition::Cancelled);
+    }
+    CHECK(ofKind(sender, TraceKind::Acknowledged).empty());
+    CHECK(ofKind(sender, TraceKind::Recut).empty());
+}
+
+// The same hang-up after the report cancels an already open window exactly once.
+ULTRA_TEST(aHangUpWhileWaitingForAnAckTracesOneCancellation) {
+    Station a(traced("VE2ABC", 1, 4096));
+    Station b(traced("W1AW", 2, 4096));
+    Air air{0, 11, 22, kLevel};
+    CHECK(a.core.sendFile(twoBurstFile()) && a.core.call(callsignOf("W1AW")));
+    CHECK(runUntil(a, b, air, 120.0, [&] { return a.sent_at.size() >= 2; }) > 0.0);
+    const auto before = drain(a);
+    CHECK(ofKind(before, TraceKind::DataKeyDown).size() == 1);
+    CHECK(ofKind(before, TraceKind::AckDisposition).empty());
+    CHECK(a.core.hangUp());
+    step(a, b, air, kLevel);
+    a.core.finishTrace();
+    const auto after = drain(a);
+    const auto decisions = ofKind(after, TraceKind::AckDisposition);
+    CHECK(decisions.size() == 1);
+    if (decisions.size() != 1) return;
+    CHECK(decisions[0].call == kFirstCall && decisions[0].turn == 1);
+    CHECK(decisions[0].disposition == TraceDisposition::Cancelled && !decisions[0].word_set);
+    CHECK(ofKind(after, TraceKind::Acknowledged).empty());
+    CHECK(ofKind(after, TraceKind::Recut).empty());
 }
 
 // The trace is an observer: the same call with it off puts the same samples on the air, and a

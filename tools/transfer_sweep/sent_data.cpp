@@ -109,6 +109,16 @@ SentData sentData(const AuditCall& call, bool delivered, const Ceilings& limits)
     std::size_t next = 0;
     for (std::size_t i = 0; i < records.size(); ++i) {
         const auto& burst = records[i];
+        // A completed DATA report in the scored interval always names its burst,
+        // even after the call ends. A card can also report a key past the cutoff.
+        if (burst.kind == TraceKind::KeyedSpan && burst.key == engine::TraceKey::Data &&
+            (i + 1 == records.size() || records[i + 1].kind != TraceKind::DataKeyDown) &&
+            airSeconds(burst.begin, call.sender.clock_ppm) < call.elapsed_s &&
+            airSeconds(burst.at, call.sender.clock_ppm) <= call.elapsed_s)
+            throw std::invalid_argument("missing DATA burst");
+        if (burst.kind == TraceKind::Member &&
+            airSeconds(burst.at, call.sender.clock_ppm) <= call.elapsed_s)
+            throw std::invalid_argument("unexpected DATA member");
         if (burst.kind != TraceKind::DataKeyDown) continue;
         if (i == 0 || records[i - 1].kind != TraceKind::KeyedSpan ||
             records[i - 1].key != engine::TraceKey::Data || records[i - 1].at != burst.at ||
@@ -123,6 +133,7 @@ SentData sentData(const AuditCall& call, bool delivered, const Ceilings& limits)
                 throw std::invalid_argument("invalid acknowledged range");
         }
         addBurst(result, call, i, known);
+        i += burst.count;  // addBurst consumes exactly the declared members
     }
     // Both physical ceilings include the callsign item and file header.
     const auto bytes = delivered ? call.stream.bytes() : 0;

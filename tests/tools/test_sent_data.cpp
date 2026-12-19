@@ -75,6 +75,45 @@ Ceilings limits() {
 
 }  // namespace
 
+// A closed DATA key needs its report even when the transfer fails and the call's
+// generation is gone. An open key supplies no report, and lookahead earns no credit.
+ULTRA_TEST(aCompletedDataKeyRequiresItsBurstAndExactlyItsMembers) {
+    std::vector<CallTrace> records;
+    send(records, 0, kLow);
+    const auto end = records.front().at;
+    const auto read = [](const std::vector<CallTrace>& trace, SampleTime cutoff) {
+        constexpr double kPpm = 50.0;
+        const AuditCall call{{trace, kPpm}, {}, rawStream(100), airSeconds(cutoff, kPpm)};
+        return sentData(call, false, limits());
+    };
+    const auto rejected = [&](const std::vector<CallTrace>& trace) {
+        try {
+            (void)read(trace, end);
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    auto& key = records[0];
+    const auto& burst = records[1];
+    auto& member = records[2];
+    CHECK(read({}, end).planned.empty());
+    CHECK(read({key}, end - 1).planned.empty());
+    CHECK(read(records, end).members.size() == 1);
+    CHECK(rejected({key}));
+    CHECK(rejected({key, member}));
+    CHECK(rejected({key, burst}));
+    CHECK(rejected({key, burst, member, member}));
+    ++key.call;
+    CHECK(rejected(records));
+    --key.call;
+    --key.at;
+    CHECK(rejected(records));
+    ++key.at;
+    ++member.turn;
+    CHECK(rejected(records));
+}
+
 // The trace marks the descriptor itself when the chirp was omitted. Count a frame through
 // its last sample, without charging the filter tail or a chirp that never went on the air.
 ULTRA_TEST(onlyAnOmittedAnchorMovesTheMemberUpToTheDescriptorEnd) {

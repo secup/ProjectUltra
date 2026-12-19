@@ -134,6 +134,7 @@ void StationCore::Impl::installSetups(SampleTime from) {
     while (std::optional<session::DataSetup> setup = calls->takeSetup()) {
         setup->ofdm_window_cap = settings.ofdm_window_cap;
         if (closing) endClosing();  // a new call: the closing one is over
+        traceRetirement();
         data_tx.reset();
         data_rx.reset();
         acks_due.clear();
@@ -175,6 +176,7 @@ void StationCore::Impl::installSetups(SampleTime from) {
 void StationCore::Impl::dropStaleData() {
     if (closing || !data_generation || calls->setupGeneration() == data_generation) return;
     reapply_acceptance = reapply_acceptance || data_rx != nullptr;
+    traceRetirement();
     data_tx.reset();
     data_rx.reset();
     acks_due.clear();
@@ -248,7 +250,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
     while (playout.takeReport(report)) {
         assert(!keyed.empty());
         if (burst_pump) burst_pump->retire(report, from);
-        const KeyedJob job = keyed.front();
+        const KeyedJob job = std::move(keyed.front());
         keyed.pop_front();
         meterKeyDown(report);
         if (report.first_missing) underruns.fetch_add(1, std::memory_order_relaxed);
@@ -273,7 +275,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
             releaseTeardown(job, report);
             reportData(job, report, from);
             reportAck(job, report);
-            if (job.kind == KeyedJob::Kind::Ack) traceKeyDown(job, report);
+            if (job.kind == KeyedJob::Kind::Ack) traceAck(job, report);
         }
         StationEvent sent_event{};
         sent_event.kind = StationEventKind::FrameSent;
@@ -356,7 +358,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
         const bool queued = playout.submit(std::move(key_down));
         assert(queued);
         (void)queued;
-        keyed.push_back(keyed_job);
+        keyed.push_back(std::move(keyed_job));
     }
 }
 

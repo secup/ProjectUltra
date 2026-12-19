@@ -100,10 +100,18 @@ bool StationCore::Impl::senderEnded(SampleTime at) {
     return true;
 }
 
-// A data burst's report opens its ACK window, under the next turn.
+// Every reported DATA burst owns a turn. Only a live sender opens an ACK window.
 void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownReport& report,
                                    SampleTime /*from*/) {
-    if (job.kind != KeyedJob::Kind::Data || !data_tx || job.generation != data_generation) return;
+    if (job.kind != KeyedJob::Kind::Data) return;
+    const auto turn = ++ack_turn;
+    if (!data_tx || job.generation != data_generation) {
+        if (job.retired) {
+            traceBurst(*job.retired, report, job.generation, turn);
+            traceCancelled(job.generation, turn, report.frame_end);
+        }
+        return;
+    }
     ReceiverRequest next{};
     next.kind = ReceiverRequest::Kind::AckWindow;
     // The announced end, not the audio's: a burst stopped early (or cut by a fault) is answered
@@ -111,9 +119,10 @@ void StationCore::Impl::reportData(const KeyedJob& job, const audio::KeyDownRepo
     if (report.first_missing || report.frame_end != report.planned_end) data_tx->partlyAired();
     next.window = data_tx->sent(report.planned_end, settings.keying.input_latency, data_cfo_hz);
     turn_held_until = std::max(turn_held_until, report.planned_end);
-    open_turn = ++ack_turn;
-    next.turn = *open_turn;
-    traceKeyDown(job, report);  // before the request: Inline may answer a late window at once
+    open_turn = turn;
+    next.turn = turn;
+    // Inline may answer a late window inside request().
+    traceBurst(data_tx->lastBurst(), report, job.generation, turn);
     request(std::move(next));
 }
 

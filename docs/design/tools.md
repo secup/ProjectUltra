@@ -1175,6 +1175,13 @@ time. Subtract the scheduled frame start from the actual one, including for a
 closed empty span. Exactly the wire's maximum answer lateness is allowed. A key
 still open at cutoff has no report from which to measure a delay.
 
+Require each DATA key that starts before and ends by the cutoff to have its
+matching burst report immediately after the span, followed by exactly the
+declared members in slot order. This includes keys that finish after a logical
+disconnect. Missing or stray records stop the audit. A turn cancelled by the
+sender can still carry members the receiver accepted. The cancellation itself
+grants no delivery credit.
+
 Use each transmitted rung's member positions relative to `chirp_at`. For OFDM
 include the descriptor when reported. Only `TraceAnchor::Omitted` puts its first
 sample at `chirp_at` and requires a descriptor. A late or below-floor burst

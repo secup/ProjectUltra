@@ -105,6 +105,8 @@ struct KeyedJob {
     std::optional<session::ControlJobInfo> control = std::nullopt;  // a control job's kind, code
     std::uint32_t data_frames = 0;  // a data job's DATA frames (its descriptor apart)
     RungCode rung = kNoRung;        // a data job's rung
+    // Only a traced DATA job that outlives its sender needs a copy of the plan.
+    std::optional<DataSender::SentBurst> retired = std::nullopt;
 };
 
 // Whether two acceptances are the same session's: the kind and peer, and while FromPeer the
@@ -198,7 +200,12 @@ struct StationCore::Impl {
     void emit(StationEvent event);
     // The call trace (station_trace.cpp): each records nothing with the trace off or finished.
     void trace(CallTrace record);
-    void traceKeyDown(const KeyedJob& job, const audio::KeyDownReport& report);
+    void traceFor(CallTrace record, std::uint32_t generation);
+    void traceRetirement();
+    void traceCancelled(std::uint32_t generation, std::uint32_t turn, SampleTime at);
+    void traceBurst(const DataSender::SentBurst& burst, const audio::KeyDownReport& report,
+                    std::uint32_t generation, std::uint32_t turn);
+    void traceAck(const KeyedJob& job, const audio::KeyDownReport& report);
     void traceAnswer(std::uint32_t turn, SampleTime at, TraceDisposition disposition,
                      const rx::AckEvent& event);
     void traceReceived(const DataOutcome& outcome, SampleTime at);
@@ -281,7 +288,7 @@ struct StationCore::Impl {
     std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
     SampleTime closing_until = 0;   // the sender surely gave up (air time; fixed at the hang-up)
     std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
-    std::uint32_t ack_turn = 0;                             // ACK windows opened
+    std::uint32_t ack_turn = 0;              // reported DATA bursts, including retired ones
     std::optional<std::uint32_t> open_turn;  // the window whose event control waits for
     // The station's own turn runs to its last data burst's announced end (KeyDownReport::
     // planned_end): a burst stopped early leaves its air silent to there, and nothing else of
