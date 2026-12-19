@@ -44,7 +44,7 @@ struct Plan {
     std::string outcomes;   // the study's outcome file (study.hpp), none if empty
 };
 
-// With --arm, evaluate whole OFDM calls: hold runs no receiver commands (the first rung, and
+// With --arm, evaluate whole wideband calls: hold runs no receiver commands (the first rung, and
 // the sender's own recovery), commands runs the receiver's controller on the provisional
 // policy (provisionalOfdmPolicy). Without --arm, every whole-call option is refused.
 std::optional<Refusal> configureCalls(Plan& plan, const Options& options);

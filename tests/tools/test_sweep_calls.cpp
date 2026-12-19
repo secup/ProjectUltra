@@ -190,9 +190,7 @@ ULTRA_ISOLATED_TEST(aWholeCallTracksTheShortHandshakeAndItsFallback) {
 
 // The hold arm reaches the receiver's station (Codex on #348): on a clean 25 dB call from rung 3,
 // the first ACK commands rung 4 in the commands arm and nothing in hold. The scripted climb above
-// cannot tell: its script acts with the receiver's commands off or on. The CLI forces a whole
-// call's start only on an OFDM rung (auto may start robust, at the answerer's pick), so the plan is
-// configured at rung 4 and the robust start set on its cell.
+// cannot tell: its script acts with the receiver's commands off or on.
 ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
     if (skipLiveCall()) return;
     for (const std::string_view arm : {std::string_view{"hold"}, std::string_view{"commands"}}) {
@@ -200,7 +198,7 @@ ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
         plan.cell.file_bytes = 150;
         plan.cell.timeout_s = 120.0;
         const Options options{{"arm", std::string(arm)},
-                              {"rung", "4"},
+                              {"rung", "3"},
                               {"snr-db", "25"},
                               {"direction", "ba"},
                               {"out", "unused"}};
@@ -208,10 +206,10 @@ ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
         CHECK(!configureCells(plan, options));
         CHECK(plan.cells.size() == 1);
         if (plan.cells.size() != 1) continue;
-        TransferCell cell = plan.cells.front();
-        cell.first_rung = RungCode{3};
-        const TransferResult run = runTransfer(onSeed(cell, 1001), 1001);
+        CHECK(!callCellsRefusal(plan.cells));
+        const TransferResult run = runTransfer(onSeed(plan.cells.front(), 1001), 1001);
         CHECK(run.delivered);
+        CHECK(run.start.picked_rung == kNoRung && run.start.first_sent_rung == RungCode{3});
         const auto ack = std::ranges::find_if(run.receiver_trace, [](const engine::CallTrace& r) {
             return r.kind == engine::TraceKind::AckSent;
         });

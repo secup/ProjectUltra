@@ -302,7 +302,7 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options) {
     if (!validTimeout(plan.cell.timeout_s))
         return Refusal{"--timeout-s from one sample to the sample count's range"};
     const std::optional<RungCode> first = firstRungOf(options.at("rung"));
-    if (!first) return Refusal{"--rung: an OFDM rung's code, or auto"};
+    if (!first) return Refusal{"--rung: a DATA rung's code, or auto"};
     if (std::optional<Refusal> refused = configureStations(plan, options)) return refused;
     plan.cell.first_rung = *first;
     if (plan.arm == "commands")

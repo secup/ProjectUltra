@@ -36,7 +36,7 @@ class SweepPlan(SweepCase):
         self.assertEqual(sizes, {("0", "0", "8", "65544")})
 
     def test_rejects_an_unsupported_or_ambiguous_plan(self):
-        for case in ({"geometry": "narrow"}, {"rung": "3"}, {"rung": None},
+        for case in ({"geometry": "narrow"}, {"rung": "14"}, {"rung": None},
                      {"rung": "260"}, {"seeds": "4"}, {"seed": "54197"},
                      {"seed": "55400"}, {"seeds": str(2**64 - 1)}, {"arm": "auto"},
                      {"arm": None}, {"snr-db": "3,3"}, {"out": None},

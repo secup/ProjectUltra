@@ -842,16 +842,18 @@ transfer_sweep --snr-db -6,-8 --fading good --dial-hz 7.3 --clock-ppm 100 --vox 
   sent an ACK that A lost. Which of these dominates needs a matched comparison (the same seeds
   with a clean reverse path, then a clean forward one); none is claimed here.
 
-### Whole OFDM calls
+### Whole wideband calls
 
 For the S5 comparison add `--arm hold|commands --rung N|auto --out DIRECTORY` to
-`transfer_sweep`. Use a fresh directory for each arm, built separately. `--rung auto` leaves the
-first rung to the answerer's connect pick, as for a station left to it (`data_rung` kNoRung):
-`summary.csv` then reads `initial_rung` auto with no `raw_bps`. The rung a call's DATA first went at
-is the caller's first `data_sent` (its timeline; #353 adds it per call), not the connect pick and
-not the first of `settled_rungs`: settlements are the receiver's evidence, which can be missing or
-come later, and no histogram orders the rungs (Codex on #348).
-Each arm measures one call between two stations. Both handshakes use the request's
+`transfer_sweep`. Use a fresh directory for each arm, built separately. A numeric `--rung`
+sets the first DATA rung at both stations. Choose the same code in both arms, including
+1–3 for starts on a robust waveform before an upward crossing. A fixed start appears in
+`summary.csv` as `initial_rung`. Later turns may change rung by command or sender recovery.
+`--rung auto` leaves the first rung to the answerer's connect pick (`data_rung` kNoRung).
+Its `initial_rung` is auto and `raw_bps` stays blank. In either case, read the caller's
+first `data_sent` for the actual first transmission. The receiver's `settled_rungs` can
+begin later and a histogram gives no ordering.
+Each arm measures one call between two stations. On auto, both handshakes use the request's
 chirp reading for the first DATA rung. A failed short attempt and its full Connect
 belong to the same call, so both count toward `elapsed_s`. Contention scenes stay in the
 short-call study. With `--arm`, keep `--contention none`.
@@ -945,9 +947,12 @@ effect must come from the call trace.
 * `summary.csv` gives the ceilings first. For bandwidth B equal to carrier
   count times bin spacing, the optimistic Shannon bound in bits/s is
   B log2(1 + PEP/noise × 3000/B), using the specified 3 kHz noise reference.
-  `raw_bps` bounds the initial rung alone. It includes prefix time but counts
-  every carrier on every symbol as data, even slots used for pilots, training
-  or the descriptor. After a rung change the audit uses the capacity of each
+  Keep this wideband channel reference for every starting waveform.
+  `raw_bps` bounds the initial rung alone. For OFDM it includes cyclic prefix time
+  and counts every carrier on every symbol as data, even slots used for pilots,
+  training or the descriptor. For robust DATA, divide the information block's
+  bits by the modem's frame duration, including spread pilots or the DQPSK reference
+  symbol and excluding burst overhead. After a rung change the audit uses the capacity of each
   complete member at its transmitted rung. The mean gives each call equal weight.
   The pooled rate divides all delivered bits by all elapsed seconds.
   Failures contribute zero bits and their full duration. `transfer_bps` divides

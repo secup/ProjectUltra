@@ -12,6 +12,7 @@
 #include "rx/rx_event.hpp"
 #include "tools/raw_stream.hpp"
 #include "transfer_sweep/calls.hpp"
+#include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/run.hpp"
 #include "transfer_sweep/trace.hpp"
 
@@ -272,6 +273,37 @@ ULTRA_TEST(aBurstOfNoKnownRungIsLeftOut) {
           climbs->repeated == 0 && climbs->drops == 0 && climbs->path == "4x1 5x2");
     const auto none = climbsOf({}, rawStream(100));
     CHECK(none && none->path.empty());
+}
+
+ULTRA_TEST(bothArmsAcceptTheSameFixedRobustStart) {
+    for (const auto rung : kRobustRungCodes) {
+        for (const bool commands : {false, true}) {
+            Plan plan;
+            const Options options{{"arm", commands ? "commands" : "hold"},
+                                  {"rung", std::to_string(rung.value)},
+                                  {"snr-db", "10"},
+                                  {"out", "unused"}};
+            CHECK(!configureCalls(plan, options));
+            CHECK(!configureCells(plan, options));
+            CHECK(!callCellsRefusal(plan.cells));
+            CHECK(plan.cells.size() == 1);
+            if (plan.cells.size() != 1) continue;
+            const auto& cell = plan.cells.front();
+            CHECK(cell.first_rung == rung && cell.wishes.empty());
+            CHECK(cell.receiver_commands == commands);
+            CHECK(cell.ofdm_rate.has_value() == commands);
+            engine::StationEvent events[2]{};
+            events[0].kind = engine::StationEventKind::Connected;
+            events[0].data_rung = rung;
+            const auto waiting = callStart(cell.first_rung, std::span(events).first(1));
+            CHECK(waiting.picked_rung == kNoRung && waiting.first_sent_rung == kNoRung);
+            events[1].kind = engine::StationEventKind::FrameSent;
+            events[1].data_frames = 1;
+            events[1].data_rung = rung;
+            const auto sent = callStart(cell.first_rung, events);
+            CHECK(sent.picked_rung == kNoRung && sent.first_sent_rung == rung);
+        }
+    }
 }
 
 // --rung auto leaves the first rung to the answerer's connect pick (kNoRung, as for a station left

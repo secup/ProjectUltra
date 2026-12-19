@@ -159,10 +159,30 @@ ULTRA_TEST(noDeliveriesStillHaveAirtime) {
     CHECK(!summarize(calls));
 }
 
+ULTRA_TEST(aFixedRobustStartUsesTheActualFrameTimeAndTheWideChannel) {
+    const auto channel = ceilings(phy::kWideOfdm, kNoRung, 0.0);
+    CHECK(channel.has_value());
+    if (!channel) return;
+    // One 480-bit block. The two spread slots include pilots. The eight DQPSK
+    // carriers send 1920 coded bits in 120 symbols, preceded by one reference.
+    const auto check = [&](RungCode rung, double seconds) {
+        CHECK(!ceilings(phy::kNarrowOfdm, rung, 0.0));
+        const auto limits = ceilings(phy::kWideOfdm, rung, 0.0);
+        CHECK(limits && limits->raw_bps);
+        if (!limits || !limits->raw_bps) return;
+        CHECK(limits->occupied_hz == channel->occupied_hz);
+        CHECK(limits->shannon_bps == channel->shannon_bps);
+        CHECK_NEAR(*limits->raw_bps, 480.0 / seconds, 1e-9);
+    };
+    check(RungCode{1}, 10.24);
+    check(RungCode{2}, 5.12);
+    check(RungCode{3}, 121.0 * 1024 / 48000);
+}
+
 ULTRA_TEST(ofdmCeilingsUseTheOccupiedBandAndPrefix) {
     // At 0 dB the signal equals the noise in 3000 Hz. Rung 4 conveys
     // half an information bit per carrier per symbol at its raw ceiling.
-    CHECK(!ceilings(phy::kWideOfdm, RungCode{1}, 0));
+    CHECK(!ceilings(phy::kWideOfdm, RungCode{kMaxRungCode}, 0));
     CHECK(!ceilings(phy::kWideOfdm, RungCode{4}, std::numeric_limits<double>::infinity()));
     const auto w = ceilings(phy::kWideOfdm, RungCode{4}, 0.0);
     const auto n = ceilings(phy::kNarrowOfdm, RungCode{4}, 0.0);

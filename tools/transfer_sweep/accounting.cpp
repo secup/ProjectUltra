@@ -9,6 +9,8 @@
 #include "base/units.hpp"
 #include "link/callsign_item.hpp"
 #include "link/file_stream.hpp"
+#include "phy/robust.hpp"
+#include "rx/data_shape.hpp"
 
 namespace ultra::sweep {
 
@@ -72,20 +74,30 @@ std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offs
 
 std::optional<Ceilings> ceilings(const phy::OfdmGeometry& geometry, RungCode code, double snr_db) {
     const Rung* rung = rungOfCode(code);
-    if ((code != kNoRung && (rung == nullptr || !isOfdm(*rung))) ||
+    if ((code != kNoRung && rung == nullptr) ||
         (geometry != phy::kWideOfdm && geometry != phy::kNarrowOfdm))
         return std::nullopt;
-    // Channel SNR is PEP over 3 kHz of noise. Scale the noise to the occupied
-    // FFT bins. Taking peak as average power gives an optimistic upper bound.
+    // Use the same channel for all starts, even when a call crosses waveforms.
+    // Scale the 3 kHz noise to the occupied FFT bins. Peak as average is optimistic.
     const auto carriers = static_cast<double>(geometry.carriers);
     const double band = carriers * phy::carrierSpacingHz(geometry);
     const double snr = powerRatioFromDb(snr_db) * kSnrNoiseBandwidthHz / band;
     if (!(snr > 0.0) || !std::isfinite(snr)) return std::nullopt;
-    // All carriers carry coded data for every symbol, including the CP time.
-    const double cells =
-        carriers * kSampleRateHz / static_cast<double>(phy::symbolSamples(geometry));
     std::optional<double> raw;
-    if (rung != nullptr) raw = cells * infoBitsPerSymbol(*rung);
+    if (rung && isOfdm(*rung)) {
+        // All carriers carry coded data for every symbol, including the CP time.
+        const double cells =
+            carriers * kSampleRateHz / static_cast<double>(phy::symbolSamples(geometry));
+        raw = cells * infoBitsPerSymbol(*rung);
+    } else if (rung) {
+        if (geometry != phy::kWideOfdm) return std::nullopt;
+        // One information block over the modem's frame, including its pilots or
+        // phase reference. The burst chirp and turnaround are shared overhead.
+        const auto frame = rx::robustDataShape(*rung);
+        const auto samples = phy::robustModem(frame.modulation).frame_samples(frame.code.air_bits);
+        raw = static_cast<double>(frame.code.info_bits) * kSampleRateHz /
+              static_cast<double>(samples);
+    }
     return Ceilings{band, band * std::log2(1.0 + snr), raw};
 }
 
