@@ -48,6 +48,7 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
                        std::span<const std::uint8_t> prefix)
     : arq_(1),
       prefix_bytes_(static_cast<std::uint32_t>(prefix.size())),
+      stream_bytes_(file.bytes.size() + prefix.size()),
       data_key_(wire::dataKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       me_(me),
@@ -116,6 +117,7 @@ void DataSender::trackItems(std::span<const std::uint32_t> unprefixed_ends) {
 }
 
 std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness) {
+    if (done()) return std::nullopt;
     const std::optional<link::BurstPlan> plan = turns_->next(now);
     if (!plan) return std::nullopt;
     newly_received_ = {};
@@ -273,7 +275,7 @@ bool DataSender::answered(const rx::AckEvent& event, SampleTime input_latency) {
         turns_->acked(*word, event.start - input_latency + ackShape().sync_to_end);
     // Both Applied and OwnRung counted the mask. Only those turns have fresh claims:
     // a duplicate outside its window can still see the previous ArqSender intervals.
-    if (answered && receipts_) newly_received_ = receipts_->acknowledge(arq_.newlyAcked());
+    if (answered && receipts_) newly_received_ = receipts_->acknowledge(arq_.newlyReleased());
     switch (turns_->lastFate()) {
         case link::AckFate::Applied:
             disposition_ = TraceDisposition::Applied;

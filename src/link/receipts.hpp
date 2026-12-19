@@ -20,7 +20,7 @@ class ReceiptTracker {
     // An empty list tracks the acknowledged prefix alone.
     static std::optional<ReceiptTracker> make(std::span<const std::uint32_t> ends);
 
-    // Supply ArqSender::newlyAcked() after a usable ACK. Skip a miss or a Close.
+    // Supply ArqSender::newlyReleased() after a usable ACK. Skip a miss or a Close.
     // Returns the newly received ends, once each, in order. The view borrows this tracker's
     // end list and remains valid across later ACKs. Ignore empty or out-of-stream intervals.
     std::span<const std::uint32_t> acknowledge(std::span<const ArqSender::Interval> claims) &;

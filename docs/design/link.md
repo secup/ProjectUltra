@@ -939,17 +939,22 @@ Rules:
   missing frame releasing many items) is measured against the answer envelope, not one item's.
   Frames are acknowledged as they arrive, as today; only an item's completion is judged, so a long
   item never holds the window.
-- **The receipt** is read from bytes, never seqs (seqs change at a re-cut; Codex). The sender keeps
-  the union of the stream intervals its Acks acknowledged (`ArqSender::newlyAcked`, the true claims
-  only: frames retired by an adoption claim nothing). An item is received once that union covers
-  `[0, its end)`, header included: the receiver then held the contiguous prefix when it keyed the
-  answer, so it parsed every header before it and judged the item. Bytes held past a hole are no
-  receipt. No receipt field is needed.
+- **The receipt** follows the bytes the receiver has passed to its assembler. An item is
+  received when those intervals cover `[0, its end)`, header included, and the receiver answers
+  with an ACK. No receipt field is needed.
+  - A set mask bit proves the receiver holds a piece. A gap in sequence numbers can keep it
+    out of the assembler even when a previous epoch supplied every byte in the gap. For example,
+    an earlier ACK covers [0,152). After a re-cut the receiver holds [150,180) behind two
+    missing copies of earlier bytes. It still has to release the last piece and judge the item.
+  - `ArqSender::newlyReleased` follows the receiver's cumulative point. When the peer adopts
+    a new epoch, include previously acknowledged pieces the old window held. Skip every hole
+    that adoption retired without a claim. `newlyAcked` still records the original ACK for the
+    air audit, including selective claims as soon as the sender learns of them.
   - `link::ReceiptTracker` takes the logical items' exclusive ends in the encoded stream. They
     increase strictly from above zero up to the stream limit. An empty file still has its header.
     An empty list tracks only the prefix. Keep one tracker per transfer across all its epochs.
-  - After a usable ACK, give `acknowledge` the sender's `newlyAcked()`, including the claims
-    of an ACK commanding the sender's own rung. A miss or a Close supplies no claims. The
+  - After a usable ACK, give `acknowledge` the sender's `newlyReleased()`, including releases
+    on an ACK commanding the sender's own rung. A miss or a Close supplies no releases. The
     tracker merges overlapping and adjacent runs above the prefix. Filling a hole can advance
     the prefix through several runs and return several item ends, each once and in order.
     A late claim from an older open epoch can overlap a re-cut. Both claims count the same

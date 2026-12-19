@@ -119,6 +119,9 @@ class ArqSender {
         std::uint32_t length;
     };
     const std::vector<Interval>& newlyAcked() const { return newly_acked_; }
+    // Acknowledged pieces known to have reached the assembler, in seq order. A
+    // masked piece waits until the cumulative point passes it or its epoch closes.
+    const std::vector<Interval>& newlyReleased() const { return newly_released_; }
     std::uint16_t base() const { return base_; }
     // The newest epoch, and its first seq (the descriptor's window base).
     std::uint8_t epoch() const { return open_.back().id; }
@@ -134,13 +137,17 @@ class ArqSender {
         int sends = 0;
         bool acked = false;
         bool abandoned = false;  // re-cut: its bytes went out again under a newer seq
+        Interval interval() const {
+            return {.offset = piece.offset,
+                    .length = static_cast<std::uint32_t>(piece.bytes.size())};
+        }
     };
     struct Epoch {
         std::uint8_t id;
         std::uint16_t first;  // its first seq; the next epoch's first is one past its last sent
     };
     const Frame& frame(std::uint16_t seq) const;
-    void retireFront();
+    void retireFront(std::size_t superseded);
     // A burst answered: progress (a frame newly acknowledged) restarts the count.
     void answered(bool progress);
 
@@ -149,6 +156,7 @@ class ArqSender {
     std::uint16_t base_ = 0;
     std::uint32_t retired_ = 0;  // frames retired: base_'s unwrapped value
     std::vector<Interval> newly_acked_;
+    std::vector<Interval> newly_released_;
     std::vector<Epoch> open_ = {Epoch{.id = 0, .first = 0}};  // oldest (the receiver's) first
     std::size_t sent_ =
         0;  // the sent span: base_ .. base_ + sent_ have each gone out at least once

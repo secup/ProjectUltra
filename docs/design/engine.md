@@ -792,8 +792,12 @@ later wait for a future dial. The request advertises the total with headers, sat
 Fallback keeps the exact prepared content. A failed or cancelled setup cannot move the frozen
 items to a different peer. Items that did not fit remain queued for their original peer.
 
-The sender reports `FileSent` once for each end covered by the acknowledged byte prefix. A
-single ACK can report several. At the receiver the entire burst must pass before any new item
+The sender reports `FileSent` once for each end covered by bytes the ACK proves have reached
+the peer's assembler (link.md, The receipt). A single ACK can report several. The batch ends
+when that prefix reaches the entire encoded stream, including any callsign item. The sender
+uses the actual length even if the announced size was capped. An ACK naming an earlier epoch
+can finish the batch while the sender still has re-cut copies queued. It sends no further burst.
+At the receiver the entire burst must pass before any new item
 is released. `FileReceived` accompanies each insertion into the frontend queue. If that queue
 fills, control keeps the remaining accepted items in order. An ACK confirms acceptance even
 when the frontend has yet to read the content. Match the two events by call seq and `item_end`,

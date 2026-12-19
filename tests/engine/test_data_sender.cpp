@@ -285,6 +285,38 @@ ULTRA_TEST(aSendersReceiptsSurviveTheRecutOfAWindowWithAGap) {
     CHECK(std::ranges::equal(sender.newlyReceived(), std::span(kEnds).subspan(1)));
 }
 
+// A late claim covers [0,152). The new epoch holds [150,180) behind two
+// missing seqs. A complete union of ACK bits is not yet a complete item.
+ULTRA_TEST(aHeldPieceOverlappingTheOldEpochCannotFinishAnItem) {
+    auto setup = callerSetup();
+    setup.first_rung = RungCode{4};
+    constexpr std::array kEnds{152U, 180U};
+    const auto stream = batch(kEnds);
+    engine::DataSender sender(setup, kA, stream);
+    sender.trackItems(kEnds);
+    link::ArqReceiver rx;
+    const auto original = link::cutRun(0, stream.bytes, 152);
+    const auto pieces = link::cutRun(0, stream.bytes, 50);
+    CHECK(original.size() == 2 && pieces.size() == 4);
+    if (original.size() != 2 || pieces.size() != 4) return;
+    CHECK(rx.receive(0, original[0]));
+    const auto reply = [&] { return nextReply(sender, rx.ack(kNoRung, wire::DriveAdvice::Hold)); };
+    for (int i = 0; i < link::kUnheardTurnsToStepDown; ++i) {
+        (void)reply();
+        CHECK(!sender.answered(rx::AckEvent{}, 0));
+    }
+    CHECK(rx.receiveIn(1, 5, pieces[3]));
+    CHECK(sender.answered(reply(), 0));
+    CHECK(std::ranges::equal(sender.newlyReceived(), std::array{152U}));
+    CHECK(rx.adopt(1, 2, 16));
+    CHECK(rx.receive(2, pieces[0]));
+    CHECK(sender.answered(reply(), 0));
+    CHECK(sender.newlyReceived().empty() && !sender.done() && sender.readyAt());
+    CHECK(rx.receive(3, pieces[1]) && rx.receive(4, pieces[2]));
+    CHECK(sender.answered(reply(), 0) && sender.done());
+    CHECK(std::ranges::equal(sender.newlyReceived(), std::array{180U}));
+}
+
 ULTRA_TEST(aMissUnusableAnswerOrCloseCannotIssueAnotherReceipt) {
     constexpr std::array kEnds{50U, 100U};
     const auto stream = batch(kEnds);

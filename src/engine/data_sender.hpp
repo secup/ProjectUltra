@@ -81,7 +81,10 @@ class DataSender {
     // Encode at most the members that fit the remaining render budget.
     std::optional<Ahead> ahead(std::size_t limit = link::kMaxWindow) const;
     // When the next burst may key, if one is due; asking charges nothing.
-    std::optional<SampleTime> readyAt() const { return turns_->readyAt(); }
+    std::optional<SampleTime> readyAt() const {
+        if (done()) return std::nullopt;
+        return turns_->readyAt();
+    }
     SampleTime peerFreeAt() const { return turns_->peerFreeAt(); }
     // When the peer surely hears again, an answer still on its way included.
     SampleTime peerFreeBound() const;
@@ -135,12 +138,14 @@ class DataSender {
     const std::vector<link::ArqSender::Interval>& newlyAcked() const { return arq_.newlyAcked(); }
     std::optional<link::RungMove> takeMove() { return turns_->takeMove(); }
 
-    bool done() const { return arq_.done(); }
-    bool failed() const { return arq_.failed(); }
+    // A late ACK can finish the entire stream while re-cut copies are still queued.
+    // Count the actual encoded bytes, including the caller, even past the setup cap.
+    bool done() const { return receipts_ ? receipts_->prefix() == stream_bytes_ : arq_.done(); }
+    bool failed() const { return !done() && arq_.failed(); }
     // Failed on no progress (rather than a frame's sends spent): ArqSender fails on it the moment
     // the count reaches its bound, and on spent sends only at a later plan.
     bool withoutProgress() const {
-        return arq_.burstsWithoutProgress() >= link::kMaxBurstsWithoutProgress;
+        return failed() && arq_.burstsWithoutProgress() >= link::kMaxBurstsWithoutProgress;
     }
     std::uint16_t base() const { return arq_.base(); }
 
@@ -155,6 +160,7 @@ class DataSender {
     link::ArqSender arq_;
     std::unique_ptr<link::SenderTurns> turns_;  // holds arq_
     std::uint32_t prefix_bytes_;
+    std::size_t stream_bytes_;
     std::optional<link::ReceiptTracker> receipts_;
     std::span<const std::uint32_t> newly_received_;  // borrows the tracker's stable list
     std::uint32_t data_key_;

@@ -135,6 +135,7 @@ std::vector<std::uint16_t> ArqSender::unsent(std::size_t count) const {
 
 bool ArqSender::onAck(const wire::AckWord& word) {
     newly_acked_.clear();
+    newly_released_.clear();
     if (!awaiting_ || word.type != wire::AckType::Ack) return false;
     // The ACK speaks for the epoch it names (link.md, An ACK is read in its own epoch): its next
     // is a legal next there, from the epoch's first seq (or the base, if later) up to one past
@@ -157,22 +158,16 @@ bool ArqSender::onAck(const wire::AckWord& word) {
     bool progress = false;
     const auto acknowledge = [&](Frame& frame) {
         progress = progress || (!frame.acked && !frame.abandoned);
-        if (!frame.acked)
-            newly_acked_.push_back(
-                {.offset = frame.piece.offset,
-                 .length = static_cast<std::uint32_t>(frame.piece.bytes.size())});
+        if (!frame.acked) newly_acked_.push_back(frame.interval());
         frame.acked = true;
     };
-    // Adoption retires earlier epochs without claiming their missing bytes.
-    for (std::size_t i = 0; i < lo; ++i)
-        frames_[i].acked = true;
     for (std::size_t i = lo; i < lead; ++i)
         acknowledge(frames_[i]);
     for (std::size_t bit = 1; bit < kMaxWindow; ++bit)
         if ((word.frame_mask >> bit) & 1U) acknowledge(frames_[lead + bit]);
     // Only a later epoch named confirms it: the earlier ones close.
     open_.erase(open_.begin(), open_.begin() + static_cast<std::ptrdiff_t>(k));
-    retireFront();
+    retireFront(lo);
     awaiting_ = false;
     missed_acks_ = 0;
     answered(progress);
@@ -181,6 +176,7 @@ bool ArqSender::onAck(const wire::AckWord& word) {
 
 void ArqSender::onNoAck() {
     newly_acked_.clear();
+    newly_released_.clear();
     if (!awaiting_) return;
     awaiting_ = false;
     ++missed_acks_;
@@ -206,8 +202,12 @@ const ArqSender::Frame& ArqSender::frame(std::uint16_t seq) const {
     return frames_[i];
 }
 
-void ArqSender::retireFront() {
-    while (!frames_.empty() && frames_.front().acked) {
+// Adoption drains held pieces from older epochs but retires their holes
+// without a claim. In the current epoch a gap still holds every later piece.
+void ArqSender::retireFront(std::size_t superseded) {
+    while (!frames_.empty() && (superseded > 0 || frames_.front().acked)) {
+        if (frames_.front().acked) newly_released_.push_back(frames_.front().interval());
+        if (superseded > 0) --superseded;
         frames_.pop_front();
         ++base_;
         ++retired_;

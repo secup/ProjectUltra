@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <set>
 #include <span>
 #include <utility>
 #include <vector>
@@ -29,13 +30,37 @@ std::span<const std::uint32_t> answer(ArqSender& sender, const ArqReceiver& rece
     const bool used = sender.onAck(receiver.ack(kNoRung, wire::DriveAdvice::Hold));
     CHECK(used);
     if (!used) return {};
-    return tracker.acknowledge(sender.newlyAcked());
+    return tracker.acknowledge(sender.newlyReleased());
 }
 
-void queueBytes(ArqSender& sender, std::size_t bytes) {
+void queueBytes(ArqSender& sender, std::size_t bytes, std::size_t capacity = 8) {
     const std::vector<std::uint8_t> stream(bytes);
-    for (auto& piece : cutRun(0, stream, 8))
+    for (auto& piece : cutRun(0, stream, capacity))
         sender.push(std::move(piece));
+}
+
+// The sender releases in seq order. At adoption the receiver drains its held
+// slots in ring order. Compare individual ranges, including their multiplicity.
+void checkRelease(const ArqSender& sender, ArqReceiver& receiver) {
+    std::multiset<std::pair<std::uint32_t, std::size_t>> released;
+    std::multiset<std::pair<std::uint32_t, std::size_t>> delivered;
+    for (const auto& range : sender.newlyReleased())
+        released.emplace(range.offset, range.length);
+    for (const auto& piece : receiver.takeDelivered())
+        delivered.emplace(piece.offset, piece.bytes.size());
+    CHECK(released == delivered);
+}
+
+// Take a copy at the gap. The R4 descriptor alone retires seqs 3 and 4 without
+// claiming them. It releases held seq 5 even if the recut copy in seq 6 is lost.
+void checkGapAdoption(ArqSender tx, ArqReceiver rx, ReceiptTracker tracker) {
+    CHECK(tx.recut(152, 1));
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{6}));
+    CHECK(rx.adopt(tx.epoch(), tx.origin(), wire::kWindowBaseBits));
+    CHECK(std::ranges::equal(answer(tx, rx, tracker), std::array{180U}));
+    CHECK(tx.newlyAcked().empty() && tx.newlyReleased().size() == 1);
+    checkRelease(tx, rx);
+    CHECK(tx.owes(6) && tracker.prefix() == 180 && tracker.received() == 2);
 }
 
 }  // namespace
@@ -135,20 +160,72 @@ ULTRA_TEST(receiptsKeepTheHeldSuffixAcrossAdoptionAndARecut) {
     CHECK(rx.receive(2, tx.piece(2)));
     CHECK(rx.receive(3, tx.piece(3)));
     CHECK(std::ranges::equal(answer(tx, rx, *tracker), std::array{8U}));
+    CHECK(tx.newlyAcked().size() == 3 && tx.newlyReleased().size() == 1);
+    checkRelease(tx, rx);
     CHECK(tracker->prefix() == 8);
     CHECK(tx.recut(4, 2));
     CHECK((tx.nextBurst() == std::vector<std::uint16_t>{4, 5}));
     CHECK(rx.adopt(tx.epoch(), tx.origin(), wire::kWindowBaseBits));
     CHECK(answer(tx, rx, *tracker).empty());
     CHECK(tx.base() == 4 && tx.newlyAcked().empty() && tracker->prefix() == 8);
+    CHECK(tx.newlyReleased().size() == 2);
+    checkRelease(tx, rx);
     CHECK((tx.nextBurst() == std::vector<std::uint16_t>{4, 5}));
     CHECK(rx.receiveIn(tx.epoch(), 5, tx.piece(5)));
     CHECK(answer(tx, rx, *tracker).empty());
+    CHECK(tx.newlyAcked().size() == 1 && tx.newlyReleased().empty());
+    checkRelease(tx, rx);
     CHECK(tracker->prefix() == 8 && tracker->received() == 1);
     CHECK((tx.nextBurst() == std::vector<std::uint16_t>{4, 4}));
     CHECK(rx.receiveIn(tx.epoch(), 4, tx.piece(4)));
     CHECK(std::ranges::equal(answer(tx, rx, *tracker), std::array{16U, 24U, 32U}));
+    checkRelease(tx, rx);
     CHECK(tx.done() && tracker->prefix() == 32 && tracker->received() == 4);
+}
+
+// R4 holds 152 stream bytes per frame. A delayed cumulative ACK of seq 0
+// overlaps the R3 re-cut. Its 50-byte frames leave the only new bytes in seq 5.
+// A mask can prove the receiver holds them before its assembler has seen them.
+ULTRA_TEST(aMaskedSuffixBehindRecutDuplicatesCannotCompleteAnItem) {
+    // The short caller's 18 bytes and a 28-byte message precede the last item.
+    auto tracker = ReceiptTracker::make(std::array{46U, 180U});
+    CHECK(tracker.has_value());
+    if (!tracker) return;
+    ArqSender tx(2);
+    ArqReceiver rx;
+    queueBytes(tx, 180, 152);
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{0, 1}));
+    CHECK(rx.receive(0, tx.piece(0)));
+    tx.onNoAck();
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{0, 1}));
+    tx.onNoAck();
+    CHECK(tx.recut(50, 6));
+    const std::vector<std::uint16_t> recut{2, 3, 4, 5, 2, 3};
+    CHECK(tx.nextBurst() == recut);
+    CHECK(rx.receiveIn(tx.epoch(), 5, tx.piece(5)));  // staged without the rebase
+    CHECK(std::ranges::equal(answer(tx, rx, *tracker), std::array{46U}));
+    CHECK(tracker->prefix() == 152 && tx.openEpochs() == 2);
+    checkRelease(tx, rx);
+
+    CHECK(tx.nextBurst() == recut);
+    CHECK(rx.adopt(tx.epoch(), tx.origin(), 16));
+    CHECK(rx.receiveIn(tx.epoch(), 2, tx.piece(2)));
+    const auto gap = rx.ack(kNoRung, wire::DriveAdvice::Hold);
+    CHECK(gap.group == 3 && gap.frame_mask == 4);  // seq 5, beyond the hole at seqs 3 and 4
+    CHECK(answer(tx, rx, *tracker).empty());
+    CHECK(tx.newlyAcked().size() == 2 && tx.newlyAcked().back().offset == 150 &&
+          tx.newlyAcked().back().length == 30);
+    CHECK(tracker->prefix() == 152 && tracker->received() == 1);
+    checkRelease(tx, rx);
+    checkGapAdoption(tx, rx, *tracker);
+
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{3, 4, 3, 4, 3, 4}));
+    CHECK(rx.receiveIn(tx.epoch(), 3, tx.piece(3)));
+    CHECK(rx.receiveIn(tx.epoch(), 4, tx.piece(4)));
+    CHECK(std::ranges::equal(answer(tx, rx, *tracker), std::array{180U}));
+    CHECK(tx.newlyAcked().size() == 2 && tx.newlyReleased().size() == 3);
+    checkRelease(tx, rx);
+    CHECK(tx.done() && tracker->prefix() == 180 && tracker->received() == 2);
 }
 
 // A delayed ACK in the first epoch is a real claim. The sender already re-cut those
@@ -163,7 +240,8 @@ ULTRA_TEST(twoEpochsClaimingTheSameBytesGiveOneReceipt) {
     CHECK((tx.nextBurst() == std::vector<std::uint16_t>{0, 1}));
     CHECK(rx.receive(0, tx.piece(0)));
     tx.onNoAck();
-    CHECK(tracker->acknowledge(tx.newlyAcked()).empty());
+    CHECK(tx.newlyAcked().empty() && tx.newlyReleased().empty());
+    CHECK(tracker->acknowledge(tx.newlyReleased()).empty());
     CHECK(tx.recut(4, 4));
     CHECK((tx.nextBurst() == std::vector<std::uint16_t>{2, 3, 4, 5}));
     CHECK(std::ranges::equal(answer(tx, rx, *tracker), std::array{8U}));
@@ -196,9 +274,41 @@ ULTRA_TEST(aCloseWithACompleteGroupClaimsNoMoreBytes) {
     auto close = rx.ack(kNoRung, wire::DriveAdvice::Hold);
     close.type = wire::AckType::Close;
     CHECK(close.group == 2 && !tx.onAck(close));
-    CHECK(tx.newlyAcked().empty());
-    CHECK(tracker->acknowledge(tx.newlyAcked()).empty());
+    CHECK(tx.newlyAcked().empty() && tx.newlyReleased().empty());
+    CHECK(tracker->acknowledge(tx.newlyReleased()).empty());
     CHECK(!tx.done() && tracker->prefix() == 8 && tracker->received() == 1);
+}
+
+ULTRA_TEST(aDuplicateMissOrRefusedAnswerCannotReplayARelease) {
+    auto tracker = ReceiptTracker::make(std::array{8U, 16U, 24U, 32U});
+    CHECK(tracker.has_value());
+    if (!tracker) return;
+    ArqSender tx(1);
+    ArqReceiver rx;
+    queueBytes(tx, 32);
+    const auto deliver = [&tx, &rx, &receipts = *tracker](std::uint16_t seq) {
+        CHECK((tx.nextBurst() == std::vector<std::uint16_t>{seq}));
+        CHECK(rx.receive(seq, tx.piece(seq)));
+        CHECK(answer(tx, rx, receipts).size() == 1);
+        checkRelease(tx, rx);
+    };
+    deliver(0);
+    CHECK(!tx.onAck(rx.ack(kNoRung, wire::DriveAdvice::Hold)));  // closed window
+    CHECK(tx.newlyAcked().empty() && tx.newlyReleased().empty());
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{1}));
+    CHECK(answer(tx, rx, *tracker).empty());  // same word in a live window
+    CHECK(tx.newlyAcked().empty() && tx.newlyReleased().empty());
+    deliver(1);
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{2}));
+    tx.onNoAck();
+    CHECK(tx.newlyAcked().empty() && tx.newlyReleased().empty());
+    deliver(2);
+    CHECK((tx.nextBurst() == std::vector<std::uint16_t>{3}));
+    auto refused = rx.ack(kNoRung, wire::DriveAdvice::Hold);
+    refused.frame_mask = 1;  // bit zero claims the next missing seq
+    CHECK(!tx.onAck(refused));
+    CHECK(tx.newlyAcked().empty() && tx.newlyReleased().empty());
+    CHECK(tracker->prefix() == 24 && tracker->received() == 3);
 }
 
 }  // namespace ultra::link
