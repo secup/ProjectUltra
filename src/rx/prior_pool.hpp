@@ -4,12 +4,15 @@
 // OFDM frame's leave-one-out evidence on the prior ladder (phy::choosePrior), kept while the
 // channel's second-order statistics may be taken as the same, so a frame's choice rests on the
 // call's earlier frames as well as its own. One pool per call and geometry: every sender-receiver
-// pair is its own path, and a pool never passes to another call or to a monitored one.
+// pair is its own path, and a pool never passes to another call or to a monitored one. The path's
+// CFO across bursts is the call's too (sync::CfoTracker: what a chirpless burst is read at), kept
+// beside it and dropped with it.
 
 #include <cstddef>
 #include <deque>
 
 #include "phy/ofdm_prior_choice.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::rx {
@@ -38,6 +41,8 @@ class PriorPool {
     phy::PriorEvidence before(double at) const;
     // A frame's evidence at `at` (stream samples).
     void add(double at, const phy::PriorEvidence& frame);
+    sync::CfoTracker& cfo() { return cfo_; }
+    const sync::CfoTracker& cfo() const { return cfo_; }
 
    private:
     struct Frame {
@@ -47,6 +52,7 @@ class PriorPool {
 
     PriorPath path_;
     std::deque<Frame> frames_;
+    sync::CfoTracker cfo_;
 };
 
 }  // namespace ultra::rx

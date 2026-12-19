@@ -1,7 +1,8 @@
 # The test runner's selection (tests/check.hpp, tests/test_main.cpp) on its fixture: two regular
 # tests and an isolated one between them. Bare, every test runs once; --shard runs the regular
 # tests only, each in exactly one of a run's shards; --isolated NAME... runs the isolated test only
-# and fails unless the names are exactly the isolated tests registered; --only runs a named test,
+# and fails unless the names are exactly the isolated tests registered. --check-isolated checks
+# the same list without running anything. --only runs a named test,
 # isolated or not, and fails on an unknown name; a malformed shard is a usage error.
 
 # Runs the fixture with ARGN, requires exit code `code` and appends its output to `out_var`.
@@ -46,6 +47,13 @@ run(1 regular --isolated isolatedBetween regularFirst)
 run(1 swapped --isolated noSuchTest)
 # Listed twice: fails.
 run(1 twice --isolated isolatedBetween isolatedBetween)
+# A split job checks the complete registry once and leaves execution to --only jobs.
+run(0 checked --check-isolated isolatedBetween)
+run(1 checked --check-isolated)
+run(1 checked --check-isolated isolatedBetween regularFirst)
+run(1 checked --check-isolated noSuchTest)
+run(1 checked --check-isolated isolatedBetween isolatedBetween)
+expect("--check-isolated" "${checked}" 0 0 0)
 run(0 named --only isolatedBetween)
 expect("--only isolatedBetween" "${named}" 0 1 0)
 run(1 unknown --only noSuchTest)

@@ -11,6 +11,7 @@
 #include "rx/analytic_design.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
+#include "rx/ofdm_burst_decoder.hpp"
 #include "sync/chirp_level.hpp"
 
 namespace ultra::rx {
@@ -47,7 +48,8 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
       detector_(geometry, kFalseSweepsPerHour, max_report_lag),
       analytic_(kReceiverAnalytic, kSampleRateHz),
       keep_(0),
-      detection_span_(0) {
+      detection_span_(0),
+      formats_(std::make_shared<FormatCache>()) {
     std::stable_sort(shapes_.begin(), shapes_.end(),
                      [](const RobustShape& a, const RobustShape& b) {
                          return frameSamples(a) < frameSamples(b);
@@ -112,6 +114,8 @@ SampleTime RobustReceiver::decidedThrough() const {
     SampleTime through = undetectedFrom();
     for (const Candidate& candidate : candidates_)
         through = std::min(through, candidate.chirp.start);
+    for (const ChirplessBurst& burst : chirpless_)
+        through = std::min(through, burst.pendingFrom());
     return through;
 }
 
@@ -132,6 +136,7 @@ void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& ev
         if (historyEnd() % kStepSamples != 0) continue;
         takeChirps();
         std::erase_if(candidates_, [&](Candidate& c) { return advanceClosing(c, false, events); });
+        advanceChirpless(false, events);
         trimHistory();
     }
 }
@@ -145,6 +150,8 @@ void RobustReceiver::finish(std::vector<RxEvent>& events) {
     for (Candidate& candidate : candidates_)
         advanceClosing(candidate, true, events);
     candidates_.clear();
+    advanceChirpless(true, events);
+    chirpless_.clear();
 }
 
 void RobustReceiver::takeChirps() {
@@ -187,6 +194,7 @@ bool RobustReceiver::advanceClosing(Candidate& candidate, bool ended,
     const bool done = advance(candidate, ended, events);
     if (done && events.size() > before) {
         events.back().last = true;
+        if (candidate.ofdm) events.back().path_cfo = candidate.ofdm->pathCfo();  // taught by now
         // Only a burst proven its shape ages that shape's holds (Codex on #140): a chirp whose
         // frame decoded as a control frame, or that nothing decoded under, carried no copy anyone
         // can count on.
@@ -377,6 +385,8 @@ void RobustReceiver::trimHistory() {
         oldest =
             std::min(oldest, candidate.ofdm && candidate.first_decided ? candidate.ofdm->keepFrom()
                                                                        : candidate.chirp.start);
+    for (const ChirplessBurst& burst : chirpless_)
+        oldest = std::min(oldest, burst.keepFrom());
     const SampleTime drop = oldest - history_start_;
     if (drop < keep_) return;
     history_.erase(history_.begin(), history_.begin() + static_cast<std::ptrdiff_t>(drop));

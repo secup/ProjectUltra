@@ -24,7 +24,14 @@
 
 namespace ultra::rx {
 
-// Where an ACK may start: its first sample in the stream between `from` and `to`, both included.
+// A run of an ACK's possible starts: stream samples `from` to `to`, both included.
+struct AckStarts {
+    SampleTime from;
+    SampleTime to;
+};
+
+// Where an ACK may start: its first sample in the stream between `from` and `to`, both included,
+// or in `late`.
 struct AckWindow {
     SampleTime from;
     SampleTime to;
@@ -36,6 +43,12 @@ struct AckWindow {
     // link's for the acknowledged burst's rung. The search and the decode take only this length.
     // No default, as the fields above: a window must name its code.
     fec::CodeSpec code;
+    // A second interval, starting after `from`: a burst may end before the window its receiver
+    // reads to, which then answers at the window's end (a short transfer's tail whose descriptor
+    // it lost, link.md). One window: its bounds count both intervals' starts, the gap between them
+    // is never searched, and it has one event. The late interval is searched once the first's
+    // decision failed; intervals whose starts meet are searched as one.
+    std::optional<AckStarts> late{};
 };
 
 // The window's outcome: the block, or the best timing the search found and what it read there.
@@ -47,7 +60,9 @@ struct AckEvent {
     double carrier_snr_db = 0.0;       // the word's signal over its noise per bin; -inf: none
     fec::DecodeOutcome outcome{};
     bool early = false;        // decided before the window's latest, at a sync's word end
+    bool late = false;         // timed in the late interval, past every start of the first
     std::size_t attempts = 0;  // the window's decodes, this one included
+    SampleTime end = 0;        // decoded: one past the last tone, on the same clock as start
 };
 
 class AckReceiver {
@@ -64,7 +79,8 @@ class AckReceiver {
     void expect(AckWindow window);
 
     // The next audio, as the sound card delivered it. The window's event comes in the push that
-    // takes the stream to the latest ACK's end (`to` plus its length) plus decisionLag(), or
+    // takes the stream to the latest ACK's end (`to` plus its length; the late interval's `to`
+    // when the first interval's decision failed) plus decisionLag(), or
     // sooner: to the end of a word whose sync clears what noise alone reaches in the window, plus
     // decisionLag() (no later than the latest's), if the block at the timing up to it checks. The
     // same whatever the pushes' sizes.
@@ -99,6 +115,8 @@ class AckReceiver {
     };
 
     void takeShape(fec::CodeSpec code);
+    void openScan(SampleTime from, SampleTime to, std::size_t other, std::size_t attempts);
+    std::optional<AckEvent> search(const AckWindow& window);
     SampleTime startOf(std::size_t start) const;
     void readArrived();
     std::optional<AckEvent> advance(const AckWindow& window);
@@ -128,6 +146,8 @@ class AckReceiver {
     dsp::Fft fft_;
     phy::Fsk16Demodulator demodulator_;
     std::optional<AckWindow> window_;
+    std::optional<AckStarts> late_;  // the window's late interval, while its first is searched
+    SampleTime late_after_ = 0;      // an event timed past this is the late interval's
     Scan scan_;
     std::vector<dsp::Complex> history_;  // analytic output, the first at stream history_start_
     SampleTime history_start_ = 0;

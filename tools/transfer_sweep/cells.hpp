@@ -23,8 +23,8 @@ std::optional<Refusal> configureCells(Plan& plan, const Options& options);
 // Materialize the planned level once for this seed, before running either station.
 TransferCell onSeed(const TransferCell& cell, std::uint64_t seed);
 
-// Whole calls' own rules: each SNR within SPEC's matrix both ways, no two cells alike, an OFDM
-// rung. A call's ceilings are at the highest SNR its data path reaches (its script's top).
+// Whole calls require SNRs within SPEC's matrix both ways, distinct cells and a valid start.
+// A call's ceilings are at the highest SNR its data path reaches (its script's top).
 std::optional<Refusal> callCellsRefusal(const std::vector<TransferCell>& cells);
 std::optional<Ceilings> ceilingsOf(const TransferCell& cell);
 

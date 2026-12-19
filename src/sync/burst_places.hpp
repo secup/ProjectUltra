@@ -37,5 +37,9 @@ std::size_t anchorSamples(const ChirpGeometry& anchor);
 // `descriptor_samples` (phy::frameSamples of the descriptor's shape, or 0 without one).
 OfdmBurstPlaces ofdmBurstPlaces(const phy::OfdmShape& member, std::size_t members,
                                 std::size_t descriptor_samples);
+// The same burst without its anchor (S7, a chirpless burst: link.md, The anchor): the descriptor
+// first, offsets from its first sample. rx finds it by its LTS pair (LtsSearch).
+OfdmBurstPlaces ofdmChirplessPlaces(const phy::OfdmShape& member, std::size_t members,
+                                    std::size_t descriptor_samples);
 
 }  // namespace ultra::sync
