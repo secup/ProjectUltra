@@ -38,8 +38,10 @@ void StationCore::Impl::enterClosing() {
     // The hang-up's step on this station's clock is that instant on the air: no capture latency.
     closing_until = step_from + kClosingLifetime;
     data_rx->closeCall();
-    for (AckJob& ack : acks_due)
+    for (AckJob& ack : acks_due) {
         ack.word.type = wire::AckType::Close;
+        ack.word.anchor_optional = false;
+    }
     calls->hangUp();
     calls->retimeDisconnect(kHeldJob);
 }

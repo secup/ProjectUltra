@@ -14,6 +14,11 @@
 
 namespace ultra::sweep {
 
+struct StudyCall;
+
+// A caller can miss the short answer and connect again via the full exchange.
+DataSetup auditedSetup(const StudyCall& setup, bool connected, bool received);
+
 struct AuditRadios {
     RadioLog sender;
     RadioLog receiver;

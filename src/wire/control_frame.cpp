@@ -116,6 +116,7 @@ void packAnswer(const auto& f, Writer& w) {
 void packFields(const Connect& f, Writer& w) {
     w.callsign(f.caller);
     packRequest(f, w);
+    w.u16(f.payload_bytes);
 }
 
 void packFields(const ConnectAck& f, Writer& w) {
@@ -126,6 +127,7 @@ void packFields(const ConnectAck& f, Writer& w) {
 void packFields(const ShortConnect& f, Writer& w) {
     packRequest(f, w);
     w.byte(static_cast<std::uint8_t>(f.answer_code));
+    w.u16(f.payload_bytes);
 }
 
 void packFields(const ShortConnectAck& f, Writer& w) {
@@ -204,6 +206,7 @@ std::optional<FrameBody> parseConnect(Reader& r) {
     Connect f{};
     if (!caller || !readRequest(r, f)) return std::nullopt;
     f.caller = *caller;
+    f.payload_bytes = r.u16();
     return f;
 }
 
@@ -216,9 +219,10 @@ std::optional<FrameBody> parseConnectAck(Reader& r) {
 }
 
 std::optional<FrameBody> parseShortConnect(Reader& r) {
-    ShortConnect f;  // readRequest supplies the common fields, the next byte supplies the code.
+    ShortConnect f{0, kNoRung, 0, 0, ControlCode::Bits224};
     if (!readRequest(r, f)) return std::nullopt;
     f.answer_code = static_cast<ControlCode>(r.byte());
+    f.payload_bytes = r.u16();
     return f;
 }
 
@@ -334,10 +338,7 @@ bool validShortCall(const ControlFrame& frame) {
 }
 
 std::size_t controlContentBytes(const FrameBody& body) {
-    const bool long_frame = std::holds_alternative<Connect>(body) ||
-                            std::holds_alternative<ConnectAck>(body) ||
-                            std::holds_alternative<Ident>(body);
-    return long_frame ? kLongContentBytes : kShortContentBytes;
+    return body.index() <= kLastLongKind ? kLongContentBytes : kShortContentBytes;
 }
 
 void packControl(const ControlFrame& frame, std::span<std::uint8_t> out) {

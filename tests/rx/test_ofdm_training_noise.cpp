@@ -46,11 +46,8 @@ constexpr std::uint16_t kSeed = 1308;
 constexpr double kSnrDb = -5.281818181818181;  // 500 Hz development grid, 3 kHz reference
 constexpr double kPeak = 0.025;                // leave room for noise at negative SNR
 constexpr double kDialHz = 7.3;                // off the carrier grid
-std::uint32_t callKey() {
-    return wire::dataKey(wire::pairKey({1}, {2}), 11);
-}
 
-std::vector<std::uint8_t> block(const fec::Codec& codec) {
+std::vector<std::uint8_t> block(const fec::Codec& codec, std::uint32_t key) {
     sim::Random random(kSeed);
     std::vector<std::uint8_t> info(codec.spec().info_bits / 8);
     std::vector<std::uint8_t> content(wire::contentBytes(info.size()));
@@ -59,14 +56,12 @@ std::vector<std::uint8_t> block(const fec::Codec& codec) {
         byte = static_cast<std::uint8_t>(random.uniform() * 256.);
     wire::packData({.seq = kSeed, .offset = 0, .epoch_rebase = false, .move_epoch = 0}, payload,
                    content);
-    wire::sealInfoBlock(content, callKey(), info);
+    wire::sealInfoBlock(content, key, info);
     return info;
 }
 
-std::optional<tx::OfdmFrameOnAir> send(const phy::OfdmTables& tables, const fec::Codec& codec,
-                                       std::span<const std::uint8_t> info) {
-    std::vector<std::uint8_t> air(codec.spec().air_bits / 8);
-    codec.encode(info, air);
+std::optional<tx::OfdmFrameOnAir> send(const phy::OfdmTables& tables,
+                                       std::span<const std::uint8_t> air) {
     const auto clip = tx::ofdmClip(kBand, kData);
     const auto taps = tx::bandFilterTaps(tx::ofdmBand(kBand, sync::ofdmChirp(kBand)));
     if (!clip || !taps) return std::nullopt;
@@ -135,14 +130,14 @@ double referencePower(const phy::OfdmTables& tables, const phy::OfdmCells& quiet
     return total / static_cast<double>(kBand.carriers);
 }
 
-OfdmDecision decode(const phy::OfdmTables& tables, fec::Codec& codec, const Reception& pair) {
+OfdmDecision decode(const phy::OfdmTables& tables, fec::Codec& codec, const Reception& pair,
+                    std::uint32_t key) {
     const OfdmOrigin origin{.first = pair.first,
                             .stride = static_cast<double>(phy::symbolSamples(kBand)),
                             .chirp_cfo_hz = kDialHz,
                             .phantom_bound_hz = sync::phantomBoundHz(sync::ofdmChirp(kBand))};
     phy::OfdmFrontEnd front(kBand);
     const OfdmCandidate candidate{.tables = &tables, .codec = &codec};
-    const std::uint32_t key = callKey();
     const auto accepts = [&key](std::span<const std::uint8_t> block, const fec::CodeSpec&) {
         return wire::infoBlockAccepts(block, &key);
     };
@@ -208,32 +203,14 @@ void checkResiduals(const phy::OfdmTables& tables, const phy::OfdmCells& cells,
     CHECK(phy::bitInformation(llrs) == decision.bit_information);
 }
 
-ULTRA_TEST(aHighTrainingNoiseDrawKeepsTheNarrowDataChannel) {
-    const auto data = ofdmDataShape(kBand, kData);
-    CHECK(data.has_value());
-    if (!data) return;
-    fec::Codec codec(data->code);
-    const auto tables = phy::ofdmTables(data->shape);
-    const auto info = block(codec);
-    const double sigma = sim::noiseSigmaForSnr(kSnrDb, kPeak);
-    const auto frame = send(tables, codec, info);
-    CHECK(frame.has_value());
-    if (!frame) return;
-    const auto pair = receive(*frame, sigma);
-    const auto decision = decode(tables, codec, pair);
-    CHECK(decision.accepted == 0);
-    CHECK(decision.info == info);
-    CHECK(decision.read_cfo_hz == kDialHz);
-    CHECK(decision.decode == OfdmDecode::Primary);
-    CHECK(decision.fec_attempts == 1);
-    CHECK(decision.outcome.iterations <= 5);  // the reference decode takes five iterations
-
+void checkGrid(const phy::OfdmTables& tables, const Reception& pair, double sigma,
+               const OfdmDecision& decision) {
     const phy::OfdmGridRead grid{.first = pair.first,
                                  .stride = static_cast<double>(phy::symbolSamples(kBand)),
                                  .cfo_hz = kDialHz,
                                  .backoff = static_cast<double>(phy::defaultOfdmAdvance(kBand))};
     phy::OfdmFrontEnd front(kBand);
-    const auto symbols = phy::kLtsSymbols + phy::dataSymbols(data->shape);
+    const auto symbols = phy::kLtsSymbols + phy::dataSymbols(tables.shape);
     phy::OfdmCells cells, quiet;
     front.read(grid, pair.heard, symbols, cells);
     front.read(grid, pair.quiet, symbols, quiet);
@@ -257,6 +234,50 @@ ULTRA_TEST(aHighTrainingNoiseDrawKeepsTheNarrowDataChannel) {
     replay.prior = choice.chosen;
     replay.fit = choice.fit;
     checkResiduals(tables, cells, replay, decision);
+}
+
+struct Readout {
+    std::uint32_t air_crc;
+    int iterations;
+};
+
+std::optional<Readout> checkFrame(std::uint32_t key) {
+    const auto data = ofdmDataShape(kBand, kData);
+    CHECK(data.has_value());
+    if (!data) return std::nullopt;
+    fec::Codec codec(data->code);
+    const auto tables = phy::ofdmTables(data->shape);
+    const auto info = block(codec, key);
+    std::vector<std::uint8_t> air(codec.spec().air_bits / 8);
+    codec.encode(info, air);
+    const double sigma = sim::noiseSigmaForSnr(kSnrDb, kPeak);
+    const auto frame = send(tables, air);
+    CHECK(frame.has_value());
+    if (!frame) return std::nullopt;
+    const auto pair = receive(*frame, sigma);
+    const auto decision = decode(tables, codec, pair, key);
+    CHECK(decision.accepted == 0);
+    CHECK(decision.info == info);
+    CHECK(decision.read_cfo_hz == kDialHz);
+    CHECK(decision.decode == OfdmDecode::Primary);
+    CHECK(decision.fec_attempts == 1);
+    checkGrid(tables, pair, sigma, decision);
+    return Readout{wire::crc32c(air), decision.outcome.iterations};
+}
+
+ULTRA_TEST(aHighTrainingNoiseDrawKeepsTheNarrowDataChannel) {
+    // Reference DATA key for wire format 1, pair (1, 2), call 11. The CRC influences
+    // the coded symbols, clipping and iteration count. Pin the exact air bits too.
+    constexpr std::uint32_t kReferenceDataKey = 0xFA6F4AEDU;
+    const auto reference = checkFrame(kReferenceDataKey);
+    CHECK(reference.has_value());
+    if (!reference) return;
+    CHECK(reference->air_crc == 0xB10FB09DU);
+    CHECK(reference->iterations <= 5);
+}
+
+ULTRA_TEST(theCurrentWireDataFrameDecodesOnTheSameHighTrainingDraw) {
+    CHECK(checkFrame(wire::dataKey(wire::pairKey({1}, {2}), 11)).has_value());
 }
 
 }  // namespace

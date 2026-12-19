@@ -13,7 +13,7 @@ audio: base miniaudio
 sim: base dsp
 tx: base dsp phy sync fec wire
 rx: base dsp sync phy fec wire
-link: base wire rx tx
+link: base wire rx tx miniz
 rate: base phy rx
 session: base wire rx tx link rate
 engine: base audio sync phy fec wire tx rx link rate session

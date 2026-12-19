@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -18,29 +17,11 @@
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/station_core.hpp"
-#include "engine/station_impl.hpp"
+#include "receiver_gate.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
 
 namespace ultra::engine {
-
-// Test-only scheduling of a fresh station's real loops. Control runs normally. The receiver
-// either stays off or waits for the first queued period before its simulated preemption.
-struct ReceiverGate {
-    static void startControl(StationCore& core) {
-        auto& s = *core.impl_;
-        s.control_thread = std::thread([&s] { s.controlLoop(); });
-    }
-
-    static void delayReceiver(StationCore& core, std::chrono::duration<double> delay) {
-        auto& s = *core.impl_;
-        s.receiver_thread = std::thread([&s, delay] {
-            s.rx_wake.wait(0, std::memory_order_acquire);
-            std::this_thread::sleep_for(delay);
-            s.receiverLoop();
-        });
-    }
-};
 
 namespace {
 

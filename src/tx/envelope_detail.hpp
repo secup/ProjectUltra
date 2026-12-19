@@ -40,10 +40,13 @@ PeakRead localPeakRead(std::span<const std::complex<double>> z, const std::vecto
 inline constexpr std::ptrdiff_t kInterpolationHalf = 16;
 
 // The join pass reads each stretch's analytic signal on its own: the stretch and kJoinReadGuard
-// samples of the burst on each side (docs/design/tx.md, Phase correction to test: 24,576 fits
-// inside each neighbouring wideband member). The analytic transform's kernel falls as 1/(pi d), so
-// audio farther than the guard moves the read by at most its prefix sums' range over pi times the
-// guard (tx.md, What a local read can certify); a stream can read no farther.
+// samples of the burst on each side. The kernel falls as 1/(pi d), so audio past the guard moves
+// the read by at most B / (pi kJoinReadGuard) a side, B the burst's prefix-sum range
+// (spreadDesign): 1.1e-3 of the PEP both sides at wideband's measured 44, less at 500 Hz, whose
+// band lies farther from DC. That is accuracy, not safety: an inexact read costs a run or a stop,
+// never a release over the PEP, which ReleaseBound::append refuses as B is tracked
+// (release_bound.cpp). The guard fits inside a neighbouring member of either geometry, so a join
+// reads only its neighbours (tx.md, Streaming is on, item 7).
 inline constexpr std::size_t kJoinReadGuard = 24576;
 
 // The analytic signal of audio[start, start + length), read on that span and kJoinReadGuard

@@ -5,9 +5,9 @@
 // core it releases to the key-down's audio. Before each render it checks the deadline: if the
 // card could reach the end of the released audio before that render and a margin are done, it
 // appends the stream's armed stop and closes the audio instead. The stop is precomputed, so
-// appending it costs nothing: the card never finds a sample missing. Until the key-down is handed
-// to Playout (commit) nothing is on the air: a head that misses its deadline is reported instead
-// (missedStart), and its owner moves the burst's start (replan).
+// appending it costs nothing. If the callback still runs out, its report ends this pump.
+// Until Playout takes the key-down (commit), a head that misses its deadline is reported
+// (missedStart) so its owner can move the start (replan).
 
 #include <atomic>
 #include <cstddef>
@@ -43,10 +43,17 @@ struct PumpTiming {
     SampleTime period;
 };
 
+// The part of a fully rendered burst left for speculative frames, in card samples.
+struct AheadTime {
+    SampleTime from;
+    SampleTime until;
+    SampleTime frame_bound;
+};
+
 class BurstPump {
    public:
-    // `audio` (the key-down's, its lead-in already published) outlives the pump: Playout owns it
-    // until its report comes back, which is after the pump closed it. `card`, under Threads, is
+    // Playout owns `audio` after submission. Return it to the pump via retire() before the
+    // report releases the buffer if the pump is still active. `card`, under Threads, is
     // the station's card position (its period's start); null Inline, where the pump models its
     // render time at timing.frame_cost a frame.
     // `stopping`, under Threads, ends a harness's stalled render when the station stops (the card
@@ -68,6 +75,10 @@ class BurstPump {
     void replan(audio::KeyDownAudio* audio, SampleTime audio_start);
     // The key-down is Playout's from here: a missed deadline stops the burst.
     void commit() { committed_ = true; }
+    // A report for another key-down has no effect. A matching report ends all further appends.
+    void retire(const audio::KeyDownReport& report, SampleTime now);
+    // No speculation before the last core, after an early stop, or once Playout has finished.
+    std::optional<AheadTime> aheadTime(SampleTime now) const;
     bool done() const { return done_; }
     const tx::OfdmJobFeed& feed() const { return feed_; }
     bool stopped() const { return stopped_; }
