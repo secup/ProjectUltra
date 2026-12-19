@@ -39,6 +39,7 @@ OfdmJobFrames ofdmJobFrames(const TxJob& job) {
     const std::optional<phy::OfdmShape> shape =
         phy::ofdmShape(phy::ofdmOf(job.band), job.rung, air_bits);
     assert(shape);
+    if (!shape) return {};  // a job tx built: its rung and size always have a shape
     OfdmJobFrames out{.tables = phy::ofdmTables(*shape), .airs = {}};
     out.airs.reserve(job.frames.size());
     for (const TxFrame& frame : job.frames) {
@@ -51,7 +52,8 @@ OfdmJobFrames ofdmJobFrames(const TxJob& job) {
 // An OfdmBurst job's audio (ofdmBurst, or the cache's burst).
 std::vector<float> ofdmBurstAudio(const TxJob& job, double peak, OfdmRenderCache* cache) {
     const OfdmJobFrames f = ofdmJobFrames(job);
-    const OfdmBurstAirs burst_airs{.descriptor = job.descriptor_air, .members = f.airs};
+    const OfdmBurstAirs burst_airs{
+        .descriptor = job.descriptor_air, .members = f.airs, .anchored = job.anchored};
     if (cache != nullptr) return cache->burst(f.tables, job.rung, burst_airs, job.order).samples;
     return ofdmBurst(f.tables, job.rung, burst_airs, job.order, peak).samples;
 }
@@ -75,12 +77,14 @@ OfdmJobFeed::OfdmJobFeed(const TxJob& job, OfdmRenderCache& cache, OfdmJobFrames
       rung_(job.rung),
       airs_(std::move(frames.airs)),
       descriptor_(job.descriptor_air),
+      anchored_(job.anchored),
       order_(job.order),
       band_(job.band),
       cache_(&cache) {
     assert(job.shape == TxShape::OfdmBurst && !job.frames.empty());
     const bool descriptor = !descriptor_.empty();
-    const OfdmBurstLayout layout = ofdmBurstLayout(tables_.shape, airs_.size(), descriptor);
+    const OfdmBurstLayout layout =
+        ofdmBurstLayout(tables_.shape, airs_.size(), descriptor, anchored_);
     // The head carries member 0 when there is no descriptor; the last frame ends at the whole.
     for (std::size_t k = descriptor ? 0 : 1; k <= airs_.size(); ++k)
         frame_ends_.push_back(layout.lead + layout.places.memberStart(k));
@@ -96,7 +100,9 @@ OfdmFrameOnAir OfdmJobFeed::next() {
     assert(!done());
     const std::size_t k = next_++;
     if (k == 0)
-        return cache_->head(tables_, rung_, {.descriptor = descriptor_, .members = airs_}, order_);
+        return cache_->head(tables_, rung_,
+                            {.descriptor = descriptor_, .members = airs_, .anchored = anchored_},
+                            order_);
     // Frame k is member k - 1 after a descriptor's head, member k after a head that carries member
     // 0.
     return cache_->member(tables_, rung_, airs_[descriptor_.empty() ? k : k - 1]);
