@@ -106,15 +106,18 @@ void checkTiming(const Station& a, const Station& b, AckTiming ack, const Statio
     const bool late = decision_path == Decision::Late;
     CHECK(ack.at <= full);
     CHECK(decision > due);
-    // FrameSent is the exclusive end of the full burst, including the filter's precursor.
-    // Its first sample can be zero. Check the air independently up to the chirp start.
+    // FrameSent is the exclusive end of the burst, including the filter's precursor: the second
+    // carries the 7 frames left, a tail (link.md, The tail), at its own slots. Its first sample
+    // can be zero. Check the air independently up to the chirp start.
     const auto end_of_burst = a.sent_at[2];
-    const auto start = end_of_burst - fullBurstSamples(Band::Wide, kRung);
+    const std::size_t slots = a.data_frames_sent[2];
+    CHECK(slots >= 7 && slots <= dataWindow(Band::Wide, kRung));
+    const auto start = end_of_burst - dataBurstSamples(Band::Wide, kRung, slots);
     const auto keyed = transmissions(a);
     CHECK(keyed.size() >= 3);
     if (keyed.size() >= 3) {
         CHECK(keyed[2].first >= start);
-        CHECK(keyed[2].first <= end_of_burst - chirpToEndSamples(Band::Wide, kRung));
+        CHECK(keyed[2].first <= end_of_burst - chirpToEndSamples(Band::Wide, kRung, slots));
         CHECK(keyed[2].second < end_of_burst);
     }
     CHECK(start >= due);

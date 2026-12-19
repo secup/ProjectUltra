@@ -178,10 +178,10 @@ frames it can accept and which key it uses.
 `session::CallControl` is a pure step machine: no audio, no threads, no clock of its own. The
 engine's control step feeds it and carries out what it asks.
 
-- **In:** `call(peer)`, `hangUp()`, `takeCalls(bool)` from the operator; `heard(Heard)`, each
-  decoded control frame parsed by the engine, with its chirp start; `sent(Sent)`, each
-  `audio::KeyDownReport` as its frame end and hears-again (session may not depend on audio); and
-  `advance(decided_through)`, `rx`'s `decidedThrough()`, the only clock it reads.
+- **Inputs** include the operator's `call(peer, stream_bytes)`, `hangUp()` and `takeCalls(bool)`.
+  The engine passes each decoded control frame and its chirp start to `heard(Heard)`, and the
+  frame end and hears-again from each `audio::KeyDownReport` to `sent(Sent)`. Session has no
+  audio dependency. Its only clock is `rx`'s `decidedThrough()`, via `advance(decided_through)`.
 - **Settings:** the station's callsign, the back-off seed, the attempts per call (6), its own
   deaf-after (Playout's bound, announced in its frames) and the reply slack
   (`kMaxAnswerLateness`, from the engine).
@@ -191,6 +191,25 @@ engine's control step feeds it and carries out what it asks.
   the acceptance decide, so a short Disconnect can be heard in every state.
 - **Deterministic:** the back-off slot comes from a `SplitMix64` seeded by the station, so a
   simulated run replays exactly.
+
+`CallControl::call` returns true when the dial starts and its first job is queued. Only then
+does the engine commit the stream to that call. A busy station ignores the dial and returns
+false. An equal address, a stream beyond `wire::kStreamLimit` or an immediate encoding failure
+returns false and reports CallFailed.
+
+The caller freezes the accepted dial's exact encoded `stream_bytes` before any callsign item.
+Each new dial supplies its own count, defaulting to zero for no known content. A ShortConnect
+with content includes the 18-byte callsign item in `payload_bytes` on every attempt. A stream
+that fits only without the item goes straight to a full call. Connect carries the unprefixed
+count, including on fallback after a lost short frame. Each request saturates its own count
+at 65535 (wire.md, Control frames).
+
+Both ends publish that request's `payload_bytes` in `DataSetup`. Values from 1 through
+65534 give the exact stream length. Zero and 65535 leave the end unknown. The caller
+derives it from the frozen dial and the request type the peer answered.
+The answerer keeps the first accepted count for the sequence across repeated answers.
+A renewed sequence supplies its own count. When calls cross, both setups use the
+higher hash's request even if the lower hash also had data queued.
 
 | State | On | Then |
 | --- | --- | --- |
@@ -269,6 +288,14 @@ answer names no rung of the catalog keeps its own (`kFirstDataRung` when it pick
 then start the call at the named rung. A configured `data_rung` is kNoRung or a rung of the catalog
 (`validStationSettings`).
 
+On both calls the automatic pick is the reference. For an exact nonzero `payload_bytes`,
+`connectRung` compares it with offered rungs that can finish in one burst (link.md, The first
+rung). The engine's `CallSettings::delivery_cost` uses the same frame capacity, effective window,
+tail floor and air lengths as the sender. The caller's announcement is the sender's deaf-after,
+the answerer's rounded announcement the receiver's. Keep the reference on a tie, when the count
+is saturated or unknown, or when there is no geometry to price. Manual choices never enter the
+comparison. A repeated answer keeps the original choice even if the next chirp sounds different.
+
 ## A short call
 
 On by default: one short attempt, then the full Connect series (`engine::StationSettings::
@@ -285,9 +312,11 @@ link, not a gate on the default.
    are disjoint codes (fec's cosets: any call differs from any answer in at least 6 symbols).
 3. **ShortConnect** (caller): a control frame at the named code, CRC under the pair key bound to the
    callee's callsign (a twin of its hash, which answered the signature too, fails it), naming
-   frame 4's code from the answer's reading.
-4. **ShortConnectAck** (callee): at frame 4's code, naming the first DATA rung
-   (`rate::shortAnswerRung` on frame 3's reading). Both are connected.
+   frame 4's code from the answer's reading and carrying the caller's `payload_bytes`.
+4. **ShortConnectAck** (callee): at frame 4's code, naming the first DATA rung: the long call's
+   pick (`connectRung`, rate's `connectPick` on frame 3's chirp SNR) within the ShortConnect's
+   mask, which offers every rung's waveform as the Connect does. A short call starts its DATA on
+   OFDM when the reading allows it. Both are connected.
 
 The callee waits for frame 3 from any caller and still takes a full Connect. A callee that never
 receives frame 3 returns to Idle and identifies to every station. Before retry or fallback the
@@ -295,21 +324,28 @@ caller leaves room for both a missed reply and that possible Ident.
 
 ### Identification
 
-No callsign rides the short frames. The caller keys an Ident after frame 4, ahead of its first
-DATA burst, and a received file is delivered only once the peer has proven its callsign (Connect,
-ConnectAck or Ident). The callee keys **no DATA ACK** before that: the ACK is the caller's proof
-that its Ident was heard. A caller whose data turn goes unanswered before any ACK keys the Ident
-again ahead of the next burst (once per turn); the first heard ACK confirms it. A lost Ident
-therefore costs one turn, never a file reported sent and held unidentified at the other end
-(Codex on 6f27f098); a caller whose Ident never gets through ends on its data limits, a failure
-it reports.
+Connect and ConnectAck each carry their sender's callsign. The short frames carry neither.
+A received file is delivered only once the peer has proven its callsign.
+
+- **Short call with content.** A nonzero ShortConnect count sets `DataSetup::callsign_item` at
+  both ends on every rung. The caller identifies at stream offset zero (link.md, The stream).
+  DATA retries carry the item while it is due, without a separate initial or repeated Ident.
+  The callee holds DATA provisional and withholds its ACK until the engine parses the required
+  item and `identifyCaller(generation, caller)` accepts it. Session checks the live answer's
+  setup generation, the caller's hash and any full name already known. A repeated proof of the
+  same name succeeds and counts once. A public Ident can constrain that name but cannot release
+  provisional DATA. A conflicting item fails the call.
+- **Short call with zero announced bytes.** The caller keys a public Ident after frame 4.
+  The callee withholds DATA ACKs until it hears that Ident. An unanswered turn before the first
+  ACK keys the Ident again ahead of the next burst. The first heard ACK confirms the Ident.
 
 **At the end of a contact** every station that keyed since its callsign was last on the air names
-itself before it leaves the frequency. Signatures, short frames, DATA and ACKs carry no callsign;
-a Connect, a ConnectAck and an Ident do. Session reads that from the reports, in air order (the
-engine reports its DATA and ACK key-downs, `keyedWithoutCallsign`). The Ident names both ends
+itself before it leaves the frequency. A whole Connect, ConnectAck or Ident clears the closing
+duty. Signatures, short frames, DATA (including the first callsign item) and ACKs leave it due.
+Session reads the reports in air order, with the engine reporting DATA and ACK key-downs via
+`keyedWithoutCallsign`. The Ident names both ends
 ("VE2ABC TO W1AW") once known and is public (wire.md, An Ident is public). Frame 3 gives
-the callee the caller's address. If the caller's Ident is lost, the callee still addresses
+the callee the caller's address. If the caller's name is lost, the callee still addresses
 its Ident to that hash and leaves the peer name empty. Only a callee without the address
 identifies to every station. Session checks the sender against the full peer callsign once
 known, and any named recipient against its own callsign. A conflicting Ident cannot refresh

@@ -324,12 +324,33 @@ connect_sweep_exits(connect_sweep_timeout_counts 3 --snr-db -12 --seeds 1 --time
 connect_sweep_exits(connect_sweep_good_unjudged 3 --snr-db -8 --fading good --seeds 1 --require 1
                     --require-judged 1)
 
+# The same chirpless W2 recording at each reply-window end.
+add_executable(s7_placement s7_placement/main.cpp s7_placement/record.cpp s7_placement/receive.cpp
+               s7_placement/score.cpp s7_placement/self_test.cpp sync_cost/cpu.cpp
+               sweep_common/options.cpp)
+target_include_directories(s7_placement PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(s7_placement PRIVATE ultra_rx ultra_sim ultra_tx)
+ultra_apply_standards(s7_placement)
+add_test(NAME s7_placement_self_test COMMAND s7_placement --self-test)
+add_test(NAME s7_placement_csv
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/s7_placement/test_outcomes.py
+                 $<TARGET_FILE:s7_placement>)
+# The short comparison in CI. The complete transmitter grid is run before a placement study.
+add_executable(test_s7_placement_render ../tests/test_main.cpp
+                                       ../tests/tools/test_s7_placement_render.cpp
+                                       s7_placement/record.cpp)
+target_include_directories(test_s7_placement_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+                                                           ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(test_s7_placement_render PRIVATE ultra_rx ultra_sim ultra_tx)
+ultra_apply_standards(test_s7_placement_render)
+add_test(NAME s7_placement_render COMMAND test_s7_placement_render --only placementMatchesTheStream)
+
 # The cost of finding an OFDM frame, measured against the same samples with known timing.
 add_executable(sync_cost sync_cost/main.cpp sync_cost/report.cpp sync_cost/self_test.cpp
                          sync_cost/trial.cpp sync_cost/statistics.cpp sync_cost/cpu.cpp
                          sync_cost/noise.cpp sweep_common/options.cpp)
 target_include_directories(sync_cost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(sync_cost PRIVATE ultra_rx ultra_sim ultra_tx)
+target_link_libraries(sync_cost PRIVATE ultra_rx ultra_sim ultra_tx ultra_link)
 ultra_apply_standards(sync_cost)
 add_test(NAME sync_cost_self_test COMMAND sync_cost --self-test)
 function(sync_cost_expect name code pattern)
@@ -351,12 +372,45 @@ sync_cost_expect(noise_duration 2 "usage: sync_cost" --rung 5 --snr-db 40 --tx-c
                  --noise-seconds 108001)
 sync_cost_expect(noise_exposure 0 "Noise only: 1 s, pairs 0 .*Zero pairs, Poisson one-sided 95% upper 10784.63618/h"
                  --rung 5 --snr-db 40 --tx-clip off --fading awgn --frames 1 --noise-seconds 1)
+# S7's chirpless arm: the frame after a reply window of noise, found by its LTS pair.
+sync_cost_expect(structure_clean 0 "acquired [|] 1/1 .*handed [|] 1/1"
+                 --rung 5 --snr-db 40 --tx-clip station --fading awgn --frames 1
+                 --acquire structure --prior-error-hz 2)
+sync_cost_expect(chirp_prior_error 2 "usage: sync_cost" --rung 5 --snr-db 40 --tx-clip off
+                 --prior-error-hz 2)
 sync_cost_expect(output_error 1 "sync_cost:" --rung 5 --snr-db 1 --tx-clip off
                  --frames 1 --outcomes ${CMAKE_CURRENT_BINARY_DIR})
 
 add_test(NAME sync_cost_csv
          COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/sync_cost/test_outcomes.py
                  $<TARGET_FILE:sync_cost>)
+
+# lts_null: S7's false-candidate study, reply windows of one scene searched as rx searches them.
+add_executable(lts_null lts_null/main.cpp lts_null/window.cpp sweep_common/options.cpp)
+target_include_directories(lts_null PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(lts_null PRIVATE ultra_rx ultra_sim ultra_link)
+ultra_apply_standards(lts_null)
+add_executable(test_lts_null ../tests/test_main.cpp ../tests/tools/test_lts_null.cpp
+                             lts_null/window.cpp)
+target_include_directories(test_lts_null PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(test_lts_null PRIVATE ultra_rx ultra_sim ultra_tx ultra_link)
+ultra_apply_standards(test_lts_null)
+add_test(NAME lts_null_counts COMMAND test_lts_null)
+function(lts_null_expect name code pattern)
+  string(JOIN "|" args ${ARGN})
+  add_test(NAME lts_null_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:lts_null> "-DARGS=${args}"
+                   -DEXIT=${code} "-DPATTERN=${pattern}"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+endfunction()
+lts_null_expect(no_seed 2 "usage: lts_null" --windows 1)
+lts_null_expect(no_windows 2 "usage: lts_null" --seed 1 --windows 0)
+lts_null_expect(unknown_scene 2 "usage: lts_null" --seed 1 --scene tone)
+lts_null_expect(output_error 1 "lts_null: cannot open" --seed 1 --windows 1
+                --outcomes ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME lts_null_report
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/lts_null/test_summarize.py
+                 $<TARGET_FILE:lts_null>)
 
 # station_live: one station on a real sound card. CI has no card: it checks the command line.
 add_executable(station_live station_live/main.cpp station_live/plan.cpp station_live/self_test.cpp)
@@ -458,8 +512,11 @@ transfer_sweep_refuses(a_fade_and_a_script "--slow-fade replaces" --snr-db 3
                        --slow-fade 3:60 --level-ba 1:2)
 transfer_sweep_refuses(a_repeated_burst "--wish BURST" --snr-db 3 --wish 1:4,1:5)
 transfer_sweep_refuses(a_robust_wish "--wish BURST" --snr-db 3 --wish 1:3)
+transfer_sweep_refuses(an_ofdm_window_of_0 "--ofdm-window N" --snr-db 3 --ofdm-window 0)
+transfer_sweep_refuses(a_fractional_ofdm_window "--ofdm-window N" --snr-db 3 --ofdm-window 7.5)
 # Without --arm each is refused: the markdown rows are A to B at one SNR, with no script.
-foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0 slow-fade:3:60 wish:1:4)
+foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0 slow-fade:3:60 wish:1:4
+                      ofdm-window:8)
   string(REPLACE ":" ";" fields ${option})
   list(POP_FRONT fields key)
   string(JOIN ":" value ${fields})
@@ -485,30 +542,58 @@ add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_ac
 target_include_directories(test_transfer_sweep PRIVATE ${CMAKE_SOURCE_DIR}/tests)
 target_link_libraries(test_transfer_sweep PRIVATE transfer_sweep_calls)
 ultra_apply_standards(test_transfer_sweep)
-set(transfer_sweep_call_timeout 600)
-if(ULTRA_SANITIZE OR ULTRA_TSAN OR ULTRA_SANITIZER_SIZED)
-  target_compile_definitions(test_transfer_sweep PRIVATE ULTRA_SANITIZER_SIZED=1)
-  # MSVC AddressSanitizer takes over 600 s for the four calls in series.
-  set(transfer_sweep_call_timeout 1200)
-endif()
 add_test(NAME transfer_sweep_accounting COMMAND test_transfer_sweep --shard 0/1)
 set_tests_properties(transfer_sweep_accounting PROPERTIES PROCESSORS 5 TIMEOUT 60)
-add_test(NAME transfer_sweep_swapped_call
-         COMMAND test_transfer_sweep --isolated theFileGoesFromBToAWhenBSends
-                 aScriptedClimbReachesTheReceiverWhenBSends theHoldArmsFirstAckCommandsNothing
-                 aStoppedBurstKeepsItsSequenceNumbersAcrossARecut)
-set_tests_properties(transfer_sweep_swapped_call PROPERTIES SKIP_RETURN_CODE 77
-                     TIMEOUT ${transfer_sweep_call_timeout})
-# Split by fixture so each sanitizer job has its own hang bound. All comparisons
-# share a single pair of real sweeps inside WholeCalls.
-foreach(suite IN ITEMS SweepPlan SweepPaths SweepAudit WholeCalls)
+
+set(sweep_isolated theFileGoesFromBToAWhenBSends aWholeCallTracksTheShortHandshakeAndItsFallback
+                   aShortCallAuditsTheWeatherBulletinAndItsRawControl
+                   aScriptedClimbReachesTheReceiverWhenBSends theHoldArmsFirstAckCommandsNothing
+                   aStoppedBurstKeepsItsSequenceNumbersAcrossARecut)
+set(whole_calls_py "${CMAKE_SOURCE_DIR}/tests/tools/test_whole_calls.py")
+set(sweep_plan SweepPlan)
+if(ULTRA_SANITIZE OR ULTRA_TSAN OR ULTRA_SANITIZER_SIZED)
+  target_compile_definitions(test_transfer_sweep PRIVATE ULTRA_SANITIZER_SIZED=1)
+  # Three live cases together took 1,082 s under ASan. Give each the hang bound,
+  # and check the complete isolated registry even for a filtered CTest run.
+  add_test(NAME transfer_sweep_swapped_call_registry
+           COMMAND test_transfer_sweep --check-isolated ${sweep_isolated})
+  set_tests_properties(transfer_sweep_swapped_call_registry PROPERTIES
+                       FIXTURES_SETUP sweep_registry TIMEOUT 60)
+  foreach(name IN LISTS sweep_isolated)
+    add_test(NAME transfer_sweep_swapped_call_${name} COMMAND test_transfer_sweep --only ${name})
+    set_tests_properties(transfer_sweep_swapped_call_${name} PROPERTIES
+                         FIXTURES_REQUIRED sweep_registry SKIP_RETURN_CODE 77 TIMEOUT 1200)
+  endforeach()
+
+  # SweepPlan exceeds 180 s together, but each method has an independent directory.
+  # Use unittest's own selection so newly added methods get a job too.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${whole_calls_py}"
+               "${CMAKE_SOURCE_DIR}/tests/tools/whole_call_fixtures.py")
+  execute_process(COMMAND "${Python3_EXECUTABLE}" -I -B "${whole_calls_py}" --list-plan
+                  OUTPUT_VARIABLE sweep_plan OUTPUT_STRIP_TRAILING_WHITESPACE
+                  COMMAND_ERROR_IS_FATAL ANY)
+  if(NOT sweep_plan)
+    message(FATAL_ERROR "SweepPlan has no test methods")
+  endif()
+else()
+  add_test(NAME transfer_sweep_swapped_call COMMAND test_transfer_sweep --isolated ${sweep_isolated})
+  set_tests_properties(transfer_sweep_swapped_call PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+endif()
+# All comparisons inside WholeCalls share a single pair of real sweeps.
+foreach(suite IN ITEMS ${sweep_plan} SweepPaths SweepAudit WholeCalls)
   add_test(NAME transfer_sweep_whole_calls_${suite}
-           COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_whole_calls.py
+           COMMAND ${Python3_EXECUTABLE} -I -B "${whole_calls_py}"
                    $<TARGET_FILE:transfer_sweep> ${suite})
   set_tests_properties(transfer_sweep_whole_calls_${suite} PROPERTIES PROCESSORS 2 TIMEOUT 180)
 endforeach()
 add_test(NAME transfer_sweep_paired_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
+add_test(NAME transfer_sweep_window_study
+         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_window_study.py)
+foreach(study IN ITEMS s5a s5a_report first_air start_study)
+  add_test(NAME transfer_sweep_${study}
+           COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_${study}.py)
+endforeach()
 # The Pi render timing's merge refuses an incomplete run (docs/study/pi_timing, Codex on #351).
 add_test(NAME pi_render_merge
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/docs/study/pi_timing/render/test_merge.py)

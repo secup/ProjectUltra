@@ -28,10 +28,12 @@ ULTRA_TEST(aChannelSnapshotKeepsOnlyEarlierFramesWithinOneMinute) {
     // The sample clock of a frame recovered between two stream samples.
     constexpr double kFirst = 0.25;
     constexpr double kEdge = kFirst + kMinute;
+    constexpr double kNext = kEdge + 1.0;
 
     pool.add(kFirst, frameAtDelayStep(0));
-    pool.add(kFirst + 2.0, frameAtDelayStep(1));
+    pool.add(kFirst + 1.0, frameAtDelayStep(1));
     pool.add(kEdge, frameAtDelayStep(2));
+    CHECK(pool.size() == 3);
 
     // A snapshot for an earlier probe cannot see later reads.
     CHECK(pool.before(kFirst).delay.frames == 0.0);
@@ -43,13 +45,21 @@ ULTRA_TEST(aChannelSnapshotKeepsOnlyEarlierFramesWithinOneMinute) {
     CHECK(edge.doppler[2].frames == 0.0);
 
     // Expiry also applies between commits, while the path has been quiet.
-    const auto later = pool.before(kEdge + 1.0);
-    CHECK(later.delay.frames == 2.0);
-    CHECK(later.doppler[0].frames == 0.0);
-    CHECK(later.doppler[1].frames == 1.0);
-    CHECK(later.doppler[2].frames == 1.0);
+    const auto check_next = [](const phy::PriorEvidence& next) {
+        CHECK(next.delay.frames == 2.0);
+        CHECK(next.doppler[0].frames == 0.0);
+        CHECK(next.doppler[1].frames == 1.0);
+        CHECK(next.doppler[2].frames == 1.0);
+    };
+    check_next(pool.before(kNext));
 
-    constexpr double kReturn = kEdge + kMinute + 1.0;
+    // Adding at the same instant prunes only the first frame. Its neighbour is exactly
+    // one minute old, and the new frame cannot contribute to its own snapshot.
+    pool.add(kNext, frameAtDelayStep(0));
+    CHECK(pool.size() == 3);
+    check_next(pool.before(kNext));
+
+    constexpr double kReturn = kNext + kMinute + 1.0;
     CHECK(pool.before(kReturn).delay.frames == 0.0);
     pool.add(kReturn, frameAtDelayStep(0));
     CHECK(pool.size() == 1);

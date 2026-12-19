@@ -13,11 +13,13 @@
 
 namespace ultra::engine {
 
-namespace {}  // namespace
-
 void StationCore::Impl::trace(CallTrace record) {
+    traceFor(record, data_generation.value_or(0));
+}
+
+void StationCore::Impl::traceFor(CallTrace record, std::uint32_t generation) {
     if (!traces || trace_finished) return;
-    record.call = data_generation.value_or(0);
+    record.call = generation;
     if (traces->pushSome(std::span<const CallTrace>(&record, 1)) == 0)
         trace_overflowed.store(true, std::memory_order_relaxed);
 }
@@ -31,25 +33,51 @@ void StationCore::Impl::traceSpan(const KeyedJob& job, const audio::KeyDownRepor
     record.begin = report.frame_start;
     record.scheduled = report.scheduled_start;
     record.at = report.frame_end;
-    trace(record);
+    if (job.kind == KeyedJob::Kind::Control)
+        trace(record);
+    else
+        traceFor(record, job.generation);
 }
 
-// A DATA burst's report (its turn was just opened) or an ACK's.
-void StationCore::Impl::traceKeyDown(const KeyedJob& job, const audio::KeyDownReport& report) {
-    if (!traces || job.generation != data_generation) return;
-    if (job.kind == KeyedJob::Kind::Ack) {
-        CallTrace sent{};
-        sent.kind = TraceKind::AckSent;
-        sent.at = report.frame_end;
-        sent.rx_burst = job.rx_burst;
-        sent.word = job.word;
-        sent.word_set = true;
-        trace(sent);
+void StationCore::Impl::traceAck(const KeyedJob& job, const audio::KeyDownReport& report) {
+    CallTrace sent{};
+    sent.kind = TraceKind::AckSent;
+    sent.at = report.frame_end;
+    sent.rx_burst = job.rx_burst;
+    sent.word = job.word;
+    sent.word_set = true;
+    traceFor(sent, job.generation);
+}
+
+void StationCore::Impl::traceCancelled(std::uint32_t generation, std::uint32_t turn,
+                                       SampleTime at) {
+    CallTrace verdict{};
+    verdict.kind = TraceKind::AckDisposition;
+    verdict.turn = turn;
+    verdict.at = at;
+    verdict.disposition = TraceDisposition::Cancelled;
+    traceFor(verdict, generation);
+}
+
+// A reported burst already has a turn. For one still playing, preserve its plan until the
+// report supplies the actual frame times. Neither case keeps the sender alive.
+void StationCore::Impl::traceRetirement() {
+    if (!traces || trace_finished || !data_tx || !data_generation) return;
+    if (open_turn) {
+        traceCancelled(*data_generation, *open_turn, step_from);
         return;
     }
-    if (job.kind != KeyedJob::Kind::Data || !data_tx || !open_turn) return;
-    const std::uint32_t turn = *open_turn;
-    const DataSender::SentBurst& burst = data_tx->lastBurst();
+    if (!data_tx->awaitingEnd()) return;
+    for (KeyedJob& job : keyed) {
+        if (job.kind == KeyedJob::Kind::Data && job.generation == data_generation)
+            job.retired = data_tx->lastBurst();
+    }
+}
+
+void StationCore::Impl::traceBurst(const DataSender::SentBurst& burst,
+                                   const audio::KeyDownReport& report, std::uint32_t generation,
+                                   std::uint32_t turn) {
+    if (!traces || trace_finished) return;
     CallTrace record{};
     record.kind = TraceKind::DataKeyDown;
     record.turn = turn;
@@ -58,8 +86,9 @@ void StationCore::Impl::traceKeyDown(const KeyedJob& job, const audio::KeyDownRe
     record.rung = burst.rung;
     record.epoch = burst.epoch;
     record.flag = burst.descriptor;
+    record.anchor = burst.anchor;
     record.count = static_cast<std::uint16_t>(burst.slots.size());
-    trace(record);
+    traceFor(record, generation);
     for (std::size_t i = 0; i < burst.slots.size(); ++i) {
         CallTrace member{};
         member.kind = TraceKind::Member;
@@ -70,7 +99,7 @@ void StationCore::Impl::traceKeyDown(const KeyedJob& job, const audio::KeyDownRe
         member.offset = burst.slots[i].offset;
         member.length = burst.slots[i].length;
         member.flag = burst.slots[i].repeat;
-        trace(member);
+        traceFor(member, generation);
     }
 }
 

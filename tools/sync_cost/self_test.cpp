@@ -9,6 +9,7 @@
 #include "sync_cost/report.hpp"
 #include "sync_cost/statistics.hpp"
 #include "sync_cost/trial.hpp"
+#include "tx/ofdm_burst.hpp"
 #include "wire/info_block.hpp"
 
 namespace ultra::synccost {
@@ -313,6 +314,27 @@ void pairedFloor() {
           "a fourth loss at seed index 400 must not change the registered verdict");
 }
 
+// S7 Poor, exact prior, station waveform (#357). At 20 dB these eight of the 200 transmissions
+// starting at seed 78321 were missed with a resolved first path and the maximum one sample past D.
+void poorAtTheWindowEnd() {
+    const Rung rung = *rungOfCode({7});
+    const Setup setup{.rung = rung,
+                      .geometry = phy::kWideOfdm,
+                      .fading = sim::kItuPoor,
+                      .control = tx::ofdmAirSettings(phy::kWideOfdm, rung.code, 1.0).control,
+                      .order = sync::ChirpOrder::DownUp,
+                      .dial_hz = 7.3,
+                      .clock_ppm = 0.0,
+                      .acquire = Acquire::Structure,
+                      .station = true};
+    Runner runner(setup);
+    for (const auto seed : {78339U, 78351U, 78433U, 78436U, 78442U, 78466U, 78489U, 78492U}) {
+        const Trial trial = runner.run(seed, 20.0);
+        check(trial.handed.result == Result::Success && trial.acquired.result == Result::Success,
+              "Poor exact-prior arrival at the window end");
+    }
+}
+
 // CP128 wideband development records, 48 dB, 200 histories per order.
 // Keep the orders separate even when their seed numbers coincide.
 void developmentFloors() {
@@ -343,6 +365,7 @@ int selfTest() {
     floorLimits();
     pairedFloor();
     developmentFloors();
+    poorAtTheWindowEnd();
     pairedShift();
     censoredTail();
     plateau();

@@ -10,8 +10,10 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "base/splitmix64.hpp"
+#include "link/callsign_item.hpp"
 #include "link/turn_timing.hpp"
 #include "tx/control_tx.hpp"
+#include "wire/data_frame.hpp"
 
 namespace ultra::session {
 
@@ -59,6 +61,8 @@ void CallControl::endExchange() {
     deadline_.reset();
     retry_at_.reset();
     connect_end_.reset();
+    stream_bytes_ = 0;
+    accepted_bytes_ = 0;
     endShort();
     last_peer_start_ = -1;
     identified_ = false;
@@ -66,30 +70,33 @@ void CallControl::endExchange() {
     setup_.reset();  // a setup not yet taken belongs to the exchange that ended
 }
 
-void CallControl::call(const wire::Callsign& peer) {
-    if (state_ != CallState::Idle) return;
+bool CallControl::call(const wire::Callsign& peer, std::size_t stream_bytes) {
+    if (state_ != CallState::Idle) return false;
     const auto address = wire::hashCallsign(peer);
-    if (address == me_) {
+    if (address == me_ || stream_bytes > wire::kStreamLimit) {
         // Even two distinct callsigns can have the same address. Refuse before taking a
         // sequence number or disturbing the previous call's closing identification.
         events_.push_back(
             CallEvent{CallEventKind::CallFailed, address, 0, configuredRung(), std::nullopt});
-        return;
+        return false;
     }
     endExchange();
     state_ = CallState::Calling;
     peer_ = address;
     called_ = peer;
+    stream_bytes_ = stream_bytes;
     peer_callsign_ = peer;
     callee_key_ = wire::callsignKey(peer);
     drawSeq();
     attempt_ = 0;
     short_attempt_ = 0;
     emit(CallEventKind::Calling);
-    if (settings_.short_attempts > 0)
+    if (settings_.short_attempts > 0 &&
+        stream_bytes <= wire::kStreamLimit - link::kCallsignItemBytes)
         sendCallSignature(0);
     else
         sendConnect(0);
+    return state_ == CallState::Calling;  // encoding failure returns to Idle
 }
 
 void CallControl::hangUp() {
@@ -126,6 +133,7 @@ void CallControl::sendConnect(SampleTime not_before) {
     connect.waveform_mask = catalogWaveformMask();  // every rung's waveform: a call has no type
     connect.forced_rung = settings_.data_rung;      // kNoRung: the answerer picks
     connect.deaf_after_ms = deafMs(settings_.deaf_after);
+    connect.payload_bytes = wire::announcedPayloadBytes(stream_bytes_);
     ++attempt_;
     queue(ControlJob::Connect, {connect}, not_before);
 }
@@ -150,7 +158,11 @@ void CallControl::onIdent(const Heard& heard) {
     const auto& proof = std::get<wire::Ident>(heard.frame.body);
     if (peer_callsign_ && proof.station != *peer_callsign_) return;
     if (proof.peer && *proof.peer != settings_.me) return;
-    identify(proof.station);
+    // A public name constrains a required callsign item. Only the item releases provisional DATA.
+    if (short_ == ShortStep::Accepting && callsign_item_)
+        peer_callsign_ = proof.station;
+    else
+        identify(proof.station);
     last_peer_start_ = std::max(last_peer_start_, heard.start);
 }
 
@@ -184,25 +196,27 @@ void CallControl::onConnect(const Heard& heard) {
     // exchange's latest frame from it.
     const bool renewed = answering && from_peer && heard.start > last_peer_start_;
     // A caller that receives no rung of the catalog cannot be served: no answer.
-    const std::uint8_t offered = std::get<wire::Connect>(frame.body).waveform_mask;
-    if ((!idle_call && !crossed && !renewed) || !mostRobustHeld(offered)) return;
+    const auto& request = std::get<wire::Connect>(frame.body);
+    if ((!idle_call && !crossed && !renewed) || !mostRobustHeld(request.waveform_mask)) return;
     // A renewed call ends the session the operator saw open.
     if (renewed && state_ == CallState::Connected) emit(CallEventKind::Disconnected);
     endExchange();
     becomeAnswerer();
     peer_ = frame.from;
     seq_ = frame.seq;
-    notePeer(heard, std::get<wire::Connect>(frame.body).deaf_after_ms);
-    identify(std::get<wire::Connect>(frame.body).caller);  // a Connect carries it
-    first_rung_ = connectRung(heard, offered);  // once a call: a repeated answer repeats it
-    queueAck();
+    notePeer(heard, request.deaf_after_ms);
+    identify(request.caller);
+    accepted_bytes_ = request.payload_bytes;
+    first_rung_ =
+        connectRung(heard, request.waveform_mask, request.forced_rung, request.payload_bytes);
+    queueAck();  // the rung is picked once a call: a repeated answer repeats it
 }
 
 // This station answers a call to it: the call's frames are sealed to its own callsign.
 void CallControl::becomeAnswerer() {
     state_ = CallState::Answered;
     called_.reset();
-    peer_callsign_.reset();  // a short call's caller names itself only in its Ident
+    peer_callsign_.reset();  // a short call's caller names itself after frame 4
     callee_key_ = own_key_;
 }
 
@@ -268,13 +282,14 @@ void CallControl::onConnectAck(const Heard& heard) {
     const wire::ConnectAck& ack = std::get<wire::ConnectAck>(frame.body);
     if (ack.answerer != called_) return;
     // The call is answered: a retry waiting for its slot, or queued, is dropped.
+    const auto bytes = wire::announcedPayloadBytes(stream_bytes_);
     endExchange();
     notePeer(heard, ack.deaf_after_ms);
     // The answer's rung; an answer naming none of the catalog's leaves this station's.
     first_rung_ = rungOfCode(ack.rung) != nullptr ? ack.rung : configuredRung();
     identify(ack.answerer);  // a ConnectAck carries the answerer's callsign
     state_ = CallState::Connected;
-    publishSetup(CallRole::Caller);
+    publishSetup(CallRole::Caller, bytes);
     emit(CallEventKind::Connected);
 }
 
@@ -372,29 +387,6 @@ void CallControl::retimeDisconnect(SampleTime not_before) {
 void CallControl::dropDisconnect() {
     std::erase_if(jobs_, [](const Queued& q) { return q.kind == ControlJob::Disconnect; });
     identifyAtEnd(0);
-}
-
-void CallControl::publishSetup(CallRole role) {
-    if (setup_published_) return;  // a repeated answer, same call
-    setup_published_ = true;
-    setup_ = DataSetup{.role = role,
-                       .peer = peer_,
-                       .seq = seq_,
-                       .generation = exchange_,
-                       .band = settings_.band,
-                       .first_rung = first_rung_,
-                       .deaf_after = announced_,
-                       .peer_deaf_after = peer_deaf_after_,
-                       .peer_free_at = peer_free_at_,
-                       .peer_frame_start = last_peer_start_,
-                       .keys = keys()};
-}
-
-std::optional<CallEvent> CallControl::takeEvent() {
-    if (events_.empty()) return std::nullopt;
-    const CallEvent event = events_.front();
-    events_.pop_front();
-    return event;
 }
 
 }  // namespace ultra::session
