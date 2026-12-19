@@ -74,8 +74,7 @@ RungCode sideFirst(RungCode first, bool ofdm) {
 // The call's full rates (fullRate): the peer sends at its deaf-after, this station acks at its own.
 rate::LadderRate callLadder(const session::DataSetup& setup) {
     return rate::ladderOf([setup](RungCode rung) {
-        return fullRate(setup.band, rung, setup.peer_deaf_after, setup.deaf_after,
-                        setup.ofdm_window_cap);
+        return fullRate(setup.band, rung, setup.peer_deaf_after, setup.deaf_after);
     });
 }
 
@@ -104,9 +103,8 @@ std::optional<RungCode> provenRung(const std::vector<rx::RxEvent>& events,
 }
 
 // Without proof, answer only if every possible sender rung has the same ACK shape.
-const tx::AckShape* ackShapeOf(Band band, std::optional<std::size_t> ofdm_cap,
-                               std::optional<RungCode> proven, RungCode highest) {
-    return proven ? &tx::ackShapeFor(*proven) : unprovenAckShape(band, highest, ofdm_cap);
+const tx::AckShape* ackShapeOf(Band band, std::optional<RungCode> proven, RungCode highest) {
+    return proven ? &tx::ackShapeFor(*proven) : unprovenAckShape(band, highest);
 }
 
 }  // namespace
@@ -117,7 +115,6 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
     : me_(me),
       peer_(setup.peer),
       band_(setup.band),
-      ofdm_window_cap_(setup.ofdm_window_cap),
       control_(session::Acceptance::FromPeer, me, setup.peer, std::nullopt, setup.keys),
       data_key_(wire::dataKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
@@ -126,8 +123,8 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
       // The sender's burst in this station's samples (heardChirpToEnd, engine.md).
       commander_(setup.first_rung,
                  [this](RungCode rung) {
-                     return heardChirpToEnd(band_, rung, burst_members_.value_or(windowAt(rung)),
-                                            burst_clock_ratio_);
+                     const auto members = burst_members_.value_or(dataWindow(band_, rung));
+                     return heardChirpToEnd(band_, rung, members, burst_clock_ratio_);
                  }),
       side_(setup.first_rung),
       rate_(sideFirst(setup.first_rung, false), callLadder(setup)),
@@ -259,7 +256,7 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
     if (!end) return std::nullopt;
     if (proven) settle(*proven, outcome.settled->decoded > 0);
-    const tx::AckShape* shape = ackShapeOf(band_, ofdm_window_cap_, proven, highest);
+    const tx::AckShape* shape = ackShapeOf(band_, proven, highest);
     wish(events, refused, *read_at, proven, outcome);
     side_.commanded(commander_.ackRung());
     if (shape == nullptr) return std::nullopt;
@@ -378,7 +375,7 @@ rx::OfdmBurstExpectation DataReceiver::ofdmBurstExpectation(RungCode rung, bool 
         .descriptor_shape = descriptor.shape,
         .descriptor_code = descriptor.code,
         .settled_rung = rung,
-        .window = windowAt(rung),
+        .window = dataWindow(band_, rung),
         .from = peer_,
         .to = me_,
         .order = mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown,

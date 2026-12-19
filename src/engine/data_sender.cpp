@@ -54,20 +54,19 @@ DataSender::DataSender(const session::DataSetup& setup, wire::StationHash me,
       me_(me),
       peer_(setup.peer),
       band_(setup.band),
-      ofdm_window_cap_(setup.ofdm_window_cap),
       chirpless_floor_db_(chirpless_floor_db) {
     assert(setup.role == session::CallRole::Caller);
     assert(prefix.size() == (setup.callsign_item ? link::kCallsignItemBytes : 0));
     assert(file.bytes.size() <= wire::kStreamLimit - prefix.size());
-    auto rungs = senderRungs(band_, setup.first_rung, ofdm_window_cap_);
+    auto rungs = senderRungs(band_, setup.first_rung);
     for (link::StreamPiece& piece :
          link::cutRun(0, file.bytes, rungs.capacity(setup.first_rung), prefix))
         arq_.push(std::move(piece));
     const link::PeerTiming timing{.my_deaf_after = setup.deaf_after,
                                   .peer_deaf_after = setup.peer_deaf_after};
     turns_ = std::make_unique<link::SenderTurns>(
-        arq_, timing, std::move(rungs), [this](RungCode rung) { return windowAt(rung); },
-        setup.peer_free_at);
+        arq_, timing, std::move(rungs),
+        [band = band_](RungCode rung) { return dataWindow(band, rung); }, setup.peer_free_at);
 }
 
 // The burst's descriptor (wire.md, The descriptor): frames is W, the burst's slot count (every
@@ -183,8 +182,8 @@ std::optional<DataSender::Ahead> DataSender::ahead(std::size_t limit) const {
     // ones kept).
     Ahead out{.rung = rung.code,
               .order = orderOf(turns_->mark()),
-              .descriptor_air =
-                  tx::ofdmDescriptorAir(descriptorOf(rung.code, windowAt(rung.code), code, true)),
+              .descriptor_air = tx::ofdmDescriptorAir(
+                  descriptorOf(rung.code, dataWindow(band_, rung.code), code, true)),
               .frames = {}};
     for (const std::uint16_t seq : turns_->ahead()) {
         if (out.frames.size() == limit) break;
@@ -221,7 +220,7 @@ tx::TxFrame DataSender::frameOf(std::uint16_t seq, const Rung& rung,
 
 SampleTime DataSender::lateBy() const {
     const std::size_t slots = last_burst_.slots.size();
-    const std::size_t window = windowAt(last_burst_.rung);
+    const std::size_t window = dataWindow(band_, last_burst_.rung);
     if (!last_burst_.descriptor || slots >= window) return 0;
     const bool anchored = last_burst_.anchor != TraceAnchor::Omitted;
     return dataBurstSamples(band_, last_burst_.rung, window, anchored) -

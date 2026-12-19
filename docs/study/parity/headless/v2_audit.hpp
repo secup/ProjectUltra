@@ -21,11 +21,11 @@ namespace ultra::parity {
 // and bounds. Refuse a different policy instead of giving it this label.
 inline std::string_view checkedPolicy(const engine::StationSettings& caller,
                                       const engine::StationSettings& peer) {
-    const auto expected = sweep::provisionalOfdmPolicy(std::nullopt);
+    const auto expected = sweep::provisionalOfdmPolicy();
     for (const auto* station : {&caller, &peer}) {
         if (!station->receiver_commands || !station->ofdm_rate ||
-            !station->scripted_ofdm_wishes.empty() || station->ofdm_window_cap ||
-            station->band != Band::Wide || station->data_rung != kNoRung)
+            !station->scripted_ofdm_wishes.empty() || station->band != Band::Wide ||
+            station->data_rung != kNoRung)
             throw std::runtime_error("unexpected v2 station policy");
         const auto& actual = *station->ofdm_rate;
         if (actual.horizon_s != expected.horizon_s || actual.bound != expected.bound ||

@@ -292,7 +292,6 @@ SceneStations stationsOf(const TransferCell& cell, const Scene& scene,
         settings.receiver_commands = cell.receiver_commands;
         if (i == scene.calls.front().callee) settings.scripted_ofdm_wishes = cell.wishes;
         settings.short_attempts = cell.short_attempts.at(callsIn(scene, i) ? 0 : 1);
-        settings.ofdm_window_cap = cell.ofdm_window_cap;
         settings.trace_capacity = kTraceCapacity;
         made.settings.push_back(settings);
         made.stations.push_back(std::make_unique<Station>(settings));

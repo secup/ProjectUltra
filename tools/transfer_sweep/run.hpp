@@ -63,9 +63,6 @@ struct TransferCell {
     // The short calls each station tries (engine::StationSettings::short_attempts): a caller's,
     // then a station that only answers. 0 for both: the full Connect alone.
     std::array<int, 2> short_attempts{};
-    // Both stations' OFDM window cap (engine::StationSettings::ofdm_window_cap, the W
-    // measurement's seam; whole calls' --ofdm-window): none, the geometry's window.
-    std::optional<std::size_t> ofdm_window_cap;
     Contention contention = Contention::None;
     std::optional<SlowFade> slow_fade;  // a whole call's reciprocal level, drawn before the call
     std::vector<engine::ScriptedWish> wishes;  // at the file receiver only

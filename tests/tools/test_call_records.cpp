@@ -126,11 +126,9 @@ ULTRA_TEST(theStationVerdictDoesNotInventAMissingRung) {
 }
 
 // S5a's provisional policy (calls.hpp): one the station accepts, its cost one member's airtime
-// (a full burst's at the call's window, over that window) on every wideband rung, and the same
-// for every direction. A capped window spreads the anchor over fewer members.
+// (a full burst's airtime divided by its window) on every wideband rung and in every direction.
 ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
-    const rate::OfdmRatePolicy policy = provisionalOfdmPolicy(std::nullopt);
-    const rate::OfdmRatePolicy capped = provisionalOfdmPolicy(8);
+    const rate::OfdmRatePolicy policy = provisionalOfdmPolicy();
     engine::StationSettings settings = stationSettings("N0CALL", {}, 1);
     settings.ofdm_rate = policy;
     CHECK(engine::validStationSettings(settings));
@@ -138,12 +136,7 @@ ULTRA_TEST(theProvisionalPolicyIsOneMembersCostAndTheStationTakesIt) {
         const double member_s = secondsFromSamples(engine::fullBurstSamples(Band::Wide, rung)) /
                                 static_cast<double>(engine::dataWindow(Band::Wide, rung));
         CHECK(std::abs(member_s - policy.cost.up_s) < 1e-9);
-        const double capped_s =
-            secondsFromSamples(engine::dataBurstSamples(Band::Wide, rung, 8)) / 8.0;
-        CHECK(std::abs(capped_s - capped.cost.up_s) < 1e-9);
     }
-    CHECK(capped.cost.up_s > policy.cost.up_s);
-    CHECK(provisionalOfdmPolicy(20).cost.up_s == policy.cost.up_s);  // never above the window
     CHECK(policy.cost.down_s == policy.cost.up_s && policy.cost.retry_up_s == policy.cost.up_s);
     CHECK(policy.cost.up_s > 1.0 && policy.cost.up_s < 2.0 && policy.horizon_s == 60.0);
     CHECK(std::ranges::all_of(policy.bound, [](double b) { return b == 0.0; }));

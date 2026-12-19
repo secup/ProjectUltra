@@ -98,8 +98,7 @@ struct DeliveryCost {
 };
 
 // Price a known nonempty stream at rungs.first. Supply the sender's capacity and tail costs,
-// its effective window (1..kMaxWindow, including any cap) and its timing, with the caller as
-// sender.
+// its window (1..kMaxWindow) and its timing, with the caller as sender.
 DeliveryCost deliveryCost(std::size_t stream_bytes, const SenderRungs& rungs, std::size_t window,
                           PeerTiming timing, DeliveryInputs inputs);
 

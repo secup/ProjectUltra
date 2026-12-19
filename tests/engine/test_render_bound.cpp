@@ -17,6 +17,7 @@
 #include "engine/station_pair.hpp"
 #include "link/file_stream.hpp"
 #include "link/turn_timing.hpp"
+#include "link/turns.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "tx/ack_tx.hpp"
@@ -206,21 +207,26 @@ ULTRA_TEST(theLongestVoxLeadInIsHeardAsNothingBothWays) {
 }
 
 // Short OFDM bursts give the receiver less time to release the chirp's control hypotheses.
-// Fill the capped window with distinct members so every length is exercised regardless of the
-// tail copy policy. A late first ACK must fail here even if a retry could deliver the file.
+// Fill the tail with one through five distinct frames and let the caller choose its copies.
+// A late first ACK must fail here even if a retry could deliver the file.
 ULTRA_TEST(shortOfdmBurstsMeetTheReplyWindowAtTheLongestVoxLead) {
     constexpr RungCode kRung{5};
     const std::size_t payload =
         wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kRung)));
-    // Include the five-member reference and every shorter length under study (link.md, The tail).
-    for (std::size_t slots = 1; slots <= 5; ++slots) {
-        auto caller = longestLead(station_pair::ofdmSettingsFor("VE2ABC", 1, kRung));
-        auto peer = longestLead(station_pair::ofdmSettingsFor("W1AW", 2, kRung));
-        caller.ofdm_window_cap = slots;
-        peer.ofdm_window_cap = slots;
+    const auto caller = longestLead(station_pair::ofdmSettingsFor("VE2ABC", 1, kRung));
+    const auto peer = longestLead(station_pair::ofdmSettingsFor("W1AW", 2, kRung));
+    const auto deaf = session::announcedDeafAfter(audio::deafAfterBound(caller.keying, kPeriod));
+    const auto full = dataWindow(Band::Wide, kRung);
+    for (std::size_t frames = 1; frames <= kWideOfdmTailFloor; ++frames) {
         Station a(caller);
         Station b(peer);
-        const auto file = station_pair::fileOf(slots * payload - link::kFileHeaderBytes, 5);
+        const auto file = station_pair::fileOf(frames * payload - link::kFileHeaderBytes, 5);
+        const auto price = link::deliveryCost(
+            frames * payload, senderRungs(Band::Wide, kRung), full, {deaf, deaf},
+            {.full_turn = turnSamples(Band::Wide, kRung, deaf, deaf), .member_loss = 0.0});
+        const auto slots = price.last_slots;
+        CHECK(price.rounds == 1 && slots >= kWideOfdmTailFloor && slots < full);
+        if (frames == 1) CHECK(slots == kWideOfdmTailFloor);
         CHECK(a.core.sendFile(file) && a.core.call(peer.callsign));
         CHECK(station_pair::run(a, b, 300.0) > 0.0);
         std::vector<std::uint8_t> received;
@@ -231,7 +237,6 @@ ULTRA_TEST(shortOfdmBurstsMeetTheReplyWindowAtTheLongestVoxLead) {
         CHECK(a.sent_at.size() == 3 && b.sent_at.size() == 3);
         if (a.sent_at.size() != 3 || b.sent_at.size() != 3) continue;
         CHECK(a.data_frames_sent[1] == slots && a.rungs_sent[1] == kRung);
-        const auto deaf = session::announcedDeafAfter(audio::deafAfterBound(a.keying, kPeriod));
         const auto window = link::replyWindow(a.sent_at[1], deaf);
         const auto start = b.sent_at[1] - tx::ackShapeFor(kRung).rendered_samples;
         CHECK(window.earliest <= start && start <= window.latest);

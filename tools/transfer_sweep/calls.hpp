@@ -57,7 +57,7 @@ std::optional<Refusal> configureCalls(Plan& plan, const Options& options);
 // choice is the largest predicted service with a C/H (about 3 %) hysteresis, nearly free of H.
 // No climb bound: a climb needs a positive mean surplus, as a drop does. Each is replaced by its
 // measurement only where the A/B shows the outcome depends on it.
-rate::OfdmRatePolicy provisionalOfdmPolicy(std::optional<std::size_t> ofdm_window_cap);
+rate::OfdmRatePolicy provisionalOfdmPolicy();
 int measureCalls(const Plan& plan);
 
 }  // namespace ultra::sweep

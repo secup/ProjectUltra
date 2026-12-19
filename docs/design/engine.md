@@ -15,10 +15,9 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
     A queued call to this station's own hash produces `CallFailed` without a transmission.
   - `poll(events)` for `StationEvent`s;
   - `now()`.
-- **`engine/station_settings.hpp`:** `StationSettings`: callsign, transmit peak, keying
-  (`audio::KeyingTiming`), threading, the decode bound `C_max`, and a measurement's
-  `ofdm_window_cap` (every OFDM burst of a call at most that many members, `callWindow`; set on
-  both stations or neither, never an operator setting); `validStationSettings`.
+- **`engine/station_settings.hpp`** holds `StationSettings` and `validStationSettings`.
+  Settings include the callsign, transmit peak, keying (`audio::KeyingTiming`), threading
+  and decode bound `C_max`.
 - **`StationEvent`:** `Calling`, `Connected`, `CallFailed`, `Disconnected`, `FrameHeard`,
   `FrameSent`, and for a transfer `FileSent`, `FileReceived`, `TransferFailed` and `AckHeard`, each
   with its sample time, peer, and the frame's kind (decoded or failed), modulation and
@@ -286,11 +285,10 @@ member within the nominal longest burst (`kMaxBurstSamples`, link.md, Window): t
 least 1. The descriptor's code is the same on both bands (`tx::kDescriptorCode`); its cells
 are the band's geometry's. A station accepts `Band::Wide` alone until a 500 Hz call is built.
 
-For the W measurement (link.md, OFDM bursts), both stations set the same positive
-`StationSettings::ofdm_window_cap`. The engine copies it into `session::DataSetup` for the
-sender and receiver. Their `callWindow` limits the nominal OFDM window to this many members
-and leaves robust windows unchanged. Turn timing, full rates and the ACK decision for an
-unproven burst all take the cap explicitly, with `std::nullopt` for the nominal window.
+Both stations derive the full window from `dataWindow(band, rung)`. The sender, the
+receiver waiting for a lost descriptor, the turn and rate calculations and the ACK decision
+for an unproven burst all use that same length. Wideband OFDM allows up to 13 members.
+A decoded descriptor gives the actual count for a shorter burst (link.md, The tail).
 
 **ACK times** (Codex on #141): link bounds when the rendered ACK audio starts; rx times its sync;
 the burst sender's report is in air time, rx's stream in capture positions (input latency I):
@@ -499,7 +497,8 @@ What that costs:
    callback start, and the measured shifts are exactly `max(0, ceil(R/P)P - key_up)` under PTT and
    VOX. At R = 0 every engine test is unchanged. The longest VOX lead-in the envelope allows
    carries a transfer both ways, robust and OFDM, every ACK answered and no frame failed.
-   The short-burst check fills capped windows of one through five distinct members at rung 5.
+   The short-burst check sends one through five distinct frames at rung 5. The production
+   tail policy chooses the copies and the test checks the announced slot count.
    On a zero-path link it requires a decoded descriptor and a first ACK inside both the sender's
    reply window and the receiver's scheduling envelope. A retry cannot mask a late answer.
 

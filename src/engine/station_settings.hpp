@@ -135,12 +135,6 @@ struct StationSettings {
     // Short calls before the full Connect series (session::CallSettings::short_attempts); 0 keys
     // the full series only (a detector too slow to answer one, or a test of the full exchange).
     int short_attempts = 1;
-    // A measurement's OFDM window (link.md, OFDM bursts: the W measurement): every OFDM burst of
-    // this station's calls holds at most this many members (callWindow), the robust ones as ever.
-    // Both stations of a call set the same: a receiver capped below the sender's bursts refuses
-    // their descriptors and the call dies. A seam for the measurement, never an operator setting
-    // (no settings file, TNC or GUI field); it goes once the geometry takes the measured W.
-    std::optional<std::size_t> ofdm_window_cap;
     // The OFDM rung command at the receiver (docs/design/engine.md, The OFDM rung command): the
     // controller's measured H, C_sr and bound. Absent (the default), the OFDM controller wishes
     // nothing; the sender still steps down on its own and the robust controller still commands
@@ -181,8 +175,7 @@ bool withinAnswerEnvelope(const StationSettings& settings, SampleTime period);
 // decode, so a shorter bound answers late), scripted wishes as validScriptedWishes accepts, and a
 // policy the controller accepts, a render bound not negative and a frame render bound positive, a
 // duty window positive and a duty limit, if any, with its fraction in (0, 1] and its longest
-// positive, and an OFDM window cap, if any, of at least one member. A tool checks before
-// constructing; StationCore asserts it.
+// positive. A tool checks before constructing. StationCore asserts it.
 bool validStationSettings(const StationSettings& settings);
 // Those, an answer within the protocol's envelope for card periods of `period` samples
 // (withinAnswerEnvelope), no keying span negative, and a deaf-after (audio::deafAfterBound) a

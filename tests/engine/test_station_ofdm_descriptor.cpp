@@ -238,7 +238,7 @@ void playFirstBurst(Station& a, Station& b, Air& air, const FirstWindow& window,
 }
 
 // The held Disconnect must clear the latest possible ACK, even when the one B actually
-// keys is prompt. Count from the layout's start to catch a wait for the uncapped W too.
+// keys is prompt. A lost descriptor can hold the receiver through all W places.
 void checkHeldTail(const Station& a, const Station& b, const FirstWindow& window) {
     CHECK(a.count(StationEventKind::Disconnected) == 1);
     CHECK(b.count(StationEventKind::Disconnected) == 1);
@@ -283,7 +283,6 @@ struct Seeds {
 };
 
 constexpr Seeds kSeeds{21, 22, 111, 112, 23};
-constexpr std::size_t kCap = 8;
 
 // The OFDM filter's precursor can begin with exact zeros. Find the first audible
 // period, then count back the PTT audio samples already played, including those
@@ -300,16 +299,12 @@ SampleTime firstLayoutStart(Station& a, Station& b, Air& air, SampleTime meter_w
     return start;
 }
 
-// `cap`: both stations' OFDM window cap (StationSettings::ofdm_window_cap), none by default.
-void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds,
-                     std::optional<std::size_t> cap = std::nullopt) {
+void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds) {
     StationSettings caller = slowToHear("VE2ABC", seeds.caller);
     caller.duty_window = kSecond;
     caller.data_rung = kSettled;
-    caller.ofdm_window_cap = cap;
     StationSettings answerer = ofdmSettingsFor("W1AW", seeds.answerer, kSettled);
     answerer.keying.output_latency = 960;
-    answerer.ofdm_window_cap = cap;
     Station a(caller);
     Station b(answerer);
     Air air{0, seeds.noise_a, seeds.noise_b, 0.014};  // about 20 dB in 3 kHz (test_station_ofdm)
@@ -317,7 +312,7 @@ void checkShortBurst(FirstBurst loss, Seeds seeds = kSeeds,
     const auto shape = rx::ofdmDataShape(phy::kWideOfdm, kSettled);
     CHECK(shape.has_value());
     if (!shape) return;
-    const std::size_t w = cap.value_or(dataWindow(Band::Wide, kSettled));
+    const std::size_t w = dataWindow(Band::Wide, kSettled);
     const auto layout = tx::ofdmBurstLayout(shape->shape, kWideOfdmTailFloor, true);
     const auto full = tx::ofdmBurstLayout(shape->shape, w, true);
     const bool foreign = loss == FirstBurst::OtherEpoch;
@@ -368,21 +363,13 @@ ULTRA_TEST(aLostDescriptorLeavesMembersAtTheSettledRung) {
     checkShortBurst(FirstBurst::LoseDescriptor);
 }
 
-// Under a measurement's window cap a lost descriptor reads the capped W places and is answered
-// from where the capped burst would have ended; the sender hears it there.
-ULTRA_TEST(aLostDescriptorIsAnsweredAtTheCappedWindowsEnd) {
-    CHECK(dataWindow(Band::Wide, kSettled) > kCap);
-    checkShortBurst(FirstBurst::LoseDescriptor, kSeeds, kCap);
-}
-
 ULTRA_TEST(membersAloneCannotMoveTheOfdmEpoch) {
     checkShortBurst(FirstBurst::OtherEpoch);
 }
 
-ULTRA_TEST(aHeldDisconnectClearsTheActualLateAckWithAndWithoutAWindowCap) {
-    CHECK(kWideOfdmTailFloor < kCap && kCap < dataWindow(Band::Wide, kSettled));
+ULTRA_TEST(aHeldDisconnectClearsTheLateAckAfterALostDescriptor) {
+    CHECK(kWideOfdmTailFloor < dataWindow(Band::Wide, kSettled));
     checkShortBurst(FirstBurst::HangUpWithLostDescriptor);
-    checkShortBurst(FirstBurst::HangUpWithLostDescriptor, kSeeds, kCap);
 }
 
 }  // namespace ultra::engine

@@ -88,21 +88,15 @@ rx::ReplyWindow chirplessWindow(Band band, SampleTime ack_end, SampleTime deaf_a
 // fits one member, so the window is at least 1.
 std::size_t dataWindow(Band band, RungCode rung);
 
-// A call's window at `rung`: dataWindow, an OFDM rung's capped at `ofdm_cap` when a measurement
-// sets one (session::DataSetup::ofdm_window_cap; both stations of the call set the same).
-std::size_t callWindow(Band band, RungCode rung, std::optional<std::size_t> ofdm_cap);
-
-// The fewest slots a tail burst at `rung` may carry, in a call whose window there is `window`
-// (link::TailCosts::floor; link.md, The tail): 5 on the wideband OFDM rungs, whose receiver's
-// last verdict meets its answer's deadline from five members (rx.md: four slots missed it by
-// 6,311 samples, five left 54,745); the window elsewhere, so no other burst shortens (a robust
-// burst has no descriptor to announce its count; the 500 Hz geometry's floor is not yet
-// measured). Never above the window.
-std::size_t tailFloor(Band band, RungCode rung, std::size_t window);
+// The minimum tail length is bounded by dataWindow (link.md, The tail). On wideband OFDM
+// four slots miss the receiver's answer deadline by 6,311 samples and five leave 54,745
+// (rx.md). Other bursts fill the window. Robust bursts have no descriptor to announce the
+// count and the 500 Hz floor is unmeasured.
+std::size_t tailFloor(Band band, RungCode rung);
 inline constexpr std::size_t kWideOfdmTailFloor = 5;
 
 // The answerer prices exactly the frame cuts, tail floor and air the caller will use.
-link::SenderRungs senderRungs(Band band, RungCode first, std::optional<std::size_t> ofdm_cap);
+link::SenderRungs senderRungs(Band band, RungCode first);
 
 // A full burst at `rung`: dataBurstSamples at dataWindow.
 SampleTime fullBurstSamples(Band band, RungCode rung);
@@ -116,27 +110,23 @@ rx::BurstExpectation burstExpectation(Band band, RungCode rung);
 std::size_t framesRenderedAhead(SampleTime air, SampleTime frame_render_bound,
                                 std::size_t candidates);
 
-// The ACK shape a burst with no proven rung is answered in: its sender is on `highest` (the
-// commander's highest named rung) or a rung below. Only when every such rung shares one ACK shape
-// and one chirp-to-end (of a full burst in the call's window, callWindow at `ofdm_cap`) does the
-// reply key from the sender's true end in the length it listens for; nullptr otherwise, and the
-// burst goes unanswered (link.md, The reply must fit).
-const tx::AckShape* unprovenAckShape(Band band, RungCode highest,
-                                     std::optional<std::size_t> ofdm_cap);
+// Without proof of the sender's rung, answer only if `highest` and every possible lower
+// rung share both an ACK shape and the same full burst duration from the chirp. Otherwise
+// return nullptr and leave the burst unanswered (link.md, The reply must fit).
+const tx::AckShape* unprovenAckShape(Band band, RungCode highest);
 
 // A turn at `rung`: the burst, then the later of two waits that overlap (Codex on
 // v2-engine-data): the ACK sender ready for the next burst (the data sender's deaf-after and the
 // guard, the rendered ACK, its own deaf-after and the guard), and the data sender's decision (an
 // ACK's sync may start anywhere in its window, so the decision waits for the latest one's end;
 // rx's decision lag, a few ms, is left out). Deaf-afters as announced: `sender` the data sender's,
-// `acker` the ACK sender's. The burst is the call's window's (callWindow at `ofdm_cap`).
+// `acker` the ACK sender's. The burst fills the rung's window.
 SampleTime turnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
-                       SampleTime acker_deaf_after, std::optional<std::size_t> ofdm_cap);
-// A rung's full rate, every rung's on one scale (rate.md, The crossing and the connect pick): the
-// stream bytes a full burst carries (the call's window of frames, callWindow at `ofdm_cap`, each
-// its block's capacity) over one turn, in file bytes per second. Both rate controllers and the
-// connect pick read it, so a robust and an OFDM rung compare without a conversion.
-double fullRate(Band band, RungCode rung, SampleTime sender_deaf_after, SampleTime acker_deaf_after,
-                std::optional<std::size_t> ofdm_cap);
+                       SampleTime acker_deaf_after);
+// The stream bytes in a full window divided by the turn duration in seconds. Both rate
+// controllers and the connect pick compare robust and OFDM rungs on this scale
+// (rate.md, The crossing and the connect pick).
+double fullRate(Band band, RungCode rung, SampleTime sender_deaf_after,
+                SampleTime acker_deaf_after);
 
 }  // namespace ultra::engine

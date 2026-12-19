@@ -3,10 +3,13 @@
 #include <cstdio>
 #include <vector>
 
+#include "base/band.hpp"
+#include "base/rung.hpp"
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "link/file_stream.hpp"
+#include "link/turns.hpp"
 #include "station_pair.hpp"
 
 namespace ultra::engine {
@@ -38,7 +41,6 @@ Transmission sendAutomatically(const Bytes& content, int attempts) {
     auto peer = settingsFor("W1AW", 8);
     caller.data_rung = peer.data_rung = kNoRung;
     caller.short_attempts = peer.short_attempts = attempts;
-    caller.ofdm_window_cap = peer.ofdm_window_cap = 8;
     Station a(caller);
     Station b(peer);
     Air air{0, 71, 72, 0.014};
@@ -55,7 +57,8 @@ Transmission sendAutomatically(const Bytes& content, int attempts) {
         const auto slots = a.data_frames_sent[i];
         if (slots == 0) continue;
         if (result.bursts.empty()) CHECK(a.rungs_sent[i] == first);
-        CHECK(slots <= 8);
+        CHECK(bandCarries(caller.band, a.rungs_sent[i]) &&
+              slots <= dataWindow(caller.band, a.rungs_sent[i]));
         std::printf("DATA rung %u slots %u\n", static_cast<unsigned>(a.rungs_sent[i].value),
                     static_cast<unsigned>(slots));
         result.bursts.push_back(slots);
@@ -66,12 +69,15 @@ Transmission sendAutomatically(const Bytes& content, int attempts) {
 }  // namespace
 
 ULTRA_TEST(theSameByteCountCanNeedOneOrSeveralBurstsOnAnAutomaticCall) {
-    constexpr std::size_t kBytes = 12'288;
+    // The raw body alone fills the largest window. Its header forces another burst.
+    constexpr auto kTop = kOfdmRungCodes.back();
+    const auto bytes = dataWindow(Band::Wide, kTop) * senderRungs(Band::Wide, kTop).capacity(kTop);
     for (const int attempts : {0, 1}) {
-        const auto small = sendAutomatically(Bytes(kBytes, 'A'), attempts);
-        const auto large = sendAutomatically(fileOf(kBytes, 5), attempts);
+        const auto small = sendAutomatically(Bytes(bytes, 'A'), attempts);
+        const auto large = sendAutomatically(fileOf(bytes, 5), attempts);
         CHECK(small.bursts.size() == 1 && small.bursts.front() == kWideOfdmTailFloor);
-        CHECK(large.bursts.size() >= 2 && large.bursts.front() == 8);
+        CHECK(large.bursts.size() >= 2 && isOfdm(large.first) &&
+              large.bursts.front() == dataWindow(Band::Wide, large.first));
         CHECK(small.first != large.first);
     }
 }

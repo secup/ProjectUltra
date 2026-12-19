@@ -131,8 +131,7 @@ void StationCore::Impl::noteControlCfo(SampleTime air_start, double cfo_hz) {
 // measured on the peer frame it rests on. The answerer's expectation holds from the next
 // unconsumed sample: its ConnectAck was just taken, so no DATA can have started yet.
 void StationCore::Impl::installSetups(SampleTime from) {
-    while (std::optional<session::DataSetup> setup = calls->takeSetup()) {
-        setup->ofdm_window_cap = settings.ofdm_window_cap;
+    while (const std::optional<session::DataSetup> setup = calls->takeSetup()) {
         if (closing) endClosing();  // a new call: the closing one is over
         traceRetirement();
         data_tx.reset();

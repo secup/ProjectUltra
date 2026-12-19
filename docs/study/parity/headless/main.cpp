@@ -60,7 +60,7 @@ Case parse(char** argv) {
     cell.timeout_s = static_cast<double>(timeout);
     cell.first_rung = kNoRung;
     cell.short_attempts = {1, 1};
-    cell.ofdm_rate = sweep::provisionalOfdmPolicy(std::nullopt);
+    cell.ofdm_rate = sweep::provisionalOfdmPolicy();
     request.directory = std::filesystem::absolute(argv[9]);
     if (!std::filesystem::create_directory(request.directory))
         throw std::runtime_error("require a new output directory");

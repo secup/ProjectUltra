@@ -1,7 +1,5 @@
-// M5 slice 1 end to end: two StationCores, Inline, over the simulated air of the M3 transfer tests,
-// both given one OFDM data rung (wideband QPSK R1/2, rung 5). A calls B with a file queued; the
-// file goes in OFDM bursts (the anchor chirp, then the members, no descriptor), B answers each
-// from the burst's end, and the call ends.
+// Two inline StationCores over the simulated air, both on wideband QPSK R1/2 (rung 5).
+// B reads A's descriptor and members and answers each burst from its announced end.
 
 #include <algorithm>
 #include <cmath>
@@ -74,8 +72,7 @@ ULTRA_TEST(aFileCrossesInOfdmBursts) {
     CHECK(a.saw(StationEventKind::FileSent) && !a.saw(StationEventKind::TransferFailed));
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
-    // Two bursts of 13 members carry the 20 frames on a clean channel: exactly two ACKs, both
-    // answered (Codex on 52609e15: a slower rung, rung 4's 41 frames, takes at least four turns).
+    // One full window and one tail carry the 20 frames on a clean channel.
     CHECK(a.count(StationEventKind::AckHeard) == 2 && a.answered == 2);
     CHECK(b.saw(StationEventKind::Disconnected) && !b.saw(StationEventKind::TransferFailed));
     CHECK(took > 0.0);
@@ -98,36 +95,34 @@ ULTRA_TEST(aFileCrossesInOfdmBursts) {
     CHECK(members >= 20 && descriptors >= 1);
 }
 
-// A measurement's OFDM window cap on both stations (StationSettings::ofdm_window_cap): the same
-// 20 frames go in bursts of at most 8 members, 8, 8 and a tail, every descriptor B decodes
-// announces at most 8, and the file arrives whole.
-ULTRA_TEST(aCappedOfdmWindowCarriesTheFileInShorterBursts) {
-    constexpr std::size_t kCap = 8;
-    StationSettings caller = ofdmSettingsFor("VE2ABC", 1, kOfdmRung);
-    StationSettings answerer = ofdmSettingsFor("W1AW", 2, kOfdmRung);
-    caller.ofdm_window_cap = kCap;
-    answerer.ofdm_window_cap = kCap;
-    Station a(caller);
-    Station b(answerer);
-    CHECK(callWindow(Band::Wide, kOfdmRung, kCap) == kCap &&
-          dataWindow(Band::Wide, kOfdmRung) > kCap);
+// One byte beyond a full window leaves a single frame for the tail. Both descriptors
+// must report the actual slot counts, including the copies of that last frame.
+ULTRA_TEST(aFullOfdmWindowAndItsShortTailAnnounceTheirActualLengths) {
+    Station a(ofdmSettingsFor("VE2ABC", 1, kOfdmRung));
+    Station b(ofdmSettingsFor("W1AW", 2, kOfdmRung));
+    const auto window = dataWindow(Band::Wide, kOfdmRung);
     const std::size_t payload =
         wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kOfdmRung)));
-    const std::vector<std::uint8_t> file = fileOf(payload * 20 - link::kFileHeaderBytes, 5);
+    const auto file = fileOf(payload * window + 1 - link::kFileHeaderBytes, 5);
     CHECK(a.core.sendFile(file));
     CHECK(a.core.call(callsignOf("W1AW")));
     CHECK(run(a, b, 300.0, 0.014) > 0.0);
     CHECK(b.saw(StationEventKind::FileReceived) && a.saw(StationEventKind::FileSent));
+    CHECK(a.count(StationEventKind::AckHeard) == 2 && a.answered == 2);
+    CHECK(a.failed_why.empty() && b.failed_why.empty());
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
     std::vector<std::uint32_t> bursts;
     for (const std::uint32_t frames : a.data_frames_sent)
         if (frames > 0) bursts.push_back(frames);
-    CHECK(bursts.size() >= 3 && bursts.front() == kCap);
-    CHECK(std::ranges::all_of(bursts, [](std::uint32_t n) { return n <= kCap; }));
+    CHECK(bursts.size() == 2 && bursts.front() == window && bursts.back() == kWideOfdmTailFloor);
+    std::vector<std::uint32_t> announced;
     for (const StationEvent& event : b.frames_heard)
-        if (event.frame_kind == rx::RxEventKind::DescriptorDecoded)
-            CHECK(event.data_frames <= kCap);
+        if (event.frame_kind == rx::RxEventKind::DescriptorDecoded) {
+            CHECK(event.data_rung == kOfdmRung);
+            announced.push_back(event.data_frames);
+        }
+    CHECK(announced == bursts);
 }
 
 // A short call answered on an OFDM rung (session.md, A short call): frame 3 offers every rung's

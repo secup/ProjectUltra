@@ -1099,7 +1099,14 @@ and paired mean differences (automatic minus fixed) with the whole-seed
 bootstrap above. Intervals are per cell. Check losses separately before
 interpreting a speed gain. This report makes no acceptance decision.
 
-#### Comparing OFDM window sizes
+#### Replaying the completed OFDM window study
+
+The [registered decision](https://github.com/secup/ProjectUltra/issues/368#issuecomment-7858371464)
+kept the geometry's 13 members. The current `transfer_sweep` reports the geometry in
+`ofdm_window` and rejects the retired `--ofdm-window` option. The commands below document
+the original experiment. To generate those records, use the study revision
+`7a24d13995b32821272ea0af083e66eef872ca31`. The offline reader still accepts archived
+records from that revision.
 
 Use a fresh output tree per window, with one directory per `transfer_sweep` invocation.
 Keep the exact build SHA, input commands and timing verdict with the run. The CSV records

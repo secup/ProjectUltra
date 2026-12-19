@@ -100,20 +100,16 @@ class SweepPlan(SweepCase):
             labels = {(call["arm"], call["policy"]) for call in csv.DictReader(stream)}
         self.assertEqual(labels, {("hold", row["policy"])})
 
-
-    def test_ofdm_window_caps_both_stations_and_reaches_the_summary(self):
-        for value in ("0", "7.5", "-1", "x"):
-            with self.subTest(window=value):
-                run_arm(self.folder, 2, **{"ofdm-window": value})
-                self.assertFalse(self.folder.exists())
-        # The call's window: the cap, never above the geometry's 13.
-        for cap, window in (("8", "8"), ("20", "13")):
-            root = self.folder.with_name("window" + cap)
-            run_arm(root, arm="commands", **{"ofdm-window": cap})
-            with (root / "summary.csv").open(newline="") as stream:
-                rows = list(csv.DictReader(stream))
-            self.assertTrue(rows)
-            self.assertEqual({row["ofdm_window"] for row in rows}, {window})
+    def test_ofdm_window_follows_the_geometry_on_both_arms(self):
+        for arm in ("hold", "commands"):
+            with self.subTest(arm=arm):
+                root = self.folder.with_name(arm)
+                run_arm(root, 2, arm=arm, **{"ofdm-window": "8"})
+                self.assertFalse(root.exists())
+                run_arm(root, arm=arm)
+                with (root / "summary.csv").open(newline="") as stream:
+                    self.assertEqual({row["ofdm_window"] for row in csv.DictReader(stream)},
+                                     {"13"})
 
 
 class SweepPaths(SweepCase):
@@ -255,7 +251,7 @@ class WholeCalls(unittest.TestCase):
         self.assertEqual(sum(int(cell["worst"]) for cell in cells), 1)
         for cell in cells:
             self.assertEqual(cell["geometry"], "wide")
-            self.assertEqual(cell["ofdm_window"], "13")  # no --ofdm-window: the geometry's
+            self.assertEqual(cell["ofdm_window"], "13")
             self.assertEqual(cell["keying"], "ptt")
             for field in ("dial_hz", "clock_ppm", "mean_bps", "pooled_bps"):
                 self.assertEqual(float(cell[field]), 0, field)
