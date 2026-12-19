@@ -15,7 +15,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from whole_call_fixtures import SweepCase, before_data, delivery, sweep, update_rows  # noqa: E402
 from check_call_pair import transfer_bps  # noqa: E402
 
-run_arm = partial(sweep, Path(sys.argv.pop(1)).resolve())
 CHECKER = Path(__file__).with_name("check_call_pair.py")
 
 
@@ -478,4 +477,9 @@ class WholeCalls(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--list-plan"]:
+        names = unittest.defaultTestLoader.getTestCaseNames(SweepPlan)
+        print(";".join(f"SweepPlan.{name}" for name in names))
+    else:
+        run_arm = partial(sweep, Path(sys.argv.pop(1)).resolve())
+        unittest.main()

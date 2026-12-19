@@ -542,27 +542,47 @@ add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_ac
 target_include_directories(test_transfer_sweep PRIVATE ${CMAKE_SOURCE_DIR}/tests)
 target_link_libraries(test_transfer_sweep PRIVATE transfer_sweep_calls)
 ultra_apply_standards(test_transfer_sweep)
-set(transfer_sweep_call_timeout 600)
-if(ULTRA_SANITIZE OR ULTRA_TSAN OR ULTRA_SANITIZER_SIZED)
-  target_compile_definitions(test_transfer_sweep PRIVATE ULTRA_SANITIZER_SIZED=1)
-  # MSVC AddressSanitizer takes over 600 s for the four calls in series.
-  set(transfer_sweep_call_timeout 1200)
-endif()
 add_test(NAME transfer_sweep_accounting COMMAND test_transfer_sweep --shard 0/1)
 set_tests_properties(transfer_sweep_accounting PROPERTIES PROCESSORS 5 TIMEOUT 60)
-add_test(NAME transfer_sweep_swapped_call
-         COMMAND test_transfer_sweep --isolated theFileGoesFromBToAWhenBSends
-                 aWholeCallTracksTheShortHandshakeAndItsFallback
-                 aShortCallAuditsTheWeatherBulletinAndItsRawControl
-                 aScriptedClimbReachesTheReceiverWhenBSends theHoldArmsFirstAckCommandsNothing
-                 aStoppedBurstKeepsItsSequenceNumbersAcrossARecut)
-set_tests_properties(transfer_sweep_swapped_call PROPERTIES SKIP_RETURN_CODE 77
-                     TIMEOUT ${transfer_sweep_call_timeout})
-# Split by fixture so each sanitizer job has its own hang bound. All comparisons
-# share a single pair of real sweeps inside WholeCalls.
-foreach(suite IN ITEMS SweepPlan SweepPaths SweepAudit WholeCalls)
+
+set(sweep_isolated theFileGoesFromBToAWhenBSends aWholeCallTracksTheShortHandshakeAndItsFallback
+                   aShortCallAuditsTheWeatherBulletinAndItsRawControl
+                   aScriptedClimbReachesTheReceiverWhenBSends theHoldArmsFirstAckCommandsNothing
+                   aStoppedBurstKeepsItsSequenceNumbersAcrossARecut)
+set(whole_calls_py "${CMAKE_SOURCE_DIR}/tests/tools/test_whole_calls.py")
+set(sweep_plan SweepPlan)
+if(ULTRA_SANITIZE OR ULTRA_TSAN OR ULTRA_SANITIZER_SIZED)
+  target_compile_definitions(test_transfer_sweep PRIVATE ULTRA_SANITIZER_SIZED=1)
+  # Three live cases together took 1,082 s under ASan. Give each the hang bound,
+  # and check the complete isolated registry even for a filtered CTest run.
+  add_test(NAME transfer_sweep_swapped_call_registry
+           COMMAND test_transfer_sweep --check-isolated ${sweep_isolated})
+  set_tests_properties(transfer_sweep_swapped_call_registry PROPERTIES
+                       FIXTURES_SETUP sweep_registry TIMEOUT 60)
+  foreach(name IN LISTS sweep_isolated)
+    add_test(NAME transfer_sweep_swapped_call_${name} COMMAND test_transfer_sweep --only ${name})
+    set_tests_properties(transfer_sweep_swapped_call_${name} PROPERTIES
+                         FIXTURES_REQUIRED sweep_registry SKIP_RETURN_CODE 77 TIMEOUT 1200)
+  endforeach()
+
+  # SweepPlan exceeds 180 s together, but each method has an independent directory.
+  # Use unittest's own selection so newly added methods get a job too.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${whole_calls_py}"
+               "${CMAKE_SOURCE_DIR}/tests/tools/whole_call_fixtures.py")
+  execute_process(COMMAND "${Python3_EXECUTABLE}" -I -B "${whole_calls_py}" --list-plan
+                  OUTPUT_VARIABLE sweep_plan OUTPUT_STRIP_TRAILING_WHITESPACE
+                  COMMAND_ERROR_IS_FATAL ANY)
+  if(NOT sweep_plan)
+    message(FATAL_ERROR "SweepPlan has no test methods")
+  endif()
+else()
+  add_test(NAME transfer_sweep_swapped_call COMMAND test_transfer_sweep --isolated ${sweep_isolated})
+  set_tests_properties(transfer_sweep_swapped_call PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+endif()
+# All comparisons inside WholeCalls share a single pair of real sweeps.
+foreach(suite IN ITEMS ${sweep_plan} SweepPaths SweepAudit WholeCalls)
   add_test(NAME transfer_sweep_whole_calls_${suite}
-           COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_whole_calls.py
+           COMMAND ${Python3_EXECUTABLE} -I -B "${whole_calls_py}"
                    $<TARGET_FILE:transfer_sweep> ${suite})
   set_tests_properties(transfer_sweep_whole_calls_${suite} PROPERTIES PROCESSORS 2 TIMEOUT 180)
 endforeach()
