@@ -169,7 +169,7 @@ void DataSender::noteBurst(const link::BurstPlan& plan, const std::optional<phy:
     }
 }
 
-std::optional<DataSender::Ahead> DataSender::ahead() const {
+std::optional<DataSender::Ahead> DataSender::ahead(std::size_t limit) const {
     const Rung& rung = *rungOfCode(turns_->rung());
     if (!isOfdm(rung) || !arq_.awaitingAck()) return std::nullopt;
     const fec::CodeSpec code = rx::ofdmDataCode(rung);
@@ -184,8 +184,10 @@ std::optional<DataSender::Ahead> DataSender::ahead() const {
               .descriptor_air =
                   tx::ofdmDescriptorAir(descriptorOf(rung.code, windowAt(rung.code), code, true)),
               .frames = {}};
-    for (const std::uint16_t seq : turns_->ahead())
+    for (const std::uint16_t seq : turns_->ahead()) {
+        if (out.frames.size() == limit) break;
         out.frames.push_back(frameOf(seq, rung, codec));
+    }
     return out;
 }
 

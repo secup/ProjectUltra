@@ -78,7 +78,8 @@ class DataSender {
         std::vector<std::uint8_t> descriptor_air;
         std::vector<tx::TxFrame> frames;
     };
-    std::optional<Ahead> ahead() const;
+    // Encode at most the members that fit the remaining render budget.
+    std::optional<Ahead> ahead(std::size_t limit = link::kMaxWindow) const;
     // When the next burst may key, if one is due; asking charges nothing.
     std::optional<SampleTime> readyAt() const { return turns_->readyAt(); }
     SampleTime peerFreeAt() const { return turns_->peerFreeAt(); }

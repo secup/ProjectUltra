@@ -3,11 +3,14 @@
 // render ends the burst with its armed stop, so the card never finds a sample missing; and the
 // frames' start is the latest that keeps every core ahead of the card.
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "audio/playout.hpp"
@@ -175,6 +178,72 @@ ULTRA_TEST(aMissedHeadBeforeTheHandOverIsReplannedNotStopped) {
         pump.pump(step);
     CHECK(!pump.missedStart() && !pump.stopped());
     CHECK(std::vector<float>(second.prefix().begin(), second.prefix().end()) == batch(job));
+}
+
+// Withhold the next control step. Playout ends the key-down at the first missing sample and
+// returns the original buffer. An earlier key-down's report must leave this pump alone.
+ULTRA_TEST(anUnderrunRetiresThePumpBeforeItsNextControlStep) {
+    const auto job = ofdmJob(RungCode{4}, 3, 22);
+    tx::OfdmRenderCache cache(kPeak);
+    tx::OfdmJobFeed feed(job, cache);
+    const auto full = static_cast<SampleTime>(feed.samples());
+    audio::KeyDown down{};
+    down.frames_ready = kFrameBound + kMargin;
+    down.audio = std::make_unique<audio::KeyDownAudio>(feed.samples());
+    BurstPump pump(std::move(feed), down.audio.get(), timingOf(down.frames_ready, kFrameBound),
+                   nullptr);
+    pump.pump(0);
+    pump.commit();
+    const auto released = down.audio->published();
+    CHECK(released > 0 && released < down.audio->capacity());
+    CHECK(!pump.done() && !pump.aheadTime(0));
+    audio::KeyDownReport report{};
+    report.spent = std::make_unique<audio::KeyDownAudio>(1);
+    pump.retire(report, kPeriod);
+    CHECK(!pump.done());
+    audio::Playout playout({}, 1);
+    CHECK(playout.submit(std::move(down)));
+    std::vector<float> period(kPeriod);
+    SampleTime at = 0;
+    while (at < full + kSecond && !playout.takeReport(report)) {
+        (void)playout.period(at, period);
+        at += kPeriod;
+    }
+    CHECK(report.first_missing == released);
+    CHECK(report.frame_end - report.frame_start == static_cast<SampleTime>(released));
+    CHECK(report.planned_end - report.frame_start == full);
+    pump.retire(report, at);
+    CHECK(pump.done() && pump.stopped() && !pump.aheadTime(at));
+    CHECK(pump.slowestRender() == std::max(kFrameBound, at - kFrameBound));
+    CHECK(report.spent && report.spent->published() == released);
+    report.spent.reset();  // takeReports returns before the next control step pumps
+    const auto rendered = cache.renders();
+    pump.pump(at);
+    CHECK(cache.renders() == rendered);
+}
+
+ULTRA_TEST(onlyAWholeBurstOffersItsRemainingCardTime) {
+    const auto job = ofdmJob(RungCode{5}, 2, 23);
+    tx::OfdmRenderCache cache(kPeak);
+    tx::OfdmJobFeed feed(job, cache);
+    constexpr SampleTime start = 5 * kSecond;
+    constexpr std::size_t lead = 2400;
+    audio::KeyDownAudio audio(feed.samples() + lead);
+    const auto until = start + static_cast<SampleTime>(audio.capacity()) - kMargin;
+    CHECK(audio.append(std::vector<float>(lead)));
+    auto timing = timingOf(start, kFrameBound + kPeriod);
+    timing.lead_in = lead;
+    BurstPump pump(std::move(feed), &audio, timing, nullptr);
+    pump.commit();
+    for (SampleTime now = 0; !pump.done() && now < start; now += kPeriod) {
+        CHECK(!pump.aheadTime(now));
+        pump.pump(now);
+    }
+    const auto room = pump.aheadTime(0);
+    CHECK(room && room->from == start + static_cast<SampleTime>(lead) && room->until == until);
+    CHECK(room && room->frame_bound == timing.frame_cost);
+    const auto later = pump.aheadTime(until - 1);
+    CHECK(later && later->from == until - 1 && !pump.aheadTime(until));
 }
 
 }  // namespace ultra::engine

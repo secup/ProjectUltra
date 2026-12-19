@@ -247,6 +247,7 @@ void StationCore::Impl::takeReports(SampleTime from) {
     audio::KeyDownReport report{};
     while (playout.takeReport(report)) {
         assert(!keyed.empty());
+        if (burst_pump) burst_pump->retire(report, from);
         const KeyedJob job = keyed.front();
         keyed.pop_front();
         meterKeyDown(report);
@@ -356,7 +357,6 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
         assert(queued);
         (void)queued;
         keyed.push_back(keyed_job);
-        if (keyed_job.kind == KeyedJob::Kind::Data) renderAhead();
     }
 }
 

@@ -25,6 +25,7 @@
 #include "engine/data_sender.hpp"
 #include "engine/duty_meter.hpp"
 #include "engine/frontend_events.hpp"
+#include "engine/render_ahead.hpp"
 #include "engine/station_core.hpp"
 #include "link/file_stream.hpp"
 #include "link/queued_content.hpp"
@@ -159,7 +160,7 @@ struct StationCore::Impl {
     void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
     void reportAck(const KeyedJob& job, const audio::KeyDownReport& report);
     void submitData(SampleTime from, SampleTime take_until);
-    void renderAhead();
+    void renderStep(SampleTime now);
     void checkLinkLost(SampleTime decided_through);
     void linkLost(SampleTime at);
     bool pastLinkLost(SampleTime air) const;
@@ -244,6 +245,7 @@ struct StationCore::Impl {
     // burst's new members and head render while this burst is on the air (station_render.cpp).
     tx::OfdmRenderCache render_cache;
     std::optional<BurstPump> burst_pump;  // the OFDM burst being streamed, until it is all out
+    std::optional<RenderAhead> ahead;     // optional work after a whole burst is published
     // The longest frame render the last streamed burst measured (BurstPump::slowestRender): the
     // next burst is scheduled at it when it exceeds the declared frame_render_bound. The last
     // burst's, not the session's worst: a one-off stall costs one burst's lead.

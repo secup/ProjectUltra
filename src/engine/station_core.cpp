@@ -183,14 +183,7 @@ void StationCore::Impl::controlStep(std::span<RxItem> batch, SampleTime from,
     dropStaleData();
     installSetups(from);
     followAcceptance(from);
-    // The streamed burst first: its next cores (or its stop) before the card needs them.
-    if (burst_pump) {
-        burst_pump->pump(take_until - period_size);
-        if (burst_pump->done()) {
-            measured_render.store(burst_pump->slowestRender(), std::memory_order_relaxed);
-            burst_pump.reset();
-        }
-    }
+    renderStep(take_until - period_size);
     submitJobs(take_until);
     installSetups(from);  // the answerer's, published as its ConnectAck was taken
     // An abandoned dial never hands its stream to a later peer.

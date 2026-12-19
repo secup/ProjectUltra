@@ -430,43 +430,33 @@ What that costs:
 - **Control is blocked** for the render: frontend commands and receiver events wait behind it.
 
 **The design** (Mac reviewed it; his four points are in it, and Codex's on the descriptor).
-1. **Members are rendered when their frame is planned, not when the burst keys.** A member's
-   audio is a pure function of (geometry, rung, air bytes, clip settings): rendered alone and
-   limited alone (tx.md, Member joins), and cached as rendered alone. A resend reuses it (tx.md
-   already says so; not built). The joins' cuts depend on the neighbour, so they go on a copy in
-   the assembled burst, never into the cache: a resend lands next to another neighbour.
-   - **When** (Mac): during our own key-down, ~17 s of air with our receiver deaf. Never during
-     the peer's ACK, which is when the receiver must hear and decode it: on a 4-core Pi the render
-     worker runs below the rx worker, and yields while an ACK window is open.
-   - **What:** the next W frames past the window's end, the most the next burst could carry, at the
-     current rung, speculatively; the holes the ACK leaves are already cached. An ACK that changes
-     the rung voids the new members' audio (that burst pays the render, as today).
-   - **Built** (tx `OfdmRenderCache`, `DataSender::ahead`, `station_render.cpp`): right after a
-     DATA burst is queued, control renders the next burst's head and its never-sent frames
-     (`ArqSender::unsent`, up to W) at the current rung and epoch into the station's cache; every
-     OFDM burst then renders through it. Nothing is invalidated: the cache is keyed by content,
-     a frame by (geometry, rung, its air bytes), a head by (geometry, the descriptor's air, chirp
-     order), and the air bytes carry seq, offset and epoch. An ACK that moves the rung or the
-     epoch (a re-cut) gives the next burst other air, so it misses and renders; an ACK that
-     changes only which frames are due changes the burst's membership, not its frames' air, so
-     the held frames hit. Wrong audio would need a key missing an input of the render: the peak
-     is the cache's (one per station), the clip, limit and taps follow from rung and geometry.
-     A frame unused for 2 bursts is dropped. Tests: `theNextBurstIsTheOneRenderedAhead` (the
-     next burst's frames and descriptor are the ones named ahead; with them rendered, the burst
-     renders nothing new and is the same audio), `aRungCommandLeavesTheAheadUnused`. Until the
-     render worker (point 4) this runs in the control step, during our own key-down: the burst's
-     whole audio is already with Playout (the callback plays it; PTT is the callback's), but the
-     burst's ACK window is asked for only at its report, so the renders must end before the burst
-     does. They are budgeted (`framesRenderedAhead`): the head and members at
-     `StationSettings::frame_render_bound` (default 0.25 s, the slowest station's with margin)
-     within a full burst's air (every OFDM burst fills its W slots); a burst too short for the
-     head and a member renders nothing ahead. A wideband burst covers all W at the default.
-2. **The descriptor head is rendered ahead too** (Codex). `DataSender::descriptorOf` takes the
-   window base from `arq_.origin()`, the epoch's first seq, not the sliding base, and every burst
-   carries W frames (`ArqSender::nextBurst` pads with repeats). So at one rung and epoch the
-   descriptor's air is fixed, and the head (anchor and descriptor) is a function of (descriptor
-   air, geometry, chirp order, peak, clip settings): cached by exactly those, rendered again on a
-   rung or epoch change, never taken from join-modified samples.
+1. **The current burst has priority.** A member's audio depends only on geometry, rung,
+   air bytes and clip settings. The cache stores it as rendered and limited alone. Each
+   join works on a copy because a resend can have different neighbours (tx.md, Member
+   joins). During our key-down the receiver is deaf. Control can use that time to
+   prepare the next burst once it has finished publishing the current one.
+   - The pump offers the interval from the later of the earliest first frame and the
+     render clock through the scheduled end less two periods. This uses the actual
+     burst length, including a short tail or an omitted anchor. A stopped burst offers
+     nothing. If Playout exhausts a prefix, control retires the matching pump before
+     releasing the report's audio. A report for another job cannot retire it.
+   - Control budgets each frame at the greater of the scheduled bound and the slowest
+     render measured in this burst. It counts the head first, then as many unsent
+     members as fit, up to W. It skips preparation unless at least one member fits.
+     `DataSender::ahead` encodes only those members. On each later control step, after
+     reports and commands, control checks the call, job and card position again and
+     prepares at most one frame. A late step drops the rest. A hang-up, a stopped
+     station or a reported key-down also ends preparation.
+2. **The descriptor head is rendered ahead too** (Codex). The prediction assumes
+   a full anchored burst at the same rung and epoch. Its base is the epoch's first
+   sequence number. A shorter tail or a different anchor choice may need a new head.
+   The head key includes geometry, descriptor air and chirp order. Each member's
+   key includes geometry, rung and air bytes (sequence, offset and epoch included).
+   The peak belongs to the station cache. A different ACK can therefore change the
+   selection of frames while retaining hits for unchanged members. A frame unused
+   for two bursts is dropped. `theNextBurstIsTheOneRenderedAhead` checks the actual
+   next burst against uncached audio. `renderAheadChecksTheCardBeforeEachFrame`
+   covers delays before the head and before a member.
 3. **After the ACK, only the join pass, and it is local** (built: `limitJoins`, tx.md Member
    joins). Each member meets the PEP alone, so only the samples around each join (the previous
    member's last symbol and tail, the next one's LTS precursor, the filter's support) can pass it;
@@ -477,7 +467,7 @@ What that costs:
    for least energy), against -37 to -43 dB of the LTS cut where it is over, so the references keep
    the final limit's rule. The PEP is still missed on most bursts at rungs 4/5 (to x1.0175,
    `holdPeak` then 0.15 dB), so the pin is properties, not equality (Mac).
-4. **Key once and append the frames in order** (proposed, audio.md, Playout). A job stays
+4. **Key once and append the frames in order** (audio.md, Playout). A job stays
    revocable until the existing `keysNow` decision. There control commits the job and starts
    the key and the render together. The first playable prefix includes the effect of the
    head's join to the first member. A change of rung can re-cut the bytes and epoch, so time
@@ -490,13 +480,12 @@ What that costs:
      short job is one prefix. Once measured, use the provisional slowest-station R in
      the gate stations alongside the decode costs. Reserve zero for unit tests that
      explicitly pin immediate rendering. Report goodput changes against the zero-R trace.
-   - **Threaded (S4b)** hands the job to one render worker over a bounded `SpscQueue`.
-     It owns the cache, renders in playback order and hands immutable prefixes back to
-     control. Current audio takes precedence over speculation. Speculative work yields to
-     the receiver during an ACK window. Stop wakes both sides of a full or empty queue.
-     Join the worker before releasing its storage, including on a failed start. Discard
-     late completions from a previous call or job. Until this path lands the threaded
-     station still renders a whole job synchronously and cannot claim the overlap.
+   - **Threaded** uses the same pump on the control thread with the card's measured
+     position. SPEC defines three modem threads. The proposed separate S4b render
+     worker needs a decision on that contract and timing measurements under load.
+     The proposal uses a bounded `SpscQueue` for jobs and returns immutable prefixes
+     in playback order. Stop must wake both sides, join the worker before releasing
+     storage even on a failed start, and discard stale completions.
 5. **Model when the frames can play.** Keep the protocol's `not_before` in air time.
    Separately record the decision at card time t and the render allowance R
    (`StationSettings::render_bound`). The first frame must wait for both key-up and

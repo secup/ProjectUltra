@@ -110,10 +110,9 @@ SampleTime fullBurstSamples(Band band, RungCode rung);
 // The receiver's expectation of a burst at a robust `rung`: its data shape and window.
 rx::BurstExpectation burstExpectation(Band band, RungCode rung);
 
-// How many of `candidates` frames to render ahead while a burst of `air` samples is on the air,
-// at `frame_render_bound` per frame (StationSettings): the head first, then members, all done
-// before the burst ends (its ACK window is asked for at its end, and the control step renders
-// until the render worker exists). 0, no head either, when not even the head and one member fit.
+// How many of `candidates` frames to render ahead in the remaining `air` samples of a burst,
+// at `frame_render_bound` per frame. Budget the head first. Return zero and skip the head
+// too if there is no room for a member before control needs to open the ACK window.
 std::size_t framesRenderedAhead(SampleTime air, SampleTime frame_render_bound,
                                 std::size_t candidates);
 
