@@ -3,6 +3,7 @@
 #include "robust_fer/foreign.hpp"
 
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <optional>
 #include <stdexcept>
@@ -28,7 +29,7 @@ void require(bool ok, const char* error) {
     if (!ok) throw std::runtime_error(error);
 }
 
-StationReply trial(bool window, Role role, const char* address) {
+StationReply trial(bool window, Role role, const char* address, std::uint8_t deaf) {
     const auto awaited = stationCall(kReceiver);
     Listening listening{
         .callsign = window ? kSender : kReceiver, .peer = std::nullopt, .fading = std::nullopt};
@@ -36,7 +37,7 @@ StationReply trial(bool window, Role role, const char* address) {
     const auto code =
         role == Role::Answer ? std::optional(wire::ControlCode::Bits224) : std::nullopt;
     const auto frame =
-        tx::signatureTxFrame({role, wire::hashCallsign(stationCall(address)), 3, code});
+        tx::signatureTxFrame({role, wire::hashCallsign(stationCall(address)), deaf, code});
     if (!frame) throw std::runtime_error("invalid control signature");
     tx::TxJob job{};
     job.frames.push_back(*frame);
@@ -45,10 +46,13 @@ StationReply trial(bool window, Role role, const char* address) {
     return listenTo(listening, signals, 1);
 }
 
-void check(bool window, Role role, const char* address, bool expected) {
-    const auto reply = trial(window, role, address);
+void check(bool window, Role role, const char* address, bool expected, std::uint8_t deaf = 3) {
+    const auto reply = trial(window, role, address, deaf);
     require(reply.decoded == (expected ? 1U : 0U), "unexpected acceptance");
-    require(reply.keyed == (expected ? 1U : 0U), "unexpected reply on the air");
+    require(reply.replied == expected, "unexpected signature reply");
+    // No frame 3 follows the answer. The idle listener must also identify at timeout.
+    const auto keys = window ? 1U : 2U;
+    require(reply.keyed == (expected ? keys : 0U), "wrong key count including closing Ident");
     require(reply.work.chirps && reply.work.candidates && reply.work.reads,
             "missing station decoder work");
     require(reply.first.has_value() == expected, "wrong first live acceptance");
@@ -56,7 +60,7 @@ void check(bool window, Role role, const char* address, bool expected) {
         const auto& first = *reply.first;
         const auto code = window ? std::optional(wire::ControlCode::Bits224) : std::nullopt;
         require(first.kind == role && first.station == wire::hashCallsign(stationCall(address)) &&
-                    first.deaf_after_class == 3 && first.reply_code == code,
+                    first.deaf_after_class == deaf && first.reply_code == code,
                 "wrong decoded signature");
         require(!reply.work.signatures.empty(), "no signature reading for a decoded signature");
     }
@@ -97,6 +101,8 @@ int foreignSelfTest() {
         check(window, role, "K1ABC", false);
         check(window, window ? Role::Call : Role::Answer, kReceiver, false);
     }
+    // The longest announced wait must leave room for the closing transmission too.
+    check(false, Role::Call, kReceiver, true, 15);
     std::printf("targets %06X %06X\n", static_cast<unsigned>(wire::hashCallsign(wanted).value),
                 static_cast<unsigned>(wire::hashCallsign(stationCall(kSender)).value));
     std::puts("foreign self-test passed");

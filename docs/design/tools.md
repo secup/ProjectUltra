@@ -1483,10 +1483,19 @@ in seed order. An invalid plan returns 2 and a refused output header returns 4.
 `robust_fer --foreign self-test` drives a short-call station over the simulated air, at
 10 dB. The idle station listens for a call. In the timed case it first keys a call signature
 to a silent peer. The test places the incoming chirp halfway through that peer's answer
-window using the actual outgoing frame end, the announced deaf-after class, the reply guard
-and the simulator's path delay. Count each `FrameSent` after the listener's own
+window using the actual outgoing frame end, the announced deaf-after class, the full
+reply window including round-trip propagation, and the simulator's path delay.
+Count each `FrameSent` after the listener's own
 call once, including key-downs without an associated control or decode.
 The listener sees only the received audio.
+
+Observe one maximum burst from signal onset. If an idle station sends an answer
+signature, the test supplies no third frame. Keep listening through the separate
+closing Ident it owes on timeout. Bound this wait by the latest third frame and
+the latest Ident, using the longest control and maximum deaf time for both. A
+missing closing report invalidates the trial. Count the Ident even after a wanted
+signature. Only its answer is invited. A timed caller keeps the original cutoff
+so that its own full redial cannot enter the count.
 
 A valid signature and an unrelated station with the same hash must each provoke a reply.
 An unrelated hash and the opposite role at the expected hash must each reach the receiver
