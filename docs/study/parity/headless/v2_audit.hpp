@@ -2,6 +2,7 @@
 
 // Evidence for one finite item on a two-station wideband call. The station events
 // and completed key-downs describe what happened, independently of the verdict.
+#include <algorithm>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
@@ -46,7 +47,7 @@ struct StationAudit {
     std::optional<wire::ControlCode> code{};
     std::uint16_t identified_seq = 0;
     SampleTime identified = -1;
-    SampleTime first_ack = -1;
+    std::vector<SampleTime> ack_starts{};
     std::optional<engine::CallTrace> span{};
     V2Evidence evidence{};
     bool signature = false;
@@ -104,7 +105,7 @@ struct StationAudit {
                 code = event.short_code;
                 expected_end =
                     bytes + (code ? static_cast<std::uint32_t>(link::kCallsignItemBytes) : 0U);
-                first_ack = -1;
+                ack_starts.clear();
                 if (sender && by(event.at, limit)) selected(event.at);
                 break;
             case Kind::PeerIdentified:
@@ -155,8 +156,11 @@ struct StationAudit {
         using engine::TraceKey;
         using engine::TraceKind;
         if (row.at > limit) return;
-        if (row.kind == TraceKind::KeyedSpan && row.key == TraceKey::Ack && first_ack < 0)
-            first_ack = row.begin;
+        if (row.kind == TraceKind::KeyedSpan && row.key == TraceKey::Ack) {
+            if (!by(row.begin, row.at) || (!ack_starts.empty() && row.begin <= ack_starts.back()))
+                throw std::runtime_error("invalid v2 ACK order");
+            ack_starts.push_back(row.begin);
+        }
         if (row.kind == TraceKind::DataKeyDown) {
             if (!span || span->at != row.at || span->call != row.call || span->begin < 0 ||
                 row.at < span->begin || row.count == 0 ||
@@ -184,6 +188,13 @@ struct StationAudit {
 
     bool identifiedBy(SampleTime at) const { return identified_seq == seq && by(identified, at); }
 
+    // A full request can repeat after this station connected. An empty reply then says
+    // nothing about a later delivery. One later ACK can cover several items together.
+    bool repliedBetween(SampleTime received, SampleTime confirmed) const {
+        return std::ranges::any_of(
+            ack_starts, [=](SampleTime at) { return by(received, at) && by(at, confirmed); });
+    }
+
     bool matches(const engine::ReceivedItem& item, const link::ItemMetadata& meta,
                  const std::vector<std::uint8_t>& payload, SampleTime received,
                  SampleTime limit) const {
@@ -199,7 +210,9 @@ inline void checkReceipts(const StationAudit& caller, const StationAudit& peer,
                           const Result& result, SampleTime limit) {
     const auto received = result.receiver.success;
     const auto confirmed = result.sender.success;
-    if (by(confirmed, limit) && (!by(received, confirmed) || !by(peer.first_ack, confirmed)))
+    if (by(confirmed, limit) &&
+        (!by(result.sender.connected, received) || !by(result.receiver.connected, received) ||
+         !peer.repliedBetween(received, confirmed)))
         throw std::runtime_error("early or unbacked v2 confirmation");
     const bool connected =
         by(result.sender.connected, limit) && by(result.receiver.connected, limit);
@@ -213,7 +226,7 @@ inline void checkReceipts(const StationAudit& caller, const StationAudit& peer,
     // verified the caller's in-band name before keying its ACK.
     if (!peer.identifiedBy(received) ||
         (peer.code && peer.identified < result.receiver.connected) ||
-        (peer.first_ack >= 0 && !peer.identifiedBy(peer.first_ack)) ||
+        (!peer.ack_starts.empty() && !peer.identifiedBy(peer.ack_starts.front())) ||
         (!caller.code && !caller.identifiedBy(result.sender.connected)))
         throw std::runtime_error("missing or late v2 peer identity");
 }

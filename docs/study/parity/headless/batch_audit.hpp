@@ -101,11 +101,8 @@ class BatchAudit {
             throw std::runtime_error("inconsistent batch evidence");
         checkSide(sender_, caller, result.sender);
         checkSide(receiver_, peer, result.receiver);
-        if (by(times_.front().confirmed, limit) && (!by(result.sender.connected, peer.first_ack) ||
-                                                    !by(result.receiver.connected, peer.first_ack)))
-            throw std::runtime_error("batch ACK outside the exchange");
         // A later failure leaves each earlier item intact. Apply the same identity,
-        // first ACK and DATA evidence rules to every item, including a partial batch.
+        // ACK timing and DATA evidence rules to every item, including a partial batch.
         Result item = result;
         for (const auto& stamps : times_) {
             item.sender.success = stamps.confirmed;

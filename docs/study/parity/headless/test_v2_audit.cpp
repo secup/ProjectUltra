@@ -128,7 +128,9 @@ struct Exchange {
 ULTRA_TEST(aFullRetryAfterLostFrameFourUsesTheFinalExchange) {
     Exchange e;
     e.peer.observe(connect(kCaller, true, 10, 1), e.result.receiver, kLimit);
+    e.peer.trace(keyed(TraceKey::Ack, 20, 30), kLimit);
     e.receive(false);
+    CHECK(e.peer.ack_starts.empty());
     e.confirm();
     e.check();
     CHECK(e.result.receiver.connected == 70 && e.result.receiver.disconnected < 0);
@@ -157,11 +159,27 @@ ULTRA_TEST(aShortCallNeedsTheCurrentCallersNameAndMatchingSetups) {
     reject([](StationAudit& s) { s.rung = kRobustRungCodes.front(); });
     reject([](StationAudit& s) { s.identified = -1; });
     reject([](StationAudit& s) { s.identified = 20; });
-    reject([](StationAudit& s) { s.first_ack = 100; });
+    reject([](StationAudit& s) { s.ack_starts = {100}; });
+    reject([](StationAudit& s) { s.ack_starts.insert(s.ack_starts.begin(), 100); });
     CHECK(rejects([&] { e.peer.observe(connect(kPeer, true, 20), e.result.receiver, kLimit); }));
     auto wrong = event(Kind::FileReceived, kCaller, kLimit);
     wrong.item_end = 123;
     CHECK(rejects([&] { e.peer.observe(wrong, e.result.receiver, kLimit); }));
+}
+
+ULTRA_TEST(ackSpansMustBeOrderedAndReportedByTheDeadline) {
+    StationAudit peer{false, kCaller, 123};
+    const auto record = [&](SampleTime begin, SampleTime end) {
+        peer.trace(keyed(TraceKey::Ack, begin, end), kLimit);
+    };
+    CHECK(rejects([&] { record(-1, 40); }));
+    CHECK(rejects([&] { record(90, 85); }));
+    record(100, 110);
+    CHECK(rejects([&] { record(100, 110); }));
+    CHECK(rejects([&] { record(95, 120); }));
+    record(130, kLimit + 1);
+    CHECK(!peer.repliedBetween(120, kLimit));
+    CHECK(peer.repliedBetween(90, 120));
 }
 
 ULTRA_TEST(aLookaheadItemHasNoByteCredit) {

@@ -67,7 +67,7 @@ struct Call {
         caller.turn = 1;
         caller.identified = brief ? -1 : 49;
         peer.identified = brief ? 70 : 39;
-        peer.first_ack = 100;
+        peer.ack_starts = {100};
     }
 
     engine::StationEvent event(std::size_t i, Kind kind, SampleTime at) const {
@@ -162,14 +162,16 @@ ULTRA_TEST(theFirstConfirmationAlsoNeedsTheRightReceiptAndAck) {
     valid.confirm(0, 120);
     valid.receive(1, 150);
     valid.confirm(1, 170);
+    valid.peer.ack_starts.push_back(160);
     valid.check();
     const auto reject = [&](auto change) {
         auto copy = valid;
         change(copy);
         CHECK(rejects([&] { copy.check(); }));
     };
-    reject([](Call& c) { c.peer.first_ack = -1; });
-    reject([](Call& c) { c.peer.first_ack = 130; });
+    reject([](Call& c) { c.peer.ack_starts.clear(); });
+    reject([](Call& c) { c.peer.ack_starts = {130, 160}; });
+    reject([](Call& c) { c.peer.ack_starts = {100, 171}; });
     reject([](Call& c) { c.peer.identified = 90; });
     reject([](Call& c) { c.peer.identified_seq = kSeq - 1; });
     reject([](Call& c) { c.caller.turn = 0; });
@@ -180,9 +182,37 @@ ULTRA_TEST(theFirstConfirmationAlsoNeedsTheRightReceiptAndAck) {
     full.caller.identified = 51;
     CHECK(rejects([&] { full.check(); }));
     full.caller.identified = 49;
-    full.peer.first_ack = 45;
+    full.peer.ack_starts = {45};
     full.confirm(0, 120);
     CHECK(rejects([&] { full.check(); }));
+}
+
+// A repeated full request can leave the answerer up while the caller is still dialing.
+// An empty reply during that gap can neither back nor veto a later delivery.
+ULTRA_TEST(anEarlyReplyCannotHideTheAckAfterReceipt) {
+    Call call(false, 1);
+    call.result.sender.connected = 110;
+    call.caller.identified = 109;
+    call.receive(0, 130);
+    call.confirm(0, 170);
+    CHECK(rejects([&] { call.check(); }));
+    engine::CallTrace reply{};
+    reply.kind = engine::TraceKind::KeyedSpan;
+    reply.key = engine::TraceKey::Ack;
+    reply.call = 1;
+    reply.begin = 140;
+    reply.at = 150;
+    call.peer.trace(reply, kLimit);
+    CHECK(!rejects([&] { call.check(); }));
+}
+
+ULTRA_TEST(anAckBeforeAnAttachmentCannotConfirmIt) {
+    Call call;
+    call.receive(0, 80);
+    call.confirm(0, 120);
+    call.receive(1, 130);
+    call.confirm(1, 170);
+    CHECK(rejects([&] { call.check(); }));
 }
 
 ULTRA_TEST(theTwoStreamsRejectSkippedRepeatedOrMisdatedEvents) {
