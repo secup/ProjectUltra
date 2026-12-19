@@ -2,9 +2,11 @@
 // for the two-state loss chain; the slots that weigh it against a burst's air; the member losses
 // the sender counts; and the sender's tail burst, its answer searched from both ends.
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -63,6 +65,35 @@ constexpr link::DeliveryInputs kEstimate{.full_turn = 1'000'000, .member_loss = 
 // The retry adds both deaf times, two reply guards and the answer envelope to burst and ACK.
 constexpr SampleTime kWait =
     kAckSamples + kA.my_deaf_after + kA.peer_deaf_after + SampleTime{2} * 480 + 72000;
+
+// Loss probabilities in eighths. Give both transitions explicitly so the test does not
+// reconstruct the chain from p and q. One bit per slot, low bit first, one means kept.
+struct LossEighths {
+    unsigned first;
+    unsigned after_lost;
+    unsigned after_kept;
+};
+
+std::uint64_t historyWeight(std::size_t kept, std::size_t slots, LossEighths loss) {
+    std::uint64_t weight = 1;
+    unsigned risk = loss.first;
+    for (std::size_t slot = 0; slot < slots; ++slot) {
+        const bool received = (kept & 1U) != 0;
+        weight *= received ? 8 - risk : risk;
+        risk = received ? loss.after_kept : loss.after_lost;
+        kept >>= 1;
+    }
+    return weight;
+}
+
+// Fold whole rounds of copies onto the first, including a partial last round.
+bool missesPiece(std::size_t kept, std::size_t due) {
+    const auto all = (std::size_t{1} << due) - 1;
+    std::size_t received = 0;
+    for (; kept != 0; kept >>= due)
+        received |= kept;
+    return (received & all) != all;
+}
 
 }  // namespace
 
@@ -136,6 +167,37 @@ ULTRA_TEST(aRobustReferenceKeepsItsWholeWindowEvenForOneLastByte) {
         const double air = static_cast<double>(lengthOf(rung));
         const double missed = 1.0 - std::pow(0.75, window) + std::pow(0.25, window);
         CHECK(near(cost.samples, kEstimate.full_turn + air + missed * (air + kWait)));
+    }
+}
+
+ULTRA_TEST(tailLossMatchesEveryHistoryAcrossTheWholeWindow) {
+    // The common denominator is 8^slots, so even sums over all histories are exact.
+    static_assert(3 * link::kMaxWindow <= std::numeric_limits<double>::digits);
+    constexpr std::array<LossEighths, 8> kChains{{
+        {2, 2, 2},  // independent
+        {2, 5, 1},  // occasional fades
+        {6, 7, 3},  // persistent fades
+        {4, 1, 7},  // a loss favours a success next
+        {4, 0, 8},  // strict alternation
+        {4, 8, 0},  // the first slot decides the whole burst
+        {0, 0, 0},  // clear
+        {8, 8, 8},  // total loss
+    }};
+    for (const auto loss : kChains) {
+        const LossChain chain{.p = loss.first / 8.0, .q = loss.after_lost / 8.0};
+        for (std::size_t slots = 1; slots <= link::kMaxWindow; ++slots) {
+            std::array<std::uint64_t, link::kMaxWindow + 1> failed{};
+            for (std::size_t kept = 0; kept < (std::size_t{1} << slots); ++kept) {
+                const auto weight = historyWeight(kept, slots, loss);
+                if (weight == 0) continue;
+                for (std::size_t due = 1; due <= slots; ++due)
+                    failed[due] += missesPiece(kept, due) ? weight : 0;
+            }
+            const double total = static_cast<double>(std::uint64_t{1} << (3 * slots));
+            for (std::size_t due = 1; due <= slots; ++due)
+                CHECK(link::tailLoss(due, slots, chain) ==
+                      static_cast<double>(failed[due]) / total);
+        }
     }
 }
 

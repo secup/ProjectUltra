@@ -1,10 +1,12 @@
 #include "link/tail.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
-#include <cstdint>
 #include <limits>
 #include <vector>
+
+#include "link/arq.hpp"
 
 namespace ultra::link {
 
@@ -30,40 +32,48 @@ LossChain MemberLoss::chain(std::size_t window) const {
 }
 
 double tailLoss(std::size_t due, std::size_t slots, LossChain loss) {
-    assert(due >= 1 && due <= slots && due < 32);
+    assert(due >= 1 && due <= slots && slots <= kMaxWindow);
     const double p = std::clamp(loss.p, 0.0, 1.0);
     const double q = std::clamp(loss.q, 0.0, 1.0);
     // The chain's other transition, P(lost | kept), from its stationary loss p.
     const double r = p < 1.0 ? std::clamp(p * (1.0 - q) / (1.0 - p), 0.0, 1.0) : 1.0;
-    // Without copies the only success path keeps every slot. Follow its transitions in the
-    // same order as the mask pass below, without allocating the other states.
+    // Without copies the only success path keeps every slot.
     if (due == slots) {
         double all_kept = 1.0 - p;
         for (std::size_t j = 1; j < slots; ++j)
             all_kept *= 1.0 - r;
         return 1.0 - all_kept;
     }
-    const std::size_t masks = std::size_t{1} << due;
-    // prob[state][kept]: the last slot lost (state 1) or kept (0), `kept` the pieces with a copy
-    // decoded so far.
-    std::vector<double> lost_now(masks, 0.0);
-    std::vector<double> kept_now(masks, 0.0);
-    lost_now[0] = p;
-    kept_now[1] = 1.0 - p;  // slot 0 carries piece 0
+    // Only the first min(due, slots - due) pieces have a second chance. Each costs at
+    // least two slots, so even the largest window needs at most half as many mask bits.
+    const std::size_t repeated = std::min(due, slots - due);
+    const std::size_t masks = std::size_t{1} << repeated;
+    struct Paths {
+        double lost;
+        double kept;
+    };
+    // Each mask names the repeated pieces received so far. Split its probability by
+    // the last slot's outcome to carry the fade across the whole burst.
+    std::array<Paths, std::size_t{1} << (kMaxWindow / 2)> paths{};
+    paths[0].lost = p;
+    paths[1].kept = 1.0 - p;  // piece zero has a copy
     for (std::size_t j = 1; j < slots; ++j) {
-        const std::size_t piece = std::size_t{1} << (j % due);
-        std::vector<double> lost_next(masks, 0.0);
-        std::vector<double> kept_next(masks, 0.0);
-        for (std::size_t m = 0; m < masks; ++m) {
-            const double from_lost = lost_now[m];
-            const double from_kept = kept_now[m];
-            lost_next[m] += from_lost * q + from_kept * r;
-            kept_next[m | piece] += from_lost * (1.0 - q) + from_kept * (1.0 - r);
+        const std::size_t piece = j % due;
+        // Success only sets bits. Visit the destination first so each slot advances once.
+        for (std::size_t remaining = masks; remaining > 0; --remaining) {
+            const std::size_t m = remaining - 1;
+            const Paths from = paths[m];
+            const double kept = from.lost * (1.0 - q) + from.kept * (1.0 - r);
+            if (piece >= repeated) {
+                // Losing the only copy rules out completion regardless of the later slots.
+                paths[m] = {.lost = 0.0, .kept = kept};
+                continue;
+            }
+            paths[m] = {.lost = from.lost * q + from.kept * r, .kept = 0.0};
+            paths[m | (std::size_t{1} << piece)].kept += kept;
         }
-        lost_now.swap(lost_next);
-        kept_now.swap(kept_next);
     }
-    return 1.0 - (lost_now[masks - 1] + kept_now[masks - 1]);
+    return 1.0 - (paths[masks - 1].lost + paths[masks - 1].kept);
 }
 
 std::size_t tailSlots(TailBounds bounds, LossChain loss,

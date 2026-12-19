@@ -521,8 +521,11 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   chance a member is lost, q the chance it is lost when the member before it was. Then
   P(lost d slots later | lost) = p + (1 - p) x l^d with l = (q - p) / (1 - p), so adjacent
   copies share a fade and distant ones tend to p. P is exact for the chain (`link::tailLoss`: a
-  pass over the slots carrying the last slot's state and the set of pieces kept). On a flat
-  channel q = p and P is the independent product. Mac's ITU Good 20 dB demos (100 B, one piece
+  pass over the slots carrying the last slot's state and the set of repeated pieces kept).
+  Only the first min(m, n − m) pieces repeat. A loss of a piece sent just once rules out
+  completion, so the pass discards that path immediately. A kept single copy still affects
+  the next slot through the chain. The mask needs at most half the window width in bits.
+  On a flat channel q = p and P is the independent product. Mac's ITU Good 20 dB demos (100 B, one piece
   in 13 copies, five seeds) lost members in runs of 3-11 (4-14 s, the channel's coherence time):
   p = 22/65 = 0.34, q = 17/20 = 0.85. Five adjacent copies are then all lost with
   0.34 x 0.85^4 = 0.18, where independence says 0.34^5 = 0.0045. Acceptance (M5 matrix, Good and

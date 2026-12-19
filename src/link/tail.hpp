@@ -47,8 +47,8 @@ class MemberLoss {
 };
 
 // The chance that some piece of `due` is lost in every copy, `slots` holding them round-robin
-// (slot j carries piece j mod due), the losses along the burst the chain `loss`: exact for that
-// chain (a pass over the slots with the last slot's state and the pieces kept so far).
+// (slot j carries piece j mod due). Exact for the chain `loss` across the burst, with
+// 1 <= due <= slots <= kMaxWindow.
 double tailLoss(std::size_t due, std::size_t slots, LossChain loss);
 
 // A tail burst's bounds: `due` distinct frames, every one the transfer still owes; its window W;
