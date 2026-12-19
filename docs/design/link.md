@@ -904,7 +904,10 @@ Rules:
     bytes for overlapping retries. It stages each completed item through the end of its burst.
     A failure discards that group. A previously released group is never repeated or revoked.
     An exact count must end on a content boundary. A saturated count permits more records after
-    the first such boundary at or beyond 65,535. Each additional byte reopens the parser.
+    the first such boundary at or beyond 65,535. A frame held behind a gap or staged for a
+    new epoch can already prove that the batch continues. Remember the largest end it proves.
+    The batch stays open until the parser reaches at least that offset on an item boundary.
+    Only ARQ release supplies bytes to the parser. Earlier items keep their receipts.
     A single finite item without an announcement gets its end from its own header.
 - **The stream's size (Codex P2-b).** The sender plans the exact encoded stream, every header and
   the callsign item included, before it accepts a batch: it never exceeds `kStreamLimit` (2^24, the

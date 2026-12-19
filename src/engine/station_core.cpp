@@ -106,9 +106,10 @@ void StationCore::Impl::startSession(SampleTime period) {
     call.reply_slack = session::kMaxAnswerLateness;
     call.data_rung = settings.data_rung;
     call.short_attempts = settings.short_attempts;
-    // The callee acks: the caller sends the bursts at its own deaf-after, this station answers.
-    call.full_rate = [band = settings.band, acker = call.deaf_after](RungCode rung,
-                                                                     SampleTime caller_deaf_after) {
+    // Both ends time DATA from the whole ticks announced on air. Price the reference
+    // with those same times, including this station's recovery after its ACK.
+    const SampleTime acker = session::announcedDeafAfter(call.deaf_after);
+    call.full_rate = [band = settings.band, acker](RungCode rung, SampleTime caller_deaf_after) {
         return fullRate(band, rung, caller_deaf_after, acker);
     };
     call.delivery_cost = [band = settings.band](RungCode rung, std::size_t bytes,

@@ -205,10 +205,11 @@ MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     // A robust frame marked epoch_rebase starts its epoch at its own seq.
     if (header.epoch_rebase) (void)arq_.adopt(header.move_epoch, header.seq, 16);
     // A frame of an epoch not yet adopted is staged; a duplicate is still this call's DATA.
-    (void)arq_.receiveIn(
+    const bool kept = arq_.receiveIn(
         header.move_epoch, header.seq,
         {.offset = header.offset,
          .bytes = std::vector<std::uint8_t>(frame->payload.begin(), frame->payload.end())});
+    if (kept && !frame->payload.empty()) file_.observeEnd(header.offset + frame->payload.size());
     return read;
 }
 

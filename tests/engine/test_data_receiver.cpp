@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -14,8 +15,11 @@
 #include "engine/call_fixture.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
+#include "link/arq.hpp"
 #include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
+#include "link/queued_content.hpp"
+#include "link/receipts.hpp"
 #include "link/stream_piece.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "rx/data_shape.hpp"
@@ -152,6 +156,108 @@ ULTRA_TEST(aFrameOfAnUnadoptedEpochIsStagedNotDelivered) {
     if (!outcome.ack) return;
     CHECK(outcome.ack->word.type == wire::AckType::Ack);
     CHECK(outcome.ack->word.group == 0 && outcome.ack->word.frame_mask == 0);
+}
+
+namespace {
+
+constexpr RungCode kBatchRung{2};  // Three slots: one gap and two held frames.
+constexpr auto kSaturated = std::numeric_limits<std::uint16_t>::max();
+using Status = link::FileAssembler::Status;
+enum class BatchLoss { None, FirstFrame, Answer };
+
+engine::DataOutcome batchTurn(engine::DataReceiver& receiver, link::ArqSender& sender,
+                              SampleTime start, BatchLoss loss) {
+    const auto burst = sender.nextBurst();
+    CHECK(burst.size() == 3);
+    engine::DataOutcome outcome;
+    for (std::size_t slot = 0; slot < burst.size(); ++slot) {
+        const auto seq = burst[slot];
+        const auto& piece = sender.piece(seq);
+        std::optional<std::vector<std::uint8_t>> block;
+        if (slot != 0 || loss != BatchLoss::FirstFrame)
+            block = dataBlock(seq, piece.bytes, sender.epoch(), piece.offset);
+        auto event = eventAt(kBatchRung, start, std::move(block));
+        event.member = slot;
+        event.last = slot + 1 == burst.size();
+        outcome = receiver.event(event, kLatency);
+        CHECK(outcome.ack.has_value() == event.last);
+        if (loss == BatchLoss::FirstFrame) CHECK(outcome.covered.empty());
+    }
+    CHECK(outcome.ack && outcome.ack->word.type == wire::AckType::Ack);
+    if (loss == BatchLoss::Answer)
+        sender.onNoAck();
+    else if (outcome.ack)
+        CHECK(sender.onAck(outcome.ack->word));
+    return outcome;
+}
+
+link::PreparedBatch queuedPair(const std::vector<std::uint8_t>& first,
+                               const std::vector<std::uint8_t>& second) {
+    link::ContentQueue queue;
+    CHECK(queue.push(link_fixture::encodedFile(first)));
+    CHECK(queue.push(link_fixture::encodedFile(second)));
+    return queue.take();
+}
+
+}  // namespace
+
+// The first item ends on the first full burst boundary past 65,535. A selective ACK
+// beyond it proves more bytes exist, even before ARQ can release them to the parser.
+// A peer hang-up here must still count as an interrupted transfer (engine.md).
+ULTRA_TEST(aHeldSuffixReopensASaturatedBatchBeforeTheGapCloses) {
+    auto setup = answererSetup();
+    setup.first_rung = kBatchRung;
+    const auto slots = engine::dataWindow(setup.band, kBatchRung);
+    const auto capacity = wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8));
+    const auto bytes = slots * capacity;
+    const auto turns = (kSaturated + bytes - 1) / bytes;
+    const auto first = link_fixture::noiseFile(turns * bytes - link::kFileHeaderBytes);
+    const auto second = link_fixture::noiseFile(bytes - link::kFileHeaderBytes);
+    const auto batch = queuedPair(first, second);
+    setup.payload_bytes = wire::announcedPayloadBytes(batch.stream.bytes.size());
+    CHECK(setup.payload_bytes == kSaturated);
+    auto receipts = link::ReceiptTracker::make(batch.ends);
+    CHECK(receipts && batch.ends.size() == 2 && batch.ends.front() == turns * bytes);
+    if (!receipts || batch.ends.size() != 2) return;
+    link::ArqSender sender(slots);
+    for (auto& piece : link::cutRun(0, batch.stream.bytes, capacity))
+        sender.push(std::move(piece));
+    engine::DataReceiver receiver(setup, kB, nullptr,
+                                  {.commands = false, .policy = std::nullopt, .scripted = {}});
+    const auto span =
+        engine::turnSamples(setup.band, kBatchRung, setup.peer_deaf_after, setup.deaf_after);
+    SampleTime start = kLatency;
+    for (std::size_t i = 1; i < turns; ++i, start += span) {
+        batchTurn(receiver, sender, start, BatchLoss::None);
+        CHECK(receipts->acknowledge(sender.newlyReleased()).empty());
+        CHECK(receiver.finishBurst().empty());
+    }
+    // Lose the completing ACK. A repeat of the earlier bytes leaves the boundary intact.
+    batchTurn(receiver, sender, start, BatchLoss::Answer);
+    const auto items = receiver.finishBurst();
+    CHECK(items.size() == 1 && items.front().bytes == first && items.front().end == batch.ends[0]);
+    CHECK(receiver.status() == Status::Complete && receipts->received() == 0);
+    batchTurn(receiver, sender, start + span, BatchLoss::None);
+    CHECK(receiver.finishBurst().empty());
+    CHECK(receipts->acknowledge(sender.newlyReleased()).size() == 1);
+    CHECK(receiver.status() == Status::Complete && receipts->received() == 1);
+    const auto held = batchTurn(receiver, sender, start + 2 * span, BatchLoss::FirstFrame);
+    CHECK(held.ack && held.ack->word.frame_mask == 0b110);
+    CHECK(sender.newlyReleased().empty() && receiver.finishBurst().empty());
+    CHECK(receipts->received() == 1 && receipts->prefix() == batch.ends.front());
+    CHECK(receiver.status() == Status::Receiving);
+    batchTurn(receiver, sender, start + 3 * span, BatchLoss::None);
+    CHECK(receipts->acknowledge(sender.newlyReleased()).size() == 1);
+    const auto final = receiver.finishBurst();
+    CHECK(final.size() == 1 && final.front().bytes == second &&
+          final.front().end == batch.ends.back());
+    CHECK(receiver.status() == Status::Complete && sender.done() && receipts->received() == 2);
+
+    // Losing the next epoch's origin can stage a later piece without accepting it.
+    const auto block = dataBlock(0, firstPiece(), 1, batch.ends.back());
+    const auto staged = receiver.event(rung1Event(start + 4 * span, block), kLatency);
+    CHECK(staged.evidence && staged.accepted.empty() && staged.covered.empty());
+    CHECK(receiver.status() == Status::Receiving && receiver.finishBurst().empty());
 }
 
 // Every expectation a call gives rx carries the station's read budget, on a robust call and an OFDM

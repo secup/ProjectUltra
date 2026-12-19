@@ -221,6 +221,34 @@ ULTRA_TEST(anExactPromiseBoundsEveryByteAndZeroAcceptsOnlyOneRecord) {
     CHECK(together.finishBurst().empty() && together.status() == Status::Corrupt);
 }
 
+// A staged third item keeps the batch open even if the gap ends at the second
+// item's boundary. A duplicate within the released prefix leaves it complete.
+ULTRA_TEST(anObservedSuffixStaysOpenAcrossEarlierItemBoundaries) {
+    const auto first =
+        link_fixture::encodedFile(link_fixture::noiseFile(kSaturated - kFileHeaderBytes)).bytes;
+    CHECK(first.size() == kSaturated);
+    const auto middle = link_fixture::encodedFile(Bytes{'b'}).bytes;
+    const auto last = link_fixture::encodedFile(Bytes{'c'}).bytes;
+    const auto third = static_cast<std::uint32_t>(first.size() + middle.size());
+    FileAssembler sink(wire::kNoStation, kSaturated);
+    sink.add(0, first);
+    CHECK(sink.finishBurst().size() == 1 && sink.status() == Status::Complete);
+    sink.observeEnd(first.size());
+    CHECK(sink.status() == Status::Complete);
+    sink.observeEnd(third + last.size());
+    sink.observeEnd(third);
+    CHECK(sink.status() == Status::Receiving && sink.finishBurst().empty());
+    sink.add(kSaturated, middle);
+    const auto two = sink.finishBurst();
+    CHECK(two.size() == 1 && two.front().bytes == Bytes{'b'} && sink.status() == Status::Receiving);
+    sink.add(third, last);
+    const auto three = sink.finishBurst();
+    CHECK(three.size() == 1 && three.front().bytes == Bytes{'c'} &&
+          sink.status() == Status::Complete);
+    sink.observeEnd(third);
+    CHECK(sink.status() == Status::Complete && sink.finishBurst().empty());
+}
+
 ULTRA_TEST(aSaturatedCountIsALowerBoundAndRequiresAnItemBoundary) {
     for (const std::size_t size : {65534U, 65535U, 65536U}) {
         const auto original = link_fixture::noiseFile(size - kFileHeaderBytes);

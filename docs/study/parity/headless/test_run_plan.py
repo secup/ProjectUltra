@@ -39,6 +39,8 @@ def emit(argv, **options):
     if seed == "22" and gen == "v2":
         row.update(confirmed=-1, received=-1, confirmations=0, receipts=0,
                    elapsed=limit, matches=0, timeout=1, delivered=0)
+    elif gen == "v2":
+        row.update(confirmed=10 * HZ, received=9 * HZ)
     save(path / "call.csv", HEADER, [row.values()])
     if gen == "v1":
         files(path, [level()], [frame()])

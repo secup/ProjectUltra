@@ -95,6 +95,10 @@ std::optional<FileStream> encodeFile(std::span<const std::uint8_t> file) {
     return stream;
 }
 
+void FileAssembler::observeEnd(std::size_t end) {
+    if (advertised_ == kSaturated) observed_end_ = std::max(observed_end_, end);
+}
+
 void FileAssembler::add(std::uint32_t offset, std::span<const std::uint8_t> bytes) {
     if (status_ == Status::Corrupt) return;
     if (offset > limit() || bytes.size() > limit() - offset || !place(offset, bytes)) {
@@ -226,7 +230,7 @@ std::vector<DeliveredItem> FileAssembler::finishBurst() {
 }
 
 std::span<const std::uint8_t> FileAssembler::file() const {
-    assert(status_ == Status::Complete && pending_.size() == 1);
+    assert(status() == Status::Complete && pending_.size() == 1);
     return pending_.front().bytes;
 }
 

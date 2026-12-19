@@ -65,6 +65,7 @@ class Result:
     transfer_s: Optional[float]
     transfer_bps: Optional[float]
     dial_bps: float
+    received: bool  # matching application receipt by the cutoff, even without confirmation
     v1: Optional[Ledger] = None
 
 
@@ -105,6 +106,19 @@ def shannon(snr_db):
     return BAND * math.log2(1 + 10 ** (snr_db / 10) * 3000 / BAND)
 
 
+def raw_rates(row, members, counts):
+    raw = []
+    for r, n, turns, rate in zip(RUNGS, members, counts, RAW):
+        require(turns <= n <= 16 * turns, "wrong member count")
+        field = row[f"raw_bps_r{r}"]
+        if n:
+            require(math.isclose(float(field), rate, rel_tol=1e-12), "raw bound")
+        else:
+            require(field == "", "rate without completed DATA")
+        raw.append(rate if n else None)
+    return tuple(raw)
+
+
 def setup(row, case, result):
     def number(field):
         value = int(row[field])
@@ -138,28 +152,38 @@ def setup(row, case, result):
         saved = case.size - payload
         require(sent in (0,) + RUNGS and bool(sent) == any(counts), "first DATA rung")
         require(not sent or counts[sent - 1] > 0, "missing first DATA turn")
-        require(sent or not result.delivered, "delivery without a DATA turn")
     bound = shannon(case.snr_db)
     require(float(row["occupied_hz"]) == BAND and
             math.isclose(float(row["shannon_bps"]), bound, rel_tol=1e-12), "channel bound")
     members = tuple(number(f"members_r{r}") for r in RUNGS)
-    raw = []
-    for r, n, turns, rate in zip(RUNGS, members, counts, RAW):
-        require(turns <= n <= 16 * turns, "wrong member count")
-        field = row[f"raw_bps_r{r}"]
-        if n:
-            require(math.isclose(float(field), rate, rel_tol=1e-12), "raw bound")
-        else:
-            require(field == "", "rate without completed DATA")
-        raw.append(rate if n else None)
+    raw = raw_rates(row, members, counts)
     capacity = sum(n * size for n, size in zip(members, CAPACITY))
     require(number("capacity_bytes") == capacity, "capacity disagrees with frames")
+    if result.received:
+        require(sent, "receipt without a DATA turn")
+        require(stream <= capacity, "received stream exceeds completed DATA")
     if result.delivered:
-        require(stream <= capacity, "delivered stream exceeds completed DATA")
         rate = 8 * stream / result.elapsed_s
         require(rate <= bound and rate <= max(r for r in raw if r), "impossible stream rate")
     return Setup(mode, bool(fallback), stream, picked, sent, counts, members,
-                 capacity, bound, tuple(raw), saved)
+                 capacity, bound, raw, saved)
+
+
+def endpoint(number, limit, side, event, count):
+    def observed(key):
+        stamp = number(key)
+        require(stamp >= -1, key)
+        return stamp if 0 <= stamp <= limit else None
+
+    up, down = observed(side + "_up"), observed(side + "_down")
+    success, failure = observed(event), observed(side + "_failed")
+    # A card may have emitted one event beyond the cutoff. Keep its count,
+    # while refusing to let a future timestamp establish delivery.
+    require(number(count) == int(number(event) >= 0), count)
+    if success is not None:
+        require(up is not None and up < success and failure is None, event)
+        require(down is None or down < up or down >= success, "disconnected")
+    return up, down, success, failure
 
 
 def check(row, generation, case):
@@ -180,26 +204,16 @@ def check(row, generation, case):
     for key in ("filter_outside_a", "filter_outside_b"):
         require(0 <= number(key) <= case.limit, "filter count")
 
-    def observed(key):
-        stamp = number(key)
-        require(stamp >= -1, key)
-        return stamp if 0 <= stamp <= case.limit else None
-
-    def endpoint(side, event, count):
-        up, down = observed(side + "_up"), observed(side + "_down")
-        success, failure = observed(event), observed(side + "_failed")
-        # A card may have emitted one event beyond the cutoff. Keep its count,
-        # while refusing to let a future timestamp establish delivery.
-        require(number(count) == int(number(event) >= 0), count)
-        if success is not None:
-            require(up is not None and up < success and failure is None, event)
-            require(down is None or down < up or down >= success, "disconnected")
-        return up, down, success, failure
-
-    up, _, sent, fail = endpoint("caller", "confirmed", "confirmations")
-    _, left, received, refused = endpoint("peer", "received", "receipts")
+    up, _, sent, fail = endpoint(number, case.limit, "caller", "confirmed", "confirmations")
+    _, left, received, refused = endpoint(number, case.limit, "peer", "received", "receipts")
     require(number("matches") == int(received is not None), "receiver evidence")
     require(sent is None or received is not None, "unbacked confirmation")
+    # BatchAudit checks the v2 event order even on the last callback's lookahead.
+    # In v1 the application can receive its copy after the sender's confirmation.
+    if generation == "v2" and number("received") >= 0:
+        receipt, confirmation = number("received"), number("confirmed")
+        require(0 <= number("caller_up") <= receipt, "receipt without caller setup")
+        require(confirmation < 0 or receipt <= confirmation, "early v2 confirmation")
     delivered = sent is not None and received is not None
     caller = sent if sent is not None else fail
     peer = received if received is not None else refused
@@ -217,7 +231,7 @@ def check(row, generation, case):
     transfer = (sent - up) / HZ if delivered else None
     return Result(delivered, timeout, elapsed / HZ, None if up is None else up / HZ,
                   transfer, 8 * case.size / transfer if delivered else None,
-                  8 * case.size * HZ / elapsed if delivered else 0.0)
+                  8 * case.size * HZ / elapsed if delivered else 0.0, received is not None)
 
 
 def record(folder, name, fields):

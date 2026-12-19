@@ -737,7 +737,9 @@ burst is cut by `nextJob` only after the ACK is decided.
   (`receiver_commands` below turns both controllers off). src holds no value; the app's comes from
   the campaigns, with its provenance in rate.md. `full_rate` per rung is `fullRate` (file bytes
   per second, every rung's on one scale: the robust controller reads the same function) from the
-  call's announced deaf-afters, the peer sending.
+  call's announced deaf-afters, the peer sending. The answerer also prices the first
+  rung using its own announced recovery time, rounded up to a whole tick. Both stations
+  can then compute the same cost for that turn.
 - **No commands (a study's hold arm).** `StationSettings::receiver_commands`, true by default:
   false, neither side's controller wishes (the robust one would otherwise command a climb back
   after the sender's own step down), so the ACKs carry no rung but a script's. Proofs, ACK timing

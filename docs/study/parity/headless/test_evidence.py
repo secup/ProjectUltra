@@ -115,7 +115,7 @@ class EvidenceTest(unittest.TestCase):
         row = empty_setup()
         row.update(seed="21", kind="file", bytes="100", policy="provisional", setup="none",
                    fallback="1")
-        lost = evidence.Result(False, True, 1.0, None, None, None, 0.0)
+        lost = evidence.Result(False, True, 1.0, None, None, None, 0.0, received=False)
         self.assertTrue(evidence.setup(row, CASE, lost).fallback)
         with self.assertRaises(ValueError):
             evidence.setup(dict(row, picked_rung="3"), CASE, lost)
@@ -146,6 +146,56 @@ class EvidenceTest(unittest.TestCase):
             self.assertEqual(late.dial_bps, 0)
             self.assertTrue(late.timeout)
             self.assertIsNone(late.transfer_s)
+
+    def test_v2_receipt_needs_data_even_when_the_final_ack_is_lost(self):
+        hz = evidence.HZ
+        case = replace(CASE, fading="awgn", snr_db=-12, limit=120 * hz)
+        # A named 100-byte raw file after fallback needs 128 stream bytes.
+        # Each R1 burst carries at most 50 bytes in its sole member.
+        setup = dict(empty_setup(), seed="21", kind="file", bytes="100", policy="provisional",
+                     setup="fallback", fallback="1", stream_bytes="128", picked_rung="1",
+                     first_sent_rung="1", raw_bps_r1="46.875",
+                     shannon_bps=str(evidence.shannon(-12)))
+        timeout = dict(ROW, generation="v2", fading="awgn", snr_db="-12", limit=str(case.limit),
+                       caller_up=str(50 * hz), peer_up=str(49 * hz), received=str(119 * hz),
+                       confirmed="-1", confirmations="0", timeout="1", delivered="0",
+                       elapsed=str(case.limit))
+
+        def read(row, bursts):
+            call = evidence.check(row, "v2", case)
+            sent = dict(setup, bursts_r1=str(bursts), members_r1=str(bursts),
+                        capacity_bytes=str(bursts * 50))
+            if not bursts:
+                sent.update(first_sent_rung="0", raw_bps_r1="")
+            evidence.setup(sent, case, call)
+            return call
+
+        lost = read(timeout, 3)
+        self.assertTrue(lost.received and lost.timeout)
+        self.assertEqual((lost.delivered, lost.dial_bps), (False, 0))
+        self.assertIsNone(lost.transfer_bps)
+        with self.assertRaisesRegex(ValueError, "receipt without a DATA turn"):
+            read(timeout, 0)
+        with self.assertRaisesRegex(ValueError, "exceeds completed DATA"):
+            read(timeout, 2)
+        for up in (-1, 119 * hz + 1):
+            with self.subTest(up=up), self.assertRaisesRegex(ValueError, "caller setup"):
+                read(dict(timeout, caller_up=str(up)), 3)
+        # A later receipt cannot back a confirmation one sample after setup.
+        early = dict(timeout, confirmed=str(50 * hz + 1), confirmations="1",
+                     timeout="0", delivered="1", elapsed=timeout["received"])
+        with self.assertRaisesRegex(ValueError, "early v2 confirmation"):
+            read(early, 3)
+        at_limit = dict(early, confirmed=str(case.limit), elapsed=str(case.limit))
+        self.assertTrue(read(at_limit, 3).delivered)
+        late = dict(timeout, received=str(case.limit), confirmed=str(case.limit + 1),
+                    confirmations="1")
+        self.assertTrue(read(late, 3).timeout)
+        with self.assertRaisesRegex(ValueError, "exceeds completed DATA"):
+            read(late, 2)
+        # A receipt only in the lookahead need not have a completed turn by the limit.
+        ahead = dict(timeout, received=str(case.limit + 1), matches="0")
+        self.assertFalse(read(ahead, 0).received)
 
     def test_unresolved_peer_charges_cutoff(self):
         failed = dict(confirmed=-1, received=-1, confirmations=0, receipts=0, matches=0,

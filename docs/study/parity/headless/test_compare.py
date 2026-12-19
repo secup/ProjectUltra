@@ -34,7 +34,7 @@ class CompareTest(unittest.TestCase):
         save(self.plan, compare.PLAN, self.cases)
 
     def pair(self, index, before, after, *, setup=None):
-        # A positive value is the later receipt sample. A missing value uses
+        # A positive value is the later verdict stamp. A missing value uses
         # the entire limit. A negative value is an early terminal failure.
         kind, *_, seed = self.cases[index]
         for gen, stamp in (("v1", before), ("v2", after)):
@@ -47,6 +47,8 @@ class CompareTest(unittest.TestCase):
                 stamp *= HZ // TICKS
             if stamp is not None and stamp > 0:
                 r.update(elapsed=stamp, received=stamp)
+                if gen == "v2":
+                    r.update(received=stamp - HZ, confirmed=stamp)
             else:
                 r.update(received=-1, confirmed=-1, confirmations=0, receipts=0,
                          matches=0, delivered=0, timeout=int(stamp is None),
@@ -197,7 +199,8 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(row["v2_capacity_bytes"], "750")
         self.assertEqual(row["v2_delivered_stream_bytes"], "584")
         self.assertTrue(row["v2_raw_bps"].startswith("R3="))
-        self.assertEqual(float(row["transfer_s_delta"]), 0)
+        # Joint v1 confirmations at 8 s, v2 at 20, 18 and 20 s. Setup times match.
+        self.assertAlmostEqual(float(row["transfer_s_delta"]), (20 + 18 + 20) / 3 - 8)
         self.assertEqual(row["v2_data_turns"], "10")
         with self.assertRaises(FileExistsError):
             self.stats()

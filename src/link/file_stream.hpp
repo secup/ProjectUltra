@@ -55,7 +55,12 @@ class FileAssembler {
     // already with the same value is placed once.
     void add(std::uint32_t offset, std::span<const std::uint8_t> bytes);
 
-    Status status() const { return status_; }
+    // A held or staged frame can prove the stream continues past a completed item.
+    // Record only its extent. ARQ still decides when add() may see the bytes.
+    void observeEnd(std::size_t end);
+    Status status() const {
+        return status_ == Status::Complete && cursor_ < observed_end_ ? Status::Receiving : status_;
+    }
     // Release everything this burst completed together. A failure in the same burst
     // invalidates the entire pending group. Earlier groups stay delivered.
     std::vector<DeliveredItem> finishBurst();
@@ -75,6 +80,7 @@ class FileAssembler {
     std::optional<wire::Callsign> caller_;
 
     std::uint16_t advertised_ = 0;
+    std::size_t observed_end_ = 0;    // lower bound for a saturated announcement
     std::size_t cursor_ = 0;          // first unparsed byte
     std::size_t original_bytes_ = 0;  // checked before each allocation, across bursts
     std::optional<ItemMetadata> metadata_;
