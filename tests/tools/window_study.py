@@ -102,11 +102,20 @@ def check_plan(cell, window):
     return key
 
 
+class Burst(NamedTuple):
+    end: int
+    rung: str
+    connected: int
+    retired: Optional[int] = None
+
+
 def station_events(path):
     # trace.cpp's station_only records. Poll order need not be sample order across cards.
     events = list(rows(path))
     seen = Counter()
     connected = {}
+    bursts = []
+    retiring = None
     for event in events:
         at = int(event["sample"])
         station, kind = event["station"], event["event"]
@@ -125,9 +134,20 @@ def station_events(path):
             connected[station] = at
         if kind == "disconnected":
             connected.pop(station, None)
-        if kind in ("file_sent", "file_received", "data_sent"):
+        if station == "A" and kind == "transfer_failed" and station in connected:
+            retiring = (connected[station], at)
+        if kind == "data_sent" and retiring is not None:
+            # A committed job can finish after hang-up. Only the air timeline
+            # can show whether it began while the sender was still active.
+            up, failed = retiring
+            require(up < failed <= at and (not bursts or bursts[-1].retired is None),
+                    path.name + " invalid retiring DATA report")
+            bursts.append(Burst(at, event["rung"], up, failed))
+        elif kind in ("file_sent", "file_received", "data_sent"):
             require(station in connected and connected[station] < at,
                     path.name + " transfer without connection")
+            if kind == "data_sent":
+                bursts.append(Burst(at, event["rung"], connected[station]))
         if kind in ("file_sent", "file_received", "transfer_failed", "call_failed", "calling"):
             require(seen[station, kind] == 1, path.name + " duplicate " + kind)
     require(seen["A", "calling"] == 1 and seen["A", "connected"] + seen["A", "call_failed"] <= 1,
@@ -135,12 +155,12 @@ def station_events(path):
     for station, end in (("A", "file_sent"), ("B", "file_received")):
         require(seen[station, end] + seen[station, "transfer_failed"] +
                 seen[station, "call_failed"] <= 1, path.name + " contradictory verdicts")
-    return events
+    return events, bursts
 
 
 def check_station(path, call):
     name, record = path.name, call.record
-    events = station_events(path)
+    events, bursts = station_events(path)
     rates = card_rates(0)
     check_start(events, record, "A", rates, name)
     credit = int(record["delivered_bytes"])
@@ -152,8 +172,7 @@ def check_station(path, call):
     end = verdict_time(events, rates, "A")
     expected = TIMEOUT_S * SAMPLE_RATE if end is None else end
     require(abs(call.elapsed_s * SAMPLE_RATE - expected) < 0.5, name + " wrong elapsed time")
-    bursts = [(int(e["sample"]), e["rung"]) for e in events if e["event"] == "data_sent"]
-    counts = Counter(rung for _, rung in bursts)
+    counts = Counter(b.rung for b in bursts)
     reported = {r: int(n) for r, n in (x.split("=") for x in record["sent_rungs"].split())}
     require(counts == reported, name + " wrong DATA histogram")
     return bursts
@@ -177,6 +196,12 @@ def check_timeline(path, elapsed, bursts, totals):
                 path.name + " wrong DATA category")
         if rung and not data:
             observed.append((end, rung))
+        if data and not rung:
+            require(len(observed) < len(bursts), path.name + " DATA differs from station log")
+            burst = bursts[len(observed)]
+            require(start >= burst.connected, path.name + " DATA before connection")
+            require(burst.retired is None or start < burst.retired,
+                    path.name + " DATA started after retirement")
         if data:
             require(row["station"] == "A" and row["rung"] and (not rung or rung == row["rung"]),
                     path.name + " invalid DATA")
@@ -185,7 +210,7 @@ def check_timeline(path, elapsed, bursts, totals):
     require(end == elapsed, path.name + " incomplete timeline")
     if rung:
         observed.append((end, rung))
-    require(observed == bursts, path.name + " DATA differs from station log")
+    require(observed == [(b.end, b.rung) for b in bursts], path.name + " DATA differs from station log")
 
 
 def check_evidence(folder, cell):

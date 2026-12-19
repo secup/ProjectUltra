@@ -947,6 +947,13 @@ effect must come from the call trace.
   climb. An ignored request or a final ACK with no following transmission
   adds no change. Receiver settlements remain in `settled_rungs`.
 
+  The window and automatic-start readers match sender reports to DATA on
+  the air timeline. Their two cards have zero clock offset. After the sender
+  reports transfer failure while connected, one previously committed burst
+  can still finish, even after disconnect. Its first DATA sample must be at
+  or after connection and strictly before failure. The end and rung must
+  still match the report. This gives no delivery credit.
+
   Both comparison tools
   require each call's arm and policy to match its own `summary.csv` row,
   including the full script for a scripted hold. Older tables missing either

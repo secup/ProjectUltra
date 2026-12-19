@@ -320,8 +320,11 @@ class Evidence(WindowStudy):
         middle = int(b["start"]) + 50
         write(self.air, [a, dict(b, end=middle, category="data_head"), dict(b, start=middle), c])
         totals = {category: 0 for category in study.CATEGORIES}
-        study.check_timeline(self.air, 48000000, [(int(b["end"]), "4")], totals)
+        study.check_timeline(self.air, 48000000, [study.Burst(int(b["end"]), "4", 0)], totals)
         self.assertEqual((totals["data_head"], totals["useful"]), (50, 50))
+        late = study.Burst(int(b["end"]), "4", int(b["start"]) + 1)
+        with self.assertRaisesRegex(ValueError, "DATA before connection"):
+            study.check_timeline(self.air, 48000000, [late], totals)
         for rows, problem in (([a, b], "incomplete timeline"), ([a, b, b, c], "invalid air"),
                               ([a, dict(b, rung="6"), c], "DATA differs"),
                               ([a, b, dict(c, category="dead")], "inconsistent listen")):
@@ -343,6 +346,32 @@ class Evidence(WindowStudy):
             record = dict(original.record, delivered_bytes="0", transfer_s="", elapsed_s=str(elapsed))
             call = original._replace(record=record, elapsed_s=elapsed)
             self.assertEqual(study.check_station(self.log, call), bursts)
+
+    def test_only_an_inflight_burst_can_finish_after_the_sender_retires(self):
+        cell, = study.load(self.folder, "commands").values()
+        original = cell[2][79501]
+        failure = dict(original.record, delivered_bytes="0", transfer_s="")
+        cell[2][79501] = original._replace(record=failure, rate=0)
+        setup, peer, caller, data, received, sent = read(self.log)
+        start = int(read(self.air)[1]["start"])
+        stop = dict(sent, event="disconnected", sample=start + 2)
+        failed = dict(sent, event="transfer_failed", sample=start + 1)
+        end = dict(received, event="transfer_failed", sample=48000000)
+        write(self.log, [setup, peer, caller, failed, stop, data, end])
+        study.check_evidence(self.folder, cell)
+        write(self.log, [setup, peer, caller, failed, stop, data, data, end])
+        with self.assertRaisesRegex(ValueError, "invalid retiring DATA report"):
+            study.check_evidence(self.folder, cell)
+
+        for at in (start, start - 1):
+            write(self.log, [setup, peer, caller, dict(failed, sample=at), stop, data, end])
+            with self.assertRaisesRegex(ValueError, "DATA started after retirement"):
+                study.check_evidence(self.folder, cell)
+        for prefix in ([setup, peer, failed], [setup, peer, caller, stop],
+                       [setup, peer, caller, stop, failed]):
+            write(self.log, [*prefix, data, end])
+            with self.assertRaisesRegex(ValueError, "transfer without connection"):
+                study.check_evidence(self.folder, cell)
 
     def test_failure_needs_its_verdict_or_the_whole_timeout(self):
         self.eight.mkdir()
