@@ -119,6 +119,7 @@ def ledger(folder, elapsed, delivered):
         queue.append((queued, length, played))
 
     last = {"A": -1, "B": -1}
+    played_until = {"A": 0, "B": 0}
     modes = set()
     turns = members = pads = capacity = incomplete = 0
     rows = records(folder / "v1_data.csv", DATA)
@@ -129,8 +130,12 @@ def ledger(folder, elapsed, delivered):
         frames = list(group)
         first = frames[0]
         start, end = number(first, "frame_start", -1), number(first, "frame_end", -1)
-        require((start >= 0 and end - start == length) if played else start == end == -1,
-                "key span")
+        if played:
+            require(start >= queued and end - start == length, "key span")
+            require(start >= played_until[who], "overlapping v1 DATA transmissions")
+            played_until[who] = end
+        else:
+            require(start == end == -1, "key span")
         complete = played and end <= elapsed
         data_samples = 0
         for i, row in enumerate(frames):

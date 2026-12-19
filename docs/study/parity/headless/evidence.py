@@ -208,12 +208,13 @@ def check(row, generation, case):
     _, left, received, refused = endpoint(number, case.limit, "peer", "received", "receipts")
     require(number("matches") == int(received is not None), "receiver evidence")
     require(sent is None or received is not None, "unbacked confirmation")
-    # BatchAudit checks the v2 event order even on the last callback's lookahead.
-    # In v1 the application can receive its copy after the sender's confirmation.
-    if generation == "v2" and number("received") >= 0:
-        receipt, confirmation = number("received"), number("confirmed")
+    # Both callers wait for setup before submitting DATA. Check even the last
+    # callback's lookahead. A v1 application can receive after confirmation.
+    receipt, confirmation = number("received"), number("confirmed")
+    if receipt >= 0:
         require(0 <= number("caller_up") <= receipt, "receipt without caller setup")
-        require(confirmation < 0 or receipt <= confirmation, "early v2 confirmation")
+        if generation == "v2":
+            require(confirmation < 0 or receipt <= confirmation, "early v2 confirmation")
     delivered = sent is not None and received is not None
     caller = sent if sent is not None else fail
     peer = received if received is not None else refused

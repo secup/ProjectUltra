@@ -54,6 +54,27 @@ class RecordedTest(unittest.TestCase):
                 files(self.root, [level()], [frame(**edit)])
                 v1.ledger(self.root, 175000, True)
 
+    def test_data_cannot_play_before_queueing(self):
+        for queued in (25001, 180000):
+            with self.subTest(queued=queued), self.assertRaisesRegex(ValueError, "key span"):
+                files(self.root, [level(queued=queued)], [frame(queued=queued)])
+                v1.ledger(self.root, 175000, True)
+        files(self.root, [level(queued=25000)], [frame(queued=25000)])
+        self.assertEqual(v1.ledger(self.root, 175000, True).turns, 1)
+
+    def test_played_data_keys_are_serial_per_station(self):
+        # The next transmission can queue before the first finishes playing.
+        for who, start in (("A", 175000), ("B", 25000), ("A", 174999)):
+            keys = [level(), level(station=who)]
+            b = frame(station=who, key_down=int(who == "A"), frame_start=start,
+                      frame_end=start + 150000)
+            files(self.root, keys, [frame(), b])
+            if who == "A" and start < 175000:
+                with self.assertRaisesRegex(ValueError, "overlap"):
+                    v1.ledger(self.root, 325000, True)
+            else:
+                self.assertEqual(v1.ledger(self.root, 325000, True).turns, 1 + int(who == "A"))
+
     def test_pad_and_repeat(self):
         a = frame(members=2, session_rate="R1/2")
         b = dict(a, pad=1, compact=0, capacity_bytes=0, member=1)

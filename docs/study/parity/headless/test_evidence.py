@@ -130,6 +130,23 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(result(confirmed=48000, elapsed=48000).elapsed_s, 1.0)
         self.assertTrue(result(caller_down=19).delivered)
 
+    def test_v1_receipt_needs_caller_setup_even_without_confirmation(self):
+        # The scripted caller submits content only after connecting.
+        with self.assertRaisesRegex(ValueError, "caller setup"):
+            result(caller_up=51, received=50, elapsed=80)
+        missing = dict(confirmed=-1, confirmations=0, timeout=1, delivered=0, elapsed=48000)
+        for up in (-1, 101):
+            with self.subTest(up=up), self.assertRaisesRegex(ValueError, "caller setup"):
+                result(caller_up=up, **missing)
+        # The v1 application can receive its copy after the sender confirms.
+        self.assertTrue(result(confirmed=99, received=100).delivered)
+        self.assertTrue(result(caller_up=99, **missing).received)
+        # Late reports still need valid ordering, but earn no receipt.
+        ahead = dict(missing, received=48001, matches=0)
+        self.assertFalse(result(**ahead).received)
+        with self.assertRaisesRegex(ValueError, "caller setup"):
+            result(caller_up=48002, **ahead)
+
     def test_failed_dial(self):
         lost = result(caller_up=-1, peer_up=-1, confirmed=-1, received=-1, confirmations=0,
                       receipts=0, matches=0, caller_failed=123, elapsed=123, delivered=0)

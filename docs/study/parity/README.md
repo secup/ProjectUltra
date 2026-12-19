@@ -101,6 +101,10 @@ record, mismatched receipt or missing pair invalidates the experiment.
 The final `call.csv` records the station events and verdict in samples.
 A delivery requires sender confirmation and matching bytes at the receiver
 by the cutoff. The later of the two events ends a successful call.
+In either generation the caller must connect before the peer can receive the item.
+The v1 application can report receipt after sender confirmation. Its DATA
+transmissions must start at or after queueing and cannot overlap on the
+same radio. Members of one transmission share its time span.
 
 For each v2 item confirmed by the cutoff, the peer must have keyed an ACK
 between the item's receipt and its confirmation. One ACK can cover several
