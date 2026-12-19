@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compare
+import compare_batch
 import run_plan as runner
 from evidence import HZ, SETUP
 from test_compare import save
@@ -78,6 +79,48 @@ class PlanTest(unittest.TestCase):
                                  "--binary-sha256", checksum(self.binary),
                                  "--adapter-sha256", checksum(self.adapter),
                                  "--plan-sha256", checksum(self.plan), *extra])
+
+    def test_batch_order_and_resume_are_isolated_from_generation_pairs(self):
+        def batch(argv, **options):
+            _, mode, kind, size, seed, fading, snr, dial, _, output = argv
+            out = Path(output)
+            out.mkdir()
+            call = [seed, fading, snr, dial, 30 * HZ, "short", 0, 4, 4, 2, 4, 20 * HZ, 0, 1]
+            items = [["status", 20, 28], [kind, size, 128]]
+            if mode == "v2-last":
+                items.reverse()
+            save(out / "batch.csv", compare_batch.HEADER,
+                 [call + [i, *item, (9 + i * 10) * HZ, (10 + i * 10) * HZ]
+                  for i, item in enumerate(items)])
+            return subprocess.CompletedProcess(argv, 0)
+
+        self.process.side_effect = batch
+        self.assertTrue(runner.run(self.args("--batch"), self.stopped))
+        self.assertTrue(runner.run(self.args("--batch", "--resume"), self.stopped))
+        self.assertEqual([c.args[0][1] for c in self.process.call_args_list],
+                         ["v2-first", "v2-last"] * 5)
+        with self.assertRaises(ValueError):
+            runner.run(self.args("--resume"), self.stopped)
+        (self.results / "0/last/batch.csv").write_bytes(b"bad evidence")
+        with self.assertRaises(ValueError):
+            runner.run(self.args("--batch", "--resume"), self.stopped)
+        self.assertEqual(self.process.call_count, 10)
+
+    def test_batch_rejects_any_message_row_before_launch(self):
+        for row in self.rows:
+            row[0] = "message"
+        save(self.plan, compare.PLAN, self.rows)
+        with self.assertRaises(ValueError):
+            runner.run(self.args("--batch"), self.stopped)
+        self.process.assert_not_called()
+
+    def test_batch_reserves_space_for_the_status_even_on_a_compressible_log(self):
+        for row in self.rows:
+            row[:2] = ["log", 2**24 - 55]
+        save(self.plan, compare.PLAN, self.rows)
+        with self.assertRaises(ValueError):
+            runner.run(self.args("--batch"), self.stopped)
+        self.process.assert_not_called()
 
     def test_interleaved_rows_keep_csv_order_logs_and_delivery_failures(self):
         rows = [r for a in self.rows for r in (a, ["message"] + a[1:4] + [-12.75] + a[5:])]

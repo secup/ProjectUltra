@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "base/rung.hpp"
+#include "batch_report.hpp"
 #include "case_contract.hpp"
 #include "parity_call.hpp"
 #include "payload.hpp"
@@ -40,9 +41,10 @@ Case parse(char** argv) {
     const double snr = number<double>(argv[6]);
     const double dial = number<double>(argv[7]);
     const auto timeout = number<unsigned>(argv[8]);
-    if ((generation != "v1" && generation != "v2") || !seed || (seed >= 54201 && seed <= 55400) ||
-        !fading || snr < -30.0 || snr > 40.0 || std::abs(dial) > 100.0 || !timeout ||
-        timeout > 86400)
+    const bool mixed = generation == "v2-first" || generation == "v2-last";
+    if ((mixed ? kind != "file" && kind != "log" : generation != "v1" && generation != "v2") ||
+        !seed || (seed >= 54201 && seed <= 55400) || !fading || snr < -30.0 || snr > 40.0 ||
+        std::abs(dial) > 100.0 || !timeout || timeout > 86400)
         throw std::invalid_argument("unsupported comparison cell");
     Case request{};
     request.seed = seed;
@@ -127,6 +129,13 @@ void report(const Case& c, const Result& r, char** argv) {
 
 int execute(char** argv) {
     const auto scenario = parse(argv);
+    const std::string_view generation = argv[1];
+    if (generation == "v2-first" || generation == "v2-last") {
+        const auto order =
+            generation == "v2-first" ? QueueOrder::StatusFirst : QueueOrder::StatusLast;
+        runBatch(scenario, order, argv[2], argv[5]);
+        return 0;
+    }
     const auto result = std::string_view(argv[1]) == "v1" ? runV1(scenario) : runV2(scenario);
     report(scenario, result, argv);
     // A failed call is a valid observation. A failed experiment has no valid record.
@@ -139,6 +148,8 @@ int main(int argc, char** argv, char** environment) {
     if (argc != 10) {
         std::fputs(
             "parity_call v1|v2 file|message|status|log BYTES SEED awgn|good|moderate|poor "
+            "SNR_DB DIAL_HZ TIMEOUT_S FRESH_DIR\n"
+            "parity_call v2-first|v2-last file|log BYTES SEED awgn|good|moderate|poor "
             "SNR_DB DIAL_HZ TIMEOUT_S FRESH_DIR\n",
             stderr);
         return 2;

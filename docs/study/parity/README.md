@@ -1,4 +1,4 @@
-# Comparing single-item calls on the wideband channel
+# Comparing messages and files on the wideband channel
 
 Use this study to compare the same message or file on two pairs of stations.
 Both generations use the simulator's channel clock at 48 kHz. The frozen v1
@@ -167,3 +167,50 @@ seed 23 went from robust R3 to OFDM R4. Zero means no completed DATA burst.
 Check the per-build negotiated and transmitted counts as well as retries
 and compression before interpreting a change. Apply the study's registered
 decision rule separately.
+
+## Send a status and a file on one v2 call
+
+A station with a short update and a large attachment can queue both before
+dialling. To see how soon the update gets through, reverse the queue and
+compare the two calls. The stations use the same settings and seeded channel
+as the single-item v2 study. This comparison covers one outbound queue per
+dial. Separate calls, a reply from the other operator and v1 are outside it.
+
+Use the plan format above with only `file` or `log` rows. The byte count
+refers to the named file alone. Allow 1 through 16,777,160 bytes so that
+the raw file, its 28 bytes of overhead and the 28-byte status item fit in
+one stream. Both arms use the same first 20 application bytes of the
+`status` profile. Each item is compressed independently. The caller's
+identification appears once at the start of the stream on short setup.
+The station uses a full Connect if that prefix would exceed the limit.
+
+Freeze the plan, binary, adapter, analysis, decision and stop rules as
+above. Use new output directories for this study. The runner checks the
+same binary and adapter pins even though both calls use v2.
+
+```sh
+python -I -B docs/study/parity/headless/run_plan.py PLAN.csv ../ORDERS ../ORDER_LOGS \
+  --batch --binary ../parity-build/docs/study/parity/headless/parity_call \
+  --binary-sha256 "$CALL_SHA" --adapter-sha256 "$ADAPTER_SHA" --plan-sha256 "$PLAN_SHA" --jobs 2
+python -I -B docs/study/parity/headless/compare_batch.py PLAN.csv ../ORDERS ../TIMES.csv
+```
+
+Keep `--batch` when verifying a complete run or resuming a clean prefix
+with `--resume`. Row zero runs `v2-first` then `v2-last`, each in a fresh
+process. Its records are `0/first/batch.csv` and `0/last/batch.csv`.
+Each file has one row per item in transmission order. Call-wide fields,
+including DATA counts, repeat on both rows. Count them once. Encoded sizes
+are per item, excluding any caller prefix. The receiver checks content,
+type, name, stream end and peer. Sample times start at dial. A missing
+receipt or confirmation reads −1. Events beyond the limit earn no credit.
+
+Read the status, file and whole-call columns together. A short status
+may share its ACK with the file, or it may be confirmed much sooner.
+A negative `status_charged_s_delta` means putting the status first was
+faster on average. Each item needs both receipt and confirmation by the
+deadline. A missed item and an incomplete batch each cost the full deadline
+in their respective timing columns. The reader keeps credit for an earlier
+item even if the rest of the call fails. Goodput uses those confirmed
+application bytes over actual elapsed time across all calls. Report gains
+and losses by seed alongside paired mean differences and standard errors.
+The raw rates describe the first completed DATA burst only.

@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import signal
-import stat
 import subprocess
 import sys
 from threading import Event
@@ -16,7 +15,8 @@ from threading import Event
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from compare import plan
-from evidence import HZ, read, read_pair, require
+import compare_batch
+from evidence import HZ, read, read_pair, regular, require
 from v1_evidence import ledger
 
 ADAPTER = {"win32": "v1_adapter.dll", "darwin": "libv1_adapter.dylib"}.get(
@@ -33,6 +33,7 @@ def arguments(argv):
         parser.add_argument(f"--{name}-sha256", required=True, type=str.lower)
     parser.add_argument("--jobs", type=int, default=1, help="maximum concurrent pairs")
     parser.add_argument("--resume", action="store_true", help="verify and skip completed pairs")
+    parser.add_argument("--batch", action="store_true", help="v2 status first then status last")
     args = parser.parse_args(argv)
     require(args.jobs > 0, "jobs must be positive")
     for name in ("binary", "plan", "results", "logs"):
@@ -47,11 +48,8 @@ def arguments(argv):
     return args
 
 
-def regular(path, directory=False):
-    info = path.lstat()
-    linked = os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    check = stat.S_ISDIR if directory else stat.S_ISREG
-    require(not linked and check(info.st_mode), f"unexpected file type: {path}")
+def arms(args):
+    return compare_batch.ARMS if args.batch else GENERATIONS
 
 
 def digest(path):
@@ -89,7 +87,8 @@ def inventory(folder):
 
 
 def command(args, index, case, generation):
-    return [str(args.binary), generation, case.kind, str(case.size), str(case.seed),
+    mode = "v2-" + generation if args.batch else generation
+    return [str(args.binary), mode, case.kind, str(case.size), str(case.seed),
             case.fading, str(case.snr_db), str(case.dial_hz), str(case.limit // HZ),
             str(args.results / str(index) / generation)]
 
@@ -97,13 +96,16 @@ def command(args, index, case, generation):
 def record_pair(args, index, case, verify):
     folder, logs = args.results / str(index), args.logs / str(index)
     results, records = inventory(folder), inventory(logs)
-    require(set(results) == set(records) == set(GENERATIONS), f"incomplete pair {index}")
-    for generation in GENERATIONS:
+    require(set(results) == set(records) == set(arms(args)), f"incomplete pair {index}")
+    for generation in arms(args):
         require(set(records[generation]) == {"stdout", "stderr", "exit.json"},
                 f"missing or unexpected logs for {index}/{generation}")
         argv = command(args, index, case, generation)
         metadata(logs / generation / "exit.json", {"argv": argv, "exit": 0}, verify=True)
-    read_pair(folder / "v1", folder / "v2", case)
+    if args.batch:
+        compare_batch.pair(args.results, index, case)
+    else:
+        read_pair(folder / "v1", folder / "v2", case)
     metadata(args.logs / f"{index}.json", {"results": results, "logs": records}, verify)
 
 
@@ -116,7 +118,7 @@ def prepare(args, rows):
     for path in (args.results, args.logs):
         regular(path, directory=True)
     inputs = {name: str(value) for name, value in vars(args).items() if name != "resume"}
-    for name in ("run_plan.py", "compare.py", "evidence.py", "v1_evidence.py"):
+    for name in ("run_plan.py", "compare.py", "compare_batch.py", "evidence.py", "v1_evidence.py"):
         inputs[name] = digest(HERE / name)
     metadata(args.logs / "inputs.json", inputs, args.resume)
     present = {path.name for path in args.results.iterdir()}
@@ -149,12 +151,14 @@ def invoke(argv, folder):
 def run_pair(args, index, case, failed):
     folder, logs = args.results / str(index), args.logs / str(index)
     try:
-        for generation in GENERATIONS:
+        for generation in arms(args):
             pins(args)
             if failed.is_set():
                 return
             invoke(command(args, index, case, generation), logs / generation)
-            if generation == "v1":
+            if generation == "first":
+                compare_batch.read_arm(folder / generation, generation, case)
+            elif generation == "v1":
                 # Stop before launching the second process on bad baseline evidence.
                 first = read(folder / "v1", "v1", case)
                 ledger(folder / "v1", round(first.elapsed_s * HZ), first.delivered)
@@ -168,6 +172,9 @@ def run_pair(args, index, case, failed):
 def run(args, stopped):
     pins(args)
     rows = sorted(row for cell in plan(args.plan).values() for row in cell.values())
+    if args.batch:
+        require(all(c.kind in ("file", "log") and c.size <= compare_batch.MAX_FILE for _, c in rows),
+                "file or log must fit with status")
     pins(args)
     index = prepare(args, rows)
     pending, failed = set(), Event()

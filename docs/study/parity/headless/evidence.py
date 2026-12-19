@@ -8,6 +8,8 @@ extends the dial-to-verdict interval only. Neither interval measures hangup.
 import csv
 from dataclasses import dataclass, replace
 import math
+import os
+import stat
 from typing import Optional
 
 from v1_evidence import Ledger, ledger
@@ -22,6 +24,13 @@ filter_outside_b""".split()
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
+
+
+def regular(path, directory=False):
+    info = path.lstat()
+    linked = os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    check = stat.S_ISDIR if directory else stat.S_ISREG
+    require(not linked and check(info.st_mode), f"unexpected file type: {path}")
 
 
 @dataclass(frozen=True)
