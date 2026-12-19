@@ -175,7 +175,7 @@ AckChecks checkAcks(const AuditCall& call, const SentData& data) {
     AckChecks result;
     result.claims = replies(call);
     const auto uses = matchClaims(result, call);
-    FileCoverage held(call.file_bytes);
+    FileCoverage held(call.stream);
     History sent;
     std::size_t member = 0;
     std::size_t read = 0;
@@ -195,7 +195,12 @@ AckChecks checkAcks(const AuditCall& call, const SentData& data) {
         }
         const auto& word = call.receiver.records[claim.record].word;
         if (claim.valid && word.type == wire::AckType::Ack) {
-            claim.valid = word.move_epoch < wire::kEpochs &&
+            // Even an empty mask must wait for this call's validated prefix.
+            const auto prefix = call.stream.callsignBytes();
+            const bool identified =
+                prefix == 0 ||
+                (call.identified_at && *call.identified_at < claim.begin && held.holds(0, prefix));
+            claim.valid = identified && word.move_epoch < wire::kEpochs &&
                           !sent.epochs[word.move_epoch].frames.empty() &&
                           sent.epochs[word.move_epoch].check(word, held, uses[i]);
         }

@@ -13,6 +13,7 @@
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "link/arq.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
 #include "link/stream_piece.hpp"
 #include "wire/ack_word.hpp"
@@ -32,10 +33,8 @@ struct RobustLink {
     FileAssembler file;
     std::vector<std::uint8_t> data;
 
-    explicit RobustLink(std::size_t bytes) : data(bytes) {
-        for (std::size_t i = 0; i < bytes; ++i)
-            data[i] = static_cast<std::uint8_t>((i * 11U + 5U) & 0xFFU);
-        for (StreamPiece& piece : cutFile(data, kCapacity))
+    explicit RobustLink(std::size_t bytes) : data(link_fixture::noiseFile(bytes)) {
+        for (StreamPiece& piece : link_fixture::piecesOf(data, kCapacity))
             sender.push(std::move(piece));
     }
 

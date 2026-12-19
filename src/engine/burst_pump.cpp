@@ -67,6 +67,27 @@ void BurstPump::end(bool stopped) {
     stopped_ = stopped;
 }
 
+// A callback that reached an unpublished sample has already ended the key-down. Leave the
+// published prefix and the report's announced end alone. Charge the missed deadline as on Stop.
+void BurstPump::retire(const audio::KeyDownReport& report, SampleTime now) {
+    if (!audio_ || report.spent.get() != audio_) return;
+    if (!done_) {
+        slowest_ = std::max(slowest_, std::max(now, position()) - last_end_);
+        stopped_ = true;
+        done_ = true;
+    }
+    audio_ = nullptr;
+}
+
+std::optional<AheadTime> BurstPump::aheadTime(SampleTime now) const {
+    if (!committed_ || !done_ || stopped_ || !audio_) return std::nullopt;
+    const SampleTime start = timing_.audio_start + static_cast<SampleTime>(timing_.lead_in);
+    const SampleTime until = start + static_cast<SampleTime>(feed_.samples()) - timing_.margin;
+    const SampleTime from = std::max({start, now, position()});
+    if (until <= from) return std::nullopt;
+    return AheadTime{from, until, std::max(timing_.frame_bound, slowest_)};
+}
+
 // With the stream waiting for a frame. The card plays the released audio's end at runs_out: the
 // next frame's render, and the margin, must be done before it, or the burst stops (before commit,
 // a head not begun is reported missed instead). Else it renders while this step's time lasts

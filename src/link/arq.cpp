@@ -78,7 +78,28 @@ bool ArqSender::recut(std::size_t capacity, std::size_t window) {
     return true;
 }
 
-std::vector<std::uint16_t> ArqSender::nextBurst() {
+std::optional<std::size_t> ArqSender::tailDue() const {
+    std::size_t first = 0;
+    while (first < frames_.size() && (frames_[first].acked || frames_[first].abandoned))
+        ++first;
+    if (first + window_ < frames_.size()) return std::nullopt;
+    // No frame past `first` is abandoned: a re-cut abandons only frames sent before every new
+    // one (recut), and `first` has passed them all. nextBurst relies on the same.
+    std::size_t due = 0;
+    for (std::size_t i = first; i < frames_.size(); ++i)
+        if (!frames_[i].acked) ++due;
+    return due > 0 ? std::optional<std::size_t>(due) : std::nullopt;
+}
+
+bool ArqSender::owes(std::uint16_t seq) const {
+    const std::size_t at = offset(seq, base_);
+    // An unsent piece one sequence wrap ahead can share a retired frame's number.
+    if (at >= sent_) return false;
+    return !frames_[at].acked && !frames_[at].abandoned;
+}
+
+std::vector<std::uint16_t> ArqSender::nextBurst(std::size_t slots) {
+    assert(slots >= 1 && slots <= window_);
     std::vector<std::uint16_t> burst;
     if (failed_ || awaiting_) return burst;  // one burst at a time: no send charged while it waits
     // The window reaches from the oldest frame still due: abandoned ones are never sent again.
@@ -100,7 +121,7 @@ std::vector<std::uint16_t> ArqSender::nextBurst() {
         sent_ = std::max(sent_, at + 1);
     }
     assert(sent_ <= kMaxSpan);
-    for (std::size_t i = 0; !burst.empty() && burst.size() < window_; ++i)
+    for (std::size_t i = 0; !burst.empty() && burst.size() < slots; ++i)
         burst.push_back(burst[i]);  // the leftover slots repeat the frames due, oldest first
     awaiting_ = !burst.empty();
     return burst;
@@ -115,6 +136,7 @@ std::vector<std::uint16_t> ArqSender::unsent(std::size_t count) const {
 
 bool ArqSender::onAck(const wire::AckWord& word) {
     newly_acked_.clear();
+    newly_released_.clear();
     if (!awaiting_ || word.type != wire::AckType::Ack) return false;
     // The ACK speaks for the epoch it names (link.md, An ACK is read in its own epoch): its next
     // is a legal next there, from the epoch's first seq (or the base, if later) up to one past
@@ -137,22 +159,16 @@ bool ArqSender::onAck(const wire::AckWord& word) {
     bool progress = false;
     const auto acknowledge = [&](Frame& frame) {
         progress = progress || (!frame.acked && !frame.abandoned);
-        if (!frame.acked)
-            newly_acked_.push_back(
-                {.offset = frame.piece.offset,
-                 .length = static_cast<std::uint32_t>(frame.piece.bytes.size())});
+        if (!frame.acked) newly_acked_.push_back(frame.interval());
         frame.acked = true;
     };
-    // Adoption retires earlier epochs without claiming their missing bytes.
-    for (std::size_t i = 0; i < lo; ++i)
-        frames_[i].acked = true;
     for (std::size_t i = lo; i < lead; ++i)
         acknowledge(frames_[i]);
     for (std::size_t bit = 1; bit < kMaxWindow; ++bit)
         if ((word.frame_mask >> bit) & 1U) acknowledge(frames_[lead + bit]);
     // Only a later epoch named confirms it: the earlier ones close.
     open_.erase(open_.begin(), open_.begin() + static_cast<std::ptrdiff_t>(k));
-    retireFront();
+    retireFront(lo);
     awaiting_ = false;
     missed_acks_ = 0;
     answered(progress);
@@ -161,6 +177,7 @@ bool ArqSender::onAck(const wire::AckWord& word) {
 
 void ArqSender::onNoAck() {
     newly_acked_.clear();
+    newly_released_.clear();
     if (!awaiting_) return;
     awaiting_ = false;
     ++missed_acks_;
@@ -186,8 +203,12 @@ const ArqSender::Frame& ArqSender::frame(std::uint16_t seq) const {
     return frames_[i];
 }
 
-void ArqSender::retireFront() {
-    while (!frames_.empty() && frames_.front().acked) {
+// Adoption drains held pieces from older epochs but retires their holes
+// without a claim. In the current epoch a gap still holds every later piece.
+void ArqSender::retireFront(std::size_t superseded) {
+    while (!frames_.empty() && (superseded > 0 || frames_.front().acked)) {
+        if (frames_.front().acked) newly_released_.push_back(frames_.front().interval());
+        if (superseded > 0) --superseded;
         frames_.pop_front();
         ++base_;
         ++retired_;

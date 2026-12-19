@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <variant>
@@ -32,6 +33,13 @@ enum class RefusalReason : std::uint8_t { Busy, NoCommonWaveform, NotListening }
 
 enum class ModeChangeReason : std::uint8_t { ChannelImproved, ChannelDegraded, Operator };
 
+// Both call requests announce the compressed stream's bytes, headers included (link.md, The
+// first rung). Zero means unknown. A stream at or beyond the field's limit announces that limit.
+constexpr std::uint16_t announcedPayloadBytes(std::size_t stream_bytes) {
+    constexpr auto kLimit = std::numeric_limits<std::uint16_t>::max();
+    return stream_bytes > kLimit ? kLimit : static_cast<std::uint16_t>(stream_bytes);
+}
+
 // A call. Long frame.
 struct Connect {
     Callsign caller;
@@ -42,6 +50,7 @@ struct Connect {
     // radio's release or VOX hang, T/R recovery): 0..2550, rounded up to 10 ms. A reply starts
     // no earlier.
     std::uint16_t deaf_after_ms;
+    std::uint16_t payload_bytes = 0;  // announcedPayloadBytes
 };
 
 // The call accepted. Long frame.
@@ -104,7 +113,8 @@ struct ShortConnect {
     RungCode forced_rung;
     std::uint8_t forced_codewords;
     std::uint16_t deaf_after_ms;
-    ControlCode answer_code;  // the reply's code
+    ControlCode answer_code;          // the reply's code
+    std::uint16_t payload_bytes = 0;  // announcedPayloadBytes
 };
 
 struct ShortConnectAck {

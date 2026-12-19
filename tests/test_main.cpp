@@ -34,8 +34,8 @@ void reportFailuresToStderr() {
 
 // No arguments: every test. `--shard i/n`: the regular tests whose index among them is i modulo
 // n (ctest's module jobs; `--shard 0/1` all of them). `--isolated [NAME...]`: the isolated tests
-// alone, failing unless they are exactly the names given (none: the module has none). `--only
-// NAME`: the test NAME.
+// alone, failing unless they are exactly the names given (none: the module has none).
+// `--check-isolated [NAME...]`: the same list check without running tests. `--only NAME`: one test.
 //
 // A shard is two unsigned numbers below 10000, all digits: no sign, so -0 is malformed.
 std::optional<std::pair<int, int>> shardOf(std::string_view text) {
@@ -59,7 +59,10 @@ std::optional<std::pair<int, int>> shardOf(std::string_view text) {
 }
 
 int usage(const char* program) {
-    std::fprintf(stderr, "usage: %s [--shard i/n | --isolated [NAME...] | --only NAME]\n", program);
+    std::fprintf(stderr,
+                 "usage: %s [--shard i/n | --isolated [NAME...] | --check-isolated [NAME...] | "
+                 "--only NAME]\n",
+                 program);
     return 2;
 }
 
@@ -71,8 +74,9 @@ int main(int argc, char** argv) {
     using ultra::test::Select;
     if (args.size() == 1) return ultra::test::run(Select::All);
     const std::string_view option(args[1]);
-    if (option == "--isolated") {
+    if (option == "--isolated" || option == "--check-isolated") {
         const bool exact = ultra::test::isolatedAre(args.subspan(2));
+        if (option == "--check-isolated") return exact ? 0 : 1;
         const int result = ultra::test::run(Select::Isolated);
         return exact ? result : 1;
     }

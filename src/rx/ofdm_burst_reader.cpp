@@ -1,148 +1,32 @@
 #include "rx/ofdm_burst_reader.hpp"
 
-#include <algorithm>
-#include <array>
-#include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <limits>
+#include <memory>
+#include <optional>
+#include <span>
 #include <utility>
-#include <variant>
-#include <vector>
 
 #include "base/units.hpp"
 #include "fec/codec.hpp"
 #include "phy/ofdm_rx.hpp"
-#include "rx/data_shape.hpp"
+#include "rx/ofdm_burst_decoder.hpp"
 #include "sync/burst_places.hpp"
 #include "sync/chirp_level.hpp"
-#include "wire/control_frame.hpp"
-#include "wire/field_widths.hpp"
-#include "wire/info_block.hpp"
-#include "wire/known_block.hpp"
 
 namespace ultra::rx {
-
-namespace {
-
-constexpr std::size_t kMaxMembers = wire::kAckMaskBits;  // slots in the ACK mask
-
-bool sameChirp(const sync::ChirpGeometry& a, const sync::ChirpGeometry& b) {
-    return a.low_hz == b.low_hz && a.high_hz == b.high_hz && a.sweep_s == b.sweep_s &&
-           a.gap_s == b.gap_s && a.ramp_s == b.ramp_s;
-}
-
-wire::KnownBits descriptorHead(const OfdmBurstExpectation& expected) {
-    // The kind, zero sequence and both addresses are invariant across all recuts.
-    const wire::Descriptor body{.frames = static_cast<std::uint8_t>(expected.window),
-                                .codewords = 0,
-                                .rung = expected.settled_rung,
-                                .full_anchor = true,
-                                .window_base = 0,
-                                .move_epoch = 0};
-    std::array<std::uint8_t, wire::kShortContentBytes> content{};
-    wire::packControl({0, expected.from, expected.to, body}, content);
-    std::array<std::uint8_t, wire::kShortContentBytes> mask{};
-    std::fill_n(mask.begin(), wire::kHeadBytes, std::uint8_t{0xFF});
-    return wire::knownBlock(content, mask, wire::pairKey(expected.from, expected.to));
-}
-
-struct Format {
-    RungCode rung;
-    phy::OfdmTables tables;
-    fec::Codec codec;
-
-    Format(RungCode code, const phy::OfdmShape& shape, fec::CodeSpec spec)
-        : rung(code), tables(phy::ofdmTables(shape)), codec(spec) {}
-};
-
-}  // namespace
-
-struct OfdmBurstDecoder {
-    phy::OfdmFrontEnd front;
-    sync::OfdmBurstPlaces places;
-    OfdmBurstExpectation expected;
-    std::optional<ReadBudget> budget;  // the station's (rx.md, Read budget); none: every read runs
-    Format descriptor;
-    wire::KnownBits head;
-    std::vector<Format> data;
-    std::shared_ptr<PriorPool> pool;
-
-    OfdmBurstDecoder(const phy::OfdmShape& settled, const OfdmBurstExpectation& burst,
-                     std::optional<ReadBudget> read_budget, std::shared_ptr<PriorPool> path_pool)
-        : front(settled.geometry),
-          places(sync::ofdmBurstPlaces(settled, burst.window,
-                                       phy::frameSamples(burst.descriptor_shape))),
-          expected(burst),
-          budget(read_budget),
-          descriptor(kNoRung, burst.descriptor_shape, burst.descriptor_code),
-          head(descriptorHead(burst)),
-          pool(std::move(path_pool)) {
-        // Build tables outside the stream loop. Only the active reader selects a rung,
-        // since other detections under this expectation can still be in flight.
-        data.reserve(kRungs.size());
-        for (const auto& rung : kRungs) {
-            const auto member = ofdmDataShape(settled.geometry, rung.code);
-            if (member && phy::frameSamples(member->shape) == places.member_samples)
-                data.emplace_back(rung.code, member->shape, member->code);
-        }
-    }
-
-    Format& format(std::optional<RungCode> rung) {
-        if (!rung) return descriptor;
-        const auto it = std::ranges::find(data, *rung, &Format::rung);
-        assert(it != data.end());
-        return *it;
-    }
-
-    std::optional<wire::Descriptor> parse(std::span<const std::uint8_t> info) const {
-        const auto key = wire::pairKey(expected.from, expected.to);
-        if (info.size() != fec::infoBytes(expected.descriptor_code) ||
-            !wire::infoBlockAccepts(info, &key))
-            return std::nullopt;
-        std::array<std::uint8_t, wire::kShortContentBytes> content{};
-        wire::openInfoBlock(info, content);
-        const auto frame = wire::parseControl(content);
-        if (!frame || frame->from != expected.from || frame->to != expected.to) return std::nullopt;
-        const auto* body = std::get_if<wire::Descriptor>(&frame->body);
-        if (!body || !body->full_anchor || body->frames != places.members) return std::nullopt;
-        // Count short blocks of coded air bits, independent of the DATA code rate.
-        const auto it = std::ranges::find(data, body->rung, &Format::rung);
-        if (it == data.end() ||
-            body->codewords * expected.descriptor_code.air_bits != it->codec.spec().air_bits)
-            return std::nullopt;
-        return *body;
-    }
-};
-
-std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
-    const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
-    std::shared_ptr<PriorPool> pool, std::optional<ReadBudget> budget) {
-    if (!expected || !expected->geometry || !expected->accepts || expected->window == 0 ||
-        expected->window > kMaxMembers)
-        return {};
-    const auto& g = *expected->geometry;
-    const auto data = ofdmDataShape(g, expected->settled_rung);
-    const auto& shape = expected->descriptor_shape;
-    const auto& code = expected->descriptor_code;
-    if (!data || !sameChirp(chirp, sync::ofdmChirp(g)) || shape.geometry != g ||
-        !phy::isValid(shape) || shape.modulation != Modulation::Qpsk ||
-        code.info_bits != 8 * wire::kShortBlockBytes || code.air_bits != shape.air_bits ||
-        !fec::isValid(code))
-        return {};
-    auto decoder =
-        std::make_shared<OfdmBurstDecoder>(data->shape, *expected, budget, std::move(pool));
-    // rx.md, Read budget: a member's three reads fit its own airtime, so none waits on another.
-    assert(!budget || 2 * budget->ofdm.read + budget->ofdm.reread <=
-                          static_cast<SampleTime>(decoder->places.member_samples));
-    return decoder;
-}
 
 OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
                                  const sync::ChirpDetection& anchor, AnchorClock clock,
                                  std::size_t filter_delay, std::shared_ptr<ReadLedger> ledger)
     : decoder_(std::move(decoder)),
+      layout_(&decoder_->places),
       anchor_(anchor),
+      prior_{.hz = anchor.cfo_hz,
+             .bound_hz = sync::phantomBoundHz(sync::ofdmChirp(decoder_->front.geometry())),
+             .certified = false},
+      order_(anchor.order),
       start_(sync::chirpStartAtRatio(anchor, sync::ofdmChirp(decoder_->front.geometry()),
                                      clock.ratio)),
       ratio_(clock.ratio),
@@ -153,8 +37,29 @@ OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
     startFrame();
 }
 
+// The candidate's origin is in analytic samples; the places count from the burst's first sample,
+// one descriptor before member 0 under the second hypothesis.
+OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
+                                 const StructureOrigin& origin, AnchorClock clock,
+                                 std::size_t filter_delay, std::shared_ptr<ReadLedger> ledger)
+    : decoder_(std::move(decoder)),
+      layout_(&decoder_->chirpless),
+      prior_(origin.prior),
+      order_(decoder_->expected.order),
+      start_(
+          static_cast<double>(origin.first) - static_cast<double>(filter_delay) -
+          (origin.member_zero ? clock.ratio * static_cast<double>(layout_->memberStart(0)) : 0.0)),
+      ratio_(clock.ratio),
+      advance_(clock.significant ? phy::centredAdvance(decoder_->front.geometry())
+                                 : phy::defaultOfdmAdvance(decoder_->front.geometry())),
+      delay_(filter_delay),
+      ledger_(decoder_->budget ? std::move(ledger) : nullptr) {
+    if (origin.member_zero) rung_ = decoder_->expected.settled_rung;
+    startFrame();
+}
+
 bool OfdmBurstReader::done() const {
-    return member_ == decoder_->places.members;
+    return member_ == members_;
 }
 
 double OfdmBurstReader::place(std::size_t samples) const {
@@ -163,19 +68,16 @@ double OfdmBurstReader::place(std::size_t samples) const {
 }
 
 SampleTime OfdmBurstReader::frameEnd() const {
-    return static_cast<SampleTime>(
-        std::ceil(place(decoder_->places.memberStart(rung_ ? member_ + 1 : 0))));
+    return static_cast<SampleTime>(std::ceil(place(layout_->memberStart(rung_ ? member_ + 1 : 0))));
 }
 
 // rx.md, Read budget: what this frame's reads may spend after its last sample, when the answer
-// needs the burst's last member read by its end + decode_bound. A burst fills every place (parse
-// accepts a descriptor only for frames == places.members; a short transfer repeats to W), so its
-// last member is the last place, the descriptor decoded or not.
+// needs the burst's last member read by its end + decode_bound: the decoded descriptor's last
+// member, or the window's last place when the descriptor was lost.
 std::optional<SampleTime> OfdmBurstReader::readBudget() const {
     const std::optional<ReadBudget>& budget = decoder_->budget;
     if (!budget) return std::nullopt;
-    const auto last_end = static_cast<SampleTime>(std::ceil(place(decoder_->places.end())));
-    return frameBudget(*budget, last_end - frameEnd());
+    return frameBudget(*budget, burstEnd() - frameEnd());
 }
 
 // The primaries of frame `frame` on (0 the descriptor, k + 1 member k), each one read at its
@@ -183,10 +85,9 @@ std::optional<SampleTime> OfdmBurstReader::readBudget() const {
 Reservation OfdmBurstReader::primariesFrom(std::size_t frame) const {
     const std::optional<ReadBudget>& budget = decoder_->budget;
     if (!budget) return {};
-    const auto& layout = decoder_->places;
-    Reservation reserved{.deadline = static_cast<SampleTime>(std::ceil(place(layout.end()))) +
-                                     budget->decode_bound};
-    for (std::size_t k = frame; k <= layout.members; ++k)
+    const auto& layout = *layout_;
+    Reservation reserved{.deadline = burstEnd() + budget->decode_bound};
+    for (std::size_t k = frame; k <= members_; ++k)
         reserved.reads.push_back(
             {.ready = static_cast<SampleTime>(std::ceil(place(layout.memberStart(k)))),
              .cost = budget->ofdm.read});
@@ -201,12 +102,12 @@ Reservation OfdmBurstReader::pending() const {
 
 void OfdmBurstReader::startFrame() {
     const auto& g = decoder_->front.geometry();
-    const auto& layout = decoder_->places;
+    const auto& layout = *layout_;
     const auto first = rung_ ? layout.memberStart(member_) : layout.anchor_samples;
     const OfdmOrigin origin{.first = place(first) + static_cast<double>(delay_),
                             .stride = ratio_ * static_cast<double>(phy::symbolSamples(g)),
-                            .chirp_cfo_hz = anchor_.cfo_hz,
-                            .phantom_bound_hz = sync::phantomBoundHz(sync::ofdmChirp(g)),
+                            .chirp_cfo_hz = prior_.hz,
+                            .phantom_bound_hz = prior_.bound_hz,
                             .advance = static_cast<double>(advance_)};
     auto& format = decoder_->format(rung_);
     OfdmCandidate candidate{.tables = &format.tables,
@@ -215,6 +116,7 @@ void OfdmBurstReader::startFrame() {
                             .reducer = decoder_->expected.reducer};
     frame_start_ = origin.first;
     const OfdmReadCosts costs = decoder_->budget ? decoder_->budget->ofdm : OfdmReadCosts{};
+    first_access_ = ledger_ && (costs.read > 0 || costs.reread > 0);
     const std::optional<phy::PriorEvidence> pooled =
         decoder_->pool ? std::optional(decoder_->pool->before(origin.first)) : std::nullopt;
     std::optional<LedgerEntry> entry;
@@ -229,9 +131,9 @@ void OfdmBurstReader::startFrame() {
                 .pooled = pooled, .budget = readBudget(), .costs = costs, .ledger = entry});
     } else {
         candidate.known = {.values = decoder_->head.values, .mask = decoder_->head.mask};
-        const auto accepts = [burst = decoder_.get()](std::span<const std::uint8_t> info,
-                                                      const fec::CodeSpec&) {
-            return burst->parse(info).has_value();
+        const auto accepts = [burst = decoder_.get(), anchored = anchor_.has_value()](
+                                 std::span<const std::uint8_t> info, const fec::CodeSpec&) {
+            return burst->parse(info, anchored).has_value();
         };
         reader_.emplace(
             decoder_->front, std::span(&candidate, 1), origin, accepts,
@@ -241,7 +143,7 @@ void OfdmBurstReader::startFrame() {
 }
 
 SampleTime OfdmBurstReader::keepFrom() const {
-    if (!rung_) return anchor_.start;  // the descriptor's meter needs the raw anchor
+    if (!rung_ && anchor_) return anchor_->start;  // the descriptor's meter needs the raw anchor
     if (reader_) {
         if (const auto first = reader_->earliestNeeded()) return static_cast<SampleTime>(*first);
     }
@@ -251,6 +153,15 @@ SampleTime OfdmBurstReader::keepFrom() const {
 std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> stream,
                                              std::size_t offset, bool finish) {
     if (done()) return std::nullopt;
+    // A late chirp report can leave a whole descriptor in the buffer. Its
+    // samples are already here, but no work could start before placement.
+    // Keep the frame ends and reservations on their original input clock.
+    if (first_access_) {
+        const auto input = static_cast<SampleTime>(offset) +
+                           static_cast<SampleTime>(stream.size()) - static_cast<SampleTime>(delay_);
+        ledger_->run(input, 0);
+        first_access_ = false;
+    }
     if (reader_) {
         if (finish)
             decision_ = reader_->finish(stream, offset);
@@ -263,12 +174,12 @@ std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> strea
     if (!finish &&
         static_cast<SampleTime>(offset) + static_cast<SampleTime>(stream.size()) < frameEnd())
         return std::nullopt;
-    if (!rung_) {
-        const sync::ChirpPlace anchor{.start = static_cast<double>(anchor_.start) -
-                                               static_cast<double>(offset) +
-                                               anchor_.start_fraction + static_cast<double>(delay_),
-                                      .cfo_hz = anchor_.cfo_hz,
-                                      .order = anchor_.order};
+    if (!rung_ && anchor_) {
+        const sync::ChirpPlace anchor{
+            .start = static_cast<double>(anchor_->start) - static_cast<double>(offset) +
+                     anchor_->start_fraction + static_cast<double>(delay_),
+            .cfo_hz = anchor_->cfo_hz,
+            .order = anchor_->order};
         channel_snr_db_ =
             sync::chirpChannelSnrDb(stream, anchor, sync::ofdmChirp(decoder_->front.geometry()));
     }
@@ -276,6 +187,46 @@ std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> strea
     decision_.reset();
     if (!done()) startFrame();
     return event;
+}
+
+SampleTime OfdmBurstReader::burstStart() const {
+    return static_cast<SampleTime>(std::floor(start_));
+}
+
+SampleTime OfdmBurstReader::burstEnd() const {
+    return static_cast<SampleTime>(std::ceil(place(layout_->memberStart(members_))));
+}
+
+// A decoded frame's own CFO reading: the CFO its accepted decode was read at (the prior's grid, or
+// the corrected one when only that passed its CRC), with its LTS residual's sigma
+// (sync::CfoTracker). The prior plus the residual would teach a grid no CRC passed on (Codex on
+// #360: frames decoded at 7.3 Hz certified 7.33). A frame without a reading adds none.
+void OfdmBurstReader::noteCfo(const OfdmDecision& decision) {
+    decided_any_ = decided_any_ || decision.accepted.has_value();
+    last_attempts_ = decision.fec_attempts;
+    if (!decision.accepted || !std::isfinite(decision.read_cfo_hz) ||
+        !std::isfinite(decision.lts_residual_sigma_hz))
+        return;
+    // The grid its CRC passed on and what its own LTS measured: a code tolerates some offset, so a
+    // CRC at a grid does not measure it (sync.md, CfoTracker).
+    cfo_reads_.push_back({.read_hz = decision.read_cfo_hz,
+                          .measured_hz = decision.chirp_cfo_hz + decision.lts_residual_hz,
+                          .sigma_hz = decision.lts_residual_sigma_hz});
+}
+
+std::optional<sync::CfoTracker> OfdmBurstReader::pathCfo() const {
+    if (!decoder_->pool) return std::nullopt;
+    return decoder_->pool->cfo();
+}
+
+void OfdmBurstReader::teachCfo() const {
+    if (!decoder_->pool || !decided_any_) return;
+    sync::CfoTracker& tracker = decoder_->pool->cfo();
+    const SampleTime at = burstStart();
+    if (anchor_)
+        tracker.chirp(anchor_->cfo_hz,
+                      sync::phantomBoundHz(sync::ofdmChirp(decoder_->front.geometry())), at);
+    tracker.accepted(cfo_reads_, at);
 }
 
 void OfdmBurstReader::commitPrior(const OfdmDecision& decision, bool accepted) const {
@@ -290,18 +241,20 @@ void OfdmBurstReader::commitPrior(const OfdmDecision& decision, bool accepted) c
 
 RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
     const auto& format = decoder_->format(rung_);
-    const FrameEvidence evidence{.start = static_cast<SampleTime>(std::floor(start_)),
+    noteCfo(decision);
+    const FrameEvidence evidence{.start = burstStart(),
                                  .end = frameEnd(),
                                  .cfo_hz = decision.read_cfo_hz,
                                  .channel_snr_db = channel_snr_db_,
                                  .carrier_snr_db = decision.carrier_snr_db,
-                                 .chirp_strength = anchor_.strength,
-                                 .chirp_order = anchor_.order,
+                                 .chirp_strength = anchor_ ? anchor_->strength : kOfdmNaN,
+                                 .chirp_order = order_,
                                  .bit_information = decision.bit_information,
                                  .clock_ratio = ratio_,
                                  .data_evidence = decision.data_evidence,
                                  .reread_attempted = rung_ && decision.reread_attempted,
-                                 .reread_accepted = rung_ && decision.reread_accepted};
+                                 .reread_accepted = rung_ && decision.reread_accepted,
+                                 .acquired = anchor_ ? Acquired::Chirp : Acquired::Structure};
     RxEvent event{.kind = decision.accepted ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
                   .modulation = format.tables.shape.modulation,
                   .code = format.codec.spec(),
@@ -313,12 +266,13 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
         commitPrior(decision, decision.accepted.has_value());
         ++member_;
     } else {
-        if (decision.accepted) event.descriptor = decoder_->parse(event.info);
+        if (decision.accepted) event.descriptor = decoder_->parse(event.info, anchor_.has_value());
         commitPrior(decision, event.descriptor.has_value());
         sent_ = event.descriptor ? event.descriptor->frames : 0;
+        members_ = event.descriptor ? sent_ : layout_->members;
         event.kind =
             event.descriptor ? RxEventKind::DescriptorDecoded : RxEventKind::DescriptorLost;
-        event.burst_end = static_cast<SampleTime>(std::ceil(place(decoder_->places.end())));
+        event.burst_end = burstEnd();
         rung_ = event.descriptor ? event.descriptor->rung : decoder_->expected.settled_rung;
     }
     return event;

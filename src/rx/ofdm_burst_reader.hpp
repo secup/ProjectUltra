@@ -1,12 +1,14 @@
 #pragma once
 
-// One anchored burst. The descriptor and each member have independent LTS pairs and
-// decisions. All places share the clock captured at acquisition.
+// One OFDM burst, found by its anchor or (S7) by its descriptor's LTS pair. The descriptor and
+// each member have independent LTS pairs and decisions. All places share the clock captured at
+// acquisition.
 
 #include <cstddef>
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
@@ -19,11 +21,22 @@
 #include "rx/prior_pool.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
+#include "sync/burst_places.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
+#include "sync/lts_search.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::rx {
+
+// The reply window of the ACK the station just sent (link::replyWindow), in stream samples: a
+// chirpless burst's descriptor starts in [from, to], `to` its latest start under the whole answer
+// envelope (rx.md, OFDM bursts without the anchor).
+struct ReplyWindow {
+    SampleTime from;
+    SampleTime to;
+};
 
 struct OfdmBurstExpectation {
     const phy::OfdmGeometry* geometry;
@@ -36,23 +49,61 @@ struct OfdmBurstExpectation {
     sync::ChirpOrder order;
     Acceptance accepts;                    // DATA under the call key, at any announced OFDM rung
     const DataReducer* reducer = nullptr;  // alive until the last pending reader is gone
+    // Set: the window is also searched for a chirpless burst, at the call's CFO on this path
+    // (PriorPool::cfo). The chirp detector runs either way: a sender that missed the ACK anchors
+    // its next burst, at its own retry time.
+    std::optional<ReplyWindow> reply_window = std::nullopt;
 };
 
-// Tables and decoder workspace belong to an expectation. The receiver uses them serially,
-// including when two pending detections overlap.
+// An expectation's decoder: its places, its search and the rungs' tables and codes, the last from
+// the receiver's formats. The receiver uses them serially, including when two pending detections
+// overlap.
 struct OfdmBurstDecoder;
+class FormatCache;
 // pool: the call's prior evidence on this path (prior_pool.hpp), shared by every burst of the
 // call; none reads each frame alone. budget: the station's time to read (rx.md, Read budget);
-// none: every read runs.
+// none: every read runs. formats: the receiver's built formats (ofdm_burst_decoder.hpp); none:
+// the decoder builds its own.
+// The expectation's own checks, which prepareOfdmBurst makes before building anything: a geometry
+// with a DATA shape at the settled rung, a DATA acceptance, 1..kMaxMembers members, the
+// descriptor's shape and code, and a reply window, if any, not inverted. prepareOfdmBurst adds
+// that the receiver's chirp is the geometry's.
+bool isPreparable(const OfdmBurstExpectation& expected);
 std::shared_ptr<OfdmBurstDecoder> prepareOfdmBurst(
     const std::optional<OfdmBurstExpectation>& expected, const sync::ChirpGeometry& chirp,
-    std::shared_ptr<PriorPool> pool = nullptr, std::optional<ReadBudget> budget = std::nullopt);
+    std::shared_ptr<PriorPool> pool = nullptr, std::optional<ReadBudget> budget = std::nullopt,
+    FormatCache* formats = nullptr);
 
 // The drift model's clock when the anchor was found: its ratio, and whether it is significant
 // (each symbol's window then centred).
 struct AnchorClock {
     double ratio = 1.0;
     bool significant = false;
+};
+
+// What a chirpless burst's search needs of a prepared expectation: the decoder its readers share,
+// its reply window, the search over it (one per window: its threshold is the window's union
+// bound), the burst's places without the anchor, and the path's pool, whose CFO tracker it is read
+// at. None without a reply window.
+struct ChirplessPlan {
+    std::shared_ptr<OfdmBurstDecoder> decoder;
+    const phy::OfdmGeometry* geometry;
+    ReplyWindow window;
+    const sync::LtsSearch* search;
+    sync::OfdmBurstPlaces places;
+    std::shared_ptr<PriorPool> pool;
+};
+std::optional<ChirplessPlan> chirplessPlan(const std::shared_ptr<OfdmBurstDecoder>& decoder);
+
+// A chirpless burst found by its structure (rx.md, OFDM bursts without the anchor). `first`, a
+// candidate's first arrival (sync::LtsCandidate::origin, analytic stream samples), is the
+// descriptor's first LTS CP start; with `member_zero` it is member 0's instead (the descriptor
+// lost with its LTS: the second hypothesis). Every frame is read at the prior's CFO, its bound in
+// place of a chirp's phantom bound.
+struct StructureOrigin {
+    SampleTime first;
+    sync::CfoPrior prior;
+    bool member_zero = false;
 };
 
 class OfdmBurstReader {
@@ -62,6 +113,11 @@ class OfdmBurstReader {
     OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder, const sync::ChirpDetection& anchor,
                     AnchorClock clock, std::size_t filter_delay,
                     std::shared_ptr<ReadLedger> ledger = nullptr);
+    // A structure-acquired burst: a descriptor read must say full_anchor false (one that says
+    // true has a chirp, which heads it), and its events say Acquired::Structure.
+    OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder, const StructureOrigin& origin,
+                    AnchorClock clock, std::size_t filter_delay,
+                    std::shared_ptr<ReadLedger> ledger = nullptr);
 
     // The samples are analytic, in the same absolute coordinates as OfdmFrameReader.
     // The descriptor comes first, then members numbered from zero. Each call returns
@@ -69,11 +125,25 @@ class OfdmBurstReader {
     std::optional<RxEvent> next(std::span<const dsp::Complex> stream, std::size_t offset,
                                 bool finish);
     std::size_t member() const { return member_; }
+    // The FEC decodes the last decided frame ran: 0 when refused before one, else the primary and
+    // any retries (the alternate CFO, the soft re-read).
+    std::size_t lastAttempts() const { return last_attempts_; }
     bool done() const;
     SampleTime keepFrom() const;
     // The primaries still to run, the frame being read's included until its own has run: what a
     // further read beside the burst must leave on time (rx.md, Read budget).
     Reservation pending() const;
+    // Its events' evidence.start (the anchor's first sample, or a chirpless burst's descriptor's)
+    // and burst_end: its last member's end, the decoded descriptor's count or else the window's.
+    SampleTime burstStart() const;
+    SampleTime burstEnd() const;
+    // Once done: what the burst teaches the path's CFO tracker (sync.md, the CFO tracker). An
+    // anchored burst any of whose frames decoded sets the chirp's prior first; the decoded frames'
+    // LTS readings then certify. A burst nothing decoded teaches nothing.
+    void teachCfo() const;
+    // The path's CFO tracker as it stands (after teachCfo: as the burst left it); none without a
+    // path pool.
+    std::optional<sync::CfoTracker> pathCfo() const;
 
    private:
     void startFrame();
@@ -83,21 +153,33 @@ class OfdmBurstReader {
     Reservation primariesFrom(std::size_t frame) const;
     RxEvent takeDecision(OfdmDecision decision);
     void commitPrior(const OfdmDecision& decision, bool accepted) const;
+    void noteCfo(const OfdmDecision& decision);
 
     std::shared_ptr<OfdmBurstDecoder> decoder_;
-    sync::ChirpDetection anchor_;
-    double start_;  // corrected anchor, without the analytic filter delay
+    const sync::OfdmBurstPlaces* layout_;         // the decoder's anchored or chirpless places
+    std::optional<sync::ChirpDetection> anchor_;  // none: found by its structure
+    sync::CfoPrior prior_;                        // what every frame is read at
+    sync::ChirpOrder order_;                      // the anchor's, else the expectation's
+    double start_;  // the burst's first sample (anchor or descriptor), without the filter delay
     double ratio_;
     std::size_t advance_;
     std::size_t delay_;
     std::optional<RungCode> rung_;  // unset while reading the descriptor
     std::size_t member_ = 0;
-    std::size_t sent_ = 0;      // the members the decoded descriptor announced; 0 without one
+    std::size_t sent_ = 0;  // the members the decoded descriptor announced; 0 without one
+    // The members the burst holds: its decoded descriptor's count (a short transfer's tail sends
+    // fewer than the window, link.md), else the expectation's window, whose end a sender of a
+    // short burst also listens at (rx.md, OFDM bursts: the burst's length).
+    std::size_t members_ = layout_->members;
     double frame_start_ = 0.0;  // the frame being read's first sample, for the pool
     double channel_snr_db_ = kOfdmNaN;
     std::optional<OfdmFrameReader> reader_;
     std::optional<OfdmDecision> decision_;
     std::shared_ptr<ReadLedger> ledger_;
+    bool first_access_ = false;                // advance the ledger once when reading this frame
+    std::vector<sync::CfoReading> cfo_reads_;  // the decoded frames' own LTS readings
+    bool decided_any_ = false;                 // a frame of the burst decoded
+    std::size_t last_attempts_ = 0;
 };
 
 }  // namespace ultra::rx
