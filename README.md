@@ -32,7 +32,7 @@ widths.
 
 ## Status
 
-Updated 2026-12-18. Every PR that finishes an M5 slice or passes a milestone gate updates this
+Updated 2026-12-19. Every PR that finishes an M5 slice or passes a milestone gate updates this
 section in the same PR. The gates are SPEC's (Build order); each result is in the design note named.
 
 | Milestone | State | Gate result |
@@ -172,7 +172,10 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
      A forced rung takes precedence. Unknown and saturated counts keep the ordinary pick.
   4. Several items for the same callsign share one dial. Each has its own metadata and receipt.
      A burst that completes multiple items must pass every check before any of them is
-     released. See [stream items](docs/design/link.md) and [the engine](docs/design/engine.md).
+     released. When a rate change splits the data into new frames, the sender counts bytes
+     released to the receiver's assembler. A reply about the original frames can finish the
+     batch. A piece still waiting behind a gap cannot. See [receipts](docs/design/link.md)
+     and [the engine](docs/design/engine.md).
   5. Pending work includes probing the reply deadline for one to four OFDM members with and
      without a descriptor. A shorter robust burst also needs a way to announce its count.
      Robust has no descriptor. For example, with 50-byte slots, 108 encoded bytes need

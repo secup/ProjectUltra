@@ -311,6 +311,8 @@ void hearBatch(engine::DataSender& sender, engine::DataReceiver& receiver,
     if (rung == kFour) {
         CHECK(burst.epoch == 0 && job->order == sync::ChirpOrder::UpDown);
         auto head = descriptorAt(kFour, start, false);
+        CHECK(head.descriptor.has_value());
+        if (!head.descriptor) return;
         head.descriptor->frames = static_cast<std::uint8_t>(slots);
         const wire::ControlFrame frame{0, answer.peer, call_fixture::kB, *head.descriptor};
         CHECK(job->descriptor_air == tx::ofdmDescriptorAir(frame));
