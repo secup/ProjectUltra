@@ -52,16 +52,33 @@ class SweepPlan(SweepCase):
             run_arm(self.folder, 2, **case)
             self.assertFalse(self.folder.exists())
 
-    def test_attempts_are_by_role_even_before_the_caller_connects(self):
-        for attempt in (None, "0,0", "1,1", "1,0", "0,1", "2,1"):
-            folder = self.folder.with_name(f"attempt-{attempt}")
-            run_arm(folder, arm="commands", direction="ba", **{"short-attempts": attempt})
-            with (folder / "summary.csv").open(newline="") as stream:
-                plans = {(r["caller_short"], r["callee_short"]) for r in csv.DictReader(stream)}
-            self.assertEqual(plans, {tuple((attempt or "0,0").split(","))})
-            with (folder / "calls.csv").open(newline="") as stream:
-                flags = {(r["short_done"], r["fallback"]) for r in csv.DictReader(stream)}
-            self.assertEqual(flags, {("0", "0")})
+    def check_attempts(self, attempt):
+        # B calls A. The summary names roles even when the call ends before setup.
+        run_arm(self.folder, arm="commands", direction="ba", **{"short-attempts": attempt})
+        with (self.folder / "summary.csv").open(newline="") as stream:
+            plans = {(r["caller_short"], r["callee_short"]) for r in csv.DictReader(stream)}
+        self.assertEqual(plans, {tuple((attempt or "0,0").split(","))})
+        with (self.folder / "calls.csv").open(newline="") as stream:
+            flags = {(r["short_done"], r["fallback"]) for r in csv.DictReader(stream)}
+        self.assertEqual(flags, {("0", "0")})
+
+    def test_default_attempts(self):
+        self.check_attempts(None)
+
+    def test_no_short_attempts(self):
+        self.check_attempts("0,0")
+
+    def test_one_attempt_at_each_end(self):
+        self.check_attempts("1,1")
+
+    def test_only_caller_attempts(self):
+        self.check_attempts("1,0")
+
+    def test_only_callee_attempts(self):
+        self.check_attempts("0,1")
+
+    def test_caller_has_more_attempts_than_callee(self):
+        self.check_attempts("2,1")
 
     def test_fade_and_wish_options(self):
         for value in ("0:5", "1:0", "1:3", "3:5,2:6", "1:5,", "1:5:6", "1:260",
