@@ -33,14 +33,14 @@ class CompareTest(unittest.TestCase):
         self.cases = [["file", 100, "good", 5, 0, TIMEOUT, i] for i in range(21, 26)]
         save(self.plan, compare.PLAN, self.cases)
 
-    def pair(self, index, before, after):
+    def pair(self, index, before, after, *, setup=None):
         # A positive value is the later receipt sample. A missing value uses
         # the entire limit. A negative value is an early terminal failure.
-        seed = self.cases[index][-1]
+        kind, *_, seed = self.cases[index]
         for gen, stamp in (("v1", before), ("v2", after)):
             d = self.root / str(index) / gen
             d.mkdir(parents=True)
-            r = dict(ROW, seed=seed, generation=gen, limit=TIMEOUT * HZ)
+            r = dict(ROW, seed=seed, generation=gen, limit=TIMEOUT * HZ, kind=kind)
             for field in ("caller_up", "peer_up", "confirmed"):
                 r[field] = int(r[field]) * (HZ // TICKS)
             if stamp is not None:
@@ -55,7 +55,8 @@ class CompareTest(unittest.TestCase):
                          peer_failed=-1 if stamp is None else -stamp)
             save(d / "call.csv", HEADER, [r.values()])
             if gen == "v2":
-                save(d / "v2.csv", SETUP, [dict(example(), seed=seed).values()])
+                record = dict(example() if setup is None else setup, seed=seed, kind=kind)
+                save(d / "v2.csv", SETUP, [record.values()])
             else:
                 files(d, [level(queued=120000)],
                       [frame(queued=120000, frame_start=121000, frame_end=271000)])
@@ -84,6 +85,15 @@ class CompareTest(unittest.TestCase):
         self.assertEqual((row["v1_failed"], row["v2_failed"]), ("1", "1"))
         self.assertEqual((row["connect_s_pairs"], row["transfer_s_pairs"]), ("5", "3"))
         self.assertAlmostEqual(float(row["joint_elapsed_s_delta"]), 140 / (3 * TICKS))
+        # Charge both failures the full deadline, even the early failure at 18s.
+        self.assertEqual(row["charged_s_pairs"], "5")
+        self.assertEqual(float(row["charged_s_v1"]), (10 + 12 + 14 + 30 + 20) / 5)
+        self.assertEqual(float(row["charged_s_v2"]), (20 + 30 + 18 + 15 + 20) / 5)
+        self.assertAlmostEqual(float(row["charged_s_delta"]), (10 + 18 + 4 - 15) / 5)
+        self.assertEqual((row["v2_first_robust"], row["v2_first_ofdm"]), ("5", "0"))
+        self.assertEqual((row["v2_compressed"], row["v2_saved_bytes"]), ("0", "0"))
+        self.assertEqual((row["v2_picked_robust"], row["v2_picked_ofdm"]), ("0", "5"))
+        self.assertEqual(row["v2_changed_first"], "5")
         self.assertEqual(row["v2_members"], "15")
         self.assertEqual(row["v1_members"], "5")
         self.assertEqual(row["v1_capacity_bytes"], "1560")
@@ -96,6 +106,27 @@ class CompareTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.stats()
 
+    def test_profiles_keep_compression_and_first_turns_separate(self):
+        self.cases = [[kind, 100, "good", 5, 0, TIMEOUT, seed]
+                      for kind in ("status", "log") for seed in range(21, 26)]
+        save(self.plan, compare.PLAN, self.cases)
+        for i in range(5):
+            # 100 raw status bytes on a short call. R4 picked and used.
+            status = dict(example(), stream_bytes="126", picked_rung="4", first_sent_rung="4",
+                          bursts_r3="0", members_r3="0", raw_bps_r3="", bursts_r4="1",
+                          members_r4="1", raw_bps_r4=str(59 * 0.5 * HZ / 1152),
+                          capacity_bytes="152")
+            self.pair(i, 150, 120, setup=status)
+            # 80 encoded bytes after fallback, file metadata but no short identity.
+            log = dict(example(), setup="fallback", fallback="1", stream_bytes="108")
+            self.pair(i + 5, 150, 200, setup=log)
+        status, log = self.stats()
+        self.assertEqual((status["kind"], log["kind"]), ("status", "log"))
+        self.assertEqual((status["v2_saved_bytes"], log["v2_saved_bytes"]), ("0", "100"))
+        self.assertEqual((status["v2_compressed"], log["v2_compressed"]), ("0", "5"))
+        self.assertEqual((status["v2_first_ofdm"], log["v2_first_ofdm"]), ("5", "0"))
+        self.assertEqual((status["v2_changed_first"], log["v2_changed_first"]), ("0", "5"))
+
     def test_no_joint_delivery(self):
         for i in range(5):
             self.pair(i, None, None)
@@ -104,6 +135,8 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(row["transfer_bps_pairs"], "0")
         self.assertEqual(row["transfer_bps_delta"], "")
         self.assertEqual(row["joint_elapsed_s_se"], "")
+        self.assertEqual(float(row["charged_s_v1"]), TIMEOUT)
+        self.assertEqual(float(row["charged_s_delta"]), 0)
 
     def test_full_recovery_is_not_a_speed_pair(self):
         for i in range(5):

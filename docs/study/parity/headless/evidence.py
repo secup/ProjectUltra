@@ -35,12 +35,16 @@ class Case:
     limit: int  # samples
 
     def __post_init__(self):
-        require(self.kind in ("message", "file"), "unknown item")
-        require(0 < self.size <= (256 if self.kind == "message" else 2**24 - 28), "size")
+        require(self.kind in ("message", "status", "file", "log"), "unknown item")
+        require(0 < self.size <= (2**24 - 28 if self.is_file else 256), "size")
         require(0 < self.seed < 2**64 and not 54201 <= self.seed <= 55400, "seed")
         require(self.fading in ("awgn", "good", "moderate", "poor"), "fading")
         require(-30 <= self.snr_db <= 40 and abs(self.dial_hz) <= 100, "channel")
         require(0 < self.limit <= 86400 * HZ and self.limit % HZ == 0, "cutoff")
+
+    @property
+    def is_file(self):
+        return self.kind in ("file", "log")
 
 
 @dataclass(frozen=True)
@@ -67,6 +71,8 @@ class Setup:
     capacity: int
     shannon_bps: float
     raw_bps: tuple
+    # Application bytes saved after charging the original length. No setup, no reading.
+    saved_bytes: Optional[int]
 
 
 RUNGS = tuple(range(1, 14))
@@ -107,6 +113,7 @@ def setup(row, case, result):
     picked = number("picked_rung")
     sent = number("first_sent_rung")
     counts = tuple(number(f"bursts_r{r}") for r in RUNGS)
+    saved = None
     if result.connect_s is None:
         # A failed fallback can transmit Connect without making a connection.
         require(mode == "none" and not (picked or sent or stream or any(counts)),
@@ -116,9 +123,10 @@ def setup(row, case, result):
         require(picked in RUNGS, "missing or invalid negotiated rung")
         # One 8-byte item header, a 20-byte metadata item for sample.bin,
         # and the 18-byte caller identity only on the short handshake.
-        payload = stream - 8 - (20 if case.kind == "file" else 0) - (18 if mode == "short" else 0)
+        payload = stream - 8 - (20 if case.is_file else 0) - (18 if mode == "short" else 0)
         require(0 < stream <= 2**24 and (payload == case.size or 4 < payload < case.size),
                 "impossible stream length")
+        saved = case.size - payload
         require(sent in (0,) + RUNGS and bool(sent) == any(counts), "first DATA rung")
         require(not sent or counts[sent - 1] > 0, "missing first DATA turn")
         require(sent or not result.delivered, "delivery without a DATA turn")
@@ -142,7 +150,7 @@ def setup(row, case, result):
         rate = 8 * stream / result.elapsed_s
         require(rate <= bound and rate <= max(r for r in raw if r), "impossible stream rate")
     return Setup(mode, bool(fallback), stream, picked, sent, counts, members,
-                 capacity, bound, tuple(raw))
+                 capacity, bound, tuple(raw), saved)
 
 
 def check(row, generation, case):

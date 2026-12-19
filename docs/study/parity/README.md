@@ -41,8 +41,25 @@ kind,bytes,fading,snr_db,dial_hz,timeout_s,seed
 
 Use at least five distinct seeds for each combination of the first six fields.
 Seeds are positive unsigned 64-bit integers. The range 54201 through 55400 is
-reserved. Messages contain 1 to 256 bytes of repeated weather text. Files
-contain 1 to 16,777,188 deterministic bytes and use the name `sample.bin`.
+reserved. Each profile is its own comparison cell. The two generations
+receive identical application bytes within a pair. Message sizes range
+from 1 to 256 bytes. Both file profiles use the name `sample.bin` and
+allow 1 to 16,777,188 bytes.
+
+| Kind | Sent as | Synthetic content |
+| --- | --- | --- |
+| `message` | Message | A repeating weather report |
+| `status` | Message | A prefix of one 256-byte field update, independent of seed |
+| `file` | File | Seeded binary data |
+| `log` | File | Seeded text reports with time, receiver, frequency, SNR and offset. The last row can be partial. |
+
+Compare profiles at the same application size and channel seeds. A file
+name adds 20 bytes of v2 metadata. Both item types have an eight-byte
+header. A successful short setup adds 18 bytes of caller identification.
+For example, a raw 20-byte message takes 46 stream bytes on a short call.
+The same content as a named file takes 66, crossing the 50-byte robust
+frame boundary. Keep these effects distinct from waveform speed.
+
 Report compressibility alongside the application size. Use equal forward
 and reverse SNR from −30 to 40 dB, dial offset from −100 to 100 Hz, zero
 clock offset and a timeout of 1 to 86,400 whole seconds.
@@ -76,7 +93,7 @@ The runner creates the parent `../RESULTS/0` for the first row, then
 ending in `v1` or `v2` and the seed immediately after the byte count.
 
 ```text
-parity_call v1|v2 file|message BYTES SEED awgn|good|moderate|poor SNR_DB DIAL_HZ TIMEOUT_S FRESH_DIR
+parity_call v1|v2 file|message|status|log BYTES SEED awgn|good|moderate|poor SNR_DB DIAL_HZ TIMEOUT_S FRESH_DIR
 ```
 
 A failed delivery is a valid observation. Keep it. A nonzero exit, incomplete
@@ -110,3 +127,17 @@ delete-one-seed jackknife. The connection and transfer clocks use joint
 connections and joint deliveries respectively. Differences are v2 minus v1.
 An empty estimate lacks observations or replicates. Inspect delivery changes,
 timeouts and individual cells before applying the registered decision rule.
+
+For the operator's wait, `charged_s` counts the later of confirmation and
+receipt on success and the entire deadline on failure. This keeps an early
+failure from looking like a quick delivery. Whole-call goodput still uses
+actual airtime. Neither measure includes preparation or teardown.
+
+Across connected v2 calls, `v2_compressed` counts items that shrank and
+`v2_saved_bytes` totals their net savings after the four-byte length.
+The `v2_picked_*` counts separate the negotiated robust and OFDM starts.
+The `v2_first_*` counts use the first completed DATA burst. Calls with no
+completed burst contribute to neither first-burst count. `v2_changed_first`
+counts differences between negotiated and observed rungs among those with a
+completed burst. The policy is provisional. A comparison between generations
+alone cannot tell whether forcing a particular waveform would improve a call.

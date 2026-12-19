@@ -118,6 +118,19 @@ def summarize(key, group, root):
                v2_capacity_bytes=sum(x.capacity for x in setup),
                v2_delivered_stream_bytes=sum(x.stream_bytes for x, y in zip(setup, b)
                                              if y.delivered))
+    # Compare all requested pairs on the same deadline, including cells with no
+    # joint successes. An early failure must never count as a fast delivery.
+    def charged(call):
+        return call.elapsed_s if call.delivered else key[-1]
+
+    change(row, "charged_s", ((charged(x), charged(y)) for x, y in zip(a, b)))
+    saved = [x.saved_bytes for x in setup if x.saved_bytes is not None]
+    row.update(v2_compressed=sum(amount > 0 for amount in saved), v2_saved_bytes=sum(saved),
+               v2_picked_robust=sum(1 <= x.picked <= 3 for x in setup),
+               v2_picked_ofdm=sum(x.picked >= 4 for x in setup),
+               v2_changed_first=sum(bool(x.first_sent) and x.picked != x.first_sent for x in setup),
+               v2_first_robust=sum(1 <= x.first_sent <= 3 for x in setup),
+               v2_first_ofdm=sum(x.first_sent >= 4 for x in setup))
     return row
 
 

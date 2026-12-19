@@ -38,6 +38,38 @@ def example():
 
 
 class EvidenceTest(unittest.TestCase):
+    def test_profile_limits_and_headers(self):
+        call = replace(result(), elapsed_s=20)
+        for kind, limit, header in (("message", 256, 8), ("status", 256, 8),
+                                    ("file", 2**24 - 28, 28), ("log", 2**24 - 28, 28)):
+            with self.subTest(kind=kind):
+                case = replace(CASE, kind=kind)
+                replace(case, size=limit)
+                for size in (0, limit + 1):
+                    with self.assertRaises(ValueError):
+                        replace(case, size=size)
+                for mode in ("short", "full", "fallback"):
+                    overhead = header + (18 if mode == "short" else 0)
+                    row = dict(example(), kind=kind, setup=mode, fallback=str(int(mode == "fallback")))
+                    for payload in (100, 75):
+                        row["stream_bytes"] = str(payload + overhead)
+                        self.assertEqual(evidence.setup(row, case, call).saved_bytes, 100 - payload)
+                    for payload in (4, 101):
+                        row["stream_bytes"] = str(payload + overhead)
+                        with self.assertRaises(ValueError):
+                            evidence.setup(row, case, call)
+        with self.assertRaises(ValueError):
+            replace(CASE, kind="other")
+
+    def test_a_profile_cannot_stand_in_for_another(self):
+        call = replace(result(), elapsed_s=20)
+        for old, new in (("file", "log"), ("message", "status")):
+            case = replace(CASE, kind=new)
+            with self.assertRaisesRegex(ValueError, "mismatched setup"):
+                evidence.setup(dict(example(), kind=old), case, call)
+            with self.assertRaisesRegex(ValueError, "scene"):
+                evidence.check(dict(ROW, kind=old), "v1", case)
+
     def test_named_payload_and_actual_rungs(self):
         row = example()
         call = replace(result(), elapsed_s=20)
