@@ -100,6 +100,29 @@ ULTRA_TEST(aCrossingBurstLostWholeFailsAtTheReturn) {
     CHECK(side.settle(kRobust, true) == kFailedAndRetired);
 }
 
+// Only the flipped chirp arrived. Link now asks for the old rung, but nothing settled and
+// there was no ACK. The first proof of the sender's rung decides the pending crossing.
+ULTRA_TEST(aChirpAloneCannotCancelThePendingCrossing) {
+    ControllerSide side = commandedAcross();
+    side.commanded(kRobust);
+    CHECK(!side.ofdm());
+    CHECK(side.settle(kRobust, true) == kFailedAndRetired);
+    side.commanded(kNoRung);
+    CHECK(side.settle(kRobust, true) == SideChange{});
+}
+
+ULTRA_TEST(aCrossingProvenAfterAChirpAloneStartsItsWindowAtTheProof) {
+    ControllerSide side = commandedAcross();
+    side.commanded(kRobust);
+    CHECK(!side.ofdm());
+    CHECK(side.settle(kOfdm, true) == entering(kOfdm));
+    side.commanded(kNoRung);
+    for (std::size_t n = 2; n < rate::kOfdmWindowBursts; ++n)
+        CHECK(side.settle(kOfdm, true) == SideChange{});
+    CHECK(side.settle(kOfdm, true) == (SideChange{.crossing_held = true, .enter = std::nullopt}));
+    CHECK(side.settle(kRobust, true) == entering(kRobust));
+}
+
 // A lost descriptor with a valid member: the member proves rung 4, so the call enters the OFDM
 // side; nothing failed.
 ULTRA_TEST(aCrossingProvenByAMemberAloneEnters) {

@@ -93,7 +93,8 @@ std::optional<std::size_t> ArqSender::tailDue() const {
 
 bool ArqSender::owes(std::uint16_t seq) const {
     const std::size_t at = offset(seq, base_);
-    if (at >= frames_.size()) return false;  // retired
+    // An unsent piece one sequence wrap ahead can share a retired frame's number.
+    if (at >= sent_) return false;
     return !frames_[at].acked && !frames_[at].abandoned;
 }
 

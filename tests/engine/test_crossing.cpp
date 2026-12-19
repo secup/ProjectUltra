@@ -187,6 +187,19 @@ ULTRA_TEST(aStepDownPastAnUnheardRung3IsHeardAtRung2) {
 // climb back on a strong rung-3 burst. With commands, the same bursts request rung 4.
 namespace {
 
+// A strong rung-3 burst would command rung 4 unless the receiver is waiting to retry.
+std::optional<engine::AckJob> strongRung3(engine::DataReceiver& receiver, const tx::TxJob& job,
+                                          SampleTime at) {
+    std::optional<engine::AckJob> ack;
+    for (rx::RxEvent& event : heardRobustBurst(job, at)) {
+        event.evidence.bit_information = 0.95;
+        event.evidence.carrier_snr_db = 16.34;
+        const engine::DataOutcome outcome = receiver.event(event, 0);
+        if (outcome.ack) ack = outcome.ack;
+    }
+    return ack;
+}
+
 // The rungs the receiver's ACKs command over strong rung-3 bursts after two lost answers: two held
 // (the sender hears the first answer), the first only with commands.
 std::vector<RungCode> commandedAfterStepDown(bool commands) {
@@ -205,13 +218,7 @@ std::vector<RungCode> commandedAfterStepDown(bool commands) {
         if (!job) break;
         at += 1000000;
         (void)sender.sent(at, 0, 0.0);
-        std::optional<engine::AckJob> ack;
-        for (rx::RxEvent& event : heardRobustBurst(*job, at)) {
-            event.evidence.bit_information = 0.95;  // a strong DQPSK burst
-            event.evidence.carrier_snr_db = 16.34;
-            const engine::DataOutcome outcome = receiver.event(event, 0);
-            if (outcome.ack) ack = outcome.ack;
-        }
+        const auto ack = strongRung3(receiver, *job, at);
         CHECK(ack.has_value());
         if (!ack) break;
         commanded.push_back(ack->word.rung);
@@ -282,6 +289,40 @@ Closed closeBurst(engine::DataReceiver& receiver, const std::vector<rx::RxEvent>
 }
 
 }  // namespace
+
+// Only the flipped chirp survives at rung 4. The commander's request changes, but no rung
+// settled. Probation brings the sender back. The return must spend the first retry wait.
+ULTRA_TEST(aCrossingHeardOnlyByItsChirpWaitsBeforeRetrying) {
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung3), kA, streamOf(4000));
+    engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung3), kB, nullptr,
+                                  {.commands = true, .policy = std::nullopt, .scripted = {}});
+    SampleTime at = 0;
+    const auto answer = [&]() -> std::optional<RungCode> {
+        const auto job = sender.nextJob(0);
+        if (!job || job->rung != kRung3 || job->order != sync::ChirpOrder::UpDown)
+            return std::nullopt;
+        at += 1000000;
+        (void)sender.sent(at, 0, 0.0);
+        const auto ack = strongRung3(receiver, *job, at);
+        if (!ack || !sender.answered(heardAck(*ack, at + 10000), 0)) return std::nullopt;
+        return ack->word.rung;
+    };
+    const auto command = answer();
+    CHECK(command == kRung4);
+    if (command != kRung4) return;
+    at += 1000000;
+    const auto crossed = sendUnanswered(sender, at);
+    CHECK(crossed.rung == kRung4 && crossed.order == sync::ChirpOrder::DownUp);
+    auto lost = heardOfdmBurstFailed(kRung4, at);
+    lost.front().kind = rx::RxEventKind::DescriptorLost;
+    lost.front().descriptor.reset();
+    for (auto& event : lost)
+        event.evidence.chirp_order = crossed.order;
+    CHECK(!closeBurst(receiver, lost).ack);
+    const auto on_return = answer();
+    CHECK(on_return == kNoRung);
+    if (on_return == kNoRung) CHECK(answer() == kRung4);
+}
 
 ULTRA_TEST(aScriptLinkDroppedOnTheSendersOwnStepDownIsRetired) {
     engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, streamOf(4000));

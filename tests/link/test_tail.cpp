@@ -266,6 +266,28 @@ bool atPrior(const link::SenderTurns& turns) {
 
 }  // namespace
 
+// The queue holds unsent frames with the same wire seqs as the first burst. Only the hole in the
+// current window counts as lost, even after the ACK retires the frames before it.
+ULTRA_TEST(queuedFramesBeyondASeqWrapDoNotCountAsMemberLosses) {
+    constexpr int kSeqs = 1 << 16;
+    ArqSender arq = queued(kSeqs + 13);
+    link::SenderTurns turns(arq, kA, wideRungs(), fixedWindow(13), 0);
+    link::ArqReceiver peer;
+    const auto burst = sendOne(turns, 1'000'000);
+    CHECK(burst.size() == 13);
+    for (const auto seq : burst)
+        if (seq != 11) CHECK(peer.receive(seq, arq.piece(seq)));
+    CHECK(turns.acked(peer.ack(kNoRung, wire::DriveAdvice::Hold), 1'500'000));
+    CHECK(arq.base() == 11);
+    CHECK(!arq.owes(0) && !arq.owes(10));  // retired
+    CHECK(arq.owes(11) && !arq.owes(12));  // a hole, then a selective ACK
+    CHECK(!arq.owes(13));                  // unsent
+    constexpr double kPrior = 13.0 * link::MemberLoss::kOperatingLoss;
+    const LossChain loss = turns.memberLoss().chain(13);
+    CHECK(near(loss.p, (1.0 + kPrior) / (13.0 + 13.0)));
+    CHECK(near(loss.q, kPrior / (1.0 + 13.0)));  // the hole's neighbour arrived
+}
+
 // A retry after a missed answer: the answer that follows cannot tell which send it heard, so the
 // retry's members count nothing; once it settles them, the next burst's count again.
 ULTRA_TEST(aRetryAfterAMissedAnswerCountsNoMemberLoss) {

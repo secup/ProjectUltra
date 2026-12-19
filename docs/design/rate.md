@@ -1008,9 +1008,12 @@ call start at a measured rung.
   without one do not.
 - **A crossing that never settles fails too** (Codex on #328): the first OFDM burst lost whole,
   probation steps the sender back, and no OFDM rung ever settles. The engine tracks the pending
-  crossing once: an up command still outstanding when a robust burst settles at the robust side's
-  mark counts one `crossingFailed()` and retires the command, so rate asks again only after its
-  wait (a lost ACK the sender never heard counts the same: one doubled wait, conservative). Tests:
+  crossing until the next proof. Hearing only the flipped chirp can make link request the
+  previous rung even though the receiver has no proof and sends no ACK. The attempt stays
+  pending. If a robust burst settles first, the engine calls `crossingFailed()` once and
+  retires the command. The return burst counts toward the wait before retrying. A lost ACK
+  the sender never heard counts the same. If an OFDM burst settles first, its trial starts
+  at that proof. Tests:
   a lost command, a refused re-cut, a lost descriptor with a valid member, a burst lost whole, a
   lost reverse ACK. Without it the boundary can cycle: the robust side reads rung 4
   on an aggregate carrier SNR, the OFDM side drops on its per-carrier reduction, and each lap costs

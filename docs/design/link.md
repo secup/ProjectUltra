@@ -531,7 +531,9 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
 - **p and q are the session's own** (`link::MemberLoss`, counted in `SenderTurns`). Each usable
   answer at the sender's rung counts the burst's slots whose frame went once in it: lost if the
   transfer still owes the frame once the answer is applied; q from neighbouring pairs of such
-  slots. A copied slot says nothing about its own loss. The prior is the operating point's: a
+  slots. Only the sent span can owe a frame. With more than 65,536 frames queued, a retired
+  sequence number can already name an unsent frame a full wrap ahead. That frame contributes
+  no loss. A copied slot says nothing about its own loss. The prior is the operating point's: a
   rung runs where its decode odds are 9 (rate's x50 + width ln 9), so p0 = q0 = 1/10, each
   weighted as `W` observations, one burst, the controller's unit of evidence. A rung change
   resets both. No call into rate.
