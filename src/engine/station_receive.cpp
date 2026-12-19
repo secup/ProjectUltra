@@ -30,10 +30,8 @@ wire::ControlCode namedCode(const rx::RxEvent& event) {
     for (std::size_t i = 0; i < options.size(); ++i)
         options[i] = {.info_bits = tx::kShortCallCodes[i].spec.info_bits,
                       .air_bits = tx::kShortCallCodes[i].spec.air_bits};
-    const rate::CallReading reading{.modulation = event.modulation,
-                                    .bit_information = event.evidence.bit_information,
-                                    .air_bits = event.code.air_bits};
-    return tx::kShortCallCodes.at(rate::shortControlCode(reading, options)).choice;
+    const std::size_t index = rate::shortControlCode(event.evidence.bit_information, options);
+    return tx::kShortCallCodes.at(index).choice;
 }
 
 // The signature kind whose code rx decoded `event` at: a call's or an answer's, none for any other
@@ -83,7 +81,10 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     heard_event.code = event.code;
     heard_event.signature = decodedSignature(event);
     heard_event.named = namedBy(event, heard_event.signature);
-    if (event.descriptor) heard_event.data_rung = event.descriptor->rung;
+    if (event.descriptor) {
+        heard_event.data_rung = event.descriptor->rung;
+        heard_event.data_frames = event.descriptor->frames;
+    }
     emit(heard_event);
     if (data_rx && DataReceiver::isData(event)) {
         deliverData(event, at);
@@ -97,18 +98,11 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     const session::Heard heard{
         *frame, airOf(event.evidence.start),
         tx::robustFrameSamples(settings.band, event.modulation, event.code.air_bits),
-        event.evidence.bit_information, event.evidence.channel_snr_db};
+        event.evidence.channel_snr_db};
     if (closingHeard(heard)) return;
     const std::uint32_t identified = calls->identifications();
     calls->heard(heard);
-    if (calls->identifications() != identified) {
-        StationEvent identified_event{};
-        identified_event.kind = StationEventKind::PeerIdentified;
-        identified_event.at = at;
-        identified_event.peer = calls->peer();
-        identified_event.seq = calls->callSeq();
-        emit(identified_event);
-    }
+    emitIdentification(identified, at);
     // A control session accepted from the peer (a Connect's retry the answer did not reach) is
     // the call's evidence too (Codex on 90b2681a); a renewed exchange drops the data first. A
     // frame that ended the call under a live transfer ends the transfer too.
@@ -132,6 +126,34 @@ bool StationCore::Impl::deliverSignature(const rx::RxEvent& event,
     return true;
 }
 
+void StationCore::Impl::emitIdentification(std::uint32_t before, SampleTime at) {
+    if (calls->identifications() == before) return;
+    StationEvent event{};
+    event.kind = StationEventKind::PeerIdentified;
+    event.at = at;
+    event.peer = calls->peer();
+    event.seq = calls->callSeq();
+    emit(event);
+}
+
+// Link has checked the prefix bytes and hash. Session also knows the call's generation and
+// any full name already heard. A disagreement rejects this burst before its answer can key.
+void StationCore::Impl::identifyPrefix(DataOutcome& outcome, SampleTime at) {
+    if (closing || calls->peerIdentified() || !data_generation) return;
+    const auto caller = data_rx->caller();
+    if (!caller) return;
+    const auto before = calls->identifications();
+    if (calls->identifyCaller(*data_generation, *caller)) {
+        emitIdentification(before, at);
+        return;
+    }
+    data_rx->closeCall();
+    if (outcome.ack) {
+        outcome.ack->word.type = wire::AckType::Close;
+        outcome.ack->word.anchor_optional = false;
+    }
+}
+
 void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     // Past the deadline it is no evidence and has no effect: an earlier burst rx has not yet
     // decided may still refresh the timer, so only decided progress ends the call (Codex on
@@ -140,8 +162,8 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
     // with Close (Codex on 0794985f), past the live call's 180 s bound too; none extends it.
     const SampleTime air = airOf(event.evidence.start);
     if (closing ? air > closing_until : pastLinkLost(air)) return;
-    const link::FileAssembler::Status before = data_rx->status();
-    const DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
+    DataOutcome outcome = data_rx->event(event, settings.keying.input_latency);
+    identifyPrefix(outcome, at);
     // Timed when control decided it, as FrameHeard and FileReceived are: `air` is the burst's
     // anchor, which Settled carries apart as chirp_at.
     traceReceived(outcome, at);
@@ -149,8 +171,7 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
         noteEvidence(air);
         data_heard = true;
     }
-    // No ACK to a peer that has not proven its callsign: the ACK is its proof that its Ident was
-    // heard (a short caller keys it again on an unanswered turn), and a file it completes waits.
+    // A short caller's first ACK confirms its callsign item reached this exchange.
     // A Close proves nothing and ends the peer's transfer: it always goes (a hang-up has already
     // ended the exchange whose identification it would wait for; Codex on cec34421).
     const bool close = outcome.ack && outcome.ack->word.type == wire::AckType::Close;
@@ -165,38 +186,41 @@ void StationCore::Impl::deliverData(const rx::RxEvent& event, SampleTime at) {
         next.from = step_from;
         request(std::move(next));
     }
-    const link::FileAssembler::Status status = data_rx->status();
-    if (status == before || closing) return;  // a closed call delivers and fails nothing
-    if (status == link::FileAssembler::Status::Complete) {
-        const std::span<const std::uint8_t> file = data_rx->file();
-        file_unidentified.emplace(file.begin(), file.end());
+    if (closing) return;
+    if (data_rx->status() != link::FileAssembler::Status::Complete) file_received = false;
+    if (data_rx->mustClose()) {
+        failTransfer(at, TransferEnd::FileCorrupt);
+    } else if (event.last) {
+        auto group = data_rx->finishBurst();
+        if (!group.empty()) file_unidentified = std::move(group);
         deliverIdentified(at);
-    } else if (status == link::FileAssembler::Status::Corrupt) {
-        endTransfer(StationEventKind::TransferFailed, at, TransferEnd::FileCorrupt);
     }
 }
 
-// A whole file goes to the operator only from a peer that proved its callsign; until then it is
-// held, and the transfer stays under way (a call that ends first fails it as PeerUnidentified).
+// A completed group goes to the operator only after the sender's callsign is known.
 void StationCore::Impl::deliverIdentified(SampleTime at) {
     // Only its own call's identification releases it: a later call's Connect proves another
     // exchange (Codex on 8b26917b).
     const bool own_call = data_generation && calls->setupGeneration() == data_generation;
     if (!file_unidentified || !own_call || !calls->peerIdentified()) return;
     // Kept until the frontend's queue has room: FileReceived means takeFile() has it.
-    files_waiting.emplace_back(data_peer, std::move(*file_unidentified));
+    for (auto& item : *file_unidentified)
+        files_waiting.push_back(
+            {.peer = data_peer, .seq = calls->callSeq(), .content = std::move(item)});
     file_unidentified.reset();
-    file_received = true;
+    file_received = data_rx->status() == link::FileAssembler::Status::Complete;
     flushFiles(at);
 }
 
 void StationCore::Impl::flushFiles(SampleTime at) {
     while (!files_waiting.empty()) {
-        if (!files_out.tryPush(std::move(files_waiting.front().second))) return;
         StationEvent event{};
         event.kind = StationEventKind::FileReceived;
         event.at = at;
-        event.peer = files_waiting.front().first;
+        event.peer = files_waiting.front().peer;
+        event.seq = files_waiting.front().seq;
+        event.item_end = files_waiting.front().content.end;
+        if (!files_out.tryPush(std::move(files_waiting.front()))) return;
         emit(event);
         files_waiting.pop_front();
     }

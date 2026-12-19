@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -74,7 +75,15 @@ class ArqSender {
     // oldest first, then repeats of them in the same order; a frame counts one send per burst.
     // Empty while the last burst awaits its answer (nothing is charged), when nothing waits, or
     // when one of them has had kMaxSends sends (then failed()).
-    std::vector<std::uint16_t> nextBurst();
+    std::vector<std::uint16_t> nextBurst() { return nextBurst(window_); }
+    // The same filled to `slots` (the frames due up to `window`; link::tailSlots).
+    std::vector<std::uint16_t> nextBurst(std::size_t slots);
+    // The tail (docs/design/link.md, The tail): how many frames the next burst carries when every
+    // frame the transfer still owes lies within `window` of the oldest; nullopt while frames wait
+    // past that reach, or when nothing is due.
+    std::optional<std::size_t> tailDue() const;
+    // Whether the transfer still owes seq `seq`: sent and neither acknowledged nor abandoned.
+    bool owes(std::uint16_t seq) const;
     // Up to `count` frames never sent, oldest first: the new frames a later burst may carry
     // (rendered ahead, engine.md Turn timing). Charges nothing.
     std::vector<std::uint16_t> unsent(std::size_t count) const;
@@ -97,6 +106,7 @@ class ArqSender {
     // fails at kMaxBurstsWithoutProgress, whatever the rung changes in between.
     int burstsWithoutProgress() const { return without_progress_; }
     bool awaitingAck() const { return awaiting_; }
+    std::size_t window() const { return window_; }
 
     const StreamPiece& piece(std::uint16_t seq) const;
     // Seq `seq` of the window counted from the transfer's first frame, through every wrap of the

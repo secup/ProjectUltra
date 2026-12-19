@@ -29,6 +29,7 @@ ULTRA_TEST(theAnswererPublishesItsSetupWhenItsAnswerIsTaken) {
     CHECK(setup.has_value());
     if (!setup) return;
     CHECK(setup->role == CallRole::Answerer && setup->peer == a.hash);
+    CHECK(setup->payload_bytes == 0);
     CHECK(setup->seq == connect.frame.seq && setup->first_rung == kFirstDataRung);
     CHECK(setup->deaf_after == kDeafAfter && setup->peer_deaf_after == kDeafAfter);
     CHECK(setup->peer_frame_start == connect.start);
@@ -40,7 +41,7 @@ ULTRA_TEST(theCallerPublishesItsSetupWhenItAcceptsTheAnswer) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
     b.control.takeCalls(true);
-    a.control.call(callsignOf("W1AW"));
+    a.control.call(callsignOf("W1AW"), 1234);
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     CHECK(!a.control.takeSetup());
     b.control.heard(heardOf(connect));
@@ -50,6 +51,7 @@ ULTRA_TEST(theCallerPublishesItsSetupWhenItAcceptsTheAnswer) {
     CHECK(setup.has_value());
     if (!setup) return;
     CHECK(setup->role == CallRole::Caller && setup->peer == b.hash);
+    CHECK(setup->payload_bytes == 1234);
     CHECK(setup->seq == connect.frame.seq && setup->first_rung == kFirstDataRung);
     CHECK(setup->peer_frame_start == ack.start);
     // The first burst keys no earlier than the answerer hears again after its ConnectAck.
@@ -60,37 +62,66 @@ ULTRA_TEST(aRepeatedAnswerPublishesNoSecondSetup) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
     b.control.takeCalls(true);
-    a.control.call(callsignOf("W1AW"));
+    a.control.call(callsignOf("W1AW"), 0x1234);
     const OnAir first = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(first));
     const OnAir lost_ack = b.transmit(first.end, a.hash).value_or(OnAir{});
     const std::optional<DataSetup> setup = b.control.takeSetup();
-    CHECK(setup.has_value());
+    CHECK(setup && setup->payload_bytes == 0x1234);
     const OnAir retry = nextFrame(a, lost_ack.end, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(retry));
     const OnAir ack = b.transmit(retry.end, a.hash).value_or(OnAir{});
     CHECK(std::holds_alternative<wire::ConnectAck>(ack.frame.body));
     CHECK(!b.control.takeSetup());  // the same call: its expectation stands
+    a.control.heard(heardOf(ack));
+    const auto caller = a.control.takeSetup();
+    CHECK(caller && caller->payload_bytes == 0x1234);
+}
+
+ULTRA_TEST(aDuplicateRequestCannotReviseThePendingAnswerSize) {
+    Station a = stationOf("VE2ABC", 1);
+    Station b = stationOf("W1AW", 2);
+    b.control.takeCalls(true);
+    a.control.call(callsignOf("W1AW"), 321);
+    Heard request = heardOf(a.transmit(0, b.hash).value_or(OnAir{}));
+    b.control.heard(request);
+    auto* body = std::get_if<wire::Connect>(&request.frame.body);
+    CHECK(body);
+    if (!body) return;
+    body->payload_bytes = 123;
+    request.start += request.samples + 100000;
+    b.control.heard(request);
+    CHECK(b.control.takeJob());
+    const auto setup = b.control.takeSetup();
+    CHECK(setup && setup->payload_bytes == 321);
 }
 
 ULTRA_TEST(aRenewedCallPublishesANewGeneration) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
     b.control.takeCalls(true);
-    a.control.call(callsignOf("W1AW"));
+    a.control.call(callsignOf("W1AW"), 1234);
     const OnAir connect = a.transmit(0, b.hash).value_or(OnAir{});
     b.control.heard(heardOf(connect));
     const OnAir ack = b.transmit(connect.end, a.hash).value_or(OnAir{});
     const std::optional<DataSetup> first = b.control.takeSetup();
-    OnAir again = connect;
-    again.frame.seq = static_cast<std::uint16_t>(connect.frame.seq + 1);
-    again.start = ack.end + 100000;
+    // A misses the answer and redials without content. A late answer cannot revive the size.
+    a.control.hangUp();
+    CHECK(a.control.call(callsignOf("W1AW")));
+    const OnAir again = a.transmit(ack.end + 100000, b.hash).value_or(OnAir{});
+    CHECK(again.frame.seq != connect.frame.seq);
+    a.control.heard(heardOf(ack));
+    CHECK(!a.control.takeSetup());
     b.control.heard(heardOf(again));
-    (void)b.transmit(again.start + 400000, a.hash);
+    const OnAir answer = b.transmit(again.end, a.hash).value_or(OnAir{});
+    a.control.heard(heardOf(answer));
+    const auto caller = a.control.takeSetup();
+    CHECK(caller && caller->seq == again.frame.seq && caller->payload_bytes == 0);
     const std::optional<DataSetup> second = b.control.takeSetup();
     CHECK(first.has_value() && second.has_value());
     if (!first || !second) return;
     CHECK(second->seq == again.frame.seq && second->generation != first->generation);
+    CHECK(first->payload_bytes == 1234 && second->payload_bytes == 0);
 }
 
 ULTRA_TEST(aSetupNotTakenEndsWithItsCall) {
@@ -137,9 +168,9 @@ ULTRA_TEST(crossedCallsPublishBothRolesUnderTheHigherSeq) {
     Station higher = stationOf("W1AW", 3);
     Station lower = stationOf("VE2ABC", 4);
     CHECK(higher.hash.value > lower.hash.value);
-    higher.control.call(callsignOf("VE2ABC"));
+    higher.control.call(callsignOf("VE2ABC"), 1234);
     const OnAir from_higher = higher.transmit(0, lower.hash).value_or(OnAir{});
-    lower.control.call(callsignOf("W1AW"));
+    lower.control.call(callsignOf("W1AW"), 4321);
     const OnAir from_lower = lower.transmit(from_higher.end + 480, higher.hash).value_or(OnAir{});
     lower.control.heard(heardOf(from_higher));
     higher.control.heard(heardOf(from_lower));
@@ -153,6 +184,7 @@ ULTRA_TEST(crossedCallsPublishBothRolesUnderTheHigherSeq) {
     CHECK(answerer->role == CallRole::Answerer && answerer->peer == higher.hash);
     CHECK(caller->role == CallRole::Caller && caller->peer == lower.hash);
     CHECK(answerer->seq == from_higher.frame.seq && caller->seq == from_higher.frame.seq);
+    CHECK(answerer->payload_bytes == 1234 && caller->payload_bytes == 1234);
     CHECK(answerer->peer_frame_start == from_higher.start && caller->peer_frame_start == ack.start);
     CHECK(!lower.control.takeSetup() && !higher.control.takeSetup());
 }

@@ -1,0 +1,227 @@
+"""Read one headless call and reconstruct credit from the endpoint sample clocks.
+
+Use a planned Case, never the run's own labels, to pair generations. The sender's
+transfer interval matches the original goodput gate. A later application receipt
+extends the dial-to-verdict interval only. Neither interval measures hangup.
+"""
+
+import csv
+from dataclasses import dataclass, replace
+import math
+from typing import Optional
+
+from v1_evidence import Ledger, ledger
+
+HZ = 48_000
+HEADER = """generation kind bytes seed fading snr_db dial_hz limit caller_up
+peer_up caller_down peer_down confirmed received caller_failed peer_failed
+confirmations receipts matches elapsed timeout delivered filter_outside_a
+filter_outside_b""".split()
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+@dataclass(frozen=True)
+class Case:
+    kind: str
+    size: int
+    seed: int
+    fading: str
+    snr_db: float
+    dial_hz: float
+    limit: int  # samples
+
+    def __post_init__(self):
+        require(self.kind in ("message", "file"), "unknown item")
+        require(0 < self.size <= (256 if self.kind == "message" else 2**24 - 28), "size")
+        require(0 < self.seed < 2**64 and not 54201 <= self.seed <= 55400, "seed")
+        require(self.fading in ("awgn", "good", "moderate", "poor"), "fading")
+        require(-30 <= self.snr_db <= 40 and abs(self.dial_hz) <= 100, "channel")
+        require(0 < self.limit <= 86400 * HZ and self.limit % HZ == 0, "cutoff")
+
+
+@dataclass(frozen=True)
+class Result:
+    delivered: bool
+    timeout: bool
+    elapsed_s: float
+    connect_s: Optional[float]
+    transfer_s: Optional[float]
+    transfer_bps: Optional[float]
+    dial_bps: float
+    v1: Optional[Ledger] = None
+
+
+@dataclass(frozen=True)
+class Setup:
+    mode: str
+    fallback: bool
+    stream_bytes: int
+    picked: int
+    first_sent: int
+    bursts: tuple
+    members: tuple
+    capacity: int
+    shannon_bps: float
+    raw_bps: tuple
+
+
+RUNGS = tuple(range(1, 14))
+SETUP = ("seed kind bytes policy setup fallback stream_bytes picked_rung "
+         "first_sent_rung").split() + [f"bursts_r{r}" for r in RUNGS]
+SETUP += ["occupied_hz", "shannon_bps", "capacity_bytes"]
+SETUP += [f"members_r{r}" for r in RUNGS] + [f"raw_bps_r{r}" for r in RUNGS]
+
+# Independent wideband calculation for the fixed geometry. All 59 OFDM
+# carriers at 46.875 Hz spacing, one 1152-sample symbol including its prefix.
+# The robust modems carry 480 information bits per 10.24, 5.12 or 121*1024/HZ
+# seconds. Each OFDM member has 2592 cells. Each frame spends ten bytes on
+# the DATA header and CRC before carrying any stream bytes.
+BAND = 59 * HZ / 1024
+BITS = (1/2, 1, 4/3, 3/2, 2, 8/3, 3, 10/3, 4, 9/2)
+RAW = (46.875, 93.75, 480 * HZ / (121 * 1024)) + tuple(59 * HZ / 1152 * b for b in BITS)
+CAPACITY = (50, 50, 50) + tuple(int(2592 * b / 8) - 10 for b in BITS)
+
+
+def shannon(snr_db):
+    return BAND * math.log2(1 + 10 ** (snr_db / 10) * 3000 / BAND)
+
+
+def setup(row, case, result):
+    def number(field):
+        value = int(row[field])
+        require(value >= 0 and str(value) == row[field], field)
+        return value
+
+    require((number("seed"), row["kind"], number("bytes")) ==
+            (case.seed, case.kind, case.size), "mismatched setup record")
+    require(row["policy"] == "provisional", "wrong adaptive policy")
+    mode = row["setup"]
+    require(mode in ("none", "full", "short", "fallback"), "setup mode")
+    fallback = number("fallback")
+    require(fallback in (0, 1), "fallback flag")
+    stream = number("stream_bytes")
+    picked = number("picked_rung")
+    sent = number("first_sent_rung")
+    counts = tuple(number(f"bursts_r{r}") for r in RUNGS)
+    if result.connect_s is None:
+        # A failed fallback can transmit Connect without making a connection.
+        require(mode == "none" and not (picked or sent or stream or any(counts)),
+                "DATA or setup without a connected caller")
+    else:
+        require(mode != "none" and fallback == int(mode == "fallback"), "setup conflict")
+        require(picked in RUNGS, "missing or invalid negotiated rung")
+        # One 8-byte item header, a 20-byte metadata item for sample.bin,
+        # and the 18-byte caller identity only on the short handshake.
+        payload = stream - 8 - (20 if case.kind == "file" else 0) - (18 if mode == "short" else 0)
+        require(0 < stream <= 2**24 and (payload == case.size or 4 < payload < case.size),
+                "impossible stream length")
+        require(sent in (0,) + RUNGS and bool(sent) == any(counts), "first DATA rung")
+        require(not sent or counts[sent - 1] > 0, "missing first DATA turn")
+        require(sent or not result.delivered, "delivery without a DATA turn")
+    bound = shannon(case.snr_db)
+    require(float(row["occupied_hz"]) == BAND and
+            math.isclose(float(row["shannon_bps"]), bound, rel_tol=1e-12), "channel bound")
+    members = tuple(number(f"members_r{r}") for r in RUNGS)
+    raw = []
+    for r, n, turns, rate in zip(RUNGS, members, counts, RAW):
+        require(turns <= n <= 16 * turns, "wrong member count")
+        field = row[f"raw_bps_r{r}"]
+        if n:
+            require(math.isclose(float(field), rate, rel_tol=1e-12), "raw bound")
+        else:
+            require(field == "", "rate without completed DATA")
+        raw.append(rate if n else None)
+    capacity = sum(n * size for n, size in zip(members, CAPACITY))
+    require(number("capacity_bytes") == capacity, "capacity disagrees with frames")
+    if result.delivered:
+        require(stream <= capacity, "delivered stream exceeds completed DATA")
+        rate = 8 * stream / result.elapsed_s
+        require(rate <= bound and rate <= max(r for r in raw if r), "impossible stream rate")
+    return Setup(mode, bool(fallback), stream, picked, sent, counts, members,
+                 capacity, bound, tuple(raw))
+
+
+def check(row, generation, case):
+    require(generation in ("v1", "v2") and row["generation"] == generation, "generation")
+    require((row["kind"], row["fading"]) == (case.kind, case.fading), "scene")
+    for field, value in (("snr_db", case.snr_db), ("dial_hz", case.dial_hz)):
+        measured = float(row[field])
+        require(math.isfinite(measured) and measured == value, field)
+
+    def number(key):
+        text = row[key]
+        n = int(text)
+        require(text == str(n), key)
+        return n
+
+    require((number("seed"), number("bytes"), number("limit")) ==
+            (case.seed, case.size, case.limit), "case does not match plan")
+    for key in ("filter_outside_a", "filter_outside_b"):
+        require(0 <= number(key) <= case.limit, "filter count")
+
+    def observed(key):
+        stamp = number(key)
+        require(stamp >= -1, key)
+        return stamp if 0 <= stamp <= case.limit else None
+
+    def endpoint(side, event, count):
+        up, down = observed(side + "_up"), observed(side + "_down")
+        success, failure = observed(event), observed(side + "_failed")
+        # A card may have emitted one event beyond the cutoff. Keep its count,
+        # while refusing to let a future timestamp establish delivery.
+        require(number(count) == int(number(event) >= 0), count)
+        if success is not None:
+            require(up is not None and up < success and failure is None, event)
+            require(down is None or down < up or down >= success, "disconnected")
+        return up, down, success, failure
+
+    up, _, sent, fail = endpoint("caller", "confirmed", "confirmations")
+    _, left, received, refused = endpoint("peer", "received", "receipts")
+    require(number("matches") == int(received is not None), "receiver evidence")
+    require(sent is None or received is not None, "unbacked confirmation")
+    delivered = sent is not None and received is not None
+    caller = sent if sent is not None else fail
+    peer = received if received is not None else refused
+    if peer is None:
+        peer = left
+    if fail is not None and (up is None or fail < up):
+        elapsed, timeout = fail, False
+    elif caller is None or peer is None:
+        elapsed, timeout = case.limit, True
+    else:
+        elapsed, timeout = max(caller, peer), False
+    require(0 < elapsed == number("elapsed"), "wrong elapsed")
+    require(number("timeout") == int(timeout), "wrong timeout")
+    require(number("delivered") == int(delivered), "wrong delivery credit")
+    transfer = (sent - up) / HZ if delivered else None
+    return Result(delivered, timeout, elapsed / HZ, None if up is None else up / HZ,
+                  transfer, 8 * case.size / transfer if delivered else None,
+                  8 * case.size * HZ / elapsed if delivered else 0.0)
+
+
+def record(folder, name, fields):
+    require(not (folder / (name + ".partial")).exists(), "unfinished record")
+    with (folder / (name + ".csv")).open(encoding="utf-8", newline="") as source:
+        header, data = csv.reader(source, strict=True)
+    require(header == fields and len(data) == len(header), "wrong schema")
+    return dict(zip(header, data))
+
+
+def read(folder, generation, case):
+    return check(record(folder, "call", HEADER), generation, case)
+
+
+def read_pair(first, second, case):
+    require(not any((first / name).exists() for name in ("v2.csv", "v2.partial")),
+            "v2 evidence in baseline")
+    require(not any((second / name).exists() for name in ("v1_data.csv", "levels.csv")),
+            "v1 evidence in candidate")
+    baseline = read(first, "v1", case)
+    air = ledger(first, round(baseline.elapsed_s * HZ), baseline.delivered)
+    baseline = replace(baseline, v1=air)
+    candidate = read(second, "v2", case)
+    return baseline, candidate, setup(record(second, "v2", SETUP), case, candidate)

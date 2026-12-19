@@ -10,6 +10,7 @@
 #include "link/arq.hpp"
 #include "sweep_common/stations.hpp"
 #include "tools/live_call.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/ack_claims.hpp"
 #include "transfer_sweep/cells.hpp"
 #include "transfer_sweep/run.hpp"
@@ -70,7 +71,7 @@ struct Exchange {
         tx.push_back(verdict);
     }
 
-    AckChecks check() const { return checkAcks({{tx}, {rx}, 1000, 1.0}, data); }
+    AckChecks check() const { return checkAcks({{tx}, {rx}, rawStream(1000), 1.0}, data); }
 };
 
 bool invalidHistory(const Exchange& call) {
@@ -124,6 +125,41 @@ ULTRA_TEST(aSelectiveClaimCanCrossAHoleButCannotInventAFrame) {
     CHECK(call.check().false_ack_s.has_value());
     call.rx.back().word = cumulative(2);
     CHECK(call.check().false_ack_s.has_value());
+}
+
+ULTRA_TEST(aDeliveryRequiresTheSameCompleteStreamOnBothCards) {
+    // A two-byte file with an eight-byte header, after the 18-byte callsign.
+    const std::array tx{range(TraceKind::Acknowledged, 50, 0, 20),
+                        range(TraceKind::Acknowledged, 70, 19, 9)};
+    std::array rx{range(TraceKind::Covered, 45, 18, 10), range(TraceKind::Covered, 60, 0, 18)};
+    AuditCall call{{tx}, {rx}, rawStream(2, DataSetup::Short), airSeconds(70, 0)};
+    CHECK(completeDelivery(call));
+    call.elapsed_s = airSeconds(69, 0);
+    CHECK(!completeDelivery(call));
+    call.elapsed_s = airSeconds(70, 0);
+    --rx.back().length;
+    CHECK(!completeDelivery(call));
+    ++rx.back().length;
+    call.stream.setup = DataSetup::Full;
+    CHECK(!completeDelivery(call));
+}
+
+ULTRA_TEST(anEmptyShortAckRequiresTheWholeCallsignAndItsProofBeforeKeying) {
+    Exchange call;
+    call.send(0, 0, 30);
+    call.rx.push_back(range(TraceKind::Accepted, 35, 0, 18));
+    call.reply(50, cumulative(0));
+    AuditCall audit{{call.tx}, {call.rx}, rawStream(24, DataSetup::Short), 1.0};
+    CHECK(checkAcks(audit, call.data).false_ack_s.has_value());
+    audit.identified_at = 51;  // inside the ACK, before its FrameSent report
+    CHECK(checkAcks(audit, call.data).false_ack_s.has_value());
+    audit.identified_at = 49;
+    CHECK(!checkAcks(audit, call.data).false_ack_s);
+    --call.rx.front().length;
+    CHECK(checkAcks(audit, call.data).false_ack_s.has_value());
+    audit.stream.setup = DataSetup::Full;
+    audit.identified_at.reset();
+    CHECK(!checkAcks(audit, call.data).false_ack_s);
 }
 
 // A later attempt may make an unplayed reservation claimable. It cannot change
@@ -234,7 +270,7 @@ ULTRA_TEST(anAckMustFitBetweenStationsOnTheAirClock) {
     call.rx.push_back(range(TraceKind::Accepted, 40, 0, 10));
     call.reply(95, cumulative(1));
     call.apply(cumulative(1));
-    AuditCall trace{{call.tx}, {call.rx}, 1000, 1.0};
+    AuditCall trace{{call.tx}, {call.rx}, rawStream(1000), 1.0};
     CHECK(!checkAcks(trace, call.data).false_ack_s);
     // Both clocks say 100. The slow receiver finishes after the sender applied the word.
     trace.receiver.clock_ppm = -50;
@@ -289,7 +325,9 @@ void checkRecut(const AuditCall& call, const SentData& data) {
     const auto burst = data.members.front().burst;
     const auto complete = std::count_if(data.members.begin(), data.members.end(),
                                         [burst](const auto& slot) { return slot.burst == burst; });
-    CHECK(complete == 4 && sender[burst].count == 13);
+    // 1,024 bytes at rung 4 are seven frames: the stopped burst is a tail of 7 to 13 slots
+    // (link.md, The tail).
+    CHECK(complete == 4 && sender[burst].count >= 7 && sender[burst].count <= 13);
     CHECK(std::any_of(sender.begin(), sender.end(), [](const CallTrace& row) {
         return row.kind == TraceKind::KeyedSpan && row.key == engine::TraceKey::Data &&
                row.begin == row.at;
@@ -306,7 +344,7 @@ void checkRecut(const AuditCall& call, const SentData& data) {
 
 }  // namespace
 
-// A stopped burst reserves the whole window. The receiver can still recover a member
+// A stopped burst reserves all its slots. The receiver can still recover a member
 // cut short by the stop. Its command re-cuts the rest under the next epoch.
 ULTRA_ISOLATED_TEST(aStoppedBurstKeepsItsSequenceNumbersAcrossARecut) {
     if (skipLiveCall()) return;
@@ -340,7 +378,8 @@ ULTRA_ISOLATED_TEST(aStoppedBurstKeepsItsSequenceNumbersAcrossARecut) {
     CHECK(delivered && b.core.takeFile(taken) && taken == file);
     const auto sender = recordsOf(a.core, tx.trace_capacity);
     const auto receiver = recordsOf(b.core, rx.trace_capacity);
-    const AuditCall call{{sender}, {receiver}, file.size(), airSeconds(air.now(), 0)};
+    const AuditCall call{
+        {sender}, {receiver}, encodedLayout(file, DataSetup::Full), airSeconds(air.now(), 0)};
     const auto limits = ceilingsOf(cell);
     CHECK(limits.has_value());
     if (!limits) return;

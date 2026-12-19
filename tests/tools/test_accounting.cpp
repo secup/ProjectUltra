@@ -6,13 +6,16 @@
 #include <vector>
 
 #include "check.hpp"
+#include "link/callsign_item.hpp"
 #include "link/file_stream.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/accounting.hpp"
+#include "transfer_sweep/run.hpp"
 
 namespace ultra::sweep {
 
 ULTRA_TEST(recutAcrossHolesCountsEachFileByteOnce) {
-    FileCoverage ack(16);
+    FileCoverage ack(rawStream(16));
     constexpr std::size_t kHeader = link::kFileHeaderBytes;
     CHECK(ack.acknowledge(0, kHeader) == std::vector<FileRange>{});
     CHECK((ack.acknowledge(kHeader + 8, 4) == std::vector<FileRange>{{8, 12}}));
@@ -27,27 +30,89 @@ ULTRA_TEST(recutAcrossHolesCountsEachFileByteOnce) {
 }
 
 ULTRA_TEST(malformedStreamRangesNeverClaimBytes) {
-    FileCoverage ack(7);
+    FileCoverage ack(rawStream(7));
     constexpr auto kMax = std::numeric_limits<std::size_t>::max();
     CHECK(!ack.acknowledge(kMax, 1));
     CHECK(!ack.acknowledge(1, kMax));
     CHECK(!ack.acknowledge(link::kFileHeaderBytes, 8));
     CHECK(!ack.acknowledge(0, 0));
-    CHECK(!FileCoverage(link::kMaxFileBytes + 1).acknowledge(0, 1));
+    CHECK(!FileCoverage(rawStream(link::kMaxFileBytes + 1)).acknowledge(0, 1));
     CHECK(ack.covered() == 0);
-    FileCoverage largest(link::kMaxFileBytes);
+    FileCoverage largest(rawStream(link::kMaxFileBytes));
     CHECK(largest.acknowledge(wire::kStreamLimit - 1, 1).has_value());
     CHECK(largest.covered() == 1);
 }
 
+ULTRA_TEST(theRawStreamExtendsPastTheAdvertisedSizeLimit) {
+    // A seeded, incompressible 64 KiB file needs all its offsets past the 16-bit size hint.
+    const auto file = callFile(65536, 1001, 0);
+    const auto stream = encodedLayout(file, DataSetup::Full);
+    CHECK(stream.header_bytes == link::kFileHeaderBytes);
+    CHECK(stream.bytes() == file.size() + stream.header_bytes);
+    FileCoverage ack(stream);
+    CHECK(ack.acknowledge(stream.bytes() - 1, 1).has_value());
+    CHECK(ack.holds(stream.bytes() - 1, 1));
+    CHECK(!ack.acknowledge(stream.bytes(), 1));
+}
+
+ULTRA_TEST(aCompressedHeaderIsHeldButOnlyBodyBytesAreServed) {
+    const std::vector<std::uint8_t> file(1024, 'A');
+    const auto stream = encodedLayout(file, DataSetup::Full);
+    CHECK(stream.header_bytes == link::kFileHeaderBytes + sizeof(std::uint32_t));
+    CHECK(stream.bytes() < file.size());
+    FileCoverage ack(stream);
+    const auto header = stream.header_bytes;
+    CHECK(ack.acknowledge(0, header - 1) == std::vector<FileRange>{});
+    CHECK(!ack.holds(0, header));
+    CHECK((ack.acknowledge(header - 1, 3) == std::vector<FileRange>{{0, 2}}));
+    CHECK(ack.holds(0, header));
+    CHECK((ack.acknowledge(0, stream.bytes()) ==
+           std::vector<FileRange>{{2, stream.bytes() - header}}));
+    CHECK(ack.holds(0, stream.bytes()) && ack.covered() == stream.bytes() - header);
+    CHECK(!ack.acknowledge(stream.bytes() - 1, 2));
+}
+
+ULTRA_TEST(aShortCallsRangeIncludesItsCallsignButCreditsOnlyTheEncodedBody) {
+    const std::vector<std::uint8_t> file(1024, 'x');
+    const auto sent = encodedLayout(file, DataSetup::Short);
+    const auto full = encodedLayout(file, DataSetup::Full);
+    const auto lost = encodedLayout(file, DataSetup::Failed);
+    CHECK(sent.item_bytes == full.item_bytes && full.item_bytes == lost.item_bytes);
+    CHECK(sent.header_bytes == full.header_bytes && sent.header_bytes > link::kFileHeaderBytes);
+    CHECK(lost.bytes() == 0 && full.bytes() == full.item_bytes);
+    CHECK(!FileCoverage(lost).acknowledge(0, 1));
+    CHECK(sent.bytes() == full.bytes() + link::kCallsignItemBytes);
+    CHECK(sent.callsignBytes() == 18);
+    FileCoverage held(sent);
+    const auto body = sent.callsignBytes() + sent.header_bytes;
+    CHECK(held.acknowledge(0, 12) == std::vector<FileRange>{});
+    CHECK(!held.holds(0, sent.callsignBytes()));
+    CHECK((held.acknowledge(9, body + 2 - 9) == std::vector<FileRange>{{0, 2}}));
+    CHECK(held.holds(0, body) && held.covered() == 2);
+    CHECK(held.acknowledge(0, sent.bytes()).has_value());
+    CHECK(held.covered() == sent.item_bytes - sent.header_bytes);
+    CHECK(!held.acknowledge(sent.bytes() - 1, 2));
+}
+
+ULTRA_TEST(theShortStreamMustFitItsCallsignEvenWhenSetupSizeSaturates) {
+    const auto largest = link::kMaxFileBytes - link::kCallsignItemBytes;
+    const auto fits = rawStream(largest, DataSetup::Short);
+    CHECK(fits.valid() && fits.bytes() == wire::kStreamLimit);
+    CHECK(!rawStream(largest + 1, DataSetup::Short).valid());
+    CHECK(rawStream(largest + 1, DataSetup::Full).valid());
+}
+
 ULTRA_TEST(failureCostsItsEntireCallEvenWithNoConnect) {
-    // Three 100-byte successes in 10 s each and two failures in 20 s and 50 s.
-    const CallSample calls[]{{10, 2, 100}, {10, 3, 100}, {10, 4, 100}, {20, 7, 0}, {50, {}, 0}};
+    // Three 100-byte successes in 10 s each (transfers of 8, 5 and 3 s) and two failures in 20 s
+    // and 50 s.
+    const CallSample calls[]{
+        {10, 2, 100, 8}, {10, 3, 100, 5}, {10, 4, 100, 3}, {20, 7, 0, {}}, {50, {}, 0, {}}};
     const auto s = summarize(calls);
     CHECK(s.has_value());
     if (!s) return;
     CHECK(s->failures == 2 && s->failed_s == 70);
     CHECK(s->mean_connect_s == 4);
+    CHECK(s->transfer_bps == 150);  // 2400 bits over 16 s
     CHECK(s->per_seed.bps == 48);
     CHECK(s->per_airtime.bps == 24);
     // A draw with at most one success has probability .4^5 + 5 * .6 * .4^4.
@@ -59,22 +124,38 @@ ULTRA_TEST(failureCostsItsEntireCallEvenWithNoConnect) {
 
 ULTRA_TEST(noDeliveriesStillHaveAirtime) {
     std::array<CallSample, 5> calls;
-    calls.fill({15, {}, 0});
+    calls.fill({15, {}, 0, {}});
     const auto s = summarize(calls);
     CHECK(s.has_value());
     if (!s) return;
-    CHECK(!s->mean_connect_s && s->failed_s == 75 && s->failures == calls.size());
+    CHECK(!s->mean_connect_s && !s->transfer_bps && s->failed_s == 75 &&
+          s->failures == calls.size());
     CHECK(s->per_seed.bps == 0 && s->per_airtime.bps == 0);
     CHECK(s->per_seed.upper_bps == 0 && s->per_airtime.upper_bps == 0);
     CHECK(!summarize({}));
     CHECK(!summarize(std::span(calls).first(1)));
-    calls[0] = {15, {}, 1};
+    calls[0] = {15, 2, 1, 5};  // the control: each case below breaks one thing of it
+    const auto control = summarize(calls);
+    CHECK(control && control->transfer_bps == 1.6);
+    calls[0] = {15, {}, 1, 5};  // a delivery without a connection
     CHECK(!summarize(calls));
-    calls[0] = {15, 16, 1};
+    calls[0] = {15, 16, 1, 5};  // connected after the call ended
     CHECK(!summarize(calls));
-    calls[0] = {0, {}, 0};
+    calls[0] = {15, 10, 1, 5};  // its transfer ends exactly at the call's end
+    CHECK(summarize(calls).has_value());
+    calls[0] = {15, 11, 1, 5};  // its transfer ends after the call did
     CHECK(!summarize(calls));
-    calls[0] = {std::numeric_limits<double>::quiet_NaN(), {}, 0};
+    calls[0] = {15, 2, 1, {}};  // a delivery without its transfer span
+    CHECK(!summarize(calls));
+    calls[0] = {15, 2, 0, 5};  // a transfer span without a delivery
+    CHECK(!summarize(calls));
+    calls[0] = {15, 2, 1, 0};
+    CHECK(!summarize(calls));
+    calls[0] = {15, 2, 1, 16};  // longer than the call
+    CHECK(!summarize(calls));
+    calls[0] = {0, {}, 0, {}};
+    CHECK(!summarize(calls));
+    calls[0] = {std::numeric_limits<double>::quiet_NaN(), {}, 0, {}};
     CHECK(!summarize(calls));
 }
 
