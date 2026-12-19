@@ -15,14 +15,15 @@
 #include "sync_cost/noise.hpp"
 #include "sync_cost/statistics.hpp"
 #include "tx/ofdm_air.hpp"
+#include "tx/ofdm_burst.hpp"
 
 namespace ultra::synccost {
 
 namespace {
 
 constexpr std::string_view kHeader =
-    "rung,geometry,advance,channel,order,dial_hz,clock_ppm,clip_ratio,passes,snr_db,seed,data_es_"
-    "n0_db,"
+    "rung,geometry,advance,channel,order,dial_hz,clock_ppm,acquire,prior_error_hz,clip_ratio,"
+    "passes,final_limit,snr_db,seed,data_es_n0_db,"
     "false_events,acquired,acquired_wrong_order,acquired_attempts,acquired_alternate,"
     "handed,handed_wrong_order,handed_attempts,handed_alternate,companions,other_events,"
     "reversed,one_early,one_late,offset_33_43_hz,wrong_order_in_cp";
@@ -167,11 +168,14 @@ void reportFloor(const Plan& plan, std::span<const Point> points) {
 
 std::string setupText(const Plan& plan) {
     const Setup& s = plan.setup;
-    return std::format("{},{}/cp{},{},{},{},{},{},{},{}", s.rung.code.value,
+    const double limit =
+        s.station ? tx::ofdmAirSettings(s.geometry, s.rung.code, 1.0).final_limit : 0.0;
+    return std::format("{},{}/cp{},{},{},{},{},{},{},{},{},{},{}", s.rung.code.value,
                        s.geometry == phy::kWideOfdm ? "wide" : "narrow", s.geometry.cp_samples,
                        phy::defaultOfdmAdvance(s.geometry), plan.fading,
                        s.order == sync::ChirpOrder::DownUp ? "down-up" : "up-down", s.dial_hz,
-                       s.clock_ppm, s.control.clip_ratio, s.control.iterations);
+                       s.clock_ppm, s.acquire == Acquire::Structure ? "structure" : "chirp",
+                       s.prior_error_hz, s.control.clip_ratio, s.control.iterations, limit);
 }
 
 Point measure(Runner& runner, const Plan& plan, double db, std::ofstream& file) {
@@ -223,7 +227,8 @@ void report(const Plan& plan) {
     auto file = openCsv(plan.outcomes);
     Runner runner(plan.setup);
     std::cout << std::format(
-        "rung,geometry,advance,channel,order,dial_hz,clock_ppm,clip_ratio,passes = {}"
+        "rung,geometry,advance,channel,order,dial_hz,clock_ppm,acquire,prior_error_hz,clip_ratio,"
+        "passes,final_limit = {}"
         " starting at seed {}\n\n",
         setupText(plan), plan.seed);
     std::cout

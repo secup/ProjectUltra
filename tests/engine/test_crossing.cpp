@@ -88,7 +88,7 @@ tx::TxJob sendUnanswered(engine::DataSender& sender, SampleTime at) {
 }  // namespace
 
 ULTRA_TEST(anOfdmSendersStepDownAcrossIsHeard) {
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, fileOf(4000));
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, streamOf(4000));
     engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung4), kB);
     // Two bursts at rung 4 whose answers are lost.
     for (int n = 0; n < link::kUnheardTurnsToStepDown; ++n) {
@@ -131,7 +131,7 @@ ULTRA_TEST(anOfdmSendersStepDownAcrossIsHeard) {
 namespace {
 
 void stepDownPastUnheardRung3(std::optional<std::size_t> lost) {
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, fileOf(4000));
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, streamOf(4000));
     engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung4), kB);
     SampleTime at = 0;
     for (const RungCode rung : {kRung4, kRung4, kRung3, kRung3}) {
@@ -190,7 +190,7 @@ namespace {
 // The rungs the receiver's ACKs command over strong rung-3 bursts after two lost answers: two held
 // (the sender hears the first answer), the first only with commands.
 std::vector<RungCode> commandedAfterStepDown(bool commands) {
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, fileOf(4000));
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, streamOf(4000));
     engine::DataReceiver receiver(setupAt(session::CallRole::Answerer, kRung4), kB, nullptr,
                                   {.commands = commands, .policy = std::nullopt, .scripted = {}});
     SampleTime at = 0;
@@ -284,7 +284,7 @@ Closed closeBurst(engine::DataReceiver& receiver, const std::vector<rx::RxEvent>
 }  // namespace
 
 ULTRA_TEST(aScriptLinkDroppedOnTheSendersOwnStepDownIsRetired) {
-    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, fileOf(4000));
+    engine::DataSender sender(setupAt(session::CallRole::Caller, kRung4), kA, streamOf(4000));
     engine::DataReceiver receiver(
         setupAt(session::CallRole::Answerer, kRung4), kB, nullptr,
         {.commands = false, .policy = std::nullopt, .scripted = {{2, kRung5}}});

@@ -11,7 +11,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "link/arq.hpp"
-#include "link/file_stream.hpp"
+#include "link/file_fixture.hpp"
 #include "link/stream_piece.hpp"
 #include "link/turns.hpp"
 
@@ -75,10 +75,7 @@ inline std::size_t capacityOf(RungCode rung) {
 
 // Queues a 400-byte file cut at `first`'s capacity.
 inline void queueFile(ultra::link::ArqSender& arq, RungCode first) {
-    std::vector<std::uint8_t> file(400);
-    for (std::size_t i = 0; i < file.size(); ++i)
-        file[i] = static_cast<std::uint8_t>(i);
-    for (ultra::link::StreamPiece& piece : ultra::link::cutFile(file, capacityOf(first)))
+    for (ultra::link::StreamPiece& piece : piecesOf(noiseFile(400), capacityOf(first)))
         arq.push(std::move(piece));
 }
 

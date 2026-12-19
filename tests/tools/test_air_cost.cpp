@@ -6,6 +6,7 @@
 
 #include "check.hpp"
 #include "link/turn_timing.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/air_cost.hpp"
 
 namespace ultra::sweep {
@@ -59,7 +60,7 @@ ULTRA_TEST(activeDataWinsOverRecoveryAndEveryDeafEdgeStillSplitsLoss) {
                         {{26, 29}, true, engine::TraceRead::Decoded, {}},
                         {{29, 32}, false, engine::TraceRead::Decoded, {}},
                         {{32, 35}, false, engine::TraceRead::Refused, {}}};
-    const auto cost = airCost({{tx}, {rx}, 100, cutoff(50)}, outcomes, {a, 5}, {b, 2});
+    const auto cost = airCost({{tx}, {rx}, rawStream(100), cutoff(50)}, outcomes, {a, 5}, {b, 2});
     conserved(cost, 50);
     CHECK(!cost.check.both_keyed && !cost.late);
     CHECK(cost.clipped == 1 && cost.survived == 1);
@@ -93,7 +94,7 @@ ULTRA_TEST(theLastReplyWindowUsesItsOwnClockAndAnnouncedDeafAfter) {
     b.on_air = b.keyed;
     const engine::CallTrace tx[]{key(engine::TraceKey::Control, deadline + 7, deadline + 12)};
     const engine::CallTrace rx[]{key(engine::TraceKey::Control, 0, kEnd)};
-    const AuditCall call{{tx}, {rx, kPpm}, 10, cutoff(deadline + 13)};
+    const AuditCall call{{tx}, {rx, kPpm}, rawStream(10), cutoff(deadline + 13)};
     const auto cost = airCost(call, {}, {a, 0}, {b, kDeafAfter});
     conserved(cost, deadline + 13);
     CHECK(samples(cost, AirUse::Turnaround) == deadline - release);
@@ -105,7 +106,7 @@ ULTRA_TEST(theLastReplyWindowUsesItsOwnClockAndAnnouncedDeafAfter) {
 ULTRA_TEST(cutoffDistinguishesAnOpenKeyFromHangAndListen) {
     sim::StationAirSpans a;
     sim::StationAirSpans b;
-    const AuditCall call{{}, {}, 10, cutoff(15)};
+    const AuditCall call{{}, {}, rawStream(10), cutoff(15)};
     const auto quiet = airCost(call, {}, {a, 0}, {b, 0});
     conserved(quiet, 15);
     CHECK(samples(quiet, AirUse::Listen) == 15);
@@ -115,7 +116,7 @@ ULTRA_TEST(cutoffDistinguishesAnOpenKeyFromHangAndListen) {
     conserved(open, 15);
     CHECK(samples(open, AirUse::Open) == 10 && samples(open, AirUse::Useful) == 0);
     const engine::CallTrace tx[]{key(engine::TraceKey::Control, 7, 12)};
-    const auto hang = airCost({{tx}, {}, 10, cutoff(15)}, {}, {a, 0}, {b, 0});
+    const auto hang = airCost({{tx}, {}, rawStream(10), cutoff(15)}, {}, {a, 0}, {b, 0});
     conserved(hang, 15);
     CHECK(samples(hang, AirUse::Open) == 0);
     CHECK(samples(hang, AirUse::Control) == 5 && samples(hang, AirUse::Keying) == 5);
@@ -137,12 +138,13 @@ ULTRA_TEST(lateKeysKeepTheFullViolationEvenWhenAReplyUsedPartOfTheDelay) {
     engine::CallTrace tx[]{key(engine::TraceKey::Control, kStart, kStart + 5)};
     tx[0].scheduled = 10;
     const engine::CallTrace rx[]{key(engine::TraceKey::Control, 10, 14)};
-    const auto cost = airCost({{tx}, {rx}, 1, cutoff(kStart + 5)}, {}, {a, 0}, {b, 0});
+    const auto cost = airCost({{tx}, {rx}, rawStream(1), cutoff(kStart + 5)}, {}, {a, 0}, {b, 0});
     conserved(cost, kStart + 5);
     CHECK(cost.late == kStart);
     CHECK(samples(cost, AirUse::Late) == kStart - 14);
     CHECK(samples(cost, AirUse::Control) == 9 && samples(cost, AirUse::Listen) == 10);
-    const auto cutoff_cost = airCost({{tx}, {rx}, 1, cutoff(kStart)}, {}, {a, 0}, {b, 0});
+    const auto cutoff_cost =
+        airCost({{tx}, {rx}, rawStream(1), cutoff(kStart)}, {}, {a, 0}, {b, 0});
     conserved(cutoff_cost, kStart);
     CHECK(!cutoff_cost.late && samples(cutoff_cost, AirUse::Late) == 0);
 }
@@ -154,7 +156,7 @@ ULTRA_TEST(theScoredCutoffKeepsExactlyTheEarlierAirSamples) {
         sim::StationAirSpans radio;
         radio.keyed = {{end, end + 1}};
         const auto measure = [&](double seconds) {
-            return airCost({{}, {}, 1, seconds}, {}, {radio, 0}, {radio, 0});
+            return airCost({{}, {}, rawStream(1), seconds}, {}, {radio, 0}, {radio, 0});
         };
         const double at = secondsFromSamples(end);
         for (const double stop : {std::nextafter(at, 0.0), at}) {
@@ -172,7 +174,7 @@ ULTRA_TEST(airCostRejectsOverlappingMembersAndImpossibleTimes) {
     const sim::StationAirSpans radio;
     auto invalid = [&](double seconds, const MemberOutcomes& outcomes) {
         try {
-            (void)airCost({{}, {}, 10, seconds}, outcomes, {radio, 0}, {radio, 0});
+            (void)airCost({{}, {}, rawStream(10), seconds}, outcomes, {radio, 0}, {radio, 0});
         } catch (const std::invalid_argument&) {
             return true;
         }

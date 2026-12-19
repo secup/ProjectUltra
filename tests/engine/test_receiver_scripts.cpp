@@ -2,24 +2,43 @@
 // a descriptor alone, a station that commands nothing, and a scripted down step that link takes
 // provisionally.
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "engine/call_fixture.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
 #include "engine/data_reducers.hpp"
+#include "engine/data_sender.hpp"
 #include "engine/ofdm_information.hpp"
 #include "engine/ofdm_wishes.hpp"
+#include "engine/station_pair.hpp"
+#include "link/callsign_item.hpp"
+#include "link/file_stream.hpp"
+#include "link/item_metadata.hpp"
+#include "link/queued_content.hpp"
+#include "link/turns.hpp"
 #include "rate/ofdm_controller.hpp"
+#include "rx/ack_receiver.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
 #include "sync/chirp.hpp"
+#include "tx/ack_tx.hpp"
+#include "tx/control_tx.hpp"
+#include "wire/ack_word.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/reply_timing.hpp"
+#include "wire/station.hpp"
 
 using namespace ultra;
 using engine::flat;
@@ -249,4 +268,129 @@ ULTRA_TEST(aProvisionalStepThatStandsRetiresTheScript) {
     const auto retired = scriptedOf(step.receiver, flippedRobustFailed(step.at));
     CHECK(retired.size() == 1 && retired[0].outcome == ScriptedOutcome::Retired &&
           retired[0].rung == kFour);
+}
+
+namespace {
+
+void checkBatchAnswer(engine::DataSender& sender, const engine::DataOutcome& result,
+                      const rx::AckWindow& window, RungCode rung) {
+    CHECK(result.settled && result.settled->read_rung == rung && result.settled->decoded > 0);
+    if (rung != kFour) CHECK(result.settled && result.settled->failed > 0);
+    if (!result.ack) return;
+    const auto& ack = *result.ack;
+    CHECK(ack.word.type == wire::AckType::Ack && ack.word.move_epoch == 0);
+    CHECK(ack.word.group == 1 && ack.word.frame_mask == 0);
+    CHECK(ack.shape && ack.shape->code == window.code);
+    CHECK(tx::ackSyncOfAudioStart(ack.not_before) == window.from + wire::kReplyGuard);
+    const auto block = wire::sealAck(ack.word, ack.key);
+    CHECK(window.accepts(block, window.code));
+    if (rung == kFour) return;  // both OFDM replies are lost
+    rx::AckEvent event{};
+    event.decoded = true;
+    event.info.assign(block.begin(), block.end());
+    event.start = tx::ackSyncOfAudioStart(ack.not_before);
+    CHECK(sender.answered(event, 0));
+    CHECK(std::ranges::equal(sender.newlyReceived(), std::array{46U, 66U}));
+    CHECK(sender.done() && !sender.failed());
+    CHECK(!sender.readyAt() && !sender.nextJob(0));
+}
+
+// The one R4 member carries both items. On the local step down, lose every copy of
+// the R3 origin (seq 1). Only the second piece proves the rung, never the epoch.
+void hearBatch(engine::DataSender& sender, engine::DataReceiver& receiver,
+               const session::DataSetup& answer, RungCode rung) {
+    const auto job = sender.nextJob(0);
+    CHECK(job && job->rung == rung && job->anchored);
+    if (!job || job->rung != rung) return;
+    const auto& burst = sender.lastBurst();
+    const auto start = job->not_before + burst.chirp_lead;
+    const auto slots = job->frames.size();
+    const auto pair = wire::callPairKey(answer.peer, call_fixture::kB, answer.keys.callee);
+    const auto key = wire::dataKey(pair, answer.seq);
+    std::vector<rx::RxEvent> members;
+    if (rung == kFour) {
+        CHECK(burst.epoch == 0 && job->order == sync::ChirpOrder::UpDown);
+        auto head = descriptorAt(kFour, start, false);
+        CHECK(head.descriptor.has_value());
+        if (!head.descriptor) return;
+        head.descriptor->frames = static_cast<std::uint8_t>(slots);
+        const wire::ControlFrame frame{0, answer.peer, call_fixture::kB, *head.descriptor};
+        CHECK(job->descriptor_air == tx::ofdmDescriptorAir(frame));
+        CHECK(!receiver.event(head, 0).ack);
+        for (std::size_t i = 0; i < slots; ++i)
+            members.push_back(failedMember(kFour, start, i));
+    } else {
+        CHECK(burst.epoch == 1 && job->order == sync::ChirpOrder::DownUp);
+        members = flippedRobustFailed(start);
+    }
+    CHECK(slots == members.size() && slots == burst.slots.size());
+    if (slots != members.size() || slots != burst.slots.size()) return;
+    const auto end = start + engine::chirpToEndSamples(job->band, rung, slots);
+    const auto window = sender.sent(end, 0, 0.0);
+    for (std::size_t i = 0; i < slots; ++i) {
+        auto& member = members[i];
+        member.last = i + 1 == slots;
+        const auto seq = burst.slots[i].seq;
+        CHECK(rung == kFour ? seq == 0 : (seq == 1 || seq == 2));
+        if (seq != 1) {
+            const auto block = call_fixture::decodeBlock(job->frames[i], member.code, key);
+            CHECK(block.has_value());
+            if (!block) return;
+            member.kind = rx::RxEventKind::FrameDecoded;
+            member.info = *block;
+        }
+        const auto result = receiver.event(member, 0);
+        CHECK(result.ack.has_value() == member.last);
+        if (seq != 1)
+            CHECK(result.evidence && result.read && result.read->seq == seq &&
+                  result.read->epoch == burst.epoch);
+        if (rung != kFour) CHECK(result.covered.empty() && result.accepted.empty());
+        if (member.last) checkBatchAnswer(sender, result, window, rung);
+    }
+}
+
+}  // namespace
+
+ULTRA_TEST(aLostOriginAfterTheCrossingLeavesTheCompletedBatchInThePreviousAckEpoch) {
+    const auto name = engine::station_pair::callsignOf("W1AW");
+    const auto prefix = link::encodeCallsignItem(name);
+    const auto message = call_fixture::fileOf(20);
+    const std::vector<std::uint8_t> file{42};
+    const auto text = link::encodeItem({}, message);
+    const auto named = link::encodeItem({link::ContentType::File, "a"}, file);
+    link::ContentQueue queue;
+    CHECK(text && named);
+    if (!text || !named) return;
+    CHECK(queue.push(*text) && queue.push(*named));
+    const auto batch = queue.take();
+    auto setup = answererAt(kFour);
+    setup.peer = wire::hashCallsign(name);
+    setup.callsign_item = true;
+    setup.payload_bytes = wire::announcedPayloadBytes(batch.stream.bytes.size() + prefix.size());
+    // 18 bytes of callsign, 8 + 20 of message, 11 of metadata and 8 + 1 of file.
+    CHECK(setup.payload_bytes == 66);
+    if (setup.payload_bytes != 66) return;
+    engine::DataReceiver receiver(setup, call_fixture::kB);
+    auto caller = setup;
+    caller.role = session::CallRole::Caller;
+    caller.peer = call_fixture::kB;
+    std::swap(caller.deaf_after, caller.peer_deaf_after);
+    engine::DataSender sender(caller, setup.peer, batch.stream, link::kChirplessFloorDb, prefix);
+    sender.trackItems(batch.ends);
+    hearBatch(sender, receiver, setup, kFour);
+    CHECK(receiver.caller() == name);
+    const auto items = receiver.finishBurst();
+    CHECK(items.size() == 2);
+    if (items.size() != 2) return;
+    CHECK(items[0].metadata.type == link::ContentType::Message && items[0].metadata.name.empty());
+    CHECK(items[0].bytes == message && items[0].end == 46);
+    CHECK(items[1].metadata.type == link::ContentType::File && items[1].metadata.name == "a");
+    CHECK(items[1].bytes == file && items[1].end == setup.payload_bytes);
+    CHECK(!sender.answered(rx::AckEvent{}, 0));
+    hearBatch(sender, receiver, setup, kFour);
+    CHECK(receiver.finishBurst().empty());
+    CHECK(!sender.answered(rx::AckEvent{}, 0));
+    hearBatch(sender, receiver, setup, RungCode{3});
+    CHECK(receiver.finishBurst().empty());
+    CHECK(receiver.status() == link::FileAssembler::Status::Complete);
 }
