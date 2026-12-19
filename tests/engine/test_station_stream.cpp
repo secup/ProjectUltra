@@ -50,11 +50,22 @@ std::vector<std::size_t> membersPerBurst(const Station& b) {
     return out;
 }
 
+// The members each of those descriptors announced: W, or a tail's (link.md, The tail). A burst
+// B decoded whole decoded every one.
+std::vector<std::size_t> announcedPerBurst(const Station& b) {
+    std::vector<std::size_t> out;
+    for (const StationEvent& heard : b.frames_heard)
+        if (heard.frame_kind == rx::RxEventKind::DescriptorDecoded)
+            out.push_back(heard.data_frames);
+    return out;
+}
+
 // One transfer of the file from A, as in run(); what it left.
 struct Transfer {
     bool delivered = false;
     int key_downs = 0;
     std::vector<std::size_t> members;
+    std::vector<std::size_t> announced;  // per burst B heard a descriptor for
     // Each value streamedFrameBound took, in order, from the declared one.
     std::vector<SampleTime> bounds;
     std::uint64_t underruns = 0;
@@ -79,6 +90,7 @@ Transfer transfer(const StationSettings& settings) {
     out.delivered = b.core.takeFile(received) && received == file;
     out.key_downs = a.sent;
     out.members = membersPerBurst(b);
+    out.announced = announcedPerBurst(b);
     out.underruns = a.core.underruns() + b.core.underruns();
     out.render_late = a.count(StationEventKind::RenderLate);
     return out;
@@ -91,15 +103,15 @@ Transfer transfer(const StationSettings& settings) {
 // later one goes whole at the learned bound. Both deliver, no sample ever missing.
 ULTRA_TEST(aSteadilySlowStationLearnsItsRenderAndDelivers) {
     const SampleTime declared = sender(0).frame_render_bound;
-    const std::size_t window = dataWindow(Band::Wide, kRung);
-    const std::vector<std::size_t> whole(kFileBytes / 3000, window);
+    // Every burst B heard decoded every member its descriptor announced: W, the last a tail's.
     const Transfer on_time = transfer(sender(0));
-    CHECK(on_time.delivered && on_time.members == whole && on_time.underruns == 0);
+    CHECK(on_time.announced.size() == kFileBytes / 3000);
+    CHECK(on_time.delivered && on_time.members == on_time.announced && on_time.underruns == 0);
     CHECK(on_time.bounds == std::vector<SampleTime>{declared});
     for (const SampleTime slowdown : {SampleTime{2}, SampleTime{3}}) {
         const Transfer slow = transfer(sender(slowdown * declared));
         CHECK(slow.delivered && slow.underruns == 0 && slow.render_late == 0);
-        CHECK(slow.members == whole);
+        CHECK(slow.members == on_time.announced && slow.announced == on_time.announced);
         CHECK((slow.bounds == std::vector<SampleTime>{declared, slowdown * declared}));
         // One stopped burst more at three times; none at two.
         CHECK(slow.key_downs == on_time.key_downs + (slowdown == 3 ? 1 : 0));

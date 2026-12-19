@@ -181,24 +181,37 @@ std::optional<std::size_t> connectedAt(const StationRun& station, wire::StationH
 
 bool sameSetup(const Event& one, const Event& other) {
     return one.seq == other.seq && one.data_rung == other.data_rung &&
-           one.short_code == other.short_code;
+           one.short_code == other.short_code && one.short_call == other.short_call;
 }
 
 // The callee's proof of the caller in this call (its seq: a renewed call's proof can come ahead
 // of the old call's Disconnected), at or before its first link key-down after `connected` (on its
 // clock; the key-down's report comes after it ends).
-bool identifiedBeforeAck(const StationRun& callee, std::size_t connected,
-                         wire::StationHash caller) {
-    const std::uint16_t seq = callee.events[connected].seq;
+std::optional<SampleTime> identifiedBeforeAck(const StationRun& callee, std::size_t connected,
+                                              wire::StationHash caller) {
+    const auto& setup = callee.events[connected];
     std::optional<SampleTime> ack;
     for (std::size_t i = connected + 1; !ack && i < callee.events.size(); ++i) {
         if (callee.events[i].kind == Kind::Disconnected) break;
         if (linkKeyDown(callee, i)) ack = callee.events[i].at;
     }
-    return std::ranges::any_of(callee.events, [&](const Event& event) {
-        return event.kind == Kind::PeerIdentified && event.peer == caller && event.seq == seq &&
-               (!ack || event.at <= *ack);
-    });
+    for (const auto& event : callee.events)
+        if (event.kind == Kind::PeerIdentified && event.peer == caller && event.seq == setup.seq &&
+            (!setup.short_call || event.at >= setup.at) && (!ack || event.at <= *ack))
+            return event.at;
+    return std::nullopt;
+}
+
+// A short file identifies its caller inside DATA. Public identification at teardown is separate.
+bool transferIdent(const StationRun& caller, std::size_t connected) {
+    for (std::size_t i = connected + 1; i < caller.events.size(); ++i) {
+        const auto& event = caller.events[i];
+        if (event.kind == Kind::FileSent || event.kind == Kind::TransferFailed ||
+            event.kind == Kind::Disconnected)
+            break;
+        if (event.kind == Kind::ControlSent && event.control == ControlJob::Ident) return true;
+    }
+    return false;
 }
 
 // The call's connection: the two ends' Connected of one call (the callee's at the caller's
@@ -210,6 +223,7 @@ void addConnection(std::span<const StationRun> stations, const SceneCall& call, 
     if (!caller_up) return;
     const Event& setup = caller.events[*caller_up];
     out.short_done = setup.short_call;
+    out.transfer_ident = transferIdent(caller, *caller_up);
     addFirstBurst(caller, *caller_up, callee, out);
     const auto callee_up = connectedAt(callee, caller.hash, setup.seq);
     if (!callee_up) return;
@@ -219,7 +233,8 @@ void addConnection(std::span<const StationRun> stations, const SceneCall& call, 
         if (s != call.caller && s != call.callee)
             others_connected = others_connected || connectedTo(stations[s], caller.hash);
     out.reached_intended = !others_connected;
-    out.caller_identified = identifiedBeforeAck(callee, *callee_up, caller.hash);
+    out.identified_at = identifiedBeforeAck(callee, *callee_up, caller.hash);
+    out.caller_identified = out.identified_at.has_value();
 }
 
 // The station's first Disconnected from event `from` on, within kIdleWithinS of `sent_s`.

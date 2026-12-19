@@ -11,6 +11,7 @@
 
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/audit.hpp"
 
 namespace ultra::sweep {
@@ -38,7 +39,7 @@ struct Trial {
     std::vector<CallTrace> rx;
     Ceilings limits{2000.0, 10000.0, 1000.0};
 
-    AuditCall call() const { return {{tx}, {rx}, 8, 10.0}; }
+    AuditCall call() const { return {{tx}, {rx}, rawStream(8), 10.0}; }
 
     AuditResult run(bool delivered = false) const {
         const auto records = call();

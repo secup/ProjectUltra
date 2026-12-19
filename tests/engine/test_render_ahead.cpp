@@ -10,12 +10,14 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "engine/call_fixture.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_sender.hpp"
+#include "engine/render_ahead.hpp"
 #include "engine/station_core.hpp"
 #include "link/arq.hpp"
-#include "phy/ofdm.hpp"
-#include "rx/data_shape.hpp"
+#include "link/file_fixture.hpp"
+#include "link/file_stream.hpp"
 #include "session/call_control.hpp"
 #include "tx/ofdm_render_cache.hpp"
 #include "tx/tx_job.hpp"
@@ -69,12 +71,11 @@ rx::AckEvent ackHolding(std::uint16_t held, RungCode rung) {
     return event;
 }
 
-// The rung's data tables on the call's geometry; none if phy has no shape for it.
-std::optional<phy::OfdmTables> tablesAt(RungCode rung) {
-    const std::optional<phy::OfdmShape> shape =
-        phy::ofdmShape(phy::kWideOfdm, rung, rx::ofdmDataCode(*rungOfCode(rung)).air_bits);
-    if (!shape) return std::nullopt;
-    return phy::ofdmTables(*shape);
+constexpr SampleTime kStart = 100;
+constexpr SampleTime kFrame = 12000;
+
+engine::AheadTime timeFor(SampleTime samples) {
+    return {.from = kStart, .until = kStart + samples, .frame_bound = kFrame};
 }
 
 }  // namespace
@@ -82,7 +83,7 @@ std::optional<phy::OfdmTables> tablesAt(RungCode rung) {
 // An answer that keeps the rung: the next burst's descriptor, order and new members are the ones
 // named ahead, and with them rendered ahead the burst renders nothing new and is the same audio.
 ULTRA_TEST(theNextBurstIsTheOneRenderedAhead) {
-    engine::DataSender sender(callerAt(kRung5), kA, fileOf(60000));
+    engine::DataSender sender(callerAt(kRung5), kA, call_fixture::streamOf(60000));
     CHECK(!sender.ahead());  // nothing on the air yet
     const std::optional<tx::TxJob> first = sender.nextJob(0);
     CHECK(first.has_value());
@@ -91,7 +92,20 @@ ULTRA_TEST(theNextBurstIsTheOneRenderedAhead) {
     if (!first || !ahead) return;
     const std::size_t window = engine::dataWindow(Band::Wide, kRung5);
     CHECK(ahead->rung == kRung5 && ahead->frames.size() == window);
+    const auto time = timeFor(static_cast<SampleTime>(window + 1) * kFrame);
+    auto plan = engine::RenderAhead::plan(sender, time);
+    CHECK(plan.has_value());
+    if (!plan) return;
+    tx::OfdmRenderCache cache(kPeak);
+    for (std::size_t i = 0; i <= window; ++i) {
+        CHECK(plan->step(cache, kStart + static_cast<SampleTime>(i) * kFrame) == (i < window));
+        CHECK(cache.renders() == i + 1);
+    }
+    CHECK(!plan->step(cache, time.until));
+    const std::size_t rendered = cache.renders();
+    CHECK(rendered == window + 1);
     (void)sender.sent(1200000, 0, 0.0);
+    CHECK(!engine::RenderAhead::plan(sender, time));
     CHECK(sender.answered(ackHolding(static_cast<std::uint16_t>(window), kNoRung), 0));
     const std::optional<tx::TxJob> next = sender.nextJob(0);
     CHECK(next.has_value());
@@ -102,24 +116,52 @@ ULTRA_TEST(theNextBurstIsTheOneRenderedAhead) {
     for (std::size_t i = 0; i < next->frames.size() && i < ahead->frames.size(); ++i)
         CHECK(next->frames[i].air == ahead->frames[i].air);
 
-    tx::OfdmRenderCache cache(kPeak);
-    const std::optional<phy::OfdmTables> found = tablesAt(kRung5);
-    CHECK(found.has_value());
-    if (!found) return;
-    const phy::OfdmTables& tables = *found;
-    cache.prepareHead(tables, ahead->descriptor_air, ahead->order);
-    for (const tx::TxFrame& frame : ahead->frames)
-        cache.prepare(tables, ahead->rung, frame.air);
-    const std::size_t rendered = cache.renders();
-    CHECK(rendered == window + 1);
     CHECK(tx::renderJob(*next, 0, cache) == tx::renderJob(*next, kPeak, 0));
     CHECK(cache.renders() == rendered);
+}
+
+ULTRA_TEST(renderAheadTakesOnlyTheMembersThatFit) {
+    engine::DataSender sender(callerAt(kRung5), kA, call_fixture::streamOf(60000));
+    (void)sender.nextJob(0);
+    const auto first = sender.ahead(1);
+    const auto full = sender.ahead();
+    CHECK(first && full && first->frames.size() == 1 && full->frames.size() > 1);
+    if (!first || !full || first->frames.empty() || full->frames.empty()) return;
+    CHECK(first->descriptor_air == full->descriptor_air);
+    CHECK(first->frames.front().air == full->frames.front().air);
+
+    CHECK(!engine::RenderAhead::plan(sender, timeFor(2 * kFrame - 1)));
+    auto plan = engine::RenderAhead::plan(sender, timeFor(2 * kFrame));
+    CHECK(plan.has_value());
+    if (!plan) return;
+    tx::OfdmRenderCache cache(kPeak);
+    CHECK(plan->step(cache, kStart - 1));
+    CHECK(cache.renders() == 0);
+    CHECK(plan->step(cache, kStart));
+    CHECK(cache.renders() == 1);
+    CHECK(!plan->step(cache, kStart + kFrame));
+    CHECK(cache.renders() == 2);
+}
+
+ULTRA_TEST(renderAheadChecksTheCardBeforeEachFrame) {
+    engine::DataSender sender(callerAt(kRung5), kA, call_fixture::streamOf(60000));
+    (void)sender.nextJob(0);
+    auto late = engine::RenderAhead::plan(sender, timeFor(2 * kFrame));
+    auto slow = engine::RenderAhead::plan(sender, timeFor(3 * kFrame));
+    CHECK(late && slow);
+    if (!late || !slow) return;
+    tx::OfdmRenderCache cache(kPeak);
+    CHECK(!late->step(cache, kStart + 1));  // no longer room for a member after the head
+    CHECK(cache.renders() == 0);
+    CHECK(slow->step(cache, kStart));
+    CHECK(!slow->step(cache, kStart + 2 * kFrame + 1));  // slow head or a delayed control step
+    CHECK(cache.renders() == 1);
 }
 
 // A command to another rung re-cuts the stream: nothing named ahead is the next burst's, and the
 // cache renders that burst whole.
 ULTRA_TEST(aRungCommandLeavesTheAheadUnused) {
-    engine::DataSender sender(callerAt(kRung5), kA, fileOf(60000));
+    engine::DataSender sender(callerAt(kRung5), kA, call_fixture::streamOf(60000));
     (void)sender.nextJob(0);
     const std::optional<engine::DataSender::Ahead> ahead = sender.ahead();
     CHECK(ahead.has_value());
@@ -137,7 +179,8 @@ ULTRA_TEST(aRungCommandLeavesTheAheadUnused) {
 
 // A robust call renders nothing ahead: its bursts render in milliseconds.
 ULTRA_TEST(aRobustCallRendersNothingAhead) {
-    engine::DataSender sender(callerAt(session::kFirstDataRung), kA, fileOf(500));
+    engine::DataSender sender(callerAt(session::kFirstDataRung), kA,
+                              link_fixture::encodedFile(fileOf(500)));
     (void)sender.nextJob(0);
     CHECK(!sender.ahead());
 }
