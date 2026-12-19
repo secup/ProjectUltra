@@ -144,8 +144,8 @@ ULTRA_TEST(aConnectMatchesThePinnedBytes) {
     const ControlFrame frame = connectFrom("VE2ABC", "W1AW");
     CHECK(packed(frame) ==
           hex("000102b4dc2ceffaa8585741083000000000000a00002d00000000000000000000000000"));
-    CHECK(sealed(frame, pairKey(frame.from, frame.to)) ==
-          hex("53c3bc389d6ca30e75db01cd339102ffef9d69c16606ce3c69db9774a288344bc2cf1a1e6f3740aa"));
+    CHECK(sealed(frame, controlKey(frame, stationOf("W1AW").key)) ==
+          hex("53c3bc389d6ca30e75db01cd339102ffef9d69c16606ce3c69db9774a288344bc2cf1a1e1c7e3c7c"));
 }
 
 ULTRA_TEST(everyKindRoundTrips) {
@@ -223,7 +223,7 @@ ULTRA_TEST(outOfRangeFieldsAreRefused) {
     bool all_refused = true;
     for (std::size_t at = 15; at < kShortContentBytes; ++at)
         all_refused = all_refused && refused_with(desc, at, 1);
-    for (std::size_t at = 23; at < kLongContentBytes; ++at)
+    for (std::size_t at = 25; at < kLongContentBytes; ++at)
         all_refused = all_refused && refused_with(call, at, 1);
     CHECK(all_refused);
 }
@@ -306,7 +306,7 @@ ULTRA_TEST(aDescriptorHasTheKnownHeader) {
     Bytes bytes = packed(d);
     CHECK(bytes == hex("090000b4dc2ceffaa807020901538800"));
     CHECK(parseControl(bytes).has_value());
-    CHECK(sealed(d, pairKey(d.from, d.to)) == hex("5ac2be389d6ca30e75e50e8d574b70e912a394da"));
+    CHECK(sealed(d, pairKey(d.from, d.to)) == hex("5ac2be389d6ca30e75e50e8d574b70e9aed40447"));
     bytes[2] = 1;  // seq 1
     CHECK(!parseControl(bytes));
     bytes[2] = 0;
@@ -316,7 +316,7 @@ ULTRA_TEST(aDescriptorHasTheKnownHeader) {
 
 ULTRA_TEST(firstContactRunsEveryParseCheck) {
     // Each change resealed with the right key: the CRC passes, the parse refuses.
-    CHECK(resealedRefused(23, 1));     // an unused byte
+    CHECK(resealedRefused(25, 1));     // an unused byte
     CHECK(resealedRefused(19, 0x10));  // waveform mask bit 4: no such waveform
     CHECK(resealedRefused(20, 32));    // rung 32
     CHECK(resealedRefused(18, 0x01));  // a callsign trailing bit

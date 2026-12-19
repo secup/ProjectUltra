@@ -18,6 +18,8 @@
 #include "engine/call_trace.hpp"
 #include "fec/codec.hpp"
 #include "link/arq.hpp"
+#include "link/file_stream.hpp"
+#include "link/receipts.hpp"
 #include "link/turns.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/ack_receiver.hpp"
@@ -38,8 +40,11 @@ std::optional<wire::AckWord> ackWordOf(const rx::AckEvent& event);
 class DataSender {
    public:
     // `setup`: the caller's DataSetup; `me`: this station. The file goes in one transfer.
-    DataSender(const session::DataSetup& setup, wire::StationHash me,
-               std::span<const std::uint8_t> file);
+    // `chirpless_floor_db`: StationSettings::chirpless_floor_db. A short call carrying
+    // content supplies its callsign item as `prefix` once, on this first cut.
+    DataSender(const session::DataSetup& setup, wire::StationHash me, const link::FileStream& file,
+               double chirpless_floor_db = link::kChirplessFloorDb,
+               std::span<const std::uint8_t> prefix = {});
     // SenderTurns holds a reference to arq_: a moved sender would plan against the source's
     // queue (Codex on v2-engine-data). Built in place.
     DataSender(const DataSender&) = delete;
@@ -48,10 +53,20 @@ class DataSender {
     DataSender& operator=(DataSender&&) = delete;
     ~DataSender() = default;
 
+    // Once before the first job, supply the prepared stream's exclusive item ends in
+    // increasing order, without the callsign item. The sender owns a copy in air offsets.
+    void trackItems(std::span<const std::uint32_t> unprefixed_ends);
+    // Ends newly covered by the last answer, including the callsign prefix in each offset.
+    // No entry for the callsign itself. A new burst or another answer clears the result.
+    std::span<const std::uint32_t> newlyReceived() const { return newly_received_; }
+
     // The next burst's job, keyed no earlier than `now` nor before the peer hears again; nullopt
     // while the last burst awaits its answer, or when nothing waits. A plan charges its frames'
     // sends, so the engine asks only when it will submit the job.
-    std::optional<tx::TxJob> nextJob(SampleTime now);
+    // `lateness`: the most this station's frames can reach the air after `now` (a streamed burst's
+    // start is capped at its decision's render allowance); a burst that could start past the
+    // receiver's search keeps its anchor.
+    std::optional<tx::TxJob> nextJob(SampleTime now, SampleTime lateness = 0);
     // What the next burst would carry new if its answer keeps the rung and the epoch, rendered
     // ahead while this one is on the air (engine.md, Turn timing): its rung, chirp order,
     // descriptor and the frames never sent. Only an OFDM burst's, and only while one awaits its
@@ -62,9 +77,13 @@ class DataSender {
         std::vector<std::uint8_t> descriptor_air;
         std::vector<tx::TxFrame> frames;
     };
-    std::optional<Ahead> ahead() const;
+    // Encode at most the members that fit the remaining render budget.
+    std::optional<Ahead> ahead(std::size_t limit = link::kMaxWindow) const;
     // When the next burst may key, if one is due; asking charges nothing.
-    std::optional<SampleTime> readyAt() const { return turns_->readyAt(); }
+    std::optional<SampleTime> readyAt() const {
+        if (done()) return std::nullopt;
+        return turns_->readyAt();
+    }
     SampleTime peerFreeAt() const { return turns_->peerFreeAt(); }
     // When the peer surely hears again, an answer still on its way included.
     SampleTime peerFreeBound() const;
@@ -75,6 +94,14 @@ class DataSender {
     // searches, in stream positions (`input_latency` later than the air), with the peer's CFO
     // and the call's ACK key. rx times the ACK's sync, which follows peak control's lead-in.
     rx::AckWindow sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz);
+    // The burst's report was not whole (a member missing, or its air cut short): its answer
+    // measures no member loss (link::SenderTurns::partlyAired). Before sent.
+    void partlyAired() { turns_->partlyAired(); }
+    // How much later than its own end the last burst's answer may key: a tail burst shorter than
+    // W with a descriptor is answered from where W would have ended by a receiver that lost the
+    // descriptor (link.md, The tail); zero for any other burst. Its window (sent) and a held
+    // teardown's Disconnect (the station's) both reach that far.
+    SampleTime lateBy() const;
 
     // Whether the window's word is the receiver's Close (it passed the call's ACK-key CRC, as rx
     // decodes only under that key): the receiver ended the call (docs/design/link.md, Close).
@@ -97,7 +124,8 @@ class DataSender {
         RungCode rung = kNoRung;
         std::uint8_t epoch = 0;
         bool descriptor = false;
-        SampleTime chirp_lead = 0;  // the key-down's frames' first sample to its chirp
+        TraceAnchor anchor = TraceAnchor::None;
+        SampleTime chirp_lead = 0;  // the key-down's frames' first sample to its first frame
         std::vector<SentSlot> slots;
     };
     const SentBurst& lastBurst() const { return last_burst_; }
@@ -109,28 +137,37 @@ class DataSender {
     const std::vector<link::ArqSender::Interval>& newlyAcked() const { return arq_.newlyAcked(); }
     std::optional<link::RungMove> takeMove() { return turns_->takeMove(); }
 
-    bool done() const { return arq_.done(); }
-    bool failed() const { return arq_.failed(); }
+    // A late ACK can finish the entire stream while re-cut copies are still queued.
+    // Count the actual encoded bytes, including the caller, even past the setup cap.
+    bool done() const { return receipts_ ? receipts_->prefix() == stream_bytes_ : arq_.done(); }
+    bool failed() const { return !done() && arq_.failed(); }
     // Failed on no progress (rather than a frame's sends spent): ArqSender fails on it the moment
     // the count reaches its bound, and on spent sends only at a later plan.
     bool withoutProgress() const {
-        return arq_.burstsWithoutProgress() >= link::kMaxBurstsWithoutProgress;
+        return failed() && arq_.burstsWithoutProgress() >= link::kMaxBurstsWithoutProgress;
     }
     std::uint16_t base() const { return arq_.base(); }
 
    private:
-    void noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape);
+    void noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape,
+                   TraceAnchor anchor);
+    TraceAnchor anchorOf(const link::BurstPlan& plan, SampleTime latest_start) const;
     tx::TxFrame frameOf(std::uint16_t seq, const Rung& rung, const fec::Codec& codec) const;
-    wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots,
-                                    const fec::CodeSpec& code) const;
+    wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots, const fec::CodeSpec& code,
+                                    bool anchored) const;
 
     link::ArqSender arq_;
     std::unique_ptr<link::SenderTurns> turns_;  // holds arq_
+    std::uint32_t prefix_bytes_;
+    std::size_t stream_bytes_;
+    std::optional<link::ReceiptTracker> receipts_;
+    std::span<const std::uint32_t> newly_received_;  // borrows the tracker's stable list
     std::uint32_t data_key_;
     std::uint32_t ack_key_;
     wire::StationHash me_;
     wire::StationHash peer_;
     Band band_;  // the call's (session::DataSetup::band)
+    double chirpless_floor_db_;
     SentBurst last_burst_;
     TraceDisposition disposition_ = TraceDisposition::None;
 };

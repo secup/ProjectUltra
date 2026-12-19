@@ -12,10 +12,16 @@
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
+#include "engine/call_fixture.hpp"
 #include "engine/data_geometry.hpp"
+#include "engine/data_receiver.hpp"
+#include "engine/data_sender.hpp"
 #include "link/arq.hpp"
+#include "link/file_stream.hpp"
 #include "link/turn_timing.hpp"
+#include "link/turns.hpp"
 #include "rx/data_shape.hpp"
+#include "session/call_control.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/robust_frame.hpp"
 #include "wire/data_frame.hpp"
@@ -85,8 +91,15 @@ ULTRA_TEST(everyRungABandCarriesFitsOneMember) {
             CHECK(engine::bandCarries(band, rung.code) == (band == Band::Wide || isOfdm(rung)));
             if (!engine::bandCarries(band, rung.code)) continue;
             CHECK(engine::dataBurstSamples(band, rung.code, 1) <= engine::kMaxBurstSamples);
-            CHECK(engine::dataWindow(band, rung.code) >= 1);
-            if (band == Band::Narrow) CHECK(engine::dataWindow(band, rung.code) == 2);
+            const auto window = engine::dataWindow(band, rung.code);
+            CHECK(window >= 1);
+            if (band == Band::Narrow) CHECK(window == 2);
+            // Only wideband OFDM may send fewer slots than the window.
+            const auto floor = engine::senderRungs(band, rung.code).tail.floor(rung.code);
+            if (band == Band::Wide && isOfdm(rung))
+                CHECK(floor == engine::kWideOfdmTailFloor && floor < window);
+            else
+                CHECK(floor == window);
         }
 }
 
@@ -136,12 +149,45 @@ ULTRA_TEST(theFullRateIsTheBytesOfAFullBurstOverItsTurnOnBothSides) {
             static_cast<double>(engine::dataWindow(Band::Wide, rung) * frame_bytes);
         for (const auto& [sender, acker] : {std::pair<SampleTime, SampleTime>{4800, 9600},
                                             std::pair<SampleTime, SampleTime>{9600, 4800}}) {
-            const double turn_s =
-                static_cast<double>(engine::turnSamples(Band::Wide, rung, sender, acker)) /
-                kSampleRateHz;
-            CHECK(std::abs(engine::fullRate(Band::Wide, rung, sender, acker) * turn_s -
-                           burst_bytes) < 1e-6);
+            const SampleTime turn = engine::turnSamples(Band::Wide, rung, sender, acker);
+            const double rate = engine::fullRate(Band::Wide, rung, sender, acker);
+            const double turn_s = static_cast<double>(turn) / kSampleRateHz;
+            CHECK(std::abs(rate * turn_s - burst_bytes) < 1e-6);
         }
+    }
+}
+
+// A full wideband window fits exactly. One more byte costs another burst.
+ULTRA_TEST(theSenderReceiverAndRateUseTheSameFullOfdmWindow) {
+    for (const RungCode rung : kOfdmRungCodes) {
+        const auto caller = call_fixture::setupAt(session::CallRole::Caller, rung);
+        auto peer = call_fixture::setupAt(session::CallRole::Answerer, rung);
+        std::swap(peer.deaf_after, peer.peer_deaf_after);
+        const auto window = engine::dataWindow(caller.band, rung);
+        const auto payload =
+            wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(caller.band, rung)));
+        const auto stream = call_fixture::streamOf(window * payload - link::kFileHeaderBytes);
+        engine::DataSender sender(caller, call_fixture::kA, stream);
+        const engine::DataReceiver receiver(peer, call_fixture::kB);
+        const auto job = sender.nextJob(0);
+        const auto expected = receiver.expectation().ofdm_burst;
+        CHECK(job && job->frames.size() == window);
+        CHECK(expected && expected->window == window && expected->settled_rung == rung);
+        const auto turn =
+            engine::turnSamples(caller.band, rung, caller.deaf_after, caller.peer_deaf_after);
+        const auto rate = engine::fullRate(peer.band, rung, peer.peer_deaf_after, peer.deaf_after);
+        CHECK(std::abs(rate * secondsFromSamples(turn) - static_cast<double>(stream.bytes.size())) <
+              1e-6);
+        const auto price = [&](std::size_t bytes) {
+            return link::deliveryCost(bytes, engine::senderRungs(peer.band, rung), window,
+                                      {peer.peer_deaf_after, peer.deaf_after},
+                                      {.full_turn = turn, .member_loss = 0.0});
+        };
+        const auto full = price(stream.bytes.size());
+        CHECK(full.rounds == 1 && full.last_slots == window);
+        CHECK(full.samples == static_cast<double>(engine::fullBurstSamples(peer.band, rung)));
+        const auto extra = price(stream.bytes.size() + 1);
+        CHECK(extra.rounds == 2 && extra.last_slots == engine::kWideOfdmTailFloor);
     }
 }
 

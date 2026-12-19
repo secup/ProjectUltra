@@ -4,7 +4,7 @@
 // pick): both live for the call, and the active one is the settled rung's side. A burst settling
 // a rung of the other side hands the call over. A crossing up is judged here, once:
 // - failed when a drop back across comes before the OFDM side holds a window of its own, or when
-//   the command to cross is still outstanding as a robust burst settles (the sender never came,
+//   a robust burst settles before any OFDM proof after a crossing command (the sender never came,
 //   or came and stepped back on probation; a lost ACK counts the same), which retires it;
 // - held once the OFDM side has settled a full window (rate::kOfdmWindowBursts, the entering
 //   burst its first) with an accepted DATA member among them.
@@ -50,7 +50,7 @@ class ControllerSide {
     SideChange heldIfWhole(SideChange change);
 
     bool ofdm_;
-    bool attempt_ = false;        // a crossing-up command outstanding since an earlier burst
+    bool attempt_ = false;        // commanded a crossing up since the last settled burst
     std::optional<Trial> trial_;  // a crossing up on trial
 };
 

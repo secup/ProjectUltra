@@ -45,7 +45,9 @@ SideChange ControllerSide::heldIfWhole(SideChange change) {
 }
 
 void ControllerSide::commanded(RungCode outstanding) {
-    attempt_ = !ofdm_ && isOfdm(outstanding);
+    // A flipped chirp alone can make link ask for the old rung. Only a settled burst
+    // tells us whether the crossing happened.
+    if (!ofdm_ && isOfdm(outstanding)) attempt_ = true;
 }
 
 }  // namespace ultra::engine

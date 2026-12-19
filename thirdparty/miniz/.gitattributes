@@ -1,0 +1,4 @@
+# Preserve upstream byte hashes, including the CRLF license.
+*.c text eol=lf
+*.h text eol=lf
+LICENSE -text whitespace=cr-at-eol

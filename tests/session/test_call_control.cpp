@@ -65,9 +65,13 @@ ULTRA_TEST(aMissedAnswerIsRepeatedIdentically) {
     Station a = stationOf("VE2ABC", 1);
     Station b = stationOf("W1AW", 2);
     b.control.takeCalls(true);
-    a.control.call(callsignOf("W1AW"));
+    CHECK(a.control.call(callsignOf("W1AW"), 0x1234));
     const OnAir first = a.transmit(0, b.hash).value_or(OnAir{});
+    const auto* request = std::get_if<wire::Connect>(&first.frame.body);
+    CHECK(first.decoded && request && request->payload_bytes == 0x1234);
+    CHECK(!a.control.call(callsignOf("K1JT"), 1));  // cannot replace the pending request
     b.control.heard(heardOf(first));
+    CHECK(!b.control.call(callsignOf("K1JT"), 2));  // already answering A
     const OnAir lost_ack = b.transmit(first.end, a.hash).value_or(OnAir{});
     // A never hears it: past its deadline, the identical Connect.
     const OnAir retry = nextFrame(a, lost_ack.end, b.hash).value_or(OnAir{});
@@ -78,6 +82,7 @@ ULTRA_TEST(aMissedAnswerIsRepeatedIdentically) {
     CHECK(ack.start >= retry.end + kDeafAfter);
     a.control.heard(heardOf(ack));
     CHECK(a.control.state() == CallState::Connected);
+    CHECK(!a.control.call(callsignOf("K1JT"), 3));
     CHECK((eventsOf(b.control) == std::vector{CallEventKind::Connected}));  // once
 }
 
@@ -114,16 +119,23 @@ ULTRA_TEST(aRetryWaitsForTheFullSpreadAnswer) {
 ULTRA_TEST(aCallFailsAfterItsAttempts) {
     Station a = stationOf("VE2ABC", 1);
     const wire::StationHash nobody = wire::hashCallsign(callsignOf("W1AW"));
-    a.control.call(callsignOf("W1AW"));
+    CHECK(a.control.call(callsignOf("W1AW"), 65535));
     int connects = 0;
     SampleTime now = 0;
     while (const std::optional<OnAir> sent = nextFrame(a, now, nobody)) {
+        const auto* request = std::get_if<wire::Connect>(&sent->frame.body);
+        CHECK(sent->decoded && request && request->payload_bytes == 65535);
         ++connects;
         now = sent->end;
     }
     CHECK(connects == 6);
     CHECK((eventsOf(a.control) == std::vector{CallEventKind::Calling, CallEventKind::CallFailed}));
     CHECK(a.control.state() == CallState::Idle && !a.control.takeJob());
+    // The next dial has no announced size, even to the same station.
+    CHECK(a.control.call(callsignOf("W1AW")));
+    const OnAir redial = a.transmit(now, nobody).value_or(OnAir{});
+    const auto* request = std::get_if<wire::Connect>(&redial.frame.body);
+    CHECK(redial.decoded && request && request->payload_bytes == 0);
 }
 
 ULTRA_TEST(onlyTheAnswerToThisCallConnects) {

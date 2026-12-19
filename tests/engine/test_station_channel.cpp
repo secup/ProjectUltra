@@ -16,12 +16,15 @@
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
 #include "engine/station_pair.hpp"
+#include "link/file_fixture.hpp"
+#include "link/file_stream.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/prior_pool.hpp"
 #include "rx/robust_receiver.hpp"
 #include "session/call_control.hpp"
+#include "sync/burst_places.hpp"
 #include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/ofdm_burst.hpp"
@@ -46,11 +49,14 @@ session::DataSetup setup(session::CallRole role, RungCode rung, std::uint16_t se
     return call;
 }
 
+// One frame's file: a tail burst at the floor (link.md, The tail), the descriptor and five members.
+constexpr std::size_t kSlots = kWideOfdmTailFloor;
+
 std::vector<float> trainingBurst() {
     DataSender sender(setup(session::CallRole::Caller, kFirst, kSeq), kCaller,
-                      station_pair::fileOf(100, 7));
+                      link_fixture::encodedFile(station_pair::fileOf(100, 7)));
     const auto job = sender.nextJob(0);
-    CHECK(job && job->frames.size() == dataWindow(Band::Wide, kFirst));
+    CHECK(job && job->frames.size() == kSlots);
     if (!job) return {};
     const auto burst = tx::renderJob(*job, 0.5, 0);
     // Quiet on either side for acquisition and the last frame's decision.
@@ -88,13 +94,13 @@ ULTRA_TEST(aRateChangeKeepsChannelEvidenceButARedialDropsIt) {
     receiver.push(audio, events);
     const auto end = static_cast<SampleTime>(audio.size());
     CHECK(end < samplesFromSeconds(rx::kPriorMemoryS));
-    CHECK(receiver.channelEvidenceFrames() == 1 + dataWindow(Band::Wide, kFirst));
+    CHECK(receiver.channelEvidenceFrames() == 1 + kSlots);
     CHECK(std::ranges::count(events, rx::RxEventKind::DescriptorDecoded, &rx::RxEvent::kind) == 1);
 
     // Only the rung changes. The next Connect changes only the call sequence.
     constexpr RungCode kNext{8};
     CHECK(applyRequest(receiver, acks, listen(kNext, kSeq, end), {.me = kAnswerer}, end));
-    CHECK(receiver.channelEvidenceFrames() == 1 + dataWindow(Band::Wide, kFirst));
+    CHECK(receiver.channelEvidenceFrames() == 1 + kSlots);
     ReceiverRequest redial{};
     redial.acceptance = {session::Acceptance::FromPeer, kCaller, end, kSeq + 1};
     CHECK(!sameAcceptance(call.acceptance, redial.acceptance));
@@ -137,16 +143,14 @@ const StationEvent* descriptorAfter(const Station& station, SampleTime start) {
     return nullptr;
 }
 
-// Where the last member of the burst anchored at `start` starts: the newest frame B's prior pool
-// holds once it decoded them all (each frame is kept rx::kPriorMemoryS from its own start).
-SampleTime lastMemberOf(SampleTime start) {
+// The places of an anchored burst at kFirst, from its anchor's start (the evidence's start).
+sync::OfdmBurstPlaces placesOfFirst() {
     const std::size_t window = dataWindow(Band::Wide, kFirst);
     const std::optional<phy::OfdmShape> shape =
         phy::ofdmShape(phy::kWideOfdm, kFirst, rx::ofdmDataCode(*rungOfCode(kFirst)).air_bits);
     CHECK(shape.has_value());
-    if (!shape) return start;
-    return start + static_cast<SampleTime>(
-                       tx::ofdmBurstLayout(*shape, window, true).places.memberStart(window - 1));
+    if (!shape) return {};
+    return tx::ofdmBurstLayout(*shape, window, true).places;
 }
 
 }  // namespace
@@ -161,8 +165,11 @@ ULTRA_TEST(aRedialWhileClosingReadsTheNewDescriptorLikeAFreshStation) {
     CHECK(first != nullptr);
     if (!first) return;
     // The redial's descriptor must arrive while B still holds the old call's frames, or a fresh
-    // reading would be trivial.
-    const SampleTime trained = lastMemberOf(first->evidence.start);
+    // reading would be trivial: B keeps each frame rx::kPriorMemoryS from its own start, and the
+    // newest it decoded is the old burst's last member.
+    const sync::OfdmBurstPlaces places = placesOfFirst();
+    const SampleTime trained =
+        first->evidence.start + static_cast<SampleTime>(places.memberStart(places.members - 1));
 
     // The reference station hears silence until the redial, then exactly B's
     // capture. Run its clock to the same sample without transmitting on the air.
@@ -188,7 +195,8 @@ ULTRA_TEST(aRedialWhileClosingReadsTheNewDescriptorLikeAFreshStation) {
     const StationEvent* cold = descriptorAfter(fresh, redial);
     CHECK(next && cold);
     if (!next || !cold) return;
-    CHECK(next->evidence.start < expiry);
+    // History is asked for at the descriptor's start, the anchor's length after the evidence's.
+    CHECK(next->evidence.start + static_cast<SampleTime>(places.anchor_samples) < expiry);
     CHECK(next->evidence.start == cold->evidence.start);
     CHECK(std::isfinite(next->evidence.bit_information));
     CHECK(next->evidence.bit_information == cold->evidence.bit_information);

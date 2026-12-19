@@ -30,9 +30,9 @@ class Crossed {
     explicit Crossed(std::uint64_t seed, SampleTime lower_deaf = kDeafAfter)
         : higher(stationOf("W1AW", seed)), lower(lowerStation(seed, lower_deaf)) {
         CHECK(higher.hash.value > lower.hash.value);
-        higher.control.call(callsignOf("VE2ABC"));
+        CHECK(higher.control.call(callsignOf("VE2ABC"), 0x1234));
         from_higher = higher.transmit(0, lower.hash).value_or(OnAir{});
-        lower.control.call(callsignOf("W1AW"));
+        CHECK(lower.control.call(callsignOf("W1AW"), 0x5678));
         from_lower = lower.transmit(from_higher.end + 480, higher.hash).value_or(OnAir{});
     }
 
@@ -76,6 +76,7 @@ ULTRA_TEST(aCrossedRetryWaitsForThePeerToHear) {
         CHECK(retry.has_value());
         if (!retry) continue;
         CHECK(retry->start >= c.from_lower.end + kVoxDeaf + kReplyGuard);
+        CHECK(retry->air == c.from_higher.air);  // the higher station keeps its own size
         c.lower.control.heard(heardOf(*retry));
         CHECK(c.lower.control.state() == CallState::Answered);
         const OnAir ack = c.lower.transmit(retry->end, c.higher.hash).value_or(OnAir{});
