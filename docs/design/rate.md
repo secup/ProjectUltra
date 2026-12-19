@@ -1065,6 +1065,9 @@ call start at a measured rung.
 - `rate::connectPick(connect_chirp_snr_db, full_rate) -> std::optional<RungCode>` handles
   the automatic choice. The shifts are `kChirpShiftDb`, one per carrier scale. Without a
   finite reading it returns no choice and session falls back to the most robust offered rung.
+  The OFDM entries use the catalog's OFDM index for membership. A compile-time test
+  checks the scale's modulation and code against the catalog and requires no OFDM
+  identity for every other byte value.
 - `rate::connectOdds(connect_chirp_snr_db, rung) -> std::optional<double>`: the one member's
   decode odds the pick weighs, for a rung on its own. A payload that fits one burst is picked on
   these, not on full rate: every wideband OFDM member is the same air, so the rungs that carry it
