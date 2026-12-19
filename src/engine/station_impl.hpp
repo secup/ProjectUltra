@@ -370,10 +370,9 @@ struct ReadingStation {
     wire::StationHash me;
     rx::ReadBudget budget{};
 };
-// What the receiver expects under an acceptance request outside a call's data: its frames judged
-// by the acceptance, nothing known, each read within the station's budget, as a call's data
-// expectation is. decode_bound promises every answer: a Connect's other CFO reading and a retried
-// one's join are reads like any frame's.
+// Outside DATA, the acceptance judges each frame. A signature can name an expected station.
+// Only a caller awaiting the short answer knows its header and padding at the selected code.
+// It uses one constrained read within the same budget as the ordinary read.
 rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station);
 // Sets the request's expectation (callExpectation) on the receiver from its `from`. A FromPeer
 // request opens a session (control sends one only on a change: a call begun, a call answered,

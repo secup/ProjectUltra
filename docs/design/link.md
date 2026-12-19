@@ -843,13 +843,12 @@ There is no cross-version support and no capability bit. M7 adds its fields in i
 table plans where they go, so that no frame grows, but nothing in M5 parses or sends them. Item
 kinds past 2 are refused until a version defines them.
 
-None of this costs pinned bits in M5 either (Windows, on the known-bit decodes):
-- The Connect and the ShortConnect are decoded with only their kind and destination known, so
-  their `payload_bytes` costs nothing.
-- The answers' M5 layouts are unchanged, so their pins are too. The ShortConnectAck is decoded
-  with its head and two padding bytes pinned. `knownConnectAck` exists, but has no production
-  caller (`callExpectation` pins only the signatures; Codex). Wiring it in is a decode gain still
-  unused (engine, Windows).
+The distinction between predictable bits and the ones the station uses matters for M5.
+- The first Connect and ShortConnect have predictable kind and destination. The
+  station leaves their bits free. Neither request's `payload_bytes` is predictable.
+- For the expected ShortConnectAck, the caller pins the header and two padding
+  bytes on the negotiated code. See engine.md for when this applies. The long
+  answer helper `knownConnectAck` still has no production caller.
 - When M7 fills the answers' fields, the caller pins them only where it knows them: the long
   answer's ten variable bytes cost up to 80 known bits (248 to 168), the short answer's two bytes
   16 (88 to 72; Codex). Measured then, with the connect probe, on the decoder's actual masks, not

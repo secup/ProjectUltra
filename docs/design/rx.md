@@ -53,17 +53,21 @@ robust receiver; OFDM members (M4) join the same steps.
     a call asks for it: rebuilt on every call, the data rungs' codes were ~92 ms of each call on
     the Mac (Codex measured 170-215 ms on Windows); from the cache a call takes under 0.1 ms on
     the Mac, and a geometry's first call builds them (95-113 ms).
-    The station supplies what it knows of the awaited frame, one `KnownBlock {code, values, mask}`
-    per code. It holds the block as fec decodes it (whitened content, then the CRC, MSB-first,
-    mask 1 = known), built by
-    `wire::knownBlock`. `CodeSpec` equality requires both lengths and the family to match. A
+    The station supplies one `KnownBlock {code, values, mask, scope}` per expected code.
+    `wire::knownBlock` lays out the pins as fec sees them (whitened content, then the CRC,
+    MSB-first, mask 1 = known). `CodeSpec` equality requires both lengths and the family to match. A
     shape whose code cannot decode with nothing known (`fec::decodesWithoutKnownBits`: a short
     call's signature, fec.md) is read only while the expectation carries a block for its code.
     Outside those windows the receiver never demodulates it, and every other session's decode time
-    and report lag stay as they were. Decode first with the
-    known bits pinned, then free, so another frame of that code (a crossed Connect where a ConnectAck is awaited)
-    still decodes; a joined decode is tried the same way. Pinned bits are certain, so the
-    acceptance tests only the free ones and its check (wire's CRC) must lie among them; a block
+    and report lag stay as they were. With the default scope `Hypothesis`, decode first with
+    the known bits pinned, then free, so a crossed Connect can decode while a ConnectAck is
+    awaited. Use `Required` only when every acceptable frame of a single-pass turbo control
+    code must share those bits. In the short-call study the caller knows the 88 bits of
+    frame 4's header and padding for its selected code. Each reading, including a join,
+    runs one constrained decode through the same acceptance check. A refusal ends that
+    reading. Signatures and DATA keep the default behavior regardless of scope.
+    Pinned bits are certain, so acceptance tests only the free ones. The check (wire's CRC)
+    must lie among them. A block
     known in full would pass any frame of its size (the long DBPSK attempt took a long 16-FSK
     frame's template at -12 dB, and a stale template's bytes won over the frame sent), so
     `setExpectation` drops it. A caller awaiting its ConnectAck knows 248 of 320 bits. Half of 20

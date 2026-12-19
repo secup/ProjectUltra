@@ -42,9 +42,15 @@ struct AckEvent;
 // in full leaves it nothing to refuse, and would pass any frame of its size, of either modulation
 // or a stale one: the receiver drops it, and decodes such a frame free.
 struct KnownBlock {
+    // Hypothesis allows another frame of this code. Required means every acceptable frame
+    // of this single-pass turbo control code shares the pins. Each reading, including a
+    // join, then has one constrained decode. Signatures and DATA always keep both paths.
+    enum class Scope : std::uint8_t { Hypothesis, Required };
+
     fec::CodeSpec code{};
     std::vector<std::uint8_t> values;  // fec::infoBytes(code) bytes
     std::vector<std::uint8_t> mask;    // fec::infoBytes(code) bytes
+    Scope scope = Scope::Hypothesis;
 };
 
 // A frame the receiver may meet after a chirp: its modulation and code.
@@ -104,8 +110,8 @@ class RobustReceiver {
     // Frames whose chirp starts at or after stream sample `from` are judged by `expected`. A frame
     // whose first shape was already tried keeps the expectation it was tried with: set it before
     // the frame can arrive (a station sets its reply's when it sends). A shape with a known block's
-    // code is decoded with those bits pinned first, then free: the frame may be another one with
-    // that code (a crossed Connect where a ConnectAck is awaited). Under a burst expectation, a
+    // code is decoded with those bits pinned first. By default a refusal gets a free decode
+    // (a crossed Connect where a ConnectAck is awaited). Under a burst expectation, a
     // chirp whose frame decodes as the burst's shape, or as no shape (a lost first member), is
     // followed by its later members, each read as the burst's shape at its place and reported in
     // turn with its index; one that decodes as another shape (a control frame) has none. An OFDM

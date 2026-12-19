@@ -198,6 +198,15 @@ then). Every period has the first one's size. One `period()`:
   `RobustReceiver::newSession` from the same sample, so the drift model starts again for the
   peer's sound card and no earlier burst teaches it (`engine::applyAcceptance`, on whichever
   thread owns the receiver);
+- the caller waiting for the short answer has both `FromPeer` and the code it named
+  in frame 3. At that code only, `callExpectation` uses the current sequence, both
+  addresses and the known zero padding to constrain one decode. Frame 4 has no other
+  valid answer at that code. A crossed full Connect uses another shape and still gets
+  its ordinary read. The five answer fields and the CRC remain free. No second
+  decode is added on failure. The same reception checks and session state still
+  decide whether an answer connects. The callee waiting for frame 3 instead has
+  `FirstContact` and does not know the requester's identity. Changes of code,
+  peer, call sequence or keys replace the expectation for subsequent chirps.
 - a job is taken from session only in the period Playout keys it, so a hang-up or an answer still
   revokes it until the key edge (`CallControl::nextJobAt`); it is rendered
   (`tx::renderJob`, a VOX lead-in of `vox_attack` + 10 ms) and submitted.

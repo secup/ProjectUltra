@@ -1,18 +1,31 @@
 #include "wire/known_block.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstddef>
+#include <optional>
 
+#include "base/rung.hpp"
 #include "wire/info_block.hpp"
 
 namespace ultra::wire {
 
 namespace {
 
-// The ConnectAck's fields: bytes 19-23 of the long frame (docs/design/wire.md).
-constexpr std::size_t kAckFieldsFrom = 19;
+// Both answers carry the same five variable bytes (packAnswer in control_frame.cpp).
+// Only the long answer puts a callsign between the head and those fields.
 constexpr std::size_t kAckFields = 5;
+
+template <std::size_t N>
+KnownBits knownAnswer(const ControlFrame& frame, std::size_t fields_from, std::uint32_t key) {
+    std::array<std::uint8_t, N> content{};
+    packControl(frame, content);
+    std::array<std::uint8_t, N> mask{};
+    mask.fill(0xFF);
+    std::ranges::fill(std::span(mask).subspan(fields_from, kAckFields), std::uint8_t{0});
+    return knownBlock(content, mask, key);
+}
 
 }  // namespace
 
@@ -48,11 +61,17 @@ KnownBits knownConnectAck(std::uint16_t seq, const Callsign& answerer, StationHa
     ConnectAck ack{};
     ack.answerer = answerer;
     frame.body = ack;
-    std::vector<std::uint8_t> content(kLongContentBytes);
-    packControl(frame, content);
-    std::vector<std::uint8_t> mask(kLongContentBytes, 0xFF);
-    std::fill_n(mask.begin() + kAckFieldsFrom, kAckFields, std::uint8_t{0});
-    return knownBlock(content, mask, pairKey(frame.from, caller));
+    return knownAnswer<kLongContentBytes>(frame, kHeadBytes + kCallsignBytes,
+                                          pairKey(frame.from, caller));
+}
+
+std::optional<KnownBits> knownShortConnectAck(std::uint16_t seq, StationHash answerer,
+                                              StationHash caller, std::uint32_t callee_key) {
+    ShortConnectAck ack{};
+    ack.rung = kRungs.front().code;  // pack a valid answer even though its rung stays free
+    const ControlFrame frame{seq, answerer, caller, ack};
+    if (!validShortCall(frame)) return std::nullopt;
+    return knownAnswer<kShortContentBytes>(frame, kHeadBytes, controlKey(frame, callee_key));
 }
 
 }  // namespace ultra::wire

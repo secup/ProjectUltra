@@ -13,9 +13,16 @@
 #include "fec/rs16.hpp"
 #include "phy/robust.hpp"
 #include "phy/symbol_grid.hpp"
+#include "rx/read_budget.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
+#include "tx/control_tx.hpp"
+#include "tx/signature_tx.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/info_block.hpp"
+#include "wire/known_block.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::rx {
 
@@ -148,6 +155,97 @@ ULTRA_TEST(aFrameThatIsNotTheExpectedOneStillDecodes) {
     const test::Score score =
         received(sent, heard, {.accepts = test::sentBlocks(sent.infos), .known = {knownOf(other)}});
     CHECK(score.decoded == 2 && score.joined == 0 && score.unmatched == 0);
+}
+
+namespace {
+
+// The Pi 5 spread row (rx.md, Decode costs per modem).
+constexpr RobustReadCosts kReplyCosts{.read = 13'838, .pass = 785};
+
+struct ShortReply {
+    std::vector<std::uint8_t> info;
+    KnownBlock known;
+};
+
+struct ReplyCheck {
+    std::size_t reads;
+    bool decoded;
+};
+
+ShortReply replyFor(fec::CodeSpec code, std::uint16_t seq) {
+    const auto callee = wire::makeCallsign("W1AW").value_or(wire::Callsign{});
+    const wire::ControlFrame frame{
+        seq,
+        wire::hashCallsign(callee),
+        {1},
+        wire::ShortConnectAck{RungCode{1}, 1, 0.0F, wire::ChannelVerdict::Unmeasured, 170}};
+    std::array<std::uint8_t, wire::kShortContentBytes> content{};
+    wire::packControl(frame, content);
+    const auto key = wire::controlKey(frame, wire::callsignKey(callee));
+    std::vector<std::uint8_t> info(wire::kShortBlockBytes);
+    wire::sealInfoBlock(content, key, info);
+    // Frame 4's header and two padding bytes (wire.md, Known bits).
+    std::array<std::uint8_t, wire::kShortContentBytes> mask{};
+    std::fill_n(mask.begin(), wire::kHeadBytes, std::uint8_t{0xFF});
+    mask[14] = mask[15] = 0xFF;
+    auto pins = wire::knownBlock(content, mask, key);
+    return {std::move(info), {code, std::move(pins.values), std::move(pins.mask)}};
+}
+
+// Admit exactly the sealed block sent, even when the supplied pins predict another sequence.
+// Isolate the selected shape so every read of it, including a join, is counted.
+void checkReplies(const Transmission& sent, const Heard& heard, const KnownBlock& known,
+                  SampleTime budget, ReplyCheck expected) {
+    const auto accepts = test::sentBlocks(sent.infos);
+    const auto lag = tx::signatureSamples(Band::Wide, wire::SignatureKind::Call);
+    RobustReceiver receiver(sync::kWideChirp, std::span(sent.shapes).first(1), accepts, lag);
+    const ReadBudget costs{.decode_bound = budget, .robust = sameForEveryModem(kReplyCosts)};
+    receiver.setExpectation({.accepts = accepts, .known = {known}, .read_budget = costs}, 0);
+    std::vector<RxEvent> events;
+    const auto by =
+        sent.audio.size() + heard.delay + static_cast<std::size_t>(receiver.decisionLag());
+    receiver.push(std::span(heard.audio).first(by), events);
+    const auto& work = receiver.work();
+    CHECK(work.chirps == sent.infos.size() && work.candidates == sent.infos.size());
+    CHECK(work.reads == expected.reads && work.rereads == 0);
+    CHECK(events.size() == sent.infos.size());
+    for (const auto& event : events) {
+        CHECK(event.kind ==
+              (expected.decoded ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed));
+        CHECK(expected.decoded ? event.info == sent.infos.front() : event.info.empty());
+    }
+}
+
+}  // namespace
+
+ULTRA_TEST(aRequiredShortReplyUsesOneDecodeEvenOnRefusal) {
+    for (const auto& code : tx::kShortCallCodes) {
+        auto sent_reply = replyFor(code.spec, 1);
+        Transmission sent;
+        test::appendBlock(sent, tx::kControlModulation, code.spec, 1.0, sent_reply.info);
+        const Heard heard = test::overTheAir(sent.audio, Air{});
+        sent_reply.known.scope = KnownBlock::Scope::Required;
+        checkReplies(sent, heard, sent_reply.known, kReplyCosts.read, {1, true});
+        auto other = replyFor(code.spec, 2).known;
+        checkReplies(sent, heard, other, kReplyCosts.read, {2, true});
+        other.scope = KnownBlock::Scope::Required;
+        checkReplies(sent, heard, other, kReplyCosts.read, {1, false});
+    }
+}
+
+ULTRA_TEST(aJoinedRequiredReplyAlsoKeepsItsPins) {
+    for (const auto& code : tx::kShortCallCodes) {
+        const auto reply = replyFor(code.spec, 1);
+        Transmission sent;
+        for (int copy = 0; copy < 2; ++copy)
+            test::appendBlock(sent, tx::kControlModulation, code.spec, 1.0, reply.info);
+        const Heard heard = test::overTheAir(sent.audio, Air{});
+        auto other = replyFor(code.spec, 2).known;
+        other.scope = KnownBlock::Scope::Required;
+        // Two refused readings. Exactly one extra pass buys one constrained join.
+        checkReplies(sent, heard, other, kReplyCosts.read, {2, false});
+        checkReplies(sent, heard, other, kReplyCosts.read + kReplyCosts.pass, {3, false});
+    }
 }
 
 // A signature (fec/rs16.hpp) decodes only with its station's hash known. A receiver awaiting a call

@@ -29,7 +29,9 @@ ULTRA_TEST(signatureReadingsSurviveTheFreeReadAndTheWinningShape) {
     const std::array shapes{kAnswer, kCall};
     const auto any = [](std::span<const std::uint8_t>, const fec::CodeSpec&) { return true; };
     RobustReceiver receiver(sync::kWideChirp, shapes, any);
-    receiver.setExpectation({.accepts = any, .known = {pinned(kAnswer), pinned(kCall)}}, 0);
+    auto answer = pinned(kAnswer);
+    answer.scope = KnownBlock::Scope::Required;  // Signatures still get the free read.
+    receiver.setExpectation({.accepts = any, .known = {answer, pinned(kCall)}}, 0);
     const auto capacity = receiver.work().signatures.capacity();
     CHECK(capacity >= 2 * shapes.size());
     test::Transmission sent;

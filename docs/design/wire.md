@@ -28,8 +28,9 @@ outside `wire` reads or writes frame bytes.
   - `FrameBody`, a variant of one struct per kind: Connect, ConnectAck, Ident, ConnectNak, ModeChange,
     Disconnect, TurnOver, TurnRequest, FileCancel, Descriptor, ShortConnect and ShortConnectAck.
   - `controlContentBytes`, `packControl`, `parseControl`.
-- **`wire/known_block.hpp`:** `KnownBits {values, mask}`, `knownBlock(content, content_mask, key)`
-  and `knownConnectAck(seq, answerer, caller)` (see Known bits).
+- **`wire/known_block.hpp`:** `KnownBits {values, mask}`, `knownBlock(content, content_mask, key)`,
+  `knownConnectAck(seq, answerer, caller)` and
+  `knownShortConnectAck(seq, answerer, caller, callee_key)` (see Known bits).
 - **`wire/data_frame.hpp`:** `DataHeader`, `dataKey`, `dataCapacityBytes`, `packData`, `parseData`.
 - **`wire/ack_word.hpp`:** `AckWord`, `ackKey(pair_key, call_seq)`, `sealAck(word, key)` (the 7-byte
   block), `ackAccepts` (fec's InfoCheck) and `openAck(block)`.
@@ -187,11 +188,12 @@ could only return the template, accepted on any waveform with any evidence.
   codewords, SNR, verdict, deaf-after) and so the CRC are not. Tests seal 2000 answers with random
   fields and check every known bit, and check that another seq, answerer or destination breaks
   them.
+- **The short answer** (`knownShortConnectAck`). The caller knows the kind, sequence and both
+  addresses, so it can predict the whitened padding too. Bytes 0–8 and 14–15 give **88 bits**.
+  Bytes 9–13 and the CRC stay free. Sequence zero is valid. Equal or non-unicast addresses
+  give no hint. Tests compare the mask with independently sealed answers and vary all five fields.
 - **Call requests.** For both Connect and ShortConnect only the kind and destination are
   known on first reception (32 bits). The body whitening and the payload size are unknown.
-  For ShortConnectAck the entire header and two padding bytes are known (88 bits).
-  The tests check the masks against independently sealed examples, then vary the
-  sender, sequence and body fields that remain free.
 - **A Connect retry** repeats the first: every content bit (`knownBlock` with a full mask), the
   CRC left to the decode.
 

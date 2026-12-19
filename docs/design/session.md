@@ -237,6 +237,12 @@ caller's deadline is `D = max(hears_again, end + d_A) + 2G + slack + 2τ`, with 
 deaf-after it announced, since the peer waits for that one. One reception delivered twice is
 answered once, and a Connect older than the exchange's latest frame from the peer reopens nothing.
 
+When the lower hash's full Connect crosses a short attempt, the higher hash retires that
+attempt before starting its full series. It drops queued short frames, closes the signature
+window and clears the expected short code. A late playout report still reserves the peer's
+reply turn and possible closing Ident. The full Connect carries the original payload count
+under a fresh sequence. Only the full retry limit now applies.
+
 Crossed calls: on hearing the lower's Connect, the higher drops any Connect of its own still
 queued (an untaken one gives its attempt back) and cancels a pending retry. Then:
 - **The lower could have heard ours** - its Connect started no later than `G + L` after our latest

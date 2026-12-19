@@ -116,6 +116,7 @@ ULTRA_TEST(aPushReportsTheWorkOfEveryShapeAndChain) {
     known.mask[0] = 0xFF;
     KnownBlock half = known;
     half.code = test::kHalfSlot.code;
+    half.scope = KnownBlock::Scope::Required;  // A control constraint cannot shorten a DATA chain.
     RobustReceiver receiver(sync::kWideChirp, shapes, test::sentBlocks(sent.infos));
     receiver.setExpectation({.accepts = test::sentBlocks(sent.infos), .known = {known, half}}, 0);
     std::vector<RxEvent> events;

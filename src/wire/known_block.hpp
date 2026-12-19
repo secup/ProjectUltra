@@ -5,6 +5,7 @@
 // content, then the CRC - MSB first, bit i where base's bitOf reads it.
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -29,5 +30,10 @@ KnownBits knownBlock(std::span<const std::uint8_t> content,
 // The answer a caller expects: a ConnectAck with its seq, from the peer `answerer` to `caller`.
 // Everything but its five fields (rung, codewords, SNR, verdict, deaf-after) and the CRC is known.
 KnownBits knownConnectAck(std::uint16_t seq, const Callsign& answerer, StationHash caller);
+
+// Frame 4 of a short call. The caller knows the header and two padding bytes (88 bits).
+// Leave the five answer fields and the CRC free. Only distinct unicast stations qualify.
+std::optional<KnownBits> knownShortConnectAck(std::uint16_t seq, StationHash answerer,
+                                              StationHash caller, std::uint32_t callee_key);
 
 }  // namespace ultra::wire

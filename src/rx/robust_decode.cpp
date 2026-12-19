@@ -118,10 +118,9 @@ std::array<std::size_t, 5> RobustReceiver::demapCapacities() const {
             next_input_.capacity(), joined_reread_.reserved()};
 }
 
-// The block in llrs_, the soft bits `rereader` read: with the frame's known bits pinned first when
-// it has some for this shape, then free, for a frame that is not the expected one; exactly that,
-// so a frame that decodes as read decodes as it always did. A frame both refuse takes its later
-// passes, the pinned chain's first.
+// Decode with any known bits pinned first. A free decode can recover a different frame of
+// the same shape unless its control bits are required. A DATA frame both refuse takes its
+// later passes, the pinned chain's first.
 fec::DecodeOutcome RobustReceiver::decodeBlock(std::size_t shape, phy::Rereader& rereader,
                                                std::span<std::uint8_t> info) {
     const std::size_t passes = passesOf(shape);
@@ -140,7 +139,10 @@ fec::DecodeOutcome RobustReceiver::decodeBlock(std::size_t shape, phy::Rereader&
         const auto& code = shapes_[shape].code;
         if (code.family == fec::CodeFamily::ReedSolomon16)
             work_.signatures.push_back({code, pinned.first.margin});
-        if (accepted(pinned.first)) return pinned.first;
+        const bool required = known_->scope == KnownBlock::Scope::Required && passes == 1 &&
+                              code.family == fec::CodeFamily::Turbo &&
+                              !isDataShape(shapes_[shape].modulation, code);
+        if (accepted(pinned.first) || required) return pinned.first;
     }
     const DecodeChain free{.first = decoder.decode(llrs_, info, {}, posterior_),
                            .posterior = posterior_};

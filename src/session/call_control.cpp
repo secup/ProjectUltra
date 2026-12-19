@@ -244,6 +244,13 @@ void CallControl::queueAck() {
 }
 
 void CallControl::waitForCrossedAnswer(const Heard& heard) {
+    if (short_ != ShortStep::None) {
+        leaveReplyTurn();
+        const auto bytes = stream_bytes_;
+        endExchange();  // revoke queued short jobs and retire their playout reports
+        stream_bytes_ = bytes;
+        drawSeq();
+    }
     notePeer(heard, std::get<wire::Connect>(heard.frame.body).deaf_after_ms);
     retry_at_.reset();
     // An untaken Connect never reached the air: it gives its attempt back.

@@ -20,10 +20,12 @@
 #include "phy/ofdm.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/burst_stream.hpp"
+#include "tx/control_tx.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "tx/release_bound.hpp"
 #include "tx/signature_tx.hpp"
 #include "tx/tx_job.hpp"
+#include "wire/known_block.hpp"
 #include "wire/signature.hpp"
 
 namespace ultra::engine {
@@ -43,6 +45,20 @@ rx::KnownBlock signatureKnown(wire::SignatureKind kind, wire::StationHash statio
             .mask = {0xFF, 0xFF, 0xFF, 0}};
 }
 
+// Only the caller knows frame 4. At this code no other reply can complete its exchange.
+void expectShortReply(rx::Expectation& expected, const AcceptanceRequest& request,
+                      wire::StationHash me) {
+    if (request.kind != session::Acceptance::FromPeer || !request.short_code) return;
+    const auto code = tx::shortCallCode(*request.short_code);
+    if (!code) return;
+    auto bits = wire::knownShortConnectAck(request.call_seq, request.peer, me, request.keys.callee);
+    if (!bits) return;
+    expected.known.push_back({.code = *code,
+                              .values = std::move(bits->values),
+                              .mask = std::move(bits->mask),
+                              .scope = rx::KnownBlock::Scope::Required});
+}
+
 }  // namespace
 
 rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station) {
@@ -51,6 +67,7 @@ rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingS
     const session::SignatureCheck signatures(station.me, request.signature_calls,
                                              request.answer_from);
     rx::Expectation expectation{.accepts = control, .known = {}, .read_budget = station.budget};
+    expectShortReply(expectation, request, station.me);
     if (!signatures.awaitsAny()) return expectation;
     expectation.accepts = [control, signatures](std::span<const std::uint8_t> info,
                                                 const fec::CodeSpec& code) {

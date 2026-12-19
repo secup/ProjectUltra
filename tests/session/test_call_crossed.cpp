@@ -4,10 +4,12 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <variant>
 #include <vector>
 
 #include "call_harness.hpp"
 #include "check.hpp"
+#include "link/callsign_item.hpp"
 #include "session/call_control.hpp"
 
 namespace ultra::session {
@@ -133,6 +135,77 @@ ULTRA_TEST(anUnsentConnectCostsNoAttempt) {
         CHECK((eventsOf(higher.control) ==
                std::vector{CallEventKind::Calling, CallEventKind::CallFailed}));
     }
+}
+
+namespace {
+
+// A full-only W1AW calls independently. If its hash twin answers the signature, the
+// caller still seals frame 3 to W1AW, so the twin cannot accept it. W1AW's full Connect
+// starts during the wait for frame 2 or frame 4.
+OnAir beforeCrossing(Station& higher, const Station& lower, bool frame_three) {
+    if (!frame_three) {
+        const auto call = higher.transmit(0, lower.hash).value_or(OnAir{});
+        CHECK(higher.control.answerWindow() && !higher.control.acceptanceCode());
+        return call;
+    }
+    Station twin = shortStation("N15TJZU", 5);
+    CHECK(twin.hash == lower.hash && twin.control.keys().own != lower.control.keys().own);
+    twin.control.takeCalls(true);
+    const auto exchange = sendShortRequest(higher, twin);
+    const auto* brief = std::get_if<wire::ShortConnect>(&exchange.request.frame.body);
+    CHECK(brief && brief->payload_bytes == 0x1234 + link::kCallsignItemBytes);
+    CHECK(!higher.control.answerWindow() && higher.control.acceptanceCode() == kFrame4);
+    return exchange.request;
+}
+
+void crossedShortAttempt(bool frame_three) {
+    CallSettings settings = settingsFor("VE2DDD", 3);
+    settings.short_attempts = 1;
+    settings.attempts = 1;
+    Station higher{CallControl(settings), wire::hashCallsign(settings.me)};
+    Station lower = stationOf("W1AW", 4);
+    CHECK(higher.hash.value > lower.hash.value);
+    CHECK(higher.control.call(callsignOf("W1AW"), 0x1234));
+    const auto first = beforeCrossing(higher, lower, frame_three);
+    CHECK(lower.control.call(settings.me, 0x5678));
+    const auto crossing =
+        lower.transmit(first.end + kReplySlack / 2, higher.hash).value_or(OnAir{});
+    CHECK(crossing.decoded && std::holds_alternative<wire::Connect>(crossing.frame.body));
+    CHECK(crossing.start >= higher.ready);
+    higher.control.advance(crossing.start);
+    CHECK(!higher.control.nextJob() && higher.control.state() == CallState::Calling);
+    higher.control.heard(heardOf(crossing));
+    CHECK(higher.control.state() == CallState::Calling && !higher.control.takeSetup());
+    CHECK(higher.control.acceptance() == Acceptance::FromPeer &&
+          higher.control.peer() == lower.hash);
+    CHECK(!higher.control.answerWindow() && !higher.control.acceptanceCode());
+    CHECK(higher.control.keys().callee == lower.control.keys().own);
+
+    const auto full = nextFrame(higher, crossing.end, lower.hash);
+    CHECK(full && full->decoded && full->start >= crossing.end + kDeafAfter + kReplyGuard);
+    if (!full) return;
+    const auto* request = std::get_if<wire::Connect>(&full->frame.body);
+    CHECK(request && request->caller == settings.me && request->payload_bytes == 0x1234);
+    CHECK(full->frame.seq == higher.control.callSeq());
+    if (frame_three) CHECK(full->frame.seq != first.frame.seq);
+    lower.control.heard(heardOf(*full));
+    const auto lost = lower.transmit(full->end, higher.hash).value_or(OnAir{});
+    CHECK(lost.decoded && std::holds_alternative<wire::ConnectAck>(lost.frame.body));
+    CHECK(lost.frame.seq == full->frame.seq);
+    CHECK(!nextFrame(higher, lost.end, lower.hash));
+    CHECK(higher.control.state() == CallState::Idle && !higher.control.takeSetup());
+    CHECK((eventsOf(higher.control) ==
+           std::vector{CallEventKind::Calling, CallEventKind::CallFailed}));
+}
+
+}  // namespace
+
+ULTRA_TEST(aFullCallCrossingTheSignatureRetiresTheShortAttempt) {
+    crossedShortAttempt(false);
+}
+
+ULTRA_TEST(aFullCallCrossingFrameThreeRetiresTheShortAnswer) {
+    crossedShortAttempt(true);
 }
 
 ULTRA_TEST(aConnectStartedPastTheEnvelopeMissedOurs) {

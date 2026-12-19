@@ -17,6 +17,41 @@ namespace ultra::session {
 
 using namespace harness;
 
+// The lower station's Connect finishes while our signature is queued or already
+// taken. A late report must protect the answer turn without reopening the signature.
+ULTRA_TEST(aCrossedFullCallRetiresEvenAnUnreportedSignature) {
+    for (const bool taken : {false, true}) {
+        Station higher = shortStation("W1AW", 1);
+        Station lower = stationOf("VE2ABC", 2);
+        CHECK(higher.hash.value > lower.hash.value);
+        CHECK(lower.control.call(callsignOf("W1AW")));
+        const auto crossing = lower.transmit(0, higher.hash).value_or(OnAir{});
+        CHECK(crossing.decoded);
+        CHECK(higher.control.call(callsignOf("VE2ABC")));
+        const auto signature = higher.control.nextJob();
+        CHECK(signature && signature->kind == ControlJob::CallSignature);
+        SampleTime after = crossing.end;
+        if (taken) {
+            const auto job = higher.control.takeJob();
+            CHECK(job);
+            if (!job) return;
+            after = airOf(*job, crossing.end, wire::publicKey()).end;
+        }
+        higher.control.heard(heardOf(crossing));
+        if (taken) higher.control.sent(Sent{after, after + kDeafAfter});
+        CHECK(!higher.control.answerWindow() && !higher.control.acceptanceCode());
+        const auto full = higher.control.nextJob();
+        CHECK(full && full->kind == ControlJob::Connect);
+        const auto due = higher.control.nextJobAt();
+        CHECK(due && *due >= after + kDeafAfter + kReplyGuard);
+        if (taken) CHECK(due && *due > after + kDeafAfter + kReplySlack);
+        const auto request = higher.transmit(after, lower.hash);
+        CHECK(request && request->decoded &&
+              std::holds_alternative<wire::Connect>(request->frame.body));
+        CHECK(!higher.control.nextJob());
+    }
+}
+
 ULTRA_TEST(aStaleReportChangesNothing) {
     // B answers A, hangs up before the answer's report, then answers C: A's late report must not
     // connect B to C. The answer to A was on the air, so A gets its Disconnect first.

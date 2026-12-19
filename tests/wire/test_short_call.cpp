@@ -168,7 +168,10 @@ ULTRA_TEST(aShortReplyPinsOnlyEightyEightBits) {
     Content mask{};
     std::fill_n(mask.begin(), 9, std::uint8_t{0xff});
     mask[14] = mask[15] = 0xff;
-    const KnownBits known = knownBlock(packed(kAnswer), mask, controlKey(kAnswer, calleeKey()));
+    const auto hint = knownShortConnectAck(kSeq, kAnswerer, kCaller, calleeKey());
+    CHECK(hint);
+    if (!hint) return;
+    const KnownBits& known = *hint;
     Block expected{};
     std::copy(mask.begin(), mask.end(), expected.begin());
     const Block values{0x58, 0xc3, 0xbc, 0x63, 0xbb, 0xe8, 0xf8, 0x28,
@@ -192,6 +195,35 @@ ULTRA_TEST(aShortReplyPinsOnlyEightyEightBits) {
     auto echo = kAnswer;
     std::swap(echo.from, echo.to);
     CHECK(!agrees(known, echo));
+}
+
+ULTRA_TEST(aZeroSequenceStillPinsTheShortAnswersWhitenedPadding) {
+    // Independently sealed with whitening_reference.py. Changing the sequence changes
+    // the body stream even though both padding bytes are still zero before whitening.
+    constexpr Block kSealed{0x58, 0xc2, 0xbe, 0x63, 0xbb, 0xe8, 0xf8, 0x28, 0xf1, 0x02,
+                            0xc6, 0x27, 0x5b, 0x39, 0x09, 0xf8, 0xb3, 0xb0, 0x89, 0xb0};
+    const ControlFrame answer{
+        0, kAnswerer, kCaller,
+        ShortConnectAck{RungCode{13}, 70, 43.75F, ChannelVerdict::FastFading, 2550}};
+    checkVector(answer, 0x828c0fbbU,
+                {0x0b, 0, 0, 0xef, 0xfa, 0xa8, 0xb4, 0xdc, 0x2c, 13, 70, 255, 3, 255, 0, 0},
+                kSealed);
+    const auto hint = knownShortConnectAck(0, kAnswerer, kCaller, calleeKey());
+    CHECK(hint && agrees(*hint, answer) && !agrees(*hint, kAnswer));
+    if (!hint) return;
+    for (std::size_t i = 0; i < kSealed.size(); ++i) {
+        const bool pinned = i < 9 || i == 14 || i == 15;
+        CHECK(hint->mask.at(i) == (pinned ? 0xff : 0));
+        CHECK(hint->values.at(i) == (pinned ? kSealed[i] : 0));
+    }
+}
+
+ULTRA_TEST(aShortReplyHintRequiresTwoDistinctUnicastAddresses) {
+    for (const auto invalid : {kNoStation, kEveryStation, StationHash{0x1000000}}) {
+        CHECK(!knownShortConnectAck(kSeq, invalid, kCaller, calleeKey()));
+        CHECK(!knownShortConnectAck(kSeq, kAnswerer, invalid, calleeKey()));
+    }
+    CHECK(!knownShortConnectAck(kSeq, kCaller, kCaller, calleeKey()));
 }
 
 // A sealed short call opens to the frame it carries; a block of another size opens to nothing,
