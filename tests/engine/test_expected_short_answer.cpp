@@ -1,10 +1,10 @@
 // A caller waiting for frame 4 must distinguish the actual answer from a
 // different station's reply at the very code the caller expects.
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <utility>
+#include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -13,7 +13,10 @@
 #include "engine/station_impl.hpp"
 #include "engine/station_settings.hpp"
 #include "rx/air.hpp"
+#include "rx/decode_work.hpp"
 #include "rx/robust_receiver.hpp"
+#include "session/control_check.hpp"
+#include "station_pair.hpp"
 #include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/robust_frame.hpp"
@@ -55,9 +58,10 @@ rx::test::Transmission answer(const tx::ShortCallCode& code, const wire::Callsig
     return sent;
 }
 
-// Isolate the short exchange. Both short codes are in the search and the
-// recording includes enough trailing noise to try the longer one on a miss.
-std::vector<rx::RxEvent> listen(const tx::ShortCallCode& code, const rx::test::Heard& heard) {
+enum class Verdict : std::uint8_t { Current, Reject };
+
+std::vector<rx::RxEvent> listen(const tx::ShortCallCode& code, const rx::test::Heard& heard,
+                                Verdict verdict) {
     StationSettings settings{};
     settings.decode_costs = kSlowestStationDecodeCosts;
     settings.decode_bound = settings.decode_costs.ofdm.read;
@@ -66,51 +70,54 @@ std::vector<rx::RxEvent> listen(const tx::ShortCallCode& code, const rx::test::H
                                     .call_seq = kSeq,
                                     .short_code = code.choice,
                                     .keys = {wire::callsignKey(kCaller), wire::callsignKey(kPeer)}};
-    auto expected = callExpectation(request, {wire::hashCallsign(kCaller), readBudget(settings)});
-    const auto shapes = shortCallShapes();
-    rx::RobustReceiver receiver(sync::kWideChirp, shapes, expected.accepts,
-                                shortCallReportLag(settings));
-    receiver.setExpectation(std::move(expected), request.from);
+    const auto me = wire::hashCallsign(kCaller);
+    const auto shapes = stationShapes();
+    rx::RobustReceiver receiver(
+        sync::kWideChirp, shapes,
+        session::ControlCheck(session::Acceptance::None, me, me, std::nullopt, {}),
+        shortCallReportLag(settings));
+    applyAcceptance(receiver, request, {me, readBudget(settings)});
     std::vector<rx::RxEvent> events;
-    receiver.push(heard.audio, events);
-    // A lone spread control has no earlier copy, alternate CFO read or demapping passes.
-    // Trying another shape costs a read. Knowing the answer's head costs no extra decode.
-    CHECK(receiver.work().reads == receiver.work().candidates && receiver.work().rereads == 0);
+    rx::DecodeWork work{};
+    constexpr auto kPeriod = station_pair::kPeriod;
+    for (std::size_t end = kPeriod; end <= heard.audio.size(); end += kPeriod) {
+        receiver.push(std::span(heard.audio).subspan(end - kPeriod, kPeriod), events);
+        work += receiver.work();
+    }
+    // The trailing second admits both short codes but ends before R3. A miss
+    // still awaits longer shapes, so count the reads without flushing the stream.
+    std::size_t tried = 0;
+    for (const auto& choice : tx::kShortCallCodes)
+        if (verdict == Verdict::Reject || choice.spec.air_bits <= code.spec.air_bits) ++tried;
+    CHECK(work.chirps == 1 && work.signatures.empty());
+    CHECK(work.candidates == tried && work.reads == tried && work.rereads == 0);
     return events;
 }
-
-enum class Verdict : std::uint8_t { Current, Stale, Reject };
 
 void checkAnswer(const tx::ShortCallCode& code, const rx::test::Transmission& sent, Verdict verdict,
                  double gain_db = 0.0) {
     const auto heard = rx::test::overTheAir(
         sent.audio, {.snr_db = 30.0, .dial_offset_hz = 37.0, .rx_gain_db = gain_db, .seed = 1});
-    const auto events = listen(code, heard);
+    const auto events = listen(code, heard, verdict);
     const auto score = rx::test::score(sent, heard.delay, events);
     CHECK(score.unmatched == 0 && score.joined == 0);
-    if (verdict == Verdict::Current) CHECK(score.decoded == 1);
-    if (verdict == Verdict::Reject) CHECK(score.decoded == 0);
-    // A negative control counts only if the receiver tried the named code.
-    bool tried = false;
+    if (verdict == Verdict::Reject) {
+        CHECK(events.empty());
+        return;
+    }
+    CHECK(score.decoded == 1 && events.size() == 1);
     for (const auto& event : events) {
-        if (event.kind == rx::RxEventKind::FrameFailed) {
-            tried |= std::ranges::any_of(event.tried,
-                                         [&](const auto& s) { return s.code == code.spec; });
-            continue;
-        }
-        tried |= event.code == code.spec;
+        CHECK(event.code == code.spec);
         const auto frame = decodedControl(event);
         CHECK(frame.has_value());
         if (!frame) continue;
         CHECK(frame->from == wire::hashCallsign(kPeer) && frame->to == wire::hashCallsign(kCaller));
-        // A real stale answer may decode, but only with its own sequence.
-        CHECK(frame->seq == (verdict == Verdict::Stale ? kSeq - 1 : kSeq));
+        CHECK(frame->seq == kSeq);
         const auto* ack = std::get_if<wire::ShortConnectAck>(&frame->body);
         CHECK(ack && ack->rung == kReply.rung && ack->codewords == kReply.codewords &&
               ack->selection_snr_db == kReply.selection_snr_db && ack->channel == kReply.channel &&
               ack->deaf_after_ms == kReply.deaf_after_ms);
     }
-    CHECK(tried);
 }
 
 }  // namespace
@@ -127,7 +134,7 @@ ULTRA_TEST(anExpectedShortAnswerCannotReplaceAnotherStationsReply) {
     CHECK(wire::hashCallsign(kTwin) == wire::hashCallsign(kPeer));
     CHECK(wire::callsignKey(kTwin) != wire::callsignKey(kPeer));
     for (const auto& code : tx::kShortCallCodes) {
-        checkAnswer(code, answer(code, kPeer, kCaller, kSeq - 1), Verdict::Stale);
+        checkAnswer(code, answer(code, kPeer, kCaller, kSeq - 1), Verdict::Reject);
         checkAnswer(code, answer(code, kTwin, kCaller, kSeq), Verdict::Reject);
         checkAnswer(code, answer(code, kOther, kCaller, kSeq), Verdict::Reject);
         checkAnswer(code, answer(code, kPeer, kOther, kSeq), Verdict::Reject);

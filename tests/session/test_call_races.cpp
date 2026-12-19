@@ -10,12 +10,121 @@
 #include "base/sample_time.hpp"
 #include "call_harness.hpp"
 #include "check.hpp"
+#include "link/turn_timing.hpp"
 #include "session/call_control.hpp"
 #include "wire/field_widths.hpp"
 
 namespace ultra::session {
 
 using namespace harness;
+
+namespace {
+
+ShortExchange queuedRequest(Station& caller, Station& peer) {
+    peer.control.takeCalls(true);
+    CHECK(caller.control.call(callsignOf("W1AW")));
+    ShortExchange x;
+    x.call = caller.transmit(0, peer.hash).value_or(OnAir{});
+    CHECK(hearSignature(peer.control, x.call, wire::SignatureKind::Call, peer.hash, kFrame3));
+    x.answer = peer.transmit(x.call.end, wire::kNoStation).value_or(OnAir{});
+    caller.control.advance(x.answer.start);
+    CHECK(hearSignature(caller.control, x.answer, wire::SignatureKind::Answer, peer.hash, kFrame4));
+    return x;
+}
+
+// The peer hears the whole request at its actual start. Delay only the caller's
+// playout report so session can see the two notifications in either order.
+ShortExchange unreportedRequest(Station& caller, Station& peer) {
+    auto x = queuedRequest(caller, peer);
+    const auto job = caller.control.takeJob();
+    CHECK(job && caller.control.acceptanceCode() == kFrame4);
+    if (!job) return x;
+    const auto key = wire::callPairKey(caller.hash, peer.hash, caller.control.keys().callee);
+    x.request = airOf(*job, job->not_before, key);
+    CHECK(x.request.decoded && std::holds_alternative<wire::ShortConnect>(x.request.frame.body));
+    caller.ready = x.request.end + caller.deaf_after;
+    peer.control.heard(heardOf(x.request));
+    x.accept = peer.transmit(x.request.end, caller.hash).value_or(OnAir{});
+    CHECK(x.accept.decoded && std::holds_alternative<wire::ShortConnectAck>(x.accept.frame.body));
+    CHECK(x.accept.frame.seq == x.request.frame.seq && x.accept.start >= caller.ready);
+    return x;
+}
+
+}  // namespace
+
+ULTRA_TEST(aShortAnswerAndItsRequestReportConnectOnceInEitherOrder) {
+    for (const bool report_first : {true, false}) {
+        Station caller = shortStation("VE2ABC", 1);
+        Station peer = shortStation("W1AW", 2);
+        const auto x = unreportedRequest(caller, peer);
+        const Sent report{x.request.end, caller.ready, true, x.request.end};
+        if (report_first) caller.control.sent(report);
+        caller.control.advance(x.accept.start);
+        caller.control.heard(heardOf(x.accept));
+        const auto generation = caller.control.setupGeneration();
+        if (!report_first) caller.control.sent(report);
+        caller.control.advance(x.accept.end);  // past the request's reply deadline
+
+        CHECK(caller.control.state() == CallState::Connected && !caller.control.acceptanceCode());
+        CHECK((eventsOf(caller.control) ==
+               std::vector{CallEventKind::Calling, CallEventKind::Connected}));
+        const auto setup = caller.control.takeSetup();
+        CHECK(setup && setup->role == CallRole::Caller && setup->peer == peer.hash &&
+              setup->seq == x.request.frame.seq && setup->peer_frame_start == x.accept.start);
+        CHECK(setup && setup->generation == caller.control.setupGeneration());
+        CHECK(!generation || generation == caller.control.setupGeneration());
+        CHECK(!caller.control.takeSetup());
+        const auto free = link::replyNotBefore(x.accept.end, peer.deaf_after);
+        CHECK(setup && setup->peer_free_at == free && caller.control.peerFreeAt() == free);
+        // The answer accounts for this turn. No wait for a second possible answer.
+        CHECK(caller.control.nextJobAt() == free);
+        const auto ident = caller.transmit(x.accept.end, peer.hash);
+        CHECK(ident && ident->decoded && ident->start == free &&
+              std::holds_alternative<wire::Ident>(ident->frame.body));
+        CHECK(!caller.control.nextJob());
+    }
+}
+
+// The same seed reproduces a prior exchange's sequence. Its genuine frame 4
+// matches every field, but this caller's frame 3 is still revocable.
+ULTRA_TEST(aShortAnswerCannotConnectBeforeTheRequestIsTaken) {
+    Station previous = shortStation("VE2ABC", 1);
+    Station answerer = shortStation("W1AW", 2);
+    const auto prior = unreportedRequest(previous, answerer);
+    Station caller = shortStation("VE2ABC", 1);
+    Station peer = shortStation("W1AW", 2);
+    const auto current = queuedRequest(caller, peer);
+    CHECK(current.answer.air == prior.answer.air);
+    CHECK(caller.control.callSeq() == prior.accept.frame.seq);
+    CHECK(prior.accept.frame.from == peer.hash && prior.accept.frame.to == caller.hash);
+    const auto due = caller.control.nextJobAt();
+    CHECK(due);
+    caller.control.heard(heardOf(prior.accept));
+    CHECK(caller.control.state() == CallState::Calling);
+    CHECK(!caller.control.setupGeneration() && !caller.control.takeSetup());
+    CHECK(caller.control.nextJobAt() == due);
+    const auto job = caller.control.nextJob();
+    CHECK(job && job->kind == ControlJob::ShortConnect && job->code == kFrame3);
+    const auto sent = caller.transmit(prior.accept.end, peer.hash);
+    CHECK(sent && sent->decoded && sent->air == prior.request.air);
+    CHECK(caller.control.state() == CallState::Calling && !caller.control.takeSetup());
+    CHECK((eventsOf(caller.control) == std::vector{CallEventKind::Calling}));
+}
+
+ULTRA_TEST(aLateRequestReportCannotValidateAStaleShortAnswer) {
+    Station caller = shortStation("VE2ABC", 1);
+    Station peer = shortStation("W1AW", 2);
+    const auto x = unreportedRequest(caller, peer);
+    auto stale = heardOf(x.accept);
+    stale.frame.seq ^= 1;
+    caller.control.heard(stale);
+    caller.control.sent(Sent{x.request.end, caller.ready, true, x.request.end});
+    CHECK(caller.control.state() == CallState::Calling && !caller.control.takeSetup());
+    const auto full = nextFrame(caller, x.accept.end, peer.hash);
+    CHECK(full && full->decoded && std::holds_alternative<wire::Connect>(full->frame.body));
+    CHECK(full && full->frame.seq != x.request.frame.seq && !caller.control.acceptanceCode());
+    CHECK((eventsOf(caller.control) == std::vector{CallEventKind::Calling}));
+}
 
 // The lower station's Connect finishes while our signature is queued or already
 // taken. A late report must protect the answer turn without reopening the signature.

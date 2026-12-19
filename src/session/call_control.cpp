@@ -188,7 +188,7 @@ void CallControl::onConnect(const Heard& heard) {
     // Both called each other: the lower hash answers, the higher waits for that answer.
     const bool calling_peer = state_ == CallState::Calling && from_peer;
     const bool crossed = calling_peer && me_.value < peer_.value;
-    if (calling_peer && !crossed) {
+    if (calling_peer && (!crossed || !canAnswerCrossed(heard))) {
         waitForCrossedAnswer(heard);
         return;
     }

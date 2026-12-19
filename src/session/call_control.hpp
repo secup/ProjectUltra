@@ -264,11 +264,13 @@ class CallControl {
     struct Taken {
         ControlJob kind;
         std::uint32_t exchange;
+        bool answered = false;  // frame 4 reached control ahead of frame 3's report
     };
 
     void endExchange();
     void sendConnect(SampleTime not_before);
     void onConnect(const Heard& heard);
+    bool canAnswerCrossed(const Heard& heard) const;
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();

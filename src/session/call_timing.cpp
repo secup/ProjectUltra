@@ -2,6 +2,7 @@
 // (link/turn_timing.hpp's rules at the session's frames).
 
 #include <algorithm>
+#include <variant>
 
 #include "link/turn_timing.hpp"
 #include "session/call_control.hpp"
@@ -41,6 +42,22 @@ SampleTime CallControl::calleeIdentOver(SampleTime answer_end, SampleTime deaf_a
 void CallControl::leaveReplyTurn() {
     if (deadline_) holdJobsUntil(missedAnswerOver(*deadline_));
     holdJobsUntil(callee_ident_until_);
+}
+
+// A crossed caller may still owe a different short callee time to identify.
+// The radio can need all the reply slack after not_before. Do not queue an
+// answer that would spend some of it waiting for the old turn to end.
+bool CallControl::canAnswerCrossed(const Heard& heard) const {
+    const auto deaf = std::get<wire::Connect>(heard.frame.body).deaf_after_ms;
+    const auto due = link::replyNotBefore(heard.start + heard.samples, samplesFromMs(deaf));
+    if (air_free_at_ > due || callee_ident_until_ > due) return false;
+    if (short_ != ShortStep::None && deadline_ && missedAnswerOver(*deadline_) > due) return false;
+    // An outstanding short report can put that limit later still, even after a redial.
+    return std::ranges::none_of(taken_, [](const Taken& job) {
+        return !job.answered &&
+               (job.kind == ControlJob::CallSignature || job.kind == ControlJob::AnswerSignature ||
+                job.kind == ControlJob::ShortConnect);
+    });
 }
 
 SampleTime CallControl::exchangeSamples() const {

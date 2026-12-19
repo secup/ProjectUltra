@@ -135,6 +135,15 @@ void CallControl::onShortConnect(const Heard& heard) {
 void CallControl::onShortConnectAck(const Heard& heard) {
     const wire::ControlFrame& frame = heard.frame;
     if (short_ != ShortStep::Requesting || frame.from != peer_ || frame.seq != seq_) return;
+    // The answer signature chose a code, but a queued frame 3 cannot have a reply.
+    // Its report opens the deadline. Until then only a taken request can be answered.
+    if (!deadline_) {
+        const auto request = std::ranges::find_if(taken_, [this](const Taken& job) {
+            return job.kind == ControlJob::ShortConnect && job.exchange == exchange_;
+        });
+        if (request == taken_.end()) return;
+        request->answered = true;
+    }
     const auto& ack = std::get<wire::ShortConnectAck>(frame.body);
     const std::optional<wire::ControlCode> frame4_code = short_code_;
     const auto bytes = shortPayloadBytes();
@@ -171,6 +180,8 @@ void CallControl::endShort() {
 // A short frame's report opens the wait for the peer's reply: it starts by the class (a
 // signature's) or the announced deaf-after (frame 3's) past our frame's end, 2 G + slack at most.
 void CallControl::shortSent(const Taken& taken, const Sent& sent) {
+    // sent() still accounts for identification. The actual answer already set peer_free_at_.
+    if (taken.answered) return;
     const ControlJob kind = taken.kind;
     const bool signature = kind == ControlJob::CallSignature || kind == ControlJob::AnswerSignature;
     const SampleTime announced = signature ? classSamples(deafClass()) : announced_;

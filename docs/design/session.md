@@ -243,6 +243,13 @@ window and clears the expected short code. A late playout report still reserves 
 reply turn and possible closing Ident. The full Connect carries the original payload count
 under a fresh sequence. Only the full retry limit now applies.
 
+The lower hash can answer a crossing only if the reply turn is free. A short
+callee may still have to identify, even when the caller hears a full Connect
+from the same address. A short report still due can extend that reservation.
+If the turn is uncertain or held past the ordinary reply start, leave the full
+reply allowance intact. Withhold the answer and continue as a caller under
+the same rules as the higher hash. A later Connect is considered afresh.
+
 Crossed calls: on hearing the lower's Connect, the higher drops any Connect of its own still
 queued (an untaken one gives its attempt back) and cancels a pending retry. Then:
 - **The lower could have heard ours** - its Connect started no later than `G + L` after our latest
@@ -323,6 +330,12 @@ link, not a gate on the default.
    pick (`connectRung`, rate's `connectPick` on frame 3's chirp SNR) within the ShortConnect's
    mask, which offers every rung's waveform as the Connect does. A short call starts its DATA on
    OFDM when the reading allows it. Both are connected.
+
+The caller can accept frame 4 only after taking frame 3 for transmission. If the
+answer arrives before the local playout report, record it on that outstanding
+request. Its report still accounts for identification. The answer supplies the
+peer's actual recovery time, so the report adds no wait for a missed answer.
+An abandoned request with no answer retains the ordinary guard for a late report.
 
 The callee waits for frame 3 from any caller and still takes a full Connect. A callee that never
 receives frame 3 returns to Idle and identifies to every station. Before retry or fallback the
