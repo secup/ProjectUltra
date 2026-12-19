@@ -570,6 +570,10 @@ add_test(NAME transfer_sweep_paired_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
 add_test(NAME transfer_sweep_window_study
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_window_study.py)
+foreach(study IN ITEMS s5a s5a_report)
+  add_test(NAME transfer_sweep_${study}
+           COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_${study}.py)
+endforeach()
 # The Pi render timing's merge refuses an incomplete run (docs/study/pi_timing, Codex on #351).
 add_test(NAME pi_render_merge
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/docs/study/pi_timing/render/test_merge.py)
