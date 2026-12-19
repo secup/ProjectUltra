@@ -226,21 +226,21 @@ ULTRA_TEST(onlyAWholeBurstOffersItsRemainingCardTime) {
     const auto job = ofdmJob(RungCode{5}, 2, 23);
     tx::OfdmRenderCache cache(kPeak);
     tx::OfdmJobFeed feed(job, cache);
-    constexpr SampleTime start = 5 * kSecond;
-    constexpr std::size_t lead = 2400;
-    audio::KeyDownAudio audio(feed.samples() + lead);
-    const auto until = start + static_cast<SampleTime>(audio.capacity()) - kMargin;
-    CHECK(audio.append(std::vector<float>(lead)));
-    auto timing = timingOf(start, kFrameBound + kPeriod);
-    timing.lead_in = lead;
+    constexpr SampleTime kStart = 5 * kSecond;
+    constexpr std::size_t kLead = 2400;
+    audio::KeyDownAudio audio(feed.samples() + kLead);
+    const auto until = kStart + static_cast<SampleTime>(audio.capacity()) - kMargin;
+    CHECK(audio.append(std::vector<float>(kLead)));
+    auto timing = timingOf(kStart, kFrameBound + kPeriod);
+    timing.lead_in = kLead;
     BurstPump pump(std::move(feed), &audio, timing, nullptr);
     pump.commit();
-    for (SampleTime now = 0; !pump.done() && now < start; now += kPeriod) {
+    for (SampleTime now = 0; !pump.done() && now < kStart; now += kPeriod) {
         CHECK(!pump.aheadTime(now));
         pump.pump(now);
     }
     const auto room = pump.aheadTime(0);
-    CHECK(room && room->from == start + static_cast<SampleTime>(lead) && room->until == until);
+    CHECK(room && room->from == kStart + static_cast<SampleTime>(kLead) && room->until == until);
     CHECK(room && room->frame_bound == timing.frame_cost);
     const auto later = pump.aheadTime(until - 1);
     CHECK(later && later->from == until - 1 && !pump.aheadTime(until));
