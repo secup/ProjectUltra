@@ -210,6 +210,12 @@ def call_values(call, summary):
     size = int(call["delivered_bytes"])
     require(size in (0, int(summary["file_bytes"])), "invalid delivery size or partial file")
     require(math.isfinite(seconds) and seconds > 0, "invalid duration")
+    # The deadline is a positive signed 64-bit SampleTime on the air clock. The sweep
+    # writes 17 digits, so compare seconds directly, preserving fractional card edges.
+    limit = summary.get("timeout_samples", "")
+    require(len(limit) <= 19 and positive(limit) and not limit.startswith("0") and
+            int(limit) < 1 << 63, "invalid timeout_samples")
+    require(seconds <= float(limit) / 48000, f"elapsed_s past deadline at seed {call['seed']}")
     if call["connect_s"] == "":
         require(size == 0, "missing connect_s for delivery")
     else:

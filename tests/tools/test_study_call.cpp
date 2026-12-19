@@ -16,6 +16,7 @@
 #include "transfer_sweep/run.hpp"
 #include "transfer_sweep/scene.hpp"
 #include "transfer_sweep/study.hpp"
+#include "transfer_sweep/trial_events.hpp"
 #include "tx/control_tx.hpp"
 #include "wire/station.hpp"
 
@@ -125,6 +126,25 @@ struct CleanCall {
 };
 
 }  // namespace
+
+ULTRA_TEST(theLastCallbackHasNoGracePeriod) {
+    TrialEvents records;
+    // At +50 ppm, air sample 20,000 is card sample 20,001. One air sample
+    // earlier, the card is still a fraction of a sample short of 20,000.
+    CHECK(records.record(event(Kind::FileSent, 20'001), 20'000, 50.0));
+    CHECK(!records.record(event(Kind::FileSent, 20'000), 19'999, 50.0));
+    CHECK(!records.record(event(Kind::TransferFailed, 20'002), 20'000, 50.0));
+    CHECK(!records.record(event(Kind::Disconnected, 20'002), 20'000, 50.0));
+    CHECK(records.record(event(Kind::FrameSent, 20'002), 20'000, 50.0));
+}
+
+ULTRA_TEST(aCoincidentCardEdgeReportsTheExactAirDeadline) {
+    // Seven samples of slip over 140,000 samples at -50 ppm.
+    const double limit = airSeconds(140'000, 0.0);
+    CHECK(airSeconds(139'993, -50.0) == limit);
+    CHECK(airSeconds(139'992, -50.0) < limit);
+    CHECK(airSeconds(139'994, -50.0) > limit);
+}
 
 ULTRA_TEST(theSceneCallsignsHashApartButTheSharedOne) {
     std::set<std::uint32_t> hashes;

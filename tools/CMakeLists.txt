@@ -551,6 +551,7 @@ add_test(NAME transfer_sweep_accounting COMMAND test_transfer_sweep --shard 0/1)
 set_tests_properties(transfer_sweep_accounting PROPERTIES PROCESSORS 5 TIMEOUT 60)
 
 set(sweep_isolated theFileGoesFromBToAWhenBSends aWholeCallTracksTheShortHandshakeAndItsFallback
+                   onlyVerdictsThroughTheLastAirSampleCount
                    aShortCallAuditsTheWeatherBulletinAndItsRawControl
                    aScriptedClimbReachesTheReceiverWhenBSends theHoldArmsFirstAckCommandsNothing
                    aStoppedBurstKeepsItsSequenceNumbersAcrossARecut)

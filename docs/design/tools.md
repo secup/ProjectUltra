@@ -962,7 +962,13 @@ effect must come from the call trace.
   exactly on its delivered calls, above zero and at most the elapsed time; older tables
   have no column.
   Each file counts once on whole delivery. Count
-  through both verdicts on the air clock or charge the timeout. A handshake
+  through both verdicts on the air clock or charge the timeout. The last
+  callback can run past the air limit. Count a verdict only if the card
+  reaches its stamp by the last air sample, inclusive (`airEdge`). Match
+  each taken file to its receipt in queue order before dropping late copies.
+  Keep key-down reports for the trace check even when they finish later.
+  At a coincident edge both clocks report the same seconds. Preserve
+  fractional card times at other edges. A handshake
   failure ends the call at the caller's failure. A peer that never accepted
   DATA can disconnect without a transfer verdict. Count that disconnect as
   the peer's end and still wait for the sender. The trace tests subtract
@@ -1011,6 +1017,11 @@ timeout, then the pooled rate and failed airtime against individual calls.
 
 For a paired comparison run
 `python tests/tools/paired_calls.py HOLD_DIRECTORY COMMANDS_DIRECTORY NEW_DIRECTORY`.
+For every success and failure require `0 < elapsed_s <= timeout_samples / 48000`.
+Read the limit as a positive decimal `SampleTime` without leading zeros.
+Compare the recorded 17-digit seconds directly on the air clock, with no
+extra clock correction or sample tolerance.
+
 Check each call against its declared first rung, including timeouts. A nonempty
 `sent_rungs` must include that rung exactly once with a positive count. The list
 is sorted by rung, so it can disprove a declared start but cannot establish the

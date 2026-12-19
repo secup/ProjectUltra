@@ -120,6 +120,39 @@ void checkClimb(std::span<const Record> log, std::string_view path) {
 
 }  // namespace
 
+// A card serves complete callbacks even at the last air sample. Replay one clean call
+// up to a verdict and up to the preceding sample. Only the former earns that verdict.
+ULTRA_ISOLATED_TEST(onlyVerdictsThroughTheLastAirSampleCount) {
+    if (skipLiveCall()) return;
+    TransferCell cell;
+    cell.file_bytes = 256;
+    cell.first_rung = kNoRung;
+    cell.paths[0].snr_db = cell.paths[1].snr_db = 20;
+    cell.radios.clock_ppm = 0.0;
+    cell.short_attempts = {1, 1};
+    cell.timeout_s = 130;
+    const auto whole = runTransfer(cell, 1001);
+    CHECK(whole.delivered && whole.received_s < whole.sent_s);
+    if (!whole.delivered || whole.received_s >= whole.sent_s) return;
+    const auto through = [&cell](SampleTime limit) {
+        cell.timeout_s = airSeconds(limit, 0.0);
+        return runTransfer(cell, 1001);
+    };
+    const SampleTime receipt = samplesOf(whole.received_s);
+    const SampleTime confirmation = samplesOf(whole.sent_s);
+    const auto early = through(receipt - 1);
+    CHECK(!early.receiver_received && !early.file_matches && early.received_s == 0.0);
+    CHECK(early.calls.size() == 1 && !early.calls.front().delivered_once);
+    CHECK(early.elapsed_s == airSeconds(receipt - 1, 0.0));
+    const auto pending = through(confirmation - 1);
+    CHECK(pending.receiver_received && pending.file_matches);
+    CHECK(!pending.sender_sent && pending.sent_s == 0.0 && !pending.delivered);
+    CHECK(pending.elapsed_s == airSeconds(confirmation - 1, 0.0));
+    CHECK(goodputBps(pending, cell.file_bytes) == 0.0);
+    const auto exact = through(confirmation);
+    CHECK(exact.delivered && exact.elapsed_s == whole.sent_s);
+}
+
 ULTRA_ISOLATED_TEST(aShortCallAuditsTheWeatherBulletinAndItsRawControl) {
     if (skipLiveCall()) return;
     checkShortDelivery(bulletin, true);

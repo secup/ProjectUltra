@@ -432,7 +432,8 @@ class PairedCalls(unittest.TestCase):
                     if name == "summary.csv":
                         row["timeout_samples"] = 96001  # needs the third second too
                     else:
-                        row["level_trace"] = "0:2 1:3 2:4 3:5"
+                        row.update(level_trace="0:2 1:3 2:4 3:5", elapsed_s=2,
+                                   transfer_s=1 if row["transfer_s"] else "")
                 write(arm / name, data)
         path = self.b / "calls.csv"
         data = read(path)
@@ -574,4 +575,6 @@ class PairedCalls(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(PROGRAM.resolve().parent))
+    from test_paired_deadlines import PairedDeadlines  # noqa: F401
     unittest.main()

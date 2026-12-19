@@ -22,6 +22,7 @@
 #include "session/call_control.hpp"
 #include "sim/air.hpp"
 #include "sim/card.hpp"
+#include "transfer_sweep/trial_events.hpp"
 #include "transfer_sweep/write_timeline.hpp"
 #include "wire/station.hpp"
 
@@ -54,19 +55,18 @@ struct End {
     int ack_late = 0;  // nothing decoded in a window set too late to search (start 0): a fault
     SampleTime last_answered_at = -1;
     int keydowns_since_answered = 0;
-    std::vector<SampleTime> unanswered;        // decoded words that answered nothing: their starts
-    std::vector<engine::StationEvent> events;  // every one, in poll order (the study's calls)
-    std::vector<engine::CallTrace> traces;     // the station's call trace, in order
+    std::vector<SampleTime> unanswered;  // decoded words that answered nothing: their starts
+    TrialEvents scored;
+    std::vector<engine::CallTrace> traces;  // the station's call trace, in order
 
-    void take(engine::StationCore& core, char station, std::vector<Record>* log) {
+    void take(engine::StationCore& core, char station, std::vector<Record>* log, SampleTime limit,
+              double clock_ppm) {
         std::array<engine::StationEvent, 16> polled{};
         while (const std::size_t n = core.poll(polled)) {
             for (const engine::StationEvent& event : std::span(polled).first(n)) {
-                // Both the trace and the study omit the receiver's internal work.
-                if (event.kind == engine::StationEventKind::DecodeWork) continue;
+                if (!scored.record(event, limit, clock_ppm)) continue;
                 if (log != nullptr) log->push_back(observe(event, station));
                 file(event);
-                events.push_back(event);
             }
         }
         std::array<engine::CallTrace, 64> records{};
@@ -305,14 +305,13 @@ std::vector<StationRun> stationRuns(SceneStations& scene, std::vector<End>& ends
                                     std::span<const sim::StationConfig> configs) {
     std::vector<StationRun> runs(ends.size());
     for (std::size_t i = 0; i < runs.size(); ++i) {
-        runs[i] = {.hash = wire::hashCallsign(scene.settings[i].callsign),
-                   .short_attempts = scene.settings[i].short_attempts,
-                   .clock_ppm = configs[i].card.clock_ppm,
-                   .played_s = secondsFromSamples(scene.stations[i]->played_samples),
-                   .input_latency = stationKeying(configs[i].keying, configs[i].card).input_latency,
-                   .events = std::move(ends[i].events)};
-        for (std::vector<std::uint8_t> taken; scene.stations[i]->core.takeFile(taken);)
-            runs[i].taken.push_back(taken);
+        runs[i] = {
+            .hash = wire::hashCallsign(scene.settings[i].callsign),
+            .short_attempts = scene.settings[i].short_attempts,
+            .clock_ppm = configs[i].card.clock_ppm,
+            .played_s = secondsFromSamples(scene.stations[i]->played_samples),
+            .input_latency = stationKeying(configs[i].keying, configs[i].card).input_latency};
+        ends[i].scored.finish(scene.stations[i]->core, runs[i]);
     }
     return runs;
 }
@@ -358,7 +357,8 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
     while (air.now() < limit && !settling.over(scene, ends, air.now())) {
         air.run(std::min(kChunk, limit - air.now()));  // never past the timeout
         for (std::size_t i = 0; i < ends.size(); ++i)
-            ends[i].take(on_air.stations[i]->core, kSceneNames.at(i), log);
+            ends[i].take(on_air.stations[i]->core, kSceneNames.at(i), log, limit,
+                         configs[i].card.clock_ppm);
     }
     const std::size_t sender = scene.calls.front().caller;
     const std::size_t receiver = scene.calls.front().callee;
