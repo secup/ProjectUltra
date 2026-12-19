@@ -163,7 +163,7 @@ namespace {
 constexpr RungCode kBatchRung{2};  // Three slots: one gap and two held frames.
 constexpr auto kSaturated = std::numeric_limits<std::uint16_t>::max();
 using Status = link::FileAssembler::Status;
-enum class BatchLoss { None, FirstFrame, Answer };
+enum class BatchLoss : std::uint8_t { None, FirstFrame, Answer };
 
 engine::DataOutcome batchTurn(engine::DataReceiver& receiver, link::ArqSender& sender,
                               SampleTime start, BatchLoss loss) {
@@ -199,11 +199,17 @@ link::PreparedBatch queuedPair(const std::vector<std::uint8_t>& first,
     return queue.take();
 }
 
+// A missing origin can leave a later item staged in an unadopted epoch.
+void checkStagedSuffix(engine::DataReceiver& receiver, SampleTime start, std::uint32_t offset) {
+    const auto block = dataBlock(0, firstPiece(), 1, offset);
+    const auto staged = receiver.event(rung1Event(start, block), kLatency);
+    CHECK(staged.evidence && staged.accepted.empty() && staged.covered.empty());
+    CHECK(receiver.status() == Status::Receiving && receiver.finishBurst().empty());
+}
+
 }  // namespace
 
-// The first item ends on the first full burst boundary past 65,535. A selective ACK
-// beyond it proves more bytes exist, even before ARQ can release them to the parser.
-// A peer hang-up here must still count as an interrupted transfer (engine.md).
+// A selective ACK past the first boundary above 65,535 proves more bytes exist.
 ULTRA_TEST(aHeldSuffixReopensASaturatedBatchBeforeTheGapCloses) {
     auto setup = answererSetup();
     setup.first_rung = kBatchRung;
@@ -252,12 +258,7 @@ ULTRA_TEST(aHeldSuffixReopensASaturatedBatchBeforeTheGapCloses) {
     CHECK(final.size() == 1 && final.front().bytes == second &&
           final.front().end == batch.ends.back());
     CHECK(receiver.status() == Status::Complete && sender.done() && receipts->received() == 2);
-
-    // Losing the next epoch's origin can stage a later piece without accepting it.
-    const auto block = dataBlock(0, firstPiece(), 1, batch.ends.back());
-    const auto staged = receiver.event(rung1Event(start + 4 * span, block), kLatency);
-    CHECK(staged.evidence && staged.accepted.empty() && staged.covered.empty());
-    CHECK(receiver.status() == Status::Receiving && receiver.finishBurst().empty());
+    checkStagedSuffix(receiver, start + 4 * span, batch.ends.back());
 }
 
 // Every expectation a call gives rx carries the station's read budget, on a robust call and an OFDM
