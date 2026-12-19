@@ -36,7 +36,8 @@ def fixture(root, arm, cells=((3, "ab"), (12, "ab"))):
         summary.append(dict(arm=arm, policy=policy, channel="good",
                             trace="station_only", initial_rung=4, file_bytes=16,
                             geometry="wide", peak=0.5, clock_ppm=0, dial_hz=0, keying="ptt",
-                            timeout_samples=9600000, occupied_hz=2765.625, raw_bps=1229,
+                            timeout_samples=9600000, ofdm_window=13, occupied_hz=2765.625,
+                            raw_bps=1229,
                             shannon_bps=4596 if snr == 3 else 11575, first_seed=1001, seeds=9,
                             **cell))
         for seed, seconds in enumerate(SECONDS, 1001):
@@ -44,6 +45,7 @@ def fixture(root, arm, cells=((3, "ab"), (12, "ab"))):
                 seconds = 10  # All A calls in this cell fail.
             calls.append(dict(cell=index, seed=seed, arm=arm, policy=policy, geometry="wide",
                               elapsed_s=seconds, connect_s="" if seconds == 10 else 0.5,
+                              transfer_s="" if seconds == 10 else seconds / 2,
                               sent_rungs="" if seconds == 10 else "4=1",
                               delivered_bytes=0 if seconds == 10 else 16, level_trace="none", **cell))
     write(root / "summary.csv", summary)
@@ -85,6 +87,130 @@ class PairedCalls(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(error, result.stderr)
             self.assertFalse(self.out.exists())
+
+    def test_layouts_must_match_by_seed_even_for_failed_calls(self):
+        a, b = self.a / "calls.csv", self.b / "calls.csv"
+        # A 16-byte source. One seed uses a shorter stream in both directions.
+        def layout(row):
+            if row["seed"] == "1001":
+                return dict(row, stream_bytes=19, header_bytes=12)
+            return dict(row, stream_bytes=24, header_bytes=8)
+        write(a, [layout(r) for r in read(a)])
+        self.compare("different stream layout")
+        original = [layout(r) for r in read(b)]
+        write(b, [dict(r, stream_bytes=20) if r["seed"] == "1001" else r for r in original])
+        self.compare("different stream layout")
+        write(b, original)
+        self.compare()
+
+    def test_partial_layout_impossible_header_or_deflate_tie_is_refused(self):
+        path = self.a / "calls.csv"
+        original = read(path)
+        for stream, header in ((24, None), (24, 12), (12, 12), (22, 8), (20, 9)):
+            with self.subTest(stream=stream, header=header):
+                fields = dict(stream_bytes=stream)
+                if header is not None:
+                    fields["header_bytes"] = header
+                write(path, [dict(r, **fields) for r in original])
+                self.compare("stream layout")
+
+    def attempts(self, root, caller, callee):
+        summary, calls = root / "summary.csv", root / "calls.csv"
+        write(summary, [dict(row, caller_short=caller, callee_short=callee)
+                        for row in read(summary)])
+        write(calls, [dict(row, short_done=int(bool(caller and callee and row["connect_s"])),
+                           fallback=int(bool(caller and not callee))) for row in read(calls)])
+
+    def test_handshake_settings_must_match_by_role(self):
+        self.attempts(self.a, 1, 0)
+        self.attempts(self.b, 0, 1)
+        self.compare("different short attempt counts")
+
+    def test_matched_short_calls_can_have_different_fallback_outcomes(self):
+        for root in (self.a, self.b):
+            self.attempts(root, 1, 1)
+        path = self.b / "calls.csv"
+        write(path, [dict(row, short_done=0, fallback=1) for row in read(path)])
+        self.compare()
+        for row in read(self.out / "summary.csv"):
+            self.assertEqual((row["caller_short"], row["callee_short"]), ("1", "1"))
+
+    def test_impossible_or_missing_handshake_evidence_is_rejected(self):
+        for root in (self.a, self.b):
+            self.attempts(root, 1, 1)
+        path = self.a / "calls.csv"
+        calls = read(path)
+        for flags, why in (((1, 1), "invalid short connection"), ((0, 0), "unreported handshake"),
+                           (("", 0), "invalid handshake flags")):
+            with self.subTest(flags=flags):
+                write(path, [dict(row, short_done=flags[0], fallback=flags[1])
+                             if row["connect_s"] else row for row in calls])
+                self.compare(why)
+
+    def layouts(self, root, fallback):
+        self.attempts(root, 1, 1)
+        records = read(root / "calls.csv")
+        for row in records:
+            # The same 16-byte file compresses on this seed in both arms.
+            item, header = (19, 12) if row["seed"] == "1001" else (24, 8)
+            connected = bool(row["connect_s"])
+            short = connected and not fallback
+            row.update(item_bytes=item, header_bytes=header, short_done=int(short),
+                       fallback=int(fallback), stream_bytes=item + 18 * short if connected else 0)
+        write(root / "calls.csv", records)
+
+    def test_a_short_connection_pairs_with_a_fallback_or_a_failed_setup(self):
+        self.layouts(self.a, False)
+        self.layouts(self.b, True)
+        path = self.b / "calls.csv"
+        calls = read(path)
+        write(path, [dict(r, item_bytes=20, stream_bytes=20) if r["seed"] == "1001" else r
+                     for r in calls])
+        self.compare("different stream layout")  # includes a setup failure in hold
+        write(path, calls)
+        self.compare()
+
+    def test_only_an_actual_short_setup_includes_a_callsign(self):
+        self.layouts(self.a, False)
+        self.layouts(self.b, True)
+        for root, connected, wrong in ((self.a, True, 24), (self.b, True, 42),
+                                       (self.a, False, 24), (self.b, False, 42)):
+            with self.subTest(root=root, connected=connected):
+                path = root / "calls.csv"
+                calls = read(path)
+                row = next(r for r in calls if bool(r["connect_s"]) == connected
+                           and r["header_bytes"] == "8")
+                write(path, [dict(r, stream_bytes=wrong) if r is row else r for r in calls])
+                self.compare("stream layout disagrees with setup")
+                write(path, calls)
+
+    def test_only_a_verified_change_of_setup_explains_different_auto_picks(self):
+        for root, pick in ((self.a, 4), (self.b, 5)):
+            self.layouts(root, False)
+            summary = root / "summary.csv"
+            write(summary, [dict(r, initial_rung="auto", raw_bps="") for r in read(summary)])
+            calls = root / "calls.csv"
+            write(calls, [dict(r, picked_rung=pick if r["connect_s"] else "",
+                               first_sent_rung=pick if r["sent_rungs"] else "",
+                               sent_rungs=f"{pick}=1" if r["sent_rungs"] else "")
+                          for r in read(calls)])
+        self.compare("different picks")
+        self.layouts(self.b, True)
+        self.compare()
+
+    def test_a_partial_or_mixed_layout_cannot_explain_a_prefix(self):
+        self.layouts(self.a, False)
+        self.layouts(self.b, True)
+        path = self.b / "calls.csv"
+        calls = read(path)
+        for field in ("header_bytes", "stream_bytes", "short_done"):
+            write(path, [{k: v for k, v in r.items() if k != field} for r in calls])
+            self.compare("handshake" if field == "short_done" else "stream layout")
+        old = [dict(r, stream_bytes=r["item_bytes"]) for r in calls]
+        for row in old:
+            del row["item_bytes"]
+        write(path, old)
+        self.compare("different stream layout")
 
     def test_matched_draws_and_failures(self):
         self.compare()
@@ -136,6 +262,27 @@ class PairedCalls(unittest.TestCase):
                                 ({"seed": 1200}, "unexpected seed")):
             write(path, [dict(data[0], **changes)] + data[1:])
             self.compare(reason)
+
+    def test_the_transfer_span_agrees_with_its_own_row(self):
+        # A's first cell fails every call; every other call in the fixture delivers.
+        for root, delivered in ((self.b, True), (self.a, False)):
+            path = root / "calls.csv"
+            data = read(path)
+            at = next(i for i, row in enumerate(data)
+                      if (row["delivered_bytes"] != "0") == delivered)
+            seconds = float(data[at]["elapsed_s"])
+            if delivered:
+                bad = (({"transfer_s": ""}, "transfer_s disagrees"),
+                       ({"transfer_s": 0}, "invalid transfer_s"),
+                       ({"transfer_s": seconds + 1}, "invalid transfer_s"))
+            else:
+                bad = (({"transfer_s": seconds / 2}, "transfer_s disagrees"),)
+            for changes, reason in bad:
+                with self.subTest(delivered=delivered, changes=changes):
+                    write(path, data[:at] + [dict(data[at], **changes)] + data[at + 1:])
+                    self.compare(reason)
+            write(path, data)
+        self.compare()
 
     def test_a_known_histogram_must_include_the_declared_first_rung(self):
         audited(self.a)
@@ -240,10 +387,29 @@ class PairedCalls(unittest.TestCase):
                 self.out = path.parent / f"out-{value}"
                 write(path, [dict(calls[0], connect_s=value), *calls[1:]])
                 self.compare("connect_s")
-        # An endpoint is valid even if the connected call ultimately failed.
-        write(path, [dict(r, connect_s=r["elapsed_s"]) for r in calls])
+        # An endpoint is valid even if the connected call ultimately failed; a delivered call's
+        # connection and transfer may fill it exactly.
+        def boundary(row):
+            span = float(row["transfer_s"]) if row["transfer_s"] else 0.0
+            return dict(row, connect_s=float(row["elapsed_s"]) - span)
+        write(path, [boundary(r) for r in calls])
         self.out = self.b / "boundary"
         self.compare()
+
+    def test_the_transfer_ends_before_the_call(self):
+        # Codex on cut19: each field alone was range-checked, so connected at 1 s with a 20 s
+        # transfer passed in a 20 s call.
+        path = self.b / "calls.csv"
+        calls = read(path)
+        at = next(i for i, row in enumerate(calls) if row["delivered_bytes"] != "0")
+        seconds = float(calls[at]["elapsed_s"])
+        span = float(calls[at]["transfer_s"])
+        for connect, error in ((seconds - span, None), (seconds - span + 0.01, "transfer ends")):
+            with self.subTest(connect=connect):
+                self.out = path.parent / f"out-{connect}"
+                write(path, calls[:at] + [dict(calls[at], connect_s=connect)] + calls[at + 1:])
+                self.compare(error)
+        write(path, calls)
 
     def test_script_or_constant_needs_an_explicit_none_trace(self):
         path = self.b / "calls.csv"
@@ -389,7 +555,10 @@ class PairedCalls(unittest.TestCase):
         for arm, seconds, samples in ((self.a, 48003 / 48000, 48003),
                                       (self.b, math.nextafter(65543 / 48000, math.inf), 65544)):
             path = arm / "calls.csv"
-            write(path, [dict(call, elapsed_s=seconds) for call in read(path)])
+            # Shortening the calls shortens their transfers with them.
+            write(path, [dict(call, elapsed_s=seconds,
+                              transfer_s=seconds / 2 if call["transfer_s"] else "")
+                         for call in read(path)])
             summary = audited(arm)
             for row in summary:
                 row["audit_listen_samples"] = int(row["seeds"]) * samples

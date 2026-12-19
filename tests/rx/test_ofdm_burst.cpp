@@ -341,8 +341,9 @@ ULTRA_TEST(aTruncatedOfdmRecordingClosesTheRemainingPlacesOnce) {
     const auto end =
         sent.boundaries[1] + heard.delay + static_cast<std::size_t>(receiver.decisionLag());
     receiver.push(std::span(heard.audio).first(end), events);
-    // The control frame would be longer than the recording. Only finish rules it out.
-    CHECK(events.empty());
+    // The descriptor decoded, so no control frame shares the chirp: its event and the member read
+    // go at once. Only finish closes the places past the recording.
+    CHECK(events.size() == 2);
     receiver.finish(events);
     CHECK(events.size() == 4);
     if (events.size() != 4) return;

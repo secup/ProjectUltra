@@ -5,26 +5,19 @@
 
 #include "check.hpp"
 #include "link/arq.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
 #include "wire/data_frame.hpp"
 
 using namespace ultra;
 using link::FileAssembler;
 
-namespace {
-
-std::vector<std::uint8_t> fileOf(std::size_t size) {
-    std::vector<std::uint8_t> file(size);
-    for (std::size_t i = 0; i < size; ++i)
-        file[i] = static_cast<std::uint8_t>(i * 37 + 11);
-    return file;
-}
-
-}  // namespace
+using link_fixture::noiseFile;
+using link_fixture::piecesOf;
 
 ULTRA_TEST(aFileIsCutIntoFullPayloadsAndOneShortOne) {
-    const std::vector<std::uint8_t> file = fileOf(1024);
-    const auto pieces = link::cutFile(file, 52);
+    const std::vector<std::uint8_t> file = noiseFile(1024);
+    const auto pieces = piecesOf(file, 52);
     CHECK(pieces.size() == 20);  // 1032 bytes: 19 x 52 + 44
     for (std::size_t i = 0; i + 1 < pieces.size(); ++i)
         CHECK(pieces[i].bytes.size() == 52 && pieces[i].offset == 52 * i);
@@ -36,17 +29,17 @@ ULTRA_TEST(aFileIsCutIntoFullPayloadsAndOneShortOne) {
 ULTRA_TEST(theHeaderIsTheLengthThenTheCrcBigEndianThenTheFile) {
     // CRC-32C's check value: "123456789" is 0xE3069283.
     const std::vector<std::uint8_t> file{'1', '2', '3', '4', '5', '6', '7', '8', '9'};
-    const auto pieces = link::cutFile(file, 64);
+    const auto pieces = piecesOf(file, 64);
     const std::vector<std::uint8_t> stream{0,   0,   0,   9,   0xE3, 0x06, 0x92, 0x83, '1',
                                            '2', '3', '4', '5', '6',  '7',  '8',  '9'};
     CHECK(pieces.size() == 1 && pieces.front().offset == 0 && pieces.front().bytes == stream);
 }
 
 ULTRA_TEST(aFileCrossesTheArqWithLosses) {
-    const std::vector<std::uint8_t> file = fileOf(1024);
+    const std::vector<std::uint8_t> file = noiseFile(1024);
     link::ArqSender tx(3);
     link::ArqReceiver rx;
-    for (auto& piece : link::cutFile(file, 52))
+    for (auto& piece : piecesOf(file, 52))
         tx.push(std::move(piece));
     FileAssembler assembler;
     int burst_count = 0;
@@ -67,7 +60,7 @@ ULTRA_TEST(aFileCrossesTheArqWithLosses) {
 }
 
 ULTRA_TEST(anEmptyFileIsItsHeaderAlone) {
-    const auto pieces = link::cutFile({}, 52);
+    const auto pieces = piecesOf({}, 52);
     CHECK(pieces.size() == 1 && pieces[0].bytes.size() == link::kFileHeaderBytes);
     FileAssembler assembler;
     assembler.add(pieces[0].offset, pieces[0].bytes);
@@ -75,8 +68,8 @@ ULTRA_TEST(anEmptyFileIsItsHeaderAlone) {
 }
 
 ULTRA_TEST(aDamagedOrOverlongStreamIsCorrupt) {
-    const std::vector<std::uint8_t> file = fileOf(100);
-    auto pieces = link::cutFile(file, 30);
+    const std::vector<std::uint8_t> file = noiseFile(100);
+    auto pieces = piecesOf(file, 30);
     pieces[2].bytes[5] ^= 0x01;
     FileAssembler damaged;
     for (const auto& piece : pieces)
@@ -84,7 +77,7 @@ ULTRA_TEST(aDamagedOrOverlongStreamIsCorrupt) {
     CHECK(damaged.status() == FileAssembler::Status::Corrupt);
 
     FileAssembler overlong;
-    for (const auto& piece : link::cutFile(file, 30))
+    for (const auto& piece : piecesOf(file, 30))
         overlong.add(piece.offset, piece.bytes);
     CHECK(overlong.status() == FileAssembler::Status::Complete);
     overlong.add(static_cast<std::uint32_t>(link::kFileHeaderBytes + file.size()),
@@ -93,7 +86,7 @@ ULTRA_TEST(aDamagedOrOverlongStreamIsCorrupt) {
 }
 
 ULTRA_TEST(aPayloadRunningPastTheLengthIsCorrupt) {
-    std::vector<std::uint8_t> stream = link::cutFile(fileOf(10), 64)[0].bytes;
+    std::vector<std::uint8_t> stream = piecesOf(noiseFile(10), 64)[0].bytes;
     stream.push_back(0xEE);  // one byte the header does not count
     FileAssembler assembler;
     assembler.add(0, stream);
@@ -103,7 +96,7 @@ ULTRA_TEST(aPayloadRunningPastTheLengthIsCorrupt) {
 ULTRA_TEST(aFrameLostOnEverySendFailsTheTransferInBoundedTime) {
     link::ArqSender tx(3);
     link::ArqReceiver rx;
-    for (auto& piece : link::cutFile(fileOf(1024), 52))
+    for (auto& piece : piecesOf(noiseFile(1024), 52))
         tx.push(std::move(piece));
     FileAssembler assembler;
     int bursts = 0;
@@ -125,14 +118,14 @@ ULTRA_TEST(aFrameLostOnEverySendFailsTheTransferInBoundedTime) {
 // Pieces placed by offset (S2): any order, a later piece overlapping held bytes with the same
 // values, and a re-cut of the same bytes at another size, all assemble the file once.
 ULTRA_TEST(piecesAssembleByOffsetInAnyOrderAndOverlap) {
-    const std::vector<std::uint8_t> file = fileOf(500);
-    const auto pieces = link::cutFile(file, 64);
+    const std::vector<std::uint8_t> file = noiseFile(500);
+    const auto pieces = piecesOf(file, 64);
     FileAssembler assembler;
     for (std::size_t i = pieces.size(); i-- > 0;)  // last first
         assembler.add(pieces[i].offset, pieces[i].bytes);
     CHECK(assembler.status() == FileAssembler::Status::Complete);
     // The same stream cut at 40 overlaps every 64-byte piece: placed again, nothing changes.
-    for (const auto& piece : link::cutFile(file, 40))
+    for (const auto& piece : piecesOf(file, 40))
         assembler.add(piece.offset, piece.bytes);
     CHECK(assembler.status() == FileAssembler::Status::Complete);
     CHECK(std::vector<std::uint8_t>(assembler.file().begin(), assembler.file().end()) == file);
@@ -148,8 +141,8 @@ ULTRA_TEST(piecesAssembleByOffsetInAnyOrderAndOverlap) {
 // Mac (S2): a byte held already with another value is a bug or a false CRC pass, so the file is
 // Corrupt at once, before the file CRC could say so.
 ULTRA_TEST(aConflictingOverlapIsCorruptAtOnce) {
-    const std::vector<std::uint8_t> file = fileOf(500);
-    const auto pieces = link::cutFile(file, 64);
+    const std::vector<std::uint8_t> file = noiseFile(500);
+    const auto pieces = piecesOf(file, 64);
     FileAssembler assembler;
     assembler.add(pieces[0].offset, pieces[0].bytes);
     assembler.add(pieces[1].offset, pieces[1].bytes);
@@ -170,7 +163,7 @@ ULTRA_TEST(aPiecePastTheStreamLimitIsCorrupt) {
 // A run keeps its stream offsets through the cut: full pieces, then one short one; nothing to
 // cut gives no piece.
 ULTRA_TEST(aRunIsCutAtItsOwnOffset) {
-    const std::vector<std::uint8_t> run = fileOf(25);
+    const std::vector<std::uint8_t> run = noiseFile(25);
     const std::vector<link::StreamPiece> pieces = link::cutRun(1000, run, 10);
     CHECK(pieces.size() == 3);
     for (std::size_t i = 0; i < pieces.size(); ++i) {

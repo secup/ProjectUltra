@@ -1,5 +1,5 @@
-// A misses frame 4 after B committed the short setup. B then hears a full Connect
-// from the same caller. Its proof of identity belongs to that renewed call.
+// Identity without a DATA prefix. A short call with no file still keys its public Ident.
+// After a lost frame 4 the full Connect proves the renewed call alone.
 
 #include <algorithm>
 #include <cstdint>
@@ -34,6 +34,34 @@ void loseShortConnectAck(Station& a, Station& b, Air& air) {
 }
 
 }  // namespace
+
+ULTRA_TEST(aShortCallWithoutDataStillKeysItsPublicIdent) {
+    using session::ControlJob;
+    auto caller = settingsFor("VE2ABC", 1);
+    auto callee = settingsFor("W1AW", 2);
+    caller.short_attempts = 1;
+    callee.short_attempts = 1;
+    Station a{caller};
+    Station b{callee};
+    Air air{0, 11, 22};
+    CHECK(a.core.call(callee.callsign));
+    while (b.identified.empty() && air.at < kLinkLost)
+        step(a, b, air, kQuiet);
+    CHECK(a.connected.size() == 1 && a.connected.front().short_call);
+    CHECK(b.connected.size() == 1 && b.connected.front().short_call);
+    CHECK(a.controls_sent.size() == 3 && a.controls_sent.back().control == ControlJob::Ident);
+    CHECK(a.sent == 3 && b.sent == 2);
+    CHECK(b.identified.size() == 1 &&
+          b.identified.front().peer == wire::hashCallsign(caller.callsign));
+    if (!b.identified.empty() && !b.connected.empty())
+        CHECK(b.identified.front().seq == b.connected.front().seq);
+    CHECK(a.core.hangUp());
+    CHECK(runUntil(a, b, air, 60, [&] { return b.saw(Kind::Disconnected); }) >= 0);
+    CHECK(a.sent == 4 && b.sent == 3);
+    CHECK(a.controls_sent.size() == 4 && a.controls_sent.back().control == ControlJob::Disconnect);
+    CHECK(b.controls_sent.size() == 3 && b.controls_sent.back().control == ControlJob::Ident);
+    CHECK(!a.saw(Kind::AckHeard) && !a.saw(Kind::FileSent) && !b.saw(Kind::FileReceived));
+}
 
 ULTRA_TEST(aLostShortConnectAckIdentifiesTheRenewedCall) {
     auto caller = settingsFor("VE2ABC", 1);

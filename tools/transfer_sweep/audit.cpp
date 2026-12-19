@@ -7,6 +7,8 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "transfer_sweep/study.hpp"
+
 namespace ultra::sweep {
 
 namespace {
@@ -100,6 +102,18 @@ void check(AuditResult& result, AuditCheck kind, std::optional<double> at) {
 }
 
 }  // namespace
+
+DataSetup auditedSetup(const StudyCall& setup, bool connected, bool received) {
+    if (!connected) {
+        if (setup.short_done || received) throw std::runtime_error("file without setup");
+        return DataSetup::Failed;
+    }
+    if (!setup.same_setup) throw std::runtime_error("inconsistent DATA setup");
+    if (!setup.short_done) return DataSetup::Full;
+    if (setup.fallback || setup.transfer_ident || (received && !setup.caller_identified))
+        throw std::runtime_error("invalid short file setup or caller identification");
+    return DataSetup::Short;
+}
 
 AuditEvidence auditEvidence(const AuditCall& call, const AuditRadios& radios,
                             const Ceilings& limits, bool delivered) {

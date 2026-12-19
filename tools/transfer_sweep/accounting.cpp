@@ -3,19 +3,41 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <stdexcept>
 
 #include "base/splitmix64.hpp"
 #include "base/units.hpp"
+#include "link/callsign_item.hpp"
 #include "link/file_stream.hpp"
+#include "phy/robust.hpp"
+#include "rx/data_shape.hpp"
 
 namespace ultra::sweep {
 
+std::size_t StreamLayout::callsignBytes() const {
+    return setup == DataSetup::Short ? link::kCallsignItemBytes : 0;
+}
+
+std::size_t StreamLayout::bytes() const {
+    return setup == DataSetup::Failed ? 0 : callsignBytes() + item_bytes;
+}
+
+bool StreamLayout::valid() const {
+    return header_bytes >= link::kFileHeaderBytes && header_bytes < item_bytes &&
+           item_bytes <= wire::kStreamLimit - callsignBytes();
+}
+
+StreamLayout encodedLayout(std::span<const std::uint8_t> file, DataSetup setup) {
+    const auto stream = link::encodeFile(file);
+    if (!stream) throw std::runtime_error("cannot encode the audit file");
+    return {stream->bytes.size(), stream->headerBytes(), setup};
+}
+
 // The wire offset is bounded to 24 bits. A bit per stream byte takes at most
 // 2 MiB per call and directly represents holes across changes of epoch.
-FileCoverage::FileCoverage(std::size_t file_bytes)
-    : seen_(file_bytes > 0 && file_bytes <= link::kMaxFileBytes
-                ? file_bytes + link::kFileHeaderBytes
-                : 0) {}
+FileCoverage::FileCoverage(StreamLayout stream)
+    : seen_(stream.valid() ? stream.bytes() : 0),
+      body_start_(stream.callsignBytes() + stream.header_bytes) {}
 
 bool FileCoverage::valid(std::size_t offset, std::size_t length) const {
     return length > 0 && offset <= seen_.size() && length <= seen_.size() - offset;
@@ -30,12 +52,11 @@ bool FileCoverage::holds(std::size_t offset, std::size_t length) const {
 
 std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offset,
                                                                 std::size_t length) {
-    constexpr std::size_t kHeader = link::kFileHeaderBytes;
     if (!valid(offset, length)) return std::nullopt;
     std::vector<FileRange> gaps;
     std::size_t i = offset;
     const std::size_t end = offset + length;
-    while (i < end && i < kHeader)
+    while (i < end && i < body_start_)
         seen_[i++] = true;
     while (i < end) {
         if (seen_[i]) {
@@ -45,7 +66,7 @@ std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offs
         const std::size_t begin = i;
         while (i < end && !seen_[i])
             seen_[i++] = true;
-        gaps.push_back({begin - kHeader, i - kHeader});
+        gaps.push_back({begin - body_start_, i - body_start_});
         covered_ += i - begin;
     }
     return gaps;
@@ -53,20 +74,30 @@ std::optional<std::vector<FileRange>> FileCoverage::acknowledge(std::size_t offs
 
 std::optional<Ceilings> ceilings(const phy::OfdmGeometry& geometry, RungCode code, double snr_db) {
     const Rung* rung = rungOfCode(code);
-    if ((code != kNoRung && (rung == nullptr || !isOfdm(*rung))) ||
+    if ((code != kNoRung && rung == nullptr) ||
         (geometry != phy::kWideOfdm && geometry != phy::kNarrowOfdm))
         return std::nullopt;
-    // Channel SNR is PEP over 3 kHz of noise. Scale the noise to the occupied
-    // FFT bins. Taking peak as average power gives an optimistic upper bound.
+    // Use the same channel for all starts, even when a call crosses waveforms.
+    // Scale the 3 kHz noise to the occupied FFT bins. Peak as average is optimistic.
     const auto carriers = static_cast<double>(geometry.carriers);
     const double band = carriers * phy::carrierSpacingHz(geometry);
     const double snr = powerRatioFromDb(snr_db) * kSnrNoiseBandwidthHz / band;
     if (!(snr > 0.0) || !std::isfinite(snr)) return std::nullopt;
-    // All carriers carry coded data for every symbol, including the CP time.
-    const double cells =
-        carriers * kSampleRateHz / static_cast<double>(phy::symbolSamples(geometry));
     std::optional<double> raw;
-    if (rung != nullptr) raw = cells * infoBitsPerSymbol(*rung);
+    if (rung && isOfdm(*rung)) {
+        // All carriers carry coded data for every symbol, including the CP time.
+        const double cells =
+            carriers * kSampleRateHz / static_cast<double>(phy::symbolSamples(geometry));
+        raw = cells * infoBitsPerSymbol(*rung);
+    } else if (rung) {
+        if (geometry != phy::kWideOfdm) return std::nullopt;
+        // One information block over the modem's frame, including its pilots or
+        // phase reference. The burst chirp and turnaround are shared overhead.
+        const auto frame = rx::robustDataShape(*rung);
+        const auto samples = phy::robustModem(frame.modulation).frame_samples(frame.code.air_bits);
+        raw = static_cast<double>(frame.code.info_bits) * kSampleRateHz /
+              static_cast<double>(samples);
+    }
     return Ceilings{band, band * std::log2(1.0 + snr), raw};
 }
 
@@ -118,6 +149,8 @@ std::optional<CallSummary> summarize(std::span<const CallSample> calls) {
     Totals total;
     double connect_s = 0.0;
     std::size_t connected = 0;
+    double transfer_bits = 0.0;
+    double transfer_s = 0.0;
     for (const auto& call : calls) {
         if (!(call.elapsed_s > 0.0) || !std::isfinite(call.elapsed_s) ||
             call.delivered_bytes > link::kMaxFileBytes)
@@ -129,7 +162,19 @@ std::optional<CallSummary> summarize(std::span<const CallSample> calls) {
         } else if (call.delivered_bytes != 0) {
             return std::nullopt;
         }
-        if (call.delivered_bytes == 0) {
+        if (call.transfer_s.has_value() != (call.delivered_bytes != 0) ||
+            (call.transfer_s && !(*call.transfer_s > 0.0 && *call.transfer_s <= call.elapsed_s)))
+            return std::nullopt;
+        // Connected plus the transfer is the sender's FileSent, which the call's end follows.
+        // Each is a count of samples, so their sum may exceed it only by rounding, far below
+        // half a sample.
+        if (call.transfer_s && call.connect_s &&  // a delivery has both (above)
+            !(*call.connect_s + *call.transfer_s <= call.elapsed_s + 0.5 / kSampleRateHz))
+            return std::nullopt;
+        if (call.transfer_s) {
+            transfer_bits += 8.0 * static_cast<double>(call.delivered_bytes);
+            transfer_s += *call.transfer_s;
+        } else {
             ++summary.failures;
             summary.failed_s += call.elapsed_s;
         }
@@ -137,6 +182,7 @@ std::optional<CallSummary> summarize(std::span<const CallSample> calls) {
     }
     if (!std::isfinite(total.seconds) || !std::isfinite(total.rates)) return std::nullopt;
     if (connected != 0) summary.mean_connect_s = connect_s / static_cast<double>(connected);
+    if (transfer_s > 0.0) summary.transfer_bps = transfer_bits / transfer_s;
     resample(summary, total, calls);
     return summary;
 }

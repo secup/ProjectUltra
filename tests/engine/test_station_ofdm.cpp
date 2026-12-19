@@ -98,4 +98,66 @@ ULTRA_TEST(aFileCrossesInOfdmBursts) {
     CHECK(members >= 20 && descriptors >= 1);
 }
 
+// A measurement's OFDM window cap on both stations (StationSettings::ofdm_window_cap): the same
+// 20 frames go in bursts of at most 8 members, 8, 8 and a tail, every descriptor B decodes
+// announces at most 8, and the file arrives whole.
+ULTRA_TEST(aCappedOfdmWindowCarriesTheFileInShorterBursts) {
+    constexpr std::size_t kCap = 8;
+    StationSettings caller = ofdmSettingsFor("VE2ABC", 1, kOfdmRung);
+    StationSettings answerer = ofdmSettingsFor("W1AW", 2, kOfdmRung);
+    caller.ofdm_window_cap = kCap;
+    answerer.ofdm_window_cap = kCap;
+    Station a(caller);
+    Station b(answerer);
+    CHECK(callWindow(Band::Wide, kOfdmRung, kCap) == kCap &&
+          dataWindow(Band::Wide, kOfdmRung) > kCap);
+    const std::size_t payload =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kOfdmRung)));
+    const std::vector<std::uint8_t> file = fileOf(payload * 20 - link::kFileHeaderBytes, 5);
+    CHECK(a.core.sendFile(file));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(run(a, b, 300.0, 0.014) > 0.0);
+    CHECK(b.saw(StationEventKind::FileReceived) && a.saw(StationEventKind::FileSent));
+    std::vector<std::uint8_t> received;
+    CHECK(b.core.takeFile(received) && received == file);
+    std::vector<std::uint32_t> bursts;
+    for (const std::uint32_t frames : a.data_frames_sent)
+        if (frames > 0) bursts.push_back(frames);
+    CHECK(bursts.size() >= 3 && bursts.front() == kCap);
+    CHECK(std::ranges::all_of(bursts, [](std::uint32_t n) { return n <= kCap; }));
+    for (const StationEvent& event : b.frames_heard)
+        if (event.frame_kind == rx::RxEventKind::DescriptorDecoded)
+            CHECK(event.data_frames <= kCap);
+}
+
+// A short call answered on an OFDM rung (session.md, A short call): frame 3 offers every rung's
+// waveform, so the answer names the answerer's OFDM rung, and the caller's setup builds its OFDM
+// sender there. The file crosses in OFDM members.
+ULTRA_TEST(aShortCallAnsweredOnOfdmCarriesTheFileInOfdm) {
+    StationSettings caller = ofdmSettingsFor("VE2ABC", 1, kOfdmRung);
+    StationSettings answerer = ofdmSettingsFor("W1AW", 2, kOfdmRung);
+    caller.short_attempts = 1;
+    answerer.short_attempts = 1;
+    Station a(caller);
+    Station b(answerer);
+    const std::size_t payload =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kOfdmRung)));
+    const std::vector<std::uint8_t> file = fileOf(payload * 4, 5);
+    CHECK(a.core.sendFile(file));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(run(a, b, 300.0, 0.014) > 0.0);
+    CHECK(a.connected.size() == 1 && b.connected.size() == 1);
+    if (a.connected.empty() || b.connected.empty()) return;
+    CHECK(a.connected[0].short_call && b.connected[0].short_call);
+    CHECK(a.connected[0].data_rung == kOfdmRung && b.connected[0].data_rung == kOfdmRung);
+    CHECK(b.saw(StationEventKind::FileReceived) && a.saw(StationEventKind::FileSent));
+    std::vector<std::uint8_t> received;
+    CHECK(b.core.takeFile(received) && received == file);
+    const auto ofdm_member = [](const StationEvent& event) {
+        return event.frame_kind == rx::RxEventKind::FrameDecoded &&
+               event.evidence.data_evidence.carriers > 0;
+    };
+    CHECK(std::ranges::count_if(b.frames_heard, ofdm_member) >= 4);
+}
+
 }  // namespace ultra::engine

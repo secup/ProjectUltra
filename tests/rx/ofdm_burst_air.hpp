@@ -102,20 +102,23 @@ inline tx::OfdmAirSettings settings(const phy::OfdmGeometry& geometry, RungCode 
             .final_limit = clip.limit};
 }
 
-inline wire::ControlFrame announce(std::size_t members, RungCode rung) {
+// full_anchor false: a chirpless burst's descriptor (S7, rx.md, OFDM bursts without the anchor).
+inline wire::ControlFrame announce(std::size_t members, RungCode rung, bool full_anchor = true) {
     const auto data = ofdmDataCode(*rungOfCode(rung));
     const wire::Descriptor body{
         .frames = static_cast<std::uint8_t>(members),
         .codewords = static_cast<std::uint8_t>(data.air_bits / tx::kShortControlAirBits),
         .rung = rung,
-        .full_anchor = true,
+        .full_anchor = full_anchor,
         .window_base = 8191,
         .move_epoch = 3};
     return {0, {1}, {2}, body};
 }
 
+// The descriptor after its anchor, or alone (chirpless).
 inline tx::OfdmFrameOnAir header(const phy::OfdmGeometry& g, sync::ChirpOrder order,
-                                 const wire::ControlFrame& desc, std::span<const float> taps) {
+                                 const wire::ControlFrame& desc, std::span<const float> taps,
+                                 bool chirpless = false) {
     const auto& code = kDescriptorCode;
     const fec::Codec codec(code);
     std::vector<std::uint8_t> content(wire::kShortContentBytes);
@@ -125,6 +128,7 @@ inline tx::OfdmFrameOnAir header(const phy::OfdmGeometry& g, sync::ChirpOrder or
     std::vector<std::uint8_t> air(code.air_bits / 8);
     codec.encode(block, air);
     const auto tables = phy::ofdmTables(descriptorShape(g));
+    if (chirpless) return tx::ofdmFrameOnAir(tables, air, settings(g, kControl, taps));
     auto head = tx::ofdmKeyDown(tables, air, order, settings(g, kControl, taps));
     const auto span = head.frame_start - head.chirp_start;
     return {.samples = std::move(head.samples),
@@ -138,18 +142,20 @@ struct Contents {
     std::optional<wire::ControlFrame> descriptor{};
     std::optional<std::size_t> distinct{};
     std::uint32_t data_key = keyFor(kCall);
+    bool chirpless = false;  // no anchor, the descriptor first (its default says full_anchor false)
 };
 
 inline Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::size_t members,
                     const Contents& contents = {}) {
-    const auto& [rung, descriptor, distinct, data_key] = contents;
+    const auto& [rung, descriptor, distinct, data_key, chirpless] = contents;
     const auto data = required(ofdmDataShape(g, rung));
     const fec::Codec codec(data.code);
     const auto tables = phy::ofdmTables(data.shape);
     const auto taps = required(tx::bandFilterTaps(tx::ofdmBand(g, sync::ofdmChirp(g))));
     const auto tx_settings = settings(g, rung, taps);
     std::vector<tx::OfdmFrameOnAir> frames;
-    frames.push_back(header(g, order, descriptor.value_or(announce(members, rung)), taps));
+    frames.push_back(header(g, order, descriptor.value_or(announce(members, rung, !chirpless)),
+                            taps, chirpless));
     Burst burst;
     for (std::size_t k = 0; k < members; ++k) {
         auto& block = burst.blocks.emplace_back(data.code.info_bits / 8);
@@ -170,7 +176,7 @@ inline Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::siz
     const auto rendered = tx::assembleMembers(frames, test::kPeak, taps);
     burst.audio.resize(static_cast<std::size_t>(kSampleRateHz));
     burst.anchor = burst.audio.size() + rendered.frame_starts.front();
-    burst.descriptor = burst.anchor + sync::anchorSamples(sync::ofdmChirp(g));
+    burst.descriptor = burst.anchor + (chirpless ? 0 : sync::anchorSamples(sync::ofdmChirp(g)));
     for (std::size_t k = 1; k <= members; ++k)
         burst.boundaries.push_back(burst.audio.size() + rendered.frame_starts[k]);
     burst.boundaries.push_back(burst.boundaries.back() + frames.back().frame_samples);
