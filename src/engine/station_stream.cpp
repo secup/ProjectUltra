@@ -105,7 +105,7 @@ audio::KeyDown StationCore::Impl::dataKeyDown(const tx::TxJob& job, SampleTime t
     // The ACK window opens at the key-down's capacity less its lead-in (KeyDownReport::
     // planned_end): it must be the burst the descriptor announced.
     assert(static_cast<SampleTime>(feed.samples()) ==
-           dataBurstSamples(job.band, job.rung, job.frames.size()));
+           dataBurstSamples(job.band, job.rung, job.frames.size(), job.anchored));
     const SampleTime decision = take_until - period_size;
     const SampleTime bound =
         std::max(settings.frame_render_bound, measured_render.load(std::memory_order_relaxed));

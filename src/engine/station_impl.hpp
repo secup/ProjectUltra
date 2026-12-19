@@ -24,7 +24,11 @@
 #include "engine/data_reducers.hpp"
 #include "engine/data_sender.hpp"
 #include "engine/duty_meter.hpp"
+#include "engine/frontend_events.hpp"
+#include "engine/render_ahead.hpp"
 #include "engine/station_core.hpp"
+#include "link/file_stream.hpp"
+#include "link/queued_content.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/robust_receiver.hpp"
 #include "session/call_control.hpp"
@@ -109,10 +113,15 @@ bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b);
 
 // An operator command, carried out in the order given.
 struct Command {
-    enum class Kind : std::uint8_t { Call, HangUp, TakeCalls, RefuseCalls, SendFile };
+    enum class Kind : std::uint8_t { Call, HangUp, TakeCalls, RefuseCalls, SendFile, QueueItem };
     Kind kind = Kind::HangUp;
-    wire::Callsign to{};             // Call's
-    std::vector<std::uint8_t> file;  // SendFile's
+    wire::Callsign to{};    // Call or QueueItem
+    link::FileStream file;  // prepared content
+};
+
+struct PeerQueue {
+    wire::Callsign peer;
+    link::ContentQueue items;
 };
 
 // A held Disconnect's time until the engine sets it: never, in any call's span. Jobs queued
@@ -134,10 +143,14 @@ struct StationCore::Impl {
 
     // The data path (station_data.cpp).
     void installSetups(SampleTime from);
+    void installSender(const session::DataSetup& setup);
     void dropStaleData();
     void peerEndedTransfer(SampleTime at);
-    void endTransfer(StationEventKind kind, SampleTime at, TransferEnd why = TransferEnd::None);
+    void failTransfer(SampleTime at, TransferEnd why);
+    void emitReceipts(SampleTime at);
     void deliverIdentified(SampleTime at);
+    void emitIdentification(std::uint32_t before, SampleTime at);
+    void identifyPrefix(DataOutcome& outcome, SampleTime at);
     void deliverData(const rx::RxEvent& event, SampleTime at);
     void deliverAck(const rx::AckEvent& event, std::uint32_t turn, SampleTime at);
     bool senderEnded(SampleTime at);
@@ -145,8 +158,9 @@ struct StationCore::Impl {
     void flushRequests();
     std::optional<RxItem> receiverApply(const ReceiverRequest& request);
     void reportData(const KeyedJob& job, const audio::KeyDownReport& report, SampleTime from);
+    void reportAck(const KeyedJob& job, const audio::KeyDownReport& report);
     void submitData(SampleTime from, SampleTime take_until);
-    void renderAhead();
+    void renderStep(SampleTime now);
     void checkLinkLost(SampleTime decided_through);
     void linkLost(SampleTime at);
     bool pastLinkLost(SampleTime air) const;
@@ -191,7 +205,9 @@ struct StationCore::Impl {
     void traceRead(const MemberRead& read, std::uint32_t rx_burst, SampleTime at);
     void traceSpan(const KeyedJob& job, const audio::KeyDownReport& report);
     void traceLateAck(const rx::AckEvent& event, SampleTime at);
-    bool command(const Command& given);  // frontend: queues it and wakes control
+    bool command(Command given);  // frontend: queues it and wakes control
+    void appendItem(const wire::Callsign& to, link::FileStream file);
+    void dial(const wire::Callsign& to);
     SampleTime airOf(SampleTime stream) const { return stream - settings.keying.input_latency; }
 
     // Inline: the whole period.
@@ -229,6 +245,7 @@ struct StationCore::Impl {
     // burst's new members and head render while this burst is on the air (station_render.cpp).
     tx::OfdmRenderCache render_cache;
     std::optional<BurstPump> burst_pump;  // the OFDM burst being streamed, until it is all out
+    std::optional<RenderAhead> ahead;     // optional work after a whole burst is published
     // The longest frame render the last streamed burst measured (BurstPump::slowestRender): the
     // next burst is scheduled at it when it exceeds the declared frame_render_bound. The last
     // burst's, not the session's worst: a one-off stall costs one burst's lead.
@@ -236,13 +253,16 @@ struct StationCore::Impl {
     std::size_t streamed_bursts = 0;  // the station's streamed bursts so far (RenderStall's count)
     std::unique_ptr<DataReceiver> data_rx;
     double data_cfo_hz = 0.0;
-    std::optional<std::vector<std::uint8_t>> file_to_send;
+    // A later queue command can replace only the pending stream. The current dial owns
+    // exactly the bytes it announced, through retries and short-to-long fallback.
+    std::optional<link::FileStream> pending_file;
+    std::deque<PeerQueue> queues;
+    std::optional<link::PreparedBatch> batch_to_send;
     std::deque<AckJob> acks_due;
     SampleTime last_evidence = 0;
     wire::StationHash data_peer = wire::kNoStation;  // the transfer's, whatever session says now
-    bool file_received = false;  // the receiver's file arrived: no later failure
-    // The receiver's whole file, held until the peer proves its callsign (then file_received).
-    std::optional<std::vector<std::uint8_t>> file_unidentified;
+    bool file_received = false;  // all announced bytes through a complete record
+    std::optional<std::vector<link::DeliveredItem>> file_unidentified;
     bool data_heard = false;    // the receiver heard DATA of the call: a transfer is under way
     SampleTime peer_ready = 0;  // when the peer hears again, for the call's Disconnect
     // A hang-up while the call's DATA burst was committed and its end unreported: the Disconnect
@@ -251,6 +271,7 @@ struct StationCore::Impl {
         std::uint32_t generation;
         link::PeerTiming timing;
         SampleTime ack_samples;  // the held burst's ACK, as rendered (its rung's shape)
+        SampleTime late_by;      // its answer's latest key past its end (DataSender::lateBy)
     };
     std::optional<HeldTeardown> held_teardown;
     // The receiver hung up: session's call is over and its Disconnect held, but the data receiver
@@ -270,13 +291,13 @@ struct StationCore::Impl {
     bool reapply_acceptance = false;  // the receiver holds a data expectation control dropped
     SampleTime step_from = 0;         // the control step's `from`
     // Received files, kept until the frontend's queue takes them (FileReceived then).
-    std::deque<std::pair<wire::StationHash, std::vector<std::uint8_t>>> files_waiting;
-    audio::SpscQueue<std::vector<std::uint8_t>> files_out{4};  // control -> frontend
-    AcceptanceRequest applied{};  // the acceptance last handed to the receiver
-    SampleTime period_size = 0;   // the first period's; every period has it
+    std::deque<ReceivedItem> files_waiting;
+    audio::SpscQueue<ReceivedItem> files_out{4};  // control -> frontend
+    AcceptanceRequest applied{};                  // the acceptance last handed to the receiver
+    SampleTime period_size = 0;                   // the first period's; every period has it
 
-    audio::SpscQueue<Command> commands{64};           // frontend -> control
-    audio::SpscQueue<StationEvent> events_out{4096};  // control -> frontend
+    audio::SpscQueue<Command> commands{64};  // frontend -> control
+    FrontendEvents events_out{4096};         // control -> frontend
     // The call trace: control -> frontend, when settings.trace_capacity is not 0.
     std::unique_ptr<audio::SpscQueue<CallTrace>> traces;
     std::atomic<bool> trace_overflowed{false};

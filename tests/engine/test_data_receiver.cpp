@@ -11,8 +11,10 @@
 
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "engine/call_fixture.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
 #include "link/stream_piece.hpp"
 #include "phy/ofdm_evidence.hpp"
@@ -85,17 +87,26 @@ rx::RxEvent rung1Event(SampleTime start, std::optional<std::vector<std::uint8_t>
     return eventAt(RungCode{1}, start, std::move(block));
 }
 
+// A full member with a valid header. The rest of the file is still due.
+std::vector<std::uint8_t> firstPiece() {
+    const auto capacity = wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8));
+    const auto pieces = link::cutRun(0, call_fixture::streamOf(capacity).bytes, capacity);
+    CHECK(pieces.size() == 2);
+    if (pieces.size() != 2) return {};
+    return pieces.front().bytes;
+}
+
 }  // namespace
 
 ULTRA_TEST(aDecodedBurstIsAnsweredFromItsEnd) {
     engine::DataReceiver receiver(answererSetup(), kB);
-    const std::vector<std::uint8_t> payload(
-        wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)), 0x42);
     constexpr SampleTime kStart = 1000000;
     const engine::DataOutcome outcome =
-        receiver.event(rung1Event(kStart, dataBlock(0, payload)), kLatency);
+        receiver.event(rung1Event(kStart, dataBlock(0, firstPiece())), kLatency);
     CHECK(outcome.evidence && outcome.ack.has_value());
     if (!outcome.ack) return;
+    CHECK(receiver.status() == link::FileAssembler::Status::Receiving);
+    CHECK(outcome.ack->word.type == wire::AckType::Ack);
     CHECK(outcome.ack->word.group == 1 && outcome.ack->word.frame_mask == 0);
     CHECK(outcome.ack->key == wire::ackKey(wire::callPairKey(kB, kA, kKeys.callee), kSeq));
     // From the burst's end on the air: its chirp's air time plus a full rung-1 burst, then A's
@@ -134,12 +145,13 @@ ULTRA_TEST(aBurstNothingDecodedIsStillAnswered) {
 // it moves nothing the ACK reports (link.md, Rung changes and crossings).
 ULTRA_TEST(aFrameOfAnUnadoptedEpochIsStagedNotDelivered) {
     engine::DataReceiver receiver(answererSetup(), kB);
-    const std::vector<std::uint8_t> payload(
-        wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)), 0x42);
     const engine::DataOutcome outcome =
-        receiver.event(rung1Event(1000000, dataBlock(0, payload, 1)), kLatency);
+        receiver.event(rung1Event(1000000, dataBlock(0, firstPiece(), 1)), kLatency);
     CHECK(outcome.evidence && outcome.ack.has_value());
-    if (outcome.ack) CHECK(outcome.ack->word.group == 0 && outcome.ack->word.frame_mask == 0);
+    CHECK(outcome.covered.empty());
+    if (!outcome.ack) return;
+    CHECK(outcome.ack->word.type == wire::AckType::Ack);
+    CHECK(outcome.ack->word.group == 0 && outcome.ack->word.frame_mask == 0);
 }
 
 // Every expectation a call gives rx carries the station's read budget, on a robust call and an OFDM
@@ -204,12 +216,14 @@ ULTRA_TEST(theFileIsAssembledFromTheDeliveredFrames) {
     for (std::size_t i = 0; i < file.size(); ++i)
         file[i] = static_cast<std::uint8_t>(i);
     const std::vector<link::StreamPiece> pieces =
-        link::cutFile(file, wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)));
+        link::cutRun(0, link_fixture::encodedFile(file).bytes,
+                     wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)));
     SampleTime start = 1000000;
     for (std::size_t seq = pieces.size(); seq-- > 0;) {  // out of order: held, then delivered
-        (void)receiver.event(rung1Event(start, dataBlock(static_cast<std::uint16_t>(seq),
-                                                         pieces[seq].bytes, 0, pieces[seq].offset)),
-                             0);
+        const auto block =
+            dataBlock(static_cast<std::uint16_t>(seq), pieces[seq].bytes, 0, pieces[seq].offset);
+        const auto outcome = receiver.event(rung1Event(start, block), 0);
+        CHECK(outcome.ack && outcome.ack->word.type == wire::AckType::Ack);
         start += 2000000;
     }
     CHECK(receiver.status() == link::FileAssembler::Status::Complete);
