@@ -25,8 +25,9 @@ namespace {
 template <class T>
 T number(std::string_view field) {
     T value{};
-    const char* end = field.data() + field.size();
-    const auto result = std::from_chars(field.data(), end, value);
+    const char* begin = field.data();
+    const char* end = begin + field.size();
+    const auto result = std::from_chars(begin, end, value);
     if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(static_cast<double>(value)))
         throw std::invalid_argument("invalid numeric field");
     return value;

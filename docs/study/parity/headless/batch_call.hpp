@@ -16,7 +16,7 @@
 
 namespace ultra::parity {
 
-enum class QueueOrder { Single, StatusFirst, StatusLast };
+enum class QueueOrder : std::uint8_t { Single, StatusFirst, StatusLast };
 
 inline std::vector<BatchItem> prepareQueue(const Case& scenario, QueueOrder order) {
     // As in the plan reader, admit the same application sizes even when compression

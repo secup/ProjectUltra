@@ -16,9 +16,15 @@
 
 namespace ultra::parity {
 
+struct BatchLabels {
+    std::string_view kind;
+    std::string_view fading;
+};
+
 inline void writeBatch(std::ostream& out, const Case& c, std::span<const BatchItem> items,
-                       const QueueResult& result, std::string_view kind, std::string_view fading) {
-    const auto& v2 = result.call.v2.value();
+                       const QueueResult& result, BatchLabels labels) {
+    if (!result.call.v2) throw std::runtime_error("missing mixed-call station record");
+    const auto& v2 = *result.call.v2;
     const auto verdict = result.call.verdict;
     if (items.size() != 2 || result.times.size() != items.size() || v2.policy != "provisional")
         throw std::runtime_error("incomplete mixed-call evidence");
@@ -33,12 +39,12 @@ inline void writeBatch(std::ostream& out, const Case& c, std::span<const BatchIt
         const auto& item = items[i];
         const auto& times = result.times[i];
         const bool file = item.metadata.type == link::ContentType::File;
-        out << c.seed << ',' << fading << ',' << c.cell.paths[0].snr_db << ','
+        out << c.seed << ',' << labels.fading << ',' << c.cell.paths[0].snr_db << ','
             << c.cell.radios.dial_hz << ',' << timeoutSamples(c.cell.timeout_s) << ',' << v2.setup
             << ',' << v2.fallback << ',' << static_cast<unsigned>(v2.picked_rung.value) << ','
             << static_cast<unsigned>(v2.first_sent_rung.value) << ',' << bursts << ',' << members
             << ',' << verdict.elapsed << ',' << verdict.timeout << ',' << verdict.delivered << ','
-            << i << ',' << (file ? kind : "status") << ',' << item.payload.size() << ','
+            << i << ',' << (file ? labels.kind : "status") << ',' << item.payload.size() << ','
             << item.end - previous << ',' << times.received << ',' << times.confirmed << '\n';
         previous = item.end;
     }
@@ -50,7 +56,7 @@ inline void runBatch(const Case& c, QueueOrder order, std::string_view kind,
     const auto result = runQueue(c, items);
     const auto pending = c.directory / "batch.partial";
     std::ofstream out(pending);
-    writeBatch(out, c, items, result, kind, fading);
+    writeBatch(out, c, items, result, {kind, fading});
     out.close();
     if (!out) throw std::runtime_error("cannot write mixed call");
     std::filesystem::rename(pending, c.directory / "batch.csv");

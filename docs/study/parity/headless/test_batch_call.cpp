@@ -72,7 +72,7 @@ ULTRA_TEST(mixedEvidenceKeepsTheConfirmedPrefixAndTheUnconfirmedReceipt) {
     const auto c = smallFile();
     const auto items = prepareQueue(c, QueueOrder::StatusFirst);
     std::ostringstream out;
-    writeBatch(out, c, items, partialCall(), "file", "good");
+    writeBatch(out, c, items, partialCall(), {"file", "good"});
     const std::string details = "7,good,20,0,2880000,short,0,2,2,2,2,2880000,1,0,";
     const auto expected =
         details + "0,status,20,28,1000000,1200000\n" + details + "1,file,1,29,2860000,-1\n";
@@ -87,14 +87,32 @@ ULTRA_TEST(mixedEvidenceChargesOnlyTheEncodedSizeOfEachItem) {
     CHECK(size < c.payload.size());
     CHECK(items.at(1).end == size + 28);
     auto result = partialCall();
-    result.call.v2->stream_bytes = items.at(1).end + 18;
-    result.call.v2->members.at(2) = 1;
-    result.call.v2->bursts.at(2) = 1;
+    CHECK(result.call.v2.has_value());
+    if (!result.call.v2) return;
+    auto& v2 = *result.call.v2;
+    v2.stream_bytes = items.at(1).end + 18;
+    v2.members.at(2) = 1;
+    v2.bursts.at(2) = 1;
     result.times.assign(2, ItemTimes{});
     std::ostringstream out;
-    writeBatch(out, c, items, result, "log", "poor");
+    writeBatch(out, c, items, result, {"log", "poor"});
     CHECK(out.str().find(",0,log,4096," + std::to_string(size) + ",-1,-1\n") != std::string::npos);
     CHECK(out.str().ends_with(",1,status,20,28,-1,-1\n"));
+}
+
+ULTRA_TEST(aMissingStationRecordCannotWritePartialBatchEvidence) {
+    const auto c = smallFile();
+    const auto items = prepareQueue(c, QueueOrder::StatusLast);
+    auto result = partialCall();
+    result.call.v2.reset();
+    std::ostringstream out;
+    bool rejected = false;
+    try {
+        writeBatch(out, c, items, result, {"file", "good"});
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    CHECK(rejected && out.str().empty());
 }
 
 }  // namespace ultra::parity
