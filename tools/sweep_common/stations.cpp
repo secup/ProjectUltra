@@ -28,7 +28,13 @@ SampleTime samplesOf(double seconds) {
 }
 
 double airSeconds(SampleTime at, double clock_ppm) {
-    return static_cast<double>(at) / (kSampleRateHz * (1.0 + fractionFromPpm(clock_ppm)));
+    const double step = 1.0 + fractionFromPpm(clock_ppm);
+    const double position = static_cast<double>(at);
+    const double seconds = position / (kSampleRateHz * step);
+    // Coincident card and air edges must print the same deadline. Test the card's
+    // forward mapping before using the integer edge so fractional times stay fractional.
+    const double edge = std::round(seconds * kSampleRateHz);
+    return edge * step == position ? edge / kSampleRateHz : seconds;
 }
 
 bool clockFits(double clock_ppm) {

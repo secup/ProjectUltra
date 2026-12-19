@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -15,6 +16,7 @@
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
+#include "link/turn_timing.hpp"
 #include "robust_fer/frame.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
@@ -80,8 +82,8 @@ SampleTime windowCentre(const engine::StationSettings& settings, SampleTime end,
     const SampleTime bound = audio::deafAfterBound(settings.keying, period);
     const auto ticks = static_cast<std::uint8_t>((bound + kTick - 1) / kTick);
     const auto ms = wire::deafAfterClassMs(wire::deafAfterClass(ticks));
-    return end + sweep::samplesOf(static_cast<double>(ms) / 1000.0) + session::kReplyGuard +
-           session::kMaxAnswerLateness / 2;
+    const auto window = link::replyWindow(end, sweep::samplesOf(static_cast<double>(ms) / 1000.0));
+    return std::midpoint(window.earliest, window.latest);
 }
 
 // Wait for the listener's real transmission. Its own call never contributes a reply.
@@ -128,6 +130,42 @@ void observe(StationReply& out, const Event& event, bool window,
     const auto reply = window ? Job::ShortConnect : Job::AnswerSignature;
     if (event.kind == Kind::ControlSent && event.control == reply && out.first) out.replied = true;
     if (event.kind == Kind::FrameSent) ++out.keyed;
+}
+
+// No caller follows an idle station's answer with frame 3. Allow that frame's whole
+// turn and then the closing Ident, as in CallControl::calleeIdentOver. The maximum
+// announced deaf time bounds both turns. Poll once more for the playout report.
+SampleTime identLimit(SampleTime answer_end, SampleTime period) {
+    constexpr auto kDeaf = session::kMaxDeafAfter;
+    const auto longest = session::CallControl::longFrameSamples(Band::Wide);
+    const auto third = link::replyWindow(answer_end, kDeaf);
+    const auto closing = link::replyWindow(link::afterLatestAnswer(third, longest, kDeaf), 0);
+    return link::afterLatestAnswer(closing, longest, kDeaf) + period;
+}
+
+StationReply listenThrough(sim::Air& air, sweep::Station& station, const Arrival& signal,
+                           bool window, SampleTime until) {
+    StationReply out;
+    std::array<Event, 16> events{};
+    std::optional<SampleTime> closing;
+    bool ident = false;
+    while (air.now() < until || closing) {
+        if (closing && air.now() >= *closing)
+            throw std::runtime_error("missing closing Ident after signature answer");
+        air.run(signal.period);
+        while (const auto n = station.core.poll(events)) {
+            for (const auto& event : std::span(events).first(n)) {
+                observe(out, event, window, signal);
+                if (window) continue;  // Never extend a caller's trial into its full redial.
+                if (!closing && event.kind == Kind::ControlSent &&
+                    event.control == Job::AnswerSignature)
+                    closing = identLimit(event.at, signal.period);
+                if (event.kind == Kind::ControlSent) ident = event.control == Job::Ident;
+                if (event.kind == Kind::FrameSent && ident) closing.reset();
+            }
+        }
+    }
+    return out;
 }
 
 }  // namespace
@@ -217,15 +255,7 @@ StationReply listenTo(const Listening& listener, std::span<const Transmission> s
     // (including the maximum deaf class) fit inside one maximum burst from onset.
     const SampleTime until = at + engine::kMaxBurstSamples;
     const Arrival arrival{start + offset, period, settings.decode_bound};
-    StationReply out;
-    std::array<Event, 16> events{};
-    while (air.now() < until) {
-        air.run(period);
-        while (const auto n = station.core.poll(events))
-            for (const auto& event : std::span(events).first(n))
-                observe(out, event, window, arrival);
-    }
-    return out;
+    return listenThrough(air, station, arrival, window, until);
 }
 
 StationReply listenToNoise(std::uint64_t seed, std::uint32_t seconds) {

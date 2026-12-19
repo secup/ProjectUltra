@@ -11,14 +11,21 @@
 #include "audio/playout.hpp"
 #include "base/rung.hpp"
 #include "check.hpp"
+#include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
 #include "engine/station_pair.hpp"
+#include "link/file_stream.hpp"
+#include "link/turn_timing.hpp"
+#include "link/turns.hpp"
 #include "rx/rx_event.hpp"
 #include "session/call_control.hpp"
+#include "tx/ack_tx.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
+#include "wire/data_frame.hpp"
+#include "wire/info_block.hpp"
 
 namespace ultra::engine {
 
@@ -196,6 +203,53 @@ ULTRA_TEST(theLongestVoxLeadInIsHeardAsNothingBothWays) {
               b.controls_sent.back().control == session::ControlJob::Ident);
         // No frame heard that failed: no tone was taken for a chirp.
         CHECK(failedFrames(a) == 0 && failedFrames(b) == 0);
+    }
+}
+
+// Short OFDM bursts give the receiver less time to release the chirp's control hypotheses.
+// Fill the tail with one through five distinct frames and let the caller choose its copies.
+// A late first ACK must fail here even if a retry could deliver the file.
+ULTRA_TEST(shortOfdmBurstsMeetTheReplyWindowAtTheLongestVoxLead) {
+    constexpr RungCode kRung{5};
+    const std::size_t payload =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kRung)));
+    const auto caller = longestLead(station_pair::ofdmSettingsFor("VE2ABC", 1, kRung));
+    const auto peer = longestLead(station_pair::ofdmSettingsFor("W1AW", 2, kRung));
+    const auto deaf = session::announcedDeafAfter(audio::deafAfterBound(caller.keying, kPeriod));
+    const auto full = dataWindow(Band::Wide, kRung);
+    for (std::size_t frames = 1; frames <= kWideOfdmTailFloor; ++frames) {
+        Station a(caller);
+        Station b(peer);
+        const auto file = station_pair::fileOf(frames * payload - link::kFileHeaderBytes, 5);
+        const auto price = link::deliveryCost(
+            frames * payload, senderRungs(Band::Wide, kRung), full, {deaf, deaf},
+            {.full_turn = turnSamples(Band::Wide, kRung, deaf, deaf), .member_loss = 0.0});
+        const auto slots = price.last_slots;
+        CHECK(price.rounds == 1 && slots >= kWideOfdmTailFloor && slots < full);
+        if (frames == 1) CHECK(slots == kWideOfdmTailFloor);
+        CHECK(a.core.sendFile(file) && a.core.call(peer.callsign));
+        CHECK(station_pair::run(a, b, 300.0) > 0.0);
+        std::vector<std::uint8_t> received;
+        CHECK(a.saw(StationEventKind::FileSent) && b.core.takeFile(received) && received == file);
+        CHECK(a.count(StationEventKind::AckHeard) == 1 && a.answered == 1);
+        CHECK(a.core.underruns() == 0 && b.core.underruns() == 0);
+        // Each station keys setup, its one DATA or ACK, and teardown.
+        CHECK(a.sent_at.size() == 3 && b.sent_at.size() == 3);
+        if (a.sent_at.size() != 3 || b.sent_at.size() != 3) continue;
+        CHECK(a.data_frames_sent[1] == slots && a.rungs_sent[1] == kRung);
+        const auto window = link::replyWindow(a.sent_at[1], deaf);
+        const auto start = b.sent_at[1] - tx::ackShapeFor(kRung).rendered_samples;
+        CHECK(window.earliest <= start && start <= window.latest);
+        // On this zero-path link the propagation allowance cannot hide a late receiver.
+        const auto head = std::ranges::find(b.frames_heard, rx::RxEventKind::DescriptorDecoded,
+                                            &StationEvent::frame_kind);
+        CHECK(head != b.frames_heard.end());
+        if (head == b.frames_heard.end()) continue;
+        CHECK(head->data_frames == slots && head->data_rung == kRung);
+        const auto chirp = anchorStart(head->evidence, Band::Wide) - b.keying.input_latency;
+        const auto span = heardChirpToEnd(Band::Wide, kRung, slots, head->evidence.clock_ratio);
+        const auto due = link::replyNotBefore(chirp + span, deaf);
+        CHECK(due <= start && start <= due + session::kMaxAnswerLateness);
     }
 }
 

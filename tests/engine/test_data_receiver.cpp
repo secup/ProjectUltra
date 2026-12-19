@@ -5,15 +5,21 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "engine/call_fixture.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/data_receiver.hpp"
+#include "link/arq.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
+#include "link/queued_content.hpp"
+#include "link/receipts.hpp"
 #include "link/stream_piece.hpp"
 #include "phy/ofdm_evidence.hpp"
 #include "rx/data_shape.hpp"
@@ -85,17 +91,26 @@ rx::RxEvent rung1Event(SampleTime start, std::optional<std::vector<std::uint8_t>
     return eventAt(RungCode{1}, start, std::move(block));
 }
 
+// A full member with a valid header. The rest of the file is still due.
+std::vector<std::uint8_t> firstPiece() {
+    const auto capacity = wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8));
+    const auto pieces = link::cutRun(0, call_fixture::streamOf(capacity).bytes, capacity);
+    CHECK(pieces.size() == 2);
+    if (pieces.size() != 2) return {};
+    return pieces.front().bytes;
+}
+
 }  // namespace
 
 ULTRA_TEST(aDecodedBurstIsAnsweredFromItsEnd) {
     engine::DataReceiver receiver(answererSetup(), kB);
-    const std::vector<std::uint8_t> payload(
-        wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)), 0x42);
     constexpr SampleTime kStart = 1000000;
     const engine::DataOutcome outcome =
-        receiver.event(rung1Event(kStart, dataBlock(0, payload)), kLatency);
+        receiver.event(rung1Event(kStart, dataBlock(0, firstPiece())), kLatency);
     CHECK(outcome.evidence && outcome.ack.has_value());
     if (!outcome.ack) return;
+    CHECK(receiver.status() == link::FileAssembler::Status::Receiving);
+    CHECK(outcome.ack->word.type == wire::AckType::Ack);
     CHECK(outcome.ack->word.group == 1 && outcome.ack->word.frame_mask == 0);
     CHECK(outcome.ack->key == wire::ackKey(wire::callPairKey(kB, kA, kKeys.callee), kSeq));
     // From the burst's end on the air: its chirp's air time plus a full rung-1 burst, then A's
@@ -134,12 +149,116 @@ ULTRA_TEST(aBurstNothingDecodedIsStillAnswered) {
 // it moves nothing the ACK reports (link.md, Rung changes and crossings).
 ULTRA_TEST(aFrameOfAnUnadoptedEpochIsStagedNotDelivered) {
     engine::DataReceiver receiver(answererSetup(), kB);
-    const std::vector<std::uint8_t> payload(
-        wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)), 0x42);
     const engine::DataOutcome outcome =
-        receiver.event(rung1Event(1000000, dataBlock(0, payload, 1)), kLatency);
+        receiver.event(rung1Event(1000000, dataBlock(0, firstPiece(), 1)), kLatency);
     CHECK(outcome.evidence && outcome.ack.has_value());
-    if (outcome.ack) CHECK(outcome.ack->word.group == 0 && outcome.ack->word.frame_mask == 0);
+    CHECK(outcome.covered.empty());
+    if (!outcome.ack) return;
+    CHECK(outcome.ack->word.type == wire::AckType::Ack);
+    CHECK(outcome.ack->word.group == 0 && outcome.ack->word.frame_mask == 0);
+}
+
+namespace {
+
+constexpr RungCode kBatchRung{2};  // Three slots: one gap and two held frames.
+constexpr auto kSaturated = std::numeric_limits<std::uint16_t>::max();
+using Status = link::FileAssembler::Status;
+enum class BatchLoss : std::uint8_t { None, FirstFrame, Answer };
+
+engine::DataOutcome batchTurn(engine::DataReceiver& receiver, link::ArqSender& sender,
+                              SampleTime start, BatchLoss loss) {
+    const auto burst = sender.nextBurst();
+    CHECK(burst.size() == 3);
+    engine::DataOutcome outcome;
+    for (std::size_t slot = 0; slot < burst.size(); ++slot) {
+        const auto seq = burst[slot];
+        const auto& piece = sender.piece(seq);
+        std::optional<std::vector<std::uint8_t>> block;
+        if (slot != 0 || loss != BatchLoss::FirstFrame)
+            block = dataBlock(seq, piece.bytes, sender.epoch(), piece.offset);
+        auto event = eventAt(kBatchRung, start, std::move(block));
+        event.member = slot;
+        event.last = slot + 1 == burst.size();
+        outcome = receiver.event(event, kLatency);
+        CHECK(outcome.ack.has_value() == event.last);
+        if (loss == BatchLoss::FirstFrame) CHECK(outcome.covered.empty());
+    }
+    CHECK(outcome.ack && outcome.ack->word.type == wire::AckType::Ack);
+    if (loss == BatchLoss::Answer)
+        sender.onNoAck();
+    else if (outcome.ack)
+        CHECK(sender.onAck(outcome.ack->word));
+    return outcome;
+}
+
+link::PreparedBatch queuedPair(const std::vector<std::uint8_t>& first,
+                               const std::vector<std::uint8_t>& second) {
+    link::ContentQueue queue;
+    CHECK(queue.push(link_fixture::encodedFile(first)));
+    CHECK(queue.push(link_fixture::encodedFile(second)));
+    return queue.take();
+}
+
+// A missing origin can leave a later item staged in an unadopted epoch.
+void checkStagedSuffix(engine::DataReceiver& receiver, SampleTime start, std::uint32_t offset) {
+    const auto block = dataBlock(0, firstPiece(), 1, offset);
+    const auto staged = receiver.event(rung1Event(start, block), kLatency);
+    CHECK(staged.evidence && staged.accepted.empty() && staged.covered.empty());
+    CHECK(receiver.status() == Status::Receiving && receiver.finishBurst().empty());
+}
+
+}  // namespace
+
+// A selective ACK past the first boundary above 65,535 proves more bytes exist.
+ULTRA_TEST(aHeldSuffixReopensASaturatedBatchBeforeTheGapCloses) {
+    auto setup = answererSetup();
+    setup.first_rung = kBatchRung;
+    const auto slots = engine::dataWindow(setup.band, kBatchRung);
+    const auto capacity = wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8));
+    const auto bytes = slots * capacity;
+    const auto turns = (kSaturated + bytes - 1) / bytes;
+    const auto first = link_fixture::noiseFile(turns * bytes - link::kFileHeaderBytes);
+    const auto second = link_fixture::noiseFile(bytes - link::kFileHeaderBytes);
+    const auto batch = queuedPair(first, second);
+    setup.payload_bytes = wire::announcedPayloadBytes(batch.stream.bytes.size());
+    CHECK(setup.payload_bytes == kSaturated);
+    auto receipts = link::ReceiptTracker::make(batch.ends);
+    CHECK(receipts && batch.ends.size() == 2 && batch.ends.front() == turns * bytes);
+    if (!receipts || batch.ends.size() != 2) return;
+    link::ArqSender sender(slots);
+    for (auto& piece : link::cutRun(0, batch.stream.bytes, capacity))
+        sender.push(std::move(piece));
+    engine::DataReceiver receiver(setup, kB, nullptr,
+                                  {.commands = false, .policy = std::nullopt, .scripted = {}});
+    const auto span =
+        engine::turnSamples(setup.band, kBatchRung, setup.peer_deaf_after, setup.deaf_after);
+    SampleTime start = kLatency;
+    for (std::size_t i = 1; i < turns; ++i, start += span) {
+        batchTurn(receiver, sender, start, BatchLoss::None);
+        CHECK(receipts->acknowledge(sender.newlyReleased()).empty());
+        CHECK(receiver.finishBurst().empty());
+    }
+    // Lose the completing ACK. A repeat of the earlier bytes leaves the boundary intact.
+    batchTurn(receiver, sender, start, BatchLoss::Answer);
+    const auto items = receiver.finishBurst();
+    CHECK(items.size() == 1 && items.front().bytes == first && items.front().end == batch.ends[0]);
+    CHECK(receiver.status() == Status::Complete && receipts->received() == 0);
+    batchTurn(receiver, sender, start + span, BatchLoss::None);
+    CHECK(receiver.finishBurst().empty());
+    CHECK(receipts->acknowledge(sender.newlyReleased()).size() == 1);
+    CHECK(receiver.status() == Status::Complete && receipts->received() == 1);
+    const auto held = batchTurn(receiver, sender, start + 2 * span, BatchLoss::FirstFrame);
+    CHECK(held.ack && held.ack->word.frame_mask == 0b110);
+    CHECK(sender.newlyReleased().empty() && receiver.finishBurst().empty());
+    CHECK(receipts->received() == 1 && receipts->prefix() == batch.ends.front());
+    CHECK(receiver.status() == Status::Receiving);
+    batchTurn(receiver, sender, start + 3 * span, BatchLoss::None);
+    CHECK(receipts->acknowledge(sender.newlyReleased()).size() == 1);
+    const auto final = receiver.finishBurst();
+    CHECK(final.size() == 1 && final.front().bytes == second &&
+          final.front().end == batch.ends.back());
+    CHECK(receiver.status() == Status::Complete && sender.done() && receipts->received() == 2);
+    checkStagedSuffix(receiver, start + 4 * span, batch.ends.back());
 }
 
 // Every expectation a call gives rx carries the station's read budget, on a robust call and an OFDM
@@ -204,12 +323,14 @@ ULTRA_TEST(theFileIsAssembledFromTheDeliveredFrames) {
     for (std::size_t i = 0; i < file.size(); ++i)
         file[i] = static_cast<std::uint8_t>(i);
     const std::vector<link::StreamPiece> pieces =
-        link::cutFile(file, wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)));
+        link::cutRun(0, link_fixture::encodedFile(file).bytes,
+                     wire::dataCapacityBytes(wire::contentBytes(rx::kDataInfoBits / 8)));
     SampleTime start = 1000000;
     for (std::size_t seq = pieces.size(); seq-- > 0;) {  // out of order: held, then delivered
-        (void)receiver.event(rung1Event(start, dataBlock(static_cast<std::uint16_t>(seq),
-                                                         pieces[seq].bytes, 0, pieces[seq].offset)),
-                             0);
+        const auto block =
+            dataBlock(static_cast<std::uint16_t>(seq), pieces[seq].bytes, 0, pieces[seq].offset);
+        const auto outcome = receiver.event(rung1Event(start, block), 0);
+        CHECK(outcome.ack && outcome.ack->word.type == wire::AckType::Ack);
         start += 2000000;
     }
     CHECK(receiver.status() == link::FileAssembler::Status::Complete);

@@ -45,11 +45,13 @@ struct StudyCall {
     // Question 4's whole predicate: the checks below all held and the caller had its file
     // acknowledged.
     bool delivered = false;
-    std::optional<double> time_s;      // the caller's FileSent on the air, when delivered
-    bool fallback = false;             // a short attempt failed and the full Connect went out
-    bool short_done = false;           // the caller connected through the short exchange
-    bool same_setup = false;           // both ends' Connected agree on seq, first rung and code
-    bool caller_identified = false;    // the callee had the caller's proof before its first ACK
+    std::optional<double> time_s;    // the caller's FileSent on the air, when delivered
+    bool fallback = false;           // a short attempt failed and the full Connect went out
+    bool short_done = false;         // the caller connected through the short exchange
+    bool same_setup = false;         // both ends' Connected agree on seq, first rung and code
+    bool caller_identified = false;  // the callee had the caller's proof before its first ACK
+    std::optional<SampleTime> identified_at;  // that call's proof on the callee's clock
+    bool transfer_ident = false;       // a public caller Ident while the file is still in flight
     bool reached_intended = false;     // only the callee connected to the caller
     bool delivered_once = false;       // the callee took the caller's file exactly once
     bool early_filesent = false;       // the caller's FileSent came before the callee's file

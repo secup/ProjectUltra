@@ -12,6 +12,7 @@
 #include <iosfwd>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -74,15 +75,6 @@ struct FrameCount {
     int decoded = 0;
 };
 
-// The caller's effective selection when the answerer picks, and the first DATA
-// key-down it actually reported. Either can be absent at the timeout.
-struct CallStart {
-    RungCode picked_rung = kNoRung;
-    RungCode first_sent_rung = kNoRung;
-};
-
-CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller);
-
 struct TransferResult {
     CallStart start;
     double elapsed_s = 0.0;  // call start through both verdicts, or the timeout
@@ -137,6 +129,7 @@ struct TransferResult {
 // constant with its top bit set (0xd6538bfcf035d0f9), so among seeds below 2^63, every registered
 // range, no trial's call 1 sends another trial's call 0 file. Scenes have at most two calls.
 std::vector<std::uint8_t> callFile(std::size_t bytes, std::uint64_t seed, std::size_t call);
+using FileSource = decltype(callFile);
 
 // The file's bits over the sender's Connected to its FileSent: the sender's whole transfer, every
 // resend and turnaround in it (v1's gate reported the same span). 0 unless delivered.
@@ -156,9 +149,13 @@ struct RunAudit {
     Ceilings limits;
     std::ostream* timeline;
     AuditResult result{};
+    StreamLayout stream{};
+    std::string sent_path{};
 };
 
+// A source supplies exactly cell.file_bytes for each caller. All CLI modes use callFile.
 TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed,
-                           std::vector<Record>* log = nullptr, RunAudit* audit = nullptr);
+                           std::vector<Record>* log = nullptr, RunAudit* audit = nullptr,
+                           FileSource& source = callFile);
 
 }  // namespace ultra::sweep

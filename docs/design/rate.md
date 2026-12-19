@@ -387,51 +387,28 @@ seed (mean and its 95 % t interval over the 10 seeds): it pairs the seeds the me
   up step that carried nothing, and `crossingHeld()` clears that wait. `waitBefore(r)` gives a
   rung's wait in robust bursts.
 
-## The short call's rung
-
-`rate/short_answer.hpp`: `shortAnswerRung(CallReading, FullRate)` names the data rung a short
-call's answer (frame 4) carries, before any DATA. The answerer's one reading of the channel is the
-caller's coded control frame (frame 3, a 160/224 or 160/336 spread frame; frames 1 and 2 are
-signatures, not coded). Its soft bits' information per coded bit reads the rungs of its own
-modulation through their measured curves: phy has one spreading factor, so a control frame's coded
-bit carries the energy of a DATA bit (only the pilot share differs, as on rung 2). The pick is the
-controller's own rule, the most expected goodput (`FullRate` times `decodeOdds`), on the reading
-less a proposed margin, 1.645 / (2 sqrt(N)): 0.055 for 224 bits, 0.045 for 336. Each coded bit's
-information lies in [0, 1], so a mean of N INDEPENDENT bits errs by at most 1 / (2 sqrt(N)) in
-standard deviation, and the margin would then be a one-sided 95 % bound. A frame's bits are not
-independent: the spread demodulator's channel track spans slots, and a fade moves many bits
-together. With blocks of 14 equal bits, each block one fair draw (true mean 0.5), the reading less
-the margin still clears 0.5 in 40.2 % of frames at 224 bits and 27.1 % at 336 (Codex, on the
-first version). So the margin is a proposal, and what it must cover is the first DATA burst's
-channel, not the frame's mean: on slow fading the frame is one draw of a channel that moves before
-the burst. Its coverage is measured in the short call's study: per length and channel, on
-independent channel realisations, the first burst's decode at the named rung given frame 3
-decoded, with each channel's misses and their interval. It names a rung of the call's modulation only (1 or 2): DQPSK would read
-through the carrier-SNR shift, whose spread reading scatters 1.4-2.5 dB (Open), and the controller
-climbs to rung 3 on the call's DATA readings. It always names a rung, the most robust when none
-does better; the wire refuses `kNoRung` in the answer.
-
 ## The short call's codes
 
-`rate/short_answer.hpp`: `shortControlCode(CallReading, options)` names the code of the peer's
-next short-call frame: an answer names frame 3's, a caller (in frame 3) names frame 4's, each
-from the signature it just heard. The options are wire's ControlCode table as numbers (rate sees
-neither wire nor fec): today 160/224 and 160/336. Every spread air bit carries the same energy
-(phy's one spreading factor), so the signature's bit information reads the next frame's coded bits.
-The rule: the shortest option whose rate plus `kShortCodeGap` the reading reaches, the most
-robust option otherwise. The gap, 0.24, has two parts:
+In `rate/short_answer.hpp`, `shortControlCode(bit_information, options)` selects the peer's
+next control code from the signature just heard. The answer signature names frame 3's code
+and the caller names frame 4's code in frame 3. The engine supplies the information and air
+bit counts from the control code table (160/224 and 160/336). Every spread air bit carries
+the same energy, so the signature's bit information estimates what the next frame can carry.
+Choose the shortest option whose rate plus `kShortCodeGap` the reading reaches. Otherwise
+choose the lowest rate. The gap of 0.24 has two parts.
 - 0.18, a turbo code's finite-length distance from its rate. Both codes decode 99 % of frames at
   bit information 0.18 above their rate on calibrated BPSK LLRs: 160/224 at 0.895, about +2.7 dB
   per air bit; 160/336 at 0.65, about -0.9 dB. fec's `test_rs16.cpp` compares the signature on
   the same model.
 - 0.06, the 196-bit reading's spread: 1.645 / (2 sqrt(196)).
 
-So 224 is named from a reading of 0.954, about +4.4 dB. The gap is the code pick's one
-parameter. It does not use `kMarginZ`, which is the answer's rung's alone, so the study fits each
-decision without moving the other (docs/study/short_call).
+The 224-bit code qualifies at 160/224 + 0.24, about 0.954 bits per coded bit or +4.4 dB.
+The short-call study checks this choice separately from the first DATA rung.
 
 ## Tests
 
+- `tests/rate/test_short_answer.cpp` checks the exact 224-bit threshold, the next lower
+  reading and the lowest-rate fallback with the code options reversed.
 - `tests/phy/test_bit_information.cpp`: certain bits read 1 bit, erased bits 0, and huge LLRs do
   not overflow. For calibrated BPSK LLRs at -3, 0 and 3 dB, the information read from |L| alone
   equals the information about the bits sent, within 0.005. Overconfident LLRs (times 3) read
@@ -974,9 +951,9 @@ call start at a measured rung.
 - **Goodput in file bytes per second, for every rung.** Today the robust controller weighs
   `fullRateBps` in bits per second and the OFDM controller file bytes per second (Codex on #328).
   The engine normalizes all 13 rungs once at its boundary, file bytes per second of channel time
-  with the call's directional deaf-afters, gives both controllers the same table
-  (`rate::LadderRate`, kRungs order, `ladderIndex`; the connect pick and the short call's read it
-  too), and asserts it against the physical turn lengths at rungs 3 and 4.
+  with the call's directional deaf-afters. Both controllers and the connect pick share the
+  same table (`rate::LadderRate`, kRungs order, `ladderIndex`). The engine checks the table
+  against the physical turn lengths at rungs 3 and 4.
 - **The rung across the boundary is a neighbour.** The robust controller's "one above" from
   rung 3 is rung 4; the OFDM controller's "every rung below" from any OFDM rung includes rungs 1-3.
   No new controller and no new rule: each keeps its own hysteresis (robust: up only on a burst that
@@ -1031,9 +1008,12 @@ call start at a measured rung.
   without one do not.
 - **A crossing that never settles fails too** (Codex on #328): the first OFDM burst lost whole,
   probation steps the sender back, and no OFDM rung ever settles. The engine tracks the pending
-  crossing once: an up command still outstanding when a robust burst settles at the robust side's
-  mark counts one `crossingFailed()` and retires the command, so rate asks again only after its
-  wait (a lost ACK the sender never heard counts the same: one doubled wait, conservative). Tests:
+  crossing until the next proof. Hearing only the flipped chirp can make link request the
+  previous rung even though the receiver has no proof and sends no ACK. The attempt stays
+  pending. If a robust burst settles first, the engine calls `crossingFailed()` once and
+  retires the command. The return burst counts toward the wait before retrying. A lost ACK
+  the sender never heard counts the same. If an OFDM burst settles first, its trial starts
+  at that proof. Tests:
   a lost command, a refused re-cut, a lost descriptor with a valid member, a burst lost whole, a
   lost reverse ACK. Without it the boundary can cycle: the robust side reads rung 4
   on an aggregate carrier SNR, the OFDM side drops on its per-carrier reduction, and each lap costs
@@ -1066,29 +1046,38 @@ call start at a measured rung.
 
 ### The connect pick
 
-- **The receiver of the data picks.** The Connect gives its chirp's channel SNR (rx's
-  `channel_snr_db`, the chirp's power over the floor measured before it). For each rung 1-13 the
-  pick reads it + `chirpShift(modem(r))` on r's carrier curve and takes the rung with the most
-  expected goodput (full rate times the odds). Not the Connect's carrier SNR: on the S6 fit set
-  spread's carrier SNR less the channel's ran +17.4 dB at -10 dB, +9.7 at 16 and -4.1 at 30 on
-  AWGN (the despread symbols' own distortion), so it could not tell 12 dB from 30; the chirp's
-  per-point mean followed the channel's within 0.3 dB from -10 to 30 (docs/study/s6_curves, the
-  amendment). One reading is one look: the pick then climbs and drops
-  as the controllers do. It replaces `CallSettings::data_rung`, which stays the fallback for a
-  pick lost. The pick is frozen per exchange (an `answerAgain` names the same rung).
+- **The receiver of the data picks.** Both call lengths use the request's chirp SNR
+  (`channel_snr_db`, the chirp's power over the floor measured before it). The request is
+  Connect on a full call and ShortConnect (frame 3) on a short one. For each rung 1-13 the
+  pick reads that SNR + `chirpShift(modem(r))` on r's carrier curve and takes the rung with the
+  most expected goodput (full rate times the odds). On the S6 AWGN fit set, the difference
+  between spread's carrier SNR and channel SNR ran +17.4 dB at -10 dB, +9.7 at 16 and -4.1
+  at 30. Distortion of the despread symbols kept that reading from distinguishing 12 dB from
+  30. The chirp's per-point mean followed the channel within 0.3 dB from -10 to 30
+  (docs/study/s6_curves, the amendment). The answer repeats the same choice throughout setup.
+  The controllers adapt it once DATA arrives.
 - **Checked end to end in the deferred acceptance** (docs/study/s5a; the user's decision: no
   campaign of its own): calls from the pick against calls from a robust start on the held-out
   seeds, by channel and SNR, short and long files, with fading through the ACK delay, the peak-
   limited TX and filters: the pick's first-turn misses, completion and goodput. A within-channel
   fit cannot show a prediction made one Connect earlier holds.
-- **Carried in the reply.** The answerer, the data's receiver (the engine's only direction,
-  caller to answerer), picks from the Connect and names it in the ConnectAck's rung; a pick lost or
-  absent leaves the sender at the call's robust first rung, as today. Data toward the caller is
-  not in S6.
-- `rate::connectPick(connect_chirp_snr_db, full_rate) -> std::optional<RungCode>`, beside
-  `shortAnswerRung`: a short call already names its rung from frame 3's information; the long
-  call's pick reads its own frame's chirp the same way (none without a reading: the configured
-  rung stands). The shifts are `kChirpShiftDb`, one per carrier scale.
+- **Carried in the reply.** Session's `connectRung` applies the caller's waveform mask
+  and gives precedence to the caller's forced rung, then the answerer's configured rung
+  (session.md, The connect pick). The receiver names the selection in ConnectAck or
+  ShortConnectAck (frame 4).
+- `rate::connectPick(connect_chirp_snr_db, full_rate) -> std::optional<RungCode>` handles
+  the automatic choice. The shifts are `kChirpShiftDb`, one per carrier scale. Without a
+  finite reading it returns no choice and session falls back to the most robust offered rung.
+  The OFDM entries use the catalog's OFDM index for membership. A compile-time test
+  checks the scale's modulation and code against the catalog and requires no OFDM
+  identity for every other byte value.
+- `rate::connectOdds(connect_chirp_snr_db, rung) -> std::optional<double>`: the one member's
+  decode odds the pick weighs, for a rung on its own. A payload that fits one burst is picked on
+  these, not on full rate: every wideband OFDM member is the same air, so the rungs that carry it
+  in one burst differ in their losses and copies, not their rate. Session composes the pick:
+  link's delivery cost over those rungs with p = 1 - odds, compared with delivering the whole
+  stream at the full-rate pick (link.md, The first rung). The sender chooses copies with its own
+  prior. The answerer uses its chirp reading to price the resulting burst.
 
 ### Dual listen (rx)
 

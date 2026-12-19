@@ -19,6 +19,10 @@ inline constexpr std::uint8_t kEpochs = 1U << kEpochBits;
 // The ACK's frame mask: one bit per seq from the receiver's next, so no window is wider.
 inline constexpr unsigned kAckMaskBits = 16;
 
+// The ACK's rung field: every catalog code fits it (ack_word.cpp asserts it), and the bit above it
+// is the ACK's anchor_optional.
+inline constexpr unsigned kAckRungBits = 4;
+
 // The unit a frame's air is counted in (Descriptor, ModeChange and ShortConnect codewords).
 inline constexpr std::size_t kCodewordAirBits = 648;
 

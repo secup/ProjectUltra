@@ -1,0 +1,143 @@
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "check.hpp"
+#include "engine/station_core.hpp"
+#include "link/callsign_item.hpp"
+#include "link/item_metadata.hpp"
+#include "link/queued_content.hpp"
+#include "station_pair.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::engine {
+namespace {
+
+using namespace station_pair;
+using Kind = StationEventKind;
+using Type = link::ContentType;
+using Bytes = std::vector<std::uint8_t>;
+
+struct Message {
+    link::ItemMetadata meta;
+    Bytes body;
+};
+
+std::uint32_t sizeOf(const Message& message) {
+    const auto record = link::encodeItem(message.meta, message.body);
+    CHECK(record.has_value());
+    return record ? static_cast<std::uint32_t>(record->bytes.size()) : 0;
+}
+
+void verifyGroup(Station& a, Station& b, const std::vector<Message>& group, bool short_call) {
+    CHECK(a.connected.size() == 1 && b.connected.size() == 1);
+    CHECK(a.failed_why.empty() && b.failed_why.empty());
+    CHECK(a.items.size() == group.size() && b.items.size() == group.size());
+    if (a.connected.empty() || a.items.size() != group.size() || b.items.size() != group.size())
+        return;
+    CHECK(a.connected.front().short_call == short_call);
+    const auto seq = a.connected.front().seq;
+    std::uint32_t end = short_call ? link::kCallsignItemBytes : 0;
+    ReceivedItem got;
+    for (std::size_t i = 0; i < group.size(); ++i) {
+        const auto& message = group[i];
+        end += sizeOf(message);
+        CHECK(a.items[i].kind == Kind::FileSent && a.items[i].seq == seq);
+        CHECK(b.items[i].kind == Kind::FileReceived && b.items[i].seq == seq);
+        CHECK(a.items[i].item_end == end && b.items[i].item_end == end);
+        CHECK(a.items[i].peer == wire::hashCallsign(callsignOf("W1AW")));
+        CHECK(b.items[i].peer == wire::hashCallsign(callsignOf("VE2ABC")));
+        CHECK(b.core.takeItem(got) && got.seq == seq && got.peer == b.items[i].peer);
+        CHECK(got.content.end == end && got.content.bytes == message.body);
+        CHECK(got.content.metadata.name == message.meta.name);
+        CHECK(got.content.metadata.type == message.meta.type);
+    }
+    CHECK(!b.core.takeItem(got));
+}
+
+void deliverGroup(const std::vector<Message>& group, bool short_call, RungCode rung) {
+    auto caller = settingsFor("VE2ABC", 7);
+    auto peer = settingsFor("W1AW", 8);
+    caller.short_attempts = peer.short_attempts = short_call ? 1 : 0;
+    caller.data_rung = peer.data_rung = rung;
+    Station a(caller);
+    Station b(peer);
+    Air air{0, 71, 72};
+    for (const auto& msg : group)
+        CHECK(a.core.queueItem(peer.callsign, msg.meta, msg.body));
+    CHECK(a.core.call(peer.callsign));
+    CHECK(runUntil(a, b, air, 240.0, [&] { return b.saw(Kind::Disconnected); }) > 0.0);
+    verifyGroup(a, b, group, short_call);
+    if (a.items.size() != group.size()) return;
+    if (isOfdm(rung)) {
+        CHECK(a.answered == 1);
+        CHECK(a.items.front().at == a.items.back().at);
+    } else {
+        CHECK(a.answered > 1);
+        CHECK(a.items.front().at < a.items.back().at);
+    }
+}
+
+}  // namespace
+
+ULTRA_TEST(aFileAndTwoMessagesShareOneCallAndHaveSeparateReceipts) {
+    const std::vector<Message> group{
+        {{}, {'K', '?'}}, {{Type::File, "forecast.txt"}, Bytes(4096, 'A')}, {{}, {}}};
+    deliverGroup(group, true, RungCode{5});
+    deliverGroup(group, false, RungCode{5});
+}
+
+ULTRA_TEST(aFirstReceiptCanArriveBeforeTheRestOfTheBatchOnRobust) {
+    const std::vector<Message> group{{{}, {'Q'}}, {{Type::Opaque, ""}, fileOf(210, 9)}};
+    deliverGroup(group, true, RungCode{2});
+}
+
+// Addressing the sender's queue by the hash would leak the twin's message into W1AW's call.
+ULTRA_TEST(queuedContentStaysWithItsFullCallsignThroughAHashCollisionAndABusyDial) {
+    const auto caller = ofdmSettingsFor("VE2ABC", 7);
+    const auto peer = ofdmSettingsFor("W1AW", 8);
+    const auto twin = callsignOf("N15TJZU");
+    CHECK(wire::hashCallsign(peer.callsign) == wire::hashCallsign(twin));
+    Station a(caller);
+    Station b(peer);
+    Air air{0, 71, 72};
+    CHECK(!a.core.queueItem(caller.callsign, {}, Bytes{0}));
+    CHECK(!a.core.queueItem(peer.callsign, {Type::File, "../bad"}, Bytes{1}));
+    CHECK(a.core.queueItem(twin, {}, Bytes{2}));
+    CHECK(a.core.queueItem(peer.callsign, {}, Bytes{3}));
+    CHECK(a.core.call(peer.callsign));
+    CHECK(a.core.queueItem(peer.callsign, {}, Bytes{4}));
+    CHECK(a.core.call(twin));
+    CHECK(runUntil(a, b, air, 150.0, [&] { return b.saw(Kind::Disconnected); }) > 0.0);
+    verifyGroup(a, b, {{{}, {3}}}, false);
+    CHECK(a.core.call(peer.callsign));
+    CHECK(runUntil(a, b, air, 150.0, [&] { return b.count(Kind::Disconnected) == 2; }) > 0.0);
+    CHECK(a.items.size() == 2 && b.items.size() == 2);
+    Bytes bytes;
+    CHECK(b.core.takeFile(bytes) && bytes == Bytes{4});
+    CHECK(!b.core.takeFile(bytes));
+}
+
+ULTRA_TEST(aSlowFrontendDrainsAnAcceptedBatchInOrderWithoutASecondTransmission) {
+    const auto peer = ofdmSettingsFor("W1AW", 2);
+    Station a(ofdmSettingsFor("VE2ABC", 1));
+    Station b(peer);
+    Air air{0, 11, 22};
+    constexpr std::uint8_t kCount = 7;
+    for (std::uint8_t i = 0; i < kCount; ++i)
+        CHECK(a.core.queueItem(peer.callsign, {}, Bytes{i}));
+    CHECK(a.core.call(peer.callsign));
+    CHECK(runUntil(a, b, air, 180.0, [&] { return b.saw(Kind::Disconnected); }) > 0.0);
+    CHECK(a.items.size() == kCount && a.answered == 1);
+    CHECK(b.items.size() == 4);  // frontend queue is full
+    for (std::uint8_t i = 0; i < kCount; ++i) {
+        ReceivedItem item;
+        CHECK(b.core.takeItem(item) && item.content.bytes == Bytes{i});
+        step(a, b, air, air.level);
+    }
+    CHECK(b.items.size() == kCount);
+    ReceivedItem none;
+    CHECK(!b.core.takeItem(none));
+}
+
+}  // namespace ultra::engine

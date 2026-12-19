@@ -11,9 +11,11 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "base/bits.hpp"
+#include "check.hpp"
 #include "fec/codec.hpp"
 #include "fec/llr.hpp"
 #include "session/call_control.hpp"
@@ -141,6 +143,13 @@ inline Station stationOf(const char* callsign, std::uint64_t seed) {
     return Station{CallControl(settings), wire::hashCallsign(settings.me)};
 }
 
+inline Station shortStation(const char* callsign, std::uint64_t seed, RungCode rung = kNoRung) {
+    CallSettings settings = settingsFor(callsign, seed);
+    settings.short_attempts = 1;
+    settings.data_rung = rung;
+    return Station{CallControl(settings), wire::hashCallsign(settings.me)};
+}
+
 inline Heard heardOf(const OnAir& air) {
     return Heard{air.frame, air.start, air.first_end - air.start};
 }
@@ -185,6 +194,26 @@ inline bool hearSignature(CallControl& control, const OnAir& air, wire::Signatur
     const std::optional<HeardSignature> heard = signatureOf(air, kind, awaited, named);
     if (heard) control.heardSignature(*heard);
     return heard.has_value();
+}
+
+inline constexpr wire::ControlCode kFrame3 = wire::ControlCode::Bits224;
+inline constexpr wire::ControlCode kFrame4 = wire::ControlCode::Bits336;
+
+struct ShortExchange {
+    OnAir call, answer, request, accept;
+};
+
+// Both signatures are heard. Stop before B hears frame 3 so a test can set its reading or offer.
+inline ShortExchange sendShortRequest(Station& a, Station& b) {
+    ShortExchange x;
+    x.call = a.transmit(0, b.hash).value_or(OnAir{});
+    CHECK(hearSignature(b.control, x.call, wire::SignatureKind::Call, b.hash, kFrame3));
+    x.answer = b.transmit(x.call.end, wire::kNoStation).value_or(OnAir{});
+    a.control.advance(x.answer.start);
+    CHECK(hearSignature(a.control, x.answer, wire::SignatureKind::Answer, b.hash, kFrame4));
+    x.request = a.transmit(x.answer.end, b.hash).value_or(OnAir{});
+    CHECK(x.request.decoded && std::holds_alternative<wire::ShortConnect>(x.request.frame.body));
+    return x;
 }
 
 inline std::vector<CallEventKind> eventsOf(CallControl& control) {

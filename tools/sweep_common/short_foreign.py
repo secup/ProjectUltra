@@ -179,9 +179,9 @@ def read(paths, sides):
 
 def summary(label, counts):
     # The rule of three applies to independent opportunities. A simultaneous pair
-    # shares a draw. Only uninvited key-downs enter the table.
+    # shares a draw. In near/far a wrong acceptance counts even if we stay silent.
     trials = counts["trials"]
-    events = counts["keyed"]
+    events = counts["wrong_accepts" if label == "near_far" else "keyed"]
     upper = f"{3 / trials:.8g}" if trials and not events else "-"
     return " ".join(map(str, ("Q1", label, trials, *(counts[k] for k in COUNTS), upper)))
 

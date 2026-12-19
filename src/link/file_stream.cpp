@@ -5,49 +5,103 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <map>
+#include <miniz.h>
+#include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
-#include "wire/info_block.hpp"
+#include "link/callsign_item.hpp"
+#include "link/item_header.hpp"
+#include "link/item_metadata.hpp"
+#include "wire/station.hpp"
 
 namespace ultra::link {
 
 namespace {
 
-constexpr int kByteBits = 8;
+constexpr auto kSaturated = std::numeric_limits<std::uint16_t>::max();
+constexpr std::size_t kMaxMetadataBytes = 2 + std::numeric_limits<std::uint8_t>::max();
+constexpr std::uint32_t kCompressed = std::uint32_t{1} << 31;
+constexpr std::uint32_t kLengthMask = wire::kStreamLimit - 1;
+constexpr std::size_t kOriginalBytes = sizeof(std::uint32_t);
+constexpr std::size_t kCompressedHeader = kFileHeaderBytes + kOriginalBytes;
 
-// Into four bytes already in place: no push_back after a reserve, which GCC 14 at -O2 reports as
-// a free of a non-heap object (-Wfree-nonheap-object, a false positive on vector's growth path).
-void putBigEndian(std::uint32_t value, std::span<std::uint8_t> out) {
-    for (std::size_t i = 0; i < 4; ++i)
-        out[i] = static_cast<std::uint8_t>(value >> ((3 - i) * kByteBits));
+// A DEFLATE match represents at most 258 bytes and needs a length code and a distance
+// code of at least one bit each. The item limit bounds the allocation independently.
+constexpr std::size_t kMaxExpansion = 258 * item::kByteBits / 2;
+
+struct Trial {
+    std::span<std::uint8_t> remaining;
+    bool full = false;
+};
+
+// Stop at a tie. Distinguish reaching that cutoff from a compressor failure.
+mz_bool append(const void* data, int count, void* context) {
+    auto& trial = *static_cast<Trial*>(context);
+    const auto bytes = static_cast<std::size_t>(count);
+    if (bytes >= trial.remaining.size()) {
+        trial.full = true;
+        return MZ_FALSE;
+    }
+    std::copy_n(static_cast<const std::uint8_t*>(data), bytes, trial.remaining.begin());
+    trial.remaining = trial.remaining.subspan(bytes);
+    return MZ_TRUE;
 }
 
-std::uint32_t readBigEndian(std::span<const std::uint8_t> bytes) {
-    std::uint32_t value = 0;
-    for (std::size_t i = 0; i < 4; ++i)
-        value = (value << kByteBits) | bytes[i];
-    return value;
+bool inflateExact(std::span<const std::uint8_t> source, std::span<std::uint8_t> target) {
+    tinfl_decompressor state{};
+    tinfl_init(&state);
+    std::size_t consumed = source.size();
+    std::size_t produced = target.size();
+    const auto status =
+        tinfl_decompress(&state, source.data(), &consumed, target.data(), target.data(), &produced,
+                         TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    return status == TINFL_STATUS_DONE && consumed == source.size() && produced == target.size();
 }
 
 }  // namespace
 
-std::vector<StreamPiece> cutFile(std::span<const std::uint8_t> file, std::size_t capacity) {
-    assert(capacity > 0 && file.size() <= kMaxFileBytes);
-    std::vector<std::uint8_t> stream(kFileHeaderBytes + file.size());
-    const std::span<std::uint8_t> header(stream.data(), kFileHeaderBytes);
-    putBigEndian(static_cast<std::uint32_t>(file.size()), header.first(4));
-    putBigEndian(wire::crc32c(file), header.subspan(4));
-    std::copy(file.begin(), file.end(),
-              stream.begin() + static_cast<std::ptrdiff_t>(kFileHeaderBytes));
-    return cutRun(0, stream, capacity);
+std::size_t FileStream::headerBytes() const {
+    assert(bytes.size() >= kFileHeaderBytes);
+    return (item::readBigEndian(bytes) & kCompressed) != 0 ? kCompressedHeader : kFileHeaderBytes;
+}
+
+std::optional<FileStream> encodeFile(std::span<const std::uint8_t> file) {
+    if (file.size() > kMaxFileBytes) return std::nullopt;
+    FileStream stream;
+    stream.bytes.resize(kFileHeaderBytes + file.size());
+    std::span<std::uint8_t> bytes(stream.bytes);
+    bool compressed = false;
+    if (file.size() > kOriginalBytes) {
+        Trial trial{bytes.subspan(kCompressedHeader)};
+        compressed = tdefl_compress_mem_to_output(file.data(), file.size(), append, &trial,
+                                                  TDEFL_DEFAULT_MAX_PROBES) != MZ_FALSE;
+        if (!compressed && !trial.full) return std::nullopt;
+        if (compressed) {
+            bytes = bytes.first(bytes.size() - trial.remaining.size());
+            item::putBigEndian(static_cast<std::uint32_t>(file.size()),
+                               bytes.subspan(kFileHeaderBytes));
+        }
+    }
+    if (!compressed) std::ranges::copy(file, bytes.subspan(kFileHeaderBytes).begin());
+    const auto content = bytes.subspan(compressed ? kCompressedHeader : kFileHeaderBytes);
+    const auto flags = compressed ? kCompressed : std::uint32_t{0};
+    item::seal(bytes, flags, content);
+    stream.bytes.resize(bytes.size());
+    stream.original_bytes = file.size();
+    return stream;
+}
+
+void FileAssembler::observeEnd(std::size_t end) {
+    if (advertised_ == kSaturated) observed_end_ = std::max(observed_end_, end);
 }
 
 void FileAssembler::add(std::uint32_t offset, std::span<const std::uint8_t> bytes) {
     if (status_ == Status::Corrupt) return;
-    if (bytes.size() > wire::kStreamLimit - std::min<std::size_t>(offset, wire::kStreamLimit) ||
-        !place(offset, bytes)) {
+    if (offset > limit() || bytes.size() > limit() - offset || !place(offset, bytes)) {
         status_ = Status::Corrupt;
         return;
     }
@@ -83,26 +137,101 @@ bool FileAssembler::place(std::size_t offset, std::span<const std::uint8_t> byte
     return true;
 }
 
+std::size_t FileAssembler::limit() const {
+    if (advertised_ == 0 || advertised_ == kSaturated) return wire::kStreamLimit;
+    return advertised_;
+}
+
 void FileAssembler::settle() {
-    const auto covered = [this](std::size_t bytes) {
-        return !held_.empty() && held_.begin()->first == 0 && held_.begin()->second >= bytes;
-    };
-    if (!covered(kFileHeaderBytes)) return;
-    const std::span<const std::uint8_t> stream(stream_);
-    const std::size_t total = kFileHeaderBytes + readBigEndian(stream.first(4));
-    if (stream_.size() > total) {
-        status_ = Status::Corrupt;  // a byte past the stream's end
-        return;
+    if (held_.empty() || held_.begin()->first != 0) return;
+    const auto covered = held_.begin()->second;
+    if (expected_ != wire::kNoStation && !caller_) {
+        const std::span<const std::uint8_t> head(stream_.data(), covered);
+        if (limit() < kCallsignItemBytes + kFileHeaderBytes || !matchesCallsignHead(head)) {
+            status_ = Status::Corrupt;
+            return;
+        }
+        if (covered < kCallsignItemBytes) return;
+        caller_ = decodeCallsignItem(head.first<kCallsignItemBytes>(), expected_);
+        if (!caller_) {
+            status_ = Status::Corrupt;
+            return;
+        }
+        cursor_ = kCallsignItemBytes;
     }
-    if (!covered(total)) return;
-    status_ = wire::crc32c(stream.subspan(kFileHeaderBytes)) == readBigEndian(stream.subspan(4, 4))
-                  ? Status::Complete
-                  : Status::Corrupt;
+    if (!settleContent(covered)) status_ = Status::Corrupt;
+}
+
+// Only a contiguous prefix can prove a boundary. Parse each completed record once, keeping
+// its original bytes for overlap checks. A saturated count can reach further records after
+// a complete boundary. An unannounced single item cannot.
+bool FileAssembler::settleContent(std::size_t covered) {
+    if (advertised_ == 0 && status_ == Status::Complete) return stream_.size() == cursor_;
+    status_ = Status::Receiving;
+    while (covered - cursor_ >= kFileHeaderBytes) {
+        const auto rest = std::span<const std::uint8_t>(stream_).subspan(cursor_);
+        const auto word = item::readBigEndian(rest);
+        const auto flags = word & ~kLengthMask;
+        const auto stored = word & kLengthMask;
+        const bool metadata = flags == item::kMetadataKind;
+        if (metadata && (metadata_ || stored < 2 || stored > kMaxMetadataBytes)) return false;
+        if (!metadata && flags != 0 && flags != kCompressed) return false;
+        if (flags == kCompressed && stored == 0) return false;
+        const auto size = (flags == kCompressed ? kCompressedHeader : kFileHeaderBytes) + stored;
+        const auto end = cursor_ + size;
+        if (end > limit() || (metadata && limit() - end < kFileHeaderBytes)) return false;
+        if (advertised_ == 0 && !metadata && stream_.size() > end) return false;
+        if (end > covered) break;
+        if (!accept(rest.first(size), flags)) return false;
+        cursor_ = end;
+    }
+    const bool boundary =
+        cursor_ == stream_.size() && !metadata_ && cursor_ > (caller_ ? kCallsignItemBytes : 0);
+    if (advertised_ != 0 && advertised_ != kSaturated) {
+        if (limit() == cursor_ && !boundary) return false;
+        if (limit() != cursor_ && limit() - cursor_ < kFileHeaderBytes) return false;
+    }
+    if (boundary && cursor_ >= advertised_) status_ = Status::Complete;
+    return true;
+}
+
+bool FileAssembler::accept(std::span<const std::uint8_t> record, std::uint32_t flags) {
+    const bool compressed = flags == kCompressed;
+    const auto content = record.subspan(compressed ? kCompressedHeader : kFileHeaderBytes);
+    if (!item::crcMatches(record, content)) return false;
+    if (flags == item::kMetadataKind) {
+        metadata_ = decodeMetadata(content);
+        return metadata_.has_value();
+    }
+    const std::size_t original =
+        compressed ? item::readBigEndian(record.subspan(kFileHeaderBytes)) : content.size();
+    if (original > kMaxFileBytes || original > wire::kStreamLimit - original_bytes_) return false;
+    std::vector<std::uint8_t> bytes;
+    if (compressed) {
+        if (original <= content.size() + kOriginalBytes ||
+            original > static_cast<std::uint64_t>(content.size()) * kMaxExpansion)
+            return false;
+        bytes.resize(original);
+        if (!inflateExact(content, bytes)) return false;
+    } else {
+        bytes.assign(content.begin(), content.end());
+    }
+    original_bytes_ += original;
+    pending_.push_back({.metadata = metadata_.value_or(ItemMetadata{}),
+                        .bytes = std::move(bytes),
+                        .end = static_cast<std::uint32_t>(cursor_ + record.size())});
+    metadata_.reset();
+    return true;
+}
+
+std::vector<DeliveredItem> FileAssembler::finishBurst() {
+    if (status_ == Status::Corrupt) pending_.clear();
+    return std::exchange(pending_, {});
 }
 
 std::span<const std::uint8_t> FileAssembler::file() const {
-    assert(status_ == Status::Complete);
-    return std::span<const std::uint8_t>(stream_).subspan(kFileHeaderBytes);
+    assert(status() == Status::Complete && pending_.size() == 1);
+    return pending_.front().bytes;
 }
 
 }  // namespace ultra::link
