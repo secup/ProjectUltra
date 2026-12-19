@@ -47,10 +47,33 @@ Report compressibility alongside the application size. Use equal forward
 and reverse SNR from −30 to 40 dB, dial offset from −100 to 100 Hz, zero
 clock offset and a timeout of 1 to 86,400 whole seconds.
 
-For plan row zero, create the parent directory `RESULTS/0`. Run each
-generation once using the same row and a fresh child directory named
-`v1` or `v2`. Continue with `RESULTS/1` for the next row and so on.
-The command takes the seed immediately after the byte count.
+Choose two fresh sibling directories outside both source trees and substitute
+the three independently recorded SHA-256 values. Use the executable from the
+original build directory (`parity_call.exe` on Windows), with its adjacent
+`libv1_adapter.so` on Linux,
+`v1_adapter.dll` on Windows or `libv1_adapter.dylib` on macOS. Remove library
+search and preload overrides. The runner checks files on disk and relies on
+the build's original loader paths.
+
+```sh
+python -I -B docs/study/parity/headless/run_plan.py PLAN.csv ../RESULTS ../LOGS \
+  --binary ../parity-build/docs/study/parity/headless/parity_call \
+  --binary-sha256 "$CALL_SHA" --adapter-sha256 "$ADAPTER_SHA" --plan-sha256 "$PLAN_SHA" --jobs 2
+```
+
+The runner dispatches rows in CSV order, one pair at a time by default.
+`--jobs` bounds concurrent pairs. Within each pair it runs v1 then v2.
+It saves each command, exit status, stdout and stderr under `../LOGS/0/v1`
+and corresponding directories. Pair checks and file hashes cover both the
+results and logs. Ctrl+C stops dispatch and lets active pairs finish.
+Repeat the same command with `--resume` to check every completed pair and
+continue at the first unstarted row. The runner refuses changed inputs,
+partial pairs and unexpected records. Preserve a failed run for review.
+There are no retries or overwrites.
+
+The runner creates the parent `../RESULTS/0` for the first row, then
+`../RESULTS/1` and so on. Each child process receives its own fresh path
+ending in `v1` or `v2` and the seed immediately after the byte count.
 
 ```text
 parity_call v1|v2 file|message BYTES SEED awgn|good|moderate|poor SNR_DB DIAL_HZ TIMEOUT_S FRESH_DIR
@@ -65,7 +88,7 @@ by the cutoff. The later of the two events ends a successful call.
 ## Read the paired records
 
 ```sh
-python -I -B docs/study/parity/headless/compare.py PLAN.csv RESULTS NEW.csv
+python -I -B docs/study/parity/headless/compare.py PLAN.csv ../RESULTS ../NEW.csv
 ```
 
 The reader checks both generations against the independent plan, requires

@@ -122,6 +122,8 @@ if(TARGET transfer_sweep_calls)
            COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/test_evidence.py)
   add_test(NAME parity_compare
            COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/test_compare.py)
+  add_test(NAME parity_run_plan
+           COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/test_run_plan.py)
   add_test(NAME parity_v1_evidence
            COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/test_v1_evidence.py)
   add_executable(parity_call main.cpp v1_call.cpp v2_call.cpp)
