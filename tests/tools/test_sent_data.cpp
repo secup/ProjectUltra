@@ -8,10 +8,12 @@
 #include "check.hpp"
 #include "engine/data_geometry.hpp"
 #include "link/file_stream.hpp"
+#include "phy/ofdm.hpp"
 #include "phy/robust.hpp"
 #include "rx/data_shape.hpp"
 #include "sweep_common/stations.hpp"
 #include "sync/burst_places.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/ack_claims.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "tx/peak_control.hpp"
@@ -23,29 +25,34 @@ namespace ultra::sweep {
 namespace {
 
 using engine::CallTrace;
+using engine::TraceAnchor;
 using engine::TraceKind;
 
 constexpr RungCode kLow{4};
 constexpr RungCode kHigh{13};
 
 // One reported frame, at the renderer's actual offsets. Each burst sends the same range.
-void send(std::vector<CallTrace>& records, SampleTime start, RungCode rung) {
+void send(std::vector<CallTrace>& records, SampleTime start, RungCode rung,
+          TraceAnchor anchor = TraceAnchor::Kept) {
     const auto data = rx::ofdmDataShape(phy::kWideOfdm, rung);
+    const bool anchored = anchor != TraceAnchor::Omitted;
     CallTrace key{};
     key.kind = TraceKind::KeyedSpan;
     key.key = engine::TraceKey::Data;
     key.begin = start;
     key.scheduled = start;
-    key.at = start + engine::dataBurstSamples(Band::Wide, rung, 1);
+    key.at = start + engine::dataBurstSamples(Band::Wide, rung, 1, anchored);
     records.push_back(key);
     CallTrace burst{};
     burst.kind = TraceKind::DataKeyDown;
     burst.rung = rung;
     burst.epoch = 0;
     burst.flag = data.has_value();
+    burst.anchor = data ? anchor : TraceAnchor::None;
     burst.chirp_at = start;
     if (data)
-        burst.chirp_at += static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, 1, true).lead);
+        burst.chirp_at +=
+            static_cast<SampleTime>(tx::ofdmBurstLayout(data->shape, 1, true, anchored).lead);
     burst.at = key.at;
     burst.count = 1;
     records.push_back(burst);
@@ -67,6 +74,88 @@ Ceilings limits() {
 }
 
 }  // namespace
+
+// A closed DATA key needs its report even when the transfer fails and the call's
+// generation is gone. An open key supplies no report, and lookahead earns no credit.
+ULTRA_TEST(aCompletedDataKeyRequiresItsBurstAndExactlyItsMembers) {
+    std::vector<CallTrace> records;
+    send(records, 0, kLow);
+    const auto end = records.front().at;
+    const auto read = [](const std::vector<CallTrace>& trace, SampleTime cutoff) {
+        constexpr double kPpm = 50.0;
+        const AuditCall call{{trace, kPpm}, {}, rawStream(100), airSeconds(cutoff, kPpm)};
+        return sentData(call, false, limits());
+    };
+    const auto rejected = [&](const std::vector<CallTrace>& trace) {
+        try {
+            (void)read(trace, end);
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    auto& key = records[0];
+    const auto& burst = records[1];
+    auto& member = records[2];
+    CHECK(read({}, end).planned.empty());
+    CHECK(read({key}, end - 1).planned.empty());
+    CHECK(read(records, end).members.size() == 1);
+    CHECK(rejected({key}));
+    CHECK(rejected({key, member}));
+    CHECK(rejected({key, burst}));
+    CHECK(rejected({key, burst, member, member}));
+    ++key.call;
+    CHECK(rejected(records));
+    --key.call;
+    --key.at;
+    CHECK(rejected(records));
+    ++key.at;
+    ++member.turn;
+    CHECK(rejected(records));
+}
+
+// The trace marks the descriptor itself when the chirp was omitted. Count a frame through
+// its last sample, without charging the filter tail or a chirp that never went on the air.
+ULTRA_TEST(onlyAnOmittedAnchorMovesTheMemberUpToTheDescriptorEnd) {
+    const auto data = rx::ofdmDataShape(phy::kWideOfdm, kLow);
+    CHECK(data.has_value());
+    if (!data) return;
+    const auto descriptor = tx::ofdmDescriptorShape(phy::kWideOfdm);
+    const auto chirp = static_cast<SampleTime>(sync::anchorSamples(sync::kWideChirp));
+    for (const auto anchor :
+         {TraceAnchor::Kept, TraceAnchor::BelowFloor, TraceAnchor::Late, TraceAnchor::Omitted}) {
+        std::vector<CallTrace> records;
+        send(records, 0, kLow, anchor);
+        const auto begin = records[1].chirp_at + (anchor == TraceAnchor::Omitted ? 0 : chirp) +
+                           static_cast<SampleTime>(phy::frameSamples(descriptor.shape));
+        const auto end = begin + static_cast<SampleTime>(phy::frameSamples(data->shape));
+        AuditCall call{
+            {records}, {}, {payload(kLow), link::kFileHeaderBytes}, airSeconds(end, 0.0)};
+        const auto sent = sentData(call, true, limits());
+        CHECK(!sent.over_capacity && sent.capacity_bytes == call.stream.bytes());
+        CHECK(sent.members.size() == 1 && sent.members.front().begin == begin &&
+              sent.members.front().end == end);
+        CHECK(sent.planned.size() == 1 && sent.planned.front().end == end);
+        call.elapsed_s = airSeconds(end - 1, 0.0);
+        CHECK(sentData(call, true, limits()).over_capacity);
+    }
+}
+
+ULTRA_TEST(anOmittedAnchorRequiresAnOfdmDescriptor) {
+    for (const auto rung : {kLow, kRobustRungCodes.front()}) {
+        std::vector<CallTrace> records;
+        send(records, 0, rung);
+        records[1].anchor = TraceAnchor::Omitted;
+        records[1].flag = false;
+        bool rejected = false;
+        try {
+            (void)sentData({{records}, {}, rawStream(100), 60.0}, false, limits());
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        CHECK(rejected);
+    }
+}
 
 // The same transfer crosses down and back up. Each robust burst uses two members
 // so a tail between members or an OFDM descriptor on this side moves a tested edge.
@@ -90,7 +179,7 @@ ULTRA_TEST(aCrossingUsesTheLayoutOfEachTransmittedRung) {
         repeat.flag = true;
         records.push_back(repeat);
         send(records, end, kLow);
-        const AuditCall call{{records}, {}, 100, 120.0};
+        const AuditCall call{{records}, {}, rawStream(100), 120.0};
         const auto sent = sentData(call, true, limits());
         CHECK(sent.members.size() == 4);
         if (sent.members.size() != 4) return;
@@ -109,12 +198,12 @@ ULTRA_TEST(theCapacityFollowsEachSentRungAndStopsAtTheLastCompleteFrame) {
     send(records, 0, kLow);
     send(records, records.back().at, kHigh);
     const auto bytes = payload(kLow) + payload(kHigh);
-    AuditCall call{{records}, {}, bytes, 60.0};
+    AuditCall call{{records}, {}, {bytes, link::kFileHeaderBytes}, 60.0};
     const auto full = sentData(call, true, limits());
     CHECK(full.members.size() == 2 && full.capacity_bytes == bytes);
     CHECK(!full.over_capacity && !full.over_shannon);
     if (full.members.size() != 2) return;
-    ++call.file_bytes;
+    ++call.stream.item_bytes;
     CHECK(sentData(call, true, limits()).over_capacity);
     CHECK(!sentData(call, false, limits()).over_capacity);
     const auto end = full.members.back().end;
@@ -135,7 +224,7 @@ ULTRA_TEST(aStoppedMemberCanBeAcknowledgedWithoutEarningCapacity) {
     std::vector<CallTrace> records;
     send(records, 0, kLow);
     std::vector<CallTrace> rx(3);
-    const AuditCall call{{records}, {rx}, 100, 60.0};
+    const AuditCall call{{records}, {rx}, rawStream(100), 60.0};
     const auto frame = sentData(call, false, limits()).members.at(0);
     const auto stop = frame.end - 1;
     records[0].at = records[1].at = records[2].at = stop;
@@ -163,13 +252,59 @@ ULTRA_TEST(aStoppedMemberCanBeAcknowledgedWithoutEarningCapacity) {
 ULTRA_TEST(theShannonCheckUsesOriginalElapsedSecondsAndNoPartialDelivery) {
     std::vector<CallTrace> records;
     send(records, 0, kLow);
-    const AuditCall call{{records}, {}, 100, 20.0};
+    const AuditCall call{{records}, {}, rawStream(100), 20.0};
     auto bounds = limits();
-    bounds.shannon_bps = 40;
+    bounds.shannon_bps = 8.0 * static_cast<double>(call.stream.bytes()) / call.elapsed_s;
     CHECK(!sentData(call, true, bounds).over_shannon);
-    bounds.shannon_bps = std::nextafter(40.0, 0.0);
+    bounds.shannon_bps = std::nextafter(bounds.shannon_bps, 0.0);
     CHECK(sentData(call, true, bounds).over_shannon);
     CHECK(!sentData(call, false, bounds).over_shannon);
+}
+
+ULTRA_TEST(bothCeilingsChargeTheCompleteCompressedStream) {
+    std::vector<CallTrace> records;
+    send(records, 0, kLow);
+    const std::vector<std::uint8_t> file(4096, 'x');
+    const auto stream = encodedLayout(file, DataSetup::Full);
+    CHECK(stream.bytes() < payload(kLow) && file.size() > payload(kLow));
+    const AuditCall call{{records}, {}, stream, 20.0};
+    auto bounds = limits();
+    bounds.shannon_bps = 8.0 * static_cast<double>(stream.bytes()) / call.elapsed_s;
+    const auto data = sentData(call, true, bounds);
+    CHECK(!data.over_capacity && !data.over_shannon);
+    bounds.shannon_bps = std::nextafter(bounds.shannon_bps, 0.0);
+    CHECK(sentData(call, true, bounds).over_shannon);
+    CHECK(!sentData(call, false, bounds).over_shannon);
+    // A range past the compressed end can still be well inside the original file.
+    records.back().offset = static_cast<std::uint32_t>(stream.bytes() - 1);
+    bool refused = false;
+    try {
+        (void)sentData(call, false, bounds);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
+ULTRA_TEST(onlyAShortConnectionChargesTheCallsignAgainstCapacityAndShannon) {
+    std::vector<CallTrace> records;
+    send(records, 0, kLow);
+    AuditCall call{{records}, {}, rawStream(payload(kLow) - link::kFileHeaderBytes), 60.0};
+    auto bounds = limits();
+    bounds.shannon_bps = 8.0 * static_cast<double>(payload(kLow)) / call.elapsed_s;
+    const auto full = sentData(call, true, bounds);
+    CHECK(!full.over_capacity && !full.over_shannon);
+    call.stream.setup = DataSetup::Short;
+    const auto short_call = sentData(call, true, bounds);
+    CHECK(short_call.over_capacity && short_call.over_shannon);
+    call.stream.setup = DataSetup::Failed;
+    bool refused = false;
+    try {
+        (void)sentData(call, false, bounds);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    CHECK(refused);
 }
 
 ULTRA_TEST(aDuplicateRequiresTheWholeRangeAcknowledgedBeforeTheKey) {
@@ -181,7 +316,7 @@ ULTRA_TEST(aDuplicateRequiresTheWholeRangeAcknowledgedBeforeTheKey) {
     ack.length = 16;
     records.push_back(ack);
     send(records, ack.at + 1, kLow);
-    const AuditCall call{{records}, {}, 100, 60.0};
+    const AuditCall call{{records}, {}, rawStream(100), 60.0};
     const auto repeated = sentData(call, false, limits());
     CHECK(repeated.members.size() == 2);
     if (repeated.members.size() != 2) return;
@@ -194,7 +329,7 @@ ULTRA_TEST(aDuplicateRequiresTheWholeRangeAcknowledgedBeforeTheKey) {
 }
 
 ULTRA_TEST(checkingAStreamHeaderNeverAddsFileBytes) {
-    FileCoverage coverage(12);
+    FileCoverage coverage(rawStream(12));
     CHECK(coverage.acknowledge(1, link::kFileHeaderBytes).has_value());
     CHECK(coverage.covered() == 1 && !coverage.holds(0, link::kFileHeaderBytes));
     CHECK(coverage.acknowledge(0, 1).has_value());

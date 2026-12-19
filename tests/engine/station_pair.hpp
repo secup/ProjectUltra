@@ -70,6 +70,7 @@ struct Station {
     std::vector<StationEvent> controls_sent;  // ControlSent, kept apart from `events`
     std::vector<StationEvent> identified;     // PeerIdentified, kept apart from `events`
     std::vector<StationEvent> connected;      // each Connected whole (its setup)
+    std::vector<StationEvent> items;          // per-item sender and receiver receipts
     std::vector<SampleTime> sent_at;
     std::vector<std::uint32_t> data_frames_sent;  // each key-down's DATA frames, repeats included
     std::vector<RungCode> rungs_sent;             // each FrameSent's burst rung (kNoRung: no data)
@@ -136,6 +137,9 @@ struct Station {
             if (buffer[i].kind == StationEventKind::FrameHeard) frames_heard.push_back(buffer[i]);
             if (buffer[i].kind == StationEventKind::ControlSent) controls_sent.push_back(buffer[i]);
             if (buffer[i].kind == StationEventKind::Connected) connected.push_back(buffer[i]);
+            if (buffer[i].kind == StationEventKind::FileSent ||
+                buffer[i].kind == StationEventKind::FileReceived)
+                items.push_back(buffer[i]);
             if (buffer[i].kind == StationEventKind::PeerIdentified) identified.push_back(buffer[i]);
             if (buffer[i].kind == StationEventKind::DecodeWork) work.push_back(buffer[i]);
             if (buffer[i].kind == StationEventKind::KeyDownTooLong) too_long.push_back(buffer[i]);

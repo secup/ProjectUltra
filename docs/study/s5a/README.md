@@ -22,11 +22,10 @@ enter it. Revised before any acceptance seed was drawn, on Codex's review of the
    where the A/B shows the outcome depends on it")?
 
 Scope: wideband, the link as built after S6: the commands arm's rung commands include the crossing
-between the robust rungs and OFDM, both ways (RungCommander's whole ladder); hold holds its first
-rung, robust or OFDM, and never crosses. Both arms of a cell start from the same first rung (the
-cell's `--rung`). Hold disables the receiver's commands only: its sender still steps down after two
-unheard turns (link's own recovery). The 500 Hz matrix and the M5 gate against v1 stay open; a
-held-rung comparison cannot certify either.
+between the robust rungs and OFDM, both ways (RungCommander's whole ladder). Both arms
+start from the cell's `--rung`. Hold disables the receiver's commands. Its sender can
+still step down after two unheard turns, including a drop from OFDM to robust. The
+500 Hz matrix and the M5 comparison with v1 have separate gates.
 
 ## The runs
 
@@ -112,3 +111,52 @@ the crossing turn included):
 then per cell both arms' goodput and intervals, the paired difference and its interval, lost
 deliveries, floor cells, connect time, failures and their airtime, the worst cell, and the climb
 exposure and costs; the audit's verdict per run. Raw `calls.csv` files stay off GitHub.
+
+## Checking the fixed-start results
+
+The table above specifies 48 cells and 795 pairs before the crossing cases.
+Use 65,536 and 1,024 file bytes, the sweep's default full setup on both ends
+and the full wideband window. Register the extra crossing cases and freeze
+their CSV before measuring any acceptance seed. Its header is
+
+```csv
+channel,snr_db,initial_rung,file_bytes,level
+```
+
+List only additional cases. Include starts in both the robust and OFDM families.
+The reader accepts the channels above, equal SNRs both ways, a fixed initial
+rung and either `none` or the existing step profile
+`0:0 60:0 70:-20 190:-20 200:0` for both paths. These rows describe planned
+starts. Use builds that write `sent_path` in `calls.csv` (tools.md, Whole
+wideband calls). The reader checks that path against the first transmission
+and the rung histogram. Each arm reports five crossing counts.
+
+- `both_families` counts calls with DATA reports on both sides of the boundary.
+  `both_directions` counts calls that crossed it both ways, once per call.
+- `command_up` and `command_down` count transitions between robust (1–3) and
+  OFDM (4–13) following an applied command. `local_down` counts transitions
+  from OFDM to robust on sender recovery. A single call can contribute
+  several transitions. Hold allows only local drops.
+
+These counts describe what the sender reported. They do not establish
+that the receiver decoded the first burst on the new rung. Count a change
+only when a subsequent burst actually used the new setting. The acceptance
+and climb rules above are unchanged.
+
+Keep one subdirectory per invocation under each arm, containing only the
+two sweep tables. Store commands, build identifiers, hashes and exit statuses
+alongside the arm directories. Check them against the registration before scoring.
+
+```sh
+python3 -I -B tests/tools/s5a_report.py crossings.csv hold commands report.csv
+```
+
+The reader expects a new output file. It checks plan coverage, pairs the
+calls, requires a clean air audit and applies the rules above. A zero exit
+means a report was produced. Inspect every verdict, loss seed and campaign
+flag. `worst_delta` marks all ties for the lowest paired mean outside floor
+cells. Intervals are per cell. Shortfalls use the sweep's byte amounts.
+The reader checks whether the climb counts fit the reported rung sequence,
+which omits the per-run service measurements needed to reconstruct those
+amounts. The comparison of an automatic start with a robust start and the
+wideband v1 comparison have separate designs.
