@@ -80,6 +80,7 @@ class ForeignTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Q1 mixture 30000 30000 ", result.stdout)
         self.assertIn("Q1 two_callers 2500 5000 ", result.stdout)
+        self.assertIn("Q1 near_far 5000 5000 5000 15000 20000 0 0 0 0.0006", result.stdout)
         self.assertIn("Q1 -6 5000 0 5000", result.stdout)
         self.assertIn("Q1 awgn 24 24 72 96 0 0 0 0.125 2 1", result.stdout)
         self.assertEqual(result.stdout.splitlines()[-1], "Q1 PASS")
@@ -138,6 +139,21 @@ class ForeignTests(unittest.TestCase):
         totals, incidents = study.read([self.out], [])
         self.assertEqual(totals["mixture"]["keyed"], 2)
         self.assertEqual(incidents, [(1_000_000, "mixture", "")])
+
+    def test_silent_wrong_accept_blocks_only_the_near_far_bound(self):
+        blocks = {"mixture": (1_000_000, 5000), "near_far": (1_045_000, 5000),
+                  "noise": study.BLOCKS["noise"]}
+        rows = [example(kind, seed) for kind, (start, n) in blocks.items()
+                for seed in range(start, start + n)]
+        rows[0] = rows[0]._replace(wrong_accepts="1")
+        rows[5000] = rows[5000]._replace(wrong_accepts="1", wanted_missed="1", raw_keyed="0")
+        write(self.out, study.HEADER, rows)
+        with patch.object(study, "BLOCKS", blocks):
+            lines = study.report([self.out], [self.side])
+        self.assertIn("Q1 mixture 5000 5000 5000 15000 20000 0 1 0 0.0006", lines)
+        self.assertIn("Q1 near_far 5000 5000 5000 15000 20000 0 1 0 -", lines)
+        self.assertIn("Q1 -6 5000 1 4999", lines)
+        self.assertEqual(lines[-1], "Q1 INVESTIGATE")
 
     def test_separate_gates(self):
         blocks = {kind: (first, n if kind == "noise" else 1)

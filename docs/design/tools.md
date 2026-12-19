@@ -1532,13 +1532,16 @@ the minimum unchanged invalidates that hour. Keep the reading file even when
 it contains only the header. The six hard cases stay separate. Count each
 simultaneous pair as two transmissions and one independent opportunity.
 
-When there are no events, report the study's one-sided 95 % approximation of
-three divided by the number of trials. The event is an actual reply, except in
-near and far where the wanted signature can legitimately elicit one. There and
-in the noise hours count unintended acceptances. The mixture and noise decide
-the primary pass. An uninvited acceptance in a hard case requires investigation
-before the next question. Report its seed and the minimum margin of the trial
-to locate the original data. The minimum need not belong to that acceptance.
+With zero events, report the study's one-sided 95 % approximation of three
+divided by the number of trials. The mixture and five hard cases count
+uninvited key-downs. The near and far case and the noise hours count unintended
+acceptances. A wrong acceptance there removes the bound even if the station
+stays silent. A wanted signature in near and far can legitimately elicit a reply.
+
+The mixture and noise decide the primary pass. Investigate any uninvited
+acceptance in a hard case before the next question. Report its seed and the
+trial's minimum margin to locate the original data. The minimum need not
+belong to that acceptance.
 
 ### DATA and control sweeps
 
