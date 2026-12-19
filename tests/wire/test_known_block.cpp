@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <variant>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -99,7 +100,7 @@ ULTRA_TEST(theCrcIsNeverPinned) {
     connect.seq = 77;
     connect.from = hashCallsign(callsignOf("VE2ABC"));
     connect.to = hashCallsign(callsignOf("W1AW"));
-    connect.body = Connect{callsignOf("VE2ABC"), robustWaveformMask(), kNoRung, 0, 500};
+    connect.body = Connect{callsignOf("VE2ABC"), robustWaveformMask(), kNoRung, 0, 500, 0x1234};
     std::vector<std::uint8_t> content(kLongContentBytes);
     packControl(connect, content);
     const std::vector<std::uint8_t> all(content.size(), 0xFF);
@@ -108,6 +109,15 @@ ULTRA_TEST(theCrcIsNeverPinned) {
     CHECK(agrees(sealedFrame(connect), known));
     CHECK(std::all_of(known.mask.end() - static_cast<std::ptrdiff_t>(kCrcBytes), known.mask.end(),
                       [](std::uint8_t m) { return m == 0; }));
+    // Only the kind and destination are known at first contact. A different size still matches
+    // those bits, but a retry of the same request must repeat the size.
+    std::vector<std::uint8_t> mask(content.size(), 0);
+    mask[0] = mask[6] = mask[7] = mask[8] = 0xff;
+    const KnownBits first = knownBlock(content, mask, pairKey(connect.from, connect.to));
+    CHECK(knownCount(first) == 32);
+    std::get<Connect>(connect.body).payload_bytes = 0xffff;
+    CHECK(agrees(sealedFrame(connect), first));
+    CHECK(!agrees(sealedFrame(connect), known));
 }
 
 ULTRA_TEST(aKnownHeadKeepsItsBitsWhateverTheBody) {

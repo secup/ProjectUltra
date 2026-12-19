@@ -69,6 +69,9 @@ struct TxJob {
     // An OfdmBurst's descriptor, encoded (ofdmDescriptorShape's code: kDescriptorAirBits); empty
     // for a burst without one (M5 slice 1).
     std::vector<std::uint8_t> descriptor_air;
+    // An OfdmBurst's anchor: false, the descriptor first and no chirp (it must have a descriptor
+    // that says so; link.md, The anchor).
+    bool anchored = true;
 };
 
 // The lead-in tone's raised-cosine ramps: 5 ms each.
@@ -120,6 +123,7 @@ class OfdmJobFeed {
     RungCode rung_;
     std::vector<std::vector<std::uint8_t>> airs_;
     std::vector<std::uint8_t> descriptor_;
+    bool anchored_;
     sync::ChirpOrder order_;
     Band band_;
     OfdmRenderCache* cache_;

@@ -14,3 +14,8 @@ add_subdirectory(thirdparty)
 ultra_add_modules()
 add_subdirectory(tests)
 add_subdirectory(tools)
+
+# Offline comparison only. Normal builds need no v1 checkout or v1 dependencies.
+if(ULTRA_V1_SOURCE_DIR)
+  add_subdirectory(docs/study/parity/headless)
+endif()

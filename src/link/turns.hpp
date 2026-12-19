@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "link/arq.hpp"
+#include "link/tail.hpp"
 #include "link/turn_timing.hpp"
 #include "wire/ack_word.hpp"
 
@@ -25,7 +27,25 @@ struct BurstPlan {
     SampleTime not_before;
     RungCode rung;
     bool mark;  // the chirp's mark: the parity of the sender's rung changes (link.md, Rung changes)
+    // The answer to the burst before this one was applied and said the receiver can find this one
+    // without its anchor (wire::AckWord::anchor_optional; link.md, The anchor). False on a call's
+    // first burst, after a missed or unusable answer (a resend included), and after one commanding
+    // the sender's own rung. The engine adds the floor (kChirplessFloorDb) and the deadline before
+    // it drops the anchor.
+    bool anchor_optional = false;
+    // The latest start of this burst's frames on the air the receiver still searches for it without
+    // its anchor (with anchor_optional): the reply's not_before from that ACK's end as read here,
+    // plus the answer envelope. The receiver's window from its own end adds both guards and the
+    // round trip; here the ACK is heard a path's delay late and read within one guard, so a start
+    // by this deadline lies in it on any path within kMaxPropagation.
+    SampleTime anchor_deadline = 0;
 };
+
+// The lowest operating SNR (a rung's 10 % FER point on its carrier SNR curve, dB) at which a burst
+// may go without its anchor (link.md, The anchor). A station cannot tell a fading channel from a
+// flat one, so the floor is the worst channel class's: a rung passes only once every fading cell
+// of its acquisition study passes. None has yet, so no burst goes without its anchor.
+inline constexpr double kChirplessFloorDb = std::numeric_limits<double>::infinity();
 
 // A rung's window W, from its burst's length (the engine's, from tx's length function).
 using WindowRule = std::function<std::size_t(RungCode)>;
@@ -49,10 +69,38 @@ using CapacityRule = std::function<std::size_t(RungCode)>;
 // from the lowest OFDM rung to rung 3 on the way. `capacity`, if set, re-cuts the unacknowledged
 // bytes at a change between rungs of different capacities (ArqSender::recut); unset, every rung
 // carries the same frames.
+// What the tail rule weighs (link::tailSlots), the engine's per rung: a burst's air at n slots,
+// its ACK's, and the fewest slots a burst may carry (what the receiver can answer in time; W where
+// a burst never shortens). Unset, every burst fills its W slots.
+struct TailCosts {
+    std::function<SampleTime(RungCode, std::size_t)> burst{};
+    std::function<SampleTime(RungCode)> ack{};
+    std::function<std::size_t(RungCode)> floor{};
+};
+
 struct SenderRungs {
     RungCode first;
     CapacityRule capacity{};
+    TailCosts tail{};
 };
+
+// The receiver's estimate at one rung (link.md, The first rung). A full turn runs from one
+// burst's start to the next. The request's chirp gives the loss probability of one DATA frame.
+struct DeliveryInputs {
+    SampleTime full_turn;
+    double member_loss;
+};
+
+struct DeliveryCost {
+    std::size_t rounds;      // bursts before resends
+    std::size_t last_slots;  // the caller's tail choice at its fresh loss prior
+    double samples;          // expected time through the final burst, including priced resends
+};
+
+// Price a known nonempty stream at rungs.first. Supply the sender's capacity and tail costs,
+// its window (1..kMaxWindow) and its timing, with the caller as sender.
+DeliveryCost deliveryCost(std::size_t stream_bytes, const SenderRungs& rungs, std::size_t window,
+                          PeerTiming timing, DeliveryInputs inputs);
 
 // What one acked word did to the sender (an observer's record: the call trace).
 enum class AckFate : std::uint8_t {
@@ -103,10 +151,19 @@ class SenderTurns {
     bool mark() const { return mark_; }
     std::vector<std::uint16_t> ahead() const { return arq_.unsent(window_for_(rung_)); }
 
-    // The burst's air ended at `end`: its chirp's start plus tx's length for its shape and W, peak
-    // control's tail included, the same end the receiver keys from (RungCommander's BurstLength).
-    // Returns where its ACK may start (rx's AckWindow for this burst).
-    ReplyWindow sent(SampleTime end);
+    // The burst's air ended at `end`: its chirp's start plus tx's length for its shape and slots,
+    // peak control's tail included, the same end the receiver keys from (RungCommander's
+    // BurstLength). Returns where its ACK may start (rx's AckWindow for this burst). A tail burst
+    // shorter than W also passes `w_end`, where W slots would have ended: a receiver that lost its
+    // descriptor answers from there (link.md, The tail), so the burst's answer may also start in
+    // lateWindow(), and a miss is charged only past that window's latest.
+    ReplyWindow sent(SampleTime end, std::optional<SampleTime> w_end = std::nullopt);
+    const std::optional<ReplyWindow>& lateWindow() const { return late_; }
+    // The burst's air was cut short (its report not whole): which members reached the air is
+    // unknown, so its answer measures no member loss.
+    void partlyAired() { in_flight_whole_ = false; }
+    // The member loss measured at the current rung (the tail rule's p).
+    const MemberLoss& memberLoss() const { return loss_; }
 
     // The burst's one answer, which closes its window either way. `acked`: the window's decoded
     // word, whose air ended at `ack_end`; a word that cannot answer the burst (ArqSender::onAck
@@ -134,6 +191,16 @@ class SenderTurns {
     // False (nothing changes) if the re-cut it needs is refused.
     bool changeRung(RungCode rung);
     void unheard();
+    // The next burst's slots: W, or the tail's (tailSlots).
+    std::size_t slotsOfNext() const;
+    // The answered burst's members whose air outcome `word` settles, and of them those the
+    // transfer still owes (link.md, The tail: the loss counts).
+    void countLoss(const wire::AckWord& word);
+    // The burst's sends unsettled: no usable answer in its epoch.
+    void unsettle();
+    // The latest window the burst's answer may start in: the late one a tail burst has, else
+    // `window` (the burst's own).
+    ReplyWindow latestOf(const ReplyWindow& window) const { return late_ ? *late_ : window; }
 
     ArqSender& arq_;
     PeerTiming timing_;
@@ -141,10 +208,20 @@ class SenderTurns {
     // The robust rung an up-crossing left, while no usable word has answered at the new waveform.
     std::optional<RungCode> probation_;
     CapacityRule capacity_;
+    TailCosts tail_;
+    MemberLoss loss_;
+    std::vector<std::uint16_t> in_flight_;  // the burst awaiting its answer's slots
+    std::uint8_t in_flight_epoch_ = 0;      // the epoch its frames went in
+    bool in_flight_whole_ = true;           // its air reported whole
+    // Seqs with a send no usable answer settled: a later answer cannot tell which send it heard.
+    std::vector<std::uint16_t> unsettled_;
     bool mark_ = false;
-    int unheard_ = 0;  // windows in a row with no usable answer
+    int unheard_ = 0;                 // windows in a row with no usable answer
+    bool anchor_optional_ = false;    // the last window's applied answer said so
+    SampleTime anchor_deadline_ = 0;  // BurstPlan::anchor_deadline of the next burst
     WindowRule window_for_;
     std::optional<ReplyWindow> window_;  // the burst on the air's, once its end is known
+    std::optional<ReplyWindow> late_;    // and from its W end, a tail burst shorter than W
     AckFate fate_ = AckFate::NoWindow;
     std::optional<RungMove> move_;
     SampleTime free_at_ = 0;  // when the peer hears again

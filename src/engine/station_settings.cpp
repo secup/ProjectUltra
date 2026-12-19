@@ -1,5 +1,8 @@
-// What a station's settings must hold before it is built (station_core.hpp, validStationSettings),
-// how late they let it answer (answerLateness), and the read budget they give its OFDM bursts.
+// What a station's settings must hold before it is built (station_settings.hpp,
+// validStationSettings), how late they let it answer (answerLateness), and the read budget they
+// give its OFDM bursts.
+
+#include "engine/station_settings.hpp"
 
 #include <algorithm>
 #include <array>

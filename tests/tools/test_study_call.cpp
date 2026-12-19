@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <vector>
 
 #include "check.hpp"
@@ -15,6 +16,7 @@
 #include "transfer_sweep/run.hpp"
 #include "transfer_sweep/scene.hpp"
 #include "transfer_sweep/study.hpp"
+#include "transfer_sweep/trial_events.hpp"
 #include "tx/control_tx.hpp"
 #include "wire/station.hpp"
 
@@ -125,6 +127,25 @@ struct CleanCall {
 
 }  // namespace
 
+ULTRA_TEST(theLastCallbackHasNoGracePeriod) {
+    TrialEvents records;
+    // At +50 ppm, air sample 20,000 is card sample 20,001. One air sample
+    // earlier, the card is still a fraction of a sample short of 20,000.
+    CHECK(records.record(event(Kind::FileSent, 20'001), 20'000, 50.0));
+    CHECK(!records.record(event(Kind::FileSent, 20'000), 19'999, 50.0));
+    CHECK(!records.record(event(Kind::TransferFailed, 20'002), 20'000, 50.0));
+    CHECK(!records.record(event(Kind::Disconnected, 20'002), 20'000, 50.0));
+    CHECK(records.record(event(Kind::FrameSent, 20'002), 20'000, 50.0));
+}
+
+ULTRA_TEST(aCoincidentCardEdgeReportsTheExactAirDeadline) {
+    // Seven samples of slip over 140,000 samples at -50 ppm.
+    const double limit = airSeconds(140'000, 0.0);
+    CHECK(airSeconds(139'993, -50.0) == limit);
+    CHECK(airSeconds(139'992, -50.0) < limit);
+    CHECK(airSeconds(139'994, -50.0) > limit);
+}
+
 ULTRA_TEST(theSceneCallsignsHashApartButTheSharedOne) {
     std::set<std::uint32_t> hashes;
     for (const char* callsign : kSceneCallsigns)
@@ -175,11 +196,42 @@ ULTRA_TEST(aCleanShortCallPassesEveryCheck) {
 
 ULTRA_TEST(aFullConnectProvesTheCallerBeforeConnected) {
     CleanCall call(0.5);  // B decoded A's Connect at 0.5 s, before its Connected at 4 s
+    CHECK(!call.score().caller_identified);  // too early for a short file's proof
+    for (auto& station : call.stations)
+        for (auto& row : station.events)
+            if (row.kind == Kind::Connected) row = connected(row.at, row.peer, false);
     auto& events = call.stations[1].events;
     const auto proof = std::ranges::find(events, Kind::PeerIdentified, &StationEvent::kind);
     if (proof == events.end()) return;
     std::rotate(events.begin(), proof, proof + 1);
     CHECK(call.score().caller_identified && call.score().delivered);
+}
+
+ULTRA_TEST(aShortFileAllowsTheClosingIdentButRefusesAnInitialPublicIdent) {
+    CleanCall call;
+    auto& caller = call.stations[0].events;
+    keyed(caller, 27 * kSecond, ControlJob::Ident);
+    CHECK(auditedSetup(call.score(), true, true) == DataSetup::Short);
+    auto& callee = call.stations[1].events;
+    const auto proof = std::ranges::find(callee, Kind::PeerIdentified, &StationEvent::kind);
+    CHECK(proof != callee.end());
+    if (proof == callee.end()) return;
+    ++proof->seq;
+    CHECK(!call.score().identified_at);
+    CHECK(auditedSetup(call.score(), true, false) == DataSetup::Short);
+    --proof->seq;
+    const auto burst = std::ranges::find(caller, 1U, &StationEvent::data_frames);
+    CHECK(burst != caller.end());
+    StationEvent ident = event(Kind::ControlSent, 4 * kSecond + 1);
+    ident.control = ControlJob::Ident;
+    caller.insert(burst, ident);
+    bool refused = false;
+    try {
+        (void)auditedSetup(call.score(), true, true);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
 }
 
 ULTRA_TEST(aProofAfterTheFirstAckFailsTheCall) {
@@ -247,6 +299,7 @@ ULTRA_TEST(aFallbackPairsTheSetupsBySeq) {
         if (made.kind == Kind::PeerIdentified) made.seq = 9;  // the proof is the full call's
     const StudyCall scored = call.score();
     CHECK(scored.same_setup && !scored.short_done && scored.delivered);
+    CHECK(auditedSetup(scored, true, true) == DataSetup::Full);
 }
 
 ULTRA_TEST(aLateHangUpFailsTheIdleCheck) {

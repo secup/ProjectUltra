@@ -15,8 +15,9 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
     A queued call to this station's own hash produces `CallFailed` without a transmission.
   - `poll(events)` for `StationEvent`s;
   - `now()`.
-- **`StationSettings`:** callsign, transmit peak, keying (`audio::KeyingTiming`), threading, and
-  the decode bound `C_max`.
+- **`engine/station_settings.hpp`** holds `StationSettings` and `validStationSettings`.
+  Settings include the callsign, transmit peak, keying (`audio::KeyingTiming`), threading
+  and decode bound `C_max`.
 - **`StationEvent`:** `Calling`, `Connected`, `CallFailed`, `Disconnected`, `FrameHeard`,
   `FrameSent`, and for a transfer `FileSent`, `FileReceived`, `TransferFailed` and `AckHeard`, each
   with its sample time, peer, and the frame's kind (decoded or failed), modulation and
@@ -25,8 +26,8 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   - `ControlSent`: one per control frame on the air, with its `session::ControlJob` kind. Frames
     3 and 4 carry the short code they went at. A retried Connect and a re-keyed Ident each get
     their own.
-  - `PeerIdentified`: once per call, when the peer proves its callsign, with the call's seq (a
-    renewed call emits it ahead of the old call's Disconnected: match by seq, not by order).
+  - `PeerIdentified`: once per call, when the peer's callsign is accepted, with the call's seq.
+    A renewed call emits it ahead of the old call's Disconnected. Match events by seq.
   - `FrameHeard`: the code rx read the frame at. A decoded answer signature or ShortConnect also
     carries the code it names for the next frame, and a decoded call or answer signature its
     fields (`signature`: kind, station, deaf-after class, reply code), parsed once and shared with
@@ -46,7 +47,10 @@ only interface the frontends (`app`), the tools and the simulator see. It holds 
   `kMaxSends` times unacknowledged) and `NoProgress` (`kMaxBurstsWithoutProgress` answered bursts,
   no frame newly acknowledged) are the sender's. `LinkLost` (nothing from the peer for 180 s, by
   signal starts on the station's air clock) is either end's. `FileCorrupt` (the assembled file
-  failed its check) is the receiver's. `PeerClosed` is either end's: the receiver answered with
+  failed its check) is reported once at the receiver. It finishes reading the burst and
+  answers with Close at the normal ACK time. If the sender misses that Close, each retry gets
+  the same answer within the closing lifetime. The failed file never reaches the application.
+  `PeerClosed` is either end's: the receiver answered with
   Close (link.md), or a Disconnect or new Connect from the peer ended the call mid-transfer (as
   link loss judges one: a sender's, or a receiver's from its first DATA heard until it holds the
   whole file). Every transfer that ends says so: one
@@ -239,13 +243,25 @@ A call's transfer runs from caller to answerer (M3 sends in one direction; link.
 module keeps its own rule; the engine moves evidence between them, converts clocks once at the
 boundary and gives every module the same lengths. Nothing here decides a rung, a window or a time.
 
+**The short caller's first DATA.** Session sees the exact size of the prepared content. A short
+call with a payload includes the 18-byte callsign item when choosing the first rung. On fallback
+the full Connect identifies the caller and advertises just the content stream. Only after setup
+does the engine supply the prefix to the first cut. Link cuts the prefix and content together
+without copying the entire file to add those bytes. A re-cut keeps their original offsets.
+
+The answerer holds DATA until the prefix is complete. Link checks its layout, CRC, canonical
+callsign and hash. Session checks the generation and any previously heard full name. Only then
+does the engine emit `PeerIdentified` and allow an ordinary ACK. A conflicting name gives
+`FileCorrupt` and a timed Close, including on a retry after the Close is lost. A short call with
+no payload keeps its separate Ident. Both approaches retain closing identification.
+
 **The call's data setup, published before DATA can come** (Codex on #141). The answerer is
 Connected only on its ConnectAck's report, a period or more after the audio played, and a fast
 caller may start its first burst at the ConnectAck's end plus the announced deaf-after and the
 guard: under control's acceptance, that burst would be lost. So session publishes, when it commits
 the ConnectAck (the answerer) or accepts it (the caller), one `DataSetup`: the role, the call (its
-peer, seq and a local generation that changes on every new call), the first rung (robust rung 1
-until a connect-time pick exists: the ConnectAck's rung word is `kNoRung` today), both announced
+peer, seq and a local generation that changes on every new call), the chosen first rung,
+whether the caller must supply the callsign item, both announced
 deaf-afters, the peer-free time and the peer's CFO from the accepted frame. The answerer installs
 its data expectation from it at once, effective at a stream position before the earliest legal
 first chirp; the caller builds `SenderTurns` with `peerFreeAt()` and mark 0. A changed
@@ -262,12 +278,17 @@ with the clock ratio rx captured at the chirp (`FrameEvidence::clock_ratio`, on 
 the burst; never read live from rx on the control thread), rounded to the nearest sample.
 
 **The call's band.** Every length, window, shape and expectation of the data path takes the
-call's band (`session::DataSetup::band`, from `CallSettings::band`): both ends compute them from
-the band and the rung alone, so the window agrees at both ends. A band carries every rung
+call's band (`session::DataSetup::band`, from `CallSettings::band`). Both ends compute the
+nominal window from the band and the rung alone. A band carries every rung
 wideband and the OFDM rungs at 500 Hz (`bandCarries`), and every rung it carries renders one
 member within the nominal longest burst (`kMaxBurstSamples`, link.md, Window): the window is at
 least 1. The descriptor's code is the same on both bands (`tx::kDescriptorCode`); its cells
 are the band's geometry's. A station accepts `Band::Wide` alone until a 500 Hz call is built.
+
+Both stations derive the full window from `dataWindow(band, rung)`. The sender, the
+receiver waiting for a lost descriptor, the turn and rate calculations and the ACK decision
+for an unproven burst all use that same length. Wideband OFDM allows up to 13 members.
+A decoded descriptor gives the actual count for a shorter burst (link.md, The tail).
 
 **ACK times** (Codex on #141): link bounds when the rendered ACK audio starts; rx times its sync;
 the burst sender's report is in air time, rx's stream in capture positions (input latency I):
@@ -280,6 +301,11 @@ missed    = turns.missed(shape.rendered_samples)
 chirp_air = evidence.start - I
 ```
 Both receivers take the same deaf-masked stream from one origin, idle periods included.
+The ACK reader runs first for each chunk. Before the chirp reader takes those samples,
+`noteAck` gives it each decoded word's span in capture positions (rx.md, A decoded frame
+holds the channel). This covers both a chirp found in the same chunk and one still pending
+from a previous chunk. It does not retract an event already delivered. `AckEvent::end`
+excludes the transmit filter tail, which the turn timing above includes.
 `AckReceiver::expect` must be applied before the stream passes `from` by `kIdleHistory`; later is
 a fault, reported, and the window closes once as a miss. The window's outcome is the event for
 `to` plus the ACK's length plus `decisionLag()` (and Inline's decode hold); a chirp receiver's
@@ -402,43 +428,33 @@ What that costs:
 - **Control is blocked** for the render: frontend commands and receiver events wait behind it.
 
 **The design** (Mac reviewed it; his four points are in it, and Codex's on the descriptor).
-1. **Members are rendered when their frame is planned, not when the burst keys.** A member's
-   audio is a pure function of (geometry, rung, air bytes, clip settings): rendered alone and
-   limited alone (tx.md, Member joins), and cached as rendered alone. A resend reuses it (tx.md
-   already says so; not built). The joins' cuts depend on the neighbour, so they go on a copy in
-   the assembled burst, never into the cache: a resend lands next to another neighbour.
-   - **When** (Mac): during our own key-down, ~17 s of air with our receiver deaf. Never during
-     the peer's ACK, which is when the receiver must hear and decode it: on a 4-core Pi the render
-     worker runs below the rx worker, and yields while an ACK window is open.
-   - **What:** the next W frames past the window's end, the most the next burst could carry, at the
-     current rung, speculatively; the holes the ACK leaves are already cached. An ACK that changes
-     the rung voids the new members' audio (that burst pays the render, as today).
-   - **Built** (tx `OfdmRenderCache`, `DataSender::ahead`, `station_render.cpp`): right after a
-     DATA burst is queued, control renders the next burst's head and its never-sent frames
-     (`ArqSender::unsent`, up to W) at the current rung and epoch into the station's cache; every
-     OFDM burst then renders through it. Nothing is invalidated: the cache is keyed by content,
-     a frame by (geometry, rung, its air bytes), a head by (geometry, the descriptor's air, chirp
-     order), and the air bytes carry seq, offset and epoch. An ACK that moves the rung or the
-     epoch (a re-cut) gives the next burst other air, so it misses and renders; an ACK that
-     changes only which frames are due changes the burst's membership, not its frames' air, so
-     the held frames hit. Wrong audio would need a key missing an input of the render: the peak
-     is the cache's (one per station), the clip, limit and taps follow from rung and geometry.
-     A frame unused for 2 bursts is dropped. Tests: `theNextBurstIsTheOneRenderedAhead` (the
-     next burst's frames and descriptor are the ones named ahead; with them rendered, the burst
-     renders nothing new and is the same audio), `aRungCommandLeavesTheAheadUnused`. Until the
-     render worker (point 4) this runs in the control step, during our own key-down: the burst's
-     whole audio is already with Playout (the callback plays it; PTT is the callback's), but the
-     burst's ACK window is asked for only at its report, so the renders must end before the burst
-     does. They are budgeted (`framesRenderedAhead`): the head and members at
-     `StationSettings::frame_render_bound` (default 0.25 s, the slowest station's with margin)
-     within a full burst's air (every OFDM burst fills its W slots); a burst too short for the
-     head and a member renders nothing ahead. A wideband burst covers all W at the default.
-2. **The descriptor head is rendered ahead too** (Codex). `DataSender::descriptorOf` takes the
-   window base from `arq_.origin()`, the epoch's first seq, not the sliding base, and every burst
-   carries W frames (`ArqSender::nextBurst` pads with repeats). So at one rung and epoch the
-   descriptor's air is fixed, and the head (anchor and descriptor) is a function of (descriptor
-   air, geometry, chirp order, peak, clip settings): cached by exactly those, rendered again on a
-   rung or epoch change, never taken from join-modified samples.
+1. **The current burst has priority.** A member's audio depends only on geometry, rung,
+   air bytes and clip settings. The cache stores it as rendered and limited alone. Each
+   join works on a copy because a resend can have different neighbours (tx.md, Member
+   joins). During our key-down the receiver is deaf. Control can use that time to
+   prepare the next burst once it has finished publishing the current one.
+   - The pump offers the interval from the later of the earliest first frame and the
+     render clock through the scheduled end less two periods. This uses the actual
+     burst length, including a short tail or an omitted anchor. A stopped burst offers
+     nothing. If Playout exhausts a prefix, control retires the matching pump before
+     releasing the report's audio. A report for another job cannot retire it.
+   - Control budgets each frame at the greater of the scheduled bound and the slowest
+     render measured in this burst. It counts the head first, then as many unsent
+     members as fit, up to W. It skips preparation unless at least one member fits.
+     `DataSender::ahead` encodes only those members. On each later control step, after
+     reports and commands, control checks the call, job and card position again and
+     prepares at most one frame. A late step drops the rest. A hang-up, a stopped
+     station or a reported key-down also ends preparation.
+2. **The descriptor head is rendered ahead too** (Codex). The prediction assumes
+   a full anchored burst at the same rung and epoch. Its base is the epoch's first
+   sequence number. A shorter tail or a different anchor choice may need a new head.
+   The head key includes geometry, descriptor air and chirp order. Each member's
+   key includes geometry, rung and air bytes (sequence, offset and epoch included).
+   The peak belongs to the station cache. A different ACK can therefore change the
+   selection of frames while retaining hits for unchanged members. A frame unused
+   for two bursts is dropped. `theNextBurstIsTheOneRenderedAhead` checks the actual
+   next burst against uncached audio. `renderAheadChecksTheCardBeforeEachFrame`
+   covers delays before the head and before a member.
 3. **After the ACK, only the join pass, and it is local** (built: `limitJoins`, tx.md Member
    joins). Each member meets the PEP alone, so only the samples around each join (the previous
    member's last symbol and tail, the next one's LTS precursor, the filter's support) can pass it;
@@ -449,7 +465,7 @@ What that costs:
    for least energy), against -37 to -43 dB of the LTS cut where it is over, so the references keep
    the final limit's rule. The PEP is still missed on most bursts at rungs 4/5 (to x1.0175,
    `holdPeak` then 0.15 dB), so the pin is properties, not equality (Mac).
-4. **Key once and append the frames in order** (proposed, audio.md, Playout). A job stays
+4. **Key once and append the frames in order** (audio.md, Playout). A job stays
    revocable until the existing `keysNow` decision. There control commits the job and starts
    the key and the render together. The first playable prefix includes the effect of the
    head's join to the first member. A change of rung can re-cut the bytes and epoch, so time
@@ -462,13 +478,12 @@ What that costs:
      short job is one prefix. Once measured, use the provisional slowest-station R in
      the gate stations alongside the decode costs. Reserve zero for unit tests that
      explicitly pin immediate rendering. Report goodput changes against the zero-R trace.
-   - **Threaded (S4b)** hands the job to one render worker over a bounded `SpscQueue`.
-     It owns the cache, renders in playback order and hands immutable prefixes back to
-     control. Current audio takes precedence over speculation. Speculative work yields to
-     the receiver during an ACK window. Stop wakes both sides of a full or empty queue.
-     Join the worker before releasing its storage, including on a failed start. Discard
-     late completions from a previous call or job. Until this path lands the threaded
-     station still renders a whole job synchronously and cannot claim the overlap.
+   - **Threaded** uses the same pump on the control thread with the card's measured
+     position. SPEC defines three modem threads. The proposed separate S4b render
+     worker needs a decision on that contract and timing measurements under load.
+     The proposal uses a bounded `SpscQueue` for jobs and returns immutable prefixes
+     in playback order. Stop must wake both sides, join the worker before releasing
+     storage even on a failed start, and discard stale completions.
 5. **Model when the frames can play.** Keep the protocol's `not_before` in air time.
    Separately record the decision at card time t and the render allowance R
    (`StationSettings::render_bound`). The first frame must wait for both key-up and
@@ -482,6 +497,10 @@ What that costs:
    callback start, and the measured shifts are exactly `max(0, ceil(R/P)P - key_up)` under PTT and
    VOX. At R = 0 every engine test is unchanged. The longest VOX lead-in the envelope allows
    carries a transfer both ways, robust and OFDM, every ACK answered and no frame failed.
+   The short-burst check sends one through five distinct frames at rung 5. The production
+   tail policy chooses the copies and the test checks the announced slot count.
+   On a zero-path link it requires a decoded descriptor and a first ACK inside both the sender's
+   reply window and the receiver's scheduling envelope. A retry cannot mask a late answer.
 
 ### Streaming a burst
 
@@ -718,7 +737,9 @@ burst is cut by `nextJob` only after the ACK is decided.
   (`receiver_commands` below turns both controllers off). src holds no value; the app's comes from
   the campaigns, with its provenance in rate.md. `full_rate` per rung is `fullRate` (file bytes
   per second, every rung's on one scale: the robust controller reads the same function) from the
-  call's announced deaf-afters, the peer sending.
+  call's announced deaf-afters, the peer sending. The answerer also prices the first
+  rung using its own announced recovery time, rounded up to a whole tick. Both stations
+  can then compute the same cost for that turn.
 - **No commands (a study's hold arm).** `StationSettings::receiver_commands`, true by default:
   false, neither side's controller wishes (the robust one would otherwise command a climb back
   after the sender's own step down), so the ACKs carry no rung but a script's. Proofs, ACK timing
@@ -756,7 +777,38 @@ Every record carries the call's generation and a time on the recording station's
 key-down's records the frames' end of its report, every other record the control step that decided
 it (the time FrameHeard, AckHeard and FileReceived carry). Only `chirp_at` names the anchor on the
 air, and the two ends pair on it. Byte
-ranges are stream-relative: the 8-byte stream header at offsets 0 to 7, file byte i at 8 + i.
+ranges address the encoded stream. The header occupies 8 bytes for raw data or 12 for
+compressed data. Offsets into a DEFLATE block have no direct mapping to original file offsets.
+
+**One queue per full callsign.** The frontend calls `queueItem(to, metadata, bytes)` for each
+message, file or opaque item. It checks the name and prepares that content before handing it
+to control. The queue compares the complete callsign, including its SSID. The 24-bit address
+alone cannot distinguish two stations with the same hash. `sendFile` retains its one pending
+slot, replaced on another `sendFile`. An idle dial to a different station than this one appends
+that slot behind any items addressed to the dialled peer. A busy dial leaves both queues alone.
+
+An accepted dial takes its batch in order, subject to both of link's size bounds. Items queued
+later wait for a future dial. The request advertises the total with headers, saturated at
+65,535. Zero means unknown. Only the successful short setup adds the callsign item to DATA.
+Fallback keeps the exact prepared content. A failed or cancelled setup cannot move the frozen
+items to a different peer. Items that did not fit remain queued for their original peer.
+
+The sender reports `FileSent` once for each end covered by bytes the ACK proves have reached
+the peer's assembler (link.md, The receipt). A single ACK can report several. The batch ends
+when that prefix reaches the entire encoded stream, including any callsign item. The sender
+uses the actual length even if the announced size was capped. An ACK naming an earlier epoch
+can finish the batch while the sender still has re-cut copies queued. It sends no further burst.
+At the receiver the entire burst must pass before any new item
+is released. `FileReceived` accompanies each insertion into the frontend queue. If that queue
+fills, control keeps the remaining accepted items in order. An ACK confirms acceptance even
+when the frontend has yet to read the content. Match the two events by call seq and `item_end`,
+the exclusive stream offset. `takeItem` returns the content, metadata, offset, peer and seq.
+`takeFile` consumes the same oldest item and returns only its bytes.
+
+The frontend event queue has 4,096 slots. When it fills, control keeps call transitions,
+identification, receipts and transfer failures in order and retries them on the next control
+steps. Their sample times remain those of the original events. Monitoring readings may be
+dropped while the frontend catches up. The audio callback never waits for a poll.
 
 The sender (A) records:
 - **DataKeyDown**, at each DATA burst's key-down report: its turn (one per key-down), the chirp's
@@ -767,14 +819,23 @@ The sender (A) records:
 - **AckDisposition**, exactly one per turn: Applied, OwnRung (a usable word commanding the
   sender's own rung), Unusable (decoded but refused, by wire or by ARQ; a word naming no catalog
   rung is wire's refusal: a call has no type, so every catalog rung is obeyed), Missed (nothing decoded), Closed (the receiver's Close), Expired (decoded past the
-  link-lost deadline), or Pending (still open when the trace was finished), with the word when one
-  decoded.
+  link-lost deadline), Cancelled (the sender retired before its turn was decided), or Pending
+  (still open when the trace was finished), with the word when one decoded.
 - **Acknowledged**: each stream interval that verdict newly acknowledged.
 - **Recut**: the rung move it caused (a command obeyed, or the sender's own step down): the rung
   asked for, whether the move was accepted (a re-cut can be refused by the epoch cap), and the rung
   and epoch after it.
 - **LateAck**: a decoded word for a turn no longer open. This is a diagnostic, outside the one
   verdict per turn.
+
+A DATA or ACK key already handed to Playout can finish after its call ended.
+Its span and report keep the generation that submitted it. If the sender retires
+with DATA still playing, the job keeps a copy of the burst plan for the trace.
+Only the actual report supplies the end time, turn and member records. Cancelled
+follows those members at the reported end. No ACK window opens for that turn.
+If the window was already open, cancellation is recorded when control drops the
+sender. Neither path acknowledges bytes, changes the next call or moves the
+peer's reserved reply time. A trace finished before the report has no such turn.
 
 The receiver (B) records:
 - **MemberRead**: each DATA member of a burst as it was read, before that event's Accepted: the

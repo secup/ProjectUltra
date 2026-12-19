@@ -17,6 +17,25 @@ namespace {
 
 constexpr double kNone = -std::numeric_limits<double>::infinity();
 
+// The shift tables are constant expressions. Exercise the same lookup for every
+// possible code, including robust rungs and unused values outside the wire range.
+constexpr bool scalesMatchCatalog() {
+    for (unsigned i = 0; i <= std::numeric_limits<std::uint8_t>::max(); ++i) {
+        const auto code = static_cast<std::uint8_t>(i);
+        const auto scale = ofdmScale(code);
+        bool found = false;
+        for (const auto& rung : kRungs) {
+            if (rung.code.value != code || !isOfdm(rung)) continue;
+            if (scale.ofdm != rung.code || scale.modulation != rung.modulation) return false;
+            found = true;
+        }
+        if (!found && scale.ofdm != kNoRung) return false;
+    }
+    return true;
+}
+
+static_assert(scalesMatchCatalog());
+
 FrameReading readAt(std::uint8_t rung, double information, double carrier_snr_db) {
     return {.rung = RungCode{rung},
             .bit_information = information,

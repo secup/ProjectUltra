@@ -45,7 +45,7 @@ struct OfdmBurstView {
     std::size_t announced = 0;
 };
 
-// The switching cost C_sr in seconds of the incumbent's rate (rate.md, What a change must earn),
+// The switching cost C_sr in seconds at the candidate's rate (rate.md, What a change must earn),
 // by direction; measured, never assumed.
 struct SwitchCost {
     double up_s;
