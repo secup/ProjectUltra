@@ -176,6 +176,7 @@ class OfdmBurstReader {
     std::optional<OfdmFrameReader> reader_;
     std::optional<OfdmDecision> decision_;
     std::shared_ptr<ReadLedger> ledger_;
+    bool first_access_ = false;                // advance the ledger once when reading this frame
     std::vector<sync::CfoReading> cfo_reads_;  // the decoded frames' own LTS readings
     bool decided_any_ = false;                 // a frame of the burst decoded
     std::size_t last_attempts_ = 0;

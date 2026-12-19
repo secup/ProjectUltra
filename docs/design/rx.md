@@ -1907,36 +1907,42 @@ owner approved building (2026-12-14). Its contract, agreed by rx, fec and Codex:
   place when the descriptor was lost, which the receiver then reads to and answers at. The primary always
   runs; the alternate and then the re-read each run only if what was spent plus its own cost is
   within B(m) (`FrameAllowance::trySpend`); the re-read is charged after any alternate already
-  spent. Every member before the last has a member's airtime more, so on a slow station only the
-  last member skips, and only after a refused primary: it is resent next round. Exposure (Codex,
+  spent. Every member before the last has at least one more member's airtime in its own
+  allowance. A late start or work on another hypothesis can consume that time. Exposure (Codex,
   campaign (i) training cells, 16 profiles, 499,200 slots, the fixed window): 43 re-read rescues
   fell on a burst's last place (3 of them its sole acceptance) and all 20 after a lost descriptor
   on earlier places. This is descriptive exposure, not a measured loss: on a slow station earlier
-  decisions and alternate reads may change too. The rule reads settings, never a clock, so inline replays stay bit for bit;
-  without a budget, or at zero costs, every read runs (the simulator's stations). A member's three
+  decisions and alternate reads may change too. Decisions use declared costs and input sample
+  positions, so an inline replay is deterministic. Without a budget or at zero cost, every
+  read runs. The sweep tools use the slow station's costs. A member's three
   reads must fit its own airtime (2 read + reread <= member samples, asserted in
-  prepareOfdmBurst), so no read waits on the one before.
-- **Under an anchor, one ledger.** Alone, each reader's worst work fits its own airtime, so its
-  frame's allowance is all the timing it needs. Beside the anchor's members the robust reads (the
+  prepareOfdmBurst).
+- **Under an anchor, one ledger.** Beside the anchor's members the robust reads (the
   chirp's own frame tried as the listed DATA shapes, and the named burst's members while two
   readings stay open) share the station's one CPU with them, and the sum need not fit (Codex on
   #333: on the Pi 5's costs a W13 burst's member 11 re-read beside the hypothesis's third member
   ended the last primary 2.5k samples past its deadline). So a candidate under an anchor with a
   budget keeps one `ReadLedger`, in absolute samples: every read, the anchor's and the robust
-  ones, starts once its frame has arrived and the reads before it have ended. The anchor's
+  ones, starts once its frame has arrived, its position is known and earlier reads have ended.
+  On first access to a frame with nonzero OFDM costs, the ledger advances to the end of
+  the available input minus the analytic filter delay. A detector can report an anchor
+  after its descriptor has ended. That leaves less time for retries before
+  the original deadline. A frame placed early still waits for its own end. The anchor's
   primaries not yet run are reserved (their frames' ends, a read each; the deadline the last
   place's end plus decode_bound, `OfdmBurstReader::pending`); a further read (an alternate, a
   re-read, the other CFO's reading, a join, a pass) runs only if it fits its own frame's budget
   and the reserved primaries after it still end by the deadline, or no later than without it (a
   read in the slack before the next primary's frame arrives delays nothing). The first readings
   stay unconditional: a robust member's first reading beside the anchor can still delay the
-  anchor's last primary, by at most that reading. Alone, the ledger decides as the allowances
-  did (each member's worst work ends before the next member's frame does). Tests
+  anchor's last primary, by at most that reading. Tests
   (`test_read_ledger.cpp`): the reservation's rule on numbers; Codex's case at seeds 52016 and
   52017 (descriptor and members 0-10 silent, member 11 cut after six symbols, pushes of 480,
   AWGN 15 dB, +7.3 Hz): named, member 11 skips its re-read, listed only it runs it, and member 12
   decodes both ways; with members 0-11 silent too, named and listed leave the same events, last
-  push and holds.
+  push and holds. The five-member case uses a late chirp report followed by a descriptor
+  alternate and four failed members. At the Pi's declared costs, the ordinary detector
+  leaves room for three soft re-reads before the last primary. With the tighter signature
+  bound all four fit. The same deadline holds at −40, 0 and +10 dB receiver gain.
 - **The robust frame's budget** (`rx/read_budget.hpp`: one `ReadBudget` per station, on the
   `Expectation`, with the OFDM costs and a row of robust costs per robust modem (`RobustCostTable`,
   the frame's own modem's row charged); `FrameAllowance`, the one affordability rule, which the

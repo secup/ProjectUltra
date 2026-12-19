@@ -116,6 +116,7 @@ void OfdmBurstReader::startFrame() {
                             .reducer = decoder_->expected.reducer};
     frame_start_ = origin.first;
     const OfdmReadCosts costs = decoder_->budget ? decoder_->budget->ofdm : OfdmReadCosts{};
+    first_access_ = ledger_ && (costs.read > 0 || costs.reread > 0);
     const std::optional<phy::PriorEvidence> pooled =
         decoder_->pool ? std::optional(decoder_->pool->before(origin.first)) : std::nullopt;
     std::optional<LedgerEntry> entry;
@@ -152,6 +153,15 @@ SampleTime OfdmBurstReader::keepFrom() const {
 std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> stream,
                                              std::size_t offset, bool finish) {
     if (done()) return std::nullopt;
+    // A late chirp report can leave a whole descriptor in the buffer. Its
+    // samples are already here, but no work could start before placement.
+    // Keep the frame ends and reservations on their original input clock.
+    if (first_access_) {
+        const auto input = static_cast<SampleTime>(offset) +
+                           static_cast<SampleTime>(stream.size()) - static_cast<SampleTime>(delay_);
+        ledger_->run(input, 0);
+        first_access_ = false;
+    }
     if (reader_) {
         if (finish)
             decision_ = reader_->finish(stream, offset);

@@ -5,17 +5,25 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "air.hpp"
 #include "base/rung.hpp"
+#include "base/units.hpp"
 #include "check.hpp"
+#include "dsp/analytic.hpp"
 #include "ofdm_burst_air.hpp"
 #include "phy/ofdm.hpp"
+#include "rx/analytic_design.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/ofdm_burst_reader.hpp"
+#include "rx/prior_pool.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/chirp.hpp"
+#include "sync/chirp_detector.hpp"
+#include "tx/signature_tx.hpp"
 
 namespace ultra::rx {
 
@@ -66,6 +74,24 @@ constexpr ReadBudget kPi5{
     .ofdm = {.read = 18'144, .reread = 19'152},
     .robust = {{{.read = 2'816, .pass = 963}, {.read = 13'838, .pass = 785}}}};
 
+// A frequency step of three eighths of a turn per symbol: resolvable by the LTS, outside the
+// chirp's phantom bound. The descriptor needs the alternate. A different DATA key forces every
+// member before the last to fail even there, leaving energy for a soft re-read.
+test::Heard shiftedPrefix(const Burst& sent, double gain_db) {
+    const auto& g = phy::kWideOfdm;
+    const std::size_t count = sent.blocks.size();
+    auto path =
+        test::Air{.snr_db = 30.0, .dial_offset_hz = 7.3, .rx_gain_db = gain_db, .seed = 52016};
+    auto heard = test::overTheAir(sent.audio, path);
+    path.dial_offset_hz += 3.0 * kSampleRateHz / (8.0 * static_cast<double>(phy::symbolSamples(g)));
+    const auto other = render(g, kOrder, count, {.data_key = keyFor(kCall + 1)});
+    const auto shifted = test::overTheAir(other.audio, path);
+    for (std::size_t n = sent.descriptor + heard.delay;
+         n < sent.boundaries[count - 1] + heard.delay; ++n)
+        heard.audio[n] = shifted.audio[n];
+    return heard;
+}
+
 struct Heard {
     std::vector<RxEvent> events;
     std::size_t last_push = 0;  // the push that gave the last event
@@ -108,7 +134,77 @@ std::array<Heard, 2> listedAndNamed(std::size_t lost, std::uint64_t seed) {
     return {hear(heard.audio, listed), hear(heard.audio, named)};
 }
 
+void checkAttempts(const Burst& sent, std::span<const RxEvent> events, SampleTime busy,
+                   bool bounded) {
+    CHECK(events.size() == 1 + sent.blocks.size());
+    if (events.size() != 1 + sent.blocks.size()) return;
+    CHECK(events.front().kind == RxEventKind::DescriptorDecoded);
+    for (std::size_t k = 1; k + 1 < events.size(); ++k)
+        CHECK(events[k].kind == RxEventKind::FrameFailed);
+    CHECK(events.back().kind == RxEventKind::FrameDecoded &&
+          events.back().info == sent.blocks.back());
+    // With the tighter detector bound all four re-reads fit. A late
+    // report leaves room for three, then the final primary.
+    const auto rereads =
+        std::ranges::count_if(events, [](const RxEvent& e) { return e.evidence.reread_attempted; });
+    CHECK(rereads == (bounded ? 4 : 3));
+    const auto deadline = events.back().evidence.end + kPi5.decode_bound;
+    CHECK_NEAR(std::max<SampleTime>(0, busy - deadline), 0, 0);
+}
+
+// Count the actual attempts serially from the detector's report. Remove the
+// analytic filter delay so the report and frame ends use the same clock.
+void checkPlacement(const Burst& sent, const test::Heard& heard, std::optional<SampleTime> lag) {
+    const auto& g = phy::kWideOfdm;
+    sync::ChirpDetector detector(sync::kWideChirp, 1.0, lag);
+    std::vector<sync::ChirpDetection> found;
+    constexpr std::size_t kStep = RobustReceiver::kStepSamples;
+    std::size_t end = 0;
+    while (found.empty() && end + kStep <= heard.audio.size()) {
+        detector.push(std::span(heard.audio).subspan(end, kStep), found);
+        end += kStep;
+    }
+    CHECK(found.size() == 1);
+    if (found.size() != 1) return;
+    dsp::AnalyticFilter filter(kReceiverAnalytic, kSampleRateHz);
+    std::vector<dsp::Complex> samples(heard.audio.size());
+    filter.process(heard.audio, samples);
+    const auto pool = std::make_shared<PriorPool>(PriorPath{{1}, {2}, g.carriers});
+    const auto decoder =
+        prepareOfdmBurst(expect(g, kOrder, kMembers).ofdm_burst, sync::kWideChirp, pool, kPi5);
+    CHECK(decoder != nullptr);
+    if (!decoder) return;
+    OfdmBurstReader burst(decoder, found.front(), {}, filter.delaySamples(),
+                          std::make_shared<ReadLedger>());
+    SampleTime busy = static_cast<SampleTime>(end - filter.delaySamples());
+    std::vector<RxEvent> events;
+    for (; end <= samples.size() && !burst.done(); end += kStep) {
+        while (auto event = burst.next(std::span(samples).first(end), 0, false)) {
+            const auto attempts = static_cast<SampleTime>(burst.lastAttempts());
+            const SampleTime reread = event->evidence.reread_attempted ? 1 : 0;
+            CHECK(attempts > reread);
+            if (events.empty()) CHECK(attempts == 2);
+            busy = std::max(busy, event->evidence.end) + (attempts - reread) * kPi5.ofdm.read +
+                   reread * kPi5.ofdm.reread;
+            events.push_back(std::move(*event));
+        }
+    }
+    checkAttempts(sent, events, busy, lag.has_value());
+}
+
 }  // namespace
+
+// Compare the ordinary detector with the tighter signature-length bound
+// used for short calls. Both must leave time for the last member's primary.
+ULTRA_TEST(aLateAnchorLeavesTheLastOfFivePrimariesOnTime) {
+    const auto sent = render(phy::kWideOfdm, kOrder, 5);
+    const auto bound = tx::signatureSamples(Band::Wide, wire::SignatureKind::Call);
+    for (double gain_db : {-40.0, 0.0, 10.0}) {
+        const auto heard = shiftedPrefix(sent, gain_db);
+        checkPlacement(sent, heard, std::nullopt);
+        checkPlacement(sent, heard, bound);
+    }
+}
 
 // Codex on #333: the hypothesis's third member is read 6k samples before member 11 ends, so
 // member 11's alternate and re-read beside it would end the last member's primary 2.5k samples
