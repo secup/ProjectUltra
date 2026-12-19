@@ -141,3 +141,29 @@ completed burst contribute to neither first-burst count. `v2_changed_first`
 counts differences between negotiated and observed rungs among those with a
 completed burst. The policy is provisional. A comparison between generations
 alone cannot tell whether forcing a particular waveform would improve a call.
+
+## Compare two v2 builds
+
+When testing a change to v2, run the same plan twice. Use the same v1 build
+inputs as a control. Keep the two result trees and process logs separate.
+After both runs finish and their exit records pass, run
+
+```sh
+python -I -B docs/study/parity/headless/compare.py --builds PLAN.csv ../BASE ../CANDIDATE ../DELTA.csv
+```
+
+The reader checks both generations in both trees against the plan. It also
+requires identical bytes in the v1 call, DATA and level CSVs for each seed.
+A changed control invalidates the comparison even if its timing is unchanged.
+Use a fresh output path. Keep each generation's ordinary summary for the
+physical limits, raw rates and comparison against v1.
+
+The new summary compares v2 with v2. A positive `charged_s_delta` means the
+candidate took longer on average, counting the full deadline on failure.
+`loss_seeds` lists deliveries that only the base completed. `gain_seeds`
+lists deliveries that only the candidate completed. `first_changes` records
+the seed and both first transmitted rungs. For example, `23=3>4` means
+seed 23 went from robust R3 to OFDM R4. Zero means no completed DATA burst.
+Check the per-build negotiated and transmitted counts as well as retries
+and compression before interpreting a change. Apply the study's registered
+decision rule separately.

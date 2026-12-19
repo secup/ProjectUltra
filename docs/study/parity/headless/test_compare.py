@@ -66,6 +66,102 @@ class CompareTest(unittest.TestCase):
         with self.out.open(newline="", encoding="utf-8") as stream:
             return list(csv.DictReader(stream))
 
+    def two_builds(self, base, candidate, *, changed=None, setup=None):
+        current = self.root
+        self.root = current.with_name("second")
+        for i, t in enumerate(candidate):
+            self.pair(i, 150, t, setup=setup if i == changed else None)
+        self.second = self.root
+        self.root = current
+        for i, t in enumerate(base):
+            self.pair(i, 150, t)
+
+    def builds(self):
+        compare.compare_builds(self.plan, self.root, self.second, self.out)
+        with self.out.open(newline="", encoding="utf-8") as stream:
+            return list(csv.DictReader(stream))
+
+    def test_change_of_build_keeps_losses_and_the_paired_clock(self):
+        # Same negotiated R5 in both builds. Only one first transmission changes.
+        first = dict(example(), first_sent_rung="4", bursts_r3="0", members_r3="0",
+                     raw_bps_r3="", bursts_r4="1", members_r4="1",
+                     raw_bps_r4=str(59 * 0.5 * HZ / 1152), capacity_bytes="152")
+        self.two_builds([100, 120, 140, None, 200], [200, -180, 180, 150, 200],
+                        changed=2, setup=first)
+        row, = self.builds()
+        self.assertEqual((row["loss_seeds"], row["gain_seeds"]), ("22", "24"))
+        self.assertEqual((row["base_failed"], row["candidate_failed"]), ("1", "1"))
+        self.assertEqual((row["base_timeout"], row["candidate_timeout"]), ("1", "0"))
+        changes = [10, 18, 4, -15, 0]
+        self.assertAlmostEqual(float(row["charged_s_delta"]), statistics.mean(changes))
+        self.assertAlmostEqual(float(row["charged_s_se"]), statistics.stdev(changes) / 5**0.5)
+        self.assertEqual(row["joint_elapsed_s_pairs"], "3")
+        self.assertAlmostEqual(float(row["joint_elapsed_s_delta"]), 14 / 3)
+        self.assertAlmostEqual(float(row["base_bps"]), 3200 / 86)
+        self.assertAlmostEqual(float(row["candidate_bps"]), 3200 / 91)
+        self.assertEqual((row["base_members"], row["candidate_members"]), ("15", "13"))
+        self.assertEqual(row["first_changes"], "23=3>4")
+        self.assertEqual((row["base_first_robust"], row["candidate_first_ofdm"]), ("5", "1"))
+        with self.assertRaises(FileExistsError):
+            self.builds()
+
+    def test_changed_control_bytes_reject_the_entire_comparison(self):
+        self.two_builds([120] * 5, [120] * 5)
+        for filename in ("call.csv", "v1_data.csv", "levels.csv"):
+            with self.subTest(filename=filename):
+                # Different line endings are still valid CSV. The v1 records must be identical.
+                p = self.second / "4" / "v1" / filename
+                original = p.read_bytes()
+                p.write_bytes(original.replace(b"\r\n", b"\n") if b"\r\n" in original
+                              else original.replace(b"\n", b"\r\n"))
+                with self.assertRaisesRegex(ValueError, "v1 control"):
+                    self.builds()
+                self.assertFalse(self.out.exists())
+                p.write_bytes(original)
+
+    def test_all_failed_calls_keep_the_deadline_and_have_no_joint_time(self):
+        self.two_builds([None] * 5, [-180] * 5)
+        row, = self.builds()
+        self.assertEqual((row["charged_s_pairs"], row["joint_elapsed_s_pairs"]), ("5", "0"))
+        self.assertEqual(float(row["charged_s_delta"]), 0)
+        self.assertEqual(row["joint_elapsed_s_delta"], "")
+        self.assertEqual(row["first_changes"], "")
+        self.assertEqual(float(row["base_seconds"]), 150)
+        self.assertEqual(float(row["candidate_seconds"]), 90)
+
+    def test_missing_first_burst_is_a_loss_without_a_waveform(self):
+        blank = dict(example(), first_sent_rung="0", bursts_r3="0", members_r3="0",
+                     raw_bps_r3="", capacity_bytes="0")
+        self.two_builds([120] * 5, [120] * 4 + [None], changed=4, setup=blank)
+        row, = self.builds()
+        self.assertEqual(row["first_changes"], "25=3>0")
+        self.assertEqual(row["loss_seeds"], "25")
+        self.assertEqual(row["candidate_first_robust"], "4")
+        self.assertEqual(row["candidate_first_ofdm"], "0")
+        self.assertEqual(row["candidate_picked_ofdm"], "5")
+
+    def test_reusing_one_result_tree_is_not_a_build_comparison(self):
+        self.two_builds([120] * 5, [120] * 5)
+        with self.assertRaises(ValueError):
+            compare.compare_builds(self.plan, self.root, self.root, self.out)
+        self.assertFalse(self.out.exists())
+
+    def test_each_build_must_match_the_manifest(self):
+        self.two_builds([120] * 5, [120] * 5)
+        for root in (self.root, self.second):
+            extra = root / "repeat"
+            extra.mkdir()
+            with self.assertRaises(ValueError):
+                self.builds()
+            self.assertFalse(self.out.exists())
+            extra.rmdir()
+        path = self.second / "4" / "v2" / "call.csv"
+        path.write_text(path.read_text(encoding="utf-8").replace(",25,", ",21,", 1),
+                        encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.builds()
+        self.assertFalse(self.out.exists())
+
     def test_paired_airtime_includes_timeout_and_early_failure(self):
         a = [100, 120, 140, None, 200]
         b = [200, -180, 180, 150, 200]
