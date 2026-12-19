@@ -1328,6 +1328,27 @@ commanded rung and claim validity. A Close or an unverified reply has no implied
 byte claim. The deaf and clipped flags identify the affected radios even outside
 a reported frame.
 
+#### Reading a call
+
+From the repository root, draw either direction of one saved call with
+
+```
+python -I -B tests/tools/air_picture.py DIR/timeline-CELL-SEED.csv call.svg
+```
+
+The output is a self-contained SVG. Choose a fresh filename. Both lanes use the
+same 48 kHz air clock, including when the cards drift. A and B stay in place when
+the file direction changes. Shared silence and AB charges span both lanes and
+count once in the totals. A dark stripe marks receiver deafness and a red stripe
+marks clipping, on the affected radio. Zoom in and hover over an interval for
+its exact sample range and the writer's frame detail. A split across two rows
+can be one member. Thin intervals may be smaller than a pixel.
+
+The picture and window study share the CSV reader. It checks the observed
+partition from zero, the station, category, key kind and reported rung.
+A picture can also show a failed call or an unfinished key. Only the sweep
+audit and its companion logs can establish the cutoff, ACK validity and delivery.
+
 #### Paths
 
 A whole call's two directions are set apart, for A/Bs whose effect depends on which way a frame

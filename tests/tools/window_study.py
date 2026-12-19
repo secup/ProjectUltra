@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_call_pair import (card_rates, check_delivery, check_start, check_totals,  # noqa: E402
                              check_transfer, verdict_time)
+from air_rows import DATA, SAMPLE_RATE, slices  # noqa: E402
 from paired_calls import (CATEGORIES, air_samples, audit_status, load, match, require,  # noqa: E402
                           rows, short_attempts, write)
 
@@ -29,14 +30,12 @@ CELLS = frozenset((channel, snr, size) for size in (16384, 65536)
                   for snr in ((15,) if channel == "poor" else (10, 20)))
 ALPHA = 0.05 / 2  # Two challengers, including a timing-ineligible one.
 CELL_FLOOR = -0.03  # Strict lower limit on the mean log speed ratio in every cell.
-SAMPLE_RATE = 48000  # Simulator air clock. The registered plan has two synchronous cards.
 # The public station events in transfer_sweep/trace.cpp and DATA charges in air_cost.cpp.
 EVENTS = frozenset("""
     calling connected call_failed disconnected sent decoded failed descriptor descriptor_lost
     file_sent file_received transfer_failed ack_answered ack_missed ack_rejected ack_late
     data_sent control_sent peer_identified render_late duty_exceeded duty_cleared key_down_too_long
 """.split())
-DATA = {"data_head", "duplicate", "useful", "redundant", "refused", "deaf", "lost"}
 
 
 def student_tail(t, df):
@@ -183,17 +182,12 @@ def check_timeline(path, elapsed, bursts, totals):
     # Several member and radio slices can describe a single burst.
     end, rung = 0, ""
     observed = []
-    for row in rows(path):
-        start, stop = int(row["start"]), int(row["end"])
-        category = row["category"]
-        require(start == end and start < stop <= elapsed and category in CATEGORIES and
-                row["station"] in ("", "A", "B", "AB") and row["detail"] and
-                row["kind"] in ("", "control", "DATA", "ACK") and
-                bool(row["rung"]) == (row["kind"] == "DATA"),
+    for row in slices(path):
+        start, stop = row.start, row.end
+        category = row.category
+        require(stop <= elapsed and (row.kind != "DATA" or row.rung),
                 path.name + " invalid air slice")
         data = category in DATA
-        require(data == (row["kind"] == "DATA" and category != "late"),
-                path.name + " wrong DATA category")
         if rung and not data:
             observed.append((end, rung))
         if data and not rung:
@@ -203,9 +197,9 @@ def check_timeline(path, elapsed, bursts, totals):
             require(burst.retired is None or start < burst.retired,
                     path.name + " DATA started after retirement")
         if data:
-            require(row["station"] == "A" and row["rung"] and (not rung or rung == row["rung"]),
+            require(row.station == "A" and (not rung or rung == row.rung),
                     path.name + " invalid DATA")
-        end, rung = stop, row["rung"] if data else ""
+        end, rung = stop, row.rung if data else ""
         totals[category] += stop - start
     require(end == elapsed, path.name + " incomplete timeline")
     if rung:
