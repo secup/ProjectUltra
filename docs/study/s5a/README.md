@@ -22,11 +22,10 @@ enter it. Revised before any acceptance seed was drawn, on Codex's review of the
    where the A/B shows the outcome depends on it")?
 
 Scope: wideband, the link as built after S6: the commands arm's rung commands include the crossing
-between the robust rungs and OFDM, both ways (RungCommander's whole ladder); hold holds its first
-rung, robust or OFDM, and never crosses. Both arms of a cell start from the same first rung (the
-cell's `--rung`). Hold disables the receiver's commands only: its sender still steps down after two
-unheard turns (link's own recovery). The 500 Hz matrix and the M5 gate against v1 stay open; a
-held-rung comparison cannot certify either.
+between the robust rungs and OFDM, both ways (RungCommander's whole ladder). Both arms
+start from the cell's `--rung`. Hold disables the receiver's commands. Its sender can
+still step down after two unheard turns, including a drop from OFDM to robust. The
+500 Hz matrix and the M5 comparison with v1 have separate gates.
 
 ## The runs
 
@@ -128,9 +127,21 @@ List only additional cases. Include starts in both the robust and OFDM families.
 The reader accepts the channels above, equal SNRs both ways, a fixed initial
 rung and either `none` or the existing step profile
 `0:0 60:0 70:-20 190:-20 200:0` for both paths. These rows describe planned
-starts. Each arm's `both_families` column counts calls that sent DATA on
-both robust and OFDM rungs. The histogram cannot order later switches or
-attribute them to commands. Check those in the traces.
+starts. Use builds that write `sent_path` in `calls.csv` (tools.md, Whole
+wideband calls). The reader checks that path against the first transmission
+and the rung histogram. Each arm reports five crossing counts.
+
+- `both_families` counts calls with DATA reports on both sides of the boundary.
+  `both_directions` counts calls that crossed it both ways, once per call.
+- `command_up` and `command_down` count transitions between robust (1–3) and
+  OFDM (4–13) following an applied command. `local_down` counts transitions
+  from OFDM to robust on sender recovery. A single call can contribute
+  several transitions. Hold allows only local drops.
+
+These counts describe what the sender reported. They do not establish
+that the receiver decoded the first burst on the new rung. Count a change
+only when a subsequent burst actually used the new setting. The acceptance
+and climb rules above are unchanged.
 
 Keep one subdirectory per invocation under each arm, containing only the
 two sweep tables. Store commands, build identifiers, hashes and exit statuses

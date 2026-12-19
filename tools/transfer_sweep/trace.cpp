@@ -4,6 +4,7 @@
 #include <array>
 #include <map>
 #include <ostream>
+#include <ranges>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -11,6 +12,7 @@
 
 #include "rx/rx_event.hpp"
 #include "transfer_sweep/accounting.hpp"
+#include "transfer_sweep/sent_path.hpp"
 
 namespace ultra::sweep {
 
@@ -168,6 +170,22 @@ CallStart callStart(RungCode initial, std::span<const engine::StationEvent> call
     });
     if (sent != caller.end()) start.first_sent_rung = sent->data_rung;
     return start;
+}
+
+std::string checkedPath(std::span<const engine::CallTrace> sender,
+                        std::span<const engine::StationEvent> events) {
+    const auto keyed = [](const auto& row) { return row.kind == engine::TraceKind::DataKeyDown; };
+    const auto sent = [](const auto& event) {
+        return event.kind == engine::StationEventKind::FrameSent && event.data_frames > 0;
+    };
+    const auto same = [](const engine::CallTrace& burst, const engine::StationEvent& event) {
+        return burst.at == event.at && burst.rung == event.data_rung &&
+               burst.count == event.data_frames;
+    };
+    if (!std::ranges::equal(sender | std::views::filter(keyed), events | std::views::filter(sent),
+                            same))
+        throw std::runtime_error("sender trace disagrees with DATA reports");
+    return sentPath(sender);
 }
 
 Record observe(const engine::StationEvent& event, char station) {

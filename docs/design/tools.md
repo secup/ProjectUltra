@@ -930,6 +930,23 @@ effect must come from the call trace.
   must agree with its own setup. Reports pair only within one layout. Older tables
   give the file item as `stream_bytes` even on setup failure, or omit all lengths.
 
+  The final column `sent_path` records DATA reports in order. For example,
+  `3x2 command 4x1 local 3x1` means two robust bursts, one OFDM burst after
+  a command, then a return to robust after an unheard answer. Each count
+  describes one run of consecutive reports on a rung. No DATA leaves it blank.
+  The trace must match the sender's FrameSent events in order, end sample,
+  rung and frame count, even for a burst that ended after disconnect.
+  A report describes the planned slots. The air audit separately checks
+  which members fit before the cutoff.
+
+  A change needs an accepted Recut on the previous turn and a subsequent
+  DATA report in the same call at the resulting rung and epoch. An applied
+  ACK naming that rung gives `command`, including a scripted request that
+  took effect. A miss, an unusable reply or a command naming the sender's
+  own rung can cause a `local` drop. On probation this can undo the entire
+  climb. An ignored request or a final ACK with no following transmission
+  adds no change. Receiver settlements remain in `settled_rungs`.
+
   Both comparison tools
   require each call's arm and policy to match its own `summary.csv` row,
   including the full script for a scripted hold. Older tables missing either

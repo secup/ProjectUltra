@@ -6,8 +6,8 @@ import sys
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from paired_calls import load, require, rows, write  # noqa: E402
-from s5a import analyze  # noqa: E402
+from paired_calls import air_samples, load, require, rows, write  # noqa: E402
+from s5a import RUNGS, analyze, count  # noqa: E402
 
 
 CHANNELS = ("awgn", "good", "moderate", "poor")
@@ -108,14 +108,73 @@ def annotate(results):
         result["worst_delta"] = result["verdict"] != "floor" and result["mean_delta_bps"] == worst
 
 
-def both_families(calls):
-    """A histogram establishes use of both families, without ordering later switches."""
-    count = 0
-    for call in calls.values():
-        sent = call.record["sent_rungs"].split()
-        families = {int(entry.partition("=")[0]) <= 3 for entry in sent}
-        count += len(families) == 2
-    return count
+def sent_run(token, remaining):
+    # There cannot be more DATA turns than elapsed samples. Bound the
+    # decimal fields before conversion and never expand individual runs.
+    code, _, length = token.partition("x")
+    require(len(code) <= len(str(RUNGS[-1])) and len(length) <= len(str(remaining)),
+            "oversized DATA run")
+    rung, turns = count(code), count(length)
+    require(rung in RUNGS and 0 < turns <= remaining, "invalid DATA run")
+    return rung, turns
+
+
+def sender_moves(call):
+    """Use actual DATA runs. Receiver settlements can omit or misread a burst."""
+    record = call.record
+    require("sent_path" in record, "missing sent_path")
+    path = record["sent_path"]
+    moves = dict(command_up=0, command_down=0, local_down=0)
+    if not path:
+        require(not (record["sent_rungs"] or record["first_sent_rung"] or call.rate),
+                "missing DATA path")
+        return moves
+    fields = path.split(" ")
+    require(len(fields) % 2 == 1, "incomplete sent_path")
+    remaining = air_samples(call.elapsed_s)
+    previous, turns = sent_run(fields[0], remaining)
+    require(record["first_sent_rung"] == str(previous), "wrong first DATA run")
+    totals = {previous: turns}
+    remaining -= turns
+    probation = None
+    for i in range(1, len(fields), 2):
+        source = fields[i]
+        rung, turns = sent_run(fields[i + 1], remaining)
+        require(rung != previous, "adjacent DATA runs on one rung")
+        if source == "local":
+            # On probation a missed reply can return directly to the robust
+            # rung just left. A refused re-cut can extend that run.
+            require(rung == previous - 1 or rung == probation, "invalid local drop")
+        else:
+            require(source == "command" and record["arm"] == "commands", "invalid move source")
+        probation = previous if previous <= 3 < rung else None
+        if probation is not None:
+            moves["command_up"] += 1
+        elif rung <= 3 < previous:
+            moves[source + "_down"] += 1
+        totals[rung] = totals.get(rung, 0) + turns
+        remaining -= turns
+        previous = rung
+    histogram = sorted(f"{r}={n}" for r, n in totals.items())
+    require(histogram == sorted(record["sent_rungs"].split()),
+            "sent_path disagrees with sent_rungs")
+    return moves
+
+
+def add_crossings(row, arm, calls):
+    totals = dict(both_families=0, both_directions=0, command_up=0, command_down=0, local_down=0)
+    for seed, call in calls.items():
+        try:
+            moves = sender_moves(call)
+        except ValueError as error:
+            raise ValueError(f"{arm} seed {seed}: {error}") from error
+        up = moves["command_up"] > 0
+        down = moves["command_down"] + moves["local_down"] > 0
+        totals["both_families"] += up or down
+        totals["both_directions"] += up and down
+        for name, value in moves.items():
+            totals[name] += value
+    row.update({arm + "_" + name: value for name, value in totals.items()})
 
 
 def report(crossings, hold, commands, target):
@@ -126,8 +185,8 @@ def report(crossings, hold, commands, target):
     results = {}
     for key in sorted(expected):
         row = analyze(left[key], right[key])
-        row["hold_both_families"] = both_families(left[key][2])
-        row["commands_both_families"] = both_families(right[key][2])
+        add_crossings(row, "hold", left[key][2])
+        add_crossings(row, "commands", right[key][2])
         results[key] = row
     annotate(results)
     fields = tuple(next(iter(results.values())))

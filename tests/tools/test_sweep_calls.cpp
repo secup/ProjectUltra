@@ -97,6 +97,27 @@ void checkAirtime(const TransferResult& result, const TransferResult& plain) {
     CHECK(call.airtime_callee_s == plain.calls.front().airtime_callee_s);
 }
 
+void checkClimb(std::span<const Record> log, std::string_view path) {
+    // On this clean path every burst's descriptor reaches A, including the change B made.
+    std::vector<RungCode> sent;
+    std::vector<RungCode> heard;
+    for (const Record& record : log) {
+        if (record.kind == Observation::DataSent) {
+            CHECK(record.station == 'B');
+            sent.push_back(record.rung);
+        } else if (record.kind == Observation::Descriptor) {
+            CHECK(record.station == 'A');
+            heard.push_back(record.rung);
+        } else {
+            CHECK(record.rung == kNoRung);
+        }
+    }
+    CHECK(!sent.empty() && sent.front() == RungCode{4} && sent.back() == RungCode{5});
+    CHECK(heard == sent);
+    if (sent.empty()) return;
+    CHECK(path == "4x1 command 5x" + std::to_string(sent.size() - 1));
+}
+
 }  // namespace
 
 ULTRA_ISOLATED_TEST(aShortCallAuditsTheWeatherBulletinAndItsRawControl) {
@@ -124,31 +145,21 @@ ULTRA_ISOLATED_TEST(aScriptedClimbReachesTheReceiverWhenBSends) {
     CHECK(commands.cell.ofdm_rate && commands.cell.receiver_commands);
     TransferCell hold = scripted;
     hold.wishes.clear();
-    const auto a = runTransfer(hold, 1001);
+    const auto limits = ceilingsOf(hold);
+    CHECK(limits.has_value());
+    if (!limits) return;
+    RunAudit fixed{*limits, nullptr};
+    RunAudit climb{*limits, nullptr};
+    const auto a = runTransfer(hold, 1001, nullptr, &fixed);
     std::vector<Record> log;
-    const auto b = runTransfer(scripted, 1001, &log);
+    const auto b = runTransfer(scripted, 1001, &log, &climb);
     CHECK(a.delivered && b.delivered);
     CHECK(a.start.picked_rung == kNoRung && a.start.first_sent_rung == RungCode{4});
     CHECK(b.start.picked_rung == kNoRung && b.start.first_sent_rung == RungCode{4});
     CHECK(a.connected_s == b.connected_s);
     CHECK(b.sender_ack_windows < a.sender_ack_windows);
-
-    // On this clean path every burst's descriptor reaches A, including the change B made.
-    std::vector<RungCode> sent;
-    std::vector<RungCode> heard;
-    for (const Record& record : log) {
-        if (record.kind == Observation::DataSent) {
-            CHECK(record.station == 'B');
-            sent.push_back(record.rung);
-        } else if (record.kind == Observation::Descriptor) {
-            CHECK(record.station == 'A');
-            heard.push_back(record.rung);
-        } else {
-            CHECK(record.rung == kNoRung);
-        }
-    }
-    CHECK(!sent.empty() && sent.front() == RungCode{4} && sent.back() == RungCode{5});
-    CHECK(heard == sent);
+    CHECK(fixed.sent_path == "4x" + std::to_string(a.sender_ack_windows));
+    checkClimb(log, climb.sent_path);
 }
 
 // The same caller reaches a peer that answers short calls and one that waits for a full
@@ -207,8 +218,15 @@ ULTRA_ISOLATED_TEST(theHoldArmsFirstAckCommandsNothing) {
         CHECK(plan.cells.size() == 1);
         if (plan.cells.size() != 1) continue;
         CHECK(!callCellsRefusal(plan.cells));
-        const TransferResult run = runTransfer(onSeed(plan.cells.front(), 1001), 1001);
+        const auto cell = onSeed(plan.cells.front(), 1001);
+        const auto limits = ceilingsOf(cell);
+        CHECK(limits.has_value());
+        if (!limits) continue;
+        RunAudit audit{*limits, nullptr};
+        const TransferResult run = runTransfer(cell, 1001, nullptr, &audit);
         CHECK(run.delivered);
+        // The command on the final answer has no following transmission.
+        CHECK(audit.sent_path == "3x1");
         CHECK(run.start.picked_rung == kNoRung && run.start.first_sent_rung == RungCode{3});
         const auto ack = std::ranges::find_if(run.receiver_trace, [](const engine::CallTrace& r) {
             return r.kind == engine::TraceKind::AckSent;

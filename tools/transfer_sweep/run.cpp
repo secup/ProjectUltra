@@ -62,8 +62,7 @@ struct End {
         std::array<engine::StationEvent, 16> polled{};
         while (const std::size_t n = core.poll(polled)) {
             for (const engine::StationEvent& event : std::span(polled).first(n)) {
-                // The receiver's work is not a call observation: the trace and the study's
-                // events stay the call's.
+                // Both the trace and the study omit the receiver's internal work.
                 if (event.kind == engine::StationEventKind::DecodeWork) continue;
                 if (log != nullptr) log->push_back(observe(event, station));
                 file(event);
@@ -380,6 +379,7 @@ TransferResult runTransfer(const TransferCell& cell, std::uint64_t seed, std::ve
         const auto mode =
             auditedSetup(setup, ends[sender].connected_at >= 0, result.receiver_received);
         audit->stream = encodedLayout(files.front(), mode);
+        audit->sent_path = checkedPath(ends[sender].traces, runs[sender].events);
         const AuditCall call{{ends[sender].traces, ppm[0]},
                              {result.receiver_trace, ppm[1]},
                              audit->stream,

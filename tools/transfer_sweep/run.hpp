@@ -12,6 +12,7 @@
 #include <iosfwd>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "base/rung.hpp"
@@ -152,6 +153,7 @@ struct RunAudit {
     std::ostream* timeline;
     AuditResult result{};
     StreamLayout stream{};
+    std::string sent_path{};
 };
 
 // A source supplies exactly cell.file_bytes for each caller. All CLI modes use callFile.

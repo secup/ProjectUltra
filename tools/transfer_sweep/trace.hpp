@@ -24,6 +24,10 @@ struct CallStart {
 
 CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller);
 
+// Verify the sender's DATA reports against its events before attributing rung changes.
+std::string checkedPath(std::span<const engine::CallTrace> sender,
+                        std::span<const engine::StationEvent> events);
+
 // Offline call records. A missing rung or epoch is unknown. An ACK request
 // with no requested change carries kNoRung explicitly.
 enum class Observation : std::uint8_t {

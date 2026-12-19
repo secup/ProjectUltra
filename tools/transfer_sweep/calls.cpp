@@ -83,6 +83,7 @@ struct CallDetail {
     bool short_done = false;
     bool fallback = false;
     std::string histogram;
+    std::string sent_path;
     Climbs climbs;
     std::string level = "none";
     double shannon_bps = 0.0;
@@ -115,7 +116,7 @@ void writeCalls(std::ostream& detail, const Plan& plan, std::size_t row,
         }
         detail << ',' << details[i].short_done << ',' << details[i].fallback << ','
                << details[i].stream.bytes() << ',' << details[i].stream.header_bytes << ','
-               << details[i].stream.item_bytes << '\n';
+               << details[i].stream.item_bytes << ',' << details[i].sent_path << '\n';
     }
 }
 
@@ -137,6 +138,7 @@ TransferResult measuredTransfer(const TransferCell& cell, std::uint64_t seed, Ca
     }
     detail.audit = audit.result;
     detail.stream = audit.stream;
+    detail.sent_path = audit.sent_path;
     return result;
 }
 
@@ -336,7 +338,7 @@ int measureCalls(const Plan& plan) {
               "repeated_climb_cost_bytes,settled_rungs,arm,policy,"
            << kCellColumns
            << ",geometry,level_trace,picked_rung,first_sent_rung,short_done,fallback,"
-              "stream_bytes,header_bytes,item_bytes\n"
+              "stream_bytes,header_bytes,item_bytes,sent_path\n"
            << std::setprecision(17);
     bool short_row = false;
     for (std::size_t i = 0; i < plan.cells.size(); ++i) {
