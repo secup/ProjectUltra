@@ -12,6 +12,8 @@
 
 #include "sweep_common/options.hpp"
 #include "sync_cost/report.hpp"
+#include "tx/clip_rule.hpp"
+#include "tx/ofdm_burst.hpp"
 
 namespace ultra::synccost {
 
@@ -29,6 +31,23 @@ std::optional<tx::OfdmPeakControl> clip(const std::string& value) {
     return control;
 }
 
+struct TxClip {
+    tx::OfdmPeakControl control;
+    bool station;
+};
+
+// --tx-clip station: the rung as the station sends it, its held clip and final limit.
+std::optional<TxClip> txClip(const std::string& value, const phy::OfdmGeometry& geometry,
+                             const Rung& rung) {
+    if (value == "station") {
+        if (!tx::ofdmClip(geometry, rung.code)) return std::nullopt;
+        return TxClip{tx::ofdmAirSettings(geometry, rung.code, 1.0).control, true};
+    }
+    const auto control = clip(value);
+    if (!control) return std::nullopt;
+    return TxClip{*control, false};
+}
+
 bool channel(Plan& plan) {
     if (plan.fading == "good")
         plan.setup.fading = sim::kItuGood;
@@ -41,10 +60,37 @@ bool channel(Plan& plan) {
     return true;
 }
 
+struct Acquisition {
+    Acquire acquire;
+    double prior_error_hz;
+};
+
+// S7: the chirpless arm, its prior within the LTS pair's unambiguous range at 500 Hz; the chirp
+// arm takes no prior error.
+std::optional<Acquisition> acquisition(const std::string& name, const std::string& error) {
+    const auto prior_error = sweep::parseNumber(error);
+    if ((name != "chirp" && name != "structure") || !prior_error || std::abs(*prior_error) > 10.0 ||
+        (name == "chirp" && *prior_error != 0.0))
+        return std::nullopt;
+    return Acquisition{name == "structure" ? Acquire::Structure : Acquire::Chirp, *prior_error};
+}
+
+// The levels ascending. Same numerical range as ofdm_fer; repeated levels would double-count the
+// same trials.
+std::optional<std::vector<double>> levels(const std::string& text) {
+    auto snrs = sweep::parseNumbers(text);
+    if (!snrs) return std::nullopt;
+    std::ranges::sort(*snrs);
+    if (snrs->front() < -60.0 || snrs->back() > 120.0 ||
+        std::ranges::adjacent_find(*snrs) != snrs->end())
+        return std::nullopt;
+    return snrs;
+}
+
 std::optional<Plan> parse(std::span<const std::string> args) {
     const auto options = sweep::parseOptions(
         args, {"rung", "snr-db", "frames", "seed", "fading", "geometry", "dial-hz", "clock-ppm",
-               "order", "tx-clip", "outcomes", "noise-seconds"});
+               "order", "tx-clip", "outcomes", "noise-seconds", "acquire", "prior-error-hz"});
     if (!options) return std::nullopt;
     const auto get = [&](const std::string& key, const std::string& fallback = "") {
         return options->contains(key) ? options->at(key) : fallback;
@@ -57,33 +103,30 @@ std::optional<Plan> parse(std::span<const std::string> args) {
     const auto order = get("order", "down-up");
     if ((geometry != "wide" && geometry != "narrow") || (order != "up-down" && order != "down-up"))
         return std::nullopt;
+    const phy::OfdmGeometry shape = geometry == "wide" ? phy::kWideOfdm : phy::kNarrowOfdm;
     const auto frames = sweep::parseCount(get("frames", "200"));
     const auto seed = sweep::parseCount(get("seed", "1"));
     const auto noise = sweep::parseCount(get("noise-seconds", "0"));
     const auto dial = sweep::parseNumber(get("dial-hz", "7.3"));
     const auto clock = sweep::parseNumber(get("clock-ppm", "0"));
-    const auto control = clip(get("tx-clip"));
+    const auto tx_clip = txClip(get("tx-clip"), shape, *rung);
+    const auto acquired = acquisition(get("acquire", "chirp"), get("prior-error-hz", "0"));
     if (!frames || !*frames || *frames > 1000000 || !seed ||
         *seed > std::numeric_limits<std::uint64_t>::max() - (*frames - 1) || !dial ||
-        std::abs(*dial) > sync::kMaxChirpCfoHz || !clock || std::abs(*clock) > 200.0 || !control ||
+        std::abs(*dial) > sync::kMaxChirpCfoHz || !clock || std::abs(*clock) > 200.0 || !tx_clip ||
         !noise || *noise > 108000 || get("outcomes", "-").empty())
         return std::nullopt;
-    auto snrs = sweep::parseNumbers(get("snr-db"));
-    if (!snrs) return std::nullopt;
-    std::ranges::sort(*snrs);
-    // Same numerical range as ofdm_fer. Repeated levels would double-count the same trials.
-    if (snrs->front() < -60.0 || snrs->back() > 120.0 ||
-        std::ranges::adjacent_find(*snrs) != snrs->end())
-        return std::nullopt;
-    Plan plan{
-        {*rung, geometry == "wide" ? phy::kWideOfdm : phy::kNarrowOfdm, std::nullopt, *control,
-         order == "down-up" ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown, *dial, *clock},
-        get("fading", "good"),
-        *snrs,
-        *frames,
-        *seed,
-        *noise,
-        get("outcomes")};
+    const auto snrs = levels(get("snr-db"));
+    if (!snrs || !acquired) return std::nullopt;
+    Plan plan{{*rung, shape, std::nullopt, tx_clip->control,
+               order == "down-up" ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown, *dial,
+               *clock, acquired->acquire, acquired->prior_error_hz, tx_clip->station},
+              get("fading", "good"),
+              *snrs,
+              *frames,
+              *seed,
+              *noise,
+              get("outcomes")};
     if (!channel(plan)) return std::nullopt;
     return plan;
 }
@@ -98,11 +141,13 @@ int main(int argc, char** argv) {
         if (args.size() == 1 && args.front() == "--self-test") return ultra::synccost::selfTest();
         const auto plan = ultra::synccost::parse(args);
         if (!plan) {
-            std::cerr << "usage: sync_cost --rung R --snr-db S[,S...] --tx-clip off|ratio,passes "
-                         "[--geometry wide|narrow] [--order up-down|down-up] "
-                         "[--fading awgn|good|moderate|poor] [--frames 200] [--seed 1] "
-                         "[--dial-hz 7.3] [--clock-ppm 0] [--outcomes FILE] "
-                         "[--noise-seconds 0..108000] or --self-test\n";
+            std::cerr
+                << "usage: sync_cost --rung R --snr-db S[,S...] --tx-clip off|ratio,passes|station "
+                   "[--geometry wide|narrow] [--order up-down|down-up] "
+                   "[--fading awgn|good|moderate|poor] [--frames 200] [--seed 1] "
+                   "[--dial-hz 7.3] [--clock-ppm 0] [--outcomes FILE] "
+                   "[--noise-seconds 0..108000] [--acquire chirp|structure] "
+                   "[--prior-error-hz E] or --self-test\n";
             return 2;
         }
         ultra::synccost::report(*plan);

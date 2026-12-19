@@ -31,9 +31,10 @@ struct SentAck {
     std::size_t start;  // the ACK's first sample
 };
 
-// The ACK of the information block `info`, in `code`'s length.
+// The ACK of the information block `info`, in `code`'s length, the audio running `span` past the
+// window's opening plus an ACK and kAckLead.
 inline SentAck ackOf(std::vector<std::uint8_t> info, std::size_t offset,
-                     fec::CodeSpec code = kAckCode) {
+                     fec::CodeSpec code = kAckCode, std::size_t span = kAckWindow) {
     SentAck sent{.audio = std::vector<float>(kAckLead + offset, 0.0F),
                  .infos = {std::move(info)},
                  .start = kAckLead + offset};
@@ -45,7 +46,7 @@ inline SentAck ackOf(std::vector<std::uint8_t> info, std::size_t offset,
     for (std::size_t i = 0; i < code.air_bits; ++i)
         bits.push_back(static_cast<std::uint8_t>(bitOf(air, i)));
     phy::ackModulate(bits, kPeak, sent.audio);
-    sent.audio.resize(kAckLead + kAckWindow + phy::ackSamples(code.air_bits) + kAckLead, 0.0F);
+    sent.audio.resize(kAckLead + span + phy::ackSamples(code.air_bits) + kAckLead, 0.0F);
     return sent;
 }
 

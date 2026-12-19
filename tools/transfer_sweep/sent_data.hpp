@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -18,9 +19,13 @@ struct StationTrace {
 struct AuditCall {
     StationTrace sender;
     StationTrace receiver;
-    std::size_t file_bytes;
+    StreamLayout stream;
     double elapsed_s;
+    std::optional<SampleTime> identified_at{};  // PeerIdentified on the receiving card
 };
+
+// Each end must account for the whole encoded stream by the delivery verdict.
+bool completeDelivery(const AuditCall& call);
 
 struct SentMember {
     std::size_t burst;   // DataKeyDown index in sender.records

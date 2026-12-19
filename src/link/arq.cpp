@@ -78,7 +78,27 @@ bool ArqSender::recut(std::size_t capacity, std::size_t window) {
     return true;
 }
 
-std::vector<std::uint16_t> ArqSender::nextBurst() {
+std::optional<std::size_t> ArqSender::tailDue() const {
+    std::size_t first = 0;
+    while (first < frames_.size() && (frames_[first].acked || frames_[first].abandoned))
+        ++first;
+    if (first + window_ < frames_.size()) return std::nullopt;
+    // No frame past `first` is abandoned: a re-cut abandons only frames sent before every new
+    // one (recut), and `first` has passed them all. nextBurst relies on the same.
+    std::size_t due = 0;
+    for (std::size_t i = first; i < frames_.size(); ++i)
+        if (!frames_[i].acked) ++due;
+    return due > 0 ? std::optional<std::size_t>(due) : std::nullopt;
+}
+
+bool ArqSender::owes(std::uint16_t seq) const {
+    const std::size_t at = offset(seq, base_);
+    if (at >= frames_.size()) return false;  // retired
+    return !frames_[at].acked && !frames_[at].abandoned;
+}
+
+std::vector<std::uint16_t> ArqSender::nextBurst(std::size_t slots) {
+    assert(slots >= 1 && slots <= window_);
     std::vector<std::uint16_t> burst;
     if (failed_ || awaiting_) return burst;  // one burst at a time: no send charged while it waits
     // The window reaches from the oldest frame still due: abandoned ones are never sent again.
@@ -100,7 +120,7 @@ std::vector<std::uint16_t> ArqSender::nextBurst() {
         sent_ = std::max(sent_, at + 1);
     }
     assert(sent_ <= kMaxSpan);
-    for (std::size_t i = 0; !burst.empty() && burst.size() < window_; ++i)
+    for (std::size_t i = 0; !burst.empty() && burst.size() < slots; ++i)
         burst.push_back(burst[i]);  // the leftover slots repeat the frames due, oldest first
     awaiting_ = !burst.empty();
     return burst;

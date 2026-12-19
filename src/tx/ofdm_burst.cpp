@@ -60,12 +60,15 @@ OfdmDescriptorShape ofdmDescriptorShape(const phy::OfdmGeometry& geometry) {
     return {.shape = *shape, .code = kDescriptorCode};
 }
 
-OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members,
-                                bool descriptor) {
+OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members, bool descriptor,
+                                bool anchored) {
+    assert(anchored || descriptor);
     const std::size_t half = (ofdmBurstTaps(member.geometry).size() - 1) / 2;
     const std::size_t descriptor_samples =
         descriptor ? phy::frameSamples(ofdmDescriptorShape(member.geometry).shape) : 0;
-    const sync::OfdmBurstPlaces places = sync::ofdmBurstPlaces(member, members, descriptor_samples);
+    const sync::OfdmBurstPlaces places =
+        anchored ? sync::ofdmBurstPlaces(member, members, descriptor_samples)
+                 : sync::ofdmChirplessPlaces(member, members, descriptor_samples);
     return {.places = places, .lead = half, .total = half + places.end() + half};
 }
 
@@ -76,6 +79,11 @@ double holdPeak(std::vector<float>& audio, double peak) {
     const double gain = peak / measured;
     applyGain(audio, gain);
     return gain;
+}
+
+void holdUncertified(OfdmMembers& joined, const phy::OfdmGeometry& geometry, double peak) {
+    if (!joined.join.reached && !certifyBurst(joined.samples, peak).certified)
+        (void)holdPeak(joined.samples, limitLevel(geometry, peak));
 }
 
 OfdmAirSettings ofdmAirSettings(const phy::OfdmGeometry& geometry, RungCode rung, double peak) {
@@ -94,12 +102,15 @@ OfdmFrameOnAir ofdmBurstHead(const phy::OfdmTables& tables, RungCode rung,
     const phy::OfdmGeometry& geometry = tables.shape.geometry;
     const std::size_t lts = ltsSamples(geometry);
     if (airs.descriptor.empty()) {
-        assert(!airs.members.empty());
+        assert(!airs.members.empty() && airs.anchored);
         return headOf(
             ofdmKeyDown(tables, airs.members[0], order, ofdmAirSettings(geometry, rung, peak)),
             lts);
     }
     const phy::OfdmTables head = phy::ofdmTables(ofdmDescriptorShape(geometry).shape);
+    if (!airs.anchored)
+        return ofdmFrameOnAir(head, airs.descriptor,
+                              ofdmAirSettings(geometry, kDescriptorRung, peak));
     return headOf(
         ofdmKeyDown(head, airs.descriptor, order, ofdmAirSettings(geometry, kDescriptorRung, peak)),
         lts);
@@ -111,13 +122,15 @@ OfdmFrameOnAir ofdmBurstMember(const phy::OfdmTables& tables, RungCode rung,
 }
 
 OfdmBurst assembleBurst(const phy::OfdmShape& member, std::span<const OfdmFrameOnAir> frames,
-                        std::size_t members, bool descriptor, double peak) {
+                        const OfdmBurstAirs& airs, double peak) {
+    const std::size_t members = airs.members.size();
+    const bool descriptor = !airs.descriptor.empty();
     assert(frames.size() == members + (descriptor ? 1 : 0));
     const double level = limitLevel(member.geometry, peak);
     OfdmMembers joined = assembleMembers(frames, level, ofdmBurstTaps(member.geometry));
-    if (!joined.join.reached) (void)holdPeak(joined.samples, level);
+    holdUncertified(joined, member.geometry, peak);
     return {.samples = std::move(joined.samples),
-            .layout = ofdmBurstLayout(member, members, descriptor)};
+            .layout = ofdmBurstLayout(member, members, descriptor, airs.anchored)};
 }
 
 OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung, const OfdmBurstAirs& airs,
@@ -129,7 +142,7 @@ OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung, const OfdmBurs
     frames.push_back(ofdmBurstHead(tables, rung, airs, order, peak));
     for (std::size_t k = descriptor ? 0 : 1; k < airs.members.size(); ++k)
         frames.push_back(ofdmBurstMember(tables, rung, airs.members[k], peak));
-    return assembleBurst(tables.shape, frames, airs.members.size(), descriptor, peak);
+    return assembleBurst(tables.shape, frames, airs, peak);
 }
 
 }  // namespace ultra::tx

@@ -8,6 +8,7 @@
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "fec/codec.hpp"
+#include "phy/ack_tone.hpp"
 #include "rx/ack_receiver.hpp"
 
 namespace ultra::rx {
@@ -62,6 +63,10 @@ ULTRA_TEST(eachWindowDecodesTheAckLengthItNames) {
     if (events.size() != 2) return;
     CHECK(events[0].decoded && events[0].info == first.infos[0]);
     CHECK(events[1].decoded && events[1].info == second.infos[0]);
+    CHECK(events[0].end - events[0].start ==
+          static_cast<SampleTime>(phy::ackSamples(kShortAck.air_bits)));
+    CHECK(events[1].end - events[1].start ==
+          static_cast<SampleTime>(phy::ackSamples(kAckCode.air_bits)));
     const auto truth = static_cast<double>(first.start + heard.delay);
     CHECK(std::abs(static_cast<double>(events[0].start) - truth) <= 16.0);
 }
