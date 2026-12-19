@@ -1,6 +1,7 @@
 #include "transfer_sweep/sent_path.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -18,7 +19,7 @@ using engine::TraceKind;
 
 // Only an applied word can command a move. An unusable answer may have a word
 // (ARQ refused it) or none (wire refused it). Neither commands the sender.
-enum class Action { Hold, Command, Recovery, End };
+enum class Action : std::uint8_t { Hold, Command, Recovery, End };
 
 Action actionOf(const CallTrace& reply, RungCode sent) {
     const auto& word = reply.word;
