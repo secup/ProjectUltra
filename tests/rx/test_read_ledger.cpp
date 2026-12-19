@@ -199,7 +199,7 @@ void checkPlacement(const Burst& sent, const test::Heard& heard, std::optional<S
 ULTRA_TEST(aLateAnchorLeavesTheLastOfFivePrimariesOnTime) {
     const auto sent = render(phy::kWideOfdm, kOrder, 5);
     const auto bound = tx::signatureSamples(Band::Wide, wire::SignatureKind::Call);
-    for (double gain_db : {-40.0, 0.0, 10.0}) {
+    for (const double gain_db : {-40.0, 0.0, 10.0}) {
         const auto heard = shiftedPrefix(sent, gain_db);
         checkPlacement(sent, heard, std::nullopt);
         checkPlacement(sent, heard, bound);

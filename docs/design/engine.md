@@ -165,10 +165,12 @@ last member skips (and is resent the next round).
   would be 18 151). The row bounds two readings, so worstWork's 2 x read counts them twice: never
   under (rx.md, Decode costs per modem).
 - **Checks.** A member's worst chain, 2 x ofdm.read + ofdm.reread (1.155 s at the slowest), fits
-  within one member's air (1.272 s), so reads never queue (asserted by rx on its expectation).
-  A station's decode bound covers one first read of every kind (the OFDM read and every robust
-  modem's), so its last member's primary and its robust frame's first decode never answer late, and its costs are not negative (`validStationSettings`, asserted at construction: rx always
-  runs the primary). The slowest station, declaring decode_bound = ofdm.read, answers inside
+  within one member's air (1.272 s), as rx checks when it prepares the burst. A late chirp report
+  can still leave a descriptor waiting in the buffer. The shared read ledger charges the wait
+  for placement at first access and reserves the remaining primary reads before allowing extra
+  attempts (rx.md, Read budget). A station's costs are nonnegative and its decode bound covers
+  one first read of every kind (`validStationSettings`, checked at construction). The receiver
+  always runs the primary. The slowest station, declaring decode_bound = ofdm.read, answers inside
   the envelope (`test_answer_envelope`); its alternate and re-read do not fit there and are
   skipped. A station with ordinary buffers and CAT has about 1 s.
 
