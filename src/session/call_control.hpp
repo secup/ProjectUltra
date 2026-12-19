@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <optional>
@@ -16,6 +15,7 @@
 #include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "session/call_settings.hpp"
 #include "session/control_check.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
@@ -25,37 +25,6 @@
 #include "wire/station.hpp"
 
 namespace ultra::session {
-
-struct CallSettings {
-    wire::Callsign me;
-    // The run's seed; each station's back-off and seq stream mixes in its own hash, so stations
-    // given one seed still draw apart, and a simulated run replays exactly. A real station seeds
-    // from its clock: a call's ACK key holds its seq (wire.md), so a restart on the same seed
-    // would give its first call the last run's first key.
-    std::uint64_t seed = 0;
-    // The call's band (engine.md, The 500 Hz call): every frame this station keys goes on it.
-    Band band = Band::Wide;
-    int attempts = 6;  // Connects per call, the first included: at least 1
-    // How long after its frames end on the air this station hears again (audio's deafAfterBound):
-    // announced, rounded up to 10 ms, in its Connect and ConnectAck. At most 2550 ms.
-    SampleTime deaf_after = 0;
-    // How late after its not_before a reply's chirp may start: the engine gives
-    // kMaxAnswerLateness, the protocol's envelope (tests may give less).
-    SampleTime reply_slack = 0;
-    // The operator's data rung for its calls, kNoRung or a rung of the catalog: a caller's Connect
-    // names it (its forced rung) and an answerer names a Connect's forced rung, else this one.
-    // kNoRung, the default: the answerer picks (rate's connect pick), kFirstDataRung where it
-    // cannot.
-    RungCode data_rung = kNoRung;
-    // Short calls tried before the full Connect series (session.md, A short call): 0 here, full
-    // only, for session's own tests; a station's default is one (engine::StationSettings). Any
-    // short step that fails goes straight to the full Connect.
-    int short_attempts = 0;
-    // The full rate of a rung (rate's LadderRate entry) given the caller's deaf-after (its Connect
-    // or frame 3 announces it; the engine's turn arithmetic): the answerer's pick reads it, rate's
-    // connectPick on a long call and shortAnswerRung on a short one. Unset: no pick.
-    std::function<double(RungCode, SampleTime caller_deaf_after)> full_rate = nullptr;
-};
 
 // The reply rule's constants are the protocol's (wire/reply_timing.hpp); session's names for them.
 inline constexpr SampleTime kReplyGuard = wire::kReplyGuard;
@@ -78,9 +47,8 @@ struct Heard {
     wire::ControlFrame frame;
     SampleTime start;
     SampleTime samples;
-    double bit_information = 0.0;  // rx's FrameEvidence: the short call's rung pick reads it
-    // rx's FrameEvidence: the chirp's channel SNR, the long call's rung pick reads it. Not finite:
-    // no reading, and the pick leaves kFirstDataRung.
+    // Both call lengths use the request's chirp SNR for the first DATA rung. A nonfinite
+    // reading leaves the fallback to connectRung.
     double channel_snr_db = -std::numeric_limits<double>::infinity();
 };
 
@@ -178,6 +146,11 @@ struct DataSetup {
     SampleTime peer_frame_start;
     // The call's keys (CallControl::keys): its DATA and ACKs are sealed to the callee's callsign.
     CallKeys keys;
+    // A short call with content starts the caller's stream with its callsign item on every rung.
+    bool callsign_item = false;
+    // The request's complete stream count, including any callsign item. Zero means unknown,
+    // 65535 means at least that many bytes (wire::announcedPayloadBytes).
+    std::uint16_t payload_bytes = 0;
 };
 
 // Reports arrive in the order jobs were taken, exactly once each (audio::Playout's order). A report
@@ -187,8 +160,9 @@ class CallControl {
     explicit CallControl(const CallSettings& settings);
 
     void takeCalls(bool on);
-    // Calls `peer` (Idle only), on spread. An equal address fails before any transmission.
-    void call(const wire::Callsign& peer);
+    // True when an idle station starts a call to a distinct address and queues its first job.
+    // Supply the exact encoded byte count before any short-call callsign item, zero if unknown.
+    bool call(const wire::Callsign& peer, std::size_t stream_bytes = 0);
     // Ends the call: a Disconnect once the peer hears again if it was connected, with this
     // station's Ident behind it on the same key-down; work not yet taken is dropped. A station not
     // yet connected identifies if it owes it (session.md, Identification).
@@ -231,13 +205,15 @@ class CallControl {
     // The air start of the latest frame accepted from the peer this exchange (a Connect's retry
     // included, ignored controls not); -1 before any.
     SampleTime lastPeerStart() const { return last_peer_start_; }
-    // Whether the exchange's peer has proven its callsign (its Connect, ConnectAck or Ident): a
-    // received file is delivered only then (session.md, Identification).
+    // Bind the parsed callsign item to the live short answer's setup (session.md, Identification).
+    // Repeated proof of the same name succeeds and counts once.
+    bool identifyCaller(std::uint32_t generation, const wire::Callsign& caller);
+    // A received file is delivered only once the exchange's peer has proven its callsign.
     bool peerIdentified() const { return identified_; }
     // How many times a peer proved its callsign in this station's exchanges: it moves once per
     // exchange, when peerIdentified becomes true (an engine event; a re-keyed Ident adds none).
     std::uint32_t identifications() const { return identifications_; }
-    // The data path's ACK turns, for a short caller's Ident (session.md, Identification): the
+    // The data path's ACK turns, for a short caller without a callsign item: the
     // callee keys no DATA ACK before it identified this station, so a heard one confirms the
     // Ident, and an unanswered turn before any keys the Ident again ahead of the next burst.
     void dataAnswered() { ident_unconfirmed_ = false; }
@@ -296,7 +272,10 @@ class CallControl {
     void waitForCrossedAnswer(const Heard& heard);
     void answerAgain(const Heard& heard);
     void queueAck();
-    RungCode connectRung(const Heard& heard, std::uint8_t offered) const;
+    // The call's first data rung, long or short (call_pick.cpp): `offered` the caller's mask,
+    // `forced` its forced rung (kNoRung: none).
+    RungCode connectRung(const Heard& heard, std::uint8_t offered, RungCode forced,
+                         std::uint16_t payload_bytes) const;
     // data_rung, or kFirstDataRung where the operator left the pick to the answerer.
     RungCode configuredRung() const {
         return settings_.data_rung == kNoRung ? kFirstDataRung : settings_.data_rung;
@@ -307,7 +286,7 @@ class CallControl {
     void notePeer(const Heard& heard, std::uint16_t deaf_after_ms);
     void timeOut(SampleTime deadline, SampleTime decided_through);  // the deadline that ran out
     void emit(CallEventKind kind);
-    void publishSetup(CallRole role);
+    void publishSetup(CallRole role, std::uint16_t payload_bytes);
     void encodingFailed();
     // A job of `bodies`' frames, in order, on one key-down. False ends the exchange.
     bool queue(ControlJob kind, std::initializer_list<wire::FrameBody> bodies,
@@ -317,6 +296,7 @@ class CallControl {
     void identifyAtEnd(SampleTime not_before);
     // The short call (call_short.cpp).
     void sendCallSignature(SampleTime not_before);
+    std::uint16_t shortPayloadBytes() const;
     void onCallSignature(const HeardSignature& heard);
     void onAnswerSignature(const HeardSignature& heard);
     void queueSignature(ControlJob kind, const wire::Signature& signature, SampleTime not_before);
@@ -351,18 +331,18 @@ class CallControl {
     std::uint32_t own_key_;                 // callsignKey(settings.me)
     std::uint32_t callee_key_;              // the call's callee: set by call() and by every answer
     std::optional<wire::Callsign> called_;  // the callsign this station called, while it calls
+    std::size_t stream_bytes_ = 0;          // frozen at dial, before any callsign item
+    std::uint16_t accepted_bytes_ = 0;      // the first request this answerer accepted
     // This station keyed since its callsign was last on the air (a signature, a short frame, a
     // Disconnect alone, DATA, an ACK): it identifies when its call ends. Read from the reports,
     // in air order.
     bool owes_ident_ = false;
-    // The peer's callsign once this station knows it: the one it called, or the one the peer
-    // proved (its Connect, ConnectAck or Ident). An Ident names it.
+    // The name dialled or heard. A public Ident can constrain a required callsign item.
     std::optional<wire::Callsign> peer_callsign_;
     SampleTime announced_;  // the deaf-after as the frames carry it (whole 10 ms)
     std::uint64_t rng_;
     bool taking_calls_ = false;
-    // The peer's callsign is proven: a long frame of the exchange carried it (wire refuses one
-    // whose callsign does not hash to its sender), its Connect, ConnectAck or Ident.
+    // The peer has met this exchange's identification requirement.
     bool identified_ = false;
     std::uint32_t identifications_ = 0;
     CallState state_ = CallState::Idle;
@@ -381,11 +361,12 @@ class CallControl {
     std::optional<SampleTime> connect_end_;  // Calling: our latest Connect's end on the air
     ShortStep short_ = ShortStep::None;
     int short_attempt_ = 0;
+    bool callsign_item_ = false;      // the short caller identifies in the stream
     bool ident_unconfirmed_ = false;  // a short caller's Ident, until a DATA ACK is heard
     std::optional<wire::ControlCode> short_code_;  // the short frame awaited, at its code
     std::optional<wire::ControlCode> setup_code_;  // a short call's frame 4 code, once named
     std::optional<AnswerWindow> answer_window_;
-    RungCode first_rung_{1};   // the setup's: data_rung, or a short call's pick
+    RungCode first_rung_{1};   // the first DATA rung agreed during setup
     std::deque<Queued> jobs_;  // to take
     std::deque<Taken> taken_;  // taken, awaiting their report
     std::deque<CallEvent> events_;

@@ -39,6 +39,9 @@ void memberDetail(std::ostream& out, const AuditCall& call, const AuditEvidence&
     const auto& outcome = evidence.outcomes.members.at(index);
     out << " slot=" << frame.slot << " seq=" << frame.seq << " bytes=" << frame.offset << ".."
         << frame.offset + frame.length << " accepted=" << (outcome.accepted ? 1 : 0);
+    if (frame.offset < call.stream.callsignBytes())
+        out << " callsign=" << frame.offset << ".."
+            << std::min<std::size_t>(frame.offset + frame.length, call.stream.callsignBytes());
 }
 
 void data(std::ostream& out, const AuditCall& call, const AuditEvidence& evidence,

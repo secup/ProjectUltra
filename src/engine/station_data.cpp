@@ -131,8 +131,9 @@ void StationCore::Impl::noteControlCfo(SampleTime air_start, double cfo_hz) {
 // measured on the peer frame it rests on. The answerer's expectation holds from the next
 // unconsumed sample: its ConnectAck was just taken, so no DATA can have started yet.
 void StationCore::Impl::installSetups(SampleTime from) {
-    while (std::optional<session::DataSetup> setup = calls->takeSetup()) {
+    while (const std::optional<session::DataSetup> setup = calls->takeSetup()) {
         if (closing) endClosing();  // a new call: the closing one is over
+        traceRetirement();
         data_tx.reset();
         data_rx.reset();
         acks_due.clear();
@@ -152,8 +153,7 @@ void StationCore::Impl::installSetups(SampleTime from) {
         data_cfo_hz = frame != control_cfo.end() ? frame->second : 0.0;
         last_evidence = setup->peer_frame_start;
         if (setup->role == session::CallRole::Caller) {
-            if (file_to_send) data_tx = std::make_unique<DataSender>(*setup, me, *file_to_send);
-            file_to_send.reset();
+            installSender(*setup);
             continue;
         }
         data_rx = std::make_unique<DataReceiver>(
@@ -175,6 +175,7 @@ void StationCore::Impl::installSetups(SampleTime from) {
 void StationCore::Impl::dropStaleData() {
     if (closing || !data_generation || calls->setupGeneration() == data_generation) return;
     reapply_acceptance = reapply_acceptance || data_rx != nullptr;
+    traceRetirement();
     data_tx.reset();
     data_rx.reset();
     acks_due.clear();
@@ -199,11 +200,10 @@ void StationCore::Impl::peerEndedTransfer(SampleTime at) {
     emit(event);
 }
 
-// The transfer's end (FileSent, TransferFailed), named for its own peer: the call ends, once the
-// peer hears again. (A received file keeps the call: a lost final ACK's resend is answered again.)
-void StationCore::Impl::endTransfer(StationEventKind kind, SampleTime at, TransferEnd why) {
+// Failure names the peer of this transfer, even if a different call has since started.
+void StationCore::Impl::failTransfer(SampleTime at, TransferEnd why) {
     StationEvent event{};
-    event.kind = kind;
+    event.kind = StationEventKind::TransferFailed;
     event.transfer_end = why;
     event.at = at;
     event.peer = data_peer;
@@ -220,8 +220,9 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
         return;
     }
     const bool own_call = data_generation && calls->setupGeneration() == data_generation;
-    // A receiver is heard only in its ACK turn: its teardown rides there (link.md, Close).
-    if (operator_command && own_call && data_rx) {
+    // The sender listens for an ACK. Keep the receiver and its key for a retry if the
+    // file's rejection or the operator's hang-up is lost on the air (link.md, Close).
+    if (own_call && data_rx && (operator_command || data_rx->mustClose())) {
         enterClosing();
         return;
     }
@@ -234,8 +235,8 @@ void StationCore::Impl::hangUpCall(bool operator_command) {
         calls->peerBusyUntil(ready);
     }
     if (hold)
-        held_teardown =
-            HeldTeardown{*data_generation, data_tx->timing(), data_tx->ackShape().rendered_samples};
+        held_teardown = HeldTeardown{*data_generation, data_tx->timing(),
+                                     data_tx->ackShape().rendered_samples, data_tx->lateBy()};
     if (own_call || operator_command) calls->hangUp();
     // The burst on the air ends we know not when: its report sets the Disconnect's time.
     if (hold) calls->retimeDisconnect(kHeldJob);
@@ -247,7 +248,8 @@ void StationCore::Impl::takeReports(SampleTime from) {
     audio::KeyDownReport report{};
     while (playout.takeReport(report)) {
         assert(!keyed.empty());
-        const KeyedJob job = keyed.front();
+        if (burst_pump) burst_pump->retire(report, from);
+        const KeyedJob job = std::move(keyed.front());
         keyed.pop_front();
         meterKeyDown(report);
         if (report.first_missing) underruns.fetch_add(1, std::memory_order_relaxed);
@@ -271,7 +273,8 @@ void StationCore::Impl::takeReports(SampleTime from) {
             calls->keyedWithoutCallsign();  // DATA and ACKs carry no callsign
             releaseTeardown(job, report);
             reportData(job, report, from);
-            if (job.kind == KeyedJob::Kind::Ack) traceKeyDown(job, report);
+            reportAck(job, report);
+            if (job.kind == KeyedJob::Kind::Ack) traceAck(job, report);
         }
         StationEvent sent_event{};
         sent_event.kind = StationEventKind::FrameSent;
@@ -282,14 +285,15 @@ void StationCore::Impl::takeReports(SampleTime from) {
     }
 }
 
-// The peer answers the descriptor's full span even if the renderer stops partway. A held
-// Disconnect waits for that answer and the peer's recovery, just as a continuing sender does.
+// The peer answers the descriptor's full span even if the renderer stops partway, and a peer that
+// lost a tail burst's descriptor from where W would have ended (late_by). A held Disconnect waits
+// for that answer and the peer's recovery, just as a continuing sender does.
 void StationCore::Impl::releaseTeardown(const KeyedJob& job, const audio::KeyDownReport& report) {
     if (!held_teardown || job.kind != KeyedJob::Kind::Data ||
         job.generation != held_teardown->generation)
         return;
-    const link::ReplyWindow window =
-        link::replyWindow(report.planned_end, held_teardown->timing.my_deaf_after);
+    const link::ReplyWindow window = link::replyWindow(report.planned_end + held_teardown->late_by,
+                                                       held_teardown->timing.my_deaf_after);
     calls->retimeDisconnect(link::afterLatestAnswer(window, held_teardown->ack_samples,
                                                     held_teardown->timing.peer_deaf_after));
     held_teardown.reset();
@@ -331,7 +335,14 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
             if (senderEnded(from)) return;
             const std::optional<SampleTime> ready = data_tx->readyAt();
             if (!ready || !keysNow(std::max(*ready, from), take_until)) return;
-            const std::optional<tx::TxJob> job = data_tx->nextJob(from);
+            // Its frames reach the air by this period's decision plus the render allowance
+            // (streamedStart's cap), a period of keying rounding and one in hand, and the card's
+            // output latency: what the anchor rule charges. Capture and decoding are spent.
+            const SampleTime decision = take_until - period_size;
+            const SampleTime on_air = decision + renderAllowance(settings, period_size) +
+                                      2 * period_size + settings.keying.output_latency;
+            const std::optional<tx::TxJob> job =
+                data_tx->nextJob(from, std::max<SampleTime>(0, on_air - from));
             if (!job) {
                 (void)senderEnded(from);  // planning found a frame's sends spent
                 return;
@@ -346,8 +357,7 @@ void StationCore::Impl::submitData(SampleTime from, SampleTime take_until) {
         const bool queued = playout.submit(std::move(key_down));
         assert(queued);
         (void)queued;
-        keyed.push_back(keyed_job);
-        if (keyed_job.kind == KeyedJob::Kind::Data) renderAhead();
+        keyed.push_back(std::move(keyed_job));
     }
 }
 
@@ -364,8 +374,7 @@ void StationCore::Impl::checkLinkLost(SampleTime decided_through) {
 // the answerer cannot tell from the handshake whether a file was meant).
 void StationCore::Impl::linkLost(SampleTime at) {
     if (data_tx || (data_rx && data_heard && !file_received)) {
-        endTransfer(StationEventKind::TransferFailed, at,
-                    file_unidentified ? TransferEnd::PeerUnidentified : TransferEnd::LinkLost);
+        failTransfer(at, file_unidentified ? TransferEnd::PeerUnidentified : TransferEnd::LinkLost);
         return;
     }
     hangUpCall(false);

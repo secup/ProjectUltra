@@ -1,5 +1,6 @@
 #include "wire/ack_word.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -22,19 +23,26 @@ constexpr std::uint32_t kCrc24Polynomial = 0x864CFBU;
 constexpr std::uint32_t kCrc24Initial = 0xB704CEU;
 constexpr std::uint32_t kCrc24Mask = 0xFFFFFFU;
 
-// The content word, LSB-first: group 0-5, frame mask 6-21, type 22, rung 23-27, drive 28-29,
-// move epoch 30-31. Stored big-endian.
+// The content word, LSB-first: group 0-5, frame mask 6-21, type 22, rung 23-26, anchor optional
+// 27, drive 28-29, move epoch 30-31. Stored big-endian.
 constexpr int kMaskShift = 6;
 constexpr int kTypeShift = 22;
 constexpr int kRungShift = 23;
+constexpr int kAnchorShift = kRungShift + static_cast<int>(kAckRungBits);
 constexpr int kDriveShift = 28;
 constexpr int kEpochShift = 30;
+static_assert(kMaskShift + static_cast<int>(kAckMaskBits) == kTypeShift);
+static_assert(kAnchorShift + 1 == kDriveShift);
+static_assert(std::ranges::all_of(kRungs, [](const Rung& rung) {
+    return rung.code.value < (1U << kAckRungBits);
+}));
 
 std::uint32_t packWord(const AckWord& word) {
-    assert(word.group < 64 && word.rung.value <= kMaxRungCode && word.move_epoch < kEpochs);
+    assert(word.group < 64 && word.rung.value < (1U << kAckRungBits) && word.move_epoch < kEpochs);
     return std::uint32_t{word.group} | (std::uint32_t{word.frame_mask} << kMaskShift) |
            (static_cast<std::uint32_t>(word.type) << kTypeShift) |
            (std::uint32_t{word.rung.value} << kRungShift) |
+           (std::uint32_t{word.anchor_optional} << kAnchorShift) |
            (static_cast<std::uint32_t>(word.drive) << kDriveShift) |
            (std::uint32_t{word.move_epoch} << kEpochShift);
 }
@@ -47,9 +55,10 @@ AckWord unpackWord(std::uint32_t word) {
     return {.type = static_cast<AckType>(bits(word, kTypeShift, 1)),
             .group = static_cast<std::uint8_t>(bits(word, 0, kMaskShift)),
             .frame_mask = static_cast<std::uint16_t>(bits(word, kMaskShift, kAckMaskBits)),
-            .rung = {static_cast<std::uint8_t>(bits(word, kRungShift, 5))},
+            .rung = {static_cast<std::uint8_t>(bits(word, kRungShift, kAckRungBits))},
             .drive = static_cast<DriveAdvice>(bits(word, kDriveShift, 2)),
-            .move_epoch = static_cast<std::uint8_t>(bits(word, kEpochShift, kEpochBits))};
+            .move_epoch = static_cast<std::uint8_t>(bits(word, kEpochShift, kEpochBits)),
+            .anchor_optional = bits(word, kAnchorShift, 1) == 1};
 }
 
 std::uint32_t storedCrc(std::span<const std::uint8_t> block) {

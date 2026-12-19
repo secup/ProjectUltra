@@ -17,13 +17,9 @@ namespace {
 constexpr LadderRate kFullRate =
     ladderOf([](RungCode rung) { return static_cast<double>(1U << (rung.value - 1U)); });
 
-// A rung's odds on the Connect's chirp channel SNR, as the pick reads them.
+// A rung's odds on the Connect's chirp channel SNR, none counting as zero goodput.
 double oddsAt(RungCode rung, double connect_db) {
-    const std::optional<CarrierScale> scale = carrierScale(rung);
-    const std::optional<DecodeCurve> curve = carrierCurve(rung);
-    if (!scale || !curve) return 0.0;
-    const std::optional<double> shift = chirpShiftDb(*scale);
-    return shift ? curve->at(connect_db + *shift) : 0.0;
+    return connectOdds(connect_db, rung).value_or(0.0);
 }
 
 }  // namespace
@@ -74,10 +70,33 @@ ULTRA_TEST(theChirpReachesEveryRungsScaleOnce) {
             kRungs, [&](const Rung& rung) { return carrierScale(rung.code) == shift.target; }));
 }
 
-// A Connect without a chirp reading gives no pick: the call's configured rung stands.
+// A Connect without a chirp reading gives no pick and no odds: the call's configured rung stands.
 ULTRA_TEST(noChirpReadingNoPick) {
     CHECK(!connectPick(-std::numeric_limits<double>::infinity(), kFullRate).has_value());
     CHECK(!connectPick(std::numeric_limits<double>::quiet_NaN(), kFullRate).has_value());
+    for (const Rung& rung : kRungs)
+        CHECK(!connectOdds(std::numeric_limits<double>::quiet_NaN(), rung.code).has_value());
+}
+
+// Every rung's member odds are a probability that never falls as the Connect reads stronger, on
+// the carrier curve at the rung's chirp shift (a short payload's pick weighs them per rung).
+ULTRA_TEST(eachRungsOddsRiseWithTheConnectsChirpSnr) {
+    for (const Rung& rung : kRungs) {
+        const std::optional<CarrierScale> scale = carrierScale(rung.code);
+        const std::optional<DecodeCurve> curve = carrierCurve(rung.code);
+        CHECK(scale && curve);
+        if (!scale || !curve) continue;
+        const std::optional<double> shift = chirpShiftDb(*scale);
+        double last = 0.0;
+        for (int half_db = -20; half_db <= 80; ++half_db) {
+            const double db = 0.5 * half_db;
+            const std::optional<double> odds = connectOdds(db, rung.code);
+            CHECK(odds && shift && *odds == curve->at(db + *shift));
+            if (!odds) continue;
+            CHECK(*odds >= 0.0 && *odds <= 1.0 && *odds >= last);
+            last = *odds;
+        }
+    }
 }
 
 }  // namespace ultra::rate

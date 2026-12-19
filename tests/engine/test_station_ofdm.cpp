@@ -1,7 +1,5 @@
-// M5 slice 1 end to end: two StationCores, Inline, over the simulated air of the M3 transfer tests,
-// both given one OFDM data rung (wideband QPSK R1/2, rung 5). A calls B with a file queued; the
-// file goes in OFDM bursts (the anchor chirp, then the members, no descriptor), B answers each
-// from the burst's end, and the call ends.
+// Two inline StationCores over the simulated air, both on wideband QPSK R1/2 (rung 5).
+// B reads A's descriptor and members and answers each burst from its announced end.
 
 #include <algorithm>
 #include <cmath>
@@ -74,8 +72,7 @@ ULTRA_TEST(aFileCrossesInOfdmBursts) {
     CHECK(a.saw(StationEventKind::FileSent) && !a.saw(StationEventKind::TransferFailed));
     std::vector<std::uint8_t> received;
     CHECK(b.core.takeFile(received) && received == file);
-    // Two bursts of 13 members carry the 20 frames on a clean channel: exactly two ACKs, both
-    // answered (Codex on 52609e15: a slower rung, rung 4's 41 frames, takes at least four turns).
+    // One full window and one tail carry the 20 frames on a clean channel.
     CHECK(a.count(StationEventKind::AckHeard) == 2 && a.answered == 2);
     CHECK(b.saw(StationEventKind::Disconnected) && !b.saw(StationEventKind::TransferFailed));
     CHECK(took > 0.0);
@@ -96,6 +93,66 @@ ULTRA_TEST(aFileCrossesInOfdmBursts) {
     }
     std::printf("B decoded %d DATA members and %d descriptors\n", members, descriptors);
     CHECK(members >= 20 && descriptors >= 1);
+}
+
+// One byte beyond a full window leaves a single frame for the tail. Both descriptors
+// must report the actual slot counts, including the copies of that last frame.
+ULTRA_TEST(aFullOfdmWindowAndItsShortTailAnnounceTheirActualLengths) {
+    Station a(ofdmSettingsFor("VE2ABC", 1, kOfdmRung));
+    Station b(ofdmSettingsFor("W1AW", 2, kOfdmRung));
+    const auto window = dataWindow(Band::Wide, kOfdmRung);
+    const std::size_t payload =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kOfdmRung)));
+    const auto file = fileOf(payload * window + 1 - link::kFileHeaderBytes, 5);
+    CHECK(a.core.sendFile(file));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(run(a, b, 300.0, 0.014) > 0.0);
+    CHECK(b.saw(StationEventKind::FileReceived) && a.saw(StationEventKind::FileSent));
+    CHECK(a.count(StationEventKind::AckHeard) == 2 && a.answered == 2);
+    CHECK(a.failed_why.empty() && b.failed_why.empty());
+    std::vector<std::uint8_t> received;
+    CHECK(b.core.takeFile(received) && received == file);
+    std::vector<std::uint32_t> bursts;
+    for (const std::uint32_t frames : a.data_frames_sent)
+        if (frames > 0) bursts.push_back(frames);
+    CHECK(bursts.size() == 2 && bursts.front() == window && bursts.back() == kWideOfdmTailFloor);
+    std::vector<std::uint32_t> announced;
+    for (const StationEvent& event : b.frames_heard)
+        if (event.frame_kind == rx::RxEventKind::DescriptorDecoded) {
+            CHECK(event.data_rung == kOfdmRung);
+            announced.push_back(event.data_frames);
+        }
+    CHECK(announced == bursts);
+}
+
+// A short call answered on an OFDM rung (session.md, A short call): frame 3 offers every rung's
+// waveform, so the answer names the answerer's OFDM rung, and the caller's setup builds its OFDM
+// sender there. The file crosses in OFDM members.
+ULTRA_TEST(aShortCallAnsweredOnOfdmCarriesTheFileInOfdm) {
+    StationSettings caller = ofdmSettingsFor("VE2ABC", 1, kOfdmRung);
+    StationSettings answerer = ofdmSettingsFor("W1AW", 2, kOfdmRung);
+    caller.short_attempts = 1;
+    answerer.short_attempts = 1;
+    Station a(caller);
+    Station b(answerer);
+    const std::size_t payload =
+        wire::dataCapacityBytes(wire::contentBytes(dataBlockBytes(Band::Wide, kOfdmRung)));
+    const std::vector<std::uint8_t> file = fileOf(payload * 4, 5);
+    CHECK(a.core.sendFile(file));
+    CHECK(a.core.call(callsignOf("W1AW")));
+    CHECK(run(a, b, 300.0, 0.014) > 0.0);
+    CHECK(a.connected.size() == 1 && b.connected.size() == 1);
+    if (a.connected.empty() || b.connected.empty()) return;
+    CHECK(a.connected[0].short_call && b.connected[0].short_call);
+    CHECK(a.connected[0].data_rung == kOfdmRung && b.connected[0].data_rung == kOfdmRung);
+    CHECK(b.saw(StationEventKind::FileReceived) && a.saw(StationEventKind::FileSent));
+    std::vector<std::uint8_t> received;
+    CHECK(b.core.takeFile(received) && received == file);
+    const auto ofdm_member = [](const StationEvent& event) {
+        return event.frame_kind == rx::RxEventKind::FrameDecoded &&
+               event.evidence.data_evidence.carriers > 0;
+    };
+    CHECK(std::ranges::count_if(b.frames_heard, ofdm_member) >= 4);
 }
 
 }  // namespace ultra::engine
