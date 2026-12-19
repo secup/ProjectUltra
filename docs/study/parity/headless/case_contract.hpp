@@ -15,8 +15,10 @@ inline SampleTime timeoutSamples(double seconds) {
     return samplesFromSeconds(seconds);
 }
 
+inline constexpr std::size_t kMessageLimit = 256;
+
 inline bool payloadFits(bool file, std::size_t bytes) {
-    if (!file) return bytes > 0 && bytes <= 256;
+    if (!file) return bytes > 0 && bytes <= kMessageLimit;
     // Admit the same uncompressed file on both arms. A stream too full for the
     // short caller's prefix takes the production full Connect instead.
     constexpr std::size_t kV1MaxBytes = (1U << 24) - 1;

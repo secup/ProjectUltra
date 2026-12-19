@@ -8,10 +8,12 @@
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "base/rung.hpp"
 #include "case_contract.hpp"
 #include "parity_call.hpp"
+#include "payload.hpp"
 #include "transfer_sweep/calls.hpp"
 #include "v2_bounds.hpp"
 
@@ -38,14 +40,15 @@ Case parse(char** argv) {
     const double snr = number<double>(argv[6]);
     const double dial = number<double>(argv[7]);
     const auto timeout = number<unsigned>(argv[8]);
-    if ((generation != "v1" && generation != "v2") || (kind != "file" && kind != "message") ||
-        !payloadFits(kind == "file", bytes) || !seed || (seed >= 54201 && seed <= 55400) ||
+    if ((generation != "v1" && generation != "v2") || !seed || (seed >= 54201 && seed <= 55400) ||
         !fading || snr < -30.0 || snr > 40.0 || std::abs(dial) > 100.0 || !timeout ||
         timeout > 86400)
         throw std::invalid_argument("unsupported comparison cell");
     Case request{};
     request.seed = seed;
-    request.file = kind == "file";
+    auto payload = payloadFor(kind, bytes, seed);
+    request.file = payload.file;
+    request.payload = std::move(payload.bytes);
     auto& cell = request.cell;
     cell.paths[0].snr_db = cell.paths[1].snr_db = snr;
     cell.fading = *fading;
@@ -55,13 +58,6 @@ Case parse(char** argv) {
     cell.first_rung = kNoRung;
     cell.short_attempts = {1, 1};
     cell.ofdm_rate = sweep::provisionalOfdmPolicy(std::nullopt);
-    if (request.file) {
-        request.payload = sweep::callFile(bytes, seed, 0);
-    } else {
-        constexpr std::string_view line = "WX CLEAR 18C WIND NW 10 KT. NEXT CHECK IN ONE HOUR. ";
-        for (std::size_t i = 0; i < bytes; ++i)
-            request.payload.push_back(static_cast<std::uint8_t>(line[i % line.size()]));
-    }
     request.directory = std::filesystem::absolute(argv[9]);
     if (!std::filesystem::create_directory(request.directory))
         throw std::runtime_error("require a new output directory");
@@ -70,7 +66,7 @@ Case parse(char** argv) {
 
 // Write the actual connected setup and completed DATA turns first. A final
 // call.csv marks the whole observation complete, including this companion file.
-void writeSetup(const Case& c, const V2Evidence& v2, Verdict verdict) {
+void writeSetup(const Case& c, const V2Evidence& v2, Verdict verdict, std::string_view kind) {
     const auto bounds = boundsOf(c.cell, v2, verdict);
     const auto pending = c.directory / "v2.partial";
     std::ofstream out(pending);
@@ -84,8 +80,8 @@ void writeSetup(const Case& c, const V2Evidence& v2, Verdict verdict) {
         out << ",raw_bps_r" << static_cast<unsigned>(rung.code.value);
     out.precision(17);
     out << '\n'
-        << c.seed << ',' << (c.file ? "file" : "message") << ',' << c.payload.size() << ','
-        << v2.policy << ',' << v2.setup << ',' << v2.fallback << ',' << v2.stream_bytes << ','
+        << c.seed << ',' << kind << ',' << c.payload.size() << ',' << v2.policy << ',' << v2.setup
+        << ',' << v2.fallback << ',' << v2.stream_bytes << ','
         << static_cast<unsigned>(v2.picked_rung.value) << ','
         << static_cast<unsigned>(v2.first_sent_rung.value);
     for (const auto& rung : kRungs)
@@ -106,7 +102,7 @@ void writeSetup(const Case& c, const V2Evidence& v2, Verdict verdict) {
 void report(const Case& c, const Result& r, char** argv) {
     if (r.v2.has_value() != (std::string_view(argv[1]) == "v2"))
         throw std::runtime_error("inconsistent setup evidence");
-    if (r.v2) writeSetup(c, *r.v2, r.verdict);
+    if (r.v2) writeSetup(c, *r.v2, r.verdict, argv[2]);
     const auto pending = c.directory / "call.partial";
     std::ofstream out(pending);
     out.precision(17);
@@ -142,7 +138,7 @@ int execute(char** argv) {
 int main(int argc, char** argv, char** environment) {
     if (argc != 10) {
         std::fputs(
-            "parity_call v1|v2 file|message BYTES SEED awgn|good|moderate|poor "
+            "parity_call v1|v2 file|message|status|log BYTES SEED awgn|good|moderate|poor "
             "SNR_DB DIAL_HZ TIMEOUT_S FRESH_DIR\n",
             stderr);
         return 2;
