@@ -8,7 +8,6 @@
 #include "base/rung.hpp"
 #include "engine/data_geometry.hpp"
 #include "link/arq.hpp"
-#include "link/file_stream.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/data_shape.hpp"
 #include "sweep_common/stations.hpp"
@@ -27,7 +26,7 @@ namespace {
 using engine::TraceKind;
 
 struct MemberLayout {
-    SampleTime first;  // from the chirp
+    SampleTime first;  // from chirp_at, the descriptor start when the anchor was omitted
     SampleTime stride;
 };
 
@@ -35,10 +34,13 @@ struct MemberLayout {
 MemberLayout layoutOf(const engine::CallTrace& burst) {
     const auto* rung = rungOfCode(burst.rung);
     if (!rung) throw std::invalid_argument("unknown DATA rung");
+    const bool anchored = burst.anchor != engine::TraceAnchor::Omitted;
+    if (!anchored && (!isOfdm(*rung) || !burst.flag))
+        throw std::invalid_argument("missing chirpless DATA descriptor");
     if (isOfdm(*rung)) {
         const auto data = rx::ofdmDataShape(phy::ofdmOf(kCallBand), burst.rung);
         if (!data) throw std::invalid_argument("invalid OFDM shape");
-        const auto layout = tx::ofdmBurstLayout(data->shape, burst.count, burst.flag);
+        const auto layout = tx::ofdmBurstLayout(data->shape, burst.count, burst.flag, anchored);
         return {static_cast<SampleTime>(layout.places.memberStart(0)),
                 static_cast<SampleTime>(layout.places.member_samples)};
     }
@@ -49,7 +51,7 @@ MemberLayout layoutOf(const engine::CallTrace& burst) {
 }
 
 // The engine reports its planned slots even when playout stops early. Only count frames
-// through their last sample, using the same chirp-relative boundaries as the renderer.
+// through their last sample, using the same frame boundaries as the renderer.
 void addBurst(SentData& result, const AuditCall& call, std::size_t index,
               const FileCoverage& known) {
     const auto records = call.sender.records;
@@ -67,8 +69,8 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
         if (member.kind != TraceKind::Member || member.turn != burst.turn ||
             member.call != burst.call || member.slot != slot || member.at != burst.at ||
             member.length == 0 || member.length > capacity ||
-            member.offset >= call.file_bytes + link::kFileHeaderBytes ||
-            member.length > call.file_bytes + link::kFileHeaderBytes - member.offset)
+            member.offset >= call.stream.bytes() ||
+            member.length > call.stream.bytes() - member.offset)
             throw std::invalid_argument("invalid DATA member");
         const auto begin = burst.chirp_at + first + static_cast<SampleTime>(slot) * stride;
         const auto end = begin + stride;
@@ -83,17 +85,40 @@ void addBurst(SentData& result, const AuditCall& call, std::size_t index,
 
 }  // namespace
 
+bool completeDelivery(const AuditCall& call) {
+    const auto complete = [&call](const StationTrace& station, TraceKind kind) {
+        FileCoverage file(call.stream);
+        for (const auto& row : station.records)
+            if (row.kind == kind && airSeconds(row.at, station.clock_ppm) <= call.elapsed_s &&
+                !file.acknowledge(row.offset, row.length))
+                return false;
+        return file.holds(0, call.stream.bytes());
+    };
+    return complete(call.sender, TraceKind::Acknowledged) &&
+           complete(call.receiver, TraceKind::Covered);
+}
+
 SentData sentData(const AuditCall& call, bool delivered, const Ceilings& limits) {
-    if (call.file_bytes == 0 || call.file_bytes > link::kMaxFileBytes ||
+    if (!call.stream.valid() || (delivered && call.stream.bytes() == 0) ||
         !std::isfinite(call.elapsed_s) || call.elapsed_s <= 0 ||
         !std::isfinite(limits.shannon_bps) || limits.shannon_bps <= 0)
         throw std::invalid_argument("invalid call bounds");
     SentData result;
     const auto records = call.sender.records;
-    FileCoverage known(call.file_bytes);
+    FileCoverage known(call.stream);
     std::size_t next = 0;
     for (std::size_t i = 0; i < records.size(); ++i) {
         const auto& burst = records[i];
+        // A completed DATA report in the scored interval always names its burst,
+        // even after the call ends. A card can also report a key past the cutoff.
+        if (burst.kind == TraceKind::KeyedSpan && burst.key == engine::TraceKey::Data &&
+            (i + 1 == records.size() || records[i + 1].kind != TraceKind::DataKeyDown) &&
+            airSeconds(burst.begin, call.sender.clock_ppm) < call.elapsed_s &&
+            airSeconds(burst.at, call.sender.clock_ppm) <= call.elapsed_s)
+            throw std::invalid_argument("missing DATA burst");
+        if (burst.kind == TraceKind::Member &&
+            airSeconds(burst.at, call.sender.clock_ppm) <= call.elapsed_s)
+            throw std::invalid_argument("unexpected DATA member");
         if (burst.kind != TraceKind::DataKeyDown) continue;
         if (i == 0 || records[i - 1].kind != TraceKind::KeyedSpan ||
             records[i - 1].key != engine::TraceKey::Data || records[i - 1].at != burst.at ||
@@ -108,8 +133,10 @@ SentData sentData(const AuditCall& call, bool delivered, const Ceilings& limits)
                 throw std::invalid_argument("invalid acknowledged range");
         }
         addBurst(result, call, i, known);
+        i += burst.count;  // addBurst consumes exactly the declared members
     }
-    const auto bytes = delivered ? call.file_bytes : 0;
+    // Both physical ceilings include the callsign item and file header.
+    const auto bytes = delivered ? call.stream.bytes() : 0;
     result.over_capacity = bytes > result.capacity_bytes;
     result.over_shannon = 8.0 * static_cast<double>(bytes) / call.elapsed_s > limits.shannon_bps;
     return result;

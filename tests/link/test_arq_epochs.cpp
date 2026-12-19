@@ -12,6 +12,7 @@
 #include "base/rung.hpp"
 #include "check.hpp"
 #include "link/arq.hpp"
+#include "link/file_fixture.hpp"
 #include "link/file_stream.hpp"
 #include "link/stream_piece.hpp"
 #include "wire/ack_word.hpp"
@@ -46,10 +47,9 @@ struct Link {
     std::vector<std::uint8_t> data;
     std::size_t delivered_bytes = 0;
 
-    explicit Link(std::size_t bytes, std::size_t window = kWide) : sender(window), data(bytes) {
-        for (std::size_t i = 0; i < bytes; ++i)
-            data[i] = static_cast<std::uint8_t>((i * 7U + 3U) & 0xFFU);
-        for (StreamPiece& piece : cutFile(data, kCapacity))
+    explicit Link(std::size_t bytes, std::size_t window = kWide)
+        : sender(window), data(link_fixture::noiseFile(bytes)) {
+        for (StreamPiece& piece : link_fixture::piecesOf(data, kCapacity))
             sender.push(std::move(piece));
     }
 

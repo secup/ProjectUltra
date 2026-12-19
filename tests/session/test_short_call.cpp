@@ -7,6 +7,7 @@
 
 #include "call_harness.hpp"
 #include "check.hpp"
+#include "link/callsign_item.hpp"
 #include "session/call_control.hpp"
 #include "session/control_check.hpp"
 #include "tx/control_tx.hpp"
@@ -19,30 +20,11 @@ using namespace harness;
 
 namespace {
 
-constexpr wire::ControlCode kFrame3 = wire::ControlCode::Bits224;
-constexpr wire::ControlCode kFrame4 = wire::ControlCode::Bits336;
-
-Station shortStation(const char* callsign, std::uint64_t seed) {
-    CallSettings settings = settingsFor(callsign, seed);
-    settings.short_attempts = 1;
-    return Station{CallControl(settings), wire::hashCallsign(settings.me)};
-}
-
-struct Exchange {
-    OnAir call, answer, request, accept;
-};
-
-// A calls B; every frame is heard. Stops early (fields left empty) where a station keys nothing.
-Exchange runShortCall(Station& a, Station& b) {
-    Exchange x;
+// A calls B and every frame is heard.
+ShortExchange runShortCall(Station& a, Station& b) {
     b.control.takeCalls(true);
     a.control.call(callsignOf("W1AW"));
-    x.call = a.transmit(0, b.hash).value_or(OnAir{});
-    CHECK(hearSignature(b.control, x.call, wire::SignatureKind::Call, b.hash, kFrame3));
-    x.answer = b.transmit(x.call.end, wire::kNoStation).value_or(OnAir{});
-    a.control.advance(x.answer.start);
-    CHECK(hearSignature(a.control, x.answer, wire::SignatureKind::Answer, b.hash, kFrame4));
-    x.request = a.transmit(x.answer.end, b.hash).value_or(OnAir{});
+    ShortExchange x = sendShortRequest(a, b);
     b.control.heard(heardOf(x.request));
     x.accept = b.transmit(x.request.end, a.hash).value_or(OnAir{});
     a.control.heard(heardOf(x.accept));
@@ -62,11 +44,10 @@ std::optional<CallEvent> connectedOf(CallControl& control) {
 ULTRA_TEST(aShortCallConnectsInFourFrames) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
-    const Exchange x = runShortCall(a, b);
+    const ShortExchange x = runShortCall(a, b);
     // Each signature is one 196-bit spread frame; each reply waits for the other to hear again.
     CHECK(x.call.end - x.call.start == tx::signatureSamples(Band::Wide, wire::SignatureKind::Call));
     CHECK(x.answer.start >= x.call.end + kDeafAfter);
-    CHECK(x.request.decoded && std::holds_alternative<wire::ShortConnect>(x.request.frame.body));
     CHECK(x.request.start >= x.answer.end + kDeafAfter);
     CHECK(x.accept.decoded && std::holds_alternative<wire::ShortConnectAck>(x.accept.frame.body));
     CHECK(x.accept.frame.seq == x.request.frame.seq);
@@ -78,6 +59,9 @@ ULTRA_TEST(aShortCallConnectsInFourFrames) {
     const auto at_a = a.control.takeSetup();
     const auto at_b = b.control.takeSetup();
     CHECK(at_a && at_b && at_a->first_rung == at_b->first_rung);
+    CHECK(at_a && at_b && !at_a->callsign_item && !at_b->callsign_item);
+    CHECK(at_a && at_b && at_a->payload_bytes == 0 && at_b->payload_bytes == 0);
+    CHECK(at_b && !b.control.identifyCaller(at_b->generation, callsignOf("VE2ABC")));
     CHECK(at_a && at_a->first_rung == std::get<wire::ShortConnectAck>(x.accept.frame.body).rung);
 }
 
@@ -103,11 +87,11 @@ ULTRA_TEST(aPublicIdentNamesTheCallerOnlyForItsOwnAddressee) {
     CHECK(b.control.peerIdentified());
 }
 
-// No callsign rode the short frames: the caller keys its Ident first, and only that proves it.
+// A caller without content keys its Ident first, and only that proves it.
 ULTRA_TEST(aShortCallerIdentifiesBeforeItsData) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
-    const Exchange x = runShortCall(a, b);
+    const ShortExchange x = runShortCall(a, b);
     CHECK(!b.control.peerIdentified());
     const OnAir ident = a.transmit(x.accept.end, b.hash).value_or(OnAir{});
     CHECK(ident.decoded && std::holds_alternative<wire::Ident>(ident.frame.body));
@@ -168,19 +152,47 @@ ULTRA_TEST(anUnansweredShortCallFallsBackToTheFullConnect) {
     CHECK(next && window && next->start > window->to);
 }
 
+ULTRA_TEST(aRepeatedSignatureKeepsTheDialledSizeForFrameThree) {
+    CallSettings settings = settingsFor("VE2ABC", 1);
+    settings.short_attempts = 2;
+    Station a{CallControl(settings), wire::hashCallsign(settings.me)};
+    Station b = shortStation("W1AW", 2);
+    b.control.takeCalls(true);
+    CHECK(a.control.call(callsignOf("W1AW"), 257));
+    const OnAir lost = a.transmit(0, b.hash).value_or(OnAir{});
+    const auto window = a.control.answerWindow();
+    CHECK(window.has_value());
+    if (!window) return;
+    a.control.advance(window->to + 1);
+    CHECK(!a.control.call(callsignOf("W1AW"), 42));
+    const ShortExchange retry = sendShortRequest(a, b);
+    CHECK(retry.call.air == lost.air);
+    const auto* request = std::get_if<wire::ShortConnect>(&retry.request.frame.body);
+    CHECK(request && request->payload_bytes == 257 + link::kCallsignItemBytes);
+    b.control.heard(heardOf(retry.request));
+    const auto answer = b.transmit(retry.request.end, a.hash).value_or(OnAir{});
+    a.control.heard(heardOf(answer));
+    const auto caller = a.control.takeSetup();
+    const auto answerer = b.control.takeSetup();
+    CHECK(caller && request && caller->payload_bytes == request->payload_bytes);
+    CHECK(answerer && request && answerer->payload_bytes == request->payload_bytes);
+}
+
 // A lost frame 4 sends the caller to the full Connect; the callee takes it as a renewed call.
 ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
     b.control.takeCalls(true);
-    a.control.call(callsignOf("W1AW"));
-    const OnAir call = a.transmit(0, b.hash).value_or(OnAir{});
-    CHECK(hearSignature(b.control, call, wire::SignatureKind::Call, b.hash, kFrame3));
-    const OnAir answer = b.transmit(call.end, wire::kNoStation).value_or(OnAir{});
-    CHECK(hearSignature(a.control, answer, wire::SignatureKind::Answer, b.hash, kFrame4));
-    const OnAir request = a.transmit(answer.end, b.hash).value_or(OnAir{});
+    // Only the prefixed count saturates. The full count must come from the original dial.
+    CHECK(a.control.call(callsignOf("W1AW"), 65534));
+    const OnAir request = sendShortRequest(a, b).request;
+    const auto* brief = std::get_if<wire::ShortConnect>(&request.frame.body);
+    CHECK(brief && brief->payload_bytes == 65535);
+    CHECK(!a.control.call(callsignOf("K1JT"), 0));
     b.control.heard(heardOf(request));
     const OnAir lost = b.transmit(request.end, a.hash).value_or(OnAir{});  // never heard by A
+    const auto old = b.control.takeSetup();
+    CHECK(old && old->callsign_item && old->payload_bytes == 65535);
     const std::optional<OnAir> next = nextFrame(a, lost.end, b.hash);
     CHECK(next && std::holds_alternative<wire::Connect>(next->frame.body));
     if (!next) return;
@@ -191,6 +203,8 @@ ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
     CHECK(a.control.state() == CallState::Connected && b.control.state() == CallState::Connected);
     // B renewed the call: the caller is identified and both hold the full call's setup.
     CHECK(next->frame.seq != request.frame.seq);
+    const auto* full = std::get_if<wire::Connect>(&next->frame.body);
+    CHECK(full && full->payload_bytes == 65534);
     CHECK(b.control.peerIdentified());
     std::optional<DataSetup> at_a;
     std::optional<DataSetup> at_b;
@@ -199,8 +213,13 @@ ULTRA_TEST(aLostFrame4FallsBackToTheFullConnect) {
     while (const auto s = b.control.takeSetup())
         at_b = s;
     CHECK(at_a && at_b && at_a->first_rung == at_b->first_rung && at_a->seq == at_b->seq);
+    CHECK(at_a && at_b && !at_a->callsign_item && !at_b->callsign_item);
+    CHECK(at_a && at_b && at_a->payload_bytes == 65534 && at_b->payload_bytes == 65534);
+    CHECK(old && !b.control.identifyCaller(old->generation, callsignOf("VE2ABC")));
+    CHECK(at_b && !b.control.identifyCaller(at_b->generation, callsignOf("VE2ABC")));
     // A late frame 4 of the short exchange opens nothing, and the full caller keys no Ident.
     a.control.heard(heardOf(lost));
+    CHECK(!a.control.takeSetup());
     a.control.dataUnanswered();
     CHECK(!a.control.takeJob());
 }
@@ -232,7 +251,7 @@ ULTRA_TEST(aClosingIdentKeepsTheAddressEvenWhenTheCallersNameIsLost) {
     for (const bool received : {false, true}) {
         Station a = shortStation("VE2ABC", 1);
         Station b = shortStation("W1AW", 2);
-        const Exchange x = runShortCall(a, b);
+        const ShortExchange x = runShortCall(a, b);
         CHECK(b.control.state() == CallState::Connected && x.accept.decoded);
         const auto caller = a.transmit(x.accept.end, b.hash).value_or(OnAir{});
         CHECK(caller.decoded && std::holds_alternative<wire::Ident>(caller.frame.body));
@@ -257,7 +276,7 @@ ULTRA_TEST(aClosingIdentKeepsTheAddressEvenWhenTheCallersNameIsLost) {
 ULTRA_TEST(aLostIdentIsKeyedAgainUntilADataAckConfirmsIt) {
     Station a = shortStation("VE2ABC", 1);
     Station b = shortStation("W1AW", 2);
-    const Exchange x = runShortCall(a, b);
+    const ShortExchange x = runShortCall(a, b);
     const OnAir lost = a.transmit(x.accept.end, b.hash).value_or(OnAir{});
     CHECK(std::holds_alternative<wire::Ident>(lost.frame.body));
     a.control.dataUnanswered();

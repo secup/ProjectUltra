@@ -18,7 +18,7 @@ namespace ultra::engine {
 enum class TraceKind : std::uint8_t {
     // The sender (A).
     DataKeyDown,     // a DATA burst left the air: turn, chirp_at, at (its frames' end), rung, epoch
-                     // transmitted, count (its slots), descriptor
+                     // transmitted, count (its slots), descriptor, anchor
     Member,          // one slot of that burst: turn, slot, seq, offset, length, repeat
     AckDisposition,  // the one verdict on that burst's ACK window: turn, at, disposition, word
     LateAck,         // a decoded word for no open window (a duplicate, another window's): at
@@ -59,13 +59,23 @@ enum class TraceRead : std::uint8_t {
 
 enum class TraceDisposition : std::uint8_t {
     None,
-    Applied,   // usable: its mask counted, its command obeyed or none asked
-    OwnRung,   // usable, commanding the sender's own rung: counted as unheard
-    Unusable,  // decoded, refused (wire, or ArqSender: another epoch, a mask past the span)
-    Missed,    // nothing decoded in the window
-    Closed,    // the receiver's Close: the transfer ended
-    Expired,   // decoded past the link-lost deadline: the transfer ended
-    Pending,   // undecided when the trace was finished (finishTrace)
+    Applied,    // usable: its mask counted, its command obeyed or none asked
+    OwnRung,    // usable, commanding the sender's own rung: counted as unheard
+    Unusable,   // decoded, refused (wire, or ArqSender: another epoch, a mask past the span)
+    Missed,     // nothing decoded in the window
+    Closed,     // the receiver's Close: the transfer ended
+    Expired,    // decoded past the link-lost deadline: the transfer ended
+    Pending,    // undecided when the trace was finished (finishTrace)
+    Cancelled,  // the call ended before the sender could decide its turn
+};
+
+// Why an OFDM burst carried its anchor or went without it (link.md, The anchor).
+enum class TraceAnchor : std::uint8_t {
+    None,        // not an OFDM burst
+    Kept,        // the answer to the burst before it was not applied, or did not say optional
+    BelowFloor,  // it said optional, but the rung's operating SNR is under the station's floor
+    Late,        // it said optional, but the burst could start after the receiver stops searching
+    Omitted,     // no anchor: the descriptor first
 };
 
 inline constexpr SampleTime kTraceUnsetTime = std::numeric_limits<SampleTime>::min();
@@ -80,8 +90,8 @@ struct CallTrace {
     SampleTime at = 0;
     std::uint32_t turn = 0;      // the sender's turn: one per DATA key-down reported
     std::uint32_t rx_burst = 0;  // the receiver's burst: one per burst closed
-    // The anchor's first chirp sample on the air: the sender's key-down, or the receiver's sync
-    // less its input latency.
+    // The anchor's first chirp sample on the air (a burst without one: its descriptor's first
+    // sample): the sender's key-down, or the receiver's sync less its input latency.
     SampleTime chirp_at = kTraceUnsetTime;
     RungCode rung = kNoRung;
     RungCode read_rung = kNoRung;  // Settled: the rung the members were read at
@@ -95,6 +105,7 @@ struct CallTrace {
     std::uint32_t offset = 0;  // stream-relative (the 8-byte header at 0..7)
     std::uint32_t length = 0;
     TraceDisposition disposition = TraceDisposition::None;
+    TraceAnchor anchor = TraceAnchor::None;   // DataKeyDown
     std::optional<ScriptedOutcome> scripted;  // a scripted wish's
     TraceRead read = TraceRead::None;         // MemberRead
     TraceKey key = TraceKey::None;            // KeyedSpan

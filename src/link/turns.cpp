@@ -4,7 +4,56 @@
 #include <cassert>
 #include <utility>
 
+#include "wire/reply_timing.hpp"
+
 namespace ultra::link {
+
+namespace {
+
+struct TailPlan {
+    std::size_t slots;
+    SampleTime retry;
+};
+
+// The sender and the receiver pricing its first turn share the same choice. A retry costs a
+// burst at the floor, its ACK, both turnarounds and the receiver's answer envelope.
+TailPlan planTail(RungCode rung, const TailCosts& costs, PeerTiming timing, TailBounds bounds,
+                  LossChain loss) {
+    const auto burst = [&costs, rung](std::size_t n) { return costs.burst(rung, n); };
+    const SampleTime retry = burst(std::min(bounds.floor, bounds.window)) + costs.ack(rung) +
+                             timing.my_deaf_after + timing.peer_deaf_after + 2 * wire::kReplyGuard +
+                             wire::kMaxAnswerLateness;
+    return {.slots = tailSlots(bounds, loss, burst, retry), .retry = retry};
+}
+
+}  // namespace
+
+DeliveryCost deliveryCost(std::size_t stream_bytes, const SenderRungs& rungs, std::size_t window,
+                          PeerTiming timing, DeliveryInputs inputs) {
+    assert(stream_bytes > 0 && window >= 1 && window <= kMaxWindow);
+    assert(inputs.member_loss >= 0.0 && inputs.member_loss <= 1.0);
+    const RungCode rung = rungs.first;
+    const TailCosts& costs = rungs.tail;
+    const std::size_t capacity = rungs.capacity(rung);
+    assert(capacity > 0);
+    // Leave the final frame in the tail even when the stream fills an exact number of windows.
+    const std::size_t before_last = (stream_bytes - 1) / capacity;
+    const std::size_t full = before_last / window;
+    const std::size_t due = before_last % window + 1;
+    const TailPlan tail =
+        planTail(rung, costs, timing, {.due = due, .window = window, .floor = costs.floor(rung)},
+                 MemberLoss{}.chain(window));
+    // The caller chooses slots at its own prior. The receiver prices that exact burst using
+    // its independent member loss estimate. Only preceding bursts wait for the next turn.
+    const LossChain loss{.p = inputs.member_loss, .q = inputs.member_loss};
+    const double retry = static_cast<double>(tail.retry);
+    double samples = static_cast<double>(costs.burst(rung, tail.slots)) +
+                     tailLoss(due, tail.slots, loss) * retry;
+    if (full > 0)
+        samples += static_cast<double>(full) *
+                   (static_cast<double>(inputs.full_turn) + tailLoss(window, window, loss) * retry);
+    return {.rounds = full + 1, .last_slots = tail.slots, .samples = samples};
+}
 
 bool crossesUp(RungCode from, RungCode to) {
     return !isOfdm(from) && isOfdm(to);
@@ -16,6 +65,7 @@ SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, SenderRungs rungs,
       timing_(timing),
       rung_(rungs.first),
       capacity_(std::move(rungs.capacity)),
+      tail_(std::move(rungs.tail)),
       window_for_(std::move(window_for)),
       free_at_(peer_free_at) {
     arq_.setWindow(window_for_(rung_));
@@ -23,20 +73,65 @@ SenderTurns::SenderTurns(ArqSender& arq, PeerTiming timing, SenderRungs rungs,
 
 std::optional<BurstPlan> SenderTurns::next(SampleTime now) {
     if (arq_.awaitingAck() || arq_.done() || arq_.failed()) return std::nullopt;
-    std::vector<std::uint16_t> seqs = arq_.nextBurst();
+    std::vector<std::uint16_t> seqs = arq_.nextBurst(slotsOfNext());
     if (seqs.empty()) return std::nullopt;
+    in_flight_ = seqs;
+    in_flight_epoch_ = arq_.epoch();
+    in_flight_whole_ = true;
     window_.reset();
+    late_.reset();
     return BurstPlan{.seqs = std::move(seqs),
                      .not_before = std::max(now, free_at_),
                      .rung = rung_,
-                     .mark = mark_};
+                     .mark = mark_,
+                     .anchor_optional = anchor_optional_,
+                     .anchor_deadline = anchor_deadline_};
+}
+
+std::size_t SenderTurns::slotsOfNext() const {
+    const std::size_t window = arq_.window();
+    const std::optional<std::size_t> due = arq_.tailDue();
+    if (!tail_.burst || !due) return window;
+    const TailBounds bounds{.due = *due, .window = window, .floor = tail_.floor(rung_)};
+    return planTail(rung_, tail_, timing_, bounds, loss_.chain(window)).slots;
+}
+
+void SenderTurns::countLoss(const wire::AckWord& word) {
+    // A word of another epoch cannot name the burst's seqs (their members may sit staged), and a
+    // burst cut short left members off the air: neither answer measures the air.
+    if (word.move_epoch != in_flight_epoch_ || !in_flight_whole_) {
+        unsettle();
+        return;
+    }
+    std::vector<bool> known(in_flight_.size());
+    std::vector<bool> lost(in_flight_.size());
+    for (std::size_t j = 0; j < in_flight_.size(); ++j) {
+        const std::uint16_t seq = in_flight_[j];
+        // A copied member's outcome is its pieces', not its own, and a seq with an unsettled
+        // earlier send may have arrived by that one: only a seq sent once, and first heard of
+        // here, is read.
+        known[j] = std::count(in_flight_.begin(), in_flight_.end(), seq) == 1 &&
+                   std::find(unsettled_.begin(), unsettled_.end(), seq) == unsettled_.end();
+        lost[j] = known[j] && arq_.owes(seq);
+    }
+    loss_.count(known, lost);
+    // The word reaches every seq still owed (the window is within its mask): each one owed lost
+    // every send so far, each other one is retired. Every send is settled.
+    unsettled_.clear();
+}
+
+void SenderTurns::unsettle() {
+    for (const std::uint16_t seq : in_flight_)
+        if (std::find(unsettled_.begin(), unsettled_.end(), seq) == unsettled_.end())
+            unsettled_.push_back(seq);
 }
 
 SampleTime SenderTurns::peerFreeBound(SampleTime ack_samples) const {
     if (!arq_.awaitingAck()) return free_at_;
     // Sent but its end not yet known: the answer cannot start before the window would open.
     if (!window_) return free_at_;
-    return std::max(free_at_, afterLatestAnswer(*window_, ack_samples, timing_.peer_deaf_after));
+    return std::max(free_at_,
+                    afterLatestAnswer(latestOf(*window_), ack_samples, timing_.peer_deaf_after));
 }
 
 std::optional<SampleTime> SenderTurns::readyAt() const {
@@ -44,9 +139,11 @@ std::optional<SampleTime> SenderTurns::readyAt() const {
     return free_at_;
 }
 
-ReplyWindow SenderTurns::sent(SampleTime end) {
+ReplyWindow SenderTurns::sent(SampleTime end, std::optional<SampleTime> w_end) {
     assert(arq_.awaitingAck());
+    assert(!w_end || *w_end > end);
     window_ = replyWindow(end, timing_.my_deaf_after);
+    if (w_end) late_ = replyWindow(*w_end, timing_.my_deaf_after);
     return *window_;
 }
 
@@ -56,12 +153,16 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
         return false;  // no window open: another window's event, or a duplicate
     }
     free_at_ = replyNotBefore(ack_end, timing_.peer_deaf_after);
+    // Only an applied answer speaks for the next burst's acquisition.
+    anchor_optional_ = false;
     if (!arq_.onAck(word)) {
         fate_ = AckFate::Unusable;
+        unsettle();
         arq_.onNoAck();  // unusable: the window is closed all the same
         unheard();
         return false;
     }
+    countLoss(word);  // a usable mask: before a rung change resets the count
     if (word.rung == rung_) {
         // Our own rung commanded: the receiver holds us at another rung (a tracking receiver never
         // commands the sender's rung), keyed this word from that rung's end, and it landed in our
@@ -72,6 +173,8 @@ bool SenderTurns::acked(const wire::AckWord& word, SampleTime ack_end) {
         return true;
     }
     fate_ = AckFate::Applied;
+    anchor_optional_ = word.anchor_optional;
+    anchor_deadline_ = replyNotBefore(ack_end, timing_.peer_deaf_after) + wire::kMaxAnswerLateness;
     unheard_ = 0;
     probation_.reset();
     // The peer heard us and moved the call (a fade at an up step ends in a command back).
@@ -93,8 +196,9 @@ bool SenderTurns::changeRung(RungCode rung) {
     probation_ = crossesUp(rung_, rung) ? std::optional<RungCode>(rung_) : std::nullopt;
     rung_ = rung;
     unheard_ = 0;
-    // The frames' sends at the old rung say nothing about the new one.
+    // The frames' sends at the old rung say nothing about the new one, nor its member loss.
     arq_.freshSends();
+    loss_.reset();
     move_ = RungMove{.requested = rung, .accepted = true, .rung = rung_, .epoch = arq_.epoch()};
     return true;
 }
@@ -116,7 +220,9 @@ void SenderTurns::unheard() {
 void SenderTurns::missed(SampleTime ack_samples) {
     assert(window_.has_value());  // sent() reported the burst's end first
     if (!window_ || !arq_.awaitingAck()) return;
-    const ReplyWindow window = *window_;
+    const ReplyWindow window = latestOf(*window_);
+    anchor_optional_ = false;
+    unsettle();
     arq_.onNoAck();
     unheard();
     // An ACK keyed at the window's latest start may have failed its check: its sender is deaf

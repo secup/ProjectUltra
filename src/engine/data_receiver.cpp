@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cmath>
 #include <optional>
 #include <utility>
 
@@ -17,6 +16,7 @@
 #include "wire/data_frame.hpp"
 #include "wire/field_widths.hpp"
 #include "wire/info_block.hpp"
+#include "wire/reply_timing.hpp"
 
 namespace ultra::engine {
 
@@ -27,8 +27,7 @@ bool isDescriptor(const rx::RxEvent& event) {
            event.kind == rx::RxEventKind::DescriptorLost;
 }
 
-// The burst as the trace reports it: the descriptor's verdict, the members' shape, and how many
-// decoded (a member wire refused counts as not decoded, as rate counts it).
+// The trace counts members wire refused as undecoded, as rate does.
 BurstSettled settlementOf(const std::vector<rx::RxEvent>& events, const std::vector<bool>& refused,
                           std::uint32_t rx_burst, SampleTime input_latency) {
     assert(!events.empty());
@@ -72,16 +71,20 @@ RungCode sideFirst(RungCode first, bool ofdm) {
     return isRobust(first) != ofdm ? first : entryRung(ofdm);
 }
 
-// The OFDM controller with a policy: R_r per OFDM rung from the call's deaf-afters (the peer
-// sends, this station acks). nullopt without a policy or a reducer; a policy make() refuses is a
-// configuration the station's check refused first.
+// The call's full rates (fullRate): the peer sends at its deaf-after, this station acks at its own.
+rate::LadderRate callLadder(const session::DataSetup& setup) {
+    return rate::ladderOf([setup](RungCode rung) {
+        return fullRate(setup.band, rung, setup.peer_deaf_after, setup.deaf_after,
+                        setup.ofdm_window_cap);
+    });
+}
+
+// The OFDM controller with a policy, on the call's full rates. nullopt without a policy or a
+// reducer; a policy make() refuses is a configuration the station's check refused first.
 std::optional<rate::OfdmController> ofdmController(
     const rate::OfdmReducer* reducer, const std::optional<rate::OfdmRatePolicy>& policy,
-    RungCode first, Band band, const link::PeerTiming& timing) {
+    RungCode first, Band band, const rate::LadderRate& full_rate) {
     if (!reducer || !policy) return std::nullopt;
-    const rate::LadderRate full_rate = rate::ladderOf([band, &timing](RungCode rung) {
-        return fullRate(band, rung, timing.peer_deaf_after, timing.my_deaf_after);
-    });
     std::optional<rate::OfdmController> controller = rate::OfdmController::make(
         *reducer,
         {.geometry = phy::ofdmOf(band), .first = first, .full_rate = full_rate, .policy = *policy});
@@ -89,21 +92,21 @@ std::optional<rate::OfdmController> ofdmController(
     return controller;
 }
 
-// The rung a closed burst proved: a decoded descriptor names it (sealed with the pair key, link.md:
-// the descriptor settles), else a decoded member's shape `read_at`; none without either.
+// A valid descriptor proves its rung. Otherwise a decoded member proves the rung read.
 std::optional<RungCode> provenRung(const std::vector<rx::RxEvent>& events,
                                    const std::vector<bool>& refused, RungCode read_at) {
-    if (events.front().kind == rx::RxEventKind::DescriptorDecoded && events.front().descriptor)
-        return events.front().descriptor->rung;
+    const auto& head = events.front();
+    if (head.kind == rx::RxEventKind::DescriptorDecoded && head.descriptor)
+        return head.descriptor->rung;
     for (std::size_t i = 0; i < events.size(); ++i)
         if (events[i].kind == rx::RxEventKind::FrameDecoded && !refused[i]) return read_at;
     return std::nullopt;
 }
 
-// The ACK the burst's sender listens for: its own rung's shape, or without proof the one every
-// rung it can be on shares (unprovenAckShape); none, and the sender's unheard windows step it down.
-const tx::AckShape* ackShapeOf(Band band, std::optional<RungCode> proven, RungCode highest) {
-    return proven ? &tx::ackShapeFor(*proven) : unprovenAckShape(band, highest);
+// Without proof, answer only if every possible sender rung has the same ACK shape.
+const tx::AckShape* ackShapeOf(Band band, std::optional<std::size_t> ofdm_cap,
+                               std::optional<RungCode> proven, RungCode highest) {
+    return proven ? &tx::ackShapeFor(*proven) : unprovenAckShape(band, highest, ofdm_cap);
 }
 
 }  // namespace
@@ -114,27 +117,23 @@ DataReceiver::DataReceiver(const session::DataSetup& setup, wire::StationHash me
     : me_(me),
       peer_(setup.peer),
       band_(setup.band),
+      ofdm_window_cap_(setup.ofdm_window_cap),
       control_(session::Acceptance::FromPeer, me, setup.peer, std::nullopt, setup.keys),
       data_key_(wire::dataKey(wire::callPairKey(setup.peer, me, setup.keys.callee), setup.seq)),
       ack_key_(wire::ackKey(wire::callPairKey(me, setup.peer, setup.keys.callee), setup.seq)),
       timing_{.my_deaf_after = setup.deaf_after, .peer_deaf_after = setup.peer_deaf_after},
-      // The sender's burst in this station's samples: its nominal length converted once with the
-      // clock ratio rx captured at its chirp, rounded to the nearest sample (engine.md; Codex on
-      // f81feaf5: nominal was off 160 samples on a full rung-3 burst at 200 ppm).
+      file_(setup.callsign_item ? setup.peer : wire::kNoStation, setup.payload_bytes),
+      // The sender's burst in this station's samples (heardChirpToEnd, engine.md).
       commander_(setup.first_rung,
                  [this](RungCode rung) {
-                     return static_cast<SampleTime>(std::llround(
-                         static_cast<double>(chirpToEndSamples(band_, rung)) * burst_clock_ratio_));
+                     return heardChirpToEnd(band_, rung, burst_members_.value_or(windowAt(rung)),
+                                            burst_clock_ratio_);
                  }),
       side_(setup.first_rung),
-      rate_(sideFirst(setup.first_rung, false),
-            // rate runs here, at the ACK sender: the peer sends the data.
-            rate::ladderOf([band = setup.band, timing = timing_](RungCode rung) {
-                return fullRate(band, rung, timing.peer_deaf_after, timing.my_deaf_after);
-            })),
+      rate_(sideFirst(setup.first_rung, false), callLadder(setup)),
       commands_(command.commands),
       wishes_(ofdmController(reducer, command.commands ? command.policy : std::nullopt,
-                             sideFirst(setup.first_rung, true), setup.band, timing_),
+                             sideFirst(setup.first_rung, true), setup.band, callLadder(setup)),
               std::move(command.scripted)),
       reducer_(reducer),
       read_budget_(read_budget) {
@@ -150,8 +149,8 @@ DataOutcome DataReceiver::event(const rx::RxEvent& event, SampleTime input_laten
     assert(isData(event));
     DataOutcome outcome;
     outcome.rx_burst = bursts_closed_ + 1;
-    // rx closes every burst it opens with one `last`; another chirp before it is a burst rx gave
-    // up, never answered.
+    // rx closes every burst it opens with one `last`; a chirp before it ends one rx gave up.
+    if (event.path_cfo) path_cfo_ = event.path_cfo;
     if (!burst_.empty() && burst_.front().evidence.start != event.evidence.start) {
         burst_.clear();
         refused_.clear();
@@ -216,28 +215,32 @@ MemberRead DataReceiver::readMember(const rx::RxEvent& event) {
     return read;
 }
 
+// A decoded descriptor alone still settles its rung (rule (b), engine.md): the commander follows
+// it as it follows a member, so the next burst is expected there. Nothing is measured or answered.
+void DataReceiver::closeOnDescriptor(const rx::RxEvent& head, SampleTime input_latency,
+                                     DataOutcome& outcome) {
+    if (head.kind != rx::RxEventKind::DescriptorDecoded || !head.descriptor) return;
+    const RungCode rung = head.descriptor->rung;
+    burst_clock_ratio_ = head.evidence.clock_ratio;
+    burst_members_ = announcedMembers(head);
+    static_cast<void>(commander_.burst(anchorStart(head.evidence, band_) - input_latency,
+                                       head.evidence.chirp_order == sync::ChirpOrder::DownUp,
+                                       rung));
+    settle(rung, false);
+    outcome.scripted = wishes_.descriptorOnly(commander_, rung);
+    side_.commanded(commander_.ackRung());
+}
+
 std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome& outcome) {
     const std::vector<rx::RxEvent> events = std::exchange(burst_, {});
+    reply_window_.reset();  // answered, or not: the window was that burst's
     const std::vector<bool> refused = std::exchange(refused_, {});
     outcome.settled = settlementOf(events, refused, ++bursts_closed_, input_latency);
     // An OFDM burst opens with its descriptor's verdict; the rung is its members' (M5 S3).
     const auto first_member = std::find_if(events.begin(), events.end(),
                                            [](const rx::RxEvent& e) { return !isDescriptor(e); });
     if (first_member == events.end()) {
-        // A decoded descriptor alone still settles its rung (rule (b), engine.md): the commander
-        // follows it, as it follows a decoded member, so the next burst is expected there.
-        // Nothing is measured or answered.
-        if (events.front().kind == rx::RxEventKind::DescriptorDecoded &&
-            events.front().descriptor) {
-            const RungCode rung = events.front().descriptor->rung;
-            const rx::FrameEvidence& chirp = events.front().evidence;
-            burst_clock_ratio_ = chirp.clock_ratio;
-            static_cast<void>(commander_.burst(
-                chirp.start - input_latency, chirp.chirp_order == sync::ChirpOrder::DownUp, rung));
-            settle(rung, false);
-            outcome.scripted = wishes_.descriptorOnly(commander_, rung);
-            side_.commanded(commander_.ackRung());
-        }
+        closeOnDescriptor(events.front(), input_latency, outcome);
         return std::nullopt;
     }
     const std::optional<RungCode> read_at =
@@ -246,21 +249,27 @@ std::optional<AckJob> DataReceiver::close(SampleTime input_latency, DataOutcome&
     const std::optional<RungCode> proven = provenRung(events, refused, *read_at);
     const rx::FrameEvidence& chirp = events.front().evidence;
     burst_clock_ratio_ = chirp.clock_ratio;
+    burst_members_ = announcedMembers(events.front());
     const RungCode highest = commander_.highestNamed();  // before the burst moves the commander
-    const std::optional<SampleTime> end = commander_.burst(
-        chirp.start - input_latency, chirp.chirp_order == sync::ChirpOrder::DownUp, proven);
+    const std::optional<SampleTime> end =
+        commander_.burst(anchorStart(chirp, band_) - input_latency,
+                         chirp.chirp_order == sync::ChirpOrder::DownUp, proven);
     // No end: the mark named no burst and no DATA decoded. rx read the chirp at its best guess of
     // a shape, which says nothing of the sender's rung; weighed, it could queue a command that a
     // later, unrelated ACK carries (Codex on v2-engine-data). Nothing is answered or learned.
     if (!end) return std::nullopt;
     if (proven) settle(*proven, outcome.settled->decoded > 0);
-    const tx::AckShape* shape = ackShapeOf(band_, proven, highest);
+    const tx::AckShape* shape = ackShapeOf(band_, ofdm_window_cap_, proven, highest);
     wish(events, refused, *read_at, proven, outcome);
     side_.commanded(commander_.ackRung());
     if (shape == nullptr) return std::nullopt;
     link::AckPlan plan =
         link::planAck(arq_, *end, timing_, commander_.ackRung(), wire::DriveAdvice::Hold);
-    if (closing_) plan.word.type = wire::AckType::Close;
+    if (mustClose()) plan.word.type = wire::AckType::Close;
+    // Judged at the latest end the ACK can have (keyed within the answer envelope of its
+    // not_before): the tracker's bound only grows, so the bit holds wherever it actually ends.
+    plan.word.anchor_optional = anchorOptional(
+        plan.not_before + wire::kMaxAnswerLateness + shape->rendered_samples, input_latency);
     return AckJob{.word = plan.word,
                   .key = ack_key_,
                   .shape = shape,
@@ -369,19 +378,21 @@ rx::OfdmBurstExpectation DataReceiver::ofdmBurstExpectation(RungCode rung, bool 
         .descriptor_shape = descriptor.shape,
         .descriptor_code = descriptor.code,
         .settled_rung = rung,
-        .window = dataWindow(band_, rung),
+        .window = windowAt(rung),
         .from = peer_,
         .to = me_,
         .order = mark ? sync::ChirpOrder::DownUp : sync::ChirpOrder::UpDown,
         .accepts = {},
-        .reducer = reducer_};
+        .reducer = reducer_,
+        .reply_window = reply_window_};
 }
 
 SampleTime DataReceiver::openBurstAnswerBound(SampleTime input_latency) const {
     if (burst_.empty()) return 0;
-    // The heard burst's first event, its anchor: the peer's lead is already behind it, and from it
-    // the burst ends within the longest RF burst (kMaxBurstSamples, not the wall span).
-    const SampleTime start = burst_.front().evidence.start - input_latency;
+    // The heard burst's first event, its anchor (or where it would start): the peer's lead is
+    // already behind it, and from it the burst ends within the longest RF burst
+    // (kMaxBurstSamples, not the wall span).
+    const SampleTime start = anchorStart(burst_.front().evidence, band_) - input_latency;
     return link::replyNotBefore(start + kMaxBurstSamples, timing_.peer_deaf_after);
 }
 
