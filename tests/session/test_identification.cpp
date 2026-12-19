@@ -24,14 +24,14 @@ ULTRA_TEST(anEqualAddressFailsBeforeTheFirstJob) {
             settings.short_attempts = attempts;
             CallControl control(settings);
             CHECK(wire::hashCallsign(settings.me) == wire::hashCallsign(target));
-            control.call(target);
+            CHECK(!control.call(target, 123));
             const auto refused = control.takeEvent();
             CHECK(refused && refused->kind == CallEventKind::CallFailed &&
                   refused->peer == wire::hashCallsign(target));
             CHECK(control.state() == CallState::Idle && !control.nextJobAt());
             control.advance(samplesFromMs(180'000));
             CHECK(!control.takeEvent() && !control.nextJob() && !control.takeSetup());
-            control.call(callsignOf("VE2ABC"));
+            CHECK(control.call(callsignOf("VE2ABC")));
             CHECK(control.state() == CallState::Calling && control.nextJobAt().has_value());
         }
     }

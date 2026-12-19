@@ -73,8 +73,8 @@ std::optional<rate::OfdmController> controllerAt(RungCode first) {
     const rate::OfdmReducer* reducer = engine::DataReducers::shared().reducerFor(phy::kWideOfdm);
     CHECK(reducer != nullptr);
     if (reducer == nullptr) return std::nullopt;
-    const rate::LadderRate full_rate =
-        rate::ladderOf([](RungCode rung) { return engine::fullRate(Band::Wide, rung, 0, 0); });
+    const rate::LadderRate full_rate = rate::ladderOf(
+        [](RungCode rung) { return engine::fullRate(Band::Wide, rung, 0, 0, std::nullopt); });
     return rate::OfdmController::make(
         *reducer, {.geometry = phy::kWideOfdm,
                    .first = first,

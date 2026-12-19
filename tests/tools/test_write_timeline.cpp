@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "tools/raw_stream.hpp"
 #include "transfer_sweep/write_timeline.hpp"
 
 namespace ultra::sweep {
@@ -65,7 +66,7 @@ struct Replay {
         }
     }
 
-    AuditCall call() const { return {{tx}, {rx}, 100, 1.0}; }
+    AuditCall call() const { return {{tx}, {rx}, rawStream(100), 1.0}; }
 
     std::string csv(std::size_t sender) const {
         std::ostringstream out;
@@ -98,6 +99,19 @@ ULTRA_TEST(timelineUsesPhysicalStationNamesAndHalfOpenStreamOffsets) {
         ++count;
     }
     CHECK(count == example.evidence.air.rows.size() + 1);
+}
+
+ULTRA_TEST(shortTimelineMarksOnlyTheIntersectedCallsignBytes) {
+    Replay example;
+    auto call = example.call();
+    call.stream.setup = DataSetup::Short;
+    std::ostringstream partial;
+    CHECK(writeTimeline(partial, call, example.evidence, 0));
+    CHECK(partial.str().find("bytes=9..21 accepted=1 callsign=9..18") != std::string::npos);
+    example.tx[2].offset = 18;
+    std::ostringstream body;
+    CHECK(writeTimeline(body, call, example.evidence, 0));
+    CHECK(body.str().find("callsign=") == std::string::npos);
 }
 
 ULTRA_TEST(timelineDoesNotInventAnAckClaimOrPromoteAnUnacceptedMember) {

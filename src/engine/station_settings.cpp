@@ -1,5 +1,8 @@
-// What a station's settings must hold before it is built (station_core.hpp, validStationSettings),
-// how late they let it answer (answerLateness), and the read budget they give its OFDM bursts.
+// What a station's settings must hold before it is built (station_settings.hpp,
+// validStationSettings), how late they let it answer (answerLateness), and the read budget they
+// give its OFDM bursts.
+
+#include "engine/station_settings.hpp"
 
 #include <algorithm>
 #include <array>
@@ -55,7 +58,7 @@ bool validStationSettings(const StationSettings& settings) {
     }
     if (!costs_valid || settings.decode_bound < first_read || settings.render_bound < 0 ||
         settings.frame_render_bound <= 0 || settings.short_attempts < 0 ||
-        settings.render_costs.frame < 0 ||
+        settings.ofdm_window_cap == std::size_t{0} || settings.render_costs.frame < 0 ||
         (settings.render_costs.stall && settings.render_costs.stall->cost < 0) ||
         !validDuty(settings))
         return false;

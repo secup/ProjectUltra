@@ -11,6 +11,7 @@
 #include "engine/station_core.hpp"
 #include "engine/station_impl.hpp"
 #include "engine/station_pair.hpp"
+#include "link/arq.hpp"
 #include "phy/robust_family.hpp"
 #include "rx/read_budget.hpp"
 #include "session/call_control.hpp"
@@ -91,6 +92,18 @@ ULTRA_TEST(aStationIsWidebandUntilA500HzCallIsBuilt) {
     StationSettings station = station_pair::settingsFor("W1AW", 1);
     CHECK(station.band == Band::Wide && validStationSettings(station));
     station.band = Band::Narrow;
+    CHECK(!validStationSettings(station) && !validStationSettings(station, kCardPeriod));
+}
+
+// A measurement's OFDM window cap holds at least one member; any such cap builds a station.
+ULTRA_TEST(anOfdmWindowCapHoldsAMember) {
+    StationSettings station = station_pair::settingsFor("VE2ABC", 1);
+    for (const std::size_t cap :
+         {std::size_t{1}, std::size_t{4}, std::size_t{8}, link::kMaxWindow}) {
+        station.ofdm_window_cap = cap;
+        CHECK(validStationSettings(station) && validStationSettings(station, kCardPeriod));
+    }
+    station.ofdm_window_cap = 0;
     CHECK(!validStationSettings(station) && !validStationSettings(station, kCardPeriod));
 }
 

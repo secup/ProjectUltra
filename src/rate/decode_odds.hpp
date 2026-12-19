@@ -129,12 +129,12 @@ struct CarrierShift {
 
 inline constexpr CarrierScale kSpreadScale{Modulation::Spread};
 inline constexpr CarrierScale kDqpskScale{Modulation::Dqpsk};
-// OFDM rung `code`'s scale, as carrierScale gives it, for the table below; a code that is no OFDM
-// rung gives a scale no rung reads (kNoRung), which the tests refuse.
+// Only catalogued OFDM codes supply a scale to the shift tables. Check membership
+// by value so the constant expression needs no comparison of a pointer with null.
 constexpr CarrierScale ofdmScale(std::uint8_t code) {
-    const Rung* rung = rungOfCode(RungCode{code});
-    if (rung == nullptr || rung->waveform != Waveform::Ofdm) return {Modulation::Spread, kNoRung};
-    return {rung->modulation, rung->code};
+    const RungCode rung{code};
+    if (!ofdmRungIndex(rung)) return {Modulation::Spread, kNoRung};
+    return {rungOfCode(rung)->modulation, rung};
 }
 
 inline constexpr std::array<CarrierShift, 13> kCarrierShiftDb = {{

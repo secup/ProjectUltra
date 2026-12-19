@@ -71,6 +71,20 @@ def check_start(events, call, sender, rates, name):
         require(first == call["first_sent_rung"], name + " first DATA rung disagrees with log")
 
 
+def check_transfer(events, call, sender, rates, name):
+    # After the delivery check: the sender's own Connected to its FileSent, the span
+    # goodputBps reports.
+    if not call.get("transfer_s"):
+        return
+    def first(kind):
+        return next((int(row["sample"]) for row in events
+                     if row["station"] == sender and row["event"] == kind), None)
+    at, sent = first("connected"), first("file_sent")
+    require(at is not None and sent is not None, name + " transfer span without its events")
+    require(abs(float(call["transfer_s"]) * 48000 - (sent - at) / rates[sender]) < 1,
+            name + " wrong transfer span")
+
+
 def check_delivery(events, credit, sender, name):
     # The logs do not say whether the received file matched the original.
     if credit == 0:
@@ -93,7 +107,7 @@ def check_settings(a, b):
             "wrong policies")
     require(measurements(a) == measurements(b), "different summaries")
     require({"geometry", "peak", "dial_hz", "clock_ppm", "keying", "timeout_samples",
-             *CELL} <= a.keys(), "missing radio or cell settings, rerun both arms")
+             "ofdm_window", *CELL} <= a.keys(), "missing radio or cell settings, rerun both arms")
     require(a["direction"] in SENDERS, "unknown direction")
     require(a["geometry"] == "wide" and a["trace"] == "station_only" and
             a["keying"] in ("ptt", "vox") and 0 < float(a["peak"]) < math.inf and
@@ -116,10 +130,24 @@ def check_logs(hold, commands, name, logged, audited):
                 require(all(x == y for x, y in zip_longest(left, right)), filename)
 
 
+def transfer_bps(cell):
+    """The delivered bits over the delivered calls' summed transfer spans; None without one."""
+    delivered = [call for call in cell if int(call["delivered_bytes"]) != 0]
+    span = sum(float(call["transfer_s"]) for call in delivered)
+    return 8 * sum(int(call["delivered_bytes"]) for call in delivered) / span if delivered else None
+
+
 def check_totals(summary, cell, elapsed):
     bits = 8 * sum(int(call["delivered_bytes"]) for call in cell)
     require(elapsed > 0 and math.isclose(bits / elapsed, float(summary["pooled_bps"])),
             "wrong pooled rate")
+    # Sweeps before the transfer span have neither column.
+    require(("transfer_bps" in summary) == all("transfer_s" in call for call in cell),
+            "transfer columns disagree")
+    if "transfer_bps" in summary:
+        rate = transfer_bps(cell)
+        require(summary["transfer_bps"] == "" if rate is None else
+                math.isclose(rate, float(summary["transfer_bps"])), "wrong transfer rate")
     failed = [call for call in cell if int(call["delivered_bytes"]) == 0]
     require(len(failed) == int(summary["failures"]) and
             math.isclose(sum(float(call["elapsed_s"]) for call in failed),
@@ -164,6 +192,7 @@ def check_pair(hold, commands):
                 events = rows(hold / name)
                 check_start(events, call, sender, rates, name)
                 check_delivery(events, credit, sender, name)
+                check_transfer(events, call, sender, rates, name)
                 end = verdict_time(events, rates, sender)
                 elapsed_samples = seconds * 48000
                 if end is None:
