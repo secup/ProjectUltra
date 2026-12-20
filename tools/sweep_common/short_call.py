@@ -27,6 +27,11 @@ HEADER = (
     "ident_rekeys,retries,airtime_caller_s,airtime_callee_s,f3_reading,f3_named,f3_sent,"
     "f3_decoded,f4_reading,f4_named,f4_sent,f4_decoded,burst1_rung,burst1_named,burst1_decoded"
 ).split(",")
+# transfer_sweep's columns after those: the forced chirps of a paired measurement's arm, then each
+# frame's chirp reading, chirp heard and key-down sample (docs/design/tools.md). A file has the 40
+# columns alone (written before them) or all of them.
+CHIRP_COLUMNS = ("forced_f3_chirp,forced_f4_chirp,f3_chirp_reading,f3_chirp,f3_keyed_at,"
+                 "f4_chirp_reading,f4_chirp,f4_keyed_at").split(",")
 Row = namedtuple("Row", HEADER)
 Score = namedtuple("Score", "result decoded counted lower95")
 Cell = namedtuple("Cell", "differences losses unsafe")
@@ -63,7 +68,24 @@ def frame(fields):
     return [number(reading), int(named), int(sent), flag(decoded)]
 
 
+def chirps(fields):
+    """The chirp columns, checked and set aside: the study scores rate's own choice, so a forced
+    arm's row (a measurement's, docs/design/tools.md) is refused."""
+    if fields[0] or fields[1]:
+        raise ValueError("a forced chirp's row: a measurement arm, not the study's")
+    for reading, heard, keyed in (fields[2:5], fields[5:8]):
+        if reading:
+            number(reading)
+        if keyed:
+            integer(keyed)
+        if heard not in ("", "F", "S") or (heard and not keyed):
+            raise ValueError("invalid frame chirp")
+
+
 def parse(fields):
+    if len(fields) == len(HEADER) + len(CHIRP_COLUMNS):
+        chirps(fields[len(HEADER):])
+        fields = fields[:len(HEADER)]
     if len(fields) != len(HEADER):
         raise ValueError("wrong column count")
     row = Row(*fields)
@@ -75,7 +97,7 @@ def parse(fields):
     if flag(row.delivered) != bool(row.time_s):
         raise ValueError("time_s is required exactly when delivered")
     burst = [None] * 3
-    if any(fields[37:]):
+    if any(fields[37:40]):
         burst = [integer(row.burst1_rung), flag(row.burst1_named), flag(row.burst1_decoded)]
     elapsed = seconds(row.time_s or "0")
     if row.delivered == "1":
@@ -103,7 +125,7 @@ def read(paths):
     """A seed belongs to just one trial across files. Arms and both calls share that trial."""
     seeds, rows = {}, {}
     for path in paths:
-        with table(path, HEADER) as reader:
+        with table(path, HEADER, HEADER + CHIRP_COLUMNS) as reader:
             for fields in reader:
                 r = parse(fields)
                 validate(r)

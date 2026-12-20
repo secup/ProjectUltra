@@ -207,6 +207,8 @@ ULTRA_TEST(aCleanShortCallPassesEveryCheck) {
               scored.frame3->heard_chirp == sync::ChirpLength::Short);
         CHECK(scored.frame4->chirp_reading_db == 6.25 &&
               scored.frame4->heard_chirp == sync::ChirpLength::Full);
+        // Each frame's sender keyed it at 3 s and 4 s: the sample a pair's arms are checked by.
+        CHECK(scored.frame3->keyed_at == 3 * kSecond && scored.frame4->keyed_at == 4 * kSecond);
     }
     CHECK(scored.burst1_rung == RungCode{1} && scored.burst1_named && scored.burst1_decoded);
 }

@@ -105,7 +105,7 @@ The `transfer_sweep --outcomes FILE` contract is one CSV row per call per run, L
 a header on a new file and exit 4 on a foreign header. The header is:
 
 ```csv
-run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_short,contention,seed,call,delivered,time_s,fallback,short_done,same_setup,caller_identified,reached_intended,delivered_once,early_filesent,idle_60s,unintended_bytes,false_filesent,ident_rekeys,retries,airtime_caller_s,airtime_callee_s,f3_reading,f3_named,f3_sent,f3_decoded,f4_reading,f4_named,f4_sent,f4_decoded,burst1_rung,burst1_named,burst1_decoded,named_chirp,f3_chirp_reading,f3_chirp,f4_chirp_reading,f4_chirp
+run,file_bytes,cell,channel,snr_db,dial_hz,clock_ppm,keying,caller_short,callee_short,contention,seed,call,delivered,time_s,fallback,short_done,same_setup,caller_identified,reached_intended,delivered_once,early_filesent,idle_60s,unintended_bytes,false_filesent,ident_rekeys,retries,airtime_caller_s,airtime_callee_s,f3_reading,f3_named,f3_sent,f3_decoded,f4_reading,f4_named,f4_sent,f4_decoded,burst1_rung,burst1_named,burst1_decoded,forced_f3_chirp,forced_f4_chirp,f3_chirp_reading,f3_chirp,f3_keyed_at,f4_chirp_reading,f4_chirp,f4_keyed_at
 ```
 
 Pair on `file_bytes` (256 for Q3/Q4, 4096 for Q5), cell, seed and call. Each seed belongs to
@@ -790,14 +790,23 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
   - Question 3: `f3_*` and `f4_*`, the reading the code was named from (`%.6f` bits per coded
     bit: the callee's read of the call signature for frame 3, the caller's read of the answer for
     frame 4), the code named and sent (air bits) and the decode. Empty when the frame never went.
-  - Frames 3 and 4 behind the short chirp: `named_chirp` is the run's `--named-chirp` (`full`
-    or `short`: both stations name that chirp for frames 3 and 4, `engine::StationSettings::
-    named_chirp`; empty, rate names it). `f3_chirp_reading` and `f4_chirp_reading` are the
-    signature's channel SNR the chirp was named from (exact), `f3_chirp` and `f4_chirp` the
-    chirp a decoded frame was heard behind (`F` or `S`; empty when not decoded). The rows rate's
-    `kShortChirpLosses` takes for the short call's frames come from two runs of each seed, one
-    per arm, paired on cell, seed and call: whole stations on one path, so the reply gaps, deaf
-    spans, decode holds and codes are the stations' own.
+  - Frames 3 and 4 behind the short chirp: `forced_f3_chirp` and `forced_f4_chirp` are the
+    run's `--frame3-chirp` and `--frame4-chirp` (`full` or `short`; empty, rate names it). The
+    callee names frame 3's chirp and the caller frame 4's (`engine::StationSettings::named_chirp`
+    at that station), so each frame is forced on its own. The options need `--contention none`
+    and no `--arm`. `f3_chirp_reading` and `f4_chirp_reading` are the signature's channel SNR the
+    chirp was named from (exact). `f3_chirp` and `f4_chirp` are the chirp a decoded frame was
+    heard behind (`F` or `S`; empty when not decoded). `f3_keyed_at` and `f4_keyed_at` are the
+    sender's key-down sample on its own clock.
+  - The rows rate's `kShortChirpLosses` takes for the short call's frames come from runs of each
+    seed, paired on cell, seed and call: whole stations on one path, so the reply gaps, deaf
+    spans, decode holds and codes are the stations' own. Frame 3 compares both frames Full with
+    both Short: the arms are alike up to frame 3. Frame 4 compares both Full with frame 3 Full
+    and frame 4 Short: frame 3 goes behind the same chirp in both arms. Its word differs in
+    frame 4's request bit, so a pair counts only where both arms keyed frame 4 at the same
+    sample.
+  - The ordinary study population refuses a forced row (sweep_common's `short_call.py`), and it
+    reads the 40 columns before these as well.
   - Question 5, from the caller's record: its first key-down carrying DATA after its Connected
     (`FrameSent::data_frames` > 0). `burst1_rung` records the rung from Connected, named in
     frame 4 or ConnectAck. The short-call study sets `TransferCell::first_rung` to its default

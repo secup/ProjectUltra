@@ -114,6 +114,14 @@ add_test(NAME short_plan_self_test
 add_test(NAME short_run_self_test
          COMMAND ${Python3_EXECUTABLE} -I -B
                  ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_run.py)
+add_test(NAME chirp_rows_self_test
+         COMMAND ${Python3_EXECUTABLE} -I -B
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_chirp_rows.py)
+# The reader on outcomes transfer_sweep itself writes: its header and rows, as the runner reads them.
+add_test(NAME short_call_reads_transfer_sweep
+         COMMAND ${Python3_EXECUTABLE} -I -B
+                 ${CMAKE_CURRENT_SOURCE_DIR}/sweep_common/test_short_call_written.py
+                 $<TARGET_FILE:transfer_sweep>)
 set(usage "usage: ofdm_fer")
 ofdm_fer_expect(refuses_a_robust_rung 2 ${usage} --rung 1 --snr-db 12)
 ofdm_fer_expect(renders_as_the_station 0 "channel SNR dB.*\\| station \\|" --rung 4,13 --snr-db 20
@@ -517,6 +525,17 @@ transfer_sweep_refuses(a_fade_and_a_script "--slow-fade replaces" --snr-db 3
                        --slow-fade 3:60 --level-ba 1:2)
 transfer_sweep_refuses(a_repeated_burst "--wish BURST" --snr-db 3 --wish 1:4,1:5)
 transfer_sweep_refuses(a_robust_wish "--wish BURST" --snr-db 3 --wish 1:3)
+transfer_sweep_refuses(a_forced_chirp "a short call's frames" --snr-db 3 --frame3-chirp short)
+# A forced frame chirp is a paired measurement's arm: full or short, on a two-station call.
+function(transfer_sweep_refuses_forced name pattern)
+  string(JOIN "|" args --snr-db 3 --seeds 1 --timeout-s 0.02 ${ARGN})
+  add_test(NAME transfer_sweep_refuses_${name}
+           COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:transfer_sweep> "-DARGS=${args}" -DEXIT=2
+                   "-DPATTERN=${pattern}" -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
+endfunction()
+transfer_sweep_refuses_forced(a_chirp_neither_full_nor_short "full[|]short" --frame3-chirp long)
+transfer_sweep_refuses_forced(a_forced_chirp_in_contention "a short call's frames"
+                              --frame4-chirp short --contention crossed)
 # Without --arm each is refused: the markdown rows are A to B at one SNR, with no script.
 foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0 slow-fade:3:60 wish:1:4)
   string(REPLACE ":" ";" fields ${option})
