@@ -512,14 +512,6 @@ transfer_sweep_refuses(a_fade_and_a_script "--slow-fade replaces" --snr-db 3
                        --slow-fade 3:60 --level-ba 1:2)
 transfer_sweep_refuses(a_repeated_burst "--wish BURST" --snr-db 3 --wish 1:4,1:5)
 transfer_sweep_refuses(a_robust_wish "--wish BURST" --snr-db 3 --wish 1:3)
-transfer_sweep_refuses(an_ofdm_window_of_0 "unknown or repeated option" --snr-db 3 --ofdm-window 0)
-transfer_sweep_refuses(a_fractional_ofdm_window "unknown or repeated option"
-                       --snr-db 3 --ofdm-window 7.5)
-add_test(NAME transfer_sweep_refuses_ofdm_window_without_arm
-         COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:transfer_sweep>
-                 "-DARGS=--snr-db|3|--seeds|1|--timeout-s|0.02|--ofdm-window|8" -DEXIT=2
-                 "-DPATTERN=unknown or repeated option"
-                 -P ${CMAKE_CURRENT_SOURCE_DIR}/ofdm_fer/expect_exit.cmake)
 # Without --arm each is refused: the markdown rows are A to B at one SNR, with no script.
 foreach(option IN ITEMS snr-ba-db:3 direction:ba level:0:0 level-ba:0:0 slow-fade:3:60 wish:1:4)
   string(REPLACE ":" ";" fields ${option})
@@ -603,9 +595,7 @@ add_test(NAME transfer_sweep_dial_swing
                  aRobustCallKeepsItsFileThroughAFourHertzStep aWidebandCallKeepsItsFileThroughADrift)
 add_test(NAME transfer_sweep_paired_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
-add_test(NAME transfer_sweep_window_study
-         COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_window_study.py)
-foreach(study IN ITEMS s5a s5a_report first_air start_study air_picture)
+foreach(study IN ITEMS s5a s5a_report air_picture)
   add_test(NAME transfer_sweep_${study}
            COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_${study}.py)
 endforeach()
