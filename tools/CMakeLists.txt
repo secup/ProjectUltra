@@ -592,6 +592,15 @@ foreach(suite IN ITEMS ${sweep_plan} SweepPaths SweepAudit WholeCalls)
                    $<TARGET_FILE:transfer_sweep> ${suite})
   set_tests_properties(transfer_sweep_whole_calls_${suite} PROPERTIES PROCESSORS 2 TIMEOUT 180)
 endforeach()
+# Whole calls through a radio's dial moving (sim::DialProfile): a step and a drift, in their own
+# executable so its isolated job is theirs alone.
+add_executable(test_dial_swing ../tests/test_main.cpp ../tests/tools/test_dial_swing.cpp)
+target_include_directories(test_dial_swing PRIVATE ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(test_dial_swing PRIVATE transfer_sweep_calls)
+ultra_apply_standards(test_dial_swing)
+add_test(NAME transfer_sweep_dial_swing
+         COMMAND test_dial_swing --isolated aWidebandCallKeepsItsFileThroughAFourHertzStep
+                 aRobustCallKeepsItsFileThroughAFourHertzStep aWidebandCallKeepsItsFileThroughADrift)
 add_test(NAME transfer_sweep_paired_calls
          COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/tests/tools/test_paired_calls.py)
 add_test(NAME transfer_sweep_window_study

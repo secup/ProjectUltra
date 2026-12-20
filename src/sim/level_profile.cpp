@@ -1,27 +1,19 @@
 #include "sim/level_profile.hpp"
 
-#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <utility>
 
+#include "sim/piecewise.hpp"
+
 namespace ultra::sim {
 
 LevelProfile::LevelProfile(std::vector<LevelPoint> points) : points_(std::move(points)) {
-    for (std::size_t i = 0; i < points_.size(); ++i) {
-        assert(std::isfinite(points_[i].t_s) && std::isfinite(points_[i].db));
-        assert(i == 0 || points_[i].t_s > points_[i - 1].t_s);
-    }
+    assert((piecewiseValid<LevelPoint, &LevelPoint::db>(points_)));
 }
 
 double LevelProfile::dbAt(double t_s) const {
-    if (points_.empty()) return 0.0;
-    if (t_s <= points_.front().t_s) return points_.front().db;
-    if (t_s >= points_.back().t_s) return points_.back().db;
-    const auto after = std::ranges::upper_bound(points_, t_s, {}, &LevelPoint::t_s);
-    const LevelPoint& b = *after;
-    const LevelPoint& a = *(after - 1);
-    return a.db + (b.db - a.db) * (t_s - a.t_s) / (b.t_s - a.t_s);
+    return piecewiseAt<LevelPoint, &LevelPoint::db>(points_, t_s);
 }
 
 LevelProfile slowFade(Random random, double sigma_db, double tau_s, double duration_s,

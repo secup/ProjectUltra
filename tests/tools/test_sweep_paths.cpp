@@ -11,6 +11,7 @@
 #include "base/units.hpp"
 #include "check.hpp"
 #include "sim/air.hpp"
+#include "sim/dial_profile.hpp"
 #include "sim/path.hpp"
 #include "sweep_common/options.hpp"
 #include "sweep_common/stations.hpp"
@@ -179,6 +180,23 @@ ULTRA_TEST(armsOnOneSeedMeetOneChannel) {
     // Under live scripts: 2 s in, A to B holds its last point, B to A its only one.
     CHECK_NEAR(quiet.air.path(0, 1)->levelDb(), 2.0, 1e-9);
     CHECK_NEAR(quiet.air.path(1, 0)->levelDb(), 4.0, 1e-9);
+}
+
+// B's radio moves (Radios::dial_change), A's holds: A hears B move up by the change and B hears A
+// move down by it, on top of the cell's fixed offset (the dial-swing calls rest on this).
+ULTRA_TEST(bsDialChangeReachesBothPaths) {
+    TransferCell cell;
+    cell.radios.dial_hz = 7.3;
+    cell.radios.dial_change = sim::dialStep(0.5, 4.0);
+    Quiet a;
+    Quiet b;
+    CellAir channel(cell, {&a, &b}, 7);
+    channel.air.run(4 * kQuarterSecond);
+    CHECK(channel.air.truth(1, 0).dial_offset_hz == 7.3);
+    CHECK(channel.air.truth(1, 0).dial_change.hzAt(1.0) == 4.0);
+    CHECK(channel.air.truth(0, 1).dial_change.hzAt(1.0) == -4.0);
+    CHECK_NEAR(channel.air.path(1, 0)->dialOffsetHz(), 11.3, 1e-12);
+    CHECK_NEAR(channel.air.path(0, 1)->dialOffsetHz(), -11.3, 1e-12);
 }
 
 ULTRA_TEST(theSlowMeanIsReciprocalAndIndependentOfTraffic) {
