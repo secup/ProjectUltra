@@ -129,21 +129,30 @@ SampleTime shortPeriod(const FrameSetup& channel) {
     return static_cast<SampleTime>(stationConfigs(channel)[1].card.period_samples);
 }
 
-Reception readShort(const ShortFrame& sent, const TrialStations& stations,
-                    const FrameSetup& channel, std::uint64_t seed,
-                    const std::function<void(const sim::LinkTruth&)>& on_link) {
+engine::StationSettings shortStation(const ShortFrame& sent, const TrialStations& stations,
+                                     const FrameSetup& channel, std::uint64_t seed) {
     const auto config = stationConfigs(channel)[1];
     auto settings = sweep::stationSettings(sent.to_caller ? kSender : kReceiver, config, seed);
     settings.callsign = sent.to_caller ? stations.caller : stations.callee;
     settings.short_attempts = 1;
+    return settings;
+}
+
+rx::RobustReceiver shortReceiver(const ShortFrame& sent, const engine::StationSettings& settings) {
     const engine::ReadingStation station{wire::hashCallsign(settings.callsign),
                                          engine::readBudget(settings)};
     const auto expected = engine::callExpectation(sent.request, station);
-    const auto shapes = engine::stationShapes();
-    rx::RobustReceiver receiver(sync::kWideChirp, shapes, expected.accepts,
+    rx::RobustReceiver receiver(sync::kWideChirp, engine::stationShapes(), expected.accepts,
                                 engine::shortCallReportLag(settings),
                                 sync::chirpOf(Band::Wide, sync::ChirpLength::Short));
     engine::applyAcceptance(receiver, sent.request, station);
+    return receiver;
+}
+
+Reception readShort(const ShortFrame& sent, const TrialStations& stations,
+                    const FrameSetup& channel, std::uint64_t seed,
+                    const std::function<void(const sim::LinkTruth&)>& on_link) {
+    rx::RobustReceiver receiver = shortReceiver(sent, shortStation(sent, stations, channel, seed));
     return throughAir(channel, seed, sent.audio, receiver, on_link);
 }
 
@@ -159,11 +168,17 @@ const rx::RxEvent* shortAccepted(const Reception& heard, const fec::CodeSpec& co
         if (event.kind != rx::RxEventKind::FrameDecoded) continue;
         const double error = static_cast<double>(event.evidence.start) - heard.chirp_start;
         const bool ok = std::abs(error) <= kFoundToleranceSamples && heard.live[i].at <= due &&
-                        event.modulation == tx::kControlModulation && event.code == code &&
-                        std::ranges::equal(event.info, sent);
+                        isShortFrame(event, code, sent);
         return ok ? &event : nullptr;
     }
     return nullptr;
+}
+
+bool isShortFrame(const rx::RxEvent& event, const fec::CodeSpec& code,
+                  std::span<const std::uint8_t> sent) {
+    return event.kind == rx::RxEventKind::FrameDecoded &&
+           event.modulation == tx::kControlModulation && event.code == code &&
+           std::ranges::equal(event.info, sent);
 }
 
 bool shortDecoded(const Reception& heard, const fec::CodeSpec& code,

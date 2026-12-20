@@ -11,6 +11,7 @@
 
 #include "base/sample_time.hpp"
 #include "engine/receiver_request.hpp"
+#include "engine/station_settings.hpp"
 #include "fec/codec.hpp"
 #include "robust_fer/frame.hpp"
 #include "robust_fer/reception.hpp"
@@ -75,12 +76,21 @@ Reception readShort(const ShortFrame& sent, const TrialStations& stations,
                     const std::function<void(const sim::LinkTruth&)>& on_link = {});
 // The receiving station's card period: the latest a live report lags its push.
 SampleTime shortPeriod(const FrameSetup& channel);
+// The station receiving `sent`: its settings, as the sweeps' radios give them.
+engine::StationSettings shortStation(const ShortFrame& sent, const TrialStations& stations,
+                                     const FrameSetup& channel, std::uint64_t seed);
+// Its receiver as StationCore builds one: both chirp lengths, the short call's report lag, at
+// sent's acceptance from sample 0.
+rx::RobustReceiver shortReceiver(const ShortFrame& sent, const engine::StationSettings& settings);
 
 // The first live acceptance must match every field and arrive within the station's receive
 // envelope, its frame as long as `chirp` makes it. Only the scorer sees the sent information.
 const rx::RxEvent* shortAccepted(const Reception& heard, const fec::CodeSpec& code,
                                  std::span<const std::uint8_t> sent, SampleTime period,
                                  sync::ChirpLength chirp = sync::ChirpLength::Full);
+// Whether `event` decodes the short call frame `sent` was, by code (the frame's fields).
+bool isShortFrame(const rx::RxEvent& event, const fec::CodeSpec& code,
+                  std::span<const std::uint8_t> sent);
 bool shortDecoded(const Reception& heard, const fec::CodeSpec& code,
                   std::span<const std::uint8_t> sent, SampleTime period,
                   sync::ChirpLength chirp = sync::ChirpLength::Full);
