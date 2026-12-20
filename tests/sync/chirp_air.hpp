@@ -29,22 +29,26 @@ struct Air {
     std::optional<sim::FadingProfile> fading = std::nullopt;
     std::uint64_t seed = 1;
     ChirpOrder order = ChirpOrder::UpDown;
+    const ChirpGeometry* geometry = &kWideChirp;
+    // The quiet after the chirp: enough for the wideband detector to report it, or as long as a
+    // slower one needs (its reportLag() past the chirp's start, plus one).
+    SampleTime quiet_samples = static_cast<SampleTime>(2.0 * kSampleRateHz);
 };
 
 inline constexpr std::array<ChirpOrder, 2> kOrders{ChirpOrder::UpDown, ChirpOrder::DownUp};
 
-// A dual chirp kLead samples into the stream, through a simulated path and receiver, then enough
-// quiet for the detector to report it.
+// A dual chirp kLead samples into the stream, through a simulated path and receiver, then
+// air.quiet_samples of quiet.
 inline std::vector<float> received(const Air& air) {
     std::vector<std::complex<double>> analytic(static_cast<std::size_t>(kLead));
     const bool up_first = air.order == ChirpOrder::UpDown;
     for (const bool up : {up_first, !up_first}) {
-        for (const dsp::Complex& sample : chirpSweep(kWideChirp, up))
+        for (const dsp::Complex& sample : chirpSweep(*air.geometry, up))
             analytic.push_back(kAmplitude * std::complex<double>(sample));
         analytic.resize(analytic.size() +
-                        static_cast<std::size_t>(samplesFromSeconds(kWideChirp.gap_s)));
+                        static_cast<std::size_t>(samplesFromSeconds(air.geometry->gap_s)));
     }
-    analytic.resize(analytic.size() + static_cast<std::size_t>(2.0 * kSampleRateHz));
+    analytic.resize(analytic.size() + static_cast<std::size_t>(air.quiet_samples));
     const sim::Random random(air.seed);
     sim::PathConfig path_config;
     path_config.gain = sim::pathGainForSnr(air.snr_db, kAmplitude, kNoiseSigma);
@@ -62,8 +66,9 @@ inline std::vector<float> received(const Air& air) {
 }
 
 inline std::vector<ChirpDetection> detect(const std::vector<float>& audio,
-                                          std::optional<SampleTime> max_report_lag = std::nullopt) {
-    ChirpDetector detector(kWideChirp, 1.0, max_report_lag);
+                                          std::optional<SampleTime> max_report_lag = std::nullopt,
+                                          const ChirpGeometry& geometry = kWideChirp) {
+    ChirpDetector detector(geometry, 1.0, max_report_lag);
     std::vector<ChirpDetection> found;
     detector.push(audio, found);
     return found;
