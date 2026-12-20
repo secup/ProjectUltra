@@ -58,7 +58,7 @@ Multi-byte fields are big-endian. A frame's content is whitened, then followed b
 - **Pair key:** the low 32 bits of `splitmix64Next` with the state
   `version << 48 | from << 24 | to`.
 - **The public key** seals the Ident. It is the pair key of the reserved no-station on
-  both ends, `pairKey(0, 0)` (0x79B18EC1 at version 2).
+  both ends, `pairKey(0, 0)` (0xBAE97223 at version 3, 0x79B18EC1 at version 2).
 
 The tests pin these against an independent implementation.
 
@@ -105,11 +105,11 @@ pair key above. They require distinct unicast stations. Neither is a first conta
 
 | Byte | ShortConnect (kind 10) | ShortConnectAck (kind 11) |
 | --- | --- | --- |
-| 9 | Waveform mask, bit zero reserved | DATA rung from the catalog |
+| 9 | Waveform mask, bit zero reserved | DATA rung from the catalog (bits 0-4), zero (bits 5-6), first DATA anchor Short (bit 7) |
 | 10 | Forced rung | Codewords |
 | 11 | Forced codewords | Selection SNR |
 | 12 | Caller deaf time | Channel verdict |
-| 13 | Code for the reply, high four bits zero | Answerer deaf time, all eight bits |
+| 13 | Code for the reply (bits 0-3), zero (bits 4-6), reply chirp Short (bit 7) | Answerer deaf time, all eight bits |
 | 14–15 | `payload_bytes` | Zero |
 
 The request uses the answer signature's choice. Its own `ControlCode` selects the
@@ -228,7 +228,8 @@ big-endian and whitened like every block's content:
 | Bits | Field |
 | --- | --- |
 | 0-5 | group: the low 6 bits of the receiver's next expected seq |
-| 6-21 | frame mask: bit i, it holds seq next + i |
+| 6 | next anchor Short: the frame mask's bit 0, which no held frame sets (Chirp length requests) |
+| 7-21 | frame mask bits 1-15: bit i, it holds seq next + i |
 | 22 | type |
 | 23-26 | rung (`kAckRungBits`; every catalog code fits, asserted at compile time) |
 | 27 | anchor optional: the receiver can find the next burst without its anchor (link.md, The anchor) |
@@ -256,6 +257,37 @@ timing), so on a busy frequency another station's 16-FSK reaches the decoder eve
 alone guards it. Up to 16 decoder iterations each test the check: 16 x 2^-24 = 9.5e-7 per turn,
 under the 1e-5 asked of it; CRC-16 would give 2.4e-4 (rx.md measures the sync and the per-try
 pass rate).
+
+### Chirp length requests (version 3: the wire encodes them; no station names Short yet)
+
+The station that will receive a frame names the length of its chirp (`sync::ChirpLength`, sync.md
+Short chirps), as it already names the frame's code or rung: its own reading of that sender, on
+the path the frame takes, decides (rate's verdict on the reading and its age). One bit per naming
+site, each in a field that every version-2 parser refuses when set, so a receiver from before the
+bump fails closed. The bump to `kWireVersion` 3 changes every pair key, the public key with them.
+
+| Site | Bit | Names the chirp of |
+| --- | --- | --- |
+| Answer signature | the `ControlCode` nibble's bit 3 (its codes are 1 and 2) | frame 3, the ShortConnect |
+| ShortConnect | byte 13 bit 7 (the reply code's high bits) | frame 4, the ShortConnectAck |
+| ShortConnectAck | byte 9 bit 7 (the rung takes bits 0-4; bits 5 and 6 stay refused) | the first DATA burst's anchor |
+| Tone ACK | word bit 6, the frame mask's bit 0 | the next burst's anchor |
+
+- **A request, never a promise.** A sender on its retry, timeout or RTO path sends the Full chirp
+  whatever was named (session.md), and a receiver keeps its Full detector running in every window:
+  only the Short detector is limited to windows its own station named Short.
+- **The tone ACK's mask.** Bit 0 meant "holds seq next", false by definition (next is the first seq
+  not held), so link refused it and it never reached the air. The mask now covers next + 1 ..
+  next + 15 in bits 1-15: a window of at most 16 frames, `link::kMaxWindow`, defined as
+  `wire::kAckMaskBits`. `anchor_optional` (bit 27) keeps its meaning; the bit names the anchor's
+  length only when an anchor is sent.
+- **The frame 2 chirp** stays Full in this slice: the call signature has no sent spare bit (its
+  last nibble is unsent, RS(14, 7)), and naming it needs a per-peer reading store first. Then it
+  takes the signature's 8th symbol (a joint change with fec and the detector's report lag), never a
+  coarser deaf-after class.
+- **Known bits.** The short answer's flag shares byte 9, which `knownShortConnectAck` already leaves
+  free: its 88 known bits stand, and bytes 14-15 stay padding, kept for the answerer's
+  `payload_bytes` at M7 (link.md, The budget; Codex: a flag there would alias a 256-byte count).
 
 ## OFDM data frames and the descriptor (M5, agreed with Mac 2026-12-13; measurements pending)
 
@@ -351,12 +383,14 @@ Moderate. rx's and phy's to choose.
   direction and `kWireVersion` through SplitMix64. The descriptor uses that pair key directly.
   Private controls bind it to the called callsign. DATA and ACKs further mix in the call's
   sequence and their own domain. An Ident uses the version's public key.
-- **Wire version 2** covers the M5 size announcement and stream format. Each format change
-  takes a new version (link.md, Versions). Both stations must agree even when the content
+- **Wire version 3** adds the chirp length requests (Chirp length requests, above) to version 2's
+  M5 size announcement and stream format. Each format change takes a new version (link.md,
+  Versions). Both stations must agree even when the content
   bytes have the same meaning. The CRC checks reject another version like noise, with false
   acceptance probability 2^-32 for frames and 2^-24 for the tone ACK. The short signatures
   carry no CRC, so the version check follows on ShortConnect. Independent vectors in
-  `tests/wire/whitening_reference.py` pin both versions for the refusal tests.
+  `tests/wire/whitening_reference.py` pin the current version and the one before it for the
+  refusal tests.
 - **One information-block layout** for every coded frame, and one whitening rule.
 - **Distinct frames are far apart on the air.** Whitening, the CRC and the code are linear, so
   under one fixed stream two frames of equal payload differing in a few bits (seqs a and a+1, a

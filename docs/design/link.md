@@ -486,6 +486,11 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   the floor guessed. The anchor costs 1.2 s, 6 % of a full wideband burst. A burst without it
   is timed from where its anchor would have started (its descriptor's first sample less the
   anchor), so every length and window keeps its anchored form.
+- **The anchor's length** (version 3, wire.md Chirp length requests): the ACK's bit 6 names it, by
+  the receiver's own reading of the sender (rate). The sender sends the Short anchor iff the ACK
+  it applied named it and the burst is no RTO resend nor the first burst after a failed round;
+  every other anchor is Full. The receiver searches the Short anchor only in the window its ACK
+  named Short, the Full one in every window.
 - **Contents and headers:** as the robust burst, each frame sealed under the call's data key; its
   header carries the stream offset (wire.md, OFDM data frames and the descriptor).
 - **Descriptor lost, anchor heard.** The descriptor starts a fixed time after the anchor's end
@@ -832,7 +837,7 @@ field zero means "none". The parse rule stays: unused bytes are zero.
 | ShortConnectAck | 14 of 16 | 2 | `payload_bytes` (2, the answerer's own queue) |
 | Descriptor | 15 of 16; flags bits 1-7 | 1 byte, 7 bits | none: kept spare |
 | TurnOver | 9 of 16 (no fields today) | 7 | `return_rung` (1), `grant` (1, Turn, Identify or Idle), turn and attempt identifiers (M7 proposal) |
-| Tone ACK | 32 of 32 bits | none | unchanged: nothing here needs an ACK bit |
+| Tone ACK | 32 of 32 bits | none | the frame mask's bit 0, false by definition, names the next anchor's chirp length (v3, wire.md Chirp length requests) |
 | Stream header | 8 bytes: length, CRC-32C | length bits 24-31 (`kStreamLimit` is 2^24) | the item flags and kind |
 
 None of this costs air. Every field rides in spare bytes of frames whose code length is unchanged.

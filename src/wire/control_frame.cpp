@@ -12,6 +12,7 @@
 #include <variant>
 
 #include "base/rung.hpp"
+#include "wire/byte_cursor.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::wire {
@@ -22,55 +23,8 @@ constexpr std::uint8_t kMaxDescriptorFrames = 16;
 constexpr unsigned kEpochShift = kWindowBaseBits;  // the move epoch above the window base
 constexpr std::uint8_t kMaxEpoch = kEpochs - 1;
 
-class Writer {
-   public:
-    explicit Writer(std::span<std::uint8_t> out) : out_(out) {}
-    void byte(std::uint8_t value) { out_[at_++] = value; }
-    void u16(std::uint16_t value) {
-        byte(static_cast<std::uint8_t>(value >> 8));
-        byte(static_cast<std::uint8_t>(value));
-    }
-    void station(StationHash hash) {
-        byte(static_cast<std::uint8_t>(hash.value >> 16));
-        u16(static_cast<std::uint16_t>(hash.value));
-    }
-    void callsign(const Callsign& callsign) {
-        packCallsign(callsign, out_.subspan(at_).first<kCallsignBytes>());
-        at_ += kCallsignBytes;
-    }
-
-   private:
-    std::span<std::uint8_t> out_;
-    std::size_t at_ = 0;
-};
-
-class Reader {
-   public:
-    explicit Reader(std::span<const std::uint8_t> in) : in_(in) {}
-    std::uint8_t byte() { return in_[at_++]; }
-    std::uint16_t u16() {
-        const auto high = static_cast<std::uint16_t>(byte() << 8);
-        return static_cast<std::uint16_t>(high | byte());
-    }
-    StationHash station() {
-        const std::uint32_t high = std::uint32_t{byte()} << 16;
-        return {high | u16()};
-    }
-    std::optional<Callsign> callsign() {
-        const auto field = in_.subspan(at_).first<kCallsignBytes>();
-        at_ += kCallsignBytes;
-        return unpackCallsign(field);
-    }
-    // Whether every byte after the fields read is zero.
-    bool restIsZero() const {
-        return std::all_of(in_.begin() + static_cast<std::ptrdiff_t>(at_), in_.end(),
-                           [](std::uint8_t b) { return b == 0; });
-    }
-
-   private:
-    std::span<const std::uint8_t> in_;
-    std::size_t at_ = 0;
-};
+using detail::Reader;
+using detail::Writer;
 
 std::uint8_t snrByte(float db) {
     assert(!std::isnan(db));
@@ -105,8 +59,16 @@ void packRequest(const auto& f, Writer& w) {
     w.byte(deafByte(f.deaf_after_ms));
 }
 
-void packAnswer(const auto& f, Writer& w) {
-    w.byte(rungByte(f.rung));
+// A chirp request's bit, the top of a byte whose field takes fewer bits (wire.md, Chirp length
+// requests): version 2 refused it set.
+constexpr std::uint8_t kShortBit = 0x80;
+
+std::uint8_t shortBit(bool named_short) {
+    return named_short ? kShortBit : std::uint8_t{0};
+}
+
+void packAnswer(const auto& f, Writer& w, std::uint8_t rung_flags = 0) {
+    w.byte(static_cast<std::uint8_t>(rungByte(f.rung) | rung_flags));
     w.byte(f.codewords);
     w.byte(snrByte(f.selection_snr_db));
     w.byte(static_cast<std::uint8_t>(f.channel));
@@ -126,12 +88,13 @@ void packFields(const ConnectAck& f, Writer& w) {
 
 void packFields(const ShortConnect& f, Writer& w) {
     packRequest(f, w);
-    w.byte(static_cast<std::uint8_t>(f.answer_code));
+    w.byte(static_cast<std::uint8_t>(static_cast<std::uint8_t>(f.answer_code) |
+                                     shortBit(f.reply_short)));
     w.u16(f.payload_bytes);
 }
 
 void packFields(const ShortConnectAck& f, Writer& w) {
-    packAnswer(f, w);
+    packAnswer(f, w, shortBit(f.data_short));
 }
 
 void packFields(const Ident& f, Writer& w) {
@@ -166,10 +129,13 @@ void packFields(const Empty& /*fields*/, Writer& /*w*/) {
     static_assert(std::is_empty_v<Empty>);
 }
 
-std::optional<RungCode> readRung(Reader& r) {
-    const std::uint8_t value = r.byte();
+std::optional<RungCode> rungOf(std::uint8_t value) {
     if (value > kMaxRungCode) return std::nullopt;
     return RungCode{value};
+}
+
+std::optional<RungCode> readRung(Reader& r) {
+    return rungOf(r.byte());
 }
 
 template <typename Enum>
@@ -189,8 +155,15 @@ bool readRequest(Reader& r, auto& f) {
     return true;
 }
 
-bool readAnswer(Reader& r, auto& f) {
-    const auto rung = readRung(r);
+// `named_short`: the short answer's, the rung byte's top bit (the rung takes five: bits 5 and 6
+// stay refused); the long answer has none.
+bool readAnswer(Reader& r, auto& f, bool* named_short = nullptr) {
+    std::uint8_t rung_byte = r.byte();
+    if (named_short != nullptr) {
+        *named_short = (rung_byte & kShortBit) != 0;
+        rung_byte = static_cast<std::uint8_t>(rung_byte & ~kShortBit);
+    }
+    const auto rung = rungOf(rung_byte);
     f.codewords = r.byte();
     f.selection_snr_db = snrDb(r.byte());
     const auto channel = readEnum(r, ChannelVerdict::FastFading);
@@ -221,14 +194,16 @@ std::optional<FrameBody> parseConnectAck(Reader& r) {
 std::optional<FrameBody> parseShortConnect(Reader& r) {
     ShortConnect f{0, kNoRung, 0, 0, ControlCode::Bits224};
     if (!readRequest(r, f)) return std::nullopt;
-    f.answer_code = static_cast<ControlCode>(r.byte());
+    const std::uint8_t code = r.byte();
+    f.reply_short = (code & kShortBit) != 0;
+    f.answer_code = static_cast<ControlCode>(code & ~kShortBit);
     f.payload_bytes = r.u16();
     return f;
 }
 
 std::optional<FrameBody> parseShortConnectAck(Reader& r) {
     ShortConnectAck f{};
-    if (!readAnswer(r, f)) return std::nullopt;
+    if (!readAnswer(r, f, &f.data_short)) return std::nullopt;
     return f;
 }
 

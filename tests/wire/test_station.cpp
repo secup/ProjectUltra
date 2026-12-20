@@ -74,13 +74,13 @@ ULTRA_TEST(hashesAvoidTheReservedValues) {
 ULTRA_TEST(theKeyDependsOnTheDirection) {
     const StationHash a = hashOf("VE2ABC");
     const StationHash b = hashOf("W1AW");
-    CHECK(pairKey(a, b) == 0xBF38E8E8U);
-    CHECK(pairKey(b, a) == 0x0907F1D8U);
+    CHECK(pairKey(a, b) == 0x2DEDF5DBU);
+    CHECK(pairKey(b, a) == 0xBA8D9B42U);
 }
 
 ULTRA_TEST(thePublicKeyIsTheReservedPairs) {
     // splitmix64 of kWireVersion << 48, its low 32 bits (whitening_reference.py's method).
-    CHECK(publicKey() == 0x79B18EC1U);
+    CHECK(publicKey() == 0xBAE97223U);
     CHECK(publicKey() != pairKey(hashOf("VE2ABC"), hashOf("W1AW")));
 }
 

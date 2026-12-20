@@ -31,7 +31,8 @@ enum class DriveAdvice : std::uint8_t { Hold, Up, Down, SteadyHold };
 struct AckWord {
     AckType type;
     // Cumulative (docs/design/link.md): the low 6 bits of the next seq the receiver expects, and
-    // bit i: it holds seq next + i (bit 0 never set). The word is the receiver's whole state.
+    // bit i: it holds seq next + i (bit 0 never set: next is the first seq not held, so the wire
+    // carries next_short there). The word is the receiver's whole state.
     std::uint8_t group;
     std::uint16_t frame_mask;
     RungCode rung;  // the rung the receiver commands; kNoRung keeps the current one
@@ -40,6 +41,9 @@ struct AckWord {
     // The receiver can find the next burst without its anchor (link.md, The anchor): the sender
     // may omit it. Only the latest decoded ACK's flag counts; a lost ACK keeps the anchor.
     bool anchor_optional = false;
+    // Names the next burst's anchor Short, where one is sent (a request: wire.md, Chirp length
+    // requests). It rides in the frame mask's bit 0.
+    bool next_short = false;
     friend constexpr bool operator==(const AckWord&, const AckWord&) = default;
 };
 

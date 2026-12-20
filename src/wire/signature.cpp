@@ -6,6 +6,9 @@ namespace ultra::wire {
 
 namespace {
 
+// The answer's low nibble: its top bit names frame 3's chirp Short, its codes take the rest.
+constexpr std::uint8_t kReplyShortBit = 0x8;
+
 bool unicast(StationHash station) {
     return station != kNoStation && station.value < kEveryStation.value;
 }
@@ -21,7 +24,7 @@ bool validSignature(const Signature& signature) {
     if (!unicast(signature.station) || signature.deaf_after_class > 0xF) return false;
     switch (signature.kind) {
         case SignatureKind::Call:
-            return !signature.reply_code;
+            return !signature.reply_code && !signature.reply_short;
         case SignatureKind::Answer:
             return signature.reply_code &&
                    assigned(static_cast<std::uint8_t>(*signature.reply_code));
@@ -32,7 +35,8 @@ bool validSignature(const Signature& signature) {
 std::array<std::uint8_t, kSignatureInfoBytes> packSignature(const Signature& signature) {
     assert(validSignature(signature));
     const std::uint32_t code =
-        signature.reply_code ? static_cast<std::uint32_t>(*signature.reply_code) : 0U;
+        (signature.reply_code ? static_cast<std::uint32_t>(*signature.reply_code) : 0U) |
+        (signature.reply_short ? kReplyShortBit : 0U);
     const std::uint32_t word =
         (signature.station.value << 8) | (std::uint32_t{signature.deaf_after_class} << 4) | code;
     return {static_cast<std::uint8_t>(word >> 24), static_cast<std::uint8_t>(word >> 16),
@@ -49,8 +53,10 @@ std::optional<Signature> parseSignature(std::span<const std::uint8_t, kSignature
     if (kind == SignatureKind::Call)
         return low == 0 ? std::optional(Signature{kind, station, deaf_after_class, std::nullopt})
                         : std::nullopt;
-    if (!assigned(low)) return std::nullopt;
-    return Signature{kind, station, deaf_after_class, static_cast<ControlCode>(low)};
+    const auto code = static_cast<std::uint8_t>(low & ~kReplyShortBit);
+    if (!assigned(code)) return std::nullopt;
+    return Signature{kind, station, deaf_after_class, static_cast<ControlCode>(code),
+                     (low & kReplyShortBit) != 0};
 }
 
 std::optional<Signature> openSignature(std::span<const std::uint8_t> info, SignatureKind kind) {
