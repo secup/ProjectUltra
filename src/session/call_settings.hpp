@@ -54,7 +54,7 @@ struct CallSettings {
     // A measurement override, like a forced data rung: the chirp this station names for frames 3
     // and 4 (CallControl::nameChirp), whatever rate would pick, still Full on a band without the
     // short chirp. Unset, the default: rate names them. The first DATA anchor stays rate's.
-    std::optional<sync::ChirpLength> named_chirp;
+    std::optional<sync::ChirpLength> named_chirp = std::nullopt;
 };
 
 }  // namespace ultra::session
