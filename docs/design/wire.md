@@ -58,7 +58,7 @@ Multi-byte fields are big-endian. A frame's content is whitened, then followed b
 - **Pair key:** the low 32 bits of `splitmix64Next` with the state
   `version << 48 | from << 24 | to`.
 - **The public key** seals the Ident. It is the pair key of the reserved no-station on
-  both ends, `pairKey(0, 0)` (0x79B18EC1 at version 2).
+  both ends, `pairKey(0, 0)` (0xBAE97223 at version 3, 0x79B18EC1 at version 2).
 
 The tests pin these against an independent implementation.
 
@@ -382,12 +382,14 @@ Moderate. rx's and phy's to choose.
   direction and `kWireVersion` through SplitMix64. The descriptor uses that pair key directly.
   Private controls bind it to the called callsign. DATA and ACKs further mix in the call's
   sequence and their own domain. An Ident uses the version's public key.
-- **Wire version 2** covers the M5 size announcement and stream format. Each format change
-  takes a new version (link.md, Versions). Both stations must agree even when the content
+- **Wire version 3** adds the chirp length requests (Chirp length requests, above) to version 2's
+  M5 size announcement and stream format. Each format change takes a new version (link.md,
+  Versions). Both stations must agree even when the content
   bytes have the same meaning. The CRC checks reject another version like noise, with false
   acceptance probability 2^-32 for frames and 2^-24 for the tone ACK. The short signatures
   carry no CRC, so the version check follows on ShortConnect. Independent vectors in
-  `tests/wire/whitening_reference.py` pin both versions for the refusal tests.
+  `tests/wire/whitening_reference.py` pin the current version and the one before it for the
+  refusal tests.
 - **One information-block layout** for every coded frame, and one whitening rule.
 - **Distinct frames are far apart on the air.** Whitening, the CRC and the code are linear, so
   under one fixed stream two frames of equal payload differing in a few bits (seqs a and a+1, a

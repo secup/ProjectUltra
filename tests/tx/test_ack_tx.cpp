@@ -30,10 +30,11 @@ constexpr std::uint32_t kKey = 0x5EA1ED42U;
 
 constexpr wire::AckWord kWord{.type = wire::AckType::Ack,
                               .group = 37,
-                              .frame_mask = 0x0B05,
+                              .frame_mask = 0x0B04,
                               .rung = RungCode{2},
                               .drive = wire::DriveAdvice::Down,
-                              .move_epoch = 3};
+                              .move_epoch = 3,
+                              .next_short = true};
 
 std::vector<dsp::Complex> analyticOf(std::vector<float> audio, std::size_t& delay) {
     dsp::AnalyticFilter filter({.transition_hz = 100.0, .stopband_db = 60.0}, kSampleRateHz);

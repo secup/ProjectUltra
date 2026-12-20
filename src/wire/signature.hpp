@@ -6,7 +6,7 @@
 // (fec's signature codes) is the whole protection, and a receiver accepts one only with the hash
 // it expects pinned. Info: 4 bytes, MSB-first; the hash first, so it can be pinned.
 //   call:   hash (24) | deaf-after class (4) | 0 (4, unsent: RS(14, 7) carries 7 symbols)
-//   answer: hash (24) | deaf-after class (4) | ControlCode (4)
+//   answer: hash (24) | deaf-after class (4) | frame 3's chirp Short (1) | ControlCode (3)
 
 #include <array>
 #include <cstddef>
@@ -28,6 +28,8 @@ struct Signature {
     StationHash station;                    // the call's callee; the answer's sender
     std::uint8_t deaf_after_class;          // deafAfterClass of the sender's announced deaf-after
     std::optional<ControlCode> reply_code;  // the answer's: frame 3's code; a call has none
+    // The answer's: it names frame 3's chirp Short (a request; wire.md, Chirp length requests).
+    bool reply_short = false;
 };
 
 // A deaf-after class's upper bound: what a receiver of the class waits for.
@@ -36,7 +38,8 @@ constexpr std::uint16_t deafAfterClassMs(std::uint8_t deaf_after_class) {
 }
 
 // Whether a sender could key it: a known kind, a unicast station (1 to 0xFFFFFE), a class of 0
-// to 15, and a reply code on an answer only, an assigned one (1 or 2).
+// to 15, and a reply code and a Short request on an answer only, the code an assigned one (1 or
+// 2).
 bool validSignature(const Signature& signature);
 
 // The info a signature carries. Only for a valid one (asserted).
