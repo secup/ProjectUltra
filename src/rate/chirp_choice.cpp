@@ -3,19 +3,21 @@
 #include <cmath>
 #include <cstddef>
 
+#include "rx/frame_span.hpp"
+
 namespace ultra::rate {
 
 namespace {
 
-const ShortChirpLoss* measured(Modulation next) {
+const ShortChirpLoss* measured(const rx::RobustShape& next) {
     for (const ShortChirpLoss& loss : kShortChirpLosses)
-        if (loss.modulation == next) return &loss;
+        if (rx::sameShape(loss.shape, next)) return &loss;
     return nullptr;
 }
 
 }  // namespace
 
-double shortChirpExtraMiss(Modulation next, double reading_db) {
+double shortChirpExtraMiss(const rx::RobustShape& next, double reading_db) {
     const ShortChirpLoss* loss = measured(next);
     if (!loss) return 1.0;
     const auto& table = loss->table;
@@ -30,9 +32,10 @@ double shortChirpExtraMiss(Modulation next, double reading_db) {
     return low.share + t * (high.share - low.share);
 }
 
-bool shortChirpPays(Modulation next, double reading_db, double retry_s, double saved_s) {
-    // Not measured (the modulation, a reading below its table, or none): the full chirp, whatever
-    // a retry costs.
+bool shortChirpPays(const rx::RobustShape& next, double reading_db, double retry_s,
+                    double saved_s) {
+    // Not measured (the shape, a reading below its table, or none): the full chirp, whatever a
+    // retry costs.
     const ShortChirpLoss* loss = measured(next);
     if (!loss || !(reading_db >= loss->table.front().reading_db)) return false;
     return shortChirpExtraMiss(next, reading_db) * retry_s < saved_s;

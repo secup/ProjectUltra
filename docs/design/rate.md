@@ -408,21 +408,22 @@ The short-call study checks this choice separately from the first DATA rung.
 ## Short chirps
 
 In `rate/chirp_choice.hpp`, `shortChirpPays(next, reading_db, retry_s, saved_s)` decides whether
-a station names the short chirp for its peer's next frame, of modulation `next` (sync.md, Short
-chirps). The reading is the station's own of that peer (rx's `FrameEvidence::channel_snr_db` of
+a station names the short chirp for its peer's next frame, of shape `next` (its modulation and
+code, rx's `RobustShape`; sync.md, Short chirps). The reading is the station's own of that peer (rx's `FrameEvidence::channel_snr_db` of
 its last frame): the SNR the next frame's chirp is detected at, on the path it takes, so no
 reciprocity margin enters. The short chirp pays when the frames it is missed on beyond the full
 chirp's cost less in expected retries than the airtime it saves:
 `extra_miss(next, reading) * retry_s < saved_s`.
-- `kShortChirpLosses` is the measurement, one table per modulation measured: the frames the
+- `kShortChirpLosses` is the measurement, one row per frame shape measured: the frames the
   short chirp loses that the full one delivers, robust_fer's paired `--chirp` arms through the
   station's receiver (tools.md), 200 seeds a point from 92001, dial 7.3 Hz, the short chirp read
   at a prior on the simulator's true offset (its bound the full chirp's phantom bound plus 10 s
-  of drift). Spread's: rungs 1 and 2, whose frames the full chirp delivers at every point, give
+  of drift). Spread's DATA frames (`kSpreadDataExtraMiss`, the rows of rungs 1 and 2): rungs 1
+  and 2, whose frames the full chirp delivers at every point, give
   the chirp's own loss; the worst channel at each SNR: 17.5 % at -6 dB (Good; Moderate 13 %, Poor
   14 %), 5 % at -3, 1 % at 0, 0.5 % at +3. Linear between points, the last share held above them;
-  below -6 dB (not measured), without a reading, or for a modulation with no table, the full
-  chirp whatever a retry costs.
+  below -6 dB (not measured), without a reading, or for a shape with no row, the full chirp
+  whatever a retry costs.
 - Spread's table holds across the prior's bound. The station centres the prior on its peer's
   last decoded frame (rx's `cfo_hz`: the chirp's reading plus what the demodulator removed) and
   bounds it by that frame's read span plus the dial's drift since: 5.3 Hz after a full chirp's
@@ -439,6 +440,13 @@ chirp's cost less in expected retries than the airtime it saves:
   the span its source was searched over, not that frame's error, so it does not keep the centre
   within 0.9 Hz (Codex on cut23): DQPSK takes the full chirp until a real prior's error is
   measured. OFDM's frames were not measured either.
+- The short call's frames 3 and 4 have no row (Codex on cut23): 16 and 24 spread blocks (160 bits
+  at 224 and 336) against the DATA frames' 80 and 160, so their lock, drift and fine-CFO grids
+  are not the measured frames', and frame 4 has known bits. A lost frame there costs the fallback
+  to the full Connect (~30 s): 2.7 % extra loss spends the 0.82 s saved. They take the full chirp
+  until measured: paired Full and Short sends of each frame at its own code, read at the previous
+  signature's real offset and reading with the call's own expectations, on fading around the
+  decision boundary.
 - A frame decoded alone was read at the CFO it reports (a CRC or a signature's code accepted it
   there). A joined decode (rx's `copies > 1`) confirms its payload but no copy's CFO, so rx
   reports its span unknown (NaN), and a short chirp named on it is read at its own reading and
