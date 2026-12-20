@@ -18,6 +18,7 @@
 #include "rate/ofdm_controller.hpp"
 #include "rx/read_budget.hpp"
 #include "session/call_control.hpp"
+#include "sync/chirp.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::engine {
@@ -130,6 +131,9 @@ struct StationSettings {
     // The operator's data rung (session::CallSettings::data_rung), kNoRung or a catalog rung: a
     // call's Connect forces it on the answerer; with kNoRung, the default, it picks on its reading.
     RungCode data_rung = kNoRung;
+    // A measurement override (session::CallSettings::named_chirp): the chirp this station names
+    // for frames 3 and 4 of a short call, whatever rate would pick. Unset, the default: rate's.
+    std::optional<sync::ChirpLength> named_chirp;
     // The lowest rung operating SNR at which a burst may drop its anchor (link.md, The anchor).
     double chirpless_floor_db = link::kChirplessFloorDb;
     // Short calls before the full Connect series (session::CallSettings::short_attempts); 0 keys

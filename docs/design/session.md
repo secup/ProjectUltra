@@ -356,6 +356,12 @@ request is Full). The sender keys the named length
 `shortChirpPrior`), its Full detector always. A lost frame 3 or 4 is never resent: the full
 Connect series follows, all Full.
 
+A measurement override, like a forced data rung (`CallSettings::named_chirp`, the engine's
+`StationSettings::named_chirp`, unset by default): set, the station names frames 3 and 4 the given
+chirp whatever rate would pick, still Full on a band without the short chirp (`requested`). It is
+for measuring frames 3 and 4 behind each chirp on station pairs, not for operation; the first
+DATA anchor stays rate's.
+
 **The first DATA burst's anchor** is named the same way, by the answerer in its ShortConnectAck
 (`data_short`, `CallControl::nameDataChirp`): on frame 3's reading, for the first rung's frame
 shape (`rx::robustDataShape`, an OFDM rung's modulation and data code; rate has measured the

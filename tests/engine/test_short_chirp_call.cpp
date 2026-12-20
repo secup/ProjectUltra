@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "base/sample_time.hpp"
@@ -54,11 +55,16 @@ void connectShort(Station& a, Station& b, const StationSettings& callee, double 
     CHECK(b.connected.size() == 1 && b.connected.front().short_call);
 }
 
-void checkCall(double level, sync::ChirpLength named) {
+// A short call at `level` whose frames 3 and 4 both ends heard behind `named`; `forced` sets both
+// stations' measurement override (StationSettings::named_chirp).
+void checkCall(double level, sync::ChirpLength named,
+               std::optional<sync::ChirpLength> forced = std::nullopt) {
     auto caller = settingsFor("VE2ABC", 1);
     auto callee = settingsFor("W1AW", 2);
     caller.short_attempts = 1;
     callee.short_attempts = 1;
+    caller.named_chirp = forced;
+    callee.named_chirp = forced;
     Station a{caller};
     Station b{callee};
     connectShort(a, b, callee, level);
@@ -122,6 +128,14 @@ ULTRA_TEST(theFirstDataBurstFollowsTheNameAndTheRestGoFull) {
 ULTRA_TEST(frames3And4GoFullAtEveryLevelUntilMeasured) {
     checkCall(kQuiet, sync::ChirpLength::Full);
     checkCall(weakLevel(), sync::ChirpLength::Full);
+}
+
+// The measurement override carries through the engine: forced Short, frames 3 and 4 go Short and
+// each receiver finds them with its Short detector at the prior it built from the signature it
+// heard (namedChirpPrior); forced Full, they go Full.
+ULTRA_TEST(theNamedChirpOverrideReachesFrames3And4OverTheAir) {
+    checkCall(kQuiet, sync::ChirpLength::Short, sync::ChirpLength::Short);
+    checkCall(kQuiet, sync::ChirpLength::Full, sync::ChirpLength::Full);
 }
 
 }  // namespace ultra::engine
