@@ -15,6 +15,7 @@
 #include "phy/ofdm.hpp"
 #include "rx/robust_receiver.hpp"
 #include "rx/rx_event.hpp"
+#include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "wire/reply_timing.hpp"
 
@@ -49,8 +50,11 @@ std::size_t dataBlockBytes(Band band, RungCode rung);
 // chirp, every member, peak control's tail (tx::robustBurstSamples of rx::robustDataShape); OFDM,
 // tx::ofdmBurstLayout's total (the band filter's precursor, the anchor unless not `anchored`, the
 // members, its tail). Unanchored, an OFDM burst is that much shorter (S7, link.md, The anchor);
-// every window and reservation sizes the anchored burst.
-SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members, bool anchored);
+// `chirp` is its chirp's length (an OFDM burst's anchor, a robust burst's head): the length the
+// job rendered (tx::TxJob::chirp). Every window and reservation sizes the Full anchored burst, the
+// longest.
+SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members, bool anchored,
+                            sync::ChirpLength chirp = sync::ChirpLength::Full);
 inline SampleTime dataBurstSamples(Band band, RungCode rung, std::size_t members) {
     return dataBurstSamples(band, rung, members, true);
 }

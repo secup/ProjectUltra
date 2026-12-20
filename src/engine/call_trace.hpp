@@ -11,6 +11,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/scripted_outcome.hpp"
+#include "sync/chirp.hpp"
 #include "wire/ack_word.hpp"
 
 namespace ultra::engine {
@@ -105,7 +106,10 @@ struct CallTrace {
     std::uint32_t offset = 0;  // stream-relative (the 8-byte header at 0..7)
     std::uint32_t length = 0;
     TraceDisposition disposition = TraceDisposition::None;
-    TraceAnchor anchor = TraceAnchor::None;   // DataKeyDown
+    TraceAnchor anchor = TraceAnchor::None;  // DataKeyDown
+    // DataKeyDown: its chirp's length as keyed (an OFDM anchor's, kept; a robust head's), what
+    // places its members (dataBurstSamples); never inferred from where the audio ended.
+    sync::ChirpLength chirp = sync::ChirpLength::Full;
     std::optional<ScriptedOutcome> scripted;  // a scripted wish's
     TraceRead read = TraceRead::None;         // MemberRead
     TraceKey key = TraceKey::None;            // KeyedSpan
