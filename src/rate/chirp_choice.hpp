@@ -12,8 +12,8 @@ namespace ultra::rate {
 // arms, 200 seeds a point from 92001, dial 7.3 Hz, rungs 1 and 2 (whose frames the full chirp
 // always delivers, so the loss is the chirp's), the worst of ITU Good, Moderate and Poor at each
 // SNR (Good at -6 and -3 dB, Moderate at 0, Poor at +3; docs/design/rate.md, Short chirps).
-// Indexed by the channel's SNR: a fading channel's readings average lower (the short chirp's on
-// Poor 2 dB lower still), so a lookup at a reading errs toward the full chirp. Nothing below
+// Indexed by the channel's SNR: a fading channel's readings average lower (a mean of dB), so a
+// lookup at a reading errs toward the full chirp. Nothing below
 // -6 dB was measured.
 struct ExtraMiss {
     double reading_db;

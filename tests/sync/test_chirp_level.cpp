@@ -9,6 +9,7 @@
 #include "base/sample_time.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
+#include "phy/ofdm.hpp"
 #include "sim/random.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_level.hpp"
@@ -65,6 +66,20 @@ double readingOverTruth(const ChirpGeometry& geometry, double snr_db, std::uint6
     return std::pow(10.0, (read_db - snr_db) / 10.0);
 }
 
+// Two equal paths the design delay apart (phy::kDesignDelaySamples, 2 ms: ITU Poor's), the second
+// at a phase drawn from `seed`, `power` between them, in complex white noise of kNoiseSigma.
+std::vector<dsp::Complex> twoPaths(const ChirpGeometry& geometry, double power,
+                                   std::uint64_t seed) {
+    std::vector<dsp::Complex> analytic = received(geometry, power / 2.0, kNoiseSigma, seed);
+    const std::vector<dsp::Complex> echo = received(geometry, power / 2.0, 0.0, seed);
+    sim::Random random(seed + 7919);
+    const std::complex<double> turn = std::polar(1.0, 2.0 * std::numbers::pi * random.uniform());
+    const std::size_t delay = phy::kDesignDelaySamples;
+    for (std::size_t n = delay; n < analytic.size(); ++n)
+        analytic[n] += dsp::Complex(std::complex<double>(echo[n - delay]) * turn);
+    return analytic;
+}
+
 // 200 readings of `geometry` at `snr_db`: their spread is the law's within the sampling error (5 %,
 // so 20 % is four of it), and they have no bias.
 void checkReadingLaw(const ChirpGeometry& geometry, double snr_db, std::uint64_t& seed,
@@ -97,6 +112,38 @@ ULTRA_TEST(theSnrReadingSpreadsAsItsLaw) {
             checkReadingLaw(*geometry, snr_db, seed);
         checkReadingLaw(*geometry, 0.0, seed, ChirpOrder::DownUp);
     }
+}
+
+// A channel of two equal paths the design delay apart reads its whole power on either chirp, 40
+// phases at 20 dB within 0.5 dB on the mean: each projection block is short enough that the late
+// path's offset (the sweep's rate times the delay: 9.6 Hz on the full chirp, 38.4 Hz on the
+// short one) keeps most of its power (the short chirp read 2.8 dB low in 1024-sample blocks).
+ULTRA_TEST(aPathAtTheDesignDelayReadsOnEitherChirp) {
+    constexpr double kSnrDb = 20.0;
+    constexpr int kPhases = 40;
+    const double noise_power = kNoiseSigma * kNoiseSigma;
+    const double power =
+        std::pow(10.0, kSnrDb / 10.0) * noise_power * kSnrNoiseBandwidthHz / kSampleRateHz;
+    for (const ChirpGeometry* geometry : {&kWideChirp, &kWideShortChirp}) {
+        double sum = 0.0;
+        for (int k = 0; k < kPhases; ++k) {
+            const std::uint64_t seed = 500 + static_cast<std::uint64_t>(k);
+            const double read_db =
+                chirpChannelSnrDb(twoPaths(*geometry, power, seed), kPlace, *geometry);
+            sum += std::pow(10.0, (read_db - kSnrDb) / 10.0);
+        }
+        const double mean_db = 10.0 * std::log10(sum / kPhases);
+        CHECK(mean_db > -0.5 && mean_db < 0.5);
+    }
+}
+
+// The projection block follows the sweep's rate: the full wideband chirp's 1024 samples, a quarter
+// of them on the short chirp (four times the rate), the 500 Hz chirp at the cap (its slower sweep
+// would allow more than its coherence does).
+ULTRA_TEST(theProjectionBlockFollowsTheSweepRate) {
+    CHECK(chirpProjectionSamples(kWideChirp) == 1024);
+    CHECK(chirpProjectionSamples(kWideShortChirp) == 256);
+    CHECK(chirpProjectionSamples(kNarrowChirp) == 1024);
 }
 
 // Every chirp's gaps hold the noise reading's block between their guards: a gap too short for

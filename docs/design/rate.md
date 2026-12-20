@@ -425,8 +425,8 @@ expected retries than the airtime it saves: `extra_miss(reading) * retry_s < sav
   held above them; below -6 dB (not measured) or without a reading, the full chirp whatever a
   retry costs.
 - The table is indexed by the channel's SNR. Readings on fading average lower (a mean of dB:
-  the full chirp's 0.7-1.7 dB under the dial), and the short chirp's on Poor 1.7-2 dB lower
-  again (sync.md, Open), so a lookup at the station's reading errs toward the full chirp.
+  0.7-1.7 dB under the dial on either chirp, sync.md, Short chirps), so a lookup at the station's
+  reading errs toward the full chirp.
 - The caller supplies the costs: `retry_s` what a missed frame costs the call (the sender's wait
   and the full resend, session's timing), `saved_s` the full chirp's airtime less the short
   one's (0.82 s wideband, sync's geometries). At 10 s a retry the short chirp pays from
