@@ -919,9 +919,21 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   names it when it sends the frame that names it, before any reply. Every frame's evidence says
   which chirp headed it (`FrameEvidence::chirp_length`): a request for Short may be answered by a
   Full retry.
-- Open: the OFDM anchor's window placement at a 17-sample bias and 32-sample spread (phy), robust
-  frames certifying the tracker (their residual CFO has no sigma yet, so a robust decode never
-  certifies), and the 500 Hz chirp measured the same way.
+- **Measured at 64 ms gaps** (chirp_probe, the same 200 seeds): found 173 / 193 / 195 / 199 on
+  Good at -6 / -3 / 0 / +3 dB, 169 / 187 / 196 / 200 on Moderate, 156 / 187 / 195 / 197 on Poor
+  (25 ms: 174 / 194 / 196 / 199 and 158 / 188 / 194 / 197); Poor at +3: lock mean 18.2, spread
+  30.4 samples, CFO 8.9 Hz rms. The frames behind it, through the station's receiver: rate.md,
+  Short chirps.
+- Open: the short chirp's channel SNR reads 1.7-2 dB under the full one's on Poor (robust_fer,
+  both arms' readings on the same seeds; 0.2-0.9 dB either way on Good). Its sweep is four times
+  as fast, so a path 2 ms late lands 38 Hz off within a 1024-sample block (the full chirp's
+  10 Hz keeps 94 % of its power) and most of it leaves the projection. The block should follow
+  the sweep rate: the full chirp's 1024 samples times the full rate over the chirp's, at most
+  1024 (a block short against the coherence time), so 256 for the short chirp and the full and
+  500 Hz chirps unchanged. Also open: the OFDM anchor's window placement at the short lock (an
+  18-sample bias and 30-sample spread on Poor), robust frames certifying the tracker (their
+  residual CFO has no sigma yet, so a robust decode never certifies), and the 500 Hz chirp
+  measured the same way.
 
 ### First arrival for OFDM (proposal, no receiver change)
 

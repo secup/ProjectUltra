@@ -7,20 +7,23 @@
 
 namespace ultra::rate {
 
-// The frames a wideband short chirp is missed on beyond the full chirp's, by the receiver's
-// reading of the sender on the one SNR scale (PEP over the noise in 3 kHz): chirp_probe, 200
-// paired seeds a point, dial 7.3 Hz, each channel's short against its own full chirp, the worst
-// of ITU Good, Moderate and Poor at each reading (Poor at every one: short found 158 / 188 / 194
-// / 197 of 200, full 199 / 200 / 200 / 200). Nothing below -6 dB was measured.
+// The frames a wideband short chirp loses that the full chirp delivers, by the receiver's reading
+// of the sender on the one SNR scale (PEP over the noise in 3 kHz): robust_fer's paired --chirp
+// arms, 200 seeds a point from 92001, dial 7.3 Hz, rungs 1 and 2 (whose frames the full chirp
+// always delivers, so the loss is the chirp's), the worst of ITU Good, Moderate and Poor at each
+// SNR (Good at -6 and -3 dB, Moderate at 0, Poor at +3; docs/design/rate.md, Short chirps).
+// Indexed by the channel's SNR: a fading channel's readings average lower (the short chirp's on
+// Poor 2 dB lower still), so a lookup at a reading errs toward the full chirp. Nothing below
+// -6 dB was measured.
 struct ExtraMiss {
     double reading_db;
     double share;
 };
 inline constexpr std::array<ExtraMiss, 4> kShortChirpExtraMiss{{
-    {.reading_db = -6.0, .share = 0.205},
-    {.reading_db = -3.0, .share = 0.06},
-    {.reading_db = 0.0, .share = 0.03},
-    {.reading_db = 3.0, .share = 0.015},
+    {.reading_db = -6.0, .share = 0.175},
+    {.reading_db = -3.0, .share = 0.05},
+    {.reading_db = 0.0, .share = 0.01},
+    {.reading_db = 3.0, .share = 0.005},
 }};
 
 // kShortChirpExtraMiss at `reading_db`: linear between its points, its last share above them, and

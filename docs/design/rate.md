@@ -413,16 +413,24 @@ the station's own of that peer (rx's `FrameEvidence::channel_snr_db` of its last
 the next frame's chirp is detected at, on the path it takes, so no reciprocity margin enters.
 The short chirp pays when the frames it is missed on beyond the full chirp's cost less in
 expected retries than the airtime it saves: `extra_miss(reading) * retry_s < saved_s`.
-- `kShortChirpExtraMiss` is the measurement: chirp_probe, 200 paired seeds a point, the worst of
-  ITU Good, Moderate and Poor at each reading, each channel's short chirp against its own full
-  one (Poor at every one): 20.5 % at -6 dB, 6 % at -3, 3 % at 0, 1.5 % at +3. Linear between
-  points, the last share held above them; below -6 dB (not measured) or without a reading, the
-  full chirp whatever a retry costs. Detector misses only: robust_fer's `--chirp` arms measure
-  every frame the short chirp loses (tools.md) and replace it.
+- `kShortChirpExtraMiss` is the measurement: the frames the short chirp loses that the full one
+  delivers, robust_fer's paired `--chirp` arms through the station's receiver (tools.md), 200
+  seeds a point from 92001, dial 7.3 Hz. Rungs 1 and 2, whose frames the full chirp delivers at
+  every point, give the chirp's own loss; the worst channel at each SNR: 17.5 % at -6 dB (Good;
+  Moderate 13 %, Poor 14 %), 5 % at -3, 1 % at 0, 0.5 % at +3. Rung 3 (DQPSK R1/4) loses its
+  frames to the channel either way, and its differences are inside their paired noise (-5 to
+  +3.5 %). The detector alone (chirp_probe, Poor against Poor) misses 20.5 / 6 / 3 / 1.5 %: the
+  receiver, reading the short chirp at the call's prior, finds a little more than the bare
+  detector, and the lock and CFO cost nothing measurable. Linear between points, the last share
+  held above them; below -6 dB (not measured) or without a reading, the full chirp whatever a
+  retry costs.
+- The table is indexed by the channel's SNR. Readings on fading average lower (a mean of dB:
+  the full chirp's 0.7-1.7 dB under the dial), and the short chirp's on Poor 1.7-2 dB lower
+  again (sync.md, Open), so a lookup at the station's reading errs toward the full chirp.
 - The caller supplies the costs: `retry_s` what a missed frame costs the call (the sender's wait
   and the full resend, session's timing), `saved_s` the full chirp's airtime less the short
   one's (0.82 s wideband, sync's geometries). At 10 s a retry the short chirp pays from
-  -3.5 dB.
+  -3.8 dB.
 - A reading's age does not enter: the table's readings are mean SNRs over fading, and every
   naming site reads a frame of the same call. A reading from an earlier call is no reading.
 
