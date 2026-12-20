@@ -486,6 +486,11 @@ tone ACK is the same word. What differs follows from two facts of the OFDM frame
   the floor guessed. The anchor costs 1.2 s, 6 % of a full wideband burst. A burst without it
   is timed from where its anchor would have started (its descriptor's first sample less the
   anchor), so every length and window keeps its anchored form.
+- **The anchor's length** (version 3, wire.md Chirp length requests): the ACK's bit 6 names it, by
+  the receiver's own reading of the sender (rate). The sender sends the Short anchor iff the ACK
+  it applied named it and the burst is no RTO resend nor the first burst after a failed round;
+  every other anchor is Full. The receiver searches the Short anchor only in the window its ACK
+  named Short, the Full one in every window.
 - **Contents and headers:** as the robust burst, each frame sealed under the call's data key; its
   header carries the stream offset (wire.md, OFDM data frames and the descriptor).
 - **Descriptor lost, anchor heard.** The descriptor starts a fixed time after the anchor's end

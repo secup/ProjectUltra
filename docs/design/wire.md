@@ -257,6 +257,36 @@ alone guards it. Up to 16 decoder iterations each test the check: 16 x 2^-24 = 9
 under the 1e-5 asked of it; CRC-16 would give 2.4e-4 (rx.md measures the sync and the per-try
 pass rate).
 
+### Chirp length requests (agreed with Mac 2026-12-20, version 3; not yet built)
+
+The station that will receive a frame names the length of its chirp (`sync::ChirpLength`, sync.md
+Short chirps), as it already names the frame's code or rung: its own reading of that sender, on
+the path the frame takes, decides (rate's verdict on the reading and its age). One bit per naming
+site, each in a field that every version-2 parser refuses when set, so a receiver from before the
+bump fails closed. The bump to `kWireVersion` 3 changes every pair key, the public key with them.
+
+| Site | Bit | Names the chirp of |
+| --- | --- | --- |
+| Answer signature | the `ControlCode` nibble's bit 3 (its codes are 1 and 2) | frame 3, the ShortConnect |
+| ShortConnect | byte 13 bit 7 (the reply code's high bits) | frame 4, the ShortConnectAck |
+| ShortConnectAck | byte 14 bit 0 (zero padding today) | the first DATA burst's anchor |
+| Tone ACK | word bit 6, the frame mask's bit 0 | the next burst's anchor |
+
+- **A request, never a promise.** A sender on its retry, timeout or RTO path sends the Full chirp
+  whatever was named (session.md), and a receiver keeps its Full detector running in every window:
+  only the Short detector is limited to windows its own station named Short.
+- **The tone ACK's mask.** Bit 0 meant "holds seq next", false by definition (next is the first seq
+  not held), so link refused it and it never reached the air. The mask now covers next + 1 ..
+  next + 15 in bits 1-15: a window of at most 16 frames, which `link::kMaxWindow` (16) meets and
+  a static assertion pins. `anchor_optional` (bit 27) keeps its meaning; the bit names the anchor's
+  length only when an anchor is sent.
+- **The frame 2 chirp** stays Full in this slice: the call signature has no sent spare bit (its
+  last nibble is unsent, RS(14, 7)), and naming it needs a per-peer reading store first. Then it
+  takes the signature's 8th symbol (a joint change with fec and the detector's report lag), never a
+  coarser deaf-after class.
+- **Known bits.** The short answer's flag is not known to the caller: `knownShortConnectAck` drops
+  byte 14 bit 0 from its mask (87 bits).
+
 ## OFDM data frames and the descriptor (M5, agreed with Mac 2026-12-13; measurements pending)
 
 **Data header.** An OFDM rung change or a crossing re-cuts only the unacknowledged bytes
