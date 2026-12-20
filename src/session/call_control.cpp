@@ -243,39 +243,6 @@ void CallControl::queueAck() {
     queue(ControlJob::ConnectAck, {ack}, peer_free_at_);
 }
 
-void CallControl::waitForCrossedAnswer(const Heard& heard) {
-    if (short_ != ShortStep::None) {
-        leaveReplyTurn();
-        const auto bytes = stream_bytes_;
-        endExchange();  // revoke queued short jobs and retire their playout reports
-        stream_bytes_ = bytes;
-        drawSeq();
-    }
-    notePeer(heard, std::get<wire::Connect>(heard.frame.body).deaf_after_ms);
-    retry_at_.reset();
-    // An untaken Connect never reached the air: it gives its attempt back.
-    const std::size_t untaken = std::erase_if(jobs_, [this](const Queued& q) {
-        return q.kind == ControlJob::Connect && q.exchange == exchange_;
-    });
-    attempt_ -= static_cast<int>(untaken);
-    // The lower hash answers right after its own Connect if it heard ours; one it started later
-    // than an answer could never heard ours. Ours goes again once it hears again, if attempts
-    // allow; else wait for its answer from the end of the Connect heard, with no retry before.
-    // Ours taken but not yet reported is on the air, after the heard one began (the peer may be
-    // answering it): its report sets the deadline from its end, and none may run out before.
-    if (onAir(ControlJob::Connect)) {
-        deadline_.reset();
-        return;
-    }
-    const bool could_have_heard =
-        connect_end_ &&
-        heard.start <= *connect_end_ + kReplyGuard + settings_.reply_slack + link::kRoundTrip;
-    deadline_ = heard.start + heard.samples + kReplyGuard + settings_.reply_slack;
-    if (could_have_heard || attempt_ >= settings_.attempts) return;
-    deadline_.reset();
-    sendConnect(peer_free_at_);
-}
-
 bool CallControl::onAir(ControlJob kind) const {
     return std::any_of(taken_.begin(), taken_.end(), [this, kind](const Taken& t) {
         return t.kind == kind && t.exchange == exchange_;

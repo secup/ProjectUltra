@@ -96,7 +96,9 @@ ULTRA_TEST(aCrossedAnswerKeepsTheFullReplyAllowance) {
         lower.control.heard(heardOf(crossing));
         const auto job = lower.control.nextJob();
         CHECK(job && job->kind == (blocked ? ControlJob::Connect : ControlJob::ConnectAck));
-        CHECK(lower.control.nextJobAt() == (blocked ? due + 1 : due));
+        // Withheld, the lower's Connect waits past the higher's could-have-heard envelope.
+        const SampleTime envelope = kReplyGuard + kReplySlack + link::kRoundTrip;
+        CHECK(lower.control.nextJobAt() == (blocked ? crossing.end + envelope + kReplyGuard : due));
         const auto next = lower.transmit(crossing.end, higher.hash);
         CHECK(next && next->decoded);
         if (!next || !next->decoded) continue;
@@ -104,6 +106,20 @@ ULTRA_TEST(aCrossedAnswerKeepsTheFullReplyAllowance) {
             const auto* offer = std::get_if<wire::Connect>(&next->frame.body);
             CHECK(offer && offer->payload_bytes == 64);
             CHECK(!lower.control.takeSetup());
+            // The higher takes it as a new call: it keys its Connect again at once, which the
+            // lower, its turn now free, answers. No exchange is lost to a timeout.
+            higher.control.heard(heardOf(*next));
+            const auto again = higher.transmit(next->end, lower.hash);
+            CHECK(again && std::holds_alternative<wire::Connect>(again->frame.body));
+            CHECK(again && again->start <= link::replyNotBefore(next->end, kDeafAfter));
+            if (!again) continue;
+            lower.control.heard(heardOf(*again));
+            const auto ack = lower.transmit(again->end, higher.hash);
+            CHECK(ack && std::holds_alternative<wire::ConnectAck>(ack->frame.body));
+            if (!ack) continue;
+            higher.control.heard(heardOf(*ack));
+            CHECK(higher.control.state() == CallState::Connected);
+            CHECK(lower.control.state() == CallState::Connected);
         } else {
             higher.control.heard(heardOf(*next));
             CHECK(higher.control.state() == CallState::Connected);
