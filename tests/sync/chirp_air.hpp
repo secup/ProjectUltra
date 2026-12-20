@@ -30,12 +30,15 @@ struct Air {
     std::uint64_t seed = 1;
     ChirpOrder order = ChirpOrder::UpDown;
     const ChirpGeometry* geometry = &kWideChirp;
+    // The quiet after the chirp: enough for the wideband detector to report it, or as long as a
+    // slower one needs (its reportLag() past the chirp's start, plus one).
+    SampleTime quiet_samples = static_cast<SampleTime>(2.0 * kSampleRateHz);
 };
 
 inline constexpr std::array<ChirpOrder, 2> kOrders{ChirpOrder::UpDown, ChirpOrder::DownUp};
 
-// A dual chirp kLead samples into the stream, through a simulated path and receiver, then enough
-// quiet for the detector to report it.
+// A dual chirp kLead samples into the stream, through a simulated path and receiver, then
+// air.quiet_samples of quiet.
 inline std::vector<float> received(const Air& air) {
     std::vector<std::complex<double>> analytic(static_cast<std::size_t>(kLead));
     const bool up_first = air.order == ChirpOrder::UpDown;
@@ -45,7 +48,7 @@ inline std::vector<float> received(const Air& air) {
         analytic.resize(analytic.size() +
                         static_cast<std::size_t>(samplesFromSeconds(air.geometry->gap_s)));
     }
-    analytic.resize(analytic.size() + static_cast<std::size_t>(2.0 * kSampleRateHz));
+    analytic.resize(analytic.size() + static_cast<std::size_t>(air.quiet_samples));
     const sim::Random random(air.seed);
     sim::PathConfig path_config;
     path_config.gain = sim::pathGainForSnr(air.snr_db, kAmplitude, kNoiseSigma);
