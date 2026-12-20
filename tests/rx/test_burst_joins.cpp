@@ -109,11 +109,13 @@ void checkEveryLostMemberJoins(const Received& received, const Transmission& sen
     for (std::size_t k = 0; k < kWindow; ++k) {
         const RxEvent& copy = received.events[kWindow + k];
         if (decodedAs(received.events[k], sent, 1)) {
+            CHECK(std::isfinite(received.events[k].evidence.cfo_span_hz));
             ++alone;
             refused_copies += copy.kind == RxEventKind::FrameFailed ? 1 : 0;
             continue;
         }
         CHECK(decodedAs(copy, sent, 2));
+        CHECK(std::isnan(copy.evidence.cfo_span_hz));  // the sum confirms no copy's CFO
     }
     CHECK(alone < kWindow);
     CHECK(received.held >= refused_copies && received.held <= refused_copies + kWindow - alone);

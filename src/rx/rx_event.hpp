@@ -60,7 +60,8 @@ struct FrameEvidence {
     // How far the CFO the frame was read at may lie from the sender's: the span its read searched
     // (its chirp's phantom bound, a short chirp's prior bound, an OFDM burst's prior bound). A
     // station naming a short chirp reads the next one at cfo_hz within this, grown by the dial's
-    // drift since (sync::kDialDriftHzPerS). NaN when unknown.
+    // drift since (sync::kDialDriftHzPerS). NaN when unknown: a joined decode's (copies > 1), whose
+    // sum confirms the payload but no copy's CFO.
     double cfo_span_hz = std::numeric_limits<double>::quiet_NaN();
 };
 
