@@ -22,9 +22,8 @@ using namespace harness;
 namespace {
 
 constexpr double kStrongDb = 20.0;
-// Below every point rate measured the short chirp at (rate::kShortChirpLosses: the lowest is
-// frames 3 and 4's 336-bit row at -9 dB).
-constexpr double kWeakDb = -12.0;
+// Below every point rate measured the short chirp at (rate::kShortChirpExtraMiss).
+constexpr double kWeakDb = -9.0;
 
 // A frame's airtime from its first sample to its end: what its chirp sets.
 SampleTime frameSamples(const OnAir& air) {
@@ -119,28 +118,20 @@ ULTRA_TEST(aFullConnectsFirstAnchorIsFull) {
     CHECK(at_b && at_b->first_chirp == sync::ChirpLength::Full);
 }
 
-// Frames 3 and 4 at their codes' rows (rate::kShortChirpLosses): named Short on strong
-// signatures, so sent behind it and found there; Full on weak ones and without a reading. Either
-// way the connected call awaits the Full chirp.
-ULTRA_TEST(frames3And4AreNamedOnTheSignaturesReading) {
-    struct Case {
-        double snr_db;
-        sync::ChirpLength named;
-    };
-    for (const Case c :
-         {Case{kStrongDb, sync::ChirpLength::Short}, Case{kWeakDb, sync::ChirpLength::Full},
-          Case{kNoReading, sync::ChirpLength::Full}}) {
-        const bool is_short = c.named == sync::ChirpLength::Short;
+// Frames 3 and 4 have no measured row (rate::kShortChirpLosses: 16 and 24 spread blocks, not the
+// DATA frames'): this station names them Full at any reading, and awaits them Full.
+ULTRA_TEST(frames3And4AreNamedFullUntilTheirShapeIsMeasured) {
+    for (const double snr_db : {kStrongDb, kWeakDb, kNoReading}) {
         Station a = shortStation("VE2ABC", 1);
         Station b = shortStation("W1AW", 2);
-        const ShortExchange x = shortCallAt(a, b, c.snr_db);
+        const ShortExchange x = shortCallAt(a, b, snr_db);
         const auto answer = signatureOf(x.answer, wire::SignatureKind::Answer, b.hash, kFrame4);
-        CHECK(answer && answer->signature.reply_short == is_short);
+        CHECK(answer && !answer->signature.reply_short);
         CHECK(x.call.chirp == sync::ChirpLength::Full && x.answer.chirp == sync::ChirpLength::Full);
-        CHECK(x.request.decoded && x.request.chirp == c.named);
+        CHECK(x.request.decoded && x.request.chirp == sync::ChirpLength::Full);
         const auto* request = std::get_if<wire::ShortConnect>(&x.request.frame.body);
-        CHECK(request && request->reply_short == is_short);
-        CHECK(x.accept.decoded && x.accept.chirp == c.named);
+        CHECK(request && !request->reply_short);
+        CHECK(x.accept.decoded && x.accept.chirp == sync::ChirpLength::Full);
         CHECK(a.control.state() == CallState::Connected);
         CHECK(a.control.acceptanceChirp() == sync::ChirpLength::Full);
         CHECK(b.control.acceptanceChirp() == sync::ChirpLength::Full);
