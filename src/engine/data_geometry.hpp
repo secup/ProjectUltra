@@ -130,6 +130,12 @@ const tx::AckShape* unprovenAckShape(Band band, RungCode highest);
 // `acker` the ACK sender's. The burst fills the rung's window.
 SampleTime turnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
                        SampleTime acker_deaf_after);
+// A turn whose ACK the sender missed, from its burst's end: the sender keeps the bound for an ACK
+// it could not read, one started at the window's latest whose sender is deaf past its end
+// (link::afterLatestAnswer, SenderTurns::missed), then sends the full burst again behind the Full
+// anchor. What a lost first burst costs the call (session::CallSettings::first_burst_retry).
+SampleTime missedTurnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
+                             SampleTime acker_deaf_after);
 // The stream bytes in a full window divided by the turn duration in seconds. Both rate
 // controllers and the connect pick compare robust and OFDM rungs on this scale
 // (rate.md, The crossing and the connect pick).

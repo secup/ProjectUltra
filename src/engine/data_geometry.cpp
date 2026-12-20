@@ -155,6 +155,14 @@ SampleTime turnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
     return fullBurstSamples(band, rung) + std::max(acker_ready, decided);
 }
 
+SampleTime missedTurnSamples(Band band, RungCode rung, SampleTime sender_deaf_after,
+                             SampleTime acker_deaf_after) {
+    const link::ReplyWindow window = link::replyWindow(0, sender_deaf_after);
+    return link::afterLatestAnswer(window, tx::ackShapeFor(rung).rendered_samples,
+                                   acker_deaf_after) +
+           fullBurstSamples(band, rung);
+}
+
 const tx::AckShape* unprovenAckShape(Band band, RungCode highest) {
     if (highest == kNoRung) return nullptr;
     const tx::AckShape& shape = tx::ackShapeFor(highest);

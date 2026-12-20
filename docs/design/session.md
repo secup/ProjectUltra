@@ -360,7 +360,9 @@ Connect series follows, all Full.
 (`data_short`, `CallControl::nameDataChirp`): on frame 3's reading, for the first rung's frame
 shape (`rx::robustDataShape`, an OFDM rung's modulation and data code; rate has measured the
 short chirp ahead of rungs 1 and 2 only, so DQPSK and every OFDM rung take Full), and what a lost first burst costs (`CallSettings::first_burst_retry`, the engine's
-turn: link charges a burst lost whole at its window's latest, and the turn is spent again).
+`missedTurnSamples`: the sender keeps the bound for an ACK it could not read, one started at the
+window's latest whose sender is deaf past its end, `SenderTurns::missed`, then sends the full
+burst again behind the Full anchor).
 Both setups carry it (`DataSetup::first_chirp`); a full Connect's is Full. The sender keys only
 its first burst so; every later burst, a resend included, goes Full. The tone ACK names no
 anchor yet (`AckWord::next_short` stays clear): rate has no measurement for it.
