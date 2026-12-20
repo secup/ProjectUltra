@@ -10,22 +10,34 @@ void check(bool result, const char* message) {
     if (!result) throw std::logic_error(message);
 }
 
-// Independent synthetic histories, outside the study. The maximum lies one sample past D.
-// The same supported shoulder places a stand-in for two faded taps and a resolved origin for
-// the stronger one. DATA need not decode at this SNR.
-void endpoint(double gain, std::uint64_t seed, bool faded) {
+// The seeds a history is searched over. Each wire version seals the descriptor and DATA under
+// its own keys, and the symbols after the pair enter its statistic one sample past D, so which
+// seeds put the scan's maximum there moves with the version.
+constexpr std::uint64_t kSeedsTried = 64;
+
+// Independent synthetic histories, outside the study: the first seed whose one attempted pair has
+// its maximum one sample past D. The supported shoulder holds the peak to the design delay from
+// the origin. Two faded taps place the window's last start as a stand-in. The stronger one is
+// resolved inside the window, within its main lobe of the first path: at 8 dB its first arrival
+// can resolve a sample early. DATA need not decode at this SNR.
+void endpoint(double gain, bool faded) {
     const Cell cell{{7}, 8.0, 0.0, {"pin", gain, 0.636}};
-    const auto rec = record(cell, seed);
-    const auto pass = receive(cell, rec, 0);
-    check(pass.candidates.size() == 1 && pass.work.structure_reads == 1, "one attempted pair");
-    const auto& c = pass.candidates.front();
-    const auto f = rec.first + static_cast<SampleTime>(rec.filter_delay);
-    check(c.raw_peak == f + kDelay + 1 && c.peak == f + kDelay && c.origin == f &&
-              c.at_window_end == faded,
-          "supported endpoint");
-    check(c.statistic >= sync::LtsSearch(kGeometry, kWidth).threshold(), "unsupported peak");
-    const auto counts = score(rec, pass);
-    check(counts.pair_reads == 1 && counts.exact.front(), "endpoint descriptor");
+    for (std::uint64_t seed = 1; seed <= kSeedsTried; ++seed) {
+        const auto rec = record(cell, seed);
+        const auto pass = receive(cell, rec, 0);
+        check(pass.candidates.size() == 1 && pass.work.structure_reads == 1, "one attempted pair");
+        const auto& c = pass.candidates.front();
+        const auto f = rec.first + static_cast<SampleTime>(rec.filter_delay);
+        if (c.raw_peak != f + kDelay + 1) continue;
+        const bool placed = faded ? c.origin == f : c.origin <= f && f - c.origin < kLobe;
+        check(c.peak == c.origin + kDelay && c.at_window_end == faded && placed,
+              "supported endpoint");
+        check(c.statistic >= sync::LtsSearch(kGeometry, kWidth).threshold(), "unsupported peak");
+        const auto counts = score(rec, pass);
+        check(counts.pair_reads == 1 && counts.exact.front(), "endpoint descriptor");
+        return;
+    }
+    throw std::logic_error("no history with its maximum one sample past D");
 }
 
 void delivery() {
@@ -48,9 +60,9 @@ void delivery() {
 }  // namespace
 
 void selfTest() {
-    endpoint(0.0, 2, true);
-    endpoint(0.04, 2, true);
-    endpoint(0.45, 43, false);
+    endpoint(0.0, true);
+    endpoint(0.04, true);
+    endpoint(0.45, false);
     delivery();
 }
 

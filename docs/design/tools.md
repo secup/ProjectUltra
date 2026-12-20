@@ -1916,6 +1916,12 @@ or channel processing. Count missed levels, certified misses, stream stops and n
 A stop, gain change or unequal sample fails the check. The short CTest includes a separate
 raised DATA member to exercise a certified miss even when the grid has none.
 
+The self-test's shoulder endpoints take the first of seeds 1 to 64 whose pair has its maximum
+one sample past D, never a pinned seed: the symbols after the pair enter the statistic there,
+and each wire version seals them under its own keys. Faded taps must place the window's last
+start, the resolved pair an origin inside the window within the first path's main lobe (at
+8 dB it can resolve a sample early), each with the peak held to D from its origin.
+
 An example outside the study, and the positive ends followed by the early control
 
 ```
