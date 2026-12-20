@@ -3,11 +3,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 
 #include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "link/turns.hpp"
+#include "sync/chirp.hpp"
 #include "wire/station.hpp"
 
 namespace ultra::session {
@@ -49,6 +51,10 @@ struct CallSettings {
     // the ACK that never comes, then the burst again), given the caller's deaf-after: what the
     // answerer names that burst's anchor by (CallControl::nameDataChirp). Unset: the Full anchor.
     std::function<SampleTime(RungCode, SampleTime caller_deaf_after)> first_burst_retry = nullptr;
+    // A measurement override, like a forced data rung: the chirp this station names for frames 3
+    // and 4 (CallControl::nameChirp), whatever rate would pick, still Full on a band without the
+    // short chirp. Unset, the default: rate names them. The first DATA anchor stays rate's.
+    std::optional<sync::ChirpLength> named_chirp;
 };
 
 }  // namespace ultra::session

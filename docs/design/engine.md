@@ -231,7 +231,8 @@ keeps its own worst answer lateness within it. `engine::answerLateness(settings,
 capture latency, a receiver step and the analytic delay bound (2048, until rx publishes its decision
 lag), the decode bound, two periods, the PTT lead or the VOX lead-in, and output latency. It is
 asserted at the session's start, and a test holds the slowest supported station (200 ms card
-buffers each way, 2048-sample periods, a 500 ms CAT command or VOX attack) within the envelope. `StationSettings` adds `take_calls` and the run's `seed`.
+buffers each way, 2048-sample periods, a 500 ms CAT command or VOX attack) within the envelope. `StationSettings` adds `take_calls`, the run's `seed` and `named_chirp`, a measurement-only
+override of frames 3 and 4's chirp (session.md, Frames 3 and 4's chirps), unset by default.
 
 The tests run two stations over a simulated air: each card plays into it output-latency late while
 its PTT is up (VOX keys on the audio) and captures it input-latency late, its own transmission

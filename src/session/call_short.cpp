@@ -40,6 +40,7 @@ std::uint8_t CallControl::deafClass() const {
 // the full Connect series' first exchange, which gets the call where that frame would have
 // (session.md, A short call: every failed step goes to the full Connect).
 sync::ChirpLength CallControl::nameChirp(wire::ControlCode code, double reading_db) const {
+    if (settings_.named_chirp) return requested(*settings_.named_chirp == sync::ChirpLength::Short);
     const std::optional<fec::CodeSpec> spec = tx::shortCallCode(code);
     if (!spec) return sync::ChirpLength::Full;
     const SampleTime latest = link::replyWindow(0, peer_deaf_after_, settings_.reply_slack).latest;
