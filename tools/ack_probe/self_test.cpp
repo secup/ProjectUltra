@@ -89,26 +89,32 @@ std::vector<std::uint8_t> sealed(std::array<std::uint8_t, 4> content, std::uint3
 }
 
 // The estimator's seed is wire's own check: a block wire seals under a key gives that key's seed,
-// and wire accepts a block under exactly its seed.
+// wire accepts it under exactly that seed, and it opens to the word sealed. Both chirp requests:
+// the next burst's chirp rides in the mask's bit 0 (wire v3), which a held mask never sets.
 void wireChecks() {
-    const wire::AckWord word{.type = wire::AckType::Ack,
-                             .group = 5,
-                             .frame_mask = 0x0007,
-                             .rung = kNoRung,
-                             .drive = wire::DriveAdvice::Hold,
-                             .move_epoch = 1};
     std::uint64_t state = 11;
     bool all = true;
-    for (int trial = 0; trial < 100; ++trial) {
-        const auto key = static_cast<std::uint32_t>(splitmix64Next(state));
-        const std::array<std::uint8_t, wire::kAckBlockBytes> block = wire::sealAck(word, key);
-        const std::uint32_t seed = acceptingSeed(block);
-        const std::uint32_t other = seed ^ (1U << (trial % 24));
-        all = all && seed == (key & 0xFFFFFFU) && wire::ackAccepts(block, &seed) &&
-              !wire::ackAccepts(block, &other);
+    for (const bool next_short : {false, true}) {
+        const wire::AckWord word{.type = wire::AckType::Ack,
+                                 .group = 5,
+                                 .frame_mask = 0x0006,
+                                 .rung = kNoRung,
+                                 .drive = wire::DriveAdvice::Hold,
+                                 .move_epoch = 1,
+                                 .next_short = next_short};
+        for (int trial = 0; trial < 100; ++trial) {
+            const auto key = static_cast<std::uint32_t>(splitmix64Next(state));
+            const std::array<std::uint8_t, wire::kAckBlockBytes> block = wire::sealAck(word, key);
+            const std::uint32_t seed = acceptingSeed(block);
+            const std::uint32_t other = seed ^ (1U << (trial % 24));
+            const std::optional<wire::AckWord> opened = wire::openAck(block);
+            all = all && seed == (key & 0xFFFFFFU) && wire::ackAccepts(block, &seed) &&
+                  !wire::ackAccepts(block, &other) && opened == word;
+        }
     }
     check(all,
-          "the seed of a block wire sealed is its key's, and wire accepts it under that alone");
+          "the seed of a block wire sealed is its key's, wire accepts it under that alone, and it "
+          "opens to the word sealed");
 }
 
 // Distinct seeds counted against every key of an 8-bit space.
