@@ -23,8 +23,9 @@ constexpr std::uint32_t kCrc24Polynomial = 0x864CFBU;
 constexpr std::uint32_t kCrc24Initial = 0xB704CEU;
 constexpr std::uint32_t kCrc24Mask = 0xFFFFFFU;
 
-// The content word, LSB-first: group 0-5, frame mask 6-21, type 22, rung 23-26, anchor optional
-// 27, drive 28-29, move epoch 30-31. Stored big-endian.
+// The content word, LSB-first: group 0-5, frame mask 6-21 (bit 6, the mask's bit 0: the next
+// anchor's Short request), type 22, rung 23-26, anchor optional 27, drive 28-29, move epoch 30-31.
+// Stored big-endian.
 constexpr int kMaskShift = 6;
 constexpr int kTypeShift = 22;
 constexpr int kRungShift = 23;
@@ -39,7 +40,9 @@ static_assert(std::ranges::all_of(kRungs, [](const Rung& rung) {
 
 std::uint32_t packWord(const AckWord& word) {
     assert(word.group < 64 && word.rung.value < (1U << kAckRungBits) && word.move_epoch < kEpochs);
-    return std::uint32_t{word.group} | (std::uint32_t{word.frame_mask} << kMaskShift) |
+    assert((word.frame_mask & 1U) == 0);  // seq next is never held
+    const auto mask = static_cast<std::uint32_t>(word.frame_mask | (word.next_short ? 1U : 0U));
+    return std::uint32_t{word.group} | (mask << kMaskShift) |
            (static_cast<std::uint32_t>(word.type) << kTypeShift) |
            (std::uint32_t{word.rung.value} << kRungShift) |
            (std::uint32_t{word.anchor_optional} << kAnchorShift) |
@@ -54,11 +57,12 @@ std::uint32_t bits(std::uint32_t word, int shift, int count) {
 AckWord unpackWord(std::uint32_t word) {
     return {.type = static_cast<AckType>(bits(word, kTypeShift, 1)),
             .group = static_cast<std::uint8_t>(bits(word, 0, kMaskShift)),
-            .frame_mask = static_cast<std::uint16_t>(bits(word, kMaskShift, kAckMaskBits)),
+            .frame_mask = static_cast<std::uint16_t>(bits(word, kMaskShift, kAckMaskBits) & ~1U),
             .rung = {static_cast<std::uint8_t>(bits(word, kRungShift, kAckRungBits))},
             .drive = static_cast<DriveAdvice>(bits(word, kDriveShift, 2)),
             .move_epoch = static_cast<std::uint8_t>(bits(word, kEpochShift, kEpochBits)),
-            .anchor_optional = bits(word, kAnchorShift, 1) == 1};
+            .anchor_optional = bits(word, kAnchorShift, 1) == 1,
+            .next_short = bits(word, kMaskShift, 1) == 1};
 }
 
 std::uint32_t storedCrc(std::span<const std::uint8_t> block) {

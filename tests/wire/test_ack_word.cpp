@@ -26,10 +26,11 @@ std::uint32_t keyOf(const char* from, const char* to) {
 // Close design; the refusal tests below).
 constexpr AckWord kWord{.type = AckType::Close,
                         .group = 37,
-                        .frame_mask = 0xA5C3,
+                        .frame_mask = 0xA5C2,
                         .rung = {9},
                         .drive = DriveAdvice::Up,
-                        .move_epoch = 2};
+                        .move_epoch = 2,
+                        .next_short = true};
 
 bool accepts(std::span<const std::uint8_t> block, std::uint32_t key) {
     return ackAccepts(block, &key);
@@ -61,11 +62,12 @@ ULTRA_TEST(everyFieldRoundTripsAtItsExtremes) {
     const std::array<AckWord, 3> words{kWord,
                                        AckWord{.type = AckType::Ack,
                                                .group = 63,
-                                               .frame_mask = 0xFFFF,
+                                               .frame_mask = 0xFFFE,
                                                .rung = {13},
                                                .drive = DriveAdvice::SteadyHold,
                                                .move_epoch = 3,
-                                               .anchor_optional = true},
+                                               .anchor_optional = true,
+                                               .next_short = true},
                                        AckWord{.type = AckType::Ack,
                                                .group = 0,
                                                .frame_mask = 0,
@@ -143,6 +145,30 @@ ULTRA_TEST(theAnchorFlagLeavesTheRungAlone) {
             word.anchor_optional = optional;
             const auto opened = openAck(sealAck(word, 0));
             CHECK(opened && opened->rung == rung.code && opened->anchor_optional == optional);
+        }
+    }
+}
+
+// The next anchor's Short request is the frame mask's bit 0, which no held frame sets (seq next
+// is the first not held): it leaves every mask bit and field alone, and an old word that set it
+// was refused by every receiver.
+ULTRA_TEST(theShortRequestIsTheMasksBitZeroAlone) {
+    for (const std::uint16_t mask :
+         {std::uint16_t{0}, std::uint16_t{0x0002}, std::uint16_t{0xFFFE}}) {
+        for (const bool named : {false, true}) {
+            AckWord word = kWord;
+            word.frame_mask = mask;
+            word.next_short = named;
+            const auto opened = openAck(sealAck(word, 0));
+            CHECK(opened && opened->frame_mask == mask && opened->next_short == named);
+            CHECK(opened && opened->rung == kWord.rung && opened->group == kWord.group);
+            AckWord plain = word;
+            plain.next_short = false;
+            // Content bit 6, stored big-endian: the fourth byte's 0x40, past the same whitening.
+            const auto a = sealAck(word, 0);
+            const auto b = sealAck(plain, 0);
+            CHECK(a[0] == b[0] && a[1] == b[1] && a[2] == b[2]);
+            CHECK((a[3] ^ b[3]) == (named ? 0x40 : 0));
         }
     }
 }

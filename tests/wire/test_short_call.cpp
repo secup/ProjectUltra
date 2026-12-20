@@ -76,16 +76,56 @@ bool agrees(const KnownBits& known, const ControlFrame& frame) {
 }  // namespace
 
 ULTRA_TEST(theShortCallAndAnswerMatchThePinnedBytes) {
-    checkVector(kCall, 0x700604a3U,
+    checkVector(kCall, 0xf2b8741bU,
                 {0x0a, 0x01, 0x02, 0xb4, 0xdc, 0x2c, 0xef, 0xfa, 0xa8, 0x0a, 0x00, 0x00, 0x2d, 0x01,
                  0x00, 0x00},
                 {0x59, 0xc3, 0xbc, 0x38, 0x9d, 0x6c, 0xa3, 0x0e, 0x75, 0xe2,
-                 0x50, 0xbf, 0xbb, 0x5a, 0xc7, 0xce, 0xc0, 0x99, 0x74, 0xe1});
-    checkVector(kAnswer, 0x828c0fbbU,
+                 0x50, 0xbf, 0xbb, 0x5a, 0xc7, 0xce, 0x42, 0x27, 0x04, 0x59});
+    checkVector(kAnswer, 0xb49b075eU,
                 {0x0b, 0x01, 0x02, 0xef, 0xfa, 0xa8, 0xb4, 0xdc, 0x2c, 0x01, 0x01, 0x50, 0x00, 0x11,
                  0x00, 0x00},
                 {0x58, 0xc3, 0xbc, 0x63, 0xbb, 0xe8, 0xf8, 0x28, 0xf1, 0xed,
-                 0x08, 0x9b, 0x9a, 0x23, 0xc0, 0xb7, 0xef, 0xd6, 0xa5, 0x33});
+                 0x08, 0x9b, 0x9a, 0x23, 0xc0, 0xb7, 0xd9, 0xc1, 0xad, 0xd6});
+}
+
+// Each chirp request is its byte's top bit, set alone: the rest of the frame packs as before.
+ULTRA_TEST(aShortCallsChirpRequestsMatchThePinnedBytes) {
+    auto call = kCall;
+    std::get<ShortConnect>(call.body).reply_short = true;
+    checkVector(call, 0xf2b8741bU,
+                {0x0a, 0x01, 0x02, 0xb4, 0xdc, 0x2c, 0xef, 0xfa, 0xa8, 0x0a, 0x00, 0x00, 0x2d, 0x81,
+                 0x00, 0x00},
+                {0x59, 0xc3, 0xbc, 0x38, 0x9d, 0x6c, 0xa3, 0x0e, 0x75, 0xe2,
+                 0x50, 0xbf, 0xbb, 0xda, 0xc7, 0xce, 0xc9, 0x00, 0x73, 0x1a});
+    auto answer = kAnswer;
+    std::get<ShortConnectAck>(answer.body).data_short = true;
+    checkVector(answer, 0xb49b075eU,
+                {0x0b, 0x01, 0x02, 0xef, 0xfa, 0xa8, 0xb4, 0xdc, 0x2c, 0x81, 0x01, 0x50, 0x00, 0x11,
+                 0x00, 0x00},
+                {0x58, 0xc3, 0xbc, 0x63, 0xbb, 0xe8, 0xf8, 0x28, 0xf1, 0x6d,
+                 0x08, 0x9b, 0x9a, 0x23, 0xc0, 0xb7, 0x2c, 0xaf, 0xa3, 0x22});
+    for (const ControlCode code : {ControlCode::Bits224, ControlCode::Bits336}) {
+        for (const bool named : {false, true}) {
+            auto third = kCall;
+            auto& request = std::get<ShortConnect>(third.body);
+            request.answer_code = code;
+            request.reply_short = named;
+            const auto read = parseControl(packed(third));
+            const auto* got = read ? std::get_if<ShortConnect>(&read->body) : nullptr;
+            CHECK(got && got->answer_code == code && got->reply_short == named);
+        }
+    }
+    for (const auto& rung : kRungs) {
+        for (const bool named : {false, true}) {
+            auto fourth = kAnswer;
+            auto& reply = std::get<ShortConnectAck>(fourth.body);
+            reply.rung = rung.code;
+            reply.data_short = named;
+            const auto read = parseControl(packed(fourth));
+            const auto* got = read ? std::get_if<ShortConnectAck>(&read->body) : nullptr;
+            CHECK(got && got->rung == rung.code && got->data_short == named);
+        }
+    }
 }
 
 ULTRA_TEST(aShortCallRequiresAnAssignedCodeAndTheAnswerNamesARealRung) {
@@ -95,8 +135,10 @@ ULTRA_TEST(aShortCallRequiresAnAssignedCodeAndTheAnswerNamesARealRung) {
         const auto byte = static_cast<std::uint8_t>(i);
         CHECK(acceptedWith(call, 9, byte) == ((i & 0xf1U) == 0));
         CHECK(acceptedWith(call, 10, byte) == (i <= kMaxRungCode));
-        CHECK(acceptedWith(call, 13, byte) == (i == 1 || i == 2));
-        CHECK(acceptedWith(answer, 9, byte) == (rungOfCode(RungCode{byte}) != nullptr));
+        // Bit 7 of each is the chirp request; bits 5 and 6 of the rung byte stay refused.
+        const auto low = static_cast<std::uint8_t>(i & 0x7fU);
+        CHECK(acceptedWith(call, 13, byte) == (low == 1 || low == 2));
+        CHECK(acceptedWith(answer, 9, byte) == (rungOfCode(RungCode{low}) != nullptr));
         CHECK(acceptedWith(answer, 12, byte) == (i <= 3));
     }
     CHECK(!acceptedWith(answer, 14, 1) && !acceptedWith(answer, 15, 1));
@@ -201,11 +243,11 @@ ULTRA_TEST(aZeroSequenceStillPinsTheShortAnswersWhitenedPadding) {
     // Independently sealed with whitening_reference.py. Changing the sequence changes
     // the body stream even though both padding bytes are still zero before whitening.
     constexpr Block kSealed{0x58, 0xc2, 0xbe, 0x63, 0xbb, 0xe8, 0xf8, 0x28, 0xf1, 0x02,
-                            0xc6, 0x27, 0x5b, 0x39, 0x09, 0xf8, 0xb3, 0xb0, 0x89, 0xb0};
+                            0xc6, 0x27, 0x5b, 0x39, 0x09, 0xf8, 0x85, 0xa7, 0x81, 0x55};
     const ControlFrame answer{
         0, kAnswerer, kCaller,
         ShortConnectAck{RungCode{13}, 70, 43.75F, ChannelVerdict::FastFading, 2550}};
-    checkVector(answer, 0x828c0fbbU,
+    checkVector(answer, 0xb49b075eU,
                 {0x0b, 0, 0, 0xef, 0xfa, 0xa8, 0xb4, 0xdc, 0x2c, 13, 70, 255, 3, 255, 0, 0},
                 kSealed);
     const auto hint = knownShortConnectAck(0, kAnswerer, kCaller, calleeKey());

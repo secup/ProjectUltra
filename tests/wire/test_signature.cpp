@@ -43,7 +43,7 @@ ULTRA_TEST(aSignatureRoundTripsAtEveryClassAndCode) {
 ULTRA_TEST(aSignatureRefusesWhatNoSenderCouldKey) {
     CHECK(
         !parseSignature(std::array<std::uint8_t, 4>{0x12, 0x34, 0x56, 0x71}, SignatureKind::Call));
-    for (const int code : {0, 3, 15})
+    for (const int code : {0, 3, 7, 8, 11, 15})
         CHECK(!parseSignature(
             std::array<std::uint8_t, 4>{0x12, 0x34, 0x56, static_cast<std::uint8_t>(0x70 | code)},
             SignatureKind::Answer));
@@ -65,6 +65,23 @@ ULTRA_TEST(aSignatureIsValidOnlyAsASenderCouldKeyIt) {
     CHECK(!validSignature({SignatureKind::Call, StationHash{0x1000000}, 7, std::nullopt}));
     CHECK(!validSignature({static_cast<SignatureKind>(2), kHash, 7, std::nullopt}));
     CHECK(validSignature({SignatureKind::Call, StationHash{0xFFFFFE}, 7, std::nullopt}));
+    CHECK(validSignature({SignatureKind::Answer, kHash, 7, ControlCode::Bits336, true}));
+    CHECK(!validSignature({SignatureKind::Call, kHash, 7, std::nullopt, true}));
+}
+
+// An answer's Short request for frame 3 is its code nibble's top bit, the code below it.
+ULTRA_TEST(anAnswersShortRequestIsTheCodeNibblesTopBit) {
+    const Signature named{SignatureKind::Answer, kHash, 7, ControlCode::Bits336, true};
+    CHECK((packSignature(named) == std::array<std::uint8_t, 4>{0x12, 0x34, 0x56, 0x7A}));
+    for (const ControlCode code : {ControlCode::Bits224, ControlCode::Bits336}) {
+        for (const bool reply_short : {false, true}) {
+            const auto bytes = packSignature({SignatureKind::Answer, kHash, 3, code, reply_short});
+            const auto answer = parseSignature(bytes, SignatureKind::Answer);
+            CHECK(answer && answer->reply_code == code && answer->reply_short == reply_short);
+        }
+    }
+    CHECK(
+        !parseSignature(std::array<std::uint8_t, 4>{0x12, 0x34, 0x56, 0x78}, SignatureKind::Call));
 }
 
 // A class covers its deaf-after: the class's bound is never below the deaf-after it encodes.

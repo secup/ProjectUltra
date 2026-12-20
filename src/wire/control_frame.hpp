@@ -115,6 +115,8 @@ struct ShortConnect {
     std::uint16_t deaf_after_ms;
     ControlCode answer_code;          // the reply's code
     std::uint16_t payload_bytes = 0;  // announcedPayloadBytes
+    // Names the reply's chirp Short (byte 13 bit 7; a request: wire.md, Chirp length requests).
+    bool reply_short = false;
 };
 
 struct ShortConnectAck {
@@ -123,6 +125,8 @@ struct ShortConnectAck {
     float selection_snr_db;
     ChannelVerdict channel;
     std::uint16_t deaf_after_ms;
+    // Names the first DATA burst's anchor Short (byte 9 bit 7, above the rung's five bits).
+    bool data_short = false;
 };
 
 using FrameBody =

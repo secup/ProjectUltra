@@ -10,7 +10,7 @@ controls and public Idents for both the version refusal tests and the current wi
 MASK64 = (1 << 64) - 1
 WHITENING_SEED = 0x57484954454E3031  # "WHITEN01"
 HEAD_BYTES = 9
-WIRE_VERSION = 2
+WIRE_VERSION = 3
 
 
 def splitmix64_next(state):
@@ -155,6 +155,13 @@ def vectors(version):
                                ("ShortConnectAck", reply, called_key(reverse)),
                                ("descriptor", descriptor, forward)):
         print(kind, bytes(seal(content, key, whiten_keyed)).hex())
+    zero_reply = header(11, 0, callee, caller) + bytes([13, 70, 255, 3, 255, 0, 0])
+    named_short = header(10, seq, caller, callee) + fields + bytes([0x81, 0, 0])
+    named_reply = header(11, seq, callee, caller) + bytes([0x81, 1, 80, 0, 17, 0, 0])
+    for kind, content, key in (("ShortConnectAck seq 0", zero_reply, called_key(reverse)),
+                               ("ShortConnect naming Short", named_short, called_key(forward)),
+                               ("ShortConnectAck naming Short", named_reply, called_key(reverse))):
+        print(kind, bytes(seal(content, key, whiten_keyed)).hex())
     for peer in ("W1AW", "K1ABC"):
         ident = (header(2, 43760, caller, address(peer)) + packed_name("VE2ABC")
                  + packed_name(peer) + bytes(7))
@@ -170,7 +177,7 @@ def main():
     ten = list(range(10))
     print("counting 10, k0:", bytes(seal(ten, 0, whiten_keyed)).hex())
     print("  byte 8 = 9:   ", bytes(seal(ten[:8] + [9, 9], 0, whiten_keyed)).hex())
-    vectors(1)
+    vectors(WIRE_VERSION - 1)
     vectors(WIRE_VERSION)
 
 
