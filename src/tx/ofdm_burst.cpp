@@ -61,13 +61,13 @@ OfdmDescriptorShape ofdmDescriptorShape(const phy::OfdmGeometry& geometry) {
 }
 
 OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members, bool descriptor,
-                                bool anchored) {
+                                bool anchored, sync::ChirpLength anchor) {
     assert(anchored || descriptor);
     const std::size_t half = (ofdmBurstTaps(member.geometry).size() - 1) / 2;
     const std::size_t descriptor_samples =
         descriptor ? phy::frameSamples(ofdmDescriptorShape(member.geometry).shape) : 0;
     const sync::OfdmBurstPlaces places =
-        anchored ? sync::ofdmBurstPlaces(member, members, descriptor_samples)
+        anchored ? sync::ofdmBurstPlaces(member, members, descriptor_samples, anchor)
                  : sync::ofdmChirplessPlaces(member, members, descriptor_samples);
     return {.places = places, .lead = half, .total = half + places.end() + half};
 }
@@ -103,17 +103,17 @@ OfdmFrameOnAir ofdmBurstHead(const phy::OfdmTables& tables, RungCode rung,
     const std::size_t lts = ltsSamples(geometry);
     if (airs.descriptor.empty()) {
         assert(!airs.members.empty() && airs.anchored);
-        return headOf(
-            ofdmKeyDown(tables, airs.members[0], order, ofdmAirSettings(geometry, rung, peak)),
-            lts);
+        return headOf(ofdmKeyDown(tables, airs.members[0], order,
+                                  ofdmAirSettings(geometry, rung, peak), airs.anchor),
+                      lts);
     }
     const phy::OfdmTables head = phy::ofdmTables(ofdmDescriptorShape(geometry).shape);
     if (!airs.anchored)
         return ofdmFrameOnAir(head, airs.descriptor,
                               ofdmAirSettings(geometry, kDescriptorRung, peak));
-    return headOf(
-        ofdmKeyDown(head, airs.descriptor, order, ofdmAirSettings(geometry, kDescriptorRung, peak)),
-        lts);
+    return headOf(ofdmKeyDown(head, airs.descriptor, order,
+                              ofdmAirSettings(geometry, kDescriptorRung, peak), airs.anchor),
+                  lts);
 }
 
 OfdmFrameOnAir ofdmBurstMember(const phy::OfdmTables& tables, RungCode rung,
@@ -130,7 +130,7 @@ OfdmBurst assembleBurst(const phy::OfdmShape& member, std::span<const OfdmFrameO
     OfdmMembers joined = assembleMembers(frames, level, ofdmBurstTaps(member.geometry));
     holdUncertified(joined, member.geometry, peak);
     return {.samples = std::move(joined.samples),
-            .layout = ofdmBurstLayout(member, members, descriptor, airs.anchored)};
+            .layout = ofdmBurstLayout(member, members, descriptor, airs.anchored, airs.anchor)};
 }
 
 OfdmBurst ofdmBurst(const phy::OfdmTables& tables, RungCode rung, const OfdmBurstAirs& airs,

@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -43,7 +44,8 @@ class OfdmRenderCache {
     // Renders and keeps a burst's head ahead: the anchor in `order` with `descriptor` (not
     // empty) on the geometry of `tables`, or the descriptor alone when not `anchored`.
     void prepareHead(const phy::OfdmTables& tables, std::span<const std::uint8_t> descriptor,
-                     sync::ChirpOrder order, bool anchored);
+                     sync::ChirpOrder order, bool anchored,
+                     sync::ChirpLength anchor = sync::ChirpLength::Full);
 
     double peak() const { return peak_; }
 
@@ -61,8 +63,8 @@ class OfdmRenderCache {
         std::size_t carriers;
         std::uint8_t rung;  // a member's, or a head without a descriptor's; kNoRung's otherwise
         sync::ChirpOrder order;
-        bool anchored;                  // a head's: whether it carries the anchor
-        std::vector<std::uint8_t> air;  // the member's, or the head's first frame's
+        std::optional<sync::ChirpLength> anchor;  // a head's anchor chirp; none without one
+        std::vector<std::uint8_t> air;            // the member's, or the head's first frame's
         bool operator==(const Key&) const = default;
     };
     struct Entry {
@@ -74,7 +76,8 @@ class OfdmRenderCache {
     template <class Render>
     const OfdmFrameOnAir& frame(const Key& key, Render render);
     static Key headKey(const phy::OfdmTables& tables, RungCode rung,
-                       std::span<const std::uint8_t> first, sync::ChirpOrder order, bool anchored);
+                       std::span<const std::uint8_t> first, sync::ChirpOrder order,
+                       std::optional<sync::ChirpLength> anchor);
     static Key memberKey(const phy::OfdmTables& tables, RungCode rung,
                          std::span<const std::uint8_t> air);
 

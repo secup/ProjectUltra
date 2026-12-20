@@ -29,8 +29,9 @@ struct BurstBase {
 
 // The cache's burst against ofdmBurst rendered from nothing: the same samples and layout.
 bool sameAsFresh(OfdmRenderCache& cache, const BurstBase& base, const Airs& members,
-                 sync::ChirpOrder order) {
-    const OfdmBurstAirs airs{.descriptor = base.descriptor, .members = members};
+                 sync::ChirpOrder order, sync::ChirpLength anchor = sync::ChirpLength::Full) {
+    const OfdmBurstAirs airs{
+        .descriptor = base.descriptor, .members = members, .anchored = true, .anchor = anchor};
     const OfdmBurst cached = cache.burst(base.tables, base.rung, airs, order);
     const OfdmBurst fresh = ofdmBurst(base.tables, base.rung, airs, order, kPeak);
     return cached.samples == fresh.samples && cached.layout.total == fresh.layout.total &&
@@ -67,6 +68,10 @@ ULTRA_TEST(aBurstFromCachedFramesIsTheFreshBurst) {
     // No descriptor: the head is member 0 with the chirp, cached apart from member 0 alone.
     CHECK(sameAsFresh(cache, bare, {pool[3], pool[0]}, sync::ChirpOrder::UpDown));
     CHECK(cache.renders() == 7);
+    // A head is its anchor's length's: the Short anchor renders a head of its own.
+    CHECK(sameAsFresh(cache, base, {pool[0], pool[2], pool[3]}, sync::ChirpOrder::UpDown,
+                      sync::ChirpLength::Short));
+    CHECK(cache.renders() == 8);
 }
 
 // A frame prepared ahead is the one the burst uses; a frame unused for kKeptBursts bursts is

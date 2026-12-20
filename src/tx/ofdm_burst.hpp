@@ -48,7 +48,7 @@ OfdmDescriptorShape ofdmDescriptorShape(const phy::OfdmGeometry& geometry);
 // a burst without the anchor always has a descriptor): the filter's precursor and tail are its
 // taps' halves.
 OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members, bool descriptor,
-                                bool anchored);
+                                bool anchored, sync::ChirpLength anchor = sync::ChirpLength::Full);
 inline OfdmBurstLayout ofdmBurstLayout(const phy::OfdmShape& member, std::size_t members,
                                        bool descriptor) {
     return ofdmBurstLayout(member, members, descriptor, true);
@@ -71,6 +71,8 @@ struct OfdmBurstAirs {
     // False: no anchor, the descriptor (which must be there, and say full_anchor false) first
     // (link.md, The anchor).
     bool anchored = true;
+    // An anchored burst's chirp (sync::ofdmChirp at it): Short only where the receiver named it.
+    sync::ChirpLength anchor = sync::ChirpLength::Full;
 };
 
 // The burst at `peak` (its analytic envelope's largest value, within kLimitTolerance): the anchor

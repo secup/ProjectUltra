@@ -177,7 +177,9 @@ struct OfdmMembers {
 OfdmMembers assembleMembers(std::span<const OfdmFrameOnAir> members, double peak,
                             std::span<const float> taps);
 
+// The anchor is the geometry's dual chirp at `length` (sync::ofdmChirp).
 OfdmKeyDown ofdmKeyDown(const phy::OfdmTables& tables, std::span<const std::uint8_t> air,
-                        sync::ChirpOrder order, const OfdmAirSettings& settings);
+                        sync::ChirpOrder order, const OfdmAirSettings& settings,
+                        sync::ChirpLength length = sync::ChirpLength::Full);
 
 }  // namespace ultra::tx
