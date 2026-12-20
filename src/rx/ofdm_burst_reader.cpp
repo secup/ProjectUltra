@@ -1,5 +1,6 @@
 #include "rx/ofdm_burst_reader.hpp"
 
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -17,18 +18,37 @@
 
 namespace ultra::rx {
 
+namespace {
+
+// The burst's places after an anchor of `length`: a short anchor only on a decoder that has them
+// (RobustReceiver::armBurst checks).
+const sync::OfdmBurstPlaces* anchoredPlaces(const OfdmBurstDecoder& decoder,
+                                            sync::ChirpLength length) {
+    if (length == sync::ChirpLength::Short && decoder.short_places) return &*decoder.short_places;
+    assert(length == sync::ChirpLength::Full);
+    return &decoder.places;
+}
+
+// What an anchor's frames are read at: its CFO, within the span it was read over, else its
+// chirp's phantom bound.
+sync::CfoPrior anchorPrior(const OfdmAnchor& anchor, const sync::ChirpGeometry& chirp) {
+    return {.hz = anchor.chirp.cfo_hz,
+            .bound_hz = anchor.cfo_span_hz.value_or(sync::phantomBoundHz(chirp)),
+            .certified = false};
+}
+
+}  // namespace
+
 OfdmBurstReader::OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder,
-                                 const sync::ChirpDetection& anchor, AnchorClock clock,
+                                 const OfdmAnchor& anchor, AnchorClock clock,
                                  std::size_t filter_delay, std::shared_ptr<ReadLedger> ledger)
     : decoder_(std::move(decoder)),
-      layout_(&decoder_->places),
-      anchor_(anchor),
-      prior_{.hz = anchor.cfo_hz,
-             .bound_hz = sync::phantomBoundHz(sync::ofdmChirp(decoder_->front.geometry())),
-             .certified = false},
-      order_(anchor.order),
-      start_(sync::chirpStartAtRatio(anchor, sync::ofdmChirp(decoder_->front.geometry()),
-                                     clock.ratio)),
+      layout_(anchoredPlaces(*decoder_, anchor.length)),
+      anchor_(anchor.chirp),
+      anchor_length_(anchor.length),
+      prior_(anchorPrior(anchor, anchorChirp())),
+      order_(anchor.chirp.order),
+      start_(sync::chirpStartAtRatio(anchor.chirp, anchorChirp(), clock.ratio)),
       ratio_(clock.ratio),
       advance_(clock.significant ? phy::centredAdvance(decoder_->front.geometry())
                                  : phy::defaultOfdmAdvance(decoder_->front.geometry())),
@@ -180,13 +200,16 @@ std::optional<RxEvent> OfdmBurstReader::next(std::span<const dsp::Complex> strea
                      anchor_->start_fraction + static_cast<double>(delay_),
             .cfo_hz = anchor_->cfo_hz,
             .order = anchor_->order};
-        channel_snr_db_ =
-            sync::chirpChannelSnrDb(stream, anchor, sync::ofdmChirp(decoder_->front.geometry()));
+        channel_snr_db_ = sync::chirpChannelSnrDb(stream, anchor, anchorChirp());
     }
     auto event = takeDecision(std::move(*decision_));
     decision_.reset();
     if (!done()) startFrame();
     return event;
+}
+
+const sync::ChirpGeometry& OfdmBurstReader::anchorChirp() const {
+    return sync::ofdmChirp(decoder_->front.geometry(), anchor_length_);
 }
 
 SampleTime OfdmBurstReader::burstStart() const {
@@ -223,9 +246,10 @@ void OfdmBurstReader::teachCfo() const {
     if (!decoder_->pool || !decided_any_) return;
     sync::CfoTracker& tracker = decoder_->pool->cfo();
     const SampleTime at = burstStart();
-    if (anchor_)
-        tracker.chirp(anchor_->cfo_hz,
-                      sync::phantomBoundHz(sync::ofdmChirp(decoder_->front.geometry())), at);
+    // A short anchor was read at the tracker's own prior: it is no new evidence of where the
+    // sender stood, and its phantom bound is four times the full chirp's.
+    if (anchor_ && anchor_length_ == sync::ChirpLength::Full)
+        tracker.chirp(anchor_->cfo_hz, sync::phantomBoundHz(anchorChirp()), at);
     tracker.accepted(cfo_reads_, at);
 }
 
@@ -254,7 +278,8 @@ RxEvent OfdmBurstReader::takeDecision(OfdmDecision decision) {
                                  .data_evidence = decision.data_evidence,
                                  .reread_attempted = rung_ && decision.reread_attempted,
                                  .reread_accepted = rung_ && decision.reread_accepted,
-                                 .acquired = anchor_ ? Acquired::Chirp : Acquired::Structure};
+                                 .acquired = anchor_ ? Acquired::Chirp : Acquired::Structure,
+                                 .cfo_span_hz = prior_.bound_hz};
     RxEvent event{.kind = decision.accepted ? RxEventKind::FrameDecoded : RxEventKind::FrameFailed,
                   .modulation = format.tables.shape.modulation,
                   .code = format.codec.spec(),

@@ -27,16 +27,22 @@ struct OfdmBurstPlaces {
     constexpr std::size_t end() const { return memberStart(members); }
 };
 
-// The anchor's chirp on an OFDM geometry: the wideband one, or the 500 Hz one.
-const ChirpGeometry& ofdmChirp(const phy::OfdmGeometry& geometry);
+// The band of an OFDM geometry's anchor chirp: the 500 Hz geometry's, or the wideband one.
+Band ofdmChirpBand(const phy::OfdmGeometry& geometry);
+// The anchor's chirp on an OFDM geometry at `length`: chirpOf(ofdmChirpBand(geometry), length), so
+// a short anchor exists only where the band has a short chirp (wideband).
+const ChirpGeometry& ofdmChirp(const phy::OfdmGeometry& geometry,
+                               ChirpLength length = ChirpLength::Full);
 
 // The dual chirp's length as dualChirp renders it, either order.
 std::size_t anchorSamples(const ChirpGeometry& anchor);
 
-// A burst of `members` frames of `member`'s shape, after its geometry's anchor and a descriptor of
-// `descriptor_samples` (phy::frameSamples of the descriptor's shape, or 0 without one).
+// A burst of `members` frames of `member`'s shape, after its geometry's anchor at `anchor` length
+// and a descriptor of `descriptor_samples` (phy::frameSamples of the descriptor's shape, or 0
+// without one).
 OfdmBurstPlaces ofdmBurstPlaces(const phy::OfdmShape& member, std::size_t members,
-                                std::size_t descriptor_samples);
+                                std::size_t descriptor_samples,
+                                ChirpLength anchor = ChirpLength::Full);
 // The same burst without its anchor (S7, a chirpless burst: link.md, The anchor): the descriptor
 // first, offsets from its first sample. rx finds it by its LTS pair (LtsSearch).
 OfdmBurstPlaces ofdmChirplessPlaces(const phy::OfdmShape& member, std::size_t members,

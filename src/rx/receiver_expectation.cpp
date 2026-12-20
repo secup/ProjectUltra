@@ -10,6 +10,7 @@
 #include "phy/ofdm.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/ofdm_burst_decoder.hpp"
 #include "rx/prior_pool.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/cfo_tracker.hpp"
@@ -102,11 +103,17 @@ void RobustReceiver::armBurst(Candidate& candidate,
     candidate.ofdm.reset();
     candidate.span_settled = false;
     const auto& expected = candidate.expected.ofdm_burst;
-    if (decoder && expected && expected->order == candidate.chirp.order) {
+    // A short chirp anchors a burst only where the burst's band has one (its places).
+    const bool anchors = candidate.length == sync::ChirpLength::Full ||
+                         (decoder && decoder->short_places.has_value());
+    if (decoder && expected && expected->order == candidate.chirp.order && anchors) {
         if (!candidate.ledger && candidate.expected.read_budget)
             candidate.ledger = std::make_shared<ReadLedger>();
         candidate.ofdm.emplace(
-            decoder, candidate.chirp,
+            decoder,
+            OfdmAnchor{.chirp = candidate.chirp,
+                       .length = candidate.length,
+                       .cfo_span_hz = candidate.cfo_span_hz},
             AnchorClock{.ratio = candidate.clock_ratio, .significant = candidate.clock_significant},
             analytic_.delaySamples(), candidate.ledger);
         return;

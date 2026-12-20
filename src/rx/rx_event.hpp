@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -53,6 +54,11 @@ struct FrameEvidence {
     bool reread_attempted = false;
     bool reread_accepted = false;
     Acquired acquired = Acquired::Chirp;
+    // How far the CFO the frame was read at may lie from the sender's: the span its read searched
+    // (its chirp's phantom bound, a short chirp's prior bound, an OFDM burst's prior bound). A
+    // station naming a short chirp reads the next one at cfo_hz within this, grown by the dial's
+    // drift since (sync::kDialDriftHzPerS). NaN when unknown.
+    double cfo_span_hz = std::numeric_limits<double>::quiet_NaN();
 };
 
 // A chirp's own frame read as one of the receiver's shapes and refused: the measurements a

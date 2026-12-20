@@ -30,7 +30,7 @@ ULTRA_TEST(clockSignificanceSelectsTheWindowAtUnitRatio) {
     sync::ClockTracker tracker;
     const auto check = [&](std::size_t advance) {
         CHECK(tracker.ratio() == 1.0);
-        OfdmBurstReader reader(decoder, anchor,
+        OfdmBurstReader reader(decoder, OfdmAnchor{.chirp = anchor},
                                {.ratio = tracker.ratio(), .significant = tracker.significant()}, 0);
         // A missing first slot exposes the next FFT window via the history boundary.
         const auto descriptor = reader.next({}, 0, true);
