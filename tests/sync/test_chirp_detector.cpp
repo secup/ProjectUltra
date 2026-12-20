@@ -8,6 +8,7 @@
 #include <span>
 #include <vector>
 
+#include "base/design_channel.hpp"
 #include "base/units.hpp"
 #include "check.hpp"
 #include "chirp_air.hpp"
@@ -58,7 +59,31 @@ int foundWithin(const sim::FadingProfile& profile, ChirpOrder order, double boun
     return count;
 }
 
+// One length sent over one channel, seeds 1-5: its own detector finds it once, the other nothing.
+void checkLengthAlone(const ChirpGeometry& sent, const ChirpGeometry& other,
+                      const std::optional<sim::FadingProfile>& fading) {
+    for (std::uint64_t seed = 1; seed <= 5; ++seed) {
+        const std::vector<float> audio = received(
+            {.snr_db = 20.0, .cfo_hz = 7.3, .fading = fading, .seed = seed, .geometry = &sent});
+        const std::vector<ChirpDetection> own = detect(audio, std::nullopt, sent);
+        CHECK(own.size() == 1 && own[0].order == ChirpOrder::UpDown);
+        CHECK(detect(audio, std::nullopt, other).empty());
+    }
+}
+
 }  // namespace
+
+// Each length's detector finds its own chirp and pairs nothing from the other's (sync.md, Short
+// chirps): a Full sweep runs at a quarter of a Short template's rate, so their correlation builds
+// only where the two frequencies cross. At 20 dB and 7.3 Hz on AWGN, Good and Poor.
+ULTRA_TEST(eachChirpLengthIgnoresTheOther) {
+    const std::array<std::optional<sim::FadingProfile>, 3> channels{std::nullopt, kItuGood,
+                                                                    kItuPoor};
+    for (const std::optional<sim::FadingProfile>& fading : channels) {
+        checkLengthAlone(kWideChirp, kWideShortChirp, fading);
+        checkLengthAlone(kWideShortChirp, kWideChirp, fading);
+    }
+}
 
 ULTRA_TEST(chirpThresholdFollowsTheFalseAlarmBudget) {
     // One false sweep an hour over a 2500 Hz band: -ln(1 / (3600 * 2500)) = 16.0.

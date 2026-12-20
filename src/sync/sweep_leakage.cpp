@@ -28,6 +28,10 @@ double noiseExcess(double dof, double log_odds) {
 
 }  // namespace
 
+double coherentSamples(const ChirpGeometry& geometry) {
+    return kSampleRateHz / std::sqrt(2.0 * geometry.sweepRateHzPerS());
+}
+
 SweepLeakage::SweepLeakage(const ChirpGeometry& geometry, const ChirpCorrelator& correlator,
                            SampleTime max_spread)
     : sweep_(sweepSamples(geometry)),
@@ -37,11 +41,11 @@ SweepLeakage::SweepLeakage(const ChirpGeometry& geometry, const ChirpCorrelator&
       noise_(-std::log(kFalsePathProbability)),
       bandwidth_hz_(correlator.noiseBandwidthHz()),
       rounding_(correlator.roundingShare()) {
-    // The coherent length: up times conjugated down turns at pi (s / L_c)^2.
-    const double coherent = kSampleRateHz / std::sqrt(2.0 * geometry.sweepRateHzPerS());
-    blocks_ = std::max(1, static_cast<int>(static_cast<double>(sweep_) / coherent));
+    blocks_ =
+        std::max(1, static_cast<int>(static_cast<double>(sweep_) / coherentSamples(geometry)));
     block_ = sweep_ / blocks_;
-    response_ = correlator.timeBandwidth() * kCornuChord * coherent / correlator.templateEnergy();
+    response_ = correlator.timeBandwidth() * kCornuChord * coherentSamples(geometry) /
+                correlator.templateEnergy();
     significance_ = significance(block_);
     // Where the crossing can be: each sweep is timed on its earliest path, up to two spreads
     // before its strongest, and the crossing moves by half of the two.
