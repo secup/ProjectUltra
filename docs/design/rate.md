@@ -444,9 +444,10 @@ chirp's cost less in expected retries than the airtime it saves:
   at 224 and 336) against the DATA frames' 80 and 160, so their lock, drift and fine-CFO grids
   are not the measured frames', and frame 4 has known bits. A lost frame there costs the fallback
   to the full Connect (~30 s): 2.7 % extra loss spends the 0.82 s saved. They take the full chirp
-  until measured: paired Full and Short sends of each frame at its own code, read at the previous
-  signature's real offset and reading with the call's own expectations, on fading around the
-  decision boundary.
+  until measured. The measurement is on whole stations: transfer_sweep's `--frame3-chirp` and
+  `--frame4-chirp` arms over the same seeds, reduced by `sweep_common/chirp_rows.py`
+  (tools.md). A first sweep that forced both frames together was set aside (Codex on cut25):
+  its frame 4 went 0.82 s earlier in the Short arm, and its zero-loss bound pooled channels.
 - A frame decoded alone was read at the CFO it reports (a CRC or a signature's code accepted it
   there). A joined decode (rx's `copies > 1`) confirms its payload but no copy's CFO, so rx
   reports its span unknown (NaN), and a short chirp named on it is read at its own reading and
