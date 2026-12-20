@@ -1,18 +1,22 @@
 // chirp_probe: how often ChirpDetector finds a dual chirp of a given geometry through a simulated
 // path, and how well it locks (docs/design/sync.md, Short chirps). One line per SNR on stdout.
 //
-// chirp_probe --sweep-s S --gap-s G --band LOW:HIGH --fading awgn|good|moderate|poor
-//             --snr-db A[,B...] [--cfo-hz F] [--seeds N] [--seed FIRST]
+// chirp_probe --snr-db A[,B...] [--sweep-s S] [--gap-s G] [--band LOW:HIGH]
+//             [--fading awgn|good|moderate|poor] [--cfo-hz F] [--seeds N] [--seed FIRST]
 // chirp_probe --self-test
+// The geometry defaults to the full wideband chirp's, the channel to AWGN. The tools' strict
+// command line (sweep::parseOptions): each option once, every value whole, counts as integers;
+// a malformed one exits 2 before any line.
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <complex>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +27,7 @@
 #include "sim/path.hpp"
 #include "sim/random.hpp"
 #include "sim/receiver.hpp"
+#include "sweep_common/options.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
 
@@ -37,6 +42,7 @@ constexpr SampleTime kLead = 12345;
 struct Options {
     sync::ChirpGeometry geometry = sync::kWideChirp;
     std::optional<ItuChannel> fading;
+    std::string channel = "awgn";
     std::vector<double> snrs_db;
     double cfo_hz = 7.3;
     std::uint64_t seeds = 200;
@@ -44,21 +50,16 @@ struct Options {
 };
 
 std::optional<double> number(std::string_view text) {
-    double value = 0.0;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(value))
-        return std::nullopt;
-    return value;
+    return sweep::parseNumber(std::string(text));
 }
 
 // One option's value into `options`; false for a value it refuses.
-bool fading(std::string_view value, Options& options) {
-    if (value == "good")
-        options.fading = kItuGood;
-    else if (value == "moderate")
-        options.fading = kItuModerate;
-    else if (value == "poor")
-        options.fading = kItuPoor;
+bool fading(const std::string& value, Options& options) {
+    options.channel = value;
+    options.fading = value == "good"       ? std::optional(kItuGood)
+                     : value == "moderate" ? std::optional(kItuModerate)
+                     : value == "poor"     ? std::optional(kItuPoor)
+                                           : std::nullopt;
     return value == "awgn" || options.fading.has_value();
 }
 
@@ -73,48 +74,49 @@ bool band(std::string_view value, Options& options) {
     return true;
 }
 
-bool snrs(std::string_view value, Options& options) {
-    while (!value.empty()) {
-        const auto comma = value.find(',');
-        const auto snr = number(value.substr(0, comma));
-        if (!snr) return false;
-        options.snrs_db.push_back(*snr);
-        value = comma == std::string_view::npos ? std::string_view{} : value.substr(comma + 1);
-    }
+// The seeds as whole counts, never through a double: at least one, the last within uint64.
+bool seeds(const std::string& key, const std::string& value, Options& options) {
+    const std::optional<std::uint64_t> count = sweep::parseCount(value);
+    if (!count) return false;
+    (key == "seeds" ? options.seeds : options.first_seed) = *count;
     return true;
 }
 
-bool scalar(std::string_view key, std::string_view value, Options& options) {
+bool scalar(const std::string& key, const std::string& value, Options& options) {
     const auto parsed = number(value);
     if (!parsed) return false;
-    if (key == "--sweep-s" && *parsed > 0.0)
+    if (key == "sweep-s" && *parsed > 0.0)
         options.geometry.sweep_s = *parsed;
-    else if (key == "--gap-s" && *parsed > 0.0)
+    else if (key == "gap-s" && *parsed > 0.0)
         options.geometry.gap_s = *parsed;
-    else if (key == "--cfo-hz" && std::abs(*parsed) <= sync::kMaxChirpCfoHz)
+    else if (key == "cfo-hz" && std::abs(*parsed) <= sync::kMaxChirpCfoHz)
         options.cfo_hz = *parsed;
-    else if (key == "--seeds" && *parsed >= 1.0)
-        options.seeds = static_cast<std::uint64_t>(*parsed);
-    else if (key == "--seed" && *parsed >= 0.0)
-        options.first_seed = static_cast<std::uint64_t>(*parsed);
     else
         return false;
     return true;
 }
 
-std::optional<Options> parse(int argc, char** argv) {
-    Options options;
-    if (argc % 2 == 0) return std::nullopt;
-    for (int i = 1; i + 1 < argc; i += 2) {
-        const std::string_view key = argv[i];
-        const std::string_view value = argv[i + 1];
-        const bool ok = key == "--fading"   ? fading(value, options)
-                        : key == "--band"   ? band(value, options)
-                        : key == "--snr-db" ? snrs(value, options)
-                                            : scalar(key, value, options);
-        if (!ok) return std::nullopt;
+bool option(const std::string& key, const std::string& value, Options& options) {
+    if (key == "fading") return fading(value, options);
+    if (key == "band") return band(value, options);
+    if (key == "seeds" || key == "seed") return seeds(key, value, options);
+    if (key == "snr-db") {
+        const std::optional<std::vector<double>> snrs = sweep::parseNumbers(value);
+        if (snrs) options.snrs_db = *snrs;
+        return snrs.has_value();
     }
-    if (options.snrs_db.empty()) return std::nullopt;
+    return scalar(key, value, options);
+}
+
+std::optional<Options> parse(std::span<const std::string> args) {
+    const std::optional<sweep::Options> given = sweep::parseOptions(
+        args, {"sweep-s", "gap-s", "band", "fading", "snr-db", "cfo-hz", "seeds", "seed"});
+    if (!given || !given->contains("snr-db")) return std::nullopt;
+    Options options;
+    for (const auto& [key, value] : *given)
+        if (!option(key, value, options)) return std::nullopt;
+    const std::uint64_t last_room = std::numeric_limits<std::uint64_t>::max() - options.first_seed;
+    if (options.seeds == 0 || options.seeds - 1 > last_room) return std::nullopt;
     return options;
 }
 
@@ -191,7 +193,32 @@ Point measure(const Options& options, double snr_db) {
 // The wideband chirp as sync.md measures it (AWGN, -14 dB: every seed found, under a sample of
 // spread, the CFO at its bound), a quarter-length sweep found on every seed at 0 dB, and the
 // 500 Hz chirp found once and timed within a sample at 20 dB, 0 Hz.
+// Codex on cut22: the command line refuses what it cannot run as written.
+bool commandLineOk() {
+    const auto parsed = [](std::vector<std::string> args) {
+        args.insert(args.begin(), {"--snr-db", "0"});
+        return parse(args);
+    };
+    const auto first = [&](const char* seed) {
+        const auto options = parsed({"--seed", seed});
+        return options ? options->first_seed : 0;
+    };
+    const bool seeds_whole = first("9007199254740993") == 9007199254740993ULL &&
+                             first("9007199254740992") == 9007199254740992ULL &&
+                             parsed({"--seed", "18446744073709551615", "--seeds", "1"}) &&
+                             !parsed({"--seed", "18446744073709551615", "--seeds", "2"}) &&
+                             !parsed({"--seeds", "1.9"}) && !parsed({"--seeds", "0"});
+    const auto channel = parsed({"--fading", "poor"});
+    const bool channel_once = channel && channel->channel == "poor" &&
+                              !parsed({"--fading", "poor", "--fading", "awgn"}) &&
+                              !parsed({"--fading", "awgn", "--fading", "poor"}) &&
+                              !parsed({"--fading", "poorer"});
+    const std::vector<std::string> trailing{"--snr-db", "0,"};
+    return seeds_whole && channel_once && !parse(trailing) && !parsed({"--snr-db", "3"});
+}
+
 int selfTest() {
+    const bool command_ok = commandLineOk();
     Options wide;
     wide.cfo_hz = 12.0;
     wide.seeds = 20;
@@ -209,10 +236,10 @@ int selfTest() {
     narrow.seeds = 1;
     const Point clean = measure(narrow, 20.0);
     const bool narrow_ok = clean.found == 1 && clean.false_pairs == 0 && clean.start_squares < 1.0;
-    std::printf("chirp_probe self-test: wide %s, quarter %s, 500 Hz %s\n",
-                wide_ok ? "ok" : "FAILED", quarter_ok ? "ok" : "FAILED",
-                narrow_ok ? "ok" : "FAILED");
-    return wide_ok && quarter_ok && narrow_ok ? 0 : 1;
+    std::printf("chirp_probe self-test: command line %s, wide %s, quarter %s, 500 Hz %s\n",
+                command_ok ? "ok" : "FAILED", wide_ok ? "ok" : "FAILED",
+                quarter_ok ? "ok" : "FAILED", narrow_ok ? "ok" : "FAILED");
+    return command_ok && wide_ok && quarter_ok && narrow_ok ? 0 : 1;
 }
 
 }  // namespace
@@ -220,16 +247,19 @@ int selfTest() {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--self-test") return selfTest();
-        const std::optional<Options> options = parse(argc, argv);
+        const std::vector<std::string> args(argv + 1, argv + argc);
+        const std::optional<Options> options = parse(args);
         if (!options) {
             std::fputs(
-                "usage: chirp_probe --sweep-s S --gap-s G --band LOW:HIGH --fading "
-                "awgn|good|moderate|poor --snr-db A[,B...] [--cfo-hz F] [--seeds N] "
+                "usage: chirp_probe --snr-db A[,B...] [--sweep-s S] [--gap-s G] "
+                "[--band LOW:HIGH] [--fading awgn|good|moderate|poor] [--cfo-hz F] [--seeds N] "
                 "[--seed FIRST]\n",
                 stderr);
             return 2;
         }
-        std::printf("snr_db,found,seeds,start_mean,start_spread,cfo_rms_hz,false_pairs\n");
+        std::printf(
+            "channel,first_seed,snr_db,found,seeds,start_mean,start_spread,cfo_rms_hz,"
+            "false_pairs\n");
         for (const double snr_db : options->snrs_db) {
             const Point point = measure(*options, snr_db);
             const double n = static_cast<double>(point.found);
@@ -237,7 +267,8 @@ int main(int argc, char** argv) {
             const double spread =
                 n > 0 ? std::sqrt(std::max(0.0, point.start_squares / n - mean * mean)) : 0.0;
             const double cfo = n > 0 ? std::sqrt(point.cfo_squares / n) : 0.0;
-            std::printf("%g,%llu,%llu,%.2f,%.2f,%.3f,%llu\n", snr_db,
+            std::printf("%s,%llu,%g,%llu,%llu,%.2f,%.2f,%.3f,%llu\n", options->channel.c_str(),
+                        static_cast<unsigned long long>(options->first_seed), snr_db,
                         static_cast<unsigned long long>(point.found),
                         static_cast<unsigned long long>(options->seeds), mean, spread, cfo,
                         static_cast<unsigned long long>(point.false_pairs));

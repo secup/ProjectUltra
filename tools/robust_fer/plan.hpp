@@ -46,6 +46,11 @@ struct Plan {
     // --chirp full|short: the DATA frame's chirp (FrameSetup::chirp). A short arm's outcomes take
     // the label station.short unless --tx-label names them.
     sync::ChirpLength chirp = sync::ChirpLength::Full;
+    // --prior-error-hz E (with --chirp short): the short chirp's prior centred E Hz above the
+    // offset the receiver hears, |E| at most kShortPriorBoundHz (FrameSetup::prior_error_hz). A
+    // nonzero E names its arm station.short.priorpE or .priormE unless --tx-label names it: the
+    // prior's centre is the arm, so its frames pair with the full and centred arms' seeds.
+    double prior_error_hz = 0.0;
 };
 
 // The plan of `args` (argv after the program name); none when an option is unknown or repeated, a

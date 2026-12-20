@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -18,6 +19,7 @@
 #include "engine/station_impl.hpp"
 #include "robust_fer/control.hpp"
 #include "robust_fer/frame.hpp"
+#include "robust_fer/plan.hpp"
 #include "rx/data_shape.hpp"
 #include "rx/frame_span.hpp"
 #include "rx/read_budget.hpp"
@@ -278,6 +280,21 @@ void checkShortChirp() {
     const FrameResult short_frame = FrameRunner(setup).run(1);
     check(short_frame.decoded && short_frame.found && short_frame.wrong_accepts == 0,
           "a frame behind the short chirp decodes at 0 dB");
+    // The prior's centre: only on a short arm, inside its bound, its arm named by its sign.
+    const auto plan = [](std::vector<std::string> args) {
+        for (const char* base : {"--rung", "3", "--snr-db", "0"})
+            args.emplace_back(base);
+        return planOf(args);
+    };
+    const auto off = plan({"--chirp", "short", "--prior-error-hz", "-5.3"});
+    check(off && off->prior_error_hz == -5.3 && off->tx_label == "station.short.priorm5.3" &&
+              setupOf(*off, RungCode{3}).prior_error_hz == -5.3,
+          "a prior at its bound's edge is an arm of its own");
+    const auto centred = plan({"--chirp", "short", "--prior-error-hz", "0"});
+    check(centred && centred->tx_label == "station.short", "a centred prior is the short arm");
+    check(
+        !plan({"--prior-error-hz", "1"}) && !plan({"--chirp", "short", "--prior-error-hz", "5.4"}),
+        "a prior error needs the short chirp and stays inside the bound");
 }
 
 }  // namespace

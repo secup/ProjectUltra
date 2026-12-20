@@ -30,7 +30,9 @@ struct MemberLayout {
     SampleTime stride;
 };
 
-// A crossing can change both the layout and capacity. Read the rung of this transmission.
+// A crossing can change both the layout and capacity. Read the rung of this transmission, and
+// its chirp's length from the record (never from where its audio ended: a Full burst cut short
+// looks like a whole Short one).
 MemberLayout layoutOf(const engine::CallTrace& burst) {
     const auto* rung = rungOfCode(burst.rung);
     if (!rung) throw std::invalid_argument("unknown DATA rung");
@@ -40,13 +42,15 @@ MemberLayout layoutOf(const engine::CallTrace& burst) {
     if (isOfdm(*rung)) {
         const auto data = rx::ofdmDataShape(phy::ofdmOf(kCallBand), burst.rung);
         if (!data) throw std::invalid_argument("invalid OFDM shape");
-        const auto layout = tx::ofdmBurstLayout(data->shape, burst.count, burst.flag, anchored);
+        const auto layout =
+            tx::ofdmBurstLayout(data->shape, burst.count, burst.flag, anchored, burst.chirp);
         return {static_cast<SampleTime>(layout.places.memberStart(0)),
                 static_cast<SampleTime>(layout.places.member_samples)};
     }
-    // Robust members follow the wide chirp directly. One peak-control tail closes the burst.
-    const auto first = static_cast<SampleTime>(sync::anchorSamples(sync::chirpOf(kCallBand)));
-    return {first, engine::dataBurstSamples(kCallBand, burst.rung, 1) - first -
+    // Robust members follow their chirp directly. One peak-control tail closes the burst.
+    const auto first =
+        static_cast<SampleTime>(sync::anchorSamples(sync::chirpOf(kCallBand, burst.chirp)));
+    return {first, engine::dataBurstSamples(kCallBand, burst.rung, 1, true, burst.chirp) - first -
                        static_cast<SampleTime>(tx::kPeakControlTailSamples)};
 }
 

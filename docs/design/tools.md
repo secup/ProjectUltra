@@ -1101,7 +1101,9 @@ Use each transmitted rung's member positions relative to `chirp_at`. For OFDM
 include the descriptor when reported. Only `TraceAnchor::Omitted` puts its first
 sample at `chirp_at` and requires a descriptor. A late or below-floor burst
 still starts there with its chirp. Robust members start after the wide
-chirp, with a single peak-control tail after the final member. A crossing can
+chirp, with a single peak-control tail after the final member. The chirp's length (an OFDM
+anchor's, a robust head's) is the record's `CallTrace::chirp`, never inferred from where the
+audio ended: a Full burst cut short looks like a whole Short one. A crossing can
 change both frame lengths and capacity. Count capacity only for complete frames
 through the actual end and the call cutoff. Each contributes its rung's stream
 capacity, repeats included. Reproduce each sender's deterministic `link::encodeFile`
@@ -1304,11 +1306,18 @@ transfer_sweep --arm hold --rung 4|auto --out DIR --snr-db 10 [--snr-ba-db 4[,..
 chirps). The receiver is the station's, holding both chirp lengths, and its expectation names
 the short chirp at the prior an engine supplies: centred on the offset the receiver hears, within
 the span of a frame read at its own full chirp (`phantomBoundHz`) grown by the dial's drift over
-10 s (`kShortPriorAgeS`). The read searches that span, so centring the prior on the truth costs
-the measurement nothing a real prior's error inside it would change. Its outcomes are tx
-`station.short` by default, and `--chirp full` (the default) on the same seeds pairs with them
-frame by frame (`paired_outcomes.py --by tx`): the difference is every frame the short chirp
-loses, to detection, lock or CFO, the input of rate's `kShortChirpExtraMiss`.
+10 s (`kShortPriorAgeS`): 5.3 Hz. Its outcomes are tx `station.short` by default, and
+`--chirp full` (the default) on the same seeds pairs with them frame by frame
+(`paired_outcomes.py --by tx`): the difference is every frame the short chirp loses, to
+detection, lock or CFO, the input of rate's `kShortChirpExtraMiss`.
+
+`--prior-error-hz E` centres that prior E Hz above the offset heard, |E| up to the bound: a
+station's prior may stand anywhere there. rx reads the short chirp at the prior only after its
+detector reported it, so the detector's reports are the same in every arm; the frame's read is
+not (the spread search's grid and DQPSK's residual are centred on the prior). A nonzero E is the
+arm `station.short.priorpE` (or `.priormE`) on the same seeds, so each pairs with the full and
+the centred arms: the table holds for any prior in its bound when its edges (E = -5.3, +5.3) and
+half a spread grid step (about 0.9 Hz) lose no more than the centred arm.
 
 ### Short-call paired trials
 
@@ -1748,17 +1757,23 @@ station_live --self-test
 
 A dual chirp of any geometry through `sim::Path` (`--fading`, `--snr-db` as PEP over noise in
 3 kHz, `--cfo-hz`) and `sync::ChirpDetector` at its production threshold. For each SNR one stdout
-line: the seeds whose strongest UpDown detection lies within `kChirpMargin` of the truth, that
-lock's mean and spread in samples, its CFO error rms, and every other detection. The recording
-runs 2 s past the chirp, or as long as the detector needs to report it (a 500 Hz chirp needs
-more). No files.
+line: the channel and first seed, the seeds whose strongest UpDown detection lies within
+`kChirpMargin` of the truth, that lock's mean and spread in samples, its CFO error rms, and every
+other detection. The recording runs 2 s past the chirp, or as long as the detector needs to report
+it (a 500 Hz chirp needs more). No files.
 
 ```
-chirp_probe --sweep-s 0.125 --gap-s 0.025 --band 300:2700 --fading poor --snr-db -6,0,6
+chirp_probe --snr-db -6,0,6 [--sweep-s 0.125] [--gap-s 0.064] [--band 300:2700] [--fading poor]
             [--cfo-hz 7.3] [--seeds 200] [--seed 1]
 ```
 
-`chirp_probe --self-test` (CTest `chirp_probe_self_test`) reproduces sync.md's AWGN row for the
+The geometry defaults to the full wideband chirp's and the channel to AWGN. The command line is
+the sweeps' strict one (`sweep::parseOptions`): each option once, every value whole, the seed and
+the count as integers (a count of at least one, its last seed within 64 bits); anything else exits
+2 before a line (Codex on cut22: a second `--fading` was silently ignored, seeds went through a
+double).
+
+`chirp_probe --self-test` (CTest `chirp_probe_self_test`) checks that command line, reproduces sync.md's AWGN row for the
 wideband chirp at -14 dB, finds a quarter-length sweep on every seed at 0 dB, and finds the 500 Hz
 chirp once, timed within a sample, at 20 dB and 0 Hz.
 
