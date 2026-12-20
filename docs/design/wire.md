@@ -105,11 +105,11 @@ pair key above. They require distinct unicast stations. Neither is a first conta
 
 | Byte | ShortConnect (kind 10) | ShortConnectAck (kind 11) |
 | --- | --- | --- |
-| 9 | Waveform mask, bit zero reserved | DATA rung from the catalog |
+| 9 | Waveform mask, bit zero reserved | DATA rung from the catalog (bits 0-4), zero (bits 5-6), first DATA anchor Short (bit 7) |
 | 10 | Forced rung | Codewords |
 | 11 | Forced codewords | Selection SNR |
 | 12 | Caller deaf time | Channel verdict |
-| 13 | Code for the reply, high four bits zero | Answerer deaf time, all eight bits |
+| 13 | Code for the reply (bits 0-3), zero (bits 4-6), reply chirp Short (bit 7) | Answerer deaf time, all eight bits |
 | 14–15 | `payload_bytes` | Zero |
 
 The request uses the answer signature's choice. Its own `ControlCode` selects the
@@ -228,7 +228,8 @@ big-endian and whitened like every block's content:
 | Bits | Field |
 | --- | --- |
 | 0-5 | group: the low 6 bits of the receiver's next expected seq |
-| 6-21 | frame mask: bit i, it holds seq next + i |
+| 6 | next anchor Short: the frame mask's bit 0, which no held frame sets (Chirp length requests) |
+| 7-21 | frame mask bits 1-15: bit i, it holds seq next + i |
 | 22 | type |
 | 23-26 | rung (`kAckRungBits`; every catalog code fits, asserted at compile time) |
 | 27 | anchor optional: the receiver can find the next burst without its anchor (link.md, The anchor) |
@@ -257,7 +258,7 @@ alone guards it. Up to 16 decoder iterations each test the check: 16 x 2^-24 = 9
 under the 1e-5 asked of it; CRC-16 would give 2.4e-4 (rx.md measures the sync and the per-try
 pass rate).
 
-### Chirp length requests (agreed with Mac 2026-12-20, version 3; not yet built)
+### Chirp length requests (version 3: the wire encodes them; no station names Short yet)
 
 The station that will receive a frame names the length of its chirp (`sync::ChirpLength`, sync.md
 Short chirps), as it already names the frame's code or rung: its own reading of that sender, on
@@ -277,8 +278,8 @@ bump fails closed. The bump to `kWireVersion` 3 changes every pair key, the publ
   only the Short detector is limited to windows its own station named Short.
 - **The tone ACK's mask.** Bit 0 meant "holds seq next", false by definition (next is the first seq
   not held), so link refused it and it never reached the air. The mask now covers next + 1 ..
-  next + 15 in bits 1-15: a window of at most 16 frames, which `link::kMaxWindow` (16) meets and
-  a static assertion pins. `anchor_optional` (bit 27) keeps its meaning; the bit names the anchor's
+  next + 15 in bits 1-15: a window of at most 16 frames, `link::kMaxWindow`, defined as
+  `wire::kAckMaskBits`. `anchor_optional` (bit 27) keeps its meaning; the bit names the anchor's
   length only when an anchor is sent.
 - **The frame 2 chirp** stays Full in this slice: the call signature has no sent spare bit (its
   last nibble is unsent, RS(14, 7)), and naming it needs a per-peer reading store first. Then it
