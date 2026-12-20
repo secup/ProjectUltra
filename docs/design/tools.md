@@ -799,13 +799,27 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
     heard behind (`F` or `S`; empty when not decoded). `f3_keyed_at` and `f4_keyed_at` are the
     frame's first sample on the air, on its sender's clock: the engine's trace of that key-down
     (`KeyedSpan`), the span whose frames end at the frame's `ControlSent`.
-  - The rows rate's `kShortChirpLosses` takes for the short call's frames come from runs of each
-    seed, paired on cell, seed and call: whole stations on one path, so the reply gaps, deaf
-    spans, decode holds and codes are the stations' own. Frame 3 compares both frames Full with
-    both Short: the arms are alike up to frame 3. Frame 4 compares both Full with frame 3 Full
-    and frame 4 Short: frame 3 goes behind the same chirp in both arms. Its word differs in
-    frame 4's request bit, so a pair counts only where both arms keyed frame 4 at the same
-    sample.
+  - The rows rate's `kShortChirpLosses` takes for the short call's frames come from three arms
+    over the same calls (`ff`, `ss`, `fs`: frame 3's chirp, then frame 4's), reduced by
+    `sweep_common/chirp_rows.py`. They are whole stations on one path, so the reply gaps, deaf
+    spans, decode holds and codes are the stations' own.
+    - Frame 3 pairs `fs` with `ss`: both ask for frame 4 Short, so frame 3's word is the same
+      and only its chirp differs. Frame 4 pairs `ff` with `fs`: frame 3 went behind the full
+      chirp in both, and frame 4's word differs only in its request bit.
+    - A pair counts where both arms sent the frame at one code, keyed it on one sample and read
+      the same signature (code and chirp readings).
+    - The arms must hold the same calls at the same radio settings. Within an arm each trial
+      (channel, seed, call) appears once, so a seed reused at another SNR or label is refused, and
+      a sent frame with no key-down start is refused.
+    - A cell (frame, code, channel, 3 dB reading bin) is bounded by the exact one-sided 95 %
+      Clopper-Pearson upper limit on its Full-only share. P(Full) - P(Short) is at most P(Full
+      only), so the bound is conservative.
+    - Within a frame and channel, a bin takes the lowest qualifying bound (40 pairs) at or below
+      it. A series whose cells say the loss rises with the reading certifies nothing. A code's
+      share is the worst series', from the first bin where every series is covered; a series never
+      covered leaves the code Full.
+    - Each share holds from its bin's upper edge, and a plateau keeps its right end before the
+      next drop.
   - The ordinary study population refuses a forced row (sweep_common's `short_call.py`), and it
     reads the 40 columns before these as well.
   - Question 5, from the caller's record: its first key-down carrying DATA after its Connected
