@@ -141,7 +141,7 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness
         job.frames.push_back(frameOf(seq, rung, codec));
     noteBurst(*plan,
               ofdm ? phy::ofdmShape(phy::ofdmOf(band_), rung.code, code.air_bits) : std::nullopt,
-              anchor);
+              anchor, job.chirp);
     return job;
 }
 
@@ -149,11 +149,12 @@ std::optional<tx::TxJob> DataSender::nextJob(SampleTime now, SampleTime lateness
 // marked; an OFDM burst's first frame (its chirp, or its descriptor without one) follows the band
 // filter's precursor (tx's layout), a robust burst's starts its audio.
 void DataSender::noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape,
-                           TraceAnchor anchor) {
+                           TraceAnchor anchor, sync::ChirpLength chirp) {
     last_burst_.rung = plan.rung;
     last_burst_.epoch = arq_.epoch();
     last_burst_.descriptor = shape.has_value();
     last_burst_.anchor = anchor;
+    last_burst_.chirp = chirp;
     last_burst_.chirp_lead =
         shape ? static_cast<SampleTime>(tx::ofdmBurstLayout(*shape, plan.seqs.size(), true).lead)
               : 0;
@@ -223,8 +224,9 @@ SampleTime DataSender::lateBy() const {
     const std::size_t window = dataWindow(band_, last_burst_.rung);
     if (!last_burst_.descriptor || slots >= window) return 0;
     const bool anchored = last_burst_.anchor != TraceAnchor::Omitted;
-    return dataBurstSamples(band_, last_burst_.rung, window, anchored) -
-           dataBurstSamples(band_, last_burst_.rung, slots, anchored);
+    const sync::ChirpLength chirp = last_burst_.chirp;
+    return dataBurstSamples(band_, last_burst_.rung, window, anchored, chirp) -
+           dataBurstSamples(band_, last_burst_.rung, slots, anchored, chirp);
 }
 
 rx::AckWindow DataSender::sent(SampleTime frame_end, SampleTime input_latency, double cfo_hz) {

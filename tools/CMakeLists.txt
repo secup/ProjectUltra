@@ -537,6 +537,7 @@ add_executable(test_transfer_sweep ../tests/test_main.cpp ../tests/tools/test_ac
                                    ../tests/tools/test_ack_claims.cpp ../tests/tools/test_air_timeline.cpp
                                    ../tests/tools/test_air_cost.cpp ../tests/tools/test_member_outcomes.cpp
                                    ../tests/tools/test_audit.cpp ../tests/tools/test_sent_data.cpp
+                                   ../tests/tools/test_sent_chirp.cpp
                                    ../tests/tools/test_sent_path.cpp ../tests/tools/test_write_timeline.cpp
                                    ../tests/tools/test_study_call.cpp
                                    ../tests/tools/test_sweep_paths.cpp

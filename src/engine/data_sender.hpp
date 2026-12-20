@@ -125,6 +125,8 @@ class DataSender {
         std::uint8_t epoch = 0;
         bool descriptor = false;
         TraceAnchor anchor = TraceAnchor::None;
+        // Its chirp's length as rendered (tx::TxJob::chirp): an anchor's, kept; a robust head's.
+        sync::ChirpLength chirp = sync::ChirpLength::Full;
         SampleTime chirp_lead = 0;  // the key-down's frames' first sample to its first frame
         std::vector<SentSlot> slots;
     };
@@ -150,7 +152,7 @@ class DataSender {
 
    private:
     void noteBurst(const link::BurstPlan& plan, const std::optional<phy::OfdmShape>& shape,
-                   TraceAnchor anchor);
+                   TraceAnchor anchor, sync::ChirpLength chirp);
     TraceAnchor anchorOf(const link::BurstPlan& plan, SampleTime latest_start) const;
     tx::TxFrame frameOf(std::uint16_t seq, const Rung& rung, const fec::Codec& codec) const;
     wire::ControlFrame descriptorOf(RungCode rung, std::size_t slots, const fec::CodeSpec& code,

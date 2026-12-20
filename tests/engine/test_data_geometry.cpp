@@ -22,6 +22,7 @@
 #include "link/turns.hpp"
 #include "rx/data_shape.hpp"
 #include "session/call_control.hpp"
+#include "sync/chirp.hpp"
 #include "tx/ack_tx.hpp"
 #include "tx/robust_frame.hpp"
 #include "wire/data_frame.hpp"
@@ -80,6 +81,28 @@ ULTRA_TEST(theOfdmWindowCountsTheFilterSupportOnceOnEachBand) {
               kNarrowOverhead + 2 * kNarrowMember);
         CHECK(engine::dataBurstSamples(Band::Narrow, rung, 3) ==
               kNarrowOverhead + 3 * kNarrowMember);
+    }
+}
+
+// A Short chirp shortens a wideband burst by the two dual chirps' difference alone, an OFDM
+// anchor's and a robust head's alike: 57,600 samples against 18,144 (two 0.125 s sweeps, a 64 ms
+// gap after each: sync.md, Short chirps). An unanchored OFDM burst has no chirp to shorten, and
+// Full is the default every window and reservation sizes.
+ULTRA_TEST(aShortChirpShortensAWidebandBurstByTheChirpsAlone) {
+    constexpr SampleTime kSaved = 57'600 - 18'144;
+    for (const Rung& rung : kRungs) {
+        for (const std::size_t members : {std::size_t{1}, std::size_t{5}}) {
+            const SampleTime full = engine::dataBurstSamples(Band::Wide, rung.code, members, true);
+            CHECK(engine::dataBurstSamples(Band::Wide, rung.code, members) == full);
+            CHECK(engine::dataBurstSamples(Band::Wide, rung.code, members, true,
+                                           sync::ChirpLength::Full) == full);
+            CHECK(engine::dataBurstSamples(Band::Wide, rung.code, members, true,
+                                           sync::ChirpLength::Short) == full - kSaved);
+            if (!isOfdm(rung)) continue;
+            const SampleTime bare = engine::dataBurstSamples(Band::Wide, rung.code, members, false);
+            CHECK(engine::dataBurstSamples(Band::Wide, rung.code, members, false,
+                                           sync::ChirpLength::Short) == bare);
+        }
     }
 }
 

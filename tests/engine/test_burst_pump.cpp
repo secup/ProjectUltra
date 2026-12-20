@@ -4,6 +4,7 @@
 // frames' start is the latest that keeps every core ahead of the card.
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -14,13 +15,16 @@
 #include <vector>
 
 #include "audio/playout.hpp"
+#include "base/band.hpp"
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
 #include "engine/burst_pump.hpp"
+#include "engine/data_geometry.hpp"
 #include "engine/ofdm_job.hpp"
 #include "phy/ofdm.hpp"
 #include "rx/data_shape.hpp"
+#include "sync/chirp.hpp"
 #include "tx/burst_stream.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "tx/ofdm_render_cache.hpp"
@@ -85,6 +89,32 @@ ULTRA_TEST(aPumpedBurstIsTheBatchBurst) {
         const Pumped p = pumped(job, 10 * kSecond, 0);
         CHECK(!p.stopped);
         CHECK(p.audio == batch(job));
+    }
+}
+
+// Every head a burst can carry streams as the batch renders it and at the length the engine
+// sizes it at (dataBurstSamples, the station's assertion): the Full anchor, the Short one, none.
+// A cache warmed by the Full burst renders the Short one as a fresh cache does.
+ULTRA_TEST(aPumpedBurstIsTheBatchBurstBehindEveryHead) {
+    struct Head {
+        bool anchored;
+        sync::ChirpLength chirp;
+    };
+    constexpr std::array<Head, 3> kHeads{{{true, sync::ChirpLength::Full},
+                                          {true, sync::ChirpLength::Short},
+                                          {false, sync::ChirpLength::Full}}};
+    const RungCode rung{9};
+    tx::OfdmRenderCache warm(kPeak);
+    for (const Head& head : kHeads) {
+        tx::TxJob job = ofdmJob(rung, 5, 19);
+        job.anchored = head.anchored;
+        job.chirp = head.chirp;
+        const Pumped p = pumped(job, 10 * kSecond, 0);
+        const std::vector<float> fresh = batch(job);
+        CHECK(!p.stopped && p.audio == fresh);
+        CHECK(static_cast<SampleTime>(fresh.size()) ==
+              dataBurstSamples(Band::Wide, rung, 5, head.anchored, head.chirp));
+        CHECK(tx::renderJob(job, 0, warm) == fresh);
     }
 }
 

@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "sweep_common/stations.hpp"
 #include "sync/burst_places.hpp"
 #include "tools/raw_stream.hpp"
+#include "tools/sent_data_fixture.hpp"
 #include "transfer_sweep/ack_claims.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "tx/peak_control.hpp"
@@ -28,7 +30,9 @@ using engine::CallTrace;
 using engine::TraceAnchor;
 using engine::TraceKind;
 
-constexpr RungCode kLow{4};
+using test::kLow;
+using test::limits;
+using test::payload;
 constexpr RungCode kHigh{13};
 
 // One reported frame, at the renderer's actual offsets. Each burst sends the same range.
@@ -61,16 +65,6 @@ void send(std::vector<CallTrace>& records, SampleTime start, RungCode rung,
     member.at = key.at;
     member.length = 16;
     records.push_back(member);
-}
-
-std::size_t payload(RungCode rung) {
-    return wire::dataCapacityBytes(wire::contentBytes(engine::dataBlockBytes(Band::Wide, rung)));
-}
-
-Ceilings limits() {
-    const auto bounds = ceilings(phy::kWideOfdm, kLow, 20);
-    if (!bounds) throw std::logic_error("test needs valid channel bounds");
-    return *bounds;
 }
 
 }  // namespace

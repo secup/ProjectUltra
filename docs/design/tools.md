@@ -1101,7 +1101,9 @@ Use each transmitted rung's member positions relative to `chirp_at`. For OFDM
 include the descriptor when reported. Only `TraceAnchor::Omitted` puts its first
 sample at `chirp_at` and requires a descriptor. A late or below-floor burst
 still starts there with its chirp. Robust members start after the wide
-chirp, with a single peak-control tail after the final member. A crossing can
+chirp, with a single peak-control tail after the final member. The chirp's length (an OFDM
+anchor's, a robust head's) is the record's `CallTrace::chirp`, never inferred from where the
+audio ended: a Full burst cut short looks like a whole Short one. A crossing can
 change both frame lengths and capacity. Count capacity only for complete frames
 through the actual end and the call cutoff. Each contributes its rung's stream
 capacity, repeats included. Reproduce each sender's deterministic `link::encodeFile`

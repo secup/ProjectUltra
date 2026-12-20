@@ -87,6 +87,7 @@ void StationCore::Impl::traceBurst(const DataSender::SentBurst& burst,
     record.epoch = burst.epoch;
     record.flag = burst.descriptor;
     record.anchor = burst.anchor;
+    record.chirp = burst.chirp;
     record.count = static_cast<std::uint16_t>(burst.slots.size());
     traceFor(record, generation);
     for (std::size_t i = 0; i < burst.slots.size(); ++i) {
