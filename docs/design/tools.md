@@ -1319,6 +1319,34 @@ arm `station.short.priorpE` (or `.priormE`) on the same seeds, so each pairs wit
 the centred arms: the table holds for any prior in its bound when its edges (E = -5.3, +5.3) and
 half a spread grid step (about 0.9 Hz) lose no more than the centred arm.
 
+### Frames 3 and 4 behind the short chirp
+
+The rows rate's `kShortChirpLosses` lacks for the short call's frames (rate.md, Short chirps;
+protocol on #368):
+
+```
+robust_fer --control chirp-row --frame 3|4 --code 224|336 --fading awgn|good|moderate|poor
+           --snr-db S[,S...] --seed FIRST --frames COUNT [--dial-hz 7.3] [--jobs N]
+           --outcomes FILE
+```
+
+Each trial is one call's step:
+- The station receiving the frame first hears the signature before it (the call signature
+  before frame 3, the answer signature before frame 4). Its receiver is built as StationCore
+  builds one, both chirp lengths, under session's acceptance.
+- From that decoded event, at the sample of its live report, it builds the prior the station
+  names a short chirp at (`engine::namedChirpPrior`).
+- The frame then goes on one channel draw behind the full chirp, and again behind the short chirp
+  read at that prior. Frame 3 is read at first contact; frame 4 by a caller that pins its known
+  bits.
+- Each arm counts a reception at the chirp (`found`) and the first live acceptance by the end of
+  its own frame (`decoded`; a short frame is due 39,456 samples sooner).
+- A trial whose signature fails has no arms (the call never reaches the frame).
+
+One row per seed and SNR, with the signature's reading, the prior's error against the offset
+heard and its bound. The self-test checks the plan, the row and one strong trial of each frame,
+both arms decoded: the station's Short arming end to end.
+
 ### Short-call paired trials
 
 For each point the command takes one SNR and one range of seeds.

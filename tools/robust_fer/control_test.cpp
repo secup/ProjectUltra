@@ -9,6 +9,7 @@
 
 #include "base/rung.hpp"
 #include "engine/station_impl.hpp"
+#include "robust_fer/chirp_row.hpp"
 #include "robust_fer/control_sweep.hpp"
 #include "robust_fer/frame.hpp"
 #include "robust_fer/reception.hpp"
@@ -185,6 +186,7 @@ int controlSelfTest() {
     checkContact();
     checkShortSweep();
     checkShortPair();
+    checkChirpRow();
     std::puts("control self-test passed");
     return 0;
 }

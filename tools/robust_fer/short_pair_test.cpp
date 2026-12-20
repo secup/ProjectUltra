@@ -55,9 +55,43 @@ void checkDeadline() {
     require(scored(), "a refusal is not an acceptance");
 }
 
+// A frame behind the short chirp is due when its own frame ends, 39,456 samples before the same
+// frame behind the full chirp (Codex: the full deadline let a short frame decode that late).
+void checkShortDeadline() {
+    constexpr SampleTime kPeriod = 480;
+    const std::optional<fec::CodeSpec> assigned = tx::shortCallCode(wire::ControlCode::Bits336);
+    if (!assigned) throw std::runtime_error("frame 3's code");
+    const fec::CodeSpec code = *assigned;
+    const std::vector<std::uint8_t> sent{0x5A, 0xA5};
+    Reception capture;
+    capture.chirp_start = kPeriod;
+    rx::RxEvent frame{};
+    frame.kind = rx::RxEventKind::FrameDecoded;
+    frame.evidence.start = kPeriod;
+    frame.code = code;
+    frame.modulation = tx::kControlModulation;
+    frame.info = sent;
+    capture.events.push_back(frame);
+    const auto due = [&](sync::ChirpLength chirp) {
+        return kPeriod +
+               tx::robustFrameSamples(Band::Wide, tx::kControlModulation, code.air_bits, chirp) +
+               engine::kReceiverStep + engine::kAnalyticDelayBound + kPeriod;
+    };
+    require(due(sync::ChirpLength::Full) - due(sync::ChirpLength::Short) == 39456,
+            "the short chirp is 39,456 samples shorter");
+    capture.live.push_back({due(sync::ChirpLength::Short), 0.0, {}});
+    require(shortDecoded(capture, code, sent, kPeriod, sync::ChirpLength::Short),
+            "a short frame at its own bound counts");
+    ++capture.live.front().at;
+    require(!shortDecoded(capture, code, sent, kPeriod, sync::ChirpLength::Short),
+            "a short frame past its own bound is late");
+    require(shortDecoded(capture, code, sent, kPeriod), "the full frame's bound is later");
+}
+
 }  // namespace
 
 void checkShortPair() {
+    checkShortDeadline();
     checkDeadline();
     for (const auto code : {wire::ControlCode::Bits224, wire::ControlCode::Bits336}) {
         ShortPoint point{

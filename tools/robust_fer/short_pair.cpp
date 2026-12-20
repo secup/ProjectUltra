@@ -31,22 +31,23 @@ namespace {
 
 using Role = wire::SignatureKind;
 
-struct Sent {
-    engine::AcceptanceRequest request;
-    fec::CodeSpec code;
-    std::vector<std::uint8_t> info;
-    std::vector<float> audio;
-};
-
-std::vector<float> render(std::optional<tx::TxFrame> frame) {
+std::vector<float> render(std::optional<tx::TxFrame> frame, sync::ChirpLength chirp) {
     if (!frame) throw std::runtime_error("invalid short call frame");
     tx::TxJob job;
     job.frames.push_back(std::move(*frame));
+    job.chirp = chirp;
     return tx::renderJob(job, sweep::kPeak, 0);
 }
 
-Sent signature(Role role, wire::ControlCode code, const sim::Random& trial,
-               const TrialStations& stations) {
+// The call's seq, which frames 3 and 4 both carry.
+std::uint16_t callSeq(const sim::Random& trial) {
+    return static_cast<std::uint16_t>(trial.child("short connect fields").next() >> 48U);
+}
+
+}  // namespace
+
+ShortFrame shortSignature(Role role, wire::ControlCode code, const sim::Random& trial,
+                          const TrialStations& stations) {
     const auto callee = wire::hashCallsign(stations.callee);
     const auto callee_key = wire::callsignKey(stations.callee);
     const auto deaf = static_cast<std::uint8_t>(trial.child("signature class").next() >> 60U);
@@ -62,12 +63,14 @@ Sent signature(Role role, wire::ControlCode code, const sim::Random& trial,
                         .keys = {own, callee_key}},
             .code = tx::signatureCode(role),
             .info = {info.begin(), info.end()},
-            .audio = render(tx::signatureTxFrame(word))};
+            .audio = render(tx::signatureTxFrame(word), sync::ChirpLength::Full),
+            .to_caller = answer};
 }
 
 // Frame 3 is heard at first contact, before the caller has been identified.
 // The receiver knows only the code the answer signature selected, never the seq.
-Sent third(wire::ControlCode code, const sim::Random& trial, const TrialStations& stations) {
+ShortFrame shortConnect(wire::ControlCode code, const sim::Random& trial,
+                        const TrialStations& stations, sync::ChirpLength chirp) {
     const auto spec = tx::shortCallCode(code);
     const auto callee_key = wire::callsignKey(stations.callee);
     if (!spec) throw std::invalid_argument("unassigned frame 3 code");
@@ -82,49 +85,90 @@ Sent third(wire::ControlCode code, const sim::Random& trial, const TrialStations
             (fields.next() >> 63U) != 0 ? wire::ControlCode::Bits224 : wire::ControlCode::Bits336};
     const wire::ControlFrame frame{seq, wire::hashCallsign(stations.caller),
                                    wire::hashCallsign(stations.callee), body};
-    return {.request = {.kind = session::Acceptance::FirstContact,
-                        .short_code = code,
-                        .keys = {callee_key, callee_key}},
-            .code = *spec,
-            .info = controlBlock(frame, callee_key),
-            .audio = render(tx::controlTxFrame(frame, tx::kControlModulation, code, callee_key))};
+    return {
+        .request = {.kind = session::Acceptance::FirstContact,
+                    .short_code = code,
+                    .keys = {callee_key, callee_key}},
+        .code = *spec,
+        .info = controlBlock(frame, callee_key),
+        .audio = render(tx::controlTxFrame(frame, tx::kControlModulation, code, callee_key), chirp),
+        .chirp = chirp};
 }
 
-bool readOne(const Sent& sent, const TrialStations& stations, const FrameSetup& channel,
-             std::uint64_t seed) {
+// Frame 4 is heard by a caller that knows the call: its seq, its peer and both keys, so it pins
+// the frame's known bits (engine's expectShortReply).
+ShortFrame shortConnectAck(wire::ControlCode code, const sim::Random& trial,
+                           const TrialStations& stations, sync::ChirpLength chirp) {
+    const auto spec = tx::shortCallCode(code);
+    if (!spec) throw std::invalid_argument("unassigned frame 4 code");
+    const auto callee = wire::hashCallsign(stations.callee);
+    const auto callee_key = wire::callsignKey(stations.callee);
+    const auto seq = callSeq(trial);
+    auto fields = trial.child("short connect ack fields");
+    const wire::ShortConnectAck body{
+        .rung = RungCode{static_cast<std::uint8_t>(1 + (fields.next() >> 63U))},
+        .codewords = 1,
+        .selection_snr_db = static_cast<float>(fields.next() >> 59U) - 10.0F,
+        .channel = wire::ChannelVerdict::Unmeasured,
+        .deaf_after_ms = static_cast<std::uint16_t>(10 * (fields.next() >> 56U))};
+    const wire::ControlFrame frame{seq, callee, wire::hashCallsign(stations.caller), body};
+    return {
+        .request = {.kind = session::Acceptance::FromPeer,
+                    .peer = callee,
+                    .call_seq = seq,
+                    .short_code = code,
+                    .keys = {wire::callsignKey(stations.caller), callee_key}},
+        .code = *spec,
+        .info = controlBlock(frame, callee_key),
+        .audio = render(tx::controlTxFrame(frame, tx::kControlModulation, code, callee_key), chirp),
+        .to_caller = true,
+        .chirp = chirp};
+}
+
+SampleTime shortPeriod(const FrameSetup& channel) {
+    return static_cast<SampleTime>(stationConfigs(channel)[1].card.period_samples);
+}
+
+Reception readShort(const ShortFrame& sent, const TrialStations& stations,
+                    const FrameSetup& channel, std::uint64_t seed,
+                    const std::function<void(const sim::LinkTruth&)>& on_link) {
     const auto config = stationConfigs(channel)[1];
-    const bool at_caller = sent.request.answer_from != wire::kNoStation;
-    auto settings = sweep::stationSettings(at_caller ? kSender : kReceiver, config, seed);
-    settings.callsign = at_caller ? stations.caller : stations.callee;
+    auto settings = sweep::stationSettings(sent.to_caller ? kSender : kReceiver, config, seed);
+    settings.callsign = sent.to_caller ? stations.caller : stations.callee;
     settings.short_attempts = 1;
     const engine::ReadingStation station{wire::hashCallsign(settings.callsign),
                                          engine::readBudget(settings)};
     const auto expected = engine::callExpectation(sent.request, station);
     const auto shapes = engine::stationShapes();
     rx::RobustReceiver receiver(sync::kWideChirp, shapes, expected.accepts,
-                                engine::shortCallReportLag(settings));
+                                engine::shortCallReportLag(settings),
+                                sync::chirpOf(Band::Wide, sync::ChirpLength::Short));
     engine::applyAcceptance(receiver, sent.request, station);
-    const auto heard = throughAir(channel, seed, sent.audio, receiver);
-    return shortDecoded(heard, sent.code, sent.info,
-                        static_cast<SampleTime>(config.card.period_samples));
+    return throughAir(channel, seed, sent.audio, receiver, on_link);
 }
 
-}  // namespace
-
-bool shortDecoded(const Reception& heard, const fec::CodeSpec& code,
-                  std::span<const std::uint8_t> sent, SampleTime period) {
-    const auto end = static_cast<SampleTime>(std::floor(heard.chirp_start)) +
-                     tx::robustFrameSamples(Band::Wide, tx::kControlModulation, code.air_bits);
+const rx::RxEvent* shortAccepted(const Reception& heard, const fec::CodeSpec& code,
+                                 std::span<const std::uint8_t> sent, SampleTime period,
+                                 sync::ChirpLength chirp) {
+    const auto end =
+        static_cast<SampleTime>(std::floor(heard.chirp_start)) +
+        tx::robustFrameSamples(Band::Wide, tx::kControlModulation, code.air_bits, chirp);
     const auto due = end + engine::kReceiverStep + engine::kAnalyticDelayBound + period;
     for (std::size_t i = 0; i < heard.live.size(); ++i) {
         const auto& event = heard.events.at(i);
         if (event.kind != rx::RxEventKind::FrameDecoded) continue;
         const double error = static_cast<double>(event.evidence.start) - heard.chirp_start;
-        return std::abs(error) <= kFoundToleranceSamples && heard.live[i].at <= due &&
-               event.modulation == tx::kControlModulation && event.code == code &&
-               std::ranges::equal(event.info, sent);
+        const bool ok = std::abs(error) <= kFoundToleranceSamples && heard.live[i].at <= due &&
+                        event.modulation == tx::kControlModulation && event.code == code &&
+                        std::ranges::equal(event.info, sent);
+        return ok ? &event : nullptr;
     }
-    return false;
+    return nullptr;
+}
+
+bool shortDecoded(const Reception& heard, const fec::CodeSpec& code,
+                  std::span<const std::uint8_t> sent, SampleTime period, sync::ChirpLength chirp) {
+    return shortAccepted(heard, code, sent, period, chirp) != nullptr;
 }
 
 ShortResult ShortRunner::run(std::uint64_t seed) const {
@@ -136,12 +180,14 @@ ShortResult ShortRunner::run(std::uint64_t seed) const {
     // Recreate both cards and the path from the same seed at the same sample.
     // A longer frame consumes more of that draw but cannot shift the next trial.
     const auto air = trial.child("air").next();
-    ShortResult result{
-        .signature = std::nullopt,
-        .frame3 = readOne(third(point_.code, trial, stations), stations, channel, air)};
+    const auto decoded = [&](const ShortFrame& sent) {
+        const Reception heard = readShort(sent, stations, channel, air);
+        return shortDecoded(heard, sent.code, sent.info, shortPeriod(channel));
+    };
+    ShortResult result{.signature = std::nullopt,
+                       .frame3 = decoded(shortConnect(point_.code, trial, stations))};
     if (point_.role)
-        result.signature =
-            readOne(signature(*point_.role, point_.code, trial, stations), stations, channel, air);
+        result.signature = decoded(shortSignature(*point_.role, point_.code, trial, stations));
     return result;
 }
 

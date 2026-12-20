@@ -617,7 +617,7 @@ endif()
 
 # Robust DATA and call frames against the channel SNR through the production path, on the sweeps'
 # scale (docs/design/tools.md).
-add_executable(robust_fer robust_fer/control.cpp robust_fer/control_sweep.cpp
+add_executable(robust_fer robust_fer/chirp_row.cpp robust_fer/control.cpp robust_fer/control_sweep.cpp
                           robust_fer/control_test.cpp robust_fer/frame.cpp
                           robust_fer/foreign.cpp robust_fer/foreign_row.cpp
                           robust_fer/foreign_sweep.cpp robust_fer/foreign_test.cpp
