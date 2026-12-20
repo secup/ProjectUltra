@@ -14,6 +14,7 @@
 #include "sweep_common/if_filter.hpp"
 #include "sweep_common/options.hpp"
 #include "sweep_common/stations.hpp"
+#include "sweep_common/statistics.hpp"
 
 namespace ultra::robustfer {
 
@@ -144,13 +145,15 @@ FrameSetup setupOf(const Plan& plan, RungCode rung) {
             .clock_ppm = plan.clock_ppm,
             .read_budget = plan.read_budget,
             .if_filter = plan.if_filter,
-            .chirp = plan.chirp};
+            .chirp = plan.chirp,
+            .prior_error_hz = plan.prior_error_hz};
 }
 
 std::optional<Plan> planOf(std::span<const std::string> args) {
-    const std::optional<sweep::Options> options = sweep::parseOptions(
-        args, {"rung", "snr-db", "fading", "dial-hz", "clock-ppm", "frames", "seed", "jobs",
-               "require-fer", "outcomes", "tx-label", "read-budget", "if-filter", "chirp"});
+    const std::optional<sweep::Options> options =
+        sweep::parseOptions(args, {"rung", "snr-db", "fading", "dial-hz", "clock-ppm", "frames",
+                                   "seed", "jobs", "require-fer", "outcomes", "tx-label",
+                                   "read-budget", "if-filter", "chirp", "prior-error-hz"});
     if (!options || !options->contains("rung") || !options->contains("snr-db")) return std::nullopt;
     Plan plan;
     const std::optional<std::vector<RungCode>> rungs = rungsOf(options->at("rung"));
@@ -162,6 +165,16 @@ std::optional<Plan> planOf(std::span<const std::string> args) {
             plan.chirp = sync::ChirpLength::Short;
             plan.tx_label = "station.short";
         }
+    }
+    if (const auto found = options->find("prior-error-hz"); found != options->end()) {
+        const std::optional<double> error = sweep::parseNumber(found->second);
+        if (plan.chirp != sync::ChirpLength::Short || !error ||
+            std::abs(*error) > kShortPriorBoundHz)
+            return std::nullopt;
+        plan.prior_error_hz = *error;
+        if (*error != 0.0)
+            plan.tx_label = std::string("station.short.prior") + (*error < 0.0 ? "m" : "p") +
+                            sweep::exact(std::abs(*error));
     }
     if (const auto found = options->find("tx-label"); found != options->end()) {
         // A CSV field and a paired_outcomes arm: letters, digits and dots, never empty.

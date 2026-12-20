@@ -1304,11 +1304,18 @@ transfer_sweep --arm hold --rung 4|auto --out DIR --snr-db 10 [--snr-ba-db 4[,..
 chirps). The receiver is the station's, holding both chirp lengths, and its expectation names
 the short chirp at the prior an engine supplies: centred on the offset the receiver hears, within
 the span of a frame read at its own full chirp (`phantomBoundHz`) grown by the dial's drift over
-10 s (`kShortPriorAgeS`). The read searches that span, so centring the prior on the truth costs
-the measurement nothing a real prior's error inside it would change. Its outcomes are tx
-`station.short` by default, and `--chirp full` (the default) on the same seeds pairs with them
-frame by frame (`paired_outcomes.py --by tx`): the difference is every frame the short chirp
-loses, to detection, lock or CFO, the input of rate's `kShortChirpExtraMiss`.
+10 s (`kShortPriorAgeS`): 5.3 Hz. Its outcomes are tx `station.short` by default, and
+`--chirp full` (the default) on the same seeds pairs with them frame by frame
+(`paired_outcomes.py --by tx`): the difference is every frame the short chirp loses, to
+detection, lock or CFO, the input of rate's `kShortChirpExtraMiss`.
+
+`--prior-error-hz E` centres that prior E Hz above the offset heard, |E| up to the bound: a
+station's prior may stand anywhere there. rx reads the short chirp at the prior only after its
+detector reported it, so the detector's reports are the same in every arm; the frame's read is
+not (the spread search's grid and DQPSK's residual are centred on the prior). A nonzero E is the
+arm `station.short.priorpE` (or `.priormE`) on the same seeds, so each pairs with the full and
+the centred arms: the table holds for any prior in its bound when its edges (E = -5.3, +5.3) and
+half a spread grid step (about 0.9 Hz) lose no more than the centred arm.
 
 ### Short-call paired trials
 

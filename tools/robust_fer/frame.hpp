@@ -61,11 +61,17 @@ struct FrameSetup {
     // on the offset the receiver hears, within the span of a frame read at its own full chirp
     // grown by the dial's drift over kShortPriorAgeS (sync.md, Short chirps).
     sync::ChirpLength chirp = sync::ChirpLength::Full;
+    // Short only (--prior-error-hz): the prior's centre this far above the offset the receiver
+    // hears, at most its bound either way (kShortPriorBoundHz): where a station's prior may stand.
+    double prior_error_hz = 0.0;
 };
 
 // How old the receiver's reading of the sender is when it names a short chirp: a short call's
 // turn and more (its frames are 2-4 s apart).
 inline constexpr double kShortPriorAgeS = 10.0;
+// The short chirp's prior bound: a frame read at its own full chirp, grown by the dial's drift.
+inline constexpr double kShortPriorBoundHz =
+    sync::phantomBoundHz(sync::kWideChirp) + sync::kDialDriftHzPerS * kShortPriorAgeS;
 
 // The two stations: the sweeps' radios (sweep::stationConfig), A sending with its dial and card
 // off by half the differences one way, B receiving the other way through setup's IF filter.
