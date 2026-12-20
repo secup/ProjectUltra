@@ -87,7 +87,8 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     }
     emit(heard_event);
     if (data_rx && DataReceiver::isData(event)) {
-        deliverData(event, at);
+        // Heard (above), but a read that began before this receiver's setup is no DATA of it.
+        if (event.evidence.start >= data_rx_from) deliverData(event, at);
         return;
     }
     if (deliverSignature(event, heard_event.signature)) return;

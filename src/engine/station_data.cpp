@@ -182,7 +182,7 @@ void StationCore::Impl::installSetups(SampleTime from) {
         ReceiverRequest next{};
         next.kind = ReceiverRequest::Kind::Expectation;
         next.expectation = data_rx->expectation();
-        next.from = from;
+        next.from = data_rx_from = from;
         request(std::move(next));
     }
 }

@@ -118,6 +118,26 @@ ULTRA_TEST(queuedContentStaysWithItsFullCallsignThroughAHashCollisionAndABusyDia
     CHECK(!b.core.takeFile(bytes));
 }
 
+// A dial abandoned in the same control step as the next one: the batch it took belongs to its own
+// callsign, never to the next dial's peer.
+ULTRA_TEST(aBatchTakenByAnAbandonedDialNeverReachesTheNextPeer) {
+    const auto caller = ofdmSettingsFor("VE2ABC", 7);
+    const auto peer = ofdmSettingsFor("W1AW", 8);
+    Station a(caller);
+    Station b(peer);
+    Air air{0, 71, 72};
+    CHECK(a.core.queueItem(callsignOf("K1ABC"), {}, Bytes{9}));
+    CHECK(a.core.call(callsignOf("K1ABC")));
+    CHECK(a.core.hangUp());
+    CHECK(a.core.call(peer.callsign));
+    // The call carries nothing: within a minute B connects and receives no item.
+    CHECK(runUntil(a, b, air, 60.0, [&] { return !b.items.empty(); }) < 0.0);
+    CHECK(a.connected.size() == 1 && b.connected.size() == 1);
+    CHECK(a.items.empty() && b.items.empty());
+    ReceivedItem none;
+    CHECK(!b.core.takeItem(none));
+}
+
 ULTRA_TEST(aSlowFrontendDrainsAnAcceptedBatchInOrderWithoutASecondTransmission) {
     const auto peer = ofdmSettingsFor("W1AW", 2);
     Station a(ofdmSettingsFor("VE2ABC", 1));

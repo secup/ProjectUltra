@@ -20,6 +20,20 @@ struct ReceiverGate {
         return *s.calls;
     }
 
+    // Taking the ConnectAck publishes the answerer's setup before the ACK goes on air.
+    static bool answer(StationCore& core, const session::Heard& request, SampleTime from) {
+        auto& s = *core.impl_;
+        s.noteControlCfo(request.start, 0.0);
+        s.calls->heard(request);
+        if (!s.calls->takeJob()) return false;
+        s.installSetups(from);
+        return s.data_rx != nullptr;
+    }
+
+    static void deliver(StationCore& core, const rx::RxEvent& event, SampleTime at) {
+        core.impl_->deliver(event, at);
+    }
+
     // Control runs normally. The receiver either stays off or waits for the first queued
     // period before its simulated preemption.
     static void startControl(StationCore& core) {

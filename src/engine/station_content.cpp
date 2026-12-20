@@ -53,6 +53,9 @@ void StationCore::Impl::appendItem(const wire::Callsign& to, link::FileStream fi
 
 void StationCore::Impl::dial(const wire::Callsign& to) {
     if (calls->state() != session::CallState::Idle) return;
+    // Idle: an earlier dial's batch, if any, was abandoned (a hang-up in this same step), and it
+    // belongs to that dial's callsign alone, never to this one's.
+    batch_to_send.reset();
     if (wire::hashCallsign(to) == me) {
         calls->call(to);  // session reports the rejected dial, without touching the queue
         return;

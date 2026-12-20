@@ -60,6 +60,45 @@ bool CallControl::canAnswerCrossed(const Heard& heard) const {
     });
 }
 
+void CallControl::waitForCrossedAnswer(const Heard& heard) {
+    if (short_ != ShortStep::None) {
+        leaveReplyTurn();
+        const auto bytes = stream_bytes_;
+        endExchange();  // revoke queued short jobs and retire their playout reports
+        stream_bytes_ = bytes;
+        drawSeq();
+    }
+    notePeer(heard, std::get<wire::Connect>(heard.frame.body).deaf_after_ms);
+    retry_at_.reset();
+    // An untaken Connect never reached the air: it gives its attempt back.
+    const std::size_t untaken = std::erase_if(jobs_, [this](const Queued& q) {
+        return q.kind == ControlJob::Connect && q.exchange == exchange_;
+    });
+    attempt_ -= static_cast<int>(untaken);
+    // The lower hash answers right after its own Connect if it heard ours; one it started later
+    // than an answer could never heard ours. Ours goes again once it hears again, if attempts
+    // allow; else wait for its answer from the end of the Connect heard, with no retry before.
+    // Ours taken but not yet reported is on the air, after the heard one began (the peer may be
+    // answering it): its report sets the deadline from its end, and none may run out before.
+    if (onAir(ControlJob::Connect)) {
+        deadline_.reset();
+        return;
+    }
+    // A lower hash is here only when it could not answer (canAnswerCrossed), and the higher never
+    // answers a crossed call: it waits for nothing. Its Connect keys past the higher's
+    // could-have-heard envelope (any path delay only moves it later), where it is a new call.
+    const bool withheld = me_.value < peer_.value;
+    const SampleTime heard_end = heard.start + heard.samples;
+    const SampleTime envelope = kReplyGuard + settings_.reply_slack + link::kRoundTrip;
+    const bool could_have_heard =
+        !withheld && connect_end_ && heard.start <= *connect_end_ + envelope;
+    deadline_ = heard_end + kReplyGuard + settings_.reply_slack;
+    if (could_have_heard || attempt_ >= settings_.attempts) return;
+    deadline_.reset();
+    sendConnect(withheld ? std::max(peer_free_at_, heard_end + envelope + kReplyGuard)
+                         : peer_free_at_);
+}
+
 SampleTime CallControl::exchangeSamples() const {
     return 2 * longFrameSamples(settings_.band) + 2 * announced_ + 2 * kReplyGuard +
            settings_.reply_slack + link::kRoundTrip;

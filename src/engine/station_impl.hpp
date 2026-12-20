@@ -259,6 +259,9 @@ struct StationCore::Impl {
     std::atomic<SampleTime> measured_render{0};
     std::size_t streamed_bursts = 0;  // the station's streamed bursts so far (RenderStall's count)
     std::unique_ptr<DataReceiver> data_rx;
+    // The input stream sample data_rx was installed from: a DATA event that started before it
+    // belongs to no call of this receiver (a late read of an older chirp) and changes no state.
+    SampleTime data_rx_from = 0;
     double data_cfo_hz = 0.0;
     // A later queue command can replace only the pending stream. The current dial owns
     // exactly the bytes it announced, through retries and short-to-long fallback.
