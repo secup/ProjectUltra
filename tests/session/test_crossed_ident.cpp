@@ -128,4 +128,34 @@ ULTRA_TEST(aCrossedAnswerKeepsTheFullReplyAllowance) {
     }
 }
 
+// Held past the higher's earliest retry, a withheld lower's Connect would cross that retry on the
+// air: it keys nothing, and answers the retry once its turn is free.
+ULTRA_TEST(aWithheldCallerYieldsToTheRetryItWouldCross) {
+    Station lower = shortStation("VE2ABC", 3);
+    Station higher = stationOf("W1AW", 4);
+    CHECK(higher.control.call(callsignOf("VE2ABC")));
+    const auto crossing = higher.transmit(0, lower.hash).value_or(OnAir{});
+    CHECK(crossing.decoded && std::holds_alternative<wire::Connect>(crossing.frame.body));
+    CHECK(lower.control.call(callsignOf("W1AW"), 64));
+    const SampleTime deadline = link::replyWindow(crossing.end, kDeafAfter, kReplySlack).latest;
+    const SampleTime retry_floor =
+        link::replyNotBefore(deadline + CallControl::longFrameSamples(Band::Wide), kMaxDeafAfter);
+    lower.control.holdJobsUntil(retry_floor - 1);  // a long earlier turn, ending before the retry
+    lower.control.heard(heardOf(crossing));
+    CHECK(!lower.control.nextJobAt());
+
+    const auto retry = nextFrame(higher, crossing.end, lower.hash);
+    CHECK(retry && std::holds_alternative<wire::Connect>(retry->frame.body));
+    if (!retry) return;
+    CHECK(retry->start >= retry_floor);
+    lower.control.advance(retry->start);
+    CHECK(!lower.control.nextJobAt());  // nothing on the air under the retry
+    lower.control.heard(heardOf(*retry));
+    const auto ack = lower.transmit(retry->end, higher.hash);
+    CHECK(ack && std::holds_alternative<wire::ConnectAck>(ack->frame.body));
+    if (!ack) return;
+    higher.control.heard(heardOf(*ack));
+    CHECK(higher.control.state() == CallState::Connected);
+    CHECK(lower.control.state() == CallState::Connected);
+}
 }  // namespace ultra::session
