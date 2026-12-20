@@ -803,6 +803,112 @@ stopped the station at a forced end, gives a still-open turn its Pending verdict
 drains what is left, and nothing is recorded after it. An ordinary `takeTraces` never decides
 anything.
 
+## The 500 Hz call (M6, to agree before it is built)
+
+A call runs on one band, wideband (2.8 kHz) or 500 Hz, from its Connect to its Disconnect. The
+500 Hz band is configuration of the same code: every module reads its band's parameters from one
+table, never `if (narrow)`. v1's 500 Hz figures are reference points only (21 carriers
+1265.6-1757.8 Hz, a 4-carrier handshake 1289-1711 Hz, a tone ACK 1375-1600 Hz); v2 measures its
+own.
+
+**Done already, on both geometries and tested:** phy's OFDM frame, front end, soft bits and
+evidence (`kNarrowOfdm`, FFT 2048, 21 carriers, pilot spacing 6); sync's narrow chirp
+(`kNarrowChirp`, 2.2 s anchor) and burst places; tx's OFDM burst, descriptor, held band, clip
+rule, held powers, mask and streaming stop; rx's OFDM burst reader, descriptor and meter; rate's
+`kNarrowOfdmAnchors`, reducer and rung model; engine's `DataReducers` (one reducer per
+geometry). link holds no geometry: it reads lengths through injected functions. Burst timing at
+500 Hz is designed in link.md (The burst; window 2 at 500 Hz under `kMaxBurstSamples`).
+
+**What fixes a call to wideband today,** in the order a call meets it:
+
+1. **The control and robust family** (rungs 1-3, every control frame, the tone ACK). Nothing
+   here is derived from a band:
+   - spread (rungs 1-2, the control modulation): 24 samples a chip, its 99 % band 320-2680 Hz
+     (`phy/spread.hpp`);
+   - DQPSK (rung 3): 8 carriers 515.6-2484.4 Hz (`phy/dpsk.hpp`);
+   - the tone ACK's 16-FSK: tones 468.75-2578.1 Hz (`phy/fsk16.hpp`);
+   - every robust frame and burst opens with `kWideChirp`, and its peak control holds 300-2700 Hz
+     (`tx/robust_frame.cpp`, `tx/control_tx.cpp`, `tx/ack_tx.cpp`); the robust clip checks the
+     2.8 kHz channel's mask (`tx/robust_clip.cpp`).
+   Behind a 500 Hz IF none of it reaches the peer: no call connects.
+2. **The station hears one chirp.** Its one `RobustReceiver` is built on `kWideChirp`
+   (`station_core.cpp`), and rx's OFDM reader refuses an anchor whose chirp is not the
+   receiver's (`ofdm_burst_reader.cpp`, `sameChirp`).
+3. **Nothing names a band.** No wire frame, `CallSettings`, `DataSetup` or `StationSettings` field
+   carries one.
+4. **The data path's geometry is a constant.** `engine::kDataOfdmGeometry` aliases `kWideOfdm`,
+   and every length, window and turn function in `data_geometry.hpp` takes a rung only.
+5. **rate's cross-waveform tables are wideband measurements.** `kRobustCurves`,
+   `kOfdmCarrierCurves`, `kCarrierShiftDb` and `kChirpShiftDb` (`decode_odds.hpp`), so
+   `connectPick` and `RobustRate`, have no band.
+6. **Tools** build wideband: transfer_sweep refuses `--geometry`; robust_fer, connect_sweep and
+   sync_cost build `kWideChirp` receivers.
+
+### The interface: a band, and each module's row for it
+
+`base::Band` (`Wide`, `Narrow`, `base/band.hpp`) is the enum only: base is the lowest layer and
+holds no other module's types. Each module keeps its own row per band, keyed by `Band`, holding
+only what differs between bands; a caller names the band and never tests for one:
+
+| Row | Owner | Wide | 500 Hz |
+| --- | --- | --- | --- |
+| `sync::chirpOf(Band)` | sync | `kWideChirp` | `kNarrowChirp` |
+| `phy::ofdmOf(Band)` | phy | `kWideOfdm` | `kNarrowOfdm` |
+| robust family (spread chips, DQPSK carriers, 16-FSK tones) | phy | today's | to design |
+| held band and mask channel (Hz) | tx | 300-2700, 2800 | about 1250-1750, 500 |
+
+Every function that today hard-codes a wide value takes `Band` (or the record), and the wide row
+reproduces today's numbers bit for bit (identity first, like every refactor here).
+
+### Who builds what
+
+1. **The narrow robust family, first: nothing connects without it.** phy (Mac): a 500 Hz spread
+   variant whose chip rate and pulse are derived from the band, as the wide one is (MSK's 99 %
+   band is 1.18 x the chip rate, so 500 Hz allows about 420 chips/s, 114 samples a chip; the code
+   and frame length follow), a 16-FSK tone plan inside the band, and whether rung 3's DQPSK has a
+   500 Hz form at all (four carriers, as v1's handshake, or none). sync (Mac): the narrow chirp's
+   detector in the station. tx (Windows): `robustFrame`, `robustBurst`, their lengths, the clip
+   and the ACK's render, all by band. rate (Mac): measured robust curves at 500 Hz before any
+   ladder uses these rungs there.
+2. **How a call chooses 500 Hz.** The operator's setting, `StationSettings::band` (`Wide` by
+   default, the app's bandwidth selector), makes a caller send its Connect in that band. An
+   answerer follows the band it heard the Connect in, the chirp being the carrier of that fact
+   (v1's rule): no wire field, since a station cannot read a frame in a band it does not hear.
+   So an idle station listens on both bands: rx/sync (Mac) runs a robust receiver per band (or one
+   receiver with a detector per chirp), and reports each event's band; its CPU cost is measured
+   against the read budget. A call, once open, listens on its band only.
+3. **The band through the session and the data path** (Windows): session's acceptance records
+   the heard band; `CallSettings`, `DataSetup` and the setup carry it; engine replaces
+   `kDataOfdmGeometry` by `phy::ofdmOf(setup.band)` and every `data_geometry.hpp` function takes the
+   band; rx's expectations carry it (they already carry the geometry); `kMaxBurstSamples` and
+   the duty bound stay one value (window 2 at 500 Hz falls out).
+4. **The tone ACK at 500 Hz:** phy's tone plan (Mac), `ackShapeFor(band, rung)` and its timing
+   (Windows), rx's `AckReceiver` per band (Mac).
+5. **The rate ladder at 500 Hz** (Mac): the curves and shifts above keyed by band, measured on
+   500 Hz frames. Until they are, a 500 Hz answerer has no reading model: it names the most robust
+   rung the Connect offers (the pick's fallback), and the OFDM controller climbs on its 500 Hz
+   anchors.
+6. **Tools** (Mac): transfer_sweep `--geometry narrow`, robust_fer and connect_sweep per band, and
+   the 500 Hz matrix behind a 500 Hz IF filter (M6's gate).
+
+### Order
+
+1. The band table at identity (wide row only; every reader takes `Band`): both owners in
+   parallel, one integration.
+2. The narrow robust family and its measured curves (phy, rate), with tx's framing.
+3. Dual-band listening and the call's band through session and engine; a 500 Hz call connects.
+4. DATA and the tone ACK at 500 Hz end to end; transfer_sweep's 500 Hz cells.
+5. rate's 500 Hz ladder; the M6 gate.
+
+### Open
+
+- Whether rung 3 exists at 500 Hz, and how many robust rungs the 500 Hz ladder has.
+- The narrow chirp's 2.2 s anchor on every robust frame (each control frame and ACK pays it at
+  500 Hz): measure, or a shorter narrow control chirp.
+- A call's band changing mid-call (v1 never did): not proposed.
+- The SNR scale stays the 3 kHz noise bandwidth on both bands (`kSnrNoiseBandwidthHz`); a 500 Hz
+  call's in-band SNR reads 7.8 dB higher for the same noise density.
+
 ## Deafness
 
 A half-duplex station hears nothing from its key until it hears again: the receiver gets zeros for

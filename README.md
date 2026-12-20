@@ -173,7 +173,8 @@ Gate: the wideband matrix at or above v1 in every cell (SPEC; rate.md, "Evidence
 
 Gate: the 500 Hz matrix at or above v1, behind a 500 Hz IF filter too. The 500 Hz geometry as
 configuration of the same code; the narrow robust modulation is not built; the narrow chirp is 2.2 s
-(session.md, Open).
+(session.md, Open). Design note, to agree before it is built: engine.md, The 500 Hz call (one band
+table; the narrow robust family first).
 
 ### M7 Session features
 
