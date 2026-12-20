@@ -17,6 +17,7 @@
 #include "base/sample_time.hpp"
 #include "session/call_settings.hpp"
 #include "session/control_check.hpp"
+#include "sync/chirp.hpp"
 #include "tx/tx_job.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/field_widths.hpp"
@@ -60,6 +61,9 @@ struct HeardSignature {
     SampleTime start;
     SampleTime samples;
     wire::ControlCode named;
+    // Its chirp's channel SNR (rx's FrameEvidence::channel_snr_db): what this station names the
+    // peer's next chirp by (rate::shortChirpPays). Without one, the Full chirp.
+    double channel_snr_db = -std::numeric_limits<double>::infinity();
 };
 
 // Where a short caller expects the answer signature: its chirp starting in [from, to], from the
@@ -237,6 +241,11 @@ class CallControl {
     // The short call's frame awaited, at its code: frame 3 (with FirstContact) or frame 4 (with
     // FromPeer). ControlCheck admits a short kind only at it.
     std::optional<wire::ControlCode> acceptanceCode() const { return short_code_; }
+    // That frame's chirp as this station named it (wire.md, Chirp length requests): rx searches
+    // for the Short one only while it is named, and the Full one always (a request, not a promise).
+    sync::ChirpLength acceptanceChirp() const {
+        return short_code_ ? awaited_chirp_ : sync::ChirpLength::Full;
+    }
     // Whether rx should expect a call signature to this station (it pins this station's hash).
     bool takesSignatureCalls() const;
     // A short caller waiting for the answer signature.
@@ -292,7 +301,12 @@ class CallControl {
     void encodingFailed();
     // A job of `bodies`' frames, in order, on one key-down. False ends the exchange.
     bool queue(ControlJob kind, std::initializer_list<wire::FrameBody> bodies,
-               SampleTime not_before, std::optional<wire::ControlCode> code = std::nullopt);
+               SampleTime not_before, std::optional<wire::ControlCode> code = std::nullopt,
+               sync::ChirpLength chirp = sync::ChirpLength::Full);
+    // The chirp this station names for the peer's next short-call frame from its reading of the
+    // peer (call_short.cpp): Short where the band has one and rate's verdict pays at what a missed
+    // frame costs the call.
+    sync::ChirpLength nameChirp(double reading_db) const;
     // The call ended: this station identifies, no earlier than `not_before`, if it keyed since
     // its callsign was last on the air and no Ident is already queued to do it.
     void identifyAtEnd(SampleTime not_before);
@@ -369,6 +383,7 @@ class CallControl {
     bool callsign_item_ = false;      // the short caller identifies in the stream
     bool ident_unconfirmed_ = false;  // a short caller's Ident, until a DATA ACK is heard
     std::optional<wire::ControlCode> short_code_;  // the short frame awaited, at its code
+    sync::ChirpLength awaited_chirp_ = sync::ChirpLength::Full;  // and its chirp, as named
     std::optional<wire::ControlCode> setup_code_;  // a short call's frame 4 code, once named
     std::optional<AnswerWindow> answer_window_;
     RungCode first_rung_{1};   // the first DATA rung agreed during setup

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -13,6 +14,8 @@
 
 #include "engine/station_impl.hpp"
 #include "rate/short_answer.hpp"
+#include "sync/cfo_tracker.hpp"
+#include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
 #include "wire/control_frame.hpp"
@@ -95,6 +98,8 @@ void StationCore::Impl::deliver(const rx::RxEvent& event, SampleTime at) {
     const auto frame = decodedControl(event);
     if (!frame) return;
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
+    last_chirp =
+        HeardChirp{airOf(event.evidence.start), event.evidence.cfo_hz, event.evidence.cfo_span_hz};
     // Its span from the code rx decoded it at, never assumed from its kind (call_control.hpp).
     const session::Heard heard{
         *frame, airOf(event.evidence.start),
@@ -121,11 +126,29 @@ bool StationCore::Impl::deliverSignature(const rx::RxEvent& event,
     if (!signatureKindOf(event)) return false;
     if (!signature) return true;  // a signature's code, but wire refuses its fields
     noteControlCfo(airOf(event.evidence.start), event.evidence.cfo_hz);
+    last_chirp =
+        HeardChirp{airOf(event.evidence.start), event.evidence.cfo_hz, event.evidence.cfo_span_hz};
     calls->heardSignature({*signature, airOf(event.evidence.start),
                            tx::robustFrameSamples(settings.band, event.modulation,
                                                   event.code.air_bits, event.evidence.chirp_length),
-                           namedCode(event)});
+                           namedCode(event), event.evidence.channel_snr_db});
     return true;
+}
+
+// A Short chirp this station named is read at the CFO of the peer frame it named it from (rx's
+// Expectation::short_chirp), that frame's span grown by the dial's drift up to the latest the
+// named frame can start: this station's own frame, its deaf-after and the protocol's answer
+// envelope past it. A span rx did not report gives the full acquisition range.
+std::optional<sync::CfoPrior> StationCore::Impl::shortChirpPrior(SampleTime from) const {
+    if (calls->acceptanceChirp() != sync::ChirpLength::Short || !last_chirp) return std::nullopt;
+    const SampleTime latest = from + session::CallControl::longFrameSamples(settings.band) +
+                              session::kMaxDeafAfter + session::kMaxAnswerLateness;
+    const double span =
+        std::isfinite(last_chirp->span_hz) ? last_chirp->span_hz : sync::kMaxChirpCfoHz;
+    const double age_s = secondsFromSamples(latest - last_chirp->start);
+    return sync::CfoPrior{.hz = last_chirp->cfo_hz,
+                          .bound_hz = span + sync::kDialDriftHzPerS * age_s,
+                          .certified = false};
 }
 
 void StationCore::Impl::emitIdentification(std::uint32_t before, SampleTime at) {

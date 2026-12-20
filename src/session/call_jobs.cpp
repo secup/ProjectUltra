@@ -24,10 +24,12 @@ void CallControl::encodingFailed() {
 }
 
 bool CallControl::queue(ControlJob kind, std::initializer_list<wire::FrameBody> bodies,
-                        SampleTime not_before, std::optional<wire::ControlCode> code) {
+                        SampleTime not_before, std::optional<wire::ControlCode> code,
+                        sync::ChirpLength chirp) {
     tx::TxJob job;
     job.band = settings_.band;
     job.not_before = not_before;
+    job.chirp = chirp;
     // A short callee that never heard frame 3 identifies to every station.
     const wire::StationHash to = peer_ == wire::kNoStation ? wire::kEveryStation : peer_;
     bool names_me = false;

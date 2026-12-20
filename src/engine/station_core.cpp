@@ -77,7 +77,10 @@ StationCore::Impl::Impl(const StationSettings& s)
       receiver(sync::chirpOf(s.band), shapes,
                session::ControlCheck(session::Acceptance::None, me, me, std::nullopt,
                                      session::CallKeys{}),
-               shortCallReportLag(s)),
+               shortCallReportLag(s),
+               sync::hasShortChirp(s.band)
+                   ? std::optional(sync::chirpOf(s.band, sync::ChirpLength::Short))
+                   : std::nullopt),
       render_cache(s.peak),
       duty_meter(s.duty_window) {
     assert(validStationSettings(s));
@@ -88,7 +91,7 @@ StationCore::Impl::Impl(const StationSettings& s)
 bool sameAcceptance(const AcceptanceRequest& a, const AcceptanceRequest& b) {
     if (a.kind != b.kind || a.peer != b.peer || a.short_code != b.short_code ||
         a.signature_calls != b.signature_calls || a.answer_from != b.answer_from ||
-        a.keys != b.keys)
+        a.keys != b.keys || a.short_chirp.has_value() != b.short_chirp.has_value())
         return false;
     return a.kind != session::Acceptance::FromPeer || a.call_seq == b.call_seq;
 }
@@ -213,7 +216,8 @@ void StationCore::Impl::followAcceptance(SampleTime from) {
                                        .short_code = calls->acceptanceCode(),
                                        .signature_calls = calls->takesSignatureCalls(),
                                        .answer_from = answerFrom(*calls),
-                                       .keys = calls->keys()};
+                                       .keys = calls->keys(),
+                                       .short_chirp = shortChirpPrior(from)};
     if (sameAcceptance(acceptance, applied) && !reapply_acceptance) return;
     ReceiverRequest next{};
     next.kind = ReceiverRequest::Kind::Acceptance;

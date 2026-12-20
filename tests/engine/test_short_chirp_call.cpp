@@ -1,0 +1,78 @@
+// A short call's frames 3 and 4 over the air at the chirp their receivers named (session.md, A
+// short call): Short from a strong peer, found by the receiver's Short detector at the prior the
+// engine gives it; Full from a weak one. The signatures, which nobody names, stay Full.
+
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+#include "check.hpp"
+#include "engine/station_core.hpp"
+#include "engine/station_pair.hpp"
+#include "rx/rx_event.hpp"
+#include "sync/chirp.hpp"
+
+namespace ultra::engine {
+
+namespace {
+
+using namespace station_pair;  // NOLINT(google-build-using-namespace)
+
+// A weak path: kNoisy (-12 dB) less 4 dB of noise, -8 dB, where the short call still connects
+// and below every reading rate measured the short chirp at (rate::kShortChirpExtraMiss, -6 dB).
+const double kWeak = kNoisy * std::pow(10.0, -4.0 / 20.0);
+
+// The chirps of the frames a station decoded: its signature's, then the short-call frame's.
+struct HeardChirps {
+    std::vector<sync::ChirpLength> signatures;
+    std::vector<sync::ChirpLength> frames;
+};
+
+HeardChirps chirpsOf(const Station& station) {
+    HeardChirps chirps;
+    for (const StationEvent& heard : station.frames_heard) {
+        if (heard.frame_kind != rx::RxEventKind::FrameDecoded) continue;
+        (heard.signature ? chirps.signatures : chirps.frames)
+            .push_back(heard.evidence.chirp_length);
+    }
+    return chirps;
+}
+
+// A short call at noise `level`, until both ends are connected.
+void connectShort(Station& a, Station& b, const StationSettings& callee, double level) {
+    Air air{0, 11, 22};
+    CHECK(a.core.call(callee.callsign));
+    while ((a.connected.empty() || b.connected.empty()) && air.at < kLinkLost)
+        step(a, b, air, level);
+    CHECK(a.connected.size() == 1 && a.connected.front().short_call);
+    CHECK(b.connected.size() == 1 && b.connected.front().short_call);
+}
+
+void checkCall(double level, sync::ChirpLength named) {
+    auto caller = settingsFor("VE2ABC", 1);
+    auto callee = settingsFor("W1AW", 2);
+    caller.short_attempts = 1;
+    callee.short_attempts = 1;
+    Station a{caller};
+    Station b{callee};
+    connectShort(a, b, callee, level);
+    const HeardChirps at_a = chirpsOf(a);  // the answer signature, then frame 4
+    const HeardChirps at_b = chirpsOf(b);  // the call signature, then frame 3
+    using sync::ChirpLength;
+    CHECK((at_a.signatures == std::vector{ChirpLength::Full}));
+    CHECK((at_b.signatures == std::vector{ChirpLength::Full}));
+    CHECK((at_a.frames == std::vector{named}));
+    CHECK((at_b.frames == std::vector{named}));
+}
+
+}  // namespace
+
+ULTRA_TEST(aStrongShortCallSendsFrames3And4BehindTheShortChirp) {
+    checkCall(kQuiet, sync::ChirpLength::Short);
+}
+
+ULTRA_TEST(aWeakShortCallKeepsFrames3And4BehindTheFullChirp) {
+    checkCall(kWeak, sync::ChirpLength::Full);
+}
+
+}  // namespace ultra::engine

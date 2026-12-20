@@ -15,7 +15,7 @@ tx: base dsp phy sync fec wire
 rx: base dsp sync phy fec wire
 link: base wire rx tx miniz
 rate: base phy rx
-session: base wire rx tx link rate
+session: base sync wire rx tx link rate
 engine: base audio sync phy fec wire tx rx link rate session
 app: base engine
 tools: base audio engine rx sim tx wire

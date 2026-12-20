@@ -24,7 +24,6 @@ using namespace harness;
 
 namespace {
 
-constexpr double kNoReading = -std::numeric_limits<double>::infinity();
 constexpr double kWeak = -10.0;  // dB: the pick stays robust
 constexpr double kClean = 30.0;  // dB: the pick reaches OFDM there
 

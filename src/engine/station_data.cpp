@@ -23,10 +23,7 @@
 #include "tx/control_tx.hpp"
 #include "tx/ofdm_burst.hpp"
 #include "tx/release_bound.hpp"
-#include "tx/signature_tx.hpp"
 #include "tx/tx_job.hpp"
-#include "wire/known_block.hpp"
-#include "wire/signature.hpp"
 
 namespace ultra::engine {
 
@@ -34,76 +31,7 @@ namespace {
 
 constexpr std::size_t kControlCfoKept = 8;
 
-// A signature's block with the awaited station pinned: its hash, the info's first 3 bytes.
-rx::KnownBlock signatureKnown(wire::SignatureKind kind, wire::StationHash station) {
-    const std::optional<wire::ControlCode> code = kind == wire::SignatureKind::Answer
-                                                      ? std::optional(wire::ControlCode::Bits224)
-                                                      : std::nullopt;
-    const auto info = wire::packSignature({kind, station, 0, code});
-    return {.code = tx::signatureCode(kind),
-            .values = {info[0], info[1], info[2], 0},
-            .mask = {0xFF, 0xFF, 0xFF, 0}};
-}
-
-// Only the caller knows frame 4. At this code no other reply can complete its exchange.
-void expectShortReply(rx::Expectation& expected, const AcceptanceRequest& request,
-                      wire::StationHash me) {
-    if (request.kind != session::Acceptance::FromPeer || !request.short_code) return;
-    const auto code = tx::shortCallCode(*request.short_code);
-    if (!code) return;
-    auto bits = wire::knownShortConnectAck(request.call_seq, request.peer, me, request.keys.callee);
-    if (!bits) return;
-    expected.known.push_back({.code = *code,
-                              .values = std::move(bits->values),
-                              .mask = std::move(bits->mask),
-                              .scope = rx::KnownBlock::Scope::Required});
-}
-
 }  // namespace
-
-rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station) {
-    const session::ControlCheck control(request.kind, station.me, request.peer, request.short_code,
-                                        request.keys);
-    const session::SignatureCheck signatures(station.me, request.signature_calls,
-                                             request.answer_from);
-    rx::Expectation expectation{.accepts = control, .known = {}, .read_budget = station.budget};
-    expectShortReply(expectation, request, station.me);
-    if (!signatures.awaitsAny()) return expectation;
-    expectation.accepts = [control, signatures](std::span<const std::uint8_t> info,
-                                                const fec::CodeSpec& code) {
-        return signatures(info, code) || control(info, code);
-    };
-    if (request.signature_calls)
-        expectation.known.push_back(signatureKnown(wire::SignatureKind::Call, station.me));
-    if (request.answer_from != wire::kNoStation)
-        expectation.known.push_back(
-            signatureKnown(wire::SignatureKind::Answer, request.answer_from));
-    return expectation;
-}
-
-void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
-                     const ReadingStation& station) {
-    receiver.setExpectation(callExpectation(request, station), request.from);
-    if (request.kind == session::Acceptance::FromPeer) receiver.newSession(request.from);
-}
-
-bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
-                  const ReceiverRequest& request, const ReadingStation& station,
-                  SampleTime consumed) {
-    switch (request.kind) {
-        case ReceiverRequest::Kind::Acceptance:
-            applyAcceptance(receiver, request.acceptance, station);
-            break;
-        case ReceiverRequest::Kind::Expectation:
-            receiver.setExpectation(request.expectation, request.from);
-            break;
-        case ReceiverRequest::Kind::AckWindow:
-            if (consumed > request.window.from + rx::AckReceiver::kIdleHistory) return false;
-            acks.expect(request.window);
-            break;
-    }
-    return true;
-}
 
 // The receiver side's half (the receiver thread's, or control's Inline): a window set tags the ACK
 // events after it; one set too late answers its turn with a miss.

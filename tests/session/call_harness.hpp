@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <utility>
@@ -20,6 +21,7 @@
 #include "fec/llr.hpp"
 #include "session/call_control.hpp"
 #include "session/control_check.hpp"
+#include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
 #include "wire/control_frame.hpp"
@@ -52,6 +54,7 @@ struct OnAir {
     wire::ControlFrame frame{};
     std::vector<wire::ControlFrame> idents_behind{};
     Modulation modulation = tx::kControlModulation;
+    sync::ChirpLength chirp = sync::ChirpLength::Full;  // its frames' chirp (tx::TxJob::chirp)
     SampleTime start = 0;
     SampleTime first_end = 0;  // the first frame's: what a receiver of it hears end
     SampleTime end = 0;        // the key-down's
@@ -93,11 +96,12 @@ inline OnAir airOf(const tx::TxJob& job, SampleTime start, std::uint32_t key) {
         }
     }
     air.modulation = f.modulation;
+    air.chirp = job.chirp;
     air.start = start;
-    air.first_end = start + tx::robustFrameSamples(job.band, f.modulation, f.air_bits);
+    air.first_end = start + tx::robustFrameSamples(job.band, f.modulation, f.air_bits, job.chirp);
     air.end = start;
     for (const tx::TxFrame& each : job.frames)
-        air.end += tx::robustFrameSamples(job.band, each.modulation, each.air_bits);
+        air.end += tx::robustFrameSamples(job.band, each.modulation, each.air_bits, job.chirp);
     for (std::size_t i = 1; i < job.frames.size(); ++i) {
         const tx::TxFrame& behind = job.frames[i];
         const auto frame =
@@ -154,12 +158,14 @@ inline Heard heardOf(const OnAir& air) {
     return Heard{air.frame, air.start, air.first_end - air.start};
 }
 
+inline constexpr double kNoReading = -std::numeric_limits<double>::infinity();
+
 // A signature as rx reads it on a clean channel: its air bits decoded at its kind's code with the
-// awaited station's hash pinned (session::SignatureCheck). None when it does not decode: another
-// station's, the other kind, or nothing on the air.
+// awaited station's hash pinned (session::SignatureCheck), its chirp read at `snr_db`. None when
+// it does not decode: another station's, the other kind, or nothing on the air.
 inline std::optional<HeardSignature> signatureOf(const OnAir& air, wire::SignatureKind kind,
-                                                 wire::StationHash awaited,
-                                                 wire::ControlCode named) {
+                                                 wire::StationHash awaited, wire::ControlCode named,
+                                                 double snr_db = kNoReading) {
     const fec::CodeSpec spec = tx::signatureCode(kind);
     if (air.air.size() != fec::airBytes(spec)) return std::nullopt;
     std::vector<fec::Llr> llrs(spec.air_bits);
@@ -185,13 +191,14 @@ inline std::optional<HeardSignature> signatureOf(const OnAir& air, wire::Signatu
     if (outcome.stop != fec::DecodeStop::Accepted) return std::nullopt;
     const auto signature = wire::parseSignature(info, kind);
     if (!signature) return std::nullopt;
-    return HeardSignature{*signature, air.start, air.end - air.start, named};
+    return HeardSignature{*signature, air.start, air.end - air.start, named, snr_db};
 }
 
 // The station hears a signature it awaits, as the engine hands rx's event to session.
 inline bool hearSignature(CallControl& control, const OnAir& air, wire::SignatureKind kind,
-                          wire::StationHash awaited, wire::ControlCode named) {
-    const std::optional<HeardSignature> heard = signatureOf(air, kind, awaited, named);
+                          wire::StationHash awaited, wire::ControlCode named,
+                          double snr_db = kNoReading) {
+    const std::optional<HeardSignature> heard = signatureOf(air, kind, awaited, named, snr_db);
     if (heard) control.heardSignature(*heard);
     return heard.has_value();
 }
@@ -203,14 +210,15 @@ struct ShortExchange {
     OnAir call, answer, request, accept;
 };
 
-// Both signatures are heard. Stop before B hears frame 3 so a test can set its reading or offer.
-inline ShortExchange sendShortRequest(Station& a, Station& b) {
+// Both signatures are heard, each chirp read at `snr_db`. Stop before B hears frame 3 so a test
+// can set its reading or offer.
+inline ShortExchange sendShortRequest(Station& a, Station& b, double snr_db = kNoReading) {
     ShortExchange x;
     x.call = a.transmit(0, b.hash).value_or(OnAir{});
-    CHECK(hearSignature(b.control, x.call, wire::SignatureKind::Call, b.hash, kFrame3));
+    CHECK(hearSignature(b.control, x.call, wire::SignatureKind::Call, b.hash, kFrame3, snr_db));
     x.answer = b.transmit(x.call.end, wire::kNoStation).value_or(OnAir{});
     a.control.advance(x.answer.start);
-    CHECK(hearSignature(a.control, x.answer, wire::SignatureKind::Answer, b.hash, kFrame4));
+    CHECK(hearSignature(a.control, x.answer, wire::SignatureKind::Answer, b.hash, kFrame4, snr_db));
     x.request = a.transmit(x.answer.end, b.hash).value_or(OnAir{});
     CHECK(x.request.decoded && std::holds_alternative<wire::ShortConnect>(x.request.frame.body));
     return x;

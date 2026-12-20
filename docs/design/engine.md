@@ -198,6 +198,14 @@ then). Every period has the first one's size. One `period()`:
   `RobustReceiver::newSession` from the same sample, so the drift model starts again for the
   peer's sound card and no earlier burst teaches it (`engine::applyAcceptance`, on whichever
   thread owns the receiver);
+- a wideband receiver is built with the short chirp too (`sync::chirpOf(band, Short)`). While
+  session awaits a short-call frame it named Short (`CallControl::acceptanceChirp`), the
+  acceptance carries `rx::Expectation::short_chirp`: the CFO of the peer's last control frame
+  (rx's `FrameEvidence::cfo_hz`, the chirp's reading plus what the demodulator removed), within
+  that frame's `cfo_span_hz` grown by the dial's drift (`sync::kDialDriftHzPerS`) up to the
+  latest the named frame can start (`shortChirpPrior`; the full acquisition range when rx
+  reported no span). The Full chirp is found under every acceptance (receiver_request.hpp holds
+  the requests and their translation, `callExpectation`);
 - the caller waiting for the short answer has both `FromPeer` and the code it named
   in frame 3. At that code only, `callExpectation` uses the current sequence, both
   addresses and the known zero padding to constrain one decode. Frame 4 has no other

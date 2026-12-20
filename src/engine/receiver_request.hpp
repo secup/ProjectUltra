@@ -1,0 +1,75 @@
+#pragma once
+
+// What control asks of the receiver side (station_impl.hpp's threadings): the call's acceptance,
+// a data expectation or an ACK window, applied in order before the receiver's next push.
+
+#include <cstdint>
+#include <optional>
+
+#include "base/sample_time.hpp"
+#include "rx/ack_receiver.hpp"
+#include "rx/read_budget.hpp"
+#include "rx/robust_receiver.hpp"
+#include "session/call_control.hpp"
+#include "session/control_check.hpp"
+#include "sync/cfo_tracker.hpp"
+#include "wire/control_frame.hpp"
+#include "wire/station.hpp"
+
+namespace ultra::engine {
+
+// What session accepts now, for the receiver thread to apply at its next push.
+struct AcceptanceRequest {
+    session::Acceptance kind = session::Acceptance::None;
+    wire::StationHash peer = wire::kNoStation;
+    SampleTime from = 0;         // the stream sample from which it holds
+    std::uint16_t call_seq = 0;  // FromPeer: the call's seq, with the peer its identity
+    // The short call's frame awaited, at its code (session::CallControl::acceptanceCode).
+    std::optional<wire::ControlCode> short_code = std::nullopt;
+    // The short call's signatures awaited (session::SignatureCheck): a call to this station, and
+    // the callee whose answer is awaited (kNoStation: none).
+    bool signature_calls = false;
+    wire::StationHash answer_from = wire::kNoStation;
+    session::CallKeys keys{};  // the station's and its call's (session::CallControl::keys)
+    // That frame's chirp named Short (session::CallControl::acceptanceChirp): read at this prior,
+    // the CFO of the peer frame it was named from (StationCore::Impl::shortChirpPrior).
+    std::optional<sync::CfoPrior> short_chirp = std::nullopt;
+};
+
+// Anything else control asks of the receiver side, applied in order before its next push: a call's
+// data expectation (from a stream sample) or an ACK window.
+struct ReceiverRequest {
+    enum class Kind : std::uint8_t { Acceptance, Expectation, AckWindow };
+    Kind kind = Kind::Acceptance;
+    AcceptanceRequest acceptance{};
+    rx::Expectation expectation{};
+    SampleTime from = 0;
+    rx::AckWindow window{};
+    std::uint32_t turn = 0;  // the window's: its one event answers this turn alone
+};
+
+// The station whose receiver applies a request: who it is, and its time to read (readBudget; rx.md,
+// Read budget).
+struct ReadingStation {
+    wire::StationHash me;
+    rx::ReadBudget budget{};
+};
+// Outside DATA, the acceptance judges each frame. A signature can name an expected station.
+// Only a caller awaiting the short answer knows its header and padding at the selected code.
+// It uses one constrained read within the same budget as the ordinary read.
+rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station);
+// Sets the request's expectation (callExpectation) on the receiver from its `from`. A FromPeer
+// request opens a session (control sends one only on a change: a call begun, a call answered,
+// another peer), so the receiver's drift model starts again there: the peer's sound card is
+// another, and no burst whose chirp starts before `from` (the previous acceptance's) teaches it
+// (rx::newSession).
+void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
+                     const ReadingStation& station);
+// Applies `request` on the receiver side, whose stream has reached `consumed`. Returns false for an
+// ACK window the stream already passed by more than AckReceiver::kIdleHistory, which is not set: it
+// could not be searched whole, and its burst's answer is a miss (Codex on 90b2681a).
+bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
+                  const ReceiverRequest& request, const ReadingStation& station,
+                  SampleTime consumed);
+
+}  // namespace ultra::engine

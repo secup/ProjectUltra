@@ -340,6 +340,20 @@ link, not a gate on the default.
    mask, which offers every rung's waveform as the Connect does. A short call starts its DATA on
    OFDM when the reading allows it. Both are connected.
 
+**Frames 3 and 4's chirps** (wire.md, Chirp length requests): the station that will receive
+each names it, in the same frame that names its code: the callee frame 3's in the answer
+signature, the caller frame 4's in the ShortConnect (`CallControl::nameChirp`). Short where the
+band has one and rate's verdict pays (`rate::shortChirpPays`) at the station's reading of the
+signature it answers (`HeardSignature::channel_snr_db`, rx's chirp SNR), what a missed frame
+costs (the sender's wait for the reply that never comes, `missedAnswerOver` past the latest
+start, then the full Connect's first exchange) and what the short chirp saves (the two chirps'
+difference on a short-call frame). Without a reading: Full. The sender keys the named length
+(`tx::TxJob::chirp`); the receiver searches for the Short chirp only while it awaits that frame
+(`acceptanceChirp`, read at the CFO of the frame it named it from: the engine's
+`shortChirpPrior`), its Full detector always. A lost frame 3 or 4 is never resent: the full
+Connect series follows, all Full. The first DATA anchor's chirp is not named yet
+(`ShortConnectAck::data_short` stays clear).
+
 The caller can accept frame 4 only after taking frame 3 for transmission. If the
 answer arrives before the local playout report, record it on that outstanding
 request. Its report still accounts for identification. The answer supplies the

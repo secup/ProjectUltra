@@ -25,6 +25,7 @@
 #include "engine/data_sender.hpp"
 #include "engine/duty_meter.hpp"
 #include "engine/frontend_events.hpp"
+#include "engine/receiver_request.hpp"
 #include "engine/render_ahead.hpp"
 #include "engine/station_core.hpp"
 #include "link/file_stream.hpp"
@@ -64,33 +65,6 @@ struct RxItem {
     std::uint32_t ack_turn = 0;
     // The progress item's: its push's decode work (rx::RobustReceiver::work).
     rx::DecodeWork work{};
-};
-
-// What session accepts now, for the receiver thread to apply at its next push.
-struct AcceptanceRequest {
-    session::Acceptance kind = session::Acceptance::None;
-    wire::StationHash peer = wire::kNoStation;
-    SampleTime from = 0;         // the stream sample from which it holds
-    std::uint16_t call_seq = 0;  // FromPeer: the call's seq, with the peer its identity
-    // The short call's frame awaited, at its code (session::CallControl::acceptanceCode).
-    std::optional<wire::ControlCode> short_code = std::nullopt;
-    // The short call's signatures awaited (session::SignatureCheck): a call to this station, and
-    // the callee whose answer is awaited (kNoStation: none).
-    bool signature_calls = false;
-    wire::StationHash answer_from = wire::kNoStation;
-    session::CallKeys keys{};  // the station's and its call's (session::CallControl::keys)
-};
-
-// Anything else control asks of the receiver side, applied in order before its next push: a call's
-// data expectation (from a stream sample) or an ACK window.
-struct ReceiverRequest {
-    enum class Kind : std::uint8_t { Acceptance, Expectation, AckWindow };
-    Kind kind = Kind::Acceptance;
-    AcceptanceRequest acceptance{};
-    rx::Expectation expectation{};
-    SampleTime from = 0;
-    rx::AckWindow window{};
-    std::uint32_t turn = 0;  // the window's: its one event answers this turn alone
 };
 
 // A key-down handed to Playout, in order: whose report it is. A data or ACK key-down of another
@@ -141,6 +115,7 @@ struct StationCore::Impl {
     void readDuty(SampleTime now);
     void deliver(const rx::RxEvent& event, SampleTime at);
     void followAcceptance(SampleTime from);
+    std::optional<sync::CfoPrior> shortChirpPrior(SampleTime from) const;
     void request(ReceiverRequest&& request);
 
     // The data path (station_data.cpp).
@@ -297,6 +272,14 @@ struct StationCore::Impl {
     std::uint16_t closing_seq = 0;  // the closing call's seq: its Disconnect's
     SampleTime closing_until = 0;   // the sender surely gave up (air time; fixed at the hang-up)
     std::deque<std::pair<SampleTime, double>> control_cfo;  // recent control frames' air start, CFO
+    // The latest control frame heard from a peer: its chirp's air start, CFO and span (rx's
+    // FrameEvidence), what a Short chirp this station names next is read at (shortChirpPrior).
+    struct HeardChirp {
+        SampleTime start;
+        double cfo_hz;
+        double span_hz;
+    };
+    std::optional<HeardChirp> last_chirp;
     std::uint32_t ack_turn = 0;              // reported DATA bursts, including retired ones
     std::optional<std::uint32_t> open_turn;  // the window whose event control waits for
     // The station's own turn runs to its last data burst's announced end (KeyDownReport::
@@ -372,29 +355,5 @@ std::vector<rx::RobustShape> shortCallShapes();
 std::vector<rx::RobustShape> stationShapes();
 // Only a control decode on the call waveform can reach closing or session state.
 std::optional<wire::ControlFrame> decodedControl(const rx::RxEvent& event);
-
-// The station whose receiver applies a request: who it is, and its time to read (readBudget; rx.md,
-// Read budget).
-struct ReadingStation {
-    wire::StationHash me;
-    rx::ReadBudget budget{};
-};
-// Outside DATA, the acceptance judges each frame. A signature can name an expected station.
-// Only a caller awaiting the short answer knows its header and padding at the selected code.
-// It uses one constrained read within the same budget as the ordinary read.
-rx::Expectation callExpectation(const AcceptanceRequest& request, const ReadingStation& station);
-// Sets the request's expectation (callExpectation) on the receiver from its `from`. A FromPeer
-// request opens a session (control sends one only on a change: a call begun, a call answered,
-// another peer), so the receiver's drift model starts again there: the peer's sound card is
-// another, and no burst whose chirp starts before `from` (the previous acceptance's) teaches it
-// (rx::newSession).
-void applyAcceptance(rx::RobustReceiver& receiver, const AcceptanceRequest& request,
-                     const ReadingStation& station);
-// Applies `request` on the receiver side, whose stream has reached `consumed`. Returns false for an
-// ACK window the stream already passed by more than AckReceiver::kIdleHistory, which is not set: it
-// could not be searched whole, and its burst's answer is a miss (Codex on 90b2681a).
-bool applyRequest(rx::RobustReceiver& receiver, rx::AckReceiver& acks,
-                  const ReceiverRequest& request, const ReadingStation& station,
-                  SampleTime consumed);
 
 }  // namespace ultra::engine
