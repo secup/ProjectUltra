@@ -24,11 +24,14 @@ inline constexpr double kNoiseSigma = 0.01;  // each receiver's floor; the SNR s
 inline constexpr SampleTime kPttTail = 480;  // the modem holds PTT 10 ms past its audio
 
 // The radios at both ends: B's dial above A's and B's card clock against A's, each off by half in
-// opposite directions; VOX with a 500 ms hang, or PTT by CAT.
+// opposite directions; VOX with a 500 ms hang, or PTT by CAT. B's side's dials (B, D) may move
+// over air time while A's side's hold (sim::StationConfig::dial_change): one radio's clock
+// jumping or drifting. Only tests set it; no sweep's command line has it, so no record shows it.
 struct Radios {
     double dial_hz = 0.0;
     double clock_ppm = 0.0;
     bool vox = false;
+    sim::DialProfile dial_change{};
 };
 
 SampleTime samplesOf(double seconds);

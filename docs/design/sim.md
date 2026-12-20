@@ -13,7 +13,7 @@ the sum of every path that reaches it.
 
 ```
 sender audio -> transmitter: analytic signal, ALC, PA      (once per sender)
-             -> path: gain, fading, dial offset           (one per sender-receiver pair)
+             -> path: gain, fading, dial offset (moving)  (one per sender-receiver pair)
              -> sum -> receiver: + noise floor, IF filter, RX gain, half-duplex blanking
 ```
 
@@ -24,8 +24,8 @@ Built in this order, each with its tests:
 
 1. `random`: a portable generator; a seed means the same channel on every platform.
 2. `noise`: the SNR scale and the receiver's noise.
-3. `fading_tap`, `path`: Watterson fading (ITU-R F.1487) and the dial offset on the analytic
-   signal.
+3. `fading_tap`, `path`, `level_profile`, `dial_profile`: Watterson fading (ITU-R F.1487), the
+   slow level, and the dial offset and its changes on the analytic signal.
 4. `transmitter`: the analytic signal once per sender, the radio's ALC and PA.
 5. `receiver`, `if_filter`, `if_tilt`: the noise floor, the IF filter and the chain's tilt, the
    RX gain and the card's full scale, zeros while keyed.
@@ -84,6 +84,30 @@ pair may carry a `LevelProfile`, added to its `snr_db` over air time:
   (mean 0, standard deviation sigma_db, correlation e^(-t / tau_s)), the exact
   Ornstein-Uhlenbeck discretisation, from a named random stream: reproducible on every platform.
   A hand-drawn profile (a step, a dip) is a `LevelProfile` of its points.
+
+## Dial changes
+
+A pair's dial offset is the sender's dial error less the receiver's, and on a real radio neither
+holds still: a TCXO drifts as it warms (0.5 ppm at 30 MHz is 15 Hz), a synthesizer or a receiver's
+clock jumps (v1 lost whole sessions on the air to a 4 Hz jump; the CFO it had certified never moved
+again). A pair whose offset never moves teaches whatever carries a CFO from one burst to the next
+(rx's CfoTracker, which chirpless bursts are read at) that it holds forever. So a station may carry
+a `DialProfile` (`StationConfig::dial_change`), added to its `dial_error_hz` over air time:
+
+- Piecewise linear in Hz between points, held before the first and after the last; none means the
+  dial holds (every existing run). A step is two points 1 ms apart (`dialStep`): a synthesizer
+  relocks in about that.
+- The change belongs to the radio, not the pair: its path to each receiver moves by the sender's
+  change less the receiver's (`heardChange`, exact at the union of the two profiles' times), and a
+  monitor hears each sender move by its own.
+- Its clock is the air's, as the level's: t = 0 at the Air's first sample.
+- The path evaluates it with the level, every `Path::kLevelStepSamples` (1 ms) at whole multiples
+  counted from its first sample (chunk-invariant), and integrates the offset into the signal's
+  phase: the phase runs on unbroken through every change, as a synthesizer's output does.
+  `Path::dialOffsetHz()` is the value in force.
+- The level and the dial share their interpolation (`sim/piecewise.hpp`).
+- The sweeps' radios carry it on B's side (`sweep::Radios::dial_change`, B's radio moving, A's
+  holding); only tests set it so far: no sweep's command line has it, so no record shows it.
 
 ## Transmitter (ALC and PA)
 
@@ -209,7 +233,9 @@ pair may carry a `LevelProfile`, added to its `snr_db` over air time:
 against (SPEC, Truth tests):
 
 - `snr_db`: the sender's output PEP over the receiver's noise in 3 kHz.
-- `dial_offset_hz`: the sender's dial error minus the receiver's.
+- `dial_offset_hz`: the sender's dial error minus the receiver's; `dial_change` the sender's dial
+  change less the receiver's, so at air time t the receiver hears the sender
+  `dial_offset_hz + dial_change.hzAt(t)` up (`Path::dialOffsetHz()` the value in force).
 - Timing and drift: the sender's software's k-th output sample is heard by the receiver's
   software at `clock_ratio * k + offset_samples`, where clock_ratio = (1 + e_r) / (1 + e_s) and
   offset_samples = the sending card's output buffer * clock_ratio + (transmitter delay + IF filter
@@ -270,6 +296,14 @@ a level profile's interpolation and held ends, a tone through a path following i
 `frequencyResponse` reporting it), the level's chunk invariance, a slow fade's mean, standard
 deviation and lag-tau correlation within four standard errors (with its samples' correlation
 counted), and its seed alone deciding it;
+a dial profile's interpolation, held ends and refused points, a pair's heard change against the
+two radios' at every 0.1 ms, a tone through a path whose frequency, measured between every two
+samples from the output's analytic signal (two paths alike, fed x and j x), is the offset in force
+through a step and a ramp (within 0.005 Hz; a phase jump would fail it), the dial's chunk invariance,
+and through the channel server a tone heard 7, 10 and 12 Hz up as each radio steps, with the
+pair's truth and the path's value in force (`test_dial_profile.cpp`, `test_air.cpp`); whole calls
+through a 4 Hz step of B's dial (wideband QPSK R1/2 at 20 dB, the spread rung at 0 dB) and a
+0.05 Hz/s drift deliver their files (`tests/tools/test_dial_swing.cpp`);
 the noise level in 3 kHz against the SNR formula, with the expected band power computed
 independently in the test from the fraction of the Nyquist band occupied, tap power, Rayleigh envelope and Doppler
 autocorrelation exp(-2 pi^2 sigma_f^2 tau^2) within standard-error bounds; a path's tone

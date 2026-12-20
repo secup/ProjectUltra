@@ -1,6 +1,8 @@
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 #include "base/units.hpp"
@@ -79,6 +81,42 @@ ULTRA_TEST(toneArrivesAtItsSnrAndDialOffset) {
                             reference.outputPepAmplitude();
     CHECK_NEAR(std::abs(projection(ear.heard(), 1007.0, 12000)), expected, 0.01 * expected);
     CHECK(std::abs(projection(ear.heard(), 1000.0, 12000)) < 0.01 * expected);
+}
+
+// The dials move: the sender's steps 3 Hz up at 1.5 s, the listener's 2 Hz down at 3 s. The
+// listener hears the tone 7 Hz up, then 10, then 12, each at the pair's gain; the truth and the
+// path report the change on the air's clock.
+ULTRA_TEST(aDialChangeIsHeardAtItsAirTime) {
+    StationConfig sender = quietStation();
+    sender.dial_error_hz = 3.0;
+    sender.dial_change = dialStep(1.5, 3.0);
+    StationConfig listener = quietStation();
+    listener.dial_error_hz = -4.0;
+    listener.dial_change = dialStep(3.0, -2.0);
+    const std::vector<StationConfig> stations{sender, listener};
+    const std::vector<PairConfig> pairs{{.from = 0, .to = 1, .snr_db = 30.0}};
+    ToneStation tone(1000.0, sender.transmitter.pep_amplitude);
+    ToneStation ear(0.0, 0.0);
+    std::vector<CardClient*> clients{&tone, &ear};
+    Air air(stations, pairs, clients, 7);
+    air.run(samplesFromSeconds(5.0));
+    const Transmitter reference(sender.transmitter);
+    const double expected = pathGainForSnr(30.0, reference.outputPepAmplitude(), kSigma) *
+                            reference.outputPepAmplitude();
+    // One second inside each dial: the chain's latency is well under the 0.25 s margins.
+    for (const auto& [start, heard_hz] :
+         {std::pair{std::size_t{12000}, 1007.0}, std::pair{std::size_t{84000}, 1010.0},
+          std::pair{std::size_t{156000}, 1012.0}}) {
+        CHECK_NEAR(std::abs(projection(ear.heard(), heard_hz, start)), expected, 0.01 * expected);
+        for (const double other : {1007.0, 1010.0, 1012.0})
+            if (other != heard_hz)
+                CHECK(std::abs(projection(ear.heard(), other, start)) < 0.01 * expected);
+    }
+    const LinkTruth truth = air.truth(0, 1);
+    CHECK(truth.dial_offset_hz == 7.0);
+    CHECK(truth.dial_change.hzAt(1.0) == 0.0 && truth.dial_change.hzAt(2.0) == 3.0 &&
+          truth.dial_change.hzAt(4.0) == 5.0);
+    CHECK(air.path(0, 1)->dialOffsetHz() == 12.0);
 }
 
 ULTRA_TEST(aKeyedStationHearsNothing) {
