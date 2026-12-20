@@ -1309,7 +1309,7 @@ the span of a frame read at its own full chirp (`phantomBoundHz`) grown by the d
 10 s (`kShortPriorAgeS`): 5.3 Hz. Its outcomes are tx `station.short` by default, and
 `--chirp full` (the default) on the same seeds pairs with them frame by frame
 (`paired_outcomes.py --by tx`): the difference is every frame the short chirp loses, to
-detection, lock or CFO, the input of rate's `kShortChirpExtraMiss`.
+detection, lock or CFO, the input of rate's `kShortChirpLosses`.
 
 `--prior-error-hz E` centres that prior E Hz above the offset heard, |E| up to the bound: a
 station's prior may stand anywhere there. rx reads the short chirp at the prior only after its

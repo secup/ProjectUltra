@@ -182,7 +182,9 @@ One object per received stream. Each `push`:
       residual was removed, the residual's when the frame showed one too weak to stand out;
    2. a refused frame is joined with the earlier refused receptions of the same shape it matches
       (`rx::CopyCombiner`), and held for the next ones at once when that fails too: provisionally,
-      until every shape has refused the frame.
+      until every shape has refused the frame. A joined decode keeps the refused read's CFO and
+      reports its span unknown (`FrameEvidence::cfo_span_hz` NaN): the sum confirms the payload,
+      not any copy's CFO (rate.md, Short chirps).
 7. **Emit.** A candidate no shape decodes ends with `FrameFailed`. Under a chirp that names a
    burst it carries the attempt at the burst's member shape: link expects that shape there, and
    rate counts every refused frame at the marked rung (Codex on the rate branch). The shape a

@@ -5,8 +5,20 @@
 
 namespace ultra::rate {
 
-double shortChirpExtraMiss(double reading_db) {
-    const auto& table = kShortChirpExtraMiss;
+namespace {
+
+const ShortChirpLoss* measured(Modulation next) {
+    for (const ShortChirpLoss& loss : kShortChirpLosses)
+        if (loss.modulation == next) return &loss;
+    return nullptr;
+}
+
+}  // namespace
+
+double shortChirpExtraMiss(Modulation next, double reading_db) {
+    const ShortChirpLoss* loss = measured(next);
+    if (!loss) return 1.0;
+    const auto& table = loss->table;
     if (!(reading_db >= table.front().reading_db)) return 1.0;  // NaN included
     if (reading_db >= table.back().reading_db) return table.back().share;
     std::size_t k = 1;
@@ -18,10 +30,12 @@ double shortChirpExtraMiss(double reading_db) {
     return low.share + t * (high.share - low.share);
 }
 
-bool shortChirpPays(double reading_db, double retry_s, double saved_s) {
-    // Below what was measured, or without a reading (NaN): the full chirp, whatever a retry costs.
-    if (!(reading_db >= kShortChirpExtraMiss.front().reading_db)) return false;
-    return shortChirpExtraMiss(reading_db) * retry_s < saved_s;
+bool shortChirpPays(Modulation next, double reading_db, double retry_s, double saved_s) {
+    // Not measured (the modulation, a reading below its table, or none): the full chirp, whatever
+    // a retry costs.
+    const ShortChirpLoss* loss = measured(next);
+    if (!loss || !(reading_db >= loss->table.front().reading_db)) return false;
+    return shortChirpExtraMiss(next, reading_db) * retry_s < saved_s;
 }
 
 }  // namespace ultra::rate

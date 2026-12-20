@@ -407,38 +407,45 @@ The short-call study checks this choice separately from the first DATA rung.
 
 ## Short chirps
 
-In `rate/chirp_choice.hpp`, `shortChirpPays(reading_db, retry_s, saved_s)` decides whether a
-station names the short chirp for its peer's next frame (sync.md, Short chirps). The reading is
-the station's own of that peer (rx's `FrameEvidence::channel_snr_db` of its last frame): the SNR
-the next frame's chirp is detected at, on the path it takes, so no reciprocity margin enters.
-The short chirp pays when the frames it is missed on beyond the full chirp's cost less in
-expected retries than the airtime it saves: `extra_miss(reading) * retry_s < saved_s`.
-- `kShortChirpExtraMiss` is the measurement: the frames the short chirp loses that the full one
-  delivers, robust_fer's paired `--chirp` arms through the station's receiver (tools.md), 200
-  seeds a point from 92001, dial 7.3 Hz, the short chirp read at a prior centred on the
-  simulator's true offset (its bound the full chirp's phantom bound plus 10 s of drift). Rungs 1
-  and 2, whose frames the full chirp delivers at every point, give the chirp's own loss; the
-  worst channel at each SNR: 17.5 % at -6 dB (Good; Moderate 13 %, Poor 14 %), 5 % at -3, 1 % at
-  0, 0.5 % at +3. Rung 3 (DQPSK R1/4) loses its frames to the channel either way, and its
-  differences are inside their paired noise (-5 to +3.5 %). Linear between points, the last share
-  held above them; below -6 dB (not measured) or without a reading, the full chirp whatever a
-  retry costs.
-- The table holds across the prior's bound. The station centres the prior on its peer's last
-  decoded frame (rx's `cfo_hz`: the chirp's reading plus what the demodulator removed) and bounds
-  it by that frame's read span plus the dial's drift since: 5.3 Hz after a full chirp's 4.8 and
-  10 s. rx reads the short chirp at the prior only after its detector reported it, so the prior
-  cannot find a chirp; the frame's spread grid and DQPSK's residual are read about it. robust_fer's
-  `--prior-error-hz` arms (the same seeds, the prior 0.9 and 5.3 Hz off the truth either way, at -3
-  and 0 dB) lose on rungs 1 and 2 exactly the centred arm's frames (one frame in 1200 differs, a
-  gain): spread searches its CFO over the whole span. Rung 3 (DQPSK) reads at the prior's centre
-  and takes the residual from its own symbols, unambiguous within pi/4 a symbol (5.9 Hz,
-  phy.md): 0.9 Hz off it reads as centred, 5.3 Hz off it loses 6-15.5 % of its frames beyond the
-  full chirp's, on every channel at both SNRs, more than a retry's saving pays. A decoded frame's
-  CFO is not 5 Hz wrong (its CRC passed there), so only a dial step between frames (a receiver's
-  clock jump) puts the prior that far off, and the retry's full chirp reads the step afresh. At a
-  10 s retry and 0.82 s saved, a loss above 8.2 % names the full chirp. The detector's own misses (chirp_probe at the 64 ms gaps, Poor: 22 / 6.5
-  / 2.5 / 1.5 %) are another outcome on other seeds (a report inside the probe's timing margin,
-  against a decoded payload), not the same loss measured twice.
+In `rate/chirp_choice.hpp`, `shortChirpPays(next, reading_db, retry_s, saved_s)` decides whether
+a station names the short chirp for its peer's next frame, of modulation `next` (sync.md, Short
+chirps). The reading is the station's own of that peer (rx's `FrameEvidence::channel_snr_db` of
+its last frame): the SNR the next frame's chirp is detected at, on the path it takes, so no
+reciprocity margin enters. The short chirp pays when the frames it is missed on beyond the full
+chirp's cost less in expected retries than the airtime it saves:
+`extra_miss(next, reading) * retry_s < saved_s`.
+- `kShortChirpLosses` is the measurement, one table per modulation measured: the frames the
+  short chirp loses that the full one delivers, robust_fer's paired `--chirp` arms through the
+  station's receiver (tools.md), 200 seeds a point from 92001, dial 7.3 Hz, the short chirp read
+  at a prior on the simulator's true offset (its bound the full chirp's phantom bound plus 10 s
+  of drift). Spread's: rungs 1 and 2, whose frames the full chirp delivers at every point, give
+  the chirp's own loss; the worst channel at each SNR: 17.5 % at -6 dB (Good; Moderate 13 %, Poor
+  14 %), 5 % at -3, 1 % at 0, 0.5 % at +3. Linear between points, the last share held above them;
+  below -6 dB (not measured), without a reading, or for a modulation with no table, the full
+  chirp whatever a retry costs.
+- Spread's table holds across the prior's bound. The station centres the prior on its peer's
+  last decoded frame (rx's `cfo_hz`: the chirp's reading plus what the demodulator removed) and
+  bounds it by that frame's read span plus the dial's drift since: 5.3 Hz after a full chirp's
+  4.8 and 10 s. rx reads the short chirp at the prior only after its detector reported it, so the
+  prior cannot find a chirp; the frame's spread grid and DQPSK's residual are read about it.
+  robust_fer's `--prior-error-hz` arms (the same seeds, the prior 0.9 and 5.3 Hz off the truth
+  either way, at -3 and 0 dB) lose on rungs 1 and 2 exactly the centred arm's frames (one frame in
+  1200 differs, a gain): spread searches its CFO over the whole span.
+- DQPSK has no table. Rung 3 reads at the prior's centre and takes the residual from its own
+  symbols, unambiguous within pi/4 a symbol (5.9 Hz, phy.md): at a centred prior its differences
+  from the full chirp are inside their paired noise (-5 to +3.5 %), 0.9 Hz off it reads as
+  centred, 5.3 Hz off it loses 6-15.5 % of its frames beyond the full chirp's, on every channel at
+  both SNRs: above the 8.2 % that a 10 s retry against 0.82 s saved allows. The prior's bound is
+  the span its source was searched over, not that frame's error, so it does not keep the centre
+  within 0.9 Hz (Codex on cut23): DQPSK takes the full chirp until a real prior's error is
+  measured. OFDM's frames were not measured either.
+- A frame decoded alone was read at the CFO it reports (a CRC or a signature's code accepted it
+  there). A joined decode (rx's `copies > 1`) confirms its payload but no copy's CFO, so rx
+  reports its span unknown (NaN), and a short chirp named on it is read at its own reading and
+  phantom bound.
+- The detector's own misses (chirp_probe at the 64 ms gaps, Poor: 22 / 6.5 / 2.5 / 1.5 %) are
+  another outcome on other seeds (a report inside the probe's timing margin, against a decoded
+  payload), not the same loss measured twice.
 - The table is indexed by the channel's SNR. Readings on fading average lower (a mean of dB:
   0.7-1.7 dB under the dial on either chirp, sync.md, Short chirps), so a lookup at the station's
   reading errs toward the full chirp.
