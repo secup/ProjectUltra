@@ -3,6 +3,7 @@
 // Connect's chirp reading, the same at both ends; a caller's fixed rung is named whatever the
 // reading.
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <numeric>
@@ -13,13 +14,17 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "check.hpp"
+#include "engine/call_trace.hpp"
 #include "engine/data_geometry.hpp"
 #include "engine/station_core.hpp"
 #include "rate/connect_pick.hpp"
 #include "rate/ladder_rate.hpp"
 #include "receiver_gate.hpp"
+#include "rx/data_shape.hpp"
+#include "rx/frame_span.hpp"
 #include "session/call_control.hpp"
 #include "station_pair.hpp"
+#include "sync/chirp.hpp"
 #include "wire/control_frame.hpp"
 #include "wire/station.hpp"
 
@@ -115,6 +120,67 @@ ULTRA_TEST(theConnectReferenceUsesTheAnswerersAnnouncedRecovery) {
     CHECK(setup && setup->payload_bytes == request.payload_bytes &&
           setup->deaf_after == announced && setup->peer_deaf_after == sender);
     CHECK(setup && setup->first_rung == expected);
+}
+
+namespace {
+
+// The answerer takes its ConnectAck job at this stream sample after a CONNECT at two seconds.
+constexpr SampleTime kDataFrom = samplesFromMs(10'000);
+
+void checkFailedChirp(SampleTime start, bool in_call) {
+    auto settings = settingsFor("W1AW", 8);
+    settings.trace_capacity = 8;
+    Station station(settings);
+    ReceiverGate::startSession(station.core, kPeriod);
+    wire::Connect request{};
+    request.caller = callsignOf("VE2ABC");
+    request.waveform_mask = catalogWaveformMask();
+    request.forced_rung = RungCode{1};
+    const session::Heard connect{.frame = {1, wire::hashCallsign(request.caller),
+                                           wire::hashCallsign(settings.callsign), request},
+                                 .start = samplesFromMs(2000),
+                                 .samples = session::CallControl::longFrameSamples(settings.band)};
+    CHECK(ReceiverGate::answer(station.core, connect, kDataFrom));
+
+    const auto shape = rx::robustDataShape(*rungOfCode(request.forced_rung));
+    rx::RxEvent failure{};
+    failure.kind = rx::RxEventKind::FrameFailed;
+    failure.modulation = shape.modulation;
+    failure.code = shape.code;
+    failure.evidence.start = start;
+    failure.evidence.end =
+        start + 2 * sync::sweepSpacingSamples(sync::kWideChirp) + rx::frameSamples(shape);
+    failure.evidence.clock_ratio = 1.0;
+    failure.last = true;
+    const SampleTime at = failure.evidence.end + settings.decode_bound;
+    CHECK(at > kDataFrom && settings.keying.input_latency > 0);
+    ReceiverGate::deliver(station.core, failure, at);
+    station.poll();
+    CHECK(station.frames_heard.size() == 1);
+    if (station.frames_heard.empty()) return;
+    const auto& heard = station.frames_heard.front();
+    CHECK(heard.frame_kind == failure.kind && heard.evidence.start == start && heard.at == at);
+
+    std::array<CallTrace, 3> records{};
+    const auto count = station.core.takeTraces(records);
+    CHECK(!station.core.traceOverflowed());
+    CHECK(count == (in_call ? 2U : 0U));
+    if (!in_call || count != 2) return;
+    CHECK(records[0].kind == TraceKind::MemberRead && records[0].read == TraceRead::Failed);
+    CHECK(records[1].kind == TraceKind::Settled && records[1].failed == 1);
+    CHECK(records[1].chirp_at == start - settings.keying.input_latency);
+}
+
+}  // namespace
+
+ULTRA_TEST(aFailedChirpBeforeTheSetupIsHeardButNeverEntersTheCall) {
+    // A longer idle read can finish after a later, shorter CONNECT.
+    checkFailedChirp(samplesFromMs(1000), false);
+    checkFailedChirp(kDataFrom - 1, false);
+}
+
+ULTRA_TEST(theFirstStreamSampleOfTheSetupBelongsToTheCall) {
+    checkFailedChirp(kDataFrom, true);
 }
 
 }  // namespace ultra::engine
