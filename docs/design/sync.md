@@ -838,6 +838,47 @@ Item 1 is about 5 core-hours, item 2 about 5 on the builder; item 3 about one.
 
 ## Open
 
+### Short chirps (measured 2026-12-20, proposed: to agree before it is built)
+
+The user's fast connect (2026-12-20): fast down to about 0 dB, the robust path after. The short
+call is already fast in its codes (rate's `shortControlCode`), but each of its four frames starts
+with the 1.2 s chirp: 4.88 s of the 10.86 s setup on a 20-byte status, against 3.84 s of content
+and 2.14 s of gaps (#368). The chirp's length buys detection near -19 dB on AWGN; a frame whose
+sender has just heard its peer at a strong reading does not need it.
+
+**Measured** (`chirp_probe`, the production `ChirpDetector`, 200 paired seeds 90001-90200 per
+point, dial 7.3 Hz, 25 ms gaps for the short sweeps). Found of 200, then on Poor the lock's mean
+and spread in samples and the CFO error rms:
+
+| Sweep, band | AWGN -12 | Good -6 / -3 / 0 / +3 | Poor -6 / -3 / 0 / +3 | Poor at +3: mean, spread, CFO |
+| --- | --- | --- | --- | --- |
+| 0.5 s, 300-2700 Hz (today: 1.2 s) | 200 | 194 / 197 / 199 / 200 | 199 / 200 / 200 / 200 | 3.6, 14.4, 1.50 Hz |
+| 0.25 s, 300-2700 Hz (0.55 s) | 200 | 191 / 196 / 199 / 199 | 191 / 198 / 199 / 200 | 13.9, 25.7, 4.40 Hz |
+| 0.125 s, 300-2700 Hz (0.3 s) | 132 | 174 / 194 / 196 / 199 | 158 / 188 / 194 / 197 | 17.6, 32.1, 7.49 Hz |
+| 0.125 s, 1200-1800 Hz (0.3 s) | 116 | 156 / 178 / 192 / 198 | 160 / 187 / 194 / 197 | 32.9, 38.6, 2.22 Hz |
+| 0.0625 s, 300-2700 Hz (0.175 s) | 3 | 108 / 163 / 192 / 195 | 104 / 157 / 182 / 194 | 27.2, 39.7, 13.6 Hz |
+
+Detection follows the sweep's energy (a quarter of it costs 6 dB), not its band: the 600 Hz sweep
+keeps today's sweep rate and so its phantom (CFO 2.2 Hz rms on Poor), but locks 2.6 times wider.
+At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (19.2 Hz bound at
+0.125 s). False pairs: 4 in 36,000 trials, all short sweeps. Moderate falls between Good and Poor.
+
+**Proposal.**
+- A quarter-length chirp, 0.125 s sweeps over today's band with 25 ms gaps: 0.3 s instead of
+  1.2 s, about 0.9 s per frame. It is found 97-98.5 % from 0 dB on every fading channel (94-97 %
+  at -3), close to today's chirp at -6.
+- Only inside a call, where the sender has just heard its peer and the call's CFO is certified:
+  short-call frames 2-4, robust DATA bursts and OFDM anchors. Frame 1 keeps the long chirp in the
+  first slice (session.md). The short chirp's CFO reading is held to its own phantom bound and
+  never replaces the session's; its timing carries the geometry's own `lock_spread_samples`
+  (rounded up from the matrix's largest from -3 dB up: 36.6 on Poor, so 37).
+- Chosen by rate from the latest reading of the peer and its age: the short chirp when its
+  detection at that reading costs less in expected retries than the 0.9 s it saves; the long
+  chirp otherwise, and always on a retry (session).
+- Open before building: the read spans at the wider lock (rx), the OFDM anchor's window
+  placement at a 17-sample bias and 32-sample spread (rx, phy), both chirp lengths in the
+  detector's decode costs, and the 500 Hz chirp (1.0 s sweeps) measured the same way.
+
 ### First arrival for OFDM (proposal, no receiver change)
 
 **M5 decision for Good and Moderate.** Defer the first-arrival search
