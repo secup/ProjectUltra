@@ -6,11 +6,13 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/call_trace.hpp"
 #include "engine/station_core.hpp"
+#include "session/call_types.hpp"
 #include "transfer_sweep/accounting.hpp"
 
 namespace ultra::sweep {
@@ -23,6 +25,15 @@ struct CallStart {
 };
 
 CallStart callStart(RungCode initial, std::span<const engine::StationEvent> caller);
+
+// A station's control key-downs from its call trace (KeyedSpan, Control), in order.
+std::vector<engine::CallTrace> controlSpans(std::span<const engine::CallTrace> traces);
+
+// Where the station's first `control` frame started on the air: the first sample of the traced
+// key-down whose frames end where that frame's ControlSent says; 0 if it never keyed one.
+SampleTime keyDownStart(std::span<const engine::StationEvent> events,
+                        std::span<const engine::CallTrace> control_spans,
+                        session::ControlJob control);
 
 // Verify the sender's DATA reports against its events before attributing rung changes.
 std::string checkedPath(std::span<const engine::CallTrace> sender,

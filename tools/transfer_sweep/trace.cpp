@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <map>
 #include <ostream>
 #include <ranges>
@@ -233,6 +234,27 @@ bool writeRecords(std::ostream& output, std::span<const Record> records, StreamL
         }
     }
     return output.good();
+}
+
+std::vector<engine::CallTrace> controlSpans(std::span<const engine::CallTrace> traces) {
+    std::vector<engine::CallTrace> spans;
+    std::ranges::copy_if(traces, std::back_inserter(spans), [](const engine::CallTrace& record) {
+        return record.kind == engine::TraceKind::KeyedSpan &&
+               record.key == engine::TraceKey::Control;
+    });
+    return spans;
+}
+
+SampleTime keyDownStart(std::span<const engine::StationEvent> events,
+                        std::span<const engine::CallTrace> control_spans,
+                        session::ControlJob control) {
+    const auto sent = std::ranges::find_if(events, [control](const engine::StationEvent& event) {
+        return event.kind == engine::StationEventKind::ControlSent && event.control == control;
+    });
+    if (sent == events.end()) return 0;
+    const auto span = std::ranges::find_if(
+        control_spans, [&sent](const engine::CallTrace& record) { return record.at == sent->at; });
+    return span == control_spans.end() ? 0 : span->begin;
 }
 
 }  // namespace ultra::sweep

@@ -15,6 +15,7 @@
 #include "sweep_common/outcomes.hpp"
 #include "sweep_common/stations.hpp"
 #include "sweep_common/statistics.hpp"
+#include "transfer_sweep/trace.hpp"
 #include "tx/control_tx.hpp"
 
 namespace ultra::sweep {
@@ -85,17 +86,6 @@ std::optional<fec::CodeSpec> sentCode(const StationRun& station, ControlJob cont
     return std::nullopt;
 }
 
-// When the station keyed its first `control`: the key-down that follows its ControlSent; 0 if it
-// never keyed one.
-SampleTime keyedAt(const StationRun& station, ControlJob control) {
-    bool queued = false;
-    for (const Event& event : station.events) {
-        queued = queued || (event.kind == Kind::ControlSent && event.control == control);
-        if (queued && event.kind == Kind::FrameSent) return event.at;
-    }
-    return 0;
-}
-
 // The last decoded `code` frame before the station's first `control`.
 const Event* heardBefore(const StationRun& station, const fec::CodeSpec& code, ControlJob control) {
     const Event* heard = nullptr;
@@ -127,23 +117,25 @@ void addShortFrames(const StationRun& caller, const StationRun& callee, StudyCal
     const Event* call = heardBefore(callee, fec::kCallSignatureCode, ControlJob::AnswerSignature);
     if (answer == nullptr || !answer->named || !code3 || call == nullptr) return;
     const Event* heard3 = decodedAt(callee, *code3, true);
-    out.frame3 = NamedFrame{.reading = call->evidence.bit_information,
-                            .named_air_bits = airBitsOf(*answer->named),
-                            .sent_air_bits = code3->air_bits,
-                            .decoded = heard3 != nullptr,
-                            .chirp_reading_db = call->evidence.channel_snr_db,
-                            .heard_chirp = heardChirp(heard3),
-                            .keyed_at = keyedAt(caller, ControlJob::ShortConnect)};
+    out.frame3 = NamedFrame{
+        .reading = call->evidence.bit_information,
+        .named_air_bits = airBitsOf(*answer->named),
+        .sent_air_bits = code3->air_bits,
+        .decoded = heard3 != nullptr,
+        .chirp_reading_db = call->evidence.channel_snr_db,
+        .heard_chirp = heardChirp(heard3),
+        .keyed_at = keyDownStart(caller.events, caller.control_spans, ControlJob::ShortConnect)};
     const std::optional<fec::CodeSpec> code4 = sentCode(callee, ControlJob::ShortConnectAck);
     if (heard3 == nullptr || !heard3->named || !code4) return;
     const Event* heard4 = decodedAt(caller, *code4, false);
-    out.frame4 = NamedFrame{.reading = answer->evidence.bit_information,
-                            .named_air_bits = airBitsOf(*heard3->named),
-                            .sent_air_bits = code4->air_bits,
-                            .decoded = heard4 != nullptr,
-                            .chirp_reading_db = answer->evidence.channel_snr_db,
-                            .heard_chirp = heardChirp(heard4),
-                            .keyed_at = keyedAt(callee, ControlJob::ShortConnectAck)};
+    out.frame4 = NamedFrame{
+        .reading = answer->evidence.bit_information,
+        .named_air_bits = airBitsOf(*heard3->named),
+        .sent_air_bits = code4->air_bits,
+        .decoded = heard4 != nullptr,
+        .chirp_reading_db = answer->evidence.channel_snr_db,
+        .heard_chirp = heardChirp(heard4),
+        .keyed_at = keyDownStart(callee.events, callee.control_spans, ControlJob::ShortConnectAck)};
 }
 
 // When a frame the station heard started on the air: its sync start in the input stream, less

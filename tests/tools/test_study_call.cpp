@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "engine/call_trace.hpp"
 #include "fec/rs16.hpp"
 #include "phy/robust_family.hpp"
 #include "rx/data_shape.hpp"
@@ -60,6 +61,16 @@ StationEvent withChirp(StationEvent made, double channel_snr_db, sync::ChirpLeng
     return made;
 }
 
+// The engine's trace of a control key-down: its first frame sample and its frames' end.
+void spanned(StationRun& station, SampleTime begin, SampleTime end) {
+    engine::CallTrace span{};
+    span.kind = engine::TraceKind::KeyedSpan;
+    span.key = engine::TraceKey::Control;
+    span.begin = begin;
+    span.at = end;
+    station.control_spans.push_back(span);
+}
+
 // A control key-down: its ControlSent and the FrameSent that follows it.
 void keyed(std::vector<StationEvent>& events, SampleTime at, ControlJob control,
            std::optional<ControlCode> code = std::nullopt) {
@@ -101,6 +112,8 @@ struct CleanCall {
             withChirp(heard(2 * kSecond, fec::kAnswerSignatureCode, 0.97, ControlCode::Bits336),
                       6.25, sync::ChirpLength::Full));
         keyed(caller.events, 3 * kSecond, ControlJob::ShortConnect, ControlCode::Bits224);
+        spanned(caller, kSecond / 2, kSecond);
+        spanned(caller, 5 * kSecond / 2, 3 * kSecond);
         caller.events.push_back(withChirp(heard(4 * kSecond, shortCode(ControlCode::Bits336), 0.90),
                                           3.0, sync::ChirpLength::Full));
         caller.events.push_back(connected(4 * kSecond, b, true));
@@ -117,6 +130,8 @@ struct CleanCall {
             heard(3 * kSecond, shortCode(ControlCode::Bits224), 0.93, ControlCode::Bits336), 2.0,
             sync::ChirpLength::Short));
         keyed(callee.events, 4 * kSecond, ControlJob::ShortConnectAck, ControlCode::Bits336);
+        spanned(callee, 3 * kSecond / 2, 2 * kSecond);
+        spanned(callee, 7 * kSecond / 2, 4 * kSecond);
         callee.events.push_back(connected(4 * kSecond, a, true));
         StationEvent identified =
             event(Kind::PeerIdentified, static_cast<SampleTime>(identified_s * kSecond));
@@ -207,8 +222,10 @@ ULTRA_TEST(aCleanShortCallPassesEveryCheck) {
               scored.frame3->heard_chirp == sync::ChirpLength::Short);
         CHECK(scored.frame4->chirp_reading_db == 6.25 &&
               scored.frame4->heard_chirp == sync::ChirpLength::Full);
-        // Each frame's sender keyed it at 3 s and 4 s: the sample a pair's arms are checked by.
-        CHECK(scored.frame3->keyed_at == 3 * kSecond && scored.frame4->keyed_at == 4 * kSecond);
+        // Each frame started where its key-down's trace says, the span ending at its ControlSent
+        // (2.5 s and 3.5 s), not at another control's: the sample a pair's arms are checked by.
+        CHECK(scored.frame3->keyed_at == 5 * kSecond / 2);
+        CHECK(scored.frame4->keyed_at == 7 * kSecond / 2);
     }
     CHECK(scored.burst1_rung == RungCode{1} && scored.burst1_named && scored.burst1_decoded);
 }

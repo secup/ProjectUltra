@@ -14,6 +14,7 @@
 
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
+#include "engine/call_trace.hpp"
 #include "engine/station_core.hpp"
 #include "sync/chirp.hpp"
 #include "transfer_sweep/scene.hpp"
@@ -30,6 +31,9 @@ struct StationRun {
     SampleTime input_latency = 0;  // air sample j reaches its input stream at j + this
     std::vector<engine::StationEvent> events{};      // in poll order
     std::vector<std::vector<std::uint8_t>> taken{};  // every file it took, in order
+    // Its control key-downs as the engine traced them (KeyedSpan, Control), in order: each one's
+    // first frame sample on the air (`begin`) and its frames' end (`at`, its ControlSent's).
+    std::vector<engine::CallTrace> control_spans{};
 };
 
 // Frame 3 or 4 of a short exchange: the reading the receiver named the frame's code from (the
@@ -43,7 +47,9 @@ struct NamedFrame {
     bool decoded = false;
     double chirp_reading_db = 0.0;
     std::optional<sync::ChirpLength> heard_chirp;
-    SampleTime keyed_at = 0;  // the sender's key-down, on its clock: a pair's frames start alike
+    // The frame's first sample on the air, on its sender's clock (0 if never keyed): a pair's
+    // arms keyed it alike when these match.
+    SampleTime keyed_at = 0;
 };
 
 struct StudyCall {

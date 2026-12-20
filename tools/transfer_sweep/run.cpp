@@ -313,6 +313,7 @@ std::vector<StationRun> stationRuns(SceneStations& scene, std::vector<End>& ends
             .played_s = secondsFromSamples(scene.stations[i]->played_samples),
             .input_latency = stationKeying(configs[i].keying, configs[i].card).input_latency};
         ends[i].scored.finish(scene.stations[i]->core, runs[i]);
+        runs[i].control_spans = controlSpans(ends[i].traces);
     }
     return runs;
 }

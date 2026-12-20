@@ -797,7 +797,8 @@ transfer_sweep ... [--short-attempts C,R] [--contention none|crossed|two_callers
     and no `--arm`. `f3_chirp_reading` and `f4_chirp_reading` are the signature's channel SNR the
     chirp was named from (exact). `f3_chirp` and `f4_chirp` are the chirp a decoded frame was
     heard behind (`F` or `S`; empty when not decoded). `f3_keyed_at` and `f4_keyed_at` are the
-    sender's key-down sample on its own clock.
+    frame's first sample on the air, on its sender's clock: the engine's trace of that key-down
+    (`KeyedSpan`), the span whose frames end at the frame's `ControlSent`.
   - The rows rate's `kShortChirpLosses` takes for the short call's frames come from runs of each
     seed, paired on cell, seed and call: whole stations on one path, so the reply gaps, deaf
     spans, decode holds and codes are the stations' own. Frame 3 compares both frames Full with
