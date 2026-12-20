@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "base/band.hpp"
 #include "base/sample_time.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/read_budget.hpp"
@@ -17,6 +18,20 @@
 #include "wire/station.hpp"
 
 namespace ultra::engine {
+
+// A peer's control frame as rx measured its chirp (FrameEvidence): air start, CFO and span.
+struct HeardChirp {
+    SampleTime start;
+    double cfo_hz;
+    double span_hz;  // NaN when rx reported none (a join's)
+};
+
+// The prior a chirp this station named Short is read at (rx::Expectation::short_chirp): the CFO of
+// the peer frame it was named from, that frame's span (the full acquisition range,
+// sync::kMaxChirpCfoHz, without one) grown by the dial's drift up to the latest the named frame
+// can start after `from`: this station's own frame on `band`, its deaf-after and the protocol's
+// answer envelope past it.
+sync::CfoPrior namedChirpPrior(Band band, const HeardChirp& frame, SampleTime from);
 
 // What session accepts now, for the receiver thread to apply at its next push.
 struct AcceptanceRequest {

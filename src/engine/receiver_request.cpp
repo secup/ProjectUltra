@@ -3,18 +3,33 @@
 
 #include "engine/receiver_request.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <utility>
 
+#include "base/band.hpp"
+#include "base/sample_time.hpp"
 #include "fec/codec.hpp"
+#include "session/call_control.hpp"
+#include "sync/cfo_tracker.hpp"
+#include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
 #include "wire/known_block.hpp"
 #include "wire/signature.hpp"
 
 namespace ultra::engine {
+
+sync::CfoPrior namedChirpPrior(Band band, const HeardChirp& frame, SampleTime from) {
+    const SampleTime latest = from + session::CallControl::longFrameSamples(band) +
+                              session::kMaxDeafAfter + session::kMaxAnswerLateness;
+    const double span = std::isfinite(frame.span_hz) ? frame.span_hz : sync::kMaxChirpCfoHz;
+    const double age_s = secondsFromSamples(latest - frame.start);
+    return {
+        .hz = frame.cfo_hz, .bound_hz = span + sync::kDialDriftHzPerS * age_s, .certified = false};
+}
 
 namespace {
 

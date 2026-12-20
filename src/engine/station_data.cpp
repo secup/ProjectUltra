@@ -98,7 +98,7 @@ void StationCore::Impl::installSetups(SampleTime from) {
         data_cfo_hz = frame != control_cfo.end() ? frame->cfo_hz : 0.0;
         first_data_short.reset();
         if (setup->first_chirp == sync::ChirpLength::Short && frame != control_cfo.end())
-            first_data_short = chirpPrior(*frame, from);
+            first_data_short = namedChirpPrior(settings.band, *frame, from);
         last_evidence = setup->peer_frame_start;
         if (setup->role == session::CallRole::Caller) {
             installSender(*setup);

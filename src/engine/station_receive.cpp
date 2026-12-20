@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -14,7 +13,6 @@
 
 #include "engine/station_impl.hpp"
 #include "rate/short_answer.hpp"
-#include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/signature_tx.hpp"
@@ -138,20 +136,7 @@ bool StationCore::Impl::deliverSignature(const rx::RxEvent& event,
 std::optional<sync::CfoPrior> StationCore::Impl::shortChirpPrior(SampleTime from) const {
     if (calls->acceptanceChirp() != sync::ChirpLength::Short || control_cfo.empty())
         return std::nullopt;
-    return chirpPrior(control_cfo.back(), from);
-}
-
-// That frame's CFO, its span grown by the dial's drift up to the latest the named frame can start
-// after `from`: this station's own frame, its deaf-after and the protocol's answer envelope past
-// it. A span rx did not report (a join's, rx.md) gives the full acquisition range.
-std::optional<sync::CfoPrior> StationCore::Impl::chirpPrior(const HeardChirp& frame,
-                                                            SampleTime from) const {
-    const SampleTime latest = from + session::CallControl::longFrameSamples(settings.band) +
-                              session::kMaxDeafAfter + session::kMaxAnswerLateness;
-    const double span = std::isfinite(frame.span_hz) ? frame.span_hz : sync::kMaxChirpCfoHz;
-    const double age_s = secondsFromSamples(latest - frame.start);
-    return sync::CfoPrior{
-        .hz = frame.cfo_hz, .bound_hz = span + sync::kDialDriftHzPerS * age_s, .certified = false};
+    return namedChirpPrior(settings.band, control_cfo.back(), from);
 }
 
 void StationCore::Impl::emitIdentification(std::uint32_t before, SampleTime at) {

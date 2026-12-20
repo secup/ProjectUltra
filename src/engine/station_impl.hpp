@@ -105,13 +105,6 @@ struct PeerQueue {
 inline constexpr SampleTime kHeldJob = std::numeric_limits<SampleTime>::max() / 4;
 
 struct StationCore::Impl {
-    // A control frame's chirp as rx measured it (FrameEvidence): air start, CFO and span.
-    struct HeardChirp {
-        SampleTime start;
-        double cfo_hz;
-        double span_hz;
-    };
-
     explicit Impl(const StationSettings& s);
 
     // The control step, either threading.
@@ -123,7 +116,6 @@ struct StationCore::Impl {
     void deliver(const rx::RxEvent& event, SampleTime at);
     void followAcceptance(SampleTime from);
     std::optional<sync::CfoPrior> shortChirpPrior(SampleTime from) const;
-    std::optional<sync::CfoPrior> chirpPrior(const HeardChirp& frame, SampleTime from) const;
     // The data receiver's expectation from `from`, to the receiver side (with the first burst's
     // Short prior while it holds).
     void requestDataExpectation(SampleTime from);
