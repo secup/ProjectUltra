@@ -15,6 +15,7 @@
 #include "base/rung.hpp"
 #include "base/sample_time.hpp"
 #include "engine/station_core.hpp"
+#include "sync/chirp.hpp"
 #include "transfer_sweep/scene.hpp"
 #include "wire/station.hpp"
 
@@ -33,12 +34,15 @@ struct StationRun {
 
 // Frame 3 or 4 of a short exchange: the reading the receiver named the frame's code from (the
 // bit information of the signature it answered), the code named and the code sent (air bits), and
-// whether the frame's receiver decoded it.
+// whether the frame's receiver decoded it. Its chirp was named from that signature's channel SNR
+// (session's nameChirp); a decoded frame says which chirp it was heard behind.
 struct NamedFrame {
     double reading = 0.0;
     std::size_t named_air_bits = 0;
     std::size_t sent_air_bits = 0;
     bool decoded = false;
+    double chirp_reading_db = 0.0;
+    std::optional<sync::ChirpLength> heard_chirp;
 };
 
 struct StudyCall {
@@ -83,7 +87,8 @@ inline constexpr const char* kStudyHeader =
     "contention,seed,call,delivered,time_s,fallback,short_done,same_setup,caller_identified,"
     "reached_intended,delivered_once,early_filesent,idle_60s,unintended_bytes,false_filesent,"
     "ident_rekeys,retries,airtime_caller_s,airtime_callee_s,f3_reading,f3_named,f3_sent,"
-    "f3_decoded,f4_reading,f4_named,f4_sent,f4_decoded,burst1_rung,burst1_named,burst1_decoded";
+    "f3_decoded,f4_reading,f4_named,f4_sent,f4_decoded,burst1_rung,burst1_named,burst1_decoded,"
+    "named_chirp,f3_chirp_reading,f3_chirp,f4_chirp_reading,f4_chirp";
 
 // A run's columns before its seed: every input that makes the cell, as given.
 struct StudyCell {
@@ -97,6 +102,7 @@ struct StudyCell {
     int caller_short;
     int callee_short;
     Contention contention;
+    std::string named_chirp;  // --named-chirp: full or short; empty, rate names it
 };
 
 // The study's outcome file: one line per call per seed, appended (a header starts a new file; a

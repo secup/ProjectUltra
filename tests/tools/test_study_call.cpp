@@ -53,6 +53,13 @@ StationEvent heard(SampleTime at, const fec::CodeSpec& code, double information,
     return made;
 }
 
+// The frame's channel SNR and the chirp it was heard behind.
+StationEvent withChirp(StationEvent made, double channel_snr_db, sync::ChirpLength chirp) {
+    made.evidence.channel_snr_db = channel_snr_db;
+    made.evidence.chirp_length = chirp;
+    return made;
+}
+
 // A control key-down: its ControlSent and the FrameSent that follows it.
 void keyed(std::vector<StationEvent>& events, SampleTime at, ControlJob control,
            std::optional<ControlCode> code = std::nullopt) {
@@ -91,9 +98,11 @@ struct CleanCall {
         StationRun caller{.hash = a, .short_attempts = 1, .played_s = 6.0};
         keyed(caller.events, kSecond, ControlJob::CallSignature);
         caller.events.push_back(
-            heard(2 * kSecond, fec::kAnswerSignatureCode, 0.97, ControlCode::Bits336));
+            withChirp(heard(2 * kSecond, fec::kAnswerSignatureCode, 0.97, ControlCode::Bits336),
+                      6.25, sync::ChirpLength::Full));
         keyed(caller.events, 3 * kSecond, ControlJob::ShortConnect, ControlCode::Bits224);
-        caller.events.push_back(heard(4 * kSecond, shortCode(ControlCode::Bits336), 0.90));
+        caller.events.push_back(withChirp(heard(4 * kSecond, shortCode(ControlCode::Bits336), 0.90),
+                                          3.0, sync::ChirpLength::Full));
         caller.events.push_back(connected(4 * kSecond, b, true));
         StationEvent burst = event(Kind::FrameSent, 4 * kSecond + 4 * kSecond / 5);
         burst.data_frames = 1;
@@ -101,10 +110,12 @@ struct CleanCall {
         caller.events.push_back(event(Kind::FileSent, 20 * kSecond));
         caller.events.push_back(event(Kind::Disconnected, 25 * kSecond));
         StationRun callee{.hash = b, .short_attempts = 1, .played_s = 3.0};
-        callee.events.push_back(heard(kSecond, fec::kCallSignatureCode, 0.95));
-        keyed(callee.events, 2 * kSecond, ControlJob::AnswerSignature);
         callee.events.push_back(
-            heard(3 * kSecond, shortCode(ControlCode::Bits224), 0.93, ControlCode::Bits336));
+            withChirp(heard(kSecond, fec::kCallSignatureCode, 0.95), 4.5, sync::ChirpLength::Full));
+        keyed(callee.events, 2 * kSecond, ControlJob::AnswerSignature);
+        callee.events.push_back(withChirp(
+            heard(3 * kSecond, shortCode(ControlCode::Bits224), 0.93, ControlCode::Bits336), 2.0,
+            sync::ChirpLength::Short));
         keyed(callee.events, 4 * kSecond, ControlJob::ShortConnectAck, ControlCode::Bits336);
         callee.events.push_back(connected(4 * kSecond, a, true));
         StationEvent identified =
@@ -190,6 +201,12 @@ ULTRA_TEST(aCleanShortCallPassesEveryCheck) {
         // Frame 4: A named it from its reading of the answer (0.97), B sent it at 336.
         CHECK(scored.frame4->reading == 0.97 && scored.frame4->named_air_bits == 336 &&
               scored.frame4->sent_air_bits == 336 && scored.frame4->decoded);
+        // Each chirp was named from its signature's channel SNR (B's call 4.5 dB, A's answer
+        // 6.25 dB), and the decoded frames say what they were heard behind.
+        CHECK(scored.frame3->chirp_reading_db == 4.5 &&
+              scored.frame3->heard_chirp == sync::ChirpLength::Short);
+        CHECK(scored.frame4->chirp_reading_db == 6.25 &&
+              scored.frame4->heard_chirp == sync::ChirpLength::Full);
     }
     CHECK(scored.burst1_rung == RungCode{1} && scored.burst1_named && scored.burst1_decoded);
 }

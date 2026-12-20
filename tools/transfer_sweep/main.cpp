@@ -8,7 +8,9 @@
 //   The short call study (docs/study/short_call) adds [--short-attempts C,R] (the short calls a
 //   caller and a station that only answers try; default 0,0), [--contention none|crossed|
 //   two_callers|two_calls|shared_hash] (scene.hpp), [--cell NAME] and [--outcomes FILE] (one CSV
-//   line per call per seed, study.hpp; exit 4 when it cannot be written).
+//   line per call per seed, study.hpp; exit 4 when it cannot be written), and
+//   [--named-chirp full|short] (frames 3 and 4 behind that chirp at both stations, a paired
+//   measurement's arm; default: rate names it).
 //   For whole calls add --arm hold|commands --rung N|auto --out DIRECTORY [--geometry wide].
 //   Whole calls accept --short-attempts C,R and require --contention none.
 //   [--slow-fade SIGMA_DB:TAU_S] instead of level scripts, [--wish BURST:RUNG[,...]] at
@@ -87,6 +89,11 @@ bool readSettings(Plan& plan, const Options& options) {
             ok = attempts && *attempts <= std::numeric_limits<int>::max();
             plan.cell.short_attempts.at(role) = static_cast<int>(attempts.value_or(0));
         }
+    }
+    if (const auto found = options.find("named-chirp"); found != options.end()) {
+        ok = ok && (found->second == "full" || found->second == "short");
+        plan.cell.named_chirp =
+            found->second == "short" ? sync::ChirpLength::Short : sync::ChirpLength::Full;
     }
     if (const auto found = options.find("contention"); found != options.end()) {
         const auto contention = contentionOf(found->second);
@@ -293,7 +300,10 @@ StudyCell studyCellOf(const Plan& plan, const TransferCell& cell) {
             .vox = cell.radios.vox,
             .caller_short = cell.short_attempts[0],
             .callee_short = cell.short_attempts[1],
-            .contention = cell.contention};
+            .contention = cell.contention,
+            .named_chirp = !cell.named_chirp                               ? ""
+                           : *cell.named_chirp == sync::ChirpLength::Short ? "short"
+                                                                           : "full"};
 }
 
 int sweep(const Plan& plan) {
@@ -326,7 +336,7 @@ int run(const std::vector<std::string>& args) {
         "snr-db", "fading",    "dial-hz",   "clock-ppm", "vox",      "file-bytes",     "seeds",
         "seed",   "jobs",      "timeout-s", "require",   "arm",      "rung",           "geometry",
         "out",    "snr-ba-db", "direction", "level",     "level-ba", "short-attempts", "contention",
-        "cell",   "outcomes",  "slow-fade", "wish",      "timeline"};
+        "cell",   "outcomes",  "slow-fade", "wish",      "timeline", "named-chirp"};
     const std::optional<Options> options = parseOptions(args, known);
     const std::variant<Plan, Refusal> plan =
         options ? planOf(*options)

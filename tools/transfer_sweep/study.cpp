@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <iterator>
 #include <optional>
+#include <string>
 
 #include "fec/rs16.hpp"
 #include "phy/robust_family.hpp"
@@ -13,6 +14,7 @@
 #include "session/call_control.hpp"
 #include "sweep_common/outcomes.hpp"
 #include "sweep_common/stations.hpp"
+#include "sweep_common/statistics.hpp"
 #include "tx/control_tx.hpp"
 
 namespace ultra::sweep {
@@ -83,15 +85,18 @@ std::optional<fec::CodeSpec> sentCode(const StationRun& station, ControlJob cont
     return std::nullopt;
 }
 
-// The bit information of the last decoded `code` frame before the station's first `control`.
-std::optional<double> readingBefore(const StationRun& station, const fec::CodeSpec& code,
-                                    ControlJob control) {
-    std::optional<double> reading;
+// The last decoded `code` frame before the station's first `control`.
+const Event* heardBefore(const StationRun& station, const fec::CodeSpec& code, ControlJob control) {
+    const Event* heard = nullptr;
     for (const Event& event : station.events) {
-        if (event.kind == Kind::ControlSent && event.control == control) return reading;
-        if (decoded(event) && event.code == code) reading = event.evidence.bit_information;
+        if (event.kind == Kind::ControlSent && event.control == control) return heard;
+        if (decoded(event) && event.code == code) heard = &event;
     }
-    return std::nullopt;
+    return nullptr;
+}
+
+std::optional<sync::ChirpLength> heardChirp(const Event* event) {
+    return event ? std::optional(event->evidence.chirp_length) : std::nullopt;
 }
 
 // The first decoded frame at `code`, naming the next frame's code or not.
@@ -108,20 +113,24 @@ void addShortFrames(const StationRun& caller, const StationRun& callee, StudyCal
     const Event* answer = decodedAt(caller, fec::kAnswerSignatureCode, true);
     const std::optional<fec::CodeSpec> code3 = sentCode(caller, ControlJob::ShortConnect);
     // The callee named frame 3's code from the call signature it answered.
-    const std::optional<double> call_reading =
-        readingBefore(callee, fec::kCallSignatureCode, ControlJob::AnswerSignature);
-    if (answer == nullptr || !answer->named || !code3 || !call_reading) return;
+    const Event* call = heardBefore(callee, fec::kCallSignatureCode, ControlJob::AnswerSignature);
+    if (answer == nullptr || !answer->named || !code3 || call == nullptr) return;
     const Event* heard3 = decodedAt(callee, *code3, true);
-    out.frame3 = NamedFrame{.reading = *call_reading,
+    out.frame3 = NamedFrame{.reading = call->evidence.bit_information,
                             .named_air_bits = airBitsOf(*answer->named),
                             .sent_air_bits = code3->air_bits,
-                            .decoded = heard3 != nullptr};
+                            .decoded = heard3 != nullptr,
+                            .chirp_reading_db = call->evidence.channel_snr_db,
+                            .heard_chirp = heardChirp(heard3)};
     const std::optional<fec::CodeSpec> code4 = sentCode(callee, ControlJob::ShortConnectAck);
     if (heard3 == nullptr || !heard3->named || !code4) return;
+    const Event* heard4 = decodedAt(caller, *code4, false);
     out.frame4 = NamedFrame{.reading = answer->evidence.bit_information,
                             .named_air_bits = airBitsOf(*heard3->named),
                             .sent_air_bits = code4->air_bits,
-                            .decoded = decodedAt(caller, *code4, false) != nullptr};
+                            .decoded = heard4 != nullptr,
+                            .chirp_reading_db = answer->evidence.channel_snr_db,
+                            .heard_chirp = heardChirp(heard4)};
 }
 
 // When a frame the station heard started on the air: its sync start in the input stream, less
@@ -318,6 +327,15 @@ std::string frameColumns(const std::optional<NamedFrame>& frame) {
     return text.data();
 }
 
+// The chirp columns at the line's end: the reading it was named from, and F or S when decoded.
+std::string chirpColumns(const std::optional<NamedFrame>& frame) {
+    if (!frame) return ",";
+    const char* heard = !frame->heard_chirp                               ? ""
+                        : *frame->heard_chirp == sync::ChirpLength::Short ? "S"
+                                                                          : "F";
+    return exact(frame->chirp_reading_db) + "," + heard;
+}
+
 }  // namespace
 
 void StudyFile::write(const StudyCell& cell, std::uint64_t seed, std::span<const StudyCall> calls) {
@@ -334,7 +352,7 @@ void StudyFile::write(const StudyCell& cell, std::uint64_t seed, std::span<const
         const int length = std::snprintf(
             line.data(), line.size(),
             "%s,%zu,%s,%s,%s,%s,%s,%s,%d,%d,%s,%llu,%zu,%d,%s,%d,%d,%d,%d,%d,%d,%d,%d,%zu,%d,%d,%d,"
-            "%.3f,%.3f,%s,%s,%s,%s\n",
+            "%.3f,%.3f,%s,%s,%s,%s,%s,%s,%s\n",
             run_.c_str(), cell.file_bytes, cell.cell.c_str(), cell.channel.c_str(),
             cell.snr_db.c_str(), cell.dial_hz.c_str(), cell.clock_ppm.c_str(),
             cell.vox ? "vox" : "ptt", cell.caller_short, cell.callee_short,
@@ -344,7 +362,9 @@ void StudyFile::write(const StudyCell& cell, std::uint64_t seed, std::span<const
             c.reached_intended ? 1 : 0, c.delivered_once ? 1 : 0, c.early_filesent ? 1 : 0,
             c.idle_60s ? 1 : 0, c.unintended_bytes, c.false_filesent ? 1 : 0, c.ident_rekeys,
             c.retries, c.airtime_caller_s, c.airtime_callee_s, frameColumns(c.frame3).c_str(),
-            frameColumns(c.frame4).c_str(), burst_rung.c_str(), burst.c_str());
+            frameColumns(c.frame4).c_str(), burst_rung.c_str(), burst.c_str(),
+            cell.named_chirp.c_str(), chirpColumns(c.frame3).c_str(),
+            chirpColumns(c.frame4).c_str());
         if (length < 0 || static_cast<std::size_t>(length) >= line.size()) {
             failed_ = true;  // a line the buffer cannot hold is refused, never cut
             return;

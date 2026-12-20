@@ -24,6 +24,7 @@
 #include "sim/level_profile.hpp"
 #include "sim/path.hpp"
 #include "sweep_common/stations.hpp"
+#include "sync/chirp.hpp"
 #include "transfer_sweep/audit.hpp"
 #include "transfer_sweep/scene.hpp"
 #include "transfer_sweep/study.hpp"
@@ -63,6 +64,9 @@ struct TransferCell {
     // The short calls each station tries (engine::StationSettings::short_attempts): a caller's,
     // then a station that only answers. 0 for both: the full Connect alone.
     std::array<int, 2> short_attempts{};
+    // A paired measurement's chirp for frames 3 and 4 at both stations
+    // (engine::StationSettings::named_chirp); none, the default: rate names it.
+    std::optional<sync::ChirpLength> named_chirp;
     Contention contention = Contention::None;
     std::optional<SlowFade> slow_fade;  // a whole call's reciprocal level, drawn before the call
     std::vector<engine::ScriptedWish> wishes;  // at the file receiver only
