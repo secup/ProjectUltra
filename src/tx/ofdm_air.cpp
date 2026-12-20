@@ -61,7 +61,8 @@ OfdmFrameOnAir ofdmFrameOnAir(const phy::OfdmTables& tables, std::span<const std
 }
 
 OfdmKeyDown ofdmKeyDown(const phy::OfdmTables& tables, std::span<const std::uint8_t> air,
-                        sync::ChirpOrder order, const OfdmAirSettings& settings) {
+                        sync::ChirpOrder order, const OfdmAirSettings& settings,
+                        sync::ChirpLength length) {
     const double peak = settings.peak;
     const std::span<const float> taps = settings.taps;
     const std::vector<float> controlled = controlledFrame(tables, air, settings.control);
@@ -76,7 +77,7 @@ OfdmKeyDown ofdmKeyDown(const phy::OfdmTables& tables, std::span<const std::uint
                                                controlled.size() - lts, settings.final_limit)
                                   : envelopePeak(frame_alone.samples);
     assert(std::isfinite(frame_peak) && frame_peak > 0.0);
-    const sync::ChirpGeometry& chirp = sync::ofdmChirp(tables.shape.geometry);
+    const sync::ChirpGeometry& chirp = sync::ofdmChirp(tables.shape.geometry, length);
     const double overshoot =
         envelopePeak(filterBand(sync::dualChirp(chirp, 1.0, order), taps).samples);
     const double plateau = frame_peak / overshoot;

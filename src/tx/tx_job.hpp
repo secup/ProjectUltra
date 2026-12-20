@@ -72,9 +72,8 @@ struct TxJob {
     // An OfdmBurst's anchor: false, the descriptor first and no chirp (it must have a descriptor
     // that says so; link.md, The anchor).
     bool anchored = true;
-    // Every robust frame's chirp, or a RobustBurst's: Short only where the receiver named it and
-    // sync::hasShortChirp(band) (sync.md, Short chirps). An OfdmBurst's anchor is Full only, until
-    // sync places a Short one.
+    // Every robust frame's chirp, a RobustBurst's, or an anchored OfdmBurst's anchor: Short only
+    // where the receiver named it and sync::hasShortChirp(band) (sync.md, Short chirps).
     sync::ChirpLength chirp = sync::ChirpLength::Full;
 };
 
@@ -128,6 +127,7 @@ class OfdmJobFeed {
     std::vector<std::vector<std::uint8_t>> airs_;
     std::vector<std::uint8_t> descriptor_;
     bool anchored_;
+    sync::ChirpLength anchor_;
     sync::ChirpOrder order_;
     Band band_;
     OfdmRenderCache* cache_;
