@@ -79,13 +79,14 @@ std::vector<std::uint8_t> ofdmDescriptorAir(const wire::ControlFrame& frame) {
     return air;
 }
 
-SampleTime robustFrameSamples(Band band, Modulation modulation, std::size_t air_bits) {
-    return robustBurstSamples(band, modulation, air_bits, 1);
+SampleTime robustFrameSamples(Band band, Modulation modulation, std::size_t air_bits,
+                              sync::ChirpLength length) {
+    return robustBurstSamples(band, modulation, air_bits, 1, length);
 }
 
 SampleTime robustBurstSamples(Band band, Modulation modulation, std::size_t air_bits,
-                              std::size_t members) {
-    const SampleTime chirp = 2 * sync::sweepSpacingSamples(sync::chirpOf(band));
+                              std::size_t members, sync::ChirpLength length) {
+    const SampleTime chirp = 2 * sync::sweepSpacingSamples(sync::chirpOf(band, length));
     const auto symbols = static_cast<SampleTime>(phy::robustSymbols(modulation, air_bits));
     return chirp +
            static_cast<SampleTime>(members) * symbols *

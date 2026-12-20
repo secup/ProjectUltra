@@ -112,9 +112,14 @@ ULTRA_TEST(airtimeIsTheRenderedLength) {
         CHECK(encoded.has_value());
         if (!encoded) return;
         const TxFrame& frame = *encoded;
-        const std::vector<float> audio = robustFrame(Band::Wide, m, frame.air, frame.air_bits, 0.5);
-        CHECK(static_cast<SampleTime>(audio.size()) ==
-              robustFrameSamples(Band::Wide, m, frame.air_bits));
+        for (const sync::ChirpLength length : {sync::ChirpLength::Full, sync::ChirpLength::Short}) {
+            const std::vector<std::vector<std::uint8_t>> one{frame.air};
+            const std::vector<float> audio = robustBurst(
+                m, one, frame.air_bits, 0.5,
+                {.band = Band::Wide, .order = sync::ChirpOrder::UpDown, .length = length});
+            CHECK(static_cast<SampleTime>(audio.size()) ==
+                  robustFrameSamples(Band::Wide, m, frame.air_bits, length));
+        }
     }
 }
 
@@ -125,13 +130,15 @@ ULTRA_TEST(aBurstsAirtimeIsItsRenderedLength) {
         CHECK(encoded.has_value());
         if (!encoded) return;
         const TxFrame& frame = *encoded;
-        for (std::size_t n = 1; n <= 3; ++n) {
-            const std::vector<std::vector<std::uint8_t>> members(n, frame.air);
-            const std::vector<float> audio =
-                robustBurst(m, members, frame.air_bits, 0.5, {Band::Wide});
-            CHECK(static_cast<SampleTime>(audio.size()) ==
-                  robustBurstSamples(Band::Wide, m, frame.air_bits, n));
-        }
+        for (const sync::ChirpLength length : {sync::ChirpLength::Full, sync::ChirpLength::Short})
+            for (std::size_t n = 1; n <= 3; ++n) {
+                const std::vector<std::vector<std::uint8_t>> members(n, frame.air);
+                const std::vector<float> audio = robustBurst(
+                    m, members, frame.air_bits, 0.5,
+                    {.band = Band::Wide, .order = sync::ChirpOrder::UpDown, .length = length});
+                CHECK(static_cast<SampleTime>(audio.size()) ==
+                      robustBurstSamples(Band::Wide, m, frame.air_bits, n, length));
+            }
     }
 }
 

@@ -36,7 +36,7 @@ std::vector<float> robustBurst(Modulation modulation,
                                std::span<const std::vector<std::uint8_t>> members,
                                std::size_t air_bits, double peak, RobustAnchor anchor) {
     assert(air_bits % phy::robustBitsPerSymbol(modulation) == 0 && !members.empty());
-    const sync::ChirpGeometry& chirp = sync::chirpOf(anchor.band);
+    const sync::ChirpGeometry& chirp = sync::chirpOf(anchor.band, anchor.length);
     std::vector<float> audio = sync::dualChirp(chirp, peak, anchor.order);
     std::vector<float> payload;
     for (const std::vector<std::uint8_t>& air : members)

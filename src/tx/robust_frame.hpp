@@ -19,17 +19,19 @@ namespace ultra::tx {
 PeakControl constantEnvelopeControl(Band band);
 PeakControl robustPeakControl(Band band, Modulation modulation);
 
-// The frame's audio on `band` (its chirp; the robust modems are wideband only so far). `air` holds
-// `air_bits` bits packed MSB-first, as fec::Codec::encode writes them; air_bits must be a whole
-// number of symbols (phy::robustAirBits). modulation: spread or DQPSK. peak: the largest sample, in
-// full scale.
+// The frame's audio on `band` (its Full chirp; the robust modems are wideband only so far). `air`
+// holds `air_bits` bits packed MSB-first, as fec::Codec::encode writes them; air_bits must be a
+// whole number of symbols (phy::robustAirBits). modulation: spread or DQPSK. peak: the largest
+// sample, in full scale. A frame behind another chirp is robustBurst of one member.
 std::vector<float> robustFrame(Band band, Modulation modulation, std::span<const std::uint8_t> air,
                                std::size_t air_bits, double peak);
 
-// A burst's dual chirp: its band's, in `order` (DownUp: link's mark).
+// A burst's dual chirp: its band's at `length` (a Short one only where sync::hasShortChirp), in
+// `order` (DownUp: link's mark).
 struct RobustAnchor {
     Band band;
     sync::ChirpOrder order = sync::ChirpOrder::UpDown;
+    sync::ChirpLength length = sync::ChirpLength::Full;
 };
 
 // A burst's audio: one dual chirp, `anchor`, then every member's frame back

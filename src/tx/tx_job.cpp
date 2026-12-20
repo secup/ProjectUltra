@@ -110,6 +110,7 @@ OfdmFrameOnAir OfdmJobFeed::next() {
 
 std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in) {
     std::vector<float> audio = voxLeadIn(lead_in, peak);
+    assert(job.shape != TxShape::OfdmBurst || job.chirp == sync::ChirpLength::Full);
     if (job.shape == TxShape::OfdmBurst && !job.frames.empty()) {
         const std::vector<float> rendered = ofdmBurstAudio(job, peak, nullptr);
         audio.insert(audio.end(), rendered.begin(), rendered.end());
@@ -124,13 +125,16 @@ std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in)
             members.push_back(frame.air);
         }
         const std::vector<float> rendered =
-            robustBurst(first.modulation, members, first.air_bits, peak, {job.band, job.order});
+            robustBurst(first.modulation, members, first.air_bits, peak,
+                        {.band = job.band, .order = job.order, .length = job.chirp});
         audio.insert(audio.end(), rendered.begin(), rendered.end());
         return audio;
     }
     for (const TxFrame& frame : job.frames) {
+        const std::vector<std::vector<std::uint8_t>> one{frame.air};
         const std::vector<float> rendered =
-            robustFrame(job.band, frame.modulation, frame.air, frame.air_bits, peak);
+            robustBurst(frame.modulation, one, frame.air_bits, peak,
+                        {.band = job.band, .order = sync::ChirpOrder::UpDown, .length = job.chirp});
         audio.insert(audio.end(), rendered.begin(), rendered.end());
     }
     return audio;
