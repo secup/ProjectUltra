@@ -52,8 +52,10 @@ OfdmJobFrames ofdmJobFrames(const TxJob& job) {
 // An OfdmBurst job's audio (ofdmBurst, or the cache's burst).
 std::vector<float> ofdmBurstAudio(const TxJob& job, double peak, OfdmRenderCache* cache) {
     const OfdmJobFrames f = ofdmJobFrames(job);
-    const OfdmBurstAirs burst_airs{
-        .descriptor = job.descriptor_air, .members = f.airs, .anchored = job.anchored};
+    const OfdmBurstAirs burst_airs{.descriptor = job.descriptor_air,
+                                   .members = f.airs,
+                                   .anchored = job.anchored,
+                                   .anchor = job.chirp};
     if (cache != nullptr) return cache->burst(f.tables, job.rung, burst_airs, job.order).samples;
     return ofdmBurst(f.tables, job.rung, burst_airs, job.order, peak).samples;
 }
@@ -78,13 +80,14 @@ OfdmJobFeed::OfdmJobFeed(const TxJob& job, OfdmRenderCache& cache, OfdmJobFrames
       airs_(std::move(frames.airs)),
       descriptor_(job.descriptor_air),
       anchored_(job.anchored),
+      anchor_(job.chirp),
       order_(job.order),
       band_(job.band),
       cache_(&cache) {
     assert(job.shape == TxShape::OfdmBurst && !job.frames.empty());
     const bool descriptor = !descriptor_.empty();
     const OfdmBurstLayout layout =
-        ofdmBurstLayout(tables_.shape, airs_.size(), descriptor, anchored_);
+        ofdmBurstLayout(tables_.shape, airs_.size(), descriptor, anchored_, anchor_);
     // The head carries member 0 when there is no descriptor; the last frame ends at the whole.
     for (std::size_t k = descriptor ? 0 : 1; k <= airs_.size(); ++k)
         frame_ends_.push_back(layout.lead + layout.places.memberStart(k));
@@ -100,9 +103,10 @@ OfdmFrameOnAir OfdmJobFeed::next() {
     assert(!done());
     const std::size_t k = next_++;
     if (k == 0)
-        return cache_->head(tables_, rung_,
-                            {.descriptor = descriptor_, .members = airs_, .anchored = anchored_},
-                            order_);
+        return cache_->head(
+            tables_, rung_,
+            {.descriptor = descriptor_, .members = airs_, .anchored = anchored_, .anchor = anchor_},
+            order_);
     // Frame k is member k - 1 after a descriptor's head, member k after a head that carries member
     // 0.
     return cache_->member(tables_, rung_, airs_[descriptor_.empty() ? k : k - 1]);
@@ -124,13 +128,16 @@ std::vector<float> renderJob(const TxJob& job, double peak, std::size_t lead_in)
             members.push_back(frame.air);
         }
         const std::vector<float> rendered =
-            robustBurst(first.modulation, members, first.air_bits, peak, {job.band, job.order});
+            robustBurst(first.modulation, members, first.air_bits, peak,
+                        {.band = job.band, .order = job.order, .length = job.chirp});
         audio.insert(audio.end(), rendered.begin(), rendered.end());
         return audio;
     }
     for (const TxFrame& frame : job.frames) {
+        const std::vector<std::vector<std::uint8_t>> one{frame.air};
         const std::vector<float> rendered =
-            robustFrame(job.band, frame.modulation, frame.air, frame.air_bits, peak);
+            robustBurst(frame.modulation, one, frame.air_bits, peak,
+                        {.band = job.band, .order = sync::ChirpOrder::UpDown, .length = job.chirp});
         audio.insert(audio.end(), rendered.begin(), rendered.end());
     }
     return audio;

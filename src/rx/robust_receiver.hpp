@@ -27,6 +27,7 @@
 #include "rx/ofdm_burst_reader.hpp"
 #include "rx/read_budget.hpp"
 #include "rx/rx_event.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 #include "sync/chirp_detector.hpp"
 #include "sync/clock_tracker.hpp"
@@ -87,6 +88,11 @@ struct Expectation {
     // The station's time to read (rx.md, Read budget), robust frames and OFDM members alike;
     // none: every read runs.
     std::optional<ReadBudget> read_budget{};
+    // The station named a short chirp for the frame (docs/design/sync.md, Short chirps): a short
+    // chirp that starts under this expectation heads a frame too, read at this CFO prior and its
+    // bound, not at its own reading and phantom bound unless they are tighter. A full chirp is
+    // read under every expectation. Only on a receiver built with a short chirp.
+    std::optional<sync::CfoPrior> short_chirp{};
 };
 
 class RobustReceiver {
@@ -96,11 +102,14 @@ class RobustReceiver {
     // answers a short call reports a chirp within it (session::maxReportLag over the shortest
     // call, which the engine computes), at 2.2 times the matched filters' work per sample
     // (sync.md); it must be reachable (sync::ChirpDetector::reportLagWithin). Without it, the
-    // detector keeps its default lag.
+    // detector keeps its default lag. short_chirp: the band's short chirp (sync::chirpOf(band,
+    // Short)), found under expectations that name it; none: full chirps only.
     RobustReceiver(const sync::ChirpGeometry& geometry, std::span<const RobustShape> shapes,
-                   Acceptance accepts, std::optional<SampleTime> max_report_lag = std::nullopt);
+                   Acceptance accepts, std::optional<SampleTime> max_report_lag = std::nullopt,
+                   std::optional<sync::ChirpGeometry> short_chirp = std::nullopt);
 
-    // How long after a chirp's start the detector reports it: within max_report_lag, if given.
+    // How long after a chirp's start the detectors report it, either length: within
+    // max_report_lag, if given.
     SampleTime chirpReportLag() const { return detection_span_; }
 
     // A decoded tone ACK holds its own span as a decoded frame does. Supply the verdict before
@@ -193,7 +202,15 @@ class RobustReceiver {
 
    private:
     struct Candidate {
+        // Its chirp: a short one's CFO is the prior it is read at (Expectation::short_chirp).
         sync::ChirpDetection chirp;
+        sync::ChirpLength length = sync::ChirpLength::Full;
+        // How far its frames' CFO may lie from chirp.cfo_hz: the full chirp's phantom bound, or
+        // the prior's (or the short chirp's own) bound.
+        double cfo_span_hz = 0.0;
+        // The detector's own CFO reading: a short chirp's read returns to it when a new
+        // expectation's prior is looser than its phantom bound (readShortAt).
+        double own_cfo_hz = 0.0;
         Expectation expected;
         std::size_t epoch = 0;       // which expectation: refused readings join only within one
         std::size_t next_shape = 0;  // shapes before it were tried and refused
@@ -303,18 +320,26 @@ class RobustReceiver {
                                    std::span<std::uint8_t> info);
     FrameEvidence measure(const Candidate& candidate, const phy::FrameQuality& quality, double end,
                           double information);
-    double frameFirst(const sync::ChirpDetection& chirp) const;                // in history_
+    double frameFirst(const Candidate& candidate) const;                       // in history_
     double memberFirst(const Candidate& candidate, std::size_t member) const;  // in history_
     phy::RobustFrameRead frameRead(const Candidate& candidate, std::size_t member,
                                    phy::ResidualCfo residual) const;
     // The samples past member `member`'s frame a read of it as `shape` takes (its tail).
     double readTail(const Candidate& candidate, std::size_t shape, std::size_t member) const;
     double widestTail(const BurstExpectation& burst) const;
+    SampleTime closureLag(const BurstExpectation& burst, sync::ChirpLength length) const;
+    const sync::ChirpGeometry& geometryOf(sync::ChirpLength length) const;
+    SampleTime reportLagOf(sync::ChirpLength length) const;  // that length's detector's
+    void takeChirp(const sync::ChirpDetection& chirp, sync::ChirpLength length);
+    // A short chirp's candidate read under `expected`: false where it does not name the short
+    // chirp; else its CFO and span the tighter of the prior and its own reading.
+    bool readShortAt(Candidate& candidate, const Expectation& expected) const;
     SampleTime memberSpan(const Candidate& candidate) const;  // a member's samples, as heard
     SampleTime historyEnd() const;
     void trimHistory();
 
     sync::ChirpGeometry geometry_;
+    std::optional<sync::ChirpGeometry> short_geometry_;
     // The call's prior evidence on its OFDM paths, the latest first: one, or a monitor's two.
     std::array<std::shared_ptr<PriorPool>, 2> prior_pools_{};
     std::vector<RobustShape> shapes_;               // shortest on the air first
@@ -324,6 +349,7 @@ class RobustReceiver {
     std::vector<ScheduledAcceptance> acceptances_;  // ascending from, the first from the start
     std::size_t next_epoch_ = 1;
     sync::ChirpDetector detector_;
+    std::optional<sync::ChirpDetector> short_detector_;
     dsp::AnalyticFilter analytic_;
     // Each shape's reader, from its modem's entry (phy::robustModem), in shapes_' order.
     std::vector<std::unique_ptr<phy::RobustReader>> readers_;
@@ -340,6 +366,7 @@ class RobustReceiver {
     std::vector<ChirplessBurst> chirpless_;  // reply windows being searched or read
     std::vector<Occupied> occupied_;         // decoded frames a later chirp may still lie inside
     std::vector<sync::ChirpDetection> found_;
+    std::vector<sync::ChirpDetection> short_found_;
     std::vector<dsp::Complex> block_;
     std::vector<float> llrs_;  // the frame's soft bits as read: every decode's first pass
     // The pass loop's workspace (robust_decode.cpp), air bits each: the a-posteriori LLRs of the

@@ -49,11 +49,19 @@ void RobustReceiver::expectBurst(Candidate& candidate) const {
 
 // The burst's last event waits past its last place only for what comes later: its first frame's
 // longest shape (tried before the frame is refused), and the step that takes the chirp's report
-// (within detection_span_ of its start). Both bounded over every clock ratio the drift model
+// (within its detector's lag of its start). Both bounded over every clock ratio the drift model
 // accepts, plus the chirp's own stretch and the rounding of a place's span, then decided within
-// decisionLag().
+// decisionLag(); the longer over the chirp lengths the receiver finds.
 SampleTime RobustReceiver::closureLag(const BurstExpectation& burst) const {
-    const SampleTime chirp = 2 * sync::sweepSpacingSamples(geometry_);
+    SampleTime lag = closureLag(burst, sync::ChirpLength::Full);
+    if (short_detector_) lag = std::max(lag, closureLag(burst, sync::ChirpLength::Short));
+    return lag;
+}
+
+SampleTime RobustReceiver::closureLag(const BurstExpectation& burst,
+                                      sync::ChirpLength length) const {
+    const SampleTime chirp = 2 * sync::sweepSpacingSamples(geometryOf(length));
+    const SampleTime report = reportLagOf(length);
     const SampleTime span =
         chirp + static_cast<SampleTime>(burst.members) * frameSamples(burst.member);
     const SampleTime longest = frameSamples(shapes_.back());
@@ -61,7 +69,7 @@ SampleTime RobustReceiver::closureLag(const BurstExpectation& burst) const {
     const auto for_longest = static_cast<SampleTime>(
         std::ceil(static_cast<double>(chirp + longest - span) * (1.0 + kSlope)));
     const auto for_report =
-        detection_span_ + kStepSamples -
+        report + kStepSamples -
         static_cast<SampleTime>(std::floor(static_cast<double>(span) * (1.0 - kSlope)));
     // rx lays the members from the chirp's nominal span, so through a slow card they end up to
     // C (1 - ratio) later than s + (C + W m) ratio (Codex on #144), and a place's last sample is
@@ -74,16 +82,22 @@ SampleTime RobustReceiver::closureLag(const BurstExpectation& burst) const {
            decisionLag();
 }
 
-// The longest tail any shape's read takes in such a burst: every span at its bound, the clocks the
-// steepest pair, the timing span grown over the whole burst.
+// The longest tail any shape's read takes in such a burst: every span at its bound (either chirp
+// length's), the clocks the steepest pair, the timing span grown over the whole burst.
 double RobustReceiver::widestTail(const BurstExpectation& burst) const {
     constexpr double kRatio = 1.0 + sync::ClockTracker::kMaxPlausibleSlope;
     const SampleTime span = static_cast<SampleTime>(burst.members) * frameSamples(burst.member);
+    double lock_spread = geometry_.lock_spread_samples;
+    double cfo_span = sync::phantomBoundHz(geometry_);
+    if (short_geometry_) {
+        lock_spread = std::max(lock_spread, short_geometry_->lock_spread_samples);
+        cfo_span = std::max(cfo_span, sync::phantomBoundHz(*short_geometry_));
+    }
     const phy::RobustFrameRead widest{
         .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples), kRatio),
-        .timing_span_samples = kLockSigmas * geometry_.lock_spread_samples +
+        .timing_span_samples = kLockSigmas * lock_spread +
                                sync::ClockTracker::kMaxPlausibleSlope * heard(span, kRatio),
-        .cfo_span_hz = sync::phantomBoundHz(geometry_),
+        .cfo_span_hz = cfo_span,
         .drift_span_ppm = ppmFromFraction(sync::ClockTracker::kMaxPlausibleSlope)};
     double tail = 0.0;
     for (const std::unique_ptr<phy::RobustReader>& reader : readers_)
@@ -243,7 +257,7 @@ void RobustReceiver::timeMember(Candidate& candidate, const RxEvent& decoded, st
         sync::ClockTracker::kMaxPlausibleSlope * static_cast<double>(before + frameSamples(shape));
     const std::optional<FrameTiming> timing = measureFrame(
         history_, reference_,
-        {.first = frameFirst(candidate.chirp) + heard(before, candidate.clock_ratio),
+        {.first = frameFirst(candidate) + heard(before, candidate.clock_ratio),
          .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples), candidate.clock_ratio),
          .cfo_hz = candidate.chirp.cfo_hz,
          .reach = reach});
@@ -258,7 +272,7 @@ void RobustReceiver::timeMember(Candidate& candidate, const RxEvent& decoded, st
 double RobustReceiver::memberFirst(const Candidate& candidate, std::size_t member) const {
     const SampleTime before =
         static_cast<SampleTime>(member) * frameSamples(shapes_[candidate.member_shape]);
-    return frameFirst(candidate.chirp) + heard(before, candidate.clock_ratio);
+    return frameFirst(candidate) + heard(before, candidate.clock_ratio);
 }
 
 // Member k's read: its place, the chirp's CFO, the stride at the candidate's clock ratio, and the
@@ -273,9 +287,9 @@ phy::RobustFrameRead RobustReceiver::frameRead(const Candidate& candidate, std::
         .cfo_hz = candidate.chirp.cfo_hz,
         .residual = residual,
         .stride = heard(static_cast<SampleTime>(phy::kRobustSymbolSamples), candidate.clock_ratio),
-        .timing_span_samples = kLockSigmas * geometry_.lock_spread_samples +
+        .timing_span_samples = kLockSigmas * geometryOf(candidate.length).lock_spread_samples +
                                candidate.clock_span * heard(before, candidate.clock_ratio),
-        .cfo_span_hz = sync::phantomBoundHz(geometry_),
+        .cfo_span_hz = candidate.cfo_span_hz,
         .drift_span_ppm = ppmFromFraction(candidate.clock_span)};
 }
 

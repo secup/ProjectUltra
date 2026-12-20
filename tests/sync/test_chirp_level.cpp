@@ -24,16 +24,24 @@ constexpr SampleTime kLead = 2000;
 constexpr ChirpPlace kPlace{
     .start = static_cast<double>(kLead), .cfo_hz = kCfoHz, .order = ChirpOrder::UpDown};
 
-// One dual chirp of squared envelope `power` in complex white noise of `noise_sigma` per sample.
-std::vector<dsp::Complex> received(double power, double noise_sigma, std::uint64_t seed) {
-    const SampleTime spacing = sweepSpacingSamples(kWideChirp);
+ChirpPlace placeIn(ChirpOrder order) {
+    ChirpPlace place = kPlace;
+    place.order = order;
+    return place;
+}
+
+// One dual chirp of `geometry` in `order` and squared envelope `power` in complex white noise of
+// `noise_sigma` per sample.
+std::vector<dsp::Complex> received(const ChirpGeometry& geometry, double power, double noise_sigma,
+                                   std::uint64_t seed, ChirpOrder order = ChirpOrder::UpDown) {
+    const SampleTime spacing = sweepSpacingSamples(geometry);
     std::vector<dsp::Complex> analytic(static_cast<std::size_t>(kLead + 2 * spacing + kLead));
     sim::Random random(seed);
     for (dsp::Complex& sample : analytic)
         sample = dsp::Complex(noise_sigma * random.complexGaussian());
     for (const bool up : {true, false}) {
-        const SampleTime first = kLead + (up ? 0 : spacing);
-        const std::vector<dsp::Complex> sweep = chirpSweep(kWideChirp, up);
+        const SampleTime first = kLead + (up == (order == ChirpOrder::UpDown) ? 0 : spacing);
+        const std::vector<dsp::Complex> sweep = chirpSweep(geometry, up);
         for (std::size_t n = 0; n < sweep.size(); ++n) {
             const auto at = static_cast<std::size_t>(first) + n;
             const double phase =
@@ -46,44 +54,63 @@ std::vector<dsp::Complex> received(double power, double noise_sigma, std::uint64
 }
 
 // The channel SNR read from one dual chirp at `snr_db` in complex white noise, over the truth.
-double readingOverTruth(double snr_db, std::uint64_t seed) {
+double readingOverTruth(const ChirpGeometry& geometry, double snr_db, std::uint64_t seed,
+                        ChirpOrder order) {
     const double noise_power = kNoiseSigma * kNoiseSigma;
     const double power = std::pow(10.0, snr_db / 10.0) * noise_power * kSnrNoiseBandwidthHz /
                          kSampleRateHz;  // |A|^2 for that SNR
     // Each block's projection is read in power: the CFO's phase at its start does not matter.
-    const double read_db =
-        chirpChannelSnrDb(received(power, kNoiseSigma, seed), kPlace, kWideChirp);
+    const double read_db = chirpChannelSnrDb(received(geometry, power, kNoiseSigma, seed, order),
+                                             placeIn(order), geometry);
     return std::pow(10.0, (read_db - snr_db) / 10.0);
+}
+
+// 200 readings of `geometry` at `snr_db`: their spread is the law's within the sampling error (5 %,
+// so 20 % is four of it), and they have no bias.
+void checkReadingLaw(const ChirpGeometry& geometry, double snr_db, std::uint64_t& seed,
+                     ChirpOrder order = ChirpOrder::UpDown) {
+    constexpr int kReadings = 200;
+    double sum = 0.0;
+    double sum_squares = 0.0;
+    for (int i = 0; i < kReadings; ++i) {
+        const double ratio = readingOverTruth(geometry, snr_db, seed++, order);
+        sum += ratio;
+        sum_squares += ratio * ratio;
+    }
+    const double mean = sum / kReadings;
+    const double spread = std::sqrt((sum_squares - kReadings * mean * mean) / (kReadings - 1));
+    const double law = chirpSnrReadingSigma(geometry, std::pow(10.0, snr_db / 10.0));
+    CHECK(spread >= 0.8 * law && spread <= 1.2 * law);
+    CHECK(std::abs(mean - 1.0) <= 4.0 * law / std::sqrt(static_cast<double>(kReadings)));
 }
 
 }  // namespace
 
-// The reading's spread is the law's, within the sampling error of 200 readings (5 %, so 20 % is
-// four of it), at -12 dB (the projection's noise dominates), 0 dB and 20 dB (the gap reading's
-// 1 / D dominates: the 0.3 dB of docs/design/sync.md); and the reading has no bias.
+// The reading spreads as its law at -12 dB (the projection's noise dominates), 0 dB and 20 dB (the
+// gap reading's 1 / D dominates: the 0.3 dB of docs/design/sync.md), for the full wideband chirp
+// and the short one (a quarter of the sweep's energy, half the gap blocks); and in link's DownUp
+// order at 0 dB.
 ULTRA_TEST(theSnrReadingSpreadsAsItsLaw) {
-    constexpr int kReadings = 200;
     std::uint64_t seed = 1;
-    for (const double snr_db : {-12.0, 0.0, 20.0}) {
-        double sum = 0.0;
-        double sum_squares = 0.0;
-        for (int i = 0; i < kReadings; ++i) {
-            const double ratio = readingOverTruth(snr_db, seed++);
-            sum += ratio;
-            sum_squares += ratio * ratio;
-        }
-        const double mean = sum / kReadings;
-        const double spread = std::sqrt((sum_squares - kReadings * mean * mean) / (kReadings - 1));
-        const double law = chirpSnrReadingSigma(kWideChirp, std::pow(10.0, snr_db / 10.0));
-        CHECK(spread >= 0.8 * law && spread <= 1.2 * law);
-        CHECK(std::abs(mean - 1.0) <= 4.0 * law / std::sqrt(static_cast<double>(kReadings)));
+    for (const ChirpGeometry* geometry : {&kWideChirp, &kWideShortChirp}) {
+        for (const double snr_db : {-12.0, 0.0, 20.0})
+            checkReadingLaw(*geometry, snr_db, seed);
+        checkReadingLaw(*geometry, 0.0, seed, ChirpOrder::DownUp);
     }
+}
+
+// Every chirp's gaps hold the noise reading's block between their guards: a gap too short for
+// it (the short chirp's first 25 ms) left every frame behind that chirp without an SNR reading.
+ULTRA_TEST(everyChirpsGapHoldsItsNoiseReading) {
+    for (const ChirpGeometry* geometry : {&kWideChirp, &kNarrowChirp, &kWideShortChirp})
+        CHECK(sweepSpacingSamples(*geometry) - sweepSamples(*geometry) >=
+              static_cast<SampleTime>(kMinGapSamples));
 }
 
 // The reading's edges: no gap block in the span is no reading (NaN), a span of digital silence
 // shows no chirp (-inf), and a chirp over an exactly silent gap reads +inf.
 ULTRA_TEST(theSnrReadingsEdgesAreNoneNoSignalAndNoNoise) {
-    std::vector<dsp::Complex> chirp = received(1e-4, 0.0, 1);
+    std::vector<dsp::Complex> chirp = received(kWideChirp, 1e-4, 0.0, 1);
     CHECK(chirpChannelSnrDb(chirp, kPlace, kWideChirp) == std::numeric_limits<double>::infinity());
     const std::vector<dsp::Complex> silence(chirp.size());
     CHECK(chirpChannelSnrDb(silence, kPlace, kWideChirp) ==

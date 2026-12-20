@@ -106,11 +106,21 @@ struct StructureOrigin {
     bool member_zero = false;
 };
 
+// An anchor and how it is read: its chirp, that chirp's length, and the CFO span its frames are
+// read over (none: the chirp's phantom bound). A short anchor's CFO is the call's prior
+// (Expectation::short_chirp), so it teaches the path's tracker no chirp; its frames' CRCs still
+// certify.
+struct OfdmAnchor {
+    sync::ChirpDetection chirp;
+    sync::ChirpLength length = sync::ChirpLength::Full;
+    std::optional<double> cfo_span_hz{};
+};
+
 class OfdmBurstReader {
    public:
     // ledger: the candidate's, timing every read beside its robust reads (rx.md, Read budget);
     // none without a budget.
-    OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder, const sync::ChirpDetection& anchor,
+    OfdmBurstReader(std::shared_ptr<OfdmBurstDecoder> decoder, const OfdmAnchor& anchor,
                     AnchorClock clock, std::size_t filter_delay,
                     std::shared_ptr<ReadLedger> ledger = nullptr);
     // A structure-acquired burst: a descriptor read must say full_anchor false (one that says
@@ -154,12 +164,14 @@ class OfdmBurstReader {
     RxEvent takeDecision(OfdmDecision decision);
     void commitPrior(const OfdmDecision& decision, bool accepted) const;
     void noteCfo(const OfdmDecision& decision);
+    const sync::ChirpGeometry& anchorChirp() const;  // the anchor's chirp at its length
 
     std::shared_ptr<OfdmBurstDecoder> decoder_;
     const sync::OfdmBurstPlaces* layout_;         // the decoder's anchored or chirpless places
     std::optional<sync::ChirpDetection> anchor_;  // none: found by its structure
-    sync::CfoPrior prior_;                        // what every frame is read at
-    sync::ChirpOrder order_;                      // the anchor's, else the expectation's
+    sync::ChirpLength anchor_length_ = sync::ChirpLength::Full;
+    sync::CfoPrior prior_;    // what every frame is read at
+    sync::ChirpOrder order_;  // the anchor's, else the expectation's
     double start_;  // the burst's first sample (anchor or descriptor), without the filter delay
     double ratio_;
     std::size_t advance_;

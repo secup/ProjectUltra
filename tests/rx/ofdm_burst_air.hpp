@@ -115,10 +115,11 @@ inline wire::ControlFrame announce(std::size_t members, RungCode rung, bool full
     return {0, {1}, {2}, body};
 }
 
-// The descriptor after its anchor, or alone (chirpless).
-inline tx::OfdmFrameOnAir header(const phy::OfdmGeometry& g, sync::ChirpOrder order,
-                                 const wire::ControlFrame& desc, std::span<const float> taps,
-                                 bool chirpless = false) {
+// The descriptor after its anchor (the chirp at `anchor`), or alone (none: chirpless).
+inline tx::OfdmFrameOnAir header(
+    const phy::OfdmGeometry& g, sync::ChirpOrder order, const wire::ControlFrame& desc,
+    std::span<const float> taps,
+    std::optional<sync::ChirpLength> anchor = sync::ChirpLength::Full) {
     const auto& code = kDescriptorCode;
     const fec::Codec codec(code);
     std::vector<std::uint8_t> content(wire::kShortContentBytes);
@@ -128,8 +129,8 @@ inline tx::OfdmFrameOnAir header(const phy::OfdmGeometry& g, sync::ChirpOrder or
     std::vector<std::uint8_t> air(code.air_bits / 8);
     codec.encode(block, air);
     const auto tables = phy::ofdmTables(descriptorShape(g));
-    if (chirpless) return tx::ofdmFrameOnAir(tables, air, settings(g, kControl, taps));
-    auto head = tx::ofdmKeyDown(tables, air, order, settings(g, kControl, taps));
+    if (!anchor) return tx::ofdmFrameOnAir(tables, air, settings(g, kControl, taps));
+    auto head = tx::ofdmKeyDown(tables, air, order, settings(g, kControl, taps), *anchor);
     const auto span = head.frame_start - head.chirp_start;
     return {.samples = std::move(head.samples),
             .frame_start = head.chirp_start,
@@ -143,11 +144,12 @@ struct Contents {
     std::optional<std::size_t> distinct{};
     std::uint32_t data_key = keyFor(kCall);
     bool chirpless = false;  // no anchor, the descriptor first (its default says full_anchor false)
+    sync::ChirpLength anchor = sync::ChirpLength::Full;  // the anchor's chirp
 };
 
 inline Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::size_t members,
                     const Contents& contents = {}) {
-    const auto& [rung, descriptor, distinct, data_key, chirpless] = contents;
+    const auto& [rung, descriptor, distinct, data_key, chirpless, anchor] = contents;
     const auto data = required(ofdmDataShape(g, rung));
     const fec::Codec codec(data.code);
     const auto tables = phy::ofdmTables(data.shape);
@@ -155,7 +157,7 @@ inline Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::siz
     const auto tx_settings = settings(g, rung, taps);
     std::vector<tx::OfdmFrameOnAir> frames;
     frames.push_back(header(g, order, descriptor.value_or(announce(members, rung, !chirpless)),
-                            taps, chirpless));
+                            taps, chirpless ? std::nullopt : std::optional(anchor)));
     Burst burst;
     for (std::size_t k = 0; k < members; ++k) {
         auto& block = burst.blocks.emplace_back(data.code.info_bits / 8);
@@ -176,7 +178,8 @@ inline Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::siz
     const auto rendered = tx::assembleMembers(frames, test::kPeak, taps);
     burst.audio.resize(static_cast<std::size_t>(kSampleRateHz));
     burst.anchor = burst.audio.size() + rendered.frame_starts.front();
-    burst.descriptor = burst.anchor + (chirpless ? 0 : sync::anchorSamples(sync::ofdmChirp(g)));
+    burst.descriptor =
+        burst.anchor + (chirpless ? 0 : sync::anchorSamples(sync::ofdmChirp(g, anchor)));
     for (std::size_t k = 1; k <= members; ++k)
         burst.boundaries.push_back(burst.audio.size() + rendered.frame_starts[k]);
     burst.boundaries.push_back(burst.boundaries.back() + frames.back().frame_samples);
@@ -184,13 +187,18 @@ inline Burst render(const phy::OfdmGeometry& g, sync::ChirpOrder order, std::siz
     return burst;
 }
 
+// short_chirp: the receiver holds the band's short chirp too (a station's).
 inline std::vector<RxEvent> receive(std::span<const float> audio, const Expectation& expected,
                                     std::size_t piece,
-                                    std::span<const RobustShape> shapes = kShapes) {
+                                    std::span<const RobustShape> shapes = kShapes,
+                                    bool short_chirp = false) {
     CHECK(expected.ofdm_burst.has_value());
     if (!expected.ofdm_burst) return {};
-    RobustReceiver receiver(sync::ofdmChirp(*expected.ofdm_burst->geometry), shapes,
-                            expected.accepts);
+    const phy::OfdmGeometry& geometry = *expected.ofdm_burst->geometry;
+    RobustReceiver receiver(sync::ofdmChirp(geometry), shapes, expected.accepts, std::nullopt,
+                            short_chirp
+                                ? std::optional(sync::ofdmChirp(geometry, sync::ChirpLength::Short))
+                                : std::nullopt);
     receiver.setExpectation(expected, 0);
     std::vector<RxEvent> events;
     while (!audio.empty()) {

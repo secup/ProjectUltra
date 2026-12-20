@@ -39,8 +39,10 @@ bool decodable(const Expectation& expected, const fec::CodeSpec& code) {
 
 RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
                                std::span<const RobustShape> shapes, Acceptance accepts,
-                               std::optional<SampleTime> max_report_lag)
+                               std::optional<SampleTime> max_report_lag,
+                               std::optional<sync::ChirpGeometry> short_chirp)
     : geometry_(geometry),
+      short_geometry_(short_chirp),
       shapes_(shapes.begin(), shapes.end()),
       acceptances_{{.from = std::numeric_limits<SampleTime>::min(),
                     .expected = {.accepts = std::move(accepts), .known = {}},
@@ -66,8 +68,15 @@ RobustReceiver::RobustReceiver(const sync::ChirpGeometry& geometry,
     }
     combiner_ = CopyCombiner(std::move(related));
     reserveDemapping();
-    // A chirp is reported within the detector's lag of its start, and its frame follows it.
+    // A chirp is reported within its detector's lag of its start, and its frame follows it. The
+    // short chirp's detector runs on every sample, so a window it is named in needs no warm-up;
+    // its chirps outside such windows are dropped as they are found (takeChirps). A lag the full
+    // chirp reaches the shorter one reaches too.
     detection_span_ = detector_.reportLag();
+    if (short_geometry_) {
+        short_detector_.emplace(*short_geometry_, kFalseSweepsPerHour, max_report_lag);
+        detection_span_ = std::max(detection_span_, short_detector_->reportLag());
+    }
     keep_ = detection_span_ + longest + kStepSamples +
             static_cast<SampleTime>(analytic_.delaySamples());
 }
@@ -107,6 +116,8 @@ SampleTime RobustReceiver::undetectedFrom() const {
     SampleTime from = historyEnd() - historyEnd() % kStepSamples - detection_span_;
     for (const sync::ChirpDetection& chirp : found_)
         from = std::min(from, chirp.start);
+    for (const sync::ChirpDetection& chirp : short_found_)
+        from = std::min(from, chirp.start);
     return from;
 }
 
@@ -130,9 +141,10 @@ void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& ev
         block_.resize(take);
         analytic_.process(piece, block_);
         history_.insert(history_.end(), block_.begin(), block_.end());
-        const auto before = found_.size();
+        const auto before = found_.size() + short_found_.size();
         detector_.push(piece, found_);
-        work_.chirps += found_.size() - before;
+        if (short_detector_) short_detector_->push(piece, short_found_);
+        work_.chirps += found_.size() + short_found_.size() - before;
         if (historyEnd() % kStepSamples != 0) continue;
         takeChirps();
         std::erase_if(candidates_, [&](Candidate& c) { return advanceClosing(c, false, events); });
@@ -143,36 +155,16 @@ void RobustReceiver::push(std::span<const float> audio, std::vector<RxEvent>& ev
 
 void RobustReceiver::finish(std::vector<RxEvent>& events) {
     work_.clear();
-    const auto before = found_.size();
+    const auto before = found_.size() + short_found_.size();
     detector_.finish(found_);
-    work_.chirps += found_.size() - before;
+    if (short_detector_) short_detector_->finish(short_found_);
+    work_.chirps += found_.size() + short_found_.size() - before;
     takeChirps();
     for (Candidate& candidate : candidates_)
         advanceClosing(candidate, true, events);
     candidates_.clear();
     advanceChirpless(true, events);
     chirpless_.clear();
-}
-
-void RobustReceiver::takeChirps() {
-    for (const sync::ChirpDetection& chirp : found_) {
-        const ScheduledAcceptance& in_force = acceptanceAt(chirp.start);
-        candidates_.push_back({.chirp = chirp,
-                               .expected = in_force.expected,
-                               .epoch = in_force.epoch,
-                               .next_shape = 0,
-                               .best = {},
-                               .held = {},
-                               .clock_significant = clock_.significant(),
-                               .clock_ratio = clock_.ratio(),
-                               .clock_span = clock_.ratioSpan()});
-        armBurst(candidates_.back(), in_force.ofdm);
-    }
-    found_.clear();
-    // Acceptances no future frame can start under: all but the last one in force by then.
-    const SampleTime earliest = undetectedFrom();
-    while (acceptances_.size() > 1 && acceptances_[1].from <= earliest)
-        acceptances_.erase(acceptances_.begin());
 }
 
 // A decoded frame or burst member holds the channel for its span: a chirp found inside it is its
@@ -228,7 +220,7 @@ bool RobustReceiver::advanceFirst(Candidate& candidate, bool ended, std::vector<
         releaseAhead(candidate, events);  // a frame of one shape: its members are dropped
         return true;
     }
-    const double first = frameFirst(candidate.chirp);
+    const double first = frameFirst(candidate);
     while (candidate.next_shape < shapes_.size()) {
         const RobustShape& shape = shapes_[candidate.next_shape];
         // Under an OFDM anchor a DATA shape waits for the descriptor's verdict (advance reads the
@@ -275,7 +267,7 @@ void RobustReceiver::tryFirstShape(Candidate& candidate, double length,
     if (event.kind == RxEventKind::FrameDecoded) {
         occupied_.push_back({.start = candidate.chirp.start,
                              .end = candidate.chirp.start +
-                                    2 * sync::sweepSpacingSamples(geometry_) +
+                                    2 * sync::sweepSpacingSamples(geometryOf(candidate.length)) +
                                     static_cast<SampleTime>(std::ceil(length))});
         combiner_.forget(candidate.held);
         candidate.first_decided = true;
@@ -340,29 +332,34 @@ RxEvent RobustReceiver::decodeAt(const Candidate& candidate, std::size_t shape,
 FrameEvidence RobustReceiver::measure(const Candidate& candidate, const phy::FrameQuality& quality,
                                       double end, double information) {
     const sync::ChirpDetection& chirp = candidate.chirp;
+    const sync::ChirpGeometry& geometry = geometryOf(candidate.length);
     // The channel SNR on its one scale, from the chirp's own level and silent gaps: the frame's
     // noise bins also hold the transmitter's own distortion (peak control, PA).
     const sync::ChirpPlace place{
         .start =
-            frameFirst(chirp) - 2.0 * static_cast<double>(sync::sweepSpacingSamples(geometry_)),
+            frameFirst(candidate) - 2.0 * static_cast<double>(sync::sweepSpacingSamples(geometry)),
         .cfo_hz = chirp.cfo_hz,
         .order = chirp.order};
     return {.start = chirp.start,
             .end = history_start_ + static_cast<SampleTime>(std::ceil(end)) -
                    static_cast<SampleTime>(analytic_.delaySamples()),
             .cfo_hz = chirp.cfo_hz + quality.residual_cfo_hz,
-            .channel_snr_db = sync::chirpChannelSnrDb(history_, place, geometry_),
+            .channel_snr_db = sync::chirpChannelSnrDb(history_, place, geometry),
             .carrier_snr_db = phy::carrierSnrDb(quality.signal_per_bin, quality.noise_per_bin),
             .chirp_strength = chirp.strength,
             .chirp_order = chirp.order,
             .bit_information = information,
-            .clock_ratio = candidate.clock_ratio};
+            .clock_ratio = candidate.clock_ratio,
+            .chirp_length = candidate.length,
+            .cfo_span_hz = candidate.cfo_span_hz};
 }
 
 // The frame's first symbol in history_: where the dual chirp ends, two sweep spacings after its
 // first sweep, delayed by the analytic filter.
-double RobustReceiver::frameFirst(const sync::ChirpDetection& chirp) const {
-    const SampleTime start = chirp.start + 2 * sync::sweepSpacingSamples(geometry_) +
+double RobustReceiver::frameFirst(const Candidate& candidate) const {
+    const sync::ChirpDetection& chirp = candidate.chirp;
+    const SampleTime start = chirp.start +
+                             2 * sync::sweepSpacingSamples(geometryOf(candidate.length)) +
                              static_cast<SampleTime>(analytic_.delaySamples()) - history_start_;
     return static_cast<double>(start) + chirp.start_fraction;
 }

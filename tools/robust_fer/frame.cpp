@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -22,6 +23,7 @@
 #include "sim/card.hpp"
 #include "sim/random.hpp"
 #include "sweep_common/stations.hpp"
+#include "sync/cfo_tracker.hpp"
 #include "sync/chirp.hpp"
 #include "tx/control_tx.hpp"
 #include "tx/tx_job.hpp"
@@ -226,6 +228,7 @@ std::vector<float> FrameRunner::burstAudio(std::span<const std::uint8_t> block) 
     job.frames.push_back(std::move(frame));
     job.shape = tx::TxShape::RobustBurst;
     job.order = sync::ChirpOrder::UpDown;
+    job.chirp = setup_.chirp;
     return tx::renderJob(job, sweep::kPeak, 0);
 }
 
@@ -238,7 +241,8 @@ std::array<sim::StationConfig, 2> stationConfigs(const FrameSetup& setup) {
 }
 
 Reception throughAir(const FrameSetup& setup, std::uint64_t seed, std::span<const float> audio,
-                     rx::RobustReceiver& receiver) {
+                     rx::RobustReceiver& receiver,
+                     const std::function<void(const sim::LinkTruth&)>& on_link) {
     const auto configs = stationConfigs(setup);
     const std::array<sim::PairConfig, 1> pairs{
         {{.from = 0, .to = 1, .snr_db = setup.snr_db, .fading = setup.fading}}};
@@ -246,6 +250,7 @@ Reception throughAir(const FrameSetup& setup, std::uint64_t seed, std::span<cons
     Listener listener(receiver);
     const std::array<sim::CardClient*, 2> clients{&player, &listener};
     sim::Air air(configs, pairs, clients, seed);
+    if (on_link) on_link(air.truth(0, 1));
     if (audio.empty())
         listener.listenForMinute(air, configs[1].card.period_samples);
     else
@@ -266,9 +271,20 @@ FrameResult FrameRunner::run(std::uint64_t seed) const {
     expected.accepts = call_.accepts;
     expected.burst = rx::BurstExpectation{.member = shape_, .members = 1};
     expected.read_budget = setup_.read_budget;
-    rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts);
+    // The station's receiver, both chirp lengths (sync::chirpOf): a full chirp is read anywhere.
+    rx::RobustReceiver receiver(sync::kWideChirp, shapes_, expected.accepts, std::nullopt,
+                                sync::chirpOf(Band::Wide, sync::ChirpLength::Short));
     receiver.setExpectation(expected, 0);
-    const Reception heard = throughAir(setup_, seed, audio, receiver);
+    const auto name_short = [&](const sim::LinkTruth& link) {
+        expected.short_chirp = sync::CfoPrior{.hz = link.dial_offset_hz,
+                                              .bound_hz = sync::phantomBoundHz(sync::kWideChirp) +
+                                                          sync::kDialDriftHzPerS * kShortPriorAgeS,
+                                              .certified = false};
+        receiver.setExpectation(expected, 0);
+    };
+    const Reception heard = setup_.chirp == sync::ChirpLength::Short
+                                ? throughAir(setup_, seed, audio, receiver, name_short)
+                                : throughAir(setup_, seed, audio, receiver);
     FrameResult result = judge(heard.events, block, heard.chirp_start, call_, shape_);
     result.rx_s = heard.rx_s;
     result.longest_push_s = std::max(heard.longest_push_s, heard.finish_s);

@@ -200,8 +200,7 @@ int selfTest() {
     const bool wide_ok = at_floor.found == wide.seeds && at_floor.false_pairs == 0 &&
                          at_floor.start_squares / n < 1.0 && at_floor.cfo_squares / n < 0.2 * 0.2;
     Options quarter = wide;
-    quarter.geometry.sweep_s = 0.125;
-    quarter.geometry.gap_s = 0.025;
+    quarter.geometry = sync::kWideShortChirp;
     const Point strong = measure(quarter, 0.0);
     const bool quarter_ok = strong.found == quarter.seeds && strong.false_pairs == 0;
     Options narrow;

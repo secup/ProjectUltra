@@ -174,7 +174,7 @@ void checkPlacement(const Burst& sent, const test::Heard& heard, std::optional<S
         prepareOfdmBurst(expect(g, kOrder, kMembers).ofdm_burst, sync::kWideChirp, pool, kPi5);
     CHECK(decoder != nullptr);
     if (!decoder) return;
-    OfdmBurstReader burst(decoder, found.front(), {}, filter.delaySamples(),
+    OfdmBurstReader burst(decoder, OfdmAnchor{.chirp = found.front()}, {}, filter.delaySamples(),
                           std::make_shared<ReadLedger>());
     SampleTime busy = static_cast<SampleTime>(end - filter.delaySamples());
     std::vector<RxEvent> events;

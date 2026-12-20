@@ -81,6 +81,45 @@ ULTRA_TEST(aBurstsMembersSitAtSyncsPlaces) {
     }
 }
 
+// A Short anchor shortens the burst by the two chirps' difference alone: the head opens with the
+// Short dual chirp, and every member after the head is where sync's Short places say, the Full
+// burst's member to within the join pass's cuts.
+ULTRA_TEST(aShortAnchorShortensTheBurstByTheChirpsAlone) {
+    const RungCode rung{8};
+    std::optional<BurstCase> made = burstCase(phy::kWideOfdm, rung);
+    CHECK(made.has_value());
+    if (!made) return;
+    BurstCase& c = *made;
+    c.settings.taps = c.taps;
+    const auto burst_at = [&](sync::ChirpLength anchor) {
+        const OfdmBurstAirs airs{
+            .descriptor = {}, .members = c.airs, .anchored = true, .anchor = anchor};
+        return ofdmBurst(c.frame.tables, rung, airs, sync::ChirpOrder::UpDown, kBurstPeak);
+    };
+    const OfdmBurst full = burst_at(sync::ChirpLength::Full);
+    const OfdmBurst brief = burst_at(sync::ChirpLength::Short);
+    const std::size_t saved =
+        sync::anchorSamples(sync::ofdmChirp(phy::kWideOfdm)) -
+        sync::anchorSamples(sync::ofdmChirp(phy::kWideOfdm, sync::ChirpLength::Short));
+    CHECK(saved > 0 && brief.samples.size() == brief.layout.total);
+    CHECK(brief.layout.total + saved == full.layout.total);
+    const OfdmKeyDown head = ofdmKeyDown(c.frame.tables, c.airs[0], sync::ChirpOrder::UpDown,
+                                         c.settings, sync::ChirpLength::Short);
+    CHECK(head.frame_start - head.chirp_start ==
+          sync::dualChirp(sync::kWideShortChirp, 1.0).size());
+    const std::size_t symbol = phy::symbolSamples(phy::kWideOfdm);
+    double worst = 0.0;
+    for (std::size_t k = 1; k < kMembers; ++k) {
+        const std::size_t at = brief.layout.lead + brief.layout.places.memberStart(k) + symbol;
+        CHECK(at + saved == full.layout.lead + full.layout.places.memberStart(k) + symbol);
+        const std::size_t length = brief.layout.places.member_samples - 2 * symbol;
+        const std::span<const float> mine(brief.samples.data() + at, length);
+        const std::span<const float> theirs(full.samples.data() + at + saved, length);
+        worst = std::max(worst, worstDifference(mine, theirs, length, 0));
+    }
+    CHECK(worst <= 0.02 * kBurstPeak);
+}
+
 // renderJob's OfdmBurst is ofdmBurst after the lead-in.
 ULTRA_TEST(anOfdmBurstJobIsTheBurst) {
     const RungCode rung{8};

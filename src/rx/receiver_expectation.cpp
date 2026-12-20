@@ -10,6 +10,7 @@
 #include "phy/ofdm.hpp"
 #include "rx/ack_receiver.hpp"
 #include "rx/data_shape.hpp"
+#include "rx/ofdm_burst_decoder.hpp"
 #include "rx/prior_pool.hpp"
 #include "rx/robust_receiver.hpp"
 #include "sync/cfo_tracker.hpp"
@@ -40,13 +41,22 @@ void RobustReceiver::setExpectation(Expectation expected, SampleTime from) {
     std::erase_if(expected.known, [](const KnownBlock& known) {
         return std::ranges::all_of(known.mask, [](std::uint8_t byte) { return byte == 0xFF; });
     });
+    const auto unread = [from](const Candidate& candidate) {
+        return candidate.chirp.start >= from && candidate.next_shape == 0 &&
+               !candidate.first_decided;
+    };
+    // A short chirp the new expectation no longer names goes, as one found unnamed would.
+    if (!expected.short_chirp)
+        std::erase_if(candidates_, [&unread](const Candidate& candidate) {
+            return unread(candidate) && candidate.length == sync::ChirpLength::Short;
+        });
     for (Candidate& candidate : candidates_) {
-        if (candidate.chirp.start >= from && candidate.next_shape == 0 &&
-            !candidate.first_decided) {
-            candidate.expected = expected;
-            candidate.epoch = epoch;
-            armBurst(candidate, ofdm);  // link may name it after its chirp was found
-        }
+        if (!unread(candidate)) continue;
+        // A short one is read at the new expectation's prior (readShortAt names it: it stayed).
+        if (candidate.length == sync::ChirpLength::Short) (void)readShortAt(candidate, expected);
+        candidate.expected = expected;
+        candidate.epoch = epoch;
+        armBurst(candidate, ofdm);  // link may name it after its chirp was found
     }
     // A window keeps only the origins before the new acceptance; the new one's start there
     // (Codex on #360: a window across a call change read the new call's burst at the old key).
@@ -102,11 +112,17 @@ void RobustReceiver::armBurst(Candidate& candidate,
     candidate.ofdm.reset();
     candidate.span_settled = false;
     const auto& expected = candidate.expected.ofdm_burst;
-    if (decoder && expected && expected->order == candidate.chirp.order) {
+    // A short chirp anchors a burst only where the burst's band has one (its places).
+    const bool anchors = candidate.length == sync::ChirpLength::Full ||
+                         (decoder && decoder->short_places.has_value());
+    if (decoder && expected && expected->order == candidate.chirp.order && anchors) {
         if (!candidate.ledger && candidate.expected.read_budget)
             candidate.ledger = std::make_shared<ReadLedger>();
         candidate.ofdm.emplace(
-            decoder, candidate.chirp,
+            decoder,
+            OfdmAnchor{.chirp = candidate.chirp,
+                       .length = candidate.length,
+                       .cfo_span_hz = candidate.cfo_span_hz},
             AnchorClock{.ratio = candidate.clock_ratio, .significant = candidate.clock_significant},
             analytic_.delaySamples(), candidate.ledger);
         return;

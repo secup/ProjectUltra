@@ -27,8 +27,8 @@ struct ChirpPlace {
 double chirpPower(std::span<const dsp::Complex> analytic, const ChirpPlace& place,
                   const ChirpGeometry& geometry, double noise_per_sample);
 
-// The channel's noise in the chirp's band, read in the silence after each sweep: 1024-sample FFT
-// blocks from kGapGuardSamples after the sweep ends (its multipath and the analytic filter's
+// The channel's noise in the chirp's band, read in the silence after each sweep: kGapBlockSamples
+// FFT blocks from kGapGuardSamples after the sweep ends (its multipath and the analytic filter's
 // tails) to kGapGuardSamples before the gap ends (a payload may fade in there), the bins of the
 // chirp's band as received. Returns it as the complex noise variance per sample a white noise of
 // that density has (an FFT bin of N samples holds N times it), 0 when the span holds no block.
@@ -37,6 +37,9 @@ double chirpGapNoise(std::span<const dsp::Complex> analytic, const ChirpPlace& p
                      const ChirpGeometry& geometry);
 
 inline constexpr std::size_t kGapGuardSamples = 1024;
+inline constexpr std::size_t kGapBlockSamples = 1024;
+// Every chirp's gap holds at least one block between its guards, or it has no SNR reading.
+inline constexpr std::size_t kMinGapSamples = 2 * kGapGuardSamples + kGapBlockSamples;
 
 // The channel SNR the received chirp at `place` reads, in dB on the one scale (PEP over the noise
 // in 3 kHz): chirpPower over chirpGapNoise. NaN when the span holds no gap block (no noise

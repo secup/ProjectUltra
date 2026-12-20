@@ -4,10 +4,18 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace ultra::tx {
+namespace {
+
+std::optional<sync::ChirpLength> anchorOf(const OfdmBurstAirs& airs) {
+    return airs.anchored ? std::optional(airs.anchor) : std::nullopt;
+}
+
+}  // namespace
 
 OfdmRenderCache::OfdmRenderCache(double peak) : peak_(peak) {
     assert(peak > 0.0);
@@ -20,20 +28,21 @@ OfdmRenderCache::Key OfdmRenderCache::memberKey(const phy::OfdmTables& tables, R
             .carriers = tables.shape.geometry.carriers,
             .rung = rung.value,
             .order = sync::ChirpOrder::UpDown,
-            .anchored = false,
+            .anchor = std::nullopt,
             .air = {air.begin(), air.end()}};
 }
 
 // A head's key: its descriptor's air (rung kNoRung), or member 0's with the rung.
 OfdmRenderCache::Key OfdmRenderCache::headKey(const phy::OfdmTables& tables, RungCode rung,
                                               std::span<const std::uint8_t> first,
-                                              sync::ChirpOrder order, bool anchored) {
+                                              sync::ChirpOrder order,
+                                              std::optional<sync::ChirpLength> anchor) {
     return {.head = true,
             .fft_size = tables.shape.geometry.fft_size,
             .carriers = tables.shape.geometry.carriers,
             .rung = rung.value,
             .order = order,
-            .anchored = anchored,
+            .anchor = anchor,
             .air = {first.begin(), first.end()}};
 }
 
@@ -56,10 +65,11 @@ void OfdmRenderCache::prepare(const phy::OfdmTables& tables, RungCode rung,
 
 void OfdmRenderCache::prepareHead(const phy::OfdmTables& tables,
                                   std::span<const std::uint8_t> descriptor, sync::ChirpOrder order,
-                                  bool anchored) {
+                                  bool anchored, sync::ChirpLength anchor) {
     assert(!descriptor.empty());
-    const OfdmBurstAirs airs{.descriptor = descriptor, .members = {}, .anchored = anchored};
-    (void)frame(headKey(tables, kNoRung, descriptor, order, anchored),
+    const OfdmBurstAirs airs{
+        .descriptor = descriptor, .members = {}, .anchored = anchored, .anchor = anchor};
+    (void)frame(headKey(tables, kNoRung, descriptor, order, anchorOf(airs)),
                 [&] { return ofdmBurstHead(tables, kNoRung, airs, order, peak_); });
 }
 
@@ -73,8 +83,8 @@ OfdmFrameOnAir OfdmRenderCache::head(const phy::OfdmTables& tables, RungCode run
                                      const OfdmBurstAirs& airs, sync::ChirpOrder order) {
     assert(!airs.members.empty());
     const Key key = airs.descriptor.empty()
-                        ? headKey(tables, rung, airs.members[0], order, airs.anchored)
-                        : headKey(tables, kNoRung, airs.descriptor, order, airs.anchored);
+                        ? headKey(tables, rung, airs.members[0], order, anchorOf(airs))
+                        : headKey(tables, kNoRung, airs.descriptor, order, anchorOf(airs));
     return frame(key, [&] { return ofdmBurstHead(tables, rung, airs, order, peak_); });
 }
 

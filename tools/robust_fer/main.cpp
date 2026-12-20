@@ -8,6 +8,7 @@
 //              [--dial-hz 7.3] [--clock-ppm 0] [--frames 200]
 //              [--seed 1] [--jobs 1] [--require-fer F] [--outcomes FILE [--tx-label NAME]]
 //              [--read-budget BOUND:READ:PASS] [--if-filter LOW,HIGH[,SKIRT[,TILT]]]
+//              [--chirp full|short]
 //   robust_fer --self-test
 //
 // Rungs: 1 spread R3/14, 2 spread R3/7, 3 DQPSK R1/4 (base/rung.hpp), each its own DATA frame to a
@@ -33,6 +34,10 @@
 // seeds, capped and not, pair frame by frame through --outcomes under two --tx-label names. Exits 3
 // when a row has a wrong acceptance, or (--require-fer F) a FER of F or more. A malformed command
 // line exits 2.
+// --chirp short: each frame behind the band's short chirp, its receiver's expectation naming it at
+// a prior centred on the offset it hears (FrameSetup::chirp); the receiver holds both lengths
+// either way, as a station does. Its outcomes are tx "station.short" unless --tx-label names
+// them, so the two arms on the same seeds pair frame by frame.
 
 #include <algorithm>
 #include <array>

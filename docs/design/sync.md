@@ -838,7 +838,7 @@ Item 1 is about 5 core-hours, item 2 about 5 on the builder; item 3 about one.
 
 ## Open
 
-### Short chirps (measured 2026-12-20, proposed: to agree before it is built)
+### Short chirps (measured and agreed 2026-12-20; built in sync, rx and rate, tx and session on Windows)
 
 The user's fast connect (2026-12-20): fast down to about 0 dB, the robust path after. The short
 call is already fast in its codes (rate's `shortControlCode`), but each of its four frames starts
@@ -864,9 +864,12 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
 0.125 s). False pairs: 4 in 36,000 trials, all short sweeps. Moderate falls between Good and Poor.
 
 **Proposal.**
-- A quarter-length chirp, 0.125 s sweeps over today's band with 25 ms gaps: 0.3 s instead of
-  1.2 s, about 0.9 s per frame. It is found 97-98.5 % from 0 dB on every fading channel (94-97 %
-  at -3), close to today's chirp at -6.
+- A quarter-length chirp, 0.125 s sweeps over today's band: found 97-98.5 % from 0 dB on every
+  fading channel (94-97 % at -3), close to today's chirp at -6. Measured with 25 ms gaps; built
+  with 64 ms ones, the least that holds the channel SNR's noise reading (one 1024-sample block
+  between the two 1024-sample guards, `kMinGapSamples`: the analytic filter's 434-sample tails
+  and the design delay fill a 25 ms gap, and every frame behind it read NaN, Codex on
+  v2-short-chirp-rx). 0.378 s instead of 1.2 s: 0.82 s less per frame.
 - Only inside a call, where the sender has just heard its peer and the call's CFO is certified:
   short-call frames 2-4, robust DATA bursts and OFDM anchors. Frame 1 keeps the long chirp in the
   first slice (session.md). The short chirp's CFO reading is held to its own phantom bound and
@@ -877,23 +880,29 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   SNR detection depends on (no reciprocity margin; Windows' review). The callee names frame 3's in
   the answer signature, the caller frame 4's in frame 3, the receiver's DATA ACK the next burst's;
   the caller names frame 2's in frame 1 from its stored reading of the callee, Full without one.
-  Rate decides from that reading and its age: Short when its detection at that reading costs less
-  in expected retries than the 0.9 s it saves. Every retry, timeout and RTO sends Full whatever was
+  Rate decides from that reading: Short when its detection at that reading costs less in expected
+  retries than the 0.82 s it saves (rate.md, Short chirps; a reading's age does not enter, every
+  naming site reads a frame of the same call). Every retry, timeout and RTO sends Full whatever was
   named (one session rule), and rx accepts a Full chirp anywhere.
 - **Interface.** sync: `ChirpLength {Full, Short}` and `chirpOf(band, length)`; a 500 Hz short
   chirp waits for its own measurement (1.0 s sweeps). tx: every robust frame, burst and OFDM anchor
-  takes a `ChirpLength` (Full by default) and `robustFrameSamples` counts it. rate: the length for
-  a frame from the latest reading of the peer and its age. session: chooses it per frame, Full on
+  takes a `ChirpLength` (Full by default) and `robustFrameSamples` counts it. rate:
+  `shortChirpPays` from the station's reading of the peer (rate.md, Short chirps). session:
+  chooses it per frame, Full on
   frame 1 and on every retry; the session's timing bounds take Full for a latest end and Short for
   an earliest. wire: one bit at each naming site (both signatures, ShortConnect, ShortConnectAck,
-  the ACK word), a `kWireVersion` bump. rx: the Full detector always, the Short one only inside a
-  window where its station named Short; each candidate keeps the geometry that found it, and every
-  placement, read span and closure lag takes that geometry's.
-- **CFO in a call.** A Short candidate is read only under an expectation that carries the call's
-  CFO prior (`sync::CfoTracker::prior`: certified, its bound grown with drift), at that prior and
-  its bound, never at the short chirp's own reading and its 19.2 Hz phantom span. Outside a named
-  window no Short detector runs, so an idle station's false-pair budget is the Full detector's
-  alone, and the decode costs are Full always plus Short where named. Robust decodes feed the call's tracker as OFDM frames do (`accepted`).
+  the ACK word), a `kWireVersion` bump. rx: both detectors on every sample, a Short chirp kept
+  only under an expectation that names it (`rx::Expectation::short_chirp`); each candidate keeps
+  the length that found it, and every placement, read span and closure lag takes that length's.
+- **CFO in a call.** The expectation that names Short carries the CFO prior the station reads it
+  at (`sync::CfoPrior`: the engine's, from the peer's last decoded frame, `FrameEvidence::cfo_hz`
+  within `cfo_span_hz` grown by `kDialDriftHzPerS`). The candidate is read at that prior and its
+  bound, or at its own reading and 19.2 Hz phantom bound when that is tighter. A Short anchor
+  teaches the path's tracker no chirp (it was read at the prior); its frames' CRCs still certify.
+  A Short chirp found outside a naming expectation is dropped as it is found, so an idle
+  station's false pairs are the Full detector's alone. Running the Short detector on every sample
+  costs 0.25 % of real time on an M4 laptop (the Full one 0.27 %: 0.15 and 0.17 s per 60 s of
+  audio at their default report lags) and needs no warm-up when a window opens.
 - **Built in sync** (`chirp.hpp`): `ChirpLength`, `kWideShortChirp`, `hasShortChirp` (wideband
   only), `chirpOf(band, length)`. Each length's detector pairs nothing from the other's chirp
   (`eachChirpLengthIgnoresTheOther`), and every cut-chirp cross-response test runs on the short
@@ -903,9 +912,28 @@ At full band the CFO error grows with the sweep rate, as `phantomBoundHz` says (
   template's overlap pull it: a 9 % share 50 Hz in reads 11 samples late and 4.6 Hz off, 16 %
   1.4 samples and 0.55 Hz, 25 % 0.3 and 0.12. The in-call read at the call's CFO prior covers the
   CFO, and 11 samples is inside the short chirp's 37-sample lock spread.
-- Open before building: the read spans at the wider lock (rx), the OFDM anchor's window
-  placement at a 17-sample bias and 32-sample spread (rx, phy), both chirp lengths in the
-  detector's decode costs, and the 500 Hz chirp measured the same way.
+- **Built in rx** (`RobustReceiver`'s `short_chirp`, `OfdmBurstReader`'s `OfdmAnchor`,
+  `OfdmBurstDecoder::short_places`, `sync::ofdmBurstPlaces(..., anchor)`): the above. A new
+  expectation re-reads a short chirp found but not yet read: at its prior, or dropped where it no
+  longer names Short. Naming one after it was found is not supported (it was dropped); the engine
+  names it when it sends the frame that names it, before any reply. Every frame's evidence says
+  which chirp headed it (`FrameEvidence::chirp_length`): a request for Short may be answered by a
+  Full retry.
+- **Measured at 64 ms gaps** (chirp_probe, the same 200 seeds): found 173 / 193 / 195 / 199 on
+  Good at -6 / -3 / 0 / +3 dB, 169 / 187 / 196 / 200 on Moderate, 156 / 187 / 195 / 197 on Poor
+  (25 ms: 174 / 194 / 196 / 199 and 158 / 188 / 194 / 197); Poor at +3: lock mean 18.2, spread
+  30.4 samples, CFO 8.9 Hz rms. The frames behind it, through the station's receiver: rate.md,
+  Short chirps.
+- Open: the short chirp's channel SNR reads 1.7-2 dB under the full one's on Poor (robust_fer,
+  both arms' readings on the same seeds; 0.2-0.9 dB either way on Good). Its sweep is four times
+  as fast, so a path 2 ms late lands 38 Hz off within a 1024-sample block (the full chirp's
+  10 Hz keeps 94 % of its power) and most of it leaves the projection. The block should follow
+  the sweep rate: the full chirp's 1024 samples times the full rate over the chirp's, at most
+  1024 (a block short against the coherence time), so 256 for the short chirp and the full and
+  500 Hz chirps unchanged. Also open: the OFDM anchor's window placement at the short lock (an
+  18-sample bias and 30-sample spread on Poor), robust frames certifying the tracker (their
+  residual CFO has no sigma yet, so a robust decode never certifies), and the 500 Hz chirp
+  measured the same way.
 
 ### First arrival for OFDM (proposal, no receiver change)
 

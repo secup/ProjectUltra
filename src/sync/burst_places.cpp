@@ -4,8 +4,12 @@
 
 namespace ultra::sync {
 
-const ChirpGeometry& ofdmChirp(const phy::OfdmGeometry& geometry) {
-    return geometry == phy::kNarrowOfdm ? kNarrowChirp : kWideChirp;
+Band ofdmChirpBand(const phy::OfdmGeometry& geometry) {
+    return geometry == phy::kNarrowOfdm ? Band::Narrow : Band::Wide;
+}
+
+const ChirpGeometry& ofdmChirp(const phy::OfdmGeometry& geometry, ChirpLength length) {
+    return chirpOf(ofdmChirpBand(geometry), length);
 }
 
 std::size_t anchorSamples(const ChirpGeometry& anchor) {
@@ -13,8 +17,8 @@ std::size_t anchorSamples(const ChirpGeometry& anchor) {
 }
 
 OfdmBurstPlaces ofdmBurstPlaces(const phy::OfdmShape& member, std::size_t members,
-                                std::size_t descriptor_samples) {
-    return {.anchor_samples = anchorSamples(ofdmChirp(member.geometry)),
+                                std::size_t descriptor_samples, ChirpLength anchor) {
+    return {.anchor_samples = anchorSamples(ofdmChirp(member.geometry, anchor)),
             .descriptor_samples = descriptor_samples,
             .member_samples = phy::frameSamples(member),
             .members = members};
