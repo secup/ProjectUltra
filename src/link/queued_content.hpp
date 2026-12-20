@@ -34,9 +34,12 @@ class ContentQueue {
     bool empty() const { return items_.empty(); }
 
     // Encoded bytes in the largest ordered prefix that fits the stream and the receiver's
-    // original-byte budget. Take it only after accepting the dial.
+    // original-byte budget, and its item count. Take it only once the batch is sent: items queued
+    // later only append, so the first `items` are still that prefix.
     std::size_t plannedBytes() const;
-    PreparedBatch take();
+    std::size_t plannedItems() const;
+    PreparedBatch take() { return take(plannedItems()); }
+    PreparedBatch take(std::size_t items);
 
    private:
     std::deque<FileStream> items_;
